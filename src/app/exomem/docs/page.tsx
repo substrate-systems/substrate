@@ -5,6 +5,7 @@ import { CLIENT_PLATFORM_LISTING_URLS } from "@/lib/exomem-hosted/client-platfor
 import { exomemCloudMcpUrlOrNull } from "@/lib/exomem-hosted/cloud-config";
 import { cloudExportsEnabled } from "@/lib/exomem-hosted/cloud-exports";
 import { cloudHomeChannelEnabled } from "@/lib/exomem-hosted/cloud-home-mcp";
+import { FIRST_FSL_RELEASE, SERVER_LICENCE_STATEMENT_URL } from "@/lib/exomem-hosted/source-offer";
 import { buildExomemMetadata } from "@/lib/exomem/metadata";
 import { ExomemPublicPage } from "../public-page";
 
@@ -249,6 +250,11 @@ export default function ExomemDocsPage() {
       <p>
         For setup, account or privacy questions, use the{" "}
         <Link href="/exomem/support">support page</Link>.
+      </p>
+      <p>
+        Release {FIRST_FSL_RELEASE} renamed Exomem to Evermatter and changed the licence for the
+        server, CLI and container images to the{" "}
+        <a href={SERVER_LICENCE_STATEMENT_URL}>Functional Source License</a>.
       </p>
     </ExomemPublicPage>
   );
