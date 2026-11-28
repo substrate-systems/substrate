@@ -63,6 +63,7 @@ import {
   type BrowserRoom,
 } from "./home-import-panels";
 import { carriesFiles, droppedItems, ImportPicker, SelectionSummary } from "./home-import-picker";
+import { HomePasteForm, useHomePaste } from "./home-paste";
 import styles from "./home.module.css";
 import dialog from "./home-storage.module.css";
 
@@ -168,6 +169,7 @@ export function ImportDocuments({
   csrfToken,
   account,
   canStart,
+  canPaste = false,
   storage,
   onAccountLost,
 }: {
@@ -175,11 +177,13 @@ export function ImportDocuments({
   /** The account's stable key; its kept copies live in a folder of their own. */
   account: string;
   canStart: boolean;
+  canPaste?: boolean;
   /** The vault's last disk reading from the status poll; advisory, because it can be stale. */
   storage: HomeStorage | null;
   onAccountLost: () => void;
 }) {
   const [open, setOpen] = useState(false);
+  const paste = useHomePaste(csrfToken);
   const [checked, setChecked] = useState(false);
   const [operation, setOperation] = useState<CloudImport | null>(null);
   // When this page last heard about the import: "measured N minutes ago" is read against it.
@@ -763,26 +767,31 @@ export function ImportDocuments({
               : stagedId
                 ? filingRowText(filingRead)
                 : null;
+  const addTitle = canPaste ? "Add to Evermatter" : "Add files";
   return (
     <>
       {(canStart || operation !== null || readMessage !== null) && (
         <div className={styles.row}>
           <div className={styles.rowText}>
-            <span className={styles.rowTitle}>Add files</span>
+            <span className={styles.rowTitle}>{addTitle}</span>
             <span className={styles.rowBody}>
               {rowStatus ??
-                (canStart ? "Photos, files, folders or zips" : "Check status or finish cleanup.")}
+                (canStart
+                  ? canPaste
+                    ? "Text, photos, files, folders or zips"
+                    : "Photos, files, folders or zips"
+                  : "Check status or finish cleanup.")}
             </span>
           </div>
           <Button size="account" onClick={() => setOpen(true)}>
-            {canStart ? "Add files…" : "Status…"}
+            {canStart ? (canPaste ? "Add…" : "Add files…") : "Status…"}
           </Button>
         </div>
       )}
       {open && (
         <Modal
           open
-          title="Add files"
+          title={addTitle}
           width={420}
           phoneFullWidth
           placement="top"
@@ -996,6 +1005,7 @@ export function ImportDocuments({
                 {readMessage}
               </p>
             )}
+            {canPaste && <HomePasteForm paste={paste} />}
             <Button variant="ghost" size="dialog" onClick={() => setOpen(false)}>
               Close
             </Button>

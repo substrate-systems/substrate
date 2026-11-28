@@ -11,8 +11,8 @@
  * Home calls only the cell's public tools: the `settings` operations of
  * `inspect_memory` and `manage_memory`, the `read_instructions` activity and
  * `whats_new` sections, and one import's filing through `inspect_memory`
- * `imports.status` and `manage_memory` `imports.file`. A cell refuses a name it
- * does not list.
+ * `imports.status` and `manage_memory` `imports.file`. Home saves pasted text
+ * through `save_source`. A cell refuses a name it does not list.
  * The viewer reuses the same transport for three fixed read operations.
  * Browser callers never choose a tool, tenant, gateway or cell.
  */
@@ -26,6 +26,11 @@ import {
   filingWakeCall,
   type FilingView,
 } from "../exomem/cloud-filing-contract";
+import {
+  HOME_PASTE_MAX_BYTES,
+  homePasteInputIssue,
+  type HomePasteOutcome,
+} from "../exomem/cloud-home-paste-contract";
 import { loadExomemCloudResource, type EnvironmentSource } from "./cloud-config";
 import {
   isReleaseVersion,
@@ -38,6 +43,7 @@ import { assertPrincipalOwnsCloudCell, CloudPrincipalHasNoCellError } from "./cl
 import { executeExomemSql, withExomemTransaction, type ExomemSql } from "./db";
 import { ExomemHostedError, exomemErrors, safeErrorResponse } from "./errors";
 import { readBoundedBytes, readBoundedJsonRequest } from "./http";
+import { EXOMEM_RATE_LIMITS, takeExomemRateLimit } from "./rate-limit";
 import { digestSecret, generateExternalToken, SensitiveSecret } from "./security";
 import {
   resolveExomemSession,
@@ -233,7 +239,17 @@ type HomeToolCall =
     }
   | { name: "read_instructions"; arguments: { profile: "compact"; section: BootstrapSection } }
   | ReturnType<typeof filingStatusCall>
-  | ReturnType<typeof filingWakeCall>;
+  | ReturnType<typeof filingWakeCall>
+  | {
+      name: "save_source";
+      arguments: {
+        title: string;
+        content: string;
+        source_kind: "pasted-text";
+        detail: "full";
+        options: { slug: string };
+      };
+    };
 
 // These names and argument shapes are the existing cell protocol, not a browser-selected proxy.
 export type CloudViewerToolCall =
@@ -981,6 +997,85 @@ export async function handleCloudHomeFilingRequest(
     const parsed = ImportId.safeParse(importId);
     if (!parsed.success) throw exomemErrors.invalidRequest();
     return respond(await cloudHomeFiling(session, parsed.data, wake, dependencies));
+  } catch (error) {
+    return errorResponse(error);
+  }
+}
+
+const PasteBody = z.strictObject({ text: z.string().max(HOME_PASTE_MAX_BYTES) });
+// The writer's full detail carries canonical custody separately from graph sync.
+const PastedSourceReceipt = z.object({
+  id: z.string().min(1).max(128),
+  capture_outcome: z.literal("reused").optional(),
+  source_projection: z.unknown().optional(),
+  diagnostics: z.object({
+    operational: z.object({
+      ok: z.literal(true),
+      terminal: z.literal(true),
+      state: z.enum(["committed", "settled"]),
+      mutated: z.boolean(),
+      receipt_id: z.string().min(1).max(128),
+      path: z.string().startsWith("Knowledge Base/Sources/").endsWith(".md"),
+      warnings_count: z.number().int().nonnegative(),
+    }),
+  }),
+});
+
+function pasteOutcome(answer: CellAnswer): HomePasteOutcome {
+  if (answer.kind !== "result") return { state: "unknown" };
+  const receipt = PastedSourceReceipt.safeParse(answer.value);
+  if (!receipt.success || receipt.data.source_projection !== undefined) return { state: "unknown" };
+  const { state, mutated, warnings_count } = receipt.data.diagnostics.operational;
+  const warnings = warnings_count > 0;
+  if (state === "committed" && mutated && receipt.data.capture_outcome === undefined) {
+    return { state: "saved", warnings };
+  }
+  if (state === "settled" && !mutated && receipt.data.capture_outcome === "reused") {
+    return { state: "already_saved", warnings };
+  }
+  return { state: "unknown" };
+}
+
+/** `POST /api/exomem/cloud/home/paste`: store one piece of text on the owner's cell. */
+export async function handleCloudHomePasteRequest(
+  request: Request,
+  dependencies: CloudHomeDependencies = {}
+): Promise<Response> {
+  try {
+    if (!cloudHomeChannelEnabled(dependencies.env)) throw homeChannelOff();
+    const session = await resolveExomemSession(request);
+    validateMutationRequest(request, session);
+    if (session.reviewerCredentialId) throw exomemErrors.entitlementDenied();
+    // JSON can encode one ASCII character as six bytes, plus the object wrapper.
+    const parsed = PasteBody.safeParse(
+      await readBoundedJsonRequest(request, HOME_PASTE_MAX_BYTES * 6 + 64)
+    );
+    if (!parsed.success || homePasteInputIssue(parsed.data.text))
+      throw exomemErrors.invalidRequest();
+    const cell = await servingCell(session);
+    if (cell.state !== "serving" || cell.desiredState !== "running") {
+      return respond({ state: "unavailable" } satisfies HomePasteOutcome);
+    }
+    if (!(await takeExomemRateLimit(EXOMEM_RATE_LIMITS.ownerHomePasteTenant, session.tenantId))) {
+      throw exomemErrors.rateLimited();
+    }
+    const answer = await callHomeTool(
+      session,
+      {
+        name: "save_source",
+        // The route chooses the kind used by the Source registry. The text is never a title or path.
+        arguments: {
+          title: "Pasted text",
+          source_kind: "pasted-text",
+          content: parsed.data.text,
+          detail: "full",
+          // A fixed title does not need a same-day collision search.
+          options: { slug: `paste-${randomUUID()}` },
+        },
+      },
+      dependencies
+    );
+    return respond(pasteOutcome(answer));
   } catch (error) {
     return errorResponse(error);
   }

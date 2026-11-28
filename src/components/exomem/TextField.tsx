@@ -1,6 +1,12 @@
 "use client";
 
-import { useId, useState, type InputHTMLAttributes, type ReactNode } from "react";
+import {
+  useId,
+  useState,
+  type InputHTMLAttributes,
+  type ReactNode,
+  type TextareaHTMLAttributes,
+} from "react";
 import { Collapse, Swap } from "./Transitions";
 import styles from "./TextField.module.css";
 
@@ -98,6 +104,39 @@ export function TextField({
           <Swap k={hasError ? String(message) : "hint"}>{message ?? hint ?? ""}</Swap>
         </div>
       </Collapse>
+    </div>
+  );
+}
+
+/** A labelled field for text with line breaks. */
+export function TextArea({
+  label,
+  hint,
+  ...input
+}: Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, "className" | "id"> & {
+  label: string;
+  hint?: string;
+}) {
+  const id = useId();
+  const hintId = hint ? `${id}-hint` : undefined;
+  return (
+    <div className={styles.field}>
+      <label className={styles.label} htmlFor={id}>
+        {label}
+      </label>
+      <textarea
+        {...input}
+        id={id}
+        className={`${styles.input} ${styles.multiline}`}
+        aria-describedby={
+          [input["aria-describedby"], hintId].filter(Boolean).join(" ") || undefined
+        }
+      />
+      {hint && (
+        <span className={styles.line} id={hintId}>
+          {hint}
+        </span>
+      )}
     </div>
   );
 }

@@ -43,6 +43,8 @@ export type FakeCellState = {
       items?: { title: string | null; text: string }[];
     }[];
   };
+  pasteCalls?: string[];
+  dropPasteReceipt?: boolean;
   viewerMap?: unknown;
   viewerSearch?: unknown;
   viewerNotes?: Record<string, unknown>;
@@ -106,6 +108,36 @@ export function startFakeCell(options: {
     name: string,
     args: Record<string, unknown>
   ): { refused: string } | { answer: unknown } {
+    if (name === "save_source") {
+      if (
+        typeof args.content !== "string" ||
+        args.title !== "Pasted text" ||
+        args.source_kind !== "pasted-text" ||
+        args.detail !== "full"
+      ) {
+        return { refused: "Invalid Source call" };
+      }
+      const calls = (state.pasteCalls ??= []);
+      const reused = calls.includes(args.content);
+      calls.push(args.content);
+      return {
+        answer: {
+          id: "fixture-source",
+          ...(reused ? { capture_outcome: "reused" } : {}),
+          diagnostics: {
+            operational: {
+              ok: true,
+              terminal: true,
+              mutated: !reused,
+              state: reused ? "settled" : "committed",
+              receipt_id: "fixture-receipt",
+              path: "Knowledge Base/Sources/Pasted Text/fixture.md",
+              warnings_count: 0,
+            },
+          },
+        },
+      };
+    }
     if (name === "viewer_map") return { answer: state.viewerMap ?? { available: false } };
     if (name === "ask_memory") return { answer: { result: state.viewerSearch ?? [] } };
     if (name === "read_memory") return { answer: state.viewerNotes?.[String(args.path)] ?? {} };
@@ -188,7 +220,10 @@ export function startFakeCell(options: {
           return json(response, 406, { error: "NOT_ACCEPTABLE" });
         }
         const rpc = JSON.parse(await body(request));
-        const result = call(cell(access.tenantId), rpc.params.name, rpc.params.arguments ?? {});
+        const state = cell(access.tenantId);
+        const result = call(state, rpc.params.name, rpc.params.arguments ?? {});
+        // Store the paste, then leave its HTTP response open until Home's deadline expires.
+        if (rpc.params.name === "save_source" && state.dropPasteReceipt) return;
         const message = {
           jsonrpc: "2.0",
           id: rpc.id,

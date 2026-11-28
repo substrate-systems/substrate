@@ -938,6 +938,11 @@ export default function HomeClient({
                       csrfToken={accountSnapshot.csrfToken}
                       account={accountSnapshot.view.supportReference}
                       canStart={status?.importAvailable === true}
+                      canPaste={
+                        channelOn &&
+                        status?.importAvailable === true &&
+                        status.lifecycle.state === "ready"
+                      }
                       storage={status?.storage ?? null}
                       onAccountLost={goToSignIn}
                     />
