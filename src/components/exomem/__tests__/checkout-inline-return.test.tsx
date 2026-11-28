@@ -3,6 +3,7 @@ import { after, before, it, mock } from "node:test";
 import { JSDOM } from "jsdom";
 import { act, createElement, type ReactNode, type Ref } from "react";
 import { createRoot } from "react-dom/client";
+import { settledCheckoutDestination } from "../../../lib/exomem-hosted/hosted-browser";
 
 // The checkout's own logic runs for real. Its stylesheets, its drawn children and the
 // browser's network and Paddle are stood in for, since this runner loads no CSS.
@@ -57,6 +58,7 @@ before(() => {
         path === "/api/exomem/billing/checkout"
           ? new Promise((resolve) => (answerCheck = resolve))
           : new Promise(() => {}),
+      settledCheckoutDestination,
     },
   });
 });

@@ -41,6 +41,18 @@ function forgetReturnedTransaction(transactionId: string | undefined) {
   }
 }
 
+function clearCheckoutReturnQuery(transactionId: string | null) {
+  if (!transactionId) return;
+  const location = new URL(window.location.href);
+  if (location.searchParams.get("_ptxn") !== transactionId) return;
+  location.searchParams.delete("_ptxn");
+  window.history.replaceState(
+    window.history.state,
+    "",
+    location.pathname + location.search + location.hash
+  );
+}
+
 function subscribeCompact(notify: () => void) {
   const media = window.matchMedia(COMPACT_QUERY);
   media.addEventListener("change", notify);
@@ -151,13 +163,10 @@ export function CheckoutInline({
         if (!current || (expired && !settled)) return;
         if (returnedTransactionId) {
           forgetReturnedTransaction(returnedTransactionId);
-          const location = new URL(window.location.href);
-          location.searchParams.delete("_ptxn");
-          window.history.replaceState(
-            window.history.state,
-            "",
-            location.pathname + location.search + location.hash
-          );
+          // Keep a consent checkout recoverable on reload. The next page load
+          // must check the transaction against the signed-in owner again.
+          if (!settled || !settledCheckoutDestination(result, { consentOnly: true }))
+            clearCheckoutReturnQuery(returnedTransactionId);
         }
         if (settled && returnedTransactionId) {
           window.clearTimeout(deadline);
@@ -612,7 +621,10 @@ export function CheckoutInline({
                         onClick={() => {
                           if (checkout.consentPath)
                             window.location.replace(appPagePathHere(checkout.consentPath));
-                          else onReady();
+                          else {
+                            clearCheckoutReturnQuery(checkout.transactionId);
+                            onReady();
+                          }
                         }}
                       >
                         Add it to your assistant →
