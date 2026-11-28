@@ -11,6 +11,7 @@ import {
   settledCheckoutDestination,
 } from "@/lib/exomem-hosted/hosted-browser";
 import { openInlineTransactionCheckout } from "@/lib/paddle";
+import { CHECKOUT_RETURN_PARAM } from "@/lib/paddle-transaction-id";
 import { CheckoutEventNames } from "@paddle/paddle-js";
 import { Button } from "./Button";
 import { FlowField } from "./FlowField";
@@ -41,11 +42,14 @@ function forgetReturnedTransaction(transactionId: string | undefined) {
   }
 }
 
-function clearCheckoutReturnQuery(transactionId: string | null) {
+function updateCheckoutReturnQuery(transactionId: string | null, action: "retain" | "clear") {
   if (!transactionId) return;
   const location = new URL(window.location.href);
-  if (location.searchParams.get("_ptxn") !== transactionId) return;
-  location.searchParams.delete("_ptxn");
+  const query = location.searchParams;
+  if ((query.get("_ptxn") ?? query.get(CHECKOUT_RETURN_PARAM)) !== transactionId) return;
+  query.delete("_ptxn");
+  if (action === "retain") query.set(CHECKOUT_RETURN_PARAM, transactionId);
+  else query.delete(CHECKOUT_RETURN_PARAM);
   window.history.replaceState(
     window.history.state,
     "",
@@ -163,10 +167,9 @@ export function CheckoutInline({
         if (!current || (expired && !settled)) return;
         if (returnedTransactionId) {
           forgetReturnedTransaction(returnedTransactionId);
-          // Keep a consent checkout recoverable on reload. The next page load
+          // Keep the checkout recoverable on reload. The next page load
           // must check the transaction against the signed-in owner again.
-          if (!settled || !settledCheckoutDestination(result, { consentOnly: true }))
-            clearCheckoutReturnQuery(returnedTransactionId);
+          updateCheckoutReturnQuery(returnedTransactionId, "retain");
         }
         if (settled && returnedTransactionId) {
           window.clearTimeout(deadline);
@@ -622,7 +625,7 @@ export function CheckoutInline({
                           if (checkout.consentPath)
                             window.location.replace(appPagePathHere(checkout.consentPath));
                           else {
-                            clearCheckoutReturnQuery(checkout.transactionId);
+                            updateCheckoutReturnQuery(checkout.transactionId, "clear");
                             onReady();
                           }
                         }}

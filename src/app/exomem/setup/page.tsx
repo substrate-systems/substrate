@@ -15,6 +15,7 @@ import { marketplaceReviewerAccessEnabled } from "@/lib/exomem-hosted/reviewer-a
 import { tokenDigest } from "@/lib/exomem-hosted/security";
 import { EXOMEM_SESSION_COOKIE } from "@/lib/exomem-hosted/sessions";
 import { statusPageUrl } from "@/lib/exomem-hosted/status-page-url";
+import { CHECKOUT_RETURN_PARAM } from "@/lib/paddle-transaction-id";
 import SetupClient, { type SetupFacts } from "./setup-client";
 import { setupScreen } from "./setup-screen";
 
@@ -71,7 +72,8 @@ export default async function SetupPage({
   const cookieStore = await cookies();
   const facts = await setupFacts(cookieStore.get(EXOMEM_SESSION_COOKIE)?.value);
   if (!facts) redirect(appPagePathOn((await headers()).get("host"), "/exomem/sign-in"));
-  const returned = (await searchParams)._ptxn;
+  const query = await searchParams;
+  const returned = query._ptxn ?? query[CHECKOUT_RETURN_PARAM];
   if (typeof returned === "string") facts.returnedTransactionId = returned;
   return <SetupClient facts={facts} statusPageUrl={statusPageUrl()} />;
 }
