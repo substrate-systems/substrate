@@ -60,7 +60,9 @@ def main(raster_json, wordmark_svg, out_svg):
     w = h * vw / vh
     asc = 1984 / 2048  # Inter ascent: a CSS line box puts the baseline at top + ascent
     tag = text_path(38, "One memory every assistant shares.", 96, 418 + 38 * asc, tracking=-0.01)
-    apps = text_path(24, "Claude · ChatGPT · Claude Code · Codex", 96, 478 + 24 * asc)
+    apps = text_path(
+        24, "Claude · ChatGPT · Claude Code · Codex and other MCP-compatible apps", 96, 478 + 24 * asc
+    )
     svg = f"""<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">
 <title>Evermatter</title>
 <defs><linearGradient id="fade" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0A0908" stop-opacity="0"/><stop offset="1" stop-color="#0A0908"/></linearGradient></defs>
