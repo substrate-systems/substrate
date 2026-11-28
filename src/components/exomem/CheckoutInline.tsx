@@ -8,6 +8,7 @@ import {
   getPrivateJson,
   postPrivateJson,
   HostedBrowserError,
+  settledCheckoutDestination,
 } from "@/lib/exomem-hosted/hosted-browser";
 import { openInlineTransactionCheckout } from "@/lib/paddle";
 import { CheckoutEventNames } from "@paddle/paddle-js";
@@ -244,7 +245,14 @@ export function CheckoutInline({
             ?.nextPaymentAt?.value;
           if (!current) return;
           if (typeof date === "string" && Number.isFinite(Date.parse(date))) setNextPayment(date);
-          setCheckout((state) => ({ ...state, phase: "ready_to_connect" }));
+          const consentPath = settled
+            ? settledCheckoutDestination(settled, { consentOnly: true })
+            : null;
+          setCheckout((state) => ({
+            ...state,
+            phase: "ready_to_connect",
+            consentPath: consentPath ?? undefined,
+          }));
           return;
         }
       } catch (error) {
@@ -601,7 +609,11 @@ export function CheckoutInline({
                         variant="primary"
                         size="page"
                         disabled={phase !== "ready_to_connect"}
-                        onClick={onReady}
+                        onClick={() => {
+                          if (checkout.consentPath)
+                            window.location.replace(appPagePathHere(checkout.consentPath));
+                          else onReady();
+                        }}
                       >
                         Add it to your assistant →
                       </Button>

@@ -6,6 +6,23 @@ type Env = Record<string, string | undefined>;
 const DEVELOPMENT_DEFAULT_ORIGIN = "https://substratesystems.io";
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
+export function parseHostAuthority(
+  authority: string | null | undefined,
+  protocol: string
+): URL | null {
+  // A Host field may carry a port, but cannot carry other URL components.
+  if (!authority || /[\\/?#@%\s]/u.test(authority)) return null;
+  try {
+    return new URL(`${protocol}//${authority}`);
+  } catch {
+    return null;
+  }
+}
+
+export function withoutDnsRootDot(hostname: string): string {
+  return hostname.endsWith(".") ? hostname.slice(0, -1) : hostname;
+}
+
 function invalidPublicBaseUrl(): ExomemHostedError {
   return new ExomemHostedError({
     code: "PUBLIC_BASE_URL_INVALID",

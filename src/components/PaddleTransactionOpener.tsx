@@ -1,11 +1,7 @@
 "use client";
 
 import { type ComponentType, useCallback, useEffect, useRef, useState } from "react";
-import {
-  appPagePathHere,
-  postPrivateJson,
-  settledCheckoutDestination,
-} from "@/lib/exomem-hosted/hosted-browser";
+import { postPrivateJson, settledCheckoutDestination } from "@/lib/exomem-hosted/hosted-browser";
 import { usePaddle } from "@/lib/paddle";
 import { PADDLE_TRANSACTION_ID } from "@/lib/paddle-transaction-id";
 import { AnalyticsEvent, capture } from "@/lib/analytics";
@@ -165,7 +161,7 @@ export function PaddleTransactionOpener({
         if (active && settledDestination) {
           clearPendingTransaction();
           candidateRef.current = null;
-          window.location.replace(appPagePathHere(settledDestination));
+          window.location.replace(settledDestination);
           return;
         }
         if (active && returnedCheckoutMatches(response, candidate)) {

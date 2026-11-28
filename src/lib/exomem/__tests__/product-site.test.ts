@@ -109,8 +109,9 @@ function follow(
 describe("product site routing", () => {
   it("keeps the product issuer on a host with a trailing dot and the default port", () => {
     const company = "https://substratesystems.io";
-    assert.equal(appOriginOnHost("EVERMATTER.AI.:443", company, ON), ON.EVERMATTER_SITE_ORIGIN);
+    assert.equal(appOriginOnHost("EVERMATTER.AI.:0443", company, ON), ON.EVERMATTER_SITE_ORIGIN);
     assert.equal(appOriginOnHost("evermatter.ai:444", company, ON), company);
+    assert.equal(appOriginOnHost("evermatter.ai/path", company, ON), company);
   });
 
   it("requires the configured port when an app origin uses a non-default port", () => {
@@ -118,6 +119,12 @@ describe("product site routing", () => {
     const env = { EVERMATTER_SITE_ORIGIN: "https://evermatter.ai:8443" };
     assert.equal(appOriginOnHost("evermatter.ai.:8443", company, env), env.EVERMATTER_SITE_ORIGIN);
     assert.equal(appOriginOnHost("evermatter.ai", company, env), company);
+  });
+
+  it("prefers the configured hostname when two issuer origins differ by a trailing dot", () => {
+    const dotted = "https://evermatter.ai.";
+    assert.equal(appOriginOnHost("evermatter.ai:443", dotted, ON), ON.EVERMATTER_SITE_ORIGIN);
+    assert.equal(appOriginOnHost("evermatter.ai.:443", dotted, ON), dotted);
   });
 
   it("adds no redirect or rewrite while the site is off", () => {

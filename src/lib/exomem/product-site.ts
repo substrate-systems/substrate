@@ -14,7 +14,9 @@
 import {
   exomemPageUrl,
   parseExomemPublicBaseUrl,
+  parseHostAuthority,
   productSiteOrigin,
+  withoutDnsRootDot,
 } from "../exomem-hosted/public-origin";
 import { PRODUCT_APP_PAGES, PRODUCT_PUBLIC_PAGES } from "./product-pages";
 
@@ -54,20 +56,22 @@ export function appOriginOnHost(
   appOrigin: string,
   env: Env = process.env
 ): string {
-  const authority = host?.toLowerCase();
-  if (!authority) return appOrigin;
-  return (
-    appOrigins(appOrigin, env).find((origin) => {
-      const { hostname, port, protocol } = new URL(origin);
-      const canonicalHost = hostname.endsWith(".") ? hostname.slice(0, -1) : hostname;
-      const effectivePort = port || (protocol === "https:" ? "443" : "80");
-      const matches = (name: string) =>
-        (!port && authority === name) || authority === `${name}:${effectivePort}`;
-      return (
-        matches(canonicalHost) || (!canonicalHost.startsWith("[") && matches(`${canonicalHost}.`))
-      );
-    }) ?? appOrigin
-  );
+  if (!host) return appOrigin;
+  let alternate: string | undefined;
+  for (const origin of appOrigins(appOrigin, env)) {
+    const configured = new URL(origin);
+    const requested = parseHostAuthority(host, configured.protocol);
+    if (!requested) continue;
+    // A configured hostname takes precedence over another origin's DNS alias.
+    if (requested.host === configured.host) return origin;
+    if (
+      !alternate &&
+      requested.port === configured.port &&
+      withoutDnsRootDot(requested.hostname) === withoutDnsRootDot(configured.hostname)
+    )
+      alternate = origin;
+  }
+  return alternate ?? appOrigin;
 }
 
 function isPublicPage(path: string): boolean {

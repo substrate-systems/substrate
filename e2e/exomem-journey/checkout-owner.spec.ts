@@ -1,6 +1,34 @@
 import { test, expect } from "./fixtures";
 import { seedOwner } from "./seed";
 
+test("a returned checkout resumes live consent after readiness", async ({ page, context }) => {
+  const owner = await seedOwner("preparing");
+  await context.addCookies(owner.cookies);
+  const confirmation = "checkout-fixture";
+  const consent = `/exomem/authorize?confirmation=${confirmation}`;
+  await context.route("**/*", (route) =>
+    new URL(route.request().url()).origin === new URL(process.env.EXOMEM_E2E_BASE_URL!).origin
+      ? route.continue()
+      : route.abort()
+  );
+  await page.route("**/api/exomem/billing/checkout", (route) =>
+    route.fulfill({ json: { success: true, state: "settled", redirectUrl: consent } })
+  );
+  await page.route(
+    (url) => url.pathname === "/api/exomem/status",
+    (route) => route.fulfill({ json: { status: { state: "ready" } } })
+  );
+  await page.route(
+    (url) =>
+      url.pathname === "/exomem/authorize" && url.searchParams.get("confirmation") === confirmation,
+    (route) => route.fulfill({ body: "Consent destination" })
+  );
+
+  await page.goto(`/exomem/setup?_ptxn=txn_${"a".repeat(26)}`);
+  await page.getByRole("button", { name: "Add it to your assistant →" }).click();
+  await expect(page).toHaveURL((url) => url.pathname + url.search === consent);
+});
+
 test("a paid checkout cannot use another sign-in's ready cell after its cookie changes", async ({
   page,
   context,

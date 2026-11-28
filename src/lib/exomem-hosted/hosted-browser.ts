@@ -139,7 +139,10 @@ export function takeFragmentToken(): string | null {
 // A settled checkout sends the browser to Home, or to the consent page of a live
 // OAuth transaction (billing/checkout/route.ts). Any other target is refused, so a
 // server bug cannot turn the response into a redirect off this origin.
-export function settledCheckoutDestination(response: Record<string, unknown>): string | null {
+export function settledCheckoutDestination(
+  response: Record<string, unknown>,
+  { consentOnly = false } = {}
+): string | null {
   if (
     response.success !== true ||
     response.state !== "settled" ||
@@ -156,7 +159,8 @@ export function settledCheckoutDestination(response: Record<string, unknown>): s
   }
   if (destination.origin !== base || destination.hash) return null;
   const query = [...destination.searchParams.keys()];
-  if (destination.pathname === "/exomem/home" && query.length === 0) return "/exomem/home";
+  if (!consentOnly && destination.pathname === "/exomem/home" && query.length === 0)
+    return "/exomem/home";
   if (
     destination.pathname === "/exomem/authorize" &&
     query.length === 1 &&
