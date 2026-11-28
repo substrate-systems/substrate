@@ -4,7 +4,11 @@ import { useRef, useState, type FormEvent } from "react";
 import { Button } from "@/components/exomem/Button";
 import { TextArea } from "@/components/exomem/TextField";
 import { homePasteInputIssue, HomePasteOutcome } from "@/lib/exomem/cloud-home-paste-contract";
-import { HostedBrowserError, postPrivateJson } from "@/lib/exomem-hosted/hosted-browser";
+import {
+  csrfCookie,
+  HostedBrowserError,
+  postPrivateJson,
+} from "@/lib/exomem-hosted/hosted-browser";
 import styles from "./home-storage.module.css";
 
 const INPUT_MESSAGES = {
@@ -39,12 +43,20 @@ export function useHomePaste(session: string | null, available: boolean) {
   const { text, pending, message } = draft;
 
   function update(change: Partial<Omit<PasteDraft, "session">>) {
-    setHeld((current) => (current.session === session ? { ...current, ...change } : current));
+    const installed = csrfCookie();
+    setHeld((current) => {
+      if (current.session !== session) return current;
+      return installed === session ? { ...current, ...change } : emptyDraft(null);
+    });
   }
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!session || !available || saving.current.has(session)) return;
+    if (csrfCookie() !== session) {
+      update({});
+      return;
+    }
     const issue = homePasteInputIssue(text);
     if (issue) {
       update({ message: { text: INPUT_MESSAGES[issue], error: true } });

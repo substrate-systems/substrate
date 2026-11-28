@@ -1,4 +1,5 @@
 import { expect } from "@playwright/test";
+import { EXOMEM_SIGN_IN_EVENT_KEY } from "../../src/lib/exomem-hosted/hosted-browser";
 import { homeE2eEnvironment } from "./environment";
 import { createOwner, pool, signIn, test } from "./seed";
 
@@ -120,4 +121,40 @@ test("a lost receipt leaves the paste visible without a second write", async ({
   expect((await (await request.get(cellControl(owner.tenantId))).json()).pasteCalls).toEqual([
     text,
   ]);
+});
+
+test("Home drops the previous account’s pending paste when another tab signs in", async ({
+  page,
+  context,
+  request,
+}) => {
+  const owner = await createOwner();
+  const other = await createOwner();
+  await request.post(cellControl(owner.tenantId), { data: { dropPasteReceipt: true } });
+  await pool.query(
+    "UPDATE exomem_cloud_cells SET ready = false, observed_state = 'provisioning' WHERE cell_id = $1",
+    [other.cellId]
+  );
+  await signIn(context, owner);
+  await page.goto("/exomem/home");
+  await page.getByRole("button", { name: "Add…", exact: true }).click();
+  const text = "A draft from the previous browser account.";
+  await page.getByRole("textbox", { name: "Paste text" }).fill(text);
+  await page.getByRole("button", { name: "Save text" }).click();
+  await expect
+    .poll(async () => (await (await request.get(cellControl(owner.tenantId))).json()).pasteCalls)
+    .toEqual([text]);
+
+  const secondTab = await context.newPage();
+  await secondTab.goto("/exomem/privacy");
+  await signIn(context, other);
+  await secondTab.evaluate(
+    (key) => localStorage.setItem(key, String(Date.now())),
+    EXOMEM_SIGN_IN_EVENT_KEY
+  );
+  await expect(page.getByRole("button", { name: "Check again" })).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "Paste text" })).toHaveCount(0);
+  expect(
+    (await (await request.get(cellControl(other.tenantId))).json()).pasteCalls
+  ).toBeUndefined();
 });

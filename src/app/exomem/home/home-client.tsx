@@ -1,13 +1,17 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Button, ButtonLink } from "@/components/exomem/Button";
 import { Notice } from "@/components/exomem/Notice";
 import { StorageDialog } from "./home-storage";
 import { ImportDocuments } from "./home-import";
 import { HomePasteForm, useHomePaste } from "./home-paste";
 import { AccountEmailChange } from "./account-email-change";
-import { appPagePathHere, csrfCookie } from "@/lib/exomem-hosted/hosted-browser";
+import {
+  appPagePathHere,
+  csrfCookie,
+  EXOMEM_SIGN_IN_EVENT_KEY,
+} from "@/lib/exomem-hosted/hosted-browser";
 import { HOME_YOUR_DATA_ANCHOR } from "@/lib/exomem/home-anchors";
 import { usePaddlePricePreview } from "@/lib/paddle";
 import { PENDING_TRANSACTION_KEY } from "@/components/PaddleTransactionOpener";
@@ -84,6 +88,24 @@ import { SourceOffer } from "@/components/exomem/SourceOffer";
 
 /** Home reads activity, and the status poll, this often while the tab is visible. */
 const REFRESH_MS = 30_000;
+
+function subscribeToBrowserSession(notify: () => void) {
+  const onSignIn = (event: StorageEvent) => {
+    if (event.key === EXOMEM_SIGN_IN_EVENT_KEY) notify();
+  };
+  window.addEventListener("storage", onSignIn);
+  window.addEventListener("focus", notify);
+  document.addEventListener("visibilitychange", notify);
+  return () => {
+    window.removeEventListener("storage", onSignIn);
+    window.removeEventListener("focus", notify);
+    document.removeEventListener("visibilitychange", notify);
+  };
+}
+
+function noBrowserSession() {
+  return "";
+}
 /** A pending download link is asked for again this many times, this far apart. */
 const LINK_ATTEMPTS = 3;
 const LINK_RETRY_MS = 2_000;
@@ -168,9 +190,18 @@ export default function HomeClient({
   const [pageMessage, setPageMessage] = useState<string | null>(null);
   const [signingOut, setSigningOut] = useState(false);
   const [signedOut, setSignedOut] = useState(false);
+  const browserSession = useSyncExternalStore(
+    subscribeToBrowserSession,
+    csrfCookie,
+    noBrowserSession
+  );
   const pasteSession =
-    channelOn && !signedOut && account?.kind === "owner"
-      ? (accountSnapshot?.csrfToken ?? null)
+    channelOn &&
+    !signedOut &&
+    account?.kind === "owner" &&
+    browserSession &&
+    browserSession === accountSnapshot?.csrfToken
+      ? browserSession
       : null;
   const paste = useHomePaste(
     pasteSession,
@@ -224,8 +255,10 @@ export default function HomeClient({
 
   const refreshStatus = useCallback(async (): Promise<StatusRead | null> => {
     return statusFlight.current(async () => {
+      const requestedSession = csrfCookie();
       try {
         const next = await readStatus();
+        if (requestedSession !== csrfCookie()) return null;
         if (mounted.current) {
           lastStatusAt.current = Date.now();
           setLostAt(null);
@@ -234,6 +267,7 @@ export default function HomeClient({
         }
         return next;
       } catch (error) {
+        if (requestedSession !== csrfCookie()) return null;
         if (error instanceof SignedOutError) {
           goToSignIn();
           return null;
@@ -335,6 +369,19 @@ export default function HomeClient({
       else if (mounted.current) setActivityReadFailed(true);
     }
   }, [channelOn, goToSignIn]);
+
+  // Rebind account and status when a sign-in replaces this tab’s cookie.
+  useEffect(() => {
+    if (
+      !signedOut &&
+      browserSession &&
+      accountSnapshot &&
+      browserSession !== accountSnapshot.csrfToken
+    ) {
+      void refreshAccount();
+      void refreshStatus();
+    }
+  }, [accountSnapshot, browserSession, refreshAccount, refreshStatus, signedOut]);
 
   // Status: on load, then quickly while the cell changes state, else every 30 s.
   useEffect(() => {
