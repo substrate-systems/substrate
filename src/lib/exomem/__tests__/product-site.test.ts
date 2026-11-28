@@ -16,7 +16,7 @@ import {
 } from "../../exomem-hosted/public-origin";
 import nextConfig from "../../../../next.config";
 import { PRODUCT_APP_PAGES, PRODUCT_PUBLIC_PAGES } from "../product-pages";
-import { productPageUrl, productSiteRoutes } from "../product-site";
+import { appOriginOnHost, productPageUrl, productSiteRoutes } from "../product-site";
 
 const ON = { EVERMATTER_SITE_ORIGIN: "https://evermatter.ai" };
 // After the switch: sign-in and the OAuth issuer live on the product site.
@@ -107,6 +107,19 @@ function follow(
 }
 
 describe("product site routing", () => {
+  it("keeps the product issuer on a host with a trailing dot and the default port", () => {
+    const company = "https://substratesystems.io";
+    assert.equal(appOriginOnHost("EVERMATTER.AI.:443", company, ON), ON.EVERMATTER_SITE_ORIGIN);
+    assert.equal(appOriginOnHost("evermatter.ai:444", company, ON), company);
+  });
+
+  it("requires the configured port when an app origin uses a non-default port", () => {
+    const company = "https://substratesystems.io";
+    const env = { EVERMATTER_SITE_ORIGIN: "https://evermatter.ai:8443" };
+    assert.equal(appOriginOnHost("evermatter.ai.:8443", company, env), env.EVERMATTER_SITE_ORIGIN);
+    assert.equal(appOriginOnHost("evermatter.ai", company, env), company);
+  });
+
   it("adds no redirect or rewrite while the site is off", () => {
     assert.deepEqual(productSiteRoutes({}), { redirects: [], rewrites: [] });
     assert.equal(productPageUrl("/exomem/docs", {}), "https://substratesystems.io/exomem/docs");

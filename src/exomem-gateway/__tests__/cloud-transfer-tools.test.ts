@@ -300,10 +300,11 @@ describe("Cloud transfer tools in the gateway", () => {
         {},
         deps({ fetchControlPlane: web.fetchControlPlane })
       );
-      const download = structured(text).export.download;
+      const result = structured(text);
+      const download = result.export.download;
+      assert.equal(result.import.observed_state, "done");
       assert.equal(download.home_url, "https://product.example.test/home#your-data");
       assert.deepEqual(download.cli_argv.slice(-2), ["--api-base-url", PUBLIC_BASE]);
-      assert.equal(web.calls.length, 2);
       for (const call of web.calls) assert.equal(call.url.startsWith(`${PUBLIC_BASE}/`), true);
     } finally {
       if (savedSite === undefined) delete process.env.EVERMATTER_SITE_ORIGIN;

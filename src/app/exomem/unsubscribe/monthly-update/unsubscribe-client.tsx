@@ -90,7 +90,10 @@ export default function UnsubscribeClient() {
         />
       ) : state === "done" || state === "invalid" ? (
         <StepActions
-          primary={{ label: "Go to Home", onClick: () => router.push(appPagePathHere("/exomem/home")) }}
+          primary={{
+            label: "Go to Home",
+            onClick: () => router.push(appPagePathHere("/exomem/home")),
+          }}
         />
       ) : null}
     </JourneyPage>

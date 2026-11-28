@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import {
   HostedBrowserError,
+  appPagePathHere,
   postPrivateJson,
   settledCheckoutDestination,
 } from "@/lib/exomem-hosted/hosted-browser";
@@ -24,7 +25,7 @@ async function settleCheckout(transactionId: string): Promise<string | null> {
       const destination = settledCheckoutDestination(
         await postPrivateJson("/api/exomem/billing/checkout", { transactionId })
       );
-      if (destination) return destination;
+      if (destination) return appPagePathHere(destination);
     } catch (error) {
       // The checkout route refuses a transaction whose account already has its
       // provider customer, which is what the payment webhook records.

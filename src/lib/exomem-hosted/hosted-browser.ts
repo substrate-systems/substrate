@@ -1,3 +1,5 @@
+import { isProductRootPath } from "../exomem/product-pages";
+
 export type HostedErrorBody = {
   code: string;
   message: string;
@@ -123,9 +125,9 @@ export async function getPrivateJson(
  * site, at the root on the product site. For a history entry, which no redirect corrects.
  */
 export function appPagePathHere(routePath: string): string {
-  const { pathname } = window.location;
-  const prefixed = pathname === "/exomem" || pathname.startsWith("/exomem/");
-  return prefixed ? routePath : routePath.slice("/exomem".length) || "/";
+  return isProductRootPath(window.location.pathname)
+    ? routePath.slice("/exomem".length) || "/"
+    : routePath;
 }
 
 export function takeFragmentToken(): string | null {

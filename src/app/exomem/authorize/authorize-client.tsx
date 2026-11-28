@@ -158,7 +158,9 @@ function nothingChanged(answer: { status: number }): boolean {
 
 function consentPathOf(body: unknown): string | null {
   const path = (body as { consentPath?: unknown } | null)?.consentPath;
-  return typeof path === "string" && path.startsWith("/exomem/authorize") ? path : null;
+  return typeof path === "string" && path.startsWith("/exomem/authorize")
+    ? appPagePathHere(path)
+    : null;
 }
 
 export default function AuthorizeClient({

@@ -48,14 +48,26 @@ export function appOrigins(appOrigin: string, env: Env = process.env): string[] 
   return [...new Set(origins.filter((origin): origin is string => origin !== null))];
 }
 
-/** The app origin that `host` is, when it is one of appOrigins; `appOrigin` for any other host. */
+/** The app origin matching the request authority, with the configured app origin as fallback. */
 export function appOriginOnHost(
   host: string | null,
   appOrigin: string,
   env: Env = process.env
 ): string {
-  const name = host?.toLowerCase();
-  return appOrigins(appOrigin, env).find((origin) => new URL(origin).host === name) ?? appOrigin;
+  const authority = host?.toLowerCase();
+  if (!authority) return appOrigin;
+  return (
+    appOrigins(appOrigin, env).find((origin) => {
+      const { hostname, port, protocol } = new URL(origin);
+      const canonicalHost = hostname.endsWith(".") ? hostname.slice(0, -1) : hostname;
+      const effectivePort = port || (protocol === "https:" ? "443" : "80");
+      const matches = (name: string) =>
+        (!port && authority === name) || authority === `${name}:${effectivePort}`;
+      return (
+        matches(canonicalHost) || (!canonicalHost.startsWith("[") && matches(`${canonicalHost}.`))
+      );
+    }) ?? appOrigin
+  );
 }
 
 function isPublicPage(path: string): boolean {
