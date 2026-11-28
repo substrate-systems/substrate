@@ -10,7 +10,7 @@ const FSL = "FSL-1.1-ALv2";
 const AGPL = "AGPL-3.0-or-later";
 const SERVER_REPOSITORY = "https://github.com/substrate-systems/evermatter";
 // The plain statement of the FSL terms, kept with the code from the first FSL release on.
-const LICENCE_STATEMENT = `${SERVER_REPOSITORY}/blob/main/docs/licensing/licence-change.md`;
+export const SERVER_LICENCE_STATEMENT_URL = `${SERVER_REPOSITORY}/blob/main/docs/licensing/licence-change.md`;
 const CONTROL_PLANE = {
   label: `Substrate (${AGPL})`,
   href: "https://github.com/substrate-systems/substrate",
@@ -54,7 +54,7 @@ export function sourceOfferLinks(release: string | null | undefined) {
  */
 export function sourceOfferLicenceTerms(release: string | null | undefined) {
   if (serverLicence(release) === "agpl") return null;
-  return { label: `${FSL} terms`, href: LICENCE_STATEMENT } as const;
+  return { label: `${FSL} terms`, href: SERVER_LICENCE_STATEMENT_URL } as const;
 }
 
 /**
