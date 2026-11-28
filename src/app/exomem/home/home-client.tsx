@@ -371,17 +371,17 @@ export default function HomeClient({
   }, [channelOn, goToSignIn]);
 
   // Rebind account and status when a sign-in replaces this tab’s cookie.
+  const accountSession = accountSnapshot?.csrfToken;
   useEffect(() => {
-    if (
-      !signedOut &&
-      browserSession &&
-      accountSnapshot &&
-      browserSession !== accountSnapshot.csrfToken
-    ) {
-      void refreshAccount();
-      void refreshStatus();
-    }
-  }, [accountSnapshot, browserSession, refreshAccount, refreshStatus, signedOut]);
+    if (signedOut || !accountSession) return;
+    return subscribeToBrowserSession(() => {
+      const installed = csrfCookie();
+      if (installed && installed !== accountSession) {
+        void refreshAccount();
+        void refreshStatus();
+      }
+    });
+  }, [accountSession, refreshAccount, refreshStatus, signedOut]);
 
   // Status: on load, then quickly while the cell changes state, else every 30 s.
   useEffect(() => {
