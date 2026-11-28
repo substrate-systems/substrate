@@ -15,46 +15,65 @@ const INPUT_MESSAGES = {
 };
 const UNCONFIRMED = "Save unconfirmed. Keep a copy of this text.";
 
-export function useHomePaste(csrfToken: string, available: boolean) {
-  const [text, setText] = useState("");
-  const [pending, setPending] = useState(false);
-  const [message, setMessage] = useState<{
+type PasteDraft = {
+  session: string | null;
+  text: string;
+  pending: boolean;
+  message: {
     text: string;
     error?: boolean;
     warnings?: string[];
     warningCount?: number;
-  } | null>(null);
-  const saving = useRef(false);
+  } | null;
+};
+
+function emptyDraft(session: string | null): PasteDraft {
+  return { session, text: "", pending: false, message: null };
+}
+
+export function useHomePaste(session: string | null, available: boolean) {
+  const [held, setHeld] = useState(() => emptyDraft(session));
+  const draft = held.session === session ? held : emptyDraft(session);
+  if (held !== draft) setHeld(draft);
+  const saving = useRef(new Set<string>());
+  const { text, pending, message } = draft;
+
+  function update(change: Partial<Omit<PasteDraft, "session">>) {
+    setHeld((current) => (current.session === session ? { ...current, ...change } : current));
+  }
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!available || saving.current) return;
+    if (!session || !available || saving.current.has(session)) return;
     const issue = homePasteInputIssue(text);
     if (issue) {
-      setMessage({ text: INPUT_MESSAGES[issue], error: true });
+      update({ message: { text: INPUT_MESSAGES[issue], error: true } });
       return;
     }
-    saving.current = true;
-    setPending(true);
-    setMessage(null);
+    saving.current.add(session);
+    update({ pending: true, message: null });
     try {
       const value = await postPrivateJson("/api/exomem/cloud/home/paste", { text }, "POST", {
-        csrfToken,
+        csrfToken: session,
         signal: AbortSignal.timeout(8_000),
       });
       const result = HomePasteOutcome.safeParse(value);
       if (!result.success || result.data.state === "unknown") {
-        setMessage({ text: UNCONFIRMED, error: true });
+        update({ message: { text: UNCONFIRMED, error: true } });
       } else if (result.data.state === "unavailable") {
-        setMessage({ text: "Saving is unavailable. Check your vault status.", error: true });
+        update({
+          message: { text: "Saving is unavailable. Check your vault status.", error: true },
+        });
       } else {
         const saved = result.data.state === "saved" ? "Text saved." : "Text already saved.";
-        setMessage({
-          text: saved,
-          warnings: result.data.warnings,
-          warningCount: result.data.warningCount,
+        update({
+          text: "",
+          message: {
+            text: saved,
+            warnings: result.data.warnings,
+            warningCount: result.data.warningCount,
+          },
         });
-        setText("");
       }
     } catch (error) {
       const failure = error instanceof HostedBrowserError ? error : null;
@@ -66,22 +85,31 @@ export function useHomePaste(csrfToken: string, available: boolean) {
             : failure?.code === "HOME_PASTE_MARKUP_UNSUPPORTED"
               ? INPUT_MESSAGES.markup
               : UNCONFIRMED;
-      setMessage({ text, error: true });
+      update({ message: { text, error: true } });
     } finally {
-      saving.current = false;
-      setPending(false);
+      saving.current.delete(session);
+      update({ pending: false });
     }
   }
 
   function edit(value: string) {
-    setText(value);
-    setMessage(null);
+    update({ text: value, message: null });
   }
 
-  return { text, pending, message, save, edit, available };
+  return {
+    text,
+    pending,
+    message,
+    save,
+    edit,
+    available,
+    hasDraft: pending || Boolean(text) || Boolean(message),
+  };
 }
 
-export function HomePasteForm({ paste }: { paste: ReturnType<typeof useHomePaste> }) {
+export type HomePaste = ReturnType<typeof useHomePaste>;
+
+export function HomePasteForm({ paste }: { paste: HomePaste }) {
   return (
     <form className={styles.content} onSubmit={(event) => void paste.save(event)}>
       <TextArea

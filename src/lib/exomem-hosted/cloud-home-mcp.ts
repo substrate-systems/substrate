@@ -1063,7 +1063,9 @@ export async function handleCloudHomePasteRequest(
     if (!(await takeExomemRateLimit(EXOMEM_RATE_LIMITS.ownerHomePasteTenant, session.tenantId))) {
       throw exomemErrors.rateLimited();
     }
-    if (issue === "markup" || homePasteHasUnsupportedMarkup(parsed.data.text)) {
+    // The Source writer strips outer whitespace. Check and send the body it renders.
+    const text = parsed.data.text.trim();
+    if (issue === "markup" || homePasteHasUnsupportedMarkup(text)) {
       throw new ExomemHostedError({
         code: "HOME_PASTE_MARKUP_UNSUPPORTED",
         status: 400,
@@ -1078,7 +1080,7 @@ export async function handleCloudHomePasteRequest(
         arguments: {
           title: "Pasted text",
           source_kind: "pasted-text",
-          content: parsed.data.text,
+          content: text,
           detail: "full",
           // A fixed title does not need a same-day collision search.
           options: { slug: `paste-${randomUUID()}` },

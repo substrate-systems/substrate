@@ -63,7 +63,7 @@ import {
   type BrowserRoom,
 } from "./home-import-panels";
 import { carriesFiles, droppedItems, ImportPicker, SelectionSummary } from "./home-import-picker";
-import { HomePasteForm, useHomePaste } from "./home-paste";
+import { HomePasteForm, type HomePaste } from "./home-paste";
 import styles from "./home.module.css";
 import dialog from "./home-storage.module.css";
 
@@ -169,7 +169,7 @@ export function ImportDocuments({
   csrfToken,
   account,
   canStart,
-  canPaste = false,
+  paste,
   storage,
   onAccountLost,
 }: {
@@ -177,13 +177,12 @@ export function ImportDocuments({
   /** The account's stable key; its kept copies live in a folder of their own. */
   account: string;
   canStart: boolean;
-  canPaste?: boolean;
+  paste?: HomePaste;
   /** The vault's last disk reading from the status poll; advisory, because it can be stale. */
   storage: HomeStorage | null;
   onAccountLost: () => void;
 }) {
   const [open, setOpen] = useState(false);
-  const paste = useHomePaste(csrfToken, canPaste);
   const [checked, setChecked] = useState(false);
   const [operation, setOperation] = useState<CloudImport | null>(null);
   // When this page last heard about the import: "measured N minutes ago" is read against it.
@@ -767,19 +766,18 @@ export function ImportDocuments({
               : stagedId
                 ? filingRowText(filingRead)
                 : null;
-  const hasPasteDraft = paste.pending || Boolean(paste.text) || Boolean(paste.message);
-  const showPaste = canPaste || hasPasteDraft;
+  const showPaste = paste?.available || paste?.hasDraft;
   const addTitle = showPaste ? "Add to Evermatter" : "Add files";
   return (
     <>
-      {(canStart || hasPasteDraft || operation !== null || readMessage !== null) && (
+      {(canStart || paste?.hasDraft || operation !== null || readMessage !== null) && (
         <div className={styles.row}>
           <div className={styles.rowText}>
             <span className={styles.rowTitle}>{addTitle}</span>
             <span className={styles.rowBody}>
               {rowStatus ??
                 (canStart
-                  ? canPaste
+                  ? paste?.available
                     ? "Text, photos, files, folders or zips"
                     : "Photos, files, folders or zips"
                   : "Check status or finish cleanup.")}
@@ -1007,7 +1005,7 @@ export function ImportDocuments({
                 {readMessage}
               </p>
             )}
-            {showPaste && <HomePasteForm paste={paste} />}
+            {paste && showPaste && <HomePasteForm paste={paste} />}
             <Button variant="ghost" size="dialog" onClick={() => setOpen(false)}>
               Close
             </Button>

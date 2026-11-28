@@ -56,6 +56,8 @@ test("the paste route rejects another tenant, failed CSRF, links and oversized t
     { text: "https://example.test/reference" },
     { text: "See https://example.test/reference in this passage." },
     { text: "www.example.test/reference" },
+    { text: "    www.example.test/reference" },
+    { text: "    [reference](https&#58;//example.test/reference)" },
     { text: "[reference](https&#58;//example.test/reference)" },
     { text: '<a href="https&#58;//example.test/reference">a link</a>' },
     { text: "\uD800" },
@@ -107,6 +109,14 @@ test("a lost receipt leaves the paste visible without a second write", async ({
   });
   await expect(dialog.getByRole("textbox", { name: "Paste text" })).toHaveValue(text);
   await expect(dialog.getByRole("button", { name: "Save text" })).toBeDisabled();
+  await pool.query(
+    "UPDATE exomem_cloud_cells SET observed_state = 'provisioning' WHERE cell_id = $1",
+    [owner.cellId]
+  );
+  await page.clock.fastForward(31_000);
+  await expect(page.getByRole("button", { name: "Check again" })).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "Paste text" })).toHaveValue(text);
+  await expect(page.getByText("Save unconfirmed. Keep a copy of this text.")).toBeVisible();
   expect((await (await request.get(cellControl(owner.tenantId))).json()).pasteCalls).toEqual([
     text,
   ]);

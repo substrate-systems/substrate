@@ -17,7 +17,8 @@ export function homePasteInputIssue(
   ) {
     return "too_large";
   }
-  if (!text.isWellFormed() || text.includes("\0")) return "invalid";
+  // The writer accepts UTF-8 text. Only tab and line separators are useful control characters here.
+  if (!text.isWellFormed() || /\p{Cc}/u.test(text.replace(/[\t\n\r]/g, ""))) return "invalid";
   if (homePasteHasWebScheme(text)) return "markup";
   return null;
 }

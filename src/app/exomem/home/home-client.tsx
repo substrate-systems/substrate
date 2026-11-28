@@ -5,6 +5,7 @@ import { Button, ButtonLink } from "@/components/exomem/Button";
 import { Notice } from "@/components/exomem/Notice";
 import { StorageDialog } from "./home-storage";
 import { ImportDocuments } from "./home-import";
+import { HomePasteForm, useHomePaste } from "./home-paste";
 import { AccountEmailChange } from "./account-email-change";
 import { appPagePathHere, csrfCookie } from "@/lib/exomem-hosted/hosted-browser";
 import { HOME_YOUR_DATA_ANCHOR } from "@/lib/exomem/home-anchors";
@@ -167,6 +168,17 @@ export default function HomeClient({
   const [pageMessage, setPageMessage] = useState<string | null>(null);
   const [signingOut, setSigningOut] = useState(false);
   const [signedOut, setSignedOut] = useState(false);
+  const pasteSession =
+    channelOn && !signedOut && account?.kind === "owner"
+      ? (accountSnapshot?.csrfToken ?? null)
+      : null;
+  const paste = useHomePaste(
+    pasteSession,
+    pasteSession !== null &&
+      !signingOut &&
+      status?.importAvailable === true &&
+      status.lifecycle.state === "ready"
+  );
   const signOutResult = useRef<Promise<boolean> | null>(null);
   const goToSignIn = useCallback(async () => {
     // Wait for logout: late unauthorized reads redirect only when that logout failed.
@@ -664,6 +676,9 @@ export default function HomeClient({
           />
           {subscribe?.friendCard ? <PriceCard {...subscribe.friendCard} /> : null}
           {message}
+          {mode.kind === "preparing" && !signingOut && pasteSession && paste.hasDraft && (
+            <HomePasteForm paste={paste} />
+          )}
           {mode.kind === "subscribe" && (
             <div>
               <Button
@@ -938,11 +953,7 @@ export default function HomeClient({
                       csrfToken={accountSnapshot.csrfToken}
                       account={accountSnapshot.view.supportReference}
                       canStart={status?.importAvailable === true}
-                      canPaste={
-                        channelOn &&
-                        status?.importAvailable === true &&
-                        status.lifecycle.state === "ready"
-                      }
+                      paste={paste}
                       storage={status?.storage ?? null}
                       onAccountLost={goToSignIn}
                     />
