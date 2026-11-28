@@ -111,32 +111,15 @@ export function TextField({
 /** A labelled field for text with line breaks. */
 export function TextArea({
   label,
-  hint,
   ...input
-}: Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, "className" | "id"> & {
-  label: string;
-  hint?: string;
-}) {
+}: Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, "className" | "id"> & { label: string }) {
   const id = useId();
-  const hintId = hint ? `${id}-hint` : undefined;
   return (
     <div className={styles.field}>
       <label className={styles.label} htmlFor={id}>
         {label}
       </label>
-      <textarea
-        {...input}
-        id={id}
-        className={`${styles.input} ${styles.multiline}`}
-        aria-describedby={
-          [input["aria-describedby"], hintId].filter(Boolean).join(" ") || undefined
-        }
-      />
-      {hint && (
-        <span className={styles.line} id={hintId}>
-          {hint}
-        </span>
-      )}
+      <textarea {...input} id={id} className={`${styles.input} ${styles.multiline}`} />
     </div>
   );
 }

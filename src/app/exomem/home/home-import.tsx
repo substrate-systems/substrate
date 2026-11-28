@@ -183,7 +183,7 @@ export function ImportDocuments({
   onAccountLost: () => void;
 }) {
   const [open, setOpen] = useState(false);
-  const paste = useHomePaste(csrfToken);
+  const paste = useHomePaste(csrfToken, canPaste);
   const [checked, setChecked] = useState(false);
   const [operation, setOperation] = useState<CloudImport | null>(null);
   // When this page last heard about the import: "measured N minutes ago" is read against it.
@@ -767,10 +767,12 @@ export function ImportDocuments({
               : stagedId
                 ? filingRowText(filingRead)
                 : null;
-  const addTitle = canPaste ? "Add to Evermatter" : "Add files";
+  const hasPasteDraft = paste.pending || Boolean(paste.text) || Boolean(paste.message);
+  const showPaste = canPaste || hasPasteDraft;
+  const addTitle = showPaste ? "Add to Evermatter" : "Add files";
   return (
     <>
-      {(canStart || operation !== null || readMessage !== null) && (
+      {(canStart || hasPasteDraft || operation !== null || readMessage !== null) && (
         <div className={styles.row}>
           <div className={styles.rowText}>
             <span className={styles.rowTitle}>{addTitle}</span>
@@ -784,7 +786,7 @@ export function ImportDocuments({
             </span>
           </div>
           <Button size="account" onClick={() => setOpen(true)}>
-            {canStart ? (canPaste ? "Add…" : "Add files…") : "Status…"}
+            {canStart ? (showPaste ? "Add…" : "Add files…") : "Status…"}
           </Button>
         </div>
       )}
@@ -1005,7 +1007,7 @@ export function ImportDocuments({
                 {readMessage}
               </p>
             )}
-            {canPaste && <HomePasteForm paste={paste} />}
+            {showPaste && <HomePasteForm paste={paste} />}
             <Button variant="ghost" size="dialog" onClick={() => setOpen(false)}>
               Close
             </Button>

@@ -1,6 +1,6 @@
 import { expect } from "@playwright/test";
 import { homeE2eEnvironment } from "./environment";
-import { createOwner, signIn, test } from "./seed";
+import { createOwner, pool, signIn, test } from "./seed";
 
 const { baseUrl, controlUrl } = homeE2eEnvironment();
 const sourceRoute = "/api/exomem/cloud/home/paste";
@@ -35,6 +35,12 @@ test("Home saves pasted text on the signed-in owner's cell and confirms reuse", 
   const otherCell = await request.get(cellControl(other.tenantId));
   expect((await ownCell.json()).pasteCalls).toEqual([text, text]);
   expect((await otherCell.json()).pasteCalls).toBeUndefined();
+  const warning = "Removed a card number before saving.";
+  await request.post(cellControl(owner.tenantId), { data: { pasteWarnings: [warning] } });
+  await paste.fill("A new passage.");
+  await dialog.getByRole("button", { name: "Save text" }).click();
+  await dialog.getByText("Save warnings (1)", { exact: true }).click();
+  await expect(dialog.getByText(warning, { exact: true })).toBeVisible();
 });
 
 test("the paste route rejects another tenant, failed CSRF, links and oversized text before the cell", async ({
@@ -49,6 +55,10 @@ test("the paste route rejects another tenant, failed CSRF, links and oversized t
     { text: "A passage", tenant_id: other.tenantId },
     { text: "https://example.test/reference" },
     { text: "See https://example.test/reference in this passage." },
+    { text: "www.example.test/reference" },
+    { text: "[reference](https&#58;//example.test/reference)" },
+    { text: '<a href="https&#58;//example.test/reference">a link</a>' },
+    { text: "\uD800" },
     { text: "é".repeat(8193) },
   ]) {
     const response = await context.request.post(sourceRoute, { headers, data });
@@ -71,6 +81,7 @@ test("a lost receipt leaves the paste visible without a second write", async ({
 }) => {
   const owner = await createOwner();
   await request.post(cellControl(owner.tenantId), { data: { dropPasteReceipt: true } });
+  await page.clock.install();
   await signIn(context, owner);
   await page.goto("/exomem/home");
   const add = page.getByRole("button", { name: "Add…", exact: true });
@@ -79,12 +90,23 @@ test("a lost receipt leaves the paste visible without a second write", async ({
   const text = "A paste that reached the cell before its reply was lost.";
   await dialog.getByRole("textbox", { name: "Paste text" }).fill(text);
   await dialog.getByRole("button", { name: "Save text" }).click();
-  await dialog.getByRole("button", { name: "Close" }).click();
-  await add.click();
+  await expect
+    .poll(async () => (await (await request.get(cellControl(owner.tenantId))).json()).pasteCalls)
+    .toEqual([text]);
+  await pool.query(
+    "UPDATE exomem_cloud_cells SET ready = false, observed_state = 'failed' WHERE cell_id = $1",
+    [owner.cellId]
+  );
+  const status = page.waitForResponse(
+    (response) => new URL(response.url()).pathname === "/api/exomem/status"
+  );
+  await page.clock.fastForward(31_000);
+  expect((await (await status).json()).status.state).toBe("degraded");
   await expect(dialog.getByRole("alert").filter({ hasText: "Save unconfirmed" })).toBeVisible({
     timeout: 10_000,
   });
   await expect(dialog.getByRole("textbox", { name: "Paste text" })).toHaveValue(text);
+  await expect(dialog.getByRole("button", { name: "Save text" })).toBeDisabled();
   expect((await (await request.get(cellControl(owner.tenantId))).json()).pasteCalls).toEqual([
     text,
   ]);

@@ -45,6 +45,7 @@ export type FakeCellState = {
   };
   pasteCalls?: string[];
   dropPasteReceipt?: boolean;
+  pasteWarnings?: string[];
   viewerMap?: unknown;
   viewerSearch?: unknown;
   viewerNotes?: Record<string, unknown>;
@@ -123,6 +124,7 @@ export function startFakeCell(options: {
       return {
         answer: {
           id: "fixture-source",
+          warnings: state.pasteWarnings ?? [],
           ...(reused ? { capture_outcome: "reused" } : {}),
           diagnostics: {
             operational: {
@@ -132,7 +134,7 @@ export function startFakeCell(options: {
               state: reused ? "settled" : "committed",
               receipt_id: "fixture-receipt",
               path: "Knowledge Base/Sources/Pasted Text/fixture.md",
-              warnings_count: 0,
+              warnings_count: state.pasteWarnings?.length ?? 0,
             },
           },
         },

@@ -29,6 +29,7 @@ import {
 import {
   HOME_PASTE_MAX_BYTES,
   homePasteInputIssue,
+  HomePasteWarnings,
   type HomePasteOutcome,
 } from "../exomem/cloud-home-paste-contract";
 import { loadExomemCloudResource, type EnvironmentSource } from "./cloud-config";
@@ -39,6 +40,7 @@ import {
   selectWhatsNew,
   type WhatsNewRelease,
 } from "./cloud-home-whats-new";
+import { homePasteHasUnsupportedMarkup } from "./cloud-home-paste-markup";
 import { assertPrincipalOwnsCloudCell, CloudPrincipalHasNoCellError } from "./cloud-oauth";
 import { executeExomemSql, withExomemTransaction, type ExomemSql } from "./db";
 import { ExomemHostedError, exomemErrors, safeErrorResponse } from "./errors";
@@ -1007,6 +1009,7 @@ const PasteBody = z.strictObject({ text: z.string().max(HOME_PASTE_MAX_BYTES) })
 const PastedSourceReceipt = z.object({
   id: z.string().min(1).max(128),
   capture_outcome: z.literal("reused").optional(),
+  warnings: HomePasteWarnings.optional().catch(undefined),
   source_projection: z.unknown().optional(),
   diagnostics: z.object({
     operational: z.object({
@@ -1026,12 +1029,12 @@ function pasteOutcome(answer: CellAnswer): HomePasteOutcome {
   const receipt = PastedSourceReceipt.safeParse(answer.value);
   if (!receipt.success || receipt.data.source_projection !== undefined) return { state: "unknown" };
   const { state, mutated, warnings_count } = receipt.data.diagnostics.operational;
-  const warnings = warnings_count > 0;
+  const warningSummary = { warnings: receipt.data.warnings ?? [], warningCount: warnings_count };
   if (state === "committed" && mutated && receipt.data.capture_outcome === undefined) {
-    return { state: "saved", warnings };
+    return { state: "saved", ...warningSummary };
   }
   if (state === "settled" && !mutated && receipt.data.capture_outcome === "reused") {
-    return { state: "already_saved", warnings };
+    return { state: "already_saved", ...warningSummary };
   }
   return { state: "unknown" };
 }
@@ -1050,14 +1053,22 @@ export async function handleCloudHomePasteRequest(
     const parsed = PasteBody.safeParse(
       await readBoundedJsonRequest(request, HOME_PASTE_MAX_BYTES * 6 + 64)
     );
-    if (!parsed.success || homePasteInputIssue(parsed.data.text))
-      throw exomemErrors.invalidRequest();
+    if (!parsed.success) throw exomemErrors.invalidRequest();
+    const issue = homePasteInputIssue(parsed.data.text);
+    if (issue && issue !== "markup") throw exomemErrors.invalidRequest();
     const cell = await servingCell(session);
     if (cell.state !== "serving" || cell.desiredState !== "running") {
       return respond({ state: "unavailable" } satisfies HomePasteOutcome);
     }
     if (!(await takeExomemRateLimit(EXOMEM_RATE_LIMITS.ownerHomePasteTenant, session.tenantId))) {
       throw exomemErrors.rateLimited();
+    }
+    if (issue === "markup" || homePasteHasUnsupportedMarkup(parsed.data.text)) {
+      throw new ExomemHostedError({
+        code: "HOME_PASTE_MARKUP_UNSUPPORTED",
+        status: 400,
+        message: "this paste contains a web address or HTML",
+      });
     }
     const answer = await callHomeTool(
       session,
