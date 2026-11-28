@@ -81,6 +81,8 @@ describe("Cloud accepted resources", () => {
     const config = loadExomemCloudResource({ ...BASE, EXOMEM_CLOUD_MCP_URLS: `${NEW},${OLD}` });
     assert.equal(cloudResourceForHost(config, "old.example.test:443"), OLD);
     assert.equal(cloudResourceForHost(config, "OLD.example.test."), OLD);
+    assert.equal(cloudResourceForHost(config, "OLD.example.test.:0443"), OLD);
+    assert.equal(cloudResourceForHost(config, "old.example.test:444"), NEW);
     assert.equal(cloudResourceForHost(config, "unknown.example.test"), NEW);
   });
 });

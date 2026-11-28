@@ -14,7 +14,9 @@
 import {
   exomemPageUrl,
   parseExomemPublicBaseUrl,
+  parseHostAuthority,
   productSiteOrigin,
+  withoutDnsRootDot,
 } from "../exomem-hosted/public-origin";
 import { PRODUCT_APP_PAGES, PRODUCT_PUBLIC_PAGES } from "./product-pages";
 
@@ -48,14 +50,28 @@ export function appOrigins(appOrigin: string, env: Env = process.env): string[] 
   return [...new Set(origins.filter((origin): origin is string => origin !== null))];
 }
 
-/** The app origin that `host` is, when it is one of appOrigins; `appOrigin` for any other host. */
+/** The app origin matching the request authority, with the configured app origin as fallback. */
 export function appOriginOnHost(
   host: string | null,
   appOrigin: string,
   env: Env = process.env
 ): string {
-  const name = host?.toLowerCase();
-  return appOrigins(appOrigin, env).find((origin) => new URL(origin).host === name) ?? appOrigin;
+  if (!host) return appOrigin;
+  let alternate: string | undefined;
+  for (const origin of appOrigins(appOrigin, env)) {
+    const configured = new URL(origin);
+    const requested = parseHostAuthority(host, configured.protocol);
+    if (!requested) continue;
+    // A configured hostname takes precedence over another origin's DNS alias.
+    if (requested.host === configured.host) return origin;
+    if (
+      !alternate &&
+      requested.port === configured.port &&
+      withoutDnsRootDot(requested.hostname) === withoutDnsRootDot(configured.hostname)
+    )
+      alternate = origin;
+  }
+  return alternate ?? appOrigin;
 }
 
 function isPublicPage(path: string): boolean {

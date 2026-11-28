@@ -8,8 +8,10 @@ import {
   getPrivateJson,
   postPrivateJson,
   HostedBrowserError,
+  settledCheckoutDestination,
 } from "@/lib/exomem-hosted/hosted-browser";
 import { openInlineTransactionCheckout } from "@/lib/paddle";
+import { CHECKOUT_RETURN_PARAM } from "@/lib/paddle-transaction-id";
 import { CheckoutEventNames } from "@paddle/paddle-js";
 import { Button } from "./Button";
 import { FlowField } from "./FlowField";
@@ -38,6 +40,21 @@ function forgetReturnedTransaction(transactionId: string | undefined) {
   } catch {
     /* URL recovery still works when browser storage is unavailable. */
   }
+}
+
+function updateCheckoutReturnQuery(transactionId: string | null, action: "retain" | "clear") {
+  if (!transactionId) return;
+  const location = new URL(window.location.href);
+  const query = location.searchParams;
+  if ((query.get("_ptxn") ?? query.get(CHECKOUT_RETURN_PARAM)) !== transactionId) return;
+  query.delete("_ptxn");
+  if (action === "retain") query.set(CHECKOUT_RETURN_PARAM, transactionId);
+  else query.delete(CHECKOUT_RETURN_PARAM);
+  window.history.replaceState(
+    window.history.state,
+    "",
+    location.pathname + location.search + location.hash
+  );
 }
 
 function subscribeCompact(notify: () => void) {
@@ -150,13 +167,9 @@ export function CheckoutInline({
         if (!current || (expired && !settled)) return;
         if (returnedTransactionId) {
           forgetReturnedTransaction(returnedTransactionId);
-          const location = new URL(window.location.href);
-          location.searchParams.delete("_ptxn");
-          window.history.replaceState(
-            window.history.state,
-            "",
-            location.pathname + location.search + location.hash
-          );
+          // Keep the checkout recoverable on reload. The next page load
+          // must check the transaction against the signed-in owner again.
+          updateCheckoutReturnQuery(returnedTransactionId, "retain");
         }
         if (settled && returnedTransactionId) {
           window.clearTimeout(deadline);
@@ -244,7 +257,14 @@ export function CheckoutInline({
             ?.nextPaymentAt?.value;
           if (!current) return;
           if (typeof date === "string" && Number.isFinite(Date.parse(date))) setNextPayment(date);
-          setCheckout((state) => ({ ...state, phase: "ready_to_connect" }));
+          const consentPath = settled
+            ? settledCheckoutDestination(settled, { consentOnly: true })
+            : null;
+          setCheckout((state) => ({
+            ...state,
+            phase: "ready_to_connect",
+            consentPath: consentPath ?? undefined,
+          }));
           return;
         }
       } catch (error) {
@@ -601,7 +621,14 @@ export function CheckoutInline({
                         variant="primary"
                         size="page"
                         disabled={phase !== "ready_to_connect"}
-                        onClick={onReady}
+                        onClick={() => {
+                          if (checkout.consentPath)
+                            window.location.replace(appPagePathHere(checkout.consentPath));
+                          else {
+                            updateCheckoutReturnQuery(checkout.transactionId, "clear");
+                            onReady();
+                          }
+                        }}
                       >
                         Add it to your assistant →
                       </Button>

@@ -6,6 +6,7 @@
 import { createPrivateKey, type KeyObject } from "node:crypto";
 import { cloudResourceListProblem, listedCloudResources } from "./cloud-resource-list";
 import { loggedOccurrence } from "./logged-occurrence";
+import { parseHostAuthority, withoutDnsRootDot } from "./public-origin";
 
 export type EnvironmentSource = Record<string, string | undefined>;
 
@@ -139,9 +140,11 @@ export function cloudResourceForHost(
   config: Pick<ExomemCloudResource, "acceptedResources" | "mcpUrl" | "mcpPath">,
   host: string | null | undefined
 ): string {
-  // A Host header may carry the default port or a trailing dot; neither changes the host.
-  const name = host?.toLowerCase().replace(/:443$/, "").replace(/\.$/, "");
-  const candidate = name ? `https://${name}${config.mcpPath}` : null;
+  const authority = parseHostAuthority(host, "https:");
+  const candidate =
+    authority && !authority.port
+      ? `https://${withoutDnsRootDot(authority.hostname)}${config.mcpPath}`
+      : null;
   return candidate && config.acceptedResources.includes(candidate) ? candidate : config.mcpUrl;
 }
 
