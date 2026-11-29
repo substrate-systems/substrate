@@ -51,7 +51,7 @@ const softwareJsonLd = {
     url: siteConfig.url,
   },
   license: `${siteConfig.url}/terms`,
-  sameAs: ["https://github.com/Artexis10/endstate"],
+  sameAs: ["https://github.com/substrate-systems/endstate"],
   // `codeRepository` and `programmingLanguage` are SoftwareSourceCode properties, not
   // SoftwareApplication ones — emitting them on the app made the whole item invalid,
   // the same way a missing Article `image` did. The engine is the canonical artifact
@@ -61,7 +61,7 @@ const softwareJsonLd = {
     name: "Endstate provisioning engine",
     description:
       "Open-source Go CLI that performs app detection, installation, and settings backup and restore on Windows via winget.",
-    codeRepository: "https://github.com/Artexis10/endstate",
+    codeRepository: "https://github.com/substrate-systems/endstate",
     programmingLanguage: "Go",
     license: "https://www.apache.org/licenses/LICENSE-2.0",
   },
@@ -503,7 +503,7 @@ function Hero() {
             Download free
           </Link>
           <a
-            href="https://github.com/Artexis10/endstate"
+            href="https://github.com/substrate-systems/endstate"
             target="_blank"
             rel="noopener noreferrer"
             className="inline-flex items-center justify-center gap-2 px-7 py-3 rounded-lg font-semibold transition-all duration-200"
@@ -1683,7 +1683,7 @@ function Pricing() {
         >
           Read the{" "}
           <a
-            href="https://github.com/Artexis10/endstate/blob/main/PRINCIPLES.md"
+            href="https://github.com/substrate-systems/endstate/blob/main/PRINCIPLES.md"
             target="_blank"
             rel="noopener noreferrer"
             style={{

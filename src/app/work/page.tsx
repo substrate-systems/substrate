@@ -40,7 +40,7 @@ const workItems = [
       "Capture a Windows machine's apps and settings, then restore them on a fresh install. Local-first, with optional end-to-end encrypted backup. A shipped desktop product.",
     links: [
       { label: "Overview →", href: "/endstate", external: false },
-      { label: "Source ↗", href: "https://github.com/Artexis10/endstate", external: true },
+      { label: "Source ↗", href: "https://github.com/substrate-systems/endstate", external: true },
     ],
   },
   {

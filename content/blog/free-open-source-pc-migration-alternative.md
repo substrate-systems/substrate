@@ -51,7 +51,7 @@ Endstate takes the position that byte-copying installed programs is the wrong de
 3. Saves all of it to one portable file that you control — no account, no cloud dependency for this step.
 4. On your new machine, reinstalls each app fresh from its real installer and, if you opt in, restores your captured settings.
 
-The result on the new PC is a set of cleanly installed applications, not transplanted files hoping to run in a different context. It's local-first: scanning and saving happen entirely offline, the file is yours, and there's no telemetry and no mandatory account. The core engine is Apache 2.0 licensed and [on GitHub](https://github.com/Artexis10/endstate), so you can read exactly what it does before you run it — something none of the closed-source tools above let you do. The local product itself is free forever, on unlimited machines. The only paid piece is optional: Endstate Cloud, encrypted managed backup (€4/mo or €40/yr, if you want your snapshot stored somewhere other than a USB stick). Supporting the project with a one-time contribution is separate, voluntary, and unlocks nothing.
+The result on the new PC is a set of cleanly installed applications, not transplanted files hoping to run in a different context. It's local-first: scanning and saving happen entirely offline, the file is yours, and there's no telemetry and no mandatory account. The core engine is Apache 2.0 licensed and [on GitHub](https://github.com/substrate-systems/endstate), so you can read exactly what it does before you run it — something none of the closed-source tools above let you do. The local product itself is free forever, on unlimited machines. The only paid piece is optional: Endstate Cloud, encrypted managed backup (€4/mo or €40/yr, if you want your snapshot stored somewhere other than a USB stick). Supporting the project with a one-time contribution is separate, voluntary, and unlocks nothing.
 
 The honest tradeoff: if you have that one piece of software with no clean installer left anywhere, Endstate can't resurrect it — a byte-copy tool might. For the other 95% of a typical setup, reinstall-plus-settings-restore is safer, produces a cleaner machine, and costs nothing.
 
@@ -70,7 +70,7 @@ The honest tradeoff: if you have that one piece of software with no clean instal
 
 Endstate is a free, open-source PC migration tool if what you need is: get everything you had onto a fresh Windows install, cleanly, without paying for closed-source software that touches your entire filesystem. If you're specifically trying to resurrect one piece of legacy software with no installer left, a byte-copy tool like PCmover or Zinstall is the more direct match for that narrow job — you should use the right tool for that case.
 
-You can read the engine's source on [GitHub](https://github.com/Artexis10/endstate), check the [product page](https://substratesystems.io/endstate) for the full feature list, or go straight to [the download](https://substratesystems.io/download) and set up a new Windows PC in the time it takes to make coffee.
+You can read the engine's source on [GitHub](https://github.com/substrate-systems/endstate), check the [product page](https://substratesystems.io/endstate) for the full feature list, or go straight to [the download](https://substratesystems.io/download) and set up a new Windows PC in the time it takes to make coffee.
 
 ## FAQ
 
@@ -90,4 +90,4 @@ That's the one case where byte-copy tools have a real edge — they can move sof
 No. The local product runs without an account and without telemetry. The only feature that touches a server is the optional, encrypted Endstate Cloud, and that's opt-in.
 
 **Is Endstate really open source?**
-The provisioning engine is Apache 2.0 licensed and [on GitHub](https://github.com/Artexis10/endstate). The paid hosted-backup infrastructure is separate from the local engine, but the core tool that scans, saves, and restores your machine is inspectable code, not a closed binary.
+The provisioning engine is Apache 2.0 licensed and [on GitHub](https://github.com/substrate-systems/endstate). The paid hosted-backup infrastructure is separate from the local engine, but the core tool that scans, saves, and restores your machine is inspectable code, not a closed binary.

@@ -94,7 +94,7 @@ export function EndstateFooter() {
         <p style={{ fontSize: "0.8rem", color: c.textMuted }}>
           Open source on{" "}
           <a
-            href="https://github.com/Artexis10/endstate"
+            href="https://github.com/substrate-systems/endstate"
             target="_blank"
             rel="noopener noreferrer"
             className="transition-colors duration-200"
@@ -143,7 +143,7 @@ export function EndstateFooter() {
             Sponsor an integration
           </Link>
           <a
-            href="https://github.com/Artexis10/endstate/blob/main/PRINCIPLES.md"
+            href="https://github.com/substrate-systems/endstate/blob/main/PRINCIPLES.md"
             target="_blank"
             rel="noopener noreferrer"
             className="transition-colors duration-200"
