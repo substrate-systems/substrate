@@ -27,7 +27,7 @@ async function countUpdateCheck(outcome: "served" | "unavailable"): Promise<void
 }
 
 const UPSTREAM_URL =
-  "https://github.com/Artexis10/endstate-gui/releases/latest/download/latest.json";
+  "https://github.com/substrate-systems/endstate-gui/releases/latest/download/latest.json";
 
 const CACHE_CONTROL = "public, s-maxage=300, stale-while-revalidate=60";
 

@@ -13,9 +13,9 @@ import { afterEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 
 const LATEST =
-  'https://api.github.com/repos/Artexis10/endstate-gui/releases/latest';
+  'https://api.github.com/repos/substrate-systems/endstate-gui/releases/latest';
 const LIST =
-  'https://api.github.com/repos/Artexis10/endstate-gui/releases?per_page=20';
+  'https://api.github.com/repos/substrate-systems/endstate-gui/releases?per_page=20';
 
 const originalFetch = globalThis.fetch;
 

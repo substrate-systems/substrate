@@ -4,7 +4,7 @@ This is a positioning change to a live storefront that already takes money. Two
 constraints shape every decision below.
 
 **The Endstate Principles are load-bearing.** They are public commitments
-(`github.com/Artexis10/endstate/blob/main/PRINCIPLES.md`) that can be
+(`github.com/substrate-systems/endstate/blob/main/PRINCIPLES.md`) that can be
 strengthened but never weakened. Principle 1 says the local product is free and
 never reduced; principle 3 says a subscription gates managed services and
 nothing else. New copy therefore cannot describe anything as "unlocked" by
