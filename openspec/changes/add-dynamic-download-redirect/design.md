@@ -43,7 +43,7 @@ That directive was irrelevant for a pure same-origin redirect but would fight ou
 ## Migration Plan
 
 1. Merge change; Vercel auto-deploys.
-2. `curl -I https://substratesystems.io/api/download` → expect 302 to `github.com/Artexis10/endstate-gui/releases/download/gui-v*/Endstate_*_x64-setup.exe`.
+2. `curl -I https://substratesystems.io/api/download` → expect 302 to `github.com/substrate-systems/endstate-gui/releases/download/gui-v*/Endstate_*_x64-setup.exe`.
 3. `curl -I https://substratesystems.io/api/download?format=msi` → expect 302 to the matching `.msi`.
 4. Rollback: revert the route file. The pre-change behavior (404 because `public/downloads/` is empty) returns — still broken, but no worse than today.
 5. Post-deploy archive OpenSpec change.

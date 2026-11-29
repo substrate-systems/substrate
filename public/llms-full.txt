@@ -25,8 +25,8 @@ Endstate is a free, open-source desktop app for Windows that captures your insta
 
 - The local product is free forever, on any number of machines, with no account and no telemetry.
 - Uses winget for app installation.
-- Provisioning engine is an open-source Go CLI (Apache 2.0): https://github.com/Artexis10/endstate
-- Desktop GUI built with Tauri (React + Rust), also open source: https://github.com/Artexis10/endstate-gui
+- Provisioning engine is an open-source Go CLI (Apache 2.0): https://github.com/substrate-systems/endstate
+- Desktop GUI built with Tauri (React + Rust), also open source: https://github.com/substrate-systems/endstate-gui
 - Download: https://substratesystems.io/download
 
 ### How It Works
@@ -239,8 +239,8 @@ Endstate already reinstalls applications through WinGet and Chocolatey. Integrat
 - Endstate supported apps: https://substratesystems.io/endstate/apps
 - Support Endstate: https://substratesystems.io/endstate/supporters
 - Sponsor an integration: https://substratesystems.io/endstate/sponsor-an-integration
-- Endstate engine (GitHub): https://github.com/Artexis10/endstate
-- Endstate GUI (GitHub): https://github.com/Artexis10/endstate-gui
+- Endstate engine (GitHub): https://github.com/substrate-systems/endstate
+- Endstate GUI (GitHub): https://github.com/substrate-systems/endstate-gui
 - Evermatter product page: https://substratesystems.io/exomem
 - Evermatter (GitHub): https://github.com/substrate-systems/evermatter
 - Evermatter (PyPI): https://pypi.org/project/exomem/

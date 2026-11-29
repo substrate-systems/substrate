@@ -18,8 +18,8 @@ sites LLMs already trust are the real lever.**
   free without either.
 - Site: https://substratesystems.io/endstate
 - Download: https://substratesystems.io/download
-- Engine repo: https://github.com/Artexis10/endstate
-- GUI repo: https://github.com/Artexis10/endstate-gui
+- Engine repo: https://github.com/substrate-systems/endstate
+- GUI repo: https://github.com/substrate-systems/endstate-gui
 - Founder: Hugo Ander Kivi · GitHub: [@Artexis10](https://github.com/Artexis10)
 - Sister product: Exomem (MCP memory for AI agents) — https://substratesystems.io/exomem ·
   https://github.com/Artexis10/exomem (mention only in MCP/AI-tool contexts)
@@ -118,8 +118,8 @@ Honest limitations right now:
 - Settings restore covers common app/system settings, not every app's full config.
 - Windows only. Not a disk-image / full-system backup — by design it's a clean rebuild, not a clone.
 
-Engine: https://github.com/Artexis10/endstate
-GUI: https://github.com/Artexis10/endstate-gui
+Engine: https://github.com/substrate-systems/endstate
+GUI: https://github.com/substrate-systems/endstate-gui
 Download: https://substratesystems.io/download
 
 Would love feedback on the approach (clean reinstall vs. byte-copy) and on which app/setting
@@ -229,8 +229,8 @@ and restores settings in a few minutes.
 - Local-first: no account, no telemetry, the file stays on your disk
 - Engine is open source, Apache 2.0
 
-Engine: https://github.com/Artexis10/endstate
-GUI: https://github.com/Artexis10/endstate-gui
+Engine: https://github.com/substrate-systems/endstate
+GUI: https://github.com/substrate-systems/endstate-gui
 Download: https://substratesystems.io/download
 
 It's early and I'm the only dev, so I'd really value feedback — especially on which apps/settings
@@ -292,7 +292,7 @@ There's optional Endstate Cloud managed infrastructure if you want off-site encr
 history, but it's entirely optional and the tool is fully functional without it. The protocol is
 open for compatible self-hosted backends; engine is open source (Apache 2.0).
 
-Repo: https://github.com/Artexis10/endstate
+Repo: https://github.com/substrate-systems/endstate
 Download: https://substratesystems.io/download
 
 Curious what would make a compatible self-hosted backend most useful. Feedback welcome.
@@ -413,7 +413,7 @@ rejects low-effort PRs, so make it clean.) Likely section: **Backup** or **Utili
 ```
 Adds Endstate to the Backup section. It's a free, open-source (Apache 2.0) Windows app that saves
 your installed apps (via winget) and settings to one portable file and restores them on a fresh
-install. Local-first, no account, no telemetry. Repo: https://github.com/Artexis10/endstate
+install. Local-first, no account, no telemetry. Repo: https://github.com/substrate-systems/endstate
 Placed alphabetically and matched the existing entry format.
 ```
 
