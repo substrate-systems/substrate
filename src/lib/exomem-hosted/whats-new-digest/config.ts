@@ -28,10 +28,8 @@ export type WhatsNewDigestConfig = {
    */
   providerId: string | null;
   /**
-   * The first month the daily route builds, `YYYY-MM` (D1): the month before
-   * the one in which Evermatter's notes-file change ships, which attaches the
-   * file to every release published since the start of the previous UTC month.
-   * Unset, or not a month, builds nothing.
+   * The first month the daily route builds, `YYYY-MM` (D1). A month whose
+   * release lacks its notes file waits. Unset, or not a month, builds nothing.
    */
   firstMonth: string | null;
   /** The setting is present but is not a `YYYY-MM` month: it builds nothing, and the page says so. */
