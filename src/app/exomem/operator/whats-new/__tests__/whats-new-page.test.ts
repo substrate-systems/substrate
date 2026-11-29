@@ -137,6 +137,8 @@ describe("the page's setup", () => {
       firstMonthMalformed: false,
       githubConfigured: true,
       modelConfigured: true,
+      modelKeyConfigured: true,
+      model: { modelId: "test-model", promptVersion: "test-prompt" },
       unsubscribeKeys: { current: "ok", previous: "unset" },
       ...overrides,
     } as DigestOverview);
@@ -150,5 +152,15 @@ describe("the page's setup", () => {
       firstMonth(setup({ firstMonth: "2026-11" })),
     ];
     assert.equal(new Set(values).size, 3);
+  });
+
+  it("names the missing model, not the key, when only the model is unset", () => {
+    const figures = setup({
+      modelConfigured: false,
+      model: { modelId: null, promptVersion: "test-prompt" },
+    });
+    const value = (label: string) => figures.find((figure) => figure.label === label)?.value;
+    assert.equal(value("Model key"), "Set");
+    assert.equal(value("Model"), "Not set, months wait");
   });
 });
