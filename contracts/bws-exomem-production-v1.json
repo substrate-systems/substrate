@@ -30,6 +30,13 @@
       "expected_key": "SUBSTRATE_NEXT_PUBLIC_EXOMEM_TURNSTILE_SITE_KEY",
       "env": "NEXT_PUBLIC_EXOMEM_TURNSTILE_SITE_KEY",
       "format": "opaque-line"
+    },
+    "whats-new-github-releases": {
+      "project_id": "69843186-5161-40a2-951f-b487011122ce",
+      "secret_id": "af5e9b96-7087-41d7-8fd5-b51100cb878d",
+      "expected_key": "SUBSTRATE_WHATS_NEW_GITHUB_RELEASES_TOKEN",
+      "env": "EXOMEM_WHATS_NEW_GITHUB_TOKEN",
+      "format": "opaque-line"
     }
   }
 }
