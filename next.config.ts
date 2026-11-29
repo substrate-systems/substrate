@@ -70,6 +70,9 @@ const nextConfig: NextConfig = {
       // The operator page in its route form and in the root form the product site serves it at.
       { source: "/exomem/operator", headers: privateHeaders },
       { source: "/operator", headers: privateHeaders },
+      // Its subpages, such as the monthly update's approval page. `:path+` needs a segment, so no path matches twice.
+      { source: "/exomem/operator/:path+", headers: privateHeaders },
+      { source: "/operator/:path+", headers: privateHeaders },
       { source: "/api/exomem/admin/:path*", headers: privateHeaders },
     ];
   },

@@ -2,11 +2,11 @@
 
 - [x] 0.1 The operator approves this proposal and decides the setting's default (`design.md`, Decided).
 - [ ] 0.2 A Claude Design artifact holds the digest email, in the Evermatter email design, light and dark. It gates the first send (4.1), not the build.
-- [ ] 0.3 Brevo's plan covers about 10,000 extra emails a month at the load target.
+- [ ] 0.3 Brevo's plan covers about 10,000 extra emails a month at the load target. It gates growth past the plan's monthly allowance, not the first send (4.1), which reaches a few owners.
 
 ## 1. Notes source
 
-- [ ] 1.1 Evermatter (its own OpenSpec change): every release attaches `release-notes.json` with only its own notes, with an empty `releases` list when it has none, as a required release step; its GitHub release page starts with a "What's new" section, written once per release.
+- [x] 1.1 Evermatter (its own OpenSpec change): every release attaches `release-notes.json` with only its own notes, with an empty `releases` list when it has none, in its own release job that no other release step waits on; its GitHub release page starts with a "What's new" section, written once per release.
 - [x] 1.2 The daily route lists the month's releases with a read-only GitHub token, fetches and validates each release's notes with a timeout, keeps each fetched file with the month's record, and waits while any release's notes are missing.
 
 ## 2. Selection

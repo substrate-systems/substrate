@@ -287,9 +287,9 @@ describe("product site routing", () => {
     assert.equal(appPagePathOn(null, "/exomem/sign-in", SWITCHED), "/exomem/sign-in");
   });
 
-  it("keeps the operator page out of caches and search in both its forms", async () => {
+  it("keeps the operator pages out of caches and search in both their forms", async () => {
     const rules = await nextConfig.headers!();
-    for (const path of ["/exomem/operator", "/operator"]) {
+    for (const path of ["/exomem/operator", "/operator", "/exomem/operator/whats-new", "/operator/whats-new"]) {
       const sent = rules
         .filter((rule) => getPathMatch(rule.source, { strict: true })(path))
         .flatMap((rule) => rule.headers);
