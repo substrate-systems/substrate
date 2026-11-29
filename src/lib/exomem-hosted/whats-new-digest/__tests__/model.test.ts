@@ -51,6 +51,12 @@ describe("the monthly ranking call", () => {
     });
   });
 
+  it("records the provider that served the answer, so a measurement on one provider does not cover another", async () => {
+    model.answers.push({ picks: at(0, 1, 2), provider: "Provider A" });
+    const outcome = await rank();
+    assert.equal(outcome.kind === "ranked" && outcome.modelReported, "test-model via Provider A");
+  });
+
   it("keeps the first six of a longer ranked list", async () => {
     model.answers.push({ picks: at(7, 6, 5, 4, 3, 2, 1, 0) });
     const outcome = await rank();

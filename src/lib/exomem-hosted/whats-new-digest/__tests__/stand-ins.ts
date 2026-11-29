@@ -157,6 +157,7 @@ type ModelAnswer =
   | {
       picks: Array<{ version: string; position: number }>;
       model?: string;
+      provider?: string;
       finishReason?: string;
       refusal?: string;
     }
@@ -198,6 +199,7 @@ export async function startModel(): Promise<ModelStandIn> {
         id: "gen-standin",
         object: "chat.completion",
         model: answer.model ?? requests.at(-1)?.json.model ?? "unknown",
+        ...(answer.provider ? { provider: answer.provider } : {}),
         choices: [
           {
             index: 0,

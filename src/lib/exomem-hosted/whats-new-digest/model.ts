@@ -57,7 +57,8 @@ const RESPONSE_SCHEMA = {
 export type RankingOutcome =
   /**
    * `picks` is the model's ranked answer: none, or 3 to 6 notes. `modelId` is the
-   * name configuration asked for; `modelReported` is the model the API says answered.
+   * name configuration asked for; `modelReported` is the model the API says answered, with the provider that
+   * served it when the API names one, because one OpenRouter model can be served by providers that differ.
    */
   | {
       kind: "ranked";
@@ -170,6 +171,7 @@ function readAnswer(
 ): { picks: NoteId[]; modelReported: string } {
   const response = body as {
     model?: unknown;
+    provider?: unknown;
     choices?: Array<{
       finish_reason?: unknown;
       message?: { content?: unknown; refusal?: unknown } | null;
@@ -198,7 +200,8 @@ function readAnswer(
   const ranked = capPicks(ids);
   // An identifier that names no note of the month, or names one twice, is a bad answer, not "none".
   if (!resolveSelection(notes, ranked)) throw new AttemptFailed(true);
-  return { picks: applyBar(ranked), modelReported: response.model };
+  const served = typeof response.provider === "string" && response.provider !== "" ? ` via ${response.provider}` : "";
+  return { picks: applyBar(ranked), modelReported: `${response.model}${served}` };
 }
 
 async function attempt(
