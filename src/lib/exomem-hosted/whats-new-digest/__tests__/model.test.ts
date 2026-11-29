@@ -31,8 +31,13 @@ describe("the monthly ranking call", () => {
     openrouterApiKey: "test-key",
     modelId: "test-model",
   });
-  const rank = (overrides: { openrouterApiKey?: string | null; modelId?: string | null } = {}) =>
-    rankMonthNotes(notes, { ...config(), ...overrides }, { retryDelayMs: 0 });
+  const rank = (
+    overrides: {
+      openrouterApiKey?: string | null;
+      modelId?: string | null;
+      providerId?: string | null;
+    } = {}
+  ) => rankMonthNotes(notes, { ...config(), ...overrides }, { retryDelayMs: 0 });
 
   before(async () => {
     model = await startModel();
@@ -82,6 +87,17 @@ describe("the monthly ranking call", () => {
     assert.equal(request!.headers.authorization, "Bearer test-key");
     assert.equal(request!.json.model, "test-model");
     assert.deepEqual(request!.json.provider, { require_parameters: true });
+  });
+
+  it("keeps every call on the configured provider, with no fallback", async () => {
+    model.requests.length = 0;
+    model.answers.push({ picks: at(0, 1, 2) });
+    await rank({ providerId: "Provider A" });
+    assert.deepEqual(model.requests[0]!.json.provider, {
+      require_parameters: true,
+      order: ["Provider A"],
+      allow_fallbacks: false,
+    });
   });
 
   it("leaves the month waiting, after one retry, when an answer is cut off", async () => {

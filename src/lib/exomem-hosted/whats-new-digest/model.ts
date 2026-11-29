@@ -94,7 +94,7 @@ function applyBar(ranked: NoteId[]): NoteId[] {
 }
 
 /** The request body; `promptVersionOf` hashes its shape, so a change to it is a new prompt identity. */
-function requestBody(modelId: string, userContent: string) {
+function requestBody(modelId: string, userContent: string, providerId: string | null) {
   return {
     model: modelId,
     max_tokens: MAX_RESPONSE_TOKENS,
@@ -106,7 +106,10 @@ function requestBody(modelId: string, userContent: string) {
       type: "json_schema",
       json_schema: { name: "whats_new_picks", strict: true, schema: RESPONSE_SCHEMA },
     },
-    provider: { require_parameters: true },
+    provider:
+      providerId === null
+        ? { require_parameters: true }
+        : { require_parameters: true, order: [providerId], allow_fallbacks: false },
   };
 }
 
@@ -129,7 +132,7 @@ export function promptIdentityParts() {
     schema: RESPONSE_SCHEMA,
     noteLines,
     // The model id is configuration, not identity: the measurement records it beside the hash.
-    request: { path: CHAT_PATH, body: requestBody("", "") },
+    request: { path: CHAT_PATH, body: requestBody("", "", null) },
     maxTokens: MAX_RESPONSE_TOKENS,
     answerRules: [
       applyBar(capPicks(sampleIds(MAX_PICKS + 2))),
@@ -200,7 +203,10 @@ function readAnswer(
   const ranked = capPicks(ids);
   // An identifier that names no note of the month, or names one twice, is a bad answer, not "none".
   if (!resolveSelection(notes, ranked)) throw new AttemptFailed(true);
-  const served = typeof response.provider === "string" && response.provider !== "" ? ` via ${response.provider}` : "";
+  const served =
+    typeof response.provider === "string" && response.provider !== ""
+      ? ` via ${response.provider}`
+      : "";
   return { picks: applyBar(ranked), modelReported: `${response.model}${served}` };
 }
 
@@ -226,7 +232,7 @@ async function attempt(
           Authorization: `Bearer ${apiKey}`,
           "Content-Type": "application/json",
         },
-        body: JSON.stringify(requestBody(modelId, notesPrompt(notes))),
+        body: JSON.stringify(requestBody(modelId, notesPrompt(notes), config.providerId)),
         signal: AbortSignal.timeout(timeout),
       }
     );

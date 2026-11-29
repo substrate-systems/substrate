@@ -23,6 +23,11 @@ export type WhatsNewDigestConfig = {
   /** An OpenRouter model id, set only in configuration; unset leaves a month waiting like a missing key. */
   modelId: string | null;
   /**
+   * An optional OpenRouter provider name that serves every call, with no fallback. Set it to keep the measured
+   * identity on one provider; unset lets OpenRouter route among the providers that honour the schema.
+   */
+  providerId: string | null;
+  /**
    * The first month the daily route builds, `YYYY-MM` (D1): the month before
    * the one in which Evermatter's notes-file change ships, which attaches the
    * file to every release published since the start of the previous UTC month.
@@ -65,6 +70,7 @@ export function whatsNewDigestConfig(
       present(env.EXOMEM_WHATS_NEW_OPENROUTER_BASE_URL) ?? "https://openrouter.ai/api/v1",
     openrouterApiKey: present(env.EXOMEM_WHATS_NEW_OPENROUTER_API_KEY),
     modelId: present(env.EXOMEM_WHATS_NEW_MODEL),
+    providerId: present(env.EXOMEM_WHATS_NEW_PROVIDER),
     firstMonth: parseMonthName(firstMonthSetting),
     firstMonthMalformed: firstMonthSetting !== null && parseMonthName(firstMonthSetting) === null,
     unsubscribeKey: present(env.EXOMEM_WHATS_NEW_UNSUBSCRIBE_KEY),

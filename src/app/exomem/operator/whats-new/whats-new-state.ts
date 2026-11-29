@@ -130,7 +130,8 @@ export function setupFigures(overview: DigestOverview): Figure[] {
       label: "GitHub token",
       value: overview.githubConfigured ? "Set" : "Not set, months wait",
     },
-    { label: "Model key", value: overview.modelConfigured ? "Set" : "Not set, months wait" },
+    { label: "Model key", value: overview.modelKeyConfigured ? "Set" : "Not set, months wait" },
+    { label: "Model", value: overview.model.modelId ?? "Not set, months wait" },
     {
       label: "Unsubscribe key",
       value: unsubscribeKeys.current === "ok" ? "Set" : "Not set or malformed, nothing is queued",

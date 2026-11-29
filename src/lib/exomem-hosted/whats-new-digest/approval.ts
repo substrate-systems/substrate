@@ -101,6 +101,8 @@ export type DigestOverview = {
   months: MonthSummary[];
   /** The key and model are configured now; a month waits in "model not configured" while they are not. */
   modelConfigured: boolean;
+  /** The model key alone is configured now, so the page can say which of the two is missing. */
+  modelKeyConfigured: boolean;
   /** The GitHub token is configured now; a month waits in "GitHub token not configured" while it is not. */
   githubConfigured: boolean;
   /** The first month the daily route builds (`YYYY-MM`); `null` while unset or malformed, and then it builds nothing. */
@@ -150,6 +152,7 @@ export async function describeOverview(): Promise<DigestOverview> {
       sendAfter: month.sendAfter?.toISOString() ?? null,
     })),
     modelConfigured: modelConfigured(config),
+    modelKeyConfigured: config.openrouterApiKey !== null,
     githubConfigured: config.githubToken !== null,
     firstMonth: config.firstMonth,
     firstMonthMalformed: config.firstMonthMalformed,
