@@ -1495,14 +1495,19 @@ outbox sends each digest after every other queued email.
 
 Before the first month sends:
 
-1. Set `EXOMEM_WHATS_NEW_FIRST_MONTH` to the month before the one in which
-   Evermatter's notes-file change ships. That change attaches the file to every
-   release published since the start of the previous UTC month, so it heals the
-   older releases of that month. The change is still in review in Evermatter; a
-   month that is built before it ships waits and names the releases without a file.
-2. Set `EXOMEM_WHATS_NEW_GITHUB_TOKEN`.
-3. Set `EXOMEM_WHATS_NEW_UNSUBSCRIBE_KEY`.
-4. Open `/exomem/operator/whats-new` and check that its Setup rows name no
+1. Set `EXOMEM_WHATS_NEW_FIRST_MONTH` to a month whose every release carries its
+   notes file. Evermatter attaches the file to each release, and its release runs
+   heal every release published since the start of the previous UTC month, so any
+   month from November 2026 qualifies. A month whose release lacks the file waits
+   and names that release.
+2. Set `EXOMEM_WHATS_NEW_GITHUB_TOKEN` from the `whats-new-github-releases`
+   binding in `contracts/bws-exomem-production-v1.json`. Give a fine-grained
+   token no repository permissions; it then reads only public data.
+3. Set `EXOMEM_WHATS_NEW_OPENROUTER_API_KEY` from the `whats-new-openrouter`
+   binding, and `EXOMEM_WHATS_NEW_MODEL` to a low-cost, non-reasoning model.
+   Optionally set `EXOMEM_WHATS_NEW_PROVIDER`.
+4. Set `EXOMEM_WHATS_NEW_UNSUBSCRIBE_KEY`.
+5. Open `/exomem/operator/whats-new` and check that its Setup rows name no
    setting as not set or malformed.
 
 To rotate the unsubscribe key:
