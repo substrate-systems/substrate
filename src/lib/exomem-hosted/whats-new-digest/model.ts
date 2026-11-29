@@ -1,13 +1,14 @@
 /**
- * The monthly ranking: one Anthropic Messages API call with a structured-output
- * schema (`send-monthly-whats-new-digest`, D2). Substrate's first model call.
+ * The monthly ranking: one OpenRouter chat-completions call with a
+ * structured-output schema (`send-monthly-whats-new-digest`, D2). Substrate's
+ * first model call. The model id comes only from configuration.
  *
- * Plain `fetch`, not the SDK: one call a month needs a URL, three headers and
+ * Plain `fetch`, not the SDK: one call a month needs a URL, two headers and
  * a body, the stand-in server of the tests speaks the same HTTP, and the SDK
  * would add a dependency for a request this size. The request follows
- * https://platform.claude.com/docs/en/build-with-claude/structured-outputs
- * and https://platform.claude.com/docs/en/api/versioning (version
- * 2026-10-21, which has no `temperature`).
+ * https://openrouter.ai/docs/features/structured-outputs and
+ * https://openrouter.ai/docs/features/provider-routing (`require_parameters`
+ * leaves out endpoints that ignore the schema).
  *
  * The model returns identifiers only. The email shows each note's own text.
  */
@@ -15,10 +16,10 @@
 import { createHash } from "node:crypto";
 import { resolveSelection, type MonthNote, type NoteId } from "./notes";
 import { MAX_PICKS, MIN_PICKS } from "./pick-bounds";
-import type { WhatsNewDigestConfig } from "./config";
+import { modelConfigured, type WhatsNewDigestConfig } from "./config";
 import { timeoutWithin } from "./time-budget";
 
-const API_VERSION = "2026-10-21";
+const CHAT_PATH = "chat/completions";
 const ATTEMPT_TIMEOUT_MS = 25_000;
 /** Ranking a month takes seconds; an attempt with less than this left would only time out. */
 const MIN_ATTEMPT_MS = 15_000;
@@ -91,10 +92,27 @@ function applyBar(ranked: NoteId[]): NoteId[] {
   return ranked.length < MIN_PICKS ? [] : ranked;
 }
 
+/** The request body; `promptVersionOf` hashes its shape, so a change to it is a new prompt identity. */
+function requestBody(modelId: string, userContent: string) {
+  return {
+    model: modelId,
+    max_tokens: MAX_RESPONSE_TOKENS,
+    messages: [
+      { role: "system", content: SYSTEM_PROMPT },
+      { role: "user", content: userContent },
+    ],
+    response_format: {
+      type: "json_schema",
+      json_schema: { name: "whats_new_picks", strict: true, schema: RESPONSE_SCHEMA },
+    },
+    provider: { require_parameters: true },
+  };
+}
+
 /**
  * Everything that decides what a ranking says, as data: the system prompt, the
  * output schema, the note line format (read off two sample notes through the
- * real formatter), the request's API version and token limit, and what the
+ * real formatter), the request's endpoint and body shape, and what the
  * answer's post-processing does (read off two sample answers through the real
  * cap and bar: one past the cap, one under the bar).
  */
@@ -109,7 +127,8 @@ export function promptIdentityParts() {
     system: SYSTEM_PROMPT,
     schema: RESPONSE_SCHEMA,
     noteLines,
-    apiVersion: API_VERSION,
+    // The model id is configuration, not identity: the measurement records it beside the hash.
+    request: { path: CHAT_PATH, body: requestBody("", "") },
     maxTokens: MAX_RESPONSE_TOKENS,
     answerRules: [
       applyBar(capPicks(sampleIds(MAX_PICKS + 2))),
@@ -139,23 +158,31 @@ class AttemptFailed extends Error {
 
 class OutOfTime extends Error {}
 
-/** One answer from the model, read through the schema and checked against the month's notes. */
+/**
+ * One answer from the model, read through the schema and checked against the month's notes.
+ * The reading follows OpenRouter's OpenAI-compatible chat-completions response
+ * (`choices[0].message.content`, `choices[0].finish_reason`, top-level `model`);
+ * it is to be confirmed by the first real call.
+ */
 function readAnswer(
   body: unknown,
   notes: readonly MonthNote[]
 ): { picks: NoteId[]; modelReported: string } {
-  const message = body as { stop_reason?: unknown; content?: unknown; model?: unknown } | null;
-  // A refusal or a cut-off answer may not match the schema; neither is an answer.
-  if (!message || message.stop_reason === "refusal" || message.stop_reason === "max_tokens") {
+  const response = body as {
+    model?: unknown;
+    choices?: Array<{
+      finish_reason?: unknown;
+      message?: { content?: unknown; refusal?: unknown } | null;
+    }>;
+  } | null;
+  const choice = Array.isArray(response?.choices) ? response.choices[0] : undefined;
+  // A cut-off, filtered or refused answer may not match the schema; none is an answer.
+  if (!choice || choice.finish_reason !== "stop" || (choice.message?.refusal ?? null) !== null) {
     throw new AttemptFailed(true);
   }
   // The measurement compares the model that answered, so an answer that does not say which is no answer.
-  if (typeof message.model !== "string" || message.model === "") throw new AttemptFailed(true);
-  const text = Array.isArray(message.content)
-    ? (message.content as Array<{ type?: unknown; text?: unknown }>).find(
-        (block) => block.type === "text"
-      )?.text
-    : undefined;
+  if (typeof response?.model !== "string" || response.model === "") throw new AttemptFailed(true);
+  const text = choice.message?.content;
   if (typeof text !== "string") throw new AttemptFailed(true);
   let answer: { picks?: unknown };
   try {
@@ -171,12 +198,13 @@ function readAnswer(
   const ranked = capPicks(ids);
   // An identifier that names no note of the month, or names one twice, is a bad answer, not "none".
   if (!resolveSelection(notes, ranked)) throw new AttemptFailed(true);
-  return { picks: applyBar(ranked), modelReported: message.model };
+  return { picks: applyBar(ranked), modelReported: response.model };
 }
 
 async function attempt(
   notes: readonly MonthNote[],
   config: WhatsNewDigestConfig,
+  modelId: string,
   apiKey: string,
   fetchImpl: Fetch,
   deadlineAt: number | undefined
@@ -188,21 +216,14 @@ async function attempt(
   let response: Response;
   try {
     response = await fetchImpl(
-      new URL("v1/messages", `${config.anthropicBaseUrl.replace(/\/+$/, "")}/`),
+      new URL(CHAT_PATH, `${config.openrouterBaseUrl.replace(/\/+$/, "")}/`),
       {
         method: "POST",
         headers: {
-          "content-type": "application/json",
-          "x-api-key": apiKey,
-          "anthropic-version": API_VERSION,
+          Authorization: `Bearer ${apiKey}`,
+          "Content-Type": "application/json",
         },
-        body: JSON.stringify({
-          model: config.modelId,
-          max_tokens: MAX_RESPONSE_TOKENS,
-          system: SYSTEM_PROMPT,
-          messages: [{ role: "user", content: notesPrompt(notes) }],
-          output_config: { format: { type: "json_schema", schema: RESPONSE_SCHEMA } },
-        }),
+        body: JSON.stringify(requestBody(modelId, notesPrompt(notes))),
         signal: AbortSignal.timeout(timeout),
       }
     );
@@ -230,21 +251,23 @@ export async function rankMonthNotes(
   config: WhatsNewDigestConfig,
   options: { fetchImpl?: Fetch; retryDelayMs?: number; deadlineAt?: number } = {}
 ): Promise<RankingOutcome> {
-  if (!config.anthropicApiKey) return { kind: "not_configured" };
+  if (!modelConfigured(config)) return { kind: "not_configured" };
+  const { modelId, openrouterApiKey } = config;
   const fetchImpl = options.fetchImpl ?? fetch;
   for (let tries = 0; tries < 2; tries += 1) {
     try {
       const answer = await attempt(
         notes,
         config,
-        config.anthropicApiKey,
+        modelId,
+        openrouterApiKey,
         fetchImpl,
         options.deadlineAt
       );
       return {
         kind: "ranked",
         picks: answer.picks,
-        modelId: config.modelId,
+        modelId,
         modelReported: answer.modelReported,
         promptVersion: WHATS_NEW_PROMPT_VERSION,
       };

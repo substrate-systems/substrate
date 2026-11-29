@@ -150,8 +150,17 @@ export async function startGitHub(releases: StandInRelease[] = []): Promise<GitH
 }
 
 type ModelAnswer =
-  /** `model` is the model the API reports on the answer; it defaults to the model the request named. */
-  { picks: Array<{ version: string; position: number }>; model?: string } | { status: number };
+  /**
+   * `model` is the model the API reports on the answer; it defaults to the model the request named.
+   * `finishReason` defaults to "stop"; `refusal` is the message's refusal text.
+   */
+  | {
+      picks: Array<{ version: string; position: number }>;
+      model?: string;
+      finishReason?: string;
+      refusal?: string;
+    }
+  | { status: number };
 
 export type ModelStandIn = {
   origin: string;
@@ -161,7 +170,7 @@ export type ModelStandIn = {
   close(): Promise<void>;
 };
 
-/** `POST /v1/messages` as the API answers a structured-output request, or with an error status. */
+/** `POST /chat/completions` as OpenRouter answers a structured-output request, or with an error status. */
 export async function startModel(): Promise<ModelStandIn> {
   const answers: ModelAnswer[] = [];
   const requests: ModelStandIn["requests"] = [];
@@ -175,35 +184,32 @@ export async function startModel(): Promise<ModelStandIn> {
       json: JSON.parse(body || "{}"),
     });
     const answer = answers.shift();
-    if (request.method !== "POST" || request.url !== "/v1/messages" || !answer) {
+    if (request.method !== "POST" || request.url !== "/chat/completions" || !answer) {
       response.writeHead(500, { "content-type": "application/json" });
-      return response.end(
-        JSON.stringify({ type: "error", error: { type: "api_error", message: "unscripted" } })
-      );
+      return response.end(JSON.stringify({ error: { code: 500, message: "unscripted" } }));
     }
     if ("status" in answer) {
       response.writeHead(answer.status, { "content-type": "application/json" });
-      return response.end(
-        JSON.stringify({
-          type: "error",
-          error: {
-            type: answer.status === 529 ? "overloaded_error" : "api_error",
-            message: "try again",
-          },
-        })
-      );
+      return response.end(JSON.stringify({ error: { code: answer.status, message: "try again" } }));
     }
     response.writeHead(200, { "content-type": "application/json" });
     response.end(
       JSON.stringify({
-        id: "msg_01StandIn",
-        type: "message",
-        role: "assistant",
+        id: "gen-standin",
+        object: "chat.completion",
         model: answer.model ?? requests.at(-1)?.json.model ?? "unknown",
-        content: [{ type: "text", text: JSON.stringify({ picks: answer.picks }) }],
-        stop_reason: "end_turn",
-        stop_sequence: null,
-        usage: { input_tokens: 1200, output_tokens: 60 },
+        choices: [
+          {
+            index: 0,
+            finish_reason: answer.finishReason ?? "stop",
+            message: {
+              role: "assistant",
+              content: JSON.stringify({ picks: answer.picks }),
+              refusal: answer.refusal ?? null,
+            },
+          },
+        ],
+        usage: { prompt_tokens: 1200, completion_tokens: 60, total_tokens: 1260 },
       })
     );
   });

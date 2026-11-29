@@ -6,7 +6,7 @@
  */
 
 import { exomemErrors, ExomemHostedError } from "../errors";
-import { parseMonthName, whatsNewDigestConfig } from "./config";
+import { modelConfigured, parseMonthName, whatsNewDigestConfig } from "./config";
 import { previewWhatsNewDigestEmail } from "./email";
 import {
   MONTHS_TO_MEASURE,
@@ -109,7 +109,7 @@ export type DigestOverview = {
   firstMonthMalformed: boolean;
   /** The two unsubscribe keys' state; while the signing key is unusable, or the previous one malformed, an approved month queues nothing. */
   unsubscribeKeys: UnsubscribeKeyStatus;
-  model: { modelId: string; promptVersion: string };
+  model: { modelId: string | null; promptVersion: string };
   measurement: {
     run: MonthShare[];
     measured: MonthShare[];
@@ -149,7 +149,7 @@ export async function describeOverview(): Promise<DigestOverview> {
       lastCheckedAt: month.lastCheckedAt?.toISOString() ?? null,
       sendAfter: month.sendAfter?.toISOString() ?? null,
     })),
-    modelConfigured: config.anthropicApiKey !== null,
+    modelConfigured: modelConfigured(config),
     githubConfigured: config.githubToken !== null,
     firstMonth: config.firstMonth,
     firstMonthMalformed: config.firstMonthMalformed,
@@ -167,9 +167,15 @@ export async function describeOverview(): Promise<DigestOverview> {
     switch: {
       sendWithoutApproval: recordedSwitch?.sendWithoutApproval === true,
       recordedAt: recordedSwitch?.recordedAt.toISOString() ?? null,
+      // With no model configured, no ranking is made, so the recorded switch cannot hold.
       applies:
+        model.modelId !== null &&
         latestRanked?.modelReported != null &&
-        switchApplies(recordedSwitch, { ...model, modelReported: latestRanked.modelReported }),
+        switchApplies(recordedSwitch, {
+          ...model,
+          modelId: model.modelId,
+          modelReported: latestRanked.modelReported,
+        }),
     },
   };
 }

@@ -12,7 +12,7 @@ import { startModel, type ModelStandIn } from "./stand-ins";
 
 // The ranking's branches that the workflow test does not drive: what the code makes of an answer
 // that is short, long or wrong, and of a request the API rejects. The answers are served over HTTP
-// in the shape the Messages API returns.
+// in the shape OpenRouter returns.
 
 const notes: MonthNote[] = Array.from({ length: 8 }, (_, position) => ({
   version: "1.0.0",
@@ -27,11 +27,12 @@ describe("the monthly ranking call", () => {
   let model: ModelStandIn;
   const config = () => ({
     ...whatsNewDigestConfig({}),
-    anthropicBaseUrl: model.origin,
-    anthropicApiKey: "test-key",
+    openrouterBaseUrl: model.origin,
+    openrouterApiKey: "test-key",
+    modelId: "test-model",
   });
-  const rank = (key: string | null = "test-key") =>
-    rankMonthNotes(notes, { ...config(), anthropicApiKey: key }, { retryDelayMs: 0 });
+  const rank = (overrides: { openrouterApiKey?: string | null; modelId?: string | null } = {}) =>
+    rankMonthNotes(notes, { ...config(), ...overrides }, { retryDelayMs: 0 });
 
   before(async () => {
     model = await startModel();
@@ -44,8 +45,8 @@ describe("the monthly ranking call", () => {
     assert.deepEqual(await rank(), {
       kind: "ranked",
       picks: [],
-      modelId: "claude-haiku-5-5",
-      modelReported: "claude-haiku-5-5",
+      modelId: "test-model",
+      modelReported: "test-model",
       promptVersion: WHATS_NEW_PROMPT_VERSION,
     });
   });
@@ -67,6 +68,51 @@ describe("the monthly ranking call", () => {
     assert.equal(model.requests.length, 2);
   });
 
+  it("sends the request in OpenRouter's shape, naming the configured model", async () => {
+    model.requests.length = 0;
+    model.answers.push({ picks: at(0, 1, 2) });
+    await rank();
+    const [request] = model.requests;
+    assert.equal(request!.headers.authorization, "Bearer test-key");
+    assert.equal(request!.json.model, "test-model");
+    assert.deepEqual(request!.json.provider, { require_parameters: true });
+  });
+
+  it("leaves the month waiting, after one retry, when an answer is cut off", async () => {
+    model.requests.length = 0;
+    model.answers.push(
+      { picks: at(0, 1, 2), finishReason: "length" },
+      { picks: at(0, 1, 2), finishReason: "length" }
+    );
+    assert.deepEqual(await rank(), { kind: "unavailable" });
+    assert.equal(model.requests.length, 2);
+  });
+
+  it("leaves the month waiting, after one retry, when the model refuses", async () => {
+    model.requests.length = 0;
+    model.answers.push(
+      { picks: at(0, 1, 2), refusal: "I cannot help with that." },
+      { picks: at(0, 1, 2), refusal: "I cannot help with that." }
+    );
+    assert.deepEqual(await rank(), { kind: "unavailable" });
+    assert.equal(model.requests.length, 2);
+  });
+
+  it("leaves the month waiting when an answer does not say which model gave it", async () => {
+    model.requests.length = 0;
+    model.answers.push({ picks: at(0, 1, 2), model: "" }, { picks: at(0, 1, 2), model: "" });
+    assert.deepEqual(await rank(), { kind: "unavailable" });
+    assert.equal(model.requests.length, 2);
+  });
+
+  it("retries a server error once and ranks on the second answer", async () => {
+    model.requests.length = 0;
+    model.answers.push({ status: 503 }, { picks: at(0, 1, 2) });
+    const outcome = await rank();
+    assert.equal(outcome.kind, "ranked");
+    assert.equal(model.requests.length, 2);
+  });
+
   it("does not retry a request the API rejects", async () => {
     model.requests.length = 0;
     model.answers.push({ status: 401 });
@@ -75,12 +121,12 @@ describe("the monthly ranking call", () => {
   });
 
   it("records the model the API reports, which can differ from the configured name", async () => {
-    model.answers.push({ picks: at(0, 1, 2), model: "claude-haiku-5-5-20261001" });
+    model.answers.push({ picks: at(0, 1, 2), model: "test-model-20261001" });
     const outcome = await rank();
     assert.ok(outcome.kind === "ranked");
     assert.deepEqual(
       [outcome.modelId, outcome.modelReported],
-      ["claude-haiku-5-5", "claude-haiku-5-5-20261001"]
+      ["test-model", "test-model-20261001"]
     );
   });
 
@@ -95,16 +141,22 @@ describe("the monthly ranking call", () => {
 
   it("makes no call without a key", async () => {
     model.requests.length = 0;
-    assert.deepEqual(await rank(null), { kind: "not_configured" });
+    assert.deepEqual(await rank({ openrouterApiKey: null }), { kind: "not_configured" });
+    assert.equal(model.requests.length, 0);
+  });
+
+  it("makes no call without a configured model, and reports it as not configured", async () => {
+    model.requests.length = 0;
+    assert.deepEqual(await rank({ modelId: null }), { kind: "not_configured" });
     assert.equal(model.requests.length, 0);
   });
 
   it("changes the prompt version with any of the parts that shape an answer", () => {
     const parts = promptIdentityParts();
     assert.equal(promptVersionOf(parts), WHATS_NEW_PROMPT_VERSION);
-    // A different API version, token limit, or answer rule (a cap or a bar that behaves otherwise) restarts the count.
+    // A different request shape, token limit, or answer rule (a cap or a bar that behaves otherwise) restarts the count.
     const changed = [
-      { ...parts, apiVersion: "2099-01-01" },
+      { ...parts, request: { ...parts.request, path: "other/path" } },
       { ...parts, maxTokens: parts.maxTokens + 1 },
       { ...parts, answerRules: [parts.answerRules[0]!.slice(0, -1), parts.answerRules[1]!] },
       { ...parts, answerRules: [parts.answerRules[0]!, parts.answerRules[0]!] },
