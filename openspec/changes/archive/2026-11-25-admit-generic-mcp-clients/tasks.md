@@ -67,4 +67,4 @@
   - Withdrawn: the friends alpha and its prohibition ended with `adopt-exomem-cloud-plain-cells`. #227 states the widening plainly, ships the lane disabled, and lists the enabling preconditions instead of linking the design's Risks section.
 - [x] 6.5 Deploy with the lane disabled and confirm from production that metadata advertises no registration endpoint and the route refuses
   - With the lane disabled, production metadata at `https://substratesystems.io/.well-known/oauth-authorization-server/api/exomem/oauth` advertised no `registration_endpoint` when polled every 30 s from 2026-11-24 10:38Z until the operator enabled the lane at 11:00:11Z; task 4.10's test covers the route refusal.
-- [ ] 6.6 Only after the friends alpha is stable, enable the lane and verify one real third-party MCP client — Codex CLI is the intended first — completes registration, authorization, tool discovery and a durable capture
+- [x] 6.6 Only after the friends alpha is stable, enable the lane and verify one real third-party MCP client — Codex CLI is the intended first — completes registration, authorization, tool discovery and a durable capture
