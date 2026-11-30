@@ -63,8 +63,10 @@ export type MonthRecord = {
   queuedCount: number;
   /** The last tenant id the delivery job read; null before its first page. */
   queueCursor: string | null;
-  /** When the delivery job queued the month's first page; every page dates its digests from it. */
+  /** When the delivery job queued the month's first page; the page forecasts the month's days from it. */
   queueStartedAt: Date | null;
+  /** The owners still to queue when the delivery job closed the month at its expiry; null when it queued every owner. */
+  unqueuedAtExpiry: number | null;
   /** When the delivery job marked the month queued: no owner was left, or the month reached its expiry. */
   queuedAt: Date | null;
 };
@@ -113,6 +115,7 @@ function monthRecord(row: MonthRow): MonthRecord {
     queuedCount: Number(row.queued_count),
     queueCursor: row.queue_cursor == null ? null : String(row.queue_cursor),
     queueStartedAt: asDate(row.queue_started_at),
+    unqueuedAtExpiry: row.unqueued_at_expiry == null ? null : Number(row.unqueued_at_expiry),
     queuedAt: asDate(row.queued_at),
   };
 }
@@ -151,7 +154,7 @@ async function readMonths(filter: {
     SELECT month, state, skip_reason, releases_listed_at, last_checked_at,
            list_status, list_detail, list_failed_at, model_status,
            model_id, model_reported, prompt_version, model_selection, blind_pick, decision, final_selection,
-           decided_at, send_after, queued_count, queue_cursor, queue_started_at, queued_at
+           decided_at, send_after, queued_count, queue_cursor, queue_started_at, unqueued_at_expiry, queued_at
     FROM exomem_whats_new_digest_months
     WHERE (${filter.month ?? null}::text IS NULL OR month = ${filter.month ?? null})
       AND (NOT ${filter.countableOnly ?? false}::boolean
@@ -543,31 +546,29 @@ export type QueueingMonth = {
   finalSelection: NoteId[];
   /** The last tenant id the delivery job read; null before its first page. */
   cursor: string | null;
-  /** Whole days since the month's first page, by the database clock; 0 on its first day and for the first page itself. */
-  queueDay: number;
-  /** The pacing day of the month's last page, and the digests queued on that day; null before the first page. */
-  pacedDay: number | null;
-  pacedDayCount: number;
   /** The database clock at the lock, which the fan-out compares with the month's expiry. */
   now: Date;
 };
 
 /**
- * The month the delivery job queues now: the newest that is ready and whose
+ * The month the delivery job queues now: the oldest that is ready and whose
  * send time has come (the operator's stop window), locked until the
  * transaction ends, so two overlapping ticks take turns and the second reads
- * the first's cursor. A stop waits for the lock, then finds the month moved on. Two ready months at once cannot happen
- * while a month is queued within the day it is approved; the newest wins then,
- * so an owner is never sent a stale month.
+ * the first's cursor and counts the first's rows. A stop waits for the lock,
+ * then finds the month moved on. Two ready months at once mean the older one
+ * is past its expiry: a month is built in the month after it and expires at
+ * that month's end, and with the daily limit a month can stay ready until
+ * then. Taking the oldest first closes that one on its tick (with its count
+ * of owners left), so it never stays ready behind the newer month, and no
+ * owner is sent a stale month.
  */
 export async function lockMonthToQueue(tx: ExomemSql): Promise<QueueingMonth | null> {
   const { rows } = await tx`
     /* exomem:whats-new-digest-lock-month-to-queue */
-    SELECT month, final_selection, queue_cursor, pacing_day, pacing_day_count, now() AS now,
-           floor(extract(epoch FROM now() - COALESCE(queue_started_at, now())) / 86400) AS queue_day
+    SELECT month, final_selection, queue_cursor, now() AS now
     FROM exomem_whats_new_digest_months
     WHERE state = 'ready_to_queue' AND send_after <= now()
-    ORDER BY month DESC LIMIT 1
+    ORDER BY month LIMIT 1
     FOR UPDATE
   `;
   const row = rows[0];
@@ -579,22 +580,19 @@ export async function lockMonthToQueue(tx: ExomemSql): Promise<QueueingMonth | n
     month: String(row.month),
     finalSelection,
     cursor: row.queue_cursor === null ? null : String(row.queue_cursor),
-    queueDay: Number(row.queue_day),
-    pacedDay: row.pacing_day === null ? null : Number(row.pacing_day),
-    pacedDayCount: Number(row.pacing_day_count),
     now: new Date(row.now as string | Date),
   };
 }
 
 /**
- * One page is queued on pacing day `day`: move the cursor, add the page to that
- * day's count (or start the count on a new day), and when the month is done mark
- * it queued so no tick scans it again.
+ * One page is queued: move the cursor and the count, and when the month is
+ * done mark it queued so no tick scans it again. `unqueuedAtExpiry` is set
+ * when the month closes at its expiry: the owners it left.
  */
 export async function recordQueuedPage(
   tx: ExomemSql,
   month: string,
-  page: { cursor: string | null; queued: number; done: boolean; day: number }
+  page: { cursor: string | null; queued: number; done: boolean; unqueuedAtExpiry?: number }
 ): Promise<void> {
   await tx`
     /* exomem:whats-new-digest-record-queued-page */
@@ -602,9 +600,7 @@ export async function recordQueuedPage(
     SET queue_cursor = COALESCE(${page.cursor}::uuid, queue_cursor),
         queued_count = queued_count + ${page.queued},
         queue_started_at = COALESCE(queue_started_at, now()),
-        pacing_day_count = CASE WHEN pacing_day = ${page.day} THEN pacing_day_count + ${page.queued}
-                                ELSE ${page.queued} END,
-        pacing_day = ${page.day},
+        unqueued_at_expiry = ${page.unqueuedAtExpiry ?? null}::integer,
         state = CASE WHEN ${page.done}::boolean THEN 'queued' ELSE state END,
         queued_at = CASE WHEN ${page.done}::boolean THEN now() ELSE queued_at END,
         updated_at = now()

@@ -1,10 +1,10 @@
 /**
  * How the monthly digest spreads over days (`send-monthly-whats-new-digest`,
- * D4). The fan-out queues at most the daily limit on each day since the
- * month's first page, and every row it queues is ready at once, so the outbox
- * never holds a digest dated for a later day. The approval page reads the same
- * rules to say how long a month takes. No database here: the page's state
- * module imports it.
+ * D4). The fan-out keeps the digests waiting in the outbox plus those sent in
+ * the last 24 hours at or below the daily limit, and every row it queues is
+ * ready at once. So a month sends at most the limit a day, and the approval
+ * page forecasts its days from the same rule. No database here: the page's
+ * state module imports it.
  */
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -15,29 +15,15 @@ export function expiryOf(month: string): Date {
   return new Date(Date.UTC(year, number + 1, 1));
 }
 
-/**
- * The digests the fan-out may still queue now. `day` is the current pacing day
- * (0 on the month's first day); `pacedDay` and `pacedDayCount` are the stored
- * day of the last page and the digests queued on it. The limit less that count
- * while the stored day is current, else the whole limit.
- */
-export function queueAllowance(
-  day: number,
-  dailyLimit: number,
-  pacedDay: number | null,
-  pacedDayCount: number
-): number {
-  return pacedDay === day ? Math.max(0, dailyLimit - pacedDayCount) : dailyLimit;
-}
-
-/** The days a month's digests take to queue. */
+/** The days a month's digests take to send at the limit: a forecast, since a missed tick or a retry moves it. */
 export function sendingDays(digests: number, dailyLimit: number): number {
   return Math.ceil(digests / dailyLimit);
 }
 
 /**
- * The digests whose day starts at or after the month's expiry, if no day is
- * missed. The fan-out never queues them: at expiry it closes the month.
+ * A forecast of the digests left when the month reaches its expiry: what the
+ * limit cannot send in the days from `anchor` to expiry. The fan-out never
+ * queues them: at expiry it closes the month and stores the real count.
  */
 export function digestsPastExpiry(
   digests: number,

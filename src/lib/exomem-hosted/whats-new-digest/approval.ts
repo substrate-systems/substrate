@@ -240,16 +240,17 @@ export type MonthDetail = {
   /**
    * How the digests of a ready or queued month spread over days (D4); `null`
    * for any other state. `digests` is what is queued, plus for a ready month the
-   * owners still to queue as of `at`. `startsAt` is the first page's time, or
-   * for a month not started yet the earliest it can start. `dailyLimit` is
-   * `null` while unset or malformed, and then the month waits. `unqueued` is
-   * set for a month the delivery job closed at its expiry: the owners after its
-   * cursor as of `at`, who got no digest; `null` otherwise. Such a month counts
-   * them in `digests` too.
+   * owners still to queue as of `at`. `forecast` is true for a ready month: its
+   * days and its count past expiry are forecasts. `startsAt` is the first
+   * page's time, or for a month not started yet the earliest it can start.
+   * `dailyLimit` is `null` while unset or malformed, and then the month waits.
+   * `unqueued` is the count the delivery job stored when it closed the month at
+   * its expiry: the owners it left, who got no digest; `null` otherwise.
    */
   sending: {
     dailyLimit: number | null;
     digests: number;
+    forecast: boolean;
     startsAt: string;
     expiresAt: string;
     unqueued: number | null;
@@ -260,7 +261,8 @@ export type MonthDetail = {
 
 /**
  * The month's sending plan for the page, read now: queued digests, plus the
- * owners left for a ready month or for one the delivery job closed at expiry.
+ * owners still to queue for a ready month. A month closed at its expiry shows
+ * the count of owners left that the delivery job stored then.
  */
 async function sendingOf(
   record: MonthRecord,
@@ -268,27 +270,21 @@ async function sendingOf(
   now: Date
 ): Promise<MonthDetail["sending"]> {
   if (record.state !== "ready_to_queue" && record.state !== "queued") return null;
-  const expiresAt = expiryOf(record.month);
-  // The fan-out closes a month at its expiry and never before, so a later close means owners were left.
-  const closedAtExpiry =
-    record.state === "queued" &&
-    record.queuedAt !== null &&
-    record.queuedAt.getTime() >= expiresAt.getTime();
+  const forecast = record.state === "ready_to_queue";
   let digests = record.queuedCount;
-  let left = 0;
-  if ((record.state === "ready_to_queue" || closedAtExpiry) && record.finalSelection) {
+  if (forecast && record.finalSelection) {
     const selection = resolveSelection(notes, record.finalSelection);
-    if (selection) left = await countDigestsLeftToQueue(record.queueCursor, selection);
-    digests += left;
+    if (selection) digests += await countDigestsLeftToQueue(record.queueCursor, selection);
   }
   const sendAfter = record.sendAfter ?? now;
   const startsAt = record.queueStartedAt ?? (sendAfter.getTime() > now.getTime() ? sendAfter : now);
   return {
     dailyLimit: whatsNewDigestConfig().dailyLimit,
     digests,
+    forecast,
     startsAt: startsAt.toISOString(),
-    expiresAt: expiresAt.toISOString(),
-    unqueued: closedAtExpiry ? left : null,
+    expiresAt: expiryOf(record.month).toISOString(),
+    unqueued: record.unqueuedAtExpiry,
   };
 }
 

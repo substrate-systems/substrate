@@ -15,27 +15,33 @@
  * ones that the owner's cell runs (`owner-notes.ts`); an owner left with fewer
  * than 3 gets no row.
  *
- * A page holds at most the month's allowance (`pacing.ts`): the daily limit
- * less what is queued on the current pacing day. So at most the limit is
- * queued a day, a missed day included, and other mail keeps room in the
- * provider's daily allowance. Rows are ready at once: a row dated a later day
- * would sit in the claim's index, and an empty claim would read past every one.
- * Without a valid limit nothing is queued. Once the month's digests would be
- * expired, the tick queues none and closes the month.
+ * A page holds at most the allowance: the daily limit less the digests
+ * pending or leased and those sent in the last 24 hours, read from the outbox
+ * (`countDigestsAgainstLimit`). So no 24 hours send more than the limit, even
+ * when an outage or retries push two days' digests into one, and other mail
+ * keeps room in the provider's daily allowance. Rows are ready at once: a row
+ * dated a later day would sit in the claim's index, and an empty claim would
+ * read past every one. Without a valid limit nothing is queued. Once the
+ * month's digests would be expired, the tick queues none, closes the month and
+ * stores how many owners it left.
  */
 
 import { executeExomemSql, withExomemTransaction, type ExomemSql } from "../db";
-import { enqueueExomemEmails, type EnqueueExomemEmailInput } from "../email-outbox";
+import {
+  enqueueExomemEmails,
+  exomemEmailSendTier,
+  type EnqueueExomemEmailInput,
+} from "../email-outbox";
 import type { ExomemEmailScheme } from "@/lib/email-templates/exomem-email";
 import type { ExomemThemeChoice } from "@/lib/exomem/theme";
 import { whatsNewDigestConfig } from "./config";
 import { lockMonthToQueue, readSelectionNotes, recordQueuedPage } from "./months";
 import type { MonthNote } from "./notes";
 import { notesForRunningRelease } from "./owner-notes";
-import { expiryOf, queueAllowance } from "./pacing";
+import { expiryOf } from "./pacing";
 import { unsubscribeKeyConfigured } from "./unsubscribe";
 
-// 10,000 owners queue in 50 ticks of this size, as service notices do (design D4).
+// Bounds one tick's work, as service notices do (design D4); the daily limit, not this, sets a month's pace.
 export const WHATS_NEW_DIGEST_FANOUT_BATCH = 200;
 
 // Sorts before every tenant id (the database never generates it), so the first page needs no special case.
@@ -82,6 +88,28 @@ export async function countDigestsLeftToQueue(
   );
 }
 
+/**
+ * The digests that count against the daily limit now: every digest pending or
+ * leased (a retry included, whatever month it is for) and every one sent in the
+ * last 24 hours. The allowance keeps this at or below the limit, so each part
+ * reads at most about the limit rows: the pending part through the claim
+ * index's digest tier, the sent part through `exomem_email_outbox_digest_sent_idx`
+ * (migration 0099).
+ */
+export async function countDigestsAgainstLimit(sql: ExomemSql): Promise<number> {
+  const { rows } = await sql`
+    /* exomem:whats-new-digest-count-against-limit */
+    SELECT
+      (SELECT count(*) FROM exomem_email_outbox
+       WHERE send_tier = ${exomemEmailSendTier("whats_new_digest")} AND kind = 'whats_new_digest'
+         AND state IN ('pending', 'leased'))
+      + (SELECT count(*) FROM exomem_email_outbox
+         WHERE kind = 'whats_new_digest' AND state = 'sent' AND sent_at > now() - interval '24 hours')
+      AS counted
+  `;
+  return Number(rows[0]?.counted ?? 0);
+}
+
 export async function fanOutWhatsNewDigestEmails(): Promise<{ enqueued: number }> {
   // The digest's unsubscribe link needs its key, and its pace needs the daily limit:
   // without either nothing is queued, and the approval page says so (describeOverview).
@@ -91,24 +119,29 @@ export async function fanOutWhatsNewDigestEmails(): Promise<{ enqueued: number }
     const month = await lockMonthToQueue(tx);
     if (!month) return { enqueued: 0 };
     const expiresAt = expiryOf(month.month);
-    if (month.now.getTime() >= expiresAt.getTime()) {
-      // Every row queued now would be expired already: queue none, and close the month.
+    const expired = month.now.getTime() >= expiresAt.getTime();
+    // Read after the month's lock, so an overlapping tick's rows are counted.
+    const pageSize = expired
+      ? 0
+      : Math.min(
+          WHATS_NEW_DIGEST_FANOUT_BATCH,
+          Math.max(0, dailyLimit - (await countDigestsAgainstLimit(tx)))
+        );
+    if (!expired && pageSize === 0) return { enqueued: 0 };
+    const selection = await readSelectionNotes(month.month, month.finalSelection, tx);
+    if (!selection) {
+      throw new Error("what's new digest: a selected note is missing from the stored files");
+    }
+    if (expired) {
+      // Every row queued now would be expired already: queue none, close the month, and keep
+      // how many owners it left, so the page shows that count rather than a later recount.
       await recordQueuedPage(tx, month.month, {
         cursor: null,
         queued: 0,
         done: true,
-        day: month.queueDay,
+        unqueuedAtExpiry: await countDigestsLeftToQueue(month.cursor, selection, tx),
       });
       return { enqueued: 0 };
-    }
-    const pageSize = Math.min(
-      WHATS_NEW_DIGEST_FANOUT_BATCH,
-      queueAllowance(month.queueDay, dailyLimit, month.pacedDay, month.pacedDayCount)
-    );
-    if (pageSize === 0) return { enqueued: 0 };
-    const selection = await readSelectionNotes(month.month, month.finalSelection, tx);
-    if (!selection) {
-      throw new Error("what's new digest: a selected note is missing from the stored files");
     }
     const { rows } = await tx`
       /* exomem:whats-new-digest-fanout-candidates */
@@ -143,7 +176,6 @@ export async function fanOutWhatsNewDigestEmails(): Promise<{ enqueued: number }
       queued,
       // A page shorter than its size read every owner left; a full one may have left some.
       done: owners.length < pageSize,
-      day: month.queueDay,
     });
     return { enqueued: queued };
   });

@@ -121,34 +121,42 @@ const countOf = (count: number, one: string, many: string) =>
 
 /**
  * How a ready or queued month's digests spread over days at the daily limit,
- * and how many fall on a day past the digest's expiry: those are never queued.
- * For a month closed at its expiry, the count is the owners it left.
+ * and how many are never sent because the month reaches its expiry first. For
+ * a month still to queue both are forecasts and say so; for a month closed at
+ * its expiry the count is the one the delivery job stored then.
  */
 function sendingFigures(sending: MonthDetail["sending"]): Figure[] {
   if (!sending) return [];
   const digests = countOf(sending.digests, "digest", "digests");
   if (sending.dailyLimit === null)
     return [{ label: "Sending", value: `${digests}, waits for the daily limit` }];
+  const forecast = sending.forecast ? "Forecast: " : "";
   const days = sendingDays(sending.digests, sending.dailyLimit);
   const figures: Figure[] = [
     {
       label: "Sending",
-      value: `${digests} over ${countOf(days, "day", "days")}, from ${timeLabel(sending.startsAt)}`,
+      value: `${forecast}${digests} over ${countOf(days, "day", "days")}, from ${timeLabel(sending.startsAt)}`,
     },
   ];
-  const unsent =
-    sending.unqueued ??
-    digestsPastExpiry(
+  if (sending.unqueued !== null) {
+    if (sending.unqueued > 0)
+      figures.push({
+        label: "Past expiry",
+        value: `${countOf(sending.unqueued, "owner was", "owners were")} not queued by ${timeLabel(sending.expiresAt)} and got no digest`,
+      });
+  } else if (sending.forecast) {
+    const unsent = digestsPastExpiry(
       sending.digests,
       sending.dailyLimit,
       new Date(sending.startsAt),
       new Date(sending.expiresAt)
     );
-  if (unsent > 0)
-    figures.push({
-      label: "Past expiry",
-      value: `${countOf(unsent, "digest is", "digests are")} not queued by ${timeLabel(sending.expiresAt)} and never sent`,
-    });
+    if (unsent > 0)
+      figures.push({
+        label: "Past expiry",
+        value: `Forecast: ${countOf(unsent, "digest is", "digests are")} not queued by ${timeLabel(sending.expiresAt)} and never sent`,
+      });
+  }
   return figures;
 }
 
