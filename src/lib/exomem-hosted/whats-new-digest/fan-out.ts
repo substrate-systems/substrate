@@ -4,9 +4,9 @@
  * month that the operator approved (`ready_to_queue`, past its `send_after`: a
  * month that went out on the standing switch waits a day for a stop) and queues one bounded
  * page of owners for it, in tenant id order after the last page, in one
- * transaction with the month's cursor. When a page holds fewer owners than the
- * batch, no owner is left: the month becomes `queued` and no later tick scans
- * it. A repeat adds nothing: the dedupe key is unique and the insert ignores a
+ * transaction with the month's cursor. A page asks for the smaller of the batch
+ * and the daily limit's allowance; when it holds fewer owners than it asked for,
+ * no owner is left: the month becomes `queued` and no later tick scans it. A repeat adds nothing: the dedupe key is unique and the insert ignores a
  * key it already has.
  *
  * The owners come from `exomem_whats_new_digest_recipients()` (migration 0098)
