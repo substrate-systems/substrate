@@ -96,7 +96,7 @@ export async function countDigestsLeftToQueue(
  * index's digest tier, the sent part through `exomem_email_outbox_digest_sent_idx`
  * (migration 0099).
  */
-export async function countDigestsAgainstLimit(sql: ExomemSql): Promise<number> {
+async function countDigestsAgainstLimit(sql: ExomemSql): Promise<number> {
   const { rows } = await sql`
     /* exomem:whats-new-digest-count-against-limit */
     SELECT
