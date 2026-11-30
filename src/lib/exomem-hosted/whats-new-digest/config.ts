@@ -38,6 +38,14 @@ export type WhatsNewDigestConfig = {
   unsubscribeKey: string | null;
   /** The key being rotated out: links signed with it still verify, none is signed with it. */
   unsubscribeKeyPrevious: string | null;
+  /**
+   * The most digests queued in one day (D4), a positive
+   * integer. It follows the email provider's plan, so it has no default here:
+   * unset or not a positive integer queues nothing, and the page says so.
+   */
+  dailyLimit: number | null;
+  /** The setting is present but is not a positive integer: nothing is queued, and the page says so. */
+  dailyLimitMalformed: boolean;
 };
 
 /** The ranking needs both the key and the model; either one missing is "not configured", not an outage. */
@@ -57,10 +65,18 @@ function present(value: string | undefined): string | null {
   return trimmed ? trimmed : null;
 }
 
+/** A count as configuration gives it: digits only, above zero, a format check. */
+function parsePositiveInteger(value: string | null): number | null {
+  if (value === null || !/^\d+$/.test(value)) return null;
+  const parsed = Number(value);
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
+}
+
 export function whatsNewDigestConfig(
   env: Record<string, string | undefined> = process.env
 ): WhatsNewDigestConfig {
   const firstMonthSetting = present(env.EXOMEM_WHATS_NEW_FIRST_MONTH);
+  const dailyLimitSetting = present(env.EXOMEM_WHATS_NEW_DAILY_LIMIT);
   return {
     githubApiUrl: present(env.EXOMEM_WHATS_NEW_GITHUB_API_URL) ?? "https://api.github.com",
     githubToken: present(env.EXOMEM_WHATS_NEW_GITHUB_TOKEN),
@@ -73,5 +89,8 @@ export function whatsNewDigestConfig(
     firstMonthMalformed: firstMonthSetting !== null && parseMonthName(firstMonthSetting) === null,
     unsubscribeKey: present(env.EXOMEM_WHATS_NEW_UNSUBSCRIBE_KEY),
     unsubscribeKeyPrevious: present(env.EXOMEM_WHATS_NEW_UNSUBSCRIBE_KEY_PREVIOUS),
+    dailyLimit: parsePositiveInteger(dailyLimitSetting),
+    dailyLimitMalformed:
+      dailyLimitSetting !== null && parsePositiveInteger(dailyLimitSetting) === null,
   };
 }

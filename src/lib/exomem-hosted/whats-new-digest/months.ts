@@ -61,6 +61,12 @@ export type MonthRecord = {
   sendAfter: Date | null;
   /** Digests the delivery job has queued so far. */
   queuedCount: number;
+  /** The last tenant id the delivery job read; null before its first page. */
+  queueCursor: string | null;
+  /** When the delivery job queued the month's first page; every page dates its digests from it. */
+  queueStartedAt: Date | null;
+  /** When the delivery job marked the month queued: no owner was left, or the month reached its expiry. */
+  queuedAt: Date | null;
 };
 
 export type ReleaseRecord = {
@@ -105,6 +111,9 @@ function monthRecord(row: MonthRow): MonthRecord {
     decidedAt: asDate(row.decided_at),
     sendAfter: asDate(row.send_after),
     queuedCount: Number(row.queued_count),
+    queueCursor: row.queue_cursor == null ? null : String(row.queue_cursor),
+    queueStartedAt: asDate(row.queue_started_at),
+    queuedAt: asDate(row.queued_at),
   };
 }
 
@@ -142,7 +151,7 @@ async function readMonths(filter: {
     SELECT month, state, skip_reason, releases_listed_at, last_checked_at,
            list_status, list_detail, list_failed_at, model_status,
            model_id, model_reported, prompt_version, model_selection, blind_pick, decision, final_selection,
-           decided_at, send_after, queued_count
+           decided_at, send_after, queued_count, queue_cursor, queue_started_at, queued_at
     FROM exomem_whats_new_digest_months
     WHERE (${filter.month ?? null}::text IS NULL OR month = ${filter.month ?? null})
       AND (NOT ${filter.countableOnly ?? false}::boolean
@@ -534,6 +543,13 @@ export type QueueingMonth = {
   finalSelection: NoteId[];
   /** The last tenant id the delivery job read; null before its first page. */
   cursor: string | null;
+  /** Whole days since the month's first page, by the database clock; 0 on its first day and for the first page itself. */
+  queueDay: number;
+  /** The pacing day of the month's last page, and the digests queued on that day; null before the first page. */
+  pacedDay: number | null;
+  pacedDayCount: number;
+  /** The database clock at the lock, which the fan-out compares with the month's expiry. */
+  now: Date;
 };
 
 /**
@@ -547,7 +563,8 @@ export type QueueingMonth = {
 export async function lockMonthToQueue(tx: ExomemSql): Promise<QueueingMonth | null> {
   const { rows } = await tx`
     /* exomem:whats-new-digest-lock-month-to-queue */
-    SELECT month, final_selection, queue_cursor
+    SELECT month, final_selection, queue_cursor, pacing_day, pacing_day_count, now() AS now,
+           floor(extract(epoch FROM now() - COALESCE(queue_started_at, now())) / 86400) AS queue_day
     FROM exomem_whats_new_digest_months
     WHERE state = 'ready_to_queue' AND send_after <= now()
     ORDER BY month DESC LIMIT 1
@@ -562,20 +579,32 @@ export async function lockMonthToQueue(tx: ExomemSql): Promise<QueueingMonth | n
     month: String(row.month),
     finalSelection,
     cursor: row.queue_cursor === null ? null : String(row.queue_cursor),
+    queueDay: Number(row.queue_day),
+    pacedDay: row.pacing_day === null ? null : Number(row.pacing_day),
+    pacedDayCount: Number(row.pacing_day_count),
+    now: new Date(row.now as string | Date),
   };
 }
 
-/** One page is queued: move the cursor, and when no owner is left mark the month queued so no tick scans it again. */
+/**
+ * One page is queued on pacing day `day`: move the cursor, add the page to that
+ * day's count (or start the count on a new day), and when the month is done mark
+ * it queued so no tick scans it again.
+ */
 export async function recordQueuedPage(
   tx: ExomemSql,
   month: string,
-  page: { cursor: string | null; queued: number; done: boolean }
+  page: { cursor: string | null; queued: number; done: boolean; day: number }
 ): Promise<void> {
   await tx`
     /* exomem:whats-new-digest-record-queued-page */
     UPDATE exomem_whats_new_digest_months
     SET queue_cursor = COALESCE(${page.cursor}::uuid, queue_cursor),
         queued_count = queued_count + ${page.queued},
+        queue_started_at = COALESCE(queue_started_at, now()),
+        pacing_day_count = CASE WHEN pacing_day = ${page.day} THEN pacing_day_count + ${page.queued}
+                                ELSE ${page.queued} END,
+        pacing_day = ${page.day},
         state = CASE WHEN ${page.done}::boolean THEN 'queued' ELSE state END,
         queued_at = CASE WHEN ${page.done}::boolean THEN now() ELSE queued_at END,
         updated_at = now()

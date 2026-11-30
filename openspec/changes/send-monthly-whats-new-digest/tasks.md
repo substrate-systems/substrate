@@ -22,6 +22,7 @@
 - [x] 3.3 `List-Unsubscribe` and `List-Unsubscribe-Post` in `sendTransactionalEmail`; the POST-only unsubscribe route, its page and its key rotation (`..._PREVIOUS`); the Home setting.
 - [x] 3.4 The privacy page names the monthly update email.
 - [x] 3.5 The setting's default: off for existing owners with the Home invitation, on for a new owner whose signup showed the switch and left it on (a request without the choice starts off), and the audited operator action that turns it on for an existing owner who asked.
+- [x] 3.6 The daily limit: `EXOMEM_WHATS_NEW_DAILY_LIMIT` in configuration with no default; each tick queues at most the limit less what the current pacing day stored on the month has queued, so a missed day is not made up; nothing queued while it is unset or once the month's digests would be expired; and the approval page's limit, days and expiry warning.
 
 ## 4. Acceptance
 

@@ -15,7 +15,8 @@ import { executeExomemSql } from "../../db";
 import { drainExomemEmailOutbox, enqueueExomemEmail } from "../../email-outbox";
 import { CANARY_EMAIL_KINDS } from "../../health-canary";
 import { ensureExomemPostgresTestExtensions } from "../../__tests__/postgres-test-extensions";
-import { applyDigestAction, describeOverview } from "../approval";
+import { monthFigures } from "../../../../app/exomem/operator/whats-new/whats-new-state";
+import { applyDigestAction, describeMonth, describeOverview } from "../approval";
 import { decideMonth } from "../months";
 import { fanOutWhatsNewDigestEmails, WHATS_NEW_DIGEST_FANOUT_BATCH } from "../fan-out";
 import { previousMonth, runWhatsNewDigestSelection } from "../run";
@@ -41,6 +42,8 @@ process.env.EXOMEM_CONTROL_PLANE_KEY ??= randomBytes(32).toString("base64url");
 const ADMIN_TOKEN = randomBytes(32).toString("base64url");
 const BREVO_KEY = "brevo-stand-in-key";
 const UNSUBSCRIBE_KEY = randomBytes(32).toString("base64url");
+// Above every month this suite queues, so only the daily-limit cases see more than one day.
+const DAILY_LIMIT = "1000";
 const databaseUrl = process.env.EXOMEM_TEST_DATABASE_URL;
 
 const ENV_KEYS = [
@@ -54,6 +57,7 @@ const ENV_KEYS = [
   "EXOMEM_WHATS_NEW_OPENROUTER_BASE_URL",
   "EXOMEM_WHATS_NEW_OPENROUTER_API_KEY",
   "EXOMEM_WHATS_NEW_MODEL",
+  "EXOMEM_WHATS_NEW_DAILY_LIMIT",
   "BREVO_API_KEY",
   "BREVO_API_BASE_URL",
   "BREVO_SENDER_EMAIL",
@@ -242,6 +246,7 @@ describe(
       env.EXOMEM_WHATS_NEW_OPENROUTER_BASE_URL = model.origin;
       env.EXOMEM_WHATS_NEW_OPENROUTER_API_KEY = "test-key";
       env.EXOMEM_WHATS_NEW_MODEL = "test-model";
+      env.EXOMEM_WHATS_NEW_DAILY_LIMIT = DAILY_LIMIT;
       env.BREVO_API_KEY = BREVO_KEY;
       env.BREVO_API_BASE_URL = `${brevo.origin}/v3`;
       env.BREVO_SENDER_EMAIL = "evermatter@example.test";
@@ -727,6 +732,126 @@ describe(
       );
       assert.equal((await fanOutWhatsNewDigestEmails()).enqueued, 1);
       await applyDigestAction({ action: "stop", month });
+    });
+
+    it("queues nothing while the daily limit is unset, and the page says so", async () => {
+      const month = "2039-07";
+      const ranking = threeNotesOf(month);
+      model.answers.push({ picks: ranking });
+      await runWhatsNewDigestSelection({ now: nextMonth(month), retryDelayMs: 0 });
+      await decideMonth(month, "automatic", ranking, new Date(Date.now() - 1000));
+      const owner = await seedOwner({ tenantId: bulkId(1401), release: "v3.999.0" });
+      await query(
+        "UPDATE exomem_tenants SET whats_new_digest = false WHERE id <> $1 AND whats_new_digest",
+        [owner.tenantId]
+      );
+
+      delete env.EXOMEM_WHATS_NEW_DAILY_LIMIT;
+      try {
+        assert.equal((await fanOutWhatsNewDigestEmails()).enqueued, 0);
+        const overview = await describeOverview();
+        assert.deepEqual([overview.dailyLimit, overview.dailyLimitMalformed], [null, false]);
+        assert.equal((await describeMonth(month)).sending?.dailyLimit, null);
+      } finally {
+        env.EXOMEM_WHATS_NEW_DAILY_LIMIT = DAILY_LIMIT;
+      }
+
+      assert.equal((await fanOutWhatsNewDigestEmails()).enqueued, 1);
+      await applyDigestAction({ action: "stop", month });
+    });
+
+    it("queues at most the daily limit on any day, and a missed day is not made up", async () => {
+      const month = "2039-08";
+      const ranking = threeNotesOf(month);
+      model.answers.push({ picks: ranking });
+      await runWhatsNewDigestSelection({ now: nextMonth(month), retryDelayMs: 0 });
+      await decideMonth(month, "approved", ranking);
+      // The 205 bulk owners, now on a release that holds the month's notes, are the only ones on.
+      const image = imageOf("v3.999.0");
+      await query(
+        "INSERT INTO exomem_cloud_image_history (image, release_tag) VALUES ($1, 'v3.999.0') ON CONFLICT DO NOTHING",
+        [image]
+      );
+      const bulkIds = bulkOwners.map((owner) => owner.tenantId);
+      await query(
+        "UPDATE exomem_cloud_cells SET observed_image = $1 WHERE tenant_id = ANY($2::uuid[])",
+        [image, bulkIds]
+      );
+      await query(
+        `UPDATE exomem_tenants SET whats_new_digest = (id = ANY($1::uuid[])),
+           whats_new_digest_off_since = CASE WHEN id = ANY($1::uuid[]) THEN NULL ELSE whats_new_digest_off_since END
+         WHERE whats_new_digest OR id = ANY($1::uuid[])`,
+        [bulkIds]
+      );
+      // The page counts what the fan-out will queue before it queues any.
+      assert.equal((await describeMonth(month)).sending?.digests, bulk);
+
+      const digestsOfMonth = async () =>
+        (
+          await query(
+            `SELECT count(*)::int AS digests, count(*) FILTER (WHERE not_before > now())::int AS later
+             FROM exomem_email_outbox WHERE dedupe_key LIKE 'whats-new-digest:' || $1 || ':%'`,
+            [month]
+          )
+        ).rows[0];
+
+      env.EXOMEM_WHATS_NEW_DAILY_LIMIT = "60";
+      try {
+        // Day 0: the first tick queues the day's 60, and a second tick that day queues none.
+        assert.equal((await fanOutWhatsNewDigestEmails()).enqueued, 60);
+        assert.equal((await fanOutWhatsNewDigestEmails()).enqueued, 0);
+        // Day 2: the month's first page was two days ago, and day 1 queued nothing. Day 2
+        // still queues 60, not the missed day's 60 as well.
+        await query(
+          "UPDATE exomem_whats_new_digest_months SET queue_started_at = queue_started_at - interval '2 days' WHERE month = $1",
+          [month]
+        );
+        assert.equal((await fanOutWhatsNewDigestEmails()).enqueued, 60);
+        assert.equal((await fanOutWhatsNewDigestEmails()).enqueued, 0);
+      } finally {
+        env.EXOMEM_WHATS_NEW_DAILY_LIMIT = DAILY_LIMIT;
+      }
+      // Every queued digest is ready now: none waits in the outbox for a later day.
+      assert.deepEqual(await digestsOfMonth(), { digests: 120, later: 0 });
+
+      await applyDigestAction({ action: "stop", month });
+      await query("UPDATE exomem_tenants SET whats_new_digest = false WHERE id = ANY($1::uuid[])", [
+        bulkIds,
+      ]);
+    });
+
+    it("queues nothing once a month's digests would be expired, closes it, and the page counts who got none", async () => {
+      // Its digests expired at the start of 2001-03.
+      const month = "2001-01";
+      const ranking = threeNotesOf(month);
+      model.answers.push({ picks: ranking });
+      await runWhatsNewDigestSelection({ now: nextMonth(month), retryDelayMs: 0 });
+      await decideMonth(month, "approved", ranking);
+      const owner = await seedOwner({ release: "v3.999.0" });
+      await query(
+        "UPDATE exomem_tenants SET whats_new_digest = false WHERE id <> $1 AND whats_new_digest",
+        [owner.tenantId]
+      );
+
+      assert.equal((await fanOutWhatsNewDigestEmails()).enqueued, 0);
+      const closed = await query(
+        `SELECT months.state,
+                (SELECT count(*)::int FROM exomem_email_outbox
+                 WHERE dedupe_key LIKE 'whats-new-digest:' || $1 || ':%') AS digests
+         FROM exomem_whats_new_digest_months AS months WHERE month = $1`,
+        [month]
+      );
+      assert.deepEqual(closed.rows[0], { state: "queued", digests: 0 });
+      assert.match(
+        monthFigures(await describeMonth(month)).find((figure) => figure.label === "Past expiry")
+          ?.value ?? "",
+        /^1 digest is not queued by /
+      );
+
+      await applyDigestAction({ action: "stop", month });
+      await query("UPDATE exomem_tenants SET whats_new_digest = false WHERE id = $1", [
+        owner.tenantId,
+      ]);
     });
 
     describe("the owner's setting", () => {

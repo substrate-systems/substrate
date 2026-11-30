@@ -1,4 +1,5 @@
 import type { DigestOverview, MonthDetail } from "@/lib/exomem-hosted/whats-new-digest/approval";
+import { digestsPastExpiry, sendingDays } from "@/lib/exomem-hosted/whats-new-digest/pacing";
 import { MAX_PICKS, MIN_PICKS } from "@/lib/exomem-hosted/whats-new-digest/pick-bounds";
 
 export type NoteView = MonthDetail["notes"][number];
@@ -105,6 +106,7 @@ export function monthFigures(month: MonthDetail): Figure[] {
       label: "Accepted without notes",
       value: String(month.releases.acceptedWithout),
     });
+  figures.push(...sendingFigures(month.sending));
   if (month.modelId) {
     figures.push({ label: "Ranked by", value: month.modelId });
     if (month.modelReported && month.modelReported !== month.modelId)
@@ -114,9 +116,46 @@ export function monthFigures(month: MonthDetail): Figure[] {
   return figures;
 }
 
+const countOf = (count: number, one: string, many: string) =>
+  `${count} ${count === 1 ? one : many}`;
+
+/**
+ * How a ready or queued month's digests spread over days at the daily limit,
+ * and how many fall on a day past the digest's expiry: those are never queued.
+ * For a month closed at its expiry, the count is the owners it left.
+ */
+function sendingFigures(sending: MonthDetail["sending"]): Figure[] {
+  if (!sending) return [];
+  const digests = countOf(sending.digests, "digest", "digests");
+  if (sending.dailyLimit === null)
+    return [{ label: "Sending", value: `${digests}, waits for the daily limit` }];
+  const days = sendingDays(sending.digests, sending.dailyLimit);
+  const figures: Figure[] = [
+    {
+      label: "Sending",
+      value: `${digests} over ${countOf(days, "day", "days")}, from ${timeLabel(sending.startsAt)}`,
+    },
+  ];
+  const unsent =
+    sending.unqueued ??
+    digestsPastExpiry(
+      sending.digests,
+      sending.dailyLimit,
+      new Date(sending.startsAt),
+      new Date(sending.expiresAt)
+    );
+  if (unsent > 0)
+    figures.push({
+      label: "Past expiry",
+      value: `${countOf(unsent, "digest is", "digests are")} not queued by ${timeLabel(sending.expiresAt)} and never sent`,
+    });
+  return figures;
+}
+
 /** The settings the daily run and the send depend on, each as its state. */
 export function setupFigures(overview: DigestOverview): Figure[] {
-  const { firstMonth, firstMonthMalformed, unsubscribeKeys } = overview;
+  const { firstMonth, firstMonthMalformed, unsubscribeKeys, dailyLimit, dailyLimitMalformed } =
+    overview;
   return [
     {
       label: "First month",
@@ -132,6 +171,14 @@ export function setupFigures(overview: DigestOverview): Figure[] {
     },
     { label: "Model key", value: overview.modelKeyConfigured ? "Set" : "Not set, months wait" },
     { label: "Model", value: overview.model.modelId ?? "Not set, months wait" },
+    {
+      label: "Daily limit",
+      value: dailyLimitMalformed
+        ? "Malformed, months wait"
+        : dailyLimit === null
+          ? "Not set, months wait"
+          : `${dailyLimit} a day`,
+    },
     {
       label: "Unsubscribe key",
       value: unsubscribeKeys.current === "ok" ? "Set" : "Not set or malformed, nothing is queued",
