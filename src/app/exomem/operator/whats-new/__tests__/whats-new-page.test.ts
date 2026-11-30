@@ -164,3 +164,80 @@ describe("the page's setup", () => {
     assert.equal(value("Model"), "Not set, months wait");
   });
 });
+
+describe("the daily limit on the page", () => {
+  it("says an unset limit leaves months waiting, and tells it from a malformed one", () => {
+    const limit = (overrides: Partial<DigestOverview>) =>
+      setupFigures({
+        firstMonth: "2026-11",
+        firstMonthMalformed: false,
+        githubConfigured: true,
+        modelKeyConfigured: true,
+        model: { modelId: "test-model", promptVersion: "test-prompt" },
+        unsubscribeKeys: { current: "ok", previous: "unset" },
+        dailyLimit: null,
+        dailyLimitMalformed: false,
+        ...overrides,
+      } as DigestOverview).find((figure) => figure.label === "Daily limit")?.value;
+    assert.equal(limit({}), "Not set, months wait");
+    assert.equal(limit({ dailyLimitMalformed: true }), "Malformed, months wait");
+    assert.equal(limit({ dailyLimit: 250 }), "250 a day");
+  });
+
+  const sendingMonth = (
+    state: "ready_to_queue" | "queued",
+    digests: number,
+    dailyLimit: number | null,
+    startsAt: string,
+    unqueued: number | null = null
+  ) =>
+    monthFigures({
+      state,
+      releaseList: { listedAt: "2026-12-02T06:00:00.000Z", failure: null },
+      releases: { total: 1, acceptedWithout: 0, missing: [] },
+      notes: [],
+      modelId: null,
+      sending: {
+        dailyLimit,
+        digests,
+        forecast: state === "ready_to_queue",
+        startsAt,
+        expiresAt: "2027-01-01T00:00:00.000Z",
+        unqueued,
+      },
+    } as unknown as MonthDetail);
+  const valueOf = (figures: ReturnType<typeof sendingMonth>, label: string) =>
+    figures.find((figure) => figure.label === label)?.value;
+
+  it("states the days a month's digests take, rounding a part day up", () => {
+    const figures = sendingMonth("queued", 1001, 250, "2026-12-02T06:00:00.000Z");
+    assert.match(valueOf(figures, "Sending") ?? "", /^1001 digests over 5 days/);
+    assert.equal(valueOf(figures, "Past expiry"), undefined);
+  });
+
+  it("forecasts, with the count, the digests of a month still to queue that run past its expiry", () => {
+    // Started 3 days before expiry: 3 days send 750, the remaining 251 are never queued.
+    const figures = sendingMonth("ready_to_queue", 1001, 250, "2026-12-29T00:00:00.000Z");
+    assert.match(valueOf(figures, "Sending") ?? "", /^Forecast: 1001 digests over 5 days/);
+    assert.match(
+      valueOf(figures, "Past expiry") ?? "",
+      /^Forecast: 251 digests are not queued by .* never sent$/
+    );
+  });
+
+  it("shows the stored count of owners left for a month closed at its expiry, not a forecast", () => {
+    const figures = sendingMonth("queued", 750, 250, "2026-12-29T00:00:00.000Z", 7);
+    assert.match(
+      valueOf(figures, "Past expiry") ?? "",
+      /^7 owners were not queued by .* got no digest$/
+    );
+  });
+
+  it("says a ready month waits while the limit is unset", () => {
+    assert.match(
+      valueOf(sendingMonth("ready_to_queue", 40, null, "2026-12-02T06:00:00.000Z"), "Sending") ??
+        "",
+      /waits for the daily limit/
+    );
+  });
+});

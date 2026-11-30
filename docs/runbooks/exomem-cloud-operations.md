@@ -39,6 +39,7 @@ grants. Never reuse a cell credential as a control-plane secret.
 | `EXOMEM_WHATS_NEW_GITHUB_TOKEN`, `EXOMEM_WHATS_NEW_GITHUB_API_URL`                                                                                                                                                                                                                                                         | Required to build a month. A read-only token for Evermatter's public releases and the API address (default `https://api.github.com`). Unset makes no GitHub call: the month waits in "GitHub token not configured", the daily route answers 503, and the approval page says so.                                                                                                                                                                                                                                                                                                         |
 | `EXOMEM_WHATS_NEW_FIRST_MONTH`                                                                                                                                                                                                                                                                                             | Required to build a month. The first month the daily route builds, as `YYYY-MM`. Choose a month whose every release carries its notes file; any month from November 2026 does. A month whose release lacks the file waits and names that release. Unset builds nothing, and the approval page (`/exomem/operator/whats-new`) says so.                                                                                                                                                                                                                                                   |
 | `EXOMEM_WHATS_NEW_UNSUBSCRIBE_KEY`                                                                                                                                                                                                                                                                                         | Required to send a month. The key that signs the digest's unsubscribe links: exactly 32 random bytes as unpadded base64url, on the web app only, and never the control-plane key. Unset queues nothing, and the approval page says so. Rotate it with `EXOMEM_WHATS_NEW_UNSUBSCRIBE_KEY_PREVIOUS` (see "Monthly What's new email"). A key that is set but malformed queues nothing, and so does a malformed `..._PREVIOUS`. Generate it as the control-plane key is generated (see "External scheduler").                                                                               |
+| `EXOMEM_WHATS_NEW_DAILY_LIMIT`                                                                                                                                                                                                                                                                                             | Required to send a month. The most digests sent in any 24 hours, a positive integer. Choose it as "Monthly What's new email" says: at most the provider's daily allowance, less the canary's share and the busiest day's other mail. A larger month sends over several days. Unset or malformed queues nothing. Owners not queued by the end of the month after theirs get no digest. The approval page shows each of these.                                                                                                                                                            |
 | `EXOMEM_CLOUD_DEPLOY_ALERT_TOKEN_SHA256`                                                                                                                                                                                                                                                                                   | SHA-256 of the release automation's own alert capability. It may report only job `cloud-deploy`, and no other capability may report that job. It runs on each release and once a day. No missed-run check watches it.                                                                                                                                                                                                                                                                                                                                                                   |
 | `EXOMEM_CLOUD_DEPLOY_ALERT_TOKEN_SHA256_PREVIOUS`                                                                                                                                                                                                                                                                          | Optional overlap during cloud-deploy capability rotation. A malformed value is ignored.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `EXOMEM_DEPLOY_TOKEN`                                                                                                                                                                                                                                                                                                      | Production only. The release automation's token, separate from `EXOMEM_ADMIN_TOKEN`. It reads the rollout view and sets `cellImage` with its `release`, and nothing else. Seed the image history before you set it. See "Cloud releases" below.                                                                                                                                                                                                                                                                                                                                         |
@@ -1296,8 +1297,12 @@ a reason other than the provider refusing it. A cancelled email never fails the
 proof, and neither does a refusal, which is a bad request and not an outage.
 A sign-in link that was replaced by a newer one, or that could no longer be
 used, does not fail the proof either; any other sign-in link failure does.
+The monthly What's new digest waits behind all other mail for hours by design,
+and past its month it expires unsent. So a digest fails the proof only after it
+has been ready for 24 hours, an expired digest never does, and any other digest
+failure does.
 The proof runs every 30 minutes, so a stall raises the alert between 5 and 35
-minutes after it starts. An email in retry backoff counts only when its next
+minutes after it starts; for a digest, between 24 hours and 24.5 hours. An email in retry backoff counts only when its next
 attempt is overdue, or when it fails for good. The value must be a positive
 whole number of seconds. The delivery report, in "Email delivery" above, shows
 the detail.
@@ -1491,7 +1496,14 @@ most noticeable changes, only those that their cell already runs. The daily
 route `/api/cron/whats-new-digest` builds the previous month; the operator
 approves it on `/exomem/operator/whats-new`; the per-minute delivery job
 (`/api/cron/exomem-access-delivery`) then queues the owners, 200 a tick, and the
-outbox sends each digest after every other queued email.
+outbox sends each digest after every other queued email. The job keeps the
+digests waiting in the outbox plus those sent in the last 24 hours at or below
+`EXOMEM_WHATS_NEW_DAILY_LIMIT`, so no 24 hours send more than the limit, even
+after an outage or retries. A month queues at most the limit times the days
+from its first page to the end of the month after it; the owners left then get
+no digest. Owners are queued in the same order every month, so that overflow
+always falls on the same owners: raise the limit, with the provider plan,
+before a month's recipients reach it.
 
 Before the first month sends:
 
@@ -1507,8 +1519,16 @@ Before the first month sends:
    credit limit, and `EXOMEM_WHATS_NEW_MODEL` to a low-cost, non-reasoning model.
    Optionally set `EXOMEM_WHATS_NEW_PROVIDER`.
 4. Set `EXOMEM_WHATS_NEW_UNSUBSCRIBE_KEY`.
-5. Open `/exomem/operator/whats-new` and check that its Setup rows name no
-   setting as not set or malformed.
+5. Read the provider's daily allowance and the canary's daily share in
+   "Functional health".
+6. Read the delivery report ("Read the delivery report") with `hours=24` on
+   several busy days. Add each day's per-kind `queued` numbers, except
+   `whats_new_digest`: that is the day's other mail.
+7. Set `EXOMEM_WHATS_NEW_DAILY_LIMIT` to at most the allowance, less the
+   canary's share, less the busiest day's other mail.
+8. Open `/exomem/operator/whats-new` and check that its Setup rows name no
+   setting as not set or malformed. Expected result: every Setup row shows a
+   value, and "Daily limit" shows the number you set.
 
 To rotate the unsubscribe key:
 

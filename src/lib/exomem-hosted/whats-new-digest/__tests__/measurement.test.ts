@@ -31,6 +31,10 @@ function month(
     decidedAt: null,
     sendAfter: null,
     queuedCount: 0,
+    queueCursor: null,
+    queueStartedAt: null,
+    unqueuedAtExpiry: null,
+    queuedAt: null,
     ...overrides,
   };
 }

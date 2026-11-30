@@ -8,6 +8,7 @@
 import { exomemErrors, ExomemHostedError } from "../errors";
 import { modelConfigured, parseMonthName, whatsNewDigestConfig } from "./config";
 import { previewWhatsNewDigestEmail } from "./email";
+import { countDigestsLeftToQueue } from "./fan-out";
 import {
   MONTHS_TO_MEASURE,
   measure,
@@ -40,6 +41,7 @@ import {
   type SwitchRecord,
 } from "./months";
 import { noteKey, parseNoteIds, resolveSelection, type MonthNote, type NoteId } from "./notes";
+import { expiryOf } from "./pacing";
 import { MAX_PICKS, MIN_PICKS } from "./pick-bounds";
 import type { MonthState } from "./states";
 
@@ -111,6 +113,10 @@ export type DigestOverview = {
   firstMonthMalformed: boolean;
   /** The two unsubscribe keys' state; while the signing key is unusable, or the previous one malformed, an approved month queues nothing. */
   unsubscribeKeys: UnsubscribeKeyStatus;
+  /** The most digests sent in any 24 hours; `null` while unset or malformed, and then an approved month queues nothing. */
+  dailyLimit: number | null;
+  /** The daily-limit setting is present but is not a positive integer. */
+  dailyLimitMalformed: boolean;
   model: { modelId: string | null; promptVersion: string };
   measurement: {
     run: MonthShare[];
@@ -157,6 +163,8 @@ export async function describeOverview(): Promise<DigestOverview> {
     firstMonth: config.firstMonth,
     firstMonthMalformed: config.firstMonthMalformed,
     unsubscribeKeys: unsubscribeKeyStatus(),
+    dailyLimit: config.dailyLimit,
+    dailyLimitMalformed: config.dailyLimitMalformed,
     model,
     measurement: {
       run: measurement.run,
@@ -229,11 +237,59 @@ export type MonthDetail = {
   canStop: boolean;
   /** Digests the delivery job has queued for the month so far. */
   queuedCount: number;
+  /**
+   * How the digests of a ready or queued month spread over days (D4); `null`
+   * for any other state. `digests` is what is queued, plus for a ready month the
+   * owners still to queue as of `at`. `forecast` is true for a ready month: its
+   * days and its count past expiry are forecasts. `startsAt` is the first
+   * page's time, or for a month not started yet the earliest it can start.
+   * `dailyLimit` is `null` while unset or malformed, and then the month waits.
+   * `unqueued` is the count the delivery job stored when it closed the month at
+   * its expiry: the owners it left, who got no digest; `null` otherwise.
+   */
+  sending: {
+    dailyLimit: number | null;
+    digests: number;
+    forecast: boolean;
+    startsAt: string;
+    expiresAt: string;
+    unqueued: number | null;
+  } | null;
   /** The email of the final selection, or of the model's when the month is undecided. */
   email: { subject: string; light: string; dark: string; text: string } | null;
 };
 
+/**
+ * The month's sending plan for the page, read now: queued digests, plus the
+ * owners still to queue for a ready month. A month closed at its expiry shows
+ * the count of owners left that the delivery job stored then.
+ */
+async function sendingOf(
+  record: MonthRecord,
+  notes: readonly MonthNote[],
+  now: Date
+): Promise<MonthDetail["sending"]> {
+  if (record.state !== "ready_to_queue" && record.state !== "queued") return null;
+  const forecast = record.state === "ready_to_queue";
+  let digests = record.queuedCount;
+  if (forecast && record.finalSelection) {
+    const selection = resolveSelection(notes, record.finalSelection);
+    if (selection) digests += await countDigestsLeftToQueue(record.queueCursor, selection);
+  }
+  const sendAfter = record.sendAfter ?? now;
+  const startsAt = record.queueStartedAt ?? (sendAfter.getTime() > now.getTime() ? sendAfter : now);
+  return {
+    dailyLimit: whatsNewDigestConfig().dailyLimit,
+    digests,
+    forecast,
+    startsAt: startsAt.toISOString(),
+    expiresAt: expiryOf(record.month).toISOString(),
+    unqueued: record.unqueuedAtExpiry,
+  };
+}
+
 export async function describeMonth(month: string): Promise<MonthDetail> {
+  const now = new Date();
   const record = await getMonth(month);
   if (!record) throw errors.unknownMonth();
   const releases = await listReleases(month);
@@ -250,8 +306,9 @@ export async function describeMonth(month: string): Promise<MonthDetail> {
   const modelSelection = revealed ? pick(record.modelSelection) : null;
   const picked = new Set((record.modelSelection ?? []).map(noteKey));
   const shown = record.finalSelection ? pick(record.finalSelection) : modelSelection;
+  const sending = await sendingOf(record, notes, now);
   return {
-    at: new Date().toISOString(),
+    at: now.toISOString(),
     month,
     state: record.state,
     skipReason: record.skipReason,
@@ -297,6 +354,7 @@ export async function describeMonth(month: string): Promise<MonthDetail> {
     sendAfter: record.sendAfter?.toISOString() ?? null,
     canStop: record.state === "ready_to_queue" || record.state === "queued",
     queuedCount: record.queuedCount,
+    sending,
     // The email is built from the ranking, so it also waits for the blind pick (unless the month is decided).
     email:
       shown && shown.length >= MIN_PICKS && (revealed || record.finalSelection)

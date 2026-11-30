@@ -72,7 +72,7 @@ The system SHALL queue at most one digest per owner and month, with only selecte
 
 ### Requirement: Digests never delay other email
 
-Digest emails SHALL have the lowest send priority of all outbox kinds, and the system SHALL queue them in bounded passes. Waiting digests SHALL NOT slow the claim of any other email.
+Digest emails SHALL have the lowest send priority of all outbox kinds, and the system SHALL queue them in bounded passes. Waiting digests SHALL NOT slow the claim of any other email. The digests pending, leased or sent within any 24 hours SHALL NOT exceed the configured daily limit.
 
 #### Scenario: A payment email during the digest send
 
@@ -83,6 +83,12 @@ Digest emails SHALL have the lowest send priority of all outbox kinds, and the s
 
 - **WHEN** 10,000 digests wait in the outbox
 - **THEN** the claim of the next email reads an index in send-priority order and does not sort the waiting digests
+
+#### Scenario: A month with more recipients than the daily limit
+
+- **WHEN** a month has more recipients than the daily limit
+- **THEN** at most the daily limit of digests is sent in any 24 hours, retries and a burst after an outage included, and the rest wait for the following days
+- **AND** once the month's digests would be expired, no more are queued, and the month records how many owners got none
 
 ### Requirement: An owner can stop the digest in one step
 

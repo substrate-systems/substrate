@@ -126,30 +126,39 @@ export async function saveHealthProof(proof: HealthProof): Promise<void> {
  * waitlist email and is not a stall), or a sign-in link failed to send. The
  * two codes that end a sign-in link for being used, replaced or expired are
  * not one; any other code, including a new one, counts.
+ *
+ * `digestTier` is the monthly digest's send tier. Its rows wait for hours by
+ * design and expire unsent past their month (the daily limit, OpenSpec change
+ * send-monthly-whats-new-digest D4), so a digest is overdue only after a day
+ * and one that expired is not a failure; every other tier and every other
+ * digest failure still counts.
  */
 export async function readEmailDeliveryStall(
-  overdueSeconds: number
+  overdueSeconds: number,
+  digestTier: number
 ): Promise<{ overdue: boolean; failedRecently: boolean }> {
   return withHealthClient(async (client) => {
     const { rows } = await client.query(
       `SELECT
          (EXISTS (SELECT 1 FROM exomem_email_outbox
                   WHERE state IN ('pending', 'leased')
-                    AND not_before < now() - make_interval(secs => $1))
+                    AND ((send_tier <> $2 AND not_before < now() - make_interval(secs => $1))
+                      OR (send_tier = $2 AND not_before < now() - interval '24 hours')))
           OR EXISTS (SELECT 1 FROM exomem_access_delivery_outbox
                      WHERE state IN ('pending', 'leased')
                        AND next_attempt_at < now() - make_interval(secs => $1))) AS overdue,
          (EXISTS (SELECT 1 FROM exomem_email_outbox
                   WHERE state = 'failed'
                     AND updated_at > now() - interval '1 hour'
-                    AND last_error_code IS DISTINCT FROM 'EMAIL_REFUSED')
+                    AND last_error_code IS DISTINCT FROM 'EMAIL_REFUSED'
+                    AND NOT (send_tier = $2 AND last_error_code IS NOT DISTINCT FROM 'EMAIL_EXPIRED'))
           OR EXISTS (SELECT 1 FROM exomem_access_delivery_outbox
                      WHERE state = 'failed'
                        AND updated_at > now() - interval '1 hour'
                        AND (last_error_code IS NULL
                             OR last_error_code NOT IN ('SUPERSEDED_MAGIC_LINK', 'ACCESS_TOKEN_UNAVAILABLE')))
          ) AS failed_recently`,
-      [overdueSeconds]
+      [overdueSeconds, digestTier]
     );
     return {
       overdue: rows[0]?.overdue === true,
