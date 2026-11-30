@@ -973,7 +973,18 @@ describe("Exomem email delivery evidence PostgreSQL integration", { skip: !datab
 
     it("ignores the monthly digest waiting for hours, but still fails for a sign-in link overdue as long", async () => {
       // The daily limit lets digests wait behind every other kind for hours.
-      await insertWaitingDigest();
+      const digest = await insertWaitingDigest();
+      assert.equal(await healthProof(), true);
+      // A digest still waiting after a day is a stalled drain.
+      await pool!.query(
+        "UPDATE exomem_email_outbox SET not_before = now() - interval '25 hours' WHERE id = $1",
+        [digest]
+      );
+      assert.equal(await healthProof(), false);
+      await pool!.query(
+        "UPDATE exomem_email_outbox SET not_before = now() - interval '3 hours' WHERE id = $1",
+        [digest]
+      );
       assert.equal(await healthProof(), true);
       const owner = `owner-${randomUUID()}@example.com`;
       const user = await pool!.query<{ id: string }>(

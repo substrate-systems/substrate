@@ -113,7 +113,7 @@ export type DigestOverview = {
   firstMonthMalformed: boolean;
   /** The two unsubscribe keys' state; while the signing key is unusable, or the previous one malformed, an approved month queues nothing. */
   unsubscribeKeys: UnsubscribeKeyStatus;
-  /** The most digests queued in a day; `null` while unset or malformed, and then an approved month queues nothing. */
+  /** The most digests sent in any 24 hours; `null` while unset or malformed, and then an approved month queues nothing. */
   dailyLimit: number | null;
   /** The daily-limit setting is present but is not a positive integer. */
   dailyLimitMalformed: boolean;
