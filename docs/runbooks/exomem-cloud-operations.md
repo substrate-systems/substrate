@@ -1298,10 +1298,11 @@ proof, and neither does a refusal, which is a bad request and not an outage.
 A sign-in link that was replaced by a newer one, or that could no longer be
 used, does not fail the proof either; any other sign-in link failure does.
 The monthly What's new digest waits behind all other mail for hours by design,
-and past its month it expires unsent, so neither a waiting digest nor an expired
-one fails the proof; any other digest failure does.
+and past its month it expires unsent. So a digest fails the proof only after it
+has been ready for 24 hours, an expired digest never does, and any other digest
+failure does.
 The proof runs every 30 minutes, so a stall raises the alert between 5 and 35
-minutes after it starts. An email in retry backoff counts only when its next
+minutes after it starts; for a digest, between 24 hours and 24.5 hours. An email in retry backoff counts only when its next
 attempt is overdue, or when it fails for good. The value must be a positive
 whole number of seconds. The delivery report, in "Email delivery" above, shows
 the detail.

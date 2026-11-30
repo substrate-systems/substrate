@@ -39,7 +39,7 @@ export type WhatsNewDigestConfig = {
   /** The key being rotated out: links signed with it still verify, none is signed with it. */
   unsubscribeKeyPrevious: string | null;
   /**
-   * The most digests queued in one day (D4), a positive
+   * The most digests sent in any 24 hours (D4), a positive
    * integer. It follows the email provider's plan, so it has no default here:
    * unset or not a positive integer queues nothing, and the page says so.
    */

@@ -188,7 +188,8 @@ async function proveSignIn(
  * 3. fails when real traffic stalled: a queued email ready but unsent past
  *    `EXOMEM_HEALTH_EMAIL_OVERDUE_SECONDS`, or one that failed in the last hour
  *    for a reason other than the provider refusing it. The monthly digest's
- *    tier waits by design, so its waiting rows and expired ones are left out.
+ *    tier waits by design: its rows count as overdue only after 24 hours, and
+ *    its expired rows are not failures.
  *
  * Every database wait of the run has a limit, and the whole run stops at
  * `PROOF_DEADLINE_MS`. It waits for the transaction in flight to end, up to
