@@ -162,6 +162,17 @@ describe("mapCloudCellToCopies", () => {
     });
   });
 
+  it("dates the expiry by the listing that came back empty last, when that was after the forecast date", () => {
+    // Pending on 5 January with a backup version still listed, so expiry cannot be dated 3 January.
+    assert.deepEqual(
+      mapCloudCellToCopies(
+        { ...deleted, backup_absent_at: new Date("2027-01-10T00:00:00Z") },
+        new Date("2027-01-11T00:00:00Z")
+      ),
+      { state: "expired", expired_at: "2027-01-10T00:00:00.000Z" }
+    );
+  });
+
   it("keeps the forecast before the date, even when both listings already came back empty", () => {
     assert.deepEqual(mapCloudCellToCopies(deleted, new Date("2027-01-02T23:59:59Z")), {
       state: "pending",

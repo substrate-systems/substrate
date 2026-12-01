@@ -153,8 +153,10 @@ function recordedSourceKinds(sources: unknown[] | null): string[] | null {
 
 /**
  * cellctl's keys_expire_at is a forecast. The copies have expired once it has passed and cellctl's
- * own listings found no file version under the cell's backup prefix (backup_absent_at) and no
- * node-local datastore snapshot older than the last live key (node_snapshots_cleared_at).
+ * own listings found no file version under the cell's prefix in its backup and media buckets
+ * (backup_absent_at) and no node-local datastore snapshot older than the last live key
+ * (node_snapshots_cleared_at). The expiry is dated by the latest of the three, so the status never
+ * dates it before a moment at which it still named a store that could hold copies.
  */
 export function mapCloudCellToCopies(
   row: CloudCopiesRow | undefined,
@@ -163,27 +165,29 @@ export function mapCloudCellToCopies(
   // Until the last live key is gone there is nothing to expire.
   if (!row?.last_live_key_destroyed_at) return null;
   const expireAt = row.keys_expire_at;
-  const backupsListedEmpty = row.backup_absent_at !== null;
-  const snapshotsCleared = row.node_snapshots_cleared_at !== null;
-  const datePassed = expireAt !== null && expireAt.getTime() <= now.getTime();
-  if (datePassed && backupsListedEmpty && snapshotsCleared) {
-    return { state: "expired", expired_at: expireAt.toISOString() };
+  if (expireAt === null || expireAt.getTime() > now.getTime()) {
+    return {
+      state: "pending",
+      expire_at: expireAt?.toISOString() ?? null,
+      may_remain_in: recordedSourceKinds(row.key_retention_sources),
+    };
   }
-  const kinds = recordedSourceKinds(row.key_retention_sources);
   // After the date every window has ended, so only a store whose listing has not come back empty
   // can still hold copies. The two kind tokens are the chart schema's closed enum of sources.
-  const mayRemainIn = datePassed
-    ? (kinds?.filter(
-        (kind) =>
-          (kind === "object_versions" && !backupsListedEmpty) ||
-          (kind === "cluster_datastore" && !snapshotsCleared)
-      ) ?? null)
-    : kinds;
-  return {
-    state: "pending",
-    expire_at: expireAt?.toISOString() ?? null,
-    may_remain_in: mayRemainIn,
-  };
+  const { backup_absent_at: backupsAbsent, node_snapshots_cleared_at: snapshotsCleared } = row;
+  if (backupsAbsent === null || snapshotsCleared === null) {
+    const unconfirmed = [
+      ...(snapshotsCleared === null ? ["cluster_datastore"] : []),
+      ...(backupsAbsent === null ? ["object_versions"] : []),
+    ];
+    return { state: "pending", expire_at: expireAt.toISOString(), may_remain_in: unconfirmed };
+  }
+  const expiredAt = Math.max(
+    expireAt.getTime(),
+    backupsAbsent.getTime(),
+    snapshotsCleared.getTime()
+  );
+  return { state: "expired", expired_at: new Date(expiredAt).toISOString() };
 }
 
 export function mapCloudCellToLifecycleStatus(

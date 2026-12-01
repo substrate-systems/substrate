@@ -2,10 +2,11 @@
 -- listings observed after a cell was deleted. scripts/exomem-cloud-grants.sql gives exomem_cellctl
 -- UPDATE on exactly these three. The owner status reads them with keys_expire_at.
 --
--- backup_hidden_at: the newest hide marker under the cell's backup prefix, recorded at the first
---   listing that shows no current file. A locked-bucket cell's expiry window counts from it.
+-- backup_hidden_at: the newest hide marker under the cell's prefix, recorded at the first listing
+--   that shows no current file in either the backup or the media bucket. A locked-bucket cell's
+--   expiry window counts from it.
 -- backup_absent_at: the first listing that shows no file version and no hide marker under the
---   cell's backup prefix, hidden versions included.
+--   cell's prefix in either bucket, hidden versions included.
 -- node_snapshots_cleared_at: the first time the cluster listed no node-local datastore snapshot
 --   taken before the cell's last live key.
 --
