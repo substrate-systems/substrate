@@ -218,15 +218,16 @@ without truncate. Neither state holds the trigger right.
   build-time migration section. Describe the migration job, the manual run
   with the operator's own copy of the credential and a named commit, and
   `SKIP_SCHEMA_RELEASE_WAIT`. Say that a migration that meets its lock timeout
-  fails the job, and that the operator starts the job again. Remove
+  or a deadlock fails the job, and that the operator starts the job again. Remove
   `SKIP_VERCEL_MIGRATE` and the procedure that pulls production variables to a
   local file.
 - [ ] 6.2 `docs/runbooks/exomem-cloud-operations.md`: what the lock refuses,
   and each emergency statement with what it suspends. The issuance log: the
   D12 checks as the audit role, with the hour that each run reads again, a
   size check, and the statement that disables recording. The three catalog
-  checks of D12: the trigger right, the web app's role memberships and its
-  create rights. Ticket
+  checks of D12: the trigger right, the web app's role memberships, create
+  rights held by a role other than a superuser, the schema owner or
+  `pg_database_owner`, and schemas that another role owns. Ticket
   rows. The deploy order and the rollback order of D8.
 - [ ] 6.3 `docs/runbooks/vercel-deployments.md` and the README's migration
   section: the production build reads its schema release and never migrates.
@@ -258,10 +259,15 @@ and its date.
   failure before step 7.5.
 - [ ] 7.4 Before the merge, read the database facts that the lock depends on.
   The schema owner owns every table in the schema and every function in it
-  that belongs to no extension. No role other than the schema owner holds a
-  create right on the database or on any schema, and every schema belongs to
-  the schema owner, the bootstrap superuser or `pg_database_owner`, and the
-  database's owner is the schema owner or the bootstrap superuser. The web app's
+  that belongs to no extension. No role other than a superuser, the schema
+  owner or `pg_database_owner` holds a create right on the database or on a
+  schema outside `pg_catalog` and `information_schema`, directly or through a
+  membership; this covers the web app's, the gateway's, the controller's and
+  the audit role. Every schema belongs to the schema owner, the bootstrap
+  superuser or `pg_database_owner`, and the database's owner is the schema
+  owner or the bootstrap superuser. A wrong firing stops the rollout at this
+  step until the operator reads the listed right; nothing changes in
+  production. The web app's
   role is a member of no role. It holds no superuser, role-creation or
   replication attribute, no create right on the database or on any schema,
   and no right to set `session_replication_role`. No role but the owner holds
@@ -274,7 +280,7 @@ and its date.
 - [ ] 7.5 Approve the merge of the implementation PR. The merge applies the
   migrations to production. The lock and the log are in force from that
   moment, and the web app starts to store ticket rows. If a migration meets
-  its lock timeout, start the job again. Evidence: the job is green, the merge
+  its lock timeout or a deadlock, start the job again. Evidence: the job is green, the merge
   commit has a schema release, and the production build read it and deployed.
 - [ ] 7.6 Read the log and run the flows once. Sign in, connect an app, wait
   for one token refresh, open Home, download a file, disconnect the app, and
