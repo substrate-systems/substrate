@@ -22,23 +22,45 @@ Production migrations and the grants script SHALL run from a continuous-integrat
 #### Scenario: A run starts for a commit that is no longer the tip
 
 - **WHEN** a run starts, or someone restarts one, and its commit is no longer the tip of the default branch
-- **THEN** the job applies nothing and records that commit as superseded
+- **THEN** the job applies nothing
+- **AND** it records that commit as superseded, unless the commit already has a row
+
+#### Scenario: A released commit's run is restarted
+
+- **WHEN** someone restarts the run of a commit that is recorded as released and is no longer the tip
+- **THEN** the job applies nothing and the commit stays released
+
+#### Scenario: A recorded commit never changes
+
+- **WHEN** any run records a commit that already has a row
+- **THEN** the row keeps its status
 
 #### Scenario: Two commits land close together
 
 - **WHEN** a second commit lands while the job runs for the first
 - **THEN** the runs do not overlap, and the later commit's run applies last
-- **AND** that run records as superseded each commit between the previous schema release and its own
+- **AND** that run records as superseded each commit between the previous schema release and its own that has no row
 
 #### Scenario: The operator runs the job by hand
 
 - **WHEN** the operator starts the job for the default branch as a dry run
 - **THEN** the job lists the pending migrations and changes nothing
+- **AND** it neither cancels nor replaces a run that applies migrations
+
+#### Scenario: A migration cannot take its lock
+
+- **WHEN** a migration waits longer than its lock timeout for a table lock
+- **THEN** the migration fails, the job fails, and no schema release is recorded
 
 #### Scenario: The migration runner is given no commit
 
 - **WHEN** the migration runner runs locally or in a test job, with no commit named
 - **THEN** it applies the migrations and the grants script and records no schema release
+
+#### Scenario: The migration runner is given a malformed commit
+
+- **WHEN** the caller names a commit that is not a full 40-character hash
+- **THEN** the migration runner fails before it connects
 
 ### Requirement: A production build serves only after its commit's schema release
 
@@ -53,6 +75,11 @@ A production build of the web app SHALL run no migration. It SHALL finish only a
 
 - **WHEN** no schema release for the build's commit appears inside the wait
 - **THEN** the build fails and the previous deployment keeps serving
+
+#### Scenario: The release table is not readable yet
+
+- **WHEN** the release table does not exist yet, or the web app's role may not read it yet
+- **THEN** the build treats that as no schema release yet and keeps waiting
 
 #### Scenario: The build's commit is superseded
 
@@ -113,7 +140,7 @@ No environment of the web deployment SHALL hold the schema-owner credential. Pre
 
 ### Requirement: The migration job keeps the schema-owner credential to one step
 
-The migration job SHALL expose the schema-owner credential to the step that runs the migration runner, and to no other step. It SHALL install dependencies without running package install scripts. It SHALL pin every action to a commit. A self-hosted runner for the job SHALL belong to a runner group that only this workflow may use.
+The migration job SHALL expose the schema-owner credential to the step that runs the migration runner, and to no other step. It SHALL install dependencies without running package install scripts. It SHALL pin every action to a commit. A self-hosted runner for the job SHALL belong to a runner group that only this workflow may use. No other workflow SHALL name the protected environment.
 
 #### Scenario: Another step reads its environment
 
@@ -130,8 +157,15 @@ The migration job SHALL expose the schema-owner credential to the step that runs
 - **WHEN** the workflow names an action
 - **THEN** it names a full commit hash, not a tag or a branch
 
+#### Scenario: Another workflow names the environment
+
+- **WHEN** a workflow other than the migration workflow names the protected environment
+- **THEN** a test in the repository fails
+- **AND** it also fails when the migration workflow starts on any event other than a push to the default branch or a manual start
+
 #### Scenario: The operator reads the settings outside the repository
 
-- **WHEN** the operator reads the default branch's ruleset and the installed apps' permissions
+- **WHEN** the operator reads the default branch's ruleset, the protected environment and the installed apps' permissions
 - **THEN** the ruleset names no bypass actor
-- **AND** no installed app may start a workflow
+- **AND** administrators cannot bypass the environment's rules
+- **AND** no installed app holds the administration right on the repository

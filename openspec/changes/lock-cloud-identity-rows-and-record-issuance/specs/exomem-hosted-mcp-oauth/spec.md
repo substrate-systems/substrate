@@ -2,54 +2,65 @@
 
 ### Requirement: OAuth identity fields are unchangeable once written
 
-The database SHALL refuse every change to an identity field of an OAuth grant, token family, access token, refresh token or client, and to a tenant's owner. A revocation time and a consumption time SHALL change only from empty to a time. The database SHALL refuse a delete of a grant, client, tenant or user. Each refusal SHALL hold for every role except the schema owner, whatever rights that role holds.
+This requirement binds every role except the schema owner. The database SHALL refuse every change to an identity field of an OAuth grant, token family, access token, refresh token or client, and to a tenant's owner. It SHALL let a revocation time and a consumption time change only from empty to a time. It SHALL refuse a delete of a grant, client, tenant, user or reviewer credential. Each refusal SHALL hold whatever select, insert, update, delete and truncate rights the role holds.
 
 #### Scenario: A grant is re-pointed
 
-- **WHEN** a statement changes a grant's tenant, user, client or resource
+- **WHEN** the web app's role changes a grant's tenant, user, client or resource
 - **THEN** the database refuses the statement and the grant is unchanged
 
 #### Scenario: A conflicting insert tries to re-point a grant
 
-- **WHEN** a grant insert meets an existing live grant and its conflict action sets an identity field
+- **WHEN** the web app's role inserts a grant that meets an existing live grant, and the conflict action sets an identity field
 - **THEN** the database refuses the statement
 
 #### Scenario: A token row is rewritten
 
-- **WHEN** a statement changes an access token's digest, grant, token family, client, resource, scopes or expiry
+- **WHEN** the web app's role changes an access token's digest, grant, token family, client, resource, scopes or expiry
 - **THEN** the database refuses the statement
 - **AND** the same holds for a refresh token's digest, token family, parent or expiry
 
 #### Scenario: A token family is moved or extended
 
-- **WHEN** a statement changes a token family's grant, client or expiry
+- **WHEN** the web app's role changes a token family's grant, client or expiry
 - **THEN** the database refuses the statement
 
 #### Scenario: A column outside the changeable list is changed
 
-- **WHEN** a statement changes any column of a grant, token family, access token or refresh token that no flow changes, such as its reviewer or candidate reference
+- **WHEN** the web app's role changes any column of a grant, token family, access token or refresh token that no flow changes, such as its reviewer or candidate reference
 - **THEN** the database refuses the statement
 
 #### Scenario: A revocation is undone
 
-- **WHEN** a statement clears or moves a revocation time that is already set on a grant, token family or access token
+- **WHEN** the web app's role clears or moves a revocation time that is already set on a grant, token family or access token
 - **THEN** the database refuses the statement
 - **AND** the same holds for a refresh token's consumption time
 
 #### Scenario: A tenant's owner or a client's identifier is changed
 
-- **WHEN** a statement changes a tenant's owner or a client's identifier
+- **WHEN** the web app's role changes a tenant's owner or a client's identifier
 - **THEN** the database refuses the statement
 
 #### Scenario: An identity row is deleted
 
-- **WHEN** the web app's role deletes a grant, client, tenant or user, or truncates one of those tables
+- **WHEN** the web app's role deletes a grant, client, tenant, user or reviewer credential
 - **THEN** the database refuses the statement
+- **AND** it refuses a truncate of one of those tables, also when the truncate cascades from another table
 
 #### Scenario: The web app's role holds wider rights than the grants script gives
 
-- **WHEN** an earlier grants script has given the web app's role update and delete on every table
+- **WHEN** the web app's role holds select, insert, update, delete and truncate on every table in the schema
 - **THEN** the database still refuses each change and each delete above
+
+#### Scenario: A trigger changes an identity field that the statement does not name
+
+- **WHEN** the web app's role runs an update that names no identity field, and a `BEFORE` trigger changes one in the same row
+- **THEN** the database refuses the update
+
+#### Scenario: A foreign-key action changes an identity row for the web app's role
+
+- **WHEN** the web app's role deletes a row, and a foreign-key action then changes an identity field or deletes an identity row
+- **THEN** the database refuses the statement
 
 #### Scenario: A temporary table shadows a name
 
@@ -61,20 +72,31 @@ The database SHALL refuse every change to an identity field of an OAuth grant, t
 - **WHEN** a flow revokes a live grant, renews a grant's consent, stores an owner's app context, or consumes a refresh token
 - **THEN** the statement succeeds
 
-#### Scenario: The schema owner or a foreign-key action changes a row
+#### Scenario: A foreign-key action changes what a flow may change
 
-- **WHEN** the schema owner repairs a row, or a foreign-key action clears a reference or removes a token with its token family
+- **WHEN** the web app's role deletes an authorization transaction or a token family
+- **THEN** the foreign-key action clears the grant's transaction reference, or removes the family's tokens
+- **AND** the statement succeeds
+
+#### Scenario: The schema owner changes a row
+
+- **WHEN** the schema owner repairs an identity field, or deletes a user whose grants the cascade removes
 - **THEN** the statement succeeds
+
+#### Scenario: The guards that existed before stay
+
+- **WHEN** any role, the schema owner included, changes a candidate row's lineage, a reviewer credential's lineage or a reviewer purpose
+- **THEN** the database refuses the statement as it did before
 
 #### Scenario: Nothing turns the refusals off
 
-- **WHEN** the migration and the grants script have applied
+- **WHEN** the migrations and the grants script have applied
 - **THEN** the refusals are in force
 - **AND** no setting, job input or stored value turns them off
 
 ### Requirement: The web app's database role holds only the OAuth rights its flows need
 
-The web app's database role SHALL hold update rights only on the columns its flows change. It SHALL hold no delete right on grants, clients, tenants or users. The grants script SHALL apply these rights on every run, and a second run SHALL change nothing. The gateway's and the controller's rights on these tables SHALL stay as they were.
+The web app's database role SHALL hold update rights only on the columns its flows change. It SHALL hold no delete right on grants, clients, tenants, users or reviewer credentials. The grants script SHALL apply these rights on every run, and a second run SHALL change nothing. The gateway's and the controller's rights on these tables SHALL stay as they were.
 
 #### Scenario: The rights are exact
 
@@ -96,6 +118,7 @@ The web app's database role SHALL hold update rights only on the columns its flo
 
 - **WHEN** each flow that writes these tables runs as the web app's role
 - **THEN** authorization and consent, code exchange, refresh rotation, every revocation path, the Home sign-in and token mint, client registration and retirement, admission, account deletion and email change complete as before
+- **AND** so does every reviewer credential flow
 
 #### Scenario: A later migration adds a column
 
@@ -106,6 +129,32 @@ The web app's database role SHALL hold update rights only on the columns its flo
 
 - **WHEN** the grants script runs a second time
 - **THEN** no relation or column right changes for any role
+
+### Requirement: Only the schema owner can attach a trigger or call the recording routine
+
+The grants script SHALL revoke the trigger right on every table in the schema from every role except the table's owner, on every run. It SHALL do the same for the maintain right where the server has one. `PUBLIC` SHALL hold no execute right on the guard routine, the recording routine or the prune routine. The web app's role SHALL hold the execute right on the prune routine, and no role SHALL be granted the other two.
+
+#### Scenario: A role was given the trigger right by hand
+
+- **WHEN** a role other than the table's owner holds the trigger right on a table in the schema, and the grants script runs
+- **THEN** that role no longer holds the right
+
+#### Scenario: The web app's role creates a trigger
+
+- **WHEN** the web app's role holds select, insert, update, delete and truncate on every table in the schema, and creates a trigger on one of them
+- **THEN** the database refuses the statement
+
+#### Scenario: A role attaches the recording routine to its own table
+
+- **WHEN** the web app's, the gateway's, the controller's or the audit role creates a trigger on its own temporary table that runs the recording routine
+- **THEN** the database refuses the trigger
+- **AND** the log gains no record
+
+#### Scenario: The routines that run as the schema owner are a known set
+
+- **WHEN** a test lists the schema's routines that run with their owner's rights
+- **THEN** it finds the health proof, the recording routine and the prune routine, and no other
+- **AND** `PUBLIC` holds the execute right on none of them
 
 ### Requirement: Every issued credential is recorded
 
@@ -141,7 +190,7 @@ The database SHALL write one issuance record for every access token, refresh tok
 
 #### Scenario: The record cannot be written
 
-- **WHEN** the database cannot write the issuance record
+- **WHEN** the database cannot write the issuance record, or the write stores no record
 - **THEN** the credential insert fails and no credential row exists
 
 #### Scenario: A deleted token row is inserted again
@@ -162,7 +211,7 @@ The database SHALL write one issuance record for every access token, refresh tok
 
 ### Requirement: The issuance log accepts writes from the schema owner only
 
-The issuance log SHALL refuse every insert, update, delete and truncate that the schema owner does not run, whatever rights the acting role holds. Only the recording and the prune routine, which the schema owner defines, SHALL write the log. The web app's, the gateway's and the controller's database roles SHALL hold no right on it.
+The issuance log SHALL refuse every insert, update, delete and truncate that the schema owner does not run. That SHALL hold whatever select, insert, update, delete and truncate rights the acting role holds. Apart from the schema owner, only the recording routine and the prune routine SHALL write the log. The web app's, the gateway's and the controller's database roles SHALL hold no right on it.
 
 #### Scenario: The web app's role tries to change the log
 
@@ -176,7 +225,7 @@ The issuance log SHALL refuse every insert, update, delete and truncate that the
 
 #### Scenario: The recording still writes
 
-- **WHEN** the web app's role inserts a credential row
+- **WHEN** the web app's role, which holds no execute right on the recording routine, inserts a credential row
 - **THEN** the recording writes its record
 
 ### Requirement: Issuance records outlive their credentials and stay cheap to write
@@ -201,7 +250,7 @@ An issuance record SHALL be kept until at least 90 days after its credential exp
 
 #### Scenario: The Home mint at the load target
 
-- **WHEN** the same Home mint transaction runs with and without the recording, on the same machine and on data generated for the load target
+- **WHEN** the same Home mint transaction runs with and without the guards and the recording, on the same machine and on data generated for the load target
 - **THEN** its median latency rises by less than one millisecond
 - **AND** the proof reports the 95th percentile and the write-ahead-log bytes for both
 
@@ -218,18 +267,25 @@ A read-only audit role SHALL hold select on the issuance log and on the columns 
 
 - **WHEN** the audit role exists and the grants script has run
 - **THEN** the audit role can select from the log
-- **AND** it can insert, update or delete nothing in the schema
+- **AND** it can insert, update or delete nothing in the schema, and can call no routine of the log
 
 #### Scenario: A check reads a range
 
 - **WHEN** the operator runs a documented check over a range of record identifiers
 - **THEN** the check reads that range through the primary key and no other record
 
+#### Scenario: A record commits late
+
+- **WHEN** a record commits after a run of the checks has read past its identifier, less than one hour late
+- **THEN** the next run reads that record, because each run starts one hour of records before the point where the previous run stopped
+
 #### Scenario: The checks name what they find
 
 - **WHEN** the operator runs the documented checks
 - **THEN** they list credential rows that have no record, records whose user is not the tenant's owner, and triggers of the lock or the log that are missing or disabled
 - **AND** they list records whose database role is not the web app's role, except backfilled records
+- **AND** they list each role other than the owner that holds the trigger right on a table in the schema
+- **AND** they list each role that the web app's role is a member of
 
 #### Scenario: One tenant's records are listed
 
