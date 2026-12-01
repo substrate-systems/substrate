@@ -8,7 +8,8 @@ names each decision as D1 to D12.
 ## 1. Schema release pipeline (D9, D10)
 
 - [ ] 1.1 In the first migration, set a lock timeout of five seconds for the
-  transaction. Create `schema_releases` (commit, status, release time) with a
+  transaction, then take D5's locks in D5's order with one `LOCK TABLE`
+  statement. Create `schema_releases` (commit, status, release time) with a
   guard that refuses every write unless the schema owner runs it. Revoke every
   right on it in the same transaction. In `scripts/exomem-cloud-grants.sql`,
   give the web app's role select on it and nothing else. Verify: as the web
@@ -51,16 +52,15 @@ names each decision as D1 to D12.
   D2. Fixed and one-way columns get an `AFTER UPDATE` row trigger with a `WHEN`
   clause. Deletes get an `AFTER DELETE` row trigger and a `BEFORE TRUNCATE`
   trigger. Build the guard function by D2's rules and revoke its execute right
-  from `PUBLIC`. Change none of the three guards that exist today. Verify:
+  from `PUBLIC`. Change no rule of the three guards that exist today. Verify:
   tasks 5.1 and 5.2.
 - [ ] 2.2 In `scripts/exomem-cloud-grants.sql`, add the lock's section after the
   schema-wide grant. It revokes update and delete on the D2 tables from the
   web app's role. It then grants the D2 rights, each guarded on its table and
   column existing. It revokes the trigger right on every table in the schema
-  from `PUBLIC` and from every role that is not the table's owner. It does the
-  same for the maintain right where the server has one. Update the script's
-  header, which names the exceptions to the schema-wide grant. Verify: task
-  5.6.
+  from `PUBLIC` and from every role that is not the table's owner. Update the
+  script's header, which names the exceptions to the schema-wide grant.
+  Verify: task 5.6.
 - [ ] 2.3 In `cloud-grants-postgres.integration.test.ts`, change the assertion
   that the web app's role holds every right on every non-Cloud table. It now
   names the tables this change takes out. Verify: the suite passes, and the
@@ -69,13 +69,22 @@ names each decision as D1 to D12.
   identity row as the web app's role to the role that owns the schema. Change
   no assertion. Verify: every existing PostgreSQL suite passes with the guards
   in place.
+- [ ] 2.5 In the first migration, pin `search_path` on each function of D2's
+  "The create right": the schema owner's trigger and `SECURITY DEFINER`
+  functions in the schema, and each function that a constraint, a column
+  default or an index calls. Read the set from the catalog. Give a function
+  that qualifies every name `pg_catalog, pg_temp`. Give every other one
+  `pg_catalog`, then the schemas of `current_schemas(false)`, then `pg_temp`.
+  Every function of this change pins its path at creation. Verify: task 5.6,
+  and every existing PostgreSQL suite passes with the pins in place.
 
 ## 3. Issuance log (D5, D6, D12)
 
 - [ ] 3.1 In the second migration, set a lock timeout of five seconds for the
-  transaction. Create `exomem_cloud_issuance_log` with its kind constraint, its
-  three indexes and its guard. Add the recording function, which fails when its
-  insert stores no record, and revoke its execute right from `PUBLIC`. Add one
+  transaction, then take D5's locks in D5's order with one `LOCK TABLE`
+  statement. Create `exomem_cloud_issuance_log` with its kind constraint, its
+  three indexes and its guard. Add the recording function and revoke its
+  execute right from `PUBLIC`. Add one
   `AFTER INSERT` trigger on each of the five credential tables. Revoke every
   right on the log in the same transaction. After the triggers exist, in the
   same transaction, write one backfilled record for each credential row that
@@ -155,10 +164,9 @@ without truncate. Neither state holds the trigger right.
   `session_replication_role` are refused. Each of those roles, and the audit
   role, creates a temporary table and a trigger on it that runs the recording
   function. The trigger is refused and the log gains no record. After the
-  schema owner adds a trigger that swallows the log's insert, a token insert
-  fails and leaves no row. So does a token insert after the schema owner
-  renames the log table. A migration run over existing credential rows writes
-  one backfilled record for each.
+  schema owner renames the log table, a token insert fails and leaves no row.
+  A migration run over existing credential rows writes one backfilled record
+  for each.
 - [ ] 5.5 Every legitimate flow runs as the web app's role, on the rights of the
   new grants script: authorization and consent, invite admission, code
   exchange, refresh rotation, token revocation by the client, by the owner and
@@ -181,7 +189,9 @@ without truncate. Neither state holds the trigger right.
   and a second run. The schema's functions that run with their owner's rights
   are exactly the health proof, the recording function and the prune function.
   `PUBLIC` holds execute on none of them, nor on the guard function. Only the
-  web app's role holds execute on the prune function.
+  web app's role holds execute on the prune function. Each function in the set
+  of task 2.5, read from the catalog, pins a `search_path` that starts with
+  `pg_catalog` and ends with `pg_temp`.
 - [ ] 5.7 The gateway refuses a correctly signed ticket that has no row, and
   serves one that has its row. It refuses one whose path, token family or
   expiry differs from the stored row. A download request runs as many database
@@ -210,8 +220,9 @@ without truncate. Neither state holds the trigger right.
 - [ ] 6.2 `docs/runbooks/exomem-cloud-operations.md`: what the lock refuses,
   and each emergency statement with what it suspends. The issuance log: the
   D12 checks as the audit role, with the hour that each run reads again, a
-  size check, and the statement that disables recording. The two catalog
-  checks of D12: the trigger right and the web app's role memberships. Ticket
+  size check, and the statement that disables recording. The three catalog
+  checks of D12: the trigger right, the web app's role memberships and its
+  create rights. Ticket
   rows. The deploy order and the rollback order of D8.
 - [ ] 6.3 `docs/runbooks/vercel-deployments.md` and the README's migration
   section: the production build reads its schema release and never migrates.
@@ -244,9 +255,11 @@ and its date.
 - [ ] 7.4 Before the merge, read the database facts that the lock depends on.
   The schema owner owns every table and function in the schema. The web app's
   role is a member of no role. It holds no superuser, role-creation or
-  replication attribute, no create right on the schema, and no right to set
-  `session_replication_role`. No role but the owner holds the trigger right on
-  any table in the schema. Read the count of live credential rows, which sets
+  replication attribute, no create right on the database or on any schema,
+  and no right to set `session_replication_role`. No role but the owner holds
+  the trigger right on any table in the schema. Production runs the same
+  PostgreSQL major version as CI, so the foreign-key test of D2 holds there.
+  Read the count of live credential rows, which sets
   how long the second migration blocks writes to the token and service
   credential tables. Create the audit role. Evidence: the catalog queries'
   outcome. Fix any failure before step 7.5.

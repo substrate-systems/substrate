@@ -10,10 +10,11 @@ These facts were read from the code at commit `0319e15c`:
 - No row is written when a credential is issued, apart from the credential row itself. No trigger fires on a token insert.
 - Three guards already fix columns on the tables of this change, for every role, the schema owner included. Each is a `BEFORE UPDATE` row trigger that runs on every update of its table. The candidate-lineage guard covers grants, codes, token families, access tokens and refresh tokens. The reviewer-purpose guard covers tenants and invites. The reviewer-credential lineage guard covers reviewer credentials.
 - The schema has one `SECURITY DEFINER` function, the health proof of migration 0070. That migration revokes its execute right from `PUBLIC`.
+- The health proof is also the only function that pins `search_path`, to `pg_catalog` alone. Every trigger function runs with the path of the session that fired it. Several name tables and functions without a schema. The function behind one column default calls a `pgcrypto` function, which lives in `public`.
 - `vercel-build` runs `scripts/vercel-maybe-migrate.ts`, which applies migrations with the schema-owner credential and then the grants script. The release that is already serving meets the new schema while the build runs.
 - `scripts/migrate.ts` connects with `DATABASE_MIGRATION_URL`: the connection pooler's session-mode entry, with the schema owner's credential. This document calls that address the migration address.
 - No statement in `src` deletes a grant, client, tenant, user, service credential or reviewer credential. Every revocation statement keeps a time that is already set.
-- The runbook says that the reconcile job runs every minute. Its scheduler is outside this repository. Its OAuth maintenance deletes at most 500 rows of each kind for each run.
+- `ops/exomem-hosted-schedules.json` runs the reconcile job (`exomem-reconcile`) every minute. Its OAuth maintenance deletes at most 500 rows of each kind for each run.
 
 Load target: `openspec/project.md` records 10,000 tenants. Neither `docs/runbooks/exomem-cloud-operations.md` nor the `exomem-hosted-mcp-oauth` spec records a latency budget for the Home token mint or the token endpoint. The only database-time figure they record is the client partition check, under one millisecond. D7 sets the same bound for the work that this change adds.
 
@@ -92,11 +93,11 @@ Every guard calls one function, built this way:
 
 A `BEFORE UPDATE OF` trigger would not do. PostgreSQL fires one only when the statement's `SET` list names a listed column. A `BEFORE` trigger that changed a fixed column afterwards would pass unseen.
 
-**A guard judges the role that ran the statement.** Every guard on a row is an `AFTER` trigger, on a delete as on an update. PostgreSQL runs a foreign-key action as the table's owner. It fires the `AFTER` row triggers that the action queued later, at the end of the outer statement, as the role that ran that statement. A guard therefore refuses a foreign-key action that the web app's role started, when the action changes a fixed column or deletes an identity row. A test pins this behaviour on the server version that CI runs.
+**A guard judges the role that ran the statement.** Every guard on a row is an `AFTER` trigger, on a delete as on an update. PostgreSQL runs a foreign-key action as the table's owner. It fires the `AFTER` row triggers that the action queued later, at the end of the outer statement, as the role that ran that statement. A guard therefore refuses a foreign-key action that the web app's role started, when the action changes a fixed column or deletes an identity row. A test pins this behaviour on the server version that CI runs, and the rollout reads that production runs the same major version.
 
 One action of that kind exists: deleting a reviewer credential clears a grant's reviewer reference. No code deletes a reviewer credential, so the web app's role also loses that delete, and a guard refuses it.
 
-**The existing guards stay.** The candidate-lineage guard, the reviewer-purpose guard and the reviewer-credential lineage guard (Context) do not change. They own their rules: they bind every role, the schema owner included, and the candidate-lineage guard binds only a row that belongs to a candidate. The new guards bind every role except the schema owner, on every row. Both kinds refuse a change to a lineage column by the web app's role, and neither replaces the other. A lineage column sits in a new guard's list only because it is outside the changeable list.
+**The existing guards stay.** The candidate-lineage guard, the reviewer-purpose guard and the reviewer-credential lineage guard (Context) keep their rules. The first migration only pins their `search_path` ("The create right", below). They own their rules: they bind every role, the schema owner included, and the candidate-lineage guard binds only a row that belongs to a candidate. The new guards bind every role except the schema owner, on every row. Both kinds refuse a change to a lineage column by the web app's role, and neither replaces the other. A lineage column sits in a new guard's list only because it is outside the changeable list.
 
 **Two lists.** A column-locked table has two lists: the changeable columns in the grants script, and the fixed columns in its guard's `WHEN` clause. Each is the other's complement. The guard keeps its own list on purpose, because it must hold when the grants script is wrong. A test asserts that every column of a column-locked table is in exactly one of them, so a new column forces a decision.
 
@@ -104,17 +105,27 @@ One generic guard that compares every column outside an allow-list was weighed. 
 
 **The schema owner is exempt** for two reasons. Its repairs, its test fixtures and its cascades must work: deleting a user removes that user's grants. It can also drop any trigger, so a guard against it would prevent nothing.
 
-The body of a `SECURITY DEFINER` function that the schema owner owns runs as the schema owner, so its statements pass every guard. Each such function is part of the lock. The schema has one today (Context), and it writes none of these tables. This change adds two, in D5 and D6. A test pins the full set.
+The body of a `SECURITY DEFINER` function that the schema owner owns runs as the schema owner, so its statements pass every guard. Each such function is part of the lock. The schema has one today (Context), and it writes none of these tables. This change adds two, in D5 and D6. A test pins the full set. When the test fires wrongly, a migration that adds a legitimate definer function fails CI until its author adds the function to the set. The author pays one line, in review, and nothing reaches production.
 
 **The trigger right.** A trigger that a role attaches to a table runs inside every statement that touches the table. When that statement is a foreign-key action, or belongs to a definer function, a `BEFORE` trigger's code runs as the schema owner. So does every statement that the code runs. The trigger's function can live in the role's temporary schema. So a role that holds the trigger right on one table of the schema can run its own code as the schema owner. No guard holds against that.
 
 The lock is therefore stated against the rights that a grants script gives: select, insert, update, delete and truncate. Three things keep the trigger right away:
 
-- The grants script revokes it on every table in the schema, from `PUBLIC` and from every role that is not the table's owner, on every run. It revokes the maintain right in the same way where the server has one, because no application role needs it. The earlier grants script grants neither, so a revert does not bring them back.
+- The grants script revokes it on every table in the schema, from `PUBLIC` and from every role that is not the table's owner, on every run. The earlier grants script does not grant it, so a revert does not bring it back. No flow creates a trigger. When the revoke fires wrongly, a new tool that needs the right fails until a grants change names it. The operator pays that one reviewed commit.
 - A test and the runbook's checks read the catalog: no role but the owner holds the trigger right on any table in the schema.
 - The rollout and the runbook's checks read that the web app's role is a member of no role. A membership could carry any right.
 
 An event trigger that refuses `CREATE TRIGGER` to other roles would hold without the grants script. It needs a superuser to install, and migrations run as the schema owner. It was not adopted.
+
+**The create right.** A role that can create a schema can also run its code as the schema owner, with no trigger right. It defines an operator in its own schema and puts that schema first on its path. It then deletes a row whose foreign-key action updates a table with an owner-owned `BEFORE` trigger. The trigger's function runs as the schema owner, and an unqualified operator in it resolves to the role's own. PostgreSQL never searches a temporary schema for operators or functions, so the route needs a real schema. The create right on the database gives one. Two things close it:
+
+- The first migration pins `search_path` on every function that the database can run as the schema owner for another role. These are the schema owner's trigger functions and `SECURITY DEFINER` functions in the schema, and each function that a constraint, a column default or an index calls. A function that one of them calls runs under its caller's path.
+  - A function that qualifies every name gets `pg_catalog, pg_temp`. That covers the health proof and every function of this change.
+  - Every other one gets `pg_catalog`, then the schemas of the migration's own path, then `pg_temp`. Its body names schema objects without a schema, and one calls `pgcrypto` in `public`. Production's path is `public`; a test's is its own schema, then `public`. Each body therefore resolves as it does today, except that a temporary table can no longer shadow a table.
+  - A test reads the catalog: each of those functions pins a path that starts with `pg_catalog` and ends with `pg_temp`. When the test fires wrongly, a migration that adds such a function fails CI until its author adds one `SET` clause. The author pays, and nothing reaches production.
+- The pinned path never names a schema that the role created, so the pin alone closes that route. It cannot close the route through a schema that the path names. The create right on the database also lets a role create a schema named after the schema owner, which the default path `"$user", public` searches first in the owner's own sessions. The rollout and the runbook's checks therefore read that the web app's role holds no create right on the database or on any schema.
+
+The SQL functions that the web app's queries call stay unpinned. They run with their caller's rights, and the planner no longer inlines a SQL function that pins its path.
 
 Insert rights stay whole-table. An insert is the recorded operation, so a narrower insert list would close nothing.
 
@@ -169,8 +180,6 @@ The five kinds are a closed set that this schema fixes: one for each table that 
 
 The five credential tables hold token families, access tokens, refresh tokens, service credentials and download tickets. An `AFTER INSERT` row trigger on each one calls one recording function. The schema owner owns it. It is `SECURITY DEFINER`, because it writes a table on which its caller holds nothing. It sets `search_path = pg_catalog, pg_temp`, qualifies every name with the schema, and is created through `current_schema()`. A temporary table cannot redirect its read of the grant or its write to the log.
 
-The recording function checks that its insert stored one record, and fails otherwise. A trigger on the log that swallowed the insert would then stop the credential insert, not the record.
-
 **The log refuses every other writer.** A guard on the log refuses an insert, update, delete and truncate unless the schema owner runs it. The recording function and the prune function run as the schema owner, so their writes pass. The web app's, the gateway's and the controller's roles also hold no right on the log. The migration revokes those rights in the transaction that creates the table, because default privileges would grant them. The grants script repeats the revoke on every run. The guard is what holds when an earlier grants script runs.
 
 **Who may call the functions.** PostgreSQL gives `PUBLIC` the execute right on every new function. With it, any role could attach the recording function to a trigger on its own temporary table, and append records for rows that never existed. The migration therefore revokes execute from `PUBLIC` on every function that this change adds. The grants script repeats that on every run. Only the prune function is granted again, to the web app's role (D6). No role needs a grant on the recording function or on the guard function. PostgreSQL checks the execute right when a trigger is created, not when it fires.
@@ -185,9 +194,10 @@ Other points:
 
 **What the migrations lock.** Creating a trigger locks its table against inserts, updates and deletes until the commit. Reads continue, the gateway's lookups included. The change ships two migrations, so that the longer one locks fewer tables:
 
-- The first adds `schema_releases` and the guards. It locks grants, token families, access tokens, refresh tokens, service credentials, clients, tenants, users and reviewer credentials. It changes only the catalog, so it holds each lock for a moment.
-- The second adds the log, the ticket table, the recording triggers and the records for existing rows. It locks token families, access tokens, refresh tokens and service credentials until it has written those records. Code exchange, refresh, the Home mint, token revocation, service credential requests and the maintenance wait for it. Its length grows with the count of live credential rows.
-- Each migration sets a lock timeout of five seconds. Without one, its lock request would wait behind any long transaction, and every later write would wait behind the request. With one, the migration fails, the job fails, and a later run tries again.
+- The first adds `schema_releases` and the guards, and pins the functions' paths. It locks users, tenants, reviewer credentials, clients, grants, token families, refresh tokens, access tokens and service credentials. It changes only the catalog, so it commits soon after it holds the last lock.
+- The second adds the log, the ticket table, the recording triggers and the records for existing rows. It locks token families, refresh tokens, access tokens and service credentials until it has written those records. Code exchange, refresh, the Home mint, token revocation, service credential requests and the maintenance wait for it. Its length grows with the count of live credential rows.
+- Each migration takes all its locks first, with one `LOCK TABLE` statement in the mode that creating a trigger takes. PostgreSQL takes them one at a time, in the order listed above. That is the order in which the flows write these tables, a parent row before the rows that reference it. Admission writes users before tenants, and every revocation and issuance writes grants, then token families, then tokens. A flow that writes in another order can deadlock with the migration, and PostgreSQL then fails one of the two transactions.
+- Each migration sets a lock timeout of five seconds. Without one, its lock request would wait behind any long transaction, and every later write would wait behind the request. The timeout bounds each wait, not the migration. While the migration waits for one lock, it holds every lock that it took before, and new writes to the table it waits for queue behind its request. In the worst case, a write to users waits through all nine waits of the first migration, about 45 seconds, before that migration commits or fails. When a wait times out, the migration fails, the job fails, and a later run tries again.
 - If the second migration fails, the guards are in force without the log. No flow depends on the log, and a later run adds it.
 
 The recording fails closed: when the record cannot be written, the credential insert fails. This prevents a credential that exists with no record, which is the claim itself. When it fires wrongly, sign-in and Home fail for every user until the schema owner disables the trigger with one statement. The proof in `tasks.md` runs every flow through the trigger before release, and the runbook names that statement.
@@ -288,7 +298,7 @@ A concurrency group lets one run proceed at a time and keeps only the newest wai
 
 Who starts a run does not matter. A run can only apply the tip of `main`: the branch rule refuses other branches, and the tip check refuses older commits. What matters is which code a run executes, and who can change the rules. A test holds the first rule below, and the rollout reads the others:
 
-- **Only this workflow names the environment, and it starts only on a push to `main` or by hand.** A run that starts on `pull_request_target` or `workflow_run` carries `main` as its ref, so the branch rule accepts it. Such a run can check out a pull request's code. No workflow does so today, and a test that reads the workflow files keeps it so.
+- **Only this workflow names the environment, and it starts only on a push to `main` or by hand.** A run that starts on `pull_request_target` or `workflow_run` carries `main` as its ref, so the branch rule accepts it. Such a run can check out a pull request's code. No workflow does so today, and a test that reads the workflow files keeps it so. When that test fires wrongly, a new workflow that needs the environment or another event fails CI until the test names it. Its author pays one reviewed edit.
 - **The ruleset on `main` names no bypass actor.** A bypass actor could push a commit that the merge queue never checked, and the job would run it with the credential.
 - **Administrators cannot bypass the environment's rules.** GitHub allows that bypass by default. Whether it also lifts the branch rule is not verified, so the rollout turns it off.
 - **No installed app holds the administration right on the repository.** That right can edit the ruleset and the environment.
@@ -300,7 +310,7 @@ Who starts a run does not matter. A run can only apply the tip of `main`: the br
 - `superseded`: the build fails at once and says that a newer commit carries the release.
 - no row yet: the build waits up to 15 minutes and then fails.
 
-A missing table and a refused select both count as no row yet. The merge commit's build starts before the migration creates the table, and before the grants script gives the select right.
+A missing table and a refused select both count as no row yet. The merge commit's build starts before the migration creates the table, and before the grants script gives the select right. When that reading is wrong, because a grants change has removed the select right for good, each production build waits 15 minutes and then fails, instead of failing at once. The operator pays the wait, and the previous deployment keeps serving.
 
 The previous deployment keeps serving after a failed build, as it does today. A production build that carries no commit identifier fails the check. The script keeps today's check that the control-plane key is present. One variable, `SKIP_SCHEMA_RELEASE_WAIT`, lets the operator ship one build without the check during an incident. It replaces `SKIP_VERCEL_MIGRATE`.
 
@@ -344,9 +354,10 @@ A log that nobody can read cheaply proves nothing. Two readers exist, and each o
 - records in the range whose user is not the tenant's owner;
 - triggers of this change that are missing or disabled;
 - roles other than the owner that hold the trigger right on a table in the schema;
-- roles that the web app's role is a member of.
+- roles that the web app's role is a member of;
+- create rights that the web app's role holds on the database or on any schema.
 
-The first check reads the credential tables' rows of the same period. Those tables hold live rows only, so that read is bounded by the count of live credentials. The last three read the catalog.
+The first check reads the credential tables' rows of the same period. Those tables hold live rows only, so that read is bounded by the count of live credentials. The last four read the catalog.
 
 **Late commits.** PostgreSQL assigns a record's identifier at insert, not at commit. A record can therefore commit after a check has read past its identifier. Each run starts one hour of records before the point where the previous run stopped, so the next run reads such a record. It finds that start by walking back through the primary key, so the read stays bounded. A record whose transaction stayed open for longer than that hour is missed by the range checks. The read of one tenant's records still returns it.
 
@@ -362,7 +373,7 @@ The claim is: the database records every credential that the account service iss
 4. **Cell images.** The account service's operator interface sets the image that a cell runs.
 5. **What a grant allows.** The account service can change a grant's scopes. It can change an app's stored attributes, such as its name, its redirect addresses and whether it is enabled. The grant's tenant, user and app stay fixed.
 6. **Suspension and blocks.** The account service sets a tenant's status and can add or remove an account block.
-7. **The schema owner and the trigger right.** Whoever holds the schema-owner credential, administers the database server, or lands a commit on `main` can change the lock and the log. So can a role that holds the trigger right on a table in the schema (D2). Each change through `main` is a public commit.
+7. **The schema owner, the trigger right and the create right.** Whoever holds the schema-owner credential, administers the database server, or lands a commit on `main` can change the lock and the log. So can a role that holds the trigger right on a table in the schema, or a create right on the database or on a schema (D2). So can an administrator of the repository: they can edit the protected environment or the ruleset and run code with the schema-owner credential without landing a commit. The rollout turns off the administrators' bypass of the environment's rules, which narrows that path but does not remove it. Each change through `main` is a public commit.
 8. **Old records.** A record is deleted 90 days after its credential expires.
 9. **Use, revocation and deletion.** The log records issuance only. It does not say when a credential was used, revoked or deleted.
 10. **The gateway's own keys.** The gateway signs cell tokens and upload capsules with its own keys. In this repository only gateway code loads them. Other services may hold them, and this change does not record what they sign. The rollout checks that no web deployment environment holds those keys.
@@ -375,6 +386,7 @@ The claim is: the database records every credential that the account service iss
 - **The second migration blocks writes to four tables while it writes the older rows' records.** → Token issue, refresh, the Home mint and revocation wait for that transaction (D5). Its length grows with the count of live credential rows. The rollout reads that count before the merge.
 - **A migration meets its lock timeout.** → The job fails and records no schema release, so the build does not deploy. The operator starts the job again.
 - **A hand-typed grant gives a role the trigger right.** → The lock does not hold against that role until the grants script runs again. The runbook's checks list the grant.
+- **A hand-typed grant gives the web app's role a create right.** → The role may then reach code that runs as the schema owner (D2). The grants script does not revoke the right. The runbook's checks list it, and the operator revokes it.
 - **The migration job cannot reach the database, or the CI service is down.** → Builds fail after the wait and the previous deployment serves. The operator runs `scripts/migrate.ts` by hand with the credential from the operator's secret store, which also records the schema release.
 - **The log grows faster than the estimate.** → The retention bounds it, and the prune can delete about ten times the estimated insert rate. The runbook gains a size check.
 - **The log is a record of activity times.** → It holds opaque identifiers only, and the retention bounds it. The privacy page must name it. See Open Questions.

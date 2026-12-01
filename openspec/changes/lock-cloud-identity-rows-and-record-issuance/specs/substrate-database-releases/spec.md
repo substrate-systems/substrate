@@ -116,7 +116,7 @@ A production build of the web app SHALL run no migration. It SHALL finish only a
 
 #### Scenario: No web deployment environment writes a schema release
 
-- **WHEN** the web app's role inserts, updates or deletes a schema release, with or without a right on the table
+- **WHEN** the web app's role inserts, updates or deletes a schema release, whatever select, insert, update, delete and truncate rights it holds on the table
 - **THEN** the database refuses the statement
 
 ### Requirement: No web deployment environment holds the schema-owner credential

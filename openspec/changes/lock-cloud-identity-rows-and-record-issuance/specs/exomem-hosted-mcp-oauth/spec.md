@@ -132,7 +132,7 @@ The web app's database role SHALL hold update rights only on the columns its flo
 
 ### Requirement: Only the schema owner can attach a trigger or call the recording routine
 
-The grants script SHALL revoke the trigger right on every table in the schema from every role except the table's owner, on every run. It SHALL do the same for the maintain right where the server has one. `PUBLIC` SHALL hold no execute right on the guard routine, the recording routine or the prune routine. The web app's role SHALL hold the execute right on the prune routine, and no role SHALL be granted the other two.
+The grants script SHALL revoke the trigger right on every table in the schema from every role except the table's owner, on every run. Every function that the database can run as the schema owner for another role SHALL pin its search path. `PUBLIC` SHALL hold no execute right on the guard routine, the recording routine or the prune routine. The web app's role SHALL hold the execute right on the prune routine, and no role SHALL be granted the other two.
 
 #### Scenario: A role was given the trigger right by hand
 
@@ -155,6 +155,11 @@ The grants script SHALL revoke the trigger right on every table in the schema fr
 - **WHEN** a test lists the schema's routines that run with their owner's rights
 - **THEN** it finds the health proof, the recording routine and the prune routine, and no other
 - **AND** `PUBLIC` holds the execute right on none of them
+
+#### Scenario: Code that runs as the schema owner pins its search path
+
+- **WHEN** a test lists the schema owner's trigger and owner-rights routines in the schema, and each routine that a constraint, a column default or an index calls
+- **THEN** each one sets a search path that starts with `pg_catalog` and ends with `pg_temp`
 
 ### Requirement: Every issued credential is recorded
 
@@ -190,7 +195,7 @@ The database SHALL write one issuance record for every access token, refresh tok
 
 #### Scenario: The record cannot be written
 
-- **WHEN** the database cannot write the issuance record, or the write stores no record
+- **WHEN** the database cannot write the issuance record
 - **THEN** the credential insert fails and no credential row exists
 
 #### Scenario: A deleted token row is inserted again
@@ -286,6 +291,7 @@ A read-only audit role SHALL hold select on the issuance log and on the columns 
 - **AND** they list records whose database role is not the web app's role, except backfilled records
 - **AND** they list each role other than the owner that holds the trigger right on a table in the schema
 - **AND** they list each role that the web app's role is a member of
+- **AND** they list each create right that the web app's role holds on the database or on a schema
 
 #### Scenario: One tenant's records are listed
 
