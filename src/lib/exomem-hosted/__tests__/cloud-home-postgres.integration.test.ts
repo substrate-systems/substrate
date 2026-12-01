@@ -2298,6 +2298,34 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
       assert.equal(after.custody.retention_sources, null);
     });
 
+    it("reports a deleted cell's copies expired from the evidence cellctl recorded, not from the date alone", async () => {
+      const alice = await owner();
+      const sources = [
+        { kind: "cluster_datastore", source: "datastore-snapshots", retention_seconds: 2_678_400 },
+        { kind: "object_versions", source: "cell-data", retention_seconds: 2_678_400 },
+      ];
+      await pool.query(
+        "UPDATE exomem_cloud_cells SET last_live_key_destroyed_at='2026-10-01T00:00:00Z',key_retention_sources=$2::jsonb,keys_expire_at='2026-11-01T00:00:00Z',backup_absent_at='2026-10-20T00:00:00Z' WHERE cell_id=$1",
+        [alice.cellId, JSON.stringify(sources)]
+      );
+      const waiting = await getOwnerCloudHomeStatus(alice.tenantId);
+      assert.deepEqual(waiting.custody.copies, {
+        state: "pending",
+        expire_at: "2026-11-01T00:00:00.000Z",
+        may_remain_in: ["cluster_datastore"],
+      });
+      await pool.query(
+        "UPDATE exomem_cloud_cells SET node_snapshots_cleared_at='2026-10-02T00:00:00Z' WHERE cell_id=$1",
+        [alice.cellId]
+      );
+      const expired = await getOwnerCloudHomeStatus(alice.tenantId);
+      assert.deepEqual(expired.custody.copies, {
+        state: "expired",
+        expired_at: "2026-11-01T00:00:00.000Z",
+      });
+      assert.equal(expired.custody.node_snapshots_cleared_at, "2026-10-02T00:00:00.000Z");
+    });
+
     it("reports measured storage when cellctl has reported it, unknown before, and refuses an impossible report", async () => {
       const alice = await owner();
       assert.deepEqual((await getOwnerCloudHomeStatus(alice.tenantId)).storage, {

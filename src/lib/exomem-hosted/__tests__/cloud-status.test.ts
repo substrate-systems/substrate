@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { mapCloudCellToLifecycleStatus } from "../cloud-status";
+import { mapCloudCellToCopies, mapCloudCellToLifecycleStatus } from "../cloud-status";
 
 // Item 6 / task 3.7: the pure entitlement+cell -> LifecycleStatus mapping
 // that /api/exomem/status's Cloud branch relies on. This is new logic (no
@@ -128,5 +128,63 @@ describe("mapCloudCellToLifecycleStatus", () => {
         { state: "degraded", code: "CELL_PAUSED_FOR_HOLD", retryable: true }
       );
     }
+  });
+});
+
+// Exomem make-cloud-cells-operator-resistant task 1.5: what the owner status says about a deleted
+// cell's platform copies. cellctl's keys_expire_at is only a forecast; the copies have expired once
+// it has passed and cellctl's listings found the backup prefix and the node-local snapshots clear.
+describe("mapCloudCellToCopies", () => {
+  const sources = [
+    { kind: "control_database", source: "control-db-backups", retention_seconds: 2_851_200 },
+    { kind: "cluster_datastore", source: "datastore-snapshots", retention_seconds: 2_851_200 },
+    { kind: "object_versions", source: "cell-data", retention_seconds: 2_851_200 },
+  ];
+  const deleted = {
+    last_live_key_destroyed_at: new Date("2026-12-01T00:00:00Z"),
+    key_retention_sources: sources,
+    keys_expire_at: new Date("2027-01-03T00:00:00Z"),
+    backup_absent_at: new Date("2026-12-20T00:00:00Z"),
+    node_snapshots_cleared_at: new Date("2026-12-02T00:00:00Z"),
+  };
+
+  it("says nothing about expiry while the cell's keys are still live", () => {
+    assert.equal(
+      mapCloudCellToCopies({ ...deleted, last_live_key_destroyed_at: null, keys_expire_at: null }, new Date()),
+      null
+    );
+  });
+
+  it("reports the copies expired once the date has passed and both listings came back empty", () => {
+    assert.deepEqual(mapCloudCellToCopies(deleted, new Date("2027-01-03T00:00:01Z")), {
+      state: "expired",
+      expired_at: "2027-01-03T00:00:00.000Z",
+    });
+  });
+
+  it("keeps the forecast before the date, even when both listings already came back empty", () => {
+    assert.deepEqual(mapCloudCellToCopies(deleted, new Date("2027-01-02T23:59:59Z")), {
+      state: "pending",
+      expire_at: "2027-01-03T00:00:00.000Z",
+      may_remain_in: ["cluster_datastore", "control_database", "object_versions"],
+    });
+  });
+
+  it("names only the backup store when the date has passed but a backup version remains", () => {
+    assert.deepEqual(
+      mapCloudCellToCopies({ ...deleted, backup_absent_at: null }, new Date("2027-01-04T00:00:00Z")),
+      { state: "pending", expire_at: "2027-01-03T00:00:00.000Z", may_remain_in: ["object_versions"] }
+    );
+  });
+
+  it("reports an unknown date, never expired, while cellctl has no date", () => {
+    assert.deepEqual(
+      mapCloudCellToCopies({ ...deleted, keys_expire_at: null }, new Date("2030-01-01T00:00:00Z")),
+      {
+        state: "pending",
+        expire_at: null,
+        may_remain_in: ["cluster_datastore", "control_database", "object_versions"],
+      }
+    );
   });
 });

@@ -727,6 +727,34 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
     );
   });
 
+  // Exomem make-cloud-cells-operator-resistant task 1.5: cellctl records what its listings observed
+  // after a deletion. Without the grant every record fails in production and the owner status never
+  // reports the copies expired; substrate_app must not forge them, and the gateway never reads them.
+  it("lets cellctl record a deleted cell's listing evidence, and node snapshots only after the last live key", async () => {
+    const tenantId = await newTenant();
+    const id = cellId("e");
+    await ownerPool!.query(
+      "INSERT INTO exomem_cloud_cells (cell_id, tenant_id, desired_state) VALUES ($1,$2,'running')",
+      [id, tenantId]
+    );
+    await assert.rejects(
+      cellctlPool!.query("UPDATE exomem_cloud_cells SET node_snapshots_cleared_at=now() WHERE cell_id=$1", [id]),
+      /check constraint/
+    );
+    await cellctlPool!.query(
+      "UPDATE exomem_cloud_cells SET last_live_key_destroyed_at=now(),backup_hidden_at=now(),backup_absent_at=now(),node_snapshots_cleared_at=now() WHERE cell_id=$1",
+      [id]
+    );
+    await assert.rejects(
+      appPool!.query("UPDATE exomem_cloud_cells SET backup_absent_at=now() WHERE cell_id=$1", [id]),
+      /permission denied/
+    );
+    await assert.rejects(
+      gatewayPool!.query("SELECT backup_absent_at FROM exomem_cloud_cells WHERE cell_id=$1", [id]),
+      /permission denied/
+    );
+  });
+
   // Migration 0059 (Exomem move-cloud-cells-to-local-storage D10): cellctl
   // records the size it grew a local cell's volume to. Without the grant every
   // growth would fail in production; substrate_app must never write it.
