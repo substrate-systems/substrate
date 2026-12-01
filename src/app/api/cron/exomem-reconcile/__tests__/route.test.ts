@@ -98,6 +98,9 @@ before(() => {
       },
     },
   });
+  mock.module("@/lib/exomem-hosted/issuance-maintenance", {
+    namedExports: { pruneIssuanceState: async () => ({ records: 5 }) },
+  });
   mock.module("@/lib/exomem-hosted/email-change", {
     namedExports: { pruneExpiredExomemEmailChanges: async () => 2 },
   });
@@ -233,6 +236,7 @@ describe("GET /api/cron/exomem-reconcile", () => {
       },
       emailChangesPruned: 2,
       accessLogAuthPruned: null,
+      issuancePruned: { records: 5 },
     });
   });
 

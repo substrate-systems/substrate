@@ -67,6 +67,7 @@ const LOCKED_TABLE_RIGHTS = {
   exomem_users: { select: true, insert: true, update: true, delete: false },
   exomem_marketplace_reviewer_credentials: { select: true, insert: true, update: true, delete: false },
   schema_releases: { ...NO_RIGHTS, select: true },
+  exomem_cloud_issuance_log: NO_RIGHTS,
 } as const;
 
 let adminPool: Pool | undefined;

@@ -63,6 +63,7 @@ DECLARE
   lock_columns text[];
   lock_column_list text;
   lock_holder record;
+  lock_role text;
 BEGIN
   -- 1. Schema-wide substrate_app DML, plus default privileges for whatever a
   -- later migration creates. Guarded on substrate_app existing so a database
@@ -102,7 +103,7 @@ BEGIN
     );
   END IF;
 
-  -- 1b. Schema releases and the identity lock (lock-cloud-identity-rows-and-record-issuance).
+  -- 1b. Identity lock and issuance log (lock-cloud-identity-rows-and-record-issuance).
   -- Each part takes rights back from the schema-wide grant above, so it
   -- runs after it. Guards in the migrations hold whatever this section
   -- gives; the rights are the first control and the guards the second.
@@ -176,6 +177,73 @@ BEGIN
       END IF;
     END LOOP;
   END IF;
+
+  -- Issuance log (design D5, D6, D12). The web app's, the gateway's and the
+  -- controller's roles hold nothing on the log or on the sequence that numbers
+  -- its records. The guard refuses their writes whatever they hold, and the
+  -- recording and prune functions write as the schema owner. The audit role
+  -- reads the log and the columns that its checks compare, and nothing else.
+  IF to_regclass('exomem_cloud_issuance_log') IS NOT NULL THEN
+    REVOKE ALL ON exomem_cloud_issuance_log FROM PUBLIC;
+    FOREACH lock_role IN ARRAY ARRAY['substrate_app', 'exomem_gateway', 'exomem_cellctl', 'substrate_audit'] LOOP
+      IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = lock_role) THEN
+        EXECUTE format('REVOKE ALL ON exomem_cloud_issuance_log FROM %I', lock_role);
+        EXECUTE format(
+          'REVOKE ALL ON SEQUENCE %s FROM %I',
+          pg_get_serial_sequence('exomem_cloud_issuance_log', 'id'), lock_role
+        );
+      END IF;
+    END LOOP;
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'substrate_audit') THEN
+      GRANT SELECT ON exomem_cloud_issuance_log TO substrate_audit;
+      -- The columns that the runbook's checks compare with the log: each credential
+      -- table's identifier and creation time, and the tenant's owner.
+      FOREACH lock_table IN ARRAY ARRAY[
+        'exomem_oauth_token_families', 'exomem_oauth_access_tokens', 'exomem_oauth_refresh_tokens',
+        'exomem_cloud_service_credentials'
+      ] LOOP
+        IF to_regclass(lock_table) IS NOT NULL THEN
+          EXECUTE format('REVOKE ALL ON %I FROM substrate_audit', lock_table);
+          EXECUTE format('GRANT SELECT (id, created_at) ON %I TO substrate_audit', lock_table);
+        END IF;
+      END LOOP;
+      IF to_regclass('exomem_tenants') IS NOT NULL THEN
+        REVOKE ALL ON exomem_tenants FROM substrate_audit;
+        GRANT SELECT (id, owner_user_id) ON exomem_tenants TO substrate_audit;
+      END IF;
+    END IF;
+  END IF;
+
+  -- PostgreSQL gives PUBLIC execute on every new function. The guard and the
+  -- recording function need no grant: PostgreSQL checks the right when a
+  -- trigger is created, not when it fires, and only the schema owner creates
+  -- these triggers. Only the web app's role may call the prune function, and
+  -- the reconcile job does so.
+  IF to_regprocedure('exomem_refuse_unless_schema_owner()') IS NOT NULL THEN
+    REVOKE ALL ON FUNCTION exomem_refuse_unless_schema_owner() FROM PUBLIC;
+  END IF;
+  IF to_regprocedure('exomem_record_issuance()') IS NOT NULL THEN
+    REVOKE ALL ON FUNCTION exomem_record_issuance() FROM PUBLIC;
+  END IF;
+  IF to_regprocedure('exomem_prune_issuance_log()') IS NOT NULL THEN
+    REVOKE ALL ON FUNCTION exomem_prune_issuance_log() FROM PUBLIC;
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'substrate_app') THEN
+      GRANT EXECUTE ON FUNCTION exomem_prune_issuance_log() TO substrate_app;
+    END IF;
+  END IF;
+  FOREACH lock_role IN ARRAY ARRAY['substrate_app', 'exomem_gateway', 'exomem_cellctl', 'substrate_audit'] LOOP
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = lock_role) THEN
+      IF to_regprocedure('exomem_refuse_unless_schema_owner()') IS NOT NULL THEN
+        EXECUTE format('REVOKE ALL ON FUNCTION exomem_refuse_unless_schema_owner() FROM %I', lock_role);
+      END IF;
+      IF to_regprocedure('exomem_record_issuance()') IS NOT NULL THEN
+        EXECUTE format('REVOKE ALL ON FUNCTION exomem_record_issuance() FROM %I', lock_role);
+      END IF;
+      IF lock_role <> 'substrate_app' AND to_regprocedure('exomem_prune_issuance_log()') IS NOT NULL THEN
+        EXECUTE format('REVOKE ALL ON FUNCTION exomem_prune_issuance_log() FROM %I', lock_role);
+      END IF;
+    END IF;
+  END LOOP;
 
   -- The trigger right stays with the table's owner. A role that holds it on one
   -- table can run its own code as the schema owner, and no guard holds against

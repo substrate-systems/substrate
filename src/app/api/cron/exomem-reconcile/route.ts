@@ -8,6 +8,7 @@ import { retryPendingCloudCancellationNotices } from "@/lib/exomem-hosted/cloud-
 import { runBoundedCloudDeletionFinish } from "@/lib/exomem-hosted/cloud-deletion-finish";
 import { runBoundedPaddleReceiptContacts } from "@/lib/exomem-hosted/paddle-receipt-contact";
 import { pruneExpiredExomemEmailChanges } from "@/lib/exomem-hosted/email-change";
+import { pruneIssuanceState } from "@/lib/exomem-hosted/issuance-maintenance";
 import { pruneExpiredOAuthState } from "@/lib/exomem-hosted/oauth-store";
 import {
   promoteWaitlistedPeople,
@@ -156,6 +157,9 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     ) {
       throw new Error("EXOMEM_RECONCILIATION_LANE_FAILED");
     }
+    // Retention of the issuance log. It reports a failure as null, so it cannot fail the
+    // route and needs no place in the settled lanes above.
+    const issuancePruned = await pruneIssuanceState();
     const paddle = paddleResult.value;
     return NextResponse.json(
       {
@@ -174,6 +178,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
           receiptContacts: contactsResult.value,
           emailChangesPruned: changesResult.value,
           accessLogAuthPruned: accessLogResult.value,
+          issuancePruned,
           oauth: {
             disabledCimd: oauthResult.value.disabledCimd,
             retiredAutoRegistered: oauthResult.value.retired.autoRegistered,

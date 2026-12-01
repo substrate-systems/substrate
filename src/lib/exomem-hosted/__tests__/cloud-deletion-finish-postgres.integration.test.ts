@@ -581,11 +581,14 @@ async function tenantFootprint(tenantId: string): Promise<Record<string, number>
 
 /**
  * D4's receipt, exactly: nothing else may remain for the tenant, except email
- * 07's row, which keeps its address only until 30 days after it settles.
+ * 07's row, which keeps its address only until 30 days after it settles. The
+ * issuance log keeps one identifier-only record for each credential row the
+ * tenant held: a token family, an access token and each refresh token.
  */
 function d4Receipt(input: { cells?: number; refreshTokens?: number } = {}): Record<string, number> {
   return {
     exomem_cloud_cells: input.cells ?? 1,
+    exomem_cloud_issuance_log: 2 + (input.refreshTokens ?? 0),
     exomem_email_outbox: 1,
     exomem_entitlements: 1,
     exomem_oauth_access_tokens: 1,
