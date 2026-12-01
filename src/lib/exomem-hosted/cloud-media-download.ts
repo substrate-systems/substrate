@@ -10,7 +10,12 @@
 import { CLOUD_DOWNLOAD_PATH } from "../../exomem-gateway/cloud-origin";
 import { controlPlaneKeyFromEnv } from "./security";
 import { loadExomemCloudResource, type EnvironmentSource } from "./cloud-config";
-import { downloadTicketLifetimeSeconds, signDownloadTicket } from "./cloud-download-ticket";
+import {
+  downloadTicketLifetimeSeconds,
+  signDownloadTicket,
+  verifyDownloadTicket,
+} from "./cloud-download-ticket";
+import { executeExomemSql as sql } from "./db";
 import { openHomeLoginForTicket, servingCell } from "./cloud-home-mcp";
 import { ExomemHostedError, exomemErrors } from "./errors";
 import { PRIVATE_NO_STORE_HEADERS } from "./http";
@@ -108,6 +113,7 @@ export async function handleCloudMediaDownloadRequest(
         : unavailableCell(login.refused);
     }
 
+    const key = controlPlaneKeyFromEnv();
     const ticket = signDownloadTicket(
       {
         tenantId: session.tenantId,
@@ -116,9 +122,22 @@ export async function handleCloudMediaDownloadRequest(
         grantId: login.grantId,
         path,
       },
-      controlPlaneKeyFromEnv(),
+      key,
       { lifetimeSeconds }
     );
+    // The gateway serves a ticket only with its stored row, so the row exists before the
+    // redirect. Its key is read back from the signed ticket, so it is what the gateway looks up.
+    const signed = verifyDownloadTicket(ticket, path, key, { lifetimeSeconds });
+    if (!signed) throw exomemErrors.invalidRequest();
+    await sql`
+      /* exomem:store-download-ticket */
+      INSERT INTO exomem_cloud_download_tickets (family_id, grant_id, path_sha256, expires_at)
+      VALUES (
+        ${signed.familyId}::uuid, ${signed.grantId}::uuid, ${signed.pathSha256},
+        to_timestamp(${signed.expiresAt}::double precision)
+      )
+      ON CONFLICT (family_id, path_sha256, expires_at) DO NOTHING
+    `;
     const location = new URL(CLOUD_DOWNLOAD_PATH, mcpUrl);
     location.search = new URLSearchParams({ path, ticket }).toString();
     return new Response(null, {

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
+import { createHash, generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
 import { after, before, describe, it } from "node:test";
 import { Pool, type PoolClient } from "pg";
 import { applyMigrations } from "../../../../scripts/migrate";
@@ -313,6 +313,98 @@ describe("Signed-in media download PostgreSQL boundary", { skip: !databaseUrl },
     assert.equal((await follow(revokedLocation)).status, 401);
     assert.equal((await follow(deletingLocation)).status, 401);
     assert.equal(reached.length, served, "neither refused ticket reached a cell");
+  });
+
+  it("stores one row for each ticket, by its path digest and expiry, before the redirect", async () => {
+    const a = await owner();
+    const expiries = new Set<number>();
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const claims = claimsOf((await link(a)).headers.get("location")!);
+      expiries.add(claims.exp);
+      const stored = await pool.query(
+        "SELECT path_sha256, extract(epoch FROM expires_at)::bigint AS exp FROM exomem_cloud_download_tickets WHERE family_id = $1 AND expires_at = to_timestamp($2)",
+        [claims.family_id, claims.exp]
+      );
+      assert.equal(stored.rowCount, 1, "the row that the gateway looks up exists");
+      assert.equal(stored.rows[0].path_sha256, createHash("sha256").update(PATH).digest("hex"));
+    }
+    const all = await pool.query(
+      "SELECT count(*)::int AS count FROM exomem_cloud_download_tickets t JOIN exomem_oauth_grants g ON g.id = t.grant_id WHERE g.tenant_id = $1",
+      [a.tenantId]
+    );
+    assert.equal(all.rows[0].count, expiries.size, "one row for each distinct expiry");
+  });
+
+  it("serves a correctly signed ticket only with its stored row, and the check rides inside the login lookup", async () => {
+    const a = await owner();
+    const b = await owner();
+    const { reached, follow } = gateway([a, b]);
+    const location = (await link(a)).headers.get("location")!;
+    const claims = claimsOf(location);
+    const otherLocation = (await link(b)).headers.get("location")!;
+    const ticketRow = (family: string) =>
+      pool.query(
+        "SELECT id, grant_id, path_sha256, expires_at FROM exomem_cloud_download_tickets WHERE family_id = $1",
+        [family]
+      );
+    const [row] = (await ticketRow(claims.family_id)).rows;
+    const other = (await ticketRow(claimsOf(otherLocation).family_id)).rows[0];
+
+    // Count the statements that the gateway runs for one download.
+    const statements: string[] = [];
+    const counted: ExomemSql = async (strings, ...values) => {
+      statements.push(strings.join("?"));
+      return taggedSql(pool)(strings, ...values);
+    };
+    __setExomemSqlForTests(counted);
+    try {
+      assert.equal((await follow(location, { range: "bytes=0-1" })).status, 206);
+    } finally {
+      __setExomemSqlForTests(taggedSql(pool));
+    }
+    const lookups = statements.filter((text) => text.includes("exomem_cloud_download_tickets"));
+    assert.equal(lookups.length, 1, "no statement is added: the ticket row is checked in place");
+    assert.ok(lookups[0].includes("exomem_oauth_access_tokens"), "inside the login lookup");
+
+    // Each key of the stored row decides: a row that differs in one is no row for this ticket.
+    const reset = () =>
+      pool.query(
+        "UPDATE exomem_cloud_download_tickets SET family_id = $2, grant_id = $3, path_sha256 = $4, expires_at = $5 WHERE id = $1",
+        [row.id, claims.family_id, row.grant_id, row.path_sha256, row.expires_at]
+      );
+    const variants: Array<[string, string, unknown[]]> = [
+      ["no row", "DELETE FROM exomem_cloud_download_tickets WHERE id = $1", []],
+      [
+        "another path",
+        "UPDATE exomem_cloud_download_tickets SET path_sha256 = $2 WHERE id = $1",
+        ["0".repeat(64)],
+      ],
+      [
+        "another expiry",
+        "UPDATE exomem_cloud_download_tickets SET expires_at = expires_at + interval '1 second' WHERE id = $1",
+        [],
+      ],
+      [
+        "another family",
+        "UPDATE exomem_cloud_download_tickets SET family_id = $2, grant_id = $3 WHERE id = $1",
+        [claimsOf(otherLocation).family_id, other.grant_id],
+      ],
+    ];
+    // The other owner's row may carry this ticket's path and expiry; the move below needs its place.
+    await pool.query("DELETE FROM exomem_cloud_download_tickets WHERE id = $1", [other.id]);
+    const served = reached.length;
+    for (const [name, text, extra] of variants) {
+      await pool.query(text, [row.id, ...extra]);
+      assert.equal((await follow(location)).status, 401, `${name}: refused`);
+      if (name === "no row") {
+        await pool.query(
+          "INSERT INTO exomem_cloud_download_tickets (id, family_id, grant_id, path_sha256, expires_at) VALUES ($1, $2, $3, $4, $5)",
+          [row.id, claims.family_id, row.grant_id, row.path_sha256, row.expires_at]
+        );
+      } else await reset();
+    }
+    assert.equal(reached.length, served, "no refused ticket reached a cell");
+    assert.equal((await follow(location)).status, 200, "the restored row serves again");
   });
 
   it("answers 503 and mints nothing for a stopped cell", async () => {

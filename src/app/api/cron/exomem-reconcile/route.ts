@@ -157,8 +157,8 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     ) {
       throw new Error("EXOMEM_RECONCILIATION_LANE_FAILED");
     }
-    // Retention of the issuance log. It reports a failure as null, so it cannot fail the
-    // route and needs no place in the settled lanes above.
+    // Retention of the issuance log and the ticket rows. It reports each part as null on failure,
+    // so it cannot fail the route and needs no place in the settled lanes above.
     const issuancePruned = await pruneIssuanceState();
     const paddle = paddleResult.value;
     return NextResponse.json(

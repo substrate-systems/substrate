@@ -1,6 +1,6 @@
--- The issuance log (lock-cloud-identity-rows-and-record-issuance, D5, D6).
--- Every credential insert writes one log record in its own transaction, and a
--- record that cannot be written fails the insert.
+-- The issuance log and the download ticket rows (lock-cloud-identity-rows-and-record-issuance,
+-- D5, D6, D8). Every credential insert writes one log record in its own
+-- transaction, and a record that cannot be written fails the insert.
 
 -- A write to a table below waits behind this transaction until it commits,
 -- which is after the records for the existing rows are written. The timeout
@@ -8,7 +8,8 @@
 -- fails, the job fails, and the operator starts the job again. One statement
 -- takes the locks in the order that revocation and issuance already write these
 -- tables (token families, then tokens). SHARE ROW EXCLUSIVE is the mode that
--- CREATE TRIGGER takes.
+-- CREATE TRIGGER takes. The download ticket table is created below, so no other
+-- session can see it before the commit and it needs no lock.
 SET LOCAL lock_timeout = '5s';
 
 LOCK TABLE
@@ -58,16 +59,38 @@ CREATE TRIGGER exomem_cloud_issuance_log_owner_only_truncate
   BEFORE TRUNCATE ON exomem_cloud_issuance_log
   FOR EACH STATEMENT EXECUTE FUNCTION exomem_refuse_unless_schema_owner();
 
--- Default privileges would give the web app's role every right on the new
--- table. Take back each right that any other role holds on it, in the
--- transaction that creates it. The grants script then gives back what each
+-- A download ticket is a signed message, and no row backed it. The web app now
+-- stores one row for each ticket, and the gateway requires it. A row lives at
+-- most one day. No foreign key: the gateway joins the token family when it
+-- uses the ticket, and the recording function reads the row's grant.
+CREATE TABLE exomem_cloud_download_tickets (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  family_id uuid NOT NULL,
+  grant_id uuid NOT NULL,
+  -- The ticket's claim: a SHA-256 of the path, in lower-case hexadecimal.
+  path_sha256 text NOT NULL CHECK (path_sha256 ~ '^[0-9a-f]{64}$'),
+  expires_at timestamptz NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  -- Two tickets with these three values carry the same authority and share one row.
+  UNIQUE (family_id, path_sha256, expires_at)
+);
+CREATE INDEX exomem_cloud_download_tickets_expiry_idx ON exomem_cloud_download_tickets (expires_at);
+
+-- A ticket row never changes, so every update is refused unless the schema owner runs it.
+CREATE TRIGGER exomem_cloud_download_tickets_update_lock
+  AFTER UPDATE ON exomem_cloud_download_tickets
+  FOR EACH ROW EXECUTE FUNCTION exomem_refuse_unless_schema_owner();
+
+-- Default privileges would give the web app's role every right on the two new
+-- tables. Take back each right that any other role holds on them, in the
+-- transaction that creates them. The grants script then gives back what each
 -- role needs.
 DO $migration$
 DECLARE
   new_table text;
   holder record;
 BEGIN
-  FOREACH new_table IN ARRAY ARRAY['exomem_cloud_issuance_log'] LOOP
+  FOREACH new_table IN ARRAY ARRAY['exomem_cloud_issuance_log', 'exomem_cloud_download_tickets'] LOOP
     FOR holder IN
       SELECT DISTINCT acl.grantee
       FROM pg_class AS relation, aclexplode(relation.relacl) AS acl
@@ -199,11 +222,13 @@ CREATE TRIGGER exomem_oauth_refresh_tokens_issuance_record
 CREATE TRIGGER exomem_cloud_service_credentials_issuance_record
   AFTER INSERT ON exomem_cloud_service_credentials
   FOR EACH ROW EXECUTE FUNCTION exomem_record_issuance('service_credential');
-
+CREATE TRIGGER exomem_cloud_download_tickets_issuance_record
+  AFTER INSERT ON exomem_cloud_download_tickets
+  FOR EACH ROW EXECUTE FUNCTION exomem_record_issuance('download_ticket');
 
 -- One backfilled record for each credential row that exists. It runs after the
 -- triggers exist and inside the transaction that holds the locks, so no row can
--- land between the two steps without a record.
+-- land between the two steps without a record. The ticket table is new and empty.
 INSERT INTO exomem_cloud_issuance_log (
   credential_kind, credential_id, grant_id, family_id, client_id,
   tenant_id, user_id, expires_at, database_role, backfilled

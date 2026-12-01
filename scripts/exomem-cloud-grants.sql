@@ -103,7 +103,7 @@ BEGIN
     );
   END IF;
 
-  -- 1b. Identity lock and issuance log (lock-cloud-identity-rows-and-record-issuance).
+  -- 1b. Identity lock, issuance log and download tickets (lock-cloud-identity-rows-and-record-issuance).
   -- Each part takes rights back from the schema-wide grant above, so it
   -- runs after it. Guards in the migrations hold whatever this section
   -- gives; the rights are the first control and the guards the second.
@@ -200,7 +200,7 @@ BEGIN
       -- table's identifier and creation time, and the tenant's owner.
       FOREACH lock_table IN ARRAY ARRAY[
         'exomem_oauth_token_families', 'exomem_oauth_access_tokens', 'exomem_oauth_refresh_tokens',
-        'exomem_cloud_service_credentials'
+        'exomem_cloud_service_credentials', 'exomem_cloud_download_tickets'
       ] LOOP
         IF to_regclass(lock_table) IS NOT NULL THEN
           EXECUTE format('REVOKE ALL ON %I FROM substrate_audit', lock_table);
@@ -211,6 +211,24 @@ BEGIN
         REVOKE ALL ON exomem_tenants FROM substrate_audit;
         GRANT SELECT (id, owner_user_id) ON exomem_tenants TO substrate_audit;
       END IF;
+    END IF;
+  END IF;
+
+  -- Download ticket rows (design D8): the web app stores and prunes them, the
+  -- gateway reads the three columns that it matches a ticket by, and no update
+  -- is granted. The migration's guard refuses an update whatever is granted.
+  IF to_regclass('exomem_cloud_download_tickets') IS NOT NULL THEN
+    REVOKE ALL ON exomem_cloud_download_tickets FROM PUBLIC;
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'substrate_app') THEN
+      REVOKE ALL ON exomem_cloud_download_tickets FROM substrate_app;
+      GRANT SELECT, INSERT, DELETE ON exomem_cloud_download_tickets TO substrate_app;
+    END IF;
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'exomem_gateway') THEN
+      REVOKE ALL ON exomem_cloud_download_tickets FROM exomem_gateway;
+      GRANT SELECT (family_id, path_sha256, expires_at) ON exomem_cloud_download_tickets TO exomem_gateway;
+    END IF;
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'exomem_cellctl') THEN
+      REVOKE ALL ON exomem_cloud_download_tickets FROM exomem_cellctl;
     END IF;
   END IF;
 
