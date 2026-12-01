@@ -3,6 +3,7 @@
 import { useRef, useState, type Ref } from "react";
 import { Button } from "@/components/exomem/Button";
 import { IconButton } from "@/components/exomem/IconButton";
+import phone from "@/components/exomem/phone.module.css";
 import { Switch } from "@/components/exomem/Switch";
 import { TextField } from "@/components/exomem/TextField";
 import { ORIGIN_LABEL_MAX } from "@/lib/exomem/cloud-filing-contract";
@@ -31,6 +32,9 @@ const REASONS: Record<LeftOutReason, string> = {
   "zip-link": "Link in the zip",
   "zip-unreadable": "Zip could not be opened",
 };
+
+/** The docs section that says how to get each export (the heading's id on the docs page). */
+export const EXPORT_GUIDE_HREF = "/exomem/docs#import-exports";
 
 /** Whether a drag carries files from the device, rather than text or a link. */
 export function carriesFiles(data: DataTransfer | null): boolean {
@@ -158,6 +162,14 @@ export function ImportPicker({
         )}
       </div>
       {!compact && <span className={local.dropNote}>Encrypted on this device</span>}
+      {!compact && (
+        <span className={local.dropNote}>
+          Exports from ChatGPT, Claude, Evernote, Gmail and Google Photos ·{" "}
+          <a href={EXPORT_GUIDE_HREF} className={`${local.dropLink} ${phone.hitArea}`}>
+            How to export
+          </a>
+        </span>
+      )}
       <input
         ref={files}
         type="file"

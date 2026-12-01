@@ -45,6 +45,11 @@
   color: var(--fg-muted);
 }
 
+.dropLink {
+  color: var(--fg-secondary);
+  text-decoration: underline;
+}
+
 /* A phone has no drag and drop and no folder picker: its words and controls differ. */
 .fine {
   display: contents;
