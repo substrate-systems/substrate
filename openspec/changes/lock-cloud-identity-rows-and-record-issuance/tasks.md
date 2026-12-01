@@ -7,7 +7,7 @@ names each decision as D1 to D12.
 
 ## 1. Schema release pipeline (D9, D10)
 
-- [ ] 1.1 In the first migration, set a lock timeout of five seconds for the
+- [x] 1.1 In the first migration, set a lock timeout of five seconds for the
   transaction, then take D5's locks in D5's order with one `LOCK TABLE`
   statement. Create `schema_releases` (commit, status, release time) with a
   guard that refuses every write unless the schema owner runs it. Revoke every
@@ -15,7 +15,7 @@ names each decision as D1 to D12.
   give the web app's role select on it and nothing else. Verify: as the web
   app's role, a select succeeds. An insert, update, delete and truncate are
   refused, also when the role holds those rights on the table.
-- [ ] 1.2 In `scripts/migrate.ts`, accept a commit and a list of superseded
+- [x] 1.2 In `scripts/migrate.ts`, accept a commit and a list of superseded
   commits, each as a full 40-character hash. With a commit, record its schema
   release after the grants script succeeds, and record each listed commit as
   superseded. Record with an insert that leaves an existing row unchanged. Add
@@ -24,7 +24,7 @@ names each decision as D1 to D12.
   migration, a failed grants script, a dry run and a run with no commit record
   none. A commit that already has a row keeps its status. A malformed commit
   fails before the runner connects.
-- [ ] 1.3 Add the migration workflow under `.github/workflows/`. It starts on a
+- [x] 1.3 Add the migration workflow under `.github/workflows/`. It starts on a
   push to `main` and by hand, in the protected environment, with a dry-run
   input. It has a concurrency group that never cancels a running job, and a
   dry run stays outside that group. It has the tip-of-`main` check. It lists
@@ -37,7 +37,7 @@ names each decision as D1 to D12.
   of `scripts/migrate.ts` succeeds. The test fails when a second workflow
   names the environment. The reviewer reads the three hardening properties in
   the diff.
-- [ ] 1.4 Replace `scripts/vercel-maybe-migrate.ts` with a script that reads
+- [x] 1.4 Replace `scripts/vercel-maybe-migrate.ts` with a script that reads
   the build's schema release, and point `vercel-build` at it. Keep the
   control-plane key check. Verify: the script continues on `released`, fails
   at once on `superseded`, and fails after its bounded wait when no row

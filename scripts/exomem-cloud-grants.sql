@@ -89,6 +89,19 @@ BEGIN
     );
   END IF;
 
+  -- 1b. Schema releases (lock-cloud-identity-rows-and-record-issuance). The
+  -- guard in the migration holds whatever this section gives; the rights are
+  -- the first control and the guard the second.
+  --
+  -- schema_releases: the web app's build reads its schema release and nothing
+  -- else touches the table from the web deployment. The migration job writes
+  -- it as the schema owner.
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'substrate_app')
+     AND to_regclass('schema_releases') IS NOT NULL THEN
+    REVOKE ALL ON schema_releases FROM substrate_app;
+    GRANT SELECT ON schema_releases TO substrate_app;
+  END IF;
+
   -- 2. C1-C1d, C5 and C6 are the exceptions to the schema-wide grant above: revoke
   -- whatever it (and PUBLIC) just gave every role on these four tables, then
   -- apply the exact C1 privilege table below. A rerun of this whole script

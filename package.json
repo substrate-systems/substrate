@@ -7,7 +7,7 @@
     "dev": "rm -rf .next && next dev --port 3000",
     "dev:next": "next dev",
     "build": "npm run check:exomem-theme && next build",
-    "vercel-build": "npm run check:exomem-theme && tsx scripts/vercel-maybe-migrate.ts && next build",
+    "vercel-build": "npm run check:exomem-theme && tsx scripts/wait-for-schema-release.ts && next build",
     "start": "next start",
     "gateway:start": "node dist/exomem-gateway/index.cjs",
     "gateway:typecheck": "tsc --noEmit",
