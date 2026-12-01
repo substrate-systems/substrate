@@ -13,7 +13,8 @@ import { ExomemPublicPage } from "../public-page";
 const EXPORT_HELP = {
   chatgpt: "https://help.openai.com/en/articles/7260999-exporting-your-chatgpt-history-and-data",
   claude: "https://support.claude.com/en/articles/9450526-how-can-i-export-my-claude-ai-data",
-  evernote: "https://help.evernote.com/hc/en-us/articles/209005557",
+  evernote:
+    "https://help.evernote.com/hc/en-us/articles/209005557-Export-Notes-and-Notebooks-as-ENEX-or-HTML",
   takeout: "https://takeout.google.com",
   takeoutHelp: "https://support.google.com/accounts/answer/3024190",
 };
@@ -172,7 +173,8 @@ export default function ExomemDocsPage() {
           Evermatter makes one page for each conversation.
         </li>
         <li>
-          <strong>Evernote:</strong> Export your notebook as an <code>.enex</code> file, as{" "}
+          <strong>Evernote:</strong> In the Evernote app for Mac or Windows, export your notebook as
+          an <code>.enex</code> file, as{" "}
           <a href={EXPORT_HELP.evernote} target="_blank" rel="noreferrer">
             Evernote’s help page
           </a>{" "}
@@ -183,8 +185,8 @@ export default function ExomemDocsPage() {
           <a href={EXPORT_HELP.takeout} target="_blank" rel="noreferrer">
             Google Takeout
           </a>
-          , choose only “Mail”, and leave out Spam and Trash. Google gives you an <code>.mbox</code>{" "}
-          file. Drop it. Evermatter makes one page for each email, and one for each attachment.
+          and choose only “Mail”. Google gives you an <code>.mbox</code> file. Drop it. Evermatter
+          makes one page for each email and leaves out Spam and Trash.
         </li>
         <li>
           <strong>Google Photos:</strong> Use{" "}
