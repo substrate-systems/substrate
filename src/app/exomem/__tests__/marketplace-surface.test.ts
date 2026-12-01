@@ -44,6 +44,11 @@ describe("Exomem marketplace public surface", () => {
     );
     assert.match(boundary, /nobody sees your content by accident/i);
     assert.match(boundary, /audit log/i);
+    // Day-to-day operator access is still an administrator login to the server. A claim waits for
+    // its mechanism (Exomem make-cloud-cells-operator-resistant, design D7), so the copy discloses
+    // that login and does not claim a routine access that cannot reach content.
+    assert.match(boundary, /administrator login .* could reach your data and its keys/i);
+    assert.doesNotMatch(boundary, /cannot open a session inside your cell/i);
     assert.doesNotMatch(
       boundary,
       /\b(we|operators?|staff) (cannot|can't|are unable to|have no way to) (access|read|see)\b/i
