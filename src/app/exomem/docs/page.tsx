@@ -8,6 +8,17 @@ import { cloudHomeChannelEnabled } from "@/lib/exomem-hosted/cloud-home-mcp";
 import { FIRST_FSL_RELEASE, SERVER_LICENCE_STATEMENT_URL } from "@/lib/exomem-hosted/source-offer";
 import { buildExomemMetadata } from "@/lib/exomem/metadata";
 import { ExomemPublicPage } from "../public-page";
+import { EXPORT_GUIDE_ID } from "./export-guide";
+
+/** Each vendor's own help page for getting the export; Evermatter writes no menu paths. */
+const EXPORT_HELP = {
+  chatgpt: "https://help.openai.com/en/articles/7260999-exporting-your-chatgpt-history-and-data",
+  claude: "https://support.claude.com/en/articles/9450526-how-can-i-export-my-claude-ai-data",
+  evernote:
+    "https://help.evernote.com/hc/en-us/articles/209005557-Export-Notes-and-Notebooks-as-ENEX-or-HTML",
+  takeout: "https://takeout.google.com",
+  takeoutHelp: "https://support.google.com/accounts/answer/3024190",
+};
 
 export const metadata = buildExomemMetadata({
   title: "Evermatter Cloud Documentation",
@@ -140,6 +151,59 @@ export default function ExomemDocsPage() {
         save to it.
       </p>
 
+      <h2 id={EXPORT_GUIDE_ID}>Bring your exports</h2>
+      <p>
+        On {home}, select “Add files”, then drop or choose the export file. Evermatter turns it into
+        pages in your knowledge base.
+      </p>
+      <ul>
+        <li>
+          <strong>ChatGPT:</strong> Ask ChatGPT for your data in{" "}
+          <a href={EXPORT_HELP.chatgpt} target="_blank" rel="noreferrer">
+            OpenAI’s export guide
+          </a>
+          . It emails you a download link that expires after 24 hours. Add the ZIP file as it is.
+          Evermatter makes one page for each conversation.
+        </li>
+        <li>
+          <strong>Claude:</strong> Ask Claude for your data in{" "}
+          <a href={EXPORT_HELP.claude} target="_blank" rel="noreferrer">
+            Anthropic’s export guide
+          </a>
+          . It emails you a download link that expires after 24 hours. Add the ZIP file as it is.
+          Evermatter makes one page for each conversation.
+        </li>
+        <li>
+          <strong>Evernote:</strong> In the Evernote app for Mac or Windows, export your notebook as
+          an <code>.enex</code> file, as{" "}
+          <a href={EXPORT_HELP.evernote} target="_blank" rel="noreferrer">
+            Evernote’s help page
+          </a>{" "}
+          describes. Add the file. Evermatter makes one page for each note.
+        </li>
+        <li>
+          <strong>Gmail:</strong> Use{" "}
+          <a href={EXPORT_HELP.takeout} target="_blank" rel="noreferrer">
+            Google Takeout
+          </a>
+          , choose only “Mail” and the <code>.zip</code> file type. Google’s archive holds an{" "}
+          <code>.mbox</code> file. Add the archive. Evermatter makes one page for each email and
+          leaves out Spam and Trash.
+        </li>
+        <li>
+          <strong>Google Photos:</strong> Use{" "}
+          <a href={EXPORT_HELP.takeout} target="_blank" rel="noreferrer">
+            Google Takeout
+          </a>{" "}
+          and choose “Google Photos” and the <code>.zip</code> file type;{" "}
+          <a href={EXPORT_HELP.takeoutHelp} target="_blank" rel="noreferrer">
+            Google’s help page
+          </a>{" "}
+          explains the steps. Add the archives Google gives you. Evermatter files your photos and
+          videos, and keeps the captions that you wrote in Google Photos.
+        </li>
+      </ul>
+
       <h2>What Evermatter reads and changes</h2>
       <ul>
         <li>
@@ -169,8 +233,7 @@ export default function ExomemDocsPage() {
           Evermatter keeps the old version and marks it as replaced.
         </li>
         <li>
-          <strong>Imports:</strong> you can also add your own files with “Add files” on{" "}
-          {home}.
+          <strong>Imports:</strong> you can also add your own files with “Add files” on {home}.
         </li>
       </ul>
       <p>

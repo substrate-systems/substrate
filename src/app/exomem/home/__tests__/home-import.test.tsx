@@ -201,7 +201,9 @@ async function home(options: {
       dom.window.document.dispatchEvent(new dom.window.Event("visibilitychange"))
     );
   };
-  return { browser, text, button, until, click, choose, type, leftOut, show };
+  const link = (label: string) =>
+    [...dom.window.document.querySelectorAll("a")].find((element) => element.textContent === label);
+  return { browser, text, button, link, until, click, choose, type, leftOut, show };
 }
 
 it("closing the dialog keeps the import running, and a pause shows how to resume", async () => {
@@ -231,6 +233,22 @@ it("closing the dialog keeps the import running, and a pause shows how to resume
   const [row] = api.rows.values();
   assert.equal(row.requested_state, "uploaded");
   assert.equal(page.browser.files("exomem-import-uploads", "account-SYNTH1").size, 0);
+});
+
+it("the drop zone names the apps whose exports work and links to the docs steps, until something is chosen", async () => {
+  const api = importApiDouble(await identityToRecipient(await generateIdentity()));
+  const { EXPORT_GUIDE_HREF } = await import("../../docs/export-guide");
+  const page = await home({ api });
+  await page.click("Add files…");
+  assert.ok(
+    page.text().includes("Exports from ChatGPT, Claude, Evernote, Gmail and Google Photos"),
+    "the exports line"
+  );
+  assert.equal(page.link("How to export")?.getAttribute("href"), EXPORT_GUIDE_HREF);
+
+  await page.choose(photos(2), "Files to add");
+  await page.until(() => page.text().includes("2 files"), "the chosen files");
+  assert.equal(page.link("How to export"), undefined);
 });
 
 it("twelve photos from a phone's picker show twelve files and their total, and all twelve are sent", async () => {
