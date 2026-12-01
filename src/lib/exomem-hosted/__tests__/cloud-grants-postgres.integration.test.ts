@@ -53,6 +53,21 @@ const ACCESS_AUTH_TABLES = [
   "exomem_cloud_access_challenges",
 ] as const;
 const CLOUD_RESOURCE = "https://cloud.example.test/mcp/v1";
+// The identity lock takes rights from these tables; each entry is what substrate_app holds on
+// the table itself. A column grant is not a table right, so a column-locked table shows no update.
+const NO_RIGHTS = { select: false, insert: false, update: false, delete: false };
+const LOCKED_TABLE_RIGHTS = {
+  exomem_oauth_grants: { select: true, insert: true, update: false, delete: false },
+  exomem_oauth_token_families: { select: true, insert: true, update: false, delete: true },
+  exomem_oauth_access_tokens: { select: true, insert: true, update: false, delete: true },
+  exomem_oauth_refresh_tokens: { select: true, insert: true, update: false, delete: true },
+  exomem_cloud_service_credentials: { select: true, insert: true, update: false, delete: false },
+  exomem_oauth_clients: { select: true, insert: true, update: false, delete: false },
+  exomem_tenants: { select: true, insert: true, update: false, delete: false },
+  exomem_users: { select: true, insert: true, update: true, delete: false },
+  exomem_marketplace_reviewer_credentials: { select: true, insert: true, update: true, delete: false },
+  schema_releases: { ...NO_RIGHTS, select: true },
+} as const;
 
 let adminPool: Pool | undefined;
 let ownerPool: Pool | undefined;
@@ -236,7 +251,8 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
         name !== "schema_migrations" &&
         name !== "exomem_cloud_image_history" &&
         name !== "exomem_cloud_imports" &&
-        name !== "exomem_cloud_exports"
+        name !== "exomem_cloud_exports" &&
+        !(name in LOCKED_TABLE_RIGHTS)
     );
     assert.ok(nonCloudTables.length > 10, "sanity: the schema of record has plenty of non-Cloud tables");
     const privileges = await tablePrivileges("substrate_app", nonCloudTables);
@@ -246,6 +262,11 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
       assert.ok(grant.insert, `substrate_app should INSERT on ${name}`);
       assert.ok(grant.update, `substrate_app should UPDATE on ${name}`);
       assert.ok(grant.delete, `substrate_app should DELETE on ${name}`);
+    }
+
+    const lockedPrivileges = await tablePrivileges("substrate_app", Object.keys(LOCKED_TABLE_RIGHTS));
+    for (const [name, expected] of Object.entries(LOCKED_TABLE_RIGHTS)) {
+      assert.deepEqual(lockedPrivileges[name], expected, `substrate_app's rights on ${name}`);
     }
 
     // One real INSERT/DELETE round trip, not just has_table_privilege: a

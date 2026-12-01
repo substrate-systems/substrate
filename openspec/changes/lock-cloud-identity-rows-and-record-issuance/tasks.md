@@ -61,11 +61,11 @@ names each decision as D1 to D12.
   from `PUBLIC` and from every role that is not the table's owner. Update the
   script's header, which names the exceptions to the schema-wide grant.
   Verify: task 5.6.
-- [ ] 2.3 In `cloud-grants-postgres.integration.test.ts`, change the assertion
+- [x] 2.3 In `cloud-grants-postgres.integration.test.ts`, change the assertion
   that the web app's role holds every right on every non-Cloud table. It now
   names the tables this change takes out. Verify: the suite passes, and the
   assertion fails if the lock's section is removed from the grants script.
-- [ ] 2.4 Move each fixture step that changes a fixed column or deletes an
+- [x] 2.4 Move each fixture step that changes a fixed column or deletes an
   identity row as the web app's role to the role that owns the schema. Change
   no assertion. Verify: every existing PostgreSQL suite passes with the guards
   in place.
@@ -191,8 +191,9 @@ without truncate. Neither state holds the trigger right.
   the trigger right on any table in the schema, also after a hand-typed grant
   and a second run. The schema's functions that run with their owner's rights
   are exactly the health proof, the recording function and the prune function.
-  `PUBLIC` holds execute on none of them, nor on the guard function. Only the
-  web app's role holds execute on the prune function. Each function in the set
+  `PUBLIC` holds execute on none of them, nor on the guard function. Of the
+  roles granted execute on the prune function, only the web app's role is one.
+  Each function in the set
   of task 2.5, read from the catalog, pins a `search_path` that starts with
   `pg_catalog` and ends with `pg_temp`, and names only schemas that the schema
   owner, the bootstrap superuser or `pg_database_owner` owns.
