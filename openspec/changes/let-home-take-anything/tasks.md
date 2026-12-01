@@ -13,5 +13,5 @@
 
 ## 4. Delivery
 
-- [x] 4.1 Run the Playwright import spec against the shared golden fixture, the independent review and the merge, after a cell release with `file-imports-on-the-cell`.
+- [ ] 4.1 Run the Playwright import spec against the shared golden fixture, the independent review and the merge, after a cell release with `file-imports-on-the-cell`.
 - [ ] 4.2 On real phones (iOS Safari, Android Chrome), import photos into a sandbox cell and confirm that they are filed with their origin. This needs the operator's hands.

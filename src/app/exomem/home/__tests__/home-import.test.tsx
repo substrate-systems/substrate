@@ -237,7 +237,7 @@ it("closing the dialog keeps the import running, and a pause shows how to resume
 
 it("the drop zone names the apps whose exports work and links to the docs steps, until something is chosen", async () => {
   const api = importApiDouble(await identityToRecipient(await generateIdentity()));
-  const { EXPORT_GUIDE_HREF } = await import("../home-import-picker");
+  const { EXPORT_GUIDE_HREF } = await import("../../docs/export-guide");
   const page = await home({ api });
   await page.click("Add files…");
   assert.ok(

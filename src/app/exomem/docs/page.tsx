@@ -8,6 +8,7 @@ import { cloudHomeChannelEnabled } from "@/lib/exomem-hosted/cloud-home-mcp";
 import { FIRST_FSL_RELEASE, SERVER_LICENCE_STATEMENT_URL } from "@/lib/exomem-hosted/source-offer";
 import { buildExomemMetadata } from "@/lib/exomem/metadata";
 import { ExomemPublicPage } from "../public-page";
+import { EXPORT_GUIDE_ID } from "./export-guide";
 
 /** Each vendor's own help page for getting the export; Evermatter writes no menu paths. */
 const EXPORT_HELP = {
@@ -150,10 +151,10 @@ export default function ExomemDocsPage() {
         save to it.
       </p>
 
-      <h2 id="import-exports">Bring your exports</h2>
+      <h2 id={EXPORT_GUIDE_ID}>Bring your exports</h2>
       <p>
-        On {home}, select “Add files”, then drop the export file. Evermatter turns it into pages in
-        your knowledge base.
+        On {home}, select “Add files”, then drop or choose the export file. Evermatter turns it into
+        pages in your knowledge base.
       </p>
       <ul>
         <li>
@@ -161,7 +162,7 @@ export default function ExomemDocsPage() {
           <a href={EXPORT_HELP.chatgpt} target="_blank" rel="noreferrer">
             OpenAI’s export guide
           </a>
-          . It emails you a download link that expires after 24 hours. Drop the ZIP file as it is.
+          . It emails you a download link that expires after 24 hours. Add the ZIP file as it is.
           Evermatter makes one page for each conversation.
         </li>
         <li>
@@ -169,7 +170,7 @@ export default function ExomemDocsPage() {
           <a href={EXPORT_HELP.claude} target="_blank" rel="noreferrer">
             Anthropic’s export guide
           </a>
-          . It emails you a download link that expires after 24 hours. Drop the ZIP file as it is.
+          . It emails you a download link that expires after 24 hours. Add the ZIP file as it is.
           Evermatter makes one page for each conversation.
         </li>
         <li>
@@ -178,26 +179,27 @@ export default function ExomemDocsPage() {
           <a href={EXPORT_HELP.evernote} target="_blank" rel="noreferrer">
             Evernote’s help page
           </a>{" "}
-          describes. Drop the file. Evermatter makes one page for each note.
+          describes. Add the file. Evermatter makes one page for each note.
         </li>
         <li>
           <strong>Gmail:</strong> Use{" "}
           <a href={EXPORT_HELP.takeout} target="_blank" rel="noreferrer">
             Google Takeout
           </a>
-          and choose only “Mail”. Google gives you an <code>.mbox</code> file. Drop it. Evermatter
-          makes one page for each email and leaves out Spam and Trash.
+          , choose only “Mail” and the <code>.zip</code> file type. Google’s archive holds an{" "}
+          <code>.mbox</code> file. Add the archive. Evermatter makes one page for each email and
+          leaves out Spam and Trash.
         </li>
         <li>
           <strong>Google Photos:</strong> Use{" "}
           <a href={EXPORT_HELP.takeout} target="_blank" rel="noreferrer">
             Google Takeout
           </a>{" "}
-          and choose “Google Photos”;{" "}
+          and choose “Google Photos” and the <code>.zip</code> file type;{" "}
           <a href={EXPORT_HELP.takeoutHelp} target="_blank" rel="noreferrer">
             Google’s help page
           </a>{" "}
-          explains the steps. Drop the files Google gives you. Evermatter files your photos and
+          explains the steps. Add the archives Google gives you. Evermatter files your photos and
           videos, and keeps the captions that you wrote in Google Photos.
         </li>
       </ul>

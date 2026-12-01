@@ -7,6 +7,7 @@ import phone from "@/components/exomem/phone.module.css";
 import { Switch } from "@/components/exomem/Switch";
 import { TextField } from "@/components/exomem/TextField";
 import { ORIGIN_LABEL_MAX } from "@/lib/exomem/cloud-filing-contract";
+import { EXPORT_GUIDE_HREF } from "../docs/export-guide";
 import {
   dropEntries,
   GITIGNORE_MAX_BYTES,
@@ -32,9 +33,6 @@ const REASONS: Record<LeftOutReason, string> = {
   "zip-link": "Link in the zip",
   "zip-unreadable": "Zip could not be opened",
 };
-
-/** The docs section that says how to get each export (the heading's id on the docs page). */
-export const EXPORT_GUIDE_HREF = "/exomem/docs#import-exports";
 
 /** Whether a drag carries files from the device, rather than text or a link. */
 export function carriesFiles(data: DataTransfer | null): boolean {
