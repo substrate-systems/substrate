@@ -17,7 +17,7 @@ export default function ExomemPrivacyPage() {
   // page is static, so it reads the flag at build, and a flag change takes a deploy.
   const exportOffered = cloudExportsEnabled();
   return (
-    <ExomemPublicPage title="Evermatter Cloud privacy" eyebrow="Revised 27 November 2026">
+    <ExomemPublicPage title="Evermatter Cloud privacy" eyebrow="Revised 2 December 2026">
       <p>
         This policy covers the Evermatter Cloud service (formerly Exomem Cloud) and its public
         product, account, OAuth, and support pages. The data controller is Substrate Systems OÜ
@@ -101,14 +101,15 @@ export default function ExomemPrivacyPage() {
         a plain ZIP.
       </p>
       <p>
-        What we have built is that nobody sees your content by accident. The access our operators
-        use day to day cannot read your data or its keys, and it cannot open a session inside your
-        cell. Reaching your content means deliberately stepping outside that access, with an
-        emergency credential that our procedure issues for at most an hour, or with administrator
-        access to the server itself. The cluster does not yet enforce that one-hour limit. Our
+        What we have built is that nobody sees your content by accident. Day to day, our operators
+        use an administrator login to the server that runs your cell, and that login could reach
+        your data and its keys. Reaching your content is still a deliberate act, through that login
+        or with an emergency credential that our procedure issues for at most an hour. The cluster
+        does not yet enforce that one-hour limit. Our
         account service, which issues the access tokens your clients use, could also issue one for
         your account; that route is not recorded in the cluster audit log. Actions taken through the cluster, including issuing and using the emergency credential, are
-        recorded in an audit log on the server. That log sits on a server we control, so it is a
+        recorded in an audit log on the server. What an administrator login does on the server
+        outside the cluster is not recorded there. That log sits on a server we control, so it is a
         record of what happened, not tamper-proof evidence. We use such access only where necessary
         to operate, support, or secure the service, or where the law requires it. Our services are
         designed to keep your content out of their logs. Automated tests check your cell&apos;s logs.
