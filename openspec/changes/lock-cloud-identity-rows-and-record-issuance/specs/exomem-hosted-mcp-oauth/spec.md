@@ -132,7 +132,7 @@ The web app's database role SHALL hold update rights only on the columns its flo
 
 ### Requirement: Only the schema owner can attach a trigger or call the recording routine
 
-The grants script SHALL revoke the trigger right on every table in the schema from every role except the table's owner, on every run. Every function that the database can run as the schema owner for another role SHALL pin its search path. `PUBLIC` SHALL hold no execute right on the guard routine, the recording routine or the prune routine. The web app's role SHALL hold the execute right on the prune routine, and no role SHALL be granted the other two.
+The grants script SHALL revoke the trigger right on every table in the schema from every role except the table's owner, on every run. Every non-extension SQL or PL/pgSQL function that runs as the schema owner for another role SHALL pin a search path naming only schemas owned by the schema owner, the bootstrap superuser or the database's owner. `PUBLIC` SHALL not execute the guard, recording or prune routine. Only the web app's role SHALL execute the prune routine.
 
 #### Scenario: A role was given the trigger right by hand
 
@@ -158,8 +158,9 @@ The grants script SHALL revoke the trigger right on every table in the schema fr
 
 #### Scenario: Code that runs as the schema owner pins its search path
 
-- **WHEN** a test lists the schema owner's trigger and owner-rights routines in the schema, and each routine that a constraint, a column default or an index calls
+- **WHEN** a test lists the schema owner's trigger and owner-rights routines in the schema, and each SQL or PL/pgSQL routine outside an extension that a constraint, a column default or an index calls
 - **THEN** each one sets a search path that starts with `pg_catalog` and ends with `pg_temp`
+- **AND** that path names only schemas owned by the schema owner, the bootstrap superuser or the database's owner
 
 ### Requirement: Every issued credential is recorded
 
@@ -291,7 +292,7 @@ A read-only audit role SHALL hold select on the issuance log and on the columns 
 - **AND** they list records whose database role is not the web app's role, except backfilled records
 - **AND** they list each role other than the owner that holds the trigger right on a table in the schema
 - **AND** they list each role that the web app's role is a member of
-- **AND** they list each create right that the web app's role holds on the database or on a schema
+- **AND** they list each create right that a role other than the owner holds on the database or on a schema, and each schema that such a role owns
 
 #### Scenario: One tenant's records are listed
 

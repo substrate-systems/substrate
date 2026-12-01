@@ -71,10 +71,13 @@ names each decision as D1 to D12.
   in place.
 - [ ] 2.5 In the first migration, pin `search_path` on each function of D2's
   "The create right": the schema owner's trigger and `SECURITY DEFINER`
-  functions in the schema, and each function that a constraint, a column
-  default or an index calls. Read the set from the catalog. Give a function
+  functions in the schema, and each SQL or PL/pgSQL function in the schema
+  that a constraint, a column default or an index calls; only functions that
+  the schema owner owns and that belong to no extension. Read the set from the
+  catalog. Give a function
   that qualifies every name `pg_catalog, pg_temp`. Give every other one
-  `pg_catalog`, then the schemas of `current_schemas(false)`, then `pg_temp`.
+  `pg_catalog`, then those schemas of `current_schemas(false)` that the schema
+  owner, the bootstrap superuser or `pg_database_owner` owns, then `pg_temp`.
   Every function of this change pins its path at creation. Verify: task 5.6,
   and every existing PostgreSQL suite passes with the pins in place.
 
@@ -191,7 +194,8 @@ without truncate. Neither state holds the trigger right.
   `PUBLIC` holds execute on none of them, nor on the guard function. Only the
   web app's role holds execute on the prune function. Each function in the set
   of task 2.5, read from the catalog, pins a `search_path` that starts with
-  `pg_catalog` and ends with `pg_temp`.
+  `pg_catalog` and ends with `pg_temp`, and names only schemas that the schema
+  owner, the bootstrap superuser or `pg_database_owner` owns.
 - [ ] 5.7 The gateway refuses a correctly signed ticket that has no row, and
   serves one that has its row. It refuses one whose path, token family or
   expiry differs from the stored row. A download request runs as many database
@@ -253,7 +257,11 @@ and its date.
   ruleset or the environment. Evidence: one line for each setting. Fix any
   failure before step 7.5.
 - [ ] 7.4 Before the merge, read the database facts that the lock depends on.
-  The schema owner owns every table and function in the schema. The web app's
+  The schema owner owns every table in the schema and every function in it
+  that belongs to no extension. No role other than the schema owner holds a
+  create right on the database or on any schema, and every schema belongs to
+  the schema owner, the bootstrap superuser or `pg_database_owner`, and the
+  database's owner is the schema owner or the bootstrap superuser. The web app's
   role is a member of no role. It holds no superuser, role-creation or
   replication attribute, no create right on the database or on any schema,
   and no right to set `session_replication_role`. No role but the owner holds
