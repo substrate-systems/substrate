@@ -39,6 +39,8 @@ export function browserFree(room: BrowserRoom): number | null {
 export function ImportLimits({
   forecast,
   admission,
+  limitsRead,
+  partsCeiling,
   importStorage,
   room,
   others,
@@ -50,6 +52,10 @@ export function ImportLimits({
   forecast: ImportForecast;
   /** The published limits applied to this selection; null when the cell published none. */
   admission: ReturnType<typeof calculateImportAdmission> | null;
+  /** False while Home has no answer from the import route, so it cannot say what was published. */
+  limitsRead: boolean;
+  /** The published multipart ceiling when this selection's encrypted copy exceeds it. */
+  partsCeiling: number | null;
   /** The import route's own vault reading, which wins over Home's when it has one. */
   importStorage: ImportStorage | null;
   room: BrowserRoom;
@@ -78,6 +84,12 @@ export function ImportLimits({
     admission !== null &&
     !admission.refusal &&
     admission.required_storage_gib * IMPORT_GIB > admission.current_storage_bytes;
+  // With published limits the vault grows for the import, so free space alone is no reason to
+  // warn; only a need above what growth can reach can still stop it.
+  const short =
+    vault !== null &&
+    vault.bytes < forecast.plaintextBytes &&
+    (admission === null || admission.need_bytes > admission.required_storage_gib * IMPORT_GIB);
   return (
     <>
       <dl className={dialog.totals}>
@@ -92,8 +104,7 @@ export function ImportLimits({
             <div>
               <dt>Storage needed</dt>
               <dd>
-                {byteSize(admission.need_bytes)} of{" "}
-                {byteSize(admission.limits.max_storage_gib * IMPORT_GIB)} maximum
+                {byteSize(admission.need_bytes)} of {byteSize(admission.cap_bytes)} maximum
               </dd>
             </div>
           </>
@@ -130,8 +141,16 @@ export function ImportLimits({
       </dl>
       {!admission && (
         <p className={dialog.text}>
-          Limits not published; Evermatter checks them during the upload.
+          {limitsRead
+            ? "Limits not published; Evermatter checks them during the upload."
+            : "Limits could not be read; Evermatter checks them during the upload."}
         </p>
+      )}
+      {partsCeiling !== null && (
+        <Notice attention>
+          The encrypted copy needs {byteSize(forecast.ciphertextBytes)}, more than this vault
+          accepts in one upload ({byteSize(partsCeiling)}). Choose fewer files.
+        </Notice>
       )}
       {admission?.refusal && (
         <Notice attention>
@@ -165,7 +184,7 @@ export function ImportLimits({
           more room, then choose the files again.
         </Notice>
       )}
-      {vault !== null && vault.bytes < forecast.plaintextBytes && (
+      {short && vault !== null && (
         <Notice>
           Your vault had {byteSize(vault.bytes)} free
           {admission ? ` after the ${byteSize(reserve)} reserve` : ""} when it was measured{" "}

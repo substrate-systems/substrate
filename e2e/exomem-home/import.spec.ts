@@ -425,9 +425,9 @@ test("admission grows before encryption and a reloaded upload sends only unrecor
     });
     await signIn(context, owner);
     await page.goto("/exomem/home");
-    await page.getByRole("button", { name: "Import…", exact: true }).click();
+    await page.getByRole("button", { name: "Add files…", exact: true }).click();
     let dialog = page.getByRole("dialog");
-    await dialog.getByLabel("Folder to import").setInputFiles(folder);
+    await dialog.getByLabel("Folder to add").setInputFiles(folder);
     await expect(dialog.getByText("grows to about", { exact: false })).toBeVisible();
     const created = page.waitForResponse(
       (response) =>
@@ -498,7 +498,7 @@ test("admission grows before encryption and a reloaded upload sends only unrecor
     expect(receipt.ciphertext_sha256).toBe(transport.ciphertext_sha256);
     expect(receipt.parts).toEqual([{ part_number: 1, etag: '"part-1"' }]);
     await page.reload();
-    await page.getByRole("button", { name: "Import…", exact: true }).click();
+    await page.getByRole("button", { name: "Add files…", exact: true }).click();
     dialog = page.getByRole("dialog");
     const completed = page.waitForResponse((response) =>
       new URL(response.url()).pathname.endsWith("/complete")
@@ -520,12 +520,12 @@ test("admission grows before encryption and a reloaded upload sends only unrecor
       [importId, Buffer.byteLength(content)]
     );
     await page.reload();
-    await page.getByRole("button", { name: "Import…", exact: true }).click();
+    await page.getByRole("button", { name: "Add files…", exact: true }).click();
     await expect(
       page.getByRole("dialog").getByText("Staged originals", { exact: true })
     ).toBeVisible();
     await expect(
-      page.getByRole("dialog").getByText("1 file · 16 kB", { exact: true })
+      page.getByRole("dialog").getByText("16 kB", { exact: true })
     ).toBeVisible();
   } finally {
     await page.close();

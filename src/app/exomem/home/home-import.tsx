@@ -6,7 +6,8 @@ import { Modal } from "@/components/exomem/Modal";
 import {
   calculateImportAdmission,
   cloudImportFinished,
-  homeImportLimits,
+  importGrowthDeadline,
+  importPartLimits,
   type CloudImport,
   type CloudImportReply,
   type ImportLimit,
@@ -520,9 +521,9 @@ export function ImportDocuments({
     return () => controller.abort();
   }, [measuring, resumingId, account, csrfToken, discards]);
   const measured = preflight && measuring && preflight.archive === measuring ? preflight : null;
-  const published = homeImportLimits.safeParse(context?.limits);
+  const deadline = importGrowthDeadline.safeParse(context?.limits);
   const admission =
-    measured && "forecast" in measured && context?.storage && published.success
+    measured && "forecast" in measured && context?.storage
       ? calculateImportAdmission(
           context.limits,
           context.storage,
@@ -530,6 +531,18 @@ export function ImportDocuments({
           measured.forecast.members
         )
       : null;
+  // The exact ciphertext size is known here, so an upload above the multipart ceiling is
+  // refused before the vault grows for it or this device encrypts it.
+  const partLimits = importPartLimits.safeParse(context?.limits);
+  const partsCeiling = partLimits.success
+    ? partLimits.data.max_parts * partLimits.data.part_bytes
+    : null;
+  const partsRefused =
+    partsCeiling !== null &&
+    measured !== null &&
+    "forecast" in measured &&
+    measured.forecast.ciphertextBytes > partsCeiling;
+  const refused = Boolean(admission?.refusal) || partsRefused;
 
   const storedId = open && reported && !holding && !busy ? awaiting.import_id : null;
   useEffect(() => {
@@ -682,7 +695,7 @@ export function ImportDocuments({
   }
 
   function start() {
-    if (!archive || admission?.refusal) return;
+    if (!archive || refused) return;
     const previous = upload.current;
     const resumeId = awaiting && !reported ? awaiting.import_id : undefined;
     upload.current = new BrowserImportUpload({
@@ -881,10 +894,10 @@ export function ImportDocuments({
                       <ImportReference importId={operation.import_id} code={operation.error_code} />
                     </>
                   )}
-                  {growth && published.success && (
+                  {growth && deadline.success && (
                     <p className={dialog.text}>
                       Evermatter allows up to{" "}
-                      {count(Math.ceil(published.data.import_growth_deadline_seconds / 60))} minutes
+                      {count(Math.ceil(deadline.data.import_growth_deadline_seconds / 60))} minutes
                       for storage growth. This page keeps checking while the upload waits.
                     </p>
                   )}
@@ -1014,6 +1027,8 @@ export function ImportDocuments({
                       <ImportLimits
                         forecast={measured.forecast}
                         admission={admission}
+                        limitsRead={context !== null}
+                        partsCeiling={partsRefused ? partsCeiling : null}
                         importStorage={context?.storage ?? null}
                         room={measured.room}
                         others={measured.others}
@@ -1023,7 +1038,7 @@ export function ImportDocuments({
                         onDiscardOthers={() => void discardOthers()}
                       />
                     )}
-                    {measured && "forecast" in measured && !browserShort && !admission?.refusal && (
+                    {measured && "forecast" in measured && !browserShort && !refused && (
                       <Button ref={startButton} variant="primary" size="dialog" onClick={start}>
                         {awaiting ? "Encrypt and continue" : "Encrypt and upload"}
                       </Button>

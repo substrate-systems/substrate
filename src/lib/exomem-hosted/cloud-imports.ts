@@ -175,6 +175,7 @@ function storage(cell: CellRow): ImportStorage {
         ? null
         : storedCount(cell.observed_storage_capacity_bytes),
     usage_observed_at: cell.usage_observed_at?.toISOString() ?? null,
+    observed_storage_at: cell.observed_storage_at?.toISOString() ?? null,
   };
 }
 

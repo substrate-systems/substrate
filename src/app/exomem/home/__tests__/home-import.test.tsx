@@ -443,7 +443,7 @@ it("preflight refuses a selection with more entries than the limit and leaves no
   assert.equal(api.rows.size, 0);
 });
 
-it("preflight shows growth, the reserve warning and the measured reading without refusing existing-content pressure", async () => {
+it("preflight shows the growth that covers the need and no add-storage warning", async () => {
   const page = await home({
     api: importApiDouble("unused"),
     context: { limits: published, storage: readings },
@@ -451,8 +451,34 @@ it("preflight shows growth, the reserve warning and the measured reading without
   await page.click("Add files…");
   await page.choose(folder("research", 1), "Folder to add");
   await page.until(() => page.text().includes("grows to about"), "the storage growth estimate");
-  assert.ok(page.text().includes("reserve"));
+  assert.ok(!page.text().includes("Add storage first"));
   assert.ok(page.button("Encrypt and upload"));
+});
+
+it("preflight warns after the reserve when growth stops at the cap below the need, without refusing", async () => {
+  const page = await home({
+    api: importApiDouble("unused"),
+    context: { limits: { ...published, max_storage_gib: 2 }, storage: readings },
+  });
+  await page.click("Add files…");
+  await page.choose(folder("research", 1), "Folder to add");
+  await page.until(() => page.text().includes("Add storage first"), "the space warning");
+  assert.match(page.text(), /free after the .* reserve/);
+  assert.ok(!page.text().includes("grows to about"));
+  assert.ok(page.button("Encrypt and upload"));
+});
+
+it("preflight refuses an encrypted copy above the published multipart ceiling before any growth", async () => {
+  const api = importApiDouble("unused");
+  const page = await home({
+    api,
+    context: { limits: { ...published, part_bytes: 1024, max_parts: 1 }, storage: readings },
+  });
+  await page.click("Add files…");
+  await page.choose(folder("research", 1), "Folder to add");
+  await page.until(() => page.text().includes("accepts in one upload"), "the parts refusal");
+  assert.equal(page.button("Encrypt and upload"), undefined);
+  assert.equal(api.rows.size, 0);
 });
 
 it("preflight refuses a need above the storage cap and leaves no import", async () => {

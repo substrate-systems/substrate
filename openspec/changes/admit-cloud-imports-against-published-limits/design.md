@@ -93,11 +93,12 @@ Prepare-upload keeps its flow. On the first report only, it refuses a `ciphertex
 A pure function in `src/lib/exomem/cloud-import-contract.ts` parses `import_limits` and computes the need and the target. The API and Home import it. Its parameters come only from `import_limits` and the cell's readings.
 
 - The growth estimate is `used + space_factor × declared_bytes + reserve_bytes`, in filesystem bytes.
-- The growth estimate is scaled by the ratio of `observed_storage_capacity_bytes` (0071) to `filesystem_bytes` (0066). That ratio estimates overhead but cannot decide refusal.
-- `used_bytes` and `filesystem_bytes` come from the cell's 0066 usage reading. Its age alone does not discard it; stale usage sizes growth but cannot alone refuse admission.
+- The growth estimate is scaled by the ratio of `observed_storage_capacity_bytes` (0071) to `filesystem_bytes` (0066), at least 1. The ratio applies only when the usage reading is at least as recent as the capacity reading; a usage reading from before growth describes the smaller volume and would inflate growth that cannot be undone. That ratio never decides refusal.
+- `used_bytes` and `filesystem_bytes` come from the cell's 0066 usage reading. A stale `used_bytes` can under-size growth; the cell's own per-member free-space check stays authoritative.
 - When `used_bytes` is unknown, the function sizes the import as if the whole current volume were used, with a ratio of 1.
 - The current size is `max(storage_gib, grown_storage_gib)`.
-- The function returns `required_storage_gib = min(ceil(need / GiB), max_storage_gib)`, where one GiB is 1,073,741,824 bytes.
+- The cap is the larger of `max_storage_gib` and the current size, so storage that paid storage raised before cellctl republishes is never refused.
+- The function returns `required_storage_gib = min(ceil(need / GiB), cap)`, where one GiB is 1,073,741,824 bytes.
 
 The `IMPORT_STORAGE_LIMIT` check uses the unscaled lower bound `space_factor × declared_bytes + reserve_bytes`. A filesystem reading can predate a resize, so its capacity ratio never decides refusal. When existing content alone pushes the need above the cap, both the requested growth and the recorded requirement equal the cap. Growth can therefore reach `key_ready`, and the cell's own per-member free-space check decides. Refusing only when necessary keeps a stale `used_bytes` reading from blocking an import that the cell can hold.
 
@@ -110,7 +111,7 @@ The raise changes the cell's render digest, so it restarts the cell pod once. Ho
 Home and the status reply show the wait from two derived fields on the import:
 
 - `required_storage_bytes` is `required_storage_gib` in bytes, or null.
-- `storage_ready` is true when the cell's observed capacity covers `required_storage_bytes` and its storage receipt shows no resize pending. That is the same receipt that paid storage trusts: `observed_storage_capacity_bytes`, with `observed_storage_generation` equal to the cell's generation.
+- `storage_ready` is true when the cell's observed capacity covers `required_storage_bytes` and its storage receipt is current: `observed_storage_generation` equals the cell's generation. This is stricter than paid storage, which accepts any receipt at or after the generation it wrote. An unrelated generation change during the wait, such as an image rollout, therefore shows the import as growing until cellctl observes the storage again.
 
 No new observed state exists. `key_ready` keeps its meaning.
 
@@ -159,7 +160,7 @@ Substrate branches on no storage-class name and holds no copy of the cap, the re
 Roll out outside the 02:00–05:00 UTC backup window.
 
 1. Deploy migration 0079 and the grants. Undo: leave the columns. Older code ignores them.
-2. Roll out the Exomem controller and image through the ordinary cell rollout. Undo: return to the previous controller. The operator can set `import_limits` to NULL to stop growth.
+2. Roll out the Exomem controller and image through the ordinary cell rollout. Undo: set `import_limits` to NULL, then return to the previous controller. Once step 3 is live the NULL write is required, because an older controller would mint keys before growth finishes.
 3. Deploy the admission code and the Home flow for the Hetzner delivery. Keep local limits NULL until its separate cutover passes. Undo: roll the deployment back. Volumes that grew stay grown, which is harmless.
 4. Release the CLI. Undo: pin the earlier CLI. Its fallback works against older servers.
 
@@ -167,4 +168,4 @@ Roll out outside the 02:00–05:00 UTC backup window.
 
 The workflow that changes is an owner importing a folder. One check proves it: Home starts an import that needs growth against a disposable PostgreSQL database and a stub controller, then reaches `key_ready` with the larger `storage_gib`. After one part is confirmed, a reload resumes at the next unrecorded part. A fresh database read verifies growth and accepted part receipts.
 
-Disposable PostgreSQL tests cover grants, trigger immutability, the update from a controller that omits the new columns, growth, replay, rollback on a conflict, each refusal, unpublished limits and a paid cell above the cap. The NULL-limits case verifies that required storage stays NULL and that desired storage, grown storage and generation all stay unchanged. Status tests keep historical staged counts private during cleanup and after cancellation or discard, then publish the pair only for successful completion. Component tests cover the Home states. Chrome DevTools inspects the dialog at desktop and phone widths in both themes. Strict OpenSpec validation precedes review.
+Disposable PostgreSQL tests cover grants, trigger immutability, the update from a controller that omits the new columns, growth, replay, rollback on a conflict, each refusal, unpublished limits and a paid cell above the cap. The NULL-limits case verifies that required storage stays NULL and that desired storage, grown storage and generation all stay unchanged. Status tests keep historical staged counts private during cleanup and after cancellation or discard, then publish the pair only for successful completion. Component tests cover the Home states. Chrome DevTools inspects the dialog at desktop and phone widths in both themes, on the rebased Home. Strict OpenSpec validation precedes review.

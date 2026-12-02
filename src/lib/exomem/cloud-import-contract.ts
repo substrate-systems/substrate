@@ -12,9 +12,8 @@ const admissionLimits = z.object({
   max_storage_gib: positive,
 });
 export const importPartLimits = z.object({ part_bytes: positive, max_parts: positive });
-export const homeImportLimits = admissionLimits.extend({
-  import_growth_deadline_seconds: positive,
-});
+/** Home needs this key only to bound its wait for growth, not to apply the other limits. */
+export const importGrowthDeadline = z.object({ import_growth_deadline_seconds: positive });
 export const importLimit = z.object({
   unit: z.enum(["files", "bytes"]),
   value: count,
@@ -29,6 +28,7 @@ const importStorage = z.object({
   filesystem_bytes: positive.nullable(),
   observed_storage_capacity_bytes: positive.nullable(),
   usage_observed_at: z.iso.datetime({ offset: true }).nullable().optional(),
+  observed_storage_at: z.iso.datetime({ offset: true }).nullable().optional(),
 });
 export type ImportStorage = z.infer<typeof importStorage>;
 
@@ -42,16 +42,23 @@ export function calculateImportAdmission(
   const parsed = admissionLimits.safeParse(published);
   if (!parsed.success) return null;
   const limits = parsed.data;
-  const current = Math.max(storage.storage_gib, storage.grown_storage_gib ?? 0) * IMPORT_GIB;
+  const currentGib = Math.max(storage.storage_gib, storage.grown_storage_gib ?? 0);
+  const current = currentGib * IMPORT_GIB;
+  // The capacity-to-filesystem ratio is only valid when both readings describe the same volume:
+  // a usage reading older than the last capacity reading predates growth and would inflate it.
+  const sameVolume =
+    storage.usage_observed_at != null &&
+    storage.observed_storage_at != null &&
+    Date.parse(storage.usage_observed_at) >= Date.parse(storage.observed_storage_at);
   const ratio =
-    storage.used_bytes !== null &&
-    storage.filesystem_bytes &&
-    storage.observed_storage_capacity_bytes
-      ? storage.observed_storage_capacity_bytes / storage.filesystem_bytes
+    sameVolume && storage.filesystem_bytes && storage.observed_storage_capacity_bytes
+      ? Math.max(1, storage.observed_storage_capacity_bytes / storage.filesystem_bytes)
       : 1;
   const lowerBound = limits.space_factor * declaredBytes + limits.reserve_bytes;
   const need = Math.ceil(((storage.used_bytes ?? current) + lowerBound) * ratio);
-  const cap = limits.max_storage_gib * IMPORT_GIB;
+  // Paid storage can raise the volume before cellctl republishes its cap; the larger one holds.
+  const capGib = Math.max(limits.max_storage_gib, currentGib);
+  const cap = capGib * IMPORT_GIB;
   // Wrong refusals cost owners a valid import; only necessary limits may prevent wasted transfer.
   const refusal =
     members > limits.max_members
@@ -69,7 +76,8 @@ export function calculateImportAdmission(
     limits,
     need_bytes: need,
     current_storage_bytes: current,
-    required_storage_gib: Math.min(Math.ceil(need / IMPORT_GIB), limits.max_storage_gib),
+    cap_bytes: cap,
+    required_storage_gib: Math.min(Math.ceil(need / IMPORT_GIB), capGib),
     refusal,
   };
 }
