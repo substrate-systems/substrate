@@ -209,6 +209,23 @@ export async function seedWorld(owner: Pool): Promise<World> {
   };
 }
 
+const CELL_ID_ALPHABET = "abcdefghijklmnopqrstuvwxyz234567";
+
+/** A cell id as the table's check requires: sixteen characters of lower-case base32. */
+export function randomCellId(): string {
+  return Array.from(randomBytes(16), (byte) => CELL_ID_ALPHABET[byte % 32]).join("");
+}
+
+/** A running cell row for a tenant, written as the schema owner. Returns its cell id. */
+export async function seedCell(owner: Pool, tenantId: string): Promise<string> {
+  const cellId = randomCellId();
+  await owner.query(
+    "INSERT INTO exomem_cloud_cells (cell_id, tenant_id, desired_state) VALUES ($1, $2, 'running')",
+    [cellId, tenantId]
+  );
+  return cellId;
+}
+
 /** Every row of a table as JSON, to compare before and after a refused statement. */
 export async function tableSnapshot(owner: Pool, table: string): Promise<string> {
   const { rows } = await owner.query<{ snapshot: string }>(

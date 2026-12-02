@@ -797,6 +797,7 @@ that reads `permission denied` comes from the grants script, not from a guard.
 | `exomem_cloud_service_credentials`        | A change to any column except `revoked_at` and `revoked_by_principal_digest`; a delete                                                                        | `exomem_cloud_service_credentials_identity_lock` | `exomem_cloud_service_credentials_delete_lock`, `..._truncate_lock`        |
 | `exomem_oauth_clients`                    | A change to `id` or `client_id`; a delete                                                                                                                     | `exomem_oauth_clients_identity_lock`             | `exomem_oauth_clients_delete_lock`, `exomem_oauth_clients_truncate_lock`   |
 | `exomem_tenants`                          | A change to `owner_user_id`; a delete                                                                                                                         | `exomem_tenants_identity_lock`                   | `exomem_tenants_delete_lock`, `exomem_tenants_truncate_lock`               |
+| `exomem_cloud_cells`                      | A change to `cell_id` or `tenant_id`; a delete                                                                                                                | `exomem_cloud_cells_identity_lock`               | `exomem_cloud_cells_delete_lock`, `exomem_cloud_cells_truncate_lock`       |
 | `exomem_users`                            | A delete                                                                                                                                                      | none                                             | `exomem_users_delete_lock`, `exomem_users_truncate_lock`                   |
 | `exomem_marketplace_reviewer_credentials` | A delete                                                                                                                                                      | none                                             | `exomem_marketplace_reviewer_credentials_delete_lock`, `..._truncate_lock` |
 
@@ -807,6 +808,8 @@ Four more rules hold on the same terms:
   Only the schema owner and the routines that run as the schema owner may write them. The guards are `schema_releases_owner_only`,
   `exomem_cloud_issuance_log_owner_only` and the matching `..._owner_only_truncate` triggers.
 - A row in `exomem_cloud_download_tickets` cannot change. The guard is `exomem_cloud_download_tickets_update_lock`.
+- An insert into `exomem_cloud_download_tickets` must name the grant of its token family. The guard `exomem_cloud_download_tickets_grant_match`
+  refuses any other row, and a row for a family that does not exist, for every role including the schema owner.
 - A truncate that cascades from another table meets the same guards.
 
 The schema owner is exempt, because it can drop any guard. The lock is stated against the select, insert, update,
@@ -954,6 +957,7 @@ FROM (VALUES
   ('exomem_cloud_service_credentials', 'exomem_cloud_service_credentials_identity_lock'),
   ('exomem_oauth_clients', 'exomem_oauth_clients_identity_lock'),
   ('exomem_tenants', 'exomem_tenants_identity_lock'),
+  ('exomem_cloud_cells', 'exomem_cloud_cells_identity_lock'),
   ('exomem_oauth_grants', 'exomem_oauth_grants_delete_lock'),
   ('exomem_oauth_grants', 'exomem_oauth_grants_truncate_lock'),
   ('exomem_oauth_clients', 'exomem_oauth_clients_delete_lock'),
@@ -966,11 +970,14 @@ FROM (VALUES
   ('exomem_cloud_service_credentials', 'exomem_cloud_service_credentials_truncate_lock'),
   ('exomem_marketplace_reviewer_credentials', 'exomem_marketplace_reviewer_credentials_delete_lock'),
   ('exomem_marketplace_reviewer_credentials', 'exomem_marketplace_reviewer_credentials_truncate_lock'),
+  ('exomem_cloud_cells', 'exomem_cloud_cells_delete_lock'),
+  ('exomem_cloud_cells', 'exomem_cloud_cells_truncate_lock'),
   ('schema_releases', 'schema_releases_owner_only'),
   ('schema_releases', 'schema_releases_owner_only_truncate'),
   ('exomem_cloud_issuance_log', 'exomem_cloud_issuance_log_owner_only'),
   ('exomem_cloud_issuance_log', 'exomem_cloud_issuance_log_owner_only_truncate'),
   ('exomem_cloud_download_tickets', 'exomem_cloud_download_tickets_update_lock'),
+  ('exomem_cloud_download_tickets', 'exomem_cloud_download_tickets_grant_match'),
   ('exomem_oauth_token_families', 'exomem_oauth_token_families_issuance_record'),
   ('exomem_oauth_access_tokens', 'exomem_oauth_access_tokens_issuance_record'),
   ('exomem_oauth_refresh_tokens', 'exomem_oauth_refresh_tokens_issuance_record'),
@@ -1066,8 +1073,9 @@ statement that finds the ticket's login, so a download makes no extra database r
 - The web app's role may select, insert and delete ticket rows. The gateway's role reads `family_id`, `path_sha256` and
   `expires_at`. No role can update a row.
 - The reconcile job deletes up to 1000 expired rows a run, through the index on `expires_at`. A row lives one day at most.
-- The row table has no foreign key. A ticket row whose insert names no real grant fails, because the recording trigger
-  reads the grant.
+- The row table has no foreign key. A guard refuses a ticket row whose grant is not the grant of its token family, and a
+  row for a family that does not exist. The recording trigger reads the tenant and the user through the family's grant,
+  not through the row's.
 
 #### Deploy and rollback order
 

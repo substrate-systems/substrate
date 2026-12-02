@@ -243,6 +243,9 @@ BEGIN
   IF to_regprocedure('exomem_record_issuance()') IS NOT NULL THEN
     REVOKE ALL ON FUNCTION exomem_record_issuance() FROM PUBLIC;
   END IF;
+  IF to_regprocedure('exomem_refuse_ticket_grant_mismatch()') IS NOT NULL THEN
+    REVOKE ALL ON FUNCTION exomem_refuse_ticket_grant_mismatch() FROM PUBLIC;
+  END IF;
   IF to_regprocedure('exomem_prune_issuance_log()') IS NOT NULL THEN
     REVOKE ALL ON FUNCTION exomem_prune_issuance_log() FROM PUBLIC;
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'substrate_app') THEN
@@ -256,6 +259,9 @@ BEGIN
       END IF;
       IF to_regprocedure('exomem_record_issuance()') IS NOT NULL THEN
         EXECUTE format('REVOKE ALL ON FUNCTION exomem_record_issuance() FROM %I', lock_role);
+      END IF;
+      IF to_regprocedure('exomem_refuse_ticket_grant_mismatch()') IS NOT NULL THEN
+        EXECUTE format('REVOKE ALL ON FUNCTION exomem_refuse_ticket_grant_mismatch() FROM %I', lock_role);
       END IF;
       IF lock_role <> 'substrate_app' AND to_regprocedure('exomem_prune_issuance_log()') IS NOT NULL THEN
         EXECUTE format('REVOKE ALL ON FUNCTION exomem_prune_issuance_log() FROM %I', lock_role);

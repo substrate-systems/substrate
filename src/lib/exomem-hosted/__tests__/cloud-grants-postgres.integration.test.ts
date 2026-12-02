@@ -1978,13 +1978,18 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
     assert.deepEqual(await holders(), [], "a grants run takes the right back");
   });
 
-  it("runs with owner rights in exactly three functions, and lets only the web app's role call the prune", async () => {
+  it("runs with owner rights in exactly four functions, and lets only the web app's role call the prune", async () => {
     const definers = await ownerPool!.query<{ proname: string }>(
       `SELECT proname FROM pg_proc WHERE pronamespace = current_schema()::regnamespace AND prosecdef ORDER BY proname`
     );
     assert.deepEqual(
       definers.rows.map((row) => row.proname),
-      ["exomem_prune_issuance_log", "exomem_record_issuance", "exomem_record_memory_health_proof"]
+      [
+        "exomem_prune_issuance_log",
+        "exomem_record_issuance",
+        "exomem_record_memory_health_proof",
+        "exomem_refuse_ticket_grant_mismatch",
+      ]
     );
     const executors = await ownerPool!.query<{ proname: string; grantee: string }>(
       `SELECT proc.proname, CASE acl.grantee WHEN 0 THEN 'PUBLIC' ELSE pg_get_userbyid(acl.grantee)::text END AS grantee
@@ -1994,7 +1999,7 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
        ORDER BY 1, 2`,
       [[
         "exomem_prune_issuance_log", "exomem_record_issuance", "exomem_record_memory_health_proof",
-        "exomem_refuse_unless_schema_owner",
+        "exomem_refuse_ticket_grant_mismatch", "exomem_refuse_unless_schema_owner",
       ]]
     );
     assert.equal(
@@ -2007,9 +2012,11 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
       [{ proname: "exomem_prune_issuance_log", grantee: "substrate_app" }]
     );
     assert.deepEqual(
-      executors.rows.filter((row) => ["exomem_record_issuance", "exomem_refuse_unless_schema_owner"].includes(row.proname)),
+      executors.rows.filter((row) =>
+        ["exomem_record_issuance", "exomem_refuse_ticket_grant_mismatch", "exomem_refuse_unless_schema_owner"].includes(row.proname)
+      ),
       [],
-      "no role but the owner executes the recording function or the guard function"
+      "no role but the owner executes the recording function or a guard function"
     );
   });
 
@@ -2056,7 +2063,12 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
       assert.equal(path.at(-1), "pg_temp", `${row.proname} ends its search path with pg_temp`);
       assert.deepEqual(row.untrusted, [], `${row.proname} names a schema that an untrusted role owns`);
     }
-    for (const name of ["exomem_refuse_unless_schema_owner", "exomem_record_issuance", "exomem_prune_issuance_log"]) {
+    for (const name of [
+      "exomem_refuse_unless_schema_owner",
+      "exomem_refuse_ticket_grant_mismatch",
+      "exomem_record_issuance",
+      "exomem_prune_issuance_log",
+    ]) {
       assert.ok(pinned.rows.some((row) => row.proname === name), `${name} is in the set`);
     }
   });

@@ -62,7 +62,9 @@ CREATE TRIGGER exomem_cloud_issuance_log_owner_only_truncate
 -- A download ticket is a signed message, and no row backed it. The web app now
 -- stores one row for each ticket, and the gateway requires it. A row lives at
 -- most one day. No foreign key: the gateway joins the token family when it
--- uses the ticket, and the recording function reads the row's grant.
+-- uses the ticket. The grant column is not read by the gateway. The guard below
+-- ties it to the token family's grant, and the recording function reads the
+-- tenant and the user through the family, so the row's own claim decides nothing.
 CREATE TABLE exomem_cloud_download_tickets (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   family_id uuid NOT NULL,
@@ -116,9 +118,10 @@ DECLARE
   target_schema text := current_schema();
 BEGIN
   -- TG_ARGV[0] is the credential kind. The function reads only what the row does
-  -- not name: a refresh token's grant through its token family, a tenant and a
-  -- user through the grant, a service credential's owner through its tenant.
-  -- Any missing row raises, so the credential insert fails closed.
+  -- not name: a refresh token's or a download ticket's grant through its token
+  -- family, a tenant and a user through the grant, a service credential's owner
+  -- through its tenant. A ticket row also names a grant, but the record takes
+  -- the family's. Any missing row raises, so the credential insert fails closed.
   EXECUTE format($definition$
     CREATE FUNCTION %1$I.exomem_record_issuance() RETURNS trigger
     LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp
@@ -138,12 +141,10 @@ BEGIN
       ELSIF kind = 'access_token' THEN
         the_grant := NEW.grant_id; the_family := NEW.family_id;
         the_client := NEW.client_id; the_expiry := NEW.expires_at;
-      ELSIF kind = 'refresh_token' THEN
+      ELSIF kind IN ('refresh_token', 'download_ticket') THEN
         SELECT family.grant_id, family.client_id INTO the_grant, the_client
         FROM %1$I.exomem_oauth_token_families AS family WHERE family.id = NEW.family_id;
         the_family := NEW.family_id; the_expiry := NEW.expires_at;
-      ELSIF kind = 'download_ticket' THEN
-        the_grant := NEW.grant_id; the_family := NEW.family_id; the_expiry := NEW.expires_at;
       ELSIF kind = 'service_credential' THEN
         the_tenant := NEW.tenant_id;
       END IF;
@@ -168,6 +169,32 @@ BEGIN
         kind, NEW.id, the_grant, the_family, the_client,
         the_tenant, the_user, the_expiry, session_user
       );
+      RETURN NULL;
+    END;
+    $body$;
+  $definition$, target_schema);
+
+  -- The ticket guard. A ticket row must name the grant that its token family
+  -- belongs to. The gateway admits a ticket on the family, the path digest and
+  -- the expiry, so without this a role that can insert a row names another
+  -- tenant's family with a grant of its own, and the gateway admits it.
+  -- It runs as the schema owner so that it reads the family whatever the
+  -- inserting role may select. A family that does not exist refuses the row too.
+  -- A web request inserts the grant that it read from the family, so a flow
+  -- never meets the refusal, except when the family has gone since the ticket was signed.
+  EXECUTE format($definition$
+    CREATE FUNCTION %1$I.exomem_refuse_ticket_grant_mismatch() RETURNS trigger
+    LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp
+    AS $body$
+    BEGIN
+      IF NOT EXISTS (
+        SELECT 1 FROM %1$I.exomem_oauth_token_families AS family
+        WHERE family.id = NEW.family_id AND family.grant_id = NEW.grant_id
+      ) THEN
+        -- %%: the format() call around this body reads each single percent sign as a placeholder.
+        RAISE EXCEPTION 'EXOMEM_ROW_LOCKED: insert on %% names a grant that its token family does not have',
+          TG_TABLE_NAME USING ERRCODE = '42501';
+      END IF;
       RETURN NULL;
     END;
     $body$;
@@ -204,6 +231,7 @@ BEGIN
   -- app's role execute on the prune function only.
   EXECUTE format('REVOKE ALL ON FUNCTION %I.exomem_record_issuance() FROM PUBLIC', target_schema);
   EXECUTE format('REVOKE ALL ON FUNCTION %I.exomem_prune_issuance_log() FROM PUBLIC', target_schema);
+  EXECUTE format('REVOKE ALL ON FUNCTION %I.exomem_refuse_ticket_grant_mismatch() FROM PUBLIC', target_schema);
 END;
 $migration$;
 
@@ -225,6 +253,12 @@ CREATE TRIGGER exomem_cloud_service_credentials_issuance_record
 CREATE TRIGGER exomem_cloud_download_tickets_issuance_record
   AFTER INSERT ON exomem_cloud_download_tickets
   FOR EACH ROW EXECUTE FUNCTION exomem_record_issuance('download_ticket');
+
+-- The ticket guard is an AFTER row trigger like the others, so it judges the stored row.
+-- Both triggers fire on every insert, in the order of their names; either one fails the insert.
+CREATE TRIGGER exomem_cloud_download_tickets_grant_match
+  AFTER INSERT ON exomem_cloud_download_tickets
+  FOR EACH ROW EXECUTE FUNCTION exomem_refuse_ticket_grant_mismatch();
 
 -- One backfilled record for each credential row that exists. It runs after the
 -- triggers exist and inside the transaction that holds the locks, so no row can

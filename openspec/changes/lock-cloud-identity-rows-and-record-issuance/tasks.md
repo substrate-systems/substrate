@@ -1,6 +1,6 @@
 Groups 1 to 6 are one implementation PR. Group 7 is the live rollout, and every
 step in it is the operator's. The change ships two migrations, which take the
-next free numbers: 0100 and 0101 at the time of writing. The first holds
+next free numbers: 0101 and 0102 at the time of writing. The first holds
 `schema_releases` and the guards. The second holds the log, the ticket table,
 the recording triggers and the records for existing rows (D5). `design.md`
 names each decision as D1 to D12.
@@ -51,8 +51,10 @@ names each decision as D1 to D12.
 - [x] 2.1 In the first migration, add the guard function and the triggers of
   D2. Fixed and one-way columns get an `AFTER UPDATE` row trigger with a `WHEN`
   clause. Deletes get an `AFTER DELETE` row trigger and a `BEFORE TRUNCATE`
-  trigger. Build the guard function by D2's rules and revoke its execute right
-  from `PUBLIC`. Change no rule of the three guards that exist today. Verify:
+  trigger. Guard `exomem_cloud_cells` as well: an `AFTER UPDATE` row trigger on
+  `cell_id` and `tenant_id`, and the delete and truncate triggers. Build the
+  guard function by D2's rules and revoke its execute right from `PUBLIC`.
+  Change no rule of the three guards that exist today. Verify:
   tasks 5.1 and 5.2.
 - [x] 2.2 In `scripts/exomem-cloud-grants.sql`, add the lock's section after the
   schema-wide grant. It revokes update and delete on the D2 tables from the
@@ -76,10 +78,13 @@ names each decision as D1 to D12.
   the schema owner owns and that belong to no extension. Read the set from the
   catalog. Give a function
   that qualifies every name `pg_catalog, pg_temp`. Give every other one
-  `pg_catalog`, then those schemas of `current_schemas(false)` that the schema
-  owner, the bootstrap superuser or `pg_database_owner` owns, then `pg_temp`.
-  Every function of this change pins its path at creation. Verify: task 5.6,
-  and every existing PostgreSQL suite passes with the pins in place.
+  `pg_catalog`, then every schema of `current_schemas(false)`, then `pg_temp`.
+  Raise an error that names each schema of that path which the schema owner,
+  the bootstrap superuser and `pg_database_owner` do not own, so the migration
+  fails and the old schema keeps serving. Every function of this change pins
+  its path at creation. Verify: task 5.6, a migration that fails on a schema
+  of another owner and applies on the same database without it, and every
+  existing PostgreSQL suite passes with the pins in place.
 
 ## 3. Issuance log (D5, D6, D12)
 
@@ -110,9 +115,12 @@ names each decision as D1 to D12.
 - [x] 4.1 In the second migration, create `exomem_cloud_download_tickets` with
   its unique key, its expiry index, its update guard and its recording
   trigger. In the grants script, give the web app's role select, insert and
-  delete, and the gateway's role select. Verify: as the web app's role, an
-  update of a ticket row is refused, also after a grant of update on the
-  table.
+  delete, and the gateway's role select. Add a guard on insert that refuses a
+  row whose grant is not its token family's grant, and have the recording
+  trigger read the tenant and the user through the family's grant. Verify: as
+  the web app's role, an update of a ticket row is refused, also after a grant
+  of update on the table, and so is a row that names another tenant's family
+  with the role's own grant.
 - [x] 4.2 In the download handler, store the ticket's row before the redirect
   answer, with `ON CONFLICT DO NOTHING`. In the scheduled maintenance, delete
   a bounded batch of expired ticket rows. Verify: a download request leaves
@@ -136,8 +144,9 @@ without truncate. Neither state holds the trigger right.
   token's digest and a refresh token's digest. Extend an expiry. Change a
   reviewer reference. Clear a revocation time and a consumption time. Re-point
   a service credential's tenant and overwrite its digest. Change a tenant's
-  owner and a client's identifier. Delete and truncate grants, clients,
-  tenants, users, service credentials and reviewer credentials. Truncate a
+  owner and a client's identifier. Re-point a cell to another tenant and
+  rename a cell. Delete and truncate grants, clients, tenants, users, cells,
+  service credentials and reviewer credentials. Truncate a
   table that one of them references, with `CASCADE`. Create a trigger on a
   guarded table. Then create temporary tables that carry the names of the
   guarded tables, the log and the grant table, and run the list again.

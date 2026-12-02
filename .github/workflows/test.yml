@@ -47,6 +47,7 @@ jobs:
           src/lib/exomem-hosted/__tests__/capacity-postgres.integration.test.ts
           src/lib/exomem-hosted/__tests__/migration-upgrade.integration.test.ts
           src/lib/exomem-hosted/__tests__/migration-runner.integration.test.ts
+          src/lib/exomem-hosted/__tests__/schema-release-postgres.integration.test.ts
           src/lib/exomem-hosted/__tests__/postgres.integration.test.ts
           src/lib/exomem-hosted/__tests__/alert-receiver-postgres.integration.test.ts
           src/lib/exomem-hosted/__tests__/access-recovery.test.ts

@@ -16,6 +16,7 @@ SET LOCAL lock_timeout = '5s';
 LOCK TABLE
   exomem_users,
   exomem_tenants,
+  exomem_cloud_cells,
   exomem_marketplace_reviewer_credentials,
   exomem_oauth_clients,
   exomem_oauth_grants,
@@ -39,13 +40,14 @@ LOCK TABLE
 --
 -- The health proof qualifies every name with its schema, so it gets only
 -- pg_catalog and pg_temp. Every other function names schema objects without a
--- schema, so it gets pg_catalog, then the schemas of this migration's own path
--- that the schema owner, the bootstrap superuser (always role 10) or
--- pg_database_owner owns, then pg_temp. A schema that another role created never
--- enters a pin. When that filter leaves out a schema that a function needs, the
--- function fails with "does not exist" on its next call, and the operator pays:
--- they read the notice below, then fix the schema's owner or add a migration
--- that pins the function again.
+-- schema, so it gets pg_catalog, then every schema of this migration's own path,
+-- then pg_temp. A schema that another role owns must never enter a pin: that role
+-- could define an operator there. The schema owner, the bootstrap superuser
+-- (always role 10) and pg_database_owner are the trusted owners. When the path
+-- holds a schema that any other role owns, the migration raises an error that
+-- names each such schema and its owner, and the transaction rolls back, so the
+-- old schema keeps serving. The operator pays one failed migration job, until
+-- the schema's owner is fixed or the schema leaves the migration role's path.
 DO $migration$
 DECLARE
   target_schema text := current_schema();
@@ -53,19 +55,21 @@ DECLARE
   trusted_owners oid[] := ARRAY[
     schema_owner, 10::oid, (SELECT oid FROM pg_roles WHERE rolname = 'pg_database_owner')
   ];
-  owned_path text;
-  skipped_path text;
+  path_schemas text;
+  untrusted_schemas text;
   routine record;
 BEGIN
-  SELECT string_agg(quote_ident(path.name), ', ' ORDER BY path.position)
-           FILTER (WHERE namespace.nspowner = ANY (trusted_owners)),
-         string_agg(quote_ident(path.name), ', ' ORDER BY path.position)
-           FILTER (WHERE namespace.nspowner <> ALL (trusted_owners))
-    INTO owned_path, skipped_path
+  SELECT string_agg(quote_ident(path.name), ', ' ORDER BY path.position),
+         string_agg(
+           quote_ident(path.name) || ' (owned by ' || quote_ident(pg_get_userbyid(namespace.nspowner)) || ')',
+           ', ' ORDER BY path.position
+         ) FILTER (WHERE namespace.nspowner <> ALL (trusted_owners))
+    INTO path_schemas, untrusted_schemas
   FROM unnest(current_schemas(false)) WITH ORDINALITY AS path(name, position)
   JOIN pg_namespace AS namespace ON namespace.nspname = path.name;
-  IF skipped_path IS NOT NULL THEN
-    RAISE NOTICE 'search_path pins leave out schemas that another role owns: %', skipped_path;
+  IF untrusted_schemas IS NOT NULL THEN
+    RAISE EXCEPTION 'The migration path holds schemas that another role owns: %. Change the owner of each schema, or take it off the path of the migration role, and run the migration again.',
+      untrusted_schemas;
   END IF;
 
   FOR routine IN
@@ -100,7 +104,7 @@ BEGIN
       target_schema, routine.proname, routine.arguments,
       CASE
         WHEN routine.proname = 'exomem_record_memory_health_proof' THEN 'pg_catalog, pg_temp'
-        ELSE 'pg_catalog, ' || coalesce(owned_path || ', ', '') || 'pg_temp'
+        ELSE 'pg_catalog, ' || coalesce(path_schemas || ', ', '') || 'pg_temp'
       END
     );
   END LOOP;
@@ -247,7 +251,7 @@ CREATE TRIGGER exomem_cloud_service_credentials_identity_lock
         AND NEW.revoked_by_principal_digest IS DISTINCT FROM OLD.revoked_by_principal_digest)
   ) EXECUTE FUNCTION exomem_refuse_unless_schema_owner();
 
--- Clients and tenants stay updatable except for the one identity column or two.
+-- Clients, tenants and cells stay updatable except for the one identity column or two.
 CREATE TRIGGER exomem_oauth_clients_identity_lock
   AFTER UPDATE ON exomem_oauth_clients
   FOR EACH ROW WHEN (OLD.id IS DISTINCT FROM NEW.id OR OLD.client_id IS DISTINCT FROM NEW.client_id)
@@ -258,15 +262,24 @@ CREATE TRIGGER exomem_tenants_identity_lock
   FOR EACH ROW WHEN (OLD.owner_user_id IS DISTINCT FROM NEW.owner_user_id)
   EXECUTE FUNCTION exomem_refuse_unless_schema_owner();
 
--- No code deletes a grant, client, tenant, user, service credential or reviewer
--- credential. A truncate that cascades from another table fires the same guard.
+-- The gateway reaches a cell through cell.tenant_id, so a cell row that moves to another
+-- tenant sends that tenant's traffic to this cell. cell_id names the cell that cellctl runs.
+CREATE TRIGGER exomem_cloud_cells_identity_lock
+  AFTER UPDATE ON exomem_cloud_cells
+  FOR EACH ROW WHEN (OLD.cell_id IS DISTINCT FROM NEW.cell_id OR OLD.tenant_id IS DISTINCT FROM NEW.tenant_id)
+  EXECUTE FUNCTION exomem_refuse_unless_schema_owner();
+
+-- No code deletes a grant, client, tenant, user, service credential, reviewer
+-- credential or cell row: a cell ends as desired_state 'deleted', and no role
+-- holds delete on cells. A truncate that cascades from another table fires the same guard.
 DO $migration$
 DECLARE
   locked_table text;
 BEGIN
   FOREACH locked_table IN ARRAY ARRAY[
     'exomem_oauth_grants', 'exomem_oauth_clients', 'exomem_tenants', 'exomem_users',
-    'exomem_cloud_service_credentials', 'exomem_marketplace_reviewer_credentials'
+    'exomem_cloud_service_credentials', 'exomem_marketplace_reviewer_credentials',
+    'exomem_cloud_cells'
   ] LOOP
     EXECUTE format(
       'CREATE TRIGGER %I AFTER DELETE ON %I FOR EACH ROW EXECUTE FUNCTION exomem_refuse_unless_schema_owner()',

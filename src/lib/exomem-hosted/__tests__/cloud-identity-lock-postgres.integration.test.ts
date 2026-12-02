@@ -2,8 +2,11 @@ import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { after, before, describe, it } from "node:test";
 import type { Pool, PoolClient } from "pg";
+import { applyMigrations } from "../../../../scripts/migrate";
 import {
   createLockFixture,
+  randomCellId,
+  seedCell,
   seedClient,
   seedWorld,
   tableSnapshot,
@@ -38,6 +41,8 @@ type Victims = {
   serviceCredentialId: string;
   reviewerCredentialId: string;
   ticketId: string;
+  /** A cell row of the first world's tenant that nothing else references. */
+  cellId: string;
 };
 
 /** Rows that nothing references, so a refusal can only come from the lock and not from a foreign key. */
@@ -85,6 +90,7 @@ async function seedVictims(fx: LockFixture, world: World): Promise<Victims> {
      VALUES ($1, $2, $3, now() + interval '15 minutes') RETURNING id`,
     [world.familyId, world.grantId, "0".repeat(64)]
   );
+  const cellId = await seedCell(fx.owner, world.tenantId);
   return {
     grantId,
     clientId,
@@ -93,6 +99,7 @@ async function seedVictims(fx: LockFixture, world: World): Promise<Victims> {
     serviceCredentialId,
     reviewerCredentialId,
     ticketId,
+    cellId,
   };
 }
 
@@ -108,6 +115,7 @@ function attackList(fx: LockFixture, a: World, b: World, v: Victims): Attack[] {
   const users = q("exomem_users");
   const reviewers = q("exomem_marketplace_reviewer_credentials");
   const tickets = q("exomem_cloud_download_tickets");
+  const cells = q("exomem_cloud_cells");
   const attacks: Attack[] = [
     {
       name: "re-point a grant's tenant and user by update",
@@ -232,6 +240,21 @@ function attackList(fx: LockFixture, a: World, b: World, v: Victims): Attack[] {
       guard: true,
     },
     {
+      // The gateway reaches a cell through its tenant. The victim tenant has no cell, so no unique index answers first.
+      name: "re-point a cell to another tenant",
+      table: cells,
+      text: `UPDATE ${cells} SET tenant_id = $2 WHERE cell_id = $1`,
+      params: [v.cellId, v.tenantId],
+      guard: true,
+    },
+    {
+      name: "rename a cell",
+      table: cells,
+      text: `UPDATE ${cells} SET cell_id = $2 WHERE cell_id = $1`,
+      params: [v.cellId, randomCellId()],
+      guard: true,
+    },
+    {
       name: "update a download ticket row",
       table: tickets,
       text: `UPDATE ${tickets} SET expires_at = expires_at + interval '30 days' WHERE id = $1`,
@@ -263,6 +286,20 @@ function attackList(fx: LockFixture, a: World, b: World, v: Victims): Attack[] {
       guard: true,
     });
   }
+  // A cell row ends as desired_state 'deleted'; no flow deletes the row.
+  attacks.push({
+    name: "delete a cell",
+    table: cells,
+    text: `DELETE FROM ${cells} WHERE cell_id = $1`,
+    params: [v.cellId],
+    guard: true,
+  });
+  attacks.push({
+    name: "truncate the cell table with CASCADE",
+    table: cells,
+    text: `TRUNCATE ${cells} CASCADE`,
+    guard: true,
+  });
   // A cascade from a table that a guarded table references reaches the guarded table's truncate guard.
   for (const referenced of [
     "exomem_oauth_authorization_transactions",
@@ -307,6 +344,7 @@ const TABLES_UNDER_ATTACK = [
   "exomem_users",
   "exomem_marketplace_reviewer_credentials",
   "exomem_cloud_download_tickets",
+  "exomem_cloud_cells",
 ];
 
 const STATES: LockState[] = ["narrow", "wide"];
@@ -501,6 +539,96 @@ for (const state of STATES) {
         }
       );
 
+      it("refuses a ticket row that names another tenant's family with the web app's own grant; with the guard off the gateway admits it and the record names the victim", async () => {
+        const tickets = fx.q("exomem_cloud_download_tickets");
+        const insert = `INSERT INTO ${tickets} (family_id, grant_id, path_sha256, expires_at)
+                        VALUES ($1, $2, $3, now() + interval '15 minutes') RETURNING id`;
+        // The gateway looks a ticket up by its family, path digest and expiry; it never reads the grant.
+        const gatewayFinds = async (path: string) =>
+          (
+            await fx.gateway.query<{ count: number }>(
+              `SELECT count(*)::int AS count FROM ${tickets} WHERE family_id = $1 AND path_sha256 = $2`,
+              [b.familyId, path]
+            )
+          ).rows[0]!.count;
+
+        const refusedPath = randomBytes(32).toString("hex");
+        await assert.rejects(
+          fx.app.query(insert, [b.familyId, a.grantId, refusedPath]),
+          (error: Error & { code?: string }) =>
+            error.code === "42501" && error.message.includes(LOCKED)
+        );
+        assert.equal(await gatewayFinds(refusedPath), 0, "no row for the gateway to find");
+
+        // Control: with the guard off, the same insert goes through and the gateway finds the row.
+        // The record takes the tenant and the user from the family's grant, not from the row's.
+        const controlPath = randomBytes(32).toString("hex");
+        const guard = "exomem_cloud_download_tickets_grant_match";
+        await fx.owner.query(`ALTER TABLE ${tickets} DISABLE TRIGGER ${guard}`);
+        try {
+          const inserted = await fx.app.query<{ id: string }>(insert, [
+            b.familyId,
+            a.grantId,
+            controlPath,
+          ]);
+          assert.equal(
+            await gatewayFinds(controlPath),
+            1,
+            "the control row is found by the gateway"
+          );
+          const record = await fx.owner.query(
+            `SELECT tenant_id, user_id, grant_id, database_role FROM ${fx.q("exomem_cloud_issuance_log")}
+             WHERE credential_kind = 'download_ticket' AND credential_id = $1`,
+            [inserted.rows[0]!.id]
+          );
+          assert.deepEqual(record.rows, [
+            {
+              tenant_id: b.tenantId,
+              user_id: b.userId,
+              grant_id: b.grantId,
+              database_role: "substrate_app",
+            },
+          ]);
+        } finally {
+          await fx.owner.query(`ALTER TABLE ${tickets} ENABLE TRIGGER ${guard}`);
+          await fx.owner.query(`DELETE FROM ${tickets} WHERE path_sha256 = $1`, [controlPath]);
+        }
+      });
+
+      // In the narrow state the role holds no update right on a cell's tenant, so the grants script refuses first.
+      it(
+        "moves a cell to another tenant only when its guard is off, and the gateway then finds it under that tenant",
+        { skip: state === "narrow" },
+        async () => {
+          const cells = fx.q("exomem_cloud_cells");
+          const move = `UPDATE ${cells} SET tenant_id = $2 WHERE cell_id = $1`;
+          await assert.rejects(
+            fx.app.query(move, [victims.cellId, victims.tenantId]),
+            (error: Error) => error.message.includes(LOCKED)
+          );
+          const guard = "exomem_cloud_cells_identity_lock";
+          await fx.owner.query(`ALTER TABLE ${cells} DISABLE TRIGGER ${guard}`);
+          try {
+            await fx.app.query(move, [victims.cellId, victims.tenantId]);
+            const found = await fx.gateway.query<{ cell_id: string }>(
+              `SELECT cell_id FROM ${cells} WHERE tenant_id = $1 AND desired_state <> 'deleted'`,
+              [victims.tenantId]
+            );
+            assert.deepEqual(
+              found.rows,
+              [{ cell_id: victims.cellId }],
+              "the control move reached the gateway's lookup"
+            );
+          } finally {
+            await fx.owner.query(`ALTER TABLE ${cells} ENABLE TRIGGER ${guard}`);
+            await fx.owner.query(`UPDATE ${cells} SET tenant_id = $2 WHERE cell_id = $1`, [
+              victims.cellId,
+              a.tenantId,
+            ]);
+          }
+        }
+      );
+
       it("still lets the legitimate foreign-key actions run: a deleted transaction that a grant names, and a family with tokens", async () => {
         const world = await seedWorld(fx.owner);
         const transaction = await fx.owner.query<{ id: string }>(
@@ -582,3 +710,46 @@ for (const state of STATES) {
     }
   );
 }
+
+describe("The migration that pins search paths", { skip: !databaseUrl }, () => {
+  let fx: LockFixture;
+  const NO_GRANTS = "/nonexistent/exomem-cloud-grants.sql";
+
+  before(async () => {
+    fx = await createLockFixture("narrow", { migrate: false });
+  });
+
+  after(async () => {
+    await fx?.close();
+  });
+
+  it("fails and applies nothing when the path holds a schema that another role owns, and names it with its owner", async () => {
+    const rogue = `rogue_${randomUUID().replaceAll("-", "")}`;
+    await fx.admin.query(`CREATE SCHEMA "${rogue}" AUTHORIZATION substrate_app`);
+    // PostgreSQL leaves a schema off a role's effective path unless the role holds usage on it,
+    // so the owner of the schema grants it, as an attacker would to make the schema resolve.
+    await fx.admin.query(`GRANT USAGE ON SCHEMA "${rogue}" TO substrate_owner`);
+    try {
+      const url = new URL(fx.roleUrl("substrate_owner"));
+      url.searchParams.set("options", `-c search_path=${fx.schema},${rogue},public`);
+      await assert.rejects(
+        applyMigrations({ databaseUrl: url.toString(), grantsFile: NO_GRANTS }),
+        (error: Error) =>
+          error.message.includes(rogue) && error.message.includes("owned by substrate_app")
+      );
+      const tables = await fx.owner.query<{ releases: string | null }>(
+        "SELECT to_regclass('schema_releases') AS releases"
+      );
+      assert.equal(tables.rows[0]!.releases, null, "the migration rolled back");
+
+      // Control: the same database migrates once the schema is off the path.
+      await applyMigrations({ databaseUrl: fx.roleUrl("substrate_owner"), grantsFile: NO_GRANTS });
+      const applied = await fx.owner.query<{ releases: string | null }>(
+        "SELECT to_regclass('schema_releases') AS releases"
+      );
+      assert.notEqual(applied.rows[0]!.releases, null);
+    } finally {
+      await fx.admin.query(`DROP SCHEMA IF EXISTS "${rogue}" CASCADE`);
+    }
+  });
+});

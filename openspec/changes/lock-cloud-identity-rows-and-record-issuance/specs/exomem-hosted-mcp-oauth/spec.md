@@ -2,7 +2,12 @@
 
 ### Requirement: OAuth identity fields are unchangeable once written
 
-This requirement binds every role except the schema owner. The database SHALL refuse every change to an identity field of an OAuth grant, token family, access token, refresh token or client, and to a tenant's owner. It SHALL let a revocation time and a consumption time change only from empty to a time. It SHALL refuse a delete of a grant, client, tenant, user or reviewer credential. Each refusal SHALL hold whatever select, insert, update, delete and truncate rights the role holds.
+This requirement binds every role except the schema owner. The database SHALL refuse every change to an identity field of an OAuth grant, token family, access token, refresh token or client, to a tenant's owner, and to a cell's identifier or tenant. It SHALL let a revocation time and a consumption time change only from empty to a time. It SHALL refuse a delete of a grant, client, tenant, user, reviewer credential or cell. Each refusal SHALL hold whatever table rights the role holds.
+
+#### Scenario: A cell is re-pointed
+
+- **WHEN** the web app's role changes a cell's tenant or identifier, or deletes a cell row
+- **THEN** the database refuses the statement and the cell row is unchanged
 
 #### Scenario: A grant is re-pointed
 
