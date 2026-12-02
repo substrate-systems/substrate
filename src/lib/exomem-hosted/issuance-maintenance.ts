@@ -20,7 +20,8 @@ type IssuancePruneResult = {
 export async function pruneIssuanceState(): Promise<IssuancePruneResult> {
   let records: number | null = null;
   try {
-    const { rows } = await sql`/* exomem:prune-issuance-log */ SELECT exomem_prune_issuance_log() AS deleted`;
+    const { rows } =
+      await sql`/* exomem:prune-issuance-log */ SELECT exomem_prune_issuance_log() AS deleted`;
     records = Number(rows[0]?.deleted);
   } catch {
     console.error("exomem-issuance: log retention failed");
