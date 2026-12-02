@@ -131,7 +131,10 @@ npm run migrate         # apply pending migrations from migrations/*.sql
 npm run migrate:dry     # list pending migrations without applying
 ```
 
-The runner auto-creates a `schema_migrations` tracking table on first invocation.
+The runner auto-creates a `schema_migrations` tracking table on first invocation. These commands run against the database that `DATABASE_URL` names in your shell, so use them on a local or disposable database.
+
+In production, a protected GitHub job (`.github/workflows/migrate-database.yml`) applies the migrations and the grants script for each commit that lands on `main`.
+It then records the commit's schema release. The production build reads its schema release and never migrates. [`docs/runbooks/production-keys-and-storage.md`](./docs/runbooks/production-keys-and-storage.md) describes the job and the manual run.
 
 **JWT signing key.** Generate the active EdDSA keypair (and optionally insert the public-key row into `signing_keys`):
 

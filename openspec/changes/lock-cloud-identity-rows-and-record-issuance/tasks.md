@@ -215,14 +215,14 @@ without truncate. Neither state holds the trigger right.
 
 ## 6. Documentation
 
-- [ ] 6.1 `docs/runbooks/production-keys-and-storage.md`: replace the
+- [x] 6.1 `docs/runbooks/production-keys-and-storage.md`: replace the
   build-time migration section. Describe the migration job, the manual run
   with the operator's own copy of the credential and a named commit, and
   `SKIP_SCHEMA_RELEASE_WAIT`. Say that a migration that meets its lock timeout
   or a deadlock fails the job, and that the operator starts the job again. Remove
   `SKIP_VERCEL_MIGRATE` and the procedure that pulls production variables to a
   local file.
-- [ ] 6.2 `docs/runbooks/exomem-cloud-operations.md`: what the lock refuses,
+- [x] 6.2 `docs/runbooks/exomem-cloud-operations.md`: what the lock refuses,
   and each emergency statement with what it suspends. The issuance log: the
   D12 checks as the audit role, with the hour that each run reads again, a
   size check, and the statement that disables recording. The three catalog
@@ -230,7 +230,7 @@ without truncate. Neither state holds the trigger right.
   rights held by a role other than a superuser, the schema owner or
   `pg_database_owner`, and schemas that another role owns. Ticket
   rows. The deploy order and the rollback order of D8.
-- [ ] 6.3 `docs/runbooks/vercel-deployments.md` and the README's migration
+- [x] 6.3 `docs/runbooks/vercel-deployments.md` and the README's migration
   section: the production build reads its schema release and never migrates.
   Say beside promotion, rollback and uploaded deployments that none of them
   checks the schema release.

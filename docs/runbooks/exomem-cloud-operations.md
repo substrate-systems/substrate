@@ -770,6 +770,321 @@ ticket, screenshot, test fixture or log. To rotate it, replace the value and
 redeploy before the provider verifies it. To remove it, delete the variable,
 redeploy, and confirm that the route returns `404`.
 
+## Identity lock and issuance log
+
+Migrations `0100` and `0101` lock the rows that decide which tenant a credential reaches. They also record each
+credential that the web app issues. This section says what the lock refuses and which statement the schema owner runs in an emergency.
+It also says how to read the log and how download tickets use the database. The design is the OpenSpec change
+`lock-cloud-identity-rows-and-record-issuance`. Its section "What the claim does not cover" lists the limits of the
+claim, and those limits belong beside every statement of it.
+
+Four database roles appear here. `substrate_owner` owns the schema and runs the migrations. `substrate_app` is the web
+app's role. `exomem_gateway` and `exomem_cellctl` are the gateway's and the controller's roles. `substrate_audit` reads
+the log and nothing else.
+
+### What the lock refuses
+
+The grants script and the guards work together. The grants script takes rights from `substrate_app` on every run. A guard is a trigger that refuses a statement unless the schema owner runs it.
+It still holds when a grants script gives too much. A guard raises `EXOMEM_ROW_LOCKED: <operation> on <table> is refused` with SQLSTATE `42501`. An error
+that reads `permission denied` comes from the grants script, not from a guard.
+
+| Table                                     | Refused to the web app's role                                                                                                                                 | Update guard                                     | Delete and truncate guards                                                 |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------ | -------------------------------------------------------------------------- |
+| `exomem_oauth_grants`                     | A change to any column except `scopes`, `refresh_allowed`, `authorization_transaction_id`, `updated_at`, `revoked_at` and `client_context_override`; a delete | `exomem_oauth_grants_identity_lock`              | `exomem_oauth_grants_delete_lock`, `exomem_oauth_grants_truncate_lock`     |
+| `exomem_oauth_token_families`             | A change to any column except `revoked_at` and `revoked_reason`                                                                                               | `exomem_oauth_token_families_identity_lock`      | none: deletes stay                                                         |
+| `exomem_oauth_access_tokens`              | A change to any column except `revoked_at`                                                                                                                    | `exomem_oauth_access_tokens_identity_lock`       | none: deletes stay                                                         |
+| `exomem_oauth_refresh_tokens`             | A change to any column except `consumed_at`                                                                                                                   | `exomem_oauth_refresh_tokens_identity_lock`      | none: deletes stay                                                         |
+| `exomem_cloud_service_credentials`        | A change to any column except `revoked_at` and `revoked_by_principal_digest`; a delete                                                                        | `exomem_cloud_service_credentials_identity_lock` | `exomem_cloud_service_credentials_delete_lock`, `..._truncate_lock`        |
+| `exomem_oauth_clients`                    | A change to `id` or `client_id`; a delete                                                                                                                     | `exomem_oauth_clients_identity_lock`             | `exomem_oauth_clients_delete_lock`, `exomem_oauth_clients_truncate_lock`   |
+| `exomem_tenants`                          | A change to `owner_user_id`; a delete                                                                                                                         | `exomem_tenants_identity_lock`                   | `exomem_tenants_delete_lock`, `exomem_tenants_truncate_lock`               |
+| `exomem_users`                            | A delete                                                                                                                                                      | none                                             | `exomem_users_delete_lock`, `exomem_users_truncate_lock`                   |
+| `exomem_marketplace_reviewer_credentials` | A delete                                                                                                                                                      | none                                             | `exomem_marketplace_reviewer_credentials_delete_lock`, `..._truncate_lock` |
+
+Four more rules hold on the same terms:
+
+- A revocation or consumption time that is already set cannot change. A statement that keeps the value succeeds.
+- `schema_releases` and `exomem_cloud_issuance_log` refuse every insert, update, delete and truncate.
+  Only the schema owner and the routines that run as the schema owner may write them. The guards are `schema_releases_owner_only`,
+  `exomem_cloud_issuance_log_owner_only` and the matching `..._owner_only_truncate` triggers.
+- A row in `exomem_cloud_download_tickets` cannot change. The guard is `exomem_cloud_download_tickets_update_lock`.
+- A truncate that cascades from another table meets the same guards.
+
+The schema owner is exempt, because it can drop any guard. The lock is stated against the select, insert, update,
+delete and truncate rights. It does not hold against a role that holds the trigger right, or a create right on the
+database or on a schema. The checks below read those rights.
+
+### Emergency statements
+
+Run each statement as the schema owner, in `psql`, and write down its time and text. Read the error first, to see which
+statement fits.
+
+- `permission denied for table` or `for column`: the grants script withheld a right. Use statement 1.
+- `EXOMEM_ROW_LOCKED`: a guard refused a flow. Use statement 2.
+- A credential insert fails, and the error names `exomem_record_issuance` or the log: the recording failed. Use
+  statement 3.
+
+| No  | Statement                                                      | What it suspends                                                                                                                                                                                                                     | Undo                                                          |
+| --- | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------- |
+| 1   | `GRANT UPDATE (<column>) ON <table> TO substrate_app;`         | Only the missing right on that column. The guard still refuses a fixed column. The grant lasts until the next run of the grants script, which is the next merge.                                                                     | `REVOKE UPDATE (<column>) ON <table> FROM substrate_app;`     |
+| 2   | `ALTER TABLE <table> DISABLE TRIGGER <guard>;`                 | That guard, for every role, on that table. The table's protection then rests on rights alone, and the grants script does not re-enable the trigger. A migration does not either.                                                     | `ALTER TABLE <table> ENABLE TRIGGER <guard>;`                 |
+| 3   | `ALTER TABLE <table> DISABLE TRIGGER <table>_issuance_record;` | The claim that the database records each credential, for that credential kind. A credential that the web app creates while the trigger is off has no record. The check "credential rows without a record" lists each one afterwards. | `ALTER TABLE <table> ENABLE TRIGGER <table>_issuance_record;` |
+
+The recording triggers are `exomem_oauth_token_families_issuance_record`, `exomem_oauth_access_tokens_issuance_record`,
+`exomem_oauth_refresh_tokens_issuance_record`, `exomem_cloud_service_credentials_issuance_record` and
+`exomem_cloud_download_tickets_issuance_record`. Each one sits on the table that its name gives.
+
+A hand-typed grant or a disabled trigger is an emergency state, not a fix. After either statement:
+
+1. Open a commit that changes the grants script or the guard so that the flow works under the lock.
+2. Merge it. The migration job applies the grants script.
+3. Run the undo of the statement, if the grants script has not already done so.
+4. Run the catalog check "triggers that are missing or disabled" below. The expected result is no rows.
+5. For statement 3, run the check "credential rows without a record" over the period of the outage.
+
+### The issuance log
+
+`exomem_cloud_issuance_log` holds one record for each credential that the web app inserts.
+The credential is a token family, an access token, a refresh token, a service credential or a download ticket. A record holds identifiers only.
+These are the credential's `id` and kind, its grant, token family, client, tenant and user, and its expiry.
+A record also holds its own time and the database role that wrote it. It holds no token, digest, secret, path or address. A record that the migration wrote for an older
+row has `backfilled` set. Its `recorded_at` is the migration's time.
+
+The recording fails closed. A credential insert fails when its record cannot be written. The web app's role cannot read,
+write or alter the log. The reconcile job calls `exomem_prune_issuance_log()` once a run. The function deletes at most
+10,000 records whose credential expired more than 90 days ago. It never deletes a record that has no expiry, which is a
+service credential's. The job's response reports the deleted counts as `issuancePruned.records` and
+`issuancePruned.tickets`. A value of `null` means that part failed, and the log line `exomem-issuance: log retention
+failed` names it.
+
+#### Read it as the audit role
+
+Connect as `substrate_audit` for every query in this section. The grants script gives that role select on the log.
+It also gives select on the `id` and `created_at` columns of the five credential tables, and on `id` and `owner_user_id` of `exomem_tenants`. It gives no other right. Each query below reads a range of record identifiers through the primary key.
+Its cost follows the range, not the size of the log.
+
+Run the range checks about once an hour, and after any emergency statement. Each run starts one hour of records before
+the point where the previous run stopped. A record gets its identifier when it is inserted, not when it commits, so a
+record can commit after a run has read past it. The overlap lets the next run read it. A record whose transaction stayed
+open for longer than that hour is missed by the range checks. The read of one tenant's records still returns it.
+
+1. Write down the value of `hi` that the previous run printed. For the first run, use `0`.
+2. Start `psql` as `substrate_audit` with the value: `psql -v prev=<hi of the previous run>`.
+3. Find the range of this run:
+
+   ```sql
+   SELECT max(id) AS hi FROM exomem_cloud_issuance_log \gset
+   SELECT coalesce(
+     (SELECT id FROM exomem_cloud_issuance_log
+      WHERE id <= :prev
+        AND recorded_at < (SELECT recorded_at FROM exomem_cloud_issuance_log WHERE id = :prev) - interval '1 hour'
+      ORDER BY id DESC LIMIT 1), 0) AS lo \gset
+   SELECT coalesce((SELECT recorded_at FROM exomem_cloud_issuance_log WHERE id = :lo), '-infinity') AS lo_time \gset
+   \echo hi=:hi lo=:lo
+   ```
+
+4. Run the three range checks. Each one is a finding when it returns a row.
+
+   Credential rows without a record. One statement reads the credential rows and the log, so a credential and its
+   record are both visible or both absent. A row here has no record. It reads the log from `lo` to its end.
+
+   ```sql
+   SELECT created.kind, created.id, created.created_at
+   FROM (
+     SELECT 'token_family' AS kind, id, created_at FROM exomem_oauth_token_families
+     UNION ALL SELECT 'access_token', id, created_at FROM exomem_oauth_access_tokens
+     UNION ALL SELECT 'refresh_token', id, created_at FROM exomem_oauth_refresh_tokens
+     UNION ALL SELECT 'service_credential', id, created_at FROM exomem_cloud_service_credentials
+     UNION ALL SELECT 'download_ticket', id, created_at FROM exomem_cloud_download_tickets
+   ) AS created
+   WHERE created.created_at >= :'lo_time'
+     AND NOT EXISTS (
+       SELECT 1 FROM exomem_cloud_issuance_log AS record
+       WHERE record.id >= :lo
+         AND record.credential_kind = created.kind AND record.credential_id = created.id);
+   ```
+
+   Records written by another database role. The web app's role writes every record, except those that the migration
+   backfilled. A row here means that the schema owner, or a role with the insert right, issued a credential outside the
+   web app. Match it to a change record.
+
+   ```sql
+   SELECT id, credential_kind, credential_id, database_role, recorded_at
+   FROM exomem_cloud_issuance_log
+   WHERE id BETWEEN :lo AND :hi AND NOT backfilled AND database_role <> 'substrate_app';
+   ```
+
+   Records whose user is not the tenant's owner. The recording function copies both values from the grant. A mismatch
+   means that someone changed an owner after the record, or that the record is false.
+
+   ```sql
+   SELECT record.id, record.credential_kind, record.tenant_id, record.user_id
+   FROM exomem_cloud_issuance_log AS record
+   JOIN exomem_tenants AS tenant ON tenant.id = record.tenant_id
+   WHERE record.id BETWEEN :lo AND :hi AND record.user_id <> tenant.owner_user_id;
+   ```
+
+5. Write down the value of `hi` as the stop of this run. The next run takes it as `prev`.
+
+Read one tenant's records, newest first, a page at a time. Use it for an incident, and for an owner who asks who held
+access. For the first page, use the value of `hi` plus one as `<before>`. For the next page, use the lowest `id` of the
+page before.
+
+```sql
+SELECT id, recorded_at, credential_kind, credential_id, grant_id, family_id, client_id, expires_at
+FROM exomem_cloud_issuance_log
+WHERE tenant_id = '<tenant id>' AND id < <before>
+ORDER BY id DESC LIMIT 50;
+```
+
+#### Catalog checks
+
+These four checks read the catalog and the grants. Run them with the range checks, and after every migration. Each one
+is a finding when it returns a row. Run them as `substrate_audit`: they need no other right.
+
+Triggers of this change that are missing or disabled. A row with a `NULL` state is missing. A state other than `O` is
+disabled.
+
+```sql
+SELECT expected.table_name, expected.trigger_name, trigger.tgenabled AS state
+FROM (VALUES
+  ('exomem_oauth_grants', 'exomem_oauth_grants_identity_lock'),
+  ('exomem_oauth_token_families', 'exomem_oauth_token_families_identity_lock'),
+  ('exomem_oauth_access_tokens', 'exomem_oauth_access_tokens_identity_lock'),
+  ('exomem_oauth_refresh_tokens', 'exomem_oauth_refresh_tokens_identity_lock'),
+  ('exomem_cloud_service_credentials', 'exomem_cloud_service_credentials_identity_lock'),
+  ('exomem_oauth_clients', 'exomem_oauth_clients_identity_lock'),
+  ('exomem_tenants', 'exomem_tenants_identity_lock'),
+  ('exomem_oauth_grants', 'exomem_oauth_grants_delete_lock'),
+  ('exomem_oauth_grants', 'exomem_oauth_grants_truncate_lock'),
+  ('exomem_oauth_clients', 'exomem_oauth_clients_delete_lock'),
+  ('exomem_oauth_clients', 'exomem_oauth_clients_truncate_lock'),
+  ('exomem_tenants', 'exomem_tenants_delete_lock'),
+  ('exomem_tenants', 'exomem_tenants_truncate_lock'),
+  ('exomem_users', 'exomem_users_delete_lock'),
+  ('exomem_users', 'exomem_users_truncate_lock'),
+  ('exomem_cloud_service_credentials', 'exomem_cloud_service_credentials_delete_lock'),
+  ('exomem_cloud_service_credentials', 'exomem_cloud_service_credentials_truncate_lock'),
+  ('exomem_marketplace_reviewer_credentials', 'exomem_marketplace_reviewer_credentials_delete_lock'),
+  ('exomem_marketplace_reviewer_credentials', 'exomem_marketplace_reviewer_credentials_truncate_lock'),
+  ('schema_releases', 'schema_releases_owner_only'),
+  ('schema_releases', 'schema_releases_owner_only_truncate'),
+  ('exomem_cloud_issuance_log', 'exomem_cloud_issuance_log_owner_only'),
+  ('exomem_cloud_issuance_log', 'exomem_cloud_issuance_log_owner_only_truncate'),
+  ('exomem_cloud_download_tickets', 'exomem_cloud_download_tickets_update_lock'),
+  ('exomem_oauth_token_families', 'exomem_oauth_token_families_issuance_record'),
+  ('exomem_oauth_access_tokens', 'exomem_oauth_access_tokens_issuance_record'),
+  ('exomem_oauth_refresh_tokens', 'exomem_oauth_refresh_tokens_issuance_record'),
+  ('exomem_cloud_service_credentials', 'exomem_cloud_service_credentials_issuance_record'),
+  ('exomem_cloud_download_tickets', 'exomem_cloud_download_tickets_issuance_record')
+) AS expected(table_name, trigger_name)
+LEFT JOIN pg_trigger AS trigger
+  ON trigger.tgname = expected.trigger_name AND trigger.tgrelid = to_regclass(expected.table_name)
+WHERE trigger.tgenabled IS DISTINCT FROM 'O';
+```
+
+Roles other than the table's owner that hold the trigger right on a table in the schema. A role with that right can run
+its own code as the schema owner, and no guard holds against it. Revoke the right with `REVOKE TRIGGER ON <table> FROM
+<role>`. The grants script revokes it on every run.
+
+```sql
+SELECT class.oid::regclass AS table_name,
+       CASE WHEN privilege.grantee = 0 THEN 'PUBLIC' ELSE pg_get_userbyid(privilege.grantee) END AS holder
+FROM pg_class AS class
+JOIN pg_namespace AS namespace ON namespace.oid = class.relnamespace AND namespace.nspname = current_schema()
+CROSS JOIN LATERAL aclexplode(class.relacl) AS privilege
+WHERE class.relkind IN ('r', 'p') AND privilege.privilege_type = 'TRIGGER' AND privilege.grantee <> class.relowner;
+```
+
+Roles that the web app's role is a member of. A membership can carry any right. The expected result is no rows.
+
+```sql
+SELECT pg_get_userbyid(roleid) AS member_of
+FROM pg_auth_members WHERE member = 'substrate_app'::regrole;
+```
+
+Create rights and schemas. A role that can create a schema can run its code as the schema owner, with no trigger right.
+The first query lists each role that holds a create right on the database, or on a schema outside `pg_catalog` and `information_schema`.
+It counts a right held directly or through a membership.
+It leaves out a superuser, the schema owner and `pg_database_owner`.
+The second lists each schema that another role owns. Revoke each right, and drop each schema that a role created.
+
+```sql
+SELECT 'database' AS target, role.rolname AS holder
+FROM pg_roles AS role
+WHERE has_database_privilege(role.oid, current_database(), 'CREATE')
+  AND NOT role.rolsuper AND role.rolname NOT IN ('substrate_owner', 'pg_database_owner')
+UNION ALL
+SELECT namespace.nspname, role.rolname
+FROM pg_namespace AS namespace
+CROSS JOIN pg_roles AS role
+WHERE namespace.nspname NOT IN ('pg_catalog', 'information_schema')
+  AND namespace.nspname NOT LIKE 'pg\_toast%' AND namespace.nspname NOT LIKE 'pg\_temp\_%'
+  AND has_schema_privilege(role.oid, namespace.oid, 'CREATE')
+  AND NOT role.rolsuper AND role.oid <> namespace.nspowner
+  AND role.rolname NOT IN ('substrate_owner', 'pg_database_owner');
+
+SELECT namespace.nspname, pg_get_userbyid(namespace.nspowner) AS owner
+FROM pg_namespace AS namespace
+WHERE namespace.nspname NOT LIKE 'pg\_temp\_%' AND namespace.nspname NOT LIKE 'pg\_toast\_temp\_%'
+  AND namespace.nspowner <> 10
+  AND pg_get_userbyid(namespace.nspowner) NOT IN ('substrate_owner', 'pg_database_owner');
+```
+
+#### Size and retention
+
+At the load target the design estimates about 142 million records and 35 GB, which is 250 bytes for a record and its
+three indexes. Read the size with the estimated record count. The count is the planner's estimate, so it lags until
+the next analyse.
+
+```sql
+SELECT pg_size_pretty(pg_total_relation_size('exomem_cloud_issuance_log')) AS size,
+       (SELECT reltuples::bigint FROM pg_class WHERE oid = 'exomem_cloud_issuance_log'::regclass) AS estimated_records;
+```
+
+Read how far the prune is behind. The count stops at 100,001, so the read stays short when the prune has failed for
+long. A result of 100,001 means at least ten runs of backlog. Check the reconcile job's `issuancePruned.records`, and
+the log line `exomem-issuance: log retention failed`.
+
+```sql
+SELECT count(*) AS past_retention
+FROM (SELECT 1 FROM exomem_cloud_issuance_log
+      WHERE expires_at < now() - interval '90 days' LIMIT 100001) AS stale;
+```
+
+A log that holds twice the size that the count of live credentials predicts needs a look at the prune first. The
+retention period is a constant inside the function, so a change needs a migration.
+
+### Download ticket rows
+
+A download ticket is a signed message that names a token family, a grant, a path digest and an expiry. The web app stores one row in `exomem_cloud_download_tickets` before it redirects to the ticket's address.
+The insert uses `ON CONFLICT DO NOTHING` on the key `(family_id, path_sha256, expires_at)`. Two tickets with the same three values share one row and
+one record. The gateway serves a ticket only when that row exists and has not expired. The gateway checks it inside the
+statement that finds the ticket's login, so a download makes no extra database round trip.
+
+- A ticket that has no row, or whose path, token family or expiry differs from the row, gets `401 DOWNLOAD_TICKET_INVALID`
+  from the gateway. The owner asks for the download again.
+- The web app's role may select, insert and delete ticket rows. The gateway's role reads `family_id`, `path_sha256` and
+  `expires_at`. No role can update a row.
+- The reconcile job deletes up to 1000 expired rows a run, through the index on `expires_at`. A row lives one day at most.
+- The row table has no foreign key. A ticket row whose insert names no real grant fails, because the recording trigger
+  reads the grant.
+
+#### Deploy and rollback order
+
+A ticket signed by a web release that stores no row is refused by a gateway that requires one. The two releases
+therefore move in a fixed order.
+
+1. Merge the change. The migration job creates the ticket table. The web release then stores a row for each ticket.
+2. Wait at least one day. That is the longest lifetime of a ticket, so every ticket in use has its row.
+3. Roll the gateway release that requires ticket rows. The expected result is that downloads keep working.
+
+To roll back, reverse the order:
+
+1. Roll the gateway back to its previous image first. That image ignores ticket rows.
+2. Roll the web app back past this change only after the gateway has rolled back.
+
+A gateway that requires rows and a web release from before this change refuse every download until one of them moves.
+
 ## External scheduler
 
 Vercel Hobby rejects cron expressions that run more than once per day, so the
