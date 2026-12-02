@@ -11,9 +11,9 @@ import { pruneIssuanceState } from "../issuance-maintenance";
 import {
   createLockFixture,
   randomCellId,
-  seedCell,
   seedWorld,
   tableSnapshot,
+  waitForWaiter,
   type LockFixture,
   type LockState,
   type World,
@@ -375,8 +375,7 @@ for (const state of STATES) {
       it("revokes a tenant's live service credentials at the database clock, and ends their records, when the web app's role sets its cell to deleted", async () => {
         const gone = await seedWorld(fx.owner);
         const kept = await seedWorld(fx.owner);
-        const goneCell = await seedCell(fx.owner, gone.tenantId);
-        await seedCell(fx.owner, kept.tenantId);
+        const goneCell = gone.cellId;
         const spentBefore = await credentialState(gone.spent.serviceCredentialId);
         assert.deepEqual(await recordEnd(gone.serviceCredentialId), { open: true, at_now: false });
 
@@ -427,12 +426,111 @@ for (const state of STATES) {
           `INSERT INTO ${cells()} (cell_id, tenant_id, desired_state) VALUES ($1, $2, 'deleted')`,
           [oldCell, world.tenantId]
         );
-        const liveCell = await seedCell(fx.owner, world.tenantId);
+        const liveCell = world.cellId;
         await fx.owner.query(`DELETE FROM ${cells()} WHERE cell_id = $1`, [oldCell]);
         assert.equal((await credentialState(world.serviceCredentialId)).revoked, false);
         await fx.owner.query(`DELETE FROM ${cells()} WHERE cell_id = $1`, [liveCell]);
         assert.equal((await credentialState(world.serviceCredentialId)).revoked, true);
         assert.deepEqual(await recordEnd(world.serviceCredentialId), { open: false, at_now: true });
+      });
+
+      // A service credential is inserted only for a tenant with a live cell, and the insert locks
+      // that cell's row. These run as the web app's role, which mints credentials. Each connection
+      // has a statement timeout, so a lock that waits for the wrong thing fails the test.
+      const NO_LIVE_CELL = {
+        code: "23503",
+        constraint: "exomem_cloud_service_credentials_live_cell",
+      };
+      const mintSql = () => `INSERT INTO ${serviceCredentials()}
+                         (tenant_id, principal, secret_digest, created_by_principal_digest)
+                       VALUES ($1, $2, $3, $4) RETURNING id`;
+      const mintValues = (tenantId: string) => [
+        tenantId,
+        `service:t${randomBytes(6).toString("hex")}`,
+        randomBytes(32),
+        randomBytes(32),
+      ];
+      const credentialCount = async (tenantId: string) =>
+        (
+          await fx.owner.query<{ count: number }>(
+            `SELECT count(*)::integer AS count FROM ${serviceCredentials()} WHERE tenant_id = $1`,
+            [tenantId]
+          )
+        ).rows[0]!.count;
+      const sessions = async () => {
+        const [mint, deletion] = [await fx.app.connect(), await fx.app.connect()];
+        for (const session of [mint, deletion])
+          await session.query("SET statement_timeout = 10000");
+        return {
+          mint,
+          deletion,
+          // The pool destroys a connection that carries a changed setting and maybe an open transaction.
+          close: () => {
+            mint.release(true);
+            deletion.release(true);
+          },
+        };
+      };
+      // The caller keeps the promise to await it later, and a rejection that comes first is not "unhandled".
+      const pending = <T>(promise: Promise<T>): Promise<T> => {
+        promise.catch(() => undefined);
+        return promise;
+      };
+
+      it("refuses a service credential for a tenant whose only cell is deleted", async () => {
+        const gone = await seedWorld(fx.owner);
+        await fx.app.query(`UPDATE ${cells()} SET desired_state = 'deleted' WHERE cell_id = $1`, [
+          gone.cellId,
+        ]);
+        const before = await credentialCount(gone.tenantId);
+        await assert.rejects(fx.app.query(mintSql(), mintValues(gone.tenantId)), NO_LIVE_CELL);
+        assert.equal(await credentialCount(gone.tenantId), before);
+      });
+
+      it("revokes a credential that is inserted while a deletion of its tenant's cell waits for the insert", async () => {
+        const target = await seedWorld(fx.owner);
+        const { mint, deletion, close } = await sessions();
+        try {
+          await mint.query("BEGIN");
+          const minted = await mint.query<{ id: string }>(mintSql(), mintValues(target.tenantId));
+          const deleting = pending(
+            deletion.query(`UPDATE ${cells()} SET desired_state = 'deleted' WHERE cell_id = $1`, [
+              target.cellId,
+            ])
+          );
+          await waitForWaiter(fx.owner, mint);
+          await mint.query("COMMIT");
+          await deleting;
+          const id = minted.rows[0]!.id;
+          const state = await credentialState(id);
+          assert.deepEqual(
+            { revoked: state.revoked, at_clock: state.at_clock, no_operator: state.no_operator },
+            { revoked: true, at_clock: true, no_operator: true }
+          );
+          assert.deepEqual(await recordEnd(id), { open: false, at_now: true });
+        } finally {
+          close();
+        }
+      });
+
+      it("refuses a credential that waits for a deletion of its tenant's cell, once the deletion commits", async () => {
+        const target = await seedWorld(fx.owner);
+        const { mint, deletion, close } = await sessions();
+        try {
+          await deletion.query("BEGIN");
+          await deletion.query(
+            `UPDATE ${cells()} SET desired_state = 'deleted' WHERE cell_id = $1`,
+            [target.cellId]
+          );
+          const before = await credentialCount(target.tenantId);
+          const minting = pending(mint.query(mintSql(), mintValues(target.tenantId)));
+          await waitForWaiter(fx.owner, deletion);
+          await deletion.query("COMMIT");
+          await assert.rejects(minting, NO_LIVE_CELL);
+          assert.equal(await credentialCount(target.tenantId), before);
+        } finally {
+          close();
+        }
       });
 
       // A token family's record holds the family's expiry. A revocation or a delete before then
@@ -628,12 +726,11 @@ describe("The migration that adds the log", { skip: !databaseUrl }, () => {
       "INSERT INTO exomem_cloud_cells (cell_id, tenant_id, desired_state) VALUES ($1, $2, 'deleted')",
       [randomCellId(), live.tenantId]
     );
-    await seedCell(fx.owner, live.tenantId);
     // A tenant that a release before this one deleted: only a deleted cell, and a credential left live.
     const deleted = await seedWorld(fx.owner);
     await fx.owner.query(
-      "INSERT INTO exomem_cloud_cells (cell_id, tenant_id, desired_state) VALUES ($1, $2, 'deleted')",
-      [randomCellId(), deleted.tenantId]
+      "UPDATE exomem_cloud_cells SET desired_state = 'deleted' WHERE cell_id = $1",
+      [deleted.cellId]
     );
     const deletedSpentRevokedAt = (
       await fx.owner.query<{ at: string }>(
@@ -644,7 +741,6 @@ describe("The migration that adds the log", { skip: !databaseUrl }, () => {
     // A tenant with credentials that expired 100 days ago, which the prune would delete at once, and
     // credentials that expired 10 days ago, which it keeps.
     const stale = await seedWorld(fx.owner);
-    await seedCell(fx.owner, stale.tenantId);
     const staleOld = await seedExpiredChain(stale, 100);
     const staleRecent = await seedExpiredChain(stale, 10);
     seeded = { live, deleted, deletedSpentRevokedAt, stale, staleOld, staleRecent };

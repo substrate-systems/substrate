@@ -233,10 +233,10 @@ BEGIN
   END IF;
 
   -- PostgreSQL gives PUBLIC execute on every new function. The guard, the
-  -- recording function and the cell trigger's function need no grant: PostgreSQL checks the right when a
-  -- trigger is created, not when it fires, and only the schema owner creates
-  -- these triggers. Only the web app's role may call the prune function, and
-  -- the reconcile job does so.
+  -- recording function and the two cell-related trigger functions need no
+  -- grant: PostgreSQL checks the right when a trigger is created, not when it
+  -- fires, and only the schema owner creates these triggers. Only the web app's
+  -- role may call the prune function, and the reconcile job does so.
   IF to_regprocedure('exomem_refuse_unless_schema_owner()') IS NOT NULL THEN
     REVOKE ALL ON FUNCTION exomem_refuse_unless_schema_owner() FROM PUBLIC;
   END IF;
@@ -245,6 +245,9 @@ BEGIN
   END IF;
   IF to_regprocedure('exomem_revoke_service_credentials_of_cell()') IS NOT NULL THEN
     REVOKE ALL ON FUNCTION exomem_revoke_service_credentials_of_cell() FROM PUBLIC;
+  END IF;
+  IF to_regprocedure('exomem_require_live_cell_for_service_credential()') IS NOT NULL THEN
+    REVOKE ALL ON FUNCTION exomem_require_live_cell_for_service_credential() FROM PUBLIC;
   END IF;
   IF to_regprocedure('exomem_prune_issuance_log()') IS NOT NULL THEN
     REVOKE ALL ON FUNCTION exomem_prune_issuance_log() FROM PUBLIC;
@@ -262,6 +265,9 @@ BEGIN
       END IF;
       IF to_regprocedure('exomem_revoke_service_credentials_of_cell()') IS NOT NULL THEN
         EXECUTE format('REVOKE ALL ON FUNCTION exomem_revoke_service_credentials_of_cell() FROM %I', lock_role);
+      END IF;
+      IF to_regprocedure('exomem_require_live_cell_for_service_credential()') IS NOT NULL THEN
+        EXECUTE format('REVOKE ALL ON FUNCTION exomem_require_live_cell_for_service_credential() FROM %I', lock_role);
       END IF;
       IF lock_role <> 'substrate_app' AND to_regprocedure('exomem_prune_issuance_log()') IS NOT NULL THEN
         EXECUTE format('REVOKE ALL ON FUNCTION exomem_prune_issuance_log() FROM %I', lock_role);

@@ -136,6 +136,21 @@ names each decision as D1 to D12.
   tenant that has only deleted cells and keeps that of a tenant with a live
   cell.
 
+- [x] 3.5 In the second migration, add a `BEFORE INSERT` row trigger on
+  `exomem_cloud_service_credentials`. Its function runs with its caller's
+  rights and pins its search path. It reads the tenant's cell that is not
+  deleted with `FOR SHARE`, and raises SQLSTATE `23503` with the constraint
+  name `exomem_cloud_service_credentials_live_cell` when there is none. Revoke
+  the function's execute right from `PUBLIC` in the migration and in the grants
+  script. In the service credential request, answer that refusal as
+  `SERVICE_CREDENTIAL_TENANT_INELIGIBLE`. Verify, in both states of group 5,
+  with a statement timeout on each connection: a credential for a tenant whose
+  only cell is deleted is refused. A deletion that starts while the insert is
+  open waits for the commit, and the credential then ends at the database
+  clock with its record. An insert that waits for an open deletion is refused
+  after the commit. The request's own test shows the 409 answer. Without
+  `FOR SHARE`, the two waiting tests fail.
+
 ## 4. Download ticket rows (D8)
 
 - [x] 4.1 In the second migration, create `exomem_cloud_download_tickets` with

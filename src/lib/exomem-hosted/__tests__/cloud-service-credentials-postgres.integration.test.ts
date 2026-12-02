@@ -20,6 +20,7 @@ import {
 import { digestSecret } from "../security";
 import { SERVICE_CREDENTIAL_PREFIX } from "../service-credential-format";
 import { productionPool } from "./flow-pool";
+import { waitForWaiter } from "./identity-lock-fixture";
 import { ensureExomemPostgresTestExtensions } from "./postgres-test-extensions";
 
 // add-cloud-service-credentials (D1-D5): the service credential store and the
@@ -344,6 +345,31 @@ describe("Exomem Cloud service credentials PostgreSQL integration", { skip: !dat
     await assert.rejects(issue(blocked.tenantId), {
       code: "SERVICE_CREDENTIAL_TENANT_INELIGIBLE",
     });
+  });
+
+  it("answers a request whose tenant's cell is deleted while it waits as ineligible, and stores nothing", async () => {
+    const target = await newTenantWithCell();
+    const deletion = await pool!.connect();
+    try {
+      await deletion.query("BEGIN");
+      await deletion.query(
+        "UPDATE exomem_cloud_cells SET desired_state = 'deleted' WHERE cell_id = $1",
+        [target.cellId]
+      );
+      // The lookup still reads the cell as live, so the insert's lock on that cell is what waits.
+      const issuing = issue(target.tenantId);
+      issuing.catch(() => undefined);
+      await waitForWaiter(pool!, deletion);
+      await deletion.query("COMMIT");
+      await assert.rejects(issuing, { code: "SERVICE_CREDENTIAL_TENANT_INELIGIBLE" });
+      const { rows } = await pool!.query(
+        "SELECT count(*)::integer AS count FROM exomem_cloud_service_credentials WHERE tenant_id = $1",
+        [target.tenantId]
+      );
+      assert.equal(rows[0]!.count, 0);
+    } finally {
+      deletion.release(true);
+    }
   });
 
   it("refuses issuance for a marketplace-reviewer tenant (review R2)", async () => {

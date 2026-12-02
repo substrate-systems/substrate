@@ -845,6 +845,11 @@ Two triggers on `exomem_cloud_cells`, `exomem_cloud_cells_service_credentials_en
 a deleted account's service credentials stay live in the database, and the gateway still refuses them, because it serves only a tenant that has a cell
 that is not deleted. Revoke each one through the operator API afterwards.
 
+One trigger on `exomem_cloud_service_credentials`, `exomem_cloud_service_credentials_live_cell`, refuses a new service credential for a tenant
+that has no cell that is not deleted, and locks that cell's row while the credential is inserted. While it is off, a request that overlaps a cell's
+deletion can commit after the deletion's trigger ran, and its credential stays live for the tenant's next cell. After it is on again, revoke through
+the operator API each live service credential of a tenant that has no cell that is not deleted.
+
 A hand-typed grant or a disabled trigger is an emergency state, not a fix. After either statement:
 
 1. Open a commit that changes the grants script or the guard so that the flow works under the lock.
@@ -1004,6 +1009,7 @@ FROM (VALUES
   ('exomem_cloud_cells', 'exomem_cloud_cells_truncate_lock'),
   ('exomem_cloud_cells', 'exomem_cloud_cells_service_credentials_end_update'),
   ('exomem_cloud_cells', 'exomem_cloud_cells_service_credentials_end_delete'),
+  ('exomem_cloud_service_credentials', 'exomem_cloud_service_credentials_live_cell'),
   ('schema_releases', 'schema_releases_owner_only'),
   ('schema_releases', 'schema_releases_owner_only_truncate'),
   ('exomem_cloud_issuance_log', 'exomem_cloud_issuance_log_owner_only'),

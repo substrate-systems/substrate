@@ -258,6 +258,32 @@ BEGIN
     $body$;
   $definition$, target_schema);
 
+  -- A service credential needs a live cell when it is inserted, and the check
+  -- locks that cell's row. Without the lock, a credential could commit just after
+  -- the trigger above ran for a deletion that the credential's transaction had not
+  -- seen, and it would stay live for the tenant's next cell. The share lock makes
+  -- a deletion wait for the insert, and the trigger above then revokes the
+  -- committed credential. An insert that waits for a deletion finds no live cell
+  -- when the deletion commits, and is refused. It runs with its caller's rights,
+  -- which are the web app's role's: select on the cell's columns and update on the
+  -- columns that the share lock needs. It pins its path like the functions above.
+  EXECUTE format($definition$
+    CREATE FUNCTION %1$I.exomem_require_live_cell_for_service_credential() RETURNS trigger
+    LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp
+    AS $body$
+    BEGIN
+      PERFORM 1 FROM %1$I.exomem_cloud_cells AS cell
+      WHERE cell.tenant_id = NEW.tenant_id AND cell.desired_state <> 'deleted'
+      FOR SHARE;
+      IF NOT FOUND THEN
+        RAISE EXCEPTION 'EXOMEM_SERVICE_CREDENTIAL_NO_LIVE_CELL: the tenant has no cell that is not deleted'
+          USING ERRCODE = '23503', CONSTRAINT = 'exomem_cloud_service_credentials_live_cell';
+      END IF;
+      RETURN NEW;
+    END;
+    $body$;
+  $definition$, target_schema);
+
   -- PostgreSQL gives PUBLIC execute on every new function. With it, any role
   -- could attach the recording function to a trigger on its own table and
   -- append records for rows that never existed. The grants script gives the web
@@ -267,6 +293,7 @@ BEGIN
   EXECUTE format('REVOKE ALL ON FUNCTION %I.exomem_record_issuance() FROM PUBLIC', target_schema);
   EXECUTE format('REVOKE ALL ON FUNCTION %I.exomem_prune_issuance_log() FROM PUBLIC', target_schema);
   EXECUTE format('REVOKE ALL ON FUNCTION %I.exomem_revoke_service_credentials_of_cell() FROM PUBLIC', target_schema);
+  EXECUTE format('REVOKE ALL ON FUNCTION %I.exomem_require_live_cell_for_service_credential() FROM PUBLIC', target_schema);
 END;
 $migration$;
 
@@ -318,6 +345,12 @@ CREATE TRIGGER exomem_cloud_cells_service_credentials_end_delete
   AFTER DELETE ON exomem_cloud_cells
   FOR EACH ROW WHEN (OLD.desired_state IS DISTINCT FROM 'deleted')
   EXECUTE FUNCTION exomem_revoke_service_credentials_of_cell();
+
+-- A service credential is inserted only for a tenant with a live cell, and the
+-- insert locks that cell's row (the function's comment says why).
+CREATE TRIGGER exomem_cloud_service_credentials_live_cell
+  BEFORE INSERT ON exomem_cloud_service_credentials
+  FOR EACH ROW EXECUTE FUNCTION exomem_require_live_cell_for_service_credential();
 
 -- One-time revoke. A service credential of a tenant with no cell other than deleted
 -- ones is not served, so it ends now, whichever release deleted the cell. The

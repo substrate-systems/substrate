@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { Pool } from "pg";
+import { Pool, type PoolClient } from "pg";
 import { applyMigrations } from "../../../../scripts/migrate";
 import { ensureExomemPostgresTestExtensions } from "./postgres-test-extensions";
 import { TEST_ROLE_PASSWORD } from "./test-role-password";
@@ -108,6 +108,8 @@ export async function createLockFixture(
 export type World = {
   userId: string;
   tenantId: string;
+  /** The tenant's one live cell. A service credential can be inserted only for a tenant that has one. */
+  cellId: string;
   clientId: string;
   grantId: string;
   familyId: string;
@@ -152,6 +154,7 @@ export async function seedWorld(owner: Pool): Promise<World> {
   const tenantId = await id("INSERT INTO exomem_tenants (owner_user_id) VALUES ($1) RETURNING id", [
     userId,
   ]);
+  const cellId = await seedCell(owner, tenantId);
   const clientId = await seedClient(owner);
   const chain = async (spent: boolean) => {
     const revokedAt = spent ? "now()" : "NULL";
@@ -192,6 +195,7 @@ export async function seedWorld(owner: Pool): Promise<World> {
   return {
     userId,
     tenantId,
+    cellId,
     clientId,
     grantId: live.grant,
     familyId: live.family,
@@ -225,6 +229,27 @@ export async function seedCell(owner: Pool, tenantId: string): Promise<string> {
     [cellId, tenantId]
   );
   return cellId;
+}
+
+/**
+ * Waits until another session waits for the open transaction on `holder`. The wait is the proof
+ * that a lock is held: a statement that never waits fails here, and a statement that is stuck
+ * fails on the caller's statement timeout, so a wrong lock never shows as a pass or a hang.
+ */
+export async function waitForWaiter(observer: Pool, holder: PoolClient): Promise<void> {
+  const { rows } = await holder.query<{ xid: string }>(
+    "SELECT pg_current_xact_id()::xid::text AS xid"
+  );
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    const waiting = await observer.query(
+      `SELECT 1 FROM pg_locks
+       WHERE locktype = 'transactionid' AND NOT granted AND transactionid = $1::xid`,
+      [rows[0]!.xid]
+    );
+    if (waiting.rows.length > 0) return;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  throw new Error("no statement waited for the open transaction");
 }
 
 /** Every row of a table as JSON, to compare before and after a refused statement. */

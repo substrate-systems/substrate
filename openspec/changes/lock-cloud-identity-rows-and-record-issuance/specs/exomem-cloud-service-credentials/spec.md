@@ -38,7 +38,7 @@ This requirement binds every role except the schema owner. The database SHALL re
 
 ### Requirement: Deleting a tenant's cell revokes its service credentials
 
-A database trigger SHALL revoke every service credential of a tenant that is not yet revoked when the tenant's Cloud cell becomes deleted, or when a cell that is not yet deleted is deleted. The revocation time SHALL come from the database clock, and the revoking principal SHALL stay empty. The migration SHALL revoke the same credentials once for each tenant that has no cell other than deleted ones. No other tenant's credential SHALL change. The credential's issuance record SHALL then end.
+A database trigger SHALL revoke every unrevoked service credential of a tenant when its cell becomes deleted or a cell not yet deleted is deleted, at the database clock's time with no revoking principal. The migration SHALL do the same for each tenant with only deleted cells. No other tenant's credential SHALL change. The credential's issuance record SHALL then end. A second trigger SHALL refuse a new credential for a tenant with no cell that is not deleted, and lock that cell's row.
 
 #### Scenario: An account's deletion finishes
 
@@ -56,6 +56,23 @@ A database trigger SHALL revoke every service credential of a tenant that is not
 
 - **WHEN** the web app's role sets a cell that is already deleted to deleted again
 - **THEN** no revocation time changes
+
+#### Scenario: A credential is inserted for a tenant whose only cell is deleted
+
+- **WHEN** a service credential is inserted for a tenant that has no cell other than deleted ones
+- **THEN** the insert is refused and no credential row is stored
+- **AND** the service credential request answers `SERVICE_CREDENTIAL_TENANT_INELIGIBLE`
+
+#### Scenario: A deletion starts while a credential insert is open
+
+- **WHEN** a transaction has inserted a service credential and another transaction sets the tenant's cell to deleted before the first commits
+- **THEN** the deletion waits for the insert to commit
+- **AND** the credential is then revoked with the database clock's time and its record has an end
+
+#### Scenario: A credential insert waits for a deletion
+
+- **WHEN** a service credential insert waits for a transaction that sets the tenant's cell to deleted, and that transaction commits
+- **THEN** the insert is refused and no credential row is stored
 
 #### Scenario: A tenant that an earlier release deleted
 

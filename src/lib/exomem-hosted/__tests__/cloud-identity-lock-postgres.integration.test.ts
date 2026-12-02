@@ -6,7 +6,6 @@ import { applyMigrations } from "../../../../scripts/migrate";
 import {
   createLockFixture,
   randomCellId,
-  seedCell,
   seedClient,
   seedWorld,
   tableSnapshot,
@@ -90,7 +89,7 @@ async function seedVictims(fx: LockFixture, world: World): Promise<Victims> {
      VALUES ($1, $2, now() + interval '15 minutes') RETURNING id`,
     [world.familyId, "0".repeat(64)]
   );
-  const cellId = await seedCell(fx.owner, world.tenantId);
+  const cellId = world.cellId;
   return {
     grantId,
     clientId,
