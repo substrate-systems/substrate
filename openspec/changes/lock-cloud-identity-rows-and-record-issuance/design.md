@@ -253,7 +253,7 @@ The log also costs outside the request:
 
 Proof, on a disposable PostgreSQL:
 
-- **Instrument.** `pgbench` runs the Home mint transaction's statements as a custom script, over generated data for 10,000 tenants. The same script runs with and without this change's triggers, five runs each, on the same machine and data. The script and the generator are not in this repository, and the first run's copies were not kept. A rerun builds them again from this description.
+- **Instrument.** `pgbench` runs the Home mint transaction's statements as a custom script, over generated data for 10,000 tenants. The same script runs with and without this change's triggers, five runs each, on the same machine and data. The script and the generator are not in this repository. They are kept with the private record of the run, together with its outputs, so a later change to the triggers or the guards reruns the proof with the same instrument.
 - **Size.** The log holds 10 million generated records. That is enough, because every insert lands at the right edge of an index, or at the right edge of one tenant's range. The pages that an insert touches stay in memory at any log size.
 - **Result.** The run's outputs are kept as a private record outside this repository, and task 5.8 states the outcome and the commit that the run measured. The median must rise by less than one millisecond.
 - **Plans.** `EXPLAIN (ANALYZE, BUFFERS)` of one prune call shows that it reads only the records it deletes. The same output for each read of the log in D12 shows an index range and no full scan. D12's first check also reads the credential tables in full, so its plan is reported and no bound is set on it.

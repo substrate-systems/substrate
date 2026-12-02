@@ -253,7 +253,7 @@ without truncate. Neither state holds the trigger right.
   serves one that has its row. It refuses one whose path, token family or
   expiry differs from the stored row. A download request runs as many database
   statements as it did before this change.
-- [ ] 5.8 Cost at the load target (D7). Generate data for 10,000 tenants and a
+- [x] 5.8 Cost at the load target (D7). Generate data for 10,000 tenants and a
   log of 10 million records. With `pgbench`, run the Home mint transaction's
   statements with and without this change's triggers: five runs each, same
   machine, same data. Report the median and the 95th percentile of both arms,
@@ -266,14 +266,11 @@ without truncate. Neither state holds the trigger right.
   outputs are kept as a private record outside this public repository. They
   are the median and the 95th percentile of the mint latency with and without
   the triggers, the write-ahead-log bytes for each mint, the size of a record,
-  and the `EXPLAIN` plans. One run measured commit `e21b73b1`, and it met each
-  part of the pass condition. That commit predates the triggers that end token
-  family records, the triggers on a cell's deletion and the trigger that
-  refuses a service credential for a tenant with no live cell. A rerun on the
-  final migration is owed, and this task stays open until it runs. The
-  `pgbench` script and the 10,000-tenant generator are not in this repository,
-  and the first run's copies were not kept. The rerun builds them again from
-  this description.
+  and the `EXPLAIN` plans. The run measured commit `e8a7c3db`, which holds
+  every trigger of this change, and it met each part of the pass condition.
+  The `pgbench` script and the 10,000-tenant generator are not in this
+  repository. They are kept with that private record, so a later change to the
+  triggers or the guards reruns the proof with the same instrument.
 - [ ] 5.9 Add the new suites to the PostgreSQL integration list in
   `.github/workflows/test.yml`. Verify: CI runs them.
 
