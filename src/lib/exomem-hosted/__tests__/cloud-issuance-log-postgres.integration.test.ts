@@ -351,6 +351,101 @@ for (const state of STATES) {
         );
       });
 
+      // A token family's record holds the family's expiry. A revocation or a delete before then
+      // moves it to the database clock's time, so the prune keeps it 90 days from the end.
+      const families = () => fx.q("exomem_oauth_token_families");
+      const addFamily = async (grantId = world.grantId) =>
+        (
+          await fx.owner.query<{ id: string }>(
+            `INSERT INTO ${families()} (grant_id, client_id, expires_at)
+             VALUES ($1, $2, now() + interval '300 days') RETURNING id`,
+            [grantId, world.clientId]
+          )
+        ).rows[0]!.id;
+      const familyEnd = async (familyId: string) =>
+        (
+          await fx.owner.query<{ at_expiry: boolean; at_now: boolean }>(
+            `SELECT expires_at > now() + interval '299 days' AS at_expiry,
+                    coalesce(expires_at > now() - interval '1 minute' AND expires_at <= now(), false) AS at_now
+             FROM ${log()} WHERE credential_kind = 'token_family' AND credential_id = $1`,
+            [familyId]
+          )
+        ).rows[0];
+
+      it("ends a token family's record at the database clock when the web app's role revokes it, whatever revoked_at says", async () => {
+        const live = await addFamily();
+        const revoked = await addFamily();
+        assert.deepEqual(await familyEnd(live), { at_expiry: true, at_now: false });
+        await fx.app.query(
+          `UPDATE ${families()} SET revoked_at = now() - interval '200 days' WHERE id = $1`,
+          [revoked]
+        );
+        assert.deepEqual(
+          await familyEnd(revoked),
+          { at_expiry: false, at_now: true },
+          "a backdated revoked_at does not bring the prune forward"
+        );
+        assert.deepEqual(
+          await familyEnd(live),
+          { at_expiry: true, at_now: false },
+          "a live family's record keeps its expiry"
+        );
+      });
+
+      it("ends a token family's record when the web app's role deletes the family, and when a deleted grant cascades to it", async () => {
+        const deleted = await addFamily();
+        await fx.app.query(`DELETE FROM ${families()} WHERE id = $1`, [deleted]);
+        assert.deepEqual(await familyEnd(deleted), { at_expiry: false, at_now: true });
+
+        // Account deletion removes a grant, and the family goes with it.
+        const grant = (
+          await fx.owner.query<{ id: string }>(
+            `INSERT INTO ${fx.q("exomem_oauth_grants")} (user_id, tenant_id, client_id, resource, scopes)
+             VALUES ($1, $2, $3, $4, ARRAY['mcp:read']) RETURNING id`,
+            [
+              world.userId,
+              world.tenantId,
+              world.clientId,
+              `https://gateway.example.test/mcp/${randomBytes(6).toString("hex")}`,
+            ]
+          )
+        ).rows[0]!.id;
+        const cascaded = await addFamily(grant);
+        await fx.owner.query(`DELETE FROM ${fx.q("exomem_oauth_grants")} WHERE id = $1`, [grant]);
+        assert.deepEqual(await familyEnd(cascaded), { at_expiry: false, at_now: true });
+      });
+
+      it("prunes a revoked token family's record 90 days after the revocation, and keeps a live family's", async () => {
+        const live = await addFamily();
+        const revoked = await addFamily();
+        await fx.app.query(`UPDATE ${families()} SET revoked_at = now() WHERE id = $1`, [revoked]);
+        const pruneAsApp = () =>
+          fx.app.query(`SELECT ${fx.q("exomem_prune_issuance_log")}() AS deleted`);
+        const kept = async () =>
+          (
+            await fx.owner.query<{ credential_id: string }>(
+              `SELECT credential_id FROM ${log()} WHERE credential_id = ANY($1::uuid[])`,
+              [[live, revoked]]
+            )
+          ).rows
+            .map((row) => row.credential_id)
+            .sort();
+        await pruneAsApp();
+        assert.deepEqual(await kept(), [live, revoked].sort(), "90 days have not passed");
+        // The test cannot wait 90 days, so the owner moves the recorded end back.
+        await fx.owner.query(
+          `UPDATE ${log()} SET expires_at = now() - interval '91 days'
+           WHERE credential_kind = 'token_family' AND credential_id = $1`,
+          [revoked]
+        );
+        await pruneAsApp();
+        assert.deepEqual(
+          await kept(),
+          [live],
+          "the revoked family's record is gone; the live one stays"
+        );
+      });
+
       it("lets the maintenance run, as the web app's role, remove an expired download ticket row", async () => {
         const ticket = async (expires: string) =>
           (
@@ -442,6 +537,23 @@ describe("The migration that adds the log", { skip: !databaseUrl }, () => {
       ends.rows,
       [{ open: 1, ended: 1 }],
       "the revoked service credential's backfilled record has an end, the live one's has none"
+    );
+    const familyEnds = await fx.owner.query(
+      `SELECT family.revoked_at IS NOT NULL AS revoked,
+              record.expires_at <= now() AS ended
+       FROM exomem_cloud_issuance_log AS record
+       JOIN exomem_oauth_token_families AS family ON family.id = record.credential_id
+       WHERE record.tenant_id = $1 AND record.credential_kind = 'token_family'
+       ORDER BY revoked`,
+      [world.tenantId]
+    );
+    assert.deepEqual(
+      familyEnds.rows,
+      [
+        { revoked: false, ended: false },
+        { revoked: true, ended: true },
+      ],
+      "the revoked family's backfilled record has an end, the live family's keeps its expiry"
     );
     const role = await fx.owner.query(
       "SELECT DISTINCT database_role FROM exomem_cloud_issuance_log WHERE tenant_id = $1",

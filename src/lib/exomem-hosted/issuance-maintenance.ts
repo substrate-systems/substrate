@@ -4,7 +4,7 @@ import { executeExomemSql as sql } from "./db";
 // so a minute-by-minute run clears any backlog far faster than rows arrive.
 const TICKET_BATCH = 1000;
 
-type IssuancePruneResult = {
+export type IssuancePruneResult = {
   /** Records the log's prune function deleted, or null when the call failed. */
   records: number | null;
   /** Expired download ticket rows deleted, or null when the delete failed. */

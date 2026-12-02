@@ -241,13 +241,19 @@ The issuance log SHALL refuse every insert, update, delete and truncate that the
 
 ### Requirement: Issuance records outlive their credentials and stay cheap to write
 
-An issuance record SHALL be kept until at least 90 days after its credential expires. A service credential has no expiry, so its record SHALL be kept until at least 90 days after the credential is revoked or its row is deleted. Only the prune routine SHALL delete records, in bounded batches from the scheduled maintenance. Recording SHALL add less than one millisecond to the median latency of the Home mint transaction at the 10,000-tenant load target.
+An issuance record SHALL be kept until at least 90 days after its credential expires. A token family's record SHALL end when the family is revoked or its row is deleted, if that is earlier. A service credential has no expiry, so its record SHALL end the same way. Only the prune routine SHALL delete records, in bounded batches from the scheduled maintenance. Recording SHALL add less than one millisecond to the median latency of the Home mint transaction at the 10,000-tenant load target.
 
 #### Scenario: The scheduled maintenance prunes the log
 
 - **WHEN** the reconcile job runs
 - **THEN** the prune routine deletes at most 10,000 records whose credential expired more than 90 days ago
 - **AND** the job reports how many records it deleted
+
+#### Scenario: Another lane of the reconcile job fails
+
+- **WHEN** another lane of the reconcile job fails
+- **THEN** the prune routine still runs
+- **AND** the job's response reports its counts, or `null` for a part that failed, and a failed part fails the response
 
 #### Scenario: The web app's role calls the prune routine early
 
@@ -264,6 +270,17 @@ An issuance record SHALL be kept until at least 90 days after its credential exp
 - **WHEN** the web app's role revokes a service credential, with any revocation time, or the schema owner deletes its row
 - **THEN** the record's end is the database clock's time at that statement
 - **AND** the prune routine deletes the record only after 90 days from then
+
+#### Scenario: A token family ends before it expires
+
+- **WHEN** the web app's role revokes a token family, with any revocation time, or deletes its row, or an account's deletion cascades to it
+- **THEN** the record's end is the database clock's time at that statement
+- **AND** the prune routine deletes the record only after 90 days from then
+
+#### Scenario: A live token family
+
+- **WHEN** a token family is neither revoked nor deleted
+- **THEN** its record's end stays the family's expiry
 
 #### Scenario: The Home mint at the load target
 

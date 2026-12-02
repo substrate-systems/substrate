@@ -38,10 +38,13 @@ CREATE TABLE exomem_cloud_issuance_log (
   client_id uuid,
   tenant_id uuid NOT NULL,
   user_id uuid NOT NULL,
-  -- When the credential expires, so the prune keeps the record until 90 days after.
-  -- A service credential has no expiry: its record takes the time the credential
-  -- ends, by the database clock, when it is revoked or its row is deleted. Empty
-  -- while that credential is live, and the prune never deletes an empty one.
+  -- When the credential stops being usable, so the prune keeps the record until
+  -- 90 days after. A token family, an access token, a refresh token and a download
+  -- ticket take their expiry. A token family that is revoked or deleted before it
+  -- expires moves to the database clock's time. A service credential has no
+  -- expiry: its record takes the time the credential ends, by the database clock,
+  -- when it is revoked or its row is deleted. Empty while that credential is
+  -- live, and the prune never deletes an empty one.
   expires_at timestamptz,
   -- The role that connected (session_user), not the owner that the recording
   -- function runs as.
@@ -52,10 +55,13 @@ CREATE TABLE exomem_cloud_issuance_log (
 -- The prune reads by expiry, and one tenant's records list newest first.
 CREATE INDEX exomem_cloud_issuance_log_expires_idx ON exomem_cloud_issuance_log (expires_at);
 CREATE INDEX exomem_cloud_issuance_log_tenant_idx ON exomem_cloud_issuance_log (tenant_id, id);
--- Ending a service credential finds its record by the credential's identifier.
--- The index holds only those records, so a token insert does not pay for it.
+-- Ending a service credential or a token family finds its record by the credential's
+-- identifier. Each index holds only one kind's records, so an access or refresh
+-- token insert, which is most of the log, does not pay for either.
 CREATE INDEX exomem_cloud_issuance_log_service_credential_idx
   ON exomem_cloud_issuance_log (credential_id) WHERE credential_kind = 'service_credential';
+CREATE INDEX exomem_cloud_issuance_log_token_family_idx
+  ON exomem_cloud_issuance_log (credential_id) WHERE credential_kind = 'token_family';
 
 -- The log refuses every writer that is not the schema owner, whatever rights
 -- the writer holds. The recording and prune functions run as the schema owner.
@@ -139,15 +145,25 @@ BEGIN
       the_user uuid;
       the_expiry timestamptz;
     BEGIN
-      -- The end of a service credential: its revocation or the delete of its row.
-      -- The record takes the database clock, not the row's revoked_at, which the
-      -- web app's role writes and could set in the past to bring the prune forward.
-      -- A record that already has a time keeps it.
+      -- The end of a credential: the revocation or the delete of its row. The record
+      -- takes the database clock, not the row's revoked_at, which the web app's role
+      -- writes and could set in the past to bring the prune forward. A revocation
+      -- is one-way, so it cannot end a live credential's record early. A record keeps
+      -- an end that is already in the past. Each kind has its own statement, with
+      -- the kind as a literal, because only a literal lets the planner use that
+      -- kind's partial index in a plan that is reused across calls.
       IF TG_OP <> 'INSERT' THEN
-        UPDATE %1$I.exomem_cloud_issuance_log AS record
-        SET expires_at = pg_catalog.now()
-        WHERE record.credential_kind = 'service_credential'
-          AND record.credential_id = OLD.id AND record.expires_at IS NULL;
+        IF kind = 'service_credential' THEN
+          UPDATE %1$I.exomem_cloud_issuance_log AS record
+          SET expires_at = pg_catalog.now()
+          WHERE record.credential_kind = 'service_credential'
+            AND record.credential_id = OLD.id AND record.expires_at IS NULL;
+        ELSIF kind = 'token_family' THEN
+          UPDATE %1$I.exomem_cloud_issuance_log AS record
+          SET expires_at = pg_catalog.now()
+          WHERE record.credential_kind = 'token_family'
+            AND record.credential_id = OLD.id AND record.expires_at > pg_catalog.now();
+        END IF;
         RETURN NULL;
       END IF;
 
@@ -190,10 +206,11 @@ BEGIN
     $body$;
   $definition$, target_schema);
 
-  -- A record is kept until 90 days after its credential expires, or for a
-  -- service credential, ends. The 90 days is a constant here, not a setting:
-  -- changing it takes a migration. A record of a live service credential never matches. One call deletes at most
-  -- 10000 records, so the reconcile job's call stays short.
+  -- A record is kept until 90 days after its credential expires, or ends: a token
+  -- family that is revoked or deleted, and a service credential. The 90 days is a
+  -- constant here, not a setting: changing it takes a migration. A record of a live
+  -- service credential never matches. One call deletes at most 10000 records, so
+  -- the reconcile job's call stays short.
   EXECUTE format($definition$
     CREATE FUNCTION %1$I.exomem_prune_issuance_log() RETURNS integer
     LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp
@@ -241,6 +258,14 @@ CREATE TRIGGER exomem_cloud_service_credentials_issuance_record
   FOR EACH ROW EXECUTE FUNCTION exomem_record_issuance('service_credential');
 -- The same function ends the record when the credential ends. A WHEN clause
 -- cannot read NEW in a delete trigger, so a revocation and a delete get one trigger each.
+-- A delete that the account's deletion cascades to fires the delete trigger too.
+CREATE TRIGGER exomem_oauth_token_families_issuance_end_revoke
+  AFTER UPDATE ON exomem_oauth_token_families
+  FOR EACH ROW WHEN (OLD.revoked_at IS NULL AND NEW.revoked_at IS NOT NULL)
+  EXECUTE FUNCTION exomem_record_issuance('token_family');
+CREATE TRIGGER exomem_oauth_token_families_issuance_end_delete
+  AFTER DELETE ON exomem_oauth_token_families
+  FOR EACH ROW EXECUTE FUNCTION exomem_record_issuance('token_family');
 CREATE TRIGGER exomem_cloud_service_credentials_issuance_end_revoke
   AFTER UPDATE ON exomem_cloud_service_credentials
   FOR EACH ROW WHEN (OLD.revoked_at IS NULL AND NEW.revoked_at IS NOT NULL)
@@ -259,8 +284,12 @@ INSERT INTO exomem_cloud_issuance_log (
   credential_kind, credential_id, grant_id, family_id, client_id,
   tenant_id, user_id, expires_at, database_role, backfilled
 )
+-- A family that is revoked already ends at the migration's time, unless it expired earlier.
 SELECT 'token_family', family.id, family.grant_id, family.id, family.client_id,
-       grant_row.tenant_id, grant_row.user_id, family.expires_at, current_user, true
+       grant_row.tenant_id, grant_row.user_id,
+       CASE WHEN family.revoked_at IS NOT NULL
+            THEN least(family.expires_at, pg_catalog.now()) ELSE family.expires_at END,
+       current_user, true
 FROM exomem_oauth_token_families AS family
 JOIN exomem_oauth_grants AS grant_row ON grant_row.id = family.grant_id;
 

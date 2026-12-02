@@ -834,9 +834,11 @@ The recording triggers are `exomem_oauth_token_families_issuance_record`, `exome
 `exomem_oauth_refresh_tokens_issuance_record`, `exomem_cloud_service_credentials_issuance_record` and
 `exomem_cloud_download_tickets_issuance_record`. Each one sits on the table that its name gives.
 
-Two more triggers on `exomem_cloud_service_credentials`, `exomem_cloud_service_credentials_issuance_end_revoke` and
-`exomem_cloud_service_credentials_issuance_end_delete`, end a record when its credential is revoked or its row is
-deleted. While they are off, that record stays open and the prune never deletes it.
+Four more triggers end a record when its credential is revoked or its row is deleted: `exomem_cloud_service_credentials_issuance_end_revoke`
+and `exomem_cloud_service_credentials_issuance_end_delete` on `exomem_cloud_service_credentials`, and
+`exomem_oauth_token_families_issuance_end_revoke` and `exomem_oauth_token_families_issuance_end_delete` on
+`exomem_oauth_token_families`. While they are off, a service credential's record stays open and the prune never deletes it.
+A token family's record then keeps its expiry.
 
 A hand-typed grant or a disabled trigger is an emergency state, not a fix. After either statement:
 
@@ -858,13 +860,16 @@ The recording fails closed. A credential insert fails when its record cannot be 
 write or alter the log. The reconcile job calls `exomem_prune_issuance_log()` once a run. The function deletes at most
 10,000 records whose credential expired, or ended, more than 90 days ago. A service credential has no expiry. Its
 record stays open while the credential is live, and the prune never deletes it. When the credential is revoked, or its
-row is deleted, the record's end becomes the database clock's time, and the prune deletes it 90 days later. The
+row is deleted, the record's end becomes the database clock's time, and the prune deletes it 90 days later. A token
+family's record ends the same way when the family is revoked or deleted, if that is before its expiry. The
 session policy sets a token family's expiry, `EXOMEM_OAUTH_SESSION_MAX_DAYS` after sign-in (365 days by default, at most 730), and a refresh
 token's expiry, `EXOMEM_OAUTH_REFRESH_IDLE_DAYS` (30 days by default, at most 90). The database bounds no expiry, so a role that
-writes a far expiry only lengthens retention. A record outlives its account for the same time, because
-only the schema owner deletes a record. The job's response reports the deleted counts as `issuancePruned.records` and
+writes a far expiry only lengthens retention. After an account's deletion, a token family's record and a service credential's
+record last 90 days, and an access token's or a refresh token's record lasts until 90 days after its own expiry. The longest
+window after deletion is the refresh idle bound plus 90 days: 120 days by default, 180 at most. Only the schema owner deletes a record. The job's response reports the deleted counts as `issuancePruned.records` and
 `issuancePruned.tickets`. A value of `null` means that part failed, and the log line `exomem-issuance: log retention
-failed` names it.
+failed` names it. A failed part makes the job answer `503`, and the answer still carries `issuancePruned`. The prune runs
+whatever the other lanes do.
 
 #### Read it as the audit role
 
@@ -985,6 +990,8 @@ FROM (VALUES
   ('exomem_cloud_issuance_log', 'exomem_cloud_issuance_log_owner_only_truncate'),
   ('exomem_cloud_download_tickets', 'exomem_cloud_download_tickets_update_lock'),
   ('exomem_oauth_token_families', 'exomem_oauth_token_families_issuance_record'),
+  ('exomem_oauth_token_families', 'exomem_oauth_token_families_issuance_end_revoke'),
+  ('exomem_oauth_token_families', 'exomem_oauth_token_families_issuance_end_delete'),
   ('exomem_oauth_access_tokens', 'exomem_oauth_access_tokens_issuance_record'),
   ('exomem_oauth_refresh_tokens', 'exomem_oauth_refresh_tokens_issuance_record'),
   ('exomem_cloud_service_credentials', 'exomem_cloud_service_credentials_issuance_record'),

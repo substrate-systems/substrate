@@ -91,11 +91,12 @@ names each decision as D1 to D12.
 - [x] 3.1 In the second migration, set a lock timeout of five seconds for the
   transaction, then take D5's locks in D5's order with one `LOCK TABLE`
   statement. Create `exomem_cloud_issuance_log` with its kind constraint, its
-  three indexes, a partial index for service credential records, and its
-  guard. Add the recording function and revoke its execute right from
-  `PUBLIC`. Add one `AFTER INSERT` trigger on each of the five credential
-  tables, and on the service credential table an update trigger on the
-  revocation time and a delete trigger that end the record (D6). Revoke every
+  three indexes, a partial index each for service credential and token family
+  records, and its guard. Add the recording function and revoke its execute
+  right from `PUBLIC`. Add one `AFTER INSERT` trigger on each of the five
+  credential tables, and on the service credential and token family tables an
+  update trigger on the revocation time and a delete trigger that end the
+  record (D6). Revoke every
   right on the log in the same transaction. After the triggers exist, in the
   same transaction, write one backfilled record for each credential row that
   already exists. Verify: tasks 5.3 and 5.4.
@@ -104,9 +105,10 @@ names each decision as D1 to D12.
   web app's role. Call it from the reconcile job beside the OAuth maintenance,
   and report the deleted count. Verify: a record inside its retention survives
   any number of calls, and a record past it is deleted. A live service
-  credential's record is never deleted. A revoked credential's record takes
-  the database clock's time, whatever revocation time the row names, and is
-  deleted 90 days after.
+  credential's record is never deleted. A revoked credential's record, and a revoked
+  or deleted token family's, takes the database clock's time, whatever
+  revocation time the row names, and is deleted 90 days after. A live
+  family's record keeps its expiry.
 - [x] 3.3 In `scripts/exomem-cloud-grants.sql`, revoke every right on the log
   from the web app's, the gateway's and the controller's roles on every run.
   Revoke execute on the guard, recording and prune functions from `PUBLIC`,
