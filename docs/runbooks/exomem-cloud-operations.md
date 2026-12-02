@@ -1217,7 +1217,8 @@ statement that finds the ticket's login, so a download makes no extra database r
   from the gateway. The owner asks for the download again.
 - The web app's role may select, insert and delete ticket rows. The gateway's role reads `family_id`, `path_sha256` and
   `expires_at`. No role can update a row.
-- The reconcile job deletes up to 1000 expired rows a run, through the index on `expires_at`. A row lives one day at most.
+- A ticket authorises a download for at most one day. Expired rows stay in the table until cleanup.
+- The reconcile job deletes up to 1000 expired rows a run through the index on `expires_at`.
 - The row table has no foreign key and holds no grant. The recording trigger reads the grant, the tenant and the user
   through the token family. An insert for a family that does not exist fails, because the recording fails closed. A role
   that can insert a row can name another tenant's family, and the gateway then admits the ticket. The issuance log

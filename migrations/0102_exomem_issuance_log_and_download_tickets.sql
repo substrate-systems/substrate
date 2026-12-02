@@ -73,10 +73,10 @@ CREATE TRIGGER exomem_cloud_issuance_log_owner_only_truncate
   FOR EACH STATEMENT EXECUTE FUNCTION exomem_refuse_unless_schema_owner();
 
 -- A download ticket is a signed message, and no row backed it. The web app now
--- stores one row for each ticket, and the gateway requires it. A row lives at
--- most one day. No foreign key: the gateway joins the token family when it
--- uses the ticket, and the recording function reads the grant, tenant and user
--- through the family. The row names no grant, because nothing would read it.
+-- stores one row for each ticket, and the gateway requires it. Cleanup deletes
+-- expired rows. The gateway joins the token family when it uses the ticket.
+-- The recording function reads the grant, tenant and user through the family.
+-- Those lookups need only the family ID, so the row needs no foreign key or grant.
 CREATE TABLE exomem_cloud_download_tickets (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   family_id uuid NOT NULL,
