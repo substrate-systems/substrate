@@ -11,11 +11,14 @@ const OPTIONS = INVOLVEMENT_LEVELS.map((level) => ({ value: level.key, label: le
 
 export function InvolvementLevels({
   view,
+  appNames,
   pending,
   message,
   onChange,
 }: {
   view: LevelsView;
+  /** The connected apps each level applies to. */
+  appNames: Record<LevelContext, string[]>;
   /** The context whose write is in flight. */
   pending: LevelContext | null;
   /** What the last refused write means, until the next change. */
@@ -24,7 +27,7 @@ export function InvolvementLevels({
 }) {
   if (view.state === "hidden") return null;
   return (
-    <Section title="How much Exomem joins in">
+    <Section title="How much Evermatter joins in">
       {view.state === "loading" && (
         <div className={styles.panelNote} aria-busy="true">
           Reading your levels…
@@ -39,7 +42,13 @@ export function InvolvementLevels({
               <div className={styles.rowText}>
                 <span className={styles.levelTitle}>
                   <span className={styles.rowTitle}>{row.title}</span>
-                  {row.isDefault && <span className={styles.levelMeta}>default</span>}
+                  {(row.isDefault || appNames[row.context].length > 0) && (
+                    <span className={styles.levelMeta}>
+                      {[row.isDefault && "default", appNames[row.context].join(", ")]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </span>
+                  )}
                 </span>
                 <span className={styles.levelDescription}>
                   {involvementLevel(row.level).description}
@@ -55,7 +64,7 @@ export function InvolvementLevels({
                 >
                   <SegmentedSwitch
                     size="row"
-                    label={`How much Exomem joins in for ${row.title.toLowerCase()}`}
+                    label={`How much Evermatter joins in for ${row.title.toLowerCase()}`}
                     options={OPTIONS}
                     value={row.level}
                     onChange={(level) => {
@@ -74,7 +83,7 @@ export function InvolvementLevels({
           {view.lockedText === null && (
             <>
               {message && " "}
-              Your assistant can change these too. Ask it to use Exomem more, or less.
+              Your assistant can change these too. Ask it to use Evermatter more, or less.
             </>
           )}
         </div>

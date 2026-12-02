@@ -12,6 +12,7 @@ import {
   resetCloudGatewayConcurrencyForTests,
   type CloudGatewayDependencies,
 } from "../cloud-handler";
+import { testUpstream } from "./upstream-fixture";
 
 // The gateway serves observe_transfer and transfer_memory from the control
 // plane (serve-cloud-transfer-tools). The cell is a stub that fails when
@@ -43,6 +44,7 @@ const CAPABILITY_MARKERS = [
 
 const CONFIG: ExomemCloudConfig = {
   mcpUrl: MCP_URL,
+  acceptedResources: [MCP_URL],
   mcpPath: "/api/exomem/cloud/mcp/v1",
   cellTokenKey: Buffer.alloc(32, 7),
   transferToolsEnabled: true,
@@ -62,12 +64,15 @@ const ACCESS: ActiveCloudOAuthAccessToken = {
     clientName: null,
     admissionMode: "cimd",
     platform: "claude",
+    cimdHost: "claude.ai",
+    clientContext: "conversation",
     redirectUris: ["https://chat.example.test/oauth/callback"],
   },
   firstParty: false,
 };
 const CODING_CLIENT = {
   ...ACCESS.client,
+  clientContext: "coding" as const,
   redirectUris: ["http://127.0.0.1:53682/callback"],
 };
 
@@ -154,11 +159,14 @@ function unreachableCell() {
 
 function deps(overrides: Partial<CloudGatewayDependencies> = {}): CloudGatewayDependencies {
   return {
+    upstream: testUpstream(),
     config: CONFIG,
     findAccessToken: async () => ACCESS,
     recordAppUse: async () => undefined,
     takeRateLimit: async () => true,
     fetchCell: unreachableCell().fetchCell,
+    // These tests are not about service notices; the real lookup would reach for a database.
+    serviceNoticeHeader: async () => null,
     ...overrides,
   };
 }
@@ -274,6 +282,33 @@ describe("Cloud transfer tools in the gateway", () => {
       assert.deepEqual([...call.headers.keys()].sort(), ["accept", "authorization"]);
       assert.equal(call.headers.get("authorization"), `Bearer ${CALLER_BEARER}`);
       assert.equal(call.init.redirect, "error");
+    }
+  });
+
+  // move-cloud-to-evermatter-hosts D4: the product site's Home serves in either sign-in state,
+  // while the web API keeps answering on the gateway's base.
+  it("links Home on the product site and keeps the web API and the command on the base", async () => {
+    const savedSite = process.env.EVERMATTER_SITE_ORIGIN;
+    process.env.EVERMATTER_SITE_ORIGIN = "https://product.example.test";
+    try {
+      const web = webApi({
+        "GET /api/exomem/cloud/imports": json({ import: importRow({ observed_state: "done" }) }),
+        "GET /api/exomem/cloud/exports": json({ export: exportRow() }),
+      });
+      const { text } = await callTool(
+        "observe_transfer",
+        {},
+        deps({ fetchControlPlane: web.fetchControlPlane })
+      );
+      const result = structured(text);
+      const download = result.export.download;
+      assert.equal(result.import.observed_state, "done");
+      assert.equal(download.home_url, "https://product.example.test/home#your-data");
+      assert.deepEqual(download.cli_argv.slice(-2), ["--api-base-url", PUBLIC_BASE]);
+      for (const call of web.calls) assert.equal(call.url.startsWith(`${PUBLIC_BASE}/`), true);
+    } finally {
+      if (savedSite === undefined) delete process.env.EVERMATTER_SITE_ORIGIN;
+      else process.env.EVERMATTER_SITE_ORIGIN = savedSite;
     }
   });
 
@@ -517,7 +552,7 @@ describe("Cloud transfer tools in the gateway", () => {
     assert.equal(browser.home_url, `${PUBLIC_BASE}/exomem/home#your-data`);
     assert.deepEqual(attachments, {
       kind: "attachments",
-      tools: ["capture_source", "preserve_artifacts"],
+      tools: ["save_source", "save_evidence"],
       max_files: 8,
       max_bytes: 100 * 1024 * 1024,
     });

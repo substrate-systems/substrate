@@ -65,6 +65,10 @@ type Row = {
   alert: string;
   active: boolean;
   received_at: number;
+  /** How long ago the database stamped `received_at`; the fake has no wall clock. */
+  age_hours: number;
+  /** Delivered without an email, because it repeated the last emailed state. */
+  suppressed: boolean;
   notification_state: "pending" | "delivered" | "failed";
   notification_attempts: number;
   claimed_until: number | null;
@@ -79,6 +83,8 @@ let table: Map<string, Row>;
 let clock = 1_000_000;
 let sequence = 0;
 let failMarkers: Set<string>;
+/** Seconds since the last key-watcher run marker; null models "never ran". */
+let heartbeatAgeSeconds: number | null = null;
 
 function markerOf(strings: TemplateStringsArray): string {
   const match = strings[0].match(/\/\* (exomem:[a-z-]+) \*\//);
@@ -110,6 +116,8 @@ function installFakeSql(): void {
         alert,
         active,
         received_at: sequence++,
+        age_hours: 0,
+        suppressed: false,
         notification_state: "pending",
         notification_attempts: 0,
         claimed_until: null,
@@ -144,10 +152,11 @@ function installFakeSql(): void {
     }
 
     if (marker === "exomem:mark-alert-notified") {
-      const [transitionId] = values as [string];
+      const [suppressed, transitionId] = values as [boolean, string];
       const row = table.get(transitionId);
       if (row && row.notification_state === "pending") {
         row.notification_state = "delivered";
+        row.suppressed = suppressed;
         row.notified_at = clock;
         row.claimed_until = null;
         row.last_error_code = null;
@@ -180,10 +189,13 @@ function installFakeSql(): void {
             row.job === job &&
             row.alert === alert &&
             row.notification_state === "delivered" &&
+            !row.suppressed &&
             row.transition_id !== transitionId
         )
         .sort((left, right) => right.received_at - left.received_at)[0];
-      return Promise.resolve({ rows: match ? [{ active: match.active }] : [] });
+      // The SQL decides staleness against the database clock; this mirrors its 23-hour cut-off.
+      const rows = match ? [{ active: match.active, stale: match.age_hours > 23 }] : [];
+      return Promise.resolve({ rows });
     }
 
     if (marker === "exomem:list-claimable-alerts") {
@@ -198,6 +210,10 @@ function installFakeSql(): void {
         .slice(0, limit)
         .map((row) => ({ transition_id: row.transition_id }));
       return Promise.resolve({ rows });
+    }
+
+    if (marker === "exomem:key-watcher-heartbeat-age") {
+      return Promise.resolve({ rows: [{ age_seconds: heartbeatAgeSeconds }] });
     }
 
     if (marker === "exomem:count-alert-backlog") {
@@ -222,6 +238,8 @@ function seed(overrides: Partial<Row> & { transition_id: string }): Row {
     alert: "scheduler_missed_run",
     active: true,
     received_at: sequence++,
+    age_hours: 0,
+    suppressed: false,
     notification_state: "pending",
     notification_attempts: 0,
     claimed_until: null,
@@ -241,6 +259,7 @@ beforeEach(() => {
   failMarkers = new Set();
   clock = 1_000_000;
   sequence = 0;
+  heartbeatAgeSeconds = null;
   installFakeSql();
   process.env.EXOMEM_HOSTED_ALERT_TOKEN_SHA256 = TOKEN_DIGEST;
 });
@@ -250,6 +269,7 @@ afterEach(() => {
   delete process.env.EXOMEM_HOSTED_ALERT_TOKEN_SHA256;
   delete process.env.EXOMEM_HOSTED_ALERT_TOKEN_SHA256_PREVIOUS;
   delete process.env.EXOMEM_HOSTED_ALERT_RECIPIENT;
+  delete process.env.EXOMEM_KEY_WATCHER_ALERT_TOKEN_SHA256;
 });
 
 function expectRejection(fn: () => unknown, code: string, status: number): void {
@@ -486,8 +506,8 @@ describe("deliverClaimedAlert", () => {
     assert.equal(outcome.skipped, false);
     assert.equal(sent.length, 1);
     assert.equal(sent[0].to, "founder@substratesystems.io");
-    assert.equal(sent[0].senderName, "Exomem");
-    assert.equal(sent[0].senderEmail, "exomem@substratesystems.io");
+    assert.equal(sent[0].senderName, "Evermatter");
+    assert.equal(sent[0].senderEmail, "hello@evermatter.ai");
     assert.match(sent[0].subject, /FIRING: scheduler_missed_run \(exomem-reconcile\)/);
     assert.equal(table.get(TRANSITION_ID)?.notification_state, "delivered");
   });
@@ -556,6 +576,58 @@ describe("deliverClaimedAlert", () => {
     assert.equal(outcome.skipped, true);
     assert.equal(sent.length, 0, "a repeated state must not produce a second email");
     assert.equal(table.get(OTHER_ID)?.notification_state, "delivered");
+  });
+
+  it("suppresses an active repeat that arrives inside 23 hours of the last delivery", async () => {
+    seed({
+      transition_id: TRANSITION_ID,
+      notification_state: "delivered",
+      notified_at: clock,
+      active: true,
+      age_hours: 22,
+    });
+    seed({ transition_id: OTHER_ID, active: true });
+    const outcome = await receiver.deliverClaimedAlert(OTHER_ID);
+    assert.equal(outcome.skipped, true);
+    assert.equal(sent.length, 0);
+    assert.equal(
+      table.get(OTHER_ID)?.suppressed,
+      true,
+      "a suppressed row must not restart the window"
+    );
+  });
+
+  it("notifies again when a still-active alert repeats after 23 hours", async () => {
+    // A daily sender re-reports an alert that is still firing; the first email
+    // alone would leave the operator believing it had been fixed.
+    seed({
+      transition_id: TRANSITION_ID,
+      notification_state: "delivered",
+      notified_at: clock,
+      active: true,
+      age_hours: 24,
+    });
+    seed({ transition_id: OTHER_ID, active: true });
+    const outcome = await receiver.deliverClaimedAlert(OTHER_ID);
+    assert.equal(outcome.skipped, false);
+    assert.equal(sent.length, 1);
+    assert.equal(table.get(OTHER_ID)?.notification_state, "delivered");
+    assert.equal(table.get(OTHER_ID)?.suppressed, false);
+  });
+
+  it("keeps an inactive repeat silent however long ago the last delivery was", async () => {
+    // The key watcher sends an inactive marker every hour, forever.
+    seed({
+      transition_id: TRANSITION_ID,
+      notification_state: "delivered",
+      notified_at: clock,
+      active: false,
+      age_hours: 72,
+    });
+    seed({ transition_id: OTHER_ID, active: false });
+    const outcome = await receiver.deliverClaimedAlert(OTHER_ID);
+    assert.equal(outcome.skipped, true);
+    assert.equal(sent.length, 0);
   });
 
   it("still notifies a genuine flap back to a previous state", async () => {
@@ -673,5 +745,70 @@ describe("countAlertBacklog", () => {
     seed({ transition_id: OTHER_ID, notification_state: "failed" });
     seed({ transition_id: "c".repeat(64), notification_state: "delivered", notified_at: clock });
     assert.deepEqual(await receiver.countAlertBacklog(), { pending: 1, failed: 1 });
+  });
+});
+
+describe("evaluateKeyWatcherHeartbeat", () => {
+  const WATCHER_DIGEST = createHash("sha256").update("watcher-capability", "utf8").digest("hex");
+  const NOW = new Date("2026-11-02T07:41:00Z");
+
+  it("does nothing until the key-watcher capability is configured", async () => {
+    const result = await receiver.evaluateKeyWatcherHeartbeat(NOW);
+    assert.deepEqual(result, { enabled: false });
+    assert.equal(table.size, 0);
+  });
+
+  it("raises KEY_WATCHER_STALE when the watcher never reported", async () => {
+    process.env.EXOMEM_KEY_WATCHER_ALERT_TOKEN_SHA256 = WATCHER_DIGEST;
+    const result = await receiver.evaluateKeyWatcherHeartbeat(NOW);
+    assert.equal(result.enabled && result.stale, true);
+    assert.ok(result.enabled);
+    await receiver.deliverClaimedAlert(result.transitionId);
+    assert.match(sent[0].subject, /FIRING: KEY_WATCHER_STALE \(b2-key-watcher\)/);
+  });
+
+  it("raises KEY_WATCHER_STALE after two missed hourly runs", async () => {
+    process.env.EXOMEM_KEY_WATCHER_ALERT_TOKEN_SHA256 = WATCHER_DIGEST;
+    heartbeatAgeSeconds = 2 * 60 * 60 + 1;
+    const result = await receiver.evaluateKeyWatcherHeartbeat(NOW);
+    assert.equal(result.enabled && result.stale, true);
+  });
+
+  it("records a clear while runs keep arriving", async () => {
+    process.env.EXOMEM_KEY_WATCHER_ALERT_TOKEN_SHA256 = WATCHER_DIGEST;
+    heartbeatAgeSeconds = 30 * 60;
+    const result = await receiver.evaluateKeyWatcherHeartbeat(NOW);
+    assert.ok(result.enabled);
+    assert.equal(result.stale, false);
+  });
+
+  it("raises KEY_WATCHER_STALE even when another job already used its public id", async () => {
+    // A scheduler-capability holder can compute the cron's plain id and post
+    // it first under its own job; the job-scoped key keeps the rows apart.
+    process.env.EXOMEM_KEY_WATCHER_ALERT_TOKEN_SHA256 = WATCHER_DIGEST;
+    const publicId = createHash("sha256")
+      .update("b2-key-watcher|KEY_WATCHER_STALE|true|2026-11-02", "utf8")
+      .digest("hex");
+    seed({
+      transition_id: publicId,
+      job: "exomem-reconcile",
+      active: false,
+      notification_state: "delivered",
+      notified_at: clock,
+    });
+    const result = await receiver.evaluateKeyWatcherHeartbeat(NOW);
+    assert.ok(result.enabled);
+    assert.equal(result.accepted, true);
+    await receiver.deliverClaimedAlert(result.transitionId);
+    assert.match(sent[0].subject, /FIRING: KEY_WATCHER_STALE \(b2-key-watcher\)/);
+  });
+
+  it("restates the same day's state under one transition id", async () => {
+    process.env.EXOMEM_KEY_WATCHER_ALERT_TOKEN_SHA256 = WATCHER_DIGEST;
+    const first = await receiver.evaluateKeyWatcherHeartbeat(NOW);
+    const again = await receiver.evaluateKeyWatcherHeartbeat(new Date("2026-11-02T23:00:00Z"));
+    assert.ok(first.enabled && again.enabled);
+    assert.equal(first.transitionId, again.transitionId);
+    assert.equal(again.accepted, false);
   });
 });

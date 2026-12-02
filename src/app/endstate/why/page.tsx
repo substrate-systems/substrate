@@ -102,7 +102,7 @@ export default function WhyPage() {
               <p style={prose}>
                 The engine is a{" "}
                 <a
-                  href="https://github.com/Artexis10/endstate"
+                  href="https://github.com/substrate-systems/endstate"
                   target="_blank"
                   rel="noopener noreferrer"
                   style={{ color: c.teal, textDecoration: "none" }}

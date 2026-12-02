@@ -1,4 +1,11 @@
 import type { NextConfig } from "next";
+import { assertCloudResourceList } from "./src/lib/exomem-hosted/cloud-resource-list";
+import { productSiteRoutes } from "./src/lib/exomem/product-site";
+
+// A bad accepted-resource list fails the build rather than narrowing what the Cloud accepts.
+assertCloudResourceList(process.env);
+
+const productSite = productSiteRoutes();
 
 // Keep in sync with src/app/providers.tsx — the SDK posts to /ingest and these
 // rewrites forward to whichever PostHog region is configured.
@@ -29,8 +36,12 @@ const nextConfig: NextConfig = {
     "/api/exomem/**": ["./src/app/exomem/exomem-tokens.css"],
     "/api/cron/**": ["./src/app/exomem/exomem-tokens.css"],
   },
+  async redirects() {
+    return productSite.redirects;
+  },
   async rewrites() {
     return {
+      beforeFiles: productSite.rewrites,
       afterFiles: [
         // Pretty public URL for the Endstate installer. Served by the
         // /api/download route which 302s to the current artifact.
@@ -56,7 +67,12 @@ const nextConfig: NextConfig = {
       { key: "Referrer-Policy", value: "no-referrer" },
     ];
     return [
+      // The operator page in its route form and in the root form the product site serves it at.
       { source: "/exomem/operator", headers: privateHeaders },
+      { source: "/operator", headers: privateHeaders },
+      // Its subpages, such as the monthly update's approval page. `:path+` needs a segment, so no path matches twice.
+      { source: "/exomem/operator/:path+", headers: privateHeaders },
+      { source: "/operator/:path+", headers: privateHeaders },
       { source: "/api/exomem/admin/:path*", headers: privateHeaders },
     ];
   },

@@ -112,7 +112,7 @@ export function HomeHeader({
         <a
           className={styles.wordmark}
           href="/exomem/home"
-          aria-label="Exomem home"
+          aria-label="Evermatter home"
           data-graph-clear
         >
           <Wordmark state={live ? "rest" : "off"} activityKey={activityKey} />
@@ -149,6 +149,7 @@ export function StatusBlock({
   statusLine,
   liveLine,
   activityNote = null,
+  children,
 }: {
   live: boolean;
   headline: string;
@@ -156,11 +157,13 @@ export function StatusBlock({
   liveLine: { text: string; key: string; client?: ActivityClientFamily | null } | null;
   /** Said in place of the live line when the cell could not report activity. */
   activityNote?: string | null;
+  /** A line under the status, such as What's new. */
+  children?: ReactNode;
 }) {
   return (
     <div className={styles.status}>
       <div className={styles.tile}>
-        <Mark size={34} status={live ? "on" : "off"} label="Exomem" />
+        <Mark size={34} status={live ? "on" : "off"} label="Evermatter" />
       </div>
       <div className={styles.statusText}>
         <h1 className={styles.headline}>{headline}</h1>
@@ -185,6 +188,7 @@ export function StatusBlock({
           </span>
         )}
         {!liveLine && activityNote && <span className={styles.statusLine}>{activityNote}</span>}
+        {children}
       </div>
     </div>
   );

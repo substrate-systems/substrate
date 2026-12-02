@@ -1,0 +1,33 @@
+.offer {
+  margin: 0;
+  padding: 6px 0 24px;
+  font-family: var(--font-mono-exo);
+  font-size: 11.5px;
+  color: var(--fg-secondary);
+}
+
+.center {
+  padding-inline: 16px;
+  text-align: center;
+}
+
+.word {
+  white-space: nowrap;
+}
+
+.offer a {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+/* The journey page's foot places the line; the offer keeps only its side and bottom margins. */
+.pinned {
+  padding: 0 16px 6px;
+  text-align: center;
+}
+
+/* On the journey field the text clears the field's ink, as the request's origin does. */
+.pinned .text {
+  background: var(--bg-base);
+}

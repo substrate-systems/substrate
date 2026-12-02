@@ -2,9 +2,9 @@
  * Self-serve admission for "Start with your email": a person who owns no
  * Exomem gets a start link while Cloud has a free slot and nobody is waiting,
  * and a waitlist place otherwise. Waiting people are promoted first come,
- * first served when a slot frees. Every decision runs under the Cloud
- * capacity lock and enqueues its email in the same transaction, so the page
- * response never depends on the outcome.
+ * first served when a slot frees. Every decision enqueues its email in the
+ * transaction that records it, so the page response never depends on the
+ * outcome, and every one queues exactly one.
  */
 
 import { type ExomemThemeChoice } from "@/lib/exomem/theme";
@@ -13,7 +13,14 @@ import { createHash } from "node:crypto";
 import type { ExomemEmailScheme } from "@/lib/email-templates/exomem-email";
 import { cloudAdmissionAllows, lockCloudCapacity } from "./cloud-capacity";
 import { executeExomemSql, takeRateLimit, withExomemTransaction, type ExomemSql } from "./db";
-import { enqueueExomemEmail } from "./email-outbox";
+import {
+  carryRotatedInvitationLink,
+  enqueueExomemEmail,
+  invitationEmailInFlight,
+  invitationWaitingDedupePrefix,
+  type StartLinkPayload,
+} from "./email-outbox";
+import { healthCanaryAddress } from "./health-canary";
 import { buildOperationalEvent, emitOperationalEvent } from "./observability";
 import { EXOMEM_RATE_LIMITS, takeExomemRateLimit, type ExomemRateLimitRule } from "./rate-limit";
 import { generateExternalToken, tokenDigest, type RandomBytesSource } from "./security";
@@ -88,6 +95,13 @@ const START_LINK_TTL_MS = 48 * 60 * 60 * 1000;
 // A waitlist confirmation that cannot be delivered within a day is stale: the
 // person has asked again by then.
 const WAITLIST_EMAIL_TTL_MS = 24 * 60 * 60 * 1000;
+// A person who asks again gets one reply per entry or invitation in this window,
+// so a repeated request cannot make us mail the same address over and over.
+export const REPEAT_REPLY_WINDOW_MS = 15 * 60 * 1000;
+
+function repeatReplyWindow(): number {
+  return Math.floor(Date.now() / REPEAT_REPLY_WINDOW_MS);
+}
 
 // `created_by_principal_digest` is NOT NULL because operator invites are
 // attributable. Nobody authorised a self-serve invite, so it carries a fixed
@@ -104,7 +118,17 @@ export const EXOMEM_INVITE_LIMITS = {
   workerCount: 0,
 };
 
-export type StartOutcome = "admitted" | "reissued" | "waitlisted";
+export type StartOutcome =
+  | "admitted"
+  | "reissued"
+  | "waitlisted"
+  /** The person already waits and keeps their place. */
+  | "still_waiting"
+  /** An operator invitation to the address is open; its link is replaced and emailed, or is already in flight. */
+  | "invitation_waiting";
+
+/** `emailId` is the outbox row this request queued; `null` when its dedupe key already existed. */
+export type StartResult = { outcome: StartOutcome; emailId: string | null };
 
 type StartLinkMaterial = { token: string; digest: Buffer };
 
@@ -113,6 +137,30 @@ function mintStartLink(randomBytes?: RandomBytesSource): StartLinkMaterial {
   const digest = tokenDigest(token);
   if (!digest) throw new Error("start link token has no digest");
   return { token, digest };
+}
+
+/**
+ * Gives an open invitation the link in `payload`: the earlier token stops
+ * opening it. Capacity, kind, entitlement and expiry are untouched, so the
+ * place the invitation holds is the same place. The invitation's emails that
+ * still carry the earlier token cancel themselves at send; the friend
+ * reminder is rewritten to carry the new one.
+ */
+async function rotateInvitationLink(
+  tx: ExomemSql,
+  payload: StartLinkPayload,
+  digest: Buffer
+): Promise<void> {
+  await tx`
+    /* exomem:rotate-invitation-link */
+    UPDATE exomem_invites
+    SET token_digest = ${digest}
+    WHERE id = ${payload.inviteId}::uuid
+      AND consumed_at IS NULL
+      AND revoked_at IS NULL
+      AND expires_at > now()
+  `;
+  await carryRotatedInvitationLink(tx, payload);
 }
 
 async function insertStartLink(
@@ -164,8 +212,8 @@ async function enqueueStartLinkEmail(
     link: StartLinkMaterial;
     invite: { inviteId: string; expiresAt: string };
   }
-): Promise<void> {
-  await enqueueExomemEmail(tx, {
+): Promise<string | null> {
+  return enqueueExomemEmail(tx, {
     kind: input.kind,
     dedupeKey: `start:${input.invite.inviteId}`,
     recipient: input.emailNormalized,
@@ -183,8 +231,74 @@ async function enqueueStartLinkEmail(
 }
 
 /**
+ * The address's open operator invitation (not self-serve, unused, unrevoked,
+ * unexpired), locked for this transaction; `null` when it has none, and
+ * `being_sent` when an email with its current link is under a running send
+ * lease. That email works and is the answer, so the caller leaves the link.
+ *
+ * The locks, in order: a per-invitation advisory lock, the invitation's unsent
+ * emails, then the invitation. The emails come before the invitation, as in a
+ * send's settlement (its outbox row, then `afterSent` or `afterFailed` on the
+ * invitation); the reverse order lets the two wait on each other, and
+ * PostgreSQL aborts the settlement of a message the provider already accepted.
+ * So the invitation is read unlocked first, and locked after the emails, with
+ * its liveness read again.
+ */
+async function lockOpenInvitation(
+  tx: ExomemSql,
+  email: string
+): Promise<{ id: string; expires_at: Date | string } | "being_sent" | null> {
+  const candidate = await tx`
+    /* exomem:start-open-invitation */
+    SELECT id
+    FROM exomem_invites
+    WHERE email_normalized = ${email}
+      AND NOT self_serve
+      AND consumed_at IS NULL
+      AND revoked_at IS NULL
+      AND expires_at > now()
+    ORDER BY created_at DESC
+    LIMIT 1
+  `;
+  const inviteId = (candidate.rows[0] as { id: string } | undefined)?.id;
+  if (!inviteId) return null;
+  // Requests for one invitation take turns, so the check below reads the email an earlier request
+  // queued: a row lock cannot cover a row that is not committed yet. Settlement never takes this
+  // lock, so it cannot wait on it.
+  await tx`
+    /* exomem:serialize-start-requests */
+    SELECT pg_advisory_xact_lock(hashtextextended('exomem-start-invitation:' || ${inviteId}::text, 0))
+  `;
+  if (await invitationEmailInFlight(tx, { inviteId, email })) return "being_sent";
+  // Serializes this request with a redemption and with another request's rotation.
+  const locked = await tx`
+    /* exomem:lock-open-invitation */
+    SELECT id, expires_at
+    FROM exomem_invites
+    WHERE id = ${inviteId}::uuid
+      AND NOT self_serve
+      AND consumed_at IS NULL
+      AND revoked_at IS NULL
+      AND expires_at > now()
+    FOR UPDATE
+  `;
+  return (locked.rows[0] as { id: string; expires_at: Date | string } | undefined) ?? null;
+}
+
+/**
  * The self-serve branch of a start request, for a person who owns no
- * Exomem, in one transaction under the Cloud capacity lock:
+ * Exomem, in one transaction. Each outcome queues one email:
+ *
+ * 0. An address with an open operator invitation (not self-serve, unused,
+ *    unrevoked, unexpired) gets that invitation again under a new link: the
+ *    email carries it, and the link sent earlier stops working. This comes
+ *    first, before the capacity lock: the invitation keeps its expiry, kind,
+ *    entitlement and place in capacity, so it reads no capacity and makes no
+ *    start link and no waitlist place. Anybody can submit any address, so a
+ *    stranger can rotate an invitee's link, but only once per 15-minute
+ *    window, and the invitee always receives the newest link.
+ *
+ * The rest runs under the Cloud capacity lock:
  *
  * 1. A person who still holds an unused, unexpired start link gets a fresh
  *    one too, with the same expiry. They were admitted before anybody now
@@ -196,8 +310,9 @@ async function enqueueStartLinkEmail(
  *    waiting, so a newcomer never overtakes the queue, and only while the
  *    self-serve pace has room.
  * 3. Otherwise they are queued. A person already waiting keeps their place,
- *    so asking again never costs them it. A person whose earlier start link
- *    lapsed unused goes to the back, because they already had a turn.
+ *    so asking again never costs them it, and is told so, at most once per
+ *    15 minutes. A person whose earlier start link lapsed unused goes to the
+ *    back, because they already had a turn.
  */
 export async function startSelfServeAtomic(input: {
   emailNormalized: string;
@@ -207,11 +322,39 @@ export async function startSelfServeAtomic(input: {
   themeChoice?: ExomemThemeChoice | null;
   mode: "waitlist" | "open";
   randomBytes?: RandomBytesSource;
-}): Promise<StartOutcome> {
+}): Promise<StartResult> {
   const link = mintStartLink(input.randomBytes);
   const emailScheme = input.emailScheme ?? null;
   const themeChoice = input.themeChoice ?? "auto";
+  // The health canary never holds a Cloud place, whatever the mode and however it asks: it is
+  // configuration for a proof, and an address nobody owns must not be handed a slot or a link.
+  const isCanary = input.emailNormalized === healthCanaryAddress();
   return withExomemTransaction(async (tx) => {
+    const open = await lockOpenInvitation(tx, input.emailNormalized);
+    if (open === "being_sent") return { outcome: "invitation_waiting", emailId: null };
+    if (open) {
+      const payload: StartLinkPayload = {
+        version: 1,
+        inviteId: open.id,
+        token: link.token,
+        expiresAt: new Date(open.expires_at).toISOString(),
+      };
+      const emailId = await enqueueExomemEmail(tx, {
+        kind: "invitation_waiting",
+        dedupeKey: `${invitationWaitingDedupePrefix(open.id)}${repeatReplyWindow()}`,
+        recipient: input.emailNormalized,
+        recipientTimeZone: input.timeZone,
+        recipientEmailScheme: emailScheme,
+        recipientThemeChoice: themeChoice,
+        payload,
+        expiresAt: new Date(Date.now() + WAITLIST_EMAIL_TTL_MS),
+      });
+      // A repeat inside the window queued nothing, and the link its email
+      // carries is still the current one: rotating now would kill it.
+      if (emailId) await rotateInvitationLink(tx, payload, link.digest);
+      return { outcome: "invitation_waiting", emailId };
+    }
+
     await lockCloudCapacity(tx);
 
     const outstanding = await tx`
@@ -227,9 +370,11 @@ export async function startSelfServeAtomic(input: {
         AND expires_at > now()
       HAVING count(*) > 0
     `;
-    const held = outstanding.rows[0] as
-      | { expires_at: string; recipient_time_zone: string | null }
-      | undefined;
+    const held = isCanary
+      ? undefined
+      : (outstanding.rows[0] as
+          | { expires_at: string; recipient_time_zone: string | null }
+          | undefined);
     if (held) {
       // A stored zone came from an earlier request and is kept: this request
       // is unauthenticated and must not change it.
@@ -240,24 +385,28 @@ export async function startSelfServeAtomic(input: {
         // The database's own text: a JavaScript Date would drop microseconds.
         expiresAt: held.expires_at,
       });
-      await enqueueStartLinkEmail(tx, {
-        kind: "start",
-        emailNormalized: input.emailNormalized,
-        timeZone,
-        emailScheme,
-        themeChoice,
-        link,
-        invite,
-      });
-      return "reissued";
+      return {
+        outcome: "reissued",
+        emailId: await enqueueStartLinkEmail(tx, {
+          kind: "start",
+          emailNormalized: input.emailNormalized,
+          timeZone,
+          emailScheme,
+          themeChoice,
+          link,
+          invite,
+        }),
+      };
     }
 
-    if (input.mode === "open") {
+    if (input.mode === "open" && !isCanary) {
       const fits = await cloudAdmissionAllows(tx, { email: input.emailNormalized });
+      // The health canary waits for good and takes no place (see health-canary.ts), so it is no queue to overtake.
       const waiting = await tx`
         /* exomem:start-anybody-waiting */
         SELECT EXISTS (
-          SELECT 1 FROM exomem_waitlist_entries WHERE admitted_at IS NULL
+          SELECT 1 FROM exomem_waitlist_entries
+          WHERE admitted_at IS NULL AND email_normalized IS DISTINCT FROM ${healthCanaryAddress()}::citext
         ) AS waiting
       `;
       if (
@@ -270,16 +419,18 @@ export async function startSelfServeAtomic(input: {
           link,
           expiresAt: new Date(Date.now() + START_LINK_TTL_MS).toISOString(),
         });
-        await enqueueStartLinkEmail(tx, {
-          kind: "start",
-          emailNormalized: input.emailNormalized,
-          timeZone: input.timeZone,
-          emailScheme,
-          themeChoice,
-          link,
-          invite,
-        });
-        return "admitted";
+        return {
+          outcome: "admitted",
+          emailId: await enqueueStartLinkEmail(tx, {
+            kind: "start",
+            emailNormalized: input.emailNormalized,
+            timeZone: input.timeZone,
+            emailScheme,
+            themeChoice,
+            link,
+            invite,
+          }),
+        };
       }
     }
 
@@ -294,6 +445,7 @@ export async function startSelfServeAtomic(input: {
       | { id: string; admitted_at: Date | null; time_zone: string | null }
       | undefined;
     let entryId: string;
+    let alreadyWaiting = false;
     // A stored zone came from an earlier request and is kept: this request is
     // unauthenticated and must not change it.
     const timeZone = entry?.time_zone ?? input.timeZone;
@@ -307,6 +459,7 @@ export async function startSelfServeAtomic(input: {
         WHERE id = ${entry.id}::uuid
       `;
       entryId = entry.id;
+      alreadyWaiting = true;
     } else {
       if (entry) {
         // Their promotion's start link was used or lapsed: a new entry, with
@@ -321,19 +474,33 @@ export async function startSelfServeAtomic(input: {
       `;
       entryId = (inserted.rows[0] as { id: string }).id;
     }
-    // One waitlist email per entry: asking again while waiting keeps the
-    // place and sends nothing more ("We write again only when a place opens").
-    await enqueueExomemEmail(tx, {
-      kind: "waitlist",
-      dedupeKey: `waitlist:${entryId}`,
+    const waitlistEmail = {
       recipient: input.emailNormalized,
       recipientTimeZone: timeZone,
       recipientEmailScheme: emailScheme,
       recipientThemeChoice: themeChoice,
-      payload: { version: 1, entryId },
+      payload: { version: 1 as const, entryId },
       expiresAt: new Date(Date.now() + WAITLIST_EMAIL_TTL_MS),
-    });
-    return "waitlisted";
+    };
+    // One waitlist email per entry, and one "still on the list" reply per
+    // entry for each window in which they ask again.
+    return alreadyWaiting
+      ? {
+          outcome: "still_waiting",
+          emailId: await enqueueExomemEmail(tx, {
+            ...waitlistEmail,
+            kind: "waitlist_still_waiting",
+            dedupeKey: `waitlist-still-waiting:${entryId}:${repeatReplyWindow()}`,
+          }),
+        }
+      : {
+          outcome: "waitlisted",
+          emailId: await enqueueExomemEmail(tx, {
+            ...waitlistEmail,
+            kind: "waitlist",
+            dedupeKey: `waitlist:${entryId}`,
+          }),
+        };
   });
 }
 
@@ -366,6 +533,8 @@ export async function promoteWaitlistedPeople(
     return { status: "not_open", promoted: null, settled: null };
   }
   const maxPromotions = Math.max(1, Math.min(options.maxPromotions ?? 20, 100));
+  // The health canary waits for good: promoting it would hand a Cloud slot to an address nobody owns.
+  const canary = healthCanaryAddress();
   const owners = await executeExomemSql`
     /* exomem:promote-settle-owners */
     DELETE FROM exomem_waitlist_entries AS entry
@@ -388,7 +557,7 @@ export async function promoteWaitlistedPeople(
         /* exomem:promote-oldest-waiting */
         SELECT id, email_normalized::text AS email_normalized, time_zone, email_scheme, theme_choice
         FROM exomem_waitlist_entries
-        WHERE admitted_at IS NULL
+        WHERE admitted_at IS NULL AND email_normalized IS DISTINCT FROM ${canary}::citext
         ORDER BY created_at, id
         LIMIT 1
         FOR UPDATE SKIP LOCKED

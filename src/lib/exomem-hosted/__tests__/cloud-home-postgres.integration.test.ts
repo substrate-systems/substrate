@@ -3,13 +3,18 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { cp, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { after, before, describe, it } from "node:test";
+import { after, before, describe, it, mock } from "node:test";
 import { Pool, type PoolClient } from "pg";
 import { applyMigrations } from "../../../../scripts/migrate";
 import { randomCloudCellId } from "../cloud-admission";
 import { cloudExportReply } from "../../exomem/cloud-export-contract";
 import { handleCloudExportLinkRequest, handleCloudExportsRequest } from "../cloud-exports";
-import { handleCloudHomeLevelsRequest, handleCloudHomeLiveRequest } from "../cloud-home-mcp";
+import {
+  handleCloudHomeFilingRequest,
+  handleCloudHomeLevelsRequest,
+  handleCloudHomeLiveRequest,
+  handleCloudHomeWhatsNewRequest,
+} from "../cloud-home-mcp";
 import { handleCloudViewerRequest } from "../cloud-viewer";
 import { findCloudOAuthAccessToken, resolveApprovedCloudOAuthClient } from "../cloud-oauth";
 import { getOwnerCloudHomeStatus } from "../cloud-status";
@@ -129,7 +134,7 @@ function fakeCell(answer: (call: CellCall) => unknown) {
   const calls: CellCall[] = [];
   const fetchCell = (async (_url: string, init: RequestInit) => {
     const bearer = new Headers(init.headers).get("authorization")!.slice("Bearer ".length);
-    const access = await findCloudOAuthAccessToken(digestSecret(bearer), RESOURCE);
+    const access = await findCloudOAuthAccessToken(digestSecret(bearer), [RESOURCE]);
     if (!access) return Response.json({ error: "ACCESS_TOKEN_INVALID" }, { status: 401 });
     const rawBody = String(init.body);
     const request = JSON.parse(rawBody);
@@ -170,6 +175,47 @@ async function putLevel(who: Owner, fetchCell: typeof fetch, body: unknown): Pro
     browserRequest(who, "PUT", "/api/exomem/cloud/home/levels", body),
     { fetchCell, env: ENV }
   );
+}
+
+// A cell serves each release's sentences; a newer one adds `items` with a title each.
+type CellRelease = {
+  version: string;
+  released_on: string;
+  notes: string[];
+  items?: { title: string | null; text: string }[];
+};
+
+/** A cell that runs `version` and serves `releases` for the `whats_new` section. */
+function whatsNewCell(version: string, releases: CellRelease[]) {
+  return fakeCell(() => ({
+    contract_version: "1",
+    section: "whats_new",
+    whats_new: { version, releases },
+  }));
+}
+
+async function getWhatsNew(who: Owner, fetchCell: typeof fetch): Promise<Record<string, unknown>> {
+  return json(
+    await handleCloudHomeWhatsNewRequest(
+      browserRequest(who, "GET", "/api/exomem/cloud/home/whats-new"),
+      { fetchCell, env: ENV }
+    )
+  );
+}
+
+async function dismissWhatsNew(who: Owner, body: unknown): Promise<Response> {
+  return handleCloudHomeWhatsNewRequest(
+    browserRequest(who, "POST", "/api/exomem/cloud/home/whats-new", body),
+    { env: ENV }
+  );
+}
+
+async function dismissedVersion(who: Owner): Promise<string | null> {
+  const { rows } = await pool.query(
+    "SELECT whats_new_dismissed_version AS version FROM exomem_tenants WHERE id = $1",
+    [who.tenantId]
+  );
+  return rows[0].version;
 }
 
 async function startExport(who: Owner, body: unknown = {}): Promise<Response> {
@@ -677,11 +723,11 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
       ]);
 
       assert.equal(
-        await findCloudOAuthAccessToken(digestSecret(blockedCall!.bearer), RESOURCE),
+        await findCloudOAuthAccessToken(digestSecret(blockedCall!.bearer), [RESOURCE]),
         null
       );
       assert.equal(
-        await findCloudOAuthAccessToken(digestSecret(deletingCall!.bearer), RESOURCE),
+        await findCloudOAuthAccessToken(digestSecret(deletingCall!.bearer), [RESOURCE]),
         null
       );
     });
@@ -772,21 +818,20 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
         refreshAllowed: false,
         accessIssuedSecondsAgo: 60,
       });
-      assert.ok(await findCloudOAuthAccessToken(digestSecret(liveLineage.access), RESOURCE));
+      assert.ok(await findCloudOAuthAccessToken(digestSecret(liveLineage.access), [RESOURCE]));
       const cell = fakeCell(() => ({ revision: "r1", levels: LEVELS }));
 
       assert.equal((await getLevels(refreshable, cell.fetchCell)).status, 200);
       assert.equal((await getLevels(live, cell.fetchCell)).status, 200);
 
       assert.equal(
-        await findCloudOAuthAccessToken(digestSecret(liveLineage.access), RESOURCE),
+        await findCloudOAuthAccessToken(digestSecret(liveLineage.access), [RESOURCE]),
         null
       );
       for (const [index, retired] of [refreshableLineage, liveLineage].entries()) {
-        const minted = await findCloudOAuthAccessToken(
-          digestSecret(cell.calls[index]!.bearer),
-          RESOURCE
-        );
+        const minted = await findCloudOAuthAccessToken(digestSecret(cell.calls[index]!.bearer), [
+          RESOURCE,
+        ]);
         assert.notEqual(minted!.grantId, retired.grantId);
         const grant = await pool.query("SELECT revoked_at FROM exomem_oauth_grants WHERE id = $1", [
           retired.grantId,
@@ -923,10 +968,14 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
       const alice = await owner();
       let stored = { revision: "r1", conversation: "balanced" };
       const cell = fakeCell((call) => {
-        const args = call.arguments as Record<string, string>;
-        if (args.action === "set") {
+        const { operation, arguments: args } = call.arguments as {
+          operation: string;
+          arguments: Record<string, string>;
+        };
+        if (operation === "settings.set") {
           if (args.expected_revision !== stored.revision) {
-            return { success: false, error: { code: "PREFERENCE_CONFLICT" } };
+            // The public door's refusal envelope carries no `success` field.
+            return { error: { code: "PREFERENCE_CONFLICT", message: "Preference changed." } };
           }
           stored = { revision: "r2", conversation: args.prominence! };
         }
@@ -951,11 +1000,10 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
         level: "light",
         source: "preference:context",
       });
+      assert.equal(cell.calls[0]!.tool, "manage_memory");
       assert.deepEqual(cell.calls[0]!.arguments, {
-        action: "set",
-        prominence: "light",
-        expected_revision: "r1",
-        context: "conversation",
+        operation: "settings.set",
+        arguments: { prominence: "light", expected_revision: "r1", context: "conversation" },
       });
 
       const stale = await putLevel(alice, cell.fetchCell, {
@@ -967,6 +1015,37 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
       const refusal = await json(stale);
       assert.equal((refusal.error as { code: string }).code, "PREFERENCE_CONFLICT");
       assert.equal((refusal.current as { revision: string }).revision, "r2");
+    });
+
+    it("reads the cell's answer from an event stream, the way the cell's transport sends it", async () => {
+      const alice = await owner();
+      const cell = fakeCell((call) => {
+        const id = JSON.parse(call.rawBody).id;
+        const reply = {
+          jsonrpc: "2.0",
+          id,
+          result: {
+            isError: false,
+            structuredContent: { revision: "r7", levels: LEVELS },
+            content: [],
+          },
+        };
+        // A progress notification may come first; only the message with the call's id answers it.
+        const notice = {
+          jsonrpc: "2.0",
+          method: "notifications/message",
+          params: { level: "info" },
+        };
+        // A resumable server may also send a priming event with no data first.
+        return new Response(
+          `id: 1\ndata:\n\nevent: message\ndata: ${JSON.stringify(notice)}\n\nevent: message\ndata: ${JSON.stringify(reply)}\n\n`,
+          { headers: { "content-type": "text/event-stream; charset=utf-8" } }
+        );
+      });
+
+      const shown = await json(await getLevels(alice, cell.fetchCell));
+      assert.equal(shown.state, "live");
+      assert.equal(shown.revision, "r7");
     });
 
     it("refuses a level write on a read-only cell before calling the cell, and shows the switch locked", async () => {
@@ -984,7 +1063,7 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
       assert.equal(refused.status, 409);
       assert.equal(((await json(refused)).error as { code: string }).code, "CLOUD_CELL_READ_ONLY");
       assert.equal(
-        cell.calls.some((call) => call.arguments.action !== "inspect"),
+        cell.calls.some((call) => call.tool !== "inspect_memory"),
         false,
         "a read-only cell receives no level write"
       );
@@ -993,8 +1072,8 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
     it("shows an operator override as locked and passes its refusal on as 409", async () => {
       const alice = await owner();
       const cell = fakeCell((call) =>
-        call.arguments.action === "set"
-          ? { success: false, error: { code: "PREFERENCE_OPERATOR_OVERRIDE" } }
+        call.tool === "manage_memory"
+          ? { error: { code: "PREFERENCE_OPERATOR_OVERRIDE" } }
           : {
               revision: "r1",
               levels: {
@@ -1068,13 +1147,14 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
           { client: "codex", action: "recalled", items: 1, at: "2026-10-12T08:58:00Z" },
         ],
       });
+      assert.equal(cell.calls[0]!.tool, "read_instructions");
       assert.deepEqual(cell.calls[0]!.arguments, { profile: "compact", section: "activity" });
     });
 
     it("reports an older image as outdated and an unanswered call as unreachable, never as empty", async () => {
       const alice = await owner();
       const olderImage = fakeCell((call) =>
-        call.tool === "bootstrap"
+        call.tool === "read_instructions"
           ? Response.json({
               jsonrpc: "2.0",
               id: JSON.parse(call.rawBody).id,
@@ -1105,6 +1185,139 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
         expected_revision: "r1",
       });
       assert.equal(refusedWrite.status, 503);
+    });
+
+    it("shows the releases after the owner's dismissal and no later than the version the cell runs", async () => {
+      const alice = await owner();
+      await pool.query(
+        "UPDATE exomem_tenants SET whats_new_dismissed_version = '1.9.0' WHERE id = $1",
+        [alice.tenantId]
+      );
+      const cell = whatsNewCell("1.10.0", [
+        { version: "1.11.0", released_on: "2026-11-27", notes: ["Not running yet."] },
+        {
+          version: "1.10.0",
+          released_on: "2026-11-26",
+          notes: ["Search finds more.", "Faster saves."],
+          items: [
+            { title: "Better search", text: "Search finds more." },
+            { title: null, text: "Faster saves." },
+          ],
+        },
+        { version: "1.9.0", released_on: "2026-11-20", notes: ["Already dismissed."] },
+      ]);
+      assert.deepEqual(await getWhatsNew(alice, cell.fetchCell), {
+        state: "live",
+        version: "1.10.0",
+        releases: [
+          {
+            version: "1.10.0",
+            released_on: "2026-11-26",
+            notes: [
+              { title: "Better search", text: "Search finds more." },
+              { title: null, text: "Faster saves." },
+            ],
+          },
+        ],
+      });
+      assert.equal(cell.calls.length, 1);
+      assert.equal(cell.calls[0]!.tool, "read_instructions");
+      assert.deepEqual(cell.calls[0]!.arguments, { profile: "compact", section: "whats_new" });
+    });
+
+    it("shows an owner with no dismissal only releases dated after the day the cell was created", async () => {
+      const alice = await owner();
+      // 23:30 UTC: the creation day is the UTC day whatever zone the database session uses.
+      await pool.query(
+        "UPDATE exomem_cloud_cells SET created_at = '2026-11-20T23:30:00Z' WHERE cell_id = $1",
+        [alice.cellId]
+      );
+      const cell = whatsNewCell("1.3.0", [
+        { version: "1.3.0", released_on: "2026-11-21", notes: ["After the cell was made."] },
+        { version: "1.2.0", released_on: "2026-11-20", notes: ["On the day it was made."] },
+        { version: "1.1.0", released_on: "2026-11-19", notes: ["Before the cell."] },
+      ]);
+      const view = await getWhatsNew(alice, cell.fetchCell);
+      assert.deepEqual(
+        (view.releases as CellRelease[]).map((release) => release.version),
+        ["1.3.0"]
+      );
+    });
+
+    it("shows no section, and no error, for an older image or a cell that does not answer", async () => {
+      const alice = await owner();
+      const olderImage = fakeCell((call) =>
+        Response.json({
+          jsonrpc: "2.0",
+          id: JSON.parse(call.rawBody).id,
+          result: { isError: true, content: [{ type: "text", text: "unknown section" }] },
+        })
+      );
+      assert.deepEqual(await getWhatsNew(alice, olderImage.fetchCell), {
+        state: "unavailable",
+        reason: "CELL_OUTDATED",
+      });
+      const silent = (async () => {
+        throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
+      }) as unknown as typeof fetch;
+      assert.deepEqual(await getWhatsNew(alice, silent), {
+        state: "unavailable",
+        reason: "CELL_UNREACHABLE",
+      });
+    });
+
+    it("records the version Home rendered, keeps the higher one against a stale tab, and touches only the owner's row", async () => {
+      const alice = await owner();
+      const bob = await owner();
+      const cell = whatsNewCell("1.3.0", [
+        { version: "1.3.0", released_on: "2026-11-26", notes: ["A new note."] },
+      ]);
+      await pool.query(
+        "UPDATE exomem_cloud_cells SET created_at = '2026-01-01T00:00:00Z' WHERE cell_id = $1",
+        [alice.cellId]
+      );
+      assert.equal(((await getWhatsNew(alice, cell.fetchCell)).releases as unknown[]).length, 1);
+
+      assert.equal((await dismissWhatsNew(alice, { version: "1.3.0" })).status, 200);
+      assert.equal(await dismissedVersion(alice), "1.3.0");
+      assert.deepEqual((await getWhatsNew(alice, cell.fetchCell)).releases, []);
+      assert.equal(await dismissedVersion(bob), null);
+
+      // A tab that still shows 1.2.0 posts late.
+      assert.equal((await dismissWhatsNew(alice, { version: "1.2.0" })).status, 200);
+      assert.equal(await dismissedVersion(alice), "1.3.0");
+      // 1.10.0 is newer than 1.3.0 by number, though older by text.
+      assert.equal((await dismissWhatsNew(alice, { version: "1.10.0" })).status, 200);
+      assert.equal(await dismissedVersion(alice), "1.10.0");
+
+      // Tabs that post together leave the highest, in whatever order the database sees them.
+      await Promise.all(
+        ["1.4.0", "1.12.0", "1.5.0", "1.11.0"].map((version) => dismissWhatsNew(bob, { version }))
+      );
+      assert.equal(await dismissedVersion(bob), "1.12.0");
+    });
+
+    it("refuses a dismissal that is not a release version or has no CSRF proof, and stores nothing", async () => {
+      const alice = await owner();
+      for (const body of [
+        { version: "v1.3.0" },
+        { version: "1.3" },
+        { version: "1.3.0", extra: 1 },
+      ]) {
+        assert.equal((await dismissWhatsNew(alice, body)).status, 400, JSON.stringify(body));
+      }
+      const withoutProof = new Request("https://app.example.test/api/exomem/cloud/home/whats-new", {
+        method: "POST",
+        headers: {
+          cookie: `exomem_session=${alice.cookie}; exomem_csrf=${alice.csrf}`,
+          origin: "https://app.example.test",
+          host: "app.example.test",
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ version: "1.3.0" }),
+      });
+      assert.equal((await handleCloudHomeWhatsNewRequest(withoutProof, { env: ENV })).status, 403);
+      assert.equal(await dismissedVersion(alice), null);
     });
 
     it("keeps the first-party client out of client slots and out of browser authorization", async () => {
@@ -1191,6 +1404,157 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
         { env: { ...ENV, EXOMEM_CLOUD_HOME_CHANNEL_ENABLED: undefined } }
       );
       assert.equal(response.status, 404);
+      const notes = await handleCloudHomeWhatsNewRequest(
+        browserRequest(alice, "GET", "/api/exomem/cloud/home/whats-new"),
+        { env: { ...ENV, EXOMEM_CLOUD_HOME_CHANNEL_ENABLED: undefined } }
+      );
+      assert.equal(notes.status, 404);
+    });
+
+    it("reads one import's filing on the session's own cell; an older cell's refusal offers the assistant prompt", async () => {
+      const alice = await owner();
+      const importId = randomUUID();
+      // The settled record as Home passes it on; the cell's reply adds the agents' text.
+      const shown = {
+        state: "done",
+        as_of: "2026-11-25T10:00:00Z",
+        progress: {
+          total: 40,
+          filed: 37,
+          skipped_duplicates: 1,
+          failed: 0,
+          left_out: 2,
+          remaining: 0,
+        },
+        left_out: {
+          by_reason: { ineligible: 2 },
+          items: [
+            { path: "Takeout/setup.exe", code: "ineligible" },
+            { path: "Takeout/tool.dmg", code: "ineligible" },
+          ],
+          truncated: false,
+        },
+        stop: null,
+        needs: [],
+        rate: null,
+      };
+      const record = {
+        ...shown,
+        person: [{ need: "review_residual", text: "2 files stay staged in _Imports/…" }],
+      };
+      const filing = (cell: ReturnType<typeof fakeCell>, id: string = importId) =>
+        handleCloudHomeFilingRequest(
+          browserRequest(alice, "GET", `/api/exomem/cloud/home/filing/${id}`),
+          id,
+          { fetchCell: cell.fetchCell, env: ENV }
+        );
+
+      const current = fakeCell(() => record);
+      const live = await filing(current);
+      assert.equal(live.status, 200);
+      assert.deepEqual(await json(live), { state: "live", filing: shown });
+      // A cell serves only its public tools: the read goes through its read door.
+      assert.equal(current.calls[0]!.tool, "inspect_memory");
+      assert.deepEqual(current.calls[0]!.arguments, {
+        operation: "imports.status",
+        arguments: { path: `_Imports/${importId}`, view: "filing" },
+      });
+      assert.equal(current.calls[0]!.routedTenantId, alice.tenantId);
+
+      // A cell from before the doors refuses the tool; a later one without the filer refuses
+      // the view. Both offer the assistant prompt.
+      const beforeDoors = fakeCell(
+        (call) =>
+          new Response(
+            JSON.stringify({
+              jsonrpc: "2.0",
+              id: JSON.parse(call.rawBody).id,
+              result: { isError: true, content: [{ type: "text", text: "Unknown tool" }] },
+            }),
+            { headers: { "content-type": "application/json" } }
+          )
+      );
+      assert.deepEqual(await json(await filing(beforeDoors)), { state: "not_offered" });
+      const withoutFiler = fakeCell(() => ({
+        error: { code: "IMPORT_REQUEST_INVALID", message: "unknown status view" },
+      }));
+      assert.deepEqual(await json(await filing(withoutFiler)), { state: "not_offered" });
+
+      // A refusal of the arguments still offers the prompt, but a contract break must show in
+      // the log: one line with the code alone.
+      const argumentLog: unknown[] = [];
+      const argumentWarn = mock.method(console, "warn", (line: unknown) => argumentLog.push(line));
+      try {
+        const refusesArguments = fakeCell(() => ({
+          error: { code: "INVALID_ARGUMENT", message: "view must be one of summary, full" },
+        }));
+        assert.deepEqual(await json(await filing(refusesArguments)), { state: "not_offered" });
+      } finally {
+        argumentWarn.mock.restore();
+      }
+      assert.deepEqual(argumentLog, [
+        {
+          event: "exomem_cloud_home_call_unavailable",
+          tool: "inspect_memory",
+          reason: "NOT_OFFERED",
+          detail: "INVALID_ARGUMENT",
+        },
+      ]);
+
+      // A record of another shape comes from a cell that files by itself: unreadable, not older.
+      // Its log line names the failure only, never a path or label from the record.
+      const warnings: unknown[] = [];
+      const warn = mock.method(console, "warn", (line: unknown) => warnings.push(line));
+      try {
+        const drifted = fakeCell(() => ({ ...record, progress: { filed: "Takeout/setup.exe" } }));
+        assert.deepEqual(await json(await filing(drifted)), {
+          state: "unavailable",
+          reason: "FILING_UNREADABLE",
+        });
+      } finally {
+        warn.mock.restore();
+      }
+      assert.equal(warnings.length, 1);
+      assert.ok(!JSON.stringify(warnings).includes("Takeout"));
+
+      // Only an import ID becomes a stage path; nothing else reaches the cell.
+      const probe = fakeCell(() => record);
+      assert.equal((await filing(probe, "../_Schema")).status, 400);
+      assert.equal(probe.calls.length, 0);
+    });
+
+    it("wakes an import's filer under the session's login with a checked request, and passes on its record", async () => {
+      const alice = await owner();
+      const importId = randomUUID();
+      const record = {
+        state: "working",
+        as_of: "2026-11-25T10:00:00Z",
+        progress: null,
+        left_out: null,
+        stop: null,
+        needs: [],
+        rate: null,
+      };
+      const cell = fakeCell(() => record);
+      const wake = (request: Request) =>
+        handleCloudHomeFilingRequest(request, importId, { fetchCell: cell.fetchCell, env: ENV });
+      const path = `/api/exomem/cloud/home/filing/${importId}`;
+
+      const woken = await wake(browserRequest(alice, "POST", path, {}));
+      assert.equal(woken.status, 200);
+      assert.deepEqual(await json(woken), { state: "live", filing: record });
+      assert.equal(cell.calls[0]!.tool, "manage_memory");
+      assert.deepEqual(cell.calls[0]!.arguments, {
+        operation: "imports.file",
+        arguments: { path: `_Imports/${importId}`, wait: false },
+      });
+      assert.equal(cell.calls[0]!.routedTenantId, alice.tenantId);
+
+      // A wake without the page's CSRF token never reaches the cell.
+      const forged = browserRequest(alice, "POST", path, {});
+      forged.headers.delete("x-exomem-csrf");
+      assert.equal((await wake(forged)).status, 403);
+      assert.equal(cell.calls.length, 1);
     });
   });
 
@@ -1913,6 +2277,55 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
   });
 
   describe("storage", () => {
+    it("reports custody and retained-copy evidence without changing cell availability", async () => {
+      const alice = await owner();
+      const before = await getOwnerCloudHomeStatus(alice.tenantId);
+      assert.equal(before.custody.observation, null);
+      const observation = {
+        volume: "legacy-shared-key",
+        scratch: "configured",
+        node_swap: "unknown",
+      };
+      await pool.query(
+        "UPDATE exomem_cloud_cells SET custody_observation=$2::jsonb,content_keys_retired_at='2026-10-20T03:00:00Z' WHERE cell_id=$1",
+        [alice.cellId, JSON.stringify(observation)]
+      );
+      const after = await getOwnerCloudHomeStatus(alice.tenantId);
+      assert.deepEqual(after.status, before.status);
+      assert.deepEqual(after.custody.observation, observation);
+      assert.equal(after.custody.content_keys_retired_at, "2026-10-20T03:00:00.000Z");
+      assert.equal(after.custody.keys_expire_at, null);
+      assert.equal(after.custody.retention_sources, null);
+    });
+
+    it("reports a deleted cell's copies expired from the evidence cellctl recorded, not from the date alone", async () => {
+      const alice = await owner();
+      const sources = [
+        { kind: "cluster_datastore", source: "datastore-snapshots", retention_seconds: 2_678_400 },
+        { kind: "object_versions", source: "cell-data", retention_seconds: 2_678_400 },
+      ];
+      await pool.query(
+        "UPDATE exomem_cloud_cells SET last_live_key_destroyed_at='2026-10-01T00:00:00Z',key_retention_sources=$2::jsonb,keys_expire_at='2026-11-01T00:00:00Z',backup_absent_at='2026-10-20T00:00:00Z' WHERE cell_id=$1",
+        [alice.cellId, JSON.stringify(sources)]
+      );
+      const waiting = await getOwnerCloudHomeStatus(alice.tenantId);
+      assert.deepEqual(waiting.custody.copies, {
+        state: "pending",
+        expire_at: "2026-11-01T00:00:00.000Z",
+        may_remain_in: ["cluster_datastore"],
+      });
+      await pool.query(
+        "UPDATE exomem_cloud_cells SET node_snapshots_cleared_at='2026-10-02T00:00:00Z' WHERE cell_id=$1",
+        [alice.cellId]
+      );
+      const expired = await getOwnerCloudHomeStatus(alice.tenantId);
+      assert.deepEqual(expired.custody.copies, {
+        state: "expired",
+        expired_at: "2026-11-01T00:00:00.000Z",
+      });
+      assert.equal(expired.custody.node_snapshots_cleared_at, "2026-10-02T00:00:00.000Z");
+    });
+
     it("reports measured storage when cellctl has reported it, unknown before, and refuses an impossible report", async () => {
       const alice = await owner();
       assert.deepEqual((await getOwnerCloudHomeStatus(alice.tenantId)).storage, {
@@ -1936,6 +2349,64 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
         ),
         /exomem_cloud_cells_usage_check/
       );
+    });
+
+    it("reports the vault and media figures each against its own limit, unknown as unknown, and refuses a figure with no read time", async () => {
+      const alice = await owner();
+      await pool.query(
+        "UPDATE exomem_cloud_cells SET used_bytes = 5000000000, filesystem_bytes = 10737418240, usage_observed_at = '2026-10-12T03:00:00Z' WHERE cell_id = $1",
+        [alice.cellId]
+      );
+      // Every media column NULL: the cell has no media store and the storage reads as before.
+      assert.deepEqual((await getOwnerCloudHomeStatus(alice.tenantId)).storage, {
+        state: "known",
+        used_bytes: 5000000000,
+        filesystem_bytes: 10737418240,
+        observed_at: "2026-10-12T03:00:00.000Z",
+      });
+
+      await pool.query(
+        `UPDATE exomem_cloud_cells SET vault_used_bytes = 1288490189, media_used_bytes = 3500000000,
+           media_allowance_bytes = 100000000000, media_usage_observed_at = '2026-10-12T04:00:00Z'
+         WHERE cell_id = $1`,
+        [alice.cellId]
+      );
+      const known = (await getOwnerCloudHomeStatus(alice.tenantId)).storage;
+      assert.deepEqual(known.media, {
+        observed_at: "2026-10-12T04:00:00.000Z",
+        vault: { state: "known", used_bytes: 1288490189, limit_bytes: 10737418240 },
+        media: { state: "known", used_bytes: 3500000000, limit_bytes: 100000000000 },
+      });
+
+      // A figure cellctl could not read is unknown, never 0, while the other stays known.
+      await pool.query(
+        "UPDATE exomem_cloud_cells SET media_used_bytes = NULL, media_allowance_bytes = NULL WHERE cell_id = $1",
+        [alice.cellId]
+      );
+      const partial = (await getOwnerCloudHomeStatus(alice.tenantId)).storage.media;
+      assert.deepEqual(partial?.media, { state: "unknown" });
+      assert.equal(partial?.vault.state, "known");
+
+      await assert.rejects(
+        pool.query(
+          "UPDATE exomem_cloud_cells SET media_usage_observed_at = NULL WHERE cell_id = $1",
+          [alice.cellId]
+        ),
+        /exomem_cloud_cells_media_usage_check/
+      );
+      await assert.rejects(
+        pool.query("UPDATE exomem_cloud_cells SET media_used_bytes = -1 WHERE cell_id = $1", [
+          alice.cellId,
+        ]),
+        /exomem_cloud_cells_media_usage_bounds_check/
+      );
+      // cellctl turns the media store off by writing all four back to NULL.
+      await pool.query(
+        `UPDATE exomem_cloud_cells SET vault_used_bytes = NULL, media_used_bytes = NULL,
+           media_allowance_bytes = NULL, media_usage_observed_at = NULL WHERE cell_id = $1`,
+        [alice.cellId]
+      );
+      assert.equal((await getOwnerCloudHomeStatus(alice.tenantId)).storage.media, undefined);
     });
   });
 });

@@ -5,6 +5,7 @@ import { Pool, type PoolClient } from "pg";
 import { applyMigrations } from "../../../../scripts/migrate";
 import { POST as completeRoute } from "../../../app/api/exomem/oauth/authorize/complete/route";
 import { POST as declineRoute } from "../../../app/api/exomem/oauth/authorize/decline/route";
+import { POST as contextRoute } from "../../../app/api/exomem/apps/[id]/context/route";
 import { POST as disconnectRoute } from "../../../app/api/exomem/apps/[id]/disconnect/route";
 import { randomCloudCellId } from "../cloud-admission";
 import { findCloudOAuthAccessToken, recordCloudAppUse } from "../cloud-oauth";
@@ -12,13 +13,15 @@ import { loadConsentView } from "../consent-view";
 import { __setExomemSqlForTests, __setExomemTransactionForTests, type ExomemSql } from "../db";
 import { setOperationalEventSinkForTests } from "../observability";
 import { consumeDeclinedOAuthAuthorization } from "../oauth-consent";
+import { oauthClientContext } from "../oauth-client-identity";
 import { createOAuthContinuation, oauthConsentPath } from "../oauth-continuity";
 import {
   attachExistingOwnerAuthorizationAtomic,
   issueOAuthTokensFromCodeAtomic,
+  registerAdmittedCimdClient,
   rotateOAuthRefreshTokenAtomic,
 } from "../oauth-store";
-import { listOwnerApps } from "../owner-apps";
+import { disconnectOwnerApp, listOwnerApps, setOwnerAppContext } from "../owner-apps";
 import { digestSecret, generateExternalToken, tokenDigest } from "../security";
 import { ensureExomemPostgresTestExtensions } from "./postgres-test-extensions";
 
@@ -136,6 +139,27 @@ async function newCimdClient(platform: "claude" | "openai" = "claude"): Promise<
   return { clientId, redirectUri };
 }
 
+// A self-registered client on a host with no allowlisted platform, as any
+// unlisted host registers while the generic lane is open.
+async function newUnlistedCimdClient(): Promise<Client> {
+  const clientId = `https://unlisted-${randomUUID()}.example.test/client.json`;
+  const host = new URL(clientId).hostname;
+  const redirectUri = `https://${host}/callback`;
+  await pool!.query("UPDATE exomem_oauth_generic_client_lane SET enabled = true");
+  await pool!.query(
+    `INSERT INTO exomem_oauth_clients (
+       client_id, admission_mode, enabled, redirect_uris, redirect_uris_digest,
+       metadata_document_digest, metadata_fetched_at, metadata_ttl_seconds, metadata_expires_at,
+       cimd_host, client_platform, oauth_client_config_sha256
+     ) VALUES (
+       $1, 'cimd', true, $2::jsonb, digest(convert_to($2::jsonb::text, 'utf8'), 'sha256'),
+       $3, now(), 3600, now() + interval '1 hour', $4, NULL, NULL
+     )`,
+    [clientId, JSON.stringify([redirectUri]), randomBytes(32), host]
+  );
+  return { clientId, redirectUri };
+}
+
 type Authorization = { transaction: string; formNonce: string; state: string; challenge: string };
 
 // What /authorize does when an app opens the consent page in a browser.
@@ -181,7 +205,6 @@ async function connect(owner: Owner, client: Client): Promise<Connection> {
     resource: CLOUD_RESOURCE,
     pkceChallenge: authorization.challenge,
     refreshDigest,
-    refreshExpiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
     accessDigest,
     accessExpiresAt: new Date(Date.now() + 60 * 60 * 1000),
   });
@@ -224,6 +247,25 @@ function disconnectRequest(
       "x-exomem-csrf": owner.csrfToken,
       cookie: `exomem_session=${owner.sessionToken}; exomem_csrf=${owner.csrfToken}`,
     },
+  });
+  return [request, { params: Promise.resolve({ id: appId }) }];
+}
+
+function contextRequest(
+  owner: Owner,
+  appId: string,
+  body: Record<string, unknown>
+): [Request, { params: Promise<{ id: string }> }] {
+  const request = new Request(`${ORIGIN}/api/exomem/apps/${appId}/context`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      origin: ORIGIN,
+      host: new URL(ORIGIN).host,
+      "x-exomem-csrf": owner.csrfToken,
+      cookie: `exomem_session=${owner.sessionToken}; exomem_csrf=${owner.csrfToken}`,
+    },
+    body: JSON.stringify(body),
   });
   return [request, { params: Promise.resolve({ id: appId }) }];
 }
@@ -437,7 +479,7 @@ describe(
           "the grant is neither revoked nor re-issued"
         );
         assert.deepEqual(await grantsAndCodesFor(client), { grants: 1, codes: 1 });
-        assert.ok(await findCloudOAuthAccessToken(existing.accessDigest, CLOUD_RESOURCE));
+        assert.ok(await findCloudOAuthAccessToken(existing.accessDigest, [CLOUD_RESOURCE]));
         // A Connect on the same request afterwards mints nothing.
         assert.equal(
           await attachExistingOwnerAuthorizationAtomic({
@@ -500,7 +542,6 @@ describe(
           resource: CLOUD_RESOURCE,
           pkceChallenge: authorization.challenge,
           refreshDigest: randomBytes(32),
-          refreshExpiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
           accessDigest: randomBytes(32),
           accessExpiresAt: new Date(Date.now() + 60 * 60 * 1000),
         });
@@ -530,7 +571,7 @@ describe(
         const disconnectedConnection = await connect(owner, disconnected);
         const keptConnection = await connect(owner, kept);
         assert.ok(
-          await findCloudOAuthAccessToken(disconnectedConnection.accessDigest, CLOUD_RESOURCE)
+          await findCloudOAuthAccessToken(disconnectedConnection.accessDigest, [CLOUD_RESOURCE])
         );
 
         const response = await disconnectRoute(
@@ -540,11 +581,11 @@ describe(
         assert.equal(response.status, 200);
         assert.deepEqual(await response.json(), { status: "disconnected" });
         assert.equal(
-          await findCloudOAuthAccessToken(disconnectedConnection.accessDigest, CLOUD_RESOURCE),
+          await findCloudOAuthAccessToken(disconnectedConnection.accessDigest, [CLOUD_RESOURCE]),
           null
         );
         assert.equal(await refresh(disconnected, disconnectedConnection), null);
-        assert.ok(await findCloudOAuthAccessToken(keptConnection.accessDigest, CLOUD_RESOURCE));
+        assert.ok(await findCloudOAuthAccessToken(keptConnection.accessDigest, [CLOUD_RESOURCE]));
         assert.ok(await refresh(kept, keptConnection));
         const listed = await listOwnerApps(owner);
         assert.deepEqual(
@@ -583,13 +624,197 @@ describe(
           [foreign.status, otherResource.status, unknownId.status, malformed.status],
           [404, 404, 404, 404]
         );
-        assert.ok(await findCloudOAuthAccessToken(otherConnection.accessDigest, CLOUD_RESOURCE));
+        assert.ok(await findCloudOAuthAccessToken(otherConnection.accessDigest, [CLOUD_RESOURCE]));
         assert.ok(await refresh(client, otherConnection));
         const untouched = await pool!.query(
           "SELECT revoked_at FROM exomem_oauth_grants WHERE id = $1",
           [elsewhere.rows[0]!.id]
         );
         assert.equal(untouched.rows[0]!.revoked_at, null);
+      });
+
+      it("lets the owner set an app's stored context, which the gateway then reads", async () => {
+        const owner = await newOwner();
+        const client = await newCimdClient();
+        const connection = await connect(owner, client);
+        const listed = await listOwnerApps(owner);
+        assert.equal(listed.apps[0]?.context, "conversation");
+
+        const response = await contextRoute(
+          ...contextRequest(owner, connection.grantId, { context: "coding" })
+        );
+        assert.equal(response.status, 200);
+        assert.deepEqual(await response.json(), { status: "updated" });
+        const relisted = await listOwnerApps(owner);
+        assert.equal(relisted.apps[0]?.context, "coding");
+        // The gateway's own lookup reads the stored context, not the redirects.
+        const authority = await findCloudOAuthAccessToken(
+          connection.accessDigest,
+          [CLOUD_RESOURCE]
+        );
+        assert.equal(authority?.client.clientContext, "coding");
+
+        // The stored choice sits on the grant, so a metadata re-registration
+        // of the shared client row never touches it. The fixture inserted the
+        // row directly; the re-registration path only rewrites rows its own
+        // auto-registration wrote.
+        await pool!.query("UPDATE exomem_oauth_clients SET auto_registered = true WHERE client_id = $1", [
+          client.clientId,
+        ]);
+        assert.ok(
+          await registerAdmittedCimdClient(client.clientId, {
+            fetchCimd: async () => ({
+              raw: JSON.stringify({
+                client_id: client.clientId,
+                redirect_uris: [client.redirectUri],
+                token_endpoint_auth_method: "none",
+              }),
+              document: {
+                client_id: client.clientId,
+                redirect_uris: [client.redirectUri],
+                token_endpoint_auth_method: "none" as const,
+              },
+            }),
+          })
+        );
+        assert.equal((await listOwnerApps(owner)).apps[0]?.context, "coding");
+      });
+
+      it("keeps one owner's context choice on that owner's grant, never the shared client", async () => {
+        const ownerA = await newOwner();
+        const ownerB = await newOwner();
+        const client = await newCimdClient();
+        const connectionA = await connect(ownerA, client);
+        const connectionB = await connect(ownerB, client);
+
+        const response = await contextRoute(
+          ...contextRequest(ownerA, connectionA.grantId, { context: "coding" })
+        );
+        assert.equal(response.status, 200);
+
+        // B's own grant, list and gateway context are all untouched by A's
+        // choice, because the choice lives on A's grant, not the shared row.
+        assert.equal((await listOwnerApps(ownerA)).apps[0]?.context, "coding");
+        assert.equal((await listOwnerApps(ownerB)).apps[0]?.context, "conversation");
+        const authorityB = await findCloudOAuthAccessToken(
+          connectionB.accessDigest,
+          [CLOUD_RESOURCE]
+        );
+        assert.equal(authorityB?.client.clientContext, "conversation");
+        const stored = await pool!.query(
+          "SELECT client_context FROM exomem_oauth_clients WHERE client_id = $1",
+          [client.clientId]
+        );
+        assert.equal(stored.rows[0]!.client_context, "conversation");
+      });
+
+      it("leaves the grant's authorization stamp and list order alone, and refuses a revoked grant", async () => {
+        const owner = await newOwner();
+        await connect(owner, await newCimdClient());
+        const second = await connect(owner, await newCimdClient());
+
+        const before = await listOwnerApps(owner);
+        const orderBefore = before.apps.map((app) => app.id);
+        const stampBefore = new Map(before.apps.map((app) => [app.id, app.lastAuthorizedAt]));
+
+        const response = await contextRoute(
+          ...contextRequest(owner, second.grantId, { context: "coding" })
+        );
+        assert.equal(response.status, 200);
+
+        // A preference change is not an authorization: the grant's stamp,
+        // which orders the list and feeds joinedSince and the retirement
+        // sweep, stays exactly as it was.
+        const after = await listOwnerApps(owner);
+        assert.deepEqual(
+          after.apps.map((app) => app.id),
+          orderBefore
+        );
+        for (const app of after.apps) {
+          assert.equal(app.lastAuthorizedAt, stampBefore.get(app.id));
+        }
+
+        // A disconnected app is no live grant; the same indistinguishable 404.
+        const disconnected = await disconnectRoute(
+          ...disconnectRequest(owner, second.grantId)
+        );
+        assert.equal(disconnected.status, 200);
+        const revoked = await contextRoute(
+          ...contextRequest(owner, second.grantId, { context: "conversation" })
+        );
+        assert.equal(revoked.status, 404);
+      });
+
+      it("refuses to stamp a context on a grant a disconnect revoked mid-write", async () => {
+        const owner = await newOwner();
+        const client = await newCimdClient();
+        const connection = await connect(owner, client);
+
+        // A disconnect commits on a second connection in the window between
+        // the owner-app read and the write's UPDATE, which the tag names.
+        __setExomemTransactionForTests((callback) =>
+          interactiveTransaction((tx) =>
+            callback(async (strings, ...values) => {
+              if (strings.join("").includes("exomem:set-owner-app-context")) {
+                assert.ok(
+                  await disconnectOwnerApp({
+                    userId: owner.userId,
+                    tenantId: owner.tenantId,
+                    appId: connection.grantId,
+                  })
+                );
+              }
+              return tx(strings, ...values);
+            })
+          )
+        );
+        try {
+          const changed = await setOwnerAppContext({
+            userId: owner.userId,
+            tenantId: owner.tenantId,
+            appId: connection.grantId,
+            context: "coding",
+          });
+          assert.equal(changed, false);
+        } finally {
+          __setExomemTransactionForTests(interactiveTransaction);
+        }
+
+        const stored = await pool!.query(
+          "SELECT revoked_at, client_context_override FROM exomem_oauth_grants WHERE id = $1",
+          [connection.grantId]
+        );
+        assert.ok(stored.rows[0]!.revoked_at);
+        assert.equal(stored.rows[0]!.client_context_override, null);
+      });
+
+      it("answers 404 for a context change on an id the list cannot show", async () => {
+        const owner = await newOwner();
+        const otherOwner = await newOwner();
+        const client = await newCimdClient();
+        const otherConnection = await connect(otherOwner, client);
+
+        const foreign = await contextRoute(
+          ...contextRequest(owner, otherConnection.grantId, { context: "coding" })
+        );
+        const unknown = await contextRoute(
+          ...contextRequest(owner, randomUUID(), { context: "coding" })
+        );
+        const malformed = await contextRoute(
+          ...contextRequest(owner, "not-an-app-id", { context: "coding" })
+        );
+        const badContext = await contextRoute(
+          ...contextRequest(owner, otherConnection.grantId, { context: "agent" })
+        );
+        assert.equal(foreign.status, 404);
+        assert.equal(unknown.status, 404);
+        assert.equal(malformed.status, 404);
+        assert.notEqual(badContext.status, 200, "an invalid context never writes");
+        const stored = await pool!.query(
+          "SELECT client_context FROM exomem_oauth_clients WHERE client_id = $1",
+          [client.clientId]
+        );
+        assert.equal(stored.rows[0]!.client_context, "conversation");
       });
 
       it("shows when each app last reached its Exomem, and nothing before its first call", async () => {
@@ -668,11 +893,17 @@ describe(
           const clientId = `pinned-${randomUUID()}`;
           await pool!.query(
             `INSERT INTO exomem_oauth_clients (
-               client_id, admission_mode, enabled, redirect_uris, redirect_uris_digest, client_name
+               client_id, admission_mode, enabled, redirect_uris, redirect_uris_digest, client_name,
+               client_context
              ) VALUES (
-               $1, 'pinned', true, $2::jsonb, digest(convert_to($2::jsonb::text, 'utf8'), 'sha256'), $3
+               $1, 'pinned', true, $2::jsonb, digest(convert_to($2::jsonb::text, 'utf8'), 'sha256'), $3, $4
              )`,
-            [clientId, JSON.stringify([input.redirectUri]), input.clientName ?? null]
+            [
+              clientId,
+              JSON.stringify([input.redirectUri]),
+              input.clientName ?? null,
+              oauthClientContext([input.redirectUri]),
+            ]
           );
           return { clientId, redirectUri: input.redirectUri };
         }
@@ -781,7 +1012,7 @@ describe(
 
           assert.deepEqual(apps, []);
           assert.equal(response.status, 404);
-          assert.ok(await findCloudOAuthAccessToken(homeConnection.accessDigest, CLOUD_RESOURCE));
+          assert.ok(await findCloudOAuthAccessToken(homeConnection.accessDigest, [CLOUD_RESOURCE]));
         });
 
         // The release before this one shares these store statements. They admit
@@ -853,7 +1084,6 @@ describe(
             resource: CLOUD_RESOURCE,
             pkceChallenge: challenge,
             refreshDigest: randomBytes(32),
-            refreshExpiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
             accessDigest: randomBytes(32),
             accessExpiresAt: new Date(Date.now() + 15 * 60 * 1000),
           });
@@ -894,7 +1124,29 @@ describe(
             platform: "openai",
             loopback: false,
             redirectHost: new URL(impostor.redirectUri).hostname,
+            // An allowlisted platform already vouches for this client; the
+            // verified-host line is reserved for unlisted lane-admitted hosts.
+            vouchedHost: null,
           });
+
+          // On an unlisted host the vouching host is the only verified signal.
+          const unlisted = await newUnlistedCimdClient();
+          try {
+            const unlistedRequest = await startAuthorization(unlisted);
+            const unlistedView = await loadConsentView({
+              confirmation: confirmationOf(unlistedRequest.transaction),
+              transactionCookie: unlistedRequest.transaction,
+              formNonceCookie: unlistedRequest.formNonce,
+              sessionCookie: undefined,
+            });
+            assert.notEqual(unlistedView.step, "expired");
+            assert.equal(
+              (unlistedView as Exclude<typeof unlistedView, { step: "expired" }>).app.vouchedHost,
+              new URL(unlisted.clientId).hostname
+            );
+          } finally {
+            await pool!.query("UPDATE exomem_oauth_generic_client_lane SET enabled = false");
+          }
         });
       });
     });

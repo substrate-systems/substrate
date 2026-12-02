@@ -28,9 +28,9 @@ test("an unavailable session read keeps a neutral entry link usable", async ({ p
     route.fulfill({ status: 503, contentType: "application/json", body: "{}" })
   );
   await page.goto("/exomem");
-  const entry = page.getByRole("link", { name: "Open Exomem", exact: true });
+  const entry = page.getByRole("link", { name: "Open Evermatter", exact: true });
   await expect(entry).toHaveAttribute("href", "/exomem/sign-in");
-  await expect(page.getByRole("link", { name: "Open Exomem →" }).first()).toBeVisible();
+  await expect(page.getByRole("link", { name: "Open Evermatter →" }).first()).toBeVisible();
   await expect(page.getByRole("link", { name: "Sign in", exact: true })).toHaveCount(0);
   await entry.click();
   await expect(page).toHaveURL(/\/exomem\/sign-in$/);
@@ -46,6 +46,28 @@ test("in-page links reach their sections", async ({ page }) => {
   for (const id of new Set(targets)) {
     await expect(page.locator(`[id="${id}"]`)).toHaveCount(1);
   }
+});
+
+test("How it works and its old deep link reach the same section", async ({ page }) => {
+  await page.goto("/exomem");
+  const section = page.getByRole("heading", { name: "Built to change without forgetting." });
+  const links = page.getByRole("link", { name: "How it works", exact: true });
+  for (const link of await links.all()) {
+    await expect(link).toHaveAttribute("href", "#how-it-works");
+  }
+  await links.first().click();
+  await expect(page).toHaveURL(/#how-it-works$/);
+  await expect(section).toBeInViewport();
+
+  await page.goto("/exomem?from=old-link#lp-true");
+  await expect(section).toBeInViewport();
+});
+
+test("the company byline leads to the company site", async ({ page }) => {
+  await page.goto("/exomem");
+  await expect(
+    page.getByRole("link", { name: "by Substrate Systems", includeHidden: true })
+  ).toHaveAttribute("href", "https://substratesystems.io/");
 });
 
 test("the proof shows the measured recall", async ({ page }) => {

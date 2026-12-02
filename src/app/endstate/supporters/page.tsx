@@ -4,7 +4,7 @@ import { SupportTiers } from "./SupportTiers";
 
 // Single source of truth: SUPPORTERS.md in the open-source engine repo. This page
 // renders the same list, so names live in one place and show in both (repo + site).
-const SUPPORTERS_MD_URL = "https://raw.githubusercontent.com/Artexis10/endstate/main/SUPPORTERS.md";
+const SUPPORTERS_MD_URL = "https://raw.githubusercontent.com/substrate-systems/endstate/main/SUPPORTERS.md";
 
 // Extract the "## Supporters" section's list items (one supporter per `- ` line).
 function parseSupporters(md: string): string[] {
@@ -244,7 +244,7 @@ export default async function SupportersPage() {
             >
               Listing is opt-in. The same list lives in{" "}
               <a
-                href="https://github.com/Artexis10/endstate/blob/main/SUPPORTERS.md"
+                href="https://github.com/substrate-systems/endstate/blob/main/SUPPORTERS.md"
                 target="_blank"
                 rel="noopener noreferrer"
                 style={{

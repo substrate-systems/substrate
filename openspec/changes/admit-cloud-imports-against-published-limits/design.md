@@ -23,7 +23,7 @@ Current state, read from source on 2026-10-26:
 **Non-Goals:**
 
 - Plan-storage entitlement enforcement and the paid-storage baseline. The operator deferred both on 2026-10-26. The consequence is in the risks below.
-- Adopted counts in C5.
+- Filed counts. The cell's filing view reports them.
 - Path and name limits. The cell keeps enforcing them, and Home does not preflight them.
 - A refusal for a vault that is merely nearly full. A stale reading of `used_bytes` must not refuse an import that the cell can hold.
 
@@ -136,13 +136,11 @@ With no published limits, Home says "limits not published; the cell checks durin
 
 Home's wait for `key_ready` has no bound of its own. It follows the import's observed state, and it keeps polling at least as long as `import_growth_deadline_seconds`, which it reads from the limits. The CLI waits 7200 seconds per state, so the 60-minute default growth deadline expires first.
 
-### D9. Staged and adopted counts
+### D9. Staged counts
 
 Cellctl records `staged_files` and `staged_bytes` from a valid successful Job report before cleanup deletes its Pods. This immutable pair records a successful staging observation and survives cleanup retries. A later cancellation, failure or expiry can retain that historical observation in the row. Terminal publication still waits for every phase Job and Pod to disappear.
 
-Import replies expose the pair only when the import is `done` with no pending cancellation or discard. Otherwise both fields are null. Home shows recorded counts instead of the declared counts. An import without them shows "not recorded". Missing or malformed reports remain unknown and do not block cleanup.
-
-Filing happens later, after C5 reports `done`, so the Job cannot supply the adopted count. Home calls `adoption_studio(action="status", path="_Imports/<import id>")` through the existing owner channel. The scoped status returns `adopted_files`, counted by distinct original path across successful outcomes in all matching runs. Repeated and overlapping runs count each original once. Compact rows still carry `source_root` for grouping; Home never sums their totals. An incomplete status, or an older cell without the aggregate, leaves the adopted count unknown. This stays in P7.
+Import replies expose the pair only when the import is `done` with no pending cancellation or discard. Otherwise both fields are null. Home shows the recorded staged bytes instead of the declared size. An import without them shows "not recorded". Missing or malformed reports remain unknown and do not block cleanup.
 
 ### D10. C4 and C6
 

@@ -2,29 +2,23 @@
 
 import { Button } from "@/components/exomem/Button";
 import { Notice } from "@/components/exomem/Notice";
-import { Switch } from "@/components/exomem/Switch";
 import type { ImportForecast } from "@/lib/exomem-hosted/cloud-import-browser";
 import type { ImportProgress } from "@/lib/exomem-hosted/cloud-import-browser-upload";
-import {
-  GITIGNORE_MAX_BYTES,
-  type ImportSelection,
-  type IncludeChoices,
-  type SelectionTotals,
-} from "@/lib/exomem-hosted/cloud-import-selection";
+import type { SelectionTotals } from "@/lib/exomem-hosted/cloud-import-selection";
 import {
   IMPORT_GIB,
   type calculateImportAdmission,
   type ImportStorage,
 } from "@/lib/exomem/cloud-import-contract";
 import type { HomeStorage } from "./home-api";
-import { ago, byteSize, count } from "./home-format";
+import { ago, byteSize, count, filesWord } from "./home-format";
 import styles from "./home.module.css";
 import dialog from "./home-storage.module.css";
 
 export type BrowserRoom = { quota: number; usage: number } | null;
 
 function totals({ files, bytes }: SelectionTotals): string {
-  return `${count(files)} file${files === 1 ? "" : "s"} · ${byteSize(bytes)}`;
+  return `${filesWord(files)} · ${byteSize(bytes)}`;
 }
 
 /** Free bytes in the vault from the last disk reading, or null when none is known. */
@@ -41,60 +35,6 @@ export function browserFree(room: BrowserRoom): number | null {
   return room ? Math.max(0, room.quota - room.usage) : null;
 }
 
-/** What the selection leaves out and why, each with a way to bring it back in. */
-export function ImportExclusions({
-  hiddenFiles,
-  gitignoredFiles,
-  selection,
-  include,
-  onInclude,
-}: {
-  /** Whether the folder holds any hidden or .gitignore-matched items at all. */
-  hiddenFiles: boolean;
-  gitignoredFiles: boolean;
-  selection: ImportSelection;
-  include: IncludeChoices;
-  onInclude: (next: IncludeChoices) => void;
-}) {
-  const skipped = selection.skippedRules;
-  if (!hiddenFiles && !gitignoredFiles && skipped === 0) return null;
-  return (
-    <>
-      {hiddenFiles && (
-        <Switch
-          label="Include hidden items"
-          description={
-            include.hidden
-              ? "Names that start with a dot are included."
-              : `Left out, because their names start with a dot: ${totals(selection.excluded.hidden)}.`
-          }
-          checked={include.hidden}
-          onChange={(hidden) => onInclude({ ...include, hidden })}
-        />
-      )}
-      {gitignoredFiles && (
-        <Switch
-          label="Include items the folder’s .gitignore excludes"
-          description={
-            include.gitignored
-              ? "Items its .gitignore files exclude are included."
-              : `Left out by the folder’s own .gitignore files: ${totals(selection.excluded.gitignored)}.`
-          }
-          checked={include.gitignored}
-          onChange={(gitignored) => onInclude({ ...include, gitignored })}
-        />
-      )}
-      {skipped > 0 && (
-        <p className={dialog.text}>
-          {skipped === 1 ? "One .gitignore file is" : `${count(skipped)} .gitignore files are`}{" "}
-          larger than {byteSize(GITIGNORE_MAX_BYTES)}, so {skipped === 1 ? "its" : "their"} rules
-          are not applied.
-        </p>
-      )}
-    </>
-  );
-}
-
 /** The selection beside every limit Home can measure before the upload starts. */
 export function ImportLimits({
   forecast,
@@ -108,7 +48,9 @@ export function ImportLimits({
   onDiscardOthers,
 }: {
   forecast: ImportForecast;
-  admission: ReturnType<typeof calculateImportAdmission>;
+  /** The published limits applied to this selection; null when the cell published none. */
+  admission: ReturnType<typeof calculateImportAdmission> | null;
+  /** The import route's own vault reading, which wins over Home's when it has one. */
   importStorage: ImportStorage | null;
   room: BrowserRoom;
   /** Kept copies outside this account's folder; null when they could not be read. */
@@ -132,16 +74,19 @@ export function ImportLimits({
         }
       : storage;
   const vault = vaultFree(vaultReading, reserve);
+  const grows =
+    admission !== null &&
+    !admission.refusal &&
+    admission.required_storage_gib * IMPORT_GIB > admission.current_storage_bytes;
   return (
     <>
       <dl className={dialog.totals}>
         {admission && (
           <>
             <div>
-              <dt>Archive members</dt>
+              <dt>Archive entries</dt>
               <dd>
-                {count(forecast.members)} of {count(admission.limits.max_members)} (files and
-                folders)
+                {count(forecast.members)} of {count(admission.limits.max_members)}
               </dd>
             </div>
             <div>
@@ -184,23 +129,23 @@ export function ImportLimits({
         )}
       </dl>
       {!admission && (
-        <p className={dialog.text}>Limits not published; the cell checks during import.</p>
+        <p className={dialog.text}>
+          Limits not published; Evermatter checks them during the upload.
+        </p>
       )}
       {admission?.refusal && (
         <Notice attention>
           {admission.refusal.code === "IMPORT_TOO_MANY_FILES"
-            ? "This folder has more members than the published maximum. Choose a smaller folder."
-            : "This import cannot fit within the published storage cap. Choose a smaller folder."}
+            ? "This selection has more files than this vault accepts in one upload. Choose fewer files."
+            : "This selection cannot fit within this vault’s storage limit. Choose fewer files."}
         </Notice>
       )}
-      {admission &&
-        !admission.refusal &&
-        admission.required_storage_gib * IMPORT_GIB > admission.current_storage_bytes && (
-          <p className={dialog.text}>
-            Your vault’s storage grows to about{" "}
-            {byteSize(admission.required_storage_gib * IMPORT_GIB)} before encryption starts.
-          </p>
-        )}
+      {grows && (
+        <p className={dialog.text}>
+          Your vault’s storage grows to about{" "}
+          {byteSize(admission.required_storage_gib * IMPORT_GIB)} before encryption starts.
+        </p>
+      )}
       {others !== null && others.files > 0 && (
         <>
           <p className={dialog.text}>
@@ -217,23 +162,23 @@ export function ImportLimits({
         <Notice attention>
           The encrypted copy needs {byteSize(forecast.ciphertextBytes)}, and this browser can store{" "}
           {byteSize(browser)} more for this site. Free space on this device, or use a browser with
-          more room, then choose the folder again.
+          more room, then choose the files again.
         </Notice>
       )}
       {vault !== null && vault.bytes < forecast.plaintextBytes && (
         <Notice>
           Your vault had {byteSize(vault.bytes)} free
           {admission ? ` after the ${byteSize(reserve)} reserve` : ""} when it was measured{" "}
-          {ago(vault.observedAt, now)}, and this folder adds {byteSize(forecast.plaintextBytes)}.
-          Exomem may stop the import while it stages the files. Add storage first, or choose a
-          smaller folder.
+          {ago(vault.observedAt, now)}, and this selection adds {byteSize(forecast.plaintextBytes)}.
+          Evermatter may stop the import while it stages the files. Add storage first, or choose
+          fewer files.
         </Notice>
       )}
     </>
   );
 }
 
-function Meter({ value, total, label }: { value: number; total: number; label: string }) {
+export function Meter({ value, total, label }: { value: number; total: number; label: string }) {
   const fraction = total > 0 ? Math.min(1, value / total) : 0;
   return (
     <div
@@ -344,12 +289,11 @@ export function ImportReference({ importId, code }: { importId: string; code?: s
 /** A staged import beside the vault reading: filing copies it, so it then counts twice. */
 export function StagedImportStorage({
   stagedBytes,
-  stagedFiles,
   storage,
   now,
 }: {
+  /** The bytes the import Job reported staging; null when it recorded none. */
   stagedBytes: number | null;
-  stagedFiles: number | null;
   storage: HomeStorage | null;
   now: number;
 }) {
@@ -358,11 +302,7 @@ export function StagedImportStorage({
       <dl className={dialog.totals}>
         <div>
           <dt>Staged originals</dt>
-          <dd>
-            {stagedFiles === null || stagedBytes === null
-              ? "not recorded"
-              : totals({ files: stagedFiles, bytes: stagedBytes })}
-          </dd>
+          <dd>{stagedBytes === null ? "not recorded" : byteSize(stagedBytes)}</dd>
         </div>
         <div>
           <dt>Your vault</dt>

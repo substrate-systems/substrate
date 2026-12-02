@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
+import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { connect } from "node:net";
 import { after, before, describe, it } from "node:test";
@@ -53,10 +54,12 @@ describe("standalone Exomem gateway adapter", () => {
     );
   });
 
-  it("serves only probes and the Cloud MCP resource with private no-store responses", async () => {
+  it("serves probes and the Cloud MCP resource with private no-store responses", async () => {
     const server = createGatewayServer({
       handleCloudMcp: async () =>
         new Response("streamed", { headers: { "mcp-session-id": "session" } }),
+      handleCloudUpload: async () => new Response("held", { status: 201 }),
+      handleCloudDownload: async () => new Response("original", { status: 200 }),
     });
     const baseUrl = await listen(server);
     try {
@@ -71,6 +74,37 @@ describe("standalone Exomem gateway adapter", () => {
       assert.equal(response.headers.get("cache-control"), "private, no-store, max-age=0");
       assert.equal(response.headers.get("x-vercel-enable-rewrite-caching"), "0");
       assert.equal((await fetch(`${baseUrl}/api/exomem/admin`)).status, 404);
+      const upload = await fetch(`${baseUrl}/upload`, { method: "POST" });
+      assert.equal(upload.status, 201);
+      assert.equal(upload.headers.get("cache-control"), "private, no-store, max-age=0");
+      assert.equal((await fetch(`${baseUrl}/upload`)).status, 404);
+      assert.equal(await (await fetch(`${baseUrl}/download?path=a`)).text(), "original");
+      assert.equal((await fetch(`${baseUrl}/download`, { method: "POST" })).status, 404);
+    } finally {
+      server.close();
+      await once(server, "close");
+    }
+  });
+
+  it("serves the Evermatter icon at /favicon.ico so clients do not fall back to the parent domain's", async () => {
+    const server = createGatewayServer();
+    const baseUrl = await listen(server);
+    try {
+      const response = await fetch(`${baseUrl}/favicon.ico`);
+      assert.equal(response.status, 200);
+      assert.equal(response.headers.get("content-type"), "image/x-icon");
+      const brandKit = readFileSync(
+        new URL("../../../public/evermatter/icons/favicon.ico", import.meta.url)
+      );
+      assert.deepEqual(
+        Buffer.from(await response.arrayBuffer()),
+        brandKit,
+        "the brand-kit favicon"
+      );
+      const head = await fetch(`${baseUrl}/favicon.ico`, { method: "HEAD" });
+      assert.equal(head.status, 200);
+      assert.equal(await head.text(), "");
+      assert.equal((await fetch(`${baseUrl}/favicon.ico`, { method: "POST" })).status, 404);
     } finally {
       server.close();
       await once(server, "close");
@@ -117,6 +151,71 @@ describe("standalone Exomem gateway adapter", () => {
     }
   });
 
+  it("does not count a held request against the server's in-flight cap (D5)", async () => {
+    let releaseHeld: (() => void) | undefined;
+    const cellReturned = new Promise<void>((resolve) => (releaseHeld = resolve));
+    let calls = 0;
+    const server = createGatewayServer({
+      maxInflight: 1,
+      handleCloudMcp: async (_request, dependencies) => {
+        calls += 1;
+        if (calls > 1) return new Response("other tenant");
+        // The cloud handler's hold: give the slot back while the cell restarts.
+        dependencies?.serverSlot?.release();
+        await cellReturned;
+        return new Response(dependencies?.serverSlot?.take() ? "held" : "no slot");
+      },
+    });
+    const baseUrl = await listen(server);
+    try {
+      const held = fetch(`${baseUrl}/mcp`, { method: "POST" });
+      await waitFor(() => calls === 1, "the held request");
+      const other = await fetch(`${baseUrl}/mcp`, { method: "POST" });
+      assert.equal(other.status, 200);
+      assert.equal(await other.text(), "other tenant");
+      releaseHeld?.();
+      assert.equal(await (await held).text(), "held");
+    } finally {
+      server.closeAllConnections();
+      server.close();
+      await once(server, "close");
+    }
+  });
+
+  it("frees the inflight slot of a download abandoned while the cell is slow", async () => {
+    let release: () => void = () => undefined;
+    const slow = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let calls = 0;
+    const server = createGatewayServer({
+      maxInflight: 1,
+      handleCloudDownload: async () => {
+        calls += 1;
+        if (calls === 1) await slow;
+        return new Response("original");
+      },
+    });
+    const baseUrl = await listen(server);
+    const socket = await connectedSocket(Number(new URL(baseUrl).port));
+    try {
+      socket.write("GET /download HTTP/1.1\r\nHost: gateway\r\n\r\n");
+      await waitFor(() => calls === 1, "the handler to start");
+      socket.destroy();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      release();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      const next = await fetch(`${baseUrl}/download`);
+      assert.equal(next.status, 200);
+      assert.equal(await next.text(), "original");
+    } finally {
+      release();
+      server.closeAllConnections();
+      server.close();
+      await once(server, "close");
+    }
+  });
+
   it("returns readiness failure during drain and closes an active stream at the deadline", async () => {
     const server = createGatewayServer({
       handleCloudMcp: async () =>
@@ -141,6 +240,11 @@ describe("standalone Exomem gateway adapter", () => {
     await draining;
     assert.ok(Date.now() - started < 500, "drain must not outlive its deadline");
     await assert.rejects(active.text());
+  });
+
+  it("gives a slow 100 MiB upload the full 900 s instead of Node's 300 s default", () => {
+    const server = createGatewayServer({ handleCloudMcp: async () => new Response("unreachable") });
+    assert.equal(server.requestTimeout, 900_000);
   });
 
   it("returns bounded bad-request output when a malformed Host reaches the adapter", async () => {

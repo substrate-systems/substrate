@@ -188,7 +188,6 @@ async function grantCode(fixture: Awaited<ReturnType<typeof reviewerFixture>>) {
     resource: CLOUD_RESOURCE,
     pkceChallenge: "challenge",
     refreshDigest: randomBytes(32),
-    refreshExpiresAt: new Date(Date.now() + 86_400_000),
     accessDigest: randomBytes(32),
     accessExpiresAt: new Date(Date.now() + 86_400_000),
   };
@@ -269,6 +268,60 @@ describe("Cloud reviewer PostgreSQL authority", { skip: !databaseUrl }, () => {
     );
   });
 
+  it("refuses a generic client a reviewer credential redemption even while its lane admits it", async () => {
+    // The lane admits an uncertified client to ask for consent, but a NULL
+    // platform must never pass the reviewer check: to it NULL reads as any
+    // provider. The session creation calls the shared admission rule with
+    // uncertified arms off, which this test pins.
+    const target = await sample();
+    const issued = await issueReviewer({
+      ...target,
+      provider: "openai",
+      usernameDigest: randomBytes(32),
+      passwordHash: "$argon2id$test",
+      fixtureVersion: "sample-v1",
+      fixturePayloadDigest: "a".repeat(64),
+      expiresAt: new Date(Date.now() + 3_600_000),
+      operatorPrincipalDigest: randomBytes(32),
+    });
+    assert.ok(issued);
+    const clientId = `generic-review-${randomUUID()}`;
+    const redirectUri = "https://review.example.test/callback";
+    const client = await pool.query(
+      "INSERT INTO exomem_oauth_clients (client_id, admission_mode, enabled, redirect_uris, redirect_uris_digest) VALUES ($1, 'generic', true, $2::jsonb, digest(convert_to($2::jsonb::text, 'utf8'), 'sha256')) RETURNING id",
+      [clientId, JSON.stringify([redirectUri])]
+    );
+    const transactionDigest = randomBytes(32);
+    await pool.query(
+      "INSERT INTO exomem_oauth_authorization_transactions (transaction_digest, client_id, redirect_uri, resource, requested_scopes, state_digest, state_envelope, form_nonce_digest, continuation_binding, pkce_challenge, expires_at) VALUES ($1, $2, $3, $4, ARRAY['exomem.read','exomem.write','offline_access'], $5, '{}'::jsonb, $6, $7, 'challenge', now() + interval '1 day')",
+      [
+        transactionDigest,
+        client.rows[0].id,
+        redirectUri,
+        CLOUD_RESOURCE,
+        randomBytes(32),
+        randomBytes(32),
+        randomBytes(32),
+      ]
+    );
+    await pool.query("UPDATE exomem_oauth_generic_client_lane SET enabled = true");
+    try {
+      assert.equal(
+        await createCloudReviewerOAuthSessionAtomic({
+          credentialId: issued.credentialId,
+          transactionDigest,
+          sessionDigest: randomBytes(32),
+          csrfDigest: randomBytes(32),
+          expiresAt: new Date(Date.now() + 86_400_000),
+        }),
+        null,
+        "an uncertified client must never redeem a reviewer credential"
+      );
+    } finally {
+      await pool.query("UPDATE exomem_oauth_generic_client_lane SET enabled = false");
+    }
+  });
+
   it("issues a bounded credential for an existing complimentary sample Cloud tenant without Hosted artifacts", async () => {
     const target = await sample();
     const issued = await issueReviewer({
@@ -330,12 +383,12 @@ describe("Cloud reviewer PostgreSQL authority", { skip: !databaseUrl }, () => {
   it("refuses payment-bearing reviewer authority at session, consent, mint, refresh and Cloud access", async () => {
     const fixture = await reviewerFixture();
     const tokens = await authorize(fixture);
-    assert.ok(await findCloudOAuthAccessToken(tokens.accessDigest, CLOUD_RESOURCE));
+    assert.ok(await findCloudOAuthAccessToken(tokens.accessDigest, [CLOUD_RESOURCE]));
     await pool.query(
       "UPDATE exomem_entitlements SET source = 'paddle', provider_customer_ref = $2, provider_environment = 'sandbox' WHERE tenant_id = $1",
       [fixture.tenantId, `ctm_${randomUUID()}`]
     );
-    assert.equal(await findCloudOAuthAccessToken(tokens.accessDigest, CLOUD_RESOURCE), null);
+    assert.equal(await findCloudOAuthAccessToken(tokens.accessDigest, [CLOUD_RESOURCE]), null);
     assert.equal(await findExomemSessionByDigest(fixture.sessionDigest), null);
     assert.equal(
       await rotateOAuthRefreshTokenAtomic(refreshInput(fixture, tokens.refreshDigest)),
@@ -596,7 +649,7 @@ describe("Cloud reviewer PostgreSQL authority", { skip: !databaseUrl }, () => {
     const tokens = await authorize(fixture);
     const next = refreshInput(fixture, tokens.refreshDigest);
     assert.ok(await rotateOAuthRefreshTokenAtomic(next));
-    assert.ok(await findCloudOAuthAccessToken(next.accessDigest, CLOUD_RESOURCE));
+    assert.ok(await findCloudOAuthAccessToken(next.accessDigest, [CLOUD_RESOURCE]));
     const session = await findExomemSessionByDigest(fixture.sessionDigest);
     assert.equal(session?.reviewerCredentialId, fixture.credentialId);
     assert.equal(session?.reviewerCredentialKind, "cloud_provider_review");
@@ -620,7 +673,7 @@ describe("Cloud reviewer PostgreSQL authority", { skip: !databaseUrl }, () => {
       [fixture.credentialId]
     );
     assert.equal(await findExomemSessionByDigest(fixture.sessionDigest), null);
-    assert.equal(await findCloudOAuthAccessToken(next.accessDigest, CLOUD_RESOURCE), null);
+    assert.equal(await findCloudOAuthAccessToken(next.accessDigest, [CLOUD_RESOURCE]), null);
     assert.equal(
       await rotateOAuthRefreshTokenAtomic({
         ...next,
@@ -674,7 +727,7 @@ describe("Cloud reviewer PostgreSQL authority", { skip: !databaseUrl }, () => {
       client.rows[0].id,
       tokens.familyId,
     ]);
-    assert.equal(await findCloudOAuthAccessToken(tokens.accessDigest, CLOUD_RESOURCE), null);
+    assert.equal(await findCloudOAuthAccessToken(tokens.accessDigest, [CLOUD_RESOURCE]), null);
   });
 
   it("keeps runtime health in routing while refusing stopped/deleted cells and blocked/deleted owners", async () => {
@@ -684,13 +737,13 @@ describe("Cloud reviewer PostgreSQL authority", { skip: !databaseUrl }, () => {
       "UPDATE exomem_cloud_cells SET observed_state = 'failed', ready = false WHERE tenant_id = $1",
       [fixture.tenantId]
     );
-    assert.ok(await findCloudOAuthAccessToken(tokens.accessDigest, CLOUD_RESOURCE));
+    assert.ok(await findCloudOAuthAccessToken(tokens.accessDigest, [CLOUD_RESOURCE]));
     assert.ok(await findExomemSessionByDigest(fixture.sessionDigest));
     await pool.query(
       "UPDATE exomem_cloud_cells SET desired_state = 'stopped' WHERE tenant_id = $1",
       [fixture.tenantId]
     );
-    assert.equal(await findCloudOAuthAccessToken(tokens.accessDigest, CLOUD_RESOURCE), null);
+    assert.equal(await findCloudOAuthAccessToken(tokens.accessDigest, [CLOUD_RESOURCE]), null);
     await pool.query(
       "UPDATE exomem_cloud_cells SET desired_state = 'running' WHERE tenant_id = $1",
       [fixture.tenantId]
@@ -699,7 +752,7 @@ describe("Cloud reviewer PostgreSQL authority", { skip: !databaseUrl }, () => {
       "INSERT INTO exomem_oauth_account_blocks (owner_user_id, tenant_id, blocked_reason) VALUES ($1, $2, 'operator_revoked')",
       [fixture.ownerUserId, fixture.tenantId]
     );
-    assert.equal(await findCloudOAuthAccessToken(tokens.accessDigest, CLOUD_RESOURCE), null);
+    assert.equal(await findCloudOAuthAccessToken(tokens.accessDigest, [CLOUD_RESOURCE]), null);
     assert.equal(
       await createCloudReviewerOAuthSessionAtomic({
         ...fixture.sessionInput,
@@ -714,7 +767,7 @@ describe("Cloud reviewer PostgreSQL authority", { skip: !databaseUrl }, () => {
       "UPDATE exomem_users SET email = NULL, email_verified_at = NULL, deleted_at = now() WHERE id = $1",
       [fixture.ownerUserId]
     );
-    assert.equal(await findCloudOAuthAccessToken(tokens.accessDigest, CLOUD_RESOURCE), null);
+    assert.equal(await findCloudOAuthAccessToken(tokens.accessDigest, [CLOUD_RESOURCE]), null);
     assert.equal(
       await rotateOAuthRefreshTokenAtomic(refreshInput(fixture, tokens.refreshDigest)),
       null
@@ -725,7 +778,7 @@ describe("Cloud reviewer PostgreSQL authority", { skip: !databaseUrl }, () => {
     const fixture = await reviewerFixture();
     const tokens = await authorize(fixture);
     process.env.EXOMEM_MARKETPLACE_REVIEWER_ACCESS_ENABLED = "false";
-    assert.equal(await findCloudOAuthAccessToken(tokens.accessDigest, CLOUD_RESOURCE), null);
+    assert.equal(await findCloudOAuthAccessToken(tokens.accessDigest, [CLOUD_RESOURCE]), null);
     assert.equal(await createCloudReviewerOAuthSessionAtomic(fixture.sessionInput), null);
     assert.equal(
       await rotateOAuthRefreshTokenAtomic(refreshInput(fixture, tokens.refreshDigest)),
@@ -751,11 +804,11 @@ describe("Cloud reviewer PostgreSQL authority", { skip: !databaseUrl }, () => {
     const replacement = await reviewerFixture();
     assert.notEqual(replacement.tenantId, previous.tenantId);
     assert.equal(
-      await findCloudOAuthAccessToken(previousTokens.accessDigest, CLOUD_RESOURCE),
+      await findCloudOAuthAccessToken(previousTokens.accessDigest, [CLOUD_RESOURCE]),
       null
     );
     assert.equal(await findExomemSessionByDigest(previous.sessionDigest), null);
-    assert.ok(await findCloudOAuthAccessToken(otherTokens.accessDigest, CLOUD_RESOURCE));
+    assert.ok(await findCloudOAuthAccessToken(otherTokens.accessDigest, [CLOUD_RESOURCE]));
     assert.ok(await findExomemSessionByDigest(replacement.sessionDigest));
   });
 
@@ -793,13 +846,16 @@ describe("Cloud reviewer PostgreSQL authority", { skip: !databaseUrl }, () => {
       0
     );
     assert.equal(await findExomemSessionByDigest(openai.sessionDigest), null);
-    assert.equal(await findCloudOAuthAccessToken(openaiTokens.accessDigest, CLOUD_RESOURCE), null);
+    assert.equal(
+      await findCloudOAuthAccessToken(openaiTokens.accessDigest, [CLOUD_RESOURCE]),
+      null
+    );
     assert.equal(
       await rotateOAuthRefreshTokenAtomic(refreshInput(openai, openaiTokens.refreshDigest)),
       null
     );
-    assert.ok(await findCloudOAuthAccessToken(anthropicTokens.accessDigest, CLOUD_RESOURCE));
-    assert.ok(await findCloudOAuthAccessToken(ordinaryAccess, CLOUD_RESOURCE));
+    assert.ok(await findCloudOAuthAccessToken(anthropicTokens.accessDigest, [CLOUD_RESOURCE]));
+    assert.ok(await findCloudOAuthAccessToken(ordinaryAccess, [CLOUD_RESOURCE]));
     assert.ok(
       await rotateOAuthRefreshTokenAtomic(refreshInput(anthropic, anthropicTokens.refreshDigest))
     );

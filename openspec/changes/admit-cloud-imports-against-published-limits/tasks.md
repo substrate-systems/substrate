@@ -17,7 +17,7 @@ The packets P1 to P7 below match the paired Exomem change `publish-cloud-import-
 
 - [x] 3.1 Run the shared function in the Home preflight: member count, storage need against the cap, the grows-to notice, the reserve in the vault warning, and the unpublished-limits message. Verify: component tests for each state in the Home requirement.
 - [x] 3.2 Show the wait for growth, read the key-ready bound from `import_growth_deadline_seconds`, and map the three refusal codes and both growth failures to fixed reasons in the `STOPS` table. Verify: component tests; the Home dialog works in Chrome at desktop and phone widths in both themes against a synthetic API.
-- [x] 3.3 Show the staged counts from the Job's report and "not recorded" for older imports. Verify: a component test with and without counts.
+- [x] 3.3 Show the staged bytes from the Job's report, and "not recorded" for older imports. The filing view shows the file counts. Verify: a Home test with and without a recorded count.
 
 ## 4. Browser follow-ups (P5)
 
@@ -25,8 +25,8 @@ The follow-ups from the first Home import change live in `make-home-import-visib
 
 ## 5. Adopted count (P7)
 
-- [ ] 5.1 Read scoped `adopted_files` through `cloud-home-mcp.ts`; show "unknown" for unavailable, incomplete or older status. Verify: a Home test covers a distinct-original count and an unknown result.
-- [ ] 5.2 Wait for the Exomem scoped status aggregate (its task 4.1). Verify: repeated and overlapping runs contribute each original once on a cell running that version.
+- [x] 5.1 ~~Read scoped `adopted_files` through `cloud-home-mcp.ts`.~~ Superseded: Home reads each import's filing through the cell's public `inspect_memory` `imports.status`, which reports filed, duplicate and left-out counts, and a cell refuses the private tool this task named.
+- [x] 5.2 ~~Wait for the Exomem scoped status aggregate.~~ Superseded with 5.1 by the filing view.
 
 ## 6. Delivery
 

@@ -4,11 +4,14 @@ import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } fro
 import { formatMoney, isExomemMoney, type ExomemMoney } from "@/lib/exomem/money";
 import { PENDING_TRANSACTION_KEY } from "@/components/PaddleTransactionOpener";
 import {
+  appPagePathHere,
   getPrivateJson,
   postPrivateJson,
   HostedBrowserError,
+  settledCheckoutDestination,
 } from "@/lib/exomem-hosted/hosted-browser";
 import { openInlineTransactionCheckout } from "@/lib/paddle";
+import { CHECKOUT_RETURN_PARAM } from "@/lib/paddle-transaction-id";
 import { CheckoutEventNames } from "@paddle/paddle-js";
 import { Button } from "./Button";
 import { FlowField } from "./FlowField";
@@ -37,6 +40,21 @@ function forgetReturnedTransaction(transactionId: string | undefined) {
   } catch {
     /* URL recovery still works when browser storage is unavailable. */
   }
+}
+
+function updateCheckoutReturnQuery(transactionId: string | null, action: "retain" | "clear") {
+  if (!transactionId) return;
+  const location = new URL(window.location.href);
+  const query = location.searchParams;
+  if ((query.get("_ptxn") ?? query.get(CHECKOUT_RETURN_PARAM)) !== transactionId) return;
+  query.delete("_ptxn");
+  if (action === "retain") query.set(CHECKOUT_RETURN_PARAM, transactionId);
+  else query.delete(CHECKOUT_RETURN_PARAM);
+  window.history.replaceState(
+    window.history.state,
+    "",
+    location.pathname + location.search + location.hash
+  );
 }
 
 function subscribeCompact(notify: () => void) {
@@ -149,13 +167,9 @@ export function CheckoutInline({
         if (!current || (expired && !settled)) return;
         if (returnedTransactionId) {
           forgetReturnedTransaction(returnedTransactionId);
-          const location = new URL(window.location.href);
-          location.searchParams.delete("_ptxn");
-          window.history.replaceState(
-            window.history.state,
-            "",
-            location.pathname + location.search + location.hash
-          );
+          // Keep the checkout recoverable on reload. The next page load
+          // must check the transaction against the signed-in owner again.
+          updateCheckoutReturnQuery(returnedTransactionId, "retain");
         }
         if (settled && returnedTransactionId) {
           window.clearTimeout(deadline);
@@ -243,7 +257,14 @@ export function CheckoutInline({
             ?.nextPaymentAt?.value;
           if (!current) return;
           if (typeof date === "string" && Number.isFinite(Date.parse(date))) setNextPayment(date);
-          setCheckout((state) => ({ ...state, phase: "ready_to_connect" }));
+          const consentPath = settled
+            ? settledCheckoutDestination(settled, { consentOnly: true })
+            : null;
+          setCheckout((state) => ({
+            ...state,
+            phase: "ready_to_connect",
+            consentPath: consentPath ?? undefined,
+          }));
           return;
         }
       } catch (error) {
@@ -322,13 +343,13 @@ export function CheckoutInline({
             : paying
               ? `Paying${total ? ` ${total}` : ""} with Paddle. Keep this tab open.`
               : phase === "ready_to_connect"
-                ? "Paid. Your Exomem is ready."
+                ? "Paid. Your Evermatter is ready."
                 : paid
                   ? setupSlow && readyEmailAvailable
                     ? `We’ll email ${email} when it’s ready.`
                     : setupSlow
-                      ? "Still switching on your Exomem. You can return here later."
-                      : "Paid. Switching on your Exomem."
+                      ? "Still switching on your Evermatter. You can return here later."
+                      : "Paid. Switching on your Evermatter."
                   : recurring && cadence
                     ? `Then ${recurring} ${cadence}. ${renewal ? `Next on ${renewal}. ` : ""}Cancel any time.`
                     : "Paddle shows your next payment before you pay.";
@@ -364,7 +385,7 @@ export function CheckoutInline({
         <a
           href="/exomem/home"
           className={styles.wordmark}
-          aria-label="Exomem home"
+          aria-label="Evermatter home"
           data-graph-clear
         >
           <Wordmark />
@@ -387,7 +408,7 @@ export function CheckoutInline({
           <p>
             {inviter
               ? `${inviter}’s friend price is applied below. Paddle takes the payment. Cancel any time.`
-              : "Exomem, billed monthly by Paddle. Cancel any time."}{" "}
+              : "Evermatter, billed monthly by Paddle. Cancel any time."}{" "}
             {app ? assistantConnectionStep(app) : "Next, you add it to your assistant."}
           </p>
         </div>
@@ -402,7 +423,7 @@ export function CheckoutInline({
                 <Mark size={27} state={markState} steps={5} step={progressStep} />
               </span>
               <span>
-                Exomem
+                Evermatter
                 {/* Exomem is a monthly subscription (the Terms), as the lede says. */}
                 <span className={styles.productNote}>
                   monthly · one knowledge base for every assistant
@@ -476,7 +497,7 @@ export function CheckoutInline({
                 </li>
               </ul>
               {phase === "ready_to_connect" ? null : (
-                <p className={styles.next}>Next: add Exomem to your assistant</p>
+                <p className={styles.next}>Next: add Evermatter to your assistant</p>
               )}
             </div>
           </div>
@@ -537,7 +558,7 @@ export function CheckoutInline({
                       size="page"
                       onClick={() =>
                         accountRejected
-                          ? window.location.assign("/exomem/sign-in")
+                          ? window.location.assign(appPagePathHere("/exomem/sign-in"))
                           : window.location.reload()
                       }
                     >
@@ -549,7 +570,7 @@ export function CheckoutInline({
                         size="page"
                         onClick={() => {
                           forgetReturnedTransaction(returnedTransactionId);
-                          window.location.replace("/exomem/home");
+                          window.location.replace(appPagePathHere("/exomem/home"));
                         }}
                       >
                         Not now
@@ -563,7 +584,7 @@ export function CheckoutInline({
                     <h2>
                       <Swap k={phase}>
                         {phase === "ready_to_connect"
-                          ? "Your Exomem is ready"
+                          ? "Your Evermatter is ready"
                           : "Paid. Almost ready."}
                       </Swap>
                     </h2>
@@ -577,7 +598,7 @@ export function CheckoutInline({
                         </li>
                         <li>
                           <span className={styles.stepNow} aria-hidden="true" />
-                          Switching on your Exomem
+                          Switching on your Evermatter
                         </li>
                         <li className={styles.stepNext}>
                           <span className={styles.stepRing} aria-hidden="true" />
@@ -600,7 +621,14 @@ export function CheckoutInline({
                         variant="primary"
                         size="page"
                         disabled={phase !== "ready_to_connect"}
-                        onClick={onReady}
+                        onClick={() => {
+                          if (checkout.consentPath)
+                            window.location.replace(appPagePathHere(checkout.consentPath));
+                          else {
+                            updateCheckoutReturnQuery(checkout.transactionId, "clear");
+                            onReady();
+                          }
+                        }}
                       >
                         Add it to your assistant →
                       </Button>

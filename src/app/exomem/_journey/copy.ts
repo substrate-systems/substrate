@@ -4,6 +4,7 @@
 // computes them at render from data, and nothing here holds a value.
 
 import { assistantConnectionStep } from "@/components/exomem/subscribe-line";
+import type { StartLimit } from "@/lib/exomem/access-limits";
 
 /** The board's retry label, on "That didn’t finish" and wherever a step can be tried again. */
 export const TRY_AGAIN = "Try again";
@@ -13,19 +14,19 @@ export const UNNAMED_APP = "your app";
 
 /** The wordmark's link names, which say where it goes. The board draws no names. */
 export const wordmarkCopy = {
-  home: "Exomem home",
-  landing: "Exomem main page",
+  home: "Evermatter home",
+  landing: "Evermatter main page",
 };
 
 export const startCopy = {
   web: {
     title: "Start with your email",
-    lede: "Your Exomem is tied to this email. New or returning, it’s the same step. No password.",
+    lede: "Your Evermatter is tied to this email. New or returning, it’s the same step. No password.",
     primary: "Email me a link",
   },
   app: (app: string) => ({
     title: `Connect ${app} to your memory`,
-    lede: "Sign in with the email your Exomem is tied to. You’ll come straight back here.",
+    lede: "Sign in with the email your Evermatter is tied to. You’ll come straight back here.",
     primary: "Email me a sign-in link",
   }),
   emailLabel: "Email",
@@ -36,20 +37,62 @@ export const startCopy = {
 export const sentCopy = {
   title: "Check your email",
   /**
-   * The board says "We sent you a link." Every request gets this page, including one
-   * that queues no email (a rate limit or an address that does not normalize) and a repeat waitlist request. So the page claims neither a link nor an
-   * email, and the button names what the person does: ask again (deviation (j)).
+   * The board says "We sent you a link." Every accepted request queues one email that says
+   * what happens next for that address (a sign-in link, a start link, a waitlist place, or a
+   * note about an invitation or a place already held), so the page claims an email but never
+   * what is in it, which would tell whose address it is (deviation (j)). A request over a rate limit
+   * queues none, and the page says so on its own step (`limitedCopy`).
    */
-  lede: "If this address can get an email from us, it’s on its way. Open the email from Exomem to continue, on any device.",
+  lede: (email: string) => `We sent an email to ${email}. It says what happens next.`,
+  /** The sign-in recovery page holds no address, so it names none. */
+  ledeWithoutAddress: "We sent an email. It says what happens next.",
   sentTo: "Sent to",
   spam: "Nothing after a minute? Look in spam.",
   openHere: "Open it in this browser and this tab moves on by itself.",
   /** Only the requesting browser can resume an app's consent, so the app journey says so. */
   openHereForApp: (app: string) => `Open it in this browser to finish connecting ${app}.`,
   resend: "Send again",
-  resendIn: (clock: string) => `Send again in ${clock}`,
+  resendIn: (wait: string) => `Send again ${wait}`,
   differentEmail: "Use a different email",
 };
+
+/**
+ * A request that a limit refused sent nothing, and each line says so. No line says the
+ * address was emailed: every limit counts requests, and a waiting or invited person gets at
+ * most one email per window however often they ask.
+ */
+export const limitedCopy = {
+  title: {
+    address: "That’s enough requests for now",
+    browser: "Give it a minute",
+    ip: "Too many requests",
+  } satisfies Record<StartLimit, string>,
+  lede: {
+    address:
+      "This address was asked for several times this hour, so we didn’t send another. Use the latest email from us, or check spam.",
+    browser: "You asked a moment ago, so we didn’t send this one.",
+    ip: "Too many requests from your network, so we didn’t send an email.",
+  } satisfies Record<StartLimit, string>,
+  /** `when` is a duration in words (`waitInWords`), never a clock reading that could be mistaken for a time of day. */
+  wait: (when: string) => `You can ask again ${when}.`,
+  nowAllowed: "You can ask again now.",
+};
+
+/** A wait as "in about 1 minute" or "in 59 minutes": a duration, so it cannot be read as a clock time. */
+export function waitInWords(seconds: number): string {
+  const minutes = Math.ceil(Math.max(0, seconds) / 60);
+  return minutes <= 1 ? "in about 1 minute" : `in ${minutes} minutes`;
+}
+
+/**
+ * A resend button's wait: a ticking "in 0:42" for a minute or less, where a countdown reads as
+ * one, and a duration in words beyond that, where "in 59:35" would read as a time of day.
+ */
+export function resendWait(seconds: number): string {
+  const left = Math.max(0, Math.ceil(seconds));
+  if (left > 60) return waitInWords(left);
+  return `in ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`;
+}
 
 export const reviewerCopy = {
   title: "Sign in as a reviewer",
@@ -69,8 +112,8 @@ export const inviteCopy = {
    * An invitation with no inviter (the operator's). The board draws only a friend's
    * ("Alex invited you to Exomem"); this is the subject of email 02, listed as a deviation.
    */
-  standardTitle: "You’re invited to Exomem",
-  friendTitle: (by: string) => `${by} invited you to Exomem`,
+  standardTitle: "You’re invited to Evermatter",
+  friendTitle: (by: string) => `${by} invited you to Evermatter`,
   lede: "A knowledge base that every assistant you use shares. It keeps where each thing came from, and what changed.",
   accept: "Accept invitation",
   price: {
@@ -85,7 +128,7 @@ export const inviteCopy = {
     exactAtCheckout: "Paddle shows the exact amount before you pay.",
   },
   existing: {
-    title: "You already have Exomem",
+    title: "You already have Evermatter",
     lede: (by: string) =>
       `${by}’s invitation can’t start a second one, but ${by}’s friend price can go on the plan you have. It starts with your next payment.`,
     useFriendPrice: (by: string) => `Use ${by}’s friend price`,
@@ -125,7 +168,7 @@ export const inviteCopy = {
   },
   home: "Go to Home",
   accepting: {
-    title: "Setting up your Exomem",
+    title: "Setting up your Evermatter",
     lede: "A few seconds. Then add it to your assistant.",
   },
   unusable: {
@@ -162,8 +205,8 @@ export const subscribeCopy = {
 export type PluginApp = "claude" | "openai";
 
 export const chooseCopy = {
-  title: "Add Exomem to your assistant",
-  lede: "Your Exomem is ready. Pick where you’ll use it first; you can add more any time.",
+  title: "Add Evermatter to your assistant",
+  lede: "Your Evermatter is ready. Pick where you’ll use it first; you can add more any time.",
   rows: {
     claude: { also: "also Claude Code, Desktop and Cowork", glyph: "C" },
     openai: { also: "also Codex", glyph: "G" },
@@ -183,7 +226,8 @@ export const chooseCopy = {
  * itself, so the board's "Find Exomem" step is gone (design.md (ax)).
  */
 const AT_LISTING: Partial<Record<PluginApp, string>> = {
-  openai: "ChatGPT opened in a new tab, at Exomem’s page in its plugin directory. Press Connect.",
+  openai:
+    "ChatGPT opened in a new tab, at the plugin directory page for Evermatter (or Exomem). Press Connect.",
 };
 
 export const waitingCopy = {
@@ -191,8 +235,8 @@ export const waitingCopy = {
   /** Where the app's connector settings opened. */
   where: {
     claude:
-      "Claude opened in a new tab, at Settings, then Connectors. Find Exomem and press Connect.",
-    openai: "In ChatGPT, open the plugin directory. Find Exomem and press Connect.",
+      "Claude opened in a new tab, at Settings, then Connectors. Find Evermatter (or Exomem) and press Connect.",
+    openai: "In ChatGPT, open the plugin directory. Find Evermatter (or Exomem) and press Connect.",
   } satisfies Record<PluginApp, string>,
   atListing: AT_LISTING,
   then: (app: string) => `${app} then opens a page here to confirm.`,
@@ -201,9 +245,9 @@ export const waitingCopy = {
 };
 
 export const otherAppCopy = {
-  title: "Add Exomem to your app",
+  title: "Add Evermatter to your app",
   lede: "Paste this address into the app’s connector or MCP settings. The app then opens a page here to confirm.",
-  addressLabel: "Exomem address",
+  addressLabel: "Evermatter address",
 };
 
 export const joinedCopy = {
@@ -217,12 +261,12 @@ export const joinedCopy = {
   /** A level belongs to every app of a kind, "chat apps" or "coding agents". */
   saved: (apps: string) => `Saved for all your ${apps}.`,
   /** Not drawn by the board (design.md deviation (l)). */
-  notSaved: "Not saved yet: your Exomem can’t take it now.",
+  notSaved: "Not saved yet: your Evermatter can’t take it now.",
   done: (app: string) => `${app} · memory on`,
   home: "Go to Home",
   addToo: (app: string) => `Add ${app} too`,
   another: "Add another app",
-  levelsLabel: "How much your app uses Exomem",
+  levelsLabel: "How much your app uses Evermatter",
   instructions: (level: string) => `${level} instructions`,
   characters: (count: string) => `${count} characters`,
   paste: "Paste it into the app’s instructions, or its rules file (AGENTS.md).",
@@ -250,16 +294,16 @@ export const consentCopy = {
     keep: "Keep it as it is",
   },
   preparing:
-    "Your Exomem is still starting. Connect now: its tools start working within a few minutes, and we’ll email you when it’s ready.",
+    "Your Evermatter is still starting. Connect now: its tools start working within a few minutes, and we’ll email you when it’s ready.",
   readOnly: {
     lede: "You can still connect. It recalls but doesn’t save until billing is fixed.",
     notice: (until: string | null) =>
       until && until !== unknownDate
-        ? `Your last payment failed. Exomem is read-only while Paddle retries, until ${until}; after that the subscription ends.`
-        : "Your last payment failed. Exomem is read-only while Paddle retries. We don’t know when retries will end; the subscription ends after that.",
+        ? `Your last payment failed. Evermatter is read-only while Paddle retries, until ${until}; after that the subscription ends.`
+        : "Your last payment failed. Evermatter is read-only while Paddle retries. We don’t know when retries will end; the subscription ends after that.",
     fixBilling: "Fix billing",
   },
-  footer: (from: string) => `exomem · request from ${from}`,
+  footer: (from: string) => `evermatter · request from ${from}`,
   onThisComputer: (app: string) => `${app} on this computer`,
 };
 
@@ -300,7 +344,7 @@ export const breakCopy = {
   connectError: {
     title: "That didn’t finish",
     lede: (app: string) =>
-      `Exomem had a problem on our side while connecting ${app}. Nothing changed. Try again in a minute.`,
+      `Evermatter had a problem on our side while connecting ${app}. Nothing changed. Try again in a minute.`,
     notice: "If it keeps happening, our status page says what we know.",
     retry: TRY_AGAIN,
     statusPage: "Status page ↗",
@@ -331,7 +375,7 @@ export const breakCopy = {
     resume: "Resume subscription",
   },
   suspended: {
-    title: "This Exomem is suspended",
+    title: "This Evermatter is suspended",
     lede: (app: string) =>
       `It can’t connect to ${app} while it’s suspended. Your memory is safe, and you can still export it.`,
     /** The lede while Home offers no export (design.md deviation (s)). */
@@ -358,21 +402,26 @@ export const breakCopy = {
  * Not drawn by the board (design.md deviation (n)).
  */
 export const unknownAppCopy = {
-  title: "Exomem doesn’t recognise this app",
-  lede: "Remove Exomem from the app, then add it again. The app then opens a page here to confirm.",
+  title: "Evermatter doesn’t recognise this app",
+  lede: "Remove the connection from the app, then add it again. The app then opens a page here to confirm.",
 };
 
 /**
  * Failures the boards do not draw. Each follows the board's own wording ("That
  * didn’t work.", "Try again in a minute.") and is listed for the owner's approval.
+ * The failed bot check has its own wording: it says that no email was sent and why.
  */
 export const failureCopy = {
-  challenge: "That didn’t work. Try again.",
+  /** The bot check failed, or its widget could not run: no email was sent. */
+  challenge:
+    "We couldn’t confirm this browser is a person, so we didn’t send an email. Try again, or use another browser if it keeps failing.",
+  /** The server refused an address the browser accepted; no email was sent. */
+  invalidEmail: "Check the address. It doesn’t look like an email address.",
   generic: "That didn’t work. Try again in a minute.",
   /** Unchanged from the page this journey replaces. */
   linkUnusable: "That link has expired or was already used. Enter your email below for a new one.",
   /** Unchanged from the page this journey replaces. */
-  invitationNotReady: "Your invitation is fine — Exomem itself is not ready to open it yet.",
+  invitationNotReady: "Your invitation is fine — Evermatter itself is not ready to open it yet.",
 };
 
 /**
@@ -380,6 +429,12 @@ export const failureCopy = {
  * for (deviation (i) in the change's design, approved 2026-10-16).
  */
 export const claimCopy = (name: string) => `App-supplied name: “${name}”`;
+
+/**
+ * Beside the name claim, for a CIMD app: the host its client document was
+ * fetched from. That host is what Exomem verified; the app's own name is not.
+ */
+export const vouchedCopy = (host: string) => `Verified host: “${host}”`;
 
 /** A date the account does not know yet (Known with a reason), in a sentence that needs one. */
 export const unknownDate = "a date not known yet";

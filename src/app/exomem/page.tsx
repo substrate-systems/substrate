@@ -2,9 +2,13 @@ import type { ReactNode } from "react";
 import Link from "next/link";
 import { breadcrumbJsonLd, siteConfig } from "@/lib/seo";
 import { buildExomemMetadata } from "@/lib/exomem/metadata";
-import { DEFAULT_CLOUD_CANCELLED_RETENTION_DAYS } from "@/lib/exomem-hosted/cloud-config";
+import {
+  DEFAULT_CLOUD_CANCELLED_RETENTION_DAYS,
+  exomemCloudMcpUrlOrNull,
+} from "@/lib/exomem-hosted/cloud-config";
 import { cloudExportsEnabled } from "@/lib/exomem-hosted/cloud-exports";
 import { LandingAccountLink, LandingSession } from "./landing/LandingSession";
+import { McpAddressCode } from "@/components/exomem/mcp-address";
 import { ThemeToggle } from "@/components/exomem/ThemeToggle";
 import { Wordmark } from "@/components/exomem/Wordmark";
 import { CLIENT_FAMILY_NAMES } from "@/lib/exomem-hosted/client-platforms";
@@ -16,13 +20,14 @@ import { proofFigures } from "./landing/proof";
 import recallBenchmarks from "./landing/recall-benchmarks.json";
 import responsive from "./landing/responsive.module.css";
 import styles from "./landing/landing.module.css";
+import { productPageUrl } from "@/lib/exomem/product-site";
 
 const HERO_TEXT =
-  "Exomem is the knowledge base all your assistants share. Claude, ChatGPT, Claude Code, Codex and every session you connect read from it and add to it. When something changes, it keeps what was true, why it changed and what replaced it, as plain Markdown you own.";
+  "Evermatter (formerly Exomem) is the knowledge base all your assistants share. Claude, ChatGPT, Claude Code, Codex and every session you connect read from it and add to it. When something changes, it keeps what was true, why it changed and what replaced it, as plain Markdown you own.";
 
 // The phone lede; its first two sentences are also the page's search description.
 const PHONE_LEDE_START =
-  "The knowledge base all your assistants share, in every session. When something changes, Exomem keeps what was true, why it changed and what replaced it";
+  "The knowledge base all your assistants share, in every session. When something changes, Evermatter (formerly Exomem) keeps what was true, why it changed and what replaced it";
 const proof = proofFigures(recallBenchmarks);
 
 export const metadata = buildExomemMetadata({
@@ -30,12 +35,17 @@ export const metadata = buildExomemMetadata({
   // "markdown knowledge base" (KD 8) are both reachable at this domain's authority,
   // where "agent memory" (KD 33+) is not. Kept to 60 characters — the site audit
   // flagged over-long titles elsewhere.
-  title: "Exomem — MCP memory server over your Markdown knowledge base",
+  title: "Evermatter — MCP memory server for a Markdown knowledge base",
   description: `${PHONE_LEDE_START}.`,
   path: "/exomem",
 });
 
-const GITHUB = "https://github.com/Artexis10/exomem";
+// The header logo's height (the canon's one logo position). The brand row takes the
+// same height, so the byline's descent cannot pull the logo off its 29 px top edge.
+const HEADER_WORDMARK_HEIGHT = 17;
+const HOW_IT_WORKS_ID = "how-it-works";
+
+const GITHUB = "https://github.com/substrate-systems/evermatter";
 const PYPI = "https://pypi.org/project/exomem/";
 const README = `${GITHUB}#readme`;
 const ASSISTANTS = Object.entries(CLIENT_FAMILY_NAMES)
@@ -45,11 +55,11 @@ const ASSISTANTS = Object.entries(CLIENT_FAMILY_NAMES)
 const softwareJsonLd = {
   "@context": "https://schema.org",
   "@type": "SoftwareApplication",
-  name: "Exomem",
+  name: "Evermatter",
   applicationCategory: "DeveloperApplication",
   operatingSystem: "Windows, macOS, Linux",
-  description: `Open-source MCP memory server over a Markdown knowledge base you own — a plain folder or an Obsidian vault. Hybrid keyword and vector retrieval, sub-second at ${proof.scaleNotes} notes, measured, with local OCR, ASR, and image indexing.`,
-  url: `${siteConfig.url}/exomem`,
+  description: `Source-available MCP memory server over a Markdown knowledge base you own — a plain folder or an Obsidian vault. Hybrid keyword and vector retrieval, sub-second at ${proof.scaleNotes} notes, measured, with local OCR, ASR, and image indexing.`,
+  url: productPageUrl("/exomem"),
   downloadUrl: PYPI,
   installUrl: PYPI,
   offers: {
@@ -69,18 +79,18 @@ const softwareJsonLd = {
   // belong to SoftwareSourceCode, and emitting them here invalidated the entire item.
   isBasedOn: {
     "@type": "SoftwareSourceCode",
-    name: "Exomem",
+    name: "Evermatter",
     description:
-      "Open-source MCP server exposing a Markdown or Obsidian vault as a governed, searchable knowledge substrate.",
+      "Source-available MCP server exposing a Markdown or Obsidian vault as a governed, searchable knowledge substrate.",
     codeRepository: GITHUB,
     programmingLanguage: "Python",
-    license: "https://www.gnu.org/licenses/agpl-3.0.html",
+    license: "https://spdx.org/licenses/FSL-1.1-ALv2.html",
   },
 };
 
 const breadcrumb = breadcrumbJsonLd([
   { name: "Home", path: "/" },
-  { name: "Exomem", path: "/exomem" },
+  { name: "Evermatter", path: "/exomem" },
 ]);
 
 const external = { target: "_blank", rel: "noopener noreferrer" } as const;
@@ -167,12 +177,25 @@ export default function ExomemPage() {
   // static, so it reads the flag at build, and a flag change takes a deploy.
   const exportOffered = cloudExportsEnabled();
 
+  // Read at build, as the docs page does: this page is static. Any standards MCP client
+  // connects at this address since the generic client lane opened.
+  const mcpAddress = exomemCloudMcpUrlOrNull();
   const cloudSteps = [
-    { desk: "Start with your email; no password", phone: "Start with your email" },
-    { desk: "Subscribe; your vault is ready in a minute", phone: "Subscribe; ready in a minute" },
+    { id: "email", desk: "Start with your email; no password", phone: "Start with your email" },
     {
-      desk: "Add Exomem in Claude’s connectors or ChatGPT’s plugins",
-      phone: "Add it to Claude or ChatGPT",
+      id: "subscribe",
+      desk: "Subscribe; your vault is ready in a minute",
+      phone: "Subscribe; ready in a minute",
+    },
+    {
+      id: "connect",
+      desk: (
+        <>
+          Add it in Claude’s connectors or ChatGPT’s plugins, or give any MCP client{" "}
+          {mcpAddress ? <McpAddressCode address={mcpAddress} /> : "the address Home shows"}
+        </>
+      ),
+      phone: "Add it to Claude, ChatGPT or any MCP client",
     },
   ];
 
@@ -201,9 +224,10 @@ export default function ExomemPage() {
 
   // The phone board's footer, in its order; the desktop board draws none (design.md (x)).
   const footerLinks = [
-    { label: "How it works", href: "#lp-true" },
+    { label: "How it works", href: `#${HOW_IT_WORKS_ID}` },
     { label: "Benchmarks", href: "#lp-proof" },
     { label: "Pricing", href: "#lp-doors" },
+    { label: "Docs", href: "/exomem/docs" },
     { label: "Privacy", href: "/exomem/privacy" },
     { label: "Terms", href: "/exomem/terms" },
     { label: "Support", href: "/exomem/support" },
@@ -223,20 +247,23 @@ export default function ExomemPage() {
 
       <div className={styles.main}>
         <header className={styles.header}>
-          <div className={styles.brand}>
+          <div className={styles.brand} style={{ height: HEADER_WORDMARK_HEIGHT }}>
             <span className={`${styles.wordmark} ${responsive.deskOnly}`}>
-              <Wordmark height={17} />
+              <Wordmark height={HEADER_WORDMARK_HEIGHT} />
             </span>
             <span className={`${styles.wordmark} ${responsive.phoneOnly}`}>
-              <Wordmark height={17} />
+              <Wordmark height={HEADER_WORDMARK_HEIGHT} />
             </span>
-            <Link href="/" className={`exo-link-ts ${styles.byline} ${responsive.deskOnly}`}>
-              by Substrate Systems
-            </Link>
-          </div>
-          <nav className={styles.nav} aria-label="Exomem">
             <a
-              href="#lp-true"
+              href={`${siteConfig.url}/`}
+              className={`exo-link-ts ${styles.byline} ${responsive.deskOnly}`}
+            >
+              by Substrate Systems
+            </a>
+          </div>
+          <nav className={styles.nav} aria-label="Evermatter">
+            <a
+              href={`#${HOW_IT_WORKS_ID}`}
               className={`exo-link-ts ${styles.sectionLink} ${responsive.deskOnly}`}
             >
               How it works
@@ -253,6 +280,12 @@ export default function ExomemPage() {
             >
               Cloud
             </a>
+            <Link
+              href="/exomem/docs"
+              className={`exo-link-ts ${styles.sectionLink} ${responsive.deskOnly}`}
+            >
+              Docs
+            </Link>
             <a
               href={GITHUB}
               {...external}
@@ -312,7 +345,13 @@ export default function ExomemPage() {
             ))}
           </section>
 
-          <section id="lp-true" className={`${styles.section} ${styles.pillars}`} data-sec="true">
+          {/* Keep the old fragment at the same scroll position for inbound links. */}
+          <div id="lp-true" aria-hidden="true" />
+          <section
+            id={HOW_IT_WORKS_ID}
+            className={`${styles.section} ${styles.pillars}`}
+            data-sec="true"
+          >
             <Eyebrow>01 · How it stays true</Eyebrow>
             <h2 className={styles.h2}>Built to change without forgetting.</h2>
             <div className={styles.pillarGrid}>
@@ -345,7 +384,7 @@ export default function ExomemPage() {
               </h2>
               <p className={styles.body}>
                 <Copy
-                  desk="In your Exomem account: click any note to see what supports it, what it replaced and where it came from. Scrub back in time. Watch your assistants recall, live."
+                  desk="In your Evermatter account: click any note to see what supports it, what it replaced and where it came from. Scrub back in time. Watch your assistants recall, live."
                   phone="Click any note to see what supports it and what it replaced. Scrub back in time. Watch your assistants recall, live."
                 />
               </p>
@@ -373,8 +412,8 @@ export default function ExomemPage() {
                   </span>
                 </div>
                 <ol className={styles.steps}>
-                  {cloudSteps.map(({ desk, phone: onPhone }, index) => (
-                    <li key={desk} className={styles.step}>
+                  {cloudSteps.map(({ id, desk, phone: onPhone }, index) => (
+                    <li key={id} className={styles.step}>
                       <span className={styles.stepNumber}>{index + 1}</span>
                       <Copy desk={desk} phone={onPhone} />
                     </li>
@@ -396,7 +435,7 @@ export default function ExomemPage() {
               <div className={styles.door}>
                 <div className={styles.doorHead}>
                   <h3>Run it yourself</h3>
-                  <span className={styles.tag}>open source</span>
+                  <span className={styles.tag}>source available</span>
                 </div>
                 <div className={styles.tagline}>
                   <Copy
@@ -412,7 +451,7 @@ export default function ExomemPage() {
                 </div>
                 <PipInstall look="door" />
                 <div className={`${styles.doorText} ${responsive.deskOnly}`}>
-                  Open source. Runs on your machine with any MCP client, Cursor included.
+                  Free to self-host. Runs on your machine with any MCP client, Cursor included.
                 </div>
                 <div className={styles.sourceLinks}>
                   <a href={GITHUB} {...external} className={`exo-link-ts ${phone.hitArea}`}>
@@ -436,7 +475,7 @@ export default function ExomemPage() {
               <Eyebrow>04 · Yours to keep</Eyebrow>
               <h2 className={`${styles.h2} ${styles.cloudTitle}`}>We run it. You own it.</h2>
               <p className={`${styles.cloudLede} ${responsive.deskOnly}`}>
-                The same open-source engine, hosted for you. Your vault is plain Markdown
+                The same source-available engine, hosted for you. Your vault is plain Markdown
                 {exportOffered
                   ? ", and you can export it any time, even after you stop paying"
                   : ""}
@@ -478,7 +517,7 @@ export default function ExomemPage() {
           <span className={styles.wordmark}>
             <Wordmark height={15} />
           </span>
-          <nav className={styles.footerLinks} aria-label="Exomem pages">
+          <nav className={styles.footerLinks} aria-label="Evermatter pages">
             {footerLinks.map(({ label, href, external: isExternal }) =>
               href.startsWith("/") ? (
                 <Link key={label} href={href} className={`exo-link-ts ${phone.hitArea}`}>

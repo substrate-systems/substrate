@@ -17,7 +17,8 @@
 --   | exomem_gateway  | C1 cell_id, tenant_id, desired_state | none on C1-C1d; insert and update the rate-limit buckets |
 --
 --    Outside C1, exomem_gateway also writes each app's last-use time in
---    exomem_oauth_grant_usage (its own block below).
+--    exomem_oauth_grant_usage and reads the operator's service notices (each
+--    its own block below).
 --
 --    "The script revokes substrate_app's schema-wide grants on those four
 --    tables and then applies the exact table. That makes the script the
@@ -136,6 +137,18 @@ BEGIN
     ) THEN
       GRANT UPDATE (cancellation_notice_sent_at) ON exomem_cloud_cells TO substrate_app;
     END IF;
+    -- Migration 0084: the signed deletion grant, written in the transaction
+    -- that deletes the cell. exomem_cellctl reads it with its table SELECT and
+    -- holds no write, and no role writes deletion_stopped_at -- the 0084
+    -- trigger sets it, as 0056's trigger sets updated_at. Guarded on the
+    -- column's own existence, as 0057's grant is.
+    IF EXISTS (
+      SELECT 1 FROM information_schema.columns
+      WHERE table_schema = target_schema AND table_name = 'exomem_cloud_cells'
+        AND column_name = 'deletion_grant'
+    ) THEN
+      GRANT UPDATE (deletion_grant) ON exomem_cloud_cells TO substrate_app;
+    END IF;
     GRANT INSERT, UPDATE ON exomem_cloud_settings TO substrate_app;
     GRANT UPDATE (paused, error_code, held_cell_id) ON exomem_cloud_rollout TO substrate_app;
     -- exomem_tenants and its mirror columns (reconcileCloudCellDesiredState,
@@ -154,6 +167,16 @@ BEGIN
       backup_key_wrapped, backup_key_version, b2_key_id, b2_key_wrapped, b2_key_version,
       hold_kind, hold_started_at
     ) ON exomem_cloud_cells TO exomem_cellctl;
+    IF EXISTS (
+      SELECT 1 FROM information_schema.columns
+      WHERE table_schema = target_schema AND table_name = 'exomem_cloud_cells'
+        AND column_name = 'cell_root_key_wrapped'
+    ) THEN
+      GRANT UPDATE (cell_root_key_wrapped, cell_root_key_version, content_keys_retired_at,
+        last_live_key_destroyed_at, key_retention_sources, keys_expire_at, custody_observation,
+        relocation_target_storage_class, relocation_old_volume_id, relocation_accepted_at)
+        ON exomem_cloud_cells TO exomem_cellctl;
+    END IF;
     -- Migration 0059 (move-cloud-cells-to-local-storage D10): the size cellctl
     -- grew a local cell's volume to, an observed column the Exomem design's
     -- C1 contract lists. Guarded on the column's own existence, as 0057's
@@ -174,6 +197,27 @@ BEGIN
     ) THEN
       GRANT UPDATE (used_bytes, filesystem_bytes, usage_observed_at) ON exomem_cloud_cells TO exomem_cellctl;
     END IF;
+    -- Migration 0096: the vault and media storage figures cellctl reads from the cell, an
+    -- observed column group. The grant lives here for the reason 0081's does: the REVOKE above
+    -- runs after every migration.
+    IF EXISTS (
+      SELECT 1 FROM information_schema.columns
+      WHERE table_schema = target_schema AND table_name = 'exomem_cloud_cells'
+        AND column_name = 'media_usage_observed_at'
+    ) THEN
+      GRANT UPDATE (vault_used_bytes, media_used_bytes, media_allowance_bytes, media_usage_observed_at)
+        ON exomem_cloud_cells TO exomem_cellctl;
+    END IF;
+    -- Migration 0100: what cellctl's listings observed after a deletion, an observed column
+    -- group. The grant lives here for the reason 0096's does.
+    IF EXISTS (
+      SELECT 1 FROM information_schema.columns
+      WHERE table_schema = target_schema AND table_name = 'exomem_cloud_cells'
+        AND column_name = 'node_snapshots_cleared_at'
+    ) THEN
+      GRANT UPDATE (backup_hidden_at, backup_absent_at, node_snapshots_cleared_at)
+        ON exomem_cloud_cells TO exomem_cellctl;
+    END IF;
     IF EXISTS (
       SELECT 1 FROM information_schema.columns
       WHERE table_schema = target_schema AND table_name = 'exomem_cloud_cells'
@@ -192,9 +236,38 @@ BEGIN
     ) THEN
       GRANT UPDATE (import_limits) ON exomem_cloud_cells TO exomem_cellctl;
     END IF;
+    -- Migration 0081: cellctl mints each media key bundle and wraps it under the cell root.
+    -- The grant lives here, not in the migration, because the REVOKE above runs after every migration.
+    IF EXISTS (
+      SELECT 1 FROM information_schema.columns
+      WHERE table_schema = target_schema AND table_name = 'exomem_cloud_cells'
+        AND column_name = 'media_key_wrapped'
+    ) THEN
+      GRANT UPDATE (media_key_wrapped, media_key_version) ON exomem_cloud_cells TO exomem_cellctl;
+    END IF;
     GRANT INSERT, UPDATE ON exomem_cloud_capacity TO exomem_cellctl;
     GRANT UPDATE (paused, error_code, held_cell_id, last_good_image, updated_at)
       ON exomem_cloud_rollout TO exomem_cellctl;
+  END IF;
+
+  -- Migration 0085 (automate-cloud-releases D1): the image history is
+  -- append-only. substrate_app records a digest and never rewrites or deletes
+  -- one, which is what keeps a withdrawn release from being set again;
+  -- exomem_cellctl reads it to map an image to its release; the gateway has
+  -- nothing on it.
+  IF to_regclass('exomem_cloud_image_history') IS NOT NULL THEN
+    REVOKE ALL ON exomem_cloud_image_history FROM PUBLIC;
+    FOREACH cloud_role IN ARRAY ARRAY['substrate_app', 'exomem_cellctl', 'exomem_gateway'] LOOP
+      IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = cloud_role) THEN
+        EXECUTE format('REVOKE ALL ON exomem_cloud_image_history FROM %I', cloud_role);
+      END IF;
+    END LOOP;
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'substrate_app') THEN
+      GRANT SELECT, INSERT ON exomem_cloud_image_history TO substrate_app;
+    END IF;
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'exomem_cellctl') THEN
+      GRANT SELECT ON exomem_cloud_image_history TO exomem_cellctl;
+    END IF;
   END IF;
 
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'exomem_gateway')
@@ -225,6 +298,15 @@ BEGIN
       END IF;
       GRANT UPDATE (requested_state, part_etags, ciphertext_sha256, ciphertext_bytes)
         ON exomem_cloud_imports TO substrate_app;
+      -- Migration 0082: the signed grant, written when the upload completes. exomem_cellctl reads
+      -- it with its table SELECT and holds no write on it.
+      IF EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = target_schema AND table_name = 'exomem_cloud_imports'
+          AND column_name = 'operation_grant'
+      ) THEN
+        GRANT UPDATE (operation_grant) ON exomem_cloud_imports TO substrate_app;
+      END IF;
     END IF;
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'exomem_cellctl') THEN
       GRANT SELECT ON exomem_cloud_imports TO exomem_cellctl;
@@ -262,12 +344,28 @@ BEGIN
       GRANT SELECT ON exomem_cloud_exports TO substrate_app;
       GRANT INSERT (export_id, cell_id, requested_state, link_requested_at) ON exomem_cloud_exports TO substrate_app;
       GRANT UPDATE (requested_state, link_requested_at) ON exomem_cloud_exports TO substrate_app;
+      -- Migration 0082: the signed grant, written once when the export is created. exomem_cellctl
+      -- reads it with its table SELECT and holds no write on it.
+      IF EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = target_schema AND table_name = 'exomem_cloud_exports'
+          AND column_name = 'operation_grant'
+      ) THEN
+        GRANT INSERT (operation_grant) ON exomem_cloud_exports TO substrate_app;
+      END IF;
     END IF;
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'exomem_cellctl') THEN
       GRANT SELECT ON exomem_cloud_exports TO exomem_cellctl;
       GRANT UPDATE (observed_state, error_code, archive_bytes, archive_sha256, archive_version_id, upload_id,
         ready_at, expires_at, download_url, download_url_expires_at, link_issued_at)
         ON exomem_cloud_exports TO exomem_cellctl;
+      IF EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = target_schema AND table_name = 'exomem_cloud_exports'
+          AND column_name = 'packing_report'
+      ) THEN
+        GRANT UPDATE (packing_report) ON exomem_cloud_exports TO exomem_cellctl;
+      END IF;
     END IF;
   END IF;
 
@@ -299,6 +397,15 @@ BEGIN
     GRANT SELECT, INSERT, UPDATE ON exomem_oauth_grant_usage TO exomem_gateway;
   END IF;
 
+  -- The gateway reads the operator's open service notices to set the notice
+  -- header (loadOpenServiceNotices, service-notice-header.ts). Read only: the two
+  -- tables hold the operator's own words, times and cell ids, never tenant data.
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'exomem_gateway')
+     AND to_regclass('exomem_service_notices') IS NOT NULL
+     AND to_regclass('exomem_service_notice_cells') IS NOT NULL THEN
+    GRANT SELECT ON exomem_service_notices, exomem_service_notice_cells TO exomem_gateway;
+  END IF;
+
   -- 3. Security review finding 3: exomem_gateway also runs
   -- findCloudOAuthAccessToken (cloud-oauth.ts) itself, connecting to
   -- Postgres directly (per the Exomem design, never through PgBouncer).
@@ -328,6 +435,14 @@ BEGIN
     IF to_regclass('exomem_oauth_grants') IS NOT NULL THEN
       GRANT SELECT (id, user_id, tenant_id, client_id, resource, revoked_at)
         ON exomem_oauth_grants TO exomem_gateway;
+    END IF;
+    -- Migration 0088's per-grant context override: the gateway's COALESCE read.
+    IF EXISTS (
+      SELECT 1 FROM information_schema.columns
+      WHERE table_schema = target_schema AND table_name = 'exomem_oauth_grants'
+        AND column_name = 'client_context_override'
+    ) THEN
+      GRANT SELECT (client_context_override) ON exomem_oauth_grants TO exomem_gateway;
     END IF;
     -- Migration 0036 adds candidate/reviewer lineage to these tables. Keep
     -- partial historical upgrades safe while granting the lookup's exact reads.
@@ -361,6 +476,19 @@ BEGIN
         AND column_name = 'client_name'
     ) THEN
       GRANT SELECT (client_name) ON exomem_oauth_clients TO exomem_gateway;
+    END IF;
+    -- Migration 0088's stored client context: the gateway sets
+    -- x-exomem-client-context from it. Guarded on the column's own existence,
+    -- and the admission function's grant on its own signature.
+    IF EXISTS (
+      SELECT 1 FROM information_schema.columns
+      WHERE table_schema = target_schema AND table_name = 'exomem_oauth_clients'
+        AND column_name = 'client_context'
+    ) THEN
+      GRANT SELECT (client_context) ON exomem_oauth_clients TO exomem_gateway;
+    END IF;
+    IF to_regprocedure('exomem_oauth_client_admitted(text,boolean,bytea,timestamptz,integer,timestamptz,text,text,boolean,timestamptz)') IS NOT NULL THEN
+      EXECUTE 'GRANT EXECUTE ON FUNCTION exomem_oauth_client_admitted(text,boolean,bytea,timestamptz,integer,timestamptz,text,text,boolean,timestamptz) TO exomem_gateway';
     END IF;
     IF to_regclass('exomem_oauth_admitted_cimd_hosts') IS NOT NULL THEN
       GRANT SELECT (host, platform) ON exomem_oauth_admitted_cimd_hosts TO exomem_gateway;
@@ -398,6 +526,29 @@ BEGIN
         ON exomem_entitlements TO exomem_gateway;
       GRANT SELECT (id, tenant_id, owner_user_id, credential_kind, revoked_at, expires_at, provider)
         ON exomem_marketplace_reviewer_credentials TO exomem_gateway;
+    END IF;
+    -- Migration 0088: the gateway resolves an `exs_` service credential
+    -- itself (findCloudServiceCredential), under the same least-privilege
+    -- pattern as the OAuth lookup. The table stores only the secret's
+    -- digest, so the gateway still never sees a secret. owner_user_id on
+    -- exomem_tenants is the account-block predicate's join column.
+    IF to_regclass('exomem_cloud_service_credentials') IS NOT NULL THEN
+      GRANT SELECT (id, tenant_id, principal, secret_digest, revoked_at)
+        ON exomem_cloud_service_credentials TO exomem_gateway;
+      IF to_regclass('exomem_tenants') IS NOT NULL THEN
+        GRANT SELECT (owner_user_id) ON exomem_tenants TO exomem_gateway;
+      END IF;
+    END IF;
+    -- Review B1: migration 0088's shared tenant-access predicate runs
+    -- SECURITY INVOKER, so it reads only the tenant and account-block
+    -- columns the gateway was granted above. EXECUTE is granted anyway so
+    -- the privilege table names the function's caller rather than relying
+    -- on the PUBLIC default. substrate_app's issue path also relies on that
+    -- PUBLIC default, because its schema-wide grant covers tables and
+    -- sequences only; revoking EXECUTE from PUBLIC needs a grant here first.
+    IF to_regprocedure('exomem_cloud_tenant_access_allowed(uuid,uuid)') IS NOT NULL THEN
+      GRANT EXECUTE ON FUNCTION exomem_cloud_tenant_access_allowed(uuid,uuid)
+        TO exomem_gateway;
     END IF;
   END IF;
 END

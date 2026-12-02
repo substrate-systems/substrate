@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import type { FieldKind } from "@/components/exomem/FlowField";
 import { CheckoutInline } from "@/components/exomem/CheckoutInline";
+import { appPagePathHere } from "@/lib/exomem-hosted/hosted-browser";
 import type { Known } from "@/lib/exomem-hosted/known";
 import { openBillingPortal, signOut } from "../_journey/account-actions";
 import {
@@ -50,6 +51,8 @@ export type RequestApp = {
   platform: string | null;
   loopback: boolean;
   redirectHost: string;
+  /** A CIMD client's verified host, shown beside its name claim; null otherwise. */
+  vouchedHost: string | null;
 };
 
 /** The footer names the code destination; app-name claims appear beside consent. */
@@ -155,7 +158,9 @@ function nothingChanged(answer: { status: number }): boolean {
 
 function consentPathOf(body: unknown): string | null {
   const path = (body as { consentPath?: unknown } | null)?.consentPath;
-  return typeof path === "string" && path.startsWith("/exomem/authorize") ? path : null;
+  return typeof path === "string" && path.startsWith("/exomem/authorize")
+    ? appPagePathHere(path)
+    : null;
 }
 
 export default function AuthorizeClient({
@@ -173,7 +178,7 @@ export default function AuthorizeClient({
    */
   expiredApp?: RequestApp | null;
   requestLife: string;
-  statusPageUrl: string | null;
+  statusPageUrl: string;
 }) {
   if (!request) {
     return (
@@ -209,7 +214,7 @@ function Consent({
   screen: ConsentScreen;
   request: ConsentRequest;
   requestLife: string;
-  statusPageUrl: string | null;
+  statusPageUrl: string;
 }) {
   const { app, confirmation, nonce, account } = request;
   const name = app.displayName;
@@ -363,7 +368,7 @@ function Consent({
   ) : null;
   const exportMemory = {
     label: request.exportOffered ? breakCopy.export : breakCopy.home,
-    onClick: () => window.location.assign("/exomem/home"),
+    onClick: () => window.location.assign(appPagePathHere("/exomem/home")),
   };
 
   let body;
@@ -405,7 +410,12 @@ function Consent({
               )}
             </StepNotice>
           ) : null}
-          <ScopesCard scopes={request.scopes} readOnly={readOnly} claimedName={claimedName} />
+          <ScopesCard
+            scopes={request.scopes}
+            readOnly={readOnly}
+            claimedName={claimedName}
+            vouchedHost={app.vouchedHost}
+          />
           <StepNotice alert visible={!!failure}>
             {failure ?? failureCopy.generic}
           </StepNotice>
@@ -458,18 +468,19 @@ function Consent({
             title={breakCopy.connectError.title}
             lede={breakCopy.connectError.lede(name)}
           />
-          {statusPageUrl ? <StepNotice>{breakCopy.connectError.notice}</StepNotice> : null}
-          <ScopesCard scopes={request.scopes} readOnly={false} claimedName={claimedName} />
+          <StepNotice>{breakCopy.connectError.notice}</StepNotice>
+          <ScopesCard
+            scopes={request.scopes}
+            readOnly={false}
+            claimedName={claimedName}
+            vouchedHost={app.vouchedHost}
+          />
           <StepActions
             primary={{ label: breakCopy.connectError.retry, onClick: () => void connect() }}
-            secondary={
-              statusPageUrl
-                ? {
-                    label: breakCopy.connectError.statusPage,
-                    onClick: () => openElsewhere(statusPageUrl),
-                  }
-                : null
-            }
+            secondary={{
+              label: breakCopy.connectError.statusPage,
+              onClick: () => openElsewhere(statusPageUrl),
+            }}
           />
         </>
       );
@@ -599,7 +610,7 @@ function Consent({
           <StepActions
             primary={{
               label: breakCopy.suspended.contact,
-              onClick: () => window.location.assign("/exomem/support"),
+              onClick: () => window.location.assign(appPagePathHere("/exomem/support")),
             }}
             secondary={exportMemory}
           />

@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { PaddlePricePreview } from "@/lib/paddle";
-import type { HomeAccount, HomeActivity, HomeApp, HomeExport } from "../home-api";
+import {
+  parseStorage,
+  type HomeAccount,
+  type HomeActivity,
+  type HomeApp,
+  type HomeExport,
+} from "../home-api";
 import type { Lifecycle } from "../home-state";
 import {
   activityFacts,
@@ -11,6 +17,8 @@ import {
   exportView,
   homeMode,
   keepLiveRead,
+  appContextOptions,
+  appsByContext,
   levelsView,
   liveLine,
   lostRead,
@@ -20,6 +28,7 @@ import {
   statusCopy,
   storageView,
   subscribeView,
+  whatsNewView,
 } from "../home-view";
 
 // Every case renders in UTC at a fixed moment, so dates read the same on any machine.
@@ -47,6 +56,7 @@ function account(overrides: Partial<HomeAccount> = {}): HomeAccount {
     endedAt: { value: null, reason: "not_ended" },
     keptUntil: { value: null, reason: "not_ended" },
     reviewerEndsAt: { value: null, reason: "not_reviewer" },
+    monthlyUpdateEmail: { enabled: false, invited: false },
     ...overrides,
   };
 }
@@ -74,6 +84,7 @@ function app(overrides: Partial<HomeApp> = {}): HomeApp {
     connectedAt: "2026-10-05T09:00:00Z",
     lastAuthorizedAt: "2026-10-05T09:00:00Z",
     lastUsedAt: null,
+    session: { state: "signed_in", since: null },
     ...overrides,
   };
 }
@@ -110,8 +121,8 @@ describe("which Home the owner sees", () => {
   it("shows a status it never read as unread, not as trouble or a failed account read", () => {
     const unread: Lifecycle = { state: "unread", code: "STATUS_UNREAD", retryable: true };
     assert.deepEqual(homeMode(unread, account(), "known"), { kind: "home", variant: "unread" });
-    assert.deepEqual(statusCopy("unread", false, null, clock), {
-      headline: "Can’t reach Exomem.",
+    assert.deepEqual(statusCopy("unread", false, null, clock, false), {
+      headline: "Can’t reach Evermatter.",
       statusLine: null,
     });
   });
@@ -137,8 +148,8 @@ describe("which Home the owner sees", () => {
     // Before the account is read, a reviewer's Home would look like an owner's, with Delete.
     assert.deepEqual(homeMode(READY, null, "loading"), { kind: "loading" });
     assert.deepEqual(homeMode(READY, null, "failed"), { kind: "home", variant: "unknown" });
-    const unknown = statusCopy("unknown", false, null, clock);
-    assert.equal(unknown.headline, "Your Exomem");
+    const unknown = statusCopy("unknown", false, null, clock, false);
+    assert.equal(unknown.headline, "Your Evermatter");
     assert.deepEqual(planView("unknown", null, null, clock), {
       name: "Plan",
       meta: "not available right now",
@@ -205,7 +216,7 @@ describe("the live line and the note count", () => {
   it("shows nothing, never zero, when the cell cannot answer", () => {
     const facts = activityFacts({ state: "unavailable", reason: "CELL_UNREACHABLE" }, NOW);
     assert.equal(liveLine(facts, [app()], NONE, clock), null);
-    const status = statusCopy("on", false, facts, clock);
+    const status = statusCopy("on", false, facts, clock, false);
     assert.equal(status.statusLine, null);
   });
 
@@ -213,7 +224,7 @@ describe("the live line and the note count", () => {
     const facts = activityFacts(activity({ note_count: 0 }), NOW);
     assert.equal(liveLine(facts, [app()], NONE, clock), null);
     assert.equal(
-      statusCopy("on", false, facts, clock).statusLine,
+      statusCopy("on", false, facts, clock, false).statusLine,
       "No notes yet · ask your assistant to remember something"
     );
   });
@@ -230,8 +241,27 @@ describe("the live line and the note count", () => {
     );
     assert.equal(liveLine(facts, [], NONE, clock)?.text, "Claude Code recalled 4 notes · 12 s ago");
     assert.equal(
-      statusCopy("on", false, facts, clock).statusLine,
+      statusCopy("on", false, facts, clock, true).statusLine,
       "11,402 notes · last saved 2 minutes ago"
+    );
+  });
+
+  it("says when the memory last changed once, when the newest event is the last save", () => {
+    const facts = activityFacts(
+      activity({
+        events: [
+          { client: null, action: "saved", items: null, at: "2026-10-12T02:00:00Z" },
+          { client: "claude-code", action: "recalled", items: 4, at: "2026-10-12T01:00:00Z" },
+        ],
+      }),
+      NOW
+    );
+    assert.equal(liveLine(facts, [], NONE, clock)?.text, "Your app saved notes · 8 h ago");
+    assert.equal(statusCopy("on", false, facts, clock, true).statusLine, "11,402 notes");
+    // Without the live line on screen, the status line keeps the time.
+    assert.equal(
+      statusCopy("on", false, facts, clock, false).statusLine,
+      "11,402 notes · last saved 8 h ago"
     );
   });
 
@@ -244,7 +274,8 @@ describe("the live line and the note count", () => {
       NOW
     );
     assert.equal(liveLine(facts, [], NONE, clock)?.text, "Your app saved notes · 1 minute ago");
-    assert.equal(statusCopy("on", false, facts, clock).statusLine, "Last saved 1 minute ago");
+    // The live line carries the save, so the status line has nothing left to say.
+    assert.equal(statusCopy("on", false, facts, clock, true).statusLine, null);
   });
 
   it("names the exact grant when two apps share a provider, without guessing a disconnected actor", () => {
@@ -294,7 +325,7 @@ describe("the live line and the note count", () => {
     const facts = activityFacts(activity({ events: [] }), NOW);
     assert.equal(
       liveLine(facts, [], NONE, clock)?.text,
-      "No assistant activity since 12 Oct, 08:00"
+      "On since 12 Oct, 08:00 · no assistant activity yet"
     );
   });
 });
@@ -326,11 +357,47 @@ describe("a Home that can't reach Exomem", () => {
 
 describe("the app rows", () => {
   it("says on which day the app last reached the Exomem, and nothing before its first call", () => {
-    const meta = (lastUsedAt: string | null) => appMeta(app({ lastUsedAt }), clock, false);
-    assert.equal(meta("2026-10-12T08:00:00Z"), "connected 5 October · used today");
-    assert.equal(meta("2026-10-11T22:00:00Z"), "connected 5 October · used yesterday");
-    assert.equal(meta("2026-10-08T12:00:00Z"), "connected 5 October · used 8 October");
-    assert.equal(meta(null), "connected 5 October");
+    const meta = (lastUsedAt: string | null) => appMeta(app({ lastUsedAt }), clock, false, true);
+    assert.equal(meta("2026-10-12T08:00:00Z"), "signed in · connected 5 October · used today");
+    assert.equal(meta("2026-10-11T22:00:00Z"), "signed in · connected 5 October · used yesterday");
+    assert.equal(meta("2026-10-10T12:00:00Z"), "signed in · connected 5 October · used 10 October");
+    assert.equal(meta(null), "signed in · connected 5 October");
+  });
+
+  it("says since when a signed-in app has been quiet for three days, counted in hours", () => {
+    const meta = (lastUsedAt: string) => appMeta(app({ lastUsedAt }), clock, false, true);
+    // Friday 10:00:01 to Monday 10:00 is three calendar days but not three days of silence.
+    assert.equal(meta("2026-10-09T10:00:01Z"), "signed in · connected 5 October · used 9 October");
+    assert.equal(
+      meta("2026-10-09T10:00:00Z"),
+      "signed in · connected 5 October · not used since 9 October" +
+        " · reconnect it in the app if that’s unexpected"
+    );
+  });
+
+  it("says nothing of silence while the cell serves no calls", () => {
+    // A paused or suspended cell refuses every call before its use is recorded.
+    const paused = appMeta(app({ lastUsedAt: "2026-10-01T09:00:00Z" }), clock, false, false);
+    assert.equal(paused, "signed in · connected 5 October · used 1 October");
+  });
+
+  it("calls only a signed-in app quiet", () => {
+    const out = app({
+      lastUsedAt: "2026-10-01T09:00:00Z",
+      session: { state: "signed_out", since: "2026-10-09T15:00:00Z" },
+    });
+    assert.equal(
+      appMeta(out, clock, false, true),
+      "signed out since 9 October · open Claude and connect again"
+    );
+    const unknown = app({
+      lastUsedAt: "2026-10-01T09:00:00Z",
+      session: { state: "unknown", since: null },
+    });
+    assert.equal(
+      appMeta(unknown, clock, false, true),
+      "sign-in unknown · connected 5 October · used 1 October"
+    );
   });
 
   it("counts the day in the reader's zone, not the server's", () => {
@@ -338,14 +405,60 @@ describe("the app rows", () => {
     // was already 01:00 on 12 October.
     const auckland = { now: NOW, timeZone: "Pacific/Auckland" };
     const used = app({ lastUsedAt: "2026-10-11T12:00:00Z" });
-    assert.equal(appMeta(used, auckland, false), "connected 5 October · used today");
-    assert.equal(appMeta(used, clock, false), "connected 5 October · used yesterday");
+    assert.equal(
+      appMeta(used, auckland, false, true),
+      "signed in · connected 5 October · used today"
+    );
+    assert.equal(
+      appMeta(used, clock, false, true),
+      "signed in · connected 5 October · used yesterday"
+    );
   });
 
   it("says an app connected just now, while a reviewer's row keeps the date", () => {
     const fresh = app({ connectedAt: "2026-10-12T09:59:30Z" });
-    assert.equal(appMeta(fresh, clock, false), "connected just now");
-    assert.equal(appMeta(fresh, clock, true), "connected 12 October · during review");
+    assert.equal(appMeta(fresh, clock, false, true), "signed in · connected just now");
+    assert.equal(
+      appMeta(fresh, clock, true, true),
+      "signed in · connected 12 October · during review"
+    );
+  });
+
+  it("leads a signed-out app with when it lost access and what reconnecting takes", () => {
+    const out = app({
+      session: { state: "signed_out", since: "2026-10-09T15:00:00Z" },
+    });
+    assert.equal(
+      appMeta(out, clock, false, true),
+      "signed out since 9 October · open Claude and connect again"
+    );
+    const withoutDay = app({ session: { state: "signed_out", since: null } });
+    assert.equal(
+      appMeta(withoutDay, clock, false, true),
+      "signed out · open Claude and connect again"
+    );
+  });
+
+  it("keeps the self-declared-name marker and access destination on a signed-out row", () => {
+    const out = app({
+      session: { state: "signed_out", since: "2026-10-09T15:00:00Z" },
+      displayName: "My App",
+      displayNameSource: "client_metadata",
+      kind: "web",
+      redirectHosts: ["app.example.com"],
+    });
+    assert.equal(
+      appMeta(out, clock, false, true),
+      "signed out since 9 October · open My App and connect again" +
+        " · name from the app · sends access to app.example.com"
+    );
+  });
+
+  it("shows an unreadable sign-in state as unknown, never as signed in", () => {
+    const unknown = app({ session: { state: "unknown", since: null } });
+    const meta = appMeta(unknown, clock, false, true);
+    assert.match(meta, /^sign-in unknown · connected 5 October/);
+    assert.doesNotMatch(meta, /signed in/);
   });
 });
 
@@ -363,48 +476,51 @@ describe("notices and the account banner", () => {
 
   it("warns at 80% and marks a full disk without offering an unavailable purchase", () => {
     assert.deepEqual(
-      notices("on", account(), disk(7_900_000_000), true, false, false).map((notice) => notice.key),
+      notices("on", account(), disk(7_900_000_000), true, false).map((notice) => notice.key),
       []
     );
-    const filling = notices("on", account(), disk(8_500_000_000), true, false, false);
-    assert.equal(filling[0]?.text, "Your Exomem is 85% full. Everything works.");
+    const filling = notices("on", account(), disk(8_500_000_000), true, false);
+    assert.equal(filling[0]?.text, "Your Evermatter is 85% full. Everything works.");
     assert.deepEqual(filling[0]?.actions, []);
     // A disk with room left never reads as 100% full.
-    const nearly = notices("on", account(), disk(9_996_000_000), true, false, false);
-    assert.equal(nearly[0]?.text, "Your Exomem is 99% full. Everything works.");
-    const full = notices("on", account(), disk(10_000_000_000), true, false, false);
+    const nearly = notices("on", account(), disk(9_996_000_000), true, false);
+    assert.equal(nearly[0]?.text, "Your Evermatter is 99% full. Everything works.");
+    const full = notices("on", account(), disk(10_000_000_000), true, false);
     assert.equal(full[0]?.attention, true);
-    assert.match(full[0]?.text ?? "", /^Your Exomem is full \(10 GB\)\./);
+    assert.match(full[0]?.text ?? "", /^Your Evermatter is full \(10 GB\)\./);
     assert.deepEqual(full[0]?.actions, []);
   });
 
   it("asks for storage in words only beside the action that adds it", () => {
-    const filling = notices("on", account(), disk(8_500_000_000), true, false, true);
-    assert.equal(filling[0]?.text, "Your Exomem is 85% full. Everything works. Add storage now.");
+    const filling = notices("on", account(), disk(8_500_000_000), true, true);
+    assert.equal(
+      filling[0]?.text,
+      "Your Evermatter is 85% full. Everything works. Add storage now."
+    );
     assert.deepEqual(filling[0]?.actions, ["storage"]);
-    const full = notices("on", account(), disk(10_000_000_000), true, false, true);
+    const full = notices("on", account(), disk(10_000_000_000), true, true);
     assert.equal(
       full[0]?.text,
-      "Your Exomem is full (10 GB). Recall works; new saves wait for room. Add storage and they carry on. Nothing is ever deleted to make space."
+      "Your Evermatter is full (10 GB). Recall works; new saves wait for room. Add storage and they carry on. Nothing is ever deleted to make space."
     );
   });
 
   for (const used of [8_500_000_000, 10_000_000_000]) {
     it(`offers manual storage from the warning at ${used} bytes when purchases are available`, () => {
-      const [warning] = notices("on", account(), disk(used), true, false, true);
+      const [warning] = notices("on", account(), disk(used), true, true);
       assert.deepEqual(warning?.actions, ["storage"]);
     });
   }
 
   it("shows the support reference with a way to copy it when the cell has trouble", () => {
-    const [trouble] = notices("trouble", account(), { state: "unknown" }, true, false, false);
+    const [trouble] = notices("trouble", account(), { state: "unknown" }, true, false);
     assert.match(trouble?.text ?? "", /Support reference: EX-7Q4M\./);
-    assert.deepEqual(trouble?.actions, ["copy_reference"]);
+    assert.deepEqual(trouble?.actions, ["copy_reference", "status_page"]);
   });
 
-  it("links the status page from the trouble notice only when one is configured", () => {
-    const [trouble] = notices("trouble", account(), { state: "unknown" }, true, true, false);
-    assert.deepEqual(trouble?.actions, ["copy_reference", "status_page"]);
+  it("always links the status page from the trouble notice, even without a support reference", () => {
+    const [trouble] = notices("trouble", null, { state: "unknown" }, true, false);
+    assert.deepEqual(trouble?.actions, ["status_page"]);
   });
 
   it("drops a read-only end date it cannot know instead of guessing one", () => {
@@ -496,10 +612,10 @@ describe("notices and the account banner", () => {
       banner("ended", ended, open, clock, false)?.text,
       "Kept until 10 November. Resubscribe to get it all back."
     );
-    const [copy] = notices("ended", ended, { state: "unknown" }, false, false, false);
+    const [copy] = notices("ended", ended, { state: "unknown" }, false, false);
     assert.equal(copy?.text, "For a copy of your memory, write to support and quote EX-7Q4M.");
     assert.deepEqual(copy?.actions, ["support"]);
-    assert.deepEqual(notices("ended", ended, { state: "unknown" }, true, false, false), []);
+    assert.deepEqual(notices("ended", ended, { state: "unknown" }, true, false), []);
   });
 
   it("gives a reviewer the access end date and no billing", () => {
@@ -612,6 +728,96 @@ describe("plan and storage", () => {
     assert.equal(view.state === "known" && view.line, "1.2 of 10.7 GB");
     assert.equal(view.state === "known" && view.measured, "measured 12 Oct, 03:00");
   });
+
+  const media = {
+    observed_at: "2026-10-12T04:00:00Z",
+    vault: { state: "known", used_bytes: 1_234_000_000, limit_bytes: 10_737_418_240 },
+    media: { state: "known", used_bytes: 35_000_000_000, limit_bytes: 100_000_000_000 },
+  } as const;
+
+  it("shows a media-store cell's vault against the volume and its media against the allowance", () => {
+    const view = storageView(
+      {
+        state: "known",
+        used_bytes: 9_000_000_000,
+        filesystem_bytes: 10_737_418_240,
+        observed_at: "2026-10-12T03:00:00Z",
+        media,
+      },
+      clock
+    );
+    assert.equal(view.state, "split");
+    if (view.state !== "split") return;
+    assert.equal(view.vault.state === "known" && view.vault.line, "1.2 of 10.7 GB");
+    assert.equal(view.media.state === "known" && view.media.line, "35 of 100 GB");
+    assert.equal(view.measured, "measured 12 Oct, 04:00");
+  });
+
+  it("keeps the media figures when Home reads the status response, and drops none of the whole-volume ones", () => {
+    const sent = JSON.parse(
+      JSON.stringify({
+        state: "known",
+        used_bytes: 9_000_000_000,
+        filesystem_bytes: 10_737_418_240,
+        observed_at: "2026-10-12T03:00:00Z",
+        media,
+      })
+    );
+    assert.deepEqual(parseStorage(sent), sent);
+    assert.equal(storageView(parseStorage(sent), clock).state, "split");
+    // A media pair Home cannot read is not shown as one whole disk.
+    assert.equal(parseStorage({ ...sent, media: { ...media, vault: { state: "known" } } }), null);
+    const bare = {
+      state: "known",
+      used_bytes: 9_000_000_000,
+      filesystem_bytes: 10_737_418_240,
+      observed_at: "2026-10-12T03:00:00Z",
+    };
+    assert.deepEqual(parseStorage(bare), bare);
+  });
+
+  it("shows an unreadable figure as unknown beside the one that was read, never as zero", () => {
+    const view = storageView(
+      { state: "unknown", media: { ...media, media: { state: "unknown" } } },
+      clock
+    );
+    assert.equal(view.state, "split");
+    if (view.state !== "split") return;
+    assert.deepEqual(view.media, { state: "unknown" });
+    assert.equal(view.vault.state, "known");
+  });
+
+  it("shows a media allowance of zero as zero, and only an unread one as unknown", () => {
+    const none = { state: "known", used_bytes: 0, limit_bytes: 0 } as const;
+    const sent = JSON.parse(JSON.stringify({ state: "unknown", media: { ...media, media: none } }));
+    assert.deepEqual(parseStorage(sent), sent);
+    const view = storageView(parseStorage(sent), clock);
+    assert.equal(view.state, "split");
+    if (view.state !== "split") return;
+    assert.deepEqual(view.media, { state: "known", line: "0 of 0 GB", total: "0", fraction: 0 });
+  });
+
+  it("still warns that the volume is filling from the vault figure of a media-store cell", () => {
+    const view = storageView(
+      {
+        state: "unknown",
+        media: {
+          ...media,
+          vault: { state: "known", used_bytes: 9_000_000_000, limit_bytes: 10_000_000_000 },
+        },
+      },
+      clock
+    );
+    assert.deepEqual(
+      notices("on", account(), view, true, false).map((notice) => notice.key),
+      ["filling"]
+    );
+    const unknownVault = storageView(
+      { state: "unknown", media: { ...media, vault: { state: "unknown" } } },
+      clock
+    );
+    assert.deepEqual(notices("on", account(), unknownVault, true, false), []);
+  });
 });
 
 describe("the export row", () => {
@@ -667,6 +873,17 @@ describe("the export row", () => {
     });
   });
 
+  it("names the fix when folders that differ only by case stop the export", () => {
+    const failed = exportView(
+      { state: "failed", ...base, error_code: "CASE_COLLISION", pauses_assistants: false },
+      clock
+    );
+    assert.deepEqual(failed.detail, {
+      kind: "failed",
+      text: "The export stopped: some file or folder names differ only by capital letters. Ask your assistant to merge them, then try again.",
+    });
+  });
+
   it("says when an expired export was deleted, and only when the server knows", () => {
     const expired = (expires_at: string | null) =>
       exportView(
@@ -686,7 +903,7 @@ describe("involvement levels", () => {
     const view = levelsView({ state: "unavailable", reason: "CELL_STOPPED" });
     assert.deepEqual(view, {
       state: "unavailable",
-      text: "Levels can’t be read while your Exomem is stopped.",
+      text: "Levels can’t be read while your Evermatter is stopped.",
     });
     assert.deepEqual(levelsView({ state: "unavailable", reason: "CELL_NOT_READY" }), {
       state: "unavailable",
@@ -715,6 +932,39 @@ describe("involvement levels", () => {
   it("leaves the section out while the Home channel is not released", () => {
     assert.deepEqual(levelsView("not_released"), { state: "hidden" });
   });
+
+  it("names on each app row the level that each kind of app gets, or only the kind when unknown", () => {
+    const view = levelsView({
+      state: "live",
+      revision: "7",
+      writable: true,
+      locked_by: null,
+      levels: {
+        coding: { level: "light", source: "env" },
+        conversation: { level: "balanced", source: "default" },
+      },
+    });
+    assert.deepEqual(appContextOptions(view), [
+      { value: "conversation", level: "Balanced", label: "Balanced, as a chat app" },
+      { value: "coding", level: "Light", label: "Light, as a coding agent" },
+    ]);
+    assert.deepEqual(
+      appContextOptions(levelsView(null)).map((option) => option.label),
+      ["As a chat app", "As a coding agent"]
+    );
+  });
+
+  it("lists under each level the connected apps it applies to, not a disconnected one", () => {
+    const apps = [
+      app({ id: "a", displayName: "Claude", context: "conversation" }),
+      app({ id: "b", displayName: "Claude Code", context: "coding" }),
+      app({ id: "c", displayName: "ChatGPT", context: "conversation" }),
+    ];
+    assert.deepEqual(appsByContext(apps, new Set(["c"])), {
+      conversation: ["Claude"],
+      coding: ["Claude Code"],
+    });
+  });
 });
 
 describe("the deletion link's lifetime", () => {
@@ -737,22 +987,114 @@ describe("a connected app's name", () => {
       appMeta(
         app({ ...local, displayName: "Claude Code", displayNameSource: "client_metadata" }),
         clock,
-        false
+        false,
+        true
       ),
-      "connected 5 October · name from the app · sends access to this computer"
+      "signed in · connected 5 October · name from the app · sends access to this computer"
     );
     // A local app that declared no name is shown by its host, which is no claim.
     assert.equal(
       appMeta(
         app({ ...local, displayName: "127.0.0.1", displayNameSource: "redirect_host" }),
         clock,
-        false
+        false,
+        true
       ),
-      "connected 5 October"
+      "signed in · connected 5 October"
     );
     assert.equal(
-      appMeta(app({ displayNameSource: "operator" }), clock, false),
-      "connected 5 October"
+      appMeta(app({ displayNameSource: "operator" }), clock, false, true),
+      "signed in · connected 5 October"
     );
+  });
+});
+
+describe("what's new", () => {
+  type Note = { title: string | null; text: string };
+  const live = (releases: { version: string; released_on: string; notes: Note[] }[]) =>
+    ({ state: "live", version: "1.3.0", releases }) as const;
+  const note = (text: string, title: string | null = null): Note => ({ title, text });
+
+  it("lists every change by title, newest day first, keeping a note without a title", () => {
+    const view = whatsNewView(
+      live([
+        {
+          version: "1.3.0",
+          released_on: "2026-10-09",
+          notes: [note("Search finds more.", "Better search")],
+        },
+        { version: "1.2.1", released_on: "2026-10-09", notes: [note("Saves no longer stall.")] },
+        {
+          version: "1.2.0",
+          released_on: "2026-10-08",
+          notes: [note("Faster saves.", "Faster saves"), note("Fewer retries.", "Fewer retries")],
+        },
+      ]),
+      clock
+    );
+    assert.equal(view?.line, "Updated 9 Oct · 4 changes");
+    assert.equal(view?.title, "What’s new · 8 – 9 Oct");
+    assert.deepEqual(
+      view?.items.map(({ title, text }) => ({ title, text })),
+      [
+        { title: "Better search", text: "Search finds more." },
+        { title: null, text: "Saves no longer stall." },
+        { title: "Faster saves", text: "Faster saves." },
+        { title: "Fewer retries", text: "Fewer retries." },
+      ]
+    );
+    assert.equal(new Set(view?.items.map((item) => item.key)).size, 4);
+    assert.equal(view?.older, null);
+  });
+
+  it("folds every day after the newest two into one row that counts its changes", () => {
+    const view = whatsNewView(
+      live([
+        { version: "1.4.0", released_on: "2026-10-09", notes: [note("A.", "A")] },
+        { version: "1.3.0", released_on: "2026-10-05", notes: [note("B.", "B")] },
+        { version: "1.2.0", released_on: "2026-10-01", notes: [note("C.", "C"), note("D.", "D")] },
+        { version: "1.1.0", released_on: "2025-12-30", notes: [note("E.", "E")] },
+      ]),
+      clock
+    );
+    assert.deepEqual(
+      view?.items.map((item) => item.title),
+      ["A", "B"]
+    );
+    // An older year names its year.
+    assert.equal(view?.older?.label, "3 more · 30 Dec 2025 – 1 Oct");
+    assert.deepEqual(
+      view?.older?.items.map((item) => item.title),
+      ["C", "D", "E"]
+    );
+    assert.equal(view?.line, "Updated 9 Oct · 5 changes");
+  });
+
+  it("orders days by date, so a backported release cannot turn the range around", () => {
+    const view = whatsNewView(
+      live([
+        { version: "1.3.0", released_on: "2026-10-05", notes: [note("A.")] },
+        { version: "1.2.1", released_on: "2026-10-09", notes: [note("B.")] },
+      ]),
+      clock
+    );
+    assert.equal(view?.line, "Updated 9 Oct · 2 changes");
+    assert.equal(view?.title, "What’s new · 5 – 9 Oct");
+  });
+
+  it("says one change, and names a single day once", () => {
+    const view = whatsNewView(
+      live([{ version: "1.3.0", released_on: "2026-10-09", notes: [note("Search finds more.")] }]),
+      clock
+    );
+    assert.equal(view?.line, "Updated 9 Oct · 1 change");
+    assert.equal(view?.title, "What’s new · 9 Oct");
+  });
+
+  it("draws no section before the read, while unreleased, when unavailable, or with no release", () => {
+    assert.equal(whatsNewView(null, clock), null);
+    assert.equal(whatsNewView("not_released", clock), null);
+    assert.equal(whatsNewView({ state: "unavailable", reason: "CELL_OUTDATED" }, clock), null);
+    assert.equal(whatsNewView(live([]), clock), null);
   });
 });

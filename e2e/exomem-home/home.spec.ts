@@ -4,7 +4,7 @@
 
 import { reviewerCopy, startCopy } from "../../src/app/exomem/_journey/copy";
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test as base, type Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 import { digestSecret, generateExternalToken } from "../../src/lib/exomem-hosted/security";
 import { HOME_YOUR_DATA_ANCHOR } from "../../src/lib/exomem/home-anchors";
 import { EXOMEM_THEME_COOKIE_PREFIX } from "../../src/lib/exomem/theme-binding";
@@ -25,6 +25,7 @@ import {
   cellState,
   emailsTo,
   refuseEmailTo,
+  test,
 } from "./seed";
 import { homeE2eEnvironment } from "./environment";
 import { PENDING_TRANSACTION_KEY } from "@/components/PaddleTransactionOpener";
@@ -51,18 +52,6 @@ async function seriousViolations(page: Page) {
 function panel(page: Page, title: string) {
   return page.locator("section").filter({ has: page.getByRole("heading", { name: title }) });
 }
-
-// A worker runs tests from this file in any order, so the seed's pool closes once, when
-// the worker stops, not after a group of tests.
-const test = base.extend<object, { database: void }>({
-  database: [
-    async ({}, use) => {
-      await use();
-      await pool.end();
-    },
-    { scope: "worker", auto: true },
-  ],
-});
 
 test("late HTML from the old account cannot replace the new account's first theme", async ({
   page,
@@ -238,6 +227,7 @@ test("Home shows the account's own values and calls only routes a Cloud account 
     "/api/exomem/apps",
     "/api/exomem/cloud/home/levels",
     "/api/exomem/cloud/home/live",
+    "/api/exomem/cloud/home/whats-new",
     "/api/exomem/cloud/imports",
     "/api/exomem/status",
   ]);
@@ -246,11 +236,11 @@ test("Home shows the account's own values and calls only routes a Cloud account 
   await panel(page, "Connected apps").getByRole("button", { name: "Set up" }).click();
   await expect(page.getByRole("link", { name: "Download Claude ZIP" })).toHaveAttribute(
     "href",
-    "https://raw.githubusercontent.com/Artexis10/exomem/c34bb4ea6f6b3eabe20a4b2f254aa2d9646c47ba/plugins/cloud/generated/claude.zip"
+    "https://raw.githubusercontent.com/substrate-systems/evermatter/c34bb4ea6f6b3eabe20a4b2f254aa2d9646c47ba/plugins/cloud/generated/claude.zip"
   );
   await expect(page.getByRole("link", { name: "Download ChatGPT ZIP" })).toHaveAttribute(
     "href",
-    "https://github.com/Artexis10/exomem/releases/latest/download/exomem-cloud-openai.zip"
+    "https://github.com/substrate-systems/evermatter/releases/latest/download/exomem-cloud-openai.zip"
   );
   await expect(page.getByRole("link", { name: "Open ChatGPT listing" })).toHaveAttribute(
     "href",
@@ -401,7 +391,7 @@ test("a link to the Your data section scrolls there once Home has loaded, and on
 test("a level set on Home reaches the cell and is still set after a reload", async ({ page }) => {
   const owner = await createOwner();
   await openHome(page, owner);
-  const chat = page.getByRole("group", { name: "How much Exomem joins in for chat apps" });
+  const chat = page.getByRole("group", { name: "How much Evermatter joins in for chat apps" });
 
   await chat.getByRole("button", { name: "Light" }).click();
 
@@ -411,12 +401,55 @@ test("a level set on Home reaches the cell and is still set after a reload", asy
   await expect(chat.getByRole("button", { name: "Light" })).toHaveAttribute("aria-pressed", "true");
 });
 
+test("What’s new shows the cell's notes until the owner presses Got it, and stays gone after a reload", async ({
+  page,
+}) => {
+  const owner = await createOwner();
+  // The cell is a month old, so a release dated today is news to this owner.
+  await pool.query(
+    "UPDATE exomem_cloud_cells SET created_at = now() - interval '30 days' WHERE cell_id = $1",
+    [owner.cellId]
+  );
+  await setCell(owner, {
+    whatsNew: {
+      version: "1.3.0",
+      releases: [
+        {
+          version: "1.3.0",
+          released_on: new Date().toISOString().slice(0, 10),
+          notes: ["Search finds more of what you saved."],
+          items: [{ title: "Better search", text: "Search finds more of what you saved." }],
+        },
+      ],
+    },
+  });
+  await openHome(page, owner);
+  const update = page.getByRole("button", { name: /^Updated .* · 1 change/ });
+  await expect(update).toHaveAttribute("aria-expanded", "false");
+  await update.click();
+  const drawer = page.locator("#home-whats-new");
+  const change = drawer.getByRole("button", { name: "Better search" });
+  await expect(change).toHaveAttribute("aria-expanded", "false");
+  await change.click();
+  await expect(change).toHaveAttribute("aria-expanded", "true");
+  await expect(drawer.getByText("Search finds more of what you saved.")).toBeVisible();
+
+  await drawer.getByRole("button", { name: "Got it" }).click();
+
+  await expect(update).toHaveCount(0);
+  await page.reload();
+  await expect(panel(page, "How much Evermatter joins in")).toBeVisible();
+  await expect(update).toHaveCount(0);
+});
+
 test("in forced colours the level in use still stands out from its track", async ({ page }) => {
   const owner = await createOwner();
   await page.emulateMedia({ forcedColors: "active" });
   await openHome(page, owner);
   // The group is the track: an unmarked segment shows its colour through a transparent fill.
-  const coding = page.getByRole("group", { name: "How much Exomem joins in for coding agents" });
+  const coding = page.getByRole("group", {
+    name: "How much Evermatter joins in for coding agents",
+  });
   const selected = coding.getByRole("button", { name: "Balanced" });
 
   await expect(selected).toHaveAttribute("aria-pressed", "true");
@@ -431,7 +464,9 @@ test("a level changed elsewhere meets a conflict, and Home shows the level in us
 }) => {
   const owner = await createOwner();
   await openHome(page, owner);
-  const coding = page.getByRole("group", { name: "How much Exomem joins in for coding agents" });
+  const coding = page.getByRole("group", {
+    name: "How much Evermatter joins in for coding agents",
+  });
   await expect(coding.getByRole("button", { name: "Balanced" })).toHaveAttribute(
     "aria-pressed",
     "true"
@@ -537,7 +572,7 @@ test("a confirmation email that cannot be sent deletes nothing, and Home says so
   await openHome(page, owner);
 
   await panel(page, "Your data").getByRole("button", { name: "Delete…" }).click();
-  const dialog = page.getByRole("dialog", { name: "Delete your Exomem?" });
+  const dialog = page.getByRole("dialog", { name: "Delete your Evermatter?" });
   await dialog.getByRole("button", { name: "Email me a confirmation link" }).click();
 
   await expect(dialog.getByRole("alert")).toHaveText("That didn’t finish. Try again in a minute.");
@@ -555,7 +590,7 @@ test("Delete emails a link, and the link deletes only after the owner confirms",
 
   await panel(page, "Your data").getByRole("button", { name: "Delete…" }).click();
   await page
-    .getByRole("dialog", { name: "Delete your Exomem?" })
+    .getByRole("dialog", { name: "Delete your Evermatter?" })
     .getByRole("button", { name: "Email me a confirmation link" })
     .click();
 
@@ -572,9 +607,9 @@ test("Delete emails a link, and the link deletes only after the owner confirms",
   expect(new URL(page.url()).hash).toBe("");
   expect(await tenantStatus(owner)).toBe("active");
 
-  await page.getByRole("button", { name: "Permanently delete my Exomem" }).click();
+  await page.getByRole("button", { name: "Permanently delete my Evermatter" }).click();
 
-  await expect(page.getByRole("status")).toHaveText(
+  await expect(page.getByRole("status")).toContainText(
     "Your shared Substrate identity and any other product remain untouched."
   );
   // A complimentary account has no billing to cancel, so deletion may already be finished.
@@ -608,7 +643,9 @@ test("a seeded reviewer signs in on the web and sees the sample account without 
   ).toBeVisible();
   await expect(page.getByText(`complimentary · ends ${ends}`)).toBeVisible();
   await expect(
-    panel(page, "Connected apps").getByText(/^connected \d{1,2} \w+ · during review$/)
+    panel(page, "Connected apps").getByText(
+      /^signed in · connected \d{1,2} \w+ · during review · joins\sin:\s\w+$/
+    )
   ).toBeVisible();
   await expect(page.getByRole("button", { name: /billing/i })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Delete…" })).toHaveCount(0);
@@ -660,7 +697,9 @@ for (const theme of ["dark", "light"] as const) {
     expect(moving).toEqual([]);
 
     await page.goto(`/exomem/delete#${await createDeletionLink(owner)}`);
-    await expect(page.getByRole("button", { name: "Permanently delete my Exomem" })).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Permanently delete my Evermatter" })
+    ).toBeVisible();
     expect(await seriousViolations(page)).toEqual([]);
   });
 }

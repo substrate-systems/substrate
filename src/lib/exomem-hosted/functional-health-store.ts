@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { Pool, type PoolClient } from "pg";
 import { z } from "zod";
+import { CANARY_EMAIL_KINDS, type CanaryEmail } from "./health-canary";
 
 // These components are the closed protocol in exomem-functional-health.
 export const HealthComponent = z.enum(["control", "email", "memory"]);
@@ -113,6 +114,99 @@ export async function saveHealthProof(proof: HealthProof): Promise<void> {
               AND exomem_health_proofs.success AND NOT EXCLUDED.success)`,
       [proof.component, proof.runId, proof.startedAt, proof.checkedAt, proof.success]
     );
+  });
+}
+
+/**
+ * Whether real email traffic has stalled, read through the health pool's own
+ * bounded connection so a busy application pool cannot hide it. `overdue`:
+ * some queued email (either outbox) has been ready but unsent for more than
+ * `overdueSeconds`. `failedRecently`: some email failed in the last hour for a
+ * reason that is not the provider refusing the request (a refusal ends one
+ * waitlist email and is not a stall), or a sign-in link failed to send. The
+ * two codes that end a sign-in link for being used, replaced or expired are
+ * not one; any other code, including a new one, counts.
+ *
+ * `digestTier` is the monthly digest's send tier. Its rows wait for hours by
+ * design and expire unsent past their month (the daily limit, OpenSpec change
+ * send-monthly-whats-new-digest D4), so a digest is overdue only after a day
+ * and one that expired is not a failure; every other tier and every other
+ * digest failure still counts.
+ */
+export async function readEmailDeliveryStall(
+  overdueSeconds: number,
+  digestTier: number
+): Promise<{ overdue: boolean; failedRecently: boolean }> {
+  return withHealthClient(async (client) => {
+    const { rows } = await client.query(
+      `SELECT
+         (EXISTS (SELECT 1 FROM exomem_email_outbox
+                  WHERE state IN ('pending', 'leased')
+                    AND ((send_tier <> $2 AND not_before < now() - make_interval(secs => $1))
+                      OR (send_tier = $2 AND not_before < now() - interval '24 hours')))
+          OR EXISTS (SELECT 1 FROM exomem_access_delivery_outbox
+                     WHERE state IN ('pending', 'leased')
+                       AND next_attempt_at < now() - make_interval(secs => $1))) AS overdue,
+         (EXISTS (SELECT 1 FROM exomem_email_outbox
+                  WHERE state = 'failed'
+                    AND updated_at > now() - interval '1 hour'
+                    AND last_error_code IS DISTINCT FROM 'EMAIL_REFUSED'
+                    AND NOT (send_tier = $2 AND last_error_code IS NOT DISTINCT FROM 'EMAIL_EXPIRED'))
+          OR EXISTS (SELECT 1 FROM exomem_access_delivery_outbox
+                     WHERE state = 'failed'
+                       AND updated_at > now() - interval '1 hour'
+                       AND (last_error_code IS NULL
+                            OR last_error_code NOT IN ('SUPERSEDED_MAGIC_LINK', 'ACCESS_TOKEN_UNAVAILABLE')))
+         ) AS failed_recently`,
+      [overdueSeconds, digestTier]
+    );
+    return {
+      overdue: rows[0]?.overdue === true,
+      failedRecently: rows[0]?.failed_recently === true,
+    };
+  });
+}
+
+const CANARY_EMAIL_COLUMNS = `o.id, o.kind, o.state, o.created_at AS "createdAt",
+              COALESCE(o.due_at, o.created_at) AS "dueAt", o.sent_at AS "sentAt",
+              o.provider_message_id AS "providerMessageId",
+              (SELECT min(e.occurred_at) FROM exomem_email_provider_events AS e
+                WHERE e.provider_message_id = o.provider_message_id
+                  AND e.event = 'delivered') AS "deliveredAt"`;
+
+/**
+ * The canary's newest email that is at least `minAgeSeconds` old, with the time
+ * of the provider's earliest `delivered` event for it, or `null` when it has
+ * none. Read through the health pool, like the stall check. The canary's rows
+ * are the ones with its address, a few dozen a day, found through the outbox's
+ * recipient index.
+ */
+export async function readLatestCanaryEmail(
+  recipient: string,
+  minAgeSeconds: number
+): Promise<CanaryEmail | null> {
+  return withHealthClient(async (client) => {
+    const { rows } = await client.query(
+      `SELECT ${CANARY_EMAIL_COLUMNS}
+       FROM exomem_email_outbox AS o
+       WHERE o.recipient = $1 AND o.kind = ANY($2::text[])
+         AND o.created_at <= now() - make_interval(secs => $3)
+       ORDER BY o.created_at DESC, o.id DESC
+       LIMIT 1`,
+      [recipient, [...CANARY_EMAIL_KINDS], minAgeSeconds]
+    );
+    return (rows[0] as CanaryEmail | undefined) ?? null;
+  });
+}
+
+/** One canary email by its outbox id, as `readLatestCanaryEmail` reads it. */
+export async function readCanaryEmail(emailId: string): Promise<CanaryEmail | null> {
+  return withHealthClient(async (client) => {
+    const { rows } = await client.query(
+      `SELECT ${CANARY_EMAIL_COLUMNS} FROM exomem_email_outbox AS o WHERE o.id = $1`,
+      [emailId]
+    );
+    return (rows[0] as CanaryEmail | undefined) ?? null;
   });
 }
 

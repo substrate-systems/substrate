@@ -2,7 +2,7 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { sendTransactionalEmail } from "@/lib/brevo";
 import { EXOMEM_SENDER } from "@/lib/exomem-hosted/mail-sender";
 import { executeExomemSql } from "./db";
-import { ExomemHostedError } from "./errors";
+import { alertEndpointNotFound, ExomemHostedError } from "./errors";
 
 /** The K3s scheduler alert sender is a fixed contract we do not control.
  *
@@ -17,6 +17,29 @@ export const ALERT_MAX_BODY_BYTES = 4096;
 export const ALERT_TRANSITION_HEADER = "x-exomem-alert-transition";
 const ALERT_TOKEN_DIGEST_VARIABLE = "EXOMEM_HOSTED_ALERT_TOKEN_SHA256";
 const ALERT_TOKEN_DIGEST_PREVIOUS_VARIABLE = "EXOMEM_HOSTED_ALERT_TOKEN_SHA256_PREVIOUS";
+/** The object-store key watcher runs outside the cluster with its own
+ * capability, so a cluster component that holds the scheduler capability can
+ * neither forge its heartbeat nor clear its alerts. */
+const KEY_WATCHER_TOKEN_DIGEST_VARIABLE = "EXOMEM_KEY_WATCHER_ALERT_TOKEN_SHA256";
+const KEY_WATCHER_TOKEN_DIGEST_PREVIOUS_VARIABLE = "EXOMEM_KEY_WATCHER_ALERT_TOKEN_SHA256_PREVIOUS";
+/** The only job the key-watcher capability may report, and a job the
+ * scheduler capability may never report. Fixed by the watcher's contract
+ * (`infra/scripts/b2_key_watcher.py` in the Exomem repository). */
+export const KEY_WATCHER_JOB = "b2-key-watcher";
+/** The release automation (automate-cloud-releases D1) runs in GitHub Actions with
+ * its own capability, so it can raise and resolve only its own alerts. It runs on
+ * releases and once a day, so no missed-run alert watches it. */
+const CLOUD_DEPLOY_TOKEN_DIGEST_VARIABLE = "EXOMEM_CLOUD_DEPLOY_ALERT_TOKEN_SHA256";
+const CLOUD_DEPLOY_TOKEN_DIGEST_PREVIOUS_VARIABLE = "EXOMEM_CLOUD_DEPLOY_ALERT_TOKEN_SHA256_PREVIOUS";
+/** The only job the cloud-deploy capability may report, fixed by the Exomem
+ * repository's `cloud-deploy` workflow. */
+export const CLOUD_DEPLOY_JOB = "cloud-deploy";
+/** Sent once per completed watcher run, always inactive. After the first
+ * delivered marker the redundancy check keeps every later one silent. */
+export const KEY_WATCHER_RUN_ALERT = "KEY_WATCHER_RUN";
+export const KEY_WATCHER_STALE_ALERT = "KEY_WATCHER_STALE";
+/** The watcher runs hourly; two missed runs mean it stopped. */
+const KEY_WATCHER_STALE_AFTER_SECONDS = 2 * 60 * 60;
 const ALERT_RECIPIENT_VARIABLE = "EXOMEM_HOSTED_ALERT_RECIPIENT";
 const DEFAULT_ALERT_RECIPIENT = "founder@substratesystems.io";
 /** Longest URL segment we will hash. Bounds work before any comparison. */
@@ -49,20 +72,8 @@ export type AlertNotificationOutcome = {
   errorCode?: string;
 };
 
-/** Deliberately a 404 rather than a 401.
- *
- * The unguessable capability is the security control; this only avoids handing
- * a prober a positive confirmation for free. It is defence in depth, not the
- * boundary — see the method handlers in the route, and note that the JSON error
- * envelope still differs from the framework's own not-found page.
- */
-function notFound(): ExomemHostedError {
-  return new ExomemHostedError({
-    code: "ALERT_ENDPOINT_NOT_FOUND",
-    status: 404,
-    message: "not found",
-  });
-}
+/** Shared with every capability endpoint; lives in errors.ts. */
+export { alertEndpointNotFound };
 
 function payloadInvalid(): ExomemHostedError {
   return new ExomemHostedError({
@@ -78,6 +89,17 @@ function constantTimeEqualHex(provided: string, expected: string): boolean {
   return candidate.length === reference.length && timingSafeEqual(candidate, reference);
 }
 
+export type AlertCredential = "scheduler" | "key-watcher" | "cloud-deploy";
+
+function digestRing(activeVariable: string, previousVariable: string): string[] {
+  const active = process.env[activeVariable];
+  if (!active || !HEX_64.test(active)) return [];
+  const previous = process.env[previousVariable];
+  return [active, previous].filter(
+    (digest): digest is string => typeof digest === "string" && HEX_64.test(digest)
+  );
+}
+
 /** Authenticate the URL capability against a stored digest.
  *
  * Only the SHA-256 of the token lives in Vercel configuration. The plaintext
@@ -89,19 +111,57 @@ function constantTimeEqualHex(provided: string, expected: string): boolean {
  * One explicit previous digest is accepted so rotation has no gap: the new
  * digest is published first, the single-version K3s sender URL cuts over, and
  * only then is the previous digest retired. This mirrors the two-version
- * receiver overlap used for `EXOMEM_HOSTED_SCHEDULER_SECRET`; no larger key
- * ring and no implicit fallback are accepted.
+ * receiver overlap used for `EXOMEM_HOSTED_SCHEDULER_SECRET`. Each capability
+ * (scheduler, key watcher, cloud deploy) has exactly this two-slot ring and no
+ * implicit fallback; the returned credential decides which jobs it may report.
  */
-export function verifyAlertToken(token: string | undefined): void {
-  const active = process.env[ALERT_TOKEN_DIGEST_VARIABLE];
-  if (!active || !HEX_64.test(active)) throw notFound();
-  if (!token || token.length > ALERT_TOKEN_MAX_LENGTH) throw notFound();
-  const previous = process.env[ALERT_TOKEN_DIGEST_PREVIOUS_VARIABLE];
-  const accepted = [active, previous].filter(
-    (digest): digest is string => typeof digest === "string" && HEX_64.test(digest)
+export function verifyAlertToken(token: string | undefined): AlertCredential {
+  const scheduler = digestRing(ALERT_TOKEN_DIGEST_VARIABLE, ALERT_TOKEN_DIGEST_PREVIOUS_VARIABLE);
+  const keyWatcher = digestRing(
+    KEY_WATCHER_TOKEN_DIGEST_VARIABLE,
+    KEY_WATCHER_TOKEN_DIGEST_PREVIOUS_VARIABLE
   );
+  const cloudDeploy = digestRing(
+    CLOUD_DEPLOY_TOKEN_DIGEST_VARIABLE,
+    CLOUD_DEPLOY_TOKEN_DIGEST_PREVIOUS_VARIABLE
+  );
+  if (scheduler.length === 0 && keyWatcher.length === 0 && cloudDeploy.length === 0) {
+    throw alertEndpointNotFound();
+  }
+  if (!token || token.length > ALERT_TOKEN_MAX_LENGTH) throw alertEndpointNotFound();
   const actual = createHash("sha256").update(token, "utf8").digest("hex");
-  if (!accepted.some((digest) => constantTimeEqualHex(actual, digest))) throw notFound();
+  if (scheduler.some((digest) => constantTimeEqualHex(actual, digest))) return "scheduler";
+  if (keyWatcher.some((digest) => constantTimeEqualHex(actual, digest))) return "key-watcher";
+  if (cloudDeploy.some((digest) => constantTimeEqualHex(actual, digest))) return "cloud-deploy";
+  throw alertEndpointNotFound();
+}
+
+/** The stored key for a sender's transition id.
+ *
+ * Transition ids are chosen by senders and are often derived from public
+ * strings, while the table's key is global. Hashing the job into the key gives
+ * every job its own id space, so one capability cannot insert a row under an
+ * id that another job will later need and have `ON CONFLICT DO NOTHING`
+ * swallow the genuine transition. `CONTRACT_LABEL` excludes `|`, so the
+ * input is unambiguous.
+ */
+export function storedTransitionId(job: string, senderTransitionId: string): string {
+  return createHash("sha256").update(`${job}|${senderTransitionId}`, "utf8").digest("hex");
+}
+
+/** The one job each dedicated capability reports; the scheduler capability reports none of them. */
+const DEDICATED_JOBS: Record<Exclude<AlertCredential, "scheduler">, string> = {
+  "key-watcher": KEY_WATCHER_JOB,
+  "cloud-deploy": CLOUD_DEPLOY_JOB,
+};
+
+/** Bind each capability to its own jobs, so no sender can speak for another. */
+export function assertJobForCredential(credential: AlertCredential, job: string): void {
+  const allowed =
+    credential === "scheduler"
+      ? !Object.values(DEDICATED_JOBS).includes(job)
+      : job === DEDICATED_JOBS[credential];
+  if (!allowed) throw payloadInvalid();
 }
 
 /** Accept exactly the sender's shape and nothing else.
@@ -191,12 +251,19 @@ export async function claimAlertNotification(
   };
 }
 
-export async function markAlertNotified(transitionId: string): Promise<void> {
+/** Record a transition as delivered. `suppressed` says no email went out for it
+ * because it repeated the last emailed state; the 23-hour repeat counts from
+ * the last row that was not suppressed. */
+export async function markAlertNotified(
+  transitionId: string,
+  { suppressed = false }: { suppressed?: boolean } = {}
+): Promise<void> {
   await executeExomemSql`
     /* exomem:mark-alert-notified */
     UPDATE exomem_hosted_alert_transitions
     SET notification_state = 'delivered',
         notified_at = now(),
+        suppressed = ${suppressed},
         claimed_until = NULL,
         last_error_code = NULL
     WHERE transition_id = ${transitionId}
@@ -228,30 +295,43 @@ export async function releaseAlertNotification(
   `;
 }
 
-/** Mark a transition delivered without sending, because it carries no news.
+/** Decide whether a transition carries no news, so the caller marks it
+ * delivered and suppressed without sending.
  *
  * The sender recomputes `transition_id` from a sequence plus the transition
  * body, and the sequence does not advance until every delivery in a pass has
  * succeeded. A retried pass whose transition list has shifted therefore emits
  * the *same* state change under a *different* id, which the primary key cannot
- * catch. Comparing against the last delivered state for this (job, alert) does:
+ * catch. Comparing against the last emailed state for this (job, alert) does:
  * a genuine flap alternates `active`, a redelivery repeats it.
+ *
+ * An active repeat is news again once the last emailed row is more than 23
+ * hours old: a sender that re-reports a still-active alert daily lands its next
+ * report a little under or over 24 hours later, and an emailed-once alert would
+ * otherwise stay silent for as long as it stays active. The window runs from
+ * the last email, not from the last report, so a sender that reports many
+ * times a day still gets one repeat a day. A retry arrives within minutes, so
+ * it stays redundant. An inactive repeat is never news; the key watcher sends
+ * one every hour. The comparison runs in SQL so it uses the database's clock,
+ * the one `received_at` was stamped with.
  */
 export async function isRedundantTransition(transition: AlertTransition): Promise<boolean> {
   const { rows } = await executeExomemSql`
     /* exomem:latest-delivered-alert */
-    SELECT active
+    SELECT active, received_at < now() - interval '23 hours' AS stale
     FROM exomem_hosted_alert_transitions
     WHERE job = ${transition.job}
       AND alert = ${transition.alert}
       AND notification_state = 'delivered'
+      AND NOT suppressed
       AND transition_id <> ${transition.transitionId}
     ORDER BY received_at DESC
     LIMIT 1
   `;
   const row = rows[0];
   if (!row) return false;
-  return (row.active === true) === transition.active;
+  if ((row.active === true) !== transition.active) return false;
+  return !(transition.active && row.stale === true);
 }
 
 /** Oldest claimable transitions. Ordered oldest-first so alerts are notified in
@@ -353,7 +433,7 @@ export async function deliverClaimedAlert(transitionId: string): Promise<AlertNo
 
   try {
     if (await isRedundantTransition(transition)) {
-      await markAlertNotified(transition.transitionId);
+      await markAlertNotified(transition.transitionId, { suppressed: true });
       return { ...identity, delivered: true, skipped: true };
     }
   } catch {
@@ -439,4 +519,46 @@ export async function runAlertNotificationPass(options: {
     outcomes.push(await deliverClaimedAlert(transitionId));
   }
   return outcomes;
+}
+
+export type KeyWatcherHeartbeat =
+  | { enabled: false }
+  | { enabled: true; stale: boolean; transitionId: string; accepted: boolean };
+
+/** Raise or clear `KEY_WATCHER_STALE` from the age of the last run marker.
+ *
+ * A missed run is the one failure the watcher cannot report itself, so the
+ * check lives here, on a schedule the cluster does not run. Disabled until the
+ * key-watcher capability is configured, so an unconfigured deploy raises
+ * nothing. The transition id repeats within a UTC day, which keeps a daily
+ * restatement idempotent.
+ */
+export async function evaluateKeyWatcherHeartbeat(now: Date): Promise<KeyWatcherHeartbeat> {
+  const ring = digestRing(KEY_WATCHER_TOKEN_DIGEST_VARIABLE, KEY_WATCHER_TOKEN_DIGEST_PREVIOUS_VARIABLE);
+  if (ring.length === 0) return { enabled: false };
+  const { rows } = await executeExomemSql`
+    /* exomem:key-watcher-heartbeat-age */
+    SELECT EXTRACT(EPOCH FROM (${now.toISOString()}::timestamptz - max(received_at))) AS age_seconds
+    FROM exomem_hosted_alert_transitions
+    WHERE job = ${KEY_WATCHER_JOB}
+      AND alert = ${KEY_WATCHER_RUN_ALERT}
+  `;
+  const age = rows[0]?.age_seconds;
+  const ageSeconds = age === null || age === undefined ? null : Number(age);
+  const stale =
+    ageSeconds === null || !Number.isFinite(ageSeconds) || ageSeconds > KEY_WATCHER_STALE_AFTER_SECONDS;
+  const day = now.toISOString().slice(0, 10);
+  const transitionId = storedTransitionId(
+    KEY_WATCHER_JOB,
+    createHash("sha256")
+      .update(`${KEY_WATCHER_JOB}|${KEY_WATCHER_STALE_ALERT}|${stale}|${day}`, "utf8")
+      .digest("hex")
+  );
+  const { accepted } = await recordAlertTransition({
+    transitionId,
+    job: KEY_WATCHER_JOB,
+    alert: KEY_WATCHER_STALE_ALERT,
+    active: stale,
+  });
+  return { enabled: true, stale, transitionId, accepted };
 }

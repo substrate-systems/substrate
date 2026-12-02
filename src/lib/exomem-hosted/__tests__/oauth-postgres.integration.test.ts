@@ -21,9 +21,12 @@ import {
   registerAdmittedCimdClient,
   registerGenericMcpClient,
   revokeOAuthAccountForOwnerTenantAtomic,
+  revokeOAuthTokenFamilyForOwner,
   revokeOAuthTokenForClient,
   rotateOAuthRefreshTokenAtomic,
 } from "../oauth-store";
+import type { OAuthSessionPolicy } from "../oauth-session-policy";
+import { disconnectOwnerApp } from "../owner-apps";
 import {
   createOAuthContinuation,
   resolveOAuthContinuationToken,
@@ -368,7 +371,6 @@ describe("OAuth admission PostgreSQL integration", { skip: !databaseUrl, concurr
       resource: `${resource}/wrong`,
       pkceChallenge: "challenge",
       refreshDigest: digest(111),
-      refreshExpiresAt: new Date(Date.now() + 3_600_000),
       accessDigest: digest(112),
       accessExpiresAt: new Date(Date.now() + 60_000),
     });
@@ -745,7 +747,6 @@ describe("OAuth admission PostgreSQL integration", { skip: !databaseUrl, concurr
           resource,
           pkceChallenge: "challenge",
           refreshDigest,
-          refreshExpiresAt: new Date(Date.now() + 3_600_000),
           accessDigest: randomBytes(32),
           accessExpiresAt: new Date(Date.now() + 60_000),
         })
@@ -772,7 +773,7 @@ describe("OAuth admission PostgreSQL integration", { skip: !databaseUrl, concurr
         clientId,
         resource,
       });
-      assert.equal(rotated?.grantId, fixture.grantId);
+      assert.equal(rotated?.kind === "issued" && rotated.grantId, fixture.grantId);
       assert.equal(
         (
           await pool!.query(
@@ -798,7 +799,6 @@ describe("OAuth admission PostgreSQL integration", { skip: !databaseUrl, concurr
       resource,
       pkceChallenge: "challenge",
       refreshDigest: digest(141),
-      refreshExpiresAt: new Date(Date.now() + 3_600_000),
       accessDigest: digest(142),
       accessExpiresAt: new Date(Date.now() + 60_000),
     });
@@ -842,7 +842,6 @@ describe("OAuth admission PostgreSQL integration", { skip: !databaseUrl, concurr
       resource,
       pkceChallenge: "challenge",
       refreshDigest: digest(151),
-      refreshExpiresAt: new Date(Date.now() + 3_600_000),
       accessDigest: digest(152),
       accessExpiresAt: new Date(Date.now() + 60_000),
     });
@@ -869,7 +868,6 @@ describe("OAuth admission PostgreSQL integration", { skip: !databaseUrl, concurr
       resource,
       pkceChallenge: "challenge",
       refreshDigest: digest(121),
-      refreshExpiresAt: new Date(Date.now() + 3_600_000),
       accessDigest: digest(122),
       accessExpiresAt: new Date(Date.now() + 60_000),
     });
@@ -880,7 +878,6 @@ describe("OAuth admission PostgreSQL integration", { skip: !databaseUrl, concurr
       resource,
       pkceChallenge: "challenge",
       refreshDigest: digest(131),
-      refreshExpiresAt: new Date(Date.now() + 3_600_000),
       accessDigest: digest(132),
       accessExpiresAt: new Date(Date.now() + 60_000),
     });
@@ -918,15 +915,46 @@ describe("OAuth admission PostgreSQL integration", { skip: !databaseUrl, concurr
       1
     );
 
+    // A refresh that names no resource (RFC 8707 section 2.2) keeps the grant's.
     const rotated = await rotateOAuthRefreshTokenAtomic({
       refreshDigest: digest(131),
       replacementRefreshDigest: digest(133),
       accessDigest: digest(134),
       accessExpiresAt: new Date(Date.now() + 60_000),
       clientId,
-      resource,
+      resource: null,
     });
     assert.equal(rotated?.familyId, offlineResult!.familyId);
+    assert.equal(rotated?.kind === "issued" ? rotated.resource : null, resource);
+    const minted = await pool!.query(
+      "SELECT resource FROM exomem_oauth_access_tokens WHERE access_digest = $1",
+      [digest(134)]
+    );
+    assert.equal(minted.rows[0]?.resource, resource);
+
+    // Once the grant's resource is no longer accepted, a refresh that names none
+    // is refused and spends nothing, instead of minting for the retired resource.
+    process.env.EXOMEM_CLOUD_MCP_URL = "https://gateway-next.example.test/mcp";
+    try {
+      const retired = await rotateOAuthRefreshTokenAtomic({
+        refreshDigest: digest(133),
+        replacementRefreshDigest: digest(137),
+        accessDigest: digest(138),
+        accessExpiresAt: new Date(Date.now() + 60_000),
+        clientId,
+        resource: null,
+      });
+      assert.equal(retired, null);
+    } finally {
+      process.env.EXOMEM_CLOUD_MCP_URL = resource;
+    }
+    assert.equal(
+      await scalar(
+        "SELECT count(*) FROM exomem_oauth_refresh_tokens WHERE refresh_digest = $1 AND consumed_at IS NULL",
+        [digest(133)]
+      ),
+      1
+    );
     await pruneExpiredOAuthState();
     assert.equal(
       await scalar("SELECT count(*) FROM exomem_oauth_refresh_tokens WHERE family_id = $1", [
@@ -935,6 +963,11 @@ describe("OAuth admission PostgreSQL integration", { skip: !databaseUrl, concurr
       2
     );
 
+    // The presentation arrives after the reuse interval, so it is stale and not a retry.
+    await pool!.query(
+      "UPDATE exomem_oauth_refresh_tokens SET consumed_at = now() - interval '8 days' WHERE refresh_digest = $1",
+      [digest(131)]
+    );
     const replay = await rotateOAuthRefreshTokenAtomic({
       refreshDigest: digest(131),
       replacementRefreshDigest: digest(135),
@@ -943,10 +976,10 @@ describe("OAuth admission PostgreSQL integration", { skip: !databaseUrl, concurr
       clientId,
       resource,
     });
-    assert.equal(replay, null);
+    assert.equal(replay?.kind, "stale");
     assert.equal(
       await scalar(
-        "SELECT count(*) FROM exomem_oauth_token_families WHERE id = $1 AND revoked_at IS NOT NULL",
+        "SELECT count(*) FROM exomem_oauth_token_families WHERE id = $1 AND revoked_at IS NULL",
         [offlineResult!.familyId]
       ),
       1
@@ -963,7 +996,6 @@ describe("OAuth admission PostgreSQL integration", { skip: !databaseUrl, concurr
       resource,
       pkceChallenge: "challenge",
       refreshDigest: digest(251),
-      refreshExpiresAt: new Date(Date.now() + 3_600_000),
       accessDigest: digest(252),
       accessExpiresAt: new Date(Date.now() + 60_000),
     });
@@ -1060,6 +1092,10 @@ describe("OAuth admission PostgreSQL integration", { skip: !databaseUrl, concurr
     });
 
     it("refuses to register a CIMD client whose host is not allowlisted, without fetching it", async () => {
+    // The lane is off, so an unlisted host answers exactly like an unknown
+    // client: no fetch, no row, and the authorize lookup cannot tell the two
+    // apart.
+    await setGenericLane(false);
     const host = "connector-unlisted.example.test";
     const clientId = `https://${host}/oauth/${randomUUID()}/client.json`;
     let fetched = false;
@@ -1075,6 +1111,64 @@ describe("OAuth admission PostgreSQL integration", { skip: !databaseUrl, concurr
       clientId,
     ]);
     assert.equal(stored.rowCount, 0);
+    assert.equal(await resolveApprovedCloudOAuthClient(clientId), null);
+  });
+
+  it("registers an unlisted CIMD host through the lane into the generic partition, and refuses its refresh once the lane closes", async () => {
+    const host = `lane-cimd-${randomUUID()}.example.test`;
+    const clientId = `https://${host}/oauth/${randomUUID()}/client.json`;
+    const redirectUris = [`https://${host}/callback`];
+    const fetchCimd = async () => cimdMetadata(clientId, redirectUris, "lane");
+    const genericUsed = async () =>
+      (
+        await pool!.query<{ used: number }>(
+          "SELECT used FROM exomem_oauth_client_partitions() WHERE client_partition = 'generic'"
+        )
+      ).rows[0]!.used;
+
+    await setGenericLane(true);
+    try {
+      const before = await genericUsed();
+      assert.ok(await registerAdmittedCimdClient(clientId, { fetchCimd }));
+      const stored = await pool!.query(
+        `SELECT admission_mode, auto_registered, client_platform, oauth_client_config_sha256,
+                cimd_host, client_context
+         FROM exomem_oauth_clients WHERE client_id = $1`,
+        [clientId]
+      );
+      // No platform to pin and no certified configuration: the row the lane
+      // admits keeps both NULL (their CHECK requires it), names only the host
+      // that served its document, and counts in the generic partition it was
+      // admitted through.
+      assert.deepEqual(stored.rows[0], {
+        admission_mode: "cimd",
+        auto_registered: true,
+        client_platform: null,
+        oauth_client_config_sha256: null,
+        cimd_host: host,
+        client_context: "conversation",
+      });
+      assert.equal(await genericUsed(), before + 1, "the lane's CIMD clients share its bound");
+      assert.equal((await resolveApprovedCloudOAuthClient(clientId))?.clientId, clientId);
+
+      await setGenericLane(false);
+      let fetched = false;
+      assert.equal(
+        await registerAdmittedCimdClient(clientId, {
+          fetchCimd: async () => {
+            fetched = true;
+            return fetchCimd();
+          },
+        }),
+        null,
+        "a lane-off re-fetch must fail like a withdrawn host"
+      );
+      assert.equal(fetched, false, "the lane check runs before any fetch");
+      assert.equal(await resolveApprovedCloudOAuthClient(clientId), null);
+    } finally {
+      await setGenericLane(false);
+      await pool!.query("DELETE FROM exomem_oauth_clients WHERE client_id = $1", [clientId]);
+    }
   });
 
   it("never lets auto-registration rewrite an operator-managed client", async () => {
@@ -1503,6 +1597,217 @@ describe("OAuth admission PostgreSQL integration", { skip: !databaseUrl, concurr
     }
   });
 
+  it("admits one of two connectors racing for the last auto-registration slot", async () => {
+    // Connector registrations run concurrently under the shared cohort lock.
+    // The second must see the slot the first took before it commits, or a
+    // burst overshoots the bound. The first registration holds its transaction
+    // open across the second's whole call, or for 500 ms if the second waits.
+    const host = `connector-race-${randomUUID()}.example.test`;
+    const [first, second] = [1, 2].map(() => `https://${host}/oauth/${randomUUID()}/client.json`);
+    const register = (clientId: string) =>
+      registerAdmittedCimdClient(clientId, {
+        fetchCimd: async () => cimdMetadata(clientId, [`https://${host}/callback`], "race"),
+      });
+    await pool!.query(
+      "INSERT INTO exomem_oauth_admitted_cimd_hosts (platform, host) VALUES ($1, $2)",
+      ["openai", host]
+    );
+    const { rows: before } = await pool!.query<{ bound: number }>(
+      "SELECT bound FROM exomem_oauth_client_partition_bounds WHERE client_partition = 'auto_registered'"
+    );
+    let firstHeld!: () => void;
+    const firstIsHeld = new Promise<void>((done) => (firstHeld = done));
+    let secondDone!: () => void;
+    const secondIsDone = new Promise<void>((done) => (secondDone = done));
+    let transactions = 0;
+    __setExomemTransactionForTests(async (callback) => {
+      const holdsOpen = transactions++ === 0;
+      const client = await pool!.connect();
+      try {
+        await client.query("BEGIN ISOLATION LEVEL READ COMMITTED");
+        const result = await callback(taggedSql(client));
+        if (holdsOpen) {
+          firstHeld();
+          await Promise.race([secondIsDone, new Promise((wait) => setTimeout(wait, 500))]);
+        }
+        await client.query("COMMIT");
+        return result;
+      } catch (error) {
+        await client.query("ROLLBACK");
+        throw error;
+      } finally {
+        client.release();
+      }
+    });
+    try {
+      await pool!.query(
+        `UPDATE exomem_oauth_client_partition_bounds
+       SET bound = (SELECT used + 1 FROM exomem_oauth_client_partitions()
+                    WHERE client_partition = 'auto_registered')
+       WHERE client_partition = 'auto_registered'`
+      );
+      const firstResult = register(first!);
+      await firstIsHeld;
+      const secondResult = register(second!).finally(secondDone);
+      const results = await Promise.all([firstResult, secondResult]);
+      assert.ok(results[0], "the first connector takes the free slot");
+      assert.equal(results[1], null, "the second finds the partition full");
+      const { rows } = await pool!.query<{ bound: number; used: number }>(
+        "SELECT bound, used FROM exomem_oauth_client_partitions() WHERE client_partition = 'auto_registered'"
+      );
+      assert.equal(rows[0]!.used, rows[0]!.bound, "the partition is full, not past full");
+    } finally {
+      __setExomemTransactionForTests(interactiveTransaction);
+      await pool!.query(
+        "UPDATE exomem_oauth_client_partition_bounds SET bound = $1 WHERE client_partition = 'auto_registered'",
+        [before[0]!.bound]
+      );
+      await pool!.query("DELETE FROM exomem_oauth_clients WHERE client_id = ANY($1)", [
+        [first, second],
+      ]);
+      await pool!.query("DELETE FROM exomem_oauth_admitted_cimd_hosts WHERE host = $1", [host]);
+    }
+  });
+
+  it("keeps every partition counter exact through concurrent registration, revival, moves, retirement and deletion", async () => {
+    // The check reads a counter that triggers keep. A write path the triggers
+    // miss would leave it wrong: too high refuses people, too low passes the
+    // bound. Every path that changes a partition runs here at once, and each
+    // partition's exact recount must then find nothing to correct.
+    const tag = randomUUID();
+    const listed = `counter-listed-${tag}.example.test`;
+    const unlisted = `counter-unlisted-${tag}.example.test`;
+    const moving = `counter-moving-${tag}.example.test`;
+    const cimdId = (host: string, label: string) => `https://${host}/oauth/${label}/client.json`;
+    const register = (clientId: string, host: string) =>
+      registerAdmittedCimdClient(clientId, {
+        fetchCimd: async () => cimdMetadata(clientId, [`https://${host}/callback`], "counter"),
+      });
+    const recountDrift = async () =>
+      (
+        await pool!.query<{ client_partition: string; drift: number | null }>(
+          `SELECT client_partition, exomem_oauth_client_partition_recount(client_partition) AS drift
+         FROM exomem_oauth_client_partition_bounds ORDER BY client_partition`
+        )
+      ).rows;
+    const seedCimd = (clientId: string, host: string, platform: string, retired: boolean) =>
+      pool!.query(
+        `INSERT INTO exomem_oauth_clients (
+         client_id, admission_mode, enabled, auto_registered, redirect_uris, redirect_uris_digest,
+         client_platform, oauth_client_config_sha256, cimd_host, metadata_document_digest,
+         metadata_fetched_at, metadata_ttl_seconds, metadata_expires_at, metadata_provenance,
+         retired_at
+       ) VALUES (
+         $1, 'cimd', NOT $4::boolean, true, '["https://seed.example.test/callback"]'::jsonb,
+         digest(convert_to('["https://seed.example.test/callback"]'::jsonb::text, 'utf8'), 'sha256'),
+         $3, encode(digest(convert_to($1, 'utf8'), 'sha256'), 'hex'), $2,
+         digest(convert_to($1, 'utf8'), 'sha256'), now(), 3600, now() + interval '1 hour',
+         '{}'::jsonb, CASE WHEN $4::boolean THEN now() END
+       )`,
+        [clientId, host, platform, retired]
+      );
+
+    await pool!.query(
+      "INSERT INTO exomem_oauth_admitted_cimd_hosts (platform, host) VALUES ('openai', $1), ('openai', $2)",
+      [listed, moving]
+    );
+    const genericIds: string[] = [];
+    await setGenericLane(true);
+    try {
+      // A retired connector to revive, a listed connector whose host is then
+      // delisted so its re-registration moves it to the generic partition,
+      // idle generic clients for the sweep to retire, and rows to delete.
+      const revived = cimdId(listed, "revived");
+      await seedCimd(revived, listed, "openai", true);
+      const moved = cimdId(moving, "moved");
+      await seedCimd(moved, moving, "openai", false);
+      await pool!.query("DELETE FROM exomem_oauth_admitted_cimd_hosts WHERE host = $1", [moving]);
+      await pool!.query(
+        `INSERT INTO exomem_oauth_clients (
+         client_id, admission_mode, enabled, redirect_uris, redirect_uris_digest, client_name,
+         created_at
+       )
+       SELECT format('counter-idle-%s-%s', $1::text, step), 'generic', true,
+              '["http://127.0.0.1/callback"]'::jsonb,
+              digest(convert_to('["http://127.0.0.1/callback"]'::jsonb::text, 'utf8'), 'sha256'),
+              'Idle', now() - interval '3 days'
+       FROM generate_series(1, 5) AS step`,
+        [tag]
+      );
+      const doomed = [cimdId(listed, "doomed-1"), cimdId(listed, "doomed-2")];
+      for (const clientId of doomed) await seedCimd(clientId, listed, "openai", false);
+      assert.ok(
+        (await recountDrift()).every((row) => row.drift === 0),
+        "the fixture writes went through the triggers"
+      );
+
+      const results = await Promise.all([
+        ...[1, 2, 3, 4].map((step) => register(cimdId(listed, `new-${step}`), listed)),
+        ...[1, 2].map((step) => register(cimdId(unlisted, `new-${step}`), unlisted)),
+        register(revived, listed),
+        register(moved, moving),
+        ...[1, 2, 3, 4, 5, 6].map(() =>
+          registerGenericMcpClient(genericRegistration).then((client) => {
+            if (client) genericIds.push(client.clientId);
+            return client;
+          })
+        ),
+        pruneExpiredOAuthState(),
+        pool!.query("DELETE FROM exomem_oauth_clients WHERE client_id = ANY($1)", [doomed]),
+      ]);
+      assert.equal(
+        results.slice(0, 14).filter(Boolean).length,
+        14,
+        "every registration in the workload had a free slot"
+      );
+      const placed = await pool!.query<{
+        client_id: string;
+        partition: string;
+        retired: boolean;
+      }>(
+        `SELECT client_id,
+              exomem_oauth_client_partition_of(admission_mode, auto_registered, client_platform)
+                AS partition,
+              retired_at IS NOT NULL AS retired
+       FROM exomem_oauth_clients WHERE client_id = ANY($1)`,
+        [[revived, moved]]
+      );
+      assert.deepEqual(
+        Object.fromEntries(
+          placed.rows.map((row) => [row.client_id, [row.partition, row.retired]])
+        ),
+        { [revived]: ["auto_registered", false], [moved]: ["generic", false] },
+        "the revival and the move happened"
+      );
+      assert.equal(
+        await scalar(
+          "SELECT count(*) FROM exomem_oauth_clients WHERE client_id LIKE $1 AND retired_at IS NOT NULL",
+          [`counter-idle-${tag}-%`]
+        ),
+        5,
+        "the sweep retired the idle generic clients"
+      );
+
+      assert.deepEqual(
+        (await recountDrift()).map((row) => [row.client_partition, row.drift]),
+        [
+          ["auto_registered", 0],
+          ["generic", 0],
+          ["operator", 0],
+        ]
+      );
+    } finally {
+      await setGenericLane(false);
+      await pool!.query(
+        "DELETE FROM exomem_oauth_clients WHERE client_id LIKE $1 OR client_id = ANY($2)",
+        [`%${tag}%`, genericIds]
+      );
+      await pool!.query("DELETE FROM exomem_oauth_admitted_cimd_hosts WHERE host = ANY($1)", [
+        [listed, moving],
+      ]);
+    }
+  });
+
   const genericRegistration = {
     redirectUris: ["http://127.0.0.1:43123/callback"],
     clientName: "Local agent",
@@ -1666,19 +1971,20 @@ describe("OAuth admission PostgreSQL integration", { skip: !databaseUrl, concurr
     return inviteDigest;
   }
 
-  // The admission clause lives in eight statements: client resolution, the
-  // authorization transaction, consent, owner attachment, invite admission,
-  // token exchange, refresh and the gateway's token lookup. A missed one does not
-  // fail at authorize -- it fails later, as a client that signs in and then
-  // cannot keep its session, which reads as an intermittent client bug. Drive one
-  // client of each self-registering lane through every stage, then withdraw its
-  // lane and require every stage to stop. The negative half is the drift guard:
-  // a predicate that ignored the lane would keep admitting after withdrawal.
+  // The admission rule lives in one function now, called from the client
+  // resolution, authorization transaction, consent, owner attachment, invite
+  // admission, token exchange, refresh and gateway token-lookup statements. A
+  // missed one does not fail at authorize -- it fails later, as a client that
+  // signs in and then cannot keep its session, which reads as an intermittent
+  // client bug. Drive one client of each self-registering lane through every
+  // stage, then withdraw its lane and require every stage to stop. The negative
+  // half is the drift guard: a predicate that ignored the lane would keep
+  // admitting after withdrawal.
   //
-  // The host-allowlisted client runs with the generic lane enabled, so a generic
-  // arm that did not check the admission mode would keep admitting it once its
-  // host is withdrawn.
-  for (const lane of ["host-allowlisted", "generic"] as const) {
+  // The host-allowlisted client runs with the generic lane enabled, so when its
+  // host is withdrawn the lane still admits it -- exactly what the unlisted
+  // lane offers every CIMD host. Only with the lane off does it stop.
+  for (const lane of ["host-allowlisted", "generic", "unlisted-cimd"] as const) {
     it(`admits a ${lane} client at every stage, and withdraws it at every stage`, async () => {
       const host = `crossstage-${lane}-${randomUUID()}.example.test`;
       const redirectUri = `https://${host}/callback`;
@@ -1699,10 +2005,12 @@ describe("OAuth admission PostgreSQL integration", { skip: !databaseUrl, concurr
           clientId = registered!.clientId;
         } else {
           clientId = `https://${host}/oauth/${randomUUID()}/client.json`;
-          await pool!.query(
-            "INSERT INTO exomem_oauth_admitted_cimd_hosts (platform, host) VALUES ('openai', $1)",
-            [host]
-          );
+          if (lane === "host-allowlisted") {
+            await pool!.query(
+              "INSERT INTO exomem_oauth_admitted_cimd_hosts (platform, host) VALUES ('openai', $1)",
+              [host]
+            );
+          }
           assert.ok(
             await registerAdmittedCimdClient(clientId, {
               fetchCimd: async () => cimdMetadata(clientId, [redirectUri], "cross-stage"),
@@ -1718,7 +2026,6 @@ describe("OAuth admission PostgreSQL integration", { skip: !databaseUrl, concurr
             resource,
             pkceChallenge: "challenge",
             refreshDigest,
-            refreshExpiresAt: new Date(Date.now() + 3_600_000),
             accessDigest,
             accessExpiresAt: new Date(Date.now() + 60_000),
           });
@@ -1778,17 +2085,24 @@ describe("OAuth admission PostgreSQL integration", { skip: !databaseUrl, concurr
         const firstAccess = randomBytes(32);
         assert.ok(await exchange(codeNow, firstRefresh, firstAccess), "token exchange must admit");
         assert.ok(
-          await findCloudOAuthAccessToken(firstAccess, resource),
+          await findCloudOAuthAccessToken(firstAccess, [resource]),
           "the gateway's token lookup must admit"
         );
         const secondRefresh = randomBytes(32);
         const secondAccess = randomBytes(32);
         assert.ok(await refresh(firstRefresh, secondRefresh, secondAccess), "refresh must admit");
 
-        // Vary only the lane under test.
-        if (lane === "generic") await setGenericLane(false);
-        else
+        // Vary only the lane under test. A withdrawn allowlist entry is not a
+        // withdrawal while the generic lane still admits the host; the lane has
+        // to close too for every stage to stop.
+        if (lane === "host-allowlisted") {
           await pool!.query("DELETE FROM exomem_oauth_admitted_cimd_hosts WHERE host = $1", [host]);
+          assert.ok(
+            await resolveApprovedCloudOAuthClient(clientId),
+            "the lane carries a de-allowlisted CIMD client while it is open"
+          );
+        }
+        await setGenericLane(false);
 
         // Every stage refuses.
         assert.equal(await resolveApprovedCloudOAuthClient(clientId), null, "authorize must stop");
@@ -1819,7 +2133,7 @@ describe("OAuth admission PostgreSQL integration", { skip: !databaseUrl, concurr
           "token exchange must stop"
         );
         assert.equal(
-          await findCloudOAuthAccessToken(secondAccess, resource),
+          await findCloudOAuthAccessToken(secondAccess, [resource]),
           null,
           "the gateway's token lookup must stop"
         );
@@ -1880,10 +2194,14 @@ describe("OAuth admission PostgreSQL integration", { skip: !databaseUrl, concurr
       token_endpoint_auth_method: "none",
     };
     const clients = () => scalar("SELECT count(*) FROM exomem_oauth_clients");
+    const metadataRequest = new Request(
+      "https://hosted.example.test/.well-known/oauth-authorization-server/api/exomem/oauth"
+    );
     const registrationEndpoint = async () =>
-      ((await (await metadata()).json()) as { registration_endpoint?: string })
+      ((await (await metadata(metadataRequest)).json()) as { registration_endpoint?: string })
         .registration_endpoint;
     let registeredClientId = "";
+    let grokClientId = "";
     try {
       const clientsBefore = await clients();
       assert.equal(await registrationEndpoint(), undefined, "a disabled lane is not advertised");
@@ -1923,18 +2241,41 @@ describe("OAuth admission PostgreSQL integration", { skip: !databaseUrl, concurr
       assert.equal("grant_types" in body, false);
       assert.deepEqual(body.redirect_uris, valid.redirect_uris);
       const stored = await pool!.query(
-        "SELECT admission_mode, client_platform, client_name FROM exomem_oauth_clients WHERE client_id = $1",
+        "SELECT admission_mode, client_platform, client_name, client_context FROM exomem_oauth_clients WHERE client_id = $1",
         [registeredClientId]
       );
       assert.deepEqual(stored.rows[0], {
         admission_mode: "generic",
         client_platform: null,
         client_name: "Probe agent",
+        client_context: "coding",
+      });
+
+      // A public https redirect registers the same way -- this is Grok's
+      // connectors exchange endpoint -- and stores the conversation context.
+      const grok = await post(
+        {
+          client_name: "Grok",
+          redirect_uris: ["https://grok.com/connectors-oauth-exchange-code/"],
+          token_endpoint_auth_method: "none",
+        },
+        "grok"
+      );
+      assert.equal(grok.status, 201);
+      grokClientId = String(((await grok.json()) as Record<string, unknown>).client_id);
+      const grokStored = await pool!.query(
+        "SELECT admission_mode, client_platform, client_context FROM exomem_oauth_clients WHERE client_id = $1",
+        [grokClientId]
+      );
+      assert.deepEqual(grokStored.rows[0], {
+        admission_mode: "generic",
+        client_platform: null,
+        client_context: "conversation",
       });
     } finally {
       await setGenericLane(false);
-      await pool!.query("DELETE FROM exomem_oauth_clients WHERE client_id = $1", [
-        registeredClientId,
+      await pool!.query("DELETE FROM exomem_oauth_clients WHERE client_id = ANY($1)", [
+        [registeredClientId, grokClientId],
       ]);
       if (previousKey === undefined) delete process.env.EXOMEM_CONTROL_PLANE_KEY;
       else process.env.EXOMEM_CONTROL_PLANE_KEY = previousKey;
@@ -2509,7 +2850,6 @@ describe("OAuth admission PostgreSQL integration", { skip: !databaseUrl, concurr
           resource,
           pkceChallenge: "challenge",
           refreshDigest: digest(7302),
-          refreshExpiresAt: new Date(Date.now() + 30 * 86_400_000),
           accessDigest: digest(7303),
           accessExpiresAt: new Date(Date.now() + 900_000),
         })
@@ -2561,5 +2901,447 @@ describe("OAuth admission PostgreSQL integration", { skip: !databaseUrl, concurr
       await pool!.query("DELETE FROM exomem_oauth_clients WHERE client_id = $1", [connector]);
       await pool!.query("DELETE FROM exomem_oauth_admitted_cimd_hosts WHERE host = $1", [host]);
     }
+  });
+
+  // The incident behind the grace window: one shared auto-registered client
+  // whose metadata lapses daily, with parallel sessions holding copies of one
+  // stored token. A session presenting a token a sibling rotated must still
+  // reach the refetch path — answering invalid_grant there clears its store.
+  it("refetches lapsed CIMD metadata for a spent token inside the reuse interval", async () => {
+    const grace: OAuthSessionPolicy = {
+      refreshIdleDays: 30,
+      sessionMaxDays: 365,
+      refreshReuseSeconds: 604800,
+    };
+    const host = `reuse-refetch-${randomUUID()}.example.test`;
+    const connector = `https://${host}/oauth/client.json`;
+    const fetchCimd = async () => cimdMetadata(connector, [`https://${host}/callback`], "c");
+    await pool!.query(
+      "INSERT INTO exomem_oauth_admitted_cimd_hosts (platform, host) VALUES ('claude', $1)",
+      [host]
+    );
+    try {
+      const registered = await registerAdmittedCimdClient(connector, { fetchCimd });
+      assert.ok(registered);
+      const fixture = await seedAuthorizationCode(registered.id, 7501, true);
+      assert.ok(
+        await issueOAuthTokensFromCodeAtomic({
+          codeDigest: fixture.codeDigest,
+          clientId: connector,
+          redirectUri: "https://client.example.test/callback",
+          resource,
+          pkceChallenge: "challenge",
+          refreshDigest: digest(7502),
+          accessDigest: digest(7503),
+          accessExpiresAt: new Date(Date.now() + 900_000),
+          sessionPolicy: grace,
+        })
+      );
+      const rotate = (sequence: number) =>
+        rotateOAuthRefreshTokenAtomic({
+          refreshDigest: digest(7502),
+          replacementRefreshDigest: digest(sequence),
+          accessDigest: digest(sequence + 1),
+          accessExpiresAt: new Date(Date.now() + 900_000),
+          clientId: connector,
+          resource,
+          sessionPolicy: grace,
+        });
+      assert.equal((await rotate(7504))?.kind, "issued", "the first rotation spends the token");
+
+      // A parallel session kept the stored token and presents it an hour
+      // after the sibling's spend: inside the interval it gets its own pair.
+      await pool!.query(
+        "UPDATE exomem_oauth_refresh_tokens SET consumed_at = now() - interval '1 hour' WHERE refresh_digest = $1",
+        [digest(7502)]
+      );
+      assert.equal((await rotate(7506))?.kind, "issued");
+
+      // A day later the shared client's metadata has lapsed again and the same
+      // session presents the spent token once more. The rotation refuses only
+      // for the metadata, so the route path must refetch and then issue.
+      await pool!.query(
+        `UPDATE exomem_oauth_clients
+         SET metadata_fetched_at = metadata_fetched_at - interval '25 hours',
+             metadata_expires_at = metadata_expires_at - interval '25 hours'
+         WHERE client_id = $1`,
+        [connector]
+      );
+      assert.equal(await rotate(7508), null, "rotation still needs fresh metadata");
+      assert.equal(
+        await refreshCimdMetadataState({
+          refreshDigest: digest(7502),
+          clientId: connector,
+          sessionPolicy: grace,
+        }),
+        "lapsed",
+        "a spent token inside the interval is eligible for the refetch"
+      );
+      assert.ok(await registerAdmittedCimdClient(connector, { fetchCimd }));
+      assert.equal(
+        (await rotate(7510))?.kind,
+        "issued",
+        "the token route refetches and then issues instead of answering invalid_grant"
+      );
+    } finally {
+      await pool!.query(
+        `DELETE FROM exomem_oauth_grants
+         WHERE client_id = (SELECT id FROM exomem_oauth_clients WHERE client_id = $1)`,
+        [connector]
+      );
+      await pool!.query("DELETE FROM exomem_oauth_clients WHERE client_id = $1", [connector]);
+      await pool!.query("DELETE FROM exomem_oauth_admitted_cimd_hosts WHERE host = $1", [host]);
+    }
+  });
+  // A connected client stays signed in for as long as it keeps refreshing, and a
+  // refresh token spent a moment ago is not yet a stolen one: parallel sessions
+  // that share one stored credential, and a client retrying after a lost reply,
+  // present it twice. The interval is 60 seconds and the idle window 10 days here.
+  describe("refresh token lifetime and reuse", () => {
+    const policy: OAuthSessionPolicy = {
+      refreshIdleDays: 10,
+      sessionMaxDays: 30,
+      refreshReuseSeconds: 60,
+    };
+    /** The shipped grace: a same-client spent token may come back for a week. */
+    const gracePolicy: OAuthSessionPolicy = {
+      refreshIdleDays: 30,
+      sessionMaxDays: 365,
+      refreshReuseSeconds: 604800,
+    };
+    const otherClientId = "https://other-client.example.test/metadata.json";
+
+    /** A client that exchanged its code: the first refresh token and the family it opened. */
+    async function signIn(sequence: number, sessionPolicy = policy) {
+      const internal = await seedClient();
+      const fixture = await seedAuthorizationCode(internal, sequence, true);
+      await pool!.query(
+        "INSERT INTO exomem_cloud_cells (cell_id, tenant_id, desired_state) VALUES ($1, $2, 'running')",
+        [randomCloudCellId(), fixture.tenantId]
+      );
+      const refreshDigest = randomBytes(32);
+      const issued = await issueOAuthTokensFromCodeAtomic({
+        codeDigest: fixture.codeDigest,
+        clientId,
+        redirectUri: "https://client.example.test/callback",
+        resource,
+        pkceChallenge: "challenge",
+        refreshDigest,
+        accessDigest: randomBytes(32),
+        accessExpiresAt: new Date(Date.now() + 900_000),
+        sessionPolicy,
+      });
+      assert.ok(issued);
+      return { ...fixture, familyId: issued.familyId, refreshDigest };
+    }
+
+    /** One refresh request, with the digests it asks the server to store. */
+    async function refresh(
+      refreshDigest: Buffer,
+      options: { client?: string; sessionPolicy?: OAuthSessionPolicy } = {}
+    ) {
+      const replacementRefreshDigest = randomBytes(32);
+      const accessDigest = randomBytes(32);
+      const rotation = await rotateOAuthRefreshTokenAtomic({
+        refreshDigest,
+        replacementRefreshDigest,
+        accessDigest,
+        accessExpiresAt: new Date(Date.now() + 900_000),
+        clientId: options.client ?? clientId,
+        resource,
+        sessionPolicy: options.sessionPolicy ?? policy,
+      });
+      return { rotation, replacementRefreshDigest, accessDigest };
+    }
+
+    async function daysUntilRefreshExpiry(refreshDigest: Buffer): Promise<number> {
+      const { rows } = await pool!.query(
+        `SELECT extract(epoch FROM token.expires_at - now()) / 86400 AS days
+         FROM exomem_oauth_refresh_tokens AS token WHERE token.refresh_digest = $1`,
+        [refreshDigest]
+      );
+      return Number(rows[0]!.days);
+    }
+
+    async function familyState(familyId: string) {
+      const { rows } = await pool!.query(
+        `SELECT revoked_at IS NOT NULL AS revoked, revoked_reason,
+                extract(epoch FROM expires_at - now()) / 86400 AS days
+         FROM exomem_oauth_token_families WHERE id = $1`,
+        [familyId]
+      );
+      return { ...rows[0]!, days: Number(rows[0]!.days) } as {
+        revoked: boolean;
+        revoked_reason: string | null;
+        days: number;
+      };
+    }
+
+    /** Moves a refresh token's spend back in time, as if its client came back later. */
+    async function spentSecondsAgo(refreshDigest: Buffer, seconds: number): Promise<void> {
+      await pool!.query(
+        `UPDATE exomem_oauth_refresh_tokens
+         SET consumed_at = now() - make_interval(secs => $2) WHERE refresh_digest = $1`,
+        [refreshDigest, seconds]
+      );
+    }
+
+    it("renews the refresh window on every rotation and never carries it past the family ceiling", async () => {
+      const session = await signIn(8101);
+      assert.ok(Math.abs((await familyState(session.familyId)).days - 30) < 0.01);
+      assert.ok(Math.abs((await daysUntilRefreshExpiry(session.refreshDigest)) - 10) < 0.01);
+
+      // The first token has one day of idle time left; its replacement gets a full window.
+      await pool!.query(
+        "UPDATE exomem_oauth_refresh_tokens SET expires_at = now() + interval '1 day' WHERE refresh_digest = $1",
+        [session.refreshDigest]
+      );
+      const renewed = await refresh(session.refreshDigest);
+      assert.equal(renewed.rotation?.kind, "issued");
+      const renewedDays = await daysUntilRefreshExpiry(renewed.replacementRefreshDigest);
+      assert.ok(Math.abs(renewedDays - 10) < 0.01);
+
+      // Three days from the ceiling, the next window stops at the ceiling.
+      await pool!.query(
+        "UPDATE exomem_oauth_token_families SET expires_at = now() + interval '3 days' WHERE id = $1",
+        [session.familyId]
+      );
+      const capped = await refresh(renewed.replacementRefreshDigest);
+      assert.equal(capped.rotation?.kind, "issued");
+      const { rows } = await pool!.query(
+        `SELECT token.expires_at = family.expires_at AS at_ceiling
+         FROM exomem_oauth_refresh_tokens AS token
+         JOIN exomem_oauth_token_families AS family ON family.id = token.family_id
+         WHERE token.refresh_digest = $1`,
+        [capped.replacementRefreshDigest]
+      );
+      assert.equal(rows[0]!.at_ceiling, true);
+    });
+
+    it("gives the same client a working pair when it presents a spent token again inside the interval", async () => {
+      const session = await signIn(8102);
+      const first = await refresh(session.refreshDigest);
+      assert.equal(first.rotation?.kind, "issued");
+
+      const retry = await refresh(session.refreshDigest);
+
+      assert.equal(retry.rotation?.kind, "issued");
+      if (retry.rotation?.kind !== "issued") return;
+      assert.equal(retry.rotation.familyId, session.familyId);
+      assert.equal(retry.rotation.refreshReused, true);
+      assert.equal((await familyState(session.familyId)).revoked, false);
+      assert.ok(await findCloudOAuthAccessToken(retry.accessDigest, [resource]));
+      // Neither session loses its credential: both replacements rotate.
+      assert.equal((await refresh(first.replacementRefreshDigest)).rotation?.kind, "issued");
+      assert.equal((await refresh(retry.replacementRefreshDigest)).rotation?.kind, "issued");
+    });
+
+    it("gives the same client a working pair two hours after the spend, inside the grace", async () => {
+      const session = await signIn(8110, gracePolicy);
+      const first = await refresh(session.refreshDigest, { sessionPolicy: gracePolicy });
+      assert.equal(first.rotation?.kind, "issued");
+      await spentSecondsAgo(session.refreshDigest, 2 * 3600);
+
+      const retry = await refresh(session.refreshDigest, { sessionPolicy: gracePolicy });
+
+      assert.equal(retry.rotation?.kind, "issued");
+      if (retry.rotation?.kind !== "issued") return;
+      assert.equal(retry.rotation.familyId, session.familyId);
+      assert.equal(retry.rotation.refreshReused, true);
+      assert.ok(
+        Math.abs((retry.rotation.refreshReusedSpendAgeSeconds ?? 0) - 2 * 3600) < 60
+      );
+      assert.equal((await familyState(session.familyId)).revoked, false);
+      assert.ok(await findCloudOAuthAccessToken(retry.accessDigest, [resource]));
+    });
+
+    it("refuses a spent token presented after the interval, without revoking the family", async () => {
+      const session = await signIn(8103);
+      const first = await refresh(session.refreshDigest);
+      assert.equal(first.rotation?.kind, "issued");
+      await spentSecondsAgo(session.refreshDigest, 120);
+
+      const stale = await refresh(session.refreshDigest);
+
+      assert.equal(stale.rotation?.kind, "stale");
+      if (stale.rotation?.kind !== "stale") return;
+      assert.equal(stale.rotation.familyId, session.familyId);
+      assert.ok(Math.abs(stale.rotation.spendAgeSeconds - 120) < 60);
+
+      const family = await familyState(session.familyId);
+      assert.equal(family.revoked, false);
+      // Other holders of the family's tokens keep working.
+      assert.equal(
+        (await refresh(first.replacementRefreshDigest)).rotation?.kind,
+        "issued"
+      );
+      assert.ok(await findCloudOAuthAccessToken(first.accessDigest, [resource]));
+    });
+
+    it("refuses a spent token eight days after its spend while other sessions keep working", async () => {
+      const session = await signIn(8111, gracePolicy);
+      const first = await refresh(session.refreshDigest, { sessionPolicy: gracePolicy });
+      assert.equal(first.rotation?.kind, "issued");
+      await spentSecondsAgo(session.refreshDigest, 8 * 86400);
+
+      const stale = await refresh(session.refreshDigest, { sessionPolicy: gracePolicy });
+
+      assert.equal(stale.rotation?.kind, "stale");
+      if (stale.rotation?.kind !== "stale") return;
+      assert.equal(stale.rotation.familyId, session.familyId);
+      assert.ok(Math.abs(stale.rotation.spendAgeSeconds - 8 * 86400) < 60);
+
+      const family = await familyState(session.familyId);
+      assert.equal(family.revoked, false);
+      // A session holding the live replacement still refreshes and calls MCP.
+      assert.equal(
+        (await refresh(first.replacementRefreshDigest, { sessionPolicy: gracePolicy }))
+          .rotation?.kind,
+        "issued"
+      );
+      assert.ok(await findCloudOAuthAccessToken(first.accessDigest, [resource]));
+    });
+
+    it("refuses a spent token at once when the interval is set to 0, without revoking", async () => {
+      const off = { ...policy, refreshReuseSeconds: 0 };
+      const session = await signIn(8104, off);
+      assert.equal(
+        (await refresh(session.refreshDigest, { sessionPolicy: off })).rotation?.kind,
+        "issued"
+      );
+
+      assert.equal(
+        (await refresh(session.refreshDigest, { sessionPolicy: off })).rotation?.kind,
+        "stale"
+      );
+
+      assert.equal((await familyState(session.familyId)).revoked, false);
+    });
+
+    it("gives another client nothing for a token that was just spent", async () => {
+      await pool!.query(
+        `INSERT INTO exomem_oauth_clients (
+           client_id, admission_mode, enabled, redirect_uris, redirect_uris_digest,
+           client_platform, oauth_client_config_sha256
+         ) VALUES ($1, 'pinned', true, '["https://other-client.example.test/callback"]'::jsonb,
+                   digest(convert_to('["https://other-client.example.test/callback"]'::jsonb::text, 'utf8'), 'sha256'),
+                   'claude', $2)
+         ON CONFLICT (client_id) DO UPDATE SET enabled = true`,
+        [otherClientId, "e".repeat(64)]
+      );
+      const session = await signIn(8105);
+      assert.equal((await refresh(session.refreshDigest)).rotation?.kind, "issued");
+
+      const presented = await refresh(session.refreshDigest, { client: otherClientId });
+
+      assert.equal(presented.rotation, null);
+      assert.equal(
+        await scalar("SELECT count(*) FROM exomem_oauth_refresh_tokens WHERE family_id = $1", [
+          session.familyId,
+        ]),
+        2
+      );
+    });
+
+    it("lets two simultaneous presentations of one token both succeed without revoking the family", async () => {
+      const session = await signIn(8106);
+
+      const [one, other] = await Promise.all([
+        refresh(session.refreshDigest),
+        refresh(session.refreshDigest),
+      ]);
+
+      assert.equal(one.rotation?.kind, "issued");
+      assert.equal(other.rotation?.kind, "issued");
+      assert.equal(
+        [one.rotation, other.rotation].filter(
+          (rotation) => rotation?.kind === "issued" && rotation.refreshReused
+        ).length,
+        1
+      );
+      assert.equal((await familyState(session.familyId)).revoked, false);
+    });
+
+    it("bounds the replacements one spent token mints", async () => {
+      const session = await signIn(8112, gracePolicy);
+      const first = await refresh(session.refreshDigest, { sessionPolicy: gracePolicy });
+      assert.equal(first.rotation?.kind, "issued");
+
+      // The spend minted replacement 1 of 64, so sixty-three reuses succeed.
+      for (let index = 0; index < 63; index += 1) {
+        assert.equal(
+          (await refresh(session.refreshDigest, { sessionPolicy: gracePolicy })).rotation
+            ?.kind,
+          "issued",
+          `reuse ${index + 2}`
+        );
+      }
+
+      const over = await refresh(session.refreshDigest, { sessionPolicy: gracePolicy });
+
+      // Sixty-four children is the loop guard: this reuse is refused like any
+      // other refusal, and it is not a stale presentation either.
+      assert.equal(over.rotation, null);
+      assert.equal((await familyState(session.familyId)).revoked, false);
+      // The first chain still rotates normally.
+      assert.equal(
+        (await refresh(first.replacementRefreshDigest, { sessionPolicy: gracePolicy }))
+          .rotation?.kind,
+        "issued"
+      );
+    });
+
+    it("refuses a retry once the family ceiling has passed", async () => {
+      const session = await signIn(8107);
+      assert.equal((await refresh(session.refreshDigest)).rotation?.kind, "issued");
+      await pool!.query(
+        `UPDATE exomem_oauth_token_families
+         SET created_at = now() - interval '2 days', expires_at = now() - interval '1 day'
+         WHERE id = $1`,
+        [session.familyId]
+      );
+
+      assert.equal((await refresh(session.refreshDigest)).rotation, null);
+    });
+
+    it("ends access when the owner disconnects the app, retry inside the interval included", async () => {
+      const session = await signIn(8108);
+      const first = await refresh(session.refreshDigest);
+      assert.equal(first.rotation?.kind, "issued");
+      assert.ok(await findCloudOAuthAccessToken(first.accessDigest, [resource]));
+
+      assert.equal(
+        await disconnectOwnerApp({
+          userId: session.userId,
+          tenantId: session.tenantId,
+          appId: session.grantId,
+        }),
+        true
+      );
+
+      assert.equal((await refresh(session.refreshDigest)).rotation, null);
+      assert.equal((await refresh(first.replacementRefreshDigest)).rotation, null);
+      assert.equal(await findCloudOAuthAccessToken(first.accessDigest, [resource]), null);
+    });
+
+    it("ends access when one family is revoked, retry inside the interval included", async () => {
+      const session = await signIn(8109);
+      const first = await refresh(session.refreshDigest);
+      assert.equal(first.rotation?.kind, "issued");
+      assert.ok(await findCloudOAuthAccessToken(first.accessDigest, [resource]));
+
+      assert.equal(
+        await revokeOAuthTokenFamilyForOwner({
+          ownerUserId: session.userId,
+          tenantId: session.tenantId,
+          familyId: session.familyId,
+        }),
+        true
+      );
+
+      assert.equal((await refresh(session.refreshDigest)).rotation, null);
+      assert.equal((await refresh(first.replacementRefreshDigest)).rotation, null);
+      assert.equal(await findCloudOAuthAccessToken(first.accessDigest, [resource]), null);
+    });
   });
 });

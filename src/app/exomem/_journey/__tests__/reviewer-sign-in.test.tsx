@@ -13,6 +13,7 @@ before(() => {
     "../../../../components/exomem/Button.module.css",
     "../../../../components/exomem/TextField.module.css",
     "../../../../components/exomem/Notice.module.css",
+    "../../../../components/exomem/SourceOffer.module.css",
     "../../../../components/exomem/Transitions.module.css",
     "../../../../components/exomem/SegmentedSwitch.module.css",
   ])
@@ -69,7 +70,7 @@ it("announces every failed reviewer sign-in, not only the first", async () => {
         createElement(StartFlow, {
           context: { kind: "web" },
           reviewerEnabled: true,
-          statusPageUrl: null,
+          statusPageUrl: "https://status.example.test/",
           frame: {},
         })
       )

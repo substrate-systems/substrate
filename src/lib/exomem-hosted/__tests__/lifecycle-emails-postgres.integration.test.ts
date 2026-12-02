@@ -383,9 +383,9 @@ describe("Exomem lifecycle emails on PostgreSQL", { skip: !databaseUrl }, () => 
     assert.deepEqual(
       first.sent.map((email) => [email.to, email.subject]).sort(),
       [
-        [admittedAfterDeploy.email, "Your Exomem is ready"],
-        [neverStartedAtDeploy.email, "Your Exomem is ready"],
-        [inHoldAtDeploy.email, "Your Exomem is ready"],
+        [admittedAfterDeploy.email, "Your Evermatter is ready"],
+        [neverStartedAtDeploy.email, "Your Evermatter is ready"],
+        [inHoldAtDeploy.email, "Your Evermatter is ready"],
       ].sort()
     );
     assert.deepEqual(second.sent, []);
@@ -596,9 +596,9 @@ describe("Exomem lifecycle emails on PostgreSQL", { skip: !databaseUrl }, () => 
     assert.deepEqual(
       sent.map((email) => [email.to, email.subject]).sort(),
       [
-        [moved.get(ready.email)!, "Your Exomem is ready"],
+        [moved.get(ready.email)!, "Your Evermatter is ready"],
         [moved.get(pastDue.email)!, "Your payment didn’t go through"],
-        [moved.get(ended.email)!, "Your Exomem subscription has ended"],
+        [moved.get(ended.email)!, "Your Evermatter subscription has ended"],
       ].sort()
     );
     // Each sent row records the address it went to.
@@ -634,7 +634,7 @@ describe("Exomem lifecycle emails on PostgreSQL", { skip: !databaseUrl }, () => 
 
     assert.deepEqual(
       result.sent.map((email) => email.subject),
-      ["Your Exomem subscription has ended"]
+      ["Your Evermatter subscription has ended"]
     );
     assert.equal(result.deferred, 1);
     const { rows } = await pool.query<{ state: string; on_time: boolean }>(
@@ -669,10 +669,14 @@ describe("Exomem lifecycle emails on PostgreSQL", { skip: !databaseUrl }, () => 
     assert.deepEqual(early.sent, []);
     assert.equal(early.deferred, 1);
     const { rows: waiting } = await pool.query(
-      "SELECT state, attempts, expires_at FROM exomem_email_outbox WHERE kind = 'deleted' AND tenant_id = $1",
+      `SELECT state, attempts, expires_at, due_at = not_before AS due_when_ready
+       FROM exomem_email_outbox WHERE kind = 'deleted' AND tenant_id = $1`,
       [tenant.tenantId]
     );
-    assert.deepEqual(waiting, [{ state: "pending", attempts: 0, expires_at: null }]);
+    // due_at moves with the wait, so the wait for cellctl is not counted as queue time.
+    assert.deepEqual(waiting, [
+      { state: "pending", attempts: 0, expires_at: null, due_when_ready: true },
+    ]);
 
     await markCellsDeleted(tenant.tenantId);
     await dueNow(tenant.tenantId);
@@ -680,7 +684,7 @@ describe("Exomem lifecycle emails on PostgreSQL", { skip: !databaseUrl }, () => 
 
     assert.deepEqual(
       sent.map((email) => [email.to, email.subject]),
-      [[tenant.email, "Your Exomem has been deleted"]]
+      [[tenant.email, "Your Evermatter has been deleted"]]
     );
     assert.match(sent[0]!.textContent, /permanently deleted today\./);
   });
@@ -823,8 +827,10 @@ describe("Exomem lifecycle emails on PostgreSQL", { skip: !databaseUrl }, () => 
     const session = { ...owner, reviewerCredentialId: null };
     const superseded = `superseded-${randomUUID()}@example.test`;
     const proposed = `proposed-${randomUUID()}@example.test`;
-    await requestExomemEmailChange(session, superseded);
-    await requestExomemEmailChange(session, proposed);
+    // This test drains the outbox itself, so it turns off the request-time dispatch.
+    const dispatchQueuedEmails = async () => undefined;
+    await requestExomemEmailChange(session, superseded, { dispatchQueuedEmails });
+    await requestExomemEmailChange(session, proposed, { dispatchQueuedEmails });
     const { sent } = await drain();
     const current = sent.filter((email) => [owner.email, superseded, proposed].includes(email.to));
     assert.deepEqual(current.map((email) => email.to).sort(), [owner.email, proposed].sort());

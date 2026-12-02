@@ -1,8 +1,8 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
-import Image from "next/image";
 import Link from "next/link";
 import Footer from "@/components/Footer";
+import SiteHeader from "@/components/SiteHeader";
 import { getPublishedPostsMeta } from "@/lib/blog";
 
 // Owner-supplied, gated assets. The links render only when these are present,
@@ -40,16 +40,20 @@ const workItems = [
       "Capture a Windows machine's apps and settings, then restore them on a fresh install. Local-first, with optional end-to-end encrypted backup. A shipped desktop product.",
     links: [
       { label: "Overview →", href: "/endstate", external: false },
-      { label: "Source ↗", href: "https://github.com/Artexis10/endstate", external: true },
+      { label: "Source ↗", href: "https://github.com/substrate-systems/endstate", external: true },
     ],
   },
   {
-    name: "Exomem",
+    name: "Evermatter",
     description:
       "External memory for MCP-capable agents over an owned Markdown and Obsidian vault. Agents get durable context; the user keeps the files, provenance, and review loop.",
     links: [
       { label: "Overview →", href: "/exomem", external: false },
-      { label: "Source ↗", href: "https://github.com/Artexis10/exomem", external: true },
+      {
+        label: "Source ↗",
+        href: "https://github.com/substrate-systems/evermatter",
+        external: true,
+      },
       { label: "PyPI ↗", href: "https://pypi.org/project/exomem/", external: true },
     ],
   },
@@ -72,23 +76,7 @@ export default function WorkPage() {
 
   return (
     <div className="min-h-screen bg-bg-base">
-      <header className="mx-auto w-full max-w-3xl px-6 pt-10 sm:pt-14">
-        <Link
-          href="/"
-          aria-label="Substrate home"
-          className="inline-block opacity-40 transition-opacity duration-default hover:opacity-70"
-        >
-          <span className="relative block h-4 w-[160px]">
-            <Image
-              src="/brand/logos/substrate-logo-white-transparent.png"
-              alt="Substrate"
-              fill
-              sizes="160px"
-              className="object-contain"
-            />
-          </span>
-        </Link>
-      </header>
+      <SiteHeader />
 
       <main className="mx-auto w-full max-w-3xl px-6 py-16 sm:py-20">
         {/* Intro / positioning */}

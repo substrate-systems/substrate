@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createHash, generateKeyPairSync, verify } from "node:crypto";
+import { createHash, createHmac, generateKeyPairSync, verify } from "node:crypto";
 import { once } from "node:events";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { beforeEach, describe, it, mock } from "node:test";
@@ -9,13 +9,16 @@ import {
   type ExomemCloudConfig,
 } from "../../lib/exomem-hosted/cloud-config";
 import type { ActiveCloudOAuthAccessToken } from "../../lib/exomem-hosted/cloud-oauth";
+import type { ActiveCloudServiceCredential } from "../../lib/exomem-hosted/cloud-service-credentials";
 import {
   buildCloudProtectedResourceMetadata,
   cloudGatewayIpBucketSkips,
+  handleCloudDiscoveryRequest,
   handleCloudMcpRequest,
   resetCloudGatewayConcurrencyForTests,
   type CloudGatewayDependencies,
 } from "../cloud-handler";
+import { testUpstream } from "./upstream-fixture";
 
 // Task 3.6: the gateway Cloud handler (design D3), against a small real HTTP
 // stand-in cell process — the real cell image is being built in a parallel
@@ -30,6 +33,7 @@ const EXPECTED_CELL_BEARER = deriveCloudCellBearer(TEST_TOKEN_KEY, TEST_CELL_ID)
 
 const TEST_CONFIG: ExomemCloudConfig = {
   mcpUrl: TEST_CLOUD_RESOURCE,
+  acceptedResources: [TEST_CLOUD_RESOURCE],
   mcpPath: "/api/exomem/cloud/mcp/v1",
   cellTokenKey: TEST_TOKEN_KEY,
 };
@@ -48,6 +52,8 @@ const VALID_ACCESS: ActiveCloudOAuthAccessToken = {
     clientName: null,
     admissionMode: "cimd",
     platform: "claude",
+    cimdHost: "claude.ai",
+    clientContext: "conversation",
     redirectUris: ["https://chat.example.test/oauth/callback"],
   },
   firstParty: false,
@@ -130,10 +136,13 @@ function fetchCellAt(port: number): typeof fetch {
 
 function baseDeps(overrides: Partial<CloudGatewayDependencies> = {}): CloudGatewayDependencies {
   return {
+    upstream: testUpstream(),
     config: TEST_CONFIG,
     findAccessToken: async () => VALID_ACCESS,
     recordAppUse: async () => undefined,
     takeRateLimit: async () => true,
+    // These tests are not about service notices; the real lookup would reach for a database.
+    serviceNoticeHeader: async () => null,
     ...overrides,
   };
 }
@@ -143,10 +152,12 @@ function postRequest(input: {
   headers?: Record<string, string>;
   body?: string;
   method?: string;
+  /** The public host the request arrived on; server.ts builds the URL from Host. */
+  host?: string;
 }): Request {
   const headers = new Headers(input.headers ?? {});
   if (input.bearer) headers.set("authorization", `Bearer ${input.bearer}`);
-  return new Request("http://gateway.invalid/api/exomem/cloud/mcp/v1", {
+  return new Request(`http://${input.host ?? "gateway.invalid"}/api/exomem/cloud/mcp/v1`, {
     method: input.method ?? "POST",
     headers,
     body: input.body,
@@ -154,6 +165,40 @@ function postRequest(input: {
 }
 
 const CLIENT_BEARER = "a".repeat(43);
+
+// Service-credential fixtures shared by the MCP and discovery describes.
+// UUID-shaped ids — the origin proof's schema parses grant and tenant ids as
+// UUIDs, so a proof-bearing test cannot reuse the OAuth fixture's plain strings.
+const SERVICE_BEARER = `exs_${"b".repeat(43)}`;
+const SERVICE_ACCESS: ActiveCloudServiceCredential = {
+  ...VALID_ACCESS,
+  familyId: "018f2d91-7c42-7000-8000-00000000000a",
+  grantId: "018f2d91-7c42-7000-8000-00000000000a",
+  tenantId: "018f2d91-7c42-7000-8000-00000000000b",
+  clientId: "service:creator-platform",
+  client: {
+    clientName: "service:creator-platform",
+    admissionMode: "service",
+    platform: null,
+    redirectUris: [],
+    cimdHost: null,
+    clientContext: "conversation",
+  },
+  serviceCredential: true,
+};
+
+function discoveryRequest(input: {
+  bearer?: string;
+  headers?: Record<string, string>;
+  method?: string;
+}): Request {
+  const headers = new Headers(input.headers ?? {});
+  if (input.bearer) headers.set("authorization", `Bearer ${input.bearer}`);
+  return new Request("http://gateway.invalid/.well-known/exomem-cell", {
+    method: input.method ?? "GET",
+    headers,
+  });
+}
 
 describe("Exomem Cloud gateway handler", () => {
   beforeEach(() => {
@@ -219,6 +264,30 @@ describe("Exomem Cloud gateway handler", () => {
     assert.equal(unknownToken.headers.get("www-authenticate"), expected);
   });
 
+  // move-cloud-to-evermatter-hosts: an app on the old host that re-runs discovery after a 401
+  // must be sent to the old host's metadata, or it would start a new connection elsewhere.
+  it("names the metadata of the host the request arrived on", async () => {
+    const OLD_HOST_RESOURCE = "https://old.example.test/api/exomem/cloud/mcp/v1";
+    const NEW_HOST_RESOURCE = "https://new.example.test/api/exomem/cloud/mcp/v1";
+    const config: ExomemCloudConfig = {
+      ...TEST_CONFIG,
+      mcpUrl: NEW_HOST_RESOURCE,
+      acceptedResources: [NEW_HOST_RESOURCE, OLD_HOST_RESOURCE],
+    };
+    const challenge = async (host: string) =>
+      (await handleCloudMcpRequest(postRequest({ host }), baseDeps({ config }))).headers.get(
+        "www-authenticate"
+      );
+    assert.match(
+      (await challenge("old.example.test")) ?? "",
+      /resource_metadata="https:\/\/old\.example\.test\/\.well-known\//
+    );
+    assert.match(
+      (await challenge("unlisted.example.test")) ?? "",
+      /resource_metadata="https:\/\/new\.example\.test\/\.well-known\//
+    );
+  });
+
   // Item 4 / task 3.5 (design D2): explicit evidence that the handler asks
   // findCloudOAuthAccessToken (D2's exact-resource lookup) for the
   // configured Cloud resource specifically, never the hosted one. This is
@@ -231,14 +300,15 @@ describe("Exomem Cloud gateway handler", () => {
   it("refuses a token bound to the hosted resource even though its digest is otherwise valid", async () => {
     const HOSTED_RESOURCE = "https://hosted.example.test/api/exomem/mcp/v1";
     const tokensByResource = new Map([[HOSTED_RESOURCE, VALID_ACCESS]]);
-    let receivedResource: string | undefined;
+    let receivedResources: readonly string[] | undefined;
     let fetchCalls = 0;
     const response = await handleCloudMcpRequest(
       postRequest({ bearer: CLIENT_BEARER }),
       baseDeps({
-        findAccessToken: async (_digest, expectedResource) => {
-          receivedResource = expectedResource;
-          return tokensByResource.get(expectedResource) ?? null;
+        findAccessToken: async (_digest, acceptedResources) => {
+          receivedResources = acceptedResources;
+          const match = acceptedResources.find((resource) => tokensByResource.has(resource));
+          return match ? tokensByResource.get(match)! : null;
         },
         fetchCell: (async () => {
           fetchCalls += 1;
@@ -248,7 +318,7 @@ describe("Exomem Cloud gateway handler", () => {
     );
     assert.equal(response.status, 401);
     assert.deepEqual(await response.json(), { error: "ACCESS_TOKEN_INVALID" });
-    assert.equal(receivedResource, TEST_CLOUD_RESOURCE);
+    assert.deepEqual(receivedResources, [TEST_CLOUD_RESOURCE]);
     assert.equal(fetchCalls, 0);
   });
 
@@ -853,6 +923,8 @@ describe("Exomem Cloud gateway handler", () => {
           clientName: "Example CLI",
           admissionMode: "pinned",
           platform: null,
+          cimdHost: null,
+          clientContext: "coding" as const,
           redirectUris: ["http://127.0.0.1/callback", "http://localhost/callback"],
         },
         name: "Example CLI",
@@ -870,6 +942,8 @@ describe("Exomem Cloud gateway handler", () => {
           clientName: "Notes ✨",
           admissionMode: "generic",
           platform: null,
+          cimdHost: null,
+          clientContext: "conversation" as const,
           redirectUris: ["https://notes.example.test/callback", "http://127.0.0.1/callback"],
         },
         name: "notes.example.test",
@@ -954,6 +1028,99 @@ describe("Exomem Cloud gateway handler", () => {
         await cell.close();
       }
     });
+
+    it("keeps two tenants' interleaved requests, cell bearers, answers and logs apart", async () => {
+      const tenants = [
+        { sentinel: "SENTINEL-ALPHA", bearer: "x".repeat(43), cellId: "aaaaaaaaaaaaaaaa" },
+        { sentinel: "SENTINEL-BRAVO", bearer: "y".repeat(43), cellId: "bbbbbbbbbbbbbbbb" },
+      ];
+      const cells = new Map<string, StandInCell>();
+      const logged: string[] = [];
+      const consoles = (["warn", "error", "info", "log"] as const).map((level) =>
+        mock.method(console, level, (...args: unknown[]) => logged.push(JSON.stringify(args)))
+      );
+      const recorded: string[] = [];
+      // One set of dependencies serves both tenants, as the running gateway's does.
+      const deps = baseDeps({
+        findAccessToken: async (digest) => {
+          const t = tenants.find((x) =>
+            createHash("sha256").update(x.bearer).digest().equals(digest)
+          );
+          if (!t) return null;
+          return {
+            ...VALID_ACCESS,
+            tenantId: `tenant-${t.sentinel}`,
+            grantId: `grant-${t.sentinel}`,
+            cellId: t.cellId,
+          };
+        },
+        // A failed record logs a line; its error text names the grant, so the tenant.
+        recordAppUse: async (grantId) => {
+          recorded.push(grantId);
+          throw Object.assign(new Error(grantId), { code: "42501" });
+        },
+        cellOrigin: (cellId) => `http://127.0.0.1:${cells.get(cellId)!.port}`,
+      });
+      const bodyOf = (sentinel: string, n: number) => `{"note":"${sentinel}-${n}"}`;
+      try {
+        // Each cell answers with its own tenant's sentinel, slowly enough that all six calls overlap.
+        for (const { sentinel, cellId } of tenants) {
+          const chunks = ['{"answer":"', `${sentinel}"}`];
+          cells.set(cellId, await startStandInCell({ kind: "ok", chunks, chunkDelayMs: 20 }));
+        }
+        await Promise.all(
+          [1, 2, 3].flatMap((n) =>
+            tenants.map(async ({ sentinel, bearer }) => {
+              const response = await handleCloudMcpRequest(
+                postRequest({ bearer, body: bodyOf(sentinel, n) }),
+                deps
+              );
+              assert.equal(response.status, 200);
+              assert.equal(await response.text(), `{"answer":"${sentinel}"}`);
+            })
+          )
+        );
+        for (const { sentinel, cellId } of tenants) {
+          const other = tenants.find((t) => t.cellId !== cellId)!;
+          const received = cells.get(cellId)!.requests;
+          assert.deepEqual(
+            received.map((r) => r.body).sort(),
+            [1, 2, 3].map((n) => bodyOf(sentinel, n))
+          );
+          // Contract C4, written out here so a bug in deriveCloudCellBearer cannot excuse itself.
+          const bearer = createHmac("sha256", TEST_TOKEN_KEY)
+            .update(`exomem-cloud-cell-token-v1:${cellId}`)
+            .digest("base64url");
+          for (const request of received) {
+            assert.equal(request.headers.authorization, `Bearer ${bearer}`);
+            assert.ok(
+              !JSON.stringify(request).includes(other.sentinel),
+              "a cell saw the other tenant"
+            );
+          }
+        }
+        const [alphaAuth, bravoAuth] = tenants.map(
+          ({ cellId }) => cells.get(cellId)!.requests[0]!.headers.authorization
+        );
+        assert.notEqual(alphaAuth, bravoAuth, "both cells were given one bearer");
+        // Three calls per tenant fall in one app-use window, so each grant records once.
+        assert.deepEqual(
+          recorded.sort(),
+          tenants.map((t) => `grant-${t.sentinel}`)
+        );
+        assert.ok(
+          logged.some((line) => line.includes("exomem_cloud_gateway_app_use_unrecorded")),
+          "the failed records must log"
+        );
+        assert.ok(
+          !logged.some((line) => tenants.some((t) => line.includes(t.sentinel))),
+          "a log line named a tenant"
+        );
+      } finally {
+        for (const muted of consoles) muted.mock.restore();
+        await Promise.all([...cells.values()].map((cell) => cell.close()));
+      }
+    });
   });
 });
 
@@ -962,7 +1129,7 @@ describe("Cloud artifact fetch authority", () => {
   const FILE_CALL_BODY = JSON.stringify({
     method: "tools/call",
     params: {
-      name: "preserve_artifacts",
+      name: "save_evidence",
       arguments: {
         scope: "sample",
         category: "review",
@@ -983,7 +1150,7 @@ describe("Cloud artifact fetch authority", () => {
       id: 1,
       method: "tools/call",
       params: {
-        name: "preserve_artifacts",
+        name: "save_evidence",
         arguments: { scope: "sample", category: "review", files: [file] },
       },
     });
@@ -1017,7 +1184,7 @@ describe("Cloud artifact fetch authority", () => {
     );
     const claims = JSON.parse(Buffer.from(payload!, "base64url").toString());
     assert.equal(claims.sub, TEST_CELL_ID);
-    assert.equal(claims.op, "preserve_artifacts");
+    assert.equal(claims.op, "save_evidence");
     assert.deepEqual(claims.handles, [
       createHash("sha256")
         .update(JSON.stringify(["synthetic-file", file.download_url, null, file.file_name]))
@@ -1069,7 +1236,7 @@ describe("Cloud artifact fetch authority", () => {
             },
           },
         }),
-        headers: { "mcp-name": "preserve_artifacts" },
+        headers: { "mcp-name": "save_evidence" },
       }),
       deps
     );
@@ -1160,7 +1327,7 @@ describe("Cloud artifact fetch authority", () => {
     const { privateKey } = generateKeyPairSync("ed25519");
     const body = JSON.stringify({
       method: "tools/call",
-      params: { name: "capture_source", arguments: { content: "x".repeat(1024 * 1024 + 1) } },
+      params: { name: "save_source", arguments: { content: "x".repeat(1024 * 1024 + 1) } },
     });
     const variants: Record<string, string>[] = [
       {},
@@ -1190,7 +1357,7 @@ describe("Cloud artifact fetch authority", () => {
     }
   });
 
-  it("loads a separate signer only for enabled, explicitly selected cells", () => {
+  it("requires a usable signer once artifact transport is on, without echoing a bad key", () => {
     const env = {
       EXOMEM_CLOUD_MCP_URL: TEST_CONFIG.mcpUrl,
       EXOMEM_CLOUD_MCP_PATH: TEST_CONFIG.mcpPath,
@@ -1329,6 +1496,426 @@ describe("Exomem Cloud protected-resource metadata", () => {
     } finally {
       if (previous === undefined) delete process.env.EXOMEM_PUBLIC_BASE_URL;
       else process.env.EXOMEM_PUBLIC_BASE_URL = previous;
+    }
+  });
+
+  // move-cloud-to-evermatter-hosts D4: moving a connection's issuer later is a disconnect, so each
+  // MCP host names the issuer of the site it sits under, whatever the gateway's base says.
+  it("names each MCP host's own issuer, whatever the gateway's base URL says", () => {
+    const OLD_HOST = "https://exomem.substratesystems.io/api/exomem/cloud/mcp/v1";
+    const NEW_HOST = "https://mcp.evermatter.ai/api/exomem/cloud/mcp/v1";
+    const config = { ...TEST_CONFIG, mcpUrl: OLD_HOST, acceptedResources: [OLD_HOST, NEW_HOST] };
+    const saved = {
+      base: process.env.EXOMEM_PUBLIC_BASE_URL,
+      site: process.env.EVERMATTER_SITE_ORIGIN,
+    };
+    const issuer = (host: string) =>
+      buildCloudProtectedResourceMetadata(config, host).authorization_servers;
+    process.env.EVERMATTER_SITE_ORIGIN = "https://evermatter.ai";
+    try {
+      for (const base of ["https://substratesystems.io", "https://evermatter.ai"]) {
+        process.env.EXOMEM_PUBLIC_BASE_URL = base;
+        assert.deepEqual(issuer("exomem.substratesystems.io"), [
+          "https://substratesystems.io/api/exomem/oauth",
+        ]);
+        assert.deepEqual(issuer("mcp.evermatter.ai"), ["https://evermatter.ai/api/exomem/oauth"]);
+      }
+    } finally {
+      for (const [name, value] of [
+        ["EXOMEM_PUBLIC_BASE_URL", saved.base],
+        ["EVERMATTER_SITE_ORIGIN", saved.site],
+      ] as const) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
+    }
+  });
+});
+
+// add-cloud-service-credentials (D2/D4/D6): `exs_` bearers resolve only
+// against the service-credential lookup and only reach their own tenant's
+// cell; a resolved credential skips the IP bucket, an unresolved one takes
+// it; and authenticated discovery relays the cell's document unchanged.
+describe("Exomem Cloud service credentials", () => {
+  beforeEach(() => {
+    resetCloudGatewayConcurrencyForTests();
+  });
+
+  it("reaches only the credential's tenant's cell with the derived bearer and a proof naming the principal", async () => {
+    const { privateKey } = generateKeyPairSync("ed25519");
+    const cell = await startStandInCell({ kind: "ok", chunks: ['{"ok":true}'] });
+    let oauthLookups = 0;
+    try {
+      const response = await handleCloudMcpRequest(
+        postRequest({
+          bearer: SERVICE_BEARER,
+          headers: { "x-forwarded-for": "203.0.113.9", cookie: "session=leak" },
+          body: "{}",
+        }),
+        baseDeps({
+          config: { ...TEST_CONFIG, artifactSigningKey: privateKey },
+          findServiceCredential: async () => SERVICE_ACCESS,
+          findAccessToken: async () => {
+            oauthLookups += 1;
+            return null;
+          },
+          fetchCell: fetchCellAt(cell.port),
+        })
+      );
+      assert.equal(response.status, 200);
+      await response.text();
+      assert.equal(oauthLookups, 0, "an `exs_` bearer never reaches the OAuth lookup");
+      const received = cell.requests[0]!;
+      assert.equal(received.headers.authorization, `Bearer ${EXPECTED_CELL_BEARER}`);
+      assert.equal(received.headers["cookie"], undefined);
+      const proof = received.headers["x-exomem-cloud-origin"];
+      assert.ok(typeof proof === "string");
+      const payload = JSON.parse(
+        Buffer.from(proof.split(".")[1]!, "base64url").toString("utf8")
+      ) as Record<string, unknown>;
+      assert.equal(payload.client_id, "service:creator-platform");
+      assert.equal(payload.tenant_id, SERVICE_ACCESS.tenantId);
+      assert.equal(payload.cell_id, TEST_CELL_ID);
+      // R4: the cell client-name header is the stored principal, not the
+      // synthesized client object's name fallback — which has no redirect to
+      // fall back to and would otherwise leave the header unset.
+      assert.equal(received.headers["x-exomem-oauth-client"], "service:creator-platform");
+    } finally {
+      await cell.close();
+    }
+  });
+
+  it("rejects another tenant's selector before the service lookup, contacting no cell", async () => {
+    let serviceLookups = 0;
+    let fetchCalls = 0;
+    const response = await handleCloudMcpRequest(
+      postRequest({
+        bearer: SERVICE_BEARER,
+        headers: { "x-cell-id": "someone-elses-cell" },
+        body: "{}",
+      }),
+      baseDeps({
+        findServiceCredential: async () => {
+          serviceLookups += 1;
+          return SERVICE_ACCESS;
+        },
+        fetchCell: (async () => {
+          fetchCalls += 1;
+          return new Response("unreachable");
+        }) as typeof fetch,
+      })
+    );
+    assert.equal(response.status, 400);
+    assert.deepEqual(await response.json(), { error: "HOSTED_SELECTOR_REJECTED" });
+    assert.equal(serviceLookups, 0);
+    assert.equal(fetchCalls, 0);
+  });
+
+  it("answers 401 for a revoked or unknown `exs_` bearer and contacts no cell", async () => {
+    // The lookup resolves revoked and unknown alike to null — indistinguishable
+    // from never having existed.
+    let fetchCalls = 0;
+    const response = await handleCloudMcpRequest(
+      postRequest({ bearer: SERVICE_BEARER, body: "{}" }),
+      baseDeps({
+        findServiceCredential: async () => null,
+        fetchCell: (async () => {
+          fetchCalls += 1;
+          return new Response("unreachable");
+        }) as typeof fetch,
+      })
+    );
+    assert.equal(response.status, 401);
+    assert.deepEqual(await response.json(), { error: "ACCESS_TOKEN_INVALID" });
+    assert.equal(fetchCalls, 0);
+  });
+
+  it("never resolves a bearer across credential kinds in either direction", async () => {
+    let serviceLookups = 0;
+    let oauthLookups = 0;
+    let fetchCalls = 0;
+    const fetchCell = (async () => {
+      fetchCalls += 1;
+      return new Response("unreachable");
+    }) as typeof fetch;
+
+    // An `exs_` bearer goes only to the service lookup: even when the OAuth
+    // lookup could answer, it is never asked.
+    const servicePrefixed = await handleCloudMcpRequest(
+      postRequest({ bearer: SERVICE_BEARER, body: "{}" }),
+      baseDeps({
+        findServiceCredential: async () => {
+          serviceLookups += 1;
+          return null;
+        },
+        findAccessToken: async () => {
+          oauthLookups += 1;
+          return VALID_ACCESS;
+        },
+        fetchCell,
+      })
+    );
+    assert.equal(servicePrefixed.status, 401);
+    assert.equal(oauthLookups, 0);
+    assert.equal(serviceLookups, 1);
+
+    // A bearer without the prefix goes only to the OAuth lookup: a service
+    // secret's digest is never consulted.
+    const serviceLookupsBefore = serviceLookups;
+    const unprefixed = await handleCloudMcpRequest(
+      postRequest({ bearer: CLIENT_BEARER, body: "{}" }),
+      baseDeps({
+        findServiceCredential: async () => {
+          serviceLookups += 1;
+          return SERVICE_ACCESS;
+        },
+        findAccessToken: async () => {
+          oauthLookups += 1;
+          return null;
+        },
+        fetchCell,
+      })
+    );
+    assert.equal(unprefixed.status, 401);
+    assert.equal(serviceLookups, serviceLookupsBefore);
+    assert.equal(fetchCalls, 0);
+  });
+
+  // Review R6: one parameterized test covers the D4 rule on both routes the
+  // shared admission helper serves — a resolved service credential skips the
+  // IP bucket, an unresolved `exs_` takes it.
+  for (const route of ["mcp", "discovery"] as const) {
+    it(`skips the IP bucket for a resolved service credential but takes it for an unresolved one on the ${route} route`, async () => {
+      const handle = route === "mcp" ? handleCloudMcpRequest : handleCloudDiscoveryRequest;
+      const buildRequest = (headers: Record<string, string>) =>
+        route === "mcp"
+          ? postRequest({ bearer: SERVICE_BEARER, headers, body: "{}" })
+          : discoveryRequest({ bearer: SERVICE_BEARER, headers });
+      const previousHeader = process.env.EXOMEM_GATEWAY_TRUSTED_INGRESS_SOURCE_HEADER;
+      const previousValue = process.env.EXOMEM_GATEWAY_TRUSTED_INGRESS_SOURCE_VALUE;
+      process.env.EXOMEM_GATEWAY_TRUSTED_INGRESS_SOURCE_HEADER = "x-ingress-trusted";
+      process.env.EXOMEM_GATEWAY_TRUSTED_INGRESS_SOURCE_VALUE = "traefik";
+      try {
+        const trustedHeaders = { "x-ingress-trusted": "traefik", "x-real-ip": "203.0.113.9" };
+        const buckets: string[] = [];
+        const takeRateLimit: CloudGatewayDependencies["takeRateLimit"] = async (limit) => {
+          buckets.push(limit.scope);
+          return true;
+        };
+        const resolved = await handle(
+          buildRequest(trustedHeaders),
+          baseDeps({
+            findServiceCredential: async () => SERVICE_ACCESS,
+            takeRateLimit,
+            fetchCell: (async () =>
+              new Response("{}", {
+                status: 200,
+                headers: { "content-type": "application/json" },
+              })) as typeof fetch,
+          })
+        );
+        assert.equal(resolved.status, 200);
+        await resolved.text();
+        assert.deepEqual(buckets, ["exomem:mcp:identity"]);
+
+        buckets.length = 0;
+        const unresolved = await handle(
+          buildRequest(trustedHeaders),
+          baseDeps({
+            findServiceCredential: async () => null,
+            takeRateLimit,
+            fetchCell: (async () => new Response("unreachable")) as typeof fetch,
+          })
+        );
+        assert.equal(unresolved.status, 401);
+        assert.deepEqual(buckets, ["exomem:mcp:ip"]);
+      } finally {
+        if (previousHeader === undefined)
+          delete process.env.EXOMEM_GATEWAY_TRUSTED_INGRESS_SOURCE_HEADER;
+        else process.env.EXOMEM_GATEWAY_TRUSTED_INGRESS_SOURCE_HEADER = previousHeader;
+        if (previousValue === undefined)
+          delete process.env.EXOMEM_GATEWAY_TRUSTED_INGRESS_SOURCE_VALUE;
+        else process.env.EXOMEM_GATEWAY_TRUSTED_INGRESS_SOURCE_VALUE = previousValue;
+      }
+    });
+  }
+});
+
+describe("Exomem Cloud authenticated discovery (D6)", () => {
+  beforeEach(() => {
+    resetCloudGatewayConcurrencyForTests();
+  });
+
+  it("returns the cell's discovery bytes unchanged with private, no-store — for a service credential and an OAuth token", async () => {
+    const document = '{"cell":"exo-cell-aaaaaaaaaaaaaaaa","version":1}';
+    const cell = await startStandInCell({ kind: "ok", chunks: [document] });
+    try {
+      for (const [bearer, deps] of [
+        [SERVICE_BEARER, { findServiceCredential: async () => SERVICE_ACCESS }],
+        [CLIENT_BEARER, {}],
+      ] as const) {
+        const response = await handleCloudDiscoveryRequest(
+          discoveryRequest({ bearer }),
+          baseDeps({ ...deps, fetchCell: fetchCellAt(cell.port) })
+        );
+        assert.equal(response.status, 200);
+        assert.equal(response.headers.get("cache-control"), "private, no-store");
+        assert.equal(response.headers.get("content-type"), "application/json");
+        assert.equal(await response.text(), document);
+      }
+      // The cell path, the same on every call, and none of the caller's
+      // headers — no bearer, no proof — reaches it.
+      assert.equal(cell.requests.length, 2);
+      for (const received of cell.requests) {
+        assert.equal(received.url, "/.well-known/exomem-cell");
+        assert.equal(received.headers["authorization"], undefined);
+        assert.equal(received.headers["x-exomem-cloud-origin"], undefined);
+        assert.equal(received.headers["cookie"], undefined);
+        assert.equal(received.headers["accept-encoding"], "identity");
+      }
+    } finally {
+      await cell.close();
+    }
+  });
+
+  it("answers unauthenticated and refused discovery with 401 and contacts no cell", async () => {
+    let fetchCalls = 0;
+    const fetchCell = (async () => {
+      fetchCalls += 1;
+      return new Response("unreachable");
+    }) as typeof fetch;
+    const noBearer = await handleCloudDiscoveryRequest(
+      discoveryRequest({}),
+      baseDeps({ fetchCell })
+    );
+    assert.equal(noBearer.status, 401);
+    const refused = await handleCloudDiscoveryRequest(
+      discoveryRequest({ bearer: SERVICE_BEARER }),
+      baseDeps({ findServiceCredential: async () => null, fetchCell })
+    );
+    assert.equal(refused.status, 401);
+    assert.equal(fetchCalls, 0);
+  });
+
+  it("maps an unreachable cell to 503 CELL_NOT_READY and any other upstream status to 502", async () => {
+    const unreachable = await handleCloudDiscoveryRequest(
+      discoveryRequest({ bearer: SERVICE_BEARER }),
+      baseDeps({
+        findServiceCredential: async () => SERVICE_ACCESS,
+        fetchCell: (async () => {
+          throw new Error("ECONNREFUSED");
+        }) as typeof fetch,
+      })
+    );
+    assert.equal(unreachable.status, 503);
+    assert.deepEqual(await unreachable.json(), { error: "CELL_NOT_READY" });
+
+    for (const status of [404, 500]) {
+      const response = await handleCloudDiscoveryRequest(
+        discoveryRequest({ bearer: SERVICE_BEARER }),
+        baseDeps({
+          findServiceCredential: async () => SERVICE_ACCESS,
+          fetchCell: (async () => new Response("oops", { status })) as typeof fetch,
+        })
+      );
+      assert.equal(response.status, 502);
+    }
+  });
+
+  it("refuses a discovery body over 64 KiB with 502", async () => {
+    const response = await handleCloudDiscoveryRequest(
+      discoveryRequest({ bearer: SERVICE_BEARER }),
+      baseDeps({
+        findServiceCredential: async () => SERVICE_ACCESS,
+        fetchCell: (async () =>
+          new Response("x".repeat(64 * 1024 + 1), { status: 200 })) as typeof fetch,
+      })
+    );
+    assert.equal(response.status, 502);
+  });
+});
+
+// add-exomem-service-notices D3: the gateway tells a cell about the operator's current
+// notice in one header, and nobody else can set it.
+describe("Exomem Cloud gateway service notice header", () => {
+  beforeEach(() => resetCloudGatewayConcurrencyForTests());
+  const NOTICE = "eyJ2IjoxfQ";
+
+  async function forward(
+    serviceNoticeHeader: CloudGatewayDependencies["serviceNoticeHeader"],
+    headers: Record<string, string> = {}
+  ) {
+    const cell = await startStandInCell({ kind: "ok", chunks: ["{}"] });
+    try {
+      const response = await handleCloudMcpRequest(
+        postRequest({ bearer: CLIENT_BEARER, headers, body: "{}" }),
+        baseDeps({ serviceNoticeHeader, fetchCell: fetchCellAt(cell.port) })
+      );
+      return { response, received: cell.requests[0]?.headers };
+    } finally {
+      await cell.close();
+    }
+  }
+
+  it("sends the notice for the caller's own cell, and none when the lookup finds none", async () => {
+    const asked: string[] = [];
+    const covered = await forward(async (cellId) => {
+      asked.push(cellId);
+      return NOTICE;
+    });
+    assert.equal(covered.response.status, 200);
+    assert.equal(covered.received?.["x-exomem-service-notice"], NOTICE);
+    // The lookup is keyed by the cell the token resolved to, never by anything the caller sent.
+    assert.deepEqual(asked, [TEST_CELL_ID]);
+
+    const uncovered = await forward(async () => null);
+    assert.equal(uncovered.response.status, 200);
+    assert.equal(uncovered.received?.["x-exomem-service-notice"], undefined);
+  });
+
+  it("still serves the request when the notice lookup fails", async () => {
+    const { response, received } = await forward(async () => {
+      throw new Error("database unavailable");
+    });
+    assert.equal(response.status, 200);
+    assert.equal(received?.["x-exomem-service-notice"], undefined);
+  });
+
+  it("refuses a caller's own notice header before the cell is reached", async () => {
+    const cell = await startStandInCell({ kind: "ok", chunks: ["{}"] });
+    try {
+      const refused = await handleCloudMcpRequest(
+        postRequest({
+          bearer: CLIENT_BEARER,
+          headers: { "x-exomem-service-notice": NOTICE },
+          body: "{}",
+        }),
+        baseDeps({ serviceNoticeHeader: async () => NOTICE, fetchCell: fetchCellAt(cell.port) })
+      );
+      assert.equal(refused.status, 400);
+      assert.deepEqual(await refused.json(), { error: "HOSTED_SELECTOR_REJECTED" });
+      assert.equal(cell.requests.length, 0);
+    } finally {
+      await cell.close();
+    }
+  });
+
+  it("replaces a caller's copy that passed the selector check with its own, or removes it", async () => {
+    const saved = process.env.EXOMEM_GATEWAY_TRUSTED_INGRESS_SOURCE_HEADER;
+    process.env.EXOMEM_GATEWAY_TRUSTED_INGRESS_SOURCE_HEADER = "x-exomem-service-notice";
+    try {
+      const forged = { "x-exomem-service-notice": "forged" };
+      assert.equal(
+        (await forward(async () => NOTICE, forged)).received?.["x-exomem-service-notice"],
+        NOTICE
+      );
+      assert.equal(
+        (await forward(async () => null, forged)).received?.["x-exomem-service-notice"],
+        undefined
+      );
+    } finally {
+      if (saved === undefined) delete process.env.EXOMEM_GATEWAY_TRUSTED_INGRESS_SOURCE_HEADER;
+      else process.env.EXOMEM_GATEWAY_TRUSTED_INGRESS_SOURCE_HEADER = saved;
     }
   });
 });

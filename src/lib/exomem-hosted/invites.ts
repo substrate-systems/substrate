@@ -17,7 +17,13 @@ import {
   type CreateInviteRecordInput,
   type ExomemSql,
 } from "./db";
-import { enqueueExomemEmail, INVITATION_REMINDER_LEAD_DAYS } from "./email-outbox";
+import {
+  dispatchQueuedEmailsSoon,
+  enqueueExomemEmail,
+  INVITATION_REMINDER_LEAD_DAYS,
+  invitationEmailDedupeKey,
+  invitationReminderDedupeKey,
+} from "./email-outbox";
 import { LIVE_SUBSCRIPTION_SOURCE_STATES } from "./entitlements";
 import { ExomemHostedError, exomemErrors } from "./errors";
 import {
@@ -52,7 +58,7 @@ const MAX_INVITE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 // Format checks. A name is shown to the invitee and, for the inviter, used
-// as the email sender ("Alex via Exomem"), so it carries no control or
+// as the email sender ("Alex via Evermatter"), so it carries no control or
 // invisible formatting characters and nothing that reads as an address or
 // breaks a quoted header (< > " @ \). A note is shown as text only and may
 // keep line breaks.
@@ -96,6 +102,8 @@ export type OperatorInviteDependencies = {
   randomBytes: RandomBytesSource;
   createInvite: typeof createInviteRecord;
   previewPrices: typeof previewExomemPrices;
+  /** Sends the invitation email once its transaction has committed. */
+  dispatchQueuedEmails: typeof dispatchQueuedEmailsSoon;
 };
 
 function issueDefaults(): OperatorInviteDependencies {
@@ -104,6 +112,7 @@ function issueDefaults(): OperatorInviteDependencies {
     randomBytes: nodeRandomBytes,
     createInvite: createInviteRecord,
     previewPrices: previewExomemPrices,
+    dispatchQueuedEmails: dispatchQueuedEmailsSoon,
   };
 }
 
@@ -178,10 +187,13 @@ export async function issueOperatorInvite(
   const digest = tokenDigest(token);
   if (!digest) throw exomemErrors.accessTokenInvalid();
   const expiresAt = input.expiresAt;
+  // The invitation email is due now; its reminder and its "ended unused" notice
+  // wait for their own dates, so they are left to the delivery job.
+  const dueNow: string[] = [];
   const enqueueEmails: CreateInviteRecordInput["afterCreate"] = async (tx, { inviteId }) => {
     const link = { version: 1 as const, inviteId, token, expiresAt: expiresAt.toISOString() };
     const invitation = {
-      dedupeKey: `invite:${inviteId}`,
+      dedupeKey: invitationEmailDedupeKey(inviteId),
       recipient: emailNormalized,
       recipientTimeZone: null,
       // The invitee's own account values, if any, are read at send (email-outbox.ts).
@@ -189,7 +201,7 @@ export async function issueOperatorInvite(
       expiresAt,
     };
     if (input.kind === "friend" && prices?.friend) {
-      await enqueueExomemEmail(tx, {
+      const sent = await enqueueExomemEmail(tx, {
         ...invitation,
         kind: "friend_invitation",
         payload: {
@@ -200,12 +212,13 @@ export async function issueOperatorInvite(
           friendCurrency: prices.friend.currencyCode,
         },
       });
+      if (sent) dueNow.push(sent);
       const remindAt = new Date(expiresAt.getTime() - INVITATION_REMINDER_LEAD_DAYS * DAY_MS);
       // A reminder due at once would arrive with the invitation itself.
       if (remindAt > now) {
         await enqueueExomemEmail(tx, {
           kind: "invitation_reminder",
-          dedupeKey: `invite-reminder:${inviteId}`,
+          dedupeKey: invitationReminderDedupeKey(inviteId),
           recipient: emailNormalized,
           recipientTimeZone: null,
           recipientEmailScheme: null,
@@ -227,11 +240,12 @@ export async function issueOperatorInvite(
       }
       return;
     }
-    await enqueueExomemEmail(tx, {
+    const sent = await enqueueExomemEmail(tx, {
       ...invitation,
       kind: input.kind === "covered" ? "covered_invitation" : "invitation",
       payload: link,
     });
+    if (sent) dueNow.push(sent);
   };
 
   const { inviteId } = await deps.createInvite({
@@ -250,6 +264,7 @@ export async function issueOperatorInvite(
     note,
     afterCreate: enqueueEmails,
   });
+  await deps.dispatchQueuedEmails(dueNow);
   return { inviteId, delivery: "queued" };
 }
 
@@ -604,7 +619,7 @@ function invitationForAnotherAddress(): ExomemHostedError {
 
 const FRIEND_PRICE_REFUSALS: Record<FriendPriceRefusal, string> = {
   not_offered: "this invitation can only keep the current plan",
-  friend_price_taken: "this Exomem already has a friend price from another invitation",
+  friend_price_taken: "this Evermatter already has a friend price from another invitation",
   plan_price_differs: "the friend price does not apply to the current plan's price",
   plan_price_unknown: "the friend price does not apply to the current plan's price",
 };
@@ -621,7 +636,7 @@ function providerUnavailable(error: ExomemBillingError): ExomemHostedError {
   return new ExomemHostedError({
     code: error.code,
     status: 503,
-    message: "Exomem billing is temporarily unavailable",
+    message: "Evermatter billing is temporarily unavailable",
     retryable: true,
   });
 }

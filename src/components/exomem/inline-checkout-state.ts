@@ -17,6 +17,7 @@ export type InlineCheckoutState = {
   transactionId: string | null;
   phase: InlineCheckoutPhase;
   data: CheckoutEventsData | null;
+  consentPath?: string;
 };
 
 /** The SDK's documented events are protocol tokens; only this transaction may change its state. */

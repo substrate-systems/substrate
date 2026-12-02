@@ -11,6 +11,7 @@ const RESOURCE = "https://gateway.example.test/mcp";
 
 let exchangeResult: unknown = null;
 let rotateResult: unknown = null;
+let rotatedResource: string | null = null;
 let clientRegistered = true;
 // A connector's cached metadata, and whether fetching it again succeeds.
 let metadataFresh = true;
@@ -72,7 +73,8 @@ before(() => {
       },
       // Rotation needs fresh metadata, as the store's admission predicate does,
       // and spends the refresh token only when it issues.
-      rotateOAuthRefreshTokenAtomic: async () => {
+      rotateOAuthRefreshTokenAtomic: async (input: { resource: string }) => {
+        rotatedResource = input.resource;
         if (!metadataFresh || !refreshLive || refreshSpent || !rotateResult) return null;
         refreshSpent = true;
         return rotateResult;
@@ -286,6 +288,34 @@ describe("POST /api/exomem/oauth/token", () => {
     });
   }
 
+  // Go's golang.org/x/oauth2 sends no `resource` on refresh, which RFC 8707
+  // allows. Requiring it signed every such client out when its access token
+  // expired. The route must hand the store no resource, so the store keeps the
+  // grant's own instead of trusting one the request did not name.
+  it("refreshes a token whose request names no resource, keeping the grant's resource", async () => {
+    rotateResult = {
+      grantId: "grant-1",
+      familyId: "family-1",
+      clientId: "generic-client",
+      resource: RESOURCE,
+      scopes: ["exomem.read", "exomem.write"],
+    };
+    const { response } = await withControlPlaneKey(() =>
+      capture(
+        post({
+          grant_type: "refresh_token",
+          refresh_token: REFRESH,
+          client_id: "generic-client",
+        })
+      )
+    );
+
+    assert.equal(response.status, 200);
+    const body = (await response.json()) as { access_token?: string; refresh_token?: string };
+    assert.ok(body.access_token && body.refresh_token);
+    assert.equal(rotatedResource, null);
+  });
+
   // A connector's metadata document is cached for a day, and refresh needs it
   // fresh. Before the re-fetch, every ChatGPT connector had to be connected
   // again a day after its last authorization.
@@ -448,6 +478,55 @@ describe("POST /api/exomem/oauth/token", () => {
       assert.equal(response.status, 503);
     }
     assert.equal(refetches, REFETCH_FAILURE_LIMIT);
+  });
+
+  // move-cloud-to-evermatter-hosts: once the new host leads the accepted list, an app
+  // connected through the old host still refreshes with the resource it holds.
+  it("refreshes with the old resource while the new host leads the accepted list", async () => {
+    const previous = process.env.EXOMEM_CLOUD_MCP_URLS;
+    process.env.EXOMEM_CLOUD_MCP_URLS = `https://mcp.example.test/mcp, ${RESOURCE}`;
+    metadataFresh = true;
+    refreshLive = true;
+    refreshSpent = false;
+    rotatedResource = null;
+    rotateResult = {
+      grantId: "grant-1",
+      familyId: "family-1",
+      clientId: "c",
+      resource: RESOURCE,
+      scopes: ["exomem.read", "exomem.write"],
+    };
+    try {
+      const { response } = await withControlPlaneKey(() =>
+        capture(
+          post({
+            grant_type: "refresh_token",
+            refresh_token: REFRESH,
+            client_id: "client-1",
+            resource: RESOURCE,
+          })
+        )
+      );
+      assert.equal(response.status, 200);
+      assert.equal(rotatedResource, RESOURCE);
+
+      process.env.EXOMEM_CLOUD_MCP_URLS = "https://mcp.example.test/mcp";
+      const unlisted = await withControlPlaneKey(() =>
+        capture(
+          post({
+            grant_type: "refresh_token",
+            refresh_token: REFRESH,
+            client_id: "client-1",
+            resource: "https://elsewhere.example.test/mcp",
+          })
+        )
+      );
+      assert.equal(unlisted.response.status, 400);
+      assert.deepEqual(await unlisted.response.json(), { error: "invalid_request" });
+    } finally {
+      if (previous === undefined) delete process.env.EXOMEM_CLOUD_MCP_URLS;
+      else process.env.EXOMEM_CLOUD_MCP_URLS = previous;
+    }
   });
 
   it("names an unsupported grant type", async () => {

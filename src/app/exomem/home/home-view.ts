@@ -3,6 +3,7 @@
 // (docs/exomem-design/reference/boards/Home-Page.dc.html) and the approved export
 // copy; a value the server does not know drops its clause rather than inventing one.
 
+import { involvementLevel } from "@/components/exomem/involvement-levels";
 import { subscribeLine } from "@/components/exomem/subscribe-line";
 import { formatMoney } from "@/lib/exomem/money";
 import { activityEventKey, type ActivityEvent } from "./home-activity";
@@ -15,6 +16,7 @@ import type {
   ActivityClientFamily,
   CloudHomeUnavailableReason,
 } from "@/lib/exomem-hosted/cloud-home-mcp";
+import type { CloudMediaFigure } from "@/lib/exomem-hosted/cloud-status";
 import type {
   HomeAccount,
   HomeActivity,
@@ -23,6 +25,7 @@ import type {
   HomeExport,
   HomeLevels,
   HomeStorage,
+  HomeWhatsNew,
   LevelContext,
   LevelKey,
   NOT_RELEASED,
@@ -35,6 +38,7 @@ import {
   dayWord,
   gigabytes,
   hourMinute,
+  releaseDay,
   secondsAgo,
   shortDateTime,
   type Clock,
@@ -155,6 +159,11 @@ export function homeMode(
 /** Amber, the breathing mark and the lit web are for a memory that is on. */
 export function isLive(variant: HomeVariant): boolean {
   return variant === "on";
+}
+
+/** The gateway passes an app's calls to a running or read-only cell, and records their use, only then. */
+export function appsServed(variant: HomeVariant): boolean {
+  return variant === "on" || variant === "readonly";
 }
 
 // --- Live activity ---
@@ -286,7 +295,9 @@ export function liveLine(
     };
   }
   return {
-    text: `No assistant activity since ${shortDateTime(facts.since, clock.timeZone)}`,
+    // `since` is when the cell's call record became complete (on Cloud, when the cell
+    // started), so it opens a window; it is not a past activity.
+    text: `On since ${shortDateTime(facts.since, clock.timeZone)} · no assistant activity yet`,
     key: "idle",
   };
 }
@@ -318,16 +329,25 @@ function line(parts: (string | null | false)[]): string | null {
   return text ? capitalise(text) : null;
 }
 
+/**
+ * The headline and the status line. `liveLineShown` says whether the live line is on screen:
+ * when its event is the last save, it already says when the memory last changed, so the
+ * status line leaves out "last saved" and the time shows once.
+ */
 export function statusCopy(
   variant: HomeVariant,
   reviewer: boolean,
   facts: ActivityFacts | null,
-  clock: Clock
+  clock: Clock,
+  liveLineShown: boolean
 ): { headline: string; statusLine: string | null } {
   const n = facts?.noteCount ?? null;
-  const saved = facts?.lastSave
-    ? `last saved ${ago(facts.lastSave.at, cellNow(facts, clock))}`
-    : null;
+  // activityFacts takes both from the same event list, so the same event is the same object.
+  const saveOnLiveLine = liveLineShown && facts?.newest != null && facts.newest === facts.lastSave;
+  const saved =
+    facts?.lastSave && !saveOnLiveLine
+      ? `last saved ${ago(facts.lastSave.at, cellNow(facts, clock))}`
+      : null;
   switch (variant) {
     case "on":
       if (reviewer) {
@@ -356,7 +376,7 @@ export function statusCopy(
     case "paused":
       return { headline: breakCopy.paused.title, statusLine: null };
     case "suspended":
-      return { headline: "This Exomem is suspended", statusLine: null };
+      return { headline: "This Evermatter is suspended", statusLine: null };
     case "trouble":
       return { headline: "Your memories are safe.", statusLine: null };
     case "export_pause":
@@ -371,10 +391,10 @@ export function statusCopy(
       };
     case "unread":
       // The lost notice carries the retry, so the status says only what is known.
-      return { headline: "Can’t reach Exomem.", statusLine: null };
+      return { headline: "Can’t reach Evermatter.", statusLine: null };
     case "unknown":
       return {
-        headline: "Your Exomem",
+        headline: "Your Evermatter",
         statusLine: "Your account details can’t be read right now. Try again in a minute.",
       };
   }
@@ -463,8 +483,6 @@ export function notices(
   storage: StorageView,
   /** False while the export flag is off; see `banner`. */
   exportOffered: boolean,
-  /** Whether a status page is configured, for the trouble notice's "Status page ↗". */
-  statusPageOffered: boolean,
   /** The same current eligibility that offers storage in Plan and account. */
   canAddStorage: boolean
 ): HomeNotice[] {
@@ -472,18 +490,15 @@ export function notices(
   const reference = account?.supportReference ?? null;
   // The board's trouble notice says saving is slow and recall works. Home cannot tell
   // that state apart, and here the cell does not answer, so it keeps its own words and
-  // adds the board's status page link (design.md (v)).
+  // always adds the board's status page link (design.md (v)).
   if (variant === "trouble") {
     list.push({
       key: "trouble",
-      text: `Exomem is having trouble waking up. We are retrying without moving your data anywhere else.${
+      text: `Evermatter is having trouble waking up. We are retrying without moving your data anywhere else.${
         reference ? ` Support reference: ${reference}.` : ""
       }`,
       attention: false,
-      actions: [
-        ...(reference ? (["copy_reference"] as const) : []),
-        ...(statusPageOffered ? (["status_page"] as const) : []),
-      ],
+      actions: [...(reference ? (["copy_reference"] as const) : []), "status_page" as const],
     });
   }
   // An ended memory is deleted when its kept window closes. Without an export, support
@@ -504,23 +519,24 @@ export function notices(
       actions: ["support"],
     });
   }
-  if (storage.state === "known" && storage.fraction >= 1) {
+  const volume = volumeShare(storage);
+  if (volume && volume.fraction >= 1) {
     list.push({
       key: "full",
       // The board's sentence about adding storage shows only with its "Add storage" action.
-      text: `Your Exomem is full (${storage.total} GB). Recall works; new saves wait for room.${
+      text: `Your Evermatter is full (${volume.total} GB). Recall works; new saves wait for room.${
         canAddStorage ? " Add storage and they carry on." : ""
       } Nothing is ever deleted to make space.`,
       attention: true,
       actions: canAddStorage ? ["storage"] : [],
     });
-  } else if (storage.state === "known" && storage.fraction >= 0.8) {
+  } else if (volume && volume.fraction >= 0.8) {
     list.push({
       key: "filling",
       // Floor: a disk that is not full never reads as 100%.
       // Storage grows only by hand (design.md (as)), so the board's "or let it grow
       // automatically" is left out.
-      text: `Your Exomem is ${Math.floor(storage.fraction * 100)}% full. Everything works.${
+      text: `Your Evermatter is ${Math.floor(volume.fraction * 100)}% full. Everything works.${
         canAddStorage ? " Add storage now." : ""
       }`,
       attention: false,
@@ -539,22 +555,55 @@ export function appGlyph(app: HomeApp): string {
   return app.displayName.trim().charAt(0).toUpperCase() || "+";
 }
 
+// A product display rule, not data: elapsed time rather than calendar days, so an
+// app used on Friday evening does not read quiet on Monday morning.
+const QUIET_AFTER_MS = 3 * 24 * 3_600_000;
+
 /**
- * The row's second line: when the app connected and when it last reached the
- * Exomem. On a reviewer account it says the app joined during the review; a name
- * the app gave itself shows where access goes.
+ * The row's second line: whether the app can still reach the Exomem, when it
+ * connected and when it last reached it. A signed-out app leads with when it
+ * lost access and what reconnecting takes. A signed-in app unused for three
+ * days of a serving cell says since when, in case it dropped its login. On a reviewer account it says the
+ * app joined during the review; a name the app gave itself shows where
+ * access goes.
  */
-export function appMeta(app: HomeApp, clock: Clock, reviewer: boolean): string {
-  // An app connected within the hour reads "connected just now" or "12 minutes ago",
-  // as the board draws a fresh account; a reviewer's row keeps the date.
-  const recent = !reviewer && clock.now - Date.parse(app.connectedAt) < 3_600_000;
-  const connected = recent
-    ? ago(app.connectedAt, clock.now)
-    : dayMonth(app.connectedAt, clock.timeZone);
-  const parts = [`connected ${connected}`];
-  if (reviewer) parts.push("during review");
-  // An older server sends no lastUsedAt; the row then says nothing about use.
-  if (app.lastUsedAt) parts.push(`used ${dayWord(app.lastUsedAt, clock)}`);
+export function appMeta(app: HomeApp, clock: Clock, reviewer: boolean, served: boolean): string {
+  const parts: string[] = [];
+  if (app.session.state === "signed_out") {
+    const since = app.session.since === null ? null : dayMonth(app.session.since, clock.timeZone);
+    parts.push(since === null ? "signed out" : `signed out since ${since}`);
+    parts.push(`open ${app.displayName} and connect again`);
+  } else {
+    // An app connected within the hour reads "connected just now" or "12 minutes ago",
+    // as the board draws a fresh account; a reviewer's row keeps the date.
+    const recent = !reviewer && clock.now - Date.parse(app.connectedAt) < 3_600_000;
+    const connected = recent
+      ? ago(app.connectedAt, clock.now)
+      : dayMonth(app.connectedAt, clock.timeZone);
+    // A state the read gave no answer to is unknown, never signed in.
+    parts.push(app.session.state === "unknown" ? "sign-in unknown" : "signed in");
+    parts.push(`connected ${connected}`);
+    if (reviewer) parts.push("during review");
+    // No lastUsedAt (an older server, or no use recorded) says nothing about use, never a guess.
+    const lastUsedAt = app.lastUsedAt;
+    if (lastUsedAt) {
+      // An app can drop its own login without the server ending the sign-in;
+      // a long silence is the only sign of it Home has. While the cell serves no
+      // calls, silence says nothing about the app.
+      const quiet =
+        served &&
+        app.session.state === "signed_in" &&
+        clock.now - Date.parse(lastUsedAt) >= QUIET_AFTER_MS;
+      if (quiet)
+        parts.push(
+          `not used since ${dayMonth(lastUsedAt, clock.timeZone)}`,
+          "reconnect it in the app if that’s unexpected"
+        );
+      else parts.push(`used ${dayWord(lastUsedAt, clock)}`);
+    }
+  }
+  // A name the app gave itself stays marked in every state — a signed-out
+  // row still names where reconnecting sends access.
   if (displayNameClaimedByApp(app.displayNameSource)) {
     const destination = app.kind === "local" ? "this computer" : app.redirectHosts.join(", ");
     parts.push("name from the app", `sends access to ${destination}`);
@@ -605,10 +654,10 @@ const LEVELS_UNREADABLE = "Levels can’t be read right now. Try again in a minu
 
 // Every reason the server can give has its own sentence, so a new reason fails tsc here.
 const UNAVAILABLE_LEVELS: Record<CloudHomeUnavailableReason, string> = {
-  CELL_STOPPED: "Levels can’t be read while your Exomem is stopped.",
+  CELL_STOPPED: "Levels can’t be read while your Evermatter is stopped.",
   CELL_NOT_READY: "Levels can’t be read right now.",
   CELL_UNREACHABLE: LEVELS_UNREADABLE,
-  CELL_OUTDATED: "Levels need a newer Exomem. It updates soon.",
+  CELL_OUTDATED: "Levels need a newer Evermatter. It updates soon.",
   HOME_CLIENT_DISABLED: "Levels aren’t available right now.",
   ACCOUNT_ACCESS_CLOSED: "Levels aren’t available for this account.",
 };
@@ -628,7 +677,7 @@ export function levelsView(levels: HomeLevels | typeof NOT_RELEASED | null): Lev
     revision: levels.revision,
     lockedText:
       levels.locked_by === "read_only"
-        ? "Levels can’t change while Exomem is read-only."
+        ? "Levels can’t change while Evermatter is read-only."
         : levels.locked_by === "operator"
           ? "An operator setting fixes these levels."
           : null,
@@ -640,12 +689,135 @@ export function levelsView(levels: HomeLevels | typeof NOT_RELEASED | null): Lev
   };
 }
 
+/** One choice on an app row: the kind of app, and the level that kind gets when known. */
+export type AppContextOption = { value: LevelContext; label: string; level: string | null };
+
+const AS_CONTEXT: Readonly<Record<LevelContext, string>> = {
+  conversation: "as a chat app",
+  coding: "as a coding agent",
+};
+
+/**
+ * The choices an app row offers: which level the app gets, by the kind of app it
+ * counts as. "Balanced, as a chat app" while the levels are known, else "As a chat app".
+ */
+export function appContextOptions(levels: LevelsView): AppContextOption[] {
+  return LEVEL_ROWS.map(({ context }) => {
+    const row =
+      levels.state === "live" ? levels.rows.find((known) => known.context === context) : null;
+    const level = row ? involvementLevel(row.level).label : null;
+    return {
+      value: context,
+      level,
+      label: level ? `${level}, ${AS_CONTEXT[context]}` : capitalise(AS_CONTEXT[context]),
+    };
+  });
+}
+
+/** The connected apps each level applies to, by name, in list order. */
+export function appsByContext(
+  apps: readonly HomeApp[] | null,
+  disconnected: ReadonlySet<string>
+): Record<LevelContext, string[]> {
+  const names: Record<LevelContext, string[]> = { conversation: [], coding: [] };
+  for (const app of apps ?? []) {
+    if (!disconnected.has(app.id)) names[app.context].push(app.displayName);
+  }
+  return names;
+}
+
 export function levelRefusalText(code: string): string {
   if (code === "PREFERENCE_CONFLICT")
     return "This changed elsewhere a moment ago. It shows the level in use now.";
-  if (code === "CLOUD_CELL_READ_ONLY") return "Levels can’t change while Exomem is read-only.";
+  if (code === "CLOUD_CELL_READ_ONLY") return "Levels can’t change while Evermatter is read-only.";
   if (code === "PREFERENCE_OPERATOR_OVERRIDE") return "An operator setting fixes these levels.";
   return "That didn’t finish. Try again in a minute.";
+}
+
+// --- What's new ---
+
+/**
+ * One change. `title` is the short headline the release build wrote; a note from an
+ * image built before titles existed has none and shows its sentence instead.
+ */
+export type WhatsNewItem = { key: string; title: string | null; text: string };
+
+export type WhatsNewSectionView = {
+  /** The running version Home rendered: what "Got it" records. */
+  version: string;
+  /** The line under the status: "Updated 26 Nov · 9 changes". */
+  line: string;
+  /** The drawer's title: "What’s new · 25 – 26 Nov", or the one day. */
+  title: string;
+  /** The changes of the newest days, newest first. */
+  items: WhatsNewItem[];
+  /** The changes of every older day, folded into one row until the owner opens it. */
+  older: { label: string; items: WhatsNewItem[] } | null;
+};
+
+/** How many of the newest release days the drawer lists before it folds the rest. */
+const WHATS_NEW_OPEN_DAYS = 2;
+
+function changes(n: number): string {
+  return `${count(n)} change${n === 1 ? "" : "s"}`;
+}
+
+/** "25 – 26 Nov" within one month, else "30 Oct – 2 Nov"; one day reads as that day. */
+function dayRange(oldest: string, newest: string, clock: Clock): string {
+  const last = releaseDay(newest, clock);
+  if (oldest === newest) return last;
+  const sameMonth = oldest.slice(0, 7) === newest.slice(0, 7);
+  return `${sameMonth ? Number(oldest.slice(8, 10)) : releaseDay(oldest, clock)} – ${last}`;
+}
+
+/**
+ * The section's content. Null when Home shows no section: before the read, when
+ * the cell serves no notes, or when no release qualifies. Titles and sentences are
+ * the cell's own text; Home orders them by release day, newest first, and adds only
+ * the dates and the counts.
+ */
+export function whatsNewView(
+  whatsNew: HomeWhatsNew | typeof NOT_RELEASED | null,
+  clock: Clock
+): WhatsNewSectionView | null {
+  if (whatsNew === null || whatsNew === "not_released" || whatsNew.state !== "live") return null;
+  const days: { key: string; items: WhatsNewItem[] }[] = [];
+  // The cell lists releases newest first; a day keeps its releases in that order.
+  for (const release of whatsNew.releases) {
+    let day = days.find((known) => known.key === release.released_on);
+    for (const note of release.notes) {
+      if (note.text.trim() === "") continue;
+      if (!day) {
+        day = { key: release.released_on, items: [] };
+        days.push(day);
+      }
+      day.items.push({
+        key: `${release.version}:${day.items.length}`,
+        title: note.title,
+        text: note.text,
+      });
+    }
+  }
+  if (days.length === 0) return null;
+  // Newest day first by date, so a release numbered higher but dated earlier cannot turn
+  // the range around. ISO dates sort as text.
+  days.sort((a, b) => (a.key < b.key ? 1 : a.key > b.key ? -1 : 0));
+  const open = days.slice(0, WHATS_NEW_OPEN_DAYS);
+  const folded = days.slice(WHATS_NEW_OPEN_DAYS);
+  const total = days.reduce((sum, day) => sum + day.items.length, 0);
+  const foldedItems = folded.flatMap((day) => day.items);
+  return {
+    version: whatsNew.version,
+    line: `Updated ${releaseDay(days[0].key, clock)} · ${changes(total)}`,
+    title: `What’s new · ${dayRange(days[days.length - 1].key, days[0].key, clock)}`,
+    items: open.flatMap((day) => day.items),
+    older: folded.length
+      ? {
+          label: `${count(foldedItems.length)} more · ${dayRange(folded[folded.length - 1].key, folded[0].key, clock)}`,
+          items: foldedItems,
+        }
+      : null,
+  };
 }
 
 // --- Plan and account ---
@@ -733,6 +905,11 @@ export function planView(
 
 // --- Storage: the real disk ---
 
+/** One of a media-store cell's two figures, against its own limit. */
+export type StorageFigureView =
+  | { state: "known"; line: string; total: string; fraction: number }
+  | { state: "unknown" };
+
 export type StorageView =
   | { state: "unknown" }
   // No status read reached Exomem, so the disk was not read either.
@@ -743,9 +920,49 @@ export type StorageView =
       total: string;
       fraction: number;
       measured: string;
+    }
+  // A cell with a media store: the vault against the volume, the stored originals against
+  // their allowance. Either figure can be unknown while the other is known.
+  | {
+      state: "split";
+      vault: StorageFigureView;
+      media: StorageFigureView;
+      measured: string;
     };
 
+function figureView(figure: CloudMediaFigure): StorageFigureView {
+  if (figure.state !== "known") return { state: "unknown" };
+  const total = gigabytes(figure.limit_bytes);
+  return {
+    state: "known",
+    line: `${gigabytes(figure.used_bytes)} of ${total} GB`,
+    total,
+    // Against an allowance of zero any use is over it, and no use is none.
+    fraction:
+      figure.limit_bytes > 0
+        ? figure.used_bytes / figure.limit_bytes
+        : figure.used_bytes > 0
+          ? 1
+          : 0,
+  };
+}
+
+/** The volume's share and size when Home can say it: what the full-disk notices read. */
+function volumeShare(storage: StorageView): { fraction: number; total: string } | null {
+  if (storage.state === "known") return storage;
+  if (storage.state === "split" && storage.vault.state === "known") return storage.vault;
+  return null;
+}
+
 export function storageView(storage: HomeStorage | null, clock: Clock): StorageView {
+  if (storage?.media) {
+    return {
+      state: "split",
+      vault: figureView(storage.media.vault),
+      media: figureView(storage.media.media),
+      measured: `measured ${shortDateTime(storage.media.observed_at, clock.timeZone)}`,
+    };
+  }
   if (!storage || storage.state !== "known") return { state: "unknown" };
   const total = gigabytes(storage.filesystem_bytes);
   return {
@@ -813,8 +1030,15 @@ export function exportView(summary: HomeExport, clock: Clock): ExportView {
       return {
         description,
         busy: false,
-        // The board's words; the error code stays in the server's logs.
-        detail: { kind: "failed", text: "The export didn’t finish. Your notes are unchanged." },
+        // The board's words for every code but one: a case collision is the failure the owner
+        // fixes, and a retry fails the same way, so its line names the fix.
+        detail: {
+          kind: "failed",
+          text:
+            summary.error_code === "CASE_COLLISION"
+              ? "The export stopped: some file or folder names differ only by capital letters. Ask your assistant to merge them, then try again."
+              : "The export didn’t finish. Your notes are unchanged.",
+        },
       };
     case "expired":
       return {
@@ -840,9 +1064,9 @@ export function exportRefusalText(
     case "EXPORT_IN_PROGRESS":
       return null;
     case "EXPORT_NO_DATA":
-      return "There is nothing to export yet: your Exomem has not started.";
+      return "There is nothing to export yet: your Evermatter has not started.";
     case "EXPORT_UNAVAILABLE":
-      return "Export is not available while your Exomem is being deleted.";
+      return "Export is not available while your Evermatter is being deleted.";
     case "RATE_LIMITED":
       return retryAfterMs
         ? `You can export again from ${shortDateTime(

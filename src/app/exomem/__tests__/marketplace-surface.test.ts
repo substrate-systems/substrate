@@ -44,6 +44,11 @@ describe("Exomem marketplace public surface", () => {
     );
     assert.match(boundary, /nobody sees your content by accident/i);
     assert.match(boundary, /audit log/i);
+    // Day-to-day operator access is still an administrator login to the server. A claim waits for
+    // its mechanism (Exomem make-cloud-cells-operator-resistant, design D7), so the copy discloses
+    // that login and does not claim a routine access that cannot reach content.
+    assert.match(boundary, /administrator login .* could reach your data and its keys/i);
+    assert.doesNotMatch(boundary, /cannot open a session inside your cell/i);
     assert.doesNotMatch(
       boundary,
       /\b(we|operators?|staff) (cannot|can't|are unable to|have no way to) (access|read|see)\b/i
@@ -51,6 +56,27 @@ describe("Exomem marketplace public surface", () => {
     assert.doesNotMatch(
       boundary,
       /zero-knowledge (service|product|encryption)|end-to-end encrypted service/i
+    );
+    // The privacy requirement of add-cloud-media-store (cloud-operator-access): the media store's
+    // standard-mode custody is disclosed, with no tenant-held or operator-unreadable claim.
+    assert.match(boundary, /encrypts each original before it leaves the cell/i);
+    assert.match(boundary, /wrapped under the same per-cell root key/i);
+    assert.match(boundary, /We can unwrap that root key, so we could deliberately decrypt/i);
+    assert.match(boundary, /make no claim that only you can read them/i);
+    assert.match(boundary, /an export is a plain ZIP/i);
+    assert.doesNotMatch(boundary, /(unreadable|inaccessible) to (us|operators?)/i);
+    // Stored originals are deleted by the system (cloud-cell-storage-deletion), so no manual step is
+    // promised, and the backups' EU region is not claimed for them.
+    assert.match(boundary, /delete the stored copies with no manual step/i);
+    assert.doesNotMatch(boundary, /operator-run/i);
+    // The retired keys survive in database backups until those expire, so "unreadable" is conditional.
+    assert.match(
+      boundary,
+      /unreadable without keys that survive only in encrypted database backups until they expire/i
+    );
+    assert.match(
+      boundary,
+      /encrypted backups, held in its EU region, and separately for stored originals/i
     );
     assert.doesNotMatch(boundary, /Neon for PostgreSQL|Cloudflare for protected networking/i);
     assert.doesNotMatch(privacy, /Hosted/);

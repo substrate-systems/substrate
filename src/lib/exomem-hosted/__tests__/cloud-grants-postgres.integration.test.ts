@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { randomBytes, randomUUID } from "node:crypto";
+import { generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
 import { cp, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,9 +10,12 @@ import { randomCloudCellId, redeemCloudInviteAtomic } from "../cloud-admission";
 import { handleCloudExportLinkRequest, handleCloudExportsRequest } from "../cloud-exports";
 import { handleCloudHomeLevelsRequest } from "../cloud-home-mcp";
 import { reconcileCloudCellDesiredState } from "../cloud-lifecycle";
-import { findCloudOAuthAccessToken, recordCloudAppUse } from "../cloud-oauth";
+import { applyCloudReleaseChanges, getCloudRolloutView } from "../cloud-release";
+import { findCloudOAuthAccessToken, findCloudOAuthLogin, recordCloudAppUse } from "../cloud-oauth";
 import { __setExomemSqlForTests, __setExomemTransactionForTests, type ExomemSql } from "../db";
 import { digestSecret, generateExternalToken } from "../security";
+import { loadOpenServiceNotices } from "../service-notice-header";
+import { assertCellAcceptsGrant } from "./cell-grant-rules";
 import { ensureExomemPostgresTestExtensions } from "./postgres-test-extensions";
 
 // D7 (reopened task 3.2): scripts/exomem-cloud-grants.sql is the single
@@ -36,6 +39,18 @@ const C1_TABLES = [
   "exomem_cloud_settings",
   "exomem_cloud_capacity",
   "exomem_cloud_rollout",
+] as const;
+// Migration 0083 fixes these evidence and authentication tables, not tenant vocabulary.
+const ACCESS_RECORD_TABLES = [
+  "exomem_cloud_access_receipts",
+  "exomem_cloud_access_records",
+  "exomem_cloud_access_entries",
+  "exomem_cloud_placements",
+] as const;
+const ACCESS_AUTH_TABLES = [
+  "exomem_cloud_access_grants",
+  "exomem_cloud_access_sessions",
+  "exomem_cloud_access_challenges",
 ] as const;
 const CLOUD_RESOURCE = "https://cloud.example.test/mcp/v1";
 
@@ -123,24 +138,27 @@ async function publicTableNames(): Promise<string[]> {
   return rows.map((row) => row.table_name);
 }
 
-/** Every relation and column ACL in the schema, for the "second run changes
- * nothing" proof -- relacl/attacl, not a narrower per-table has_privilege
- * spot check, so nothing this script grants can drift unnoticed. */
+/** Compare every relation/column grant by meaning, including grant options.
+ * PostgreSQL can reorder equivalent ACL entries when grants are reapplied. */
 async function aclSnapshot(): Promise<{ relacl: unknown[]; attacl: unknown[] }> {
   const relacl = await adminPool!.query(
-    `SELECT c.relname, c.relacl
+    `SELECT c.relname, acl.grantor, acl.grantee, acl.privilege_type, acl.is_grantable
      FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+     LEFT JOIN LATERAL aclexplode(COALESCE(c.relacl,
+       acldefault(CASE WHEN c.relkind = 'S' THEN 's'::"char" ELSE 'r'::"char" END, c.relowner)
+     )) acl ON true
      WHERE n.nspname = $1 AND c.relkind IN ('r', 'S')
-     ORDER BY c.relname`,
+     ORDER BY c.relname, acl.grantor, acl.grantee, acl.privilege_type, acl.is_grantable`,
     [schema]
   );
   const attacl = await adminPool!.query(
-    `SELECT c.relname, a.attname, a.attacl
+    `SELECT c.relname, a.attname, acl.grantor, acl.grantee, acl.privilege_type, acl.is_grantable
      FROM pg_attribute a
      JOIN pg_class c ON c.oid = a.attrelid
      JOIN pg_namespace n ON n.oid = c.relnamespace
-     WHERE n.nspname = $1 AND a.attacl IS NOT NULL AND a.attnum > 0 AND NOT a.attisdropped
-     ORDER BY c.relname, a.attname`,
+     CROSS JOIN LATERAL aclexplode(a.attacl) acl
+     WHERE n.nspname = $1 AND a.attnum > 0 AND NOT a.attisdropped
+     ORDER BY c.relname, a.attname, acl.grantor, acl.grantee, acl.privilege_type, acl.is_grantable`,
     [schema]
   );
   return { relacl: relacl.rows, attacl: attacl.rows };
@@ -209,12 +227,14 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
     await adminPool?.end();
   });
 
-  it("gives substrate_app SELECT/INSERT/UPDATE/DELETE outside C1-C1d, C5 and C6, proven with a real round trip", async () => {
+  it("gives substrate_app SELECT/INSERT/UPDATE/DELETE outside restricted Cloud tables, proven with a real round trip", async () => {
     const tableNames = await publicTableNames();
     const nonCloudTables = tableNames.filter(
       (name) =>
         !(C1_TABLES as readonly string[]).includes(name) &&
+        !(ACCESS_RECORD_TABLES as readonly string[]).includes(name) &&
         name !== "schema_migrations" &&
+        name !== "exomem_cloud_image_history" &&
         name !== "exomem_cloud_imports" &&
         name !== "exomem_cloud_exports"
     );
@@ -246,6 +266,126 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
       [host]
     );
     assert.equal(gone.rowCount, 0);
+  });
+
+  it("keeps retained evidence append-only and log-only credentials outside controller and gateway grants", async () => {
+    const none = { select: false, insert: false, update: false, delete: false };
+    const read = { ...none, select: true };
+    const append = { ...read, insert: true };
+    const authTables = Object.fromEntries(ACCESS_AUTH_TABLES.map((name) => [name, none]));
+    assert.deepEqual(await tablePrivileges("substrate_app", ACCESS_RECORD_TABLES), {
+      exomem_cloud_access_receipts: append,
+      exomem_cloud_access_records: read,
+      exomem_cloud_access_entries: read,
+      exomem_cloud_placements: read,
+    });
+    assert.deepEqual(await tablePrivileges("exomem_cellctl", ACCESS_RECORD_TABLES), {
+      exomem_cloud_access_receipts: { ...read, update: true },
+      exomem_cloud_access_records: append,
+      exomem_cloud_access_entries: append,
+      exomem_cloud_placements: { ...append, update: true },
+    });
+    assert.deepEqual(
+      await tablePrivileges("exomem_gateway", ACCESS_RECORD_TABLES),
+      Object.fromEntries(ACCESS_RECORD_TABLES.map((name) => [name, none]))
+    );
+    assert.deepEqual(await tablePrivileges("exomem_cellctl", ACCESS_AUTH_TABLES), authTables);
+    assert.deepEqual(await tablePrivileges("exomem_gateway", ACCESS_AUTH_TABLES), authTables);
+    assert.deepEqual(
+      await tablePrivileges("substrate_app", ACCESS_AUTH_TABLES),
+      Object.fromEntries(ACCESS_AUTH_TABLES.map((name) => [name, { ...append, update: true, delete: true }]))
+    );
+    await assert.rejects(appPool!.query("UPDATE exomem_cloud_access_records SET target = 'changed'"), {
+      code: "42501",
+    });
+    await assert.rejects(cellctlPool!.query("DELETE FROM exomem_cloud_access_entries"), { code: "42501" });
+    await assert.rejects(cellctlPool!.query("SELECT code_digest FROM exomem_cloud_access_grants"), {
+      code: "42501",
+    });
+    await assert.rejects(gatewayPool!.query("SELECT 1 FROM exomem_cloud_access_records"), { code: "42501" });
+  });
+
+  // automate-cloud-releases D1: cellctl maps an image to its release through
+  // the history; nothing but the release route's append may change it.
+  it("lets exomem_cellctl read the image history and never write it, and substrate_app only append", async () => {
+    const none = { select: false, insert: false, update: false, delete: false };
+    const history = ["exomem_cloud_image_history"];
+    assert.deepEqual(await tablePrivileges("exomem_cellctl", history), {
+      exomem_cloud_image_history: { ...none, select: true },
+    });
+    assert.deepEqual(await tablePrivileges("substrate_app", history), {
+      exomem_cloud_image_history: { ...none, select: true, insert: true },
+    });
+    assert.deepEqual(await tablePrivileges("exomem_gateway", history), {
+      exomem_cloud_image_history: none,
+    });
+
+    const image = `registry.example.test/exomem-cell@sha256:${"e".repeat(64)}`;
+    await appPool!.query(
+      "INSERT INTO exomem_cloud_image_history (image, release_tag) VALUES ($1, 'v1.0.0')",
+      [image]
+    );
+    const read = await cellctlPool!.query(
+      "SELECT release_tag FROM exomem_cloud_image_history WHERE image = $1",
+      [image]
+    );
+    assert.equal(read.rows[0]?.release_tag, "v1.0.0");
+    await assert.rejects(
+      cellctlPool!.query(
+        "INSERT INTO exomem_cloud_image_history (image) VALUES ('registry.example.test/other')"
+      ),
+      { code: "42501" }
+    );
+    await assert.rejects(
+      cellctlPool!.query("UPDATE exomem_cloud_image_history SET release_tag = 'v9.0.0'"),
+      { code: "42501" }
+    );
+    await assert.rejects(
+      appPool!.query("UPDATE exomem_cloud_image_history SET release_tag = 'v9.0.0'"),
+      { code: "42501" }
+    );
+    await assert.rejects(appPool!.query("DELETE FROM exomem_cloud_image_history"), {
+      code: "42501",
+    });
+  });
+
+  it("runs a deploy release change and the rollout view AS substrate_app", async () => {
+    const repository = "registry.example.test/exomem-cell";
+    const previousRepository = process.env.EXOMEM_CLOUD_CELL_IMAGE_REPOSITORY;
+    process.env.EXOMEM_CLOUD_CELL_IMAGE_REPOSITORY = repository;
+    const image = `${repository}@sha256:${randomBytes(32).toString("hex")}`;
+
+    async function appTransaction<T>(callback: (tx: ExomemSql) => Promise<T>): Promise<T> {
+      const client = await appPool!.connect();
+      try {
+        await client.query("BEGIN");
+        const result = await callback(taggedSql(client));
+        await client.query("COMMIT");
+        return result;
+      } catch (error) {
+        await client.query("ROLLBACK");
+        throw error;
+      } finally {
+        client.release();
+      }
+    }
+
+    __setExomemSqlForTests(taggedSql(appPool!));
+    __setExomemTransactionForTests(appTransaction);
+    try {
+      await applyCloudReleaseChanges({ cellImage: image, release: "v99.0.0" }, "deploy");
+      const view = await getCloudRolloutView();
+      assert.equal(view.cell_image, image);
+      assert.equal(view.release, "v99.0.0");
+    } finally {
+      __setExomemSqlForTests(null);
+      __setExomemTransactionForTests(null);
+      // Later tests in this schema set cell_image themselves.
+      await ownerPool!.query("DELETE FROM exomem_cloud_settings WHERE key = 'cell_image'");
+      await ownerPool!.query("DELETE FROM exomem_cloud_image_history WHERE image = $1", [image]);
+      if (previousRepository === undefined) delete process.env.EXOMEM_CLOUD_CELL_IMAGE_REPOSITORY;
+      else process.env.EXOMEM_CLOUD_CELL_IMAGE_REPOSITORY = previousRepository;
+    }
   });
 
   // D7: schema_migrations belongs to the migration runner. No runtime code
@@ -390,6 +530,231 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
     await assert.rejects(cellctlPool!.query("SELECT 1 FROM exomem_tenants LIMIT 1"), /permission denied/);
   });
 
+  // Migration 0084 (automate-cell-storage-deletion D1): cellctl relays the
+  // deletion grant to the purge executors, so it reads the column -- and a
+  // compromised cellctl must not mint or alter purge authority, so it never
+  // writes it or the stop time. substrate_app's write is the only one.
+  it("lets cellctl read the deletion grant and never write it or the stop time, while substrate_app writes the grant", async () => {
+    const tenantId = await newTenant();
+    const id = cellId("v");
+    await ownerPool!.query(
+      "INSERT INTO exomem_cloud_cells (cell_id, tenant_id, desired_state) VALUES ($1, $2, 'deleted')",
+      [id, tenantId]
+    );
+    await appPool!.query("UPDATE exomem_cloud_cells SET deletion_grant = $2 WHERE cell_id = $1", [
+      id,
+      "grant-under-test",
+    ]);
+    const { rows } = await cellctlPool!.query(
+      "SELECT deletion_grant FROM exomem_cloud_cells WHERE cell_id = $1",
+      [id]
+    );
+    assert.equal(rows[0]!.deletion_grant, "grant-under-test");
+    await assert.rejects(
+      cellctlPool!.query("UPDATE exomem_cloud_cells SET deletion_grant = $2 WHERE cell_id = $1", [
+        id,
+        "forged",
+      ]),
+      /permission denied/
+    );
+    await assert.rejects(
+      cellctlPool!.query(
+        "UPDATE exomem_cloud_cells SET deletion_stopped_at = now() WHERE cell_id = $1",
+        [id]
+      ),
+      /permission denied/
+    );
+    await assert.rejects(
+      appPool!.query("UPDATE exomem_cloud_cells SET deletion_stopped_at = now() WHERE cell_id = $1", [
+        id,
+      ]),
+      /permission denied/
+    );
+  });
+
+  // D1's finality: once deleted, a cell's desired_state never changes again,
+  // whatever role asks -- a revive would strand the purge authority the grant
+  // already handed out. The same UPDATE on a live cell stays allowed.
+  it("refuses any change to a deleted cell's desired_state, under every Cloud role", async () => {
+    const tenantId = await newTenant();
+    const id = cellId("u");
+    await ownerPool!.query(
+      "INSERT INTO exomem_cloud_cells (cell_id, tenant_id, desired_state) VALUES ($1, $2, 'running')",
+      [id, tenantId]
+    );
+    await ownerPool!.query("UPDATE exomem_cloud_cells SET desired_state = 'deleted' WHERE cell_id = $1", [
+      id,
+    ]);
+    // substrate_app and the owner hold UPDATE on desired_state, so only the
+    // trigger stands between them and a revive; cellctl holds no write on the
+    // column at all, so its attempt dies earlier, at the privilege check.
+    for (const pool of [appPool, ownerPool]) {
+      await assert.rejects(
+        pool!.query("UPDATE exomem_cloud_cells SET desired_state = 'stopped' WHERE cell_id = $1", [
+          id,
+        ]),
+        /stays deleted/
+      );
+    }
+    await assert.rejects(
+      cellctlPool!.query(
+        "UPDATE exomem_cloud_cells SET desired_state = 'stopped' WHERE cell_id = $1",
+        [id]
+      ),
+      /permission denied/
+    );
+    // cellctl's observed report on the deleted row still lands (D4's stop time).
+    await cellctlPool!.query(
+      "UPDATE exomem_cloud_cells SET observed_state = 'deleted' WHERE cell_id = $1",
+      [id]
+    );
+  });
+
+  // D4's stop time is the first report that reads the cell deleted on both
+  // sides, recorded by the trigger with the database clock under cellctl's
+  // own role. Only this catches a stop time written from the app layer or
+  // moved by a later report.
+  it("records the stop time when cellctl's deleted report lands, and never moves it", async () => {
+    const tenantId = await newTenant();
+    const id = cellId("t");
+    await ownerPool!.query(
+      "INSERT INTO exomem_cloud_cells (cell_id, tenant_id, desired_state) VALUES ($1, $2, 'deleted')",
+      [id, tenantId]
+    );
+    await cellctlPool!.query(
+      "UPDATE exomem_cloud_cells SET observed_state = 'deleted', observed_generation = generation WHERE cell_id = $1",
+      [id]
+    );
+    const { rows } = await ownerPool!.query(
+      "SELECT deletion_stopped_at::text AS stopped FROM exomem_cloud_cells WHERE cell_id = $1",
+      [id]
+    );
+    const first = rows[0]!.stopped;
+    assert.ok(first, "the deleted report lands the stop time");
+    // A second report must not move it, even inside one millisecond: compare
+    // the stored text, and prove the later report's own timestamp came after.
+    await cellctlPool!.query(
+      "UPDATE exomem_cloud_cells SET observed_at = clock_timestamp() WHERE cell_id = $1",
+      [id]
+    );
+    const { rows: again } = await ownerPool!.query(
+      `SELECT deletion_stopped_at::text = $2 AS unmoved,
+              deletion_stopped_at < observed_at AS earlier_than_report
+       FROM exomem_cloud_cells WHERE cell_id = $1`,
+      [id, first]
+    );
+    assert.deepEqual(again[0], { unmoved: true, earlier_than_report: true });
+  });
+
+  // A stored grant is write-once: a replace could move purge_after earlier,
+  // and a clear stops the executors. substrate_app holds the column's only
+  // write, so the trigger is what refuses it.
+  it("refuses to replace or clear a stored deletion grant", async () => {
+    const tenantId = await newTenant();
+    const id = cellId("s");
+    await ownerPool!.query(
+      "INSERT INTO exomem_cloud_cells (cell_id, tenant_id, desired_state) VALUES ($1, $2, 'deleted')",
+      [id, tenantId]
+    );
+    await appPool!.query("UPDATE exomem_cloud_cells SET deletion_grant = 'first' WHERE cell_id = $1", [
+      id,
+    ]);
+    await assert.rejects(
+      appPool!.query("UPDATE exomem_cloud_cells SET deletion_grant = 'second' WHERE cell_id = $1", [
+        id,
+      ]),
+      /write-once/
+    );
+    await assert.rejects(
+      appPool!.query("UPDATE exomem_cloud_cells SET deletion_grant = NULL WHERE cell_id = $1", [id]),
+      /write-once/
+    );
+    const { rows } = await cellctlPool!.query(
+      "SELECT deletion_grant FROM exomem_cloud_cells WHERE cell_id = $1",
+      [id]
+    );
+    assert.equal(rows[0]!.deletion_grant, "first");
+  });
+
+  // The CHECK keeps purge authority off a live cell: a grant a live cell
+  // carried would outlive any later deletion grace.
+  it("refuses a deletion grant on a cell that is not deleted", async () => {
+    const tenantId = await newTenant();
+    const id = cellId("w");
+    await ownerPool!.query(
+      "INSERT INTO exomem_cloud_cells (cell_id, tenant_id, desired_state) VALUES ($1, $2, 'running')",
+      [id, tenantId]
+    );
+    await assert.rejects(
+      appPool!.query("UPDATE exomem_cloud_cells SET deletion_grant = 'x' WHERE cell_id = $1", [id]),
+      /check constraint/
+    );
+  });
+
+  it("keeps cell roots and retirement metadata writable only by cellctl, and hidden from the gateway", async () => {
+    const tenantId = await newTenant();
+    const id = cellId("z");
+    await ownerPool!.query(
+      "INSERT INTO exomem_cloud_cells (cell_id, tenant_id, desired_state) VALUES ($1,$2,'running')",
+      [id, tenantId]
+    );
+    await cellctlPool!.query(
+      "UPDATE exomem_cloud_cells SET cell_root_key_wrapped=$2,cell_root_key_version=1 WHERE cell_id=$1",
+      [id, randomBytes(60)]
+    );
+    await assert.rejects(
+      appPool!.query(
+        "UPDATE exomem_cloud_cells SET cell_root_key_wrapped=NULL,cell_root_key_version=NULL WHERE cell_id=$1",
+        [id]
+      ),
+      /permission denied/
+    );
+    await assert.rejects(
+      gatewayPool!.query("SELECT cell_root_key_wrapped FROM exomem_cloud_cells WHERE cell_id=$1", [
+        id,
+      ]),
+      /permission denied/
+    );
+    await cellctlPool!.query(
+      "UPDATE exomem_cloud_cells SET cell_root_key_wrapped=NULL,cell_root_key_version=NULL,content_keys_retired_at=now() WHERE cell_id=$1",
+      [id]
+    );
+    await assert.rejects(
+      cellctlPool!.query("UPDATE exomem_cloud_cells SET keys_expire_at=now() WHERE cell_id=$1", [
+        id,
+      ]),
+      /check constraint/
+    );
+  });
+
+  // Exomem make-cloud-cells-operator-resistant task 1.5: cellctl records what its listings observed
+  // after a deletion. Without the grant every record fails in production and the owner status never
+  // reports the copies expired; substrate_app must not forge them, and the gateway never reads them.
+  it("lets cellctl record a deleted cell's listing evidence, and node snapshots only after the last live key", async () => {
+    const tenantId = await newTenant();
+    const id = cellId("e");
+    await ownerPool!.query(
+      "INSERT INTO exomem_cloud_cells (cell_id, tenant_id, desired_state) VALUES ($1,$2,'running')",
+      [id, tenantId]
+    );
+    await assert.rejects(
+      cellctlPool!.query("UPDATE exomem_cloud_cells SET node_snapshots_cleared_at=now() WHERE cell_id=$1", [id]),
+      /check constraint/
+    );
+    await cellctlPool!.query(
+      "UPDATE exomem_cloud_cells SET last_live_key_destroyed_at=now(),backup_hidden_at=now(),backup_absent_at=now(),node_snapshots_cleared_at=now() WHERE cell_id=$1",
+      [id]
+    );
+    await assert.rejects(
+      appPool!.query("UPDATE exomem_cloud_cells SET backup_absent_at=now() WHERE cell_id=$1", [id]),
+      /permission denied/
+    );
+    await assert.rejects(
+      gatewayPool!.query("SELECT backup_absent_at FROM exomem_cloud_cells WHERE cell_id=$1", [id]),
+      /permission denied/
+    );
+  });
+
   // Migration 0059 (Exomem move-cloud-cells-to-local-storage D10): cellctl
   // records the size it grew a local cell's volume to. Without the grant every
   // growth would fail in production; substrate_app must never write it.
@@ -413,6 +778,37 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
       appPool!.query("UPDATE exomem_cloud_cells SET grown_storage_gib = 12 WHERE cell_id = $1", [
         id,
       ]),
+      /permission denied/
+    );
+  });
+
+  // Migration 0081 (Exomem add-cloud-media-store D5): cellctl stores each cell's
+  // media key bundle, wrapped under the cell root. The grants script revokes every
+  // grant on the cell table after each migration run, so a grant that only the
+  // migration wrote would be gone, and every bundle mint would fail in production.
+  it("lets exomem_cellctl store a cell's media key bundle, and neither substrate_app nor the gateway can", async () => {
+    const tenantId = await newTenant();
+    const id = cellId("p");
+    await ownerPool!.query(
+      "INSERT INTO exomem_cloud_cells (cell_id, tenant_id, desired_state) VALUES ($1, $2, 'running')",
+      [id, tenantId]
+    );
+    const bundle = randomBytes(92);
+    await cellctlPool!.query(
+      "UPDATE exomem_cloud_cells SET media_key_wrapped = $2, media_key_version = 1 WHERE cell_id = $1",
+      [id, bundle]
+    );
+    const { rows } = await cellctlPool!.query(
+      "SELECT media_key_wrapped, media_key_version FROM exomem_cloud_cells WHERE cell_id = $1",
+      [id]
+    );
+    assert.deepEqual(rows[0], { media_key_wrapped: bundle, media_key_version: 1 });
+    await assert.rejects(
+      appPool!.query("UPDATE exomem_cloud_cells SET media_key_wrapped = NULL WHERE cell_id = $1", [id]),
+      /permission denied/
+    );
+    await assert.rejects(
+      gatewayPool!.query("SELECT media_key_wrapped FROM exomem_cloud_cells WHERE cell_id = $1", [id]),
       /permission denied/
     );
   });
@@ -509,6 +905,40 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
         /permission denied/
       );
     }
+  });
+
+  // add-exomem-service-notices D3: the gateway runs the notice lookup itself.
+  it("runs the gateway's real notice lookup AS exomem_gateway, which can read the notices and change none", async () => {
+    const notice = await ownerPool!.query<{ id: string }>(
+      `INSERT INTO exomem_service_notices (kind, summary, starts_at, ends_at, announce_from)
+       VALUES ('maintenance', 'Grant probe.', now() + interval '1 hour', now() + interval '2 hours', now() - interval '1 hour')
+       RETURNING id`
+    );
+    await ownerPool!.query(
+      "INSERT INTO exomem_service_notice_cells (notice_id, cell_id) VALUES ($1, $2)",
+      [notice.rows[0]!.id, "bbbbbbbbbbbbbbbb"]
+    );
+    __setExomemSqlForTests(taggedSql(gatewayPool!));
+    try {
+      const open = await loadOpenServiceNotices();
+      const found = open.find((candidate) => candidate.id === notice.rows[0]!.id);
+      assert.deepEqual(found?.cellIds, ["bbbbbbbbbbbbbbbb"]);
+    } finally {
+      __setExomemSqlForTests(null);
+    }
+    for (const statement of [
+      "UPDATE exomem_service_notices SET cancelled_at = now()",
+      "DELETE FROM exomem_service_notices",
+      "INSERT INTO exomem_service_notice_cells (notice_id, cell_id) VALUES (gen_random_uuid(), 'cccccccccccccccc')",
+    ]) {
+      await assert.rejects(gatewayPool!.query(statement), /permission denied/);
+    }
+    // The cell controller has no use for notices.
+    await assert.rejects(cellctlPool!.query("SELECT 1 FROM exomem_service_notices"), /permission denied/);
+    // The control plane declares them.
+    await appPool!.query("UPDATE exomem_service_notices SET cancelled_at = now() WHERE id = $1", [
+      notice.rows[0]!.id,
+    ]);
   });
 
   // Security review finding 3: the gateway connects to Postgres directly
@@ -618,7 +1048,7 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
       process.env.EXOMEM_MARKETPLACE_REVIEWER_ACCESS_ENABLED = "true";
       __setExomemSqlForTests(taggedSql(gatewayPool!));
       try {
-        const found = await findCloudOAuthAccessToken(accessDigest, CLOUD_RESOURCE);
+        const found = await findCloudOAuthAccessToken(accessDigest, [CLOUD_RESOURCE]);
         assert.ok(found, "exomem_gateway should be able to run the real lookup query");
         assert.equal(found!.tenantId, tenantId);
         assert.equal(found!.cellDesiredState, "running");
@@ -631,12 +1061,16 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
           [found!.grantId],
         );
         assert.equal(recorded.rowCount, 1);
+        // A delegated upload names its login family instead of a token, through the same role.
+        const login = { familyId: family.rows[0]!.id, grantId: grant.rows[0]!.id };
+        assert.equal((await findCloudOAuthLogin(login, [CLOUD_RESOURCE]))?.tenantId, tenantId);
         if (reviewerPurpose) {
           await ownerPool!.query(
             "UPDATE exomem_entitlements SET source = 'paddle', provider_customer_ref = 'ctm_test', provider_environment = 'sandbox' WHERE tenant_id = $1",
             [tenantId],
           );
-          assert.equal(await findCloudOAuthAccessToken(accessDigest, CLOUD_RESOURCE), null);
+          assert.equal(await findCloudOAuthAccessToken(accessDigest, [CLOUD_RESOURCE]), null);
+          assert.equal(await findCloudOAuthLogin(login, [CLOUD_RESOURCE]), null);
         }
       } finally {
         __setExomemSqlForTests(null);
@@ -747,7 +1181,7 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
     }
   });
 
-  it("changes nothing on a second application (relacl/attacl snapshot)", async () => {
+  it("changes no relation or column grant on a second application", async () => {
     const before1 = await aclSnapshot();
     const ownerUrl = roleUrl(databaseUrl!, "substrate_owner");
     await applyMigrations({ databaseUrl: ownerUrl });
@@ -969,7 +1403,7 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
   // and a rerun, so a column added later without a grant decision shows up.
   it("holds each role to exactly its C6 columns, and gives the gateway nothing on C6", async () => {
     await ownerPool!.query(
-      "GRANT ALL ON exomem_cloud_exports TO substrate_app, exomem_cellctl, exomem_gateway, PUBLIC"
+      "GRANT ALL ON exomem_cloud_exports, exomem_cloud_cells TO substrate_app, exomem_cellctl, exomem_gateway, PUBLIC"
     );
     await applyMigrations({ databaseUrl: roleUrl(databaseUrl!, "substrate_owner") });
 
@@ -996,6 +1430,7 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
       "cell_id",
       "export_id",
       "link_requested_at",
+      "operation_grant",
       "requested_state",
     ]);
     assert.deepEqual(await columnPrivileges("substrate_app", "exomem_cloud_exports", "UPDATE"), [
@@ -1014,6 +1449,7 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
       "expires_at",
       "link_issued_at",
       "observed_state",
+      "packing_report",
       "ready_at",
       "upload_id",
     ]);
@@ -1028,13 +1464,134 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
       assert.equal(rows[0]!.can_delete, false, `${role} must not delete export rows`);
     }
 
-    const usage = ["filesystem_bytes", "usage_observed_at", "used_bytes"];
+    // Migration 0066's whole-volume figures and migration 0096's vault and media figures.
+    const usage = [
+      "filesystem_bytes",
+      "media_allowance_bytes",
+      "media_usage_observed_at",
+      "media_used_bytes",
+      "usage_observed_at",
+      "used_bytes",
+      "vault_used_bytes",
+    ];
     const cellctlUpdates = await columnPrivileges("exomem_cellctl", "exomem_cloud_cells", "UPDATE");
     assert.deepEqual(cellctlUpdates.filter((column) => usage.includes(column)), usage);
     const appUpdates = await columnPrivileges("substrate_app", "exomem_cloud_cells", "UPDATE");
     assert.deepEqual(appUpdates.filter((column) => usage.includes(column)), []);
     const gatewayReads = await columnPrivileges("exomem_gateway", "exomem_cloud_cells", "SELECT");
     assert.deepEqual(gatewayReads.filter((column) => usage.includes(column)), []);
+    const gatewayUpdates = await columnPrivileges("exomem_gateway", "exomem_cloud_cells", "UPDATE");
+    assert.deepEqual(gatewayUpdates.filter((column) => usage.includes(column)), []);
+    // Home reads the figures as the application role.
+    const appReads = await columnPrivileges("substrate_app", "exomem_cloud_cells", "SELECT");
+    assert.deepEqual(appReads.filter((column) => usage.includes(column)), usage);
+  });
+
+  // contain-cloud-controller-compromise D4: cellctl relays the signed grant to the Job and must not
+  // be able to plant one. substrate_app alone writes the column, checked after a blanket grant and a
+  // rerun, as the C5 and C6 suites above check their own columns.
+  it("lets substrate_app write the operation grant and cellctl only read it, on exports and imports", async () => {
+    await ownerPool!.query(
+      "GRANT ALL ON exomem_cloud_imports, exomem_cloud_exports TO substrate_app, exomem_cellctl, exomem_gateway, PUBLIC"
+    );
+    await applyMigrations({ databaseUrl: roleUrl(databaseUrl!, "substrate_owner") });
+
+    const can = async (role: string, table: string, privilege: string) =>
+      (
+        await ownerPool!.query<{ allowed: boolean }>(
+          "SELECT has_column_privilege($1, $2, 'operation_grant', $3) AS allowed",
+          [role, table, privilege]
+        )
+      ).rows[0]!.allowed;
+    for (const table of ["exomem_cloud_exports", "exomem_cloud_imports"]) {
+      assert.equal(await can("exomem_cellctl", table, "SELECT"), true, `cellctl reads ${table}`);
+      for (const privilege of ["INSERT", "UPDATE"]) {
+        assert.equal(
+          await can("exomem_cellctl", table, privilege),
+          false,
+          `cellctl ${privilege} ${table}`
+        );
+      }
+      for (const privilege of ["SELECT", "INSERT", "UPDATE"]) {
+        assert.equal(
+          await can("exomem_gateway", table, privilege),
+          false,
+          `gateway ${privilege} ${table}`
+        );
+      }
+    }
+    // substrate_app signs an export once, at creation, and an import once, at completion.
+    assert.deepEqual(
+      [
+        await can("substrate_app", "exomem_cloud_exports", "INSERT"),
+        await can("substrate_app", "exomem_cloud_exports", "UPDATE"),
+      ],
+      [true, false]
+    );
+    assert.deepEqual(
+      [
+        await can("substrate_app", "exomem_cloud_imports", "INSERT"),
+        await can("substrate_app", "exomem_cloud_imports", "UPDATE"),
+      ],
+      [false, true]
+    );
+
+    // The same, through statements as each role.
+    const tenantId = await newTenant();
+    const id = randomCloudCellId();
+    await appPool!.query(
+      "INSERT INTO exomem_cloud_cells (cell_id, tenant_id, desired_state) VALUES ($1, $2, 'running')",
+      [id, tenantId]
+    );
+    const exported = await appPool!.query(
+      "INSERT INTO exomem_cloud_exports (cell_id, operation_grant) VALUES ($1, 'signed-by-substrate') RETURNING export_id",
+      [id]
+    );
+    const exportId = exported.rows[0].export_id;
+    const imported = await appPool!.query(
+      "INSERT INTO exomem_cloud_imports (cell_id, kind, declared_bytes, declared_files) VALUES ($1, 'adopt', 1, 1) RETURNING import_id",
+      [id]
+    );
+    const importId = imported.rows[0].import_id;
+    await appPool!.query(
+      "UPDATE exomem_cloud_imports SET operation_grant = 'signed-by-substrate' WHERE import_id = $1",
+      [importId]
+    );
+    for (const [table, key, value] of [
+      ["exomem_cloud_exports", "export_id", exportId],
+      ["exomem_cloud_imports", "import_id", importId],
+    ]) {
+      const read = await cellctlPool!.query(
+        `SELECT operation_grant FROM ${table} WHERE ${key} = $1`,
+        [value]
+      );
+      assert.equal(read.rows[0].operation_grant, "signed-by-substrate");
+      await assert.rejects(
+        cellctlPool!.query(
+          `UPDATE ${table} SET operation_grant = 'planted-by-cellctl' WHERE ${key} = $1`,
+          [value]
+        ),
+        { code: "42501" }
+      );
+      await assert.rejects(gatewayPool!.query(`SELECT operation_grant FROM ${table}`), {
+        code: "42501",
+      });
+    }
+    await assert.rejects(
+      cellctlPool!.query(
+        "INSERT INTO exomem_cloud_exports (cell_id, operation_grant) VALUES ($1, 'planted-by-cellctl')",
+        [id]
+      ),
+      { code: "42501" }
+    );
+    // Substrate cannot rewrite an export's grant either: it signs an export once.
+    await assert.rejects(
+      appPool!.query(
+        "UPDATE exomem_cloud_exports SET operation_grant = 'rewritten' WHERE export_id = $1",
+        [exportId]
+      ),
+      { code: "42501" }
+    );
   });
 
   it("runs the Home mint and the export request AS substrate_app, and the gateway resolves the Home token AS exomem_gateway", async () => {
@@ -1098,7 +1655,7 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
       const bearer = new Headers(init.headers).get("authorization")!.slice("Bearer ".length);
       __setExomemSqlForTests(taggedSql(gatewayPool!));
       try {
-        routed = (await findCloudOAuthAccessToken(digestSecret(bearer), CLOUD_RESOURCE)) ?? undefined;
+        routed = (await findCloudOAuthAccessToken(digestSecret(bearer), [CLOUD_RESOURCE])) ?? undefined;
       } finally {
         __setExomemSqlForTests(taggedSql(appPool!));
       }
@@ -1124,11 +1681,55 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
       assert.equal(routed?.cellId, homeCellId);
       assert.equal(routed?.firstParty, true);
 
-      const started = await handleCloudExportsRequest(browser("POST", "/api/exomem/cloud/exports", {}), {
-        env: resourceEnv,
-      });
+      // No grant key is configured: the export is created, and its grant stays NULL for the cells to report.
+      const unsigned = await handleCloudExportsRequest(
+        browser("POST", "/api/exomem/cloud/exports", {}),
+        { env: resourceEnv }
+      );
+      assert.equal(unsigned.status, 201);
+      const unsignedId = ((await unsigned.json()) as { export: { export_id: string } }).export
+        .export_id;
+      assert.equal(
+        (
+          await cellctlPool!.query(
+            "SELECT operation_grant FROM exomem_cloud_exports WHERE export_id = $1",
+            [unsignedId]
+          )
+        ).rows[0].operation_grant,
+        null
+      );
+      await cellctlPool!.query(
+        "UPDATE exomem_cloud_exports SET observed_state = 'failed', error_code = 'EXPORT_FAILED' WHERE export_id = $1",
+        [unsignedId]
+      );
+
+      // With the key, the request path stores a grant that the cell accepts, and cellctl can read it.
+      const grantKey = generateKeyPairSync("ed25519");
+      const started = await handleCloudExportsRequest(
+        browser("POST", "/api/exomem/cloud/exports", {}),
+        {
+          env: {
+            ...resourceEnv,
+            EXOMEM_CLOUD_GRANT_SIGNING_KEY: grantKey.privateKey
+              .export({ format: "pem", type: "pkcs8" })
+              .toString(),
+          },
+        }
+      );
       assert.equal(started.status, 201);
-      const exportId = ((await started.json()) as { export: { export_id: string } }).export.export_id;
+      const exportId = ((await started.json()) as { export: { export_id: string } }).export
+        .export_id;
+      const stored = await cellctlPool!.query(
+        "SELECT operation_grant FROM exomem_cloud_exports WHERE export_id = $1",
+        [exportId]
+      );
+      await assertCellAcceptsGrant(stored.rows[0].operation_grant, grantKey.publicKey, {
+        operation: "export",
+        tenantId,
+        cellId: homeCellId,
+        operationId: exportId,
+        objectKey: `cells/${homeCellId}/exports/${exportId}.zip`,
+      });
       await cellctlPool!.query(
         `UPDATE exomem_cloud_exports
          SET observed_state = 'ready', archive_bytes = 10, archive_sha256 = repeat('d', 64),

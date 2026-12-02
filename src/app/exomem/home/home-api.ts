@@ -12,15 +12,24 @@ import type {
   CloudHomeContext,
   CloudHomeLevel,
   CloudHomeLevelsView,
+  CloudHomeWhatsNewView,
 } from "@/lib/exomem-hosted/cloud-home-mcp";
 import type { CloudExportSummary } from "@/lib/exomem-hosted/cloud-exports";
 import { isExomemMoney } from "@/lib/exomem/money";
-import type { CloudStorageObservation } from "@/lib/exomem-hosted/cloud-status";
+import type {
+  CloudMediaFigure,
+  CloudMediaStorage,
+  CloudStorageObservation,
+} from "@/lib/exomem-hosted/cloud-status";
 import { csrfCookie, getPrivateJson, HostedBrowserError } from "@/lib/exomem-hosted/hosted-browser";
 import type { OwnerApp } from "@/lib/exomem-hosted/owner-apps";
 import type { loadExomemEmailChange } from "@/lib/exomem-hosted/email-change";
 import type { loadPaddleReceiptContact } from "@/lib/exomem-hosted/paddle-receipt-contact";
 import { postPrivateJson } from "@/lib/exomem-hosted/hosted-browser";
+import {
+  OAUTH_CLIENT_CONTEXTS,
+  type OAuthClientContext,
+} from "@/lib/exomem-hosted/oauth-client-context";
 import { type Lifecycle, parseCloudConnectorUrl, parseLifecycleResponse } from "./home-state";
 
 export type HomeAccount = ExomemAccountView;
@@ -28,6 +37,7 @@ export type HomeBilling = OwnerBillingSummary;
 export type HomeApp = OwnerApp;
 export type HomeLevels = CloudHomeLevelsView;
 export type HomeActivity = CloudHomeActivityView;
+export type HomeWhatsNew = CloudHomeWhatsNewView;
 export type HomeExport = CloudExportSummary;
 export type HomeStorage = CloudStorageObservation;
 export type LevelContext = CloudHomeContext;
@@ -113,11 +123,38 @@ export type StatusRead = {
   /** NOT_RELEASED while the export flag is off: the poll leaves the export out. */
   exportSummary: HomeExport | typeof NOT_RELEASED | null;
   connectorUrl: string | null;
+  /** The release this account's cell runs; null when none is recorded; absent when not read. */
+  runningRelease?: string | null;
 };
 
-function parseStorage(value: unknown): HomeStorage | null {
+// Only a figure that was not read is unknown: an allowance of zero is a known zero.
+function parseMediaFigure(value: unknown): CloudMediaFigure | null {
+  const figure = record(value);
+  if (figure?.state === "unknown") return { state: "unknown" };
+  if (figure?.state === "known" && typeof figure.used_bytes === "number") {
+    return typeof figure.limit_bytes === "number" && figure.limit_bytes >= 0
+      ? (figure as CloudMediaFigure)
+      : { state: "unknown" };
+  }
+  return null;
+}
+
+function parseMediaStorage(value: unknown): CloudMediaStorage | null {
+  const media = record(value);
+  const vault = parseMediaFigure(media?.vault);
+  const stored = parseMediaFigure(media?.media);
+  if (!media || typeof media.observed_at !== "string" || !vault || !stored) return null;
+  return { observed_at: media.observed_at, vault, media: stored };
+}
+
+export function parseStorage(value: unknown): HomeStorage | null {
   const storage = record(value);
-  if (storage?.state === "unknown") return { state: "unknown" };
+  // A cell with a media store reports its two figures; a malformed pair is not read as one disk.
+  const media = storage && "media" in storage ? parseMediaStorage(storage.media) : undefined;
+  if (media === null) return null;
+  const withMedia = <T extends HomeStorage>(parsed: T): T =>
+    media ? { ...parsed, media } : parsed;
+  if (storage?.state === "unknown") return withMedia({ state: "unknown" });
   if (
     storage?.state === "known" &&
     typeof storage.used_bytes === "number" &&
@@ -125,7 +162,12 @@ function parseStorage(value: unknown): HomeStorage | null {
     storage.filesystem_bytes > 0 &&
     typeof storage.observed_at === "string"
   ) {
-    return storage as HomeStorage;
+    return withMedia({
+      state: "known",
+      used_bytes: storage.used_bytes,
+      filesystem_bytes: storage.filesystem_bytes,
+      observed_at: storage.observed_at,
+    });
   }
   return null;
 }
@@ -157,6 +199,12 @@ export async function readStatus(): Promise<StatusRead> {
     storage: parseStorage(response.storage),
     exportSummary: "export" in response ? parseExport(response.export) : NOT_RELEASED,
     connectorUrl: parseCloudConnectorUrl(response),
+    runningRelease:
+      typeof response.runningRelease === "string"
+        ? response.runningRelease
+        : response.runningRelease === null
+          ? null
+          : undefined,
   };
 }
 
@@ -280,6 +328,14 @@ export async function requestEmailChange(
   return { requestId: response.requestId, expiresAt: response.expiresAt };
 }
 
+/** Turns the monthly update email on or off, or dismisses Home's invitation to it. `false` when the server did not take it. */
+export async function saveMonthlyUpdateEmail(
+  change: { enabled: boolean } | { dismissInvitation: true }
+): Promise<boolean> {
+  const { status, body } = await send("PUT", "/api/exomem/account/monthly-update-email", change);
+  return status >= 200 && status < 300 && body?.success === true;
+}
+
 /** Opens Paddle checkout or the customer portal; resolves with the address to go to. */
 export async function billingDestination(kind: "checkout" | "portal"): Promise<string | null> {
   const { status, body } = await send("POST", `/api/exomem/billing/${kind}`, {});
@@ -290,20 +346,45 @@ export async function billingDestination(kind: "checkout" | "portal"): Promise<s
 
 // --- Connected apps ---
 
+/**
+ * The row's sign-in state, or unknown when the read gave none. A state the
+ * schema does not name — an absent field as much as a new one — must never
+ * render as signed in.
+ */
+function appSessionOf(value: unknown): HomeApp["session"] {
+  const session = record(value);
+  const state = session?.state;
+  if (state === "signed_in" || state === "signed_out") {
+    const since = session?.since;
+    // A since the formatter cannot read drops to no date, never to a crash.
+    return {
+      state,
+      since: typeof since === "string" && !Number.isNaN(Date.parse(since)) ? since : null,
+    };
+  }
+  return { state: "unknown", since: null };
+}
+
 export async function readApps(): Promise<HomeApp[] | null> {
   const response = await read("/api/exomem/apps");
   if (!Array.isArray(response.apps)) return null;
-  return response.apps.filter((app): app is HomeApp => {
+  const apps: HomeApp[] = [];
+  for (const app of response.apps) {
     const candidate = record(app);
-    return (
-      candidate !== null &&
-      typeof candidate.id === "string" &&
-      typeof candidate.displayName === "string" &&
-      typeof candidate.connectedAt === "string" &&
-      (candidate.kind === "web" || candidate.kind === "local") &&
-      Array.isArray(candidate.redirectHosts)
-    );
-  });
+    if (
+      candidate === null ||
+      typeof candidate.id !== "string" ||
+      typeof candidate.displayName !== "string" ||
+      typeof candidate.connectedAt !== "string" ||
+      (candidate.kind !== "web" && candidate.kind !== "local") ||
+      !(OAUTH_CLIENT_CONTEXTS as readonly unknown[]).includes(candidate.context) ||
+      !Array.isArray(candidate.redirectHosts)
+    ) {
+      continue;
+    }
+    apps.push({ ...(candidate as unknown as HomeApp), session: appSessionOf(candidate.session) });
+  }
+  return apps;
 }
 
 /** True when the app is disconnected now or was already; false when the server refused. */
@@ -314,6 +395,19 @@ export async function disconnectApp(id: string): Promise<"disconnected" | "gone"
     {}
   );
   if (status === 200) return "disconnected";
+  if (status === 404) return "gone";
+  return "failed";
+}
+
+/** The stored context the app's calls run in; "gone" when the app is not the owner's. */
+export async function setAppContext(
+  id: string,
+  context: OAuthClientContext
+): Promise<"updated" | "gone" | "failed"> {
+  const { status } = await send("POST", `/api/exomem/apps/${encodeURIComponent(id)}/context`, {
+    context,
+  });
+  if (status === 200) return "updated";
   if (status === 404) return "gone";
   return "failed";
 }
@@ -404,6 +498,49 @@ function parseActivity(value: unknown): HomeActivity | null {
 
 export function readActivity(): Promise<HomeActivity | typeof NOT_RELEASED> {
   return readChannel("/api/exomem/cloud/home/live", parseActivity);
+}
+
+function parseWhatsNew(value: unknown): HomeWhatsNew | null {
+  const view = record(value);
+  if (view?.state === "unavailable" && typeof view.reason === "string") {
+    return view as HomeWhatsNew;
+  }
+  if (
+    view?.state === "live" &&
+    typeof view.version === "string" &&
+    Array.isArray(view.releases) &&
+    view.releases.every((release) => {
+      const entry = record(release);
+      return (
+        entry !== null &&
+        typeof entry.version === "string" &&
+        typeof entry.released_on === "string" &&
+        Array.isArray(entry.notes) &&
+        entry.notes.every((note) => {
+          const item = record(note);
+          return (
+            item !== null &&
+            typeof item.text === "string" &&
+            (item.title === null || typeof item.title === "string")
+          );
+        })
+      );
+    })
+  ) {
+    return view as HomeWhatsNew;
+  }
+  return null;
+}
+
+/** Read once when Home loads: the releases do not change while the page is open. */
+export function readWhatsNew(): Promise<HomeWhatsNew | typeof NOT_RELEASED> {
+  return readChannel("/api/exomem/cloud/home/whats-new", parseWhatsNew);
+}
+
+/** Records "Got it" at the version Home showed; false when the server did not take it. */
+export async function dismissWhatsNew(version: string): Promise<boolean> {
+  const { status } = await send("POST", "/api/exomem/cloud/home/whats-new", { version });
+  return status === 200;
 }
 
 // --- Export ---

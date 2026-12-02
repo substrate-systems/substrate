@@ -106,7 +106,7 @@ export const exomemErrors = {
     new ExomemHostedError({
       code: "EXOMEM_SESSION_INVALID",
       status: 401,
-      message: "an Exomem session is required",
+      message: "an Evermatter session is required",
     }),
   csrfRejected: () =>
     new ExomemHostedError({
@@ -137,6 +137,12 @@ export const exomemErrors = {
       message: "access email delivery is temporarily unavailable",
       retryable: true,
     }),
+  cloudConfigurationInvalid: () =>
+    new ExomemHostedError({
+      code: "CLOUD_CONFIGURATION_INVALID",
+      status: 500,
+      message: "Evermatter Cloud configuration is missing or malformed",
+    }),
   controlPlaneKeyInvalid: () =>
     new ExomemHostedError({
       code: "CONTROL_PLANE_KEY_INVALID",
@@ -153,19 +159,31 @@ export const exomemErrors = {
     new ExomemHostedError({
       code: "CELL_MAPPING_AMBIGUOUS",
       status: 503,
-      message: "the Exomem service mapping is unavailable",
+      message: "the Evermatter service mapping is unavailable",
     }),
   entitlementDenied: () =>
     new ExomemHostedError({
       code: "EXOMEM_ENTITLEMENT_DENIED",
       status: 403,
-      message: "your current Exomem access does not include this action",
+      message: "your current Evermatter access does not include this action",
     }),
   requestTooLarge: () =>
     new ExomemHostedError({
       code: "TOO_LARGE",
       status: 413,
       message: "the request is too large",
+    }),
+  serviceCredentialLimit: () =>
+    new ExomemHostedError({
+      code: "SERVICE_CREDENTIAL_LIMIT",
+      status: 409,
+      message: "a principal holds at most two live credentials",
+    }),
+  serviceCredentialTenantIneligible: () =>
+    new ExomemHostedError({
+      code: "SERVICE_CREDENTIAL_TENANT_INELIGIBLE",
+      status: 409,
+      message: "no eligible tenant matches this selector",
     }),
 } as const;
 
@@ -195,4 +213,22 @@ export function safeErrorEnvelope(error: unknown, requestId?: string): ExomemHos
 export function safeErrorResponse(error: unknown, requestId?: string): Response {
   const status = error instanceof ExomemHostedError ? error.status : 500;
   return Response.json(safeErrorEnvelope(error, requestId), { status });
+}
+
+/** Deliberately a 404 rather than a 401, shared by every
+ * capability-authenticated endpoint.
+ *
+ * The unguessable capability is the security control; this only avoids handing
+ * a prober a positive confirmation for free. It is defence in depth, not the
+ * boundary — see the method handlers in the route, and note that the JSON error
+ * envelope still differs from the framework's own not-found page. Every
+ * refused capability throws this same error, so no route's refusal is
+ * distinguishable from another's. Kept here, not with the receiver, so the
+ * generic error adapter does not pull the receiver's imports into every route. */
+export function alertEndpointNotFound(): ExomemHostedError {
+  return new ExomemHostedError({
+    code: "ALERT_ENDPOINT_NOT_FOUND",
+    status: 404,
+    message: "not found",
+  });
 }

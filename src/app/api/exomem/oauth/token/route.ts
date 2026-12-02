@@ -1,10 +1,11 @@
 import { NextResponse } from "next/server";
-import { loadExomemCloudResource } from "@/lib/exomem-hosted/cloud-config";
+import { isAcceptedCloudResource, loadExomemCloudResource } from "@/lib/exomem-hosted/cloud-config";
 import {
   assertGrantOwnsCloudCell,
   CloudPrincipalHasNoCellError,
 } from "@/lib/exomem-hosted/cloud-oauth";
 import {
+  ACCESS_TOKEN_TTL_SECONDS,
   isPkceVerifier,
   mintOpaqueTokenMaterial,
   OAuthProtocolError,
@@ -29,7 +30,6 @@ import { tokenDigest } from "@/lib/exomem-hosted/security";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const REFRESH_TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const TOKEN_FIELDS = [
   "grant_type",
   "code",
@@ -186,14 +186,14 @@ function invalidRequest(
 }
 
 // Item 4 / task 3.5 (design D2): exact-resource binding. Codes and refresh
-// tokens are honoured only for the Cloud resource. A misconfigured Cloud
-// deployment never matches, which returns the same invalid_request as any
-// other mismatched resource.
+// tokens are honoured only for an accepted Cloud resource
+// (move-cloud-to-evermatter-hosts D1); the store then binds the exchange to the
+// code's or the family's own resource. A misconfigured Cloud deployment never
+// matches, which returns the same invalid_request as any other mismatched resource.
 function resolveRequestedResource(requested: string | undefined): string | null {
   if (!requested) return null;
   try {
-    const cloudResource = loadExomemCloudResource().mcpUrl;
-    return requested === cloudResource ? cloudResource : null;
+    return isAcceptedCloudResource(loadExomemCloudResource(), requested) ? requested : null;
   } catch {
     return null;
   }
@@ -238,7 +238,7 @@ function tokenResponse(input: {
     {
       access_token: input.accessToken,
       token_type: "Bearer",
-      expires_in: 15 * 60,
+      expires_in: ACCESS_TOKEN_TTL_SECONDS,
       scope: input.scopes.join(" "),
       ...(input.refreshToken ? { refresh_token: input.refreshToken } : {}),
     },
@@ -290,7 +290,6 @@ export async function POST(request: Request): Promise<NextResponse> {
         resource,
         pkceChallenge: pkceS256(form.code_verifier),
         refreshDigest: material.refreshTokenDigest!,
-        refreshExpiresAt: new Date(Date.now() + REFRESH_TOKEN_TTL_MS),
         accessDigest: material.accessTokenDigest,
         accessExpiresAt: material.accessTokenExpiresAt,
       });
@@ -313,15 +312,25 @@ export async function POST(request: Request): Promise<NextResponse> {
       });
     }
     if (form.grant_type === "refresh_token") {
-      const resource = resolveRequestedResource(form.resource);
+      // RFC 8707 section 2.2 lets a refresh omit `resource`; the new token then
+      // keeps its grant's resource. Go's golang.org/x/oauth2 never sends it on
+      // refresh, so requiring it signed such clients out at every expiry.
+      const resourceNamed = form.resource !== undefined;
+      const resource = resourceNamed ? resolveRequestedResource(form.resource) : null;
       if (
-        !hasExactFields(form, ["grant_type", "refresh_token", "client_id", "resource"]) ||
+        !hasExactFields(
+          form,
+          resourceNamed
+            ? ["grant_type", "refresh_token", "client_id", "resource"]
+            : ["grant_type", "refresh_token", "client_id"]
+        ) ||
         !form.refresh_token ||
         !form.client_id ||
-        resource === null
+        (resourceNamed && resource === null)
       )
         return invalidRequest("refresh_fields", {
           field_names: Object.keys(form).sort().join(",") || "none",
+          resource_named: resourceNamed,
           resource_matches: resource !== null,
         });
       const refreshDigest = tokenDigest(form.refresh_token);
@@ -338,18 +347,42 @@ export async function POST(request: Request): Promise<NextResponse> {
         });
       // A rotation refused for stale metadata writes nothing, so the same
       // material can be tried again once the connector's metadata is fresh.
-      let issued = await rotate();
-      if (!issued) {
+      let rotation = await rotate();
+      if (!rotation) {
         const refetch = await refetchConnectorMetadata(form.client_id, refreshDigest);
         if (refetch === "unavailable") return connectorMetadataUnavailable(form.client_id);
-        if (refetch === "fresh") issued = await rotate();
+        if (refetch === "fresh") rotation = await rotate();
       }
-      // Rotation also answers null for a replayed refresh token, which revokes
-      // the family -- so this line is the operator's only sight of a replay.
-      if (!issued)
+      // A spent token presented by its own client past the reuse interval is
+      // refused but never revokes the family: a session that returns with a
+      // token rotated while it was away loses only itself. This line, metadata
+      // only, is the operator's sight of how stale the presentation was.
+      if (rotation?.kind === "stale") {
+        console.warn({
+          event: "exomem_oauth_refresh_reuse_stale",
+          client_id: form.client_id,
+          family_id: rotation.familyId,
+          spend_age_seconds: rotation.spendAgeSeconds,
+        });
+        return refusedGrant(form.client_id, "refresh_rotation", {
+          client_id: form.client_id,
+        });
+      }
+      if (!rotation)
         return refusedGrant(form.client_id, "refresh_rotation", { client_id: form.client_id });
+      const issued = rotation;
       if (!(await assertCloudTokenIssuancePermitted(issued.grantId)))
         return invalidGrant("cloud_cell_missing", { client_id: form.client_id });
+      // A reuse is the operator's only sight of lost replies and of sessions that
+      // share one stored credential. The family ID names the family to revoke when
+      // its reuses are unexplained; neither it nor the client ID is a credential.
+      if (issued.refreshReused)
+        console.info({
+          event: "exomem_oauth_refresh_reused",
+          client_id: form.client_id,
+          family_id: issued.familyId,
+          spend_age_seconds: issued.refreshReusedSpendAgeSeconds,
+        });
       return tokenResponse({
         accessToken: material.accessToken.reveal(),
         refreshToken: material.refreshToken!.reveal(),

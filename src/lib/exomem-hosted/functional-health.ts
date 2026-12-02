@@ -1,6 +1,4 @@
 import { randomUUID } from "node:crypto";
-import { sendTransactionalEmail } from "../brevo";
-import { EXOMEM_SENDER } from "./mail-sender";
 import {
   proveControlRoundTrip,
   readHealthProof,
@@ -16,6 +14,13 @@ export function healthFreshnessSeconds(component: HealthComponent): number {
   );
   if (!Number.isSafeInteger(value) || value <= 0) throw new Error("INVALID_HEALTH_FRESHNESS");
   return component === "email" ? Math.min(value, 3600) : value;
+}
+
+/** How long a queued email may stay ready but unsent before the email proof fails. Five minutes by default. */
+export function healthEmailOverdueSeconds(): number {
+  const value = Number(process.env.EXOMEM_HEALTH_EMAIL_OVERDUE_SECONDS ?? 300);
+  if (!Number.isSafeInteger(value) || value <= 0) throw new Error("INVALID_HEALTH_EMAIL_OVERDUE");
+  return value;
 }
 
 export async function functionalHealthResponse(component: HealthComponent): Promise<Response> {
@@ -64,21 +69,4 @@ export async function runFunctionalHealthCheck(
 
 export function runControlHealthCheck(): Promise<boolean> {
   return runFunctionalHealthCheck("control", proveControlRoundTrip);
-}
-
-export function runEmailHealthCheck(): Promise<boolean> {
-  return runFunctionalHealthCheck("email", async () => {
-    const recipient = process.env.EXOMEM_HEALTH_EMAIL_RECIPIENT?.trim();
-    if (!recipient) return false;
-    const result = await sendTransactionalEmail({
-      to: recipient,
-      subject: "Exomem transactional email health check",
-      htmlContent: "<p>This synthetic check measures provider acceptance, not inbox delivery.</p>",
-      textContent: "This synthetic check measures provider acceptance, not inbox delivery.",
-      ...EXOMEM_SENDER,
-    });
-    return (
-      result.success && typeof result.messageId === "string" && result.messageId.trim().length > 0
-    );
-  });
 }

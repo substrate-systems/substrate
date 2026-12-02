@@ -3,8 +3,10 @@
  *
  * An email is enqueued in the same transaction as the fact it announces, under
  * a unique dedupe key, so "sent once" is a database constraint rather than a
- * hope. The `exomem-access-delivery` cron drains it: each row is claimed
- * under a lease, its kind re-checks that the fact still holds (or the row is
+ * hope. A request sends the rows it queued as soon as its transaction commits
+ * (`dispatchQueuedEmailsSoon`), and the `exomem-access-delivery` cron drains
+ * the rest, and any row that send failed. Both claim a row the same way: under
+ * a lease, its kind re-checks that the fact still holds (or the row is
  * `cancelled`), and it is rendered at send time in the recipient's time zone
  * and email scheme.
  * Delivery is at least once: a worker that dies after the provider accepted
@@ -18,20 +20,26 @@
 import type { ExomemThemeChoice } from "@/lib/exomem/theme";
 
 import { randomUUID } from "node:crypto";
+import { after } from "next/server";
 import { sendTransactionalEmail, type SendTransactionalEmailResult } from "@/lib/brevo";
 import {
   renderExomemHoldReminderEmail,
+  renderExomemInvitationWaitingEmail,
   renderExomemInviteEmail,
   renderExomemPlaceOpenedEmail,
   renderExomemWaitlistEmail,
+  renderExomemWaitlistStillWaitingEmail,
   renderExomemWelcomeEmail,
   type RenderedExomemAccessEmail,
 } from "@/lib/email-templates/exomem-access";
 import {
+  renderExomemAppSignoutEmail,
   renderExomemConfirmNewEmailEmail,
   renderExomemEmailChangingEmail,
   renderExomemDeletedEmail,
   renderExomemDeletionReminderEmail,
+  renderExomemIncidentResolvedEmail,
+  renderExomemMaintenanceScheduledEmail,
   renderExomemPaymentFailedEmail,
   renderExomemReadyEmail,
   renderExomemSubscriptionEndedEmail,
@@ -51,10 +59,25 @@ import { cloudExportsEnabled } from "./cloud-exports";
 import { executeExomemSql, withExomemTransaction, type ExomemSql } from "./db";
 import { FIRST_PAYMENT_SOURCE_STATES } from "./entitlements";
 import { deletionReminderAt, enqueueReadyEmails } from "./lifecycle-emails";
+import { displayNameClaimedByApp } from "./client-platforms";
+import { oauthClientDisplayName } from "./oauth-client-identity";
+import type { OAuthClientDisplayNameSource } from "./client-platforms";
+import { incidentStillResolved, maintenanceStillScheduled } from "./service-notice-emails";
+import { fanOutServiceNoticeEmails } from "./service-notice-fanout";
+import {
+  readWhatsNewDigestPayload,
+  renderWhatsNewDigest,
+  whatsNewDigestStillHolds,
+} from "./whats-new-digest/digest-email";
+import { fanOutWhatsNewDigestEmails } from "./whats-new-digest/fan-out";
+import { statusPageUrl } from "./status-page-url";
 import type { ExomemInviteKind } from "./invitation-contract";
+import { normalizeProviderMessageId, pruneProviderEvents } from "./email-provider-events";
+import { buildOperationalEvent, emitOperationalEvent } from "./observability";
 import { CURRENCY_CODE, MONEY_MINOR_UNITS, type ExomemMoney } from "@/lib/exomem/money";
 import {
   exomemHomeUrl,
+  exomemPageUrl,
   exomemPublicBaseUrlFromEnv,
   exomemPublicFragmentUrl,
   parseExomemPublicBaseUrl,
@@ -72,6 +95,13 @@ const MAX_BACKOFF_MINUTES = 60;
 const SETTLED_RECIPIENT_RETENTION_DAYS = 30;
 // Email 07 looks again this often for cellctl to finish a deletion.
 const DELETED_RECHECK_MINUTES = 5;
+/**
+ * The app sign-out notice's recent-use window (notify-owner-of-app-signout):
+ * only an app the owner used this recently can lose reachability unnoticed.
+ * One constant feeds the sweep's eligibility and the send-time recheck, which
+ * must agree — a quiet grant gets no email and a quieter one cancels it.
+ */
+export const SIGNOUT_RECENT_USE_DAYS = 14;
 
 type EmailRenderInput<P, C> = {
   payload: P;
@@ -103,6 +133,11 @@ class NotYet {
   constructor(readonly until: Date) {}
 }
 
+/** A rendered email, with the custom headers that the kind sends along (`List-Unsubscribe`). */
+type RenderedOutboxEmail = RenderedExomemAccessEmail & {
+  headers?: Readonly<Record<string, string>>;
+};
+
 type EmailDefinition<P, C> = {
   /** Checks the decrypted payload's shape. `null` fails the row. */
   readPayload: (value: Record<string, unknown>) => P | null;
@@ -123,9 +158,7 @@ type EmailDefinition<P, C> = {
    * Renders the email after the claim, outside its transaction, so it may
    * wait on a fact the claim must not hold its lock for, such as Paddle's price.
    */
-  render: (
-    input: EmailRenderInput<P, C>
-  ) => RenderedExomemAccessEmail | Promise<RenderedExomemAccessEmail>;
+  render: (input: EmailRenderInput<P, C>) => RenderedOutboxEmail | Promise<RenderedOutboxEmail>;
   afterSent?: (tx: ExomemSql, payload: P) => Promise<void>;
   /** `errorCode` is the one the row records, so a linked record can name the same cause. */
   afterFailed?: (tx: ExomemSql, payload: P, errorCode: string) => Promise<void>;
@@ -134,6 +167,12 @@ type EmailDefinition<P, C> = {
    * cause for any address, so a flood of it never delays anyone else's mail.
    */
   claimedLast?: true;
+  /**
+   * Claimed after every other kind, `claimedLast` ones included: bulk mail
+   * that nobody waits for (the monthly digest). The claim order has three
+   * tiers: every other kind, then `claimedLast`, then this.
+   */
+  lowestPriority?: true;
   /**
    * A provider refusal fails it at once instead of retrying it until its
    * deadline. Only for a kind without `afterFailed`, whose failure takes
@@ -176,6 +215,21 @@ export type StartLinkPayload = {
 
 export type WaitlistPayload = { version: 1; entryId: string };
 
+function readWaitlistPayload(value: Record<string, unknown>): WaitlistPayload | null {
+  const fields = readFields(value, ["entryId"] as const);
+  return fields && UUID.test(fields.entryId) ? { version: 1, ...fields } : null;
+}
+
+/** A person's waitlist entry, while they still wait. */
+async function stillOnWaitlist(tx: ExomemSql, payload: WaitlistPayload): Promise<true | null> {
+  const { rows } = await tx`
+    /* exomem:email-waitlist-still-waiting */
+    SELECT 1 FROM exomem_waitlist_entries
+    WHERE id = ${payload.entryId}::uuid AND admitted_at IS NULL
+  `;
+  return rows.length === 1 ? true : null;
+}
+
 export type HoldReminderPayload = {
   version: 1;
   cellId: string;
@@ -209,7 +263,14 @@ async function startLinkStillUsable(
   return rows.length === 1 ? true : null;
 }
 
-async function markStartLinkDelivered(tx: ExomemSql, payload: StartLinkPayload): Promise<void> {
+/** Narrows the payloads that hold a token from the ones that hold an invitation's id only. */
+function carriesLink(
+  payload: StartLinkPayload | InvitationNoticePayload
+): payload is StartLinkPayload {
+  return "token" in payload;
+}
+
+async function markStartLinkDelivered(tx: ExomemSql, payload: { inviteId: string }): Promise<void> {
   await tx`
     /* exomem:email-start-link-delivered */
     UPDATE exomem_invites
@@ -288,8 +349,13 @@ export type SubscriptionEndedPayload = {
 export type DeletionReminderPayload = { version: 1; cellId: string; endedAt: string };
 export type DeletedPayload = { version: 1; tenantId: string; deletedAt: string };
 
+/** A service notice's email names the notice and the tenant; the facts are read at send. */
+function readServiceNoticePayload(value: Record<string, unknown>) {
+  return readShape(value, { noticeId: "uuid", tenantId: "uuid" });
+}
+
 function supportUrl(publicBaseUrl: string): string {
-  return new URL("/exomem/support", `${publicBaseUrl}/`).toString();
+  return exomemPageUrl(publicBaseUrl, "/exomem/support").toString();
 }
 
 /** Home's export, which an ended owner opens for a copy; null while Home offers no export. */
@@ -375,6 +441,80 @@ async function endedPeriodStillHolds(
 
 /** The invitee reminder (email 11) goes this many days before an invitation ends. */
 export const INVITATION_REMINDER_LEAD_DAYS = 3;
+
+/** The dedupe keys of the emails that carry an invitation's link; each is keyed by the invitation's id. */
+export function invitationEmailDedupeKey(inviteId: string): string {
+  return `invite:${inviteId}`;
+}
+
+export function invitationReminderDedupeKey(inviteId: string): string {
+  return `invite-reminder:${inviteId}`;
+}
+
+/** Every invitation-waiting email of one invitation starts with this; a window number follows. */
+export function invitationWaitingDedupePrefix(inviteId: string): string {
+  return `invitation-waiting:${inviteId}:`;
+}
+
+/**
+ * Whether an email that carries the invitation's current link is being sent
+ * now: a row under a running lease. A new link would make that email's link
+ * dead after the provider accepted it, so the caller replaces nothing while
+ * one is in flight; the email in flight is the person's answer.
+ *
+ * It also locks every unsent row of the invitation until the caller's
+ * transaction ends. A claim holds its row's lock from the row's read to the
+ * commit of its lease, and its token check runs inside that span. The claim
+ * either committed first, so this read sees the lease, or it waits behind this
+ * lock and then finds the new token and cancels. A send that outlives its lease
+ * is not covered: the provider call times out in 8 seconds and a lease lasts 60.
+ *
+ * Call it before locking the invitation, never after: settlement locks the
+ * outbox row and then the invitation (`afterSent`, `afterFailed`).
+ */
+export async function invitationEmailInFlight(
+  tx: ExomemSql,
+  invitation: { inviteId: string; email: string }
+): Promise<boolean> {
+  const { rows } = await tx`
+    /* exomem:invitation-email-in-flight */
+    SELECT (state = 'leased' AND lease_expires_at > now()) AS in_flight
+    FROM exomem_email_outbox
+    WHERE recipient = ${invitation.email}
+      AND state IN ('pending', 'leased')
+      AND (dedupe_key = ${invitationEmailDedupeKey(invitation.inviteId)}
+        OR dedupe_key = ${invitationReminderDedupeKey(invitation.inviteId)}
+        OR starts_with(dedupe_key, ${invitationWaitingDedupePrefix(invitation.inviteId)}))
+    -- Two requests lock the same rows in the same order, so they wait and never deadlock.
+    ORDER BY id
+    FOR UPDATE
+  `;
+  return rows.some((row) => row.in_flight === true);
+}
+
+/**
+ * A new link for an invitation leaves a reminder that is still queued holding
+ * the old token, which the reminder's re-check would cancel at send. It is
+ * rewritten to carry the new link, with its send time and deadline kept. A
+ * reminder already sent is left as it is. A reminder under a running lease
+ * never gets here (`invitationEmailInFlight`); one whose lease lapsed is
+ * claimed again, so it carries the new link too. The rows are the ones that
+ * guard locked in this transaction, so updating them after the invitation
+ * waits on nothing.
+ */
+export async function carryRotatedInvitationLink(
+  tx: ExomemSql,
+  link: StartLinkPayload
+): Promise<void> {
+  await tx`
+    /* exomem:carry-rotated-invitation-link */
+    UPDATE exomem_email_outbox
+    SET payload_ciphertext = ${sealExomemEmailPayload("invitation_reminder", link)}::jsonb,
+        updated_at = now()
+    WHERE dedupe_key = ${invitationReminderDedupeKey(link.inviteId)}
+      AND state IN ('pending', 'leased')
+  `;
+}
 
 export type FriendInvitationPayload = StartLinkPayload & {
   usualAmount: string;
@@ -622,22 +762,51 @@ const EXOMEM_EMAILS = {
   }),
   /** A person joined the waitlist. It holds while they still wait. */
   waitlist: defineEmail({
-    readPayload: (value): WaitlistPayload | null => {
-      const fields = readFields(value, ["entryId"] as const);
-      return fields && UUID.test(fields.entryId) ? { version: 1, ...fields } : null;
-    },
-    stillHolds: async (tx, payload): Promise<true | null> => {
-      const { rows } = await tx`
-        /* exomem:email-waitlist-still-waiting */
-        SELECT 1 FROM exomem_waitlist_entries
-        WHERE id = ${payload.entryId}::uuid AND admitted_at IS NULL
-      `;
-      return rows.length === 1 ? true : null;
-    },
+    readPayload: readWaitlistPayload,
+    stillHolds: stillOnWaitlist,
     render: ({ emailScheme, themeChoice }) =>
       renderExomemWaitlistEmail({ scheme: emailScheme, themeChoice }),
     claimedLast: true,
     failsWhenRefused: true,
+  }),
+  /**
+   * A person who already waits asked to start again: they keep their place
+   * and are told so. It holds while they still wait. Anybody can ask for any
+   * address, so it waits behind everyone else's mail like the waitlist email.
+   */
+  waitlist_still_waiting: defineEmail({
+    readPayload: readWaitlistPayload,
+    stillHolds: stillOnWaitlist,
+    render: ({ emailScheme, themeChoice }) =>
+      renderExomemWaitlistStillWaitingEmail({ scheme: emailScheme, themeChoice }),
+    claimedLast: true,
+    failsWhenRefused: true,
+  }),
+  /**
+   * A person with no account asked to start while an operator invitation to
+   * their address is still open. The request rotated that invitation's link,
+   * so this email carries the new one and the earlier link is dead. It holds
+   * only while its token is still the invitation's (`startLinkStillUsable`):
+   * a later request that rotates again cancels this row, and only the newest
+   * link is ever sent. A refused send is retried, not failed at once, because
+   * the person's earlier link no longer works. A row queued before the email
+   * carried a link holds only `{version, inviteId}`: it is cancelled, as a
+   * rejected payload would count as a failed email in the health proof.
+   */
+  invitation_waiting: defineEmail({
+    readPayload: (value) => readStartLinkPayload(value) ?? readInvitationNoticePayload(value),
+    stillHolds: async (tx, payload) =>
+      carriesLink(payload) && (await startLinkStillUsable(tx, payload)) ? payload : null,
+    render: ({ context, timeZone, emailScheme, themeChoice, publicBaseUrl }) =>
+      renderExomemInvitationWaitingEmail({
+        accessUrl: invitationUrl({ publicBaseUrl, payload: context }),
+        expiresAt: new Date(context.expiresAt),
+        timeZone,
+        scheme: emailScheme,
+        themeChoice,
+      }),
+    afterSent: markStartLinkDelivered,
+    claimedLast: true,
   }),
   /**
    * Email 18: two days before an unpaid hold ends. It holds only while the
@@ -691,7 +860,7 @@ const EXOMEM_EMAILS = {
     addressee: (context) => context.owner,
     render: ({ payload, context, timeZone, emailScheme, themeChoice, publicBaseUrl }) =>
       renderExomemHoldReminderEmail({
-        setupUrl: new URL("/exomem/setup", `${publicBaseUrl}/`).toString(),
+        setupUrl: exomemPageUrl(publicBaseUrl, "/exomem/setup").toString(),
         holdEndsAt: new Date(payload.holdEndsAt),
         inviterName: context.inviterName,
         timeZone,
@@ -1020,6 +1189,106 @@ const EXOMEM_EMAILS = {
         themeChoice: context.themeChoice ?? themeChoice,
       }),
   }),
+  /**
+   * The app sign-out notice (notify-owner-of-app-signout): an app's last live
+   * token family ended without the owner's action. The sweep claims and
+   * enqueues it; at send time it still holds while the grant is unrevoked
+   * (an owner disconnect revokes it), the account lives, no family is live
+   * again (the owner reconnected) and the app's last use is recent.
+   */
+  app_signout: defineEmail({
+    readPayload: (value) => readShape(value, { grantId: "uuid", familyId: "uuid" }),
+    stillHolds: async (
+      tx,
+      payload
+    ): Promise<{
+      owner: ExomemEmailAddressee;
+      displayName: string;
+      displayNameSource: OAuthClientDisplayNameSource;
+      endedAt: Date;
+    } | null> => {
+      // The marker is the durable record of the ending: the sweep may have
+      // deleted the family row itself between enqueue and send, so the check
+      // anchors on it, not the family. What still has to be true — the grant
+      // lives (an owner disconnect revokes it), the account lives and is no
+      // reviewer's, the app is still one Home would list, no family holds a
+      // usable credential again (the app reconnected) and the last use is
+      // still recent.
+      const { rows } = await tx`
+        /* exomem:email-app-signout-still-out */
+        SELECT owner.email::text AS owner_email, tenant.time_zone, tenant.email_scheme, tenant.theme_choice,
+               client.client_name, client.admission_mode, client.client_platform, client.redirect_uris,
+               notice.ended_at::text AS ended_at
+        FROM exomem_oauth_app_signout_notices AS notice
+        JOIN exomem_oauth_grants AS oauth_grant
+          ON oauth_grant.id = notice.grant_id AND oauth_grant.revoked_at IS NULL
+        JOIN exomem_tenants AS tenant
+          ON tenant.id = oauth_grant.tenant_id AND tenant.owner_user_id = oauth_grant.user_id
+           AND tenant.status IN ('provisioning', 'active', 'suspended')
+           AND tenant.deleted_at IS NULL
+           AND NOT tenant.marketplace_reviewer_purpose
+        JOIN exomem_users AS owner
+          ON owner.id = tenant.owner_user_id AND owner.deleted_at IS NULL
+        JOIN exomem_oauth_clients AS client
+          ON client.id = oauth_grant.client_id AND client.admission_mode <> 'first_party'
+        JOIN exomem_oauth_grant_usage AS app_use
+          ON app_use.grant_id = oauth_grant.id
+           AND app_use.last_used_at > now() - (${SIGNOUT_RECENT_USE_DAYS} * interval '1 day')
+        WHERE notice.family_id = ${payload.familyId}::uuid
+          AND notice.grant_id = ${payload.grantId}::uuid
+          AND NOT EXISTS (
+            SELECT 1
+            FROM exomem_oauth_token_families AS sibling
+            WHERE sibling.grant_id = notice.grant_id
+              AND sibling.revoked_at IS NULL
+              AND exomem_oauth_family_live_until(sibling.id) > now()
+          )
+      `;
+      const row = rows[0] as
+        | (OwnerRow & {
+            client_name: string | null;
+            admission_mode: string;
+            client_platform: string | null;
+            redirect_uris: string[];
+            ended_at: string;
+          })
+        | undefined;
+      if (!row) return null;
+      // A pre-0034 client row can hold no nameable identity: no name, no
+      // platform, an empty or unparseable redirect list. The email exists to
+      // name the app — one it cannot name is cancelled, not wedged.
+      let named: ReturnType<typeof oauthClientDisplayName>;
+      try {
+        named = oauthClientDisplayName(
+          {
+            clientName: row.client_name,
+            admissionMode: row.admission_mode,
+            platform: row.client_platform,
+          },
+          row.redirect_uris[0] ?? ""
+        );
+      } catch {
+        return null;
+      }
+      return {
+        owner: ownerOf(row),
+        displayName: named.displayName,
+        displayNameSource: named.displayNameSource,
+        endedAt: new Date(row.ended_at),
+      };
+    },
+    addressee: (context) => context.owner,
+    render: ({ context, timeZone, emailScheme, themeChoice, publicBaseUrl }) =>
+      renderExomemAppSignoutEmail({
+        homeUrl: exomemHomeUrl(publicBaseUrl),
+        appName: context.displayName,
+        appNameClaimed: displayNameClaimedByApp(context.displayNameSource),
+        signedOutAt: context.endedAt,
+        timeZone,
+        scheme: emailScheme,
+        themeChoice,
+      }),
+  }),
   /** Email 13, to the inviter: the friend invitation ended unused. */
   invitation_ended: defineEmail({
     readPayload: readInvitationNoticePayload,
@@ -1071,11 +1340,74 @@ const EXOMEM_EMAILS = {
         themeChoice: context.themeChoice ?? themeChoice,
       }),
   }),
+  /**
+   * Announces planned maintenance a notice declared. `claimedLast`: a fan-out
+   * queues one per owner at once, and it must not delay a person's own mail.
+   */
+  maintenance_scheduled: defineEmail({
+    readPayload: readServiceNoticePayload,
+    stillHolds: maintenanceStillScheduled,
+    addressee: (context) => context.owner,
+    claimedLast: true,
+    render: ({ context, timeZone, emailScheme, themeChoice }) =>
+      renderExomemMaintenanceScheduledEmail({
+        summary: context.summary,
+        startsAt: context.startsAt,
+        endsAt: context.endsAt as Date,
+        statusUrl: statusPageUrl(),
+        timeZone,
+        scheme: emailScheme,
+        themeChoice,
+      }),
+  }),
+  /** Says an incident the operator resolved is over. `claimedLast` for the same reason. */
+  incident_resolved: defineEmail({
+    readPayload: readServiceNoticePayload,
+    stillHolds: incidentStillResolved,
+    addressee: (context) => context.owner,
+    claimedLast: true,
+    render: ({ context, timeZone, emailScheme, themeChoice }) =>
+      renderExomemIncidentResolvedEmail({
+        summary: context.summary,
+        startedAt: context.startsAt,
+        resolvedAt: context.resolvedAt as Date,
+        statusUrl: statusPageUrl(),
+        timeZone,
+        scheme: emailScheme,
+        themeChoice,
+      }),
+  }),
+  /**
+   * The monthly What's new digest (`send-monthly-whats-new-digest`). Bulk mail
+   * that nobody waits for, so `lowestPriority`: every other kind, the health
+   * canary's waitlist emails included, is claimed first. It holds while the
+   * owner's setting is on and the month still sends (`whatsNewDigestStillHolds`).
+   * A refused send is retried, like the other kinds with an owner's address.
+   */
+  whats_new_digest: defineEmail({
+    readPayload: readWhatsNewDigestPayload,
+    stillHolds: whatsNewDigestStillHolds,
+    addressee: (context) => context.owner,
+    lowestPriority: true,
+    render: ({ payload, context, emailScheme, themeChoice, publicBaseUrl }) =>
+      renderWhatsNewDigest({ payload, context, emailScheme, themeChoice, publicBaseUrl }),
+  }),
 };
 export type ExomemEmailKind = keyof typeof EXOMEM_EMAILS;
 /** Every kind the outbox can send; `exomem_email_outbox_kind_check` must allow exactly these. */
 export const EXOMEM_EMAIL_KINDS = Object.keys(EXOMEM_EMAILS) as ExomemEmailKind[];
-const CLAIMED_LAST_KINDS = EXOMEM_EMAIL_KINDS.filter((kind) => EXOMEM_EMAILS[kind].claimedLast);
+
+/**
+ * The send tier a kind's rows carry (`exomem_email_outbox.send_tier`): 0 for
+ * every kind without a tier of its own, 1 for `claimedLast` kinds, 2 for
+ * `lowestPriority` kinds. It is set at insert, so the claim's ORDER BY reads an
+ * index instead of sorting every pending row (migration 0098). The kind's
+ * definition above is the one place that says which tier it belongs to.
+ */
+export function exomemEmailSendTier(kind: ExomemEmailKind): 0 | 1 | 2 {
+  const definition: Pick<AnyDefinition, "claimedLast" | "lowestPriority"> = EXOMEM_EMAILS[kind];
+  return definition.lowestPriority ? 2 : definition.claimedLast ? 1 : 0;
+}
 
 type PayloadOf<K extends ExomemEmailKind> = NonNullable<
   ReturnType<(typeof EXOMEM_EMAILS)[K]["readPayload"]>
@@ -1107,41 +1439,63 @@ export function sealExomemEmailPayload<K extends ExomemEmailKind>(
 }
 
 /**
- * Writes one email inside the caller's transaction. Returns `false` when an
- * email with this dedupe key already exists, so a repeat changes nothing.
+ * Writes emails inside the caller's transaction, in one statement whatever
+ * their number. Returns the ids of the rows it wrote: an email whose dedupe
+ * key already exists is left out, so a repeat changes nothing.
+ */
+export async function enqueueExomemEmails<K extends ExomemEmailKind>(
+  tx: ExomemSql,
+  inputs: readonly EnqueueExomemEmailInput<K>[]
+): Promise<string[]> {
+  if (inputs.length === 0) return [];
+  const { rows } = await tx`
+    /* exomem:enqueue-email */
+    INSERT INTO exomem_email_outbox (
+      kind, send_tier, dedupe_key, recipient, recipient_time_zone, recipient_email_scheme, recipient_theme_choice,
+      tenant_id, payload_ciphertext, not_before, due_at, expires_at
+    )
+    SELECT item.kind, item.send_tier, item.dedupe_key, item.recipient, item.time_zone, item.email_scheme,
+           item.theme_choice, item.tenant_id, item.payload::jsonb, COALESCE(item.not_before, now()),
+           COALESCE(item.not_before, now()), item.expires_at
+    FROM unnest(
+      ${inputs.map((input) => input.kind)}::text[],
+      ${inputs.map((input) => exomemEmailSendTier(input.kind))}::smallint[],
+      ${inputs.map((input) => input.dedupeKey)}::text[],
+      ${inputs.map((input) => input.recipient)}::text[],
+      ${inputs.map((input) => input.recipientTimeZone)}::text[],
+      ${inputs.map((input) => input.recipientEmailScheme)}::text[],
+      ${inputs.map((input) => input.recipientThemeChoice ?? null)}::text[],
+      ${inputs.map((input) => input.tenantId ?? null)}::uuid[],
+      ${inputs.map((input) => sealExomemEmailPayload(input.kind, input.payload))}::text[],
+      ${inputs.map((input) => input.notBefore?.toISOString() ?? null)}::timestamptz[],
+      ${inputs.map((input) => input.expiresAt?.toISOString() ?? null)}::timestamptz[]
+    ) AS item(kind, send_tier, dedupe_key, recipient, time_zone, email_scheme, theme_choice, tenant_id,
+              payload, not_before, expires_at)
+    ON CONFLICT (dedupe_key) DO NOTHING
+    RETURNING id
+  `;
+  return rows.map((row) => String(row.id));
+}
+
+/**
+ * Writes one email inside the caller's transaction. Returns the new row's id,
+ * which a request hands to `dispatchQueuedEmailsSoon` once its transaction
+ * commits, or `null` when an email with this dedupe key already exists, so a
+ * repeat changes nothing.
  */
 export async function enqueueExomemEmail<K extends ExomemEmailKind>(
   tx: ExomemSql,
   input: EnqueueExomemEmailInput<K>
-): Promise<boolean> {
-  const envelope = sealExomemEmailPayload(input.kind, input.payload);
-  const { rows } = await tx`
-    /* exomem:enqueue-email */
-    INSERT INTO exomem_email_outbox (
-      kind, dedupe_key, recipient, recipient_time_zone, recipient_email_scheme, recipient_theme_choice, tenant_id,
-      payload_ciphertext, not_before, expires_at
-    ) VALUES (
-      ${input.kind},
-      ${input.dedupeKey},
-      ${input.recipient},
-      ${input.recipientTimeZone},
-      ${input.recipientEmailScheme},
-      ${input.recipientThemeChoice ?? null},
-      ${input.tenantId ?? null}::uuid,
-      ${envelope}::jsonb,
-      COALESCE(${input.notBefore?.toISOString() ?? null}::timestamptz, now()),
-      ${input.expiresAt?.toISOString() ?? null}::timestamptz
-    )
-    ON CONFLICT (dedupe_key) DO NOTHING
-    RETURNING id
-  `;
-  return rows.length === 1;
+): Promise<string | null> {
+  const [id] = await enqueueExomemEmails(tx, [input]);
+  return id ?? null;
 }
 
 type AnyDefinition = EmailDefinition<unknown, unknown>;
 
 type LeasedEmail = {
   id: string;
+  kind: string;
   recipient: string;
   timeZone: string | null;
   emailScheme: ExomemEmailScheme | null;
@@ -1153,7 +1507,9 @@ type LeasedEmail = {
 
 type ClaimResult =
   | { outcome: "leased"; email: LeasedEmail }
-  | { outcome: "cancelled" | "failed" | "deferred" };
+  /** `errorCode` is the settle code of a row that was cancelled or failed without a send. */
+  | { outcome: "cancelled" | "failed"; kind: string; errorCode: string }
+  | { outcome: "deferred" };
 
 export type ExomemEmailDrainDependencies = {
   now: () => Date;
@@ -1192,34 +1548,70 @@ async function settleWithoutSending(
   `;
 }
 
-async function claimNextEmail(
+type OutboxRow = {
+  id: string;
+  kind: string;
+  recipient: string;
+  recipient_time_zone: string | null;
+  recipient_email_scheme: ExomemEmailScheme | null;
+  recipient_theme_choice: ExomemThemeChoice | null;
+  payload_ciphertext: SecretEnvelope | string;
+  expired: boolean;
+};
+
+/**
+ * The row the drain takes next, in three tiers: every other kind first, then
+ * anyone's flood of `claimedLast` kinds, then the `lowestPriority` bulk mail.
+ * Within a tier the order is the one the outbox always had, `not_before` then
+ * `created_at`. The ORDER BY is the columns of `exomem_email_outbox_claim_idx`,
+ * so the claim stops at the first ready row however many digests wait. A row
+ * under a live lease is not ready, so a row that a request is sending is not
+ * the drain's until its lease ends.
+ */
+async function selectNextRow(tx: ExomemSql): Promise<OutboxRow | undefined> {
+  const { rows } = await tx`
+    /* exomem:claim-email */
+    SELECT id, kind, recipient::text AS recipient, recipient_time_zone, recipient_email_scheme, recipient_theme_choice,
+           payload_ciphertext, (expires_at IS NOT NULL AND expires_at <= now()) AS expired
+    FROM exomem_email_outbox
+    WHERE (state = 'pending' AND not_before <= now())
+       OR (state = 'leased' AND lease_expires_at <= now())
+    ORDER BY send_tier, not_before, created_at
+    FOR UPDATE SKIP LOCKED
+    LIMIT 1
+  `;
+  return rows[0] as OutboxRow | undefined;
+}
+
+/**
+ * One named row, under the same readiness rule as `selectNextRow`. It is its
+ * own statement so the drain's query, which scans by readiness, keeps its plan.
+ */
+async function selectRowById(tx: ExomemSql, id: string): Promise<OutboxRow | undefined> {
+  const { rows } = await tx`
+    /* exomem:claim-email-by-id */
+    SELECT id, kind, recipient::text AS recipient, recipient_time_zone, recipient_email_scheme, recipient_theme_choice,
+           payload_ciphertext, (expires_at IS NOT NULL AND expires_at <= now()) AS expired
+    FROM exomem_email_outbox
+    WHERE id = ${id}::uuid
+      AND ((state = 'pending' AND not_before <= now())
+        OR (state = 'leased' AND lease_expires_at <= now()))
+    FOR UPDATE SKIP LOCKED
+  `;
+  return rows[0] as OutboxRow | undefined;
+}
+
+/**
+ * Claims one ready row, the next in line or the one named, under a lease. The
+ * kind re-checks its fact here, in the claim's transaction.
+ */
+async function claimEmail(
   leaseOwner: string,
-  decrypt: ExomemEmailDrainDependencies["decrypt"]
+  decrypt: ExomemEmailDrainDependencies["decrypt"],
+  emailId?: string
 ): Promise<ClaimResult | null> {
   return withExomemTransaction(async (tx) => {
-    const { rows } = await tx`
-      /* exomem:claim-email */
-      SELECT id, kind, recipient::text AS recipient, recipient_time_zone, recipient_email_scheme, recipient_theme_choice,
-             payload_ciphertext, (expires_at IS NOT NULL AND expires_at <= now()) AS expired
-      FROM exomem_email_outbox
-      WHERE (state = 'pending' AND not_before <= now())
-         OR (state = 'leased' AND lease_expires_at <= now())
-      ORDER BY kind = ANY(${CLAIMED_LAST_KINDS}::text[]), not_before, created_at
-      FOR UPDATE SKIP LOCKED
-      LIMIT 1
-    `;
-    const row = rows[0] as
-      | {
-          id: string;
-          kind: string;
-          recipient: string;
-          recipient_time_zone: string | null;
-          recipient_email_scheme: ExomemEmailScheme | null;
-          recipient_theme_choice: ExomemThemeChoice | null;
-          payload_ciphertext: SecretEnvelope | string;
-          expired: boolean;
-        }
-      | undefined;
+    const row = emailId === undefined ? await selectNextRow(tx) : await selectRowById(tx, emailId);
     if (!row) return null;
 
     const definition = (EXOMEM_EMAILS as unknown as Record<string, AnyDefinition | undefined>)[
@@ -1227,7 +1619,7 @@ async function claimNextEmail(
     ];
     if (!definition) {
       await settleWithoutSending(tx, row.id, "failed", "EMAIL_KIND_UNREGISTERED");
-      return { outcome: "failed" };
+      return { outcome: "failed", kind: row.kind, errorCode: "EMAIL_KIND_UNREGISTERED" };
     }
     let payload: unknown = null;
     try {
@@ -1244,25 +1636,28 @@ async function claimNextEmail(
     }
     if (payload === null) {
       await settleWithoutSending(tx, row.id, "failed", "EMAIL_PAYLOAD_INVALID");
-      return { outcome: "failed" };
+      return { outcome: "failed", kind: row.kind, errorCode: "EMAIL_PAYLOAD_INVALID" };
     }
 
     const context = await definition.stillHolds(tx, payload);
     if (context === null) {
       await settleWithoutSending(tx, row.id, "cancelled", "EMAIL_PRECONDITION_GONE");
-      return { outcome: "cancelled" };
+      return { outcome: "cancelled", kind: row.kind, errorCode: "EMAIL_PRECONDITION_GONE" };
     }
     if (row.expired) {
       await settleWithoutSending(tx, row.id, "failed", "EMAIL_EXPIRED");
       await definition.afterFailed?.(tx, payload, "EMAIL_EXPIRED");
-      return { outcome: "failed" };
+      return { outcome: "failed", kind: row.kind, errorCode: "EMAIL_EXPIRED" };
     }
     if (context instanceof NotYet) {
+      // A deferral is a planned wait, so due_at moves with not_before and it is not queue time.
+      // A provider-outage retry is queue time: its update leaves due_at alone.
       await tx`
         /* exomem:defer-email */
         UPDATE exomem_email_outbox
         SET state = 'pending',
             not_before = ${context.until.toISOString()}::timestamptz,
+            due_at = ${context.until.toISOString()}::timestamptz,
             lease_owner = NULL,
             lease_expires_at = NULL,
             updated_at = now()
@@ -1297,6 +1692,7 @@ async function claimNextEmail(
       outcome: "leased",
       email: {
         id: row.id,
+        kind: row.kind,
         recipient: to.email,
         timeZone: to.timeZone,
         emailScheme: to.emailScheme,
@@ -1309,7 +1705,14 @@ async function claimNextEmail(
   });
 }
 
-async function markEmailSent(email: LeasedEmail, leaseOwner: string): Promise<boolean> {
+/** What a recorded provider acceptance cost: its send attempts, and milliseconds from first due to accepted. */
+type EmailAccepted = { attempts: number; queueMs: number };
+
+async function markEmailSent(
+  email: LeasedEmail,
+  leaseOwner: string,
+  providerMessageId: string | null
+): Promise<EmailAccepted | null> {
   return withExomemTransaction(async (tx) => {
     const { rows } = await tx`
       /* exomem:mark-email-sent */
@@ -1319,14 +1722,16 @@ async function markEmailSent(email: LeasedEmail, leaseOwner: string): Promise<bo
           lease_owner = NULL,
           lease_expires_at = NULL,
           last_error_code = NULL,
+          provider_message_id = ${providerMessageId},
           sent_at = now(),
           updated_at = now()
       WHERE id = ${email.id}::uuid AND state = 'leased' AND lease_owner = ${leaseOwner}::uuid
-      RETURNING id
+      RETURNING attempts,
+                GREATEST(0, floor(extract(epoch FROM (now() - COALESCE(due_at, created_at))) * 1000))::bigint AS queue_ms
     `;
-    if (rows.length !== 1) return false;
+    if (rows.length !== 1) return null;
     await email.definition.afterSent?.(tx, email.payload);
-    return true;
+    return { attempts: Number(rows[0]!.attempts), queueMs: Number(rows[0]!.queue_ms) };
   });
 }
 
@@ -1435,8 +1840,14 @@ function providerRefusedRequest(status: number | undefined): boolean {
 
 export type ExomemEmailDrainResult = {
   recipientsCleared: number;
+  /** Provider events deleted for being more than 30 days old; `null` when that pass failed. */
+  providerEventsPruned: number | null;
   /** Emails 03 queued this tick; `null` when that pass failed. */
   readyEnqueued: number | null;
+  /** Service notice emails queued this tick; `null` when that pass failed. */
+  serviceNoticeEnqueued: number | null;
+  /** Monthly digest emails queued this tick; `null` when that pass failed. */
+  whatsNewDigestEnqueued: number | null;
   claimed: number;
   sent: number;
   retryScheduled: number;
@@ -1446,6 +1857,121 @@ export type ExomemEmailDrainResult = {
   deferred: number;
   lost: number;
 };
+
+/** What became of one claimed row. `retry` leaves it pending, with its next attempt time. */
+export type ExomemEmailDelivery =
+  | "sent"
+  | "retry"
+  | "failed"
+  | "cancelled"
+  | "deferred"
+  /** The lease ran out before the send was recorded: the row is the drain's again. */
+  | "lost";
+
+/** Logs, content-free, what became of one claimed row; the drain and a request's dispatch both end here. */
+function reportEmailSettled(
+  kind: string,
+  settled: "accepted" | "retry" | "failed" | "cancelled",
+  detail: { errorCode?: string; accepted?: EmailAccepted; requestId?: string }
+): void {
+  const base = { emailKind: kind, requestId: detail.requestId };
+  if (settled === "accepted") {
+    emitOperationalEvent(
+      buildOperationalEvent({
+        event: "access.email.accepted",
+        outcome: "succeeded",
+        ...base,
+        ...detail.accepted,
+      })
+    );
+  } else if (settled === "cancelled") {
+    emitOperationalEvent(
+      buildOperationalEvent({
+        event: "access.email.cancelled",
+        outcome: "denied",
+        errorCode: detail.errorCode,
+        ...base,
+      })
+    );
+  } else {
+    emitOperationalEvent(
+      buildOperationalEvent({
+        event: "access.email.delivery_failed",
+        outcome: settled === "retry" ? "pending" : "failed",
+        errorCode: detail.errorCode,
+        ...base,
+      })
+    );
+  }
+}
+
+/**
+ * Renders, sends and settles one claim. The drain and `dispatchExomemEmail`
+ * both end here, so a row has one send path, whoever claimed it.
+ */
+async function deliverClaim(
+  claim: ClaimResult,
+  leaseOwner: string,
+  deps: ExomemEmailDrainDependencies,
+  publicBaseUrl: string,
+  requestId?: string
+): Promise<ExomemEmailDelivery> {
+  if (claim.outcome === "deferred") return claim.outcome;
+  if (claim.outcome !== "leased") {
+    reportEmailSettled(claim.kind, claim.outcome, { errorCode: claim.errorCode, requestId });
+    return claim.outcome;
+  }
+  const email = claim.email;
+  // A release that kept the row for a retry is `retry`; one that ended it is `failed`; a lost lease logs nothing.
+  const released = async (errorCode: string, terminal: boolean): Promise<ExomemEmailDelivery> => {
+    const state = await releaseEmail(email, leaseOwner, errorCode, terminal);
+    if (state !== "lost") reportEmailSettled(email.kind, state, { errorCode, requestId });
+    return state;
+  };
+  let rendered: RenderedOutboxEmail;
+  try {
+    rendered = await email.definition.render({
+      payload: email.payload,
+      context: email.context,
+      timeZone: email.timeZone,
+      emailScheme: email.emailScheme,
+      themeChoice: email.themeChoice,
+      now: deps.now(),
+      publicBaseUrl,
+    });
+  } catch {
+    return released("EMAIL_RENDER_FAILED", true);
+  }
+  let answer: SendTransactionalEmailResult | null = null;
+  try {
+    answer = await deps.sendEmail({
+      to: email.recipient,
+      ...EXOMEM_SENDER,
+      // "Evermatter", or "<name> via Evermatter" when a person sent it; the address stays.
+      senderName: rendered.senderName,
+      subject: rendered.subject,
+      htmlContent: rendered.htmlContent,
+      textContent: rendered.textContent,
+      headers: rendered.headers,
+    });
+  } catch {
+    answer = null;
+  }
+  if (answer?.success) {
+    const accepted = await markEmailSent(
+      email,
+      leaseOwner,
+      normalizeProviderMessageId(answer.messageId)
+    );
+    if (!accepted) return "lost";
+    reportEmailSettled(email.kind, "accepted", { accepted, requestId });
+    return "sent";
+  }
+  const refused = providerRefusedRequest(answer?.status);
+  const finalRefusal =
+    refused && email.definition.failsWhenRefused === true && !email.definition.afterFailed;
+  return released(refused ? "EMAIL_REFUSED" : "EMAIL_DELIVERY_UNAVAILABLE", finalRefusal);
+}
 
 /** One bounded pass over ready emails, at most 20 per tick. */
 export async function drainExomemEmailOutbox(
@@ -1463,12 +1989,33 @@ export async function drainExomemEmailOutbox(
   const publicBaseUrl = parseExomemPublicBaseUrl(deps.publicBaseUrl);
   const result: ExomemEmailDrainResult = {
     recipientsCleared: await clearSettledEmailRecipients(),
+    // Housekeeping: its failure must not hold back queued mail either.
+    providerEventsPruned: await pruneProviderEvents().catch(() => {
+      console.error("exomem: provider event prune failed");
+      return null;
+    }),
     // Before the drain, so a cell that became ready since the last tick is
     // announced in this one. Its failure must not hold back queued mail.
     readyEnqueued: await enqueueReadyEmails().then(
       (ready) => ready.enqueued,
       () => {
         console.error("exomem: ready email pass failed");
+        return null;
+      }
+    ),
+    // Same place and same rule as the ready pass above.
+    serviceNoticeEnqueued: await fanOutServiceNoticeEmails().then(
+      (queued) => queued.enqueued,
+      () => {
+        console.error("exomem: service notice pass failed");
+        return null;
+      }
+    ),
+    // Same place and same rule: the digest's pass, a bounded page of owners a tick.
+    whatsNewDigestEnqueued: await fanOutWhatsNewDigestEmails().then(
+      (queued) => queued.enqueued,
+      () => {
+        console.error("exomem: what's new digest pass failed");
         return null;
       }
     ),
@@ -1482,59 +2029,67 @@ export async function drainExomemEmailOutbox(
   };
 
   while (result.claimed < maxMessages && Date.now() - started < timeBudgetMs) {
-    const claim = await claimNextEmail(leaseOwner, deps.decrypt);
+    const claim = await claimEmail(leaseOwner, deps.decrypt);
     if (!claim) break;
     result.claimed += 1;
-    if (claim.outcome !== "leased") {
-      result[claim.outcome] += 1;
-      continue;
-    }
-    const email = claim.email;
-    let rendered: RenderedExomemAccessEmail;
-    try {
-      rendered = await email.definition.render({
-        payload: email.payload,
-        context: email.context,
-        timeZone: email.timeZone,
-        emailScheme: email.emailScheme,
-        themeChoice: email.themeChoice,
-        now: deps.now(),
-        publicBaseUrl,
-      });
-    } catch {
-      const state = await releaseEmail(email, leaseOwner, "EMAIL_RENDER_FAILED", true);
-      result[state === "retry" ? "retryScheduled" : state] += 1;
-      continue;
-    }
-    let answer: SendTransactionalEmailResult | null = null;
-    try {
-      answer = await deps.sendEmail({
-        to: email.recipient,
-        ...EXOMEM_SENDER,
-        // "Exomem", or "<name> via Exomem" when a person sent it; the address stays.
-        senderName: rendered.senderName,
-        subject: rendered.subject,
-        htmlContent: rendered.htmlContent,
-        textContent: rendered.textContent,
-      });
-    } catch {
-      answer = null;
-    }
-    if (answer?.success) {
-      if (await markEmailSent(email, leaseOwner)) result.sent += 1;
-      else result.lost += 1;
-      continue;
-    }
-    const refused = providerRefusedRequest(answer?.status);
-    const finalRefusal =
-      refused && email.definition.failsWhenRefused === true && !email.definition.afterFailed;
-    const state = await releaseEmail(
-      email,
-      leaseOwner,
-      refused ? "EMAIL_REFUSED" : "EMAIL_DELIVERY_UNAVAILABLE",
-      finalRefusal
-    );
-    result[state === "retry" ? "retryScheduled" : state] += 1;
+    const delivery = await deliverClaim(claim, leaseOwner, deps, publicBaseUrl);
+    result[delivery === "retry" ? "retryScheduled" : delivery] += 1;
   }
   return result;
+}
+
+/**
+ * Sends one queued row now, under the drain's own claim, lease, re-check,
+ * render, send and retry code. `null` means the row was not ready to take: it
+ * is already sent or settled, not yet due, or leased by another worker. A
+ * failed send leaves the row pending with its retry time for the drain.
+ */
+export async function dispatchExomemEmail(
+  emailId: string,
+  dependencies?: Partial<ExomemEmailDrainDependencies>,
+  requestId?: string
+): Promise<ExomemEmailDelivery | null> {
+  const deps = { ...defaults(), ...dependencies };
+  const publicBaseUrl = parseExomemPublicBaseUrl(deps.publicBaseUrl);
+  const leaseOwner = deps.newLeaseOwner();
+  const claim = await claimEmail(leaseOwner, deps.decrypt, emailId);
+  return claim ? deliverClaim(claim, leaseOwner, deps, publicBaseUrl, requestId) : null;
+}
+
+/**
+ * Sends the rows a request just queued, once the transaction that wrote them
+ * has committed, so a person who asked for an email has it in seconds. Pass
+ * only rows that are due now. It never throws: the row is durable before this
+ * runs, and the delivery job sends any row this one fails to send, so a failure
+ * here is logged and costs one minute. The work runs after the response when
+ * the caller is a request, and at once otherwise (a script or a test).
+ */
+export async function dispatchQueuedEmailsSoon(
+  emailIds: readonly string[],
+  options: { requestId?: string } = {},
+  dependencies?: Partial<ExomemEmailDrainDependencies>
+): Promise<void> {
+  if (emailIds.length === 0) return;
+  const dispatchOne = async (emailId: string): Promise<void> => {
+    try {
+      await dispatchExomemEmail(emailId, dependencies, options.requestId);
+    } catch {
+      emitOperationalEvent(
+        buildOperationalEvent({
+          event: "access.email.delivery_failed",
+          outcome: "failed",
+          errorCode: "INTERNAL_ERROR",
+          requestId: options.requestId,
+        })
+      );
+    }
+  };
+  const work = async (): Promise<void> => {
+    await Promise.all(emailIds.map(dispatchOne));
+  };
+  try {
+    after(work);
+  } catch {
+    await work();
+  }
 }

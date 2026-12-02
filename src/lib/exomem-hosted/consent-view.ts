@@ -7,7 +7,7 @@
 import { loadOwnerBillingAccount } from "./billing-account";
 import type { OAuthClientDisplayNameSource } from "./client-platforms";
 import type { EnvironmentSource } from "./cloud-config";
-import { loadExomemCloudResource } from "./cloud-config";
+import { isAcceptedCloudResource, loadExomemCloudResource } from "./cloud-config";
 import { getOwnerCloudStatus } from "./cloud-status";
 import { consentStep, type ConsentStep } from "./consent-state";
 import { executeExomemSql, findExomemSessionByDigest } from "./db";
@@ -33,6 +33,13 @@ export type ConsentApp = {
   loopback: boolean;
   /** The host this request's authorization code would be sent to. */
   redirectHost: string;
+  /**
+   * For a CIMD client on an unlisted host (no known platform), the verified
+   * host its client document was fetched from (the client_id URL's host): the
+   * only vouch the client has. Null for every other client, including
+   * allowlisted CIMD hosts, whose platform already names what Exomem verified.
+   */
+  vouchedHost: string | null;
 };
 
 export type ConsentView =
@@ -99,6 +106,8 @@ export async function loadConsentView(
     platform: client.platform,
     loopback,
     redirectHost: redirectHost(continuation.redirectUri),
+    vouchedHost:
+      client.admissionMode === "cimd" && client.platform === null ? client.cimdHost : null,
   };
   // Without its form nonce this page cannot answer the request, but it still knows
   // which app to start again from.
@@ -119,10 +128,13 @@ export async function loadConsentView(
 
 /**
  * Whether the consent page offers the app reviewer's sign-in: only while reviewer
- * access is switched on, and only for a request to Exomem Cloud's own resource.
+ * access is switched on, and only for a request to one of Exomem Cloud's own resources.
  */
 export function reviewerSignInOffered(resource: string, env: EnvironmentSource): boolean {
-  return marketplaceReviewerAccessEnabled(env) && resource === loadExomemCloudResource(env).mcpUrl;
+  return (
+    marketplaceReviewerAccessEnabled(env) &&
+    isAcceptedCloudResource(loadExomemCloudResource(env), resource)
+  );
 }
 
 // Whether the visitor has an Exomem, and in what state, decides what this page

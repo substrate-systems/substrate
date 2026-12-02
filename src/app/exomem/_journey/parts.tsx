@@ -10,18 +10,50 @@ import {
   involvementLevel,
   type InvolvementLevelKey,
 } from "@/components/exomem/involvement-levels";
-import { breakCopy, claimCopy, consentCopy, joinedCopy, sentCopy, signedInCopy } from "./copy";
+import {
+  breakCopy,
+  claimCopy,
+  consentCopy,
+  joinedCopy,
+  sentCopy,
+  signedInCopy,
+  vouchedCopy,
+} from "./copy";
 import phone from "@/components/exomem/phone.module.css";
 import styles from "./journey.module.css";
 
-export function StepHeading({ title, lede }: { title: string; lede: ReactNode }) {
+export function StepHeading({ title, lede }: { title: string; lede?: ReactNode }) {
   return (
     <div className={styles.heading}>
       <h1 className={styles.title} tabIndex={-1}>
         <Swap k={title}>{title}</Swap>
       </h1>
-      <p className={styles.lede}>{lede}</p>
+      {lede === undefined ? null : <p className={styles.lede}>{lede}</p>}
     </div>
+  );
+}
+
+/**
+ * A quiet text link under a step's controls. `newTab` keeps the step open: a step that holds
+ * something in memory only (the invitation's token) must not be left for the link.
+ */
+export function StepLink({
+  href,
+  newTab = false,
+  children,
+}: {
+  href: string;
+  newTab?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <a
+      className={`${styles.stepLink} ${phone.hitArea}`}
+      href={href}
+      {...(newTab ? { target: "_blank", rel: "noopener noreferrer" } : {})}
+    >
+      {children}
+    </a>
   );
 }
 
@@ -341,10 +373,13 @@ export function ScopesCard({
   scopes,
   readOnly,
   claimedName,
+  vouchedHost,
 }: {
   scopes: string[];
   readOnly: boolean;
   claimedName?: string | null;
+  /** A CIMD client's verified host: what Exomem actually vouched for. */
+  vouchedHost?: string | null;
 }) {
   const read = scopes.includes("exomem.read");
   const write = scopes.includes("exomem.write");
@@ -360,6 +395,12 @@ export function ScopesCard({
           <>
             <br />
             <span>{claimCopy(claimedName)}</span>
+          </>
+        ) : null}
+        {vouchedHost ? (
+          <>
+            <br />
+            <span>{vouchedCopy(vouchedHost)}</span>
           </>
         ) : null}
       </li>

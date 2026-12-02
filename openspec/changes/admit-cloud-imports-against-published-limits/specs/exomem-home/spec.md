@@ -77,31 +77,16 @@ When creation or prepare-upload returns `IMPORT_TOO_MANY_FILES`, `IMPORT_STORAGE
 - **THEN** Home shows the reason with the limit and the requested count
 - **AND** it offers to choose a smaller folder
 
-### Requirement: Home shows the files an import staged and the files filed from them
+### Requirement: Home shows the bytes an import staged
 
-Home SHALL show an import's staged files and bytes from the counts that the import Job reported to C5. It SHALL say so when an import has no recorded counts, and it SHALL NOT show the declared counts in their place. Home SHALL read the adopted count from the scoped Adoption Studio status through the existing owner channel. The status SHALL count distinct original paths with successful filing outcomes beneath the import's staged folder, across all runs. Repeated and overlapping runs SHALL count an original once. Home SHALL NOT sum per-run totals. When the status is unavailable, incomplete or lacks `adopted_files`, Home SHALL show the adopted count as unknown, never as zero.
+Home SHALL show the bytes that an import staged from the count that the import Job reported to C5. When an import has no recorded count, Home SHALL say that the staged size is not recorded, and it SHALL NOT show the declared size in its place. The filed counts come from the cell's filing view, which this change does not alter.
 
 #### Scenario: An import has staged its files
 
-- **WHEN** an adopt import reaches `done` with recorded staged counts
-- **THEN** Home shows the staged files and bytes from the Job's report
+- **WHEN** an adopt import reaches `done` with a recorded staged count
+- **THEN** Home shows the staged bytes from the Job's report
 
-#### Scenario: An older import has no recorded counts
+#### Scenario: An older import has no recorded count
 
 - **WHEN** an import finished before the counts existed
-- **THEN** Home says the staged counts are not recorded and shows no declared count as staged
-
-#### Scenario: Some staged files are filed
-
-- **WHEN** the scoped status reports complete adopted counts for the staged folder
-- **THEN** Home shows its distinct-original count
-
-#### Scenario: The same original appears in several runs
-
-- **WHEN** repeated or overlapping runs successfully file the same staged original
-- **THEN** the adopted count includes that original once
-
-#### Scenario: Adoption Studio cannot be read
-
-- **WHEN** the status call fails, is incomplete, or carries no `adopted_files`
-- **THEN** Home shows the adopted count as unknown
+- **THEN** Home says the staged size is not recorded and shows no declared size as staged

@@ -1,0 +1,315 @@
+Groups 1 to 6 are one implementation PR. Group 7 is the live rollout, and every
+step in it is the operator's. The change ships two migrations, which take the
+next free numbers: 0100 and 0101 at the time of writing. The first holds
+`schema_releases` and the guards. The second holds the log, the ticket table,
+the recording triggers and the records for existing rows (D5). `design.md`
+names each decision as D1 to D12.
+
+## 1. Schema release pipeline (D9, D10)
+
+- [ ] 1.1 In the first migration, set a lock timeout of five seconds for the
+  transaction, then take D5's locks in D5's order with one `LOCK TABLE`
+  statement. Create `schema_releases` (commit, status, release time) with a
+  guard that refuses every write unless the schema owner runs it. Revoke every
+  right on it in the same transaction. In `scripts/exomem-cloud-grants.sql`,
+  give the web app's role select on it and nothing else. Verify: as the web
+  app's role, a select succeeds. An insert, update, delete and truncate are
+  refused, also when the role holds those rights on the table.
+- [ ] 1.2 In `scripts/migrate.ts`, accept a commit and a list of superseded
+  commits, each as a full 40-character hash. With a commit, record its schema
+  release after the grants script succeeds, and record each listed commit as
+  superseded. Record with an insert that leaves an existing row unchanged. Add
+  a mode that only records commits as superseded. Verify on a disposable
+  PostgreSQL: a successful run with a commit records the release. A failed
+  migration, a failed grants script, a dry run and a run with no commit record
+  none. A commit that already has a row keeps its status. A malformed commit
+  fails before the runner connects.
+- [ ] 1.3 Add the migration workflow under `.github/workflows/`. It starts on a
+  push to `main` and by hand, in the protected environment, with a dry-run
+  input. It has a concurrency group that never cancels a running job, and a
+  dry run stays outside that group. It has the tip-of-`main` check. It lists
+  the superseded commits from the checkout's history. Only the migrate step
+  receives the secret. Dependencies install with `npm ci --ignore-scripts`.
+  Every action is pinned to a commit. Add a test that reads the workflow
+  files: only this workflow names the protected environment, and it starts on
+  no other event. Verify: in a scratch clone, the tip check passes at the tip
+  and stops one commit behind it. After an install without scripts, a dry run
+  of `scripts/migrate.ts` succeeds. The test fails when a second workflow
+  names the environment. The reviewer reads the three hardening properties in
+  the diff.
+- [ ] 1.4 Replace `scripts/vercel-maybe-migrate.ts` with a script that reads
+  the build's schema release, and point `vercel-build` at it. Keep the
+  control-plane key check. Verify: the script continues on `released`, fails
+  at once on `superseded`, and fails after its bounded wait when no row
+  appears. It keeps waiting when the table is missing or the select is
+  refused. It logs that a newer release exists when one does. It fails a
+  production build that carries no commit. It does nothing outside production,
+  and logs a skip under `SKIP_SCHEMA_RELEASE_WAIT`.
+
+## 2. Identity lock (D2, D3, D4)
+
+- [ ] 2.1 In the first migration, add the guard function and the triggers of
+  D2. Fixed and one-way columns get an `AFTER UPDATE` row trigger with a `WHEN`
+  clause. Deletes get an `AFTER DELETE` row trigger and a `BEFORE TRUNCATE`
+  trigger. Build the guard function by D2's rules and revoke its execute right
+  from `PUBLIC`. Change no rule of the three guards that exist today. Verify:
+  tasks 5.1 and 5.2.
+- [ ] 2.2 In `scripts/exomem-cloud-grants.sql`, add the lock's section after the
+  schema-wide grant. It revokes update and delete on the D2 tables from the
+  web app's role. It then grants the D2 rights, each guarded on its table and
+  column existing. It revokes the trigger right on every table in the schema
+  from `PUBLIC` and from every role that is not the table's owner. Update the
+  script's header, which names the exceptions to the schema-wide grant.
+  Verify: task 5.6.
+- [ ] 2.3 In `cloud-grants-postgres.integration.test.ts`, change the assertion
+  that the web app's role holds every right on every non-Cloud table. It now
+  names the tables this change takes out. Verify: the suite passes, and the
+  assertion fails if the lock's section is removed from the grants script.
+- [ ] 2.4 Move each fixture step that changes a fixed column or deletes an
+  identity row as the web app's role to the role that owns the schema. Change
+  no assertion. Verify: every existing PostgreSQL suite passes with the guards
+  in place.
+- [ ] 2.5 In the first migration, pin `search_path` on each function of D2's
+  "The create right": the schema owner's trigger and `SECURITY DEFINER`
+  functions in the schema, and each SQL or PL/pgSQL function in the schema
+  that a constraint, a column default or an index calls; only functions that
+  the schema owner owns and that belong to no extension. Read the set from the
+  catalog. Give a function
+  that qualifies every name `pg_catalog, pg_temp`. Give every other one
+  `pg_catalog`, then those schemas of `current_schemas(false)` that the schema
+  owner, the bootstrap superuser or `pg_database_owner` owns, then `pg_temp`.
+  Every function of this change pins its path at creation. Verify: task 5.6,
+  and every existing PostgreSQL suite passes with the pins in place.
+
+## 3. Issuance log (D5, D6, D12)
+
+- [ ] 3.1 In the second migration, set a lock timeout of five seconds for the
+  transaction, then take D5's locks in D5's order with one `LOCK TABLE`
+  statement. Create `exomem_cloud_issuance_log` with its kind constraint, its
+  three indexes and its guard. Add the recording function and revoke its
+  execute right from `PUBLIC`. Add one
+  `AFTER INSERT` trigger on each of the five credential tables. Revoke every
+  right on the log in the same transaction. After the triggers exist, in the
+  same transaction, write one backfilled record for each credential row that
+  already exists. Verify: tasks 5.3 and 5.4.
+- [ ] 3.2 Add the prune function with its batch of 10,000 records and its
+  90-day constant. Revoke its execute right from `PUBLIC` and give it to the
+  web app's role. Call it from the reconcile job beside the OAuth maintenance,
+  and report the deleted count. Verify: a record inside its retention survives
+  any number of calls, a record past it is deleted, and a service credential's
+  record is never deleted.
+- [ ] 3.3 In `scripts/exomem-cloud-grants.sql`, revoke every right on the log
+  from the web app's, the gateway's and the controller's roles on every run.
+  Revoke execute on the guard, recording and prune functions from `PUBLIC`,
+  and grant execute on the prune function to the web app's role. When the
+  audit role exists, grant it select on the log and on the columns that the
+  D12 checks compare. Verify: task 5.6.
+
+## 4. Download ticket rows (D8)
+
+- [ ] 4.1 In the second migration, create `exomem_cloud_download_tickets` with
+  its unique key, its expiry index, its update guard and its recording
+  trigger. In the grants script, give the web app's role select, insert and
+  delete, and the gateway's role select. Verify: as the web app's role, an
+  update of a ticket row is refused, also after a grant of update on the
+  table.
+- [ ] 4.2 In the download handler, store the ticket's row before the redirect
+  answer, with `ON CONFLICT DO NOTHING`. In the scheduled maintenance, delete
+  a bounded batch of expired ticket rows. Verify: a download request leaves
+  one row and one issuance record, a second ticket with the same token family,
+  path and expiry adds neither, and a maintenance run removes an expired row.
+- [ ] 4.3 In the gateway, require the matching unexpired row inside the
+  statement that resolves the ticket's login. Verify: task 5.7.
+
+## 5. Proof on a disposable PostgreSQL, as the real roles
+
+Each test connects as the role it names, with that role's own login. Each
+attack asserts that the statement is refused and that the row is unchanged.
+
+Two rights states recur. The narrow state is what the new grants script gives.
+The wide state is select, insert, update, delete and truncate on every table in
+the schema, the log included. An earlier grants script gives the wide state
+without truncate. Neither state holds the trigger right.
+
+- [ ] 5.1 Attacks as the web app's role, in both states. Re-point a grant's
+  tenant and user, by update and by a conflict action. Overwrite an access
+  token's digest and a refresh token's digest. Extend an expiry. Change a
+  reviewer reference. Clear a revocation time and a consumption time. Re-point
+  a service credential's tenant and overwrite its digest. Change a tenant's
+  owner and a client's identifier. Delete and truncate grants, clients,
+  tenants, users, service credentials and reviewer credentials. Truncate a
+  table that one of them references, with `CASCADE`. Create a trigger on a
+  guarded table. Then create temporary tables that carry the names of the
+  guarded tables, the log and the grant table, and run the list again.
+- [ ] 5.2 The guards alone, with help that only the schema owner can give.
+  The schema owner adds a `BEFORE` trigger that changes a grant's tenant: an
+  update by the web app's role that names only `updated_at` is refused. The
+  schema owner disables the delete guard on reviewer credentials. In the wide
+  state, the web app's role still cannot delete a reviewer credential that a
+  grant names: the grant's guard refuses the foreign-key action. As the schema
+  owner, each change of task 5.1 succeeds on a row that is no candidate's, and
+  the three existing guards still refuse theirs. A foreign-key action succeeds
+  when the web app's role deletes a transaction that a grant names, and a
+  token family that has tokens. A statement that keeps a revocation time that
+  is already set succeeds. `EXPLAIN ANALYZE` of the Home mint's grant upsert
+  lists no trigger of this change.
+- [ ] 5.3 Every insert path writes its records, through the real functions. A
+  code exchange writes three. A refresh rotation writes two. A Home sign-in
+  writes one for a new token family, and each Home mint writes one. A service
+  credential and a download ticket write one each. A rolled-back transaction
+  leaves none. A deleted and re-inserted token row has two. With temporary
+  tables that carry the names of the log and the grant table, a token insert
+  still records in the real log.
+- [ ] 5.4 The log resists the web app's, the gateway's and the controller's
+  roles, in both states of group 5. Insert, update, delete and truncate on the
+  log are refused. Dropping or disabling a recording trigger, creating a
+  trigger on the log, replacing the recording function and setting
+  `session_replication_role` are refused. Each of those roles, and the audit
+  role, creates a temporary table and a trigger on it that runs the recording
+  function. The trigger is refused and the log gains no record. After the
+  schema owner renames the log table, a token insert fails and leaves no row.
+  A migration run over existing credential rows writes one backfilled record
+  for each.
+- [ ] 5.5 Every legitimate flow runs as the web app's role, on the rights of the
+  new grants script: authorization and consent, invite admission, code
+  exchange, refresh rotation, token revocation by the client, by the owner and
+  by the operator, account revocation, reviewer credential issue and reviewer
+  lineage revocation, the owner's app context, the Home sign-in, mint and
+  stale-grant retirement, the maintenance prune, client registration, refresh,
+  enabling and retirement, tenant admission and re-admission, account deletion
+  and scrub, email change, service credential issue and revoke, and a ticket
+  download. The PR changes no existing statement of these flows. The same run
+  therefore covers the release that serves during a deploy. The reviewer
+  checks that against the diff.
+- [ ] 5.6 Rights are exact. After the grants script, the web app's rights on
+  the D2 tables equal the D2 table. Every column of a column-locked table is
+  either changeable or in a guard's list, never both and never neither. A
+  second run changes nothing. The gateway's and the controller's rights on
+  those tables do not change. A column added after the grants script ran is
+  not updatable by the web app's role. The audit role holds select on the log
+  and on the compared columns, and nothing else. No role but the owner holds
+  the trigger right on any table in the schema, also after a hand-typed grant
+  and a second run. The schema's functions that run with their owner's rights
+  are exactly the health proof, the recording function and the prune function.
+  `PUBLIC` holds execute on none of them, nor on the guard function. Only the
+  web app's role holds execute on the prune function. Each function in the set
+  of task 2.5, read from the catalog, pins a `search_path` that starts with
+  `pg_catalog` and ends with `pg_temp`, and names only schemas that the schema
+  owner, the bootstrap superuser or `pg_database_owner` owns.
+- [ ] 5.7 The gateway refuses a correctly signed ticket that has no row, and
+  serves one that has its row. It refuses one whose path, token family or
+  expiry differs from the stored row. A download request runs as many database
+  statements as it did before this change.
+- [ ] 5.8 Cost at the load target (D7). Generate data for 10,000 tenants and a
+  log of 10 million records. With `pgbench`, run the Home mint transaction's
+  statements with and without this change's triggers: five runs each, same
+  machine, same data. Report the median and the 95th percentile of both arms,
+  the write-ahead-log bytes for each mint, and the measured size of a record.
+  Report `EXPLAIN (ANALYZE, BUFFERS)` of one prune call and of each D12 read.
+  Pass: the median rises by less than one millisecond, the prune reads only
+  what it deletes, and no D12 read scans the whole log. Put the outputs in the
+  PR.
+- [ ] 5.9 Add the new suites to the PostgreSQL integration list in
+  `.github/workflows/test.yml`. Verify: CI runs them.
+
+## 6. Documentation
+
+- [ ] 6.1 `docs/runbooks/production-keys-and-storage.md`: replace the
+  build-time migration section. Describe the migration job, the manual run
+  with the operator's own copy of the credential and a named commit, and
+  `SKIP_SCHEMA_RELEASE_WAIT`. Say that a migration that meets its lock timeout
+  or a deadlock fails the job, and that the operator starts the job again. Remove
+  `SKIP_VERCEL_MIGRATE` and the procedure that pulls production variables to a
+  local file.
+- [ ] 6.2 `docs/runbooks/exomem-cloud-operations.md`: what the lock refuses,
+  and each emergency statement with what it suspends. The issuance log: the
+  D12 checks as the audit role, with the hour that each run reads again, a
+  size check, and the statement that disables recording. The three catalog
+  checks of D12: the trigger right, the web app's role memberships, create
+  rights held by a role other than a superuser, the schema owner or
+  `pg_database_owner`, and schemas that another role owns. Ticket
+  rows. The deploy order and the rollback order of D8.
+- [ ] 6.3 `docs/runbooks/vercel-deployments.md` and the README's migration
+  section: the production build reads its schema release and never migrates.
+  Say beside promotion, rollback and uploaded deployments that none of them
+  checks the schema release.
+
+## 7. Live rollout (operator steps)
+
+Every step here changes or reads production. The operator runs it, or approves
+that one step for an agent to run. No step runs because an earlier one was
+approved. Evidence that holds a host name, an account identifier or a figure
+read from production stays out of this repository: tick a step with its outcome
+and its date.
+
+- [ ] 7.1 Before the merge, create the protected environment, restrict it to
+  `main`, and add the schema-owner connection string as its secret. Evidence:
+  the environment's settings show the branch rule and list the secret by name.
+- [ ] 7.2 Before the merge, confirm that the job's runner can reach the
+  migration address. If it cannot, see Open Question 2 in `design.md`. Put a
+  self-hosted runner in a runner group that only this workflow may use.
+  Evidence: the firewall rule, or one successful connection from that runner
+  class.
+- [ ] 7.3 Before the merge, read three settings. D9 says what each one
+  prevents. The ruleset on `main` names no bypass actor, so no unchecked
+  commit reaches the job. Administrators cannot bypass the protected
+  environment's rules, so the branch rule has no exception. No installed app
+  holds the administration right on the repository, so none can edit the
+  ruleset or the environment. Evidence: one line for each setting. Fix any
+  failure before step 7.5.
+- [ ] 7.4 Before the merge, read the database facts that the lock depends on.
+  The schema owner owns every table in the schema and every function in it
+  that belongs to no extension. No role other than a superuser, the schema
+  owner or `pg_database_owner` holds a create right on the database or on a
+  schema outside `pg_catalog` and `information_schema`, directly or through a
+  membership; this covers the web app's, the gateway's, the controller's and
+  the audit role. Every schema belongs to the schema owner, the bootstrap
+  superuser or `pg_database_owner`, and the database's owner is the schema
+  owner or the bootstrap superuser. A wrong firing stops the rollout at this
+  step until the operator reads the listed right; nothing changes in
+  production. The web app's
+  role is a member of no role. It holds no superuser, role-creation or
+  replication attribute, no create right on the database or on any schema,
+  and no right to set `session_replication_role`. No role but the owner holds
+  the trigger right on any table in the schema. Production runs the same
+  PostgreSQL major version as CI, so the foreign-key test of D2 holds there.
+  Read the count of live credential rows, which sets
+  how long the second migration blocks writes to the token and service
+  credential tables. Create the audit role. Evidence: the catalog queries'
+  outcome. Fix any failure before step 7.5.
+- [ ] 7.5 Approve the merge of the implementation PR. The merge applies the
+  migrations to production. The lock and the log are in force from that
+  moment, and the web app starts to store ticket rows. If a migration meets
+  its lock timeout or a deadlock, start the job again. Evidence: the job is green, the merge
+  commit has a schema release, and the production build read it and deployed.
+- [ ] 7.6 Read the log and run the flows once. Sign in, connect an app, wait
+  for one token refresh, open Home, download a file, disconnect the app, and
+  see one maintenance run succeed. Run the D12 checks as the audit role.
+  Evidence: the flows add records for the test account, and the checks list
+  nothing. Run no attack against production; task 5.1 is that proof.
+- [ ] 7.7 On the day of step 7.5, remove the schema-owner connection string and
+  `SKIP_VERCEL_MIGRATE` from every web deployment environment. Then rotate the
+  schema-owner credential and store the new value in the protected
+  environment. Until this step, a rebuild of an earlier commit applies the
+  earlier grants script. Evidence: a listing of variable names shows no
+  schema-owner variable, a dry run of the job is green, and a connection with
+  the old credential is refused.
+- [ ] 7.8 Read the host and the database name of each preview and development
+  database variable, without printing a secret. Replace and rotate any that
+  names the production database. Check that no web deployment environment
+  holds the cell token key or the artifact signing key. Evidence: one line for
+  each variable that says production or not production.
+- [ ] 7.9 Roll the gateway release that requires ticket rows, at least one day
+  after step 7.5. From then on, roll the gateway back before the web app goes
+  back past this change. Evidence: a download succeeds through the new
+  gateway.
+- [ ] 7.10 Send the evidence of steps 7.5 to 7.9, with the list "What the claim
+  does not cover", to the owner of the privacy page text. This change edits no
+  public claim.
+
+## 8. Archive order (D8)
+
+- [ ] 8.1 Archive this change only after `add-cloud-media-access` is archived.
+  That change defines the download ticket, and this one adds a requirement
+  beside its definition. Verify: the canonical gateway spec defines the
+  download ticket before this change's requirement joins it.

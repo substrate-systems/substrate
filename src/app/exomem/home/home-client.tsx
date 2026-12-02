@@ -6,26 +6,30 @@ import { Notice } from "@/components/exomem/Notice";
 import { StorageDialog } from "./home-storage";
 import { ImportDocuments } from "./home-import";
 import { AccountEmailChange } from "./account-email-change";
-import { csrfCookie } from "@/lib/exomem-hosted/hosted-browser";
+import { appPagePathHere, csrfCookie } from "@/lib/exomem-hosted/hosted-browser";
 import { HOME_YOUR_DATA_ANCHOR } from "@/lib/exomem/home-anchors";
 import { usePaddlePricePreview } from "@/lib/paddle";
 import { PENDING_TRANSACTION_KEY } from "@/components/PaddleTransactionOpener";
 import {
   billingDestination,
   disconnectApp,
+  dismissWhatsNew,
   type HomeAccount,
   type HomeActivity,
   type HomeApp,
   type HomeBilling,
   type HomeLevels,
+  type HomeWhatsNew,
   NOT_RELEASED,
   readAccount,
   readActivity,
   readApps,
   readLevels,
   readStatus,
+  readWhatsNew,
   requestDeletion,
   requestExportLink,
+  setAppContext,
   SignedOutError,
   signOut,
   startExport,
@@ -38,10 +42,12 @@ import { breakCopy, consentCopy, inviteCopy } from "../_journey/copy";
 import { PriceCard } from "../_journey/parts";
 import { ConnectedApps } from "./home-apps";
 import { PlanAndAccount, YourData } from "./home-account";
+import { MonthlyUpdateEmail } from "./home-monthly-update";
 import { HomeHeader, HomeWeb, StatusBlock } from "./home-chrome";
 import { DeleteDialog, type DeleteStep, SignedOutDialog } from "./home-dialogs";
 import type { Clock } from "./home-format";
 import { InvolvementLevels } from "./home-levels";
+import { WhatsNewDrawer, WhatsNewLine } from "./home-whats-new";
 import { createSingleFlight, type Lifecycle, nextStatusPollDelayMs } from "./home-state";
 import {
   type AccountRead,
@@ -53,12 +59,16 @@ import {
   exportView,
   firstNoteLine,
   homeMode,
+  appsServed,
   isLive,
   keepLiveRead,
   levelRefusalText,
   type LiveRead,
   lostRead,
+  appContextOptions,
+  appsByContext,
   levelsView,
+  whatsNewView,
   liveLine,
   notices,
   planView,
@@ -69,6 +79,7 @@ import {
 } from "./home-view";
 import styles from "./home.module.css";
 import { activityEventKey, createActivityObserver, type ActivityEvent } from "./home-activity";
+import { SourceOffer } from "@/components/exomem/SourceOffer";
 
 /** Home reads activity, and the status poll, this often while the tab is visible. */
 const REFRESH_MS = 30_000;
@@ -92,6 +103,7 @@ export default function HomeClient({
   channelOn,
   statusPageUrl,
   storageOffered = false,
+  accessLogOffered = false,
 }: {
   priceId: string | null;
   /** Whether Home offers an export: the export flag (design.md deviation (s)). */
@@ -101,9 +113,10 @@ export default function HomeClient({
    * Home asks neither and leaves both out (design.md deviation (u)).
    */
   channelOn: boolean;
-  /** "Status page ↗" on the trouble notice; null when none is configured. */
-  statusPageUrl: string | null;
+  /** "Status page ↗" on the trouble notice: always offered, `statusPageUrl()` supplies the address. */
+  statusPageUrl: string;
   storageOffered?: boolean;
+  accessLogOffered?: boolean;
   viewerOffered?: boolean;
 }) {
   const [status, setStatus] = useState<StatusRead | null>(null);
@@ -122,6 +135,13 @@ export default function HomeClient({
   const [activity, setActivity] = useState<HomeActivity | typeof NOT_RELEASED | null>(
     channelOn ? null : NOT_RELEASED
   );
+  const [whatsNew, setWhatsNew] = useState<HomeWhatsNew | typeof NOT_RELEASED | null>(
+    channelOn ? null : NOT_RELEASED
+  );
+  const [whatsNewBusy, setWhatsNewBusy] = useState(false);
+  const [whatsNewFailed, setWhatsNewFailed] = useState(false);
+  const [whatsNewOpen, setWhatsNewOpen] = useState(false);
+  const [whatsNewLeaving, setWhatsNewLeaving] = useState(false);
   // The browser's time when the activity arrived: ages are read on the cell's clock.
   const [activityAt, setActivityAt] = useState(0);
   const [activityPulse, setActivityPulse] = useState<ActivityEvent | null>(null);
@@ -150,7 +170,7 @@ export default function HomeClient({
   const signOutResult = useRef<Promise<boolean> | null>(null);
   const goToSignIn = useCallback(async () => {
     // Wait for logout: late unauthorized reads redirect only when that logout failed.
-    if (!(await signOutResult.current)) window.location.replace("/exomem/sign-in");
+    if (!(await signOutResult.current)) window.location.replace(appPagePathHere("/exomem/sign-in"));
   }, []);
   const [deleteStep, setDeleteStep] = useState<DeleteStep | null>(null);
   const [storageOpen, setStorageOpen] = useState(false);
@@ -168,7 +188,10 @@ export default function HomeClient({
   useEffect(() => {
     try {
       const returned = window.sessionStorage.getItem(PENDING_TRANSACTION_KEY);
-      if (returned) window.location.replace(`/exomem/setup?_ptxn=${encodeURIComponent(returned)}`);
+      if (returned)
+        window.location.replace(
+          appPagePathHere(`/exomem/setup?_ptxn=${encodeURIComponent(returned)}`)
+        );
     } catch {
       /* The URL return works when browser storage is unavailable. */
     }
@@ -270,6 +293,17 @@ export default function HomeClient({
     }
   }, [channelOn, goToSignIn]);
 
+  // Once per page load, not on the 30 s refresh: the releases do not change while Home is open.
+  const refreshWhatsNew = useCallback(async () => {
+    if (!channelOn) return;
+    try {
+      const next = await readWhatsNew();
+      if (mounted.current) setWhatsNew(next);
+    } catch (error) {
+      if (error instanceof SignedOutError) goToSignIn();
+    }
+  }, [channelOn, goToSignIn]);
+
   const refreshActivity = useCallback(async () => {
     if (!channelOn) return;
     try {
@@ -332,7 +366,7 @@ export default function HomeClient({
     if (!inHome || signedOut) return;
     async function load() {
       lastFullRead.current = Date.now();
-      await Promise.all([refreshApps(), refreshLevels(), refreshActivity()]);
+      await Promise.all([refreshApps(), refreshLevels(), refreshActivity(), refreshWhatsNew()]);
       if (mounted.current) setFirstFullRead(true);
     }
     void load();
@@ -361,11 +395,12 @@ export default function HomeClient({
     refreshApps,
     refreshLevels,
     refreshActivity,
+    refreshWhatsNew,
   ]);
 
   // A link to "Your data" arrives before Home draws that section, so the browser finds no target
-  // at load. Apps, levels and activity then push the section down, so scroll there once, after
-  // their first read, and never again.
+  // at load. Apps, levels, activity and the notes then push the section down, so scroll there
+  // once, after their first read, and never again.
   const anchorHandled = useRef(false);
   useEffect(() => {
     if (!inHome || !firstFullRead || anchorHandled.current) return;
@@ -403,7 +438,7 @@ export default function HomeClient({
 
   async function onBilling(kind: "portal" | "checkout", control: BillingControl) {
     if (kind === "checkout") {
-      window.location.assign("/exomem/setup");
+      window.location.assign(appPagePathHere("/exomem/setup"));
       return;
     }
     setBillingBusy(true);
@@ -431,6 +466,49 @@ export default function HomeClient({
     } catch (error) {
       if (error instanceof SignedOutError) goToSignIn();
       return false;
+    }
+  }
+
+  async function onContext(app: HomeApp, context: HomeApp["context"]): Promise<boolean> {
+    try {
+      const result = await setAppContext(app.id, context);
+      if (result !== "updated") return false;
+      setApps(
+        (current) =>
+          current?.map((entry) => (entry.id === app.id ? { ...entry, context } : entry)) ?? current
+      );
+      return true;
+    } catch (error) {
+      if (error instanceof SignedOutError) goToSignIn();
+      return false;
+    }
+  }
+
+  async function onWhatsNewDismiss(version: string) {
+    setWhatsNewBusy(true);
+    setWhatsNewFailed(false);
+    try {
+      if (await dismissWhatsNew(version)) {
+        // The drawer closes first and the line leaves once it has: the Collapse's
+        // --dur-swap (450 ms), or at once when the owner asked for reduced motion. Until
+        // then the line offers nothing to press.
+        setWhatsNewLeaving(true);
+        setWhatsNewOpen(false);
+        const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        window.setTimeout(
+          () => {
+            if (!mounted.current) return;
+            setWhatsNew({ state: "live", version, releases: [] });
+            setWhatsNewLeaving(false);
+          },
+          reduced ? 0 : 450
+        );
+      } else setWhatsNewFailed(true);
+    } catch (error) {
+      if (error instanceof SignedOutError) goToSignIn();
+      else setWhatsNewFailed(true);
+    } finally {
+      if (mounted.current) setWhatsNewBusy(false);
     }
   }
 
@@ -553,10 +631,14 @@ export default function HomeClient({
         step={deleteStep}
         linkMinutes={deleteMinutes}
         exportOffered={exportOffered}
+        accessLogOffered={accessLogOffered}
         onSend={() => void onSendDeletion()}
         onClose={() => setDeleteStep(null)}
       />
-      <SignedOutDialog open={signedOut} onDone={() => window.location.replace("/exomem")} />
+      <SignedOutDialog
+        open={signedOut}
+        onDone={() => window.location.replace(appPagePathHere("/exomem"))}
+      />
     </>
   );
   const message = pageMessage && (
@@ -626,7 +708,11 @@ export default function HomeClient({
     !disconnected.has(apps[pulseAppIndex].id)
       ? apps[pulseAppIndex]
       : null;
-  const status_ = statusCopy(variant, reviewer, facts, clock);
+  const shownLiveLine =
+    variant === "ended" || (activityReadFailed && lostAt === null)
+      ? null
+      : liveLine(facts, apps ?? [], disconnected, clock);
+  const status_ = statusCopy(variant, reviewer, facts, clock, shownLiveLine !== null);
   // The time of the read that the lost state's numbers come from (Home board).
   const lostTime = lost?.time ?? null;
   const storage =
@@ -636,20 +722,14 @@ export default function HomeClient({
   const canAddStorage =
     storageOffered && !reviewer && variant === "on" && billing?.source === "paddle";
   const openStorage = () => setStorageOpen(true);
-  const homeNotices = notices(
-    variant,
-    account,
-    storage,
-    exportOffered,
-    statusPageUrl !== null,
-    canAddStorage
-  );
+  const homeNotices = notices(variant, account, storage, exportOffered, canAddStorage);
   const first = isLive(variant) ? firstNoteLine(facts, clock) : null;
   const accountBanner = banner(variant, account, billing, clock, exportOffered);
   const exportSummary = status?.exportSummary;
   const exportRow =
     exportSummary && exportSummary !== NOT_RELEASED ? exportView(exportSummary, clock) : null;
   const levelState = levelsView(levels);
+  const whatsNewSection = whatsNewView(whatsNew, clock);
   const codingLevel =
     levels && levels !== NOT_RELEASED && levels.state === "live"
       ? levels.levels.coding.level
@@ -683,19 +763,38 @@ export default function HomeClient({
             lostAt === null
               ? status_.headline
               : !lostTime || variant === "unread"
-                ? "Can’t reach Exomem."
+                ? "Can’t reach Evermatter."
                 : variant === "on"
                   ? `Your memory, as of ${lostTime}`
                   : `${status_.headline} · as of ${lostTime}`
           }
           statusLine={status_.statusLine}
-          liveLine={
-            variant === "ended" || (activityReadFailed && lostAt === null)
-              ? null
-              : liveLine(facts, apps ?? [], disconnected, clock)
-          }
+          liveLine={shownLiveLine}
           activityNote={variant === "ended" ? null : activityUnavailableText(activity)}
-        />
+        >
+          {whatsNewSection && (
+            <WhatsNewLine
+              view={whatsNewSection}
+              open={whatsNewOpen}
+              working={whatsNewBusy}
+              leaving={whatsNewLeaving}
+              failed={whatsNewFailed}
+              onToggle={() => {
+                if (!whatsNewLeaving) setWhatsNewOpen((value) => !value);
+              }}
+              onDismiss={() => void onWhatsNewDismiss(whatsNewSection.version)}
+            />
+          )}
+        </StatusBlock>
+        {whatsNewSection && (
+          <WhatsNewDrawer
+            view={whatsNewSection}
+            open={whatsNewOpen}
+            working={whatsNewBusy}
+            failed={whatsNewFailed}
+            onDismiss={() => void onWhatsNewDismiss(whatsNewSection.version)}
+          />
+        )}
         <div className={styles.columns}>
           <div className={styles.primaryColumn}>
             {message}
@@ -708,7 +807,7 @@ export default function HomeClient({
                   </Button>
                 }
               >
-                Can’t reach Exomem. {lostTime ? `Showing what you saw at ${lostTime}. ` : null}
+                Can’t reach Evermatter. {lostTime ? `Showing what you saw at ${lostTime}. ` : null}
                 {statusRetryAt
                   ? `Trying again in ${Math.max(0, Math.ceil((statusRetryAt - now) / 1000))}\u00a0s.`
                   : "Trying again."}
@@ -737,7 +836,7 @@ export default function HomeClient({
                               <span>{referenceCopied ? "Copied" : "Copy reference"}</span>
                             </span>
                           </Button>
-                        ) : action === "status_page" && statusPageUrl ? (
+                        ) : action === "status_page" ? (
                           <ButtonLink
                             key={action}
                             size="detail"
@@ -811,9 +910,12 @@ export default function HomeClient({
               apps={apps}
               failed={appsFailed}
               ended={variant === "ended"}
+              served={appsServed(variant)}
               checkoutAvailable={billing?.checkoutAvailable ?? false}
               disconnected={disconnected}
               onDisconnect={onDisconnect}
+              onContext={onContext}
+              contextOptions={appContextOptions(levelState)}
               connectorUrl={status?.connectorUrl ?? null}
               startLevel={codingLevel}
               reviewer={reviewer}
@@ -822,6 +924,7 @@ export default function HomeClient({
             />
             <InvolvementLevels
               view={levelState}
+              appNames={appsByContext(apps, disconnected)}
               pending={levelPending}
               message={levelMessage}
               onChange={(context, level, revision) => void onLevel(context, level, revision)}
@@ -852,6 +955,11 @@ export default function HomeClient({
             </div>
           </div>
           <div className={styles.secondaryColumn}>
+            {accessLogOffered && (
+              <a className={styles.inlineButton} href="/exomem/access-log">
+                Access log
+              </a>
+            )}
             <PlanAndAccount
               plan={planView(variant, account, billing, clock)}
               storage={storage}
@@ -867,6 +975,14 @@ export default function HomeClient({
                   />
                 ) : undefined
               }
+              monthlyUpdateControl={
+                !signedOut && !signingOut && account?.monthlyUpdateEmail ? (
+                  <MonthlyUpdateEmail
+                    view={account.monthlyUpdateEmail}
+                    onSaved={() => void refreshAccount()}
+                  />
+                ) : undefined
+              }
               onBilling={(kind) => void onBilling(kind, "plan")}
               billingBusy={billingBusy}
               billingMessage={billingError?.control === "plan" ? billingError.text : null}
@@ -875,6 +991,7 @@ export default function HomeClient({
           </div>
         </div>
         <div className={styles.footer}>Everything else happens in your assistant.</div>
+        <SourceOffer release={status?.runningRelease} />
       </div>
       {dialogs}
       {storageOpen && account?.kind === "owner" && (
@@ -900,16 +1017,16 @@ const NOT_HOME_COPY: Record<
   "loading" | "subscribe" | "preparing" | "deleting" | "deleted",
   { headline: string; line: string | null }
 > = {
-  loading: { headline: "One moment.", line: "Checking your Exomem…" },
+  loading: { headline: "One moment.", line: "Checking your Evermatter…" },
   // The line carries the price when Paddle previews it: subscribeView writes it.
   subscribe: { headline: "Subscribe to finish setting up", line: null },
   preparing: { headline: inviteCopy.accepting.title, line: inviteCopy.accepting.lede },
   deleting: {
-    headline: "Closing your Exomem.",
+    headline: "Closing your Evermatter.",
     line: "Access is now closed while the private vault and its backups are removed.",
   },
   deleted: {
-    headline: "This Exomem has been removed.",
-    line: "Your Exomem Cloud account is gone. Any other Substrate account or product is unaffected.",
+    headline: "This Evermatter has been removed.",
+    line: "Your Evermatter Cloud account is gone. Any other Substrate account or product is unaffected.",
   },
 };

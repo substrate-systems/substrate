@@ -12,11 +12,18 @@ import type { ExomemEmailScheme } from "@/lib/email-templates/exomem-email";
 import { cloudAdmissionAllows, lockCloudCapacity } from "./cloud-capacity";
 import { CLOUD_SWEEP_PADDLE_BUDGET_MS, loadExomemCloudResource } from "./cloud-config";
 import { revokeCloudResourceConsent } from "./cloud-consent";
-import { executeExomemSql, initializeExomemTheme, withExomemTransaction, type ExomemSql } from "./db";
+import { recordCellDeletionGrant } from "./cloud-deletion-grants";
+import {
+  executeExomemSql,
+  initializeExomemTheme,
+  withExomemTransaction,
+  type ExomemSql,
+} from "./db";
 import { enqueueExomemEmail } from "./email-outbox";
 import { FIRST_PAYMENT_SOURCE_STATES, LIVE_SUBSCRIPTION_SOURCE_STATES } from "./entitlements";
 import { ExomemHostedError, exomemErrors } from "./errors";
 import { recordInvitationUse } from "./invites";
+import { OAUTH_FAMILY_END_REASON } from "./oauth-family-end";
 import {
   cancelExomemCheckoutTransaction,
   paddleTransportUntil,
@@ -55,7 +62,7 @@ function cloudAdmissionClosed(): ExomemHostedError {
     message: "hosted admission is temporarily closed",
     retryable: true,
     remediation:
-      "Your invitation is still valid and has not been used. Exomem Cloud is not admitting " +
+      "Your invitation is still valid and has not been used. Evermatter Cloud is not admitting " +
       "new accounts until more capacity is published. Open the link again later, or tell " +
       "whoever invited you.",
   });
@@ -189,7 +196,12 @@ async function resolveCloudAdmissionOwner(
     WHERE email = ${email} AND deleted_at IS NULL
   `;
   // Allocate without locking a principal before its tenant; insertion follows the tenant check.
-  return (rows[0] as CloudAdmissionOwner | undefined) ?? { id: randomUUID(), created_at: new Date().toISOString() };
+  return (
+    (rows[0] as CloudAdmissionOwner | undefined) ?? {
+      id: randomUUID(),
+      created_at: new Date().toISOString(),
+    }
+  );
 }
 
 /** Lock the tenant first, as deletion does, then recheck the verified address. */
@@ -224,7 +236,9 @@ export type RedeemCloudInviteInput = {
   timeZone?: string | null;
   /** The redeeming page's email scheme, already normalized. An invitation records none. */
   emailScheme?: ExomemEmailScheme | null;
-    themeChoice?: ExomemThemeChoice | null;
+  themeChoice?: ExomemThemeChoice | null;
+  /** The new owner's "Monthly update email" setting: on only when the signup showed the switch and left it on. Absent is off. */
+  monthlyUpdateEmail?: boolean;
 };
 
 export type RedeemedCloudAccess = {
@@ -302,15 +316,20 @@ export async function redeemCloudInviteAtomic(
       await tx`
         UPDATE exomem_tenants
         SET status = 'provisioning', desired_state = 'running', deleted_at = NULL,
-            time_zone = COALESCE(${timeZone}, time_zone)
+            time_zone = COALESCE(${timeZone}, time_zone),
+            whats_new_digest = ${input.monthlyUpdateEmail === true},
+            -- The setting and the record of when it went off agree: on clears it, off keeps it.
+            whats_new_digest_off_since = CASE WHEN ${input.monthlyUpdateEmail === true}::boolean THEN NULL
+              ELSE whats_new_digest_off_since END,
+            whats_new_digest_invitation = 'none'
         WHERE id = ${existing.id}::uuid
       `;
       await clearLifecycleDeletionBlock(tx, existing.id);
       tenantId = existing.id;
     } else {
       const tenantResult = await tx`
-        INSERT INTO exomem_tenants (owner_user_id, status, desired_state, marketplace_reviewer_purpose, time_zone, email_scheme)
-        VALUES (${owner.id}::uuid, 'provisioning', 'running', ${invite.marketplace_reviewer_purpose}, ${timeZone}, ${emailScheme})
+        INSERT INTO exomem_tenants (owner_user_id, status, desired_state, marketplace_reviewer_purpose, time_zone, email_scheme, whats_new_digest)
+        VALUES (${owner.id}::uuid, 'provisioning', 'running', ${invite.marketplace_reviewer_purpose}, ${timeZone}, ${emailScheme}, ${input.monthlyUpdateEmail === true})
         RETURNING id
       `;
       const tenant = tenantResult.rows[0] as { id: string } | undefined;
@@ -423,7 +442,7 @@ const REFUSED = Symbol("cloud-readmission-refused");
 async function ownerHasAdmissionBlock(tx: ExomemSql, ownerUserId: string): Promise<boolean> {
   const { rows } = await tx`
     SELECT 1 FROM exomem_oauth_account_blocks
-    WHERE owner_user_id = ${ownerUserId}::uuid AND blocked_reason <> 'lifecycle_deleted'
+    WHERE owner_user_id = ${ownerUserId}::uuid AND blocked_reason <> ${OAUTH_FAMILY_END_REASON.lifecycleDeleted}
   `;
   return rows.length > 0;
 }
@@ -436,7 +455,7 @@ async function ownerHasAdmissionBlock(tx: ExomemSql, ownerUserId: string): Promi
 async function clearLifecycleDeletionBlock(tx: ExomemSql, tenantId: string): Promise<void> {
   await tx`
     DELETE FROM exomem_oauth_account_blocks
-    WHERE tenant_id = ${tenantId}::uuid AND blocked_reason = 'lifecycle_deleted'
+    WHERE tenant_id = ${tenantId}::uuid AND blocked_reason = ${OAUTH_FAMILY_END_REASON.lifecycleDeleted}
   `;
 }
 
@@ -504,7 +523,12 @@ export type RedeemedCloudBrowserAccess = RedeemedCloudAccess & SessionMaterial;
  */
 export async function redeemCloudInvite(
   token: string,
-  options: { timeZone?: string | null; emailScheme?: ExomemEmailScheme | null; themeChoice?: ExomemThemeChoice | null } = {}
+  options: {
+    timeZone?: string | null;
+    emailScheme?: ExomemEmailScheme | null;
+    themeChoice?: ExomemThemeChoice | null;
+    monthlyUpdateEmail?: boolean;
+  } = {}
 ): Promise<RedeemedCloudBrowserAccess> {
   const digest = tokenDigest(token);
   if (!digest) throw exomemErrors.accessTokenInvalid();
@@ -517,6 +541,7 @@ export async function redeemCloudInvite(
     timeZone: options.timeZone ?? null,
     emailScheme: options.emailScheme ?? null,
     themeChoice: options.themeChoice ?? null,
+    monthlyUpdateEmail: options.monthlyUpdateEmail,
   });
   if (!row) throw exomemErrors.accessTokenInvalid();
   return { ...row, ...session };
@@ -557,7 +582,9 @@ export async function admitFirstCloudOAuthInviteAtomic(input: {
   timeZone?: string | null;
   /** The redeeming page's email scheme, already normalized. */
   emailScheme?: ExomemEmailScheme | null;
-    themeChoice?: ExomemThemeChoice | null;
+  themeChoice?: ExomemThemeChoice | null;
+  /** The new owner's "Monthly update email" setting: on only when the signup showed the switch and left it on. Absent is off. */
+  monthlyUpdateEmail?: boolean;
 }): Promise<CloudOAuthInviteAdmission | null> {
   try {
     // Security review finding 15: without this, an OAuth transaction minted
@@ -566,7 +593,7 @@ export async function admitFirstCloudOAuthInviteAtomic(input: {
     // whatever resource that transaction actually named. Loaded once,
     // outside the transaction, so a misconfigured Cloud deployment fails
     // this call the same way every other Cloud entry point does.
-    const cloudResource = loadExomemCloudResource().mcpUrl;
+    const acceptedResources = loadExomemCloudResource().acceptedResources;
     return await withExomemTransaction(async (tx: ExomemSql) => {
       if (!(await liveInviteExists(tx, input.inviteDigest)))
         throw new CloudOAuthAdmissionRejected();
@@ -590,6 +617,11 @@ export async function admitFirstCloudOAuthInviteAtomic(input: {
         JOIN exomem_oauth_clients AS client ON client.id = transaction.client_id
           AND client.enabled = true
           AND client.redirect_uris_digest = digest(convert_to(client.redirect_uris::text, 'utf8'), 'sha256')
+        -- The admission read itself moved into exomem_oauth_client_admitted,
+        -- which reads its own snapshot and cannot see a host withdrawal that
+        -- commits while this statement waits. The FOR KEY SHARE read can: it
+        -- re-reads the row it locked, so a deletion that lands during the wait
+        -- empties it, and the CIMD arm then needs the lane to still admit.
         LEFT JOIN LATERAL (
           SELECT admitted.host
           FROM exomem_oauth_admitted_cimd_hosts AS admitted
@@ -599,13 +631,17 @@ export async function admitFirstCloudOAuthInviteAtomic(input: {
         ) AS admitted_host ON true
         WHERE transaction.transaction_digest = ${input.transactionDigest}
           AND transaction.consumed_at IS NULL AND transaction.expires_at > now()
-          AND transaction.resource = ${cloudResource}
-          AND (client.admission_mode = 'pinned' OR exomem_oauth_generic_client_admitted(client.admission_mode) OR (
-            client.metadata_document_digest IS NOT NULL AND client.metadata_fetched_at IS NOT NULL
-            AND client.metadata_ttl_seconds BETWEEN 300 AND 604800
-            AND client.metadata_expires_at > now() AND client.cimd_host IS NOT NULL
-            AND admitted_host.host IS NOT NULL
-          ))
+          AND transaction.resource = ANY(${[...acceptedResources]}::text[])
+          AND exomem_oauth_client_admitted(
+            client.admission_mode, client.enabled, client.metadata_document_digest,
+            client.metadata_fetched_at, client.metadata_ttl_seconds, client.metadata_expires_at,
+            client.cimd_host, client.client_platform, true, now()
+          )
+          AND (
+            client.admission_mode <> 'cimd'
+            OR exomem_oauth_generic_client_admitted('generic')
+            OR admitted_host.host IS NOT NULL
+          )
         FOR UPDATE OF transaction
       `;
       const authorization = authorizationResult.rows[0] as
@@ -645,15 +681,20 @@ export async function admitFirstCloudOAuthInviteAtomic(input: {
         await tx`
           UPDATE exomem_tenants
           SET status = 'provisioning', desired_state = 'running', deleted_at = NULL,
-              time_zone = COALESCE(${timeZone}, time_zone)
+              time_zone = COALESCE(${timeZone}, time_zone),
+              whats_new_digest = ${input.monthlyUpdateEmail === true},
+              -- The setting and the record of when it went off agree: on clears it, off keeps it.
+              whats_new_digest_off_since = CASE WHEN ${input.monthlyUpdateEmail === true}::boolean THEN NULL
+                ELSE whats_new_digest_off_since END,
+              whats_new_digest_invitation = 'none'
           WHERE id = ${existing.id}::uuid
         `;
         await clearLifecycleDeletionBlock(tx, existing.id);
         tenantId = existing.id;
       } else {
         const tenantResult = await tx`
-          INSERT INTO exomem_tenants (owner_user_id, status, desired_state, marketplace_reviewer_purpose, time_zone, email_scheme)
-          VALUES (${owner.id}::uuid, 'provisioning', 'running', ${invite.marketplace_reviewer_purpose}, ${timeZone}, ${emailScheme})
+          INSERT INTO exomem_tenants (owner_user_id, status, desired_state, marketplace_reviewer_purpose, time_zone, email_scheme, whats_new_digest)
+          VALUES (${owner.id}::uuid, 'provisioning', 'running', ${invite.marketplace_reviewer_purpose}, ${timeZone}, ${emailScheme}, ${input.monthlyUpdateEmail === true})
           RETURNING id
         `;
         const tenant = tenantResult.rows[0] as { id: string } | undefined;
@@ -709,7 +750,7 @@ export async function admitFirstCloudOAuthInviteAtomic(input: {
         recipient: invite.email_normalized,
         recipientTimeZone: timeZone,
         recipientEmailScheme: emailScheme,
-      recipientThemeChoice: input.themeChoice,
+        recipientThemeChoice: input.themeChoice,
         // See redeemCloudInviteAtomic's matching call.
         inviterName: null,
       });
@@ -771,7 +812,8 @@ export async function admitFirstCloudOAuthInviteAtomic(input: {
   } catch (error) {
     if (error instanceof ExomemHostedError) throw error;
     if (error instanceof CloudOAuthAdmissionRejected) return null;
-    if (typeof error === "object" && error && "code" in error && error.code === "23505") return null;
+    if (typeof error === "object" && error && "code" in error && error.code === "23505")
+      return null;
     throw error;
   }
 }
@@ -832,14 +874,17 @@ async function findExpiredCloudAwaitingCheckoutTenants(
  */
 async function expireCloudCellAtomic(tenantId: string): Promise<boolean> {
   return withExomemTransaction(async (tx) => {
-    const { rowCount } = await tx`
+    const { rows: deleted } = await tx`
       /* exomem-cloud:expire-cell */
       UPDATE exomem_cloud_cells
       SET desired_state = 'deleted'
       WHERE tenant_id = ${tenantId}::uuid
         AND desired_state = 'stopped'
+      RETURNING cell_id
     `;
-    if ((rowCount ?? 0) === 0) return false;
+    if (deleted.length === 0) return false;
+    // The deletion grant signs in the same transaction (automate-cell-storage-deletion D1).
+    for (const row of deleted) await recordCellDeletionGrant(tx, String(row.cell_id));
     await revokeCloudResourceConsent(tx, tenantId);
     return true;
   });

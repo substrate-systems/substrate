@@ -8,18 +8,36 @@
  * logged. The gateway's own lookup re-checks revocation, account blocks and
  * deletion when the token arrives (`findCloudOAuthAccessToken`).
  *
- * Home calls only `configure_memory` and the `bootstrap` activity section.
+ * Home calls only the cell's public tools: the `settings` operations of
+ * `inspect_memory` and `manage_memory`, the `read_instructions` activity and
+ * `whats_new` sections, and one import's filing through `inspect_memory`
+ * `imports.status` and `manage_memory` `imports.file`. A cell refuses a name it
+ * does not list.
  * The viewer reuses the same transport for three fixed read operations.
  * Browser callers never choose a tool, tenant, gateway or cell.
  */
 
 import { randomUUID } from "node:crypto";
+import { createParser } from "eventsource-parser";
 import { z } from "zod";
+import {
+  filingRecord,
+  filingStatusCall,
+  filingWakeCall,
+  type FilingView,
+} from "../exomem/cloud-filing-contract";
 import { loadExomemCloudResource, type EnvironmentSource } from "./cloud-config";
+import {
+  isReleaseVersion,
+  readWhatsNewAnchors,
+  recordWhatsNewDismissal,
+  selectWhatsNew,
+  type WhatsNewRelease,
+} from "./cloud-home-whats-new";
 import { assertPrincipalOwnsCloudCell, CloudPrincipalHasNoCellError } from "./cloud-oauth";
-import { executeExomemSql, withExomemTransaction } from "./db";
+import { executeExomemSql, withExomemTransaction, type ExomemSql } from "./db";
 import { ExomemHostedError, exomemErrors, safeErrorResponse } from "./errors";
-import { readBoundedJsonRequest } from "./http";
+import { readBoundedBytes, readBoundedJsonRequest } from "./http";
 import { digestSecret, generateExternalToken, SensitiveSecret } from "./security";
 import {
   resolveExomemSession,
@@ -85,9 +103,38 @@ const ActivityPayload = z.object({
     )
     .max(20),
 });
-// A bootstrap section nests its block under the section's own name; the
+// A `read_instructions` section nests its block under the section's own name; the
 // contract states the bare payload. Both carry the same fields.
 const ActivityAnswer = z.union([z.object({ activity: ActivityPayload }), ActivityPayload]);
+
+// One titled note. A cell lists each release's sentences in `notes`; a newer one adds
+// `items`, the same notes with a short title each. Home reads `items` when present.
+const WhatsNewItem = z
+  .object({ title: z.string().nullable(), text: z.string() })
+  .transform(({ title, text }) => ({ title: title?.trim() ? title : null, text }));
+
+// The cell's release notes: the running version and the newest 20 releases that
+// have notes, newest first. The strings are text for a person; Home renders them
+// as text only.
+const WhatsNewPayload = z.object({
+  version: z.string(),
+  releases: z
+    .array(
+      z
+        .object({
+          version: z.string(),
+          released_on: z.iso.date(),
+          notes: z.array(z.string()),
+          items: z.array(WhatsNewItem).optional(),
+        })
+        .transform(({ notes, items, ...release }) => ({
+          ...release,
+          notes: items ?? notes.map((text) => ({ title: null, text })),
+        }))
+    )
+    .max(20),
+});
+const WhatsNewAnswer = z.object({ whats_new: WhatsNewPayload });
 
 const JsonRpcAnswer = z.union([
   z.object({
@@ -102,7 +149,11 @@ const JsonRpcAnswer = z.union([
   }),
 ]);
 // The cell's structured refusal: a successful tool call whose payload says no.
-const CellRefusal = z.object({ success: z.literal(false), error: z.object({ code: z.string() }) });
+// A public tool answers a refusal as `{error: {code}}`; an older cell also sent `success: false`.
+const CellRefusal = z.object({
+  success: z.literal(false).optional(),
+  error: z.object({ code: z.string() }),
+});
 // Only a code of this shape reaches a log line.
 const ERROR_CODE_FORMAT = /^[A-Z][A-Z0-9_]{0,63}$/;
 
@@ -129,6 +180,10 @@ export type CloudHomeLevelsView = CloudHomeLiveLevels | CloudHomeUnavailable;
 export type CloudHomeActivityView =
   | ({ state: "live" } & z.infer<typeof ActivityPayload>)
   | CloudHomeUnavailable;
+/** The releases the owner has not dismissed, newest first; none when nothing qualifies. */
+export type CloudHomeWhatsNewView =
+  | { state: "live"; version: string; releases: WhatsNewRelease[] }
+  | CloudHomeUnavailable;
 
 /** The levels refusals the cell reports and Home answers with 409. */
 const LEVEL_REFUSALS = new Set([
@@ -154,20 +209,31 @@ export type CloudHomeDependencies = {
   env?: EnvironmentSource;
 };
 
+type BootstrapSection = "activity" | "whats_new";
+
+type LevelsTool = "inspect_memory" | "manage_memory";
+
 type HomeToolCall =
+  | { name: "inspect_memory"; arguments: { operation: "settings.inspect"; arguments: object } }
   | {
-      name: "configure_memory";
+      name: "manage_memory";
       arguments:
-        | { action: "inspect" }
         | {
-            action: "set";
-            prominence: CloudHomeLevel;
-            expected_revision: string;
-            context: CloudHomeContext;
+            operation: "settings.set";
+            arguments: {
+              prominence: CloudHomeLevel;
+              expected_revision: string;
+              context: CloudHomeContext;
+            };
           }
-        | { action: "clear"; context: CloudHomeContext; expected_revision: string };
+        | {
+            operation: "settings.clear";
+            arguments: { context: CloudHomeContext; expected_revision: string };
+          };
     }
-  | { name: "bootstrap"; arguments: { profile: "compact"; section: "activity" } };
+  | { name: "read_instructions"; arguments: { profile: "compact"; section: BootstrapSection } }
+  | ReturnType<typeof filingStatusCall>
+  | ReturnType<typeof filingWakeCall>;
 
 // These names and argument shapes are the existing cell protocol, not a browser-selected proxy.
 export type CloudViewerToolCall =
@@ -185,12 +251,16 @@ export type CloudViewerToolCall =
     }
   | { name: "read_memory"; arguments: { path: string; links: true; include_raw: false } };
 
-type CellAnswer =
+export type CellAnswer =
   | { kind: "result"; value: unknown }
   | { kind: "refused"; code: string }
   | { kind: "unavailable"; view: CloudHomeUnavailable };
 
-type ServingCell = { state: "serving"; desiredState: "running" | "read_only" };
+export type ServingCell = {
+  state: "serving";
+  cellId: string;
+  desiredState: "running" | "read_only";
+};
 
 /** Release flag: off until the cell rollout that answers these calls is done. */
 export function cloudHomeChannelEnabled(env: EnvironmentSource = process.env): boolean {
@@ -213,12 +283,12 @@ function logUnavailable(
  * The cell state Home may call, from the database only. A stopped or
  * not-ready cell answers no request, so this saves the mint and the network.
  */
-async function servingCell(
+export async function servingCell(
   principal: CloudHomePrincipal
 ): Promise<ServingCell | CloudHomeUnavailable> {
   const { rows } = await executeExomemSql`
     /* exomem-cloud:home-serving-cell */
-    SELECT cell.desired_state, cell.ready
+    SELECT cell.cell_id, cell.desired_state, cell.ready
     FROM exomem_cloud_cells AS cell
     JOIN exomem_tenants AS tenant ON tenant.id = cell.tenant_id
     WHERE cell.tenant_id = ${principal.tenantId}::uuid
@@ -227,13 +297,13 @@ async function servingCell(
       AND cell.desired_state <> 'deleted'
     LIMIT 1
   `;
-  const row = rows[0] as { desired_state: string; ready: boolean } | undefined;
+  const row = rows[0] as { cell_id: string; desired_state: string; ready: boolean } | undefined;
   if (!row) return unavailable("CELL_NOT_READY");
   if (row.desired_state !== "running" && row.desired_state !== "read_only") {
     return unavailable("CELL_STOPPED");
   }
   if (!row.ready) return unavailable("CELL_NOT_READY");
-  return { state: "serving", desiredState: row.desired_state };
+  return { state: "serving", cellId: row.cell_id, desiredState: row.desired_state };
 }
 
 /** Why the mint wrote no token; Home shows each as unavailable, never as an error. */
@@ -242,6 +312,143 @@ type MintRefusal = Extract<
   "HOME_CLIENT_DISABLED" | "ACCOUNT_ACCESS_CLOSED"
 >;
 
+/** The owner's first-party Home login: the grant and token family that a credential names. */
+export type HomeLogin = { grantId: string; familyId: string };
+
+/**
+ * Upserts the tenant's Home grant and reuses or opens its token family, inside
+ * the caller's transaction. An access token (`mintHomeAccessToken`) and a
+ * download ticket (`openHomeLoginForTicket`) both name this login, so the
+ * gateway's one lookup decides both: a revoked grant, an account block and a
+ * deletion end each of them. `minimumFamilyLifeSeconds` is how long the
+ * returned family must still live: the gateway's lookup also ends at the
+ * family's own expiry, so a credential that outlives the family would die early.
+ */
+async function openHomeLogin(
+  tx: ExomemSql,
+  principal: CloudHomePrincipal,
+  resource: string,
+  acceptedResources: readonly string[],
+  minimumFamilyLifeSeconds: number
+): Promise<(HomeLogin & { clientId: string }) | { refused: MintRefusal }> {
+  const reviewerCredentialId = principal.reviewerCredentialId ?? null;
+  const homeClient = await tx`
+    SELECT id FROM exomem_oauth_clients WHERE admission_mode = 'first_party' AND enabled
+  `;
+  const homeClientId = (homeClient.rows[0] as { id: string } | undefined)?.id;
+  if (!homeClientId) return { refused: "HOME_CLIENT_DISABLED" };
+  // One active grant per owner, client and resource, so the mint reuses
+  // only a grant that it could have written itself. It retires first a
+  // Home grant from a reviewer credential that this session no longer
+  // carries, which the upsert below would otherwise refuse on every call.
+  // It also retires a grant that an interactive authorization wrote: one
+  // that allows refresh, or holds a live access token issued for longer
+  // than this mint issues. The check reads each token's own lifetime, so a
+  // concurrent mint's fresh token never retires the grant. Revoking the
+  // grant ends its families and tokens at the gateway's lookup.
+  await tx`
+    UPDATE exomem_oauth_grants AS oauth_grant
+    SET revoked_at = now(), updated_at = now()
+    FROM exomem_oauth_clients AS home_client
+    WHERE home_client.id = oauth_grant.client_id
+      AND home_client.admission_mode = 'first_party'
+      AND oauth_grant.user_id = ${principal.userId}::uuid
+      AND oauth_grant.tenant_id = ${principal.tenantId}::uuid
+      AND oauth_grant.resource = ANY(${[...acceptedResources]}::text[])
+      AND oauth_grant.revoked_at IS NULL
+      AND (
+        oauth_grant.reviewer_credential_id IS DISTINCT FROM ${reviewerCredentialId}::uuid
+        OR oauth_grant.refresh_allowed
+        OR EXISTS (
+          SELECT 1 FROM exomem_oauth_access_tokens AS token
+          WHERE token.grant_id = oauth_grant.id AND token.expires_at > now()
+            AND token.expires_at - token.created_at
+              > make_interval(secs => ${CLOUD_HOME_TOKEN_TTL_SECONDS})
+        )
+      )
+  `;
+  // The grant upsert locks the grant row, so concurrent mints for one
+  // tenant reuse one family instead of racing to open two.
+  const granted = await tx`
+    /* exomem-cloud:home-grant */
+    WITH principal AS (
+      SELECT tenant.id AS tenant_id, tenant.owner_user_id AS user_id
+      FROM exomem_tenants AS tenant
+      WHERE tenant.id = ${principal.tenantId}::uuid
+        AND tenant.owner_user_id = ${principal.userId}::uuid
+        AND tenant.status NOT IN ('deletion_pending', 'deleted')
+        AND NOT EXISTS (
+          SELECT 1 FROM exomem_oauth_account_blocks AS block
+          WHERE block.tenant_id = tenant.id AND block.owner_user_id = tenant.owner_user_id
+        )
+    )
+    INSERT INTO exomem_oauth_grants (
+      user_id, tenant_id, client_id, resource, scopes, refresh_allowed, reviewer_credential_id
+    )
+    SELECT principal.user_id, principal.tenant_id, ${homeClientId}::uuid, ${resource},
+           ${HOME_SCOPES}::text[], false, ${reviewerCredentialId}::uuid
+    FROM principal
+    ON CONFLICT (user_id, tenant_id, client_id, resource) WHERE revoked_at IS NULL
+    DO UPDATE SET updated_at = now()
+    RETURNING id, client_id
+  `;
+  const grant = granted.rows[0] as { id: string; client_id: string } | undefined;
+  // The session lookup refuses a blocked or deleting account, so this is the
+  // window after it: an OAuth block or a deletion that began since then.
+  if (!grant) return { refused: "ACCOUNT_ACCESS_CLOSED" };
+  const reused = await tx`
+    /* exomem-cloud:home-family */
+    SELECT id FROM exomem_oauth_token_families
+    WHERE grant_id = ${grant.id}::uuid AND client_id = ${grant.client_id}::uuid
+      AND revoked_at IS NULL AND candidate_id IS NULL
+      AND reviewer_credential_id IS NOT DISTINCT FROM ${reviewerCredentialId}::uuid
+      AND expires_at > now() + make_interval(secs => ${minimumFamilyLifeSeconds})
+    ORDER BY expires_at DESC
+    LIMIT 1
+  `;
+  let familyId = (reused.rows[0] as { id: string } | undefined)?.id;
+  if (!familyId) {
+    const opened = await tx`
+      INSERT INTO exomem_oauth_token_families (grant_id, client_id, expires_at, reviewer_credential_id)
+      VALUES (${grant.id}::uuid, ${grant.client_id}::uuid, now() + interval '30 days',
+              ${reviewerCredentialId}::uuid)
+      RETURNING id
+    `;
+    familyId = (opened.rows[0] as { id: string }).id;
+  }
+  return { grantId: grant.id, familyId, clientId: grant.client_id };
+}
+
+/**
+ * The login a download ticket will name, for a session's principal, in its own
+ * transaction. Its family outlives the ticket by the access-token margin, so
+ * the family's expiry never ends a live ticket; only the grant, the account or
+ * the cell do.
+ */
+export async function openHomeLoginForTicket(
+  principal: CloudHomePrincipal,
+  resource: string,
+  acceptedResources: readonly string[],
+  ticketLifetimeSeconds: number
+): Promise<HomeLogin | { refused: MintRefusal }> {
+  try {
+    await assertPrincipalOwnsCloudCell(principal.tenantId);
+  } catch (error) {
+    if (error instanceof CloudPrincipalHasNoCellError) return { refused: "ACCOUNT_ACCESS_CLOSED" };
+    throw error;
+  }
+  const login = await withExomemTransaction((tx) =>
+    openHomeLogin(
+      tx,
+      principal,
+      resource,
+      acceptedResources,
+      ticketLifetimeSeconds + CLOUD_HOME_TOKEN_TTL_SECONDS
+    )
+  );
+  return "refused" in login ? login : { grantId: login.grantId, familyId: login.familyId };
+}
+
 /**
  * Mints one Home access token in one transaction: upsert the tenant's Home
  * grant, reuse or open its token family, and store the token's digest with a
@@ -249,7 +456,8 @@ type MintRefusal = Extract<
  */
 async function mintHomeAccessToken(
   principal: CloudHomePrincipal,
-  resource: string
+  resource: string,
+  acceptedResources: readonly string[]
 ): Promise<{ token: SensitiveSecret } | { refused: MintRefusal }> {
   try {
     await assertPrincipalOwnsCloudCell(principal.tenantId);
@@ -262,95 +470,19 @@ async function mintHomeAccessToken(
   const token = new SensitiveSecret(generateExternalToken());
   const reviewerCredentialId = principal.reviewerCredentialId ?? null;
   return withExomemTransaction(async (tx) => {
-    const homeClient = await tx`
-      SELECT id FROM exomem_oauth_clients WHERE admission_mode = 'first_party' AND enabled
-    `;
-    const homeClientId = (homeClient.rows[0] as { id: string } | undefined)?.id;
-    if (!homeClientId) return { refused: "HOME_CLIENT_DISABLED" };
-    // One active grant per owner, client and resource, so the mint reuses
-    // only a grant that it could have written itself. It retires first a
-    // Home grant from a reviewer credential that this session no longer
-    // carries, which the upsert below would otherwise refuse on every call.
-    // It also retires a grant that an interactive authorization wrote: one
-    // that allows refresh, or holds a live access token issued for longer
-    // than this mint issues. The check reads each token's own lifetime, so a
-    // concurrent mint's fresh token never retires the grant. Revoking the
-    // grant ends its families and tokens at the gateway's lookup.
-    await tx`
-      UPDATE exomem_oauth_grants AS oauth_grant
-      SET revoked_at = now(), updated_at = now()
-      FROM exomem_oauth_clients AS home_client
-      WHERE home_client.id = oauth_grant.client_id
-        AND home_client.admission_mode = 'first_party'
-        AND oauth_grant.user_id = ${principal.userId}::uuid
-        AND oauth_grant.tenant_id = ${principal.tenantId}::uuid
-        AND oauth_grant.resource = ${resource}
-        AND oauth_grant.revoked_at IS NULL
-        AND (
-          oauth_grant.reviewer_credential_id IS DISTINCT FROM ${reviewerCredentialId}::uuid
-          OR oauth_grant.refresh_allowed
-          OR EXISTS (
-            SELECT 1 FROM exomem_oauth_access_tokens AS token
-            WHERE token.grant_id = oauth_grant.id AND token.expires_at > now()
-              AND token.expires_at - token.created_at
-                > make_interval(secs => ${CLOUD_HOME_TOKEN_TTL_SECONDS})
-          )
-        )
-    `;
-    // The grant upsert locks the grant row, so concurrent mints for one
-    // tenant reuse one family instead of racing to open two.
-    const granted = await tx`
-      /* exomem-cloud:home-grant */
-      WITH principal AS (
-        SELECT tenant.id AS tenant_id, tenant.owner_user_id AS user_id
-        FROM exomem_tenants AS tenant
-        WHERE tenant.id = ${principal.tenantId}::uuid
-          AND tenant.owner_user_id = ${principal.userId}::uuid
-          AND tenant.status NOT IN ('deletion_pending', 'deleted')
-          AND NOT EXISTS (
-            SELECT 1 FROM exomem_oauth_account_blocks AS block
-            WHERE block.tenant_id = tenant.id AND block.owner_user_id = tenant.owner_user_id
-          )
-      )
-      INSERT INTO exomem_oauth_grants (
-        user_id, tenant_id, client_id, resource, scopes, refresh_allowed, reviewer_credential_id
-      )
-      SELECT principal.user_id, principal.tenant_id, ${homeClientId}::uuid, ${resource},
-             ${HOME_SCOPES}::text[], false, ${reviewerCredentialId}::uuid
-      FROM principal
-      ON CONFLICT (user_id, tenant_id, client_id, resource) WHERE revoked_at IS NULL
-      DO UPDATE SET updated_at = now()
-      RETURNING id, client_id
-    `;
-    const grant = granted.rows[0] as { id: string; client_id: string } | undefined;
-    // The session lookup refuses a blocked or deleting account, so this is the
-    // window after it: an OAuth block or a deletion that began since then.
-    if (!grant) return { refused: "ACCOUNT_ACCESS_CLOSED" };
-    const reused = await tx`
-      /* exomem-cloud:home-family */
-      SELECT id FROM exomem_oauth_token_families
-      WHERE grant_id = ${grant.id}::uuid AND client_id = ${grant.client_id}::uuid
-        AND revoked_at IS NULL AND candidate_id IS NULL
-        AND reviewer_credential_id IS NOT DISTINCT FROM ${reviewerCredentialId}::uuid
-        AND expires_at > now() + make_interval(secs => ${CLOUD_HOME_TOKEN_TTL_SECONDS})
-      ORDER BY expires_at DESC
-      LIMIT 1
-    `;
-    let familyId = (reused.rows[0] as { id: string } | undefined)?.id;
-    if (!familyId) {
-      const opened = await tx`
-        INSERT INTO exomem_oauth_token_families (grant_id, client_id, expires_at, reviewer_credential_id)
-        VALUES (${grant.id}::uuid, ${grant.client_id}::uuid, now() + interval '30 days',
-                ${reviewerCredentialId}::uuid)
-        RETURNING id
-      `;
-      familyId = (opened.rows[0] as { id: string }).id;
-    }
+    const login = await openHomeLogin(
+      tx,
+      principal,
+      resource,
+      acceptedResources,
+      CLOUD_HOME_TOKEN_TTL_SECONDS
+    );
+    if ("refused" in login) return login;
     // Home mints one token per call and nothing in production prunes expired
     // access tokens, so each mint removes its own grant's expired ones.
     await tx`
       DELETE FROM exomem_oauth_access_tokens
-      WHERE grant_id = ${grant.id}::uuid AND expires_at <= now()
+      WHERE grant_id = ${login.grantId}::uuid AND expires_at <= now()
     `;
     await tx`
       /* exomem-cloud:home-access-token */
@@ -358,13 +490,47 @@ async function mintHomeAccessToken(
         access_digest, grant_id, family_id, client_id, resource, scopes, expires_at,
         reviewer_credential_id
       ) VALUES (
-        ${digestSecret(token.reveal())}, ${grant.id}::uuid, ${familyId}::uuid,
-        ${grant.client_id}::uuid, ${resource}, ${HOME_SCOPES}::text[],
+        ${digestSecret(token.reveal())}, ${login.grantId}::uuid, ${login.familyId}::uuid,
+        ${login.clientId}::uuid, ${resource}, ${HOME_SCOPES}::text[],
         now() + make_interval(secs => ${CLOUD_HOME_TOKEN_TTL_SECONDS}), ${reviewerCredentialId}::uuid
       )
     `;
     return { token };
   });
+}
+
+/**
+ * The cell's JSON-RPC answer to `requestId`. A Streamable HTTP server answers a POST either as
+ * one JSON message or as an event stream; in a stream it is the `message` event with that id.
+ */
+async function readCellAnswer(
+  response: Response,
+  maxBytes: number,
+  requestId: string
+): Promise<unknown> {
+  const text = new TextDecoder("utf-8", { fatal: true }).decode(
+    await readBoundedBytes(response, maxBytes)
+  );
+  const mediaType = response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase();
+  if (mediaType !== "text/event-stream") return JSON.parse(text) as unknown;
+  let answer: unknown;
+  const parser = createParser({
+    onEvent: (event) => {
+      if (event.event !== undefined && event.event !== "message") return;
+      // A resumable server's priming event carries no data; only a JSON message can answer.
+      let message: unknown;
+      try {
+        message = JSON.parse(event.data);
+      } catch {
+        return;
+      }
+      if (message && typeof message === "object" && "id" in message && message.id === requestId)
+        answer = message;
+    },
+  });
+  parser.feed(text);
+  parser.reset({ consume: true });
+  return answer;
 }
 
 /** One stateless `tools/call` through the gateway, read through a schema. */
@@ -373,8 +539,8 @@ async function callHomeTool(
   call: HomeToolCall | CloudViewerToolCall,
   dependencies: CloudHomeDependencies
 ): Promise<CellAnswer> {
-  const { mcpUrl } = loadExomemCloudResource(dependencies.env);
-  const minted = await mintHomeAccessToken(principal, mcpUrl);
+  const { mcpUrl, acceptedResources } = loadExomemCloudResource(dependencies.env);
+  const minted = await mintHomeAccessToken(principal, mcpUrl, acceptedResources);
   if ("refused" in minted) {
     logUnavailable(call.name, minted.refused);
     return { kind: "unavailable", view: unavailable(minted.refused) };
@@ -388,7 +554,8 @@ async function callHomeTool(
       headers: {
         authorization: `Bearer ${token.reveal()}`,
         "content-type": "application/json",
-        accept: "application/json",
+        // A Streamable HTTP server refuses a POST that does not accept both answer formats (406).
+        accept: "application/json, text/event-stream",
         "mcp-protocol-version": MCP_PROTOCOL_VERSION,
         "mcp-method": "tools/call",
         "mcp-name": call.name,
@@ -423,7 +590,7 @@ async function callHomeTool(
       call.name === "viewer_map" || call.name === "read_memory"
         ? 1024 * 1024
         : MAX_CELL_ANSWER_BYTES;
-    body = await readBoundedJsonRequest(response, maxBytes);
+    body = await readCellAnswer(response, maxBytes, requestId);
   } catch {
     body = undefined;
   }
@@ -489,18 +656,19 @@ function liveLevels(
 }
 
 function levelsFromAnswer(
+  tool: LevelsTool,
   answer: CellAnswer,
   desiredState: ServingCell["desiredState"]
 ): CloudHomeLevelsView {
   if (answer.kind === "result") {
     const view = liveLevels(answer.value, desiredState);
     if (view) return view;
-    logUnavailable("configure_memory", "CELL_OUTDATED", "levels_shape");
+    logUnavailable(tool, "CELL_OUTDATED", "levels_shape");
     return unavailable("CELL_OUTDATED");
   }
   if (answer.kind === "refused") {
     logUnavailable(
-      "configure_memory",
+      tool,
       "CELL_UNREACHABLE",
       ERROR_CODE_FORMAT.test(answer.code) ? answer.code : "refused"
     );
@@ -517,10 +685,10 @@ async function readCloudHomeLevels(
   if (cell.state !== "serving") return cell;
   const answer = await callHomeTool(
     principal,
-    { name: "configure_memory", arguments: { action: "inspect" } },
+    { name: "inspect_memory", arguments: { operation: "settings.inspect", arguments: {} } },
     dependencies
   );
-  return levelsFromAnswer(answer, cell.desiredState);
+  return levelsFromAnswer("inspect_memory", answer, cell.desiredState);
 }
 
 /** Sets (`level`) or clears (`null`) one context's level, compare-and-set on `expectedRevision`. */
@@ -542,15 +710,20 @@ async function writeCloudHomeLevel(
   const answer = await callHomeTool(
     principal,
     {
-      name: "configure_memory",
+      name: "manage_memory",
       arguments:
         change.level === null
-          ? { action: "clear", context: change.context, expected_revision: change.expectedRevision }
+          ? {
+              operation: "settings.clear",
+              arguments: { context: change.context, expected_revision: change.expectedRevision },
+            }
           : {
-              action: "set",
-              prominence: change.level,
-              expected_revision: change.expectedRevision,
-              context: change.context,
+              operation: "settings.set",
+              arguments: {
+                prominence: change.level,
+                expected_revision: change.expectedRevision,
+                context: change.context,
+              },
             },
     },
     dependencies
@@ -562,37 +735,146 @@ async function writeCloudHomeLevel(
       current: await readCloudHomeLevels(principal, dependencies),
     };
   }
-  const view = levelsFromAnswer(answer, cell.desiredState);
+  const view = levelsFromAnswer("manage_memory", answer, cell.desiredState);
   return view.state === "live" ? { kind: "written", view } : { kind: "unavailable", view };
 }
 
-async function readCloudHomeActivity(
+/**
+ * One `read_instructions` section of the owner's cell, read through `parse`. An older
+ * image refuses a section it does not know, and an answer `parse` cannot read
+ * is treated the same way: both are CELL_OUTDATED, never an error.
+ */
+async function readBootstrapSection<T>(
   principal: CloudHomePrincipal,
-  dependencies: CloudHomeDependencies = {}
-): Promise<CloudHomeActivityView> {
+  section: BootstrapSection,
+  parse: (value: unknown) => T | null,
+  dependencies: CloudHomeDependencies
+): Promise<{ state: "live"; value: T } | CloudHomeUnavailable> {
   const cell = await servingCell(principal);
   if (cell.state !== "serving") return cell;
   const answer = await callHomeTool(
     principal,
-    { name: "bootstrap", arguments: { profile: "compact", section: "activity" } },
+    { name: "read_instructions", arguments: { profile: "compact", section } },
     dependencies
   );
   if (answer.kind === "refused") {
     logUnavailable(
-      "bootstrap",
+      "read_instructions",
       "CELL_UNREACHABLE",
       ERROR_CODE_FORMAT.test(answer.code) ? answer.code : "refused"
     );
     return unavailable("CELL_UNREACHABLE");
   }
   if (answer.kind === "unavailable") return answer.view;
-  const parsed = ActivityAnswer.safeParse(answer.value);
-  if (!parsed.success) {
-    logUnavailable("bootstrap", "CELL_OUTDATED", "activity_shape");
+  const value = parse(answer.value);
+  if (value === null) {
+    logUnavailable("read_instructions", "CELL_OUTDATED", `${section}_shape`);
     return unavailable("CELL_OUTDATED");
   }
-  const activity = "activity" in parsed.data ? parsed.data.activity : parsed.data;
-  return { state: "live", ...activity };
+  return { state: "live", value };
+}
+
+async function readCloudHomeActivity(
+  principal: CloudHomePrincipal,
+  dependencies: CloudHomeDependencies = {}
+): Promise<CloudHomeActivityView> {
+  const read = await readBootstrapSection(
+    principal,
+    "activity",
+    (value) => {
+      const parsed = ActivityAnswer.safeParse(value);
+      if (!parsed.success) return null;
+      return "activity" in parsed.data ? parsed.data.activity : parsed.data;
+    },
+    dependencies
+  );
+  return read.state === "live" ? { state: "live", ...read.value } : read;
+}
+
+/**
+ * The releases this owner has not dismissed. The cell read and the owner's
+ * stored dismissal run together, so the notes add no serial wait to Home's load.
+ */
+async function readCloudHomeWhatsNew(
+  principal: CloudHomePrincipal,
+  dependencies: CloudHomeDependencies = {}
+): Promise<CloudHomeWhatsNewView> {
+  const [read, anchors] = await Promise.all([
+    readBootstrapSection(
+      principal,
+      "whats_new",
+      (value) => {
+        const parsed = WhatsNewAnswer.safeParse(value);
+        return parsed.success ? parsed.data.whats_new : null;
+      },
+      dependencies
+    ),
+    readWhatsNewAnchors(principal),
+  ]);
+  if (read.state !== "live") return read;
+  if (!anchors) return unavailable("CELL_NOT_READY");
+  const { version, releases } = read.value;
+  return {
+    state: "live",
+    version,
+    releases: selectWhatsNew({ running: version, releases, ...anchors }),
+  };
+}
+
+/**
+ * One import's filing on the cell. A cell without the filer refuses the call: a cell from
+ * before the doors refuses the tool (an outdated answer), and a later one without the filing
+ * view refuses the operation or its arguments. Home then offers the assistant prompt instead.
+ */
+function filingUnavailable({ reason }: CloudHomeUnavailable): FilingView {
+  return reason === "CELL_OUTDATED" ? { state: "not_offered" } : { state: "unavailable", reason };
+}
+
+// The cell's refusal codes for an operation or view it does not offer: the doors' own two, and
+// the status of `adoption_run` for an unknown view. A closed set of the cell's protocol codes.
+const NOT_OFFERED = new Set(["INVALID_OPERATION", "INVALID_ARGUMENT", "IMPORT_REQUEST_INVALID"]);
+
+function filingFromAnswer(tool: HomeToolCall["name"], answer: CellAnswer): FilingView {
+  if (answer.kind === "unavailable") return filingUnavailable(answer.view);
+  if (answer.kind === "refused") {
+    // Arguments a cell with the filer refuses are a contract break rather than an older cell;
+    // Home still offers the assistant prompt, and the code alone goes to the log.
+    if (answer.code === "INVALID_ARGUMENT") logUnavailable(tool, "NOT_OFFERED", answer.code);
+    if (NOT_OFFERED.has(answer.code)) return { state: "not_offered" };
+    logUnavailable(
+      tool,
+      "CELL_UNREACHABLE",
+      ERROR_CODE_FORMAT.test(answer.code) ? answer.code : "refused"
+    );
+    return { state: "unavailable", reason: "CELL_UNREACHABLE" };
+  }
+  // A door answers with the operation's reply as it is.
+  const parsed = filingRecord.safeParse(answer.value);
+  // A cell that answers the view runs the filer, so an unexpected record is no older cell.
+  // The log names the failure only: the record holds file paths.
+  if (!parsed.success) {
+    logUnavailable(tool, "FILING_UNREADABLE", "filing_shape");
+    return { state: "unavailable", reason: "FILING_UNREADABLE" };
+  }
+  return { state: "live", filing: parsed.data };
+}
+
+/**
+ * Reads one import's filing record, or with `wake` registers the stage under this login first.
+ * The wake makes no filing call in the request and answers the same record. A read-only cell
+ * files nothing, so it is only read.
+ */
+async function cloudHomeFiling(
+  principal: CloudHomePrincipal,
+  importId: string,
+  wake: boolean,
+  dependencies: CloudHomeDependencies = {}
+): Promise<FilingView> {
+  const cell = await servingCell(principal);
+  if (cell.state !== "serving") return filingUnavailable(cell);
+  const call =
+    wake && cell.desiredState === "running" ? filingWakeCall(importId) : filingStatusCall(importId);
+  return filingFromAnswer(call.name, await callHomeTool(principal, call, dependencies));
 }
 
 const HOME_HEADERS = {
@@ -676,6 +958,58 @@ export async function handleCloudHomeLiveRequest(
     if (!cloudHomeChannelEnabled(dependencies.env)) throw homeChannelOff();
     const session = await resolveExomemSession(request);
     return respond(await readCloudHomeActivity(session, dependencies));
+  } catch (error) {
+    return errorResponse(error);
+  }
+}
+
+// C5 names each import with a UUID; only that shape becomes a stage path on the cell.
+const ImportId = z.uuid();
+
+/** `GET` and `POST /api/exomem/cloud/home/filing/<import id>`: one import's filing. */
+export async function handleCloudHomeFilingRequest(
+  request: Request,
+  importId: string,
+  dependencies: CloudHomeDependencies = {}
+): Promise<Response> {
+  try {
+    if (!cloudHomeChannelEnabled(dependencies.env)) throw homeChannelOff();
+    const session = await resolveExomemSession(request);
+    // `POST` wakes the filer for this import under the session's login; `GET` only reads.
+    const wake = request.method === "POST";
+    if (wake) validateMutationRequest(request, session);
+    const parsed = ImportId.safeParse(importId);
+    if (!parsed.success) throw exomemErrors.invalidRequest();
+    return respond(await cloudHomeFiling(session, parsed.data, wake, dependencies));
+  } catch (error) {
+    return errorResponse(error);
+  }
+}
+
+const WhatsNewDismissalBody = z.strictObject({ version: z.string().max(32) });
+
+/**
+ * `GET /api/exomem/cloud/home/whats-new` reads the releases the owner has not
+ * dismissed; Home asks once per page load, not on its poll. `POST` records the
+ * dismissal for the session's own tenant.
+ */
+export async function handleCloudHomeWhatsNewRequest(
+  request: Request,
+  dependencies: CloudHomeDependencies = {}
+): Promise<Response> {
+  try {
+    if (!cloudHomeChannelEnabled(dependencies.env)) throw homeChannelOff();
+    const session = await resolveExomemSession(request);
+    if (request.method === "GET") {
+      return respond(await readCloudHomeWhatsNew(session, dependencies));
+    }
+    validateMutationRequest(request, session);
+    const parsed = WhatsNewDismissalBody.safeParse(await readBoundedJsonRequest(request, 1024));
+    if (!parsed.success || !isReleaseVersion(parsed.data.version)) {
+      throw exomemErrors.invalidRequest();
+    }
+    await recordWhatsNewDismissal(session, parsed.data.version);
+    return respond({ success: true });
   } catch (error) {
     return errorResponse(error);
   }
