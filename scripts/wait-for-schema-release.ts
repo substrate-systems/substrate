@@ -99,10 +99,15 @@ async function readFromDatabase(commit: string): Promise<SchemaReleaseRead> {
   await client.connect();
   try {
     const { rows } = await client.query<{ status: string | null; newest_released: string | null }>(
-      `SELECT
-         (SELECT status FROM schema_releases WHERE commit_sha = $1) AS status,
-         (SELECT commit_sha FROM schema_releases WHERE status = 'released'
-          ORDER BY recorded_at DESC LIMIT 1) AS newest_released`,
+      // The newest released commit is read only once the build's own release exists: a poll
+      // that finds none pays one primary key lookup. The index on released rows serves the rest.
+      `SELECT own.status,
+         CASE WHEN own.status = 'released' THEN
+           (SELECT commit_sha FROM schema_releases WHERE status = 'released'
+            ORDER BY recorded_at DESC LIMIT 1)
+         END AS newest_released
+       FROM (SELECT $1::text AS commit_sha) AS wanted
+       LEFT JOIN schema_releases AS own ON own.commit_sha = wanted.commit_sha`,
       [commit]
     );
     return { status: rows[0]?.status ?? null, newestReleased: rows[0]?.newest_released ?? null };

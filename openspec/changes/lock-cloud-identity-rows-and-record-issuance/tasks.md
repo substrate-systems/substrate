@@ -18,22 +18,28 @@ names each decision as D1 to D12.
 - [x] 1.2 In `scripts/migrate.ts`, accept a commit and a list of superseded
   commits, each as a full 40-character hash. With a commit, record its schema
   release after the grants script succeeds, and record each listed commit as
-  superseded. Record with an insert that leaves an existing row unchanged. Add
-  a mode that only records commits as superseded. Verify on a disposable
-  PostgreSQL: a successful run with a commit records the release. A failed
-  migration, a failed grants script, a dry run and a run with no commit record
-  none. A commit that already has a row keeps its status. A malformed commit
-  fails before the runner connects.
+  superseded. Record with an insert that leaves an existing row unchanged. A dry
+  run takes no migration lock and creates no table, and an absent tracking
+  table counts as an empty applied set. Verify on a disposable PostgreSQL: a
+  successful run with a commit records the release. A failed migration, a
+  failed grants script, a dry run and a run with no commit record none. A
+  commit that already has a row keeps its status. A malformed commit fails
+  before the runner connects. A dry run on an empty schema leaves it empty,
+  while another session holds the migration lock.
 - [x] 1.3 Add the migration workflow under `.github/workflows/`. It starts on a
   push to `main` and by hand, in the protected environment, with a dry-run
   input. It has a concurrency group that never cancels a running job, and a
-  dry run stays outside that group. It has the tip-of-`main` check. It lists
-  the superseded commits from the checkout's history. Only the migrate step
+  dry run stays outside that group. It checks out the tip of `main` whatever
+  commit started the run. After the install, and just before the migrate
+  step, it reads the tip again and applies nothing when `main` moved. It lists
+  the tip's superseded ancestors from the checkout's history. Only the migrate step
   receives the secret. Dependencies install with `npm ci --ignore-scripts`.
   Every action is pinned to a commit. Add a test that reads the workflow
   files: only this workflow names the protected environment, and it starts on
-  no other event. Verify: in a scratch clone, the tip check passes at the tip
-  and stops one commit behind it. After an install without scripts, a dry run
+  no other event, and with no path filter on the push. Verify: in a scratch
+  clone, the tip check applies at the tip and stops once `main` has moved on.
+  On a scratch remote, a run that an older commit started releases the newer
+  tip and records the older commit as superseded. After an install without scripts, a dry run
   of `scripts/migrate.ts` succeeds. The test fails when a second workflow
   names the environment. The reviewer reads the three hardening properties in
   the diff.
@@ -336,23 +342,28 @@ and its date.
   and no right to set `session_replication_role`. No role but the owner holds
   the trigger right on any table in the schema. Production runs the same
   PostgreSQL major version as CI, so the foreign-key test of D2 holds there.
-  Read the count of rows that the second migration's backfill will write,
-  which sets how long it blocks writes to the cell, token and service
-  credential tables. The query repeats the backfill's own predicate: a row
-  counts when the end that its record would take is empty or at most 90 days
-  old.
+  Read the count of rows that each of the second migration's backfill reads
+  scans, which are the full source tables: this migration runs once, against
+  today's data. That count sets how long the migration blocks writes to the
+  cell, token and service credential tables, and the go/no-go uses it. The
+  query also counts the rows that each backfill writes, by the backfill's own
+  predicate: a row counts when the end that its record would take is empty or
+  at most 90 days old.
 
   ```sql
-  SELECT
-    (SELECT count(*) FROM exomem_oauth_token_families AS family
-     WHERE CASE WHEN family.revoked_at IS NOT NULL
-                THEN least(family.expires_at, now()) ELSE family.expires_at END
-           >= now() - interval '90 days') AS token_families,
-    (SELECT count(*) FROM exomem_oauth_access_tokens
-     WHERE expires_at >= now() - interval '90 days') AS access_tokens,
-    (SELECT count(*) FROM exomem_oauth_refresh_tokens
-     WHERE expires_at >= now() - interval '90 days') AS refresh_tokens,
-    (SELECT count(*) FROM exomem_cloud_service_credentials) AS service_credentials;
+  SELECT 'token_families' AS source, count(*) AS rows_read,
+         count(*) FILTER (WHERE CASE WHEN family.revoked_at IS NOT NULL
+                                     THEN least(family.expires_at, now()) ELSE family.expires_at END
+                                >= now() - interval '90 days') AS rows_written
+  FROM exomem_oauth_token_families AS family
+  UNION ALL SELECT 'access_tokens', count(*),
+         count(*) FILTER (WHERE expires_at >= now() - interval '90 days')
+  FROM exomem_oauth_access_tokens
+  UNION ALL SELECT 'refresh_tokens', count(*),
+         count(*) FILTER (WHERE expires_at >= now() - interval '90 days')
+  FROM exomem_oauth_refresh_tokens
+  UNION ALL SELECT 'service_credentials', count(*), count(*)
+  FROM exomem_cloud_service_credentials;
   ```
 
   Create the audit role as the schema owner or another role

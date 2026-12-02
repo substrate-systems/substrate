@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { cp, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -182,8 +183,8 @@ describe("schema releases PostgreSQL integration", { skip: !databaseUrl }, () =>
     });
     await applyMigrations({
       databaseUrl: ownerUrl,
-      recordSupersededOnly: true,
-      supersededCommits: [SECOND, THIRD],
+      commit: THIRD,
+      supersededCommits: [SECOND],
     });
     assert.deepEqual(await releases(), [
       { commit_sha: FIRST, status: "released" },
@@ -192,15 +193,56 @@ describe("schema releases PostgreSQL integration", { skip: !databaseUrl }, () =>
     ]);
   });
 
-  it("records superseded commits with no migration, and fails a malformed commit before it connects", async () => {
+  it("releases the pushed tip, and marks the older commit superseded, when a run that an older commit started proceeds", async () => {
     await clearReleases();
-    await applyMigrations({
-      databaseUrl: ownerUrl,
-      recordSupersededOnly: true,
-      supersededCommits: [FIRST],
-    });
-    assert.deepEqual(await releases(), [{ commit_sha: FIRST, status: "superseded" }]);
+    const root = await mkdtemp(join(tmpdir(), "schema-release-remote-"));
+    try {
+      const origin = join(root, "origin");
+      const checkout = join(root, "checkout");
+      const git = (cwd: string, ...args: string[]) =>
+        execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+      execFileSync("git", ["init", "--quiet", "--initial-branch=main", origin]);
+      git(origin, "config", "user.email", "test@example.test");
+      git(origin, "config", "user.name", "test");
+      const push = async (name: string) => {
+        await writeFile(join(origin, name), name);
+        git(origin, "add", name);
+        git(origin, "commit", "--quiet", "-m", name);
+        return git(origin, "rev-parse", "HEAD");
+      };
+      const older = await push("older");
+      const newer = await push("newer");
+      // The job's checkout takes the tip of main, not the commit that started the run.
+      execFileSync("git", ["clone", "--quiet", "--branch", "main", origin, checkout]);
+      const plan = Object.fromEntries(
+        execFileSync(join(process.cwd(), "scripts/schema-release-plan.sh"), [], {
+          cwd: checkout,
+          encoding: "utf8",
+        })
+          .trim()
+          .split("\n")
+          .map((line) => line.split("=") as [string, string])
+      );
+      assert.equal(plan.apply, "true");
 
+      await applyMigrations({
+        databaseUrl: ownerUrl,
+        commit: plan.tip,
+        supersededCommits: plan.superseded!.split(","),
+      });
+      assert.deepEqual(
+        await releases(),
+        [
+          { commit_sha: older, status: "superseded" },
+          { commit_sha: newer, status: "released" },
+        ].sort((a, b) => a.commit_sha.localeCompare(b.commit_sha))
+      );
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("fails a malformed commit before it connects", async () => {
     // Nothing listens on this address, so only the check before connecting can answer.
     const unreachable = "postgresql://nobody:none@127.0.0.1:1/none";
     await assert.rejects(

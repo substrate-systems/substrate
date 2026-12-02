@@ -147,8 +147,10 @@ BEGIN
       the_expiry timestamptz;
     BEGIN
       -- The end of a credential: the revocation or the delete of its row. The record
-      -- takes the database clock, not the row's revoked_at, which the web app's role
-      -- writes and could set in the past to bring the prune forward. A revocation
+      -- takes the database clock's statement time, not the row's revoked_at, which the
+      -- web app's role writes and could set in the past to bring the prune forward.
+      -- The statement time, not now(), so that retention runs from the revoking or
+      -- deleting statement and not from the start of a long transaction. A revocation
       -- is one-way, so it cannot end a live credential's record early. A record keeps
       -- an end that is already in the past. Each kind has its own statement, with
       -- the kind as a literal, because only a literal lets the planner use that
@@ -156,14 +158,14 @@ BEGIN
       IF TG_OP <> 'INSERT' THEN
         IF kind = 'service_credential' THEN
           UPDATE %1$I.exomem_cloud_issuance_log AS record
-          SET expires_at = pg_catalog.now()
+          SET expires_at = pg_catalog.statement_timestamp()
           WHERE record.credential_kind = 'service_credential'
             AND record.credential_id = OLD.id AND record.expires_at IS NULL;
         ELSIF kind = 'token_family' THEN
           UPDATE %1$I.exomem_cloud_issuance_log AS record
-          SET expires_at = pg_catalog.now()
+          SET expires_at = pg_catalog.statement_timestamp()
           WHERE record.credential_kind = 'token_family'
-            AND record.credential_id = OLD.id AND record.expires_at > pg_catalog.now();
+            AND record.credential_id = OLD.id AND record.expires_at > pg_catalog.statement_timestamp();
         END IF;
         RETURN NULL;
       END IF;
@@ -239,7 +241,7 @@ BEGIN
   -- function runs as the role that changes the cell, not as the schema owner. Only
   -- the web app's role changes a cell's desired state, and it holds update on the
   -- revocation column, so the function needs no owner rights. It sets the
-  -- revocation time from the database clock and leaves the revoking principal
+  -- revocation time from the statement's clock and leaves the revoking principal
   -- empty, because no operator revoked the credential. The existing trigger on the
   -- credential table then ends its record. It names the tenant only, because one
   -- index allows a single non-deleted cell for each tenant, so no other live cell
@@ -251,7 +253,7 @@ BEGIN
     AS $body$
     BEGIN
       UPDATE %1$I.exomem_cloud_service_credentials AS credential
-      SET revoked_at = pg_catalog.now()
+      SET revoked_at = pg_catalog.statement_timestamp()
       WHERE credential.tenant_id = OLD.tenant_id AND credential.revoked_at IS NULL;
       RETURN NULL;
     END;

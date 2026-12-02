@@ -574,6 +574,42 @@ for (const state of STATES) {
         );
       });
 
+      it("ends a record at the revoking statement, not at the start of a transaction that stayed open", async () => {
+        const credential = await addServiceCredential();
+        const family = await addFamily();
+        const client = await fx.app.connect();
+        let before: Date;
+        try {
+          await client.query("BEGIN");
+          // The transaction clock stays at BEGIN while the statement clock moves on.
+          before = (
+            await client.query<{ before: Date }>(
+              "SELECT pg_sleep(1.2), clock_timestamp() AS before"
+            )
+          ).rows[0]!.before;
+          await client.query(
+            `UPDATE ${serviceCredentials()} SET revoked_at = now(), revoked_by_principal_digest = $2 WHERE id = $1`,
+            [credential, randomBytes(32)]
+          );
+          await client.query(`UPDATE ${families()} SET revoked_at = now() WHERE id = $1`, [family]);
+          await client.query("COMMIT");
+        } finally {
+          client.release();
+        }
+        const { rows } = await fx.owner.query<{ credential_kind: string; expires_at: Date }>(
+          `SELECT credential_kind, expires_at FROM ${log()}
+           WHERE credential_id = ANY($1::uuid[]) AND credential_kind IN ('service_credential', 'token_family')`,
+          [[credential, family]]
+        );
+        assert.equal(rows.length, 2);
+        for (const row of rows) {
+          assert.ok(
+            row.expires_at >= before!,
+            `the ${row.credential_kind} record ends at the revoking statement`
+          );
+        }
+      });
+
       it("ends a token family's record when the web app's role deletes the family, and when a deleted grant cascades to it", async () => {
         const deleted = await addFamily();
         await fx.app.query(`DELETE FROM ${families()} WHERE id = $1`, [deleted]);

@@ -174,13 +174,13 @@ Each of these has bitten us in production at least once during hosted-backup rol
 
 **5. A protected GitHub job applies the migrations. The Vercel build never does.** The workflow `.github/workflows/migrate-database.yml` runs the job `migrate`. It starts on every push to `main` and by hand. It runs in the protected environment `production-schema`, whose branch rule accepts only `main`. That environment holds the schema-owner connection string as the secret `DATABASE_MIGRATION_URL`. No Vercel environment holds it.
 
-For the commit at the tip of `main`, the job does three things in order:
+Whatever commit started a run, the job checks out the tip of `main` as it stands when the run starts, then does three things in order:
 
 1. It applies the pending migrations, then `scripts/exomem-cloud-grants.sql`.
-2. It records a schema release for the commit in `schema_releases`, with status `released`.
-3. It records each earlier commit that has no row as `superseded`.
+2. It records a schema release for the tip in `schema_releases`, with status `released`.
+3. It records each earlier commit of the tip's history that has no row as `superseded`.
 
-A job for a commit that is not the tip applies nothing. The concurrency group lets one run proceed at a time and never cancels a running one.
+Just before step 1, the job reads the tip once more. When `main` moved during the install, it applies nothing, and the run that the new push started applies the new tip. The concurrency group lets one run proceed at a time and never cancels a running one. It keeps only the newest waiting run, so a restart of an old run can replace the waiting run of a newer push. That run releases the newer tip.
 
 **The build.** `package.json`'s `vercel-build` script runs `scripts/wait-for-schema-release.ts` before `next build`. A production build reads the row for its own commit through the web app's database role:
 
@@ -193,8 +193,8 @@ A production build that carries no commit identifier fails. A failed build leave
 **A job that fails.** Each migration runs in one transaction with a lock timeout of five seconds. A migration that meets its lock timeout, or a deadlock with a flow that writes in another order, fails the job and records no release. Nothing stays half applied, and the build fails after its wait.
 
 1. Open the failed run in the repository's "Actions" tab.
-2. Select "Re-run failed jobs". The job tests the tip again, so it applies only the tip of `main`.
-3. Wait for the job to end. The expected result is a green run and a `released` row for the commit.
+2. Select "Re-run failed jobs". The job takes the tip of `main` again, whatever commit the failed run was for.
+3. Wait for the job to end. The expected result is a green run and a `released` row for the tip of `main`.
 4. If the merge commit's production build already failed, open it in Vercel and select "Redeploy". The expected result is a build that reads the `released` row and deploys.
 
 Step 4 is needed because nothing rebuilds a build that failed after its 15-minute wait.
@@ -209,7 +209,7 @@ Find the long transaction that holds that lock before you start the job again.
 3. Install the dependencies without install scripts: `npm ci --ignore-scripts`.
 4. Hold the connection string in this shell only: `read -rs DATABASE_MIGRATION_URL && export DATABASE_MIGRATION_URL`. Paste it, then press Enter.
 5. List the pending migrations: `npx tsx scripts/migrate.ts --dry`. The expected result is the list, and `[migrate] --dry: not applying`.
-6. Print the superseded commits: `scripts/schema-release-plan.sh <hash>`. The expected result is `tip=true` and a `superseded=` list.
+6. Print the superseded commits: `scripts/schema-release-plan.sh`. The expected result is `apply=true`, `tip=` with the hash from step 2, and a `superseded=` list.
 7. Apply and record: `npx tsx scripts/migrate.ts --commit <hash> --superseded <list from step 6>`. The expected result is `[migrate] applying grants ... ok`, then `[migrate] recorded release <hash>` and the count of superseded commits.
 8. Clear the credential: `unset DATABASE_MIGRATION_URL`.
 

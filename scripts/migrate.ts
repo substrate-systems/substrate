@@ -15,15 +15,16 @@
  * A caller that names a commit (`--commit <sha>`) also records that commit's
  * schema release once the migrations and the grants script have succeeded, and
  * records each commit of `--superseded <sha,sha,...>` as superseded. A run that
- * names no commit records nothing. `--record-superseded` records the listed
- * commits and applies nothing; the release job uses it for a run whose commit
- * is no longer the tip of the default branch.
+ * names no commit records nothing.
+ *
+ * A dry run only reads. It takes no migration lock and creates no table, so it
+ * lists every migration as pending on a database that has none applied, and
+ * leaves that database empty.
  *
  * Usage:
  *   tsx scripts/migrate.ts        # apply pending migrations
  *   tsx scripts/migrate.ts --dry  # list pending migrations without applying
  *   tsx scripts/migrate.ts --commit <sha> [--superseded <sha,sha,...>]
- *   tsx scripts/migrate.ts --record-superseded --superseded <sha,sha,...>
  */
 
 import { existsSync, readFileSync, readdirSync } from "node:fs";
@@ -33,8 +34,8 @@ import { Client, type ClientBase } from "pg";
 
 const DEFAULT_MIGRATIONS_DIR = resolve(process.cwd(), "migrations");
 const DEFAULT_GRANTS_FILE = resolve(process.cwd(), "scripts/exomem-cloud-grants.sql");
-const MIGRATION_LOCK_NAMESPACE = 0x45584f4d; // "EXOM"
-const MIGRATION_LOCK_ID = 0x454d; // "EM"
+export const MIGRATION_LOCK_NAMESPACE = 0x45584f4d; // "EXOM"
+export const MIGRATION_LOCK_ID = 0x454d; // "EM"
 const RELEASE_A_MIGRATION = "0040_backup_version_commit.sql";
 
 type Sql = Pick<ClientBase, "query">;
@@ -93,6 +94,10 @@ async function ensureTrackingTable(sql: Sql): Promise<void> {
 }
 
 async function getAppliedVersions(sql: Sql): Promise<Set<string>> {
+  // A dry run reaches here without the tracking table on a database that no
+  // migration has touched: nothing is applied there.
+  const present = await sql.query("SELECT to_regclass('schema_migrations') IS NOT NULL AS present");
+  if (!(present.rows[0] as { present: boolean }).present) return new Set();
   const { rows } = await sql.query<{ version: string }>("SELECT version FROM schema_migrations");
   return new Set((rows as Array<{ version: string }>).map((r) => r.version));
 }
@@ -196,8 +201,7 @@ async function recordSchemaReleases(
   superseded: readonly string[]
 ): Promise<void> {
   if ((await sql.query("SELECT to_regclass('schema_releases') AS name")).rows[0]?.name === null) {
-    // A stale run can reach a database that migration 0101 has not reached yet.
-    // No release can exist there, so there is nothing to supersede.
+    // A commit from before migration 0101 has no table to record in.
     console.log("[migrate] schema_releases does not exist yet; nothing to record");
     return;
   }
@@ -251,8 +255,6 @@ export async function applyMigrations(
     commit?: string;
     /** Commits that a newer schema release overtook; recorded as superseded. */
     supersededCommits?: readonly string[];
-    /** Records `supersededCommits` and applies nothing. */
-    recordSupersededOnly?: boolean;
   } = {}
 ): Promise<void> {
   const {
@@ -264,26 +266,22 @@ export async function applyMigrations(
   // A malformed commit fails before the runner connects.
   if (opts.commit !== undefined) assertCommitHash(opts.commit, "commit");
   for (const commit of supersededCommits) assertCommitHash(commit, "superseded commit");
-  if (opts.recordSupersededOnly && (opts.commit !== undefined || supersededCommits.length === 0)) {
-    throw new Error("recording superseded commits takes a list of them and no commit");
-  }
   const client = getClient(opts.databaseUrl);
   await client.connect();
   let locked = false;
   try {
-    if (opts.recordSupersededOnly) {
-      await recordSchemaReleases(client, undefined, supersededCommits);
-      return;
-    }
     // A session lock is held on this dedicated connection across the applied
     // version recheck and every per-file transaction. A crashed runner drops
-    // the connection and releases it automatically.
-    await client.query("SELECT pg_advisory_lock($1, $2)", [
-      MIGRATION_LOCK_NAMESPACE,
-      MIGRATION_LOCK_ID,
-    ]);
-    locked = true;
-    await ensureTrackingTable(client);
+    // the connection and releases it automatically. A dry run writes nothing,
+    // so it needs neither the lock nor the tracking table.
+    if (!dry) {
+      await client.query("SELECT pg_advisory_lock($1, $2)", [
+        MIGRATION_LOCK_NAMESPACE,
+        MIGRATION_LOCK_ID,
+      ]);
+      locked = true;
+      await ensureTrackingTable(client);
+    }
     const applied = await getAppliedVersions(client);
     const all = listMigrationFiles(migrationsDir);
     const pending = all.filter((name) => !applied.has(name));
@@ -369,7 +367,6 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       dry: argv.includes("--dry"),
       commit: flagValue(argv, "--commit"),
       supersededCommits: flagValue(argv, "--superseded")?.split(",").filter(Boolean),
-      recordSupersededOnly: argv.includes("--record-superseded"),
     });
   })().catch((err) => {
     console.error("[migrate] runner error:", err);

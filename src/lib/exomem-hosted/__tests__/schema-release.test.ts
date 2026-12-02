@@ -119,7 +119,14 @@ const WORKFLOWS = resolve(process.cwd(), ".github/workflows");
 const RELEASE_WORKFLOW = "migrate-database.yml";
 const SHA_PINNED_ACTION = /^[\w.-]+\/[\w.-]+@[0-9a-f]{40}$/;
 
-type Step = { uses?: string; run?: string; env?: Record<string, string> };
+type Step = {
+  id?: string;
+  name?: string;
+  uses?: string;
+  run?: string;
+  with?: Record<string, unknown>;
+  env?: Record<string, string>;
+};
 type Workflow = {
   on: Record<string, unknown>;
   jobs: Record<string, { environment?: string | { name: string }; steps: Step[] }>;
@@ -145,7 +152,27 @@ describe("schema release workflow", () => {
       );
     }
     assert.deepEqual(Object.keys(release.on).sort(), ["push", "workflow_dispatch"]);
-    assert.deepEqual((release.on.push as { branches: string[] }).branches, ["main"]);
+    // No path filter: the job applies only the tip, so a push that started no run would never release.
+    assert.deepEqual(release.on.push, { branches: ["main"] });
+  });
+
+  it("releases the tip of main whatever commit started the run, reading it again just before it applies", () => {
+    const steps = Object.values(release.jobs).flatMap((job) => job.steps);
+    const checkout = steps.find((step) => step.uses?.startsWith("actions/checkout@"))!;
+    assert.equal(checkout.with?.ref, "main");
+    assert.ok(
+      !JSON.stringify(steps).includes("GITHUB_SHA") &&
+        !JSON.stringify(steps).includes("github.sha"),
+      "no step names the commit that started the run"
+    );
+    const order = (match: (step: Step) => boolean) => steps.findIndex(match);
+    const install = order((step) => step.run === "npm ci --ignore-scripts");
+    const plan = order((step) => step.run?.includes("schema-release-plan.sh") ?? false);
+    const migrate = order((step) => step.run?.includes("scripts/migrate.ts") ?? false);
+    assert.ok(
+      install >= 0 && install < plan && plan < migrate,
+      "the tip is read after the install"
+    );
   });
 
   it("keeps the credential to one step, installs without scripts and pins every action", () => {
@@ -171,9 +198,9 @@ describe("schema release tip check", () => {
   let directory: string;
   const git = (cwd: string, ...args: string[]) =>
     execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
-  const plan = (cwd: string, commit: string) =>
+  const plan = (cwd: string) =>
     Object.fromEntries(
-      execFileSync(join(process.cwd(), "scripts/schema-release-plan.sh"), [commit], {
+      execFileSync(join(process.cwd(), "scripts/schema-release-plan.sh"), [], {
         cwd,
         encoding: "utf8",
       })
@@ -181,33 +208,36 @@ describe("schema release tip check", () => {
         .split("\n")
         .map((line) => line.split("=") as [string, string])
     );
+  const commitFile = (repository: string, name: string) => {
+    writeFileSync(join(repository, name), name);
+    git(repository, "add", name);
+    git(repository, "commit", "--quiet", "-m", name);
+    return git(repository, "rev-parse", "HEAD");
+  };
 
   beforeEach(() => {
     directory = mkdtempSync(join(tmpdir(), "schema-release-plan-"));
   });
   afterEach(() => rmSync(directory, { recursive: true, force: true }));
 
-  it("passes at the tip with the older commits, and stops one commit behind it", () => {
+  it("applies the tip with its older commits, and applies nothing once main has moved on", () => {
     const origin = join(directory, "origin");
     const clone = join(directory, "clone");
     execFileSync("git", ["init", "--quiet", "--initial-branch=main", origin]);
     git(origin, "config", "user.email", "test@example.test");
     git(origin, "config", "user.name", "test");
-    const commits: string[] = [];
-    for (const name of ["one", "two", "three"]) {
-      writeFileSync(join(origin, name), name);
-      git(origin, "add", name);
-      git(origin, "commit", "--quiet", "-m", name);
-      commits.push(git(origin, "rev-parse", "HEAD"));
-    }
+    const commits = ["one", "two", "three"].map((name) => commitFile(origin, name));
     execFileSync("git", ["clone", "--quiet", origin, clone]);
 
-    const atTip = plan(clone, commits[2]!);
-    assert.equal(atTip.tip, "true");
+    const atTip = plan(clone);
+    assert.equal(atTip.tip, commits[2]);
+    assert.equal(atTip.apply, "true");
     assert.deepEqual(atTip.superseded!.split(","), [commits[1], commits[0]]);
 
-    const behind = plan(clone, commits[1]!);
-    assert.equal(behind.tip, "false");
-    assert.equal(behind.superseded, commits[1]);
+    // A push lands while the job installs: its code is no longer the tip's.
+    const pushed = commitFile(origin, "four");
+    const moved = plan(clone);
+    assert.equal(moved.tip, pushed);
+    assert.equal(moved.apply, "false");
   });
 });

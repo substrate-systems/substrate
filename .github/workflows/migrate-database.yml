@@ -1,6 +1,14 @@
 # Applies the database migrations and the grants script for the tip of `main`,
-# then records the commit's schema release. The production build waits for that
+# then records the tip's schema release. The production build waits for that
 # row (scripts/wait-for-schema-release.ts) and runs no migration itself.
+#
+# Every run releases the tip of `main` as it stands when the run starts, whatever
+# commit started it. The group below keeps one waiting run, so a restart of an
+# old run can replace the waiting run of a newer push. That run then releases the
+# newer tip and loses nothing. Only the step that applies reads the tip again, and
+# it applies nothing when `main` moved during the install: the push that moved it
+# started a run of its own. This rule needs a run for every push to `main`, so
+# the `push` trigger has no path filter.
 #
 # This is the only workflow that names the protected environment, and it starts
 # only on a push to `main` or by hand. The environment accepts only `main` and
@@ -34,34 +42,34 @@ jobs:
     timeout-minutes: 30
     environment: production-schema
     steps:
+      # The tip, not the commit that started the run.
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
+          ref: main
           fetch-depth: 0
           persist-credentials: false
-      # Reads git only. A commit behind the tip applies nothing.
-      - id: plan
-        run: scripts/schema-release-plan.sh "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 24
       # No package install script runs in a job that holds the schema owner's credential.
       - run: npm ci --ignore-scripts
+      # Reads git only. It runs after the install and just before the migration, so it
+      # sees the tip as late as it can.
+      - id: plan
+        run: scripts/schema-release-plan.sh >> "$GITHUB_OUTPUT"
       # The only step that receives the secret.
       - name: Migrate
         env:
           DATABASE_MIGRATION_URL: ${{ secrets.DATABASE_MIGRATION_URL }}
           DRY_RUN: ${{ inputs.dry_run }}
+          APPLY: ${{ steps.plan.outputs.apply }}
           TIP: ${{ steps.plan.outputs.tip }}
           SUPERSEDED: ${{ steps.plan.outputs.superseded }}
         run: |
           if [ "$DRY_RUN" = "true" ]; then
-            if [ "$TIP" = "true" ]; then
-              node_modules/.bin/tsx scripts/migrate.ts --dry
-            else
-              echo "Dry run: $GITHUB_SHA is behind the tip of main, nothing to list."
-            fi
-          elif [ "$TIP" = "true" ]; then
-            node_modules/.bin/tsx scripts/migrate.ts --commit "$GITHUB_SHA" --superseded "$SUPERSEDED"
+            node_modules/.bin/tsx scripts/migrate.ts --dry
+          elif [ "$APPLY" = "true" ]; then
+            node_modules/.bin/tsx scripts/migrate.ts --commit "$TIP" --superseded "$SUPERSEDED"
           else
-            node_modules/.bin/tsx scripts/migrate.ts --record-superseded --superseded "$SUPERSEDED"
+            echo "::notice::main moved to $TIP while this job installed. The run for that push applies it."
           fi

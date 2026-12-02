@@ -9,7 +9,7 @@ import { TEST_ROLE_PASSWORD } from "./test-role-password";
 // as production does; substrate_app, exomem_gateway, exomem_cellctl and substrate_audit are plain
 // login roles with no other privilege.
 
-export const FIXTURE_ROLES = [
+const FIXTURE_ROLES = [
   "substrate_app",
   "exomem_cellctl",
   "exomem_gateway",
@@ -222,7 +222,7 @@ export function randomCellId(): string {
 }
 
 /** A running cell row for a tenant, written as the schema owner. Returns its cell id. */
-export async function seedCell(owner: Pool, tenantId: string): Promise<string> {
+async function seedCell(owner: Pool, tenantId: string): Promise<string> {
   const cellId = randomCellId();
   await owner.query(
     "INSERT INTO exomem_cloud_cells (cell_id, tenant_id, desired_state) VALUES ($1, $2, 'running')",

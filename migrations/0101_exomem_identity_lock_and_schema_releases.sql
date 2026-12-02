@@ -141,6 +141,11 @@ CREATE TABLE schema_releases (
   recorded_at timestamptz NOT NULL DEFAULT now()
 );
 
+-- The build's wait script reads the newest released commit on every poll, so
+-- the read walks this index and scans no rows.
+CREATE INDEX schema_releases_newest_released_idx
+  ON schema_releases (recorded_at DESC) WHERE status = 'released';
+
 CREATE TRIGGER schema_releases_owner_only
   AFTER INSERT OR UPDATE OR DELETE ON schema_releases
   FOR EACH ROW EXECUTE FUNCTION exomem_refuse_unless_schema_owner();

@@ -2,7 +2,7 @@
 
 ### Requirement: Production migrations run from a protected job outside the web deployment
 
-Production migrations and the grants script SHALL run from a continuous-integration job in a protected environment that accepts only the default branch. That environment SHALL be the only automated holder of the schema-owner credential. The job SHALL apply only the tip of the default branch, one run at a time. It SHALL record a schema release for its commit only after the migrations and the grants script succeed.
+Production migrations and the grants script SHALL run from a continuous-integration job in a protected environment that accepts only the default branch. That environment SHALL be the only automated holder of the schema-owner credential. The job SHALL apply only the tip of the default branch, one run at a time, whatever commit started the run. It SHALL record a schema release for that tip only after the migrations and the grants script succeed.
 
 #### Scenario: A commit lands on the default branch
 
@@ -22,13 +22,19 @@ Production migrations and the grants script SHALL run from a continuous-integrat
 #### Scenario: A run starts for a commit that is no longer the tip
 
 - **WHEN** a run starts, or someone restarts one, and its commit is no longer the tip of the default branch
-- **THEN** the job applies nothing
-- **AND** it records that commit as superseded, unless the commit already has a row
+- **THEN** the job applies the tip of the default branch as it stands when the run starts, and records that tip as released
+- **AND** it records the tip's first-parent ancestors, up to 100, that have no row as superseded
 
-#### Scenario: A released commit's run is restarted
+#### Scenario: A restarted run replaces the waiting run of a newer push
 
-- **WHEN** someone restarts the run of a commit that is recorded as released and is no longer the tip
-- **THEN** the job applies nothing and the commit stays released
+- **WHEN** someone restarts the run of an older commit while the run of a newer push waits, and the restarted run replaces the waiting one
+- **THEN** the restarted run releases the newer tip, and no push stays without a release
+
+#### Scenario: The default branch moves while the job installs
+
+- **WHEN** a push lands after the job started and before it applies
+- **THEN** the job reads the tip once more just before it applies, finds that it moved, and applies nothing
+- **AND** the run that the push started applies the new tip
 
 #### Scenario: A recorded commit never changes
 
@@ -39,12 +45,12 @@ Production migrations and the grants script SHALL run from a continuous-integrat
 
 - **WHEN** a second commit lands while the job runs for the first
 - **THEN** the runs do not overlap, and the later commit's run applies last
-- **AND** that run records as superseded the commit's first-parent ancestors, up to 100, that have no row
+- **AND** that run records as superseded the tip's first-parent ancestors, up to 100, that have no row
 
 #### Scenario: The operator runs the job by hand
 
 - **WHEN** the operator starts the job for the default branch as a dry run
-- **THEN** the job lists the pending migrations and changes nothing
+- **THEN** the job lists the pending migrations of the tip and changes nothing, and it takes no migration lock and creates no table, so an empty database stays empty
 - **AND** it neither cancels nor replaces a run that applies migrations
 
 #### Scenario: A migration cannot take its lock

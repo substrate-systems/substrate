@@ -888,45 +888,59 @@ whatever the other lanes do.
 
 Connect as `substrate_audit` for every query in this section. The grants script gives that role select on the log.
 It also gives select on the `id` and `created_at` columns of the five credential tables, and on `id` and `owner_user_id` of `exomem_tenants`. It gives no other right. Each query below reads a range of record identifiers through the primary key.
-Its cost on the log follows the range, not the size of the log. The first check also reads the credential tables in full.
+Each run reads at most one page of record identifiers, so its cost on the log follows the page, not the size of the log. The first check also reads the credential tables in full.
 
 Nothing schedules these checks. Run them on demand, and after any emergency statement. Each run starts one hour of records before
 the point where the previous run stopped. A record gets its identifier when it is inserted, not when it commits, so a
 record can commit after a run has read past it. The overlap lets the next run read it. A record whose transaction stayed
 open for longer than that hour is missed by the range checks. The read of one tenant's records still returns it.
 
-1. Write down the value of `hi` that the previous run printed. For the first run, use `0`.
-2. Start `psql` as `substrate_audit` with the value: `psql -v prev=<hi of the previous run>`.
-3. Find the range of this run:
+1. Read the time that migration 0102 was applied, once, as the schema owner: `SELECT applied_at FROM schema_migrations WHERE version = '0102_exomem_issuance_log_and_download_tickets.sql';`. Every run takes it as `install`. The audit role cannot read `schema_migrations`.
+2. Write down the value of `hi` that the previous run printed. For the first run, use `0`.
+3. Start `psql` as `substrate_audit`: `psql -v prev=<hi of the previous run> -v install='<applied_at>' -v page=100000`.
+4. Find the range of this run:
 
    ```sql
-   SELECT coalesce(max(id), 0) AS hi FROM exomem_cloud_issuance_log \gset
+   SELECT coalesce(max(id), 0) AS newest FROM exomem_cloud_issuance_log \gset
    SELECT coalesce(
      (SELECT id FROM exomem_cloud_issuance_log
       WHERE id <= :prev
         AND recorded_at < (SELECT recorded_at FROM exomem_cloud_issuance_log
                            WHERE id <= :prev ORDER BY id DESC LIMIT 1) - interval '1 hour'
       ORDER BY id DESC LIMIT 1), 0) AS lo \gset
+   SELECT least(:newest, :lo + :page) AS hi \gset
    SELECT greatest(
      coalesce((SELECT recorded_at FROM exomem_cloud_issuance_log WHERE id = :lo), '-infinity'),
-     coalesce((SELECT recorded_at FROM exomem_cloud_issuance_log ORDER BY id LIMIT 1), '-infinity')) AS lo_time \gset
-   \echo hi=:hi lo=:lo
+     :'install'::timestamptz,
+     now() - interval '90 days') AS lo_time \gset
+   SELECT CASE WHEN :hi = :newest THEN 'infinity'::timestamptz
+     ELSE coalesce((SELECT recorded_at FROM exomem_cloud_issuance_log
+                    WHERE id <= :hi ORDER BY id DESC LIMIT 1), '-infinity') - interval '1 hour' END AS hi_time \gset
+   \echo newest=:newest hi=:hi lo=:lo
    ```
+
+   `page` is the most identifiers that one run reads. It is yours to change: raise it to read more in a run, or lower it to read
+   less. Keep it above the number of records that the web app writes in one hour. Otherwise `lo` moves back by more than the
+   page, and `hi` does not rise above `prev`.
 
    The prune can delete the record that `prev` names, so `lo` anchors on the nearest record at or below `prev` that still
    exists, and walks back from there through the primary key for one hour of records. If no record at or below `prev`
-   exists, every record in the log is newer than `prev`, and `lo` is `0`: the range then holds exactly the records
-   that this run has not read. An empty log gives `hi=0`, and the checks that use the range return no row.
+   exists, every record in the log is newer than `prev`, and `lo` is `0`: the range then starts at the first record that
+   this run has not read. An empty log gives `hi=0`, and the checks that use the range return no row.
 
-   `lo_time` is never earlier than the log's first record. That record carries the migration's time when the backfill wrote
-   any record. The migration wrote no record for a row whose end was more than 90 days old, and the first run must not list
-   those rows. If the log is empty, `lo_time` is `-infinity`, and the first check lists every credential row that the
-   backfill skipped.
+   `lo_time` and `hi_time` bound the credential rows that the first check lists. `lo_time` is never earlier than `install`. No
+   record exists before the migration, except the backfill's, which carries the migration's time, and the backfill wrote
+   none for a row that ended more than 90 days before. `lo_time` is also never earlier than 90 days ago. The prune deletes a record
+   90 days after its credential ends, and a credential ends after it is created, so the record of a credential that is less
+   than 90 days old exists. The record of an older credential may be gone. The first check does not list that credential,
+   and that includes a service credential that is still live. `hi_time` is one hour before the record that `hi` names, and
+   `infinity` for the last page. A credential that is newer than `hi_time` belongs to the next pass, which starts one
+   hour of records before `hi`.
 
-4. Run the three checks. Each one is a finding when it returns a row.
+5. Run the three checks. Each one is a finding when it returns a row.
 
    Credential rows without a record. One statement reads the credential rows and the log, so a credential and its
-   record are both visible or both absent. A row here has no record. It reads the log from `lo` to its end. It reads
+   record are both visible or both absent. A row here has no record. It reads the log from `lo` to `hi`. It reads
    the five credential tables in full, because none has an index on `created_at`, and a consumed refresh token of an
    unexpired family stays in its table. Run it on demand, never from a schedule. A scheduled version needs an index on
    `created_at` or a different query, which is a later step.
@@ -940,10 +954,10 @@ open for longer than that hour is missed by the range checks. The read of one te
      UNION ALL SELECT 'service_credential', id, created_at FROM exomem_cloud_service_credentials
      UNION ALL SELECT 'download_ticket', id, created_at FROM exomem_cloud_download_tickets
    ) AS created
-   WHERE created.created_at >= :'lo_time'
+   WHERE created.created_at >= :'lo_time' AND created.created_at < :'hi_time'
      AND NOT EXISTS (
        SELECT 1 FROM exomem_cloud_issuance_log AS record
-       WHERE record.id >= :lo
+       WHERE record.id BETWEEN :lo AND :hi
          AND record.credential_kind = created.kind AND record.credential_id = created.id);
    ```
 
@@ -969,10 +983,13 @@ open for longer than that hour is missed by the range checks. The read of one te
    WHERE record.id BETWEEN :lo AND :hi AND record.user_id <> tenant.owner_user_id;
    ```
 
-5. Write down the value of `hi` as the stop of this run. The next run takes it as `prev`.
+6. Write down the value of `hi` as the stop of this run. The next run takes it as `prev`.
+7. If `hi` is below `newest`, the log holds records that this run did not read. Run again with `prev` set to this `hi`, until
+   `hi` equals `newest`. The first run on a large log, and a run after a long gap, take several passes. The expected result
+   is a last pass that prints `hi` equal to `newest`.
 
 Read one tenant's records, newest first, a page at a time. Use it for an incident, and for an owner who asks who held
-access. For the first page, use the value of `hi` plus one as `<before>`. For the next page, use the lowest `id` of the
+access. For the first page, use the value of `newest` plus one as `<before>`. For the next page, use the lowest `id` of the
 page before.
 
 ```sql
