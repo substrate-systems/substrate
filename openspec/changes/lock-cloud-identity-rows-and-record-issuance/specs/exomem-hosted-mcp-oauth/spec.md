@@ -325,7 +325,7 @@ A read-only audit role SHALL hold select on the issuance log and on the columns 
 - **AND** they list records whose database role is not the web app's role, except backfilled records
 - **AND** they list each role other than the owner that holds the trigger right on a table in the schema
 - **AND** they list each role that the web app's role is a member of
-- **AND** they list each right that the web app's role holds on the log, `schema_releases`, ticket rows and the locked tables beyond what the grants script gives it
+- **AND** they list each right that the web app's role holds on the log, `schema_releases`, ticket rows and, table-wide, the locked tables beyond what the grants script gives it
 - **AND** they list each create right that a role other than a superuser, the schema owner or `pg_database_owner` holds on the database or on a schema outside `pg_catalog` and `information_schema`, and each schema that another role owns
 
 #### Scenario: One tenant's records are listed

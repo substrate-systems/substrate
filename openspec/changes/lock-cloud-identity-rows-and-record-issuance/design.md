@@ -364,7 +364,7 @@ A log that nobody can read cheaply proves nothing. Two readers exist, and each o
 - triggers of this change that are missing or disabled;
 - roles other than the owner that hold the trigger right on a table in the schema;
 - roles that the web app's role is a member of;
-- rights that the web app's role holds on the log, `schema_releases`, ticket rows and the locked tables beyond what the grants script gives it;
+- rights that the web app's role holds on the log, `schema_releases`, ticket rows and, table-wide, the locked tables beyond what the grants script gives it;
 - create rights that a role other than a superuser, the schema owner or `pg_database_owner` holds on the database or on a schema outside `pg_catalog` and `information_schema`, and schemas that a role other than the schema owner, the bootstrap superuser or `pg_database_owner` owns.
 
 The first check also reads the credential tables in full. It filters their rows by `created_at`, and none of the five tables has an index on that column. A consumed refresh token of an unexpired family stays in its table, so the tables hold more than the live credentials. The read grows with those tables, not with the range of the log. The operator runs it on demand (limit 13), not on a schedule. A scheduled version needs an index on `created_at` or a different query, which is a later step. The migration writes no record for a row whose record the prune would delete (D5), so the check ignores rows from before the release. The first run starts at the release time, which is the `recorded_at` of the log's first record, and not at the start of time. That time is the migration's time when the backfill wrote any record. The check then flags no skipped row. The last five read the catalog.

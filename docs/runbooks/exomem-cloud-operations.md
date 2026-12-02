@@ -1068,55 +1068,41 @@ or a membership:
 - insert, update or delete on `schema_releases`, where the role keeps select;
 - update of a ticket row, where the role keeps select, insert and delete;
 - delete on a table whose rows the role never deletes;
-- update of a column outside the table's changeable list (design D2).
+- a table-wide update on a table that carries column rights only: grants, token families, access tokens, refresh
+  tokens, service credentials, clients and tenants (design D2).
 
-The expected result is no rows. The emergency statement 1 also shows a row here until the next run of the grants script.
-The query repeats the changeable columns of `scripts/exomem-cloud-grants.sql`, so a change to one list needs a change to the other.
+The expected result is no rows. A single column grant on a locked column is not listed, because the guard refuses the
+change anyway. That includes the emergency statement 1.
 
 ```sql
-SELECT forbidden.table_name, forbidden.privilege, NULL::name AS column_name
+SELECT forbidden.table_name, forbidden.privilege
 FROM (VALUES
   ('exomem_cloud_issuance_log', 'SELECT'), ('exomem_cloud_issuance_log', 'INSERT'),
   ('exomem_cloud_issuance_log', 'UPDATE'), ('exomem_cloud_issuance_log', 'DELETE'),
   ('schema_releases', 'INSERT'), ('schema_releases', 'UPDATE'), ('schema_releases', 'DELETE'),
-  ('exomem_cloud_download_tickets', 'UPDATE'),
-  ('exomem_oauth_grants', 'DELETE'), ('exomem_oauth_clients', 'DELETE'), ('exomem_tenants', 'DELETE'),
-  ('exomem_users', 'DELETE'), ('exomem_cloud_service_credentials', 'DELETE'),
-  ('exomem_marketplace_reviewer_credentials', 'DELETE'), ('exomem_cloud_cells', 'DELETE')
+  ('exomem_cloud_download_tickets', 'UPDATE')
 ) AS forbidden(table_name, privilege)
 WHERE CASE forbidden.privilege
   WHEN 'DELETE' THEN has_table_privilege('substrate_app', to_regclass(forbidden.table_name), 'DELETE')
   ELSE has_any_column_privilege('substrate_app', to_regclass(forbidden.table_name), forbidden.privilege)
 END
 UNION ALL
-SELECT 'exomem_cloud_issuance_log_id_seq', privilege.name, NULL
+SELECT 'exomem_cloud_issuance_log_id_seq', privilege.name
 FROM (VALUES ('USAGE'), ('SELECT'), ('UPDATE')) AS privilege(name)
 WHERE has_sequence_privilege('substrate_app', pg_get_serial_sequence('exomem_cloud_issuance_log', 'id'), privilege.name)
 UNION ALL
-SELECT locked.table_name, 'UPDATE', attribute.attname
+SELECT forbidden.table_name, forbidden.privilege
 FROM (VALUES
-  ('exomem_oauth_grants', ARRAY['scopes', 'refresh_allowed', 'authorization_transaction_id',
-    'updated_at', 'revoked_at', 'client_context_override']),
-  ('exomem_oauth_token_families', ARRAY['revoked_at', 'revoked_reason']),
-  ('exomem_oauth_access_tokens', ARRAY['revoked_at']),
-  ('exomem_oauth_refresh_tokens', ARRAY['consumed_at']),
-  ('exomem_cloud_service_credentials', ARRAY['revoked_at', 'revoked_by_principal_digest'])
-) AS locked(table_name, changeable)
-JOIN pg_attribute AS attribute
-  ON attribute.attrelid = to_regclass(locked.table_name) AND attribute.attnum > 0 AND NOT attribute.attisdropped
-WHERE attribute.attname <> ALL (locked.changeable)
-  AND has_column_privilege('substrate_app', attribute.attrelid, attribute.attnum, 'UPDATE')
-UNION ALL
-SELECT fixed.table_name, 'UPDATE', attribute.attname
-FROM (VALUES
-  ('exomem_oauth_clients', ARRAY['id', 'client_id']),
-  ('exomem_tenants', ARRAY['owner_user_id'])
-) AS fixed(table_name, identity_columns)
-JOIN pg_attribute AS attribute
-  ON attribute.attrelid = to_regclass(fixed.table_name) AND attribute.attnum > 0 AND NOT attribute.attisdropped
-WHERE attribute.attname = ANY (fixed.identity_columns)
-  AND has_column_privilege('substrate_app', attribute.attrelid, attribute.attnum, 'UPDATE')
-ORDER BY 1, 2, 3;
+  ('exomem_oauth_grants', 'UPDATE'), ('exomem_oauth_token_families', 'UPDATE'),
+  ('exomem_oauth_access_tokens', 'UPDATE'), ('exomem_oauth_refresh_tokens', 'UPDATE'),
+  ('exomem_cloud_service_credentials', 'UPDATE'), ('exomem_oauth_clients', 'UPDATE'),
+  ('exomem_tenants', 'UPDATE'),
+  ('exomem_oauth_grants', 'DELETE'), ('exomem_oauth_clients', 'DELETE'), ('exomem_tenants', 'DELETE'),
+  ('exomem_users', 'DELETE'), ('exomem_cloud_service_credentials', 'DELETE'),
+  ('exomem_marketplace_reviewer_credentials', 'DELETE'), ('exomem_cloud_cells', 'DELETE')
+) AS forbidden(table_name, privilege)
+WHERE has_table_privilege('substrate_app', to_regclass(forbidden.table_name), forbidden.privilege)
+ORDER BY 1, 2;
 ```
 
 If a row appears:
@@ -1125,7 +1111,9 @@ If a row appears:
 2. Select "Run workflow" for `main`, clear "List the pending migrations and change nothing", and run it.
 3. Wait for the green run. Its grants script takes back each right that the role holds by its own grant.
 4. Run the check again. The expected result is no rows.
-5. If a row remains, the right comes through `PUBLIC` or a membership. Revoke it from that holder.
+5. If a row remains, wait for any running build of an earlier commit to end. Then run the job and the check again.
+6. If a row still remains, the right comes through `PUBLIC` or a membership. Revoke it from that holder.
+7. Run the check again. The expected result is no rows.
 
 Create rights and schemas. A role that can create a schema can run its code as the schema owner, with no trigger right.
 The first query lists each role that holds a create right on the database, or on a schema outside `pg_catalog` and `information_schema`.
