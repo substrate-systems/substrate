@@ -48,13 +48,13 @@ names each decision as D1 to D12.
 
 ## 2. Identity lock (D2, D3, D4)
 
-- [ ] 2.1 In the first migration, add the guard function and the triggers of
+- [x] 2.1 In the first migration, add the guard function and the triggers of
   D2. Fixed and one-way columns get an `AFTER UPDATE` row trigger with a `WHEN`
   clause. Deletes get an `AFTER DELETE` row trigger and a `BEFORE TRUNCATE`
   trigger. Build the guard function by D2's rules and revoke its execute right
   from `PUBLIC`. Change no rule of the three guards that exist today. Verify:
   tasks 5.1 and 5.2.
-- [ ] 2.2 In `scripts/exomem-cloud-grants.sql`, add the lock's section after the
+- [x] 2.2 In `scripts/exomem-cloud-grants.sql`, add the lock's section after the
   schema-wide grant. It revokes update and delete on the D2 tables from the
   web app's role. It then grants the D2 rights, each guarded on its table and
   column existing. It revokes the trigger right on every table in the schema
@@ -69,7 +69,7 @@ names each decision as D1 to D12.
   identity row as the web app's role to the role that owns the schema. Change
   no assertion. Verify: every existing PostgreSQL suite passes with the guards
   in place.
-- [ ] 2.5 In the first migration, pin `search_path` on each function of D2's
+- [x] 2.5 In the first migration, pin `search_path` on each function of D2's
   "The create right": the schema owner's trigger and `SECURITY DEFINER`
   functions in the schema, and each SQL or PL/pgSQL function in the schema
   that a constraint, a column default or an index calls; only functions that
@@ -83,7 +83,7 @@ names each decision as D1 to D12.
 
 ## 3. Issuance log (D5, D6, D12)
 
-- [ ] 3.1 In the second migration, set a lock timeout of five seconds for the
+- [x] 3.1 In the second migration, set a lock timeout of five seconds for the
   transaction, then take D5's locks in D5's order with one `LOCK TABLE`
   statement. Create `exomem_cloud_issuance_log` with its kind constraint, its
   three indexes and its guard. Add the recording function and revoke its
@@ -92,13 +92,13 @@ names each decision as D1 to D12.
   right on the log in the same transaction. After the triggers exist, in the
   same transaction, write one backfilled record for each credential row that
   already exists. Verify: tasks 5.3 and 5.4.
-- [ ] 3.2 Add the prune function with its batch of 10,000 records and its
+- [x] 3.2 Add the prune function with its batch of 10,000 records and its
   90-day constant. Revoke its execute right from `PUBLIC` and give it to the
   web app's role. Call it from the reconcile job beside the OAuth maintenance,
   and report the deleted count. Verify: a record inside its retention survives
   any number of calls, a record past it is deleted, and a service credential's
   record is never deleted.
-- [ ] 3.3 In `scripts/exomem-cloud-grants.sql`, revoke every right on the log
+- [x] 3.3 In `scripts/exomem-cloud-grants.sql`, revoke every right on the log
   from the web app's, the gateway's and the controller's roles on every run.
   Revoke execute on the guard, recording and prune functions from `PUBLIC`,
   and grant execute on the prune function to the web app's role. When the
@@ -107,18 +107,18 @@ names each decision as D1 to D12.
 
 ## 4. Download ticket rows (D8)
 
-- [ ] 4.1 In the second migration, create `exomem_cloud_download_tickets` with
+- [x] 4.1 In the second migration, create `exomem_cloud_download_tickets` with
   its unique key, its expiry index, its update guard and its recording
   trigger. In the grants script, give the web app's role select, insert and
   delete, and the gateway's role select. Verify: as the web app's role, an
   update of a ticket row is refused, also after a grant of update on the
   table.
-- [ ] 4.2 In the download handler, store the ticket's row before the redirect
+- [x] 4.2 In the download handler, store the ticket's row before the redirect
   answer, with `ON CONFLICT DO NOTHING`. In the scheduled maintenance, delete
   a bounded batch of expired ticket rows. Verify: a download request leaves
   one row and one issuance record, a second ticket with the same token family,
   path and expiry adds neither, and a maintenance run removes an expired row.
-- [ ] 4.3 In the gateway, require the matching unexpired row inside the
+- [x] 4.3 In the gateway, require the matching unexpired row inside the
   statement that resolves the ticket's login. Verify: task 5.7.
 
 ## 5. Proof on a disposable PostgreSQL, as the real roles
@@ -131,7 +131,7 @@ The wide state is select, insert, update, delete and truncate on every table in
 the schema, the log included. An earlier grants script gives the wide state
 without truncate. Neither state holds the trigger right.
 
-- [ ] 5.1 Attacks as the web app's role, in both states. Re-point a grant's
+- [x] 5.1 Attacks as the web app's role, in both states. Re-point a grant's
   tenant and user, by update and by a conflict action. Overwrite an access
   token's digest and a refresh token's digest. Extend an expiry. Change a
   reviewer reference. Clear a revocation time and a consumption time. Re-point
@@ -141,7 +141,7 @@ without truncate. Neither state holds the trigger right.
   table that one of them references, with `CASCADE`. Create a trigger on a
   guarded table. Then create temporary tables that carry the names of the
   guarded tables, the log and the grant table, and run the list again.
-- [ ] 5.2 The guards alone, with help that only the schema owner can give.
+- [x] 5.2 The guards alone, with help that only the schema owner can give.
   The schema owner adds a `BEFORE` trigger that changes a grant's tenant: an
   update by the web app's role that names only `updated_at` is refused. The
   schema owner disables the delete guard on reviewer credentials. In the wide
@@ -153,14 +153,14 @@ without truncate. Neither state holds the trigger right.
   token family that has tokens. A statement that keeps a revocation time that
   is already set succeeds. `EXPLAIN ANALYZE` of the Home mint's grant upsert
   lists no trigger of this change.
-- [ ] 5.3 Every insert path writes its records, through the real functions. A
+- [x] 5.3 Every insert path writes its records, through the real functions. A
   code exchange writes three. A refresh rotation writes two. A Home sign-in
   writes one for a new token family, and each Home mint writes one. A service
   credential and a download ticket write one each. A rolled-back transaction
   leaves none. A deleted and re-inserted token row has two. With temporary
   tables that carry the names of the log and the grant table, a token insert
   still records in the real log.
-- [ ] 5.4 The log resists the web app's, the gateway's and the controller's
+- [x] 5.4 The log resists the web app's, the gateway's and the controller's
   roles, in both states of group 5. Insert, update, delete and truncate on the
   log are refused. Dropping or disabling a recording trigger, creating a
   trigger on the log, replacing the recording function and setting
@@ -170,7 +170,7 @@ without truncate. Neither state holds the trigger right.
   schema owner renames the log table, a token insert fails and leaves no row.
   A migration run over existing credential rows writes one backfilled record
   for each.
-- [ ] 5.5 Every legitimate flow runs as the web app's role, on the rights of the
+- [x] 5.5 Every legitimate flow runs as the web app's role, on the rights of the
   new grants script: authorization and consent, invite admission, code
   exchange, refresh rotation, token revocation by the client, by the owner and
   by the operator, account revocation, reviewer credential issue and reviewer
@@ -181,7 +181,7 @@ without truncate. Neither state holds the trigger right.
   download. The PR changes no existing statement of these flows. The same run
   therefore covers the release that serves during a deploy. The reviewer
   checks that against the diff.
-- [ ] 5.6 Rights are exact. After the grants script, the web app's rights on
+- [x] 5.6 Rights are exact. After the grants script, the web app's rights on
   the D2 tables equal the D2 table. Every column of a column-locked table is
   either changeable or in a guard's list, never both and never neither. A
   second run changes nothing. The gateway's and the controller's rights on
@@ -197,11 +197,11 @@ without truncate. Neither state holds the trigger right.
   of task 2.5, read from the catalog, pins a `search_path` that starts with
   `pg_catalog` and ends with `pg_temp`, and names only schemas that the schema
   owner, the bootstrap superuser or `pg_database_owner` owns.
-- [ ] 5.7 The gateway refuses a correctly signed ticket that has no row, and
+- [x] 5.7 The gateway refuses a correctly signed ticket that has no row, and
   serves one that has its row. It refuses one whose path, token family or
   expiry differs from the stored row. A download request runs as many database
   statements as it did before this change.
-- [ ] 5.8 Cost at the load target (D7). Generate data for 10,000 tenants and a
+- [x] 5.8 Cost at the load target (D7). Generate data for 10,000 tenants and a
   log of 10 million records. With `pgbench`, run the Home mint transaction's
   statements with and without this change's triggers: five runs each, same
   machine, same data. Report the median and the 95th percentile of both arms,

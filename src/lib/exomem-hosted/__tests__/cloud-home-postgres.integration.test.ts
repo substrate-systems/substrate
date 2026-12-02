@@ -21,6 +21,7 @@ import { getOwnerCloudHomeStatus } from "../cloud-status";
 import { __setExomemSqlForTests, __setExomemTransactionForTests, type ExomemSql } from "../db";
 import { revokeOAuthAccountForOwnerTenantAtomic } from "../oauth-store";
 import { digestSecret, generateExternalToken } from "../security";
+import { productionPool } from "./flow-pool";
 import { ensureExomemPostgresTestExtensions } from "./postgres-test-extensions";
 import { handleCloudStorage } from "../cloud-storage";
 import { loadExomemPaddleConfig } from "../paddle-config";
@@ -47,6 +48,8 @@ const LEVELS = {
   coding: { level: "balanced", source: "default" },
   conversation: { level: "balanced", source: "default" },
 };
+// The pool that production code runs on: the suite's own, or the web app role's.
+let flowPool: Pool;
 let pool: Pool;
 let schema: string;
 
@@ -458,9 +461,10 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
     scoped.searchParams.set("options", `-c search_path=${schema},public`);
     await applyMigrations({ databaseUrl: scoped.toString() });
     pool = new Pool({ connectionString: scoped.toString() });
-    __setExomemSqlForTests(taggedSql(pool));
+    flowPool = await productionPool(scoped.toString(), schema!);
+    __setExomemSqlForTests(taggedSql(flowPool));
     __setExomemTransactionForTests(async (work) => {
-      const client = await pool.connect();
+      const client = await flowPool!.connect();
       try {
         await client.query("BEGIN");
         const result = await work(taggedSql(client));
@@ -478,6 +482,7 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
   after(async () => {
     __setExomemSqlForTests(null);
     __setExomemTransactionForTests(null);
+    await flowPool?.end();
     await pool?.end();
     if (schema) {
       const admin = new Pool({ connectionString: databaseUrl });
@@ -542,7 +547,7 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
         },
         {
           env: f.env,
-          store: createSqlExomemPaddleEventStore(taggedSql(pool)),
+          store: createSqlExomemPaddleEventStore(taggedSql(flowPool!)),
           cloudHook: async () => {},
         }
       );
@@ -704,6 +709,29 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
       assert.equal(rows[0].resource, RESOURCE);
       assert.equal(rows[0].lifetime_seconds, 120);
       assert.equal(rows[0].admission_mode, "first_party");
+    });
+
+    it("records the Home family once and the access token of each mint", async () => {
+      const alice = await owner();
+      const cell = fakeCell(() => ({ revision: "r1", levels: LEVELS }));
+      const recorded = async () =>
+        (
+          await pool.query(
+            `SELECT credential_kind, count(*)::int AS count FROM exomem_cloud_issuance_log
+             WHERE tenant_id = $1 AND user_id = $2 GROUP BY credential_kind ORDER BY credential_kind`,
+            [alice.tenantId, alice.userId]
+          )
+        ).rows;
+      assert.equal((await getLevels(alice, cell.fetchCell)).status, 200);
+      assert.deepEqual(await recorded(), [
+        { credential_kind: "access_token", count: 1 },
+        { credential_kind: "token_family", count: 1 },
+      ]);
+      assert.equal((await getLevels(alice, cell.fetchCell)).status, 200);
+      assert.deepEqual(await recorded(), [
+        { credential_kind: "access_token", count: 2 },
+        { credential_kind: "token_family", count: 1 },
+      ]);
     });
 
     it("lets the gateway refuse a Home token minted before an account block or a started deletion", async () => {
@@ -873,7 +901,7 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
       // The session lookup refuses a blocked account, so the block lands in
       // the window after the session and cell checks, before the mint.
       __setExomemSqlForTests(async (strings, ...values) => {
-        const result = await taggedSql(pool)(strings, ...values);
+        const result = await taggedSql(flowPool!)(strings, ...values);
         if (strings.join("").includes("exomem-cloud:home-serving-cell")) {
           await revokeOAuthAccountForOwnerTenantAtomic({
             ownerUserId: alice.userId,
@@ -891,7 +919,7 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
           reason: "ACCOUNT_ACCESS_CLOSED",
         });
       } finally {
-        __setExomemSqlForTests(taggedSql(pool));
+        __setExomemSqlForTests(taggedSql(flowPool!));
       }
       const minted = await pool.query(
         `SELECT count(*)::integer AS tokens FROM exomem_oauth_access_tokens AS token
@@ -907,7 +935,7 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
       // The deletion commits after the session and cell checks, before the
       // mint, as one transaction: the tenant and its cell change together.
       __setExomemSqlForTests(async (strings, ...values) => {
-        const result = await taggedSql(pool)(strings, ...values);
+        const result = await taggedSql(flowPool!)(strings, ...values);
         if (strings.join("").includes("exomem-cloud:home-serving-cell")) {
           const deletion = await pool.connect();
           try {
@@ -936,7 +964,7 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
           reason: "ACCOUNT_ACCESS_CLOSED",
         });
       } finally {
-        __setExomemSqlForTests(taggedSql(pool));
+        __setExomemSqlForTests(taggedSql(flowPool!));
       }
       assert.equal(cell.calls.length, 0);
     });

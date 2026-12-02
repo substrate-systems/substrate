@@ -19,6 +19,7 @@ import {
 } from "../db";
 import { digestSecret } from "../security";
 import { SERVICE_CREDENTIAL_PREFIX } from "../service-credential-format";
+import { productionPool } from "./flow-pool";
 import { ensureExomemPostgresTestExtensions } from "./postgres-test-extensions";
 
 // add-cloud-service-credentials (D1-D5): the service credential store and the
@@ -29,6 +30,8 @@ import { ensureExomemPostgresTestExtensions } from "./postgres-test-extensions";
 const CLOUD_RESOURCE = "https://cloud.example.test/mcp/v1";
 const OPERATOR_DIGEST = digestSecret("operator-test-principal");
 const databaseUrl = process.env.EXOMEM_TEST_DATABASE_URL;
+// The pool that production code runs on: the suite's own, or the web app role's.
+let flowPool: Pool | undefined;
 let pool: Pool | undefined;
 let schema: string | undefined;
 
@@ -44,7 +47,7 @@ function taggedSql(client: Pool | PoolClient): ExomemSql {
 }
 
 async function transaction<T>(callback: (tx: ExomemSql) => Promise<T>): Promise<T> {
-  const client = await pool!.connect();
+  const client = await flowPool!.connect();
   try {
     await client.query("BEGIN ISOLATION LEVEL READ COMMITTED");
     const result = await callback(taggedSql(client));
@@ -98,13 +101,15 @@ describe("Exomem Cloud service credentials PostgreSQL integration", { skip: !dat
     await applyMigrations({ databaseUrl: scoped.toString() });
     await admin.end();
     pool = new Pool({ connectionString: scoped.toString() });
-    __setExomemSqlForTests(taggedSql(pool));
+    flowPool = await productionPool(scoped.toString(), schema!);
+    __setExomemSqlForTests(taggedSql(flowPool));
     __setExomemTransactionForTests(transaction);
   });
 
   after(async () => {
     __setExomemSqlForTests(null);
     __setExomemTransactionForTests(null);
+    await flowPool?.end();
     if (pool) await pool.end();
     if (schema) {
       const admin = new Pool({ connectionString: databaseUrl });
@@ -147,6 +152,21 @@ describe("Exomem Cloud service credentials PostgreSQL integration", { skip: !dat
     assert.equal(access.resource, CLOUD_RESOURCE);
     assert.deepEqual(access.scopes, ["exomem.read", "exomem.write"]);
     assert.equal(access.firstParty, false);
+  });
+
+  it("records the issue of a service credential against its tenant's owner, without the secret", async () => {
+    const { tenantId, ownerUserId } = await newTenantWithCell();
+    const issued = await issue(tenantId);
+    const { rows } = await pool!.query(
+      "SELECT to_jsonb(log) AS record FROM exomem_cloud_issuance_log AS log WHERE tenant_id = $1",
+      [tenantId]
+    );
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].record.credential_kind, "service_credential");
+    assert.equal(rows[0].record.credential_id, issued.credentialId);
+    assert.equal(rows[0].record.user_id, ownerUserId);
+    assert.equal(rows[0].record.expires_at, null, "a service credential has no expiry");
+    assert.equal(JSON.stringify(rows[0].record).includes(issued.secret), false);
   });
 
   it("refuses a malformed principal before any row exists", async () => {

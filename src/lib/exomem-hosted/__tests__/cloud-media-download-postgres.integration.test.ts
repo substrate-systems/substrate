@@ -333,6 +333,11 @@ describe("Signed-in media download PostgreSQL boundary", { skip: !databaseUrl },
       [a.tenantId]
     );
     assert.equal(all.rows[0].count, expiries.size, "one row for each distinct expiry");
+    const recorded = await pool.query(
+      "SELECT count(*)::int AS count FROM exomem_cloud_issuance_log WHERE tenant_id = $1 AND credential_kind = 'download_ticket'",
+      [a.tenantId]
+    );
+    assert.equal(recorded.rows[0].count, expiries.size, "one issuance record for each stored row");
   });
 
   it("serves a correctly signed ticket only with its stored row, and the check rides inside the login lookup", async () => {

@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { Pool, type PoolClient } from "pg";
 import { applyMigrations } from "../../../../scripts/migrate";
+import { productionPool } from "./flow-pool";
 import { ensureExomemPostgresTestExtensions } from "./postgres-test-extensions";
 import { admitFirstCloudOAuthInviteAtomic, randomCloudCellId } from "../cloud-admission";
 import { findCloudOAuthAccessToken, resolveApprovedCloudOAuthClient } from "../cloud-oauth";
@@ -47,6 +48,8 @@ const databaseUrl = process.env.EXOMEM_TEST_DATABASE_URL;
 const clientId = "https://client.example.test/metadata.json";
 const resource = "https://gateway.example.test/mcp";
 let pool: Pool | undefined;
+// The pool that production code runs on: the suite's own, or the web app role's.
+let flowPool: Pool | undefined;
 let schema: string | undefined;
 
 function digest(value: number): Buffer {
@@ -67,7 +70,7 @@ function taggedSql(client: Pool | PoolClient): ExomemSql {
 }
 
 async function interactiveTransaction<T>(callback: (tx: ExomemSql) => Promise<T>): Promise<T> {
-  const client = await pool!.connect();
+  const client = await flowPool!.connect();
   try {
     await client.query("BEGIN ISOLATION LEVEL READ COMMITTED");
     const result = await callback(taggedSql(client));
@@ -235,7 +238,8 @@ describe("OAuth admission PostgreSQL integration", { skip: !databaseUrl, concurr
     await applyMigrations({ databaseUrl: scoped.toString() });
     await admin.end();
     pool = new Pool({ connectionString: scoped.toString() });
-    __setExomemSqlForTests(taggedSql(pool));
+    flowPool = await productionPool(scoped.toString(), schema);
+    __setExomemSqlForTests(taggedSql(flowPool));
     __setExomemTransactionForTests(interactiveTransaction);
     await seedLiveCohort();
   });
@@ -245,6 +249,7 @@ describe("OAuth admission PostgreSQL integration", { skip: !databaseUrl, concurr
     delete process.env.EXOMEM_CLOUD_MCP_PATH;
     __setExomemSqlForTests(null);
     __setExomemTransactionForTests(null);
+    await flowPool?.end();
     if (pool) await pool.end();
     if (schema) {
       const admin = new Pool({ connectionString: databaseUrl });
@@ -855,6 +860,50 @@ describe("OAuth admission PostgreSQL integration", { skip: !databaseUrl, concurr
       ),
       1
     );
+  });
+
+  it("records each credential that a code exchange and a refresh rotation write", async () => {
+    const internal = await seedClient();
+    const fixture = await seedAuthorizationCode(internal, 160, true);
+    const recorded = async () =>
+      (
+        await pool!.query<{ credential_kind: string; count: number }>(
+          `SELECT credential_kind, count(*)::int AS count FROM exomem_cloud_issuance_log
+           WHERE tenant_id = $1 AND user_id = $2 GROUP BY credential_kind ORDER BY credential_kind`,
+          [fixture.tenantId, fixture.userId]
+        )
+      ).rows;
+    assert.deepEqual(await recorded(), []);
+    const issued = await issueOAuthTokensFromCodeAtomic({
+      codeDigest: fixture.codeDigest,
+      clientId,
+      redirectUri: "https://client.example.test/callback",
+      resource,
+      pkceChallenge: "challenge",
+      refreshDigest: digest(161),
+      accessDigest: digest(162),
+      accessExpiresAt: new Date(Date.now() + 60_000),
+    });
+    assert.ok(issued);
+    assert.deepEqual(await recorded(), [
+      { credential_kind: "access_token", count: 1 },
+      { credential_kind: "refresh_token", count: 1 },
+      { credential_kind: "token_family", count: 1 },
+    ]);
+    const rotated = await rotateOAuthRefreshTokenAtomic({
+      refreshDigest: digest(161),
+      replacementRefreshDigest: digest(163),
+      accessDigest: digest(164),
+      accessExpiresAt: new Date(Date.now() + 60_000),
+      clientId,
+      resource,
+    });
+    assert.equal(rotated?.kind, "issued");
+    assert.deepEqual(await recorded(), [
+      { credential_kind: "access_token", count: 2 },
+      { credential_kind: "refresh_token", count: 2 },
+      { credential_kind: "token_family", count: 1 },
+    ]);
   });
 
   it("persists refresh material only for offline access and retains rotation lineage during GC", async () => {
@@ -1622,7 +1671,7 @@ describe("OAuth admission PostgreSQL integration", { skip: !databaseUrl, concurr
     let transactions = 0;
     __setExomemTransactionForTests(async (callback) => {
       const holdsOpen = transactions++ === 0;
-      const client = await pool!.connect();
+      const client = await flowPool!.connect();
       try {
         await client.query("BEGIN ISOLATION LEVEL READ COMMITTED");
         const result = await callback(taggedSql(client));
