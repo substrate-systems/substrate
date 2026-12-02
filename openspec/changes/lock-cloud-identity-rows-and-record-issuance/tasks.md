@@ -277,7 +277,7 @@ without truncate. Neither state holds the trigger right.
   The `pgbench` script and the 10,000-tenant generator are not in this
   repository. They are kept with that private record, so a later change to the
   triggers or the guards reruns the proof with the same instrument.
-- [ ] 5.9 Add the new suites to the PostgreSQL integration list in
+- [x] 5.9 Add the new suites to the PostgreSQL integration list in
   `.github/workflows/test.yml`. Verify: CI runs them.
 
 ## 6. Documentation
