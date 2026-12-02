@@ -12,9 +12,19 @@
  * statement applied successfully and the row was inserted, or the run aborts
  * and the file is left to be retried.
  *
+ * A caller that names a commit (`--commit <sha>`) also records that commit's
+ * schema release once the migrations and the grants script have succeeded, and
+ * records each commit of `--superseded <sha,sha,...>` as superseded. A run that
+ * names no commit records nothing.
+ *
+ * A dry run only reads. It takes no migration lock and creates no table, so it
+ * lists every migration as pending on a database that has none applied, and
+ * leaves that database empty.
+ *
  * Usage:
  *   tsx scripts/migrate.ts        # apply pending migrations
  *   tsx scripts/migrate.ts --dry  # list pending migrations without applying
+ *   tsx scripts/migrate.ts --commit <sha> [--superseded <sha,sha,...>]
  */
 
 import { existsSync, readFileSync, readdirSync } from "node:fs";
@@ -24,11 +34,20 @@ import { Client, type ClientBase } from "pg";
 
 const DEFAULT_MIGRATIONS_DIR = resolve(process.cwd(), "migrations");
 const DEFAULT_GRANTS_FILE = resolve(process.cwd(), "scripts/exomem-cloud-grants.sql");
-const MIGRATION_LOCK_NAMESPACE = 0x45584f4d; // "EXOM"
-const MIGRATION_LOCK_ID = 0x454d; // "EM"
+export const MIGRATION_LOCK_NAMESPACE = 0x45584f4d; // "EXOM"
+export const MIGRATION_LOCK_ID = 0x454d; // "EM"
 const RELEASE_A_MIGRATION = "0040_backup_version_commit.sql";
 
 type Sql = Pick<ClientBase, "query">;
+
+// The format of a git commit hash is fixed by git, so a pattern checks it.
+const FULL_COMMIT_HASH = /^[0-9a-f]{40}$/;
+
+export function assertCommitHash(value: string, label: string): void {
+  if (!FULL_COMMIT_HASH.test(value)) {
+    throw new Error(`${label} must be a full 40-character commit hash`);
+  }
+}
 
 /**
  * `DATABASE_MIGRATION_URL`, when set, names PgBouncer's session-mode alias
@@ -75,6 +94,10 @@ async function ensureTrackingTable(sql: Sql): Promise<void> {
 }
 
 async function getAppliedVersions(sql: Sql): Promise<Set<string>> {
+  // A dry run reaches here without the tracking table on a database that no
+  // migration has touched: nothing is applied there.
+  const present = await sql.query("SELECT to_regclass('schema_migrations') IS NOT NULL AS present");
+  if (!(present.rows[0] as { present: boolean }).present) return new Set();
   const { rows } = await sql.query<{ version: string }>("SELECT version FROM schema_migrations");
   return new Set((rows as Array<{ version: string }>).map((r) => r.version));
 }
@@ -167,12 +190,60 @@ async function applyFile(sql: Sql, migrationsDir: string, filename: string): Pro
 }
 
 /**
+ * Writes the schema release of `commit` and each superseded commit, in one
+ * transaction. A commit that already has a row keeps it, so a restarted run
+ * of a released commit leaves it released. The table is the schema owner's
+ * to write (migration 0101's guard).
+ */
+async function recordSchemaReleases(
+  sql: Sql,
+  commit: string | undefined,
+  superseded: readonly string[]
+): Promise<void> {
+  if ((await sql.query("SELECT to_regclass('schema_releases') AS name")).rows[0]?.name === null) {
+    // A commit from before migration 0101 has no table to record in.
+    console.log("[migrate] schema_releases does not exist yet; nothing to record");
+    return;
+  }
+  await sql.query("BEGIN");
+  try {
+    if (commit !== undefined) {
+      await sql.query(
+        "INSERT INTO schema_releases (commit_sha, status) VALUES ($1, 'released') ON CONFLICT (commit_sha) DO NOTHING",
+        [commit]
+      );
+    }
+    if (superseded.length > 0) {
+      await sql.query(
+        "INSERT INTO schema_releases (commit_sha, status) SELECT sha, 'superseded' FROM unnest($1::text[]) AS sha ON CONFLICT (commit_sha) DO NOTHING",
+        [superseded]
+      );
+    }
+    await sql.query("COMMIT");
+  } catch (error) {
+    await sql.query("ROLLBACK");
+    throw error;
+  }
+  console.log(
+    `[migrate] recorded ${commit === undefined ? "no release" : `release ${commit}`} and ${superseded.length} superseded commit${superseded.length === 1 ? "" : "s"}`
+  );
+}
+
+/** Reads `--name value` or `--name=value`; undefined when the flag is absent. */
+function flagValue(argv: readonly string[], name: string): string | undefined {
+  const index = argv.findIndex((argument) => argument === name || argument.startsWith(`${name}=`));
+  if (index < 0) return undefined;
+  const argument = argv[index]!;
+  const value = argument.includes("=") ? argument.slice(name.length + 1) : argv[index + 1];
+  if (!value) throw new Error(`${name} needs a value`);
+  return value;
+}
+
+/**
  * Apply all pending migrations (or list them, if `dry: true`).
  *
- * Exported so `scripts/vercel-maybe-migrate.ts` can call the same code path
- * during Vercel production builds without spawning a child process. Throws on
- * any migration failure so callers can decide whether to abort the build /
- * non-zero exit / etc.
+ * Exported so tests call the same code path as the release job. Throws on any
+ * migration failure so callers can decide on a non-zero exit.
  */
 export async function applyMigrations(
   opts: {
@@ -180,26 +251,37 @@ export async function applyMigrations(
     databaseUrl?: string;
     migrationsDir?: string;
     grantsFile?: string;
+    /** Records this commit's schema release after the grants script succeeds. */
+    commit?: string;
+    /** Commits that a newer schema release overtook; recorded as superseded. */
+    supersededCommits?: readonly string[];
   } = {}
 ): Promise<void> {
   const {
     dry = false,
     migrationsDir = DEFAULT_MIGRATIONS_DIR,
     grantsFile = DEFAULT_GRANTS_FILE,
+    supersededCommits = [],
   } = opts;
+  // A malformed commit fails before the runner connects.
+  if (opts.commit !== undefined) assertCommitHash(opts.commit, "commit");
+  for (const commit of supersededCommits) assertCommitHash(commit, "superseded commit");
   const client = getClient(opts.databaseUrl);
   await client.connect();
   let locked = false;
   try {
     // A session lock is held on this dedicated connection across the applied
     // version recheck and every per-file transaction. A crashed runner drops
-    // the connection and releases it automatically.
-    await client.query("SELECT pg_advisory_lock($1, $2)", [
-      MIGRATION_LOCK_NAMESPACE,
-      MIGRATION_LOCK_ID,
-    ]);
-    locked = true;
-    await ensureTrackingTable(client);
+    // the connection and releases it automatically. A dry run writes nothing,
+    // so it needs neither the lock nor the tracking table.
+    if (!dry) {
+      await client.query("SELECT pg_advisory_lock($1, $2)", [
+        MIGRATION_LOCK_NAMESPACE,
+        MIGRATION_LOCK_ID,
+      ]);
+      locked = true;
+      await ensureTrackingTable(client);
+    }
     const applied = await getAppliedVersions(client);
     const all = listMigrationFiles(migrationsDir);
     const pending = all.filter((name) => !applied.has(name));
@@ -260,6 +342,10 @@ export async function applyMigrations(
         console.log("FAIL");
         throw new Error(`grants failed: ${err instanceof Error ? err.message : String(err)}`);
       }
+      // Only a run whose migrations and grants both succeeded reaches this line.
+      if (opts.commit !== undefined) {
+        await recordSchemaReleases(client, opts.commit, supersededCommits);
+      }
     }
   } finally {
     if (locked) {
@@ -271,11 +357,18 @@ export async function applyMigrations(
   }
 }
 
-// CLI entry point. Only runs when invoked directly (`tsx scripts/migrate.ts`)
-// — not when imported as a module by `vercel-maybe-migrate.ts`. Standard ESM
-// idiom: compare process.argv[1] against the file path of this module.
+// CLI entry point. Only runs when invoked directly (`tsx scripts/migrate.ts`),
+// not when a test imports the module. Standard ESM idiom: compare
+// process.argv[1] against the file path of this module.
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  applyMigrations({ dry: process.argv.includes("--dry") }).catch((err) => {
+  const argv = process.argv.slice(2);
+  (async () => {
+    await applyMigrations({
+      dry: argv.includes("--dry"),
+      commit: flagValue(argv, "--commit"),
+      supersededCommits: flagValue(argv, "--superseded")?.split(",").filter(Boolean),
+    });
+  })().catch((err) => {
     console.error("[migrate] runner error:", err);
     process.exit(1);
   });

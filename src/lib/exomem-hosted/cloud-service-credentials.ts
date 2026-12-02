@@ -24,6 +24,18 @@ import {
   SERVICE_CREDENTIAL_PRINCIPAL_FORMAT,
 } from "./service-credential-format";
 
+/**
+ * The name that migration 0102's insert trigger gives its refusal: the tenant's
+ * cell was deleted between this request's lookup and its insert (design D6).
+ */
+const NO_LIVE_CELL_CONSTRAINT = "exomem_cloud_service_credentials_live_cell";
+
+/**
+ * PostgreSQL's code for a transaction that it failed to break a lock cycle (design D5). A
+ * serialization failure (40001) cannot reach this request: its transactions run at READ COMMITTED.
+ */
+const DEADLOCK_DETECTED = "40P01";
+
 /** Design D5: rotation without downtime is exactly two live credentials. */
 const MAX_LIVE_CREDENTIALS_PER_PRINCIPAL = 2;
 
@@ -134,6 +146,9 @@ export async function issueCloudServiceCredentialAtomic(
     if (Number(live.rows[0]?.count ?? 0) >= MAX_LIVE_CREDENTIALS_PER_PRINCIPAL) {
       throw exomemErrors.serviceCredentialLimit();
     }
+    // The insert locks the cell's row, so a deletion that began after the lookup waits for
+    // this transaction; one that already ran makes the insert fail, and that failure
+    // gets the answer of a tenant with no live cell (design D6).
     const inserted = await tx`
       /* exomem-cloud:issue-service-credential */
       INSERT INTO exomem_cloud_service_credentials (
@@ -142,7 +157,12 @@ export async function issueCloudServiceCredentialAtomic(
         ${row.id}::uuid, ${input.principal}, ${digestSecret(secret)}, ${input.operatorPrincipalDigest}
       )
       RETURNING id
-    `;
+    `.catch((error: unknown) => {
+      if ((error as { constraint?: unknown } | null)?.constraint === NO_LIVE_CELL_CONSTRAINT) {
+        throw exomemErrors.serviceCredentialTenantIneligible();
+      }
+      throw error;
+    });
     return {
       credentialId: String(inserted.rows[0]!.id),
       tenantId: row.id,
@@ -150,6 +170,14 @@ export async function issueCloudServiceCredentialAtomic(
       cellId: row.cell_id,
       secret,
     };
+  }).catch((error: unknown) => {
+    // The sweep locks a cell before its tenant and this request locks the tenant first (design D5).
+    // The transaction rolled back whole and the secret was never stored, so the operator can
+    // send the request again, and the answer says so.
+    if ((error as { code?: unknown } | null)?.code === DEADLOCK_DETECTED) {
+      throw exomemErrors.serviceCredentialRetry();
+    }
+    throw error;
   });
 }
 

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
+import { createHash, generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
 import { after, before, describe, it } from "node:test";
 import { Pool, type PoolClient } from "pg";
 import { applyMigrations } from "../../../../scripts/migrate";
@@ -11,11 +11,14 @@ import type { ExomemCloudConfig } from "../cloud-config";
 import { handleCloudMediaDownloadRequest } from "../cloud-media-download";
 import { __setExomemSqlForTests, __setExomemTransactionForTests, type ExomemSql } from "../db";
 import { digestSecret, generateExternalToken } from "../security";
+import { gatewayPool, productionPool } from "./flow-pool";
 import { ensureExomemPostgresTestExtensions } from "./postgres-test-extensions";
 
 // add-cloud-media-access: the signed-in download link against real PostgreSQL. The browser
 // session, the ticket and the gateway's login lookup all run for real; only the cell's
-// bytes are substituted, at the gateway's `fetchCell` boundary.
+// bytes are substituted, at the gateway's `fetchCell` boundary. Production runs the link as the
+// web app's role and the gateway as its own narrower role, on the rights of the grants script, so
+// each runs as that role here. The suite's own pool is a superuser that only seeds and asserts.
 
 process.env.EXOMEM_CONTROL_PLANE_KEY ??= randomBytes(32).toString("base64url");
 
@@ -27,6 +30,12 @@ const { privateKey } = generateKeyPairSync("ed25519");
 const PATH = "Recordings/standup.mp4";
 const BYTES = Buffer.from("0123456789");
 let pool: Pool;
+/** The web app's role: the link handler stores each ticket's row as this role. */
+let appPool: Pool;
+/** The gateway's role: the login lookup that requires the row runs as this role. */
+let gatewayRolePool: Pool;
+/** The statement handle that the gateway's lookup uses; a case swaps in a counting wrapper. */
+let gatewaySql: ExomemSql;
 let schema: string;
 
 type Owner = { userId: string; tenantId: string; cellId: string; cookie: string };
@@ -123,13 +132,19 @@ function gateway(cells: Owner[]) {
       },
     });
   }) as unknown as typeof fetch;
-  const follow = (location: string, headers: Record<string, string> = {}) =>
-    handleCloudDownloadRequest(new Request(location, { headers }), {
-      config,
-      fetchCell,
-      upstream: testUpstream(),
-      takeRateLimit: async () => true,
-    });
+  const follow = async (location: string, headers: Record<string, string> = {}) => {
+    __setExomemSqlForTests(gatewaySql);
+    try {
+      return await handleCloudDownloadRequest(new Request(location, { headers }), {
+        config,
+        fetchCell,
+        upstream: testUpstream(),
+        takeRateLimit: async () => true,
+      });
+    } finally {
+      __setExomemSqlForTests(taggedSql(appPool));
+    }
+  };
   return { reached, follow };
 }
 
@@ -144,9 +159,12 @@ describe("Signed-in media download PostgreSQL boundary", { skip: !databaseUrl },
     scoped.searchParams.set("options", `-c search_path=${schema},public`);
     await applyMigrations({ databaseUrl: scoped.toString() });
     pool = new Pool({ connectionString: scoped.toString() });
-    __setExomemSqlForTests(taggedSql(pool));
+    appPool = await productionPool(scoped.toString(), schema);
+    gatewayRolePool = await gatewayPool(scoped.toString(), schema);
+    gatewaySql = taggedSql(gatewayRolePool);
+    __setExomemSqlForTests(taggedSql(appPool));
     __setExomemTransactionForTests(async (work) => {
-      const client = await pool.connect();
+      const client = await appPool.connect();
       try {
         await client.query("BEGIN");
         const result = await work(taggedSql(client));
@@ -165,6 +183,8 @@ describe("Signed-in media download PostgreSQL boundary", { skip: !databaseUrl },
     __setExomemSqlForTests(null);
     __setExomemTransactionForTests(null);
     await pool?.end();
+    await appPool?.end();
+    await gatewayRolePool?.end();
     if (schema) {
       const admin = new Pool({ connectionString: databaseUrl });
       await admin.query(`DROP SCHEMA "${schema}" CASCADE`);
@@ -313,6 +333,103 @@ describe("Signed-in media download PostgreSQL boundary", { skip: !databaseUrl },
     assert.equal((await follow(revokedLocation)).status, 401);
     assert.equal((await follow(deletingLocation)).status, 401);
     assert.equal(reached.length, served, "neither refused ticket reached a cell");
+  });
+
+  it("stores one row for each ticket, by its path digest and expiry, before the redirect", async () => {
+    const a = await owner();
+    const expiries = new Set<number>();
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const claims = claimsOf((await link(a)).headers.get("location")!);
+      expiries.add(claims.exp);
+      const stored = await pool.query(
+        "SELECT path_sha256, extract(epoch FROM expires_at)::bigint AS exp FROM exomem_cloud_download_tickets WHERE family_id = $1 AND expires_at = to_timestamp($2)",
+        [claims.family_id, claims.exp]
+      );
+      assert.equal(stored.rowCount, 1, "the row that the gateway looks up exists");
+      assert.equal(stored.rows[0].path_sha256, createHash("sha256").update(PATH).digest("hex"));
+    }
+    const all = await pool.query(
+      "SELECT count(*)::int AS count FROM exomem_cloud_download_tickets t JOIN exomem_oauth_token_families f ON f.id = t.family_id JOIN exomem_oauth_grants g ON g.id = f.grant_id WHERE g.tenant_id = $1",
+      [a.tenantId]
+    );
+    assert.equal(all.rows[0].count, expiries.size, "one row for each distinct expiry");
+    const recorded = await pool.query(
+      "SELECT count(*)::int AS count FROM exomem_cloud_issuance_log WHERE tenant_id = $1 AND credential_kind = 'download_ticket'",
+      [a.tenantId]
+    );
+    assert.equal(recorded.rows[0].count, expiries.size, "one issuance record for each stored row");
+  });
+
+  it("serves a correctly signed ticket only with its stored row, and the check rides inside the login lookup", async () => {
+    const a = await owner();
+    const b = await owner();
+    const { reached, follow } = gateway([a, b]);
+    const location = (await link(a)).headers.get("location")!;
+    const claims = claimsOf(location);
+    const otherLocation = (await link(b)).headers.get("location")!;
+    const ticketRow = (family: string) =>
+      pool.query(
+        "SELECT id, path_sha256, expires_at FROM exomem_cloud_download_tickets WHERE family_id = $1",
+        [family]
+      );
+    const [row] = (await ticketRow(claims.family_id)).rows;
+    const other = (await ticketRow(claimsOf(otherLocation).family_id)).rows[0];
+
+    // Count the statements that the gateway runs for one download.
+    const statements: string[] = [];
+    const asGateway = gatewaySql;
+    gatewaySql = async (strings, ...values) => {
+      statements.push(strings.join("?"));
+      return asGateway(strings, ...values);
+    };
+    try {
+      assert.equal((await follow(location, { range: "bytes=0-1" })).status, 206);
+    } finally {
+      gatewaySql = asGateway;
+    }
+    const lookups = statements.filter((text) => text.includes("exomem_cloud_download_tickets"));
+    assert.equal(lookups.length, 1, "no statement is added: the ticket row is checked in place");
+    assert.ok(lookups[0].includes("exomem_oauth_access_tokens"), "inside the login lookup");
+
+    // Each key of the stored row decides: a row that differs in one is no row for this ticket.
+    const reset = () =>
+      pool.query(
+        "UPDATE exomem_cloud_download_tickets SET family_id = $2, path_sha256 = $3, expires_at = $4 WHERE id = $1",
+        [row.id, claims.family_id, row.path_sha256, row.expires_at]
+      );
+    const variants: Array<[string, string, unknown[]]> = [
+      ["no row", "DELETE FROM exomem_cloud_download_tickets WHERE id = $1", []],
+      [
+        "another path",
+        "UPDATE exomem_cloud_download_tickets SET path_sha256 = $2 WHERE id = $1",
+        ["0".repeat(64)],
+      ],
+      [
+        "another expiry",
+        "UPDATE exomem_cloud_download_tickets SET expires_at = expires_at + interval '1 second' WHERE id = $1",
+        [],
+      ],
+      [
+        "another family",
+        "UPDATE exomem_cloud_download_tickets SET family_id = $2 WHERE id = $1",
+        [claimsOf(otherLocation).family_id],
+      ],
+    ];
+    // The other owner's row may carry this ticket's path and expiry; the move below needs its place.
+    await pool.query("DELETE FROM exomem_cloud_download_tickets WHERE id = $1", [other.id]);
+    const served = reached.length;
+    for (const [name, text, extra] of variants) {
+      await pool.query(text, [row.id, ...extra]);
+      assert.equal((await follow(location)).status, 401, `${name}: refused`);
+      if (name === "no row") {
+        await pool.query(
+          "INSERT INTO exomem_cloud_download_tickets (id, family_id, path_sha256, expires_at) VALUES ($1, $2, $3, $4)",
+          [row.id, claims.family_id, row.path_sha256, row.expires_at]
+        );
+      } else await reset();
+    }
+    assert.equal(reached.length, served, "no refused ticket reached a cell");
+    assert.equal((await follow(location)).status, 200, "the restored row serves again");
   });
 
   it("answers 503 and mints nothing for a stopped cell", async () => {

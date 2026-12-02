@@ -120,7 +120,15 @@ export type ActiveCloudOAuthLogin = {
 
 export type ActiveCloudOAuthAccessToken = ActiveCloudOAuthLogin & { scopes: string[] };
 
-type CloudOAuthSelector = { accessDigest: Buffer } | { familyId: string; grantId: string };
+/**
+ * A download ticket's stored row, which the login lookup requires when the caller
+ * holds a ticket (D8). The key is the ticket's own path digest and expiry.
+ */
+export type CloudDownloadTicketRow = { pathSha256: string; expiresAt: number };
+
+type CloudOAuthSelector =
+  | { accessDigest: Buffer }
+  | { familyId: string; grantId: string; ticket?: CloudDownloadTicketRow };
 
 /**
  * Looks up a Cloud-resource access token for the gateway (D3 step 4). Joins
@@ -160,7 +168,7 @@ export async function findCloudOAuthAccessToken(
  * token lookup above except the token row's own.
  */
 export async function findCloudOAuthLogin(
-  login: { familyId: string; grantId: string },
+  login: { familyId: string; grantId: string; ticket?: CloudDownloadTicketRow },
   acceptedResources: readonly string[]
 ): Promise<ActiveCloudOAuthLogin | null> {
   const row = await findCloudOAuthAuthority(login, acceptedResources);
@@ -198,6 +206,8 @@ async function findCloudOAuthAuthority(
   const accessDigest = "accessDigest" in selector ? selector.accessDigest : null;
   const familyId = "familyId" in selector ? selector.familyId : null;
   const grantId = "grantId" in selector ? selector.grantId : null;
+  const ticketPathSha256 = "ticket" in selector ? (selector.ticket?.pathSha256 ?? null) : null;
+  const ticketExpiresAt = "ticket" in selector ? (selector.ticket?.expiresAt ?? null) : null;
   const { rows } = await executeExomemSql`
     /* exomem-cloud:find-oauth-access-token */
     WITH token AS (
@@ -268,6 +278,16 @@ async function findCloudOAuthAuthority(
       -- is the one definition of "tenant live, owner unblocked" that this
       -- lookup and the service credential lookup share.
       AND exomem_cloud_tenant_access_allowed(oauth_grant.tenant_id, oauth_grant.user_id)
+      -- A download ticket is served only with its stored row (D8). The row is
+      -- found by the family, path digest and expiry that the ticket carries, so
+      -- this adds one index probe and no round trip. No other caller passes a ticket.
+      AND (${ticketPathSha256}::text IS NULL OR EXISTS (
+        SELECT 1 FROM exomem_cloud_download_tickets AS stored_ticket
+        WHERE stored_ticket.family_id = token.family_id
+          AND stored_ticket.path_sha256 = ${ticketPathSha256}::text
+          AND stored_ticket.expires_at = to_timestamp(${ticketExpiresAt}::double precision)
+          AND stored_ticket.expires_at > now()
+      ))
     LIMIT 1
   `;
   return (rows[0] as CloudOAuthAuthorityRow | undefined) ?? null;

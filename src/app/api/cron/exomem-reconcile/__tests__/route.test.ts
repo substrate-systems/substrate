@@ -20,6 +20,11 @@ let contactCalls = 0;
 let contactShouldFail = false;
 let accessLogIsEnabled = false;
 let accessLogPruneCalls = 0;
+let issuancePruneCalls = 0;
+let issuancePruneResult: { records: number | null; tickets: number | null } = {
+  records: 5,
+  tickets: 2,
+};
 
 before(() => {
   mock.module("@/lib/exomem-hosted/cloud-admission", {
@@ -98,6 +103,14 @@ before(() => {
       },
     },
   });
+  mock.module("@/lib/exomem-hosted/issuance-maintenance", {
+    namedExports: {
+      pruneIssuanceState: async () => {
+        issuancePruneCalls += 1;
+        return issuancePruneResult;
+      },
+    },
+  });
   mock.module("@/lib/exomem-hosted/email-change", {
     namedExports: { pruneExpiredExomemEmailChanges: async () => 2 },
   });
@@ -151,6 +164,8 @@ afterEach(() => {
   contactShouldFail = false;
   accessLogIsEnabled = false;
   accessLogPruneCalls = 0;
+  issuancePruneCalls = 0;
+  issuancePruneResult = { records: 5, tickets: 2 };
   if (ORIGINAL_SCHEDULER_SECRET === undefined) delete process.env.EXOMEM_HOSTED_SCHEDULER_SECRET;
   else process.env.EXOMEM_HOSTED_SCHEDULER_SECRET = ORIGINAL_SCHEDULER_SECRET;
 });
@@ -233,6 +248,7 @@ describe("GET /api/cron/exomem-reconcile", () => {
       },
       emailChangesPruned: 2,
       accessLogAuthPruned: null,
+      issuancePruned: { records: 5, tickets: 2 },
     });
   });
 
@@ -301,7 +317,33 @@ describe("GET /api/cron/exomem-reconcile", () => {
     assert.deepEqual(JSON.parse(text), {
       success: false,
       error: { code: "CONTROL_PLANE_UNAVAILABLE", retryable: true },
+      issuancePruned: { records: 5, tickets: 2 },
     });
+  });
+
+  // Retention of the issuance log must not wait on a provider outage in another lane,
+  // and the response must say what the prune did either way.
+  it("still prunes the issuance log when another lane fails, and reports the counts", async () => {
+    process.env.EXOMEM_HOSTED_SCHEDULER_SECRET = "cron-secret";
+    paddleShouldFail = true;
+    const { GET } = await import("../route");
+    const response = await GET(request("cron-secret"));
+    assert.equal(response.status, 503);
+    assert.equal(issuancePruneCalls, 1);
+    const body = (await response.json()) as { issuancePruned: unknown };
+    assert.deepEqual(body.issuancePruned, { records: 5, tickets: 2 });
+  });
+
+  it("reports a failed issuance prune as a failed lane, with null for the part that failed", async () => {
+    process.env.EXOMEM_HOSTED_SCHEDULER_SECRET = "cron-secret";
+    issuancePruneResult = { records: null, tickets: 2 };
+    const { GET } = await import("../route");
+    const response = await GET(request("cron-secret"));
+    assert.equal(response.status, 503);
+    assert.equal(paddleRunCalls, 1, "the other lanes still ran");
+    assert.equal(cloudReconcileCalls, 1);
+    const body = (await response.json()) as { issuancePruned: unknown };
+    assert.deepEqual(body.issuancePruned, { records: null, tickets: 2 });
   });
 
   // A sweep that stops reclaiming client slots must not stay silent (the

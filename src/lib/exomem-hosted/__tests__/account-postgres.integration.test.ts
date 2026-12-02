@@ -25,6 +25,7 @@ import { loadExomemPaddleConfig } from "../paddle-config";
 import { createSqlExomemPaddleEventStore } from "../paddle-event-store";
 import { reconcileExomemPaddleSubscription } from "../paddle-reconciliation";
 import { dispatchVerifiedExomemPaddleEvent } from "../paddle-webhook";
+import { productionPool } from "./flow-pool";
 import { ensureExomemPostgresTestExtensions } from "./postgres-test-extensions";
 
 // The lifecycle emails this suite's facts enqueue carry an encrypted payload.
@@ -44,6 +45,8 @@ const WEBHOOK_ENVIRONMENT = {
   PADDLE_WEBHOOK_SECRET: "pdl_ntfset_example",
 };
 
+// The pool that production code runs on: the suite's own, or the web app role's.
+let flowPool: Pool;
 let pool: Pool;
 let schema: string;
 let migrationsBefore: string;
@@ -63,7 +66,7 @@ function taggedSql(client: Pool | PoolClient): ExomemSql {
 }
 
 async function interactiveTransaction<T>(work: (tx: ExomemSql) => Promise<T>): Promise<T> {
-  const client = await pool.connect();
+  const client = await flowPool!.connect();
   try {
     await client.query("BEGIN");
     const result = await work(taggedSql(client));
@@ -195,7 +198,7 @@ function subscriptionEvent(
 async function dispatch(event: Record<string, unknown>) {
   return dispatchVerifiedExomemPaddleEvent(event, {
     env: WEBHOOK_ENVIRONMENT,
-    store: createSqlExomemPaddleEventStore(taggedSql(pool)),
+    store: createSqlExomemPaddleEventStore(taggedSql(flowPool!)),
     // The Cloud cell hook is not under test; these tenants have no cell.
     cloudHook: async () => undefined,
   });
@@ -213,7 +216,7 @@ async function reconcile(tenant: PaddleTenant, event: Record<string, unknown>) {
         PADDLE_API_KEY: "pdl_sdbx_apikey_example",
         EXOMEM_PADDLE_PRODUCT_ID: "pro_exomem_example",
       }),
-      store: createSqlExomemPaddleEventStore(taggedSql(pool)),
+      store: createSqlExomemPaddleEventStore(taggedSql(flowPool!)),
       transport: async () => Response.json({ data }),
     }
   );
@@ -274,13 +277,16 @@ describe("Exomem account facts on PostgreSQL", { skip: !databaseUrl }, () => {
     legacyPastDueWithoutReceipt = await insertPaddleTenant("past_due", "users");
 
     await applyMigrations({ databaseUrl: scoped.toString() });
-    __setExomemSqlForTests(taggedSql(pool));
+    // After the upgrade under test: the flow pool applies every migration to give its role rights.
+    flowPool = await productionPool(scoped.toString(), schema!);
+    __setExomemSqlForTests(taggedSql(flowPool));
     __setExomemTransactionForTests(interactiveTransaction);
   });
 
   after(async () => {
     __setExomemSqlForTests(null);
     __setExomemTransactionForTests(null);
+    await flowPool?.end();
     if (pool) await pool.end();
     if (migrationsBefore) rmSync(migrationsBefore, { recursive: true, force: true });
     if (schema) {

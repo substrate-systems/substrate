@@ -4,6 +4,7 @@ import { after, before, describe, it } from "node:test";
 import { Pool, type PoolClient } from "pg";
 import { applyMigrations } from "../../../../scripts/migrate";
 import { __setExomemSqlForTests, __setExomemTransactionForTests, type ExomemSql } from "../db";
+import { productionPool } from "./flow-pool";
 import { ensureExomemPostgresTestExtensions } from "./postgres-test-extensions";
 import { randomCloudCellId } from "../cloud-admission";
 import {
@@ -30,6 +31,8 @@ import {
 
 const databaseUrl = process.env.EXOMEM_TEST_DATABASE_URL;
 const CLOUD_RESOURCE = "https://cloud.example.test/mcp/v1";
+// The pool that production code runs on: the suite's own, or the web app role's.
+let flowPool: Pool;
 let pool: Pool;
 let schema: string;
 let statementBarrier: ((text: string) => Promise<void>) | null = null;
@@ -52,7 +55,7 @@ function taggedSql(client: Pool | PoolClient): ExomemSql {
 }
 
 async function transaction<T>(callback: (tx: ExomemSql) => Promise<T>): Promise<T> {
-  const client = await pool.connect();
+  const client = await flowPool!.connect();
   try {
     await client.query("BEGIN ISOLATION LEVEL READ COMMITTED");
     const result = await callback(taggedSql(client));
@@ -225,7 +228,8 @@ describe("Cloud reviewer PostgreSQL authority", { skip: !databaseUrl }, () => {
     await applyMigrations({ databaseUrl: scoped.toString() });
     await admin.end();
     pool = new Pool({ connectionString: scoped.toString() });
-    __setExomemSqlForTests(taggedSql(pool));
+    flowPool = await productionPool(scoped.toString(), schema!);
+    __setExomemSqlForTests(taggedSql(flowPool));
     __setExomemTransactionForTests(transaction);
   });
   after(async () => {
@@ -236,6 +240,7 @@ describe("Cloud reviewer PostgreSQL authority", { skip: !databaseUrl }, () => {
     }
     __setExomemSqlForTests(null);
     __setExomemTransactionForTests(null);
+    await flowPool?.end();
     if (pool) await pool.end();
     if (schema) {
       const admin = new Pool({ connectionString: databaseUrl });
