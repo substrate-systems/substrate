@@ -16,6 +16,7 @@ import {
   type CloudDeletionFinishDependencies,
   type CloudDeletionFinishOutcome,
 } from "../cloud-deletion-finish";
+import { revokeCloudResourceConsent } from "../cloud-consent";
 import { reconcileCloudCellDesiredState, runBoundedCloudReconcile } from "../cloud-lifecycle";
 import { clearSettledEmailRecipients, drainExomemEmailOutbox } from "../email-outbox";
 import {
@@ -118,6 +119,7 @@ async function resetFleet(): Promise<void> {
     "exomem_exports",
     "exomem_entitlements",
     "exomem_cloud_cells",
+    "exomem_cloud_service_credentials",
     "exomem_oauth_account_blocks",
     "exomem_tenants",
     "exomem_users",
@@ -1528,6 +1530,85 @@ describe("Exomem Cloud deletion finish PostgreSQL integration", { skip: !databas
     assert.equal(billingCalls, 1);
     assert.deepEqual(fake.calls, []);
     await assertFinishedReceipt(tenant, { sourceState: "complimentary_active" });
+  });
+
+  it("revokes a deleted account's service credentials, ends their issuance records, and leaves another tenant's credential live", async () => {
+    await resetFleet();
+    const gone = await admitCloudTenant({ source: "complimentary" });
+    const kept = await admitCloudTenant({ source: "complimentary" });
+    const addCredential = async (tenantId: string, principal: string) =>
+      (
+        await pool!.query<{ id: string }>(
+          `INSERT INTO exomem_cloud_service_credentials
+             (tenant_id, principal, secret_digest, created_by_principal_digest)
+           VALUES ($1, $2, $3, $4) RETURNING id`,
+          [tenantId, principal, randomBytes(32), randomBytes(32)]
+        )
+      ).rows[0]!.id;
+    const goneCredentials = [
+      await addCredential(gone.tenantId, "service:creator-platform"),
+      await addCredential(gone.tenantId, "service:other-product"),
+    ];
+    const keptCredential = await addCredential(kept.tenantId, "service:creator-platform");
+    // The record ends at the database clock when the credential does, and stays open while it lives.
+    const state = async (ids: string[]) =>
+      (
+        await pool!.query(
+          `SELECT credential.revoked_at IS NOT NULL AS revoked,
+                  credential.revoked_at <= now() AS revoked_at_clock,
+                  credential.revoked_by_principal_digest IS NULL AS no_operator,
+                  record.expires_at IS NULL AS record_open,
+                  coalesce(record.expires_at > now() - interval '1 minute' AND record.expires_at <= now(), false) AS record_ended_now
+           FROM exomem_cloud_service_credentials AS credential
+           JOIN exomem_cloud_issuance_log AS record
+             ON record.credential_kind = 'service_credential' AND record.credential_id = credential.id
+           WHERE credential.id = ANY($1::uuid[]) ORDER BY credential.id`,
+          [ids]
+        )
+      ).rows;
+    const live = { revoked: false, record_open: true, record_ended_now: false };
+    const ended = { revoked: true, record_open: false, record_ended_now: true };
+    const pick = (rows: Array<Record<string, unknown>>, shape: Record<string, unknown>) =>
+      rows.map((row) => Object.fromEntries(Object.keys(shape).map((key) => [key, row[key]])));
+    assert.deepEqual(pick(await state([...goneCredentials, keptCredential]), live), [
+      live,
+      live,
+      live,
+    ]);
+
+    const fake = fakePaddle();
+    let atFinish: Array<Record<string, unknown>> = [];
+    await confirmCloudDeletion(gone, async (tenantId) => {
+      // The confirmation's reconcile deleted the cell row, which is where the tenant stops being served.
+      atFinish = await state(goneCredentials);
+      return finishCloudAccountDeletion(tenantId, withPaddle(fake));
+    });
+    assert.equal(await tenantStatus(gone.tenantId), "deleted");
+    assert.deepEqual(pick(atFinish, ended), [ended, ended], "revoked when the cell was deleted");
+    const afterFinish = await state(goneCredentials);
+    assert.deepEqual(pick(afterFinish, ended), [ended, ended]);
+    assert.ok(
+      afterFinish.every((row) => row.revoked_at_clock && row.no_operator),
+      "revoked at the database clock, by no operator"
+    );
+    assert.deepEqual(
+      pick(await state([keptCredential]), live),
+      [live],
+      "another tenant's credential stays live"
+    );
+    assert.notEqual(await tenantStatus(kept.tenantId), "deleted");
+
+    // A second pass revokes nothing and moves nothing.
+    const revokedAt = async () =>
+      (
+        await pool!.query(
+          "SELECT id, revoked_at::text AS revoked_at FROM exomem_cloud_service_credentials WHERE tenant_id = $1 ORDER BY id",
+          [gone.tenantId]
+        )
+      ).rows;
+    const first = await revokedAt();
+    await interactiveTransaction((tx) => revokeCloudResourceConsent(tx, gone.tenantId));
+    assert.deepEqual(await revokedAt(), first);
   });
 
   it("finishes a never-paid awaiting_checkout tenant, with no references, without any Paddle call", async () => {

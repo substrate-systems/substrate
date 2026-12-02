@@ -864,8 +864,10 @@ row is deleted, the record's end becomes the database clock's time, and the prun
 family's record ends the same way when the family is revoked or deleted, if that is before its expiry. The
 session policy sets a token family's expiry, `EXOMEM_OAUTH_SESSION_MAX_DAYS` after sign-in (365 days by default, at most 730), and a refresh
 token's expiry, `EXOMEM_OAUTH_REFRESH_IDLE_DAYS` (30 days by default, at most 90). The database bounds no expiry, so a role that
-writes a far expiry only lengthens retention. After an account's deletion, a token family's record and a service credential's
-record last 90 days, and an access token's or a refresh token's record lasts until 90 days after its own expiry. The longest
+writes a far expiry only lengthens retention. Deleting an account's cell revokes its service credentials, in the transaction that revokes its consent. After the deletion, a
+token family's record and a service credential's record last 90 days, and an access token's or a refresh token's record lasts
+until 90 days after its own expiry. A service credential of an account deleted before this release keeps an open record until
+you revoke it through the operator API. The longest
 window after deletion is the refresh idle bound plus 90 days: 120 days by default, 180 at most. Only the schema owner deletes a record. The job's response reports the deleted counts as `issuancePruned.records` and
 `issuancePruned.tickets`. A value of `null` means that part failed, and the log line `exomem-issuance: log retention
 failed` names it. A failed part makes the job answer `503`, and the answer still carries `issuancePruned`. The prune runs
@@ -875,9 +877,9 @@ whatever the other lanes do.
 
 Connect as `substrate_audit` for every query in this section. The grants script gives that role select on the log.
 It also gives select on the `id` and `created_at` columns of the five credential tables, and on `id` and `owner_user_id` of `exomem_tenants`. It gives no other right. Each query below reads a range of record identifiers through the primary key.
-Its cost follows the range, not the size of the log.
+Its cost on the log follows the range, not the size of the log. The first check also reads the credential tables in full.
 
-Run the range checks about once an hour, and after any emergency statement. Each run starts one hour of records before
+Nothing schedules these checks. Run them on demand, and after any emergency statement. Each run starts one hour of records before
 the point where the previous run stopped. A record gets its identifier when it is inserted, not when it commits, so a
 record can commit after a run has read past it. The overlap lets the next run read it. A record whose transaction stayed
 open for longer than that hour is missed by the range checks. The read of one tenant's records still returns it.
@@ -897,10 +899,13 @@ open for longer than that hour is missed by the range checks. The read of one te
    \echo hi=:hi lo=:lo
    ```
 
-4. Run the three range checks. Each one is a finding when it returns a row.
+4. Run the three checks. Each one is a finding when it returns a row.
 
    Credential rows without a record. One statement reads the credential rows and the log, so a credential and its
-   record are both visible or both absent. A row here has no record. It reads the log from `lo` to its end.
+   record are both visible or both absent. A row here has no record. It reads the log from `lo` to its end. It reads
+   the five credential tables in full, because none has an index on `created_at`, and a consumed refresh token of an
+   unexpired family stays in its table. Run it on demand, never from a schedule. A scheduled version needs an index on
+   `created_at` or a different query, which is a later step.
 
    ```sql
    SELECT created.kind, created.id, created.created_at

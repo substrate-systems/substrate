@@ -35,3 +35,19 @@ This requirement binds every role except the schema owner. The database SHALL re
 - **WHEN** any role inserts a service credential row
 - **THEN** the issuance log gains one record that names the row and its tenant
 - **AND** the record holds neither the principal nor the secret digest
+
+### Requirement: Deleting a tenant's cell revokes its service credentials
+
+The transaction that sets a tenant's Cloud cell to deleted SHALL revoke every service credential of that tenant that is not yet revoked. The revocation time SHALL come from the database clock, and the revoking principal SHALL stay empty. A second run SHALL change nothing, and no other tenant's credential SHALL change. The credential's issuance record SHALL then end, so the prune routine deletes it 90 days later.
+
+#### Scenario: An account's deletion finishes
+
+- **WHEN** an owner confirms the account's deletion and the finish scrubs the tenant
+- **THEN** each of the tenant's service credentials is revoked, with the database clock's time and no revoking principal
+- **AND** each credential's issuance record has an end
+- **AND** another tenant's service credential stays live and its record stays open
+
+#### Scenario: The deletion runs again
+
+- **WHEN** the revocation runs again for a tenant whose credentials are already revoked
+- **THEN** no revocation time changes

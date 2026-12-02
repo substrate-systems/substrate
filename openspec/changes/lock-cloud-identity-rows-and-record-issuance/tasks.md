@@ -221,11 +221,16 @@ without truncate. Neither state holds the trigger right.
   the write-ahead-log bytes for each mint, and the measured size of a record.
   Report `EXPLAIN (ANALYZE, BUFFERS)` of one prune call and of each D12 read.
   Pass: the median rises by less than one millisecond, the prune reads only
-  what it deletes, and no D12 read scans the whole log. Evidence: the run's
+  what it deletes, and no D12 read of the log scans the whole log. D12's first
+  check also reads the credential tables in full, so the run reports its plan
+  and sets no bound on it. Evidence: the run's
   outputs are kept as a private record outside this public repository. They
   are the median and the 95th percentile of the mint latency with and without
   the triggers, the write-ahead-log bytes for each mint, the size of a record,
-  and the `EXPLAIN` plans. The run met each part of the pass condition.
+  and the `EXPLAIN` plans. The run met each part of the pass condition. The
+  `pgbench` script and the 10,000-tenant generator are not in this repository.
+  They are kept with that private record, so a later change to the triggers or
+  the guards needs that record's instrument to rerun the proof.
 - [ ] 5.9 Add the new suites to the PostgreSQL integration list in
   `.github/workflows/test.yml`. Verify: CI runs them.
 
