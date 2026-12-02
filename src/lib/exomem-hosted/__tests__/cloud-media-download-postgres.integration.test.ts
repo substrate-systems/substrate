@@ -11,11 +11,14 @@ import type { ExomemCloudConfig } from "../cloud-config";
 import { handleCloudMediaDownloadRequest } from "../cloud-media-download";
 import { __setExomemSqlForTests, __setExomemTransactionForTests, type ExomemSql } from "../db";
 import { digestSecret, generateExternalToken } from "../security";
+import { gatewayPool, productionPool } from "./flow-pool";
 import { ensureExomemPostgresTestExtensions } from "./postgres-test-extensions";
 
 // add-cloud-media-access: the signed-in download link against real PostgreSQL. The browser
 // session, the ticket and the gateway's login lookup all run for real; only the cell's
-// bytes are substituted, at the gateway's `fetchCell` boundary.
+// bytes are substituted, at the gateway's `fetchCell` boundary. Production runs the link as the
+// web app's role and the gateway as its own narrower role, on the rights of the grants script, so
+// each runs as that role here. The suite's own pool is a superuser that only seeds and asserts.
 
 process.env.EXOMEM_CONTROL_PLANE_KEY ??= randomBytes(32).toString("base64url");
 
@@ -27,6 +30,12 @@ const { privateKey } = generateKeyPairSync("ed25519");
 const PATH = "Recordings/standup.mp4";
 const BYTES = Buffer.from("0123456789");
 let pool: Pool;
+/** The web app's role: the link handler stores each ticket's row as this role. */
+let appPool: Pool;
+/** The gateway's role: the login lookup that requires the row runs as this role. */
+let gatewayRolePool: Pool;
+/** The statement handle that the gateway's lookup uses; a case swaps in a counting wrapper. */
+let gatewaySql: ExomemSql;
 let schema: string;
 
 type Owner = { userId: string; tenantId: string; cellId: string; cookie: string };
@@ -123,13 +132,19 @@ function gateway(cells: Owner[]) {
       },
     });
   }) as unknown as typeof fetch;
-  const follow = (location: string, headers: Record<string, string> = {}) =>
-    handleCloudDownloadRequest(new Request(location, { headers }), {
-      config,
-      fetchCell,
-      upstream: testUpstream(),
-      takeRateLimit: async () => true,
-    });
+  const follow = async (location: string, headers: Record<string, string> = {}) => {
+    __setExomemSqlForTests(gatewaySql);
+    try {
+      return await handleCloudDownloadRequest(new Request(location, { headers }), {
+        config,
+        fetchCell,
+        upstream: testUpstream(),
+        takeRateLimit: async () => true,
+      });
+    } finally {
+      __setExomemSqlForTests(taggedSql(appPool));
+    }
+  };
   return { reached, follow };
 }
 
@@ -144,9 +159,12 @@ describe("Signed-in media download PostgreSQL boundary", { skip: !databaseUrl },
     scoped.searchParams.set("options", `-c search_path=${schema},public`);
     await applyMigrations({ databaseUrl: scoped.toString() });
     pool = new Pool({ connectionString: scoped.toString() });
-    __setExomemSqlForTests(taggedSql(pool));
+    appPool = await productionPool(scoped.toString(), schema);
+    gatewayRolePool = await gatewayPool(scoped.toString(), schema);
+    gatewaySql = taggedSql(gatewayRolePool);
+    __setExomemSqlForTests(taggedSql(appPool));
     __setExomemTransactionForTests(async (work) => {
-      const client = await pool.connect();
+      const client = await appPool.connect();
       try {
         await client.query("BEGIN");
         const result = await work(taggedSql(client));
@@ -165,6 +183,8 @@ describe("Signed-in media download PostgreSQL boundary", { skip: !databaseUrl },
     __setExomemSqlForTests(null);
     __setExomemTransactionForTests(null);
     await pool?.end();
+    await appPool?.end();
+    await gatewayRolePool?.end();
     if (schema) {
       const admin = new Pool({ connectionString: databaseUrl });
       await admin.query(`DROP SCHEMA "${schema}" CASCADE`);
@@ -357,15 +377,15 @@ describe("Signed-in media download PostgreSQL boundary", { skip: !databaseUrl },
 
     // Count the statements that the gateway runs for one download.
     const statements: string[] = [];
-    const counted: ExomemSql = async (strings, ...values) => {
+    const asGateway = gatewaySql;
+    gatewaySql = async (strings, ...values) => {
       statements.push(strings.join("?"));
-      return taggedSql(pool)(strings, ...values);
+      return asGateway(strings, ...values);
     };
-    __setExomemSqlForTests(counted);
     try {
       assert.equal((await follow(location, { range: "bytes=0-1" })).status, 206);
     } finally {
-      __setExomemSqlForTests(taggedSql(pool));
+      gatewaySql = asGateway;
     }
     const lookups = statements.filter((text) => text.includes("exomem_cloud_download_tickets"));
     assert.equal(lookups.length, 1, "no statement is added: the ticket row is checked in place");
