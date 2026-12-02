@@ -40,6 +40,11 @@ This requirement binds every role except the schema owner. The database SHALL re
 
 A database trigger SHALL revoke every unrevoked service credential of a tenant when its cell becomes deleted or a cell not yet deleted is deleted, at the database clock's time with no revoking principal. The migration SHALL do the same for each tenant with only deleted cells. No other tenant's credential SHALL change. The credential's issuance record SHALL then end. A second trigger SHALL refuse a new credential for a tenant with no cell that is not deleted, and lock that cell's row.
 
+#### Scenario: A transaction with a fixed snapshot deletes a cell
+
+- **WHEN** a transaction running outside read committed tries to delete a live cell or set it to deleted
+- **THEN** the database refuses the deletion and the cell and its credentials keep their state
+
 #### Scenario: An account's deletion finishes
 
 - **WHEN** an owner confirms the account's deletion and the finish scrubs the tenant

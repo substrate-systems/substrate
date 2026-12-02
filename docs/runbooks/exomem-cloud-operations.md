@@ -888,7 +888,7 @@ whatever the other lanes do.
 
 Connect as `substrate_audit` for these checks. It can read the issuance log,
 the identifier and creation time of each credential, and each tenant's
-identifier and owner. Run the credential check on demand. It reads all five
+identifier and owner. Run the credential check on demand. It reads pages from the five
 credential tables. Save the two checkpoints separately and only after their
 queries succeed.
 
@@ -896,60 +896,67 @@ queries succeed.
 
 1. Read the migration time as the schema owner:
    `SELECT applied_at FROM schema_migrations WHERE version = '0102_exomem_issuance_log_and_download_tickets.sql';`.
-   Use it as `install`. For the first pass, also use it as `checked_through`.
-2. Read the database time as the audit role: `SELECT clock_timestamp();`. Use it as the fixed `credential_target` for this sweep.
-3. In psql as the audit role, set `install`, `checked_through`, and `credential_target` as timestamp variables.
-   Set `credential_page` to a positive interval such as `1 hour`. A wider page reads the credential tables fewer times during a catch-up.
-4. Run this query. It checks one new time page and repeats the preceding hour to catch late commits.
+   Use it as `install`. For the first sweep, use the same value as `checked_through`.
+2. Read the settled time as the audit role: `SELECT clock_timestamp() - interval '1 hour';`. Use it as the fixed `credential_target`.
+3. If the target is no later than `checked_through`, let the next check cover new time. For a live mint check, use the tenant's log page below.
+4. For each row in the table, set `kind` and `credential_table` in psql. Start with `after_id` empty and `page` set to `10000` or a smaller positive number.
+
+   | `kind` | `credential_table` |
+   | --- | --- |
+   | `token_family` | `exomem_oauth_token_families` |
+   | `access_token` | `exomem_oauth_access_tokens` |
+   | `refresh_token` | `exomem_oauth_refresh_tokens` |
+   | `service_credential` | `exomem_cloud_service_credentials` |
+   | `download_ticket` | `exomem_cloud_download_tickets` |
+
+5. Run this query. It reads a page by credential identifier before filtering by time, so each pass checks only that page.
 
    ```sql
    WITH floor AS (
-     SELECT greatest(:'install'::timestamptz, now() - interval '90 days') AS start_at
+     SELECT greatest(:'install'::timestamptz, now() - interval '2160 hours') AS start_at
+   ), credentials AS MATERIALIZED (
+     SELECT id, created_at FROM :"credential_table"
+     WHERE id >= coalesce(nullif(:'after_id', '')::uuid, '00000000-0000-0000-0000-000000000000'::uuid)
+       AND id IS DISTINCT FROM nullif(:'after_id', '')::uuid
+     ORDER BY id LIMIT :'page'::integer
    ), bounds AS (
      SELECT greatest(start_at, :'checked_through'::timestamptz - interval '1 hour') AS lo,
-            least(:'credential_target'::timestamptz,
-                  greatest(start_at, :'checked_through'::timestamptz) + :'credential_page'::interval) AS hi,
+            :'credential_target'::timestamptz AS hi,
             start_at
      FROM floor
-   ), issued AS (
-     SELECT 'token_family' AS kind, id, created_at FROM exomem_oauth_token_families
-     UNION ALL SELECT 'access_token', id, created_at FROM exomem_oauth_access_tokens
-     UNION ALL SELECT 'refresh_token', id, created_at FROM exomem_oauth_refresh_tokens
-     UNION ALL SELECT 'service_credential', id, created_at FROM exomem_cloud_service_credentials
-     UNION ALL SELECT 'download_ticket', id, created_at FROM exomem_cloud_download_tickets
    )
-   SELECT bounds.hi AS next_checked_through,
+   SELECT (SELECT id FROM credentials ORDER BY id DESC LIMIT 1) AS next_id,
           bounds.start_at > greatest(:'install'::timestamptz, :'checked_through'::timestamptz) AS retention_gap,
-          missing.kind, missing.id, missing.created_at
+          missing.id, missing.created_at
    FROM bounds
    LEFT JOIN LATERAL (
-     SELECT issued.kind, issued.id, issued.created_at
-     FROM issued
+     SELECT credential.id, credential.created_at
+     FROM credentials AS credential
      LEFT JOIN LATERAL (
        SELECT true AS present
        FROM exomem_cloud_issuance_log AS record
-       WHERE record.credential_kind = issued.kind AND record.credential_id = issued.id
-         AND record.recorded_at >= issued.created_at
+       WHERE record.credential_kind = :'kind' AND record.credential_id = credential.id
+         AND record.recorded_at >= credential.created_at
        LIMIT 1
      ) AS matching ON true
-     WHERE issued.created_at >= bounds.lo AND issued.created_at < bounds.hi AND matching.present IS NULL
+     WHERE credential.created_at >= bounds.lo AND credential.created_at < bounds.hi
+       AND matching.present IS NULL
    ) AS missing ON true;
    ```
 
-5. Investigate rows with a credential identifier. Without a finding, the query returns one row with empty credential fields.
-6. If `retention_gap` is true, record the skipped period up to the retention floor as unverified. Older credentials can have pruned records.
-7. Save `next_checked_through` as `checked_through`. Repeat until it equals `credential_target`.
+6. Investigate rows with a credential identifier. Without a finding, the query returns one row with empty credential fields.
+7. If `retention_gap` is true, record the skipped period as unverified. Older credentials can have pruned records.
+8. Set `after_id` to `next_id` after a successful query. Repeat until `next_id` is empty, then move to the next credential kind.
+9. After all five kinds finish, save `credential_target` as `checked_through`.
 
-The two edges are lower-inclusive and upper-exclusive. The next pass covers
-the upper edge. Each lookup matches the credential kind and identifier and
-requires a record from its creation time or later. An earlier issuance with
-the same identifier cannot satisfy the check. If two rows reused both an
-identifier and creation time, this check cannot distinguish them. The
-credential and its log record use the
-same database snapshot. Repeating the final page from its checkpoint reads
-the last hour again. A transaction open for more than an hour can fall
-outside the replay. To investigate an older period, list the records of the
-affected tenant through the indexed read below.
+The time window includes the lower edge and leaves the upper edge to the
+next sweep. The one-hour delay lets a transaction with the database's
+creation time finish before the sweep reads its identifier range. A longer
+open transaction or an explicitly backdated credential can fall outside
+that coverage. The next sweep repeats the last hour. The credential and its
+log record use the same snapshot in every page. An earlier issuance with the
+same identifier cannot satisfy the check. A reuse with the same creation
+time can match the old record. For older work, use the tenant's log page.
 
 ##### Recorded issuances
 
@@ -1193,7 +1200,7 @@ the log line `exomem-issuance: log retention failed`.
 ```sql
 SELECT count(*) AS past_retention
 FROM (SELECT 1 FROM exomem_cloud_issuance_log
-      WHERE expires_at < now() - interval '90 days' LIMIT 100001) AS stale;
+      WHERE expires_at < now() - interval '2160 hours' LIMIT 100001) AS stale;
 ```
 
 A log that holds twice the size that the count of live credentials predicts needs a look at the prune first. The

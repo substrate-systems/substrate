@@ -136,7 +136,7 @@ names each decision as D1 to D12.
   of the issuance log suite in both states of group 5. As the web app's role,
   setting a cell to `deleted` ends the tenant's credentials and their records
   at the database clock, and another tenant's stay live. A cell that only
-  stops changes nothing, and a second update changes nothing. A delete of a
+  stops changes nothing, and a second update changes nothing. A deletion at a fixed transaction snapshot is refused. A delete of a
   live cell row by the schema owner ends them, and a delete of an old deleted
   row beside a live cell does not. The migration ends the live credential of a
   tenant that has only deleted cells and keeps that of a tenant with a live
@@ -258,7 +258,9 @@ without truncate. Neither state holds the trigger right.
 - [x] 5.7 The gateway refuses a correctly signed ticket that has no row, and
   serves one that has its row. It refuses one whose path, token family or
   expiry differs from the stored row. A download request runs as many database
-  statements as it did before this change.
+  statements as it did before this change. One new ticket retires one expired row
+  and keeps both issuance records. Issuance succeeds without deleting a row
+  when the bounded set of expired candidates is locked.
 - [ ] 5.8 Cost proof (D7). For comparison with the earlier sample, generate data
   for 10,000 tenants and a log of 10 million records. With `pgbench`, run the Home mint transaction's
   statements with and without this change's triggers: five runs each, same
@@ -266,9 +268,8 @@ without truncate. Neither state holds the trigger right.
   the write-ahead-log bytes for each mint, and the measured size of a record.
   Report `EXPLAIN (ANALYZE, BUFFERS)` of one prune call and of each D12 read.
   Pass: the median rises by less than one millisecond, the prune reads only
-  what it deletes, and no D12 read of the log scans the whole log. D12's first
-  check also reads the credential tables in full, so the run reports its plan
-  and sets no bound on it. Keep the results as private evidence. The run at
+  what it deletes, and no D12 read of the log scans the whole log. The credential check
+  reads a primary-key page from its source table before filtering by time. Keep the results as private evidence. The run at
   `e8a7c3db` used the predecessor indexes and audit queries. The current
   indexes change insert cost. Repeat the write proof with the same instrument
   and run the current D12 queries on the generated log. The 10-million-record
@@ -352,13 +353,13 @@ and its date.
   SELECT 'token_families' AS source, count(*) AS rows_read,
          count(*) FILTER (WHERE CASE WHEN family.revoked_at IS NOT NULL
                                      THEN least(family.expires_at, now()) ELSE family.expires_at END
-                                >= now() - interval '90 days') AS rows_written
+                                >= now() - interval '2160 hours') AS rows_written
   FROM exomem_oauth_token_families AS family
   UNION ALL SELECT 'access_tokens', count(*),
-         count(*) FILTER (WHERE expires_at >= now() - interval '90 days')
+         count(*) FILTER (WHERE expires_at >= now() - interval '2160 hours')
   FROM exomem_oauth_access_tokens
   UNION ALL SELECT 'refresh_tokens', count(*),
-         count(*) FILTER (WHERE expires_at >= now() - interval '90 days')
+         count(*) FILTER (WHERE expires_at >= now() - interval '2160 hours')
   FROM exomem_oauth_refresh_tokens
   UNION ALL SELECT 'service_credentials', count(*), count(*)
   FROM exomem_cloud_service_credentials;

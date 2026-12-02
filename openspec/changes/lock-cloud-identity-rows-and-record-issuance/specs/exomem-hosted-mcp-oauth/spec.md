@@ -300,7 +300,7 @@ An issuance record SHALL be kept until at least 90 days after its credential exp
 
 ### Requirement: The issuance log is read in bounded ranges, without the schema-owner credential
 
-A read-only audit role SHALL hold select on the issuance log and on the columns that its checks compare, and no other right. Each documented read of the log SHALL use an indexed lookup or read a bounded range. The check for credential rows without a record SHALL also read the credential tables in full, and the operator SHALL run it on demand. A reader SHALL be able to list one tenant's records a page at a time through an index.
+A read-only audit role SHALL hold select on the issuance log and on the columns that its checks compare, and no other right. Each documented read of the log SHALL use an indexed lookup or read a bounded range. The on-demand credential check SHALL page through each source table by its primary key. A reader SHALL be able to list one tenant's records a page at a time through an index.
 
 #### Scenario: The audit role reads the log
 
@@ -320,7 +320,8 @@ A read-only audit role SHALL hold select on the issuance log and on the columns 
 - **THEN** it looks up the credential kind and identifier for credentials created in the last 90 days and from the second migration onward
 - **AND** a record from before a credential's creation cannot cover a later reuse of its identifier
 - **AND** a credential older than 90 days is not listed, because the prune may have deleted its record, and that includes a live service credential
-- **AND** each pass covers its lower time edge and leaves its upper time edge to the next pass
+- **AND** the fixed upper time edge is no later than one hour before the sweep starts
+- **AND** the next sweep includes the upper time edge
 - **AND** a missing credential is listed even if pruning removed the closest issuance records or the log is empty
 
 #### Scenario: A record commits late

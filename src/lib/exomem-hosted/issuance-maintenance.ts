@@ -1,7 +1,6 @@
 import { executeExomemSql as sql } from "./db";
 
-// One run deletes at most this many expired ticket rows. A ticket row lives a day at most,
-// so a minute-by-minute run clears any backlog far faster than rows arrive.
+// The job drains idle backlog and rows that issuance skipped because of locks.
 const TICKET_BATCH = 1000;
 
 export type IssuancePruneResult = {

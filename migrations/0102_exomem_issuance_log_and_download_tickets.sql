@@ -186,6 +186,27 @@ BEGIN
         SELECT family.grant_id, family.client_id INTO the_grant, the_client
         FROM %1$I.exomem_oauth_token_families AS family WHERE family.id = NEW.family_id;
         the_family := NEW.family_id; the_expiry := NEW.expires_at;
+        IF kind = 'download_ticket' THEN
+          -- The expiry index bounds each mint to 32 candidates before locking,
+          -- so a locked backlog cannot make a request walk the expired table.
+          WITH candidates AS MATERIALIZED (
+            SELECT candidate.id, candidate.expires_at
+            FROM %1$I.exomem_cloud_download_tickets AS candidate
+            WHERE candidate.expires_at <= pg_catalog.statement_timestamp()
+              AND candidate.id <> NEW.id
+            ORDER BY candidate.expires_at
+            LIMIT 32
+          )
+          DELETE FROM %1$I.exomem_cloud_download_tickets AS expired
+          WHERE expired.id = (
+            SELECT lock_target.id
+            FROM candidates
+            JOIN %1$I.exomem_cloud_download_tickets AS lock_target ON lock_target.id = candidates.id
+            ORDER BY candidates.expires_at
+            LIMIT 1
+            FOR UPDATE OF lock_target SKIP LOCKED
+          );
+        END IF;
       ELSIF kind = 'service_credential' THEN
         the_tenant := NEW.tenant_id;
         IF NEW.revoked_at IS NOT NULL THEN
@@ -233,7 +254,7 @@ BEGIN
       DELETE FROM %1$I.exomem_cloud_issuance_log AS record
       USING (
         SELECT stale.id FROM %1$I.exomem_cloud_issuance_log AS stale
-        WHERE stale.expires_at < pg_catalog.now() - interval '90 days'
+        WHERE stale.expires_at < pg_catalog.now() - interval '2160 hours'
         ORDER BY stale.expires_at
         LIMIT 10000
       ) AS doomed
@@ -261,6 +282,13 @@ BEGIN
     LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp
     AS $body$
     BEGIN
+      -- The revocation must see credentials that committed while deletion
+      -- waited for the cell lock. The web transaction already uses read
+      -- committed. Refuse a stale snapshot before deleting or revoking.
+      IF pg_catalog.current_setting('transaction_isolation') <> 'read committed' THEN
+        RAISE EXCEPTION 'Cell deletion must use READ COMMITTED to revoke service credentials'
+          USING ERRCODE = '0A000';
+      END IF;
       UPDATE %1$I.exomem_cloud_service_credentials AS credential
       SET revoked_at = pg_catalog.statement_timestamp()
       WHERE credential.tenant_id = OLD.tenant_id AND credential.revoked_at IS NULL;
@@ -395,7 +423,7 @@ CROSS JOIN LATERAL (
   SELECT CASE WHEN family.revoked_at IS NOT NULL
               THEN least(family.expires_at, pg_catalog.now()) ELSE family.expires_at END AS at
 ) AS family_end
-WHERE family_end.at >= pg_catalog.now() - interval '90 days';
+WHERE family_end.at >= pg_catalog.now() - interval '2160 hours';
 
 INSERT INTO exomem_cloud_issuance_log (
   credential_kind, credential_id, grant_id, family_id, client_id,
@@ -405,7 +433,7 @@ SELECT 'access_token', token.id, token.grant_id, token.family_id, token.client_i
        grant_row.tenant_id, grant_row.user_id, token.expires_at, current_user, true
 FROM exomem_oauth_access_tokens AS token
 JOIN exomem_oauth_grants AS grant_row ON grant_row.id = token.grant_id
-WHERE token.expires_at >= pg_catalog.now() - interval '90 days';
+WHERE token.expires_at >= pg_catalog.now() - interval '2160 hours';
 
 INSERT INTO exomem_cloud_issuance_log (
   credential_kind, credential_id, grant_id, family_id, client_id,
@@ -416,7 +444,7 @@ SELECT 'refresh_token', token.id, family.grant_id, token.family_id, family.clien
 FROM exomem_oauth_refresh_tokens AS token
 JOIN exomem_oauth_token_families AS family ON family.id = token.family_id
 JOIN exomem_oauth_grants AS grant_row ON grant_row.id = family.grant_id
-WHERE token.expires_at >= pg_catalog.now() - interval '90 days';
+WHERE token.expires_at >= pg_catalog.now() - interval '2160 hours';
 
 -- A credential that is revoked already ends at the migration's time, like every
 -- backfilled time, so the prune keeps its record 90 days from the migration.

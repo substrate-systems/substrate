@@ -434,6 +434,28 @@ for (const state of STATES) {
         assert.deepEqual(await recordEnd(world.serviceCredentialId), { open: false, at_now: true });
       });
 
+      it("refuses cell deletion in a transaction with a fixed snapshot", async () => {
+        const world = await seedWorld(fx.owner);
+        const transaction = await fx.app.connect();
+        try {
+          await transaction.query("BEGIN ISOLATION LEVEL REPEATABLE READ");
+          await assert.rejects(
+            transaction.query(`UPDATE ${cells()} SET desired_state = 'deleted' WHERE cell_id = $1`, [
+              world.cellId,
+            ]),
+            { code: "0A000", message: /must use READ COMMITTED/ }
+          );
+        } finally {
+          await transaction.query("ROLLBACK");
+          transaction.release();
+        }
+        assert.equal((await credentialState(world.serviceCredentialId)).revoked, false);
+        const state = await fx.owner.query(`SELECT desired_state FROM ${cells()} WHERE cell_id = $1`, [
+          world.cellId,
+        ]);
+        assert.equal(state.rows[0]?.desired_state, "running");
+      });
+
       // A service credential is inserted only for a tenant with a live cell, and the insert locks
       // that cell's row. These run as the web app's role, which mints credentials. Each connection
       // has a statement timeout, so a lock that waits for the wrong thing fails the test.
@@ -703,8 +725,8 @@ for (const state of STATES) {
               [world.familyId, randomBytes(32).toString("hex")]
             )
           ).rows[0]!.id;
-        const expired = await ticket("interval '-1 hour'");
         const live = await ticket("interval '10 minutes'");
+        const expired = await ticket("interval '-1 hour'");
         __setExomemSqlForTests(tagged(fx.app));
         try {
           const result = await pruneIssuanceState();
@@ -721,6 +743,69 @@ for (const state of STATES) {
           rows.rows.map((row) => row.id),
           [live]
         );
+      });
+
+      it("removes one expired ticket on issuance and keeps both issuance records", async () => {
+        const tickets = fx.q("exomem_cloud_download_tickets");
+        const expired = await fx.app.query<{ id: string }>(
+          `INSERT INTO ${tickets} (family_id, path_sha256, expires_at)
+           VALUES ($1, $2, now() - interval '1 minute') RETURNING id`,
+          [world.familyId, randomBytes(32).toString("hex")]
+        );
+        const live = await fx.app.query<{ id: string }>(
+          `INSERT INTO ${tickets} (family_id, path_sha256, expires_at)
+           VALUES ($1, $2, now() + interval '10 minutes') RETURNING id`,
+          [world.familyId, randomBytes(32).toString("hex")]
+        );
+        const ids = [expired.rows[0]!.id, live.rows[0]!.id];
+        const retained = await fx.app.query<{ id: string }>(
+          `SELECT id FROM ${tickets} WHERE id = ANY($1::uuid[])`,
+          [ids]
+        );
+        assert.deepEqual(retained.rows.map((row) => row.id), [live.rows[0]!.id]);
+        const recorded = await fx.owner.query<{ credential_id: string }>(
+          `SELECT credential_id FROM ${log()} WHERE credential_id = ANY($1::uuid[])`,
+          [ids]
+        );
+        assert.deepEqual(recorded.rows.map((row) => row.credential_id).sort(), ids.sort());
+      });
+
+      it("issues the ticket when all cleanup candidates are locked", async () => {
+        const tickets = fx.q("exomem_cloud_download_tickets");
+        const seeded = await fx.owner.query<{ id: string }>(
+          `INSERT INTO ${tickets} (family_id, path_sha256, expires_at)
+           SELECT $1, encode(public.gen_random_bytes(32), 'hex'), now() + n * interval '1 minute'
+           FROM generate_series(1, 33) AS n RETURNING id`,
+          [world.familyId]
+        );
+        const ids = seeded.rows.map((row) => row.id);
+        await fx.owner.query(
+          `UPDATE ${tickets} SET expires_at = expires_at - interval '1 hour' WHERE id = ANY($1::uuid[])`,
+          [ids]
+        );
+        const locks = await fx.owner.connect();
+        try {
+          await locks.query("BEGIN");
+          await locks.query(
+            `SELECT id FROM ${tickets} WHERE id = ANY($1::uuid[])
+             ORDER BY expires_at LIMIT 32 FOR UPDATE`,
+            [ids]
+          );
+          const issued = await fx.app.query<{ id: string }>(
+            `INSERT INTO ${tickets} (family_id, path_sha256, expires_at)
+             VALUES ($1, $2, now() + interval '10 minutes') RETURNING id`,
+            [world.familyId, randomBytes(32).toString("hex")]
+          );
+          assert.ok(issued.rows[0]?.id);
+          const remaining = await fx.app.query(
+            `SELECT id FROM ${tickets} WHERE id = ANY($1::uuid[])`,
+            [ids]
+          );
+          assert.equal(remaining.rows.length, ids.length);
+        } finally {
+          await locks.query("ROLLBACK");
+          locks.release();
+        }
       });
     }
   );
