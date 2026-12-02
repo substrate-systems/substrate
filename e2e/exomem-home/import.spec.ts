@@ -12,7 +12,7 @@ test("Home offers imports only while the cell permits starting one", async ({ pa
   const owner = await createOwner();
   await signIn(context, owner);
   await page.goto("/exomem/home");
-  const start = page.getByRole("button", { name: "Add files…", exact: true });
+  const start = page.getByRole("button", { name: "Add…", exact: true });
   await expect(start).toBeVisible();
 
   // These are C5's two retained cell states that refuse new imports.
@@ -36,7 +36,7 @@ test("Home offers imports only while the cell permits starting one", async ({ pa
     [owner.cellId]
   );
   await page.reload();
-  await expect(start).toBeVisible();
+  await expect(page.getByRole("button", { name: "Add files…", exact: true })).toBeVisible();
 });
 
 test("an open import remains cancellable when billing stops new uploads", async ({
@@ -50,7 +50,7 @@ test("an open import remains cancellable when billing stops new uploads", async 
     await signIn(context, owner);
     await page.clock.install();
     await page.goto("/exomem/home");
-    await page.getByRole("button", { name: "Add files…", exact: true }).click();
+    await page.getByRole("button", { name: "Add…", exact: true }).click();
     const dialog = page.getByRole("dialog");
     await dialog.getByLabel("Folder to add").setInputFiles(folder);
     const created = page.waitForResponse(
@@ -74,7 +74,9 @@ test("an open import remains cancellable when billing stops new uploads", async 
       dialog.getByText("Starting or resuming an upload is unavailable right now.")
     ).toBeVisible();
     await expect(
-      dialog.getByRole("button", { name: /^(Choose a folder|Choose files|Choose photos or files)$/ })
+      dialog.getByRole("button", {
+        name: /^(Choose a folder|Choose files|Choose photos or files)$/,
+      })
     ).toHaveCount(0);
     await expect(dialog.getByRole("button", { name: "Resume upload" })).toHaveCount(0);
     await expect(dialog.getByRole("button", { name: "Cancel import", exact: true })).toBeVisible();
@@ -128,7 +130,7 @@ test("Home encrypts the selected folder, stages it and preserves observed status
     });
     await signIn(context, owner);
     await page.goto("/exomem/home");
-    await page.getByRole("button", { name: "Add files…", exact: true }).click();
+    await page.getByRole("button", { name: "Add…", exact: true }).click();
     const dialog = page.getByRole("dialog");
     // Desktop shows "Choose a folder"; a touch screen shows one "Choose photos or files".
     await expect(
@@ -214,7 +216,7 @@ test("Home encrypts the selected folder, stages it and preserves observed status
       [operation.import_id]
     );
     await page.reload();
-    await page.getByRole("button", { name: "Add files…", exact: true }).click();
+    await page.getByRole("button", { name: "Add…", exact: true }).click();
     await expect(
       page.getByRole("dialog").getByText("Files staged.", { exact: false })
     ).toBeVisible();
@@ -297,7 +299,7 @@ test("local ciphertext cleanup failure does not block cancellation or reuse a te
     });
     await signIn(context, owner);
     await page.goto("/exomem/home");
-    await page.getByRole("button", { name: "Add files…", exact: true }).click();
+    await page.getByRole("button", { name: "Add…", exact: true }).click();
     const dialog = page.getByRole("dialog");
     // Desktop shows "Choose a folder"; a touch screen shows one "Choose photos or files".
     await expect(

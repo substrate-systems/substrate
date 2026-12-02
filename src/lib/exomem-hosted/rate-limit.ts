@@ -79,6 +79,12 @@ export const EXOMEM_RATE_LIMITS = {
     limit: 30,
     windowSeconds: 10 * 60,
   },
+  // Each paste uses the cell writer. Bound one tenant’s share of those calls.
+  ownerHomePasteTenant: {
+    scope: "exomem:owner-home-paste:tenant",
+    limit: 12,
+    windowSeconds: 60,
+  },
   // A download link from Home mints one ticket. A video element can ask again after
   // a seek, but a person plays a few recordings a minute, never 120.
   ownerMediaTicketTenant: {

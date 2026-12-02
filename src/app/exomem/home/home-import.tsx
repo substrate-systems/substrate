@@ -63,6 +63,7 @@ import {
   type BrowserRoom,
 } from "./home-import-panels";
 import { carriesFiles, droppedItems, ImportPicker, SelectionSummary } from "./home-import-picker";
+import { HomePasteForm, type HomePaste } from "./home-paste";
 import styles from "./home.module.css";
 import dialog from "./home-storage.module.css";
 
@@ -168,6 +169,7 @@ export function ImportDocuments({
   csrfToken,
   account,
   canStart,
+  paste,
   storage,
   onAccountLost,
 }: {
@@ -175,6 +177,7 @@ export function ImportDocuments({
   /** The account's stable key; its kept copies live in a folder of their own. */
   account: string;
   canStart: boolean;
+  paste?: HomePaste;
   /** The vault's last disk reading from the status poll; advisory, because it can be stale. */
   storage: HomeStorage | null;
   onAccountLost: () => void;
@@ -763,26 +766,32 @@ export function ImportDocuments({
               : stagedId
                 ? filingRowText(filingRead)
                 : null;
+  const showPaste = paste?.available || paste?.hasDraft;
+  const addTitle = showPaste ? "Add to Evermatter" : "Add files";
   return (
     <>
-      {(canStart || operation !== null || readMessage !== null) && (
+      {(canStart || paste?.hasDraft || operation !== null || readMessage !== null) && (
         <div className={styles.row}>
           <div className={styles.rowText}>
-            <span className={styles.rowTitle}>Add files</span>
+            <span className={styles.rowTitle}>{addTitle}</span>
             <span className={styles.rowBody}>
               {rowStatus ??
-                (canStart ? "Photos, files, folders or zips" : "Check status or finish cleanup.")}
+                (canStart
+                  ? paste?.available
+                    ? "Text, photos, files, folders or zips"
+                    : "Photos, files, folders or zips"
+                  : "Check status or finish cleanup.")}
             </span>
           </div>
           <Button size="account" onClick={() => setOpen(true)}>
-            {canStart ? "Add files…" : "Status…"}
+            {canStart ? (showPaste ? "Add…" : "Add files…") : "Status…"}
           </Button>
         </div>
       )}
       {open && (
         <Modal
           open
-          title="Add files"
+          title={addTitle}
           width={420}
           phoneFullWidth
           placement="top"
@@ -996,6 +1005,7 @@ export function ImportDocuments({
                 {readMessage}
               </p>
             )}
+            {paste && showPaste && <HomePasteForm paste={paste} />}
             <Button variant="ghost" size="dialog" onClick={() => setOpen(false)}>
               Close
             </Button>
