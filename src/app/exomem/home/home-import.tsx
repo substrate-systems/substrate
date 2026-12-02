@@ -120,7 +120,8 @@ function growthWait(operation: CloudImport): string | null {
     operation.observed_state === "pending" &&
     operation.required_storage_bytes != null &&
     operation.storage_ready === false
-    ? `Storage growing to about ${byteSize(operation.required_storage_bytes)}`
+    ? // A no-break space keeps the size and its unit on one line in a narrow row.
+      `Storage growing to about ${byteSize(operation.required_storage_bytes).replace(" ", "\u00a0")}`
     : null;
 }
 

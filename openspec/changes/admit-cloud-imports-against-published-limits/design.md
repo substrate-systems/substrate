@@ -112,7 +112,7 @@ Home and the status reply show the wait from two derived fields on the import:
 
 - `required_storage_bytes` is `required_storage_gib` in bytes, or null.
 - `storage_ready` is true when the cell's last observed claim capacity covers `required_storage_bytes`. A claim never shrinks, so an unrelated generation change, such as an image rollout, does not turn a covered requirement back into a wait. The field informs Home only; cellctl's own receipt decides `key_ready`.
-- Admission writes the cell only when the target is above the current size, because an equal raise would still bump the generation and restart the cell.
+- Admission writes the cell only when the target is above the current size, `max(storage_gib, grown_storage_gib)`. Raising `storage_gib` below a larger `grown_storage_gib` would bump the generation and restart the cell without growing the claim.
 
 No new observed state exists. `key_ready` keeps its meaning.
 
@@ -134,7 +134,7 @@ The three codes join the closed set of import protocol codes. Their error envelo
 
 Home runs the shared function in its preflight, beside the checks from S1. It shows the member count against `max_members`, the storage need against the cap, and "grows to about N GB" when the need exceeds the current size. The browser writes one file entry per selected file; implicit parent folders add no TAR members. It refuses to start where admission would refuse. The vault warning from S1 now subtracts `reserve_bytes` from the free space.
 
-With no published limits, Home says "limits not published; the cell checks during import". It substitutes no constant.
+With no published limits, Home shows "Import limits: not published", and the cell keeps checking during the import. It substitutes no constant.
 
 Home's wait for `key_ready` has no bound of its own. It follows the import's observed state, and it keeps polling at least as long as `import_growth_deadline_seconds`, which it reads from the limits. The CLI waits 7200 seconds per state, so the 60-minute default growth deadline expires first.
 

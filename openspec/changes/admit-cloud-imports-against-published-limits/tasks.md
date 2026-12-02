@@ -16,7 +16,7 @@ The packets P1 to P7 below match the paired Exomem change `publish-cloud-import-
 ## 3. Home preflight and states (P4)
 
 - [x] 3.1 Run the shared function in the Home preflight: member count, storage need against the cap, the grows-to notice, the reserve in the vault warning, and the unpublished-limits message. Verify: component tests for each state in the Home requirement.
-- [ ] 3.2 Show the wait for growth, read the key-ready bound from `import_growth_deadline_seconds`, and map the three refusal codes and both growth failures to fixed reasons in the `STOPS` table. Verify: component tests; the Home dialog works in Chrome at desktop and phone widths in both themes against a synthetic API.
+- [x] 3.2 Show the wait for growth, read the key-ready bound from `import_growth_deadline_seconds`, and map the three refusal codes and both growth failures to fixed reasons in the `STOPS` table. Verify: component tests; the Home dialog works in Chrome at desktop and phone widths in both themes against a synthetic API.
 - [x] 3.3 Show the staged bytes from the Job's report, and "not recorded" for older imports. The filing view shows the file counts. Verify: a Home test with and without a recorded count.
 - [x] 3.4 Refuse an encrypted copy above the published `max_parts × part_bytes` in the preflight, before the vault grows. Verify: a component test in which no import is created.
 

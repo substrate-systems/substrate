@@ -97,9 +97,10 @@ export function ImportLimits({
         {admission && (
           <>
             <div>
-              <dt>Archive entries</dt>
+              {/* The series file always takes one archive entry, so the person's files get the rest. */}
+              <dt>Files</dt>
               <dd>
-                {count(forecast.members)} of {count(admission.limits.max_members)}
+                {count(forecast.files)} of {count(admission.limits.max_members - 1)}
               </dd>
             </div>
             <div>

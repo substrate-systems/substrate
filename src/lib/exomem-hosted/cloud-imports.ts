@@ -347,8 +347,8 @@ export async function mutateCloudImport(
             admission.refusal.limit
           );
         }
-        // Only a requirement above the current size writes the cell: an equal raise would still
-        // bump the generation and restart the cell for nothing.
+        // Only a requirement above the current size writes the cell: raising storage_gib below a
+        // larger grown_storage_gib would bump the generation and restart the cell for nothing.
         if (
           admission &&
           admission.required_storage_gib * IMPORT_GIB > admission.current_storage_bytes

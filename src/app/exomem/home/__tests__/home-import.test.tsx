@@ -417,7 +417,7 @@ const readings = {
   usage_observed_at: "2026-01-01T00:00:00Z",
 };
 
-it("preflight admits a selection at the entry limit, counting the series entry the upload adds", async () => {
+it("preflight admits a selection at the entry limit, leaving one entry for the series file", async () => {
   const api = importApiDouble("unused");
   const page = await home({
     api,
@@ -425,7 +425,7 @@ it("preflight admits a selection at the entry limit, counting the series entry t
   });
   await page.click("Add files…");
   await page.choose(folder("research", 1), "Folder to add");
-  await page.until(() => page.text().includes("2 of 2"), "the archive's entry count");
+  await page.until(() => page.text().includes("Files1 of 1"), "the files against the limit");
   assert.ok(page.button("Encrypt and upload"));
   assert.equal(api.rows.size, 0);
 });

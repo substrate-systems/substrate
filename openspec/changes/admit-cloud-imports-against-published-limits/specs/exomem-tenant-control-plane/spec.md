@@ -65,7 +65,7 @@ Creation SHALL run these steps in order inside its existing transaction, with th
 3. When the limits are unpublished, insert the import with `required_storage_gib` NULL and reply `limits: null`.
 4. When `declared_files` exceeds `max_members`, refuse with 422 `IMPORT_TOO_MANY_FILES`.
 5. When `space_factor × declared_bytes + reserve_bytes` exceeds the cap in bytes, refuse with 422 `IMPORT_STORAGE_LIMIT`.
-6. Raise `storage_gib` with `GREATEST(storage_gib, required_storage_gib)`, then insert the import with that requirement.
+6. When `required_storage_gib` is above the current size, raise `storage_gib` with `GREATEST(storage_gib, required_storage_gib)`. Then insert the import with that requirement.
 
 The storage need SHALL be `used + space_factor × declared_bytes + reserve_bytes`, scaled by the ratio of `observed_storage_capacity_bytes` to `filesystem_bytes`. The cell's `used_bytes` and `filesystem_bytes` readings come from migration 0066; its observed capacity comes from migration 0071. The ratio SHALL apply only when the usage reading is at least as recent as the capacity reading (`usage_observed_at` ≥ `observed_storage_at`), and SHALL never be below 1; otherwise the ratio SHALL be 1, because a filesystem reading from before growth describes a smaller volume. When `used_bytes` is unknown, the need SHALL treat the whole current volume as used with a ratio of 1. The ratio SHALL affect only the growth estimate. The necessary-only refusal SHALL use the unscaled lower bound `space_factor × declared_bytes + reserve_bytes`, so a filesystem reading from before growth cannot refuse an import that fits.
 
