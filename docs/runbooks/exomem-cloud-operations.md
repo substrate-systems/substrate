@@ -900,17 +900,23 @@ open for longer than that hour is missed by the range checks. The read of one te
 3. Find the range of this run:
 
    ```sql
-   SELECT max(id) AS hi FROM exomem_cloud_issuance_log \gset
+   SELECT coalesce(max(id), 0) AS hi FROM exomem_cloud_issuance_log \gset
    SELECT coalesce(
      (SELECT id FROM exomem_cloud_issuance_log
       WHERE id <= :prev
-        AND recorded_at < (SELECT recorded_at FROM exomem_cloud_issuance_log WHERE id = :prev) - interval '1 hour'
+        AND recorded_at < (SELECT recorded_at FROM exomem_cloud_issuance_log
+                           WHERE id <= :prev ORDER BY id DESC LIMIT 1) - interval '1 hour'
       ORDER BY id DESC LIMIT 1), 0) AS lo \gset
    SELECT greatest(
      coalesce((SELECT recorded_at FROM exomem_cloud_issuance_log WHERE id = :lo), '-infinity'),
      coalesce((SELECT recorded_at FROM exomem_cloud_issuance_log ORDER BY id LIMIT 1), '-infinity')) AS lo_time \gset
    \echo hi=:hi lo=:lo
    ```
+
+   The prune can delete the record that `prev` names, so `lo` anchors on the nearest record at or below `prev` that still
+   exists, and walks back from there through the primary key for one hour of records. If no record at or below `prev`
+   exists, every record in the log is newer than `prev`, and `lo` is `0`: the range then holds exactly the records
+   that this run has not read. An empty log gives `hi=0`, and the checks that use the range return no row.
 
    `lo_time` is never earlier than the log's first record. That record carries the migration's time when the backfill wrote
    any record. The migration wrote no record for a row whose end was more than 90 days old, and the first run must not list
@@ -951,8 +957,10 @@ open for longer than that hour is missed by the range checks. The read of one te
    WHERE id BETWEEN :lo AND :hi AND NOT backfilled AND database_role <> 'substrate_app';
    ```
 
-   Records whose user is not the tenant's owner. The recording function copies both values from the grant. A mismatch
-   means that someone changed an owner after the record, or that the record is false.
+   Records whose user is not the tenant's owner. The recording function copies both values from the grant, a guard
+   refuses a change to a tenant's owner, and only the database writes records. A row here means that the web app's
+   role inserted a grant for a user other than the tenant's owner, and the gateway admits that grant. Find the grant
+   by the record's `grant_id` and revoke it.
 
    ```sql
    SELECT record.id, record.credential_kind, record.tenant_id, record.user_id
