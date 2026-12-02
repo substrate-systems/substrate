@@ -91,9 +91,11 @@ names each decision as D1 to D12.
 - [x] 3.1 In the second migration, set a lock timeout of five seconds for the
   transaction, then take D5's locks in D5's order with one `LOCK TABLE`
   statement. Create `exomem_cloud_issuance_log` with its kind constraint, its
-  three indexes and its guard. Add the recording function and revoke its
-  execute right from `PUBLIC`. Add one
-  `AFTER INSERT` trigger on each of the five credential tables. Revoke every
+  three indexes, a partial index for service credential records, and its
+  guard. Add the recording function and revoke its execute right from
+  `PUBLIC`. Add one `AFTER INSERT` trigger on each of the five credential
+  tables, and on the service credential table an update trigger on the
+  revocation time and a delete trigger that end the record (D6). Revoke every
   right on the log in the same transaction. After the triggers exist, in the
   same transaction, write one backfilled record for each credential row that
   already exists. Verify: tasks 5.3 and 5.4.
@@ -101,8 +103,10 @@ names each decision as D1 to D12.
   90-day constant. Revoke its execute right from `PUBLIC` and give it to the
   web app's role. Call it from the reconcile job beside the OAuth maintenance,
   and report the deleted count. Verify: a record inside its retention survives
-  any number of calls, a record past it is deleted, and a service credential's
-  record is never deleted.
+  any number of calls, and a record past it is deleted. A live service
+  credential's record is never deleted. A revoked credential's record takes
+  the database clock's time, whatever revocation time the row names, and is
+  deleted 90 days after.
 - [x] 3.3 In `scripts/exomem-cloud-grants.sql`, revoke every right on the log
   from the web app's, the gateway's and the controller's roles on every run.
   Revoke execute on the guard, recording and prune functions from `PUBLIC`,
@@ -115,12 +119,10 @@ names each decision as D1 to D12.
 - [x] 4.1 In the second migration, create `exomem_cloud_download_tickets` with
   its unique key, its expiry index, its update guard and its recording
   trigger. In the grants script, give the web app's role select, insert and
-  delete, and the gateway's role select. Add a guard on insert that refuses a
-  row whose grant is not its token family's grant, and have the recording
-  trigger read the tenant and the user through the family's grant. Verify: as
-  the web app's role, an update of a ticket row is refused, also after a grant
-  of update on the table, and so is a row that names another tenant's family
-  with the role's own grant.
+  delete, and the gateway's role select. The row names no grant: the recording
+  trigger reads the grant, the tenant and the user through the token family.
+  Verify: as the web app's role, an update of a ticket row is refused, also
+  after a grant of update on the table.
 - [x] 4.2 In the download handler, store the ticket's row before the redirect
   answer, with `ON CONFLICT DO NOTHING`. In the scheduled maintenance, delete
   a bounded batch of expired ticket rows. Verify: a download request leaves

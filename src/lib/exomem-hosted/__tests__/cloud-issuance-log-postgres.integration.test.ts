@@ -264,13 +264,100 @@ for (const state of STATES) {
         );
       });
 
+      // A service credential has no expiry, so its record takes the time the credential ends.
+      const serviceCredentials = () => fx.q("exomem_cloud_service_credentials");
+      const addServiceCredential = async () =>
+        (
+          await fx.owner.query<{ id: string }>(
+            `INSERT INTO ${serviceCredentials()}
+               (tenant_id, principal, secret_digest, created_by_principal_digest)
+             VALUES ($1, $2, $3, $4) RETURNING id`,
+            [
+              world.tenantId,
+              `service:t${randomBytes(6).toString("hex")}`,
+              randomBytes(32),
+              randomBytes(32),
+            ]
+          )
+        ).rows[0]!.id;
+      const recordEnd = async (credentialId: string) =>
+        (
+          await fx.owner.query<{ open: boolean; at_now: boolean }>(
+            `SELECT expires_at IS NULL AS open,
+                    coalesce(expires_at > now() - interval '1 minute' AND expires_at <= now(), false) AS at_now
+             FROM ${log()} WHERE credential_kind = 'service_credential' AND credential_id = $1`,
+            [credentialId]
+          )
+        ).rows[0];
+
+      it("ends a service credential's record at the database clock when the web app's role revokes it, whatever revoked_at says", async () => {
+        const live = await addServiceCredential();
+        const revoked = await addServiceCredential();
+        assert.deepEqual(await recordEnd(live), { open: true, at_now: false });
+        await fx.app.query(
+          `UPDATE ${serviceCredentials()}
+           SET revoked_at = now() - interval '200 days', revoked_by_principal_digest = $2 WHERE id = $1`,
+          [revoked, randomBytes(32)]
+        );
+        assert.deepEqual(
+          await recordEnd(revoked),
+          { open: false, at_now: true },
+          "a backdated revoked_at does not bring the prune forward"
+        );
+        assert.deepEqual(
+          await recordEnd(live),
+          { open: true, at_now: false },
+          "a live one stays open"
+        );
+      });
+
+      it("ends a service credential's record when the schema owner deletes its row", async () => {
+        const credential = await addServiceCredential();
+        await fx.owner.query(`DELETE FROM ${serviceCredentials()} WHERE id = $1`, [credential]);
+        assert.deepEqual(await recordEnd(credential), { open: false, at_now: true });
+      });
+
+      it("prunes a revoked service credential's record 90 days after the revocation, and keeps a live one's", async () => {
+        const live = await addServiceCredential();
+        const revoked = await addServiceCredential();
+        await fx.app.query(
+          `UPDATE ${serviceCredentials()} SET revoked_at = now(), revoked_by_principal_digest = $2 WHERE id = $1`,
+          [revoked, randomBytes(32)]
+        );
+        const pruneAsApp = () =>
+          fx.app.query(`SELECT ${fx.q("exomem_prune_issuance_log")}() AS deleted`);
+        const kept = async () =>
+          (
+            await fx.owner.query<{ credential_id: string }>(
+              `SELECT credential_id FROM ${log()} WHERE credential_id = ANY($1::uuid[])`,
+              [[live, revoked]]
+            )
+          ).rows
+            .map((row) => row.credential_id)
+            .sort();
+        await pruneAsApp();
+        assert.deepEqual(await kept(), [live, revoked].sort(), "90 days have not passed");
+        // The test cannot wait 90 days, so the owner moves the recorded end back.
+        await fx.owner.query(
+          `UPDATE ${log()} SET expires_at = now() - interval '91 days'
+           WHERE credential_kind = 'service_credential' AND credential_id = $1`,
+          [revoked]
+        );
+        await pruneAsApp();
+        assert.deepEqual(
+          await kept(),
+          [live],
+          "the revoked one's record is gone; the live one's stays"
+        );
+      });
+
       it("lets the maintenance run, as the web app's role, remove an expired download ticket row", async () => {
         const ticket = async (expires: string) =>
           (
             await fx.owner.query<{ id: string }>(
-              `INSERT INTO ${fx.q("exomem_cloud_download_tickets")} (family_id, grant_id, path_sha256, expires_at, created_at)
-             VALUES ($1, $2, $3, now() + ${expires}, now() - interval '2 hours') RETURNING id`,
-              [world.familyId, world.grantId, randomBytes(32).toString("hex")]
+              `INSERT INTO ${fx.q("exomem_cloud_download_tickets")} (family_id, path_sha256, expires_at, created_at)
+             VALUES ($1, $2, now() + ${expires}, now() - interval '2 hours') RETURNING id`,
+              [world.familyId, randomBytes(32).toString("hex")]
             )
           ).rows[0]!.id;
         const expired = await ticket("interval '-1 hour'");
@@ -345,6 +432,17 @@ describe("The migration that adds the log", { skip: !databaseUrl }, () => {
       { credential_kind: "service_credential", count: 2, backfilled: true },
       { credential_kind: "token_family", count: 2, backfilled: true },
     ]);
+    const ends = await fx.owner.query(
+      `SELECT count(*) FILTER (WHERE expires_at IS NULL)::int AS open,
+              count(*) FILTER (WHERE expires_at IS NOT NULL)::int AS ended
+       FROM exomem_cloud_issuance_log WHERE tenant_id = $1 AND credential_kind = 'service_credential'`,
+      [world.tenantId]
+    );
+    assert.deepEqual(
+      ends.rows,
+      [{ open: 1, ended: 1 }],
+      "the revoked service credential's backfilled record has an end, the live one's has none"
+    );
     const role = await fx.owner.query(
       "SELECT DISTINCT database_role FROM exomem_cloud_issuance_log WHERE tenant_id = $1",
       [world.tenantId]

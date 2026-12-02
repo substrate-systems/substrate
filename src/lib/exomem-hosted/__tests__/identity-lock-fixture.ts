@@ -2,6 +2,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { Pool } from "pg";
 import { applyMigrations } from "../../../../scripts/migrate";
 import { ensureExomemPostgresTestExtensions } from "./postgres-test-extensions";
+import { TEST_ROLE_PASSWORD } from "./test-role-password";
 
 // The identity lock and the issuance log are proven as the real roles, not as a superuser that
 // holds every right. A schema owned by substrate_owner takes the migrations and the grants script,
@@ -16,7 +17,7 @@ export const FIXTURE_ROLES = [
 ] as const;
 export type LockState = "narrow" | "wide";
 
-const PASSWORD = "exomem-identity-lock-test";
+const PASSWORD = TEST_ROLE_PASSWORD;
 
 export type LockFixture = {
   schema: string;

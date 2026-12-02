@@ -329,7 +329,7 @@ describe("Signed-in media download PostgreSQL boundary", { skip: !databaseUrl },
       assert.equal(stored.rows[0].path_sha256, createHash("sha256").update(PATH).digest("hex"));
     }
     const all = await pool.query(
-      "SELECT count(*)::int AS count FROM exomem_cloud_download_tickets t JOIN exomem_oauth_grants g ON g.id = t.grant_id WHERE g.tenant_id = $1",
+      "SELECT count(*)::int AS count FROM exomem_cloud_download_tickets t JOIN exomem_oauth_token_families f ON f.id = t.family_id JOIN exomem_oauth_grants g ON g.id = f.grant_id WHERE g.tenant_id = $1",
       [a.tenantId]
     );
     assert.equal(all.rows[0].count, expiries.size, "one row for each distinct expiry");
@@ -349,7 +349,7 @@ describe("Signed-in media download PostgreSQL boundary", { skip: !databaseUrl },
     const otherLocation = (await link(b)).headers.get("location")!;
     const ticketRow = (family: string) =>
       pool.query(
-        "SELECT id, grant_id, path_sha256, expires_at FROM exomem_cloud_download_tickets WHERE family_id = $1",
+        "SELECT id, path_sha256, expires_at FROM exomem_cloud_download_tickets WHERE family_id = $1",
         [family]
       );
     const [row] = (await ticketRow(claims.family_id)).rows;
@@ -374,8 +374,8 @@ describe("Signed-in media download PostgreSQL boundary", { skip: !databaseUrl },
     // Each key of the stored row decides: a row that differs in one is no row for this ticket.
     const reset = () =>
       pool.query(
-        "UPDATE exomem_cloud_download_tickets SET family_id = $2, grant_id = $3, path_sha256 = $4, expires_at = $5 WHERE id = $1",
-        [row.id, claims.family_id, row.grant_id, row.path_sha256, row.expires_at]
+        "UPDATE exomem_cloud_download_tickets SET family_id = $2, path_sha256 = $3, expires_at = $4 WHERE id = $1",
+        [row.id, claims.family_id, row.path_sha256, row.expires_at]
       );
     const variants: Array<[string, string, unknown[]]> = [
       ["no row", "DELETE FROM exomem_cloud_download_tickets WHERE id = $1", []],
@@ -391,8 +391,8 @@ describe("Signed-in media download PostgreSQL boundary", { skip: !databaseUrl },
       ],
       [
         "another family",
-        "UPDATE exomem_cloud_download_tickets SET family_id = $2, grant_id = $3 WHERE id = $1",
-        [claimsOf(otherLocation).family_id, other.grant_id],
+        "UPDATE exomem_cloud_download_tickets SET family_id = $2 WHERE id = $1",
+        [claimsOf(otherLocation).family_id],
       ],
     ];
     // The other owner's row may carry this ticket's path and expiry; the move below needs its place.
@@ -403,8 +403,8 @@ describe("Signed-in media download PostgreSQL boundary", { skip: !databaseUrl },
       assert.equal((await follow(location)).status, 401, `${name}: refused`);
       if (name === "no row") {
         await pool.query(
-          "INSERT INTO exomem_cloud_download_tickets (id, family_id, grant_id, path_sha256, expires_at) VALUES ($1, $2, $3, $4, $5)",
-          [row.id, claims.family_id, row.grant_id, row.path_sha256, row.expires_at]
+          "INSERT INTO exomem_cloud_download_tickets (id, family_id, path_sha256, expires_at) VALUES ($1, $2, $3, $4)",
+          [row.id, claims.family_id, row.path_sha256, row.expires_at]
         );
       } else await reset();
     }

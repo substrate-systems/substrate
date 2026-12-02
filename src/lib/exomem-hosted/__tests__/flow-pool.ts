@@ -1,12 +1,13 @@
 import { Pool } from "pg";
 import { applyMigrations } from "../../../../scripts/migrate";
+import { TEST_ROLE_PASSWORD } from "./test-role-password";
 
 // Production runs the web app's flows as its own database role, on the rights of
 // scripts/exomem-cloud-grants.sql. A suite's own pool is the schema owner, which holds every right,
 // so a flow that needs a right the grants script withholds passes there and fails in production.
 // A suite hands its production code this pool instead, and keeps seeding and asserting on its own pool.
 const FLOW_ROLE = "substrate_app";
-const FLOW_PASSWORD = "exomem-flow-role-test";
+const FLOW_PASSWORD = TEST_ROLE_PASSWORD;
 
 /** The web app role's login on the suite's schema, with the grants script applied for it. */
 export async function productionPool(scopedUrl: string, schema: string): Promise<Pool> {

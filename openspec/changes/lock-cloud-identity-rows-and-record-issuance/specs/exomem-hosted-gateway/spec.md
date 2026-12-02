@@ -2,7 +2,7 @@
 
 ### Requirement: The gateway admits a download ticket only with its stored row
 
-The web app SHALL store one row for each download ticket that it signs. The row SHALL name the ticket's token family, grant, path digest and expiry. The gateway SHALL refuse a ticket that has no matching unexpired row, whatever its signature says. The database SHALL refuse every update of a ticket row that the schema owner does not run, and every insert of a row whose grant is not its token family's grant. Every ticket row insert SHALL write an issuance record.
+The web app SHALL store one row for each download ticket that it signs. The row SHALL name the ticket's token family, path digest and expiry. The gateway SHALL refuse a ticket that has no matching unexpired row, whatever its signature says. The database SHALL refuse every update of a ticket row that the schema owner does not run. Every ticket row insert SHALL write an issuance record.
 
 #### Scenario: A signed ticket has no row
 
@@ -31,15 +31,10 @@ The web app SHALL store one row for each download ticket that it signs. The row 
 - **WHEN** the web app signs a second ticket with the same token family, path digest and expiry
 - **THEN** the two tickets share one row and one issuance record
 
-#### Scenario: A ticket row names another tenant's family with the inserting role's own grant
-
-- **WHEN** the web app's role inserts a ticket row with another tenant's token family and a grant of its own
-- **THEN** the database refuses the insert and no row exists for the gateway to match
-
 #### Scenario: A ticket row is inserted
 
 - **WHEN** the web app stores a ticket row
-- **THEN** the issuance log gains one record that names the row, its token family, the family's grant, and the tenant, user and expiry that follow from that grant
+- **THEN** the issuance log gains one record that names the row, its token family, and the grant, tenant, user and expiry that follow from that family
 - **AND** the record holds no path and no path digest
 
 #### Scenario: The row check adds no round trip

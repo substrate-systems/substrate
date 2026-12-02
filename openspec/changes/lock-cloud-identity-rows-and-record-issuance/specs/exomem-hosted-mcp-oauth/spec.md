@@ -241,7 +241,7 @@ The issuance log SHALL refuse every insert, update, delete and truncate that the
 
 ### Requirement: Issuance records outlive their credentials and stay cheap to write
 
-An issuance record SHALL be kept until at least 90 days after its credential expires, and a record whose credential has no expiry SHALL be kept. Only the prune routine SHALL delete records, in bounded batches from the scheduled maintenance. Recording SHALL add less than one millisecond to the median latency of the Home mint transaction at the 10,000-tenant load target.
+An issuance record SHALL be kept until at least 90 days after its credential expires. A service credential has no expiry, so its record SHALL be kept until at least 90 days after the credential is revoked or its row is deleted. Only the prune routine SHALL delete records, in bounded batches from the scheduled maintenance. Recording SHALL add less than one millisecond to the median latency of the Home mint transaction at the 10,000-tenant load target.
 
 #### Scenario: The scheduled maintenance prunes the log
 
@@ -254,10 +254,16 @@ An issuance record SHALL be kept until at least 90 days after its credential exp
 - **WHEN** the web app's role calls the prune routine any number of times
 - **THEN** no record inside its retention is deleted
 
-#### Scenario: A credential without an expiry
+#### Scenario: A live service credential
 
-- **WHEN** a service credential has no expiry
+- **WHEN** a service credential is live
 - **THEN** the prune routine never deletes its record
+
+#### Scenario: A service credential ends
+
+- **WHEN** the web app's role revokes a service credential, with any revocation time, or the schema owner deletes its row
+- **THEN** the record's end is the database clock's time at that statement
+- **AND** the prune routine deletes the record only after 90 days from then
 
 #### Scenario: The Home mint at the load target
 

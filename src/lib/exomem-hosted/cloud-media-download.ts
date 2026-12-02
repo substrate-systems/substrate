@@ -131,9 +131,9 @@ export async function handleCloudMediaDownloadRequest(
     if (!signed) throw exomemErrors.invalidRequest();
     await sql`
       /* exomem:store-download-ticket */
-      INSERT INTO exomem_cloud_download_tickets (family_id, grant_id, path_sha256, expires_at)
+      INSERT INTO exomem_cloud_download_tickets (family_id, path_sha256, expires_at)
       VALUES (
-        ${signed.familyId}::uuid, ${signed.grantId}::uuid, ${signed.pathSha256},
+        ${signed.familyId}::uuid, ${signed.pathSha256},
         to_timestamp(${signed.expiresAt}::double precision)
       )
       ON CONFLICT (family_id, path_sha256, expires_at) DO NOTHING

@@ -7,12 +7,13 @@ import { after, before, describe, it } from "node:test";
 import { Pool } from "pg";
 import { applyMigrations } from "../../../../scripts/migrate";
 import { ensureExomemPostgresTestExtensions } from "./postgres-test-extensions";
+import { TEST_ROLE_PASSWORD } from "./test-role-password";
 
 // Schema releases (design D9): the table the release job writes and the
 // production build reads, and how the migration runner records into it.
 
 const databaseUrl = process.env.EXOMEM_TEST_DATABASE_URL;
-const TEST_PASSWORD = "exomem-cloud-grants-test";
+const TEST_PASSWORD = TEST_ROLE_PASSWORD;
 const FIRST = "1".repeat(40);
 const SECOND = "2".repeat(40);
 const THIRD = "3".repeat(40);

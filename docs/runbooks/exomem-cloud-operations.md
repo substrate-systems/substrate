@@ -808,8 +808,6 @@ Four more rules hold on the same terms:
   Only the schema owner and the routines that run as the schema owner may write them. The guards are `schema_releases_owner_only`,
   `exomem_cloud_issuance_log_owner_only` and the matching `..._owner_only_truncate` triggers.
 - A row in `exomem_cloud_download_tickets` cannot change. The guard is `exomem_cloud_download_tickets_update_lock`.
-- An insert into `exomem_cloud_download_tickets` must name the grant of its token family. The guard `exomem_cloud_download_tickets_grant_match`
-  refuses any other row, and a row for a family that does not exist, for every role including the schema owner.
 - A truncate that cascades from another table meets the same guards.
 
 The schema owner is exempt, because it can drop any guard. The lock is stated against the select, insert, update,
@@ -836,6 +834,10 @@ The recording triggers are `exomem_oauth_token_families_issuance_record`, `exome
 `exomem_oauth_refresh_tokens_issuance_record`, `exomem_cloud_service_credentials_issuance_record` and
 `exomem_cloud_download_tickets_issuance_record`. Each one sits on the table that its name gives.
 
+Two more triggers on `exomem_cloud_service_credentials`, `exomem_cloud_service_credentials_issuance_end_revoke` and
+`exomem_cloud_service_credentials_issuance_end_delete`, end a record when its credential is revoked or its row is
+deleted. While they are off, that record stays open and the prune never deletes it.
+
 A hand-typed grant or a disabled trigger is an emergency state, not a fix. After either statement:
 
 1. Open a commit that changes the grants script or the guard so that the flow works under the lock.
@@ -854,8 +856,11 @@ row has `backfilled` set. Its `recorded_at` is the migration's time.
 
 The recording fails closed. A credential insert fails when its record cannot be written. The web app's role cannot read,
 write or alter the log. The reconcile job calls `exomem_prune_issuance_log()` once a run. The function deletes at most
-10,000 records whose credential expired more than 90 days ago. It never deletes a record that has no expiry, which is a
-service credential's. The job's response reports the deleted counts as `issuancePruned.records` and
+10,000 records whose credential expired, or ended, more than 90 days ago. A service credential has no expiry. Its
+record stays open while the credential is live, and the prune never deletes it. When the credential is revoked, or its
+row is deleted, the record's end becomes the database clock's time, and the prune deletes it 90 days later. A token
+family's record lasts up to its 365-day expiry plus 90 days. A record outlives its account for the same time, because
+only the schema owner deletes a record. The job's response reports the deleted counts as `issuancePruned.records` and
 `issuancePruned.tickets`. A value of `null` means that part failed, and the log line `exomem-issuance: log retention
 failed` names it.
 
@@ -977,11 +982,12 @@ FROM (VALUES
   ('exomem_cloud_issuance_log', 'exomem_cloud_issuance_log_owner_only'),
   ('exomem_cloud_issuance_log', 'exomem_cloud_issuance_log_owner_only_truncate'),
   ('exomem_cloud_download_tickets', 'exomem_cloud_download_tickets_update_lock'),
-  ('exomem_cloud_download_tickets', 'exomem_cloud_download_tickets_grant_match'),
   ('exomem_oauth_token_families', 'exomem_oauth_token_families_issuance_record'),
   ('exomem_oauth_access_tokens', 'exomem_oauth_access_tokens_issuance_record'),
   ('exomem_oauth_refresh_tokens', 'exomem_oauth_refresh_tokens_issuance_record'),
   ('exomem_cloud_service_credentials', 'exomem_cloud_service_credentials_issuance_record'),
+  ('exomem_cloud_service_credentials', 'exomem_cloud_service_credentials_issuance_end_revoke'),
+  ('exomem_cloud_service_credentials', 'exomem_cloud_service_credentials_issuance_end_delete'),
   ('exomem_cloud_download_tickets', 'exomem_cloud_download_tickets_issuance_record')
 ) AS expected(table_name, trigger_name)
 LEFT JOIN pg_trigger AS trigger
@@ -1039,9 +1045,9 @@ WHERE namespace.nspname NOT LIKE 'pg\_temp\_%' AND namespace.nspname NOT LIKE 'p
 
 #### Size and retention
 
-At the load target the design estimates about 142 million records and 35 GB, which is 250 bytes for a record and its
-three indexes. Read the size with the estimated record count. The count is the planner's estimate, so it lags until
-the next analyse.
+At the load target the design estimates at least 142 million records and at least 35 GB. The 35 GB uses 250 bytes for a
+record and its three indexes, which is a lower bound: measured records were larger. Read the size with the estimated
+record count. The count is the planner's estimate, so it lags until the next analyse.
 
 ```sql
 SELECT pg_size_pretty(pg_total_relation_size('exomem_cloud_issuance_log')) AS size,
@@ -1073,9 +1079,10 @@ statement that finds the ticket's login, so a download makes no extra database r
 - The web app's role may select, insert and delete ticket rows. The gateway's role reads `family_id`, `path_sha256` and
   `expires_at`. No role can update a row.
 - The reconcile job deletes up to 1000 expired rows a run, through the index on `expires_at`. A row lives one day at most.
-- The row table has no foreign key. A guard refuses a ticket row whose grant is not the grant of its token family, and a
-  row for a family that does not exist. The recording trigger reads the tenant and the user through the family's grant,
-  not through the row's.
+- The row table has no foreign key and holds no grant. The recording trigger reads the grant, the tenant and the user
+  through the token family. An insert for a family that does not exist fails, because the recording fails closed. A role
+  that can insert a row can name another tenant's family, and the gateway then admits the ticket. The issuance log
+  records that insert, like every credential.
 
 #### Deploy and rollback order
 

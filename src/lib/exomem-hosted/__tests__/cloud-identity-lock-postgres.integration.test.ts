@@ -86,9 +86,9 @@ async function seedVictims(fx: LockFixture, world: World): Promise<Victims> {
     [randomBytes(32), reviewerOwnerId, reviewerTenant, "a".repeat(64), randomBytes(32)]
   );
   const ticketId = await id(
-    `INSERT INTO exomem_cloud_download_tickets (family_id, grant_id, path_sha256, expires_at)
-     VALUES ($1, $2, $3, now() + interval '15 minutes') RETURNING id`,
-    [world.familyId, world.grantId, "0".repeat(64)]
+    `INSERT INTO exomem_cloud_download_tickets (family_id, path_sha256, expires_at)
+     VALUES ($1, $2, now() + interval '15 minutes') RETURNING id`,
+    [world.familyId, "0".repeat(64)]
   );
   const cellId = await seedCell(fx.owner, world.tenantId);
   return {
@@ -538,62 +538,6 @@ for (const state of STATES) {
           }
         }
       );
-
-      it("refuses a ticket row that names another tenant's family with the web app's own grant; with the guard off the gateway admits it and the record names the victim", async () => {
-        const tickets = fx.q("exomem_cloud_download_tickets");
-        const insert = `INSERT INTO ${tickets} (family_id, grant_id, path_sha256, expires_at)
-                        VALUES ($1, $2, $3, now() + interval '15 minutes') RETURNING id`;
-        // The gateway looks a ticket up by its family, path digest and expiry; it never reads the grant.
-        const gatewayFinds = async (path: string) =>
-          (
-            await fx.gateway.query<{ count: number }>(
-              `SELECT count(*)::int AS count FROM ${tickets} WHERE family_id = $1 AND path_sha256 = $2`,
-              [b.familyId, path]
-            )
-          ).rows[0]!.count;
-
-        const refusedPath = randomBytes(32).toString("hex");
-        await assert.rejects(
-          fx.app.query(insert, [b.familyId, a.grantId, refusedPath]),
-          (error: Error & { code?: string }) =>
-            error.code === "42501" && error.message.includes(LOCKED)
-        );
-        assert.equal(await gatewayFinds(refusedPath), 0, "no row for the gateway to find");
-
-        // Control: with the guard off, the same insert goes through and the gateway finds the row.
-        // The record takes the tenant and the user from the family's grant, not from the row's.
-        const controlPath = randomBytes(32).toString("hex");
-        const guard = "exomem_cloud_download_tickets_grant_match";
-        await fx.owner.query(`ALTER TABLE ${tickets} DISABLE TRIGGER ${guard}`);
-        try {
-          const inserted = await fx.app.query<{ id: string }>(insert, [
-            b.familyId,
-            a.grantId,
-            controlPath,
-          ]);
-          assert.equal(
-            await gatewayFinds(controlPath),
-            1,
-            "the control row is found by the gateway"
-          );
-          const record = await fx.owner.query(
-            `SELECT tenant_id, user_id, grant_id, database_role FROM ${fx.q("exomem_cloud_issuance_log")}
-             WHERE credential_kind = 'download_ticket' AND credential_id = $1`,
-            [inserted.rows[0]!.id]
-          );
-          assert.deepEqual(record.rows, [
-            {
-              tenant_id: b.tenantId,
-              user_id: b.userId,
-              grant_id: b.grantId,
-              database_role: "substrate_app",
-            },
-          ]);
-        } finally {
-          await fx.owner.query(`ALTER TABLE ${tickets} ENABLE TRIGGER ${guard}`);
-          await fx.owner.query(`DELETE FROM ${tickets} WHERE path_sha256 = $1`, [controlPath]);
-        }
-      });
 
       // In the narrow state the role holds no update right on a cell's tenant, so the grants script refuses first.
       it(

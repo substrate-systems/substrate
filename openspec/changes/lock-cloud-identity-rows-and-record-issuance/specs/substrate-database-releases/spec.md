@@ -39,7 +39,7 @@ Production migrations and the grants script SHALL run from a continuous-integrat
 
 - **WHEN** a second commit lands while the job runs for the first
 - **THEN** the runs do not overlap, and the later commit's run applies last
-- **AND** that run records as superseded each commit between the previous schema release and its own that has no row
+- **AND** that run records as superseded the commit's first-parent ancestors, up to 100, that have no row
 
 #### Scenario: The operator runs the job by hand
 

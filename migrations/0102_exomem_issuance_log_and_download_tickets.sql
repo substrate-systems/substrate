@@ -38,7 +38,10 @@ CREATE TABLE exomem_cloud_issuance_log (
   client_id uuid,
   tenant_id uuid NOT NULL,
   user_id uuid NOT NULL,
-  -- Empty for a credential that has no expiry, which the prune never deletes.
+  -- When the credential expires, so the prune keeps the record until 90 days after.
+  -- A service credential has no expiry: its record takes the time the credential
+  -- ends, by the database clock, when it is revoked or its row is deleted. Empty
+  -- while that credential is live, and the prune never deletes an empty one.
   expires_at timestamptz,
   -- The role that connected (session_user), not the owner that the recording
   -- function runs as.
@@ -49,6 +52,10 @@ CREATE TABLE exomem_cloud_issuance_log (
 -- The prune reads by expiry, and one tenant's records list newest first.
 CREATE INDEX exomem_cloud_issuance_log_expires_idx ON exomem_cloud_issuance_log (expires_at);
 CREATE INDEX exomem_cloud_issuance_log_tenant_idx ON exomem_cloud_issuance_log (tenant_id, id);
+-- Ending a service credential finds its record by the credential's identifier.
+-- The index holds only those records, so a token insert does not pay for it.
+CREATE INDEX exomem_cloud_issuance_log_service_credential_idx
+  ON exomem_cloud_issuance_log (credential_id) WHERE credential_kind = 'service_credential';
 
 -- The log refuses every writer that is not the schema owner, whatever rights
 -- the writer holds. The recording and prune functions run as the schema owner.
@@ -62,13 +69,11 @@ CREATE TRIGGER exomem_cloud_issuance_log_owner_only_truncate
 -- A download ticket is a signed message, and no row backed it. The web app now
 -- stores one row for each ticket, and the gateway requires it. A row lives at
 -- most one day. No foreign key: the gateway joins the token family when it
--- uses the ticket. The grant column is not read by the gateway. The guard below
--- ties it to the token family's grant, and the recording function reads the
--- tenant and the user through the family, so the row's own claim decides nothing.
+-- uses the ticket, and the recording function reads the grant, tenant and user
+-- through the family. The row names no grant, because nothing would read it.
 CREATE TABLE exomem_cloud_download_tickets (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   family_id uuid NOT NULL,
-  grant_id uuid NOT NULL,
   -- The ticket's claim: a SHA-256 of the path, in lower-case hexadecimal.
   path_sha256 text NOT NULL CHECK (path_sha256 ~ '^[0-9a-f]{64}$'),
   expires_at timestamptz NOT NULL,
@@ -120,8 +125,7 @@ BEGIN
   -- TG_ARGV[0] is the credential kind. The function reads only what the row does
   -- not name: a refresh token's or a download ticket's grant through its token
   -- family, a tenant and a user through the grant, a service credential's owner
-  -- through its tenant. A ticket row also names a grant, but the record takes
-  -- the family's. Any missing row raises, so the credential insert fails closed.
+  -- through its tenant. Any missing row raises, so the credential insert fails closed.
   EXECUTE format($definition$
     CREATE FUNCTION %1$I.exomem_record_issuance() RETURNS trigger
     LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp
@@ -135,6 +139,18 @@ BEGIN
       the_user uuid;
       the_expiry timestamptz;
     BEGIN
+      -- The end of a service credential: its revocation or the delete of its row.
+      -- The record takes the database clock, not the row's revoked_at, which the
+      -- web app's role writes and could set in the past to bring the prune forward.
+      -- A record that already has a time keeps it.
+      IF TG_OP <> 'INSERT' THEN
+        UPDATE %1$I.exomem_cloud_issuance_log AS record
+        SET expires_at = pg_catalog.now()
+        WHERE record.credential_kind = 'service_credential'
+          AND record.credential_id = OLD.id AND record.expires_at IS NULL;
+        RETURN NULL;
+      END IF;
+
       IF kind = 'token_family' THEN
         the_grant := NEW.grant_id; the_family := NEW.id;
         the_client := NEW.client_id; the_expiry := NEW.expires_at;
@@ -174,35 +190,9 @@ BEGIN
     $body$;
   $definition$, target_schema);
 
-  -- The ticket guard. A ticket row must name the grant that its token family
-  -- belongs to. The gateway admits a ticket on the family, the path digest and
-  -- the expiry, so without this a role that can insert a row names another
-  -- tenant's family with a grant of its own, and the gateway admits it.
-  -- It runs as the schema owner so that it reads the family whatever the
-  -- inserting role may select. A family that does not exist refuses the row too.
-  -- A web request inserts the grant that it read from the family, so a flow
-  -- never meets the refusal, except when the family has gone since the ticket was signed.
-  EXECUTE format($definition$
-    CREATE FUNCTION %1$I.exomem_refuse_ticket_grant_mismatch() RETURNS trigger
-    LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp
-    AS $body$
-    BEGIN
-      IF NOT EXISTS (
-        SELECT 1 FROM %1$I.exomem_oauth_token_families AS family
-        WHERE family.id = NEW.family_id AND family.grant_id = NEW.grant_id
-      ) THEN
-        -- %%: the format() call around this body reads each single percent sign as a placeholder.
-        RAISE EXCEPTION 'EXOMEM_ROW_LOCKED: insert on %% names a grant that its token family does not have',
-          TG_TABLE_NAME USING ERRCODE = '42501';
-      END IF;
-      RETURN NULL;
-    END;
-    $body$;
-  $definition$, target_schema);
-
-  -- A record is kept until 90 days after its credential expires. The 90 days
-  -- is a constant here, not a setting: changing it takes a migration. A record
-  -- whose credential has no expiry never matches. One call deletes at most
+  -- A record is kept until 90 days after its credential expires, or for a
+  -- service credential, ends. The 90 days is a constant here, not a setting:
+  -- changing it takes a migration. A record of a live service credential never matches. One call deletes at most
   -- 10000 records, so the reconcile job's call stays short.
   EXECUTE format($definition$
     CREATE FUNCTION %1$I.exomem_prune_issuance_log() RETURNS integer
@@ -231,7 +221,6 @@ BEGIN
   -- app's role execute on the prune function only.
   EXECUTE format('REVOKE ALL ON FUNCTION %I.exomem_record_issuance() FROM PUBLIC', target_schema);
   EXECUTE format('REVOKE ALL ON FUNCTION %I.exomem_prune_issuance_log() FROM PUBLIC', target_schema);
-  EXECUTE format('REVOKE ALL ON FUNCTION %I.exomem_refuse_ticket_grant_mismatch() FROM PUBLIC', target_schema);
 END;
 $migration$;
 
@@ -250,15 +239,18 @@ CREATE TRIGGER exomem_oauth_refresh_tokens_issuance_record
 CREATE TRIGGER exomem_cloud_service_credentials_issuance_record
   AFTER INSERT ON exomem_cloud_service_credentials
   FOR EACH ROW EXECUTE FUNCTION exomem_record_issuance('service_credential');
+-- The same function ends the record when the credential ends. A WHEN clause
+-- cannot read NEW in a delete trigger, so a revocation and a delete get one trigger each.
+CREATE TRIGGER exomem_cloud_service_credentials_issuance_end_revoke
+  AFTER UPDATE ON exomem_cloud_service_credentials
+  FOR EACH ROW WHEN (OLD.revoked_at IS NULL AND NEW.revoked_at IS NOT NULL)
+  EXECUTE FUNCTION exomem_record_issuance('service_credential');
+CREATE TRIGGER exomem_cloud_service_credentials_issuance_end_delete
+  AFTER DELETE ON exomem_cloud_service_credentials
+  FOR EACH ROW EXECUTE FUNCTION exomem_record_issuance('service_credential');
 CREATE TRIGGER exomem_cloud_download_tickets_issuance_record
   AFTER INSERT ON exomem_cloud_download_tickets
   FOR EACH ROW EXECUTE FUNCTION exomem_record_issuance('download_ticket');
-
--- The ticket guard is an AFTER row trigger like the others, so it judges the stored row.
--- Both triggers fire on every insert, in the order of their names; either one fails the insert.
-CREATE TRIGGER exomem_cloud_download_tickets_grant_match
-  AFTER INSERT ON exomem_cloud_download_tickets
-  FOR EACH ROW EXECUTE FUNCTION exomem_refuse_ticket_grant_mismatch();
 
 -- One backfilled record for each credential row that exists. It runs after the
 -- triggers exist and inside the transaction that holds the locks, so no row can
@@ -291,9 +283,12 @@ FROM exomem_oauth_refresh_tokens AS token
 JOIN exomem_oauth_token_families AS family ON family.id = token.family_id
 JOIN exomem_oauth_grants AS grant_row ON grant_row.id = family.grant_id;
 
+-- A credential that is revoked already ends at the migration's time, like every
+-- backfilled time, so the prune keeps its record 90 days from the migration.
 INSERT INTO exomem_cloud_issuance_log (
-  credential_kind, credential_id, tenant_id, user_id, database_role, backfilled
+  credential_kind, credential_id, tenant_id, user_id, expires_at, database_role, backfilled
 )
-SELECT 'service_credential', credential.id, credential.tenant_id, tenant.owner_user_id, current_user, true
+SELECT 'service_credential', credential.id, credential.tenant_id, tenant.owner_user_id,
+       CASE WHEN credential.revoked_at IS NOT NULL THEN pg_catalog.now() END, current_user, true
 FROM exomem_cloud_service_credentials AS credential
 JOIN exomem_tenants AS tenant ON tenant.id = credential.tenant_id;
