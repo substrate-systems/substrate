@@ -232,8 +232,8 @@ BEGIN
     END IF;
   END IF;
 
-  -- PostgreSQL gives PUBLIC execute on every new function. The guard and the
-  -- recording function need no grant: PostgreSQL checks the right when a
+  -- PostgreSQL gives PUBLIC execute on every new function. The guard, the
+  -- recording function and the cell trigger's function need no grant: PostgreSQL checks the right when a
   -- trigger is created, not when it fires, and only the schema owner creates
   -- these triggers. Only the web app's role may call the prune function, and
   -- the reconcile job does so.
@@ -242,6 +242,9 @@ BEGIN
   END IF;
   IF to_regprocedure('exomem_record_issuance()') IS NOT NULL THEN
     REVOKE ALL ON FUNCTION exomem_record_issuance() FROM PUBLIC;
+  END IF;
+  IF to_regprocedure('exomem_revoke_service_credentials_of_cell()') IS NOT NULL THEN
+    REVOKE ALL ON FUNCTION exomem_revoke_service_credentials_of_cell() FROM PUBLIC;
   END IF;
   IF to_regprocedure('exomem_prune_issuance_log()') IS NOT NULL THEN
     REVOKE ALL ON FUNCTION exomem_prune_issuance_log() FROM PUBLIC;
@@ -256,6 +259,9 @@ BEGIN
       END IF;
       IF to_regprocedure('exomem_record_issuance()') IS NOT NULL THEN
         EXECUTE format('REVOKE ALL ON FUNCTION exomem_record_issuance() FROM %I', lock_role);
+      END IF;
+      IF to_regprocedure('exomem_revoke_service_credentials_of_cell()') IS NOT NULL THEN
+        EXECUTE format('REVOKE ALL ON FUNCTION exomem_revoke_service_credentials_of_cell() FROM %I', lock_role);
       END IF;
       IF lock_role <> 'substrate_app' AND to_regprocedure('exomem_prune_issuance_log()') IS NOT NULL THEN
         EXECUTE format('REVOKE ALL ON FUNCTION exomem_prune_issuance_log() FROM %I', lock_role);

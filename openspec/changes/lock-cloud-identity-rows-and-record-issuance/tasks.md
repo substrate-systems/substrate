@@ -98,8 +98,9 @@ names each decision as D1 to D12.
   update trigger on the revocation time and a delete trigger that end the
   record (D6). Revoke every
   right on the log in the same transaction. After the triggers exist, in the
-  same transaction, write one backfilled record for each credential row that
-  already exists. Verify: tasks 5.3 and 5.4.
+  same transaction, write one backfilled record for each credential row whose
+  record the prune would keep: its end is empty or at most 90 days old. Verify:
+  tasks 5.3 and 5.4.
 - [x] 3.2 Add the prune function with its batch of 10,000 records and its
   90-day constant. Revoke its execute right from `PUBLIC` and give it to the
   web app's role. Call it from the reconcile job beside the OAuth maintenance,
@@ -115,6 +116,25 @@ names each decision as D1 to D12.
   and grant execute on the prune function to the web app's role. When the
   audit role exists, grant it select on the log and on the columns that the
   D12 checks compare. Verify: task 5.6.
+- [x] 3.4 In the second migration, add a trigger function that runs with its
+  caller's rights and pins its search path. Attach it to `exomem_cloud_cells`
+  with an `AFTER UPDATE` row trigger that fires when the desired state becomes
+  `deleted`, and an `AFTER DELETE` row trigger on a row that is not yet
+  deleted. It sets `revoked_at` to the database clock on the tenant's
+  unrevoked service credentials and leaves the revoking principal empty (D6).
+  Take the cells lock first in D5's `LOCK TABLE`. After the triggers exist,
+  revoke once, at the migration's time, every unrevoked service credential of
+  a tenant that has no cell other than deleted ones, before the backfill.
+  Revoke the function's execute right from `PUBLIC` in the migration and in
+  the grants script. Verify: task 5.4's migration test, and the trigger tests
+  of the issuance log suite in both states of group 5. As the web app's role,
+  setting a cell to `deleted` ends the tenant's credentials and their records
+  at the database clock, and another tenant's stay live. A cell that only
+  stops changes nothing, and a second update changes nothing. A delete of a
+  live cell row by the schema owner ends them, and a delete of an old deleted
+  row beside a live cell does not. The migration ends the live credential of a
+  tenant that has only deleted cells and keeps that of a tenant with a live
+  cell.
 
 ## 4. Download ticket rows (D8)
 
@@ -182,7 +202,8 @@ without truncate. Neither state holds the trigger right.
   function. The trigger is refused and the log gains no record. After the
   schema owner renames the log table, a token insert fails and leaves no row.
   A migration run over existing credential rows writes one backfilled record
-  for each.
+  for each row whose record the prune would keep, and none for a token that
+  expired more than 90 days before.
 - [x] 5.5 Every legitimate flow runs as the web app's role, on the rights of the
   new grants script: authorization and consent, invite admission, code
   exchange, refresh rotation, token revocation by the client, by the owner and
@@ -295,9 +316,26 @@ and its date.
   and no right to set `session_replication_role`. No role but the owner holds
   the trigger right on any table in the schema. Production runs the same
   PostgreSQL major version as CI, so the foreign-key test of D2 holds there.
-  Read the count of live credential rows, which sets
-  how long the second migration blocks writes to the token and service
-  credential tables. Create the audit role as the schema owner or another role
+  Read the count of rows that the second migration's backfill will write,
+  which sets how long it blocks writes to the cell, token and service
+  credential tables. The query repeats the backfill's own predicate: a row
+  counts when the end that its record would take is empty or at most 90 days
+  old.
+
+  ```sql
+  SELECT
+    (SELECT count(*) FROM exomem_oauth_token_families AS family
+     WHERE CASE WHEN family.revoked_at IS NOT NULL
+                THEN least(family.expires_at, now()) ELSE family.expires_at END
+           >= now() - interval '90 days') AS token_families,
+    (SELECT count(*) FROM exomem_oauth_access_tokens
+     WHERE expires_at >= now() - interval '90 days') AS access_tokens,
+    (SELECT count(*) FROM exomem_oauth_refresh_tokens
+     WHERE expires_at >= now() - interval '90 days') AS refresh_tokens,
+    (SELECT count(*) FROM exomem_cloud_service_credentials) AS service_credentials;
+  ```
+
+  Create the audit role as the schema owner or another role
   that holds the role-creation right: `CREATE ROLE substrate_audit LOGIN
   NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION;`, then set its password
   with `\password substrate_audit` in `psql` and store it in the operator's

@@ -840,6 +840,11 @@ and `exomem_cloud_service_credentials_issuance_end_delete` on `exomem_cloud_serv
 `exomem_oauth_token_families`. While they are off, a service credential's record stays open and the prune never deletes it.
 A token family's record then keeps its expiry.
 
+Two triggers on `exomem_cloud_cells`, `exomem_cloud_cells_service_credentials_end_update` and
+`exomem_cloud_cells_service_credentials_end_delete`, revoke a tenant's service credentials when its cell is deleted. While they are off,
+a deleted account's service credentials stay live in the database, and the gateway still refuses them, because it serves only a tenant that has a cell
+that is not deleted. Revoke each one through the operator API afterwards.
+
 A hand-typed grant or a disabled trigger is an emergency state, not a fix. After either statement:
 
 1. Open a commit that changes the grants script or the guard so that the flow works under the lock.
@@ -854,7 +859,8 @@ A hand-typed grant or a disabled trigger is an emergency state, not a fix. After
 The credential is a token family, an access token, a refresh token, a service credential or a download ticket. A record holds identifiers only.
 These are the credential's `id` and kind, its grant, token family, client, tenant and user, and its expiry.
 A record also holds its own time and the database role that wrote it. It holds no token, digest, secret, path or address. A record that the migration wrote for an older
-row has `backfilled` set. Its `recorded_at` is the migration's time.
+row has `backfilled` set. Its `recorded_at` is the migration's time. The migration writes no record for a row whose end is more than 90 days old, because the prune
+would delete the record at once.
 
 The recording fails closed. A credential insert fails when its record cannot be written. The web app's role cannot read,
 write or alter the log. The reconcile job calls `exomem_prune_issuance_log()` once a run. The function deletes at most
@@ -864,10 +870,10 @@ row is deleted, the record's end becomes the database clock's time, and the prun
 family's record ends the same way when the family is revoked or deleted, if that is before its expiry. The
 session policy sets a token family's expiry, `EXOMEM_OAUTH_SESSION_MAX_DAYS` after sign-in (365 days by default, at most 730), and a refresh
 token's expiry, `EXOMEM_OAUTH_REFRESH_IDLE_DAYS` (30 days by default, at most 90). The database bounds no expiry, so a role that
-writes a far expiry only lengthens retention. Deleting an account's cell revokes its service credentials, in the transaction that revokes its consent. After the deletion, a
+writes a far expiry only lengthens retention. A database trigger revokes a tenant's service credentials when its cell is deleted, whichever release or job deletes it. The migration
+also revoked once the credentials of every account that an earlier release had deleted. After the deletion, a
 token family's record and a service credential's record last 90 days, and an access token's or a refresh token's record lasts
-until 90 days after its own expiry. A service credential of an account deleted before this release keeps an open record until
-you revoke it through the operator API. The longest
+until 90 days after its own expiry. The longest
 window after deletion is the refresh idle bound plus 90 days: 120 days by default, 180 at most. Only the schema owner deletes a record. The job's response reports the deleted counts as `issuancePruned.records` and
 `issuancePruned.tickets`. A value of `null` means that part failed, and the log line `exomem-issuance: log retention
 failed` names it. A failed part makes the job answer `503`, and the answer still carries `issuancePruned`. The prune runs
@@ -895,9 +901,16 @@ open for longer than that hour is missed by the range checks. The read of one te
       WHERE id <= :prev
         AND recorded_at < (SELECT recorded_at FROM exomem_cloud_issuance_log WHERE id = :prev) - interval '1 hour'
       ORDER BY id DESC LIMIT 1), 0) AS lo \gset
-   SELECT coalesce((SELECT recorded_at FROM exomem_cloud_issuance_log WHERE id = :lo), '-infinity') AS lo_time \gset
+   SELECT greatest(
+     coalesce((SELECT recorded_at FROM exomem_cloud_issuance_log WHERE id = :lo), '-infinity'),
+     coalesce((SELECT recorded_at FROM exomem_cloud_issuance_log ORDER BY id LIMIT 1), '-infinity')) AS lo_time \gset
    \echo hi=:hi lo=:lo
    ```
+
+   `lo_time` is never earlier than the log's first record. That record carries the migration's time when the backfill wrote
+   any record. The migration wrote no record for a row whose end was more than 90 days old, and the first run must not list
+   those rows. If the log is empty, `lo_time` is `-infinity`, and the first check lists every credential row that the
+   backfill skipped.
 
 4. Run the three checks. Each one is a finding when it returns a row.
 
@@ -989,6 +1002,8 @@ FROM (VALUES
   ('exomem_marketplace_reviewer_credentials', 'exomem_marketplace_reviewer_credentials_truncate_lock'),
   ('exomem_cloud_cells', 'exomem_cloud_cells_delete_lock'),
   ('exomem_cloud_cells', 'exomem_cloud_cells_truncate_lock'),
+  ('exomem_cloud_cells', 'exomem_cloud_cells_service_credentials_end_update'),
+  ('exomem_cloud_cells', 'exomem_cloud_cells_service_credentials_end_delete'),
   ('schema_releases', 'schema_releases_owner_only'),
   ('schema_releases', 'schema_releases_owner_only_truncate'),
   ('exomem_cloud_issuance_log', 'exomem_cloud_issuance_log_owner_only'),

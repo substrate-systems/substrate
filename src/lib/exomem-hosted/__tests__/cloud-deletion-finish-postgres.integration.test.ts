@@ -16,7 +16,6 @@ import {
   type CloudDeletionFinishDependencies,
   type CloudDeletionFinishOutcome,
 } from "../cloud-deletion-finish";
-import { revokeCloudResourceConsent } from "../cloud-consent";
 import { reconcileCloudCellDesiredState, runBoundedCloudReconcile } from "../cloud-lifecycle";
 import { clearSettledEmailRecipients, drainExomemEmailOutbox } from "../email-outbox";
 import {
@@ -1579,7 +1578,7 @@ describe("Exomem Cloud deletion finish PostgreSQL integration", { skip: !databas
     const fake = fakePaddle();
     let atFinish: Array<Record<string, unknown>> = [];
     await confirmCloudDeletion(gone, async (tenantId) => {
-      // The confirmation's reconcile deleted the cell row, which is where the tenant stops being served.
+      // The confirmation's reconcile set the cell to deleted, and the database ended the credentials with it.
       atFinish = await state(goneCredentials);
       return finishCloudAccountDeletion(tenantId, withPaddle(fake));
     });
@@ -1597,18 +1596,6 @@ describe("Exomem Cloud deletion finish PostgreSQL integration", { skip: !databas
       "another tenant's credential stays live"
     );
     assert.notEqual(await tenantStatus(kept.tenantId), "deleted");
-
-    // A second pass revokes nothing and moves nothing.
-    const revokedAt = async () =>
-      (
-        await pool!.query(
-          "SELECT id, revoked_at::text AS revoked_at FROM exomem_cloud_service_credentials WHERE tenant_id = $1 ORDER BY id",
-          [gone.tenantId]
-        )
-      ).rows;
-    const first = await revokedAt();
-    await interactiveTransaction((tx) => revokeCloudResourceConsent(tx, gone.tenantId));
-    assert.deepEqual(await revokedAt(), first);
   });
 
   it("finishes a never-paid awaiting_checkout tenant, with no references, without any Paddle call", async () => {

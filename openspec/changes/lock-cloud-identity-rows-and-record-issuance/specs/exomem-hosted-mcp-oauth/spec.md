@@ -217,8 +217,13 @@ The database SHALL write one issuance record for every access token, refresh tok
 #### Scenario: Credentials that predate the log
 
 - **WHEN** the migration that creates the log runs
-- **THEN** it writes one record for each credential row that already exists, after the recording triggers exist and in the same transaction
+- **THEN** it writes one record for each credential row that already exists and whose record the prune routine would keep, after the recording triggers exist and in the same transaction
 - **AND** each of those records is marked as backfilled, carries the migration's time and names the schema owner as its database role
+
+#### Scenario: Credentials that ended long before the log
+
+- **WHEN** the migration runs and a token row expired more than 90 days earlier
+- **THEN** it writes no record for that row
 
 ### Requirement: The issuance log accepts writes from the schema owner only
 
@@ -295,7 +300,7 @@ An issuance record SHALL be kept until at least 90 days after its credential exp
 
 ### Requirement: The issuance log is read in bounded ranges, without the schema-owner credential
 
-A read-only audit role SHALL hold select on the issuance log and on the columns that its checks compare, and no other right. Each documented read of the log SHALL cover a bounded range of records. The check for credential rows without a record SHALL also read the credential tables in full, and the operator SHALL run it on demand. A reader SHALL be able to list one tenant's records a page at a time through an index.
+A read-only audit role SHALL hold select on the issuance log and on the columns that its checks compare, and no other right. Each documented read of the log SHALL cover a bounded range of records. The check for credential rows without a record SHALL also read the credential tables in full, and the operator SHALL run it on demand, from the release time on its first run. A reader SHALL be able to list one tenant's records a page at a time through an index.
 
 #### Scenario: The audit role reads the log
 

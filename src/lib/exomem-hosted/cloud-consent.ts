@@ -11,13 +11,6 @@
  * and keying on the tenant alone means a deletion never depends on Cloud
  * configuration being present. A missing setting must not leave a deleted
  * tenant's tokens live.
- *
- * The tenant's service credentials end here too. A credential belongs to the
- * tenant, not to one cell, so a live one would serve the tenant's next cell
- * after re-admission, and its issuance record would stay open for ever. The
- * revocation time comes from the database clock and the revoking principal
- * stays empty: no operator revoked it. The trigger on that table ends the
- * credential's issuance record.
  */
 
 import type { ExomemSql } from "./db";
@@ -53,17 +46,10 @@ export async function revokeCloudResourceConsent(tx: ExomemSql, tenantId: string
       FROM cloud_grants
       WHERE token.grant_id = cloud_grants.id AND token.revoked_at IS NULL
       RETURNING token.id
-    ),
-    revoked_service_credentials AS (
-      UPDATE exomem_cloud_service_credentials AS credential
-      SET revoked_at = now()
-      WHERE credential.tenant_id = ${tenantId}::uuid AND credential.revoked_at IS NULL
-      RETURNING credential.id
     )
     SELECT (SELECT count(*) FROM revoked_grants) AS grants,
            (SELECT count(*) FROM revoked_families) AS families,
-           (SELECT count(*) FROM revoked_tokens) AS tokens,
-           (SELECT count(*) FROM revoked_service_credentials) AS service_credentials
+           (SELECT count(*) FROM revoked_tokens) AS tokens
   `;
 }
 

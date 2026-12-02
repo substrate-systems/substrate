@@ -6,13 +6,14 @@
 -- which is after the records for the existing rows are written. The timeout
 -- bounds each wait, not the migration: when a lock stays busy, the migration
 -- fails, the job fails, and the operator starts the job again. One statement
--- takes the locks in the order that revocation and issuance already write these
--- tables (token families, then tokens). SHARE ROW EXCLUSIVE is the mode that
+-- takes the locks in the order that the flows already write these tables: a
+-- cell, then token families, then tokens. SHARE ROW EXCLUSIVE is the mode that
 -- CREATE TRIGGER takes. The download ticket table is created below, so no other
 -- session can see it before the commit and it needs no lock.
 SET LOCAL lock_timeout = '5s';
 
 LOCK TABLE
+  exomem_cloud_cells,
   exomem_oauth_token_families,
   exomem_oauth_refresh_tokens,
   exomem_oauth_access_tokens,
@@ -232,12 +233,40 @@ BEGIN
     $body$;
   $definition$, target_schema);
 
+  -- A tenant's service credentials end when its cell does. A credential belongs to
+  -- the tenant, not to one cell, so a live one would serve the tenant's next cell
+  -- after re-admission, and its record would stay open and never be pruned. This
+  -- function runs as the role that changes the cell, not as the schema owner. Only
+  -- the web app's role changes a cell's desired state, and it holds update on the
+  -- revocation column, so the function needs no owner rights. It sets the
+  -- revocation time from the database clock and leaves the revoking principal
+  -- empty, because no operator revoked the credential. The existing trigger on the
+  -- credential table then ends its record. It names the tenant only, because one
+  -- index allows a single non-deleted cell for each tenant, so no other live cell
+  -- remains when a cell becomes deleted. It pins its path for the same reason as
+  -- the functions above.
+  EXECUTE format($definition$
+    CREATE FUNCTION %1$I.exomem_revoke_service_credentials_of_cell() RETURNS trigger
+    LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp
+    AS $body$
+    BEGIN
+      UPDATE %1$I.exomem_cloud_service_credentials AS credential
+      SET revoked_at = pg_catalog.now()
+      WHERE credential.tenant_id = OLD.tenant_id AND credential.revoked_at IS NULL;
+      RETURN NULL;
+    END;
+    $body$;
+  $definition$, target_schema);
+
   -- PostgreSQL gives PUBLIC execute on every new function. With it, any role
   -- could attach the recording function to a trigger on its own table and
   -- append records for rows that never existed. The grants script gives the web
-  -- app's role execute on the prune function only.
+  -- app's role execute on the prune function only. The cell trigger's function is
+  -- closed the same way, though it runs with its caller's rights and can write
+  -- nothing that its caller cannot.
   EXECUTE format('REVOKE ALL ON FUNCTION %I.exomem_record_issuance() FROM PUBLIC', target_schema);
   EXECUTE format('REVOKE ALL ON FUNCTION %I.exomem_prune_issuance_log() FROM PUBLIC', target_schema);
+  EXECUTE format('REVOKE ALL ON FUNCTION %I.exomem_revoke_service_credentials_of_cell() FROM PUBLIC', target_schema);
 END;
 $migration$;
 
@@ -277,21 +306,52 @@ CREATE TRIGGER exomem_cloud_download_tickets_issuance_record
   AFTER INSERT ON exomem_cloud_download_tickets
   FOR EACH ROW EXECUTE FUNCTION exomem_record_issuance('download_ticket');
 
--- One backfilled record for each credential row that exists. It runs after the
--- triggers exist and inside the transaction that holds the locks, so no row can
--- land between the two steps without a record. The ticket table is new and empty.
+-- A cell that becomes deleted, by update or by a delete of a live row, revokes the
+-- tenant's service credentials in the same statement, whichever release runs it.
+-- The delete trigger covers the schema owner, the only role that can delete a cell
+-- row. Deleting a row that is already deleted changes nothing for the tenant.
+CREATE TRIGGER exomem_cloud_cells_service_credentials_end_update
+  AFTER UPDATE ON exomem_cloud_cells
+  FOR EACH ROW WHEN (OLD.desired_state IS DISTINCT FROM 'deleted' AND NEW.desired_state = 'deleted')
+  EXECUTE FUNCTION exomem_revoke_service_credentials_of_cell();
+CREATE TRIGGER exomem_cloud_cells_service_credentials_end_delete
+  AFTER DELETE ON exomem_cloud_cells
+  FOR EACH ROW WHEN (OLD.desired_state IS DISTINCT FROM 'deleted')
+  EXECUTE FUNCTION exomem_revoke_service_credentials_of_cell();
+
+-- One-time revoke. A service credential of a tenant with no cell other than deleted
+-- ones is not served, so it ends now, whichever release deleted the cell. The
+-- revocation time is the migration's time, and the revoking principal stays empty.
+-- It runs before the backfill, which then writes each ended credential's record
+-- with that time.
+UPDATE exomem_cloud_service_credentials AS credential
+SET revoked_at = pg_catalog.now()
+WHERE credential.revoked_at IS NULL
+  AND NOT EXISTS (
+    SELECT 1 FROM exomem_cloud_cells AS cell
+    WHERE cell.tenant_id = credential.tenant_id AND cell.desired_state <> 'deleted'
+  );
+
+-- One backfilled record for each credential row that exists, except a row whose
+-- record the prune would delete at once: its end is more than 90 days old, which is
+-- the prune function's constant. Each record takes the end that the recording
+-- function would write. It runs after the triggers exist and inside the transaction
+-- that holds the locks, so no row can land between the two steps without a record.
+-- The ticket table is new and empty.
 INSERT INTO exomem_cloud_issuance_log (
   credential_kind, credential_id, grant_id, family_id, client_id,
   tenant_id, user_id, expires_at, database_role, backfilled
 )
 -- A family that is revoked already ends at the migration's time, unless it expired earlier.
 SELECT 'token_family', family.id, family.grant_id, family.id, family.client_id,
-       grant_row.tenant_id, grant_row.user_id,
-       CASE WHEN family.revoked_at IS NOT NULL
-            THEN least(family.expires_at, pg_catalog.now()) ELSE family.expires_at END,
-       current_user, true
+       grant_row.tenant_id, grant_row.user_id, family_end.at, current_user, true
 FROM exomem_oauth_token_families AS family
-JOIN exomem_oauth_grants AS grant_row ON grant_row.id = family.grant_id;
+JOIN exomem_oauth_grants AS grant_row ON grant_row.id = family.grant_id
+CROSS JOIN LATERAL (
+  SELECT CASE WHEN family.revoked_at IS NOT NULL
+              THEN least(family.expires_at, pg_catalog.now()) ELSE family.expires_at END AS at
+) AS family_end
+WHERE family_end.at >= pg_catalog.now() - interval '90 days';
 
 INSERT INTO exomem_cloud_issuance_log (
   credential_kind, credential_id, grant_id, family_id, client_id,
@@ -300,7 +360,8 @@ INSERT INTO exomem_cloud_issuance_log (
 SELECT 'access_token', token.id, token.grant_id, token.family_id, token.client_id,
        grant_row.tenant_id, grant_row.user_id, token.expires_at, current_user, true
 FROM exomem_oauth_access_tokens AS token
-JOIN exomem_oauth_grants AS grant_row ON grant_row.id = token.grant_id;
+JOIN exomem_oauth_grants AS grant_row ON grant_row.id = token.grant_id
+WHERE token.expires_at >= pg_catalog.now() - interval '90 days';
 
 INSERT INTO exomem_cloud_issuance_log (
   credential_kind, credential_id, grant_id, family_id, client_id,
@@ -310,7 +371,8 @@ SELECT 'refresh_token', token.id, family.grant_id, token.family_id, family.clien
        grant_row.tenant_id, grant_row.user_id, token.expires_at, current_user, true
 FROM exomem_oauth_refresh_tokens AS token
 JOIN exomem_oauth_token_families AS family ON family.id = token.family_id
-JOIN exomem_oauth_grants AS grant_row ON grant_row.id = family.grant_id;
+JOIN exomem_oauth_grants AS grant_row ON grant_row.id = family.grant_id
+WHERE token.expires_at >= pg_catalog.now() - interval '90 days';
 
 -- A credential that is revoked already ends at the migration's time, like every
 -- backfilled time, so the prune keeps its record 90 days from the migration.

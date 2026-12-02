@@ -38,7 +38,7 @@ This requirement binds every role except the schema owner. The database SHALL re
 
 ### Requirement: Deleting a tenant's cell revokes its service credentials
 
-The transaction that sets a tenant's Cloud cell to deleted SHALL revoke every service credential of that tenant that is not yet revoked. The revocation time SHALL come from the database clock, and the revoking principal SHALL stay empty. A second run SHALL change nothing, and no other tenant's credential SHALL change. The credential's issuance record SHALL then end, so the prune routine deletes it 90 days later.
+A database trigger SHALL revoke every service credential of a tenant that is not yet revoked when the tenant's Cloud cell becomes deleted, or when a cell that is not yet deleted is deleted. The revocation time SHALL come from the database clock, and the revoking principal SHALL stay empty. The migration SHALL revoke the same credentials once for each tenant that has no cell other than deleted ones. No other tenant's credential SHALL change. The credential's issuance record SHALL then end.
 
 #### Scenario: An account's deletion finishes
 
@@ -47,7 +47,18 @@ The transaction that sets a tenant's Cloud cell to deleted SHALL revoke every se
 - **AND** each credential's issuance record has an end
 - **AND** another tenant's service credential stays live and its record stays open
 
-#### Scenario: The deletion runs again
+#### Scenario: A release that does not revoke the credentials deletes the cell
 
-- **WHEN** the revocation runs again for a tenant whose credentials are already revoked
+- **WHEN** the web app's role sets a tenant's cell to deleted by any statement
+- **THEN** each of the tenant's unrevoked service credentials is revoked, with the database clock's time and no revoking principal
+
+#### Scenario: The cell is deleted again
+
+- **WHEN** the web app's role sets a cell that is already deleted to deleted again
 - **THEN** no revocation time changes
+
+#### Scenario: A tenant that an earlier release deleted
+
+- **WHEN** the migration runs and a tenant has no cell other than deleted ones
+- **THEN** each of its unrevoked service credentials is revoked, with the migration's time and no revoking principal
+- **AND** the credentials of a tenant that has a live cell stay live

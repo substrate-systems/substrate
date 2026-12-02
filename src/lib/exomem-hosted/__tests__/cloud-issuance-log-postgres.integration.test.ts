@@ -10,6 +10,8 @@ import { __setExomemSqlForTests, type ExomemSql } from "../db";
 import { pruneIssuanceState } from "../issuance-maintenance";
 import {
   createLockFixture,
+  randomCellId,
+  seedCell,
   seedWorld,
   tableSnapshot,
   type LockFixture,
@@ -351,6 +353,88 @@ for (const state of STATES) {
         );
       });
 
+      // A cell that ends revokes the tenant's service credentials in the same statement, so a
+      // release that does not know the rule, or a rollback, still ends them. Only the web app's role
+      // sets a cell's desired state, so these run as it.
+      const cells = () => fx.q("exomem_cloud_cells");
+      const credentialState = async (credentialId: string) =>
+        (
+          await fx.owner.query<{
+            revoked: boolean;
+            at_clock: boolean;
+            no_operator: boolean;
+            at: string | null;
+          }>(
+            `SELECT revoked_at IS NOT NULL AS revoked, coalesce(revoked_at <= now(), false) AS at_clock,
+                    revoked_by_principal_digest IS NULL AS no_operator, revoked_at::text AS at
+             FROM ${serviceCredentials()} WHERE id = $1`,
+            [credentialId]
+          )
+        ).rows[0]!;
+
+      it("revokes a tenant's live service credentials at the database clock, and ends their records, when the web app's role sets its cell to deleted", async () => {
+        const gone = await seedWorld(fx.owner);
+        const kept = await seedWorld(fx.owner);
+        const goneCell = await seedCell(fx.owner, gone.tenantId);
+        await seedCell(fx.owner, kept.tenantId);
+        const spentBefore = await credentialState(gone.spent.serviceCredentialId);
+        assert.deepEqual(await recordEnd(gone.serviceCredentialId), { open: true, at_now: false });
+
+        await fx.app.query(`UPDATE ${cells()} SET desired_state = 'stopped' WHERE cell_id = $1`, [
+          goneCell,
+        ]);
+        assert.equal(
+          (await credentialState(gone.serviceCredentialId)).revoked,
+          false,
+          "a cell that only stops keeps its tenant's credentials"
+        );
+
+        await fx.app.query(`UPDATE ${cells()} SET desired_state = 'deleted' WHERE cell_id = $1`, [
+          goneCell,
+        ]);
+        const revoked = await credentialState(gone.serviceCredentialId);
+        assert.deepEqual(
+          {
+            revoked: revoked.revoked,
+            at_clock: revoked.at_clock,
+            no_operator: revoked.no_operator,
+          },
+          { revoked: true, at_clock: true, no_operator: true }
+        );
+        assert.deepEqual(await recordEnd(gone.serviceCredentialId), { open: false, at_now: true });
+        assert.deepEqual(
+          await credentialState(gone.spent.serviceCredentialId),
+          spentBefore,
+          "a credential that was already revoked keeps its time and its revoking principal"
+        );
+        assert.equal((await credentialState(kept.serviceCredentialId)).revoked, false);
+        assert.deepEqual(await recordEnd(kept.serviceCredentialId), { open: true, at_now: false });
+
+        await fx.app.query(`UPDATE ${cells()} SET desired_state = 'deleted' WHERE cell_id = $1`, [
+          goneCell,
+        ]);
+        assert.deepEqual(
+          await credentialState(gone.serviceCredentialId),
+          revoked,
+          "a second update changes nothing"
+        );
+      });
+
+      it("leaves a re-admitted tenant's credentials alone when its old deleted cell row goes, and revokes them when the schema owner deletes its live cell row", async () => {
+        const world = await seedWorld(fx.owner);
+        const oldCell = randomCellId();
+        await fx.owner.query(
+          `INSERT INTO ${cells()} (cell_id, tenant_id, desired_state) VALUES ($1, $2, 'deleted')`,
+          [oldCell, world.tenantId]
+        );
+        const liveCell = await seedCell(fx.owner, world.tenantId);
+        await fx.owner.query(`DELETE FROM ${cells()} WHERE cell_id = $1`, [oldCell]);
+        assert.equal((await credentialState(world.serviceCredentialId)).revoked, false);
+        await fx.owner.query(`DELETE FROM ${cells()} WHERE cell_id = $1`, [liveCell]);
+        assert.equal((await credentialState(world.serviceCredentialId)).revoked, true);
+        assert.deepEqual(await recordEnd(world.serviceCredentialId), { open: false, at_now: true });
+      });
+
       // A token family's record holds the family's expiry. A revocation or a delete before then
       // moves it to the database clock's time, so the prune keeps it 90 days from the end.
       const families = () => fx.q("exomem_oauth_token_families");
@@ -483,6 +567,43 @@ describe("The migration that adds the log", { skip: !databaseUrl }, () => {
   let migrationRoot: string;
   const NO_GRANTS = "/nonexistent/exomem-cloud-grants.sql";
 
+  type Seeded = {
+    live: World;
+    deleted: World;
+    deletedSpentRevokedAt: string;
+    stale: World;
+    staleOld: { familyId: string; accessTokenId: string; refreshTokenId: string };
+    staleRecent: { familyId: string; accessTokenId: string; refreshTokenId: string };
+  };
+  let seeded: Seeded;
+
+  // A family with an access token and a refresh token, all of which expired the given number of days ago.
+  const seedExpiredChain = async (world: World, daysAgo: number) => {
+    const id = async (text: string, values: unknown[]): Promise<string> =>
+      (await fx.owner.query<{ id: string }>(text, values)).rows[0]!.id;
+    const familyId = await id(
+      `INSERT INTO exomem_oauth_token_families (grant_id, client_id, created_at, expires_at)
+       VALUES ($1, $2, now() - make_interval(days => $3 + 1), now() - make_interval(days => $3))
+       RETURNING id`,
+      [world.grantId, world.clientId, daysAgo]
+    );
+    const accessTokenId = await id(
+      `INSERT INTO exomem_oauth_access_tokens
+         (access_digest, grant_id, family_id, client_id, resource, scopes, created_at, expires_at)
+       VALUES ($1, $2, $3, $4, 'https://example.test/mcp', ARRAY['mcp:read'],
+               now() - make_interval(days => $5 + 1), now() - make_interval(days => $5))
+       RETURNING id`,
+      [randomBytes(32), world.grantId, familyId, world.clientId, daysAgo]
+    );
+    const refreshTokenId = await id(
+      `INSERT INTO exomem_oauth_refresh_tokens (refresh_digest, family_id, created_at, expires_at)
+       VALUES ($1, $2, now() - make_interval(days => $3 + 1), now() - make_interval(days => $3))
+       RETURNING id`,
+      [randomBytes(32), familyId, daysAgo]
+    );
+    return { familyId, accessTokenId, refreshTokenId };
+  };
+
   before(async () => {
     fx = await createLockFixture("narrow", { migrate: false });
     migrationRoot = await mkdtemp(join(tmpdir(), "issuance-log-upgrade-"));
@@ -490,14 +611,6 @@ describe("The migration that adds the log", { skip: !databaseUrl }, () => {
       if (name.endsWith(".sql") && name < "0102")
         await cp(join("migrations", name), join(migrationRoot, name));
     }
-  });
-
-  after(async () => {
-    await rm(migrationRoot, { recursive: true, force: true });
-    await fx?.close();
-  });
-
-  it("writes one backfilled record for each credential row that existed, and gives the web app's role no right on the new tables", async () => {
     // Earlier releases left default privileges that give the web app's role every right on a
     // table a migration creates; the new tables must not inherit them.
     await fx.admin.query(
@@ -509,8 +622,42 @@ describe("The migration that adds the log", { skip: !databaseUrl }, () => {
       migrationsDir: migrationRoot,
       grantsFile: NO_GRANTS,
     });
-    const world = await seedWorld(fx.owner);
+    // A tenant whose cell is live, with an older cell that was deleted and then re-admitted.
+    const live = await seedWorld(fx.owner);
+    await fx.owner.query(
+      "INSERT INTO exomem_cloud_cells (cell_id, tenant_id, desired_state) VALUES ($1, $2, 'deleted')",
+      [randomCellId(), live.tenantId]
+    );
+    await seedCell(fx.owner, live.tenantId);
+    // A tenant that a release before this one deleted: only a deleted cell, and a credential left live.
+    const deleted = await seedWorld(fx.owner);
+    await fx.owner.query(
+      "INSERT INTO exomem_cloud_cells (cell_id, tenant_id, desired_state) VALUES ($1, $2, 'deleted')",
+      [randomCellId(), deleted.tenantId]
+    );
+    const deletedSpentRevokedAt = (
+      await fx.owner.query<{ at: string }>(
+        "SELECT revoked_at::text AS at FROM exomem_cloud_service_credentials WHERE id = $1",
+        [deleted.spent.serviceCredentialId]
+      )
+    ).rows[0]!.at;
+    // A tenant with credentials that expired 100 days ago, which the prune would delete at once, and
+    // credentials that expired 10 days ago, which it keeps.
+    const stale = await seedWorld(fx.owner);
+    await seedCell(fx.owner, stale.tenantId);
+    const staleOld = await seedExpiredChain(stale, 100);
+    const staleRecent = await seedExpiredChain(stale, 10);
+    seeded = { live, deleted, deletedSpentRevokedAt, stale, staleOld, staleRecent };
     await applyMigrations({ databaseUrl: fx.roleUrl("substrate_owner"), grantsFile: NO_GRANTS });
+  });
+
+  after(async () => {
+    await rm(migrationRoot, { recursive: true, force: true });
+    await fx?.close();
+  });
+
+  it("writes one backfilled record for each credential row that existed, and gives the web app's role no right on the new tables", async () => {
+    const world = seeded.live;
 
     const counts = await fx.owner.query<{
       credential_kind: string;
@@ -578,6 +725,88 @@ describe("The migration that adds the log", { skip: !databaseUrl }, () => {
       held.rows[0],
       { log: false, tickets: false, sequence: false },
       "no right at all until the grants script runs"
+    );
+  });
+
+  it("revokes, at the migration's time and with no revoking principal, the live service credentials of a tenant that has only deleted cells, and leaves a live tenant's alone", async () => {
+    const state = async (credentialId: string) =>
+      (
+        await fx.owner.query<{
+          revoked: boolean;
+          no_operator: boolean;
+          at_migration: boolean;
+          record_end_matches: boolean;
+        }>(
+          `SELECT credential.revoked_at IS NOT NULL AS revoked,
+                  credential.revoked_by_principal_digest IS NULL AS no_operator,
+                  credential.revoked_at = record.recorded_at AS at_migration,
+                  record.expires_at IS NOT DISTINCT FROM credential.revoked_at AS record_end_matches
+           FROM exomem_cloud_service_credentials AS credential
+           JOIN exomem_cloud_issuance_log AS record
+             ON record.credential_kind = 'service_credential' AND record.credential_id = credential.id
+           WHERE credential.id = $1`,
+          [credentialId]
+        )
+      ).rows[0]!;
+    const ended = await state(seeded.deleted.serviceCredentialId);
+    assert.equal(ended.revoked, true, "the deleted tenant's credential ends");
+    assert.equal(ended.no_operator, true, "no operator revoked it");
+    assert.equal(
+      ended.at_migration,
+      true,
+      "it ends at the migration's time, which stamps the record"
+    );
+    assert.equal(ended.record_end_matches, true, "its record ends at the same time");
+    assert.equal(
+      (await state(seeded.live.serviceCredentialId)).revoked,
+      false,
+      "a tenant with a live cell keeps its credential, whatever deleted cell it had before"
+    );
+    const spent = await fx.owner.query<{ at: string; operator: boolean }>(
+      `SELECT revoked_at::text AS at, revoked_by_principal_digest IS NOT NULL AS operator
+       FROM exomem_cloud_service_credentials WHERE id = $1`,
+      [seeded.deleted.spent.serviceCredentialId]
+    );
+    assert.deepEqual(
+      spent.rows,
+      [{ at: seeded.deletedSpentRevokedAt, operator: true }],
+      "a credential that was revoked before keeps its time and its operator"
+    );
+  });
+
+  it("writes no record for a credential whose record the prune would delete at once, and one for each that is live or ended within 90 days", async () => {
+    const recorded = async (kind: string, credentialId: string) =>
+      (
+        await fx.owner.query(
+          "SELECT 1 FROM exomem_cloud_issuance_log WHERE credential_kind = $1 AND credential_id = $2",
+          [kind, credentialId]
+        )
+      ).rowCount;
+    for (const [label, rows, count] of [
+      ["expired 100 days ago", seeded.staleOld, 0],
+      ["expired 10 days ago", seeded.staleRecent, 1],
+    ] as const) {
+      assert.equal(await recorded("token_family", rows.familyId), count, `family ${label}`);
+      assert.equal(
+        await recorded("access_token", rows.accessTokenId),
+        count,
+        `access token ${label}`
+      );
+      assert.equal(
+        await recorded("refresh_token", rows.refreshTokenId),
+        count,
+        `refresh token ${label}`
+      );
+    }
+    assert.equal(
+      await recorded("token_family", seeded.stale.familyId),
+      1,
+      "a live family has a record"
+    );
+    assert.equal(
+      await recorded("service_credential", seeded.stale.spent.serviceCredentialId),
+      1,
+      "a service credential revoked before the migration ends at the migration's time, so its record is kept"
     );
   });
 });
