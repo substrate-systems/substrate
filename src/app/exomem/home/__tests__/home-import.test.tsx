@@ -505,6 +505,31 @@ it("unpublished limits stay visibly unknown while a selection remains available"
   assert.ok(page.button("Encrypt and upload"));
 });
 
+it("an upload that waits for growth shows the wait in the dialog, not a stalled encryption", async () => {
+  const api = importApiDouble("unused");
+  const receive = api.receive;
+  // The admitted import needs growth, so the cell holds its key until the vault has grown.
+  api.receive = async (input, init) => {
+    const response = await receive(input, init);
+    if (String(input) !== "/api/exomem/cloud/imports" || init?.method !== "POST") return response;
+    const { import: row } = await response.json();
+    Object.assign(api.rows.get(row.import_id)!, {
+      observed_state: "pending",
+      recipient: null,
+      required_storage_bytes: 3 * GiB,
+      storage_ready: false,
+    });
+    return Response.json({ import: api.rows.get(row.import_id) });
+  };
+  const page = await home({ api, context: { limits: published, storage: readings } });
+  await page.click("Add files…");
+  await page.choose(folder("research", 1), "Folder to add");
+  await page.click("Encrypt and upload");
+  await page.until(() => page.text().includes("growing to about"), "the growth wait");
+  assert.ok(page.text().includes("Encryption starts when your vault is ready."));
+  assert.ok(page.text().includes("60 minutes"));
+});
+
 it("Home shows the published growth wait on its row and dialog, then a fixed growth failure", async () => {
   const api = importApiDouble("unused");
   const importId = crypto.randomUUID();

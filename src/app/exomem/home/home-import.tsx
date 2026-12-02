@@ -904,9 +904,25 @@ export function ImportDocuments({
                 </>
               )
             )}
-            {busy && progress && !(progress.phase === "preparing" && growth) && (
-              <ImportProgressView progress={progress} />
-            )}
+            {busy &&
+              progress &&
+              (progress.phase === "preparing" && growth ? (
+                // Encryption waits for the vault to grow; the wait is the upload's state.
+                <>
+                  <p className={dialog.text} role="status">
+                    {growth}
+                  </p>
+                  {deadline.success && (
+                    <p className={dialog.text}>
+                      Evermatter allows up to{" "}
+                      {count(Math.ceil(deadline.data.import_growth_deadline_seconds / 60))} minutes
+                      for storage growth. Encryption starts when your vault is ready.
+                    </p>
+                  )}
+                </>
+              ) : (
+                <ImportProgressView progress={progress} />
+              ))}
             {busy && progress && (
               <>
                 <Button size="dialog" onClick={pause}>
