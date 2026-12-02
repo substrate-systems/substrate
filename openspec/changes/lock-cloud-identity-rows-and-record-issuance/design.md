@@ -23,7 +23,7 @@ Load target: `openspec/project.md` records 10,000 tenants. Neither `docs/runbook
 **Goals**
 
 - The database records every credential that the gateway admits from the web app (the five kinds in D1), and the web app's role cannot alter the record.
-- The web app's role cannot change an existing credential row's identity, cannot revive a revoked credential, and cannot delete an identity row.
+- On the column-locked tables, the web app's role cannot change an existing credential row's identity or revive a revoked credential. It cannot delete an identity row.
 - These controls hold whatever select, insert, update, delete and truncate rights a grants script gives the web app's role.
 - No web deployment environment holds a credential that can remove those controls.
 - Every flow that exists today keeps working, on the release that serves during a deploy too.
@@ -207,7 +207,7 @@ The recording fails closed: when the record cannot be written, the credential in
 
 ### D6. Records are kept until 90 days after the credential expires or ends
 
-A record is deleted once its credential expired, or ended, more than 90 days ago. A token family lives up to its session maximum, 365 days by default, so its record lives up to that plus 90 days.
+A record is deleted once its credential expired, or ended, more than 90 days ago. A record therefore lasts until 90 days after its credential's expiry. The session policy sets the expiry: a token family lasts `EXOMEM_OAUTH_SESSION_MAX_DAYS` from sign-in, 365 days by default and at most 730 (`src/lib/exomem-hosted/oauth-session-policy.ts`). A refresh token lasts `EXOMEM_OAUTH_REFRESH_IDLE_DAYS`, 30 days by default and at most 90, and never past its family's expiry. An access token lasts one hour, also never past its family's expiry. The database bounds no expiry, so a role that writes a far expiry only lengthens retention.
 
 A service credential has no expiry. Its record has no end while the credential is live, and the prune never deletes it. When the credential is revoked, or its row is deleted, the recording function sets the record's end to the database clock's time. It runs from an update trigger on the revocation time and a delete trigger, and it sets a record's end once. The prune then deletes the record 90 days later. The function reads the clock, not the row's `revoked_at`. The web app's role writes that column, and a past time would bring the prune forward and erase the record of a credential that the role issued. A partial index on the credential's identifier, which holds only service credential records, finds the record. A token insert pays nothing for it. For a revoked credential that exists when the migration runs, the record's end is the migration's time.
 
@@ -251,7 +251,7 @@ Proof, on a disposable PostgreSQL:
 
 - **Instrument.** `pgbench` runs the Home mint transaction's statements as a custom script, over generated data for 10,000 tenants. The same script runs with and without this change's triggers, five runs each, on the same machine and data.
 - **Size.** The log holds 10 million generated records. That is enough, because every insert lands at the right edge of an index, or at the right edge of one tenant's range. The pages that an insert touches stay in memory at any log size.
-- **Result.** The PR reports the median and the 95th percentile of the transaction's latency for both arms, and the write-ahead-log bytes for each mint. The median must rise by less than one millisecond.
+- **Result.** The run's outputs are kept as a private record outside this repository, and task 5.8 states the outcome. The median must rise by less than one millisecond.
 - **Plans.** `EXPLAIN (ANALYZE, BUFFERS)` of one prune call shows that it reads only the records it deletes. The same output for each read of D12 shows an index range and no full scan.
 
 ### D8. A download ticket gets a stored row
@@ -379,10 +379,12 @@ The claim is: the database records every credential that the gateway admits from
 5. **What a grant allows.** The account service can change a grant's scopes. It can change an app's stored attributes, such as its name, its redirect addresses and whether it is enabled. The grant's tenant, user and app stay fixed.
 6. **Suspension and blocks.** The account service sets a tenant's status and can add or remove an account block.
 7. **The schema owner, the trigger right and the create right.** Whoever holds the schema-owner credential, administers the database server, or lands a commit on `main` can change the lock and the log. So can a role that holds the trigger right on a table in the schema, or a create right on the database or on a schema (D2). So can an administrator of the repository: they can edit the protected environment or the ruleset and run code with the schema-owner credential without landing a commit. The rollout turns off the administrators' bypass of the environment's rules, which narrows that path but does not remove it. Each change through `main` is a public commit.
-8. **Retention.** The log keeps a record until 90 days after its credential expires. For a service credential, which has no expiry, that is 90 days after it is revoked or its row is deleted. A token family lives up to 365 days, so its record can last up to 365 plus 90 days. Records also outlive account deletion for that window: no flow but the schema owner deletes a record, and deleting an account does not.
+8. **Retention.** The log keeps a record until 90 days after its credential expires. For a service credential, which has no expiry, that is 90 days after it is revoked or its row is deleted. The session policy sets a token family's expiry: 365 days from sign-in by default, at most 730. It sets a refresh token's expiry from its idle window, 30 days by default, at most 90, never past its family's expiry. The database bounds no expiry, so a role that writes a far expiry only lengthens retention. Records also outlive account deletion for that window: no flow but the schema owner deletes a record, and deleting an account does not.
 9. **Use, revocation and deletion.** The log records issuance only. It does not say when a credential was used, revoked or deleted.
 10. **The gateway's own keys.** The gateway signs cell tokens and upload capsules with its own keys. In this repository only gateway code loads them. Other services may hold them, and this change does not record what they sign. The rollout checks that no web deployment environment holds those keys.
 11. **Credentials that the web app admits itself.** The web app issues and checks its own browser sessions. It does the same for the possession grants and sessions of the access record (`exomem_cloud_access_grants`, `exomem_cloud_access_sessions`). The gateway admits none of them, and the log records none.
+12. **Reviewer credentials.** The web app's role keeps update rights on every column of `exomem_marketplace_reviewer_credentials`. An existing guard fixes only its lineage columns: kind, candidate, assignment, assignment generation, staged client release and OAuth client. The role can therefore clear a reviewer credential's revocation time and revive it. The gateway then admits that credential's unrevoked families and tokens again. Their records exist from their inserts.
+13. **Detection is manual.** The operator runs the runbook's checks. Nothing schedules them yet. Detecting a disabled recording trigger or a grant mismatch is therefore best-effort until a scheduled job runs them, which is a later step.
 
 ## Risks / Trade-offs
 
@@ -398,6 +400,7 @@ The claim is: the database records every credential that the gateway admits from
 - **The gateway release rolls too early.** → A ticket signed before the web release is refused for the rest of its life. The owner asks for the download again. The task states the wait.
 - **Each deploy waits for the migration job.** → A deploy takes longer by the job's run time. The job installs dependencies and connects once.
 - **The schema owner's exemption hides a broken flow in ordinary tests.** → Most suites run as the role that owns the schema, so a guard never refuses them. Only the suites that connect as the web app's role prove the flows.
+- **Nothing runs the D12 checks.** → The operator runs the runbook's checks. Nothing schedules them yet, so detecting a disabled recording trigger or a grant mismatch is best-effort until a scheduled job runs them. That job is a later step.
 
 ## Migration Plan
 

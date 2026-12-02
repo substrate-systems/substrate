@@ -858,8 +858,10 @@ The recording fails closed. A credential insert fails when its record cannot be 
 write or alter the log. The reconcile job calls `exomem_prune_issuance_log()` once a run. The function deletes at most
 10,000 records whose credential expired, or ended, more than 90 days ago. A service credential has no expiry. Its
 record stays open while the credential is live, and the prune never deletes it. When the credential is revoked, or its
-row is deleted, the record's end becomes the database clock's time, and the prune deletes it 90 days later. A token
-family's record lasts up to its 365-day expiry plus 90 days. A record outlives its account for the same time, because
+row is deleted, the record's end becomes the database clock's time, and the prune deletes it 90 days later. The
+session policy sets a token family's expiry, `EXOMEM_OAUTH_SESSION_MAX_DAYS` after sign-in (365 days by default, at most 730), and a refresh
+token's expiry, `EXOMEM_OAUTH_REFRESH_IDLE_DAYS` (30 days by default, at most 90). The database bounds no expiry, so a role that
+writes a far expiry only lengthens retention. A record outlives its account for the same time, because
 only the schema owner deletes a record. The job's response reports the deleted counts as `issuancePruned.records` and
 `issuancePruned.tickets`. A value of `null` means that part failed, and the log line `exomem-issuance: log retention
 failed` names it.

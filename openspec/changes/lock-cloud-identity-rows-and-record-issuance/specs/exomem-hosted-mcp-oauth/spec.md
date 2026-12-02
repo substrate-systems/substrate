@@ -2,7 +2,7 @@
 
 ### Requirement: OAuth identity fields are unchangeable once written
 
-This requirement binds every role except the schema owner. The database SHALL refuse every change to an identity field of an OAuth grant, token family, access token, refresh token or client, to a tenant's owner, and to a cell's identifier or tenant. It SHALL let a revocation time and a consumption time change only from empty to a time. It SHALL refuse a delete of a grant, client, tenant, user, reviewer credential or cell. Each refusal SHALL hold whatever table rights the role holds.
+The database SHALL refuse any change to an identity field of a grant, token family, access token, refresh token or client, a tenant's owner, and a cell's identifier or tenant. A revocation or consumption time SHALL change only from empty to a time. It SHALL refuse a delete of a grant, client, tenant, user, reviewer credential or cell. Each refusal SHALL bind all roles but the schema owner, whatever select, insert, update, delete and truncate rights they hold. Design limit 7 lists exceptions.
 
 #### Scenario: A cell is re-pointed
 
@@ -169,7 +169,7 @@ The grants script SHALL revoke the trigger right on every table in the schema fr
 
 ### Requirement: Every issued credential is recorded
 
-The database SHALL write one issuance record for every access token, refresh token, token family, service credential and download ticket row. It SHALL write the record in the transaction that inserts the row. A credential row SHALL NOT be inserted without its record. No role except the schema owner SHALL be able to stop the recording.
+The database SHALL write one issuance record for every access token, refresh token, token family, service credential and download ticket row. It SHALL write the record in the transaction that inserts the row. A credential row SHALL NOT be inserted without its record. Whatever select, insert, update, delete and truncate rights a role holds, no role except the schema owner SHALL be able to stop the recording. Design limit 7 lists what else can.
 
 #### Scenario: Home mints an access token
 

@@ -223,7 +223,7 @@ without truncate. Neither state holds the trigger right.
   outputs are kept as a private record outside this public repository. They
   are the median and the 95th percentile of the mint latency with and without
   the triggers, the write-ahead-log bytes for each mint, the size of a record,
-  and the `EXPLAIN` plans. The run met the latency part of the pass condition.
+  and the `EXPLAIN` plans. The run met each part of the pass condition.
 - [ ] 5.9 Add the new suites to the PostgreSQL integration list in
   `.github/workflows/test.yml`. Verify: CI runs them.
 
