@@ -388,7 +388,8 @@ and its date.
 - [ ] 7.6 Read the log and run the flows once. Sign in, connect an app, wait
   for one token refresh, open Home, download a file, disconnect the app, and
   see one maintenance run succeed. Run the D12 checks as the audit role, the
-  check of the web app's rights included. Evidence: the flows add records for
+  check of the web app's rights included. Repeat the range checks from each
+  stop until the stop equals the newest identifier. Evidence: the flows add records for
   the test account, and the checks list nothing. A row from the rights check
   means that an earlier grants script ran after the job, and step 7.7 takes
   the right back. Run no attack against production; task 5.1 is that proof.

@@ -312,7 +312,8 @@ A read-only audit role SHALL hold select on the issuance log and on the columns 
 
 - **WHEN** the operator runs a documented check over a range of record identifiers
 - **THEN** the check reads that range of the log through the primary key and no other record of the log
-- **AND** the range holds at most one page of identifiers, and the operator repeats the run from its stop until the range reaches the newest identifier
+- **AND** the range holds at most two pages of identifiers: the walk back from the previous stop is capped at one page, and the stop is at most one page past the previous stop
+- **AND** the stop of each run is above the previous stop while that stop is below the newest identifier, so the operator reaches the newest identifier by repeating the run from each stop
 
 #### Scenario: The credential check lists only credentials that must have a record
 
