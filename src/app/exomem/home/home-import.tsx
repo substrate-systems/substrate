@@ -202,7 +202,7 @@ function rowProgress(progress: ImportProgress): string {
 function pausedText(stop: Extract<Stop, { kind: "paused" }>): string {
   if (stop.unavailable) return "Paused until uploads are available again.";
   if (stop.phase === "uploading" || stop.phase === "reporting" || stop.phase === "verifying")
-    return "Paused. Confirmed parts are kept in this browser, including after a reload.";
+    return "Paused. Parts already uploaded from this page are kept.";
   return stop.phase === "linking"
     ? "Paused. This browser keeps the encrypted copy for when you resume."
     : "Paused. Encryption starts again from the beginning when you resume.";
@@ -949,7 +949,10 @@ export function ImportDocuments({
               <>
                 <p className={dialog.text} role="alert">
                   {/* A limit refusal already names its next step; "choose again" would invite it twice. */}
-                  {stop.text} {stop.limit && stop.next === "choose" ? "" : NEXT_STEP[stop.next]}
+                  {stop.text}{" "}
+                  {stop.code === "IMPORT_TOO_MANY_FILES" || stop.code === "IMPORT_STORAGE_LIMIT"
+                    ? ""
+                    : NEXT_STEP[stop.next]}
                 </p>
                 {stop.limit && (
                   <dl className={dialog.totals}>

@@ -237,7 +237,7 @@ it("closing the dialog keeps the import running, and a pause shows how to resume
     () =>
       page
         .text()
-        .includes("Paused. Confirmed parts are kept in this browser, including after a reload."),
+        .includes("Paused. Parts already uploaded from this page are kept."),
     "the paused state"
   );
   assert.ok(page.button("Resume upload"));
