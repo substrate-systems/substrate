@@ -170,7 +170,8 @@ export default function ExomemPrivacyPage() {
       <p>
         You can start verified account deletion from the product. Access credentials expire on their
         stated schedule. On deletion we revoke sessions and client access, close routing, and
-        destroy the tenant&apos;s compute, storage, and keys through the verified deletion workflow
+        destroy the tenant&apos;s compute and storage and the live copies of its keys through the
+        verified deletion workflow
         rather than merely hiding the account. Encrypted copies in our backups and cluster snapshots
         are not erased at that moment. Where our backup custodian manages an account&apos;s backups,
         they expire automatically, normally within about 40 days. Otherwise we delete the backup

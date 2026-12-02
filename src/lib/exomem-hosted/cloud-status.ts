@@ -104,6 +104,9 @@ type CloudCellUsageRow = {
   last_live_key_destroyed_at: Date | null;
   key_retention_sources: unknown[] | null;
   keys_expire_at: Date | null;
+  backup_hidden_at: Date | null;
+  backup_absent_at: Date | null;
+  node_snapshots_cleared_at: Date | null;
 };
 
 export type CloudCustodyObservation = {
@@ -112,7 +115,80 @@ export type CloudCustodyObservation = {
   last_live_key_destroyed_at: string | null;
   retention_sources: unknown[] | null;
   keys_expire_at: string | null;
+  backup_hidden_at: string | null;
+  backup_absent_at: string | null;
+  node_snapshots_cleared_at: string | null;
+  copies: CloudCopiesStatus | null;
 };
+
+/**
+ * Whether a deleted cell's platform copies have expired (Exomem make-cloud-cells-operator-resistant,
+ * D2 and D7). It never says the keys are destroyed: bytes of an updated row or a freed datastore
+ * page can outlive the date. `expire_at` null means the date is unknown. `may_remain_in` names the
+ * platform backups, by the source kinds cellctl recorded, that can still hold copies; null when
+ * cellctl recorded no sources, because then nothing says which backups exist.
+ */
+export type CloudCopiesStatus =
+  | { state: "expired"; expired_at: string }
+  | { state: "pending"; expire_at: string | null; may_remain_in: string[] | null };
+
+type CloudCopiesRow = Pick<
+  CloudCellUsageRow,
+  | "last_live_key_destroyed_at"
+  | "key_retention_sources"
+  | "keys_expire_at"
+  | "backup_absent_at"
+  | "node_snapshots_cleared_at"
+>;
+
+function recordedSourceKinds(sources: unknown[] | null): string[] | null {
+  if (!Array.isArray(sources)) return null;
+  const kinds = new Set<string>();
+  for (const source of sources) {
+    const kind = (source as { kind?: unknown } | null)?.kind;
+    if (typeof kind === "string") kinds.add(kind);
+  }
+  return [...kinds].sort();
+}
+
+/**
+ * cellctl's keys_expire_at is a forecast. The copies have expired once it has passed and cellctl's
+ * own listings found no file version under the cell's prefix in its backup and media buckets
+ * (backup_absent_at) and no node-local datastore snapshot older than the last live key
+ * (node_snapshots_cleared_at). The expiry is dated by the latest of the three, so the status never
+ * dates it before a moment at which it still named a store that could hold copies.
+ */
+export function mapCloudCellToCopies(
+  row: CloudCopiesRow | undefined,
+  now: Date
+): CloudCopiesStatus | null {
+  // Until the last live key is gone there is nothing to expire.
+  if (!row?.last_live_key_destroyed_at) return null;
+  const expireAt = row.keys_expire_at;
+  if (expireAt === null || expireAt.getTime() > now.getTime()) {
+    return {
+      state: "pending",
+      expire_at: expireAt?.toISOString() ?? null,
+      may_remain_in: recordedSourceKinds(row.key_retention_sources),
+    };
+  }
+  // After the date every window has ended, so only a store whose listing has not come back empty
+  // can still hold copies. The two kind tokens are the chart schema's closed enum of sources.
+  const { backup_absent_at: backupsAbsent, node_snapshots_cleared_at: snapshotsCleared } = row;
+  if (backupsAbsent === null || snapshotsCleared === null) {
+    const unconfirmed = [
+      ...(snapshotsCleared === null ? ["cluster_datastore"] : []),
+      ...(backupsAbsent === null ? ["object_versions"] : []),
+    ];
+    return { state: "pending", expire_at: expireAt.toISOString(), may_remain_in: unconfirmed };
+  }
+  const expiredAt = Math.max(
+    expireAt.getTime(),
+    backupsAbsent.getTime(),
+    snapshotsCleared.getTime()
+  );
+  return { state: "expired", expired_at: new Date(expiredAt).toISOString() };
+}
 
 export function mapCloudCellToLifecycleStatus(
   row: CloudCellStatusRow | undefined
@@ -221,7 +297,8 @@ async function readNewestCloudCell(
            cell.vault_used_bytes, cell.media_used_bytes, cell.media_allowance_bytes,
            cell.media_usage_observed_at,
            cell.custody_observation, cell.content_keys_retired_at, cell.last_live_key_destroyed_at,
-           cell.key_retention_sources, cell.keys_expire_at,
+           cell.key_retention_sources, cell.keys_expire_at, cell.backup_hidden_at,
+           cell.backup_absent_at, cell.node_snapshots_cleared_at,
            (SELECT history.release_tag FROM exomem_cloud_image_history AS history
              WHERE history.image = cell.observed_image) AS running_release,
            entitlement.source_state
@@ -258,6 +335,10 @@ export async function getOwnerCloudHomeStatus(tenantId: string): Promise<{
       last_live_key_destroyed_at: row?.last_live_key_destroyed_at?.toISOString() ?? null,
       retention_sources: row?.key_retention_sources ?? null,
       keys_expire_at: row?.keys_expire_at?.toISOString() ?? null,
+      backup_hidden_at: row?.backup_hidden_at?.toISOString() ?? null,
+      backup_absent_at: row?.backup_absent_at?.toISOString() ?? null,
+      node_snapshots_cleared_at: row?.node_snapshots_cleared_at?.toISOString() ?? null,
+      copies: mapCloudCellToCopies(row, new Date()),
     },
   };
 }
