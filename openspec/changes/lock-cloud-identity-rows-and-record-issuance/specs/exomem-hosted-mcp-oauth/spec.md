@@ -300,7 +300,7 @@ An issuance record SHALL be kept until at least 90 days after its credential exp
 
 ### Requirement: The issuance log is read in bounded ranges, without the schema-owner credential
 
-A read-only audit role SHALL hold select on the issuance log and on the columns that its checks compare, and no other right. Each documented read of the log SHALL cover a bounded range of records. The check for credential rows without a record SHALL also read the credential tables in full, and the operator SHALL run it on demand. A reader SHALL be able to list one tenant's records a page at a time through an index.
+A read-only audit role SHALL hold select on the issuance log and on the columns that its checks compare, and no other right. Each documented read of the log SHALL use an indexed lookup or read a bounded range. The check for credential rows without a record SHALL also read the credential tables in full, and the operator SHALL run it on demand. A reader SHALL be able to list one tenant's records a page at a time through an index.
 
 #### Scenario: The audit role reads the log
 
@@ -311,22 +311,22 @@ A read-only audit role SHALL hold select on the issuance log and on the columns 
 #### Scenario: A check reads a range
 
 - **WHEN** the operator runs a documented check over a range of record identifiers
-- **THEN** the check reads that range of the log through the primary key and no other record of the log
-- **AND** the range holds the records of one hour before the previous stop, and at most one page after it: the walk back from the previous stop ends at the nearest record that is an hour older, or at the end of the backfill, and the stop is at most one page past the previous stop
-- **AND** the stop of each run is above the previous stop while that stop is below the newest identifier, so the operator reaches the newest identifier by repeating the run from each stop
+- **THEN** the check reads one new page through the primary key and replays recent records through the previous stop using the time index
+- **AND** each successful page advances toward the sweep's fixed target even if new log rows arrive or the saved stop is pruned
 
 #### Scenario: The credential check lists only credentials that must have a record
 
 - **WHEN** the operator runs the check for credential rows without a record
-- **THEN** it lists only credentials created in the last 90 days and after the second migration was applied
+- **THEN** it looks up the credential kind and identifier for credentials created in the last 90 days and from the second migration onward
+- **AND** a record from before a credential's creation cannot cover a later reuse of its identifier
 - **AND** a credential older than 90 days is not listed, because the prune may have deleted its record, and that includes a live service credential
-- **AND** a credential created at the lower edge of a pass is left to the previous pass, so a token family and its first access token that were created together and sit across a page boundary are not listed
-- **AND** every credential without a record is listed in some pass, whatever the number of records in an hour
+- **AND** each pass covers its lower time edge and leaves its upper time edge to the next pass
+- **AND** a missing credential is listed even if pruning removed the closest issuance records or the log is empty
 
 #### Scenario: A record commits late
 
-- **WHEN** a record commits after a run of the checks has read past its identifier, less than one hour late
-- **THEN** the next run reads that record, because each run starts one hour of records before the point where the previous run stopped
+- **WHEN** a record in a transaction open for up to one hour commits after a check has read past its identifier
+- **THEN** the next check reads that record using the previous snapshot's time window even when record time and identifier order differ
 
 #### Scenario: The checks name what they find
 

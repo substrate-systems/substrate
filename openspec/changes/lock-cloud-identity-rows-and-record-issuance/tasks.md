@@ -97,8 +97,8 @@ names each decision as D1 to D12.
 - [x] 3.1 In the second migration, set a lock timeout of five seconds for the
   transaction, then take D5's locks in D5's order with one `LOCK TABLE`
   statement. Create `exomem_cloud_issuance_log` with its kind constraint, its
-  three indexes, a partial index each for service credential and token family
-  records, and its guard. Add the recording function and revoke its execute
+  five indexes and its guard. The audit uses the credential lookup and the
+  partial index for late-commit replay. Add the recording function and revoke its execute
   right from `PUBLIC`. Add one `AFTER INSERT` trigger on each of the five
   credential tables, and on the service credential and token family tables an
   update trigger on the revocation time and a delete trigger that end the
@@ -259,8 +259,8 @@ without truncate. Neither state holds the trigger right.
   serves one that has its row. It refuses one whose path, token family or
   expiry differs from the stored row. A download request runs as many database
   statements as it did before this change.
-- [x] 5.8 Cost at the load target (D7). Generate data for 10,000 tenants and a
-  log of 10 million records. With `pgbench`, run the Home mint transaction's
+- [ ] 5.8 Cost proof (D7). For comparison with the earlier sample, generate data
+  for 10,000 tenants and a log of 10 million records. With `pgbench`, run the Home mint transaction's
   statements with and without this change's triggers: five runs each, same
   machine, same data. Report the median and the 95th percentile of both arms,
   the write-ahead-log bytes for each mint, and the measured size of a record.
@@ -268,15 +268,13 @@ without truncate. Neither state holds the trigger right.
   Pass: the median rises by less than one millisecond, the prune reads only
   what it deletes, and no D12 read of the log scans the whole log. D12's first
   check also reads the credential tables in full, so the run reports its plan
-  and sets no bound on it. Evidence: the run's
-  outputs are kept as a private record outside this public repository. They
-  are the median and the 95th percentile of the mint latency with and without
-  the triggers, the write-ahead-log bytes for each mint, the size of a record,
-  and the `EXPLAIN` plans. The run measured commit `e8a7c3db`, which holds
-  every trigger of this change, and it met each part of the pass condition.
-  The `pgbench` script and the 10,000-tenant generator are not in this
-  repository. They are kept with that private record, so a later change to the
-  triggers or the guards reruns the proof with the same instrument.
+  and sets no bound on it. Keep the results as private evidence. The run at
+  `e8a7c3db` used the predecessor indexes and audit queries. The current
+  indexes change insert cost. Repeat the write proof with the same instrument
+  and run the current D12 queries on the generated log. The 10-million-record
+  run gives a sample result. Verify the budget at the projected load and
+  retained volume, or show that the sample covers the same index working set
+  and write conditions.
 - [x] 5.9 Add the new suites to the PostgreSQL integration list in
   `.github/workflows/test.yml`. Verify: CI runs them.
 
@@ -378,7 +376,8 @@ and its date.
   when the merge's job runs. The catalog checks read `pg_catalog`, which
   every role can read. Evidence: the catalog queries' outcome. Fix any
   failure before step 7.5.
-- [ ] 7.5 Approve the merge of the implementation PR. The merge applies the
+- [ ] 7.5 Pause operator service credential issuance until the new web release serves.
+  Approve the merge of the implementation PR. The merge applies the
   migrations to production. The lock and the log are in force from that
   moment, and the web app starts to store ticket rows. If a migration meets
   its lock timeout or a deadlock, start the job again. If the production build
@@ -389,8 +388,8 @@ and its date.
   for one token refresh, open Home, download a file, disconnect the app, and
   see one maintenance run succeed. Run the D12 checks as the audit role, the
   check of the web app's rights included. Read the install
-  time and the end of the backfill once, as the runbook says, and repeat the
-  range checks from each stop until the stop equals the newest identifier. Evidence: the flows add records for
+  time once, as the runbook says, and run both audit sweeps to their fixed
+  targets. Evidence: the flows add records for
   the test account, and the checks list nothing. A row from the rights check
   means that an earlier grants script ran after the job, and step 7.7 takes
   the right back. Run no attack against production; task 5.1 is that proof.

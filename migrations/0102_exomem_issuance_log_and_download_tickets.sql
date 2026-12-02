@@ -56,13 +56,12 @@ CREATE TABLE exomem_cloud_issuance_log (
 -- The prune reads by expiry, and one tenant's records list newest first.
 CREATE INDEX exomem_cloud_issuance_log_expires_idx ON exomem_cloud_issuance_log (expires_at);
 CREATE INDEX exomem_cloud_issuance_log_tenant_idx ON exomem_cloud_issuance_log (tenant_id, id);
--- Ending a service credential or a token family finds its record by the credential's
--- identifier. Each index holds only one kind's records, so an access or refresh
--- token insert, which is most of the log, does not pay for either.
-CREATE INDEX exomem_cloud_issuance_log_service_credential_idx
-  ON exomem_cloud_issuance_log (credential_id) WHERE credential_kind = 'service_credential';
-CREATE INDEX exomem_cloud_issuance_log_token_family_idx
-  ON exomem_cloud_issuance_log (credential_id) WHERE credential_kind = 'token_family';
+-- Credential checks and service credential or family end events use the same
+-- lookup. The time index lets a later audit find recent commits below a saved ID.
+CREATE INDEX exomem_cloud_issuance_log_credential_idx
+  ON exomem_cloud_issuance_log (credential_kind, credential_id, recorded_at);
+CREATE INDEX exomem_cloud_issuance_log_replay_idx
+  ON exomem_cloud_issuance_log (recorded_at, id) WHERE NOT backfilled;
 
 -- The log refuses every writer that is not the schema owner, whatever rights
 -- the writer holds. The recording and prune functions run as the schema owner.
@@ -152,9 +151,7 @@ BEGIN
       -- The statement time, not now(), so that retention runs from the revoking or
       -- deleting statement and not from the start of a long transaction. A revocation
       -- is one-way, so it cannot end a live credential's record early. A record keeps
-      -- an end that is already in the past. Each kind has its own statement, with
-      -- the kind as a literal, because only a literal lets the planner use that
-      -- kind's partial index in a plan that is reused across calls.
+      -- an end that is already in the past.
       IF TG_OP <> 'INSERT' THEN
         IF kind = 'service_credential' THEN
           UPDATE %1$I.exomem_cloud_issuance_log AS record

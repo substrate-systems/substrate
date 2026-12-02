@@ -102,7 +102,8 @@ A production build of the web app SHALL run no migration. It SHALL finish only a
 #### Scenario: The serving release meets the new schema
 
 - **WHEN** the job has applied a commit's migrations and grants, and that commit's build has not finished
-- **THEN** every flow of the release that is still serving keeps working
+- **THEN** existing user flows keep working under the new schema and grants
+- **AND** during the migration that adds the service credential guard, the operator waits for the new web release before issuing service credentials
 
 #### Scenario: A preview or development build
 

@@ -886,136 +886,129 @@ whatever the other lanes do.
 
 #### Read it as the audit role
 
-Connect as `substrate_audit` for every query in this section. The grants script gives that role select on the log.
-It also gives select on the `id` and `created_at` columns of the five credential tables, and on `id` and `owner_user_id` of `exomem_tenants`. It gives no other right. Each query below reads a range of record identifiers through the primary key.
-Each run reads one hour of records before the previous stop and at most one page after it, so its cost on the log follows the write rate of one hour and the page, not the size of the log. The first check also reads the credential tables in full.
+Connect as `substrate_audit` for these checks. It can read the issuance log,
+the identifier and creation time of each credential, and each tenant's
+identifier and owner. Run the credential check on demand. It reads all five
+credential tables. Save the two checkpoints separately and only after their
+queries succeed.
 
-Nothing schedules these checks. Run them on demand, and after any emergency statement. Each run starts one hour of records before
-the point where the previous run stopped, and never before the end of the backfill. A record gets its identifier when it is inserted, not when it commits, so a
-record can commit after a run has read past it. The overlap lets the next run read it, and lists a finding inside the overlap in both passes: it is one finding, matched by its `id`. A record whose transaction stayed
-open for longer than that hour is missed by the range checks. The read of one tenant's records still returns it.
+##### Credential rows without an issuance record
 
-1. Read the time that migration 0102 was applied, once, as the schema owner: `SELECT applied_at FROM schema_migrations WHERE version = '0102_exomem_issuance_log_and_download_tickets.sql';`. Every run takes it as `install`. The audit role cannot read `schema_migrations`.
-2. Read the identifier of the last record that the migration backfilled, once, as the audit role. Every run takes it as `backfill_end`. The migration wrote those records before any other record could land, so they are the first records of the log. The query reads only up to the first other record, and an empty result is `0`.
-
-   ```sql
-   SELECT coalesce(
-     (SELECT min(id) - 1 FROM exomem_cloud_issuance_log WHERE NOT backfilled),
-     (SELECT max(id) FROM exomem_cloud_issuance_log), 0) AS backfill_end;
-   ```
-
-3. Write down the value of `hi` that the previous run printed. For the first run, use `0`.
-4. Start `psql` as `substrate_audit`: `psql -v prev=<hi of the previous run> -v install='<applied_at>' -v backfill_end=<backfill_end> -v page=100000`.
-5. Find the range of this run:
+1. Read the migration time as the schema owner:
+   `SELECT applied_at FROM schema_migrations WHERE version = '0102_exomem_issuance_log_and_download_tickets.sql';`.
+   Use it as `install`. For the first pass, also use it as `checked_through`.
+2. Read the database time as the audit role: `SELECT clock_timestamp();`. Use it as the fixed `credential_target` for this sweep.
+3. In psql as the audit role, set `install`, `checked_through`, and `credential_target` as timestamp variables.
+   Set `credential_page` to a positive interval such as `1 hour`. A wider page reads the credential tables fewer times during a catch-up.
+4. Run this query. It checks one new time page and repeats the preceding hour to catch late commits.
 
    ```sql
-   SELECT coalesce(max(id), 0) AS newest FROM exomem_cloud_issuance_log \gset
-   SELECT least(:backfill_end, :prev) AS back \gset
-   SELECT coalesce(
-     (SELECT id FROM exomem_cloud_issuance_log
-      WHERE id BETWEEN :back AND :prev
-        AND recorded_at < (SELECT recorded_at FROM exomem_cloud_issuance_log
-                           WHERE id <= :prev ORDER BY id DESC LIMIT 1) - interval '1 hour'
-      ORDER BY id DESC LIMIT 1), :back) AS lo \gset
-   SELECT least(:newest, :prev + :page) AS hi \gset
-   SELECT greatest(
-     CASE WHEN :lo = 0 THEN '-infinity'::timestamptz
-          ELSE coalesce((SELECT recorded_at FROM exomem_cloud_issuance_log
-                         WHERE id >= :lo ORDER BY id LIMIT 1), 'infinity') END,
-     :'install'::timestamptz,
-     now() - interval '90 days') AS lo_time \gset
-   SELECT CASE WHEN :hi = :newest THEN 'infinity'::timestamptz
-     ELSE coalesce((SELECT recorded_at FROM exomem_cloud_issuance_log
-                    WHERE id <= :hi ORDER BY id DESC LIMIT 1), '-infinity') - interval '1 hour' END AS hi_time \gset
-   \echo newest=:newest hi=:hi lo=:lo
-   ```
-
-   `page` is the most identifiers that one run reads past the previous stop. It is yours to change: raise it to read more in
-   a run and take fewer passes, or lower it to read less. It does not affect what a run finds. `hi` rises above `prev` on every
-   run while `prev` is below `newest`, so step 8 ends.
-
-   The prune can delete the record that `prev` names, so `lo` anchors on the nearest record at or below `prev` that still
-   exists, and walks back from there through the primary key until it finds a record that is an hour older. The walk stops
-   at `back`, which is `backfill_end`, or `prev` while `prev` is lower. The backfill is one transaction: its records carry one
-   time and none is an hour older, and that transaction holds no late commit. A run that starts past the backfill reads at most the
-   backfill's last record, and the walk reads one hour of records at most. An empty log gives `hi=0`, and the checks
-   that use the range return no row.
-
-   `lo_time` and `hi_time` bound the credential rows that the first check lists, and both ends are exclusive. `lo_time` is never earlier than `install`. No
-   record exists before the migration, except the backfill's, which carries the migration's time, and the backfill wrote
-   none for a row that ended more than 90 days before. `lo_time` is also never earlier than 90 days ago. The prune deletes a record
-   90 days after its credential ends, and a credential ends after it is created, so the record of a credential that is less
-   than 90 days old exists. The record of an older credential may be gone. The first check does not list that credential,
-   and that includes a service credential that is still live. `hi_time` is one hour before the record that `hi` names, and
-   `infinity` for the last page. A credential that is newer than `hi_time` belongs to the next pass, which starts one
-   hour of records before `hi`. `lo_time` is the time of the first record at or after `lo`. A credential created at
-   `lo_time` is not listed, because its record can sit just below `lo`: a token family and its first access token, minted
-   together, share that time. Consecutive passes leave no gap: a pass's `lo_time` is strictly before the previous pass's
-   `hi_time`, or it is `install` or the 90-day edge, before which the check lists nothing.
-
-6. Run the three checks. Each one is a finding when it returns a row.
-
-   Credential rows without a record. One statement reads the credential rows and the log, so a credential and its
-   record are both visible or both absent. A row here has no record. It reads the log from `lo` to `hi`. It reads
-   the five credential tables in full, because none has an index on `created_at`, and a consumed refresh token of an
-   unexpired family stays in its table. Run it on demand, never from a schedule. A scheduled version needs an index on
-   `created_at` or a different query, which is a later step.
-
-   A row has one exception. Suppose the transaction that wrote the record at `lo` stayed open while another credential was
-   created. Then that credential's record can sit just below `lo`. Before you act on a row, look its record up with
-   `SELECT id FROM exomem_cloud_issuance_log WHERE credential_id = '<id>'`.
-
-   ```sql
-   SELECT created.kind, created.id, created.created_at
-   FROM (
+   WITH floor AS (
+     SELECT greatest(:'install'::timestamptz, now() - interval '90 days') AS start_at
+   ), bounds AS (
+     SELECT greatest(start_at, :'checked_through'::timestamptz - interval '1 hour') AS lo,
+            least(:'credential_target'::timestamptz,
+                  greatest(start_at, :'checked_through'::timestamptz) + :'credential_page'::interval) AS hi,
+            start_at
+     FROM floor
+   ), issued AS (
      SELECT 'token_family' AS kind, id, created_at FROM exomem_oauth_token_families
      UNION ALL SELECT 'access_token', id, created_at FROM exomem_oauth_access_tokens
      UNION ALL SELECT 'refresh_token', id, created_at FROM exomem_oauth_refresh_tokens
      UNION ALL SELECT 'service_credential', id, created_at FROM exomem_cloud_service_credentials
      UNION ALL SELECT 'download_ticket', id, created_at FROM exomem_cloud_download_tickets
-   ) AS created
-   WHERE created.created_at > :'lo_time' AND created.created_at < :'hi_time'
-     AND NOT EXISTS (
-       SELECT 1 FROM exomem_cloud_issuance_log AS record
-       WHERE record.id BETWEEN :lo AND :hi
-         AND record.credential_kind = created.kind AND record.credential_id = created.id);
+   )
+   SELECT bounds.hi AS next_checked_through,
+          bounds.start_at > greatest(:'install'::timestamptz, :'checked_through'::timestamptz) AS retention_gap,
+          missing.kind, missing.id, missing.created_at
+   FROM bounds
+   LEFT JOIN LATERAL (
+     SELECT issued.kind, issued.id, issued.created_at
+     FROM issued
+     LEFT JOIN LATERAL (
+       SELECT true AS present
+       FROM exomem_cloud_issuance_log AS record
+       WHERE record.credential_kind = issued.kind AND record.credential_id = issued.id
+         AND record.recorded_at >= issued.created_at
+       LIMIT 1
+     ) AS matching ON true
+     WHERE issued.created_at >= bounds.lo AND issued.created_at < bounds.hi AND matching.present IS NULL
+   ) AS missing ON true;
    ```
 
-   Records written by another database role. The web app's role writes every record, except those that the migration
-   backfilled. A row here means that the schema owner, or a role with the insert right, issued a credential outside the
-   web app. Match it to a change record.
+5. Investigate rows with a credential identifier. Without a finding, the query returns one row with empty credential fields.
+6. If `retention_gap` is true, record the skipped period up to the retention floor as unverified. Older credentials can have pruned records.
+7. Save `next_checked_through` as `checked_through`. Repeat until it equals `credential_target`.
+
+The two edges are lower-inclusive and upper-exclusive. The next pass covers
+the upper edge. Each lookup matches the credential kind and identifier and
+requires a record from its creation time or later. An earlier issuance with
+the same identifier cannot satisfy the check. If two rows reused both an
+identifier and creation time, this check cannot distinguish them. The
+credential and its log record use the
+same database snapshot. Repeating the final page from its checkpoint reads
+the last hour again. A transaction open for more than an hour can fall
+outside the replay. To investigate an older period, list the records of the
+affected tenant through the indexed read below.
+
+##### Recorded issuances
+
+1. Start psql with `ON_ERROR_STOP` set. Set `prev_id`, `prior_before`, and `prior_after` from the last successful pass. For the first pass, use `0` and two `-infinity` timestamps.
+2. Set `id_target` to `0` at the start of a sweep. Set `page` to `100000`, or a smaller positive number.
+3. Run this block in one transaction. It reads one new page and replays recent records through the previous stop.
 
    ```sql
-   SELECT id, credential_kind, credential_id, database_role, recorded_at
-   FROM exomem_cloud_issuance_log
-   WHERE id BETWEEN :lo AND :hi AND NOT backfilled AND database_role <> 'substrate_app';
-   ```
+   BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
+   SELECT statement_timestamp() AS sample_before,
+          clock_timestamp() AS sample_after,
+          coalesce((SELECT max(id) FROM exomem_cloud_issuance_log), 0) AS newest \gset
+   SELECT greatest(:'prev_id'::bigint, coalesce(nullif(:'id_target'::bigint, 0), :newest)) AS target \gset
+   SELECT least(:target, :'prev_id'::bigint + :'page'::bigint) AS hi \gset
 
-   Records whose user is not the tenant's owner. The recording function copies both values from the grant, a guard
-   refuses a change to a tenant's owner, and only the database writes records. A row here means that the web app's
-   role inserted a grant for a user other than the tenant's owner, and the gateway admits that grant. Find the grant
-   by the record's `grant_id` and revoke it.
-
-   ```sql
-   SELECT record.id, record.credential_kind, record.tenant_id, record.user_id
-   FROM exomem_cloud_issuance_log AS record
+   WITH records AS MATERIALIZED (
+     SELECT id, credential_kind, tenant_id, user_id, database_role, backfilled
+     FROM exomem_cloud_issuance_log
+     WHERE id > :'prev_id'::bigint AND id <= :hi
+     UNION ALL
+     SELECT id, credential_kind, tenant_id, user_id, database_role, backfilled
+     FROM exomem_cloud_issuance_log
+     WHERE NOT backfilled AND id <= :'prev_id'::bigint
+       AND recorded_at >= :'prior_before'::timestamptz - interval '1 hour'
+       AND recorded_at <= :'prior_after'::timestamptz
+   )
+   SELECT 'other database role' AS finding, id, credential_kind, tenant_id, user_id
+   FROM records WHERE NOT backfilled AND database_role <> 'substrate_app'
+   UNION ALL
+   SELECT 'user differs from tenant owner', record.id, record.credential_kind,
+          record.tenant_id, record.user_id
+   FROM records AS record
    JOIN exomem_tenants AS tenant ON tenant.id = record.tenant_id
-   WHERE record.id BETWEEN :lo AND :hi AND record.user_id <> tenant.owner_user_id;
+   WHERE record.user_id <> tenant.owner_user_id;
+   COMMIT;
+   \echo prev_id=:hi prior_before=:sample_before prior_after=:sample_after id_target=:target
    ```
 
-7. Write down the value of `hi` as the stop of this run. The next run takes it as `prev`.
-8. If `hi` is below `newest`, the log holds records that this run did not read. Run again with `prev` set to this `hi`, until
-   `hi` equals `newest`. The first run on a large log, and a run after a long gap, take several passes. The expected result
-   is a last pass that prints `hi` equal to `newest`.
+4. Investigate each returned finding. If a repeat shows the same identifier and finding, treat it as one finding.
+5. Save all four values printed by the successful block. Keep `id_target` fixed until `prev_id` reaches it.
 
-Read one tenant's records, newest first, a page at a time. Use it for an incident, and for an owner who asks who held
-access. For the first page, use the value of `newest` plus one as `<before>`. For the next page, use the lowest `id` of the
-page before.
+A new sweep captures the current greatest identifier. Later writes do not
+move that sweep's target. A pruned stop does not change the numeric cursor.
+The recorded time comes from the transaction's start, so it can differ from
+identifier order. The replay uses the prior snapshot's time window and the
+index on recorded time. With transactions open for at most one hour, a
+record that committed after the previous snapshot can appear in the replay
+even if its identifier is already behind the stop. Backfilled records were
+written in a single transaction. The new pages cover them.
+
+Read one tenant's records, newest first, a page at a time. Use it for an
+incident, and for an owner who asks who held access. For the first page, use
+the current greatest log identifier plus one as `before`. For the next
+page, use the lowest identifier from the previous page.
 
 ```sql
 SELECT id, recorded_at, credential_kind, credential_id, grant_id, family_id, client_id, expires_at
 FROM exomem_cloud_issuance_log
-WHERE tenant_id = '<tenant id>' AND id < <before>
+WHERE tenant_id = :'tenant_id'::uuid AND id < :'before'::bigint
 ORDER BY id DESC LIMIT 50;
 ```
 
@@ -1185,9 +1178,8 @@ WHERE namespace.nspname NOT LIKE 'pg\_temp\_%' AND namespace.nspname NOT LIKE 'p
 
 #### Size and retention
 
-At the load target the design estimates at least 142 million records and at least 35 GB. The 35 GB uses 250 bytes for a
-record and its three indexes, which is a lower bound: measured records were larger. Read the size with the estimated
-record count. The count is the planner's estimate, so it lags until the next analyse.
+Compare the log's size with the estimated record count. The count comes from
+the planner and lags until the next analyse.
 
 ```sql
 SELECT pg_size_pretty(pg_total_relation_size('exomem_cloud_issuance_log')) AS size,

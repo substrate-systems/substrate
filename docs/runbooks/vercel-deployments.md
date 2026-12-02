@@ -25,7 +25,7 @@ The check runs in every production build that the platform makes from source: a 
 - **Instant rollback** to an earlier deployment.
 - **A deployment that was built elsewhere and uploaded** with the Vercel CLI.
 
-Each of the three serves code without a check of the schema. The schema may be older or newer than that code. A deployment whose migrations have not run can fail on a table or column that does not exist. Each migration stays compatible with the release before it, so a rollback of one release is safe. Before you promote, roll back, or upload a deployment, follow these steps:
+Each of the three serves code without a check of the schema. The schema may be older or newer than that code. A deployment whose migrations have not run can fail on a table or column that does not exist. Before you promote, roll back, or upload a deployment, follow these steps:
 
 1. Read the commit hash of the deployment that you plan to serve.
 2. As the schema owner, run the query below. It returns the row of that commit and the newest `released` row.
@@ -44,6 +44,8 @@ Each of the three serves code without a check of the schema. The schema may be o
 8. In every other case, serve the deployment.
 
 The expected result is a decision that you can name: the schema is at least as new as the code and no later migration breaks it, or you run the migration job first.
+
+When migration 0102 is in force and the previous web release is serving, pause service credential issuance. This applies during the first rollout and after an instant rollback. The previous release can return HTTP 500 when the new guard refuses a request. Resume issuance when the new release serves.
 
 To ship one production build while the job cannot run, set `SKIP_SCHEMA_RELEASE_WAIT=1` in the Production environment, and unset it afterwards.
 
