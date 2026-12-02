@@ -286,11 +286,12 @@ without truncate. Neither state holds the trigger right.
 - [x] 6.2 `docs/runbooks/exomem-cloud-operations.md`: what the lock refuses,
   and each emergency statement with what it suspends. The issuance log: the
   D12 checks as the audit role, with the hour that each run reads again, a
-  size check, and the statement that disables recording. The three catalog
-  checks of D12: the trigger right, the web app's role memberships, create
-  rights held by a role other than a superuser, the schema owner or
-  `pg_database_owner`, and schemas that another role owns. Ticket
-  rows. The deploy order and the rollback order of D8.
+  size check, and the statement that disables recording. The four catalog
+  checks of D12: the trigger right, the web app's role memberships, the web
+  app's rights beyond what the grants script gives it (with the steps that
+  restore them), create rights held by a role other than a superuser, the
+  schema owner or `pg_database_owner`, and schemas that another role owns.
+  Ticket rows. The deploy order and the rollback order of D8.
 - [x] 6.3 `docs/runbooks/vercel-deployments.md` and the README's migration
   section: the production build reads its schema release and never migrates.
   Say beside promotion, rollback and uploaded deployments that none of them
@@ -375,16 +376,24 @@ and its date.
   it and deployed.
 - [ ] 7.6 Read the log and run the flows once. Sign in, connect an app, wait
   for one token refresh, open Home, download a file, disconnect the app, and
-  see one maintenance run succeed. Run the D12 checks as the audit role.
-  Evidence: the flows add records for the test account, and the checks list
-  nothing. Run no attack against production; task 5.1 is that proof.
+  see one maintenance run succeed. Run the D12 checks as the audit role, the
+  check of the web app's rights included. Evidence: the flows add records for
+  the test account, and the checks list nothing. A row from the rights check
+  means that an earlier grants script ran after the job, and step 7.7 takes
+  the right back. Run no attack against production; task 5.1 is that proof.
 - [ ] 7.7 On the day of step 7.5, remove the schema-owner connection string and
   `SKIP_VERCEL_MIGRATE` from every web deployment environment. Then rotate the
   schema-owner credential and store the new value in the protected
   environment. Until this step, a rebuild of an earlier commit applies the
-  earlier grants script. Evidence: a listing of variable names shows no
-  schema-owner variable, a dry run of the job is green, and a connection with
-  the old credential is refused.
+  earlier grants script. So can the production build of the commit before this
+  change, if it was still in flight at step 7.5: it waits on the job's lock,
+  then applies that script after the job's own. When no build of an earlier
+  commit is still running, run the `migrate-database` workflow for `main` with
+  `dry_run` set to false. A dry run applies no grants. The job's grants script
+  restores the narrow rights. Then run the runbook's check of the web app's
+  rights as the audit role. Evidence: a listing of variable names shows no
+  schema-owner variable, the non-dry run is green, the rights check lists no
+  row, and a connection with the old credential is refused.
 - [ ] 7.8 Read the host and the database name of each preview and development
   database variable, without printing a secret. Replace and rotate any that
   names the production database. Check that no web deployment environment

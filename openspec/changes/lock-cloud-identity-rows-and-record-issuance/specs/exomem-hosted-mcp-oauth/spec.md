@@ -2,7 +2,7 @@
 
 ### Requirement: OAuth identity fields are unchangeable once written
 
-The database SHALL refuse any change to an identity field of a grant, token family, access token, refresh token or client, a tenant's owner, and a cell's identifier or tenant. A revocation or consumption time SHALL change only from empty to a time. It SHALL refuse a delete of a grant, client, tenant, user, reviewer credential or cell. Each refusal SHALL bind all roles but the schema owner, whatever select, insert, update, delete and truncate rights they hold. Design limit 7 lists exceptions.
+The database SHALL refuse a change to an identity field of a grant, token family, access token, refresh token or client, a tenant's owner, and a cell's identifier or tenant, and a delete of a grant, client, tenant, user, reviewer credential or cell. A grant, token family, access token or refresh token SHALL change its revocation or consumption time only from empty. Each refusal SHALL bind all roles but the schema owner, whatever rights they hold. Design limits 5, 7 and 12 list exceptions.
 
 #### Scenario: A cell is re-pointed
 
@@ -325,6 +325,7 @@ A read-only audit role SHALL hold select on the issuance log and on the columns 
 - **AND** they list records whose database role is not the web app's role, except backfilled records
 - **AND** they list each role other than the owner that holds the trigger right on a table in the schema
 - **AND** they list each role that the web app's role is a member of
+- **AND** they list each right that the web app's role holds on the log, `schema_releases`, ticket rows and the locked tables beyond what the grants script gives it
 - **AND** they list each create right that a role other than a superuser, the schema owner or `pg_database_owner` holds on the database or on a schema outside `pg_catalog` and `information_schema`, and each schema that another role owns
 
 #### Scenario: One tenant's records are listed
