@@ -143,12 +143,15 @@ names each decision as D1 to D12.
   name `exomem_cloud_service_credentials_live_cell` when there is none. Revoke
   the function's execute right from `PUBLIC` in the migration and in the grants
   script. In the service credential request, answer that refusal as
-  `SERVICE_CREDENTIAL_TENANT_INELIGIBLE`. Verify, in both states of group 5,
+  `SERVICE_CREDENTIAL_TENANT_INELIGIBLE`. Answer a deadlock (SQLSTATE 40P01)
+  that the sweep's lock order can cause as 503 `SERVICE_CREDENTIAL_RETRY` with
+  `Retry-After: 3`, and not as a bare 500. Verify, in both states of group 5,
   with a statement timeout on each connection: a credential for a tenant whose
   only cell is deleted is refused. A deletion that starts while the insert is
   open waits for the commit, and the credential then ends at the database
   clock with its record. An insert that waits for an open deletion is refused
-  after the commit. The request's own test shows the 409 answer. Without
+  after the commit. The request's own test shows the 409 answer, and a unit
+  test shows the 503 answer for a thrown 40P01. Without
   `FOR SHARE`, the two waiting tests fail.
 
 ## 4. Download ticket rows (D8)

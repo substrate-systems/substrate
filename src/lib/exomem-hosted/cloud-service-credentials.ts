@@ -30,6 +30,12 @@ import {
  */
 const NO_LIVE_CELL_CONSTRAINT = "exomem_cloud_service_credentials_live_cell";
 
+/**
+ * PostgreSQL's code for a transaction that it failed to break a lock cycle (design D5). A
+ * serialization failure (40001) cannot reach this request: its transactions run at READ COMMITTED.
+ */
+const DEADLOCK_DETECTED = "40P01";
+
 /** Design D5: rotation without downtime is exactly two live credentials. */
 const MAX_LIVE_CREDENTIALS_PER_PRINCIPAL = 2;
 
@@ -164,6 +170,14 @@ export async function issueCloudServiceCredentialAtomic(
       cellId: row.cell_id,
       secret,
     };
+  }).catch((error: unknown) => {
+    // The sweep locks a cell before its tenant and this request locks the tenant first (design D5).
+    // The transaction rolled back whole and the secret was never stored, so the operator can
+    // send the request again, and the answer says so.
+    if ((error as { code?: unknown } | null)?.code === DEADLOCK_DETECTED) {
+      throw exomemErrors.serviceCredentialRetry();
+    }
+    throw error;
   });
 }
 

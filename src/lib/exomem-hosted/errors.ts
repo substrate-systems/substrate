@@ -178,6 +178,17 @@ export const exomemErrors = {
       status: 409,
       message: "no eligible tenant matches this selector",
     }),
+  // The database failed this request's transaction to break a lock cycle (design D5). The
+  // transaction rolled back whole, so sending the request again is safe.
+  serviceCredentialRetry: () =>
+    new ExomemHostedError({
+      code: "SERVICE_CREDENTIAL_RETRY",
+      status: 503,
+      message: "the request met a concurrent change; send it again",
+      retryable: true,
+      retryAfterMs: 3000,
+      remediation: "retry_later",
+    }),
 } as const;
 
 export function safeErrorEnvelope(error: unknown, requestId?: string): ExomemHostedErrorEnvelope {
