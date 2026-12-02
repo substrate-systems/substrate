@@ -64,14 +64,14 @@ export function uploadOrigin(identity: BrowserIdentity, label: string): UploadOr
   };
 }
 
+/** The archive entries every upload adds beside the person's files: its one series file. */
+export const SERIES_ENTRIES = 1;
+
 /**
  * The archive's members: the series file first, then the selection. The series file asks the
  * cell to file the import, names the collection of a single folder or zip, and states the
  * origin. Without such a name the cell names the collection after the import.
  */
-/** The archive entries every upload adds beside the person's files: its one series file. */
-export const SERIES_ENTRIES = 1;
-
 export function importArchive(
   selection: ImportSelection,
   collection: string | null,
