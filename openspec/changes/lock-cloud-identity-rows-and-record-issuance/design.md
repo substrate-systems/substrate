@@ -22,7 +22,7 @@ Load target: `openspec/project.md` records 10,000 tenants. Neither `docs/runbook
 
 **Goals**
 
-- The database records every credential that the web app issues for a cell, and the web app's role cannot alter the record.
+- The database records every credential that the gateway admits from the web app (the five kinds in D1), and the web app's role cannot alter the record.
 - The web app's role cannot change an existing credential row's identity, cannot revive a revoked credential, and cannot delete an identity row.
 - These controls hold whatever select, insert, update, delete and truncate rights a grants script gives the web app's role.
 - No web deployment environment holds a credential that can remove those controls.
@@ -51,7 +51,7 @@ The stated problem was OAuth tokens. The gateway admits five kinds of credential
 
 A lock on access tokens alone would leave three silent paths. The web app's role could insert a service credential for any tenant. It could rewrite a service credential's digest or tenant. It could sign a download ticket against any live Home token family, with no insert at all. The lock and the log therefore cover all five kinds, and D8 gives the download ticket a row.
 
-A refresh token never reaches the gateway. It is recorded and locked anyway, because the claim says "every credential" and the cost is one record for each rotation.
+A refresh token never reaches the gateway, but the web app exchanges it for an access token that the gateway admits. The claim lists it, and the cost is one record for each rotation.
 
 ### D2. Column rights deny the web app's role; guards hold when the rights fail
 
@@ -370,10 +370,10 @@ The first check reads the credential tables' rows of the same period. Those tabl
 
 ## What the claim does not cover
 
-The claim is: the database records every credential that the account service issues for a cell, in a log that the account service cannot alter. These limits belong beside it wherever it is published.
+The claim is: the database records every credential that the gateway admits from the account service, in a log that the account service cannot alter. Those credentials are OAuth access and refresh tokens, token families, service credentials and download tickets. These limits belong beside it wherever it is published.
 
 1. **Issuance itself, and moving an app.** The account service signs users in. It can sign in as any account and issue a credential. It can also hand a connected app a credential for another tenant: at the app's next refresh, or at once by replacing the app's token row (D3). The log records each such insert. It cannot tell one from the owner's own action, and the record does not name the app's owner.
-2. **Operation grants.** The account service signs export, import and deletion grants. Each is stored in its own row, not in this log. An export's grant is written once and the web app's role cannot change it. An import's and a deletion's grant is a column that the web app's role can update.
+2. **Operation grants.** The account service signs export, import and deletion grants. The log does not record them. The web app's role can insert an export row with its grant. It cannot delete that row, and it holds no update right on the grant column. It can update an import's grant column. It can write a cell's deletion grant once: the trigger of migration 0084 refuses to replace or clear a stored deletion grant.
 3. **Content that passes through the web app.** Home's viewer reads memory through the web app. The web app sees what an owner views there.
 4. **Cell images.** The account service's operator interface sets the image that a cell runs.
 5. **What a grant allows.** The account service can change a grant's scopes. It can change an app's stored attributes, such as its name, its redirect addresses and whether it is enabled. The grant's tenant, user and app stay fixed.
@@ -389,7 +389,7 @@ The claim is: the database records every credential that the account service iss
 - **A flow that the inventory missed changes a fixed column.** → It fails in production from the merge, because the lock has no switch. The proof runs every flow in the inventory as the web app's role. The schema owner's emergency statement restores the flow, and a commit makes the fix durable.
 - **The recording trigger fails in production.** → Every token insert fails. The proof runs each insert path through the trigger, and the runbook names the statement that disables it. Disabling it suspends the claim, and the runbook says so.
 - **The second migration blocks writes to four tables while it writes the older rows' records.** → Token issue, refresh, the Home mint and revocation wait for that transaction (D5). Its length grows with the count of live credential rows. The rollout reads that count before the merge.
-- **A migration meets its lock timeout or a deadlock.** → The job fails and records no schema release, so the build does not deploy. The operator starts the job again.
+- **A migration meets its lock timeout or a deadlock.** → The job fails and records no schema release, so the build does not deploy. The operator starts the job again. If the production build already failed after its 15-minute wait, the operator redeploys it once the job is green, because nothing rebuilds it.
 - **A hand-typed grant gives a role the trigger right.** → The lock does not hold against that role until the grants script runs again. The runbook's checks list the grant.
 - **A hand-typed grant gives a role other than the owner a create right.** → The role may then reach code that runs as the schema owner (D2). The grants script does not revoke the right. The runbook's checks list the right and any schema the role created, and the operator revokes the right and drops the schema.
 - **The migration job cannot reach the database, or the CI service is down.** → Builds fail after the wait and the previous deployment serves. The operator runs `scripts/migrate.ts` by hand with the credential from the operator's secret store, which also records the schema release.

@@ -195,8 +195,11 @@ A production build that carries no commit identifier fails. A failed build leave
 1. Open the failed run in the repository's "Actions" tab.
 2. Select "Re-run failed jobs". The job tests the tip again, so it applies only the tip of `main`.
 3. Wait for the job to end. The expected result is a green run and a `released` row for the commit.
+4. If the merge commit's production build already failed, open it in Vercel and select "Redeploy". The expected result is a build that reads the `released` row and deploys.
 
-If the same step fails twice, read its log for the lock that timed out.
+Step 4 is needed because nothing rebuilds a build that failed after its 15-minute wait.
+
+If the job fails twice at the same migration, read its log for the lock that timed out.
 Find the long transaction that holds that lock before you start the job again.
 
 **A manual run.** Use it when the runner cannot reach the database or GitHub Actions is down. It needs your own copy of the schema-owner connection string from your secret store, and the full hash of the commit to apply.

@@ -101,7 +101,7 @@ This requirement binds every role except the schema owner. The database SHALL re
 
 ### Requirement: The web app's database role holds only the OAuth rights its flows need
 
-The web app's database role SHALL hold update rights only on the columns its flows change. It SHALL hold no delete right on grants, clients, tenants, users or reviewer credentials. The grants script SHALL apply these rights on every run, and a second run SHALL change nothing. The gateway's and the controller's rights on these tables SHALL stay as they were.
+On the grants, token families, access tokens, refresh tokens and service credentials tables, the web app's database role SHALL hold update rights only on the columns its flows change. It SHALL hold no delete right on grants, clients, tenants, users or reviewer credentials. The grants script SHALL apply these rights on every run, and a second run SHALL change nothing. The gateway's and the controller's rights on these tables SHALL stay as they were.
 
 #### Scenario: The rights are exact
 

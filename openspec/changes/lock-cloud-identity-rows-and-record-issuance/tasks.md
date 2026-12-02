@@ -219,8 +219,11 @@ without truncate. Neither state holds the trigger right.
   the write-ahead-log bytes for each mint, and the measured size of a record.
   Report `EXPLAIN (ANALYZE, BUFFERS)` of one prune call and of each D12 read.
   Pass: the median rises by less than one millisecond, the prune reads only
-  what it deletes, and no D12 read scans the whole log. Put the outputs in the
-  PR.
+  what it deletes, and no D12 read scans the whole log. Evidence: the run's
+  outputs are kept as a private record outside this public repository. They
+  are the median and the 95th percentile of the mint latency with and without
+  the triggers, the write-ahead-log bytes for each mint, the size of a record,
+  and the `EXPLAIN` plans. The run met the latency part of the pass condition.
 - [ ] 5.9 Add the new suites to the PostgreSQL integration list in
   `.github/workflows/test.yml`. Verify: CI runs them.
 
@@ -230,9 +233,9 @@ without truncate. Neither state holds the trigger right.
   build-time migration section. Describe the migration job, the manual run
   with the operator's own copy of the credential and a named commit, and
   `SKIP_SCHEMA_RELEASE_WAIT`. Say that a migration that meets its lock timeout
-  or a deadlock fails the job, and that the operator starts the job again. Remove
-  `SKIP_VERCEL_MIGRATE` and the procedure that pulls production variables to a
-  local file.
+  or a deadlock fails the job, and that the operator starts the job again and
+  redeploys a production build that already failed. Remove `SKIP_VERCEL_MIGRATE`
+  and the procedure that pulls production variables to a local file.
 - [x] 6.2 `docs/runbooks/exomem-cloud-operations.md`: what the lock refuses,
   and each emergency statement with what it suspends. The issuance log: the
   D12 checks as the audit role, with the hour that each run reads again, a
@@ -287,13 +290,25 @@ and its date.
   PostgreSQL major version as CI, so the foreign-key test of D2 holds there.
   Read the count of live credential rows, which sets
   how long the second migration blocks writes to the token and service
-  credential tables. Create the audit role. Evidence: the catalog queries'
-  outcome. Fix any failure before step 7.5.
+  credential tables. Create the audit role as the schema owner or another role
+  that holds the role-creation right: `CREATE ROLE substrate_audit LOGIN
+  NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION;`, then set its password
+  with `\password substrate_audit` in `psql` and store it in the operator's
+  secret store. The role needs the connect right on the database, which
+  `PUBLIC` holds unless the operator revoked it. If the operator revoked it,
+  run `GRANT CONNECT ON DATABASE <database> TO substrate_audit;`. The role
+  needs no other right and no membership in any role. The grants script gives
+  it the select on the log and on the columns that the D12 checks compare
+  when the merge's job runs. The catalog checks read `pg_catalog`, which
+  every role can read. Evidence: the catalog queries' outcome. Fix any
+  failure before step 7.5.
 - [ ] 7.5 Approve the merge of the implementation PR. The merge applies the
   migrations to production. The lock and the log are in force from that
   moment, and the web app starts to store ticket rows. If a migration meets
-  its lock timeout or a deadlock, start the job again. Evidence: the job is green, the merge
-  commit has a schema release, and the production build read it and deployed.
+  its lock timeout or a deadlock, start the job again. If the production build
+  already failed, redeploy it after the job is green. Evidence: the job is
+  green, the merge commit has a schema release, and the production build read
+  it and deployed.
 - [ ] 7.6 Read the log and run the flows once. Sign in, connect an app, wait
   for one token refresh, open Home, download a file, disconnect the app, and
   see one maintenance run succeed. Run the D12 checks as the audit role.
