@@ -305,7 +305,7 @@ describe("The migration that adds the log", { skip: !databaseUrl }, () => {
     fx = await createLockFixture("narrow", { migrate: false });
     migrationRoot = await mkdtemp(join(tmpdir(), "issuance-log-upgrade-"));
     for (const name of await readdir("migrations")) {
-      if (name.endsWith(".sql") && name < "0101")
+      if (name.endsWith(".sql") && name < "0102")
         await cp(join("migrations", name), join(migrationRoot, name));
     }
   });

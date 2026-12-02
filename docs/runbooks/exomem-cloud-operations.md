@@ -772,7 +772,7 @@ redeploy, and confirm that the route returns `404`.
 
 ## Identity lock and issuance log
 
-Migrations `0100` and `0101` lock the rows that decide which tenant a credential reaches. They also record each
+Migrations `0101` and `0102` lock the rows that decide which tenant a credential reaches. They also record each
 credential that the web app issues. This section says what the lock refuses and which statement the schema owner runs in an emergency.
 It also says how to read the log and how download tickets use the database. The design is the OpenSpec change
 `lock-cloud-identity-rows-and-record-issuance`. Its section "What the claim does not cover" lists the limits of the

@@ -36,7 +36,7 @@
 --    credentials except the ones its flows change. It reads schema_releases
 --    and writes nothing there. The script also revokes the trigger right on
 --    every table in the schema from every role but the table's owner. The
---    guards in migration 0100 hold whatever this script grants.
+--    guards in migration 0101 hold whatever this script grants.
 --
 -- Applied by the migration runner (scripts/migrate.ts) after every run --
 -- including one against a migrationsDir that never creates the Cloud

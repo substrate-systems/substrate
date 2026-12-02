@@ -188,7 +188,7 @@ async function applyFile(sql: Sql, migrationsDir: string, filename: string): Pro
  * Writes the schema release of `commit` and each superseded commit, in one
  * transaction. A commit that already has a row keeps it, so a restarted run
  * of a released commit leaves it released. The table is the schema owner's
- * to write (migration 0100's guard).
+ * to write (migration 0101's guard).
  */
 async function recordSchemaReleases(
   sql: Sql,
@@ -196,7 +196,7 @@ async function recordSchemaReleases(
   superseded: readonly string[]
 ): Promise<void> {
   if ((await sql.query("SELECT to_regclass('schema_releases') AS name")).rows[0]?.name === null) {
-    // A stale run can reach a database that migration 0100 has not reached yet.
+    // A stale run can reach a database that migration 0101 has not reached yet.
     // No release can exist there, so there is nothing to supersede.
     console.log("[migrate] schema_releases does not exist yet; nothing to record");
     return;
