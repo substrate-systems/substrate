@@ -610,6 +610,36 @@ for (const state of STATES) {
         }
       });
 
+      it("ends a record at its insert when the web app's role inserts a service credential or a token family already revoked", async () => {
+        // The schema accepts such a row. Without an end, the credential's record would stay
+        // open for ever and the family's would keep its future expiry, and the prune would
+        // select neither.
+        const credential = (
+          await fx.app.query<{ id: string }>(
+            `INSERT INTO ${serviceCredentials()}
+               (tenant_id, principal, secret_digest, created_by_principal_digest, revoked_at, revoked_by_principal_digest)
+             VALUES ($1, $2, $3, $4, now() - interval '200 days', $5) RETURNING id`,
+            [
+              world.tenantId,
+              `service:t${randomBytes(6).toString("hex")}`,
+              randomBytes(32),
+              randomBytes(32),
+              randomBytes(32),
+            ]
+          )
+        ).rows[0]!.id;
+        assert.deepEqual(await recordEnd(credential), { open: false, at_now: true });
+
+        const family = (
+          await fx.app.query<{ id: string }>(
+            `INSERT INTO ${families()} (grant_id, client_id, expires_at, revoked_at)
+             VALUES ($1, $2, now() + interval '300 days', now() - interval '200 days') RETURNING id`,
+            [world.grantId, world.clientId]
+          )
+        ).rows[0]!.id;
+        assert.deepEqual(await familyEnd(family), { at_expiry: false, at_now: true });
+      });
+
       it("ends a token family's record when the web app's role deletes the family, and when a deleted grant cascades to it", async () => {
         const deleted = await addFamily();
         await fx.app.query(`DELETE FROM ${families()} WHERE id = $1`, [deleted]);

@@ -170,9 +170,18 @@ BEGIN
         RETURN NULL;
       END IF;
 
+      -- A row inserted already revoked ends at its insert, by the same rule as a
+      -- revocation: the schema accepts such a row, and the web app's role can insert it.
+      -- Without this, a service credential's record would stay open and the prune
+      -- would never select it, and a family's would keep its future expiry. An access
+      -- token also has a revocation column, but its record always takes its expiry,
+      -- on a revocation as well, so it needs no case here.
       IF kind = 'token_family' THEN
         the_grant := NEW.grant_id; the_family := NEW.id;
         the_client := NEW.client_id; the_expiry := NEW.expires_at;
+        IF NEW.revoked_at IS NOT NULL THEN
+          the_expiry := least(NEW.expires_at, pg_catalog.statement_timestamp());
+        END IF;
       ELSIF kind = 'access_token' THEN
         the_grant := NEW.grant_id; the_family := NEW.family_id;
         the_client := NEW.client_id; the_expiry := NEW.expires_at;
@@ -182,6 +191,9 @@ BEGIN
         the_family := NEW.family_id; the_expiry := NEW.expires_at;
       ELSIF kind = 'service_credential' THEN
         the_tenant := NEW.tenant_id;
+        IF NEW.revoked_at IS NOT NULL THEN
+          the_expiry := pg_catalog.statement_timestamp();
+        END IF;
       END IF;
 
       IF kind = 'service_credential' THEN

@@ -25,13 +25,25 @@ The check runs in every production build that the platform makes from source: a 
 - **Instant rollback** to an earlier deployment.
 - **A deployment that was built elsewhere and uploaded** with the Vercel CLI.
 
-Each of the three serves code without a check of the schema. The schema may be older or newer than that code. Each migration stays compatible with the release before it, so a rollback of one release is safe. Before you promote, roll back further, or upload a deployment, follow these steps:
+Each of the three serves code without a check of the schema. The schema may be older or newer than that code. A deployment whose migrations have not run can fail on a table or column that does not exist. Each migration stays compatible with the release before it, so a rollback of one release is safe. Before you promote, roll back, or upload a deployment, follow these steps:
 
-1. Read the commit of the deployment that you plan to serve.
-2. As the schema owner, run `SELECT commit_sha, status FROM schema_releases WHERE commit_sha = '<hash>'`. A `released` row means the schema is at least as new as that commit.
-3. If the row is missing or `superseded`, read the commits between that one and the newest `released` row. Serve the deployment only when none of them adds a migration that breaks the older code.
+1. Read the commit hash of the deployment that you plan to serve.
+2. As the schema owner, run the query below. It returns the row of that commit and the newest `released` row.
 
-The expected result is a decision that you can name: the schema fits the code, or you start the migration job first.
+   ```sql
+   SELECT 'candidate' AS which, commit_sha, status FROM schema_releases WHERE commit_sha = '<hash>'
+   UNION ALL
+   (SELECT 'newest', commit_sha, status FROM schema_releases WHERE status = 'released' ORDER BY recorded_at DESC LIMIT 1);
+   ```
+
+3. In a checkout of the repository, run `git merge-base --is-ancestor <hash> <newest released commit>` and note its exit status.
+4. If the exit status is not 0 and the row of the commit is not `released`, do not serve the deployment. Its migrations may not have run.
+5. In that case, run the `migrate-database` workflow for `main` and wait for the green run. Then repeat from step 2.
+6. If the exit status is 0 and the commit is not the newest `released` commit, run `git log --oneline <hash>..<newest released commit>`.
+7. Serve the deployment only when no listed commit adds a migration that breaks the older code.
+8. In every other case, serve the deployment.
+
+The expected result is a decision that you can name: the schema is at least as new as the code and no later migration breaks it, or you run the migration job first.
 
 To ship one production build while the job cannot run, set `SKIP_SCHEMA_RELEASE_WAIT=1` in the Production environment, and unset it afterwards.
 

@@ -312,7 +312,7 @@ A read-only audit role SHALL hold select on the issuance log and on the columns 
 
 - **WHEN** the operator runs a documented check over a range of record identifiers
 - **THEN** the check reads that range of the log through the primary key and no other record of the log
-- **AND** the range holds at most two pages of identifiers: the walk back from the previous stop is capped at one page, and the stop is at most one page past the previous stop
+- **AND** the range holds the records of one hour before the previous stop, and at most one page after it: the walk back from the previous stop ends at the nearest record that is an hour older, or at the end of the backfill, and the stop is at most one page past the previous stop
 - **AND** the stop of each run is above the previous stop while that stop is below the newest identifier, so the operator reaches the newest identifier by repeating the run from each stop
 
 #### Scenario: The credential check lists only credentials that must have a record
@@ -320,6 +320,8 @@ A read-only audit role SHALL hold select on the issuance log and on the columns 
 - **WHEN** the operator runs the check for credential rows without a record
 - **THEN** it lists only credentials created in the last 90 days and after the second migration was applied
 - **AND** a credential older than 90 days is not listed, because the prune may have deleted its record, and that includes a live service credential
+- **AND** a credential created at the lower edge of a pass is left to the previous pass, so a token family and its first access token that were created together and sit across a page boundary are not listed
+- **AND** every credential without a record is listed in some pass, whatever the number of records in an hour
 
 #### Scenario: A record commits late
 

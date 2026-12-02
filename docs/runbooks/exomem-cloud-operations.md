@@ -888,21 +888,29 @@ whatever the other lanes do.
 
 Connect as `substrate_audit` for every query in this section. The grants script gives that role select on the log.
 It also gives select on the `id` and `created_at` columns of the five credential tables, and on `id` and `owner_user_id` of `exomem_tenants`. It gives no other right. Each query below reads a range of record identifiers through the primary key.
-Each run reads at most two pages of record identifiers, so its cost on the log follows the page, not the size of the log. The first check also reads the credential tables in full.
+Each run reads one hour of records before the previous stop and at most one page after it, so its cost on the log follows the write rate of one hour and the page, not the size of the log. The first check also reads the credential tables in full.
 
 Nothing schedules these checks. Run them on demand, and after any emergency statement. Each run starts one hour of records before
-the point where the previous run stopped, and never more than one page before it. A record gets its identifier when it is inserted, not when it commits, so a
+the point where the previous run stopped, and never before the end of the backfill. A record gets its identifier when it is inserted, not when it commits, so a
 record can commit after a run has read past it. The overlap lets the next run read it, and lists a finding inside the overlap in both passes: it is one finding, matched by its `id`. A record whose transaction stayed
 open for longer than that hour is missed by the range checks. The read of one tenant's records still returns it.
 
 1. Read the time that migration 0102 was applied, once, as the schema owner: `SELECT applied_at FROM schema_migrations WHERE version = '0102_exomem_issuance_log_and_download_tickets.sql';`. Every run takes it as `install`. The audit role cannot read `schema_migrations`.
-2. Write down the value of `hi` that the previous run printed. For the first run, use `0`.
-3. Start `psql` as `substrate_audit`: `psql -v prev=<hi of the previous run> -v install='<applied_at>' -v page=100000`.
-4. Find the range of this run:
+2. Read the identifier of the last record that the migration backfilled, once, as the audit role. Every run takes it as `backfill_end`. The migration wrote those records before any other record could land, so they are the first records of the log. The query reads only up to the first other record, and an empty result is `0`.
+
+   ```sql
+   SELECT coalesce(
+     (SELECT min(id) - 1 FROM exomem_cloud_issuance_log WHERE NOT backfilled),
+     (SELECT max(id) FROM exomem_cloud_issuance_log), 0) AS backfill_end;
+   ```
+
+3. Write down the value of `hi` that the previous run printed. For the first run, use `0`.
+4. Start `psql` as `substrate_audit`: `psql -v prev=<hi of the previous run> -v install='<applied_at>' -v backfill_end=<backfill_end> -v page=100000`.
+5. Find the range of this run:
 
    ```sql
    SELECT coalesce(max(id), 0) AS newest FROM exomem_cloud_issuance_log \gset
-   SELECT greatest(:prev - :page, 0) AS back \gset
+   SELECT least(:backfill_end, :prev) AS back \gset
    SELECT coalesce(
      (SELECT id FROM exomem_cloud_issuance_log
       WHERE id BETWEEN :back AND :prev
@@ -922,34 +930,40 @@ open for longer than that hour is missed by the range checks. The read of one te
    \echo newest=:newest hi=:hi lo=:lo
    ```
 
-   `page` is the most identifiers that one run reads past the previous stop, and the most that it reads before it. It is yours
-   to change: raise it to read more in a run, or lower it to read less. Keep it above the number of records that the web app
-   writes in one hour. Otherwise the look-back stops at one page, before the hour is covered, and a record that commits later
-   than that can be missed. `hi` rises above `prev` on every run while `prev` is below `newest`, so step 7 ends.
+   `page` is the most identifiers that one run reads past the previous stop. It is yours to change: raise it to read more in
+   a run and take fewer passes, or lower it to read less. It does not affect what a run finds. `hi` rises above `prev` on every
+   run while `prev` is below `newest`, so step 8 ends.
 
    The prune can delete the record that `prev` names, so `lo` anchors on the nearest record at or below `prev` that still
-   exists, and walks back from there through the primary key for one hour of records, to at most one page before `prev`.
-   If no record in that page is an hour older, `lo` is one page before `prev`, or `0`. The migration's backfill is one
-   transaction: its records carry one time and no record of the log is an hour older, so the look-back stops at the page
-   there, and that transaction holds no late commit. An empty log gives `hi=0`, and the checks that use the range return no row.
+   exists, and walks back from there through the primary key until it finds a record that is an hour older. The walk stops
+   at `back`, which is `backfill_end`, or `prev` while `prev` is lower. The backfill is one transaction: its records carry one
+   time and none is an hour older, and that transaction holds no late commit. A run that starts past the backfill reads at most the
+   backfill's last record, and the walk reads one hour of records at most. An empty log gives `hi=0`, and the checks
+   that use the range return no row.
 
-   `lo_time` and `hi_time` bound the credential rows that the first check lists. `lo_time` is never earlier than `install`. No
+   `lo_time` and `hi_time` bound the credential rows that the first check lists, and both ends are exclusive. `lo_time` is never earlier than `install`. No
    record exists before the migration, except the backfill's, which carries the migration's time, and the backfill wrote
    none for a row that ended more than 90 days before. `lo_time` is also never earlier than 90 days ago. The prune deletes a record
    90 days after its credential ends, and a credential ends after it is created, so the record of a credential that is less
    than 90 days old exists. The record of an older credential may be gone. The first check does not list that credential,
    and that includes a service credential that is still live. `hi_time` is one hour before the record that `hi` names, and
    `infinity` for the last page. A credential that is newer than `hi_time` belongs to the next pass, which starts one
-   hour of records before `hi`. `lo_time` is the time of the first record at or after `lo`. Consecutive passes leave no gap:
-   a pass's `lo_time` is at or before the previous pass's `hi_time`, or it is `install`, before which the check lists nothing.
+   hour of records before `hi`. `lo_time` is the time of the first record at or after `lo`. A credential created at
+   `lo_time` is not listed, because its record can sit just below `lo`: a token family and its first access token, minted
+   together, share that time. Consecutive passes leave no gap: a pass's `lo_time` is strictly before the previous pass's
+   `hi_time`, or it is `install` or the 90-day edge, before which the check lists nothing.
 
-5. Run the three checks. Each one is a finding when it returns a row.
+6. Run the three checks. Each one is a finding when it returns a row.
 
    Credential rows without a record. One statement reads the credential rows and the log, so a credential and its
    record are both visible or both absent. A row here has no record. It reads the log from `lo` to `hi`. It reads
    the five credential tables in full, because none has an index on `created_at`, and a consumed refresh token of an
    unexpired family stays in its table. Run it on demand, never from a schedule. A scheduled version needs an index on
    `created_at` or a different query, which is a later step.
+
+   A row has one exception. Suppose the transaction that wrote the record at `lo` stayed open while another credential was
+   created. Then that credential's record can sit just below `lo`. Before you act on a row, look its record up with
+   `SELECT id FROM exomem_cloud_issuance_log WHERE credential_id = '<id>'`.
 
    ```sql
    SELECT created.kind, created.id, created.created_at
@@ -960,7 +974,7 @@ open for longer than that hour is missed by the range checks. The read of one te
      UNION ALL SELECT 'service_credential', id, created_at FROM exomem_cloud_service_credentials
      UNION ALL SELECT 'download_ticket', id, created_at FROM exomem_cloud_download_tickets
    ) AS created
-   WHERE created.created_at >= :'lo_time' AND created.created_at < :'hi_time'
+   WHERE created.created_at > :'lo_time' AND created.created_at < :'hi_time'
      AND NOT EXISTS (
        SELECT 1 FROM exomem_cloud_issuance_log AS record
        WHERE record.id BETWEEN :lo AND :hi
@@ -989,8 +1003,8 @@ open for longer than that hour is missed by the range checks. The read of one te
    WHERE record.id BETWEEN :lo AND :hi AND record.user_id <> tenant.owner_user_id;
    ```
 
-6. Write down the value of `hi` as the stop of this run. The next run takes it as `prev`.
-7. If `hi` is below `newest`, the log holds records that this run did not read. Run again with `prev` set to this `hi`, until
+7. Write down the value of `hi` as the stop of this run. The next run takes it as `prev`.
+8. If `hi` is below `newest`, the log holds records that this run did not read. Run again with `prev` set to this `hi`, until
    `hi` equals `newest`. The first run on a large log, and a run after a long gap, take several passes. The expected result
    is a last pass that prints `hi` equal to `newest`.
 
@@ -1087,7 +1101,8 @@ production build that was in flight at the merge, or a redeploy of an earlier co
 applies no grants. Each row is a right that the role must not hold, whether it holds the right itself or through `PUBLIC`
 or a membership:
 
-- any right on the log, or on the sequence that numbers its records;
+- any right on the log, at table level or on a column: select, insert, update, delete, truncate or references. The trigger right has its own check above;
+- any right on the sequence that numbers the log's records;
 - insert, update or delete on `schema_releases`, where the role keeps select;
 - update of a ticket row, where the role keeps select, insert and delete;
 - delete on a table whose rows the role never deletes;
@@ -1102,11 +1117,13 @@ SELECT forbidden.table_name, forbidden.privilege
 FROM (VALUES
   ('exomem_cloud_issuance_log', 'SELECT'), ('exomem_cloud_issuance_log', 'INSERT'),
   ('exomem_cloud_issuance_log', 'UPDATE'), ('exomem_cloud_issuance_log', 'DELETE'),
+  ('exomem_cloud_issuance_log', 'TRUNCATE'), ('exomem_cloud_issuance_log', 'REFERENCES'),
   ('schema_releases', 'INSERT'), ('schema_releases', 'UPDATE'), ('schema_releases', 'DELETE'),
   ('exomem_cloud_download_tickets', 'UPDATE')
 ) AS forbidden(table_name, privilege)
-WHERE CASE forbidden.privilege
-  WHEN 'DELETE' THEN has_table_privilege('substrate_app', to_regclass(forbidden.table_name), 'DELETE')
+WHERE CASE
+  WHEN forbidden.privilege IN ('DELETE', 'TRUNCATE')
+    THEN has_table_privilege('substrate_app', to_regclass(forbidden.table_name), forbidden.privilege)
   ELSE has_any_column_privilege('substrate_app', to_regclass(forbidden.table_name), forbidden.privilege)
 END
 UNION ALL
