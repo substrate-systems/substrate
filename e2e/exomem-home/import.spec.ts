@@ -428,7 +428,7 @@ test("admission grows before encryption and a reloaded upload sends only unrecor
     await page.getByRole("button", { name: "Add files…", exact: true }).click();
     let dialog = page.getByRole("dialog");
     await dialog.getByLabel("Folder to add").setInputFiles(folder);
-    await expect(dialog.getByText("grows to about", { exact: false })).toBeVisible();
+    await expect(dialog.getByText("Storage grows to", { exact: true })).toBeVisible();
     const created = page.waitForResponse(
       (response) =>
         new URL(response.url()).pathname === "/api/exomem/cloud/imports" &&

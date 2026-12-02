@@ -4,6 +4,7 @@ import { Button } from "@/components/exomem/Button";
 import { Notice } from "@/components/exomem/Notice";
 import type { ImportForecast } from "@/lib/exomem-hosted/cloud-import-browser";
 import type { ImportProgress } from "@/lib/exomem-hosted/cloud-import-browser-upload";
+import { importStopText } from "@/lib/exomem-hosted/cloud-import-stop";
 import type { SelectionTotals } from "@/lib/exomem-hosted/cloud-import-selection";
 import {
   IMPORT_GIB,
@@ -102,12 +103,27 @@ export function ImportLimits({
               </dd>
             </div>
             <div>
-              <dt>Storage needed</dt>
+              <dt>Storage needed, estimate</dt>
               <dd>
-                {byteSize(admission.need_bytes)} of {byteSize(admission.cap_bytes)} maximum
+                {byteSize(admission.need_bytes)} of {byteSize(admission.cap_bytes)} maximum,{" "}
+                {importStorage?.used_bytes != null && importStorage.usage_observed_at
+                  ? `usage measured ${ago(importStorage.usage_observed_at, now)}`
+                  : "usage not measured"}
               </dd>
             </div>
+            {grows && (
+              <div>
+                <dt>Storage grows to</dt>
+                <dd>about {byteSize(admission.required_storage_gib * IMPORT_GIB)}</dd>
+              </div>
+            )}
           </>
+        )}
+        {!admission && (
+          <div>
+            <dt>Import limits</dt>
+            <dd>{limitsRead ? "not published" : "not read"}</dd>
+          </div>
         )}
         <div>
           <dt>Encrypted copy</dt>
@@ -139,32 +155,13 @@ export function ImportLimits({
           )
         )}
       </dl>
-      {!admission && (
-        <p className={dialog.text}>
-          {limitsRead
-            ? "Limits not published; Evermatter checks them during the upload."
-            : "Limits could not be read; Evermatter checks them during the upload."}
-        </p>
-      )}
       {partsCeiling !== null && (
         <Notice attention>
-          The encrypted copy needs {byteSize(forecast.ciphertextBytes)}, more than this vault
-          accepts in one upload ({byteSize(partsCeiling)}). Choose fewer files.
+          The encrypted copy ({byteSize(forecast.ciphertextBytes)}) is above this vault’s upload
+          limit ({byteSize(partsCeiling)}). Choose fewer files.
         </Notice>
       )}
-      {admission?.refusal && (
-        <Notice attention>
-          {admission.refusal.code === "IMPORT_TOO_MANY_FILES"
-            ? "This selection has more files than this vault accepts in one upload. Choose fewer files."
-            : "This selection cannot fit within this vault’s storage limit. Choose fewer files."}
-        </Notice>
-      )}
-      {grows && (
-        <p className={dialog.text}>
-          Your vault’s storage grows to about{" "}
-          {byteSize(admission.required_storage_gib * IMPORT_GIB)} before encryption starts.
-        </p>
-      )}
+      {admission?.refusal && <Notice attention>{importStopText(admission.refusal.code)}</Notice>}
       {others !== null && others.files > 0 && (
         <>
           <p className={dialog.text}>

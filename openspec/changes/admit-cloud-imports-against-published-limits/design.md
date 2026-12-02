@@ -111,7 +111,8 @@ The raise changes the cell's render digest, so it restarts the cell pod once. Ho
 Home and the status reply show the wait from two derived fields on the import:
 
 - `required_storage_bytes` is `required_storage_gib` in bytes, or null.
-- `storage_ready` is true when the cell's observed capacity covers `required_storage_bytes` and its storage receipt is current: `observed_storage_generation` equals the cell's generation. This is stricter than paid storage, which accepts any receipt at or after the generation it wrote. An unrelated generation change during the wait, such as an image rollout, therefore shows the import as growing until cellctl observes the storage again.
+- `storage_ready` is true when the cell's last observed claim capacity covers `required_storage_bytes`. A claim never shrinks, so an unrelated generation change, such as an image rollout, does not turn a covered requirement back into a wait. The field informs Home only; cellctl's own receipt decides `key_ready`.
+- Admission writes the cell only when the target is above the current size, because an equal raise would still bump the generation and restart the cell.
 
 No new observed state exists. `key_ready` keeps its meaning.
 
@@ -154,6 +155,8 @@ Substrate branches on no storage-class name and holds no copy of the cap, the re
 - **The raise restarts the cell pod once.** It changes the render digest that the pod template carries. The wait tolerates the restart.
 - **Hetzner online expansion has no production record.** Every cell class allows it, but nobody has raised a live volume. The Exomem rehearsal raises one real volume and records the capacity, the claim's conditions and any pod restart. The restart that the raise causes lets an expansion that completes only at mount time finish, so the wait holds in either mode.
 - **A stale `used_bytes` reading.** Admission refuses only what cannot fit in an empty vault. The cell's per-member check stays authoritative.
+- **Growth sized from a guess cannot be undone.** With no usage reading, each import sizes growth as if the whole volume were used, so repeated small imports can ratchet a vault toward the cap. A usage reading of any age also sizes growth. The cap bounds the cost. The deferred entitlement decision should settle whether growth needs a usage reading newer than a published bound.
+- **Paid storage after import growth.** A paid-storage quote previewed before an import grows the vault applies `GREATEST(grown, target)`, so the owner can pay for GiB they partly received through growth. This belongs to the same deferred entitlement decision.
 
 ## Migration Plan
 

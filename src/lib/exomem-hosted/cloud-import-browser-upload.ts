@@ -41,7 +41,11 @@ export type ImportProgress =
     }
   | { phase: "verifying" | "uploading"; bytes: number; total: number };
 
-function pauseUntilNextRead(signal: AbortSignal): Promise<void> {
+/** A key read is cheap and soon; growth takes minutes, so its wait reads less often. */
+const KEY_READ_MS = 2500;
+const GROWTH_READ_MS = 15_000;
+
+function pauseUntilNextRead(signal: AbortSignal, ms: number): Promise<void> {
   return new Promise((resolve, reject) => {
     signal.throwIfAborted();
     const stop = () => {
@@ -51,7 +55,7 @@ function pauseUntilNextRead(signal: AbortSignal): Promise<void> {
     const timer = setTimeout(() => {
       signal.removeEventListener("abort", stop);
       resolve();
-    }, 2500);
+    }, ms);
     signal.addEventListener("abort", stop, { once: true });
   });
 }
@@ -185,7 +189,10 @@ export class BrowserImportUpload {
           throw new ImportStop("NOT_WAITING");
         }
         if (ready(operation)) return;
-        await pauseUntilNextRead(signal);
+        await pauseUntilNextRead(
+          signal,
+          operation.storage_ready === false ? GROWTH_READ_MS : KEY_READ_MS
+        );
         const next = await readBrowserImport(this.csrfToken, this.id, signal);
         signal.throwIfAborted();
         if (!next) throw new ImportStop("UNAVAILABLE");

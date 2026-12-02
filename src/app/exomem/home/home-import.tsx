@@ -51,6 +51,7 @@ import {
   ImportStop,
   importPaused,
   importStopFrom,
+  importStopText,
   type ImportStopNext,
 } from "@/lib/exomem-hosted/cloud-import-stop";
 import { friendlyHostedError, HostedBrowserError } from "@/lib/exomem-hosted/hosted-browser";
@@ -119,7 +120,7 @@ function growthWait(operation: CloudImport): string | null {
     operation.observed_state === "pending" &&
     operation.required_storage_bytes != null &&
     operation.storage_ready === false
-    ? `Your vault’s storage is growing to about ${byteSize(operation.required_storage_bytes)}.`
+    ? `Storage growing to about ${byteSize(operation.required_storage_bytes)}`
     : null;
 }
 
@@ -339,9 +340,9 @@ export function ImportDocuments({
         setChecked(true);
         setReadMessage(null);
         if (!value || cloudImportFinished(value)) return;
-        // With the dialog closed, only an accepted upload is followed, so the row can say when
-        // it is staged and filing starts.
-        if (discover && value.requested_state !== "uploaded") return;
+        // With the dialog closed, only an accepted upload or a growth wait is followed, so the
+        // row can say when it is staged, or when the vault has grown and the upload can go on.
+        if (discover && value.requested_state !== "uploaded" && !growthWait(value)) return;
       } catch (error) {
         if (controller.signal.aborted) return;
         if (
@@ -802,21 +803,22 @@ export function ImportDocuments({
     "forecast" in measured &&
     (browserFree(measured.room) ?? Infinity) < measured.forecast.ciphertextBytes;
   const growth = operation ? growthWait(operation) : null;
+  // A paused or stopped upload needs the person, so it wins over the growth wait.
   const rowStatus =
-    growth ??
-    (busy && progress
-      ? rowProgress(progress)
-      : stop?.kind === "paused"
-        ? "Upload paused. Open it to resume."
-        : stop
-          ? "Upload stopped. Open it for the next step."
-          : awaiting
-            ? "An upload is waiting to continue."
-            : openImport?.requested_state === "uploaded"
-              ? "Uploaded · checking the files"
-              : stagedId
-                ? filingRowText(filingRead)
-                : null);
+    stop?.kind === "paused"
+      ? "Upload paused. Open it to resume."
+      : stop
+        ? "Upload stopped. Open it for the next step."
+        : (growth ??
+          (busy && progress
+            ? rowProgress(progress)
+            : awaiting
+              ? "An upload is waiting to continue."
+              : openImport?.requested_state === "uploaded"
+                ? "Uploaded · checking the files"
+                : stagedId
+                  ? filingRowText(filingRead)
+                  : null));
   return (
     <>
       {(canStart || operation !== null || readMessage !== null) && (
@@ -887,19 +889,21 @@ export function ImportDocuments({
                   {operation.error_code && (
                     <>
                       <p className={dialog.text} role="alert">
-                        {importStopFrom(
-                          new HostedBrowserError({ code: operation.error_code, message: "" }, 422)
-                        )?.message ?? "Evermatter stopped the upload."}
+                        {importStopText(operation.error_code) ?? "Evermatter stopped the upload."}
                       </p>
                       <ImportReference importId={operation.import_id} code={operation.error_code} />
                     </>
                   )}
                   {growth && deadline.success && (
-                    <p className={dialog.text}>
-                      Evermatter allows up to{" "}
-                      {count(Math.ceil(deadline.data.import_growth_deadline_seconds / 60))} minutes
-                      for storage growth. This page keeps checking while the upload waits.
-                    </p>
+                    <dl className={dialog.totals}>
+                      <div>
+                        <dt>Growth time limit</dt>
+                        <dd>
+                          {count(Math.ceil(deadline.data.import_growth_deadline_seconds / 60))}{" "}
+                          minutes
+                        </dd>
+                      </div>
+                    </dl>
                   )}
                 </>
               )
@@ -913,11 +917,15 @@ export function ImportDocuments({
                     {growth}
                   </p>
                   {deadline.success && (
-                    <p className={dialog.text}>
-                      Evermatter allows up to{" "}
-                      {count(Math.ceil(deadline.data.import_growth_deadline_seconds / 60))} minutes
-                      for storage growth. Encryption starts when your vault is ready.
-                    </p>
+                    <dl className={dialog.totals}>
+                      <div>
+                        <dt>Growth time limit</dt>
+                        <dd>
+                          {count(Math.ceil(deadline.data.import_growth_deadline_seconds / 60))}{" "}
+                          minutes
+                        </dd>
+                      </div>
+                    </dl>
                   )}
                 </>
               ) : (
@@ -942,17 +950,30 @@ export function ImportDocuments({
                   {stop.text} {NEXT_STEP[stop.next]}
                 </p>
                 {stop.limit && (
-                  <p className={dialog.text}>
-                    Requested:{" "}
-                    {stop.limit.unit === "files"
-                      ? `${count(stop.limit.requested)} files`
-                      : byteSize(stop.limit.requested)}
-                    . Published limit:{" "}
-                    {stop.limit.unit === "files"
-                      ? `${count(stop.limit.value)} files`
-                      : byteSize(stop.limit.value)}
-                    .
-                  </p>
+                  <dl className={dialog.totals}>
+                    <div>
+                      <dt>
+                        {stop.limit.unit === "files"
+                          ? "Archive entries"
+                          : stop.code === "IMPORT_STORAGE_LIMIT"
+                            ? "Space needed to unpack"
+                            : "Encrypted copy"}
+                      </dt>
+                      <dd>
+                        {stop.limit.unit === "files"
+                          ? count(stop.limit.requested)
+                          : byteSize(stop.limit.requested)}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt>Published limit</dt>
+                      <dd>
+                        {stop.limit.unit === "files"
+                          ? count(stop.limit.value)
+                          : byteSize(stop.limit.value)}
+                      </dd>
+                    </div>
+                  </dl>
                 )}
                 <ImportReference importId={stop.importId} code={stop.code ?? undefined} />
               </>
@@ -1000,7 +1021,7 @@ export function ImportDocuments({
                 {awaiting && parts === null && (
                   <p className={dialog.text} role="status">
                     {growth
-                      ? "This upload is waiting for its encrypted copy. Choose the same files again; encryption starts on this device when your vault is ready."
+                      ? "Waiting for storage to grow. Choose the same files again to encrypt them."
                       : "Upload stopped before its encrypted copy was finished"}
                   </p>
                 )}

@@ -78,8 +78,10 @@ async function removeEntry(directory: FileSystemDirectoryHandle, name: string) {
 }
 
 async function removeCopy(directory: FileSystemDirectoryHandle, importId: string) {
-  await removeEntry(directory, ciphertextName(importId));
+  // The receipt goes first: the sweep finds copies by their ciphertext, so a receipt left
+  // behind after its ciphertext would never be found again.
   await removeEntry(directory, receiptName(importId));
+  await removeEntry(directory, ciphertextName(importId));
 }
 
 /** Receipts belong only to this import and verified ciphertext; stale or malformed ones go. */

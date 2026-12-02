@@ -294,12 +294,14 @@ describe("Cloud import API PostgreSQL boundary", { skip: !databaseUrl }, () => {
       (await (await call(alice, "status", undefined, id)).json()).import.storage_ready,
       true
     );
+    // An unrelated change that bumps the generation cannot shrink the volume, so the
+    // requirement it already covers stays ready.
     await pool.query("UPDATE exomem_cloud_cells SET storage_gib=7 WHERE cell_id=$1", [
       alice.cellId,
     ]);
     assert.equal(
       (await (await call(alice, "status", undefined, id)).json()).import.storage_ready,
-      false
+      true
     );
   });
 

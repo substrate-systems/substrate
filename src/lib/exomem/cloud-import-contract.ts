@@ -5,7 +5,7 @@ const positive = z.number().int().positive().safe();
 export const IMPORT_GIB = 1024 ** 3;
 
 // These keys and units are the additive C5 protocol, not tenant vocabulary.
-const admissionLimits = z.object({
+export const admissionLimits = z.object({
   max_members: positive,
   reserve_bytes: positive,
   space_factor: positive,

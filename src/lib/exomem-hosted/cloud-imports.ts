@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { validate as validUuid } from "uuid";
 import {
   cloudImportAvailable,
+  admissionLimits,
   calculateImportAdmission,
   IMPORT_GIB,
   importPartLimits,
@@ -180,21 +181,19 @@ function storage(cell: CellRow): ImportStorage {
 }
 
 function limits(cell: CellRow) {
-  return calculateImportAdmission(cell.import_limits, storage(cell), 0, 0)
-    ? cell.import_limits
-    : null;
+  return admissionLimits.safeParse(cell.import_limits).success ? cell.import_limits : null;
 }
 
 function status(row: ImportRow, cell: CellRow): CloudImport {
   const required = row.required_storage_gib === null ? null : row.required_storage_gib * IMPORT_GIB;
-  // The controller publishes this generation receipt only after resize conditions clear.
+  // Volumes never shrink, so an observed capacity that covers the requirement stays true even
+  // after an unrelated generation change. This is Home's display; cellctl's key wait decides.
   const storageReady =
     required === null
       ? null
       : Boolean(
           cell.observed_storage_capacity_bytes !== null &&
           storedCount(cell.observed_storage_capacity_bytes) >= required &&
-          cell.observed_storage_generation === cell.generation &&
           cell.observed_storage_pvc_uid &&
           cell.observed_storage_pvc_version &&
           cell.observed_storage_at
@@ -249,6 +248,7 @@ export async function readCloudImport(principal: CloudImportPrincipal, importId?
       AND tenant.status NOT IN ('deletion_pending', 'deleted') AND cell.desired_state <> 'deleted'
   `;
   const row = rows[0] as (ImportRow & CellRow) | undefined;
+  if (!row && !id) return { import: null, limits: null, storage: null };
   if (!row || (!row.import_id && id)) throw notFound();
   return {
     import: row.import_id ? status(row, row) : null,
@@ -347,7 +347,12 @@ export async function mutateCloudImport(
             admission.refusal.limit
           );
         }
-        if (admission) {
+        // Only a requirement above the current size writes the cell: an equal raise would still
+        // bump the generation and restart the cell for nothing.
+        if (
+          admission &&
+          admission.required_storage_gib * IMPORT_GIB > admission.current_storage_bytes
+        ) {
           const grown = await tx`
             UPDATE exomem_cloud_cells SET storage_gib = GREATEST(storage_gib, ${admission.required_storage_gib})
             WHERE cell_id = ${principal.cellId} RETURNING *

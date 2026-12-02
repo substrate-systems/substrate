@@ -5,7 +5,7 @@
 Before Home creates an import, the dialog SHALL show the selection's file count and bytes beside each limit it can measure. It SHALL show the exact encrypted size, the browser's free space for this site, and the vault's free space with the age of that reading. When other accounts' kept copies use this browser's space, it SHALL show their files and bytes and offer to discard them.
 When the cell has published the admission limits (`max_members`, `reserve_bytes`, `space_factor` and `max_storage_gib`), the dialog SHALL also show the archive's entry count against the published maximum. The archive holds one entry per selected file plus the series file; implicit parent folders SHALL NOT add entries. It SHALL show the growth estimate, which includes the vault's current content, against the cap, both computed by the function that admission uses. When the estimate needs more than the vault's current size, the dialog SHALL say that the vault's storage grows to about the clamped target. Home SHALL need `import_growth_deadline_seconds` only to state the bound on the wait for growth.
 Home SHALL refuse to start in four cases: the browser reports less free space than the exact encrypted size, the entry count exceeds the published maximum, the unscaled empty-vault lower bound exceeds the cap, or the exact encrypted size exceeds the published `max_parts × part_bytes`. A vault reading whose free space, less the published reserve, is below the selection's bytes SHALL produce a warning only, because the reading can be stale. With published limits, Home SHALL give that warning only when the growth estimate is above the clamped target, because otherwise the vault grows for the import.
-When the cell has published no limits, the dialog SHALL say that limits are not published and that the cell checks during the import. When Home could not read the import route, it SHALL say that the limits could not be read. It SHALL NOT substitute a built-in value for a limit.
+When the cell has published no limits, the dialog SHALL show the import limits as not published, and the cell keeps checking during the import. When Home could not read the import route, it SHALL show them as not read. It SHALL NOT substitute a built-in value for a limit.
 By default, the selection SHALL leave out hidden items and the items that the folder's own `.gitignore` files exclude. The dialog SHALL show the files and bytes left out for each reason. It SHALL let the owner bring back the gitignored items; hidden items SHALL stay out. When a `.gitignore` file is too large to read as rules, the dialog SHALL say that its rules are not applied.
 Home SHALL NOT enforce the cell's path or name limits; the cell keeps enforcing them.
 
@@ -55,7 +55,7 @@ Home SHALL NOT enforce the cell's path or name limits; the cell keeps enforcing 
 #### Scenario: The cell has published no limits
 
 - **WHEN** the cell's limits are unpublished
-- **THEN** the dialog says that limits are not published and that the cell checks during the import
+- **THEN** the dialog shows the import limits as not published
 - **AND** it shows no member or storage limit
 
 ### Requirement: Home shows the space that staged originals take

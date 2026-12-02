@@ -174,8 +174,8 @@ async function home(options: {
     [...dom.window.document.querySelectorAll("button")].find(
       (element) => element.textContent === label
     );
-  const until = async (ready: () => unknown, what: string) => {
-    for (let waited = 0; waited < 5_000; waited += 20) {
+  const until = async (ready: () => unknown, what: string, timeout = 5_000) => {
+    for (let waited = 0; waited < timeout; waited += 20) {
       if (ready()) return;
       await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
     }
@@ -450,7 +450,7 @@ it("preflight shows the growth that covers the need and no add-storage warning",
   });
   await page.click("Add files…");
   await page.choose(folder("research", 1), "Folder to add");
-  await page.until(() => page.text().includes("grows to about"), "the storage growth estimate");
+  await page.until(() => page.text().includes("Storage grows to"), "the storage growth estimate");
   assert.ok(!page.text().includes("Add storage first"));
   assert.ok(page.button("Encrypt and upload"));
 });
@@ -464,7 +464,7 @@ it("preflight warns after the reserve when growth stops at the cap below the nee
   await page.choose(folder("research", 1), "Folder to add");
   await page.until(() => page.text().includes("Add storage first"), "the space warning");
   assert.match(page.text(), /free after the .* reserve/);
-  assert.ok(!page.text().includes("grows to about"));
+  assert.ok(!page.text().includes("Storage grows to"));
   assert.ok(page.button("Encrypt and upload"));
 });
 
@@ -476,7 +476,7 @@ it("preflight refuses an encrypted copy above the published multipart ceiling be
   });
   await page.click("Add files…");
   await page.choose(folder("research", 1), "Folder to add");
-  await page.until(() => page.text().includes("accepts in one upload"), "the parts refusal");
+  await page.until(() => page.text().includes("upload limit"), "the parts refusal");
   assert.equal(page.button("Encrypt and upload"), undefined);
   assert.equal(api.rows.size, 0);
 });
@@ -499,7 +499,7 @@ it("unpublished limits stay visibly unknown while a selection remains available"
   await page.click("Add files…");
   await page.choose(folder("research", 1), "Folder to add");
   await page.until(
-    () => page.text().includes("Limits not published"),
+    () => page.text().includes("Import limitsnot published"),
     "the unpublished limit notice"
   );
   assert.ok(page.button("Encrypt and upload"));
@@ -526,8 +526,40 @@ it("an upload that waits for growth shows the wait in the dialog, not a stalled 
   await page.choose(folder("research", 1), "Folder to add");
   await page.click("Encrypt and upload");
   await page.until(() => page.text().includes("growing to about"), "the growth wait");
-  assert.ok(page.text().includes("Encryption starts when your vault is ready."));
+  assert.ok(page.text().includes("Growth time limit"));
   assert.ok(page.text().includes("60 minutes"));
+});
+
+it("with the dialog closed, the row keeps reading a growth wait until the vault has grown", async () => {
+  const api = importApiDouble("unused");
+  const importId = crypto.randomUUID();
+  const row = {
+    import_id: importId,
+    kind: "adopt",
+    declared_files: 2,
+    declared_bytes: 99,
+    requested_state: "requested",
+    observed_state: "pending",
+    recipient: null,
+    part_urls: null,
+    urls_expire_at: null,
+    error_code: null,
+    ciphertext_sha256: null,
+    ciphertext_bytes: null,
+    required_storage_bytes: 3 * GiB,
+    storage_ready: false,
+    created_at: "2026-01-01T00:00:00Z",
+    updated_at: "2026-01-01T00:00:00Z",
+  };
+  api.rows.set(importId, row);
+  const page = await home({ api, context: { limits: published, storage: readings } });
+  await page.until(() => page.text().includes("growing to about"), "the row's growth wait");
+  Object.assign(row, { storage_ready: true, observed_state: "key_ready" });
+  await page.until(
+    () => page.text().includes("An upload is waiting to continue."),
+    "the row after the vault has grown",
+    20_000
+  );
 });
 
 it("Home shows the published growth wait on its row and dialog, then a fixed growth failure", async () => {
@@ -556,7 +588,7 @@ it("Home shows the published growth wait on its row and dialog, then a fixed gro
   await page.until(() => page.text().includes("growing to about"), "the row's growth wait");
   await page.click("Add files…");
   await page.until(() => page.text().includes("60 minutes"), "the published wait bound");
-  assert.ok(page.text().includes("waiting for its encrypted copy"));
+  assert.ok(page.text().includes("Waiting for storage to grow"));
   assert.ok(!page.text().includes("stopped before"));
   Object.assign(row, { observed_state: "failed", error_code: "IMPORT_STORAGE_UNAVAILABLE" });
   await page.until(() => page.text().includes("did not grow in time"), "the fixed growth failure");
@@ -599,8 +631,7 @@ for (const [code, unit, reason] of [
     await page.choose(folder("research", 1), "Folder to add");
     await page.click("Encrypt and upload");
     await page.until(() => page.text().includes(reason), "the fixed refusal");
-    assert.ok(page.text().includes("Requested:"));
-    assert.ok(page.text().includes("Published limit:"));
+    assert.ok(page.text().includes("Published limit"));
     assert.ok(!page.text().includes("untrusted wording"));
     assert.ok(page.text().includes(code));
   });

@@ -112,6 +112,11 @@ const DOM_STOPS: Partial<Record<string, ImportStopCode>> = {
   NotFoundError: "FILE_UNREADABLE",
 };
 
+/** The fixed reason for a stop code, or null for a code this table does not hold. */
+export function importStopText(code: string): string | null {
+  return Object.hasOwn(STOPS, code) ? STOPS[code as ImportStopCode].text : null;
+}
+
 /** Whether the error is the pause signal rather than a failure. */
 export function importPaused(error: unknown): boolean {
   return error instanceof DOMException && error.name === "AbortError";
