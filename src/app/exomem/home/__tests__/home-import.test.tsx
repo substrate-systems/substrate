@@ -634,6 +634,7 @@ for (const [code, unit, reason] of [
     assert.ok(page.text().includes("Published limit"));
     assert.ok(!page.text().includes("untrusted wording"));
     assert.ok(page.text().includes(code));
+    if (code !== "IMPORT_PARTS_LIMIT") assert.ok(!page.text().includes("Choose the files again"));
   });
 }
 

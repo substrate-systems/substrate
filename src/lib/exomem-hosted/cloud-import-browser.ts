@@ -269,7 +269,12 @@ export async function uploadImportParts(
       if (!response.ok) throw new ImportStop("STORAGE_REFUSED");
       const etag = response.headers.get("etag");
       if (!etag) throw new ImportStop("STORAGE_UNCONFIRMED");
-      await onConfirmed({ part_number: part.part_number, etag });
+      try {
+        await onConfirmed({ part_number: part.part_number, etag });
+      } catch {
+        // The receipt only saves a resend after a reload; a browser too full to write it must
+        // not stop the upload, which carries on from the parts confirmed in memory.
+      }
       completed.set(part.part_number, etag);
     }
     offset = end;

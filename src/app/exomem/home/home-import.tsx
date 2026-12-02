@@ -37,7 +37,11 @@ import {
   keptCopyRetired,
   type ImportProgress,
 } from "@/lib/exomem-hosted/cloud-import-browser-upload";
-import { importArchive, uploadOrigin } from "@/lib/exomem-hosted/cloud-import-envelope";
+import {
+  importArchive,
+  SERIES_ENTRIES,
+  uploadOrigin,
+} from "@/lib/exomem-hosted/cloud-import-envelope";
 import {
   addToSelection,
   selectImportFiles,
@@ -114,6 +118,18 @@ const NEXT_STEP: Record<ImportStopNext, string> = {
   cancel: "Cancel this import, then start a new one.",
   status: "Check the import’s current status above.",
 };
+
+/** The published bound on the wait for growth, which counts from the upload's start. */
+function GrowthLimit({ seconds }: { seconds: number }) {
+  return (
+    <dl className={dialog.totals}>
+      <div>
+        <dt>Growth time limit</dt>
+        <dd>{count(Math.ceil(seconds / 60))} minutes from the upload’s start</dd>
+      </div>
+    </dl>
+  );
+}
 
 function growthWait(operation: CloudImport): string | null {
   return operation.requested_state === "requested" &&
@@ -896,15 +912,7 @@ export function ImportDocuments({
                     </>
                   )}
                   {growth && deadline.success && (
-                    <dl className={dialog.totals}>
-                      <div>
-                        <dt>Growth time limit</dt>
-                        <dd>
-                          {count(Math.ceil(deadline.data.import_growth_deadline_seconds / 60))}{" "}
-                          minutes
-                        </dd>
-                      </div>
-                    </dl>
+                    <GrowthLimit seconds={deadline.data.import_growth_deadline_seconds} />
                   )}
                 </>
               )
@@ -918,15 +926,7 @@ export function ImportDocuments({
                     {growth}
                   </p>
                   {deadline.success && (
-                    <dl className={dialog.totals}>
-                      <div>
-                        <dt>Growth time limit</dt>
-                        <dd>
-                          {count(Math.ceil(deadline.data.import_growth_deadline_seconds / 60))}{" "}
-                          minutes
-                        </dd>
-                      </div>
-                    </dl>
+                    <GrowthLimit seconds={deadline.data.import_growth_deadline_seconds} />
                   )}
                 </>
               ) : (
@@ -948,21 +948,22 @@ export function ImportDocuments({
             {!busy && stop?.kind === "failed" && (
               <>
                 <p className={dialog.text} role="alert">
-                  {stop.text} {NEXT_STEP[stop.next]}
+                  {/* A limit refusal already names its next step; "choose again" would invite it twice. */}
+                  {stop.text} {stop.limit && stop.next === "choose" ? "" : NEXT_STEP[stop.next]}
                 </p>
                 {stop.limit && (
                   <dl className={dialog.totals}>
                     <div>
                       <dt>
                         {stop.limit.unit === "files"
-                          ? "Archive entries"
+                          ? "Files"
                           : stop.code === "IMPORT_STORAGE_LIMIT"
                             ? "Space needed to unpack"
                             : "Encrypted copy"}
                       </dt>
                       <dd>
                         {stop.limit.unit === "files"
-                          ? count(stop.limit.requested)
+                          ? count(stop.limit.requested - SERIES_ENTRIES)
                           : byteSize(stop.limit.requested)}
                       </dd>
                     </div>
@@ -970,7 +971,7 @@ export function ImportDocuments({
                       <dt>Published limit</dt>
                       <dd>
                         {stop.limit.unit === "files"
-                          ? count(stop.limit.value)
+                          ? count(stop.limit.value - SERIES_ENTRIES)
                           : byteSize(stop.limit.value)}
                       </dd>
                     </div>

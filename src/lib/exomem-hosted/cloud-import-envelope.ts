@@ -69,6 +69,9 @@ export function uploadOrigin(identity: BrowserIdentity, label: string): UploadOr
  * cell to file the import, names the collection of a single folder or zip, and states the
  * origin. Without such a name the cell names the collection after the import.
  */
+/** The archive entries every upload adds beside the person's files: its one series file. */
+export const SERIES_ENTRIES = 1;
+
 export function importArchive(
   selection: ImportSelection,
   collection: string | null,

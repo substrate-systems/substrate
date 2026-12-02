@@ -2,7 +2,6 @@ import { randomUUID } from "node:crypto";
 import { validate as validUuid } from "uuid";
 import {
   cloudImportAvailable,
-  admissionLimits,
   calculateImportAdmission,
   IMPORT_GIB,
   importPartLimits,
@@ -180,8 +179,10 @@ function storage(cell: CellRow): ImportStorage {
   };
 }
 
+// Each reader checks the keys it needs (D2), so any published object passes through whole.
 function limits(cell: CellRow) {
-  return admissionLimits.safeParse(cell.import_limits).success ? cell.import_limits : null;
+  const value = cell.import_limits;
+  return typeof value === "object" && value !== null && !Array.isArray(value) ? value : null;
 }
 
 function status(row: ImportRow, cell: CellRow): CloudImport {
@@ -355,7 +356,11 @@ export async function mutateCloudImport(
         ) {
           const grown = await tx`
             UPDATE exomem_cloud_cells SET storage_gib = GREATEST(storage_gib, ${admission.required_storage_gib})
-            WHERE cell_id = ${principal.cellId} RETURNING *
+            WHERE cell_id = ${principal.cellId}
+            RETURNING desired_state, import_limits, storage_gib, grown_storage_gib, used_bytes,
+              filesystem_bytes, usage_observed_at, generation, observed_storage_capacity_bytes,
+              observed_storage_generation, observed_storage_pvc_uid, observed_storage_pvc_version,
+              observed_storage_at
           `;
           cell = grown.rows[0] as CellRow;
         }

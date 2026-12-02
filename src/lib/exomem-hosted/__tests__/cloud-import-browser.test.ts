@@ -142,6 +142,35 @@ test("failed storage parts retry the same bytes without forwarding session crede
   }
 });
 
+test("a part receipt the browser is too full to write does not stop the upload", async () => {
+  const ciphertext = new Blob([new Uint8Array([11, 22, 33, 44])]);
+  const parts = [
+    { part_number: 1, url: "https://storage.example.test/part1", part_size_bytes: 2 },
+    { part_number: 2, url: "https://storage.example.test/part2", part_size_bytes: 2 },
+  ];
+  const storage = mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
+    return new Response(null, { headers: { etag: `"${String(input).slice(-1)}"` } });
+  });
+  try {
+    const uploaded = await uploadImportParts(
+      ciphertext,
+      parts,
+      new Map(),
+      () => {},
+      undefined,
+      async () => {
+        throw new DOMException("full", "QuotaExceededError");
+      }
+    );
+    assert.deepEqual(uploaded, [
+      { part_number: 1, etag: '"1"' },
+      { part_number: 2, etag: '"2"' },
+    ]);
+  } finally {
+    storage.mock.restore();
+  }
+});
+
 test("a part whose encrypted copy can no longer be read stops as a lost copy, not as a dropped connection", async () => {
   const parts = [{ part_number: 1, url: "https://storage.example.test/part1", part_size_bytes: 4 }];
   // Fetch reports a body it cannot read, like a dropped connection, as a TypeError.

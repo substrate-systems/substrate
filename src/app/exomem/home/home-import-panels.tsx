@@ -97,10 +97,11 @@ export function ImportLimits({
         {admission && (
           <>
             <div>
-              {/* The series file always takes one archive entry, so the person's files get the rest. */}
+              {/* The upload's own entries take part of the limit; the person's files get the rest. */}
               <dt>Files</dt>
               <dd>
-                {count(forecast.files)} of {count(admission.limits.max_members - 1)}
+                {count(forecast.files)} of{" "}
+                {count(admission.limits.max_members - (forecast.members - forecast.files))}
               </dd>
             </div>
             <div>
