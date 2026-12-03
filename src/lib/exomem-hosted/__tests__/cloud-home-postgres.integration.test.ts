@@ -1898,11 +1898,17 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
       assert.equal((await start(payload)).status, 409);
       const oldExport = randomUUID();
       assert.equal((await start({ export_id: oldExport })).status, 201);
-      await markReady(oldExport);
       await pool.query(
         "UPDATE exomem_cloud_cells SET encrypted_exports_enrolled_at = now() WHERE cell_id = $1",
         [alice.cellId]
       );
+      const draining = await handleCloudExportsRequest(
+        bearerRequest(token, "GET", "/api/exomem/cloud/exports"),
+        { env }
+      );
+      assert.equal(cloudExportReply.parse(await draining.json()).export.state, "packing");
+      assert.equal((await start(payload)).status, 409);
+      await markReady(oldExport);
       const empty = await handleCloudExportsRequest(
         bearerRequest(token, "GET", "/api/exomem/cloud/exports"),
         { env }

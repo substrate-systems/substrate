@@ -65,7 +65,7 @@ export async function chooseBrowserExportDirectory(): Promise<FileSystemDirector
   }
 }
 
-/** Use private browser staging until both the archive and its ciphertext have verified. */
+/** Keep only ciphertext in browser staging. The destination commits when age finishes. */
 export async function saveBrowserExport(
   destination: FileSystemDirectoryHandle,
   identity: string,
@@ -76,27 +76,33 @@ export async function saveBrowserExport(
   const name = crypto.randomUUID();
   try {
     const temporary = await staging.getFileHandle(name, { create: true });
-    await downloadVerifiedFile(temporary, identity, link);
+    await downloadVerifiedCiphertext(temporary, link);
     const verified = await temporary.getFile();
-    const file = await destination.getFileHandle(`exomem-export-${link.export_id}.zip`, {
-      create: true,
-    });
-    await verified.stream().pipeTo(await file.createWritable());
+    const decrypter = new Decrypter();
+    decrypter.addIdentity(identity);
+    const plaintext = await decrypter.decrypt(verified.stream());
+    try {
+      const file = await destination.getFileHandle(`exomem-export-${link.export_id}.zip`, {
+        create: true,
+      });
+      await plaintext.pipeTo(await file.createWritable());
+    } catch (error) {
+      await plaintext.cancel().catch(() => undefined);
+      throw error;
+    }
   } finally {
     await staging.removeEntry(name).catch(() => undefined);
   }
 }
 
-/** Close the private staging file only when age and the ciphertext digest agree. */
-async function downloadVerifiedFile(
+/** Close the staging file only when it matches the independent receipt. */
+async function downloadVerifiedCiphertext(
   file: FileSystemFileHandle,
-  identity: string,
   link: CloudProtectedExportLink
 ): Promise<void> {
   const controller = new AbortController();
   const abort = () => controller.abort(new Error("The export transfer timed out."));
   let deadline = setTimeout(abort, STORAGE_IDLE_MS);
-  let writable: FileSystemWritableFileStream | undefined;
   try {
     const response = await fetch(link.url, {
       credentials: "omit",
@@ -109,7 +115,6 @@ async function downloadVerifiedFile(
 
     const digest = sha256.create();
     let bytes = 0;
-    let verified = false;
     const checked = response.body.pipeThrough(
       new TransformStream<Uint8Array, Uint8Array>({
         transform(chunk, output) {
@@ -127,20 +132,12 @@ async function downloadVerifiedFile(
           ) {
             throw new Error("The export did not verify.");
           }
-          verified = true;
         },
       })
     );
-    const decrypter = new Decrypter();
-    decrypter.addIdentity(identity);
-    writable = await file.createWritable();
-    const plaintext = await decrypter.decrypt(checked);
-    await plaintext.pipeTo(writable, { preventClose: true, signal: controller.signal });
-    if (!verified) throw new Error("The export ended before verification.");
-    await writable.close();
+    await checked.pipeTo(await file.createWritable(), { signal: controller.signal });
   } catch (error) {
     controller.abort();
-    await writable?.abort().catch(() => undefined);
     throw error;
   } finally {
     clearTimeout(deadline);

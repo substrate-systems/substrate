@@ -135,9 +135,11 @@ function cloudExportSummary(
   cell: Pick<LiveCell, "desired_state" | "encrypted_exports_enrolled_at"> | null,
   now: Date
 ): CloudExportSummary {
-  const visible = cell?.encrypted_exports_enrolled_at && !row?.recipient ? null : row;
+  const display = cloudExportDisplay(row, now);
+  const hideLegacyStatus =
+    cell?.encrypted_exports_enrolled_at && !row?.recipient && display.state !== "packing";
   return {
-    ...cloudExportDisplay(visible, now),
+    ...(hideLegacyStatus ? { state: "none" } : display),
     pauses_assistants: cell?.desired_state === "running" || cell?.desired_state === "read_only",
     ...(row?.recipient ? { format: CLOUD_ENCRYPTED_EXPORT_FORMAT } : {}),
     ...(cell?.encrypted_exports_enrolled_at
