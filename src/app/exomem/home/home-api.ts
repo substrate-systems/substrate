@@ -31,6 +31,11 @@ import {
   type OAuthClientContext,
 } from "@/lib/exomem-hosted/oauth-client-context";
 import { type Lifecycle, parseCloudConnectorUrl, parseLifecycleResponse } from "./home-state";
+import {
+  CLOUD_ENCRYPTED_EXPORT_FORMAT,
+  cloudProtectedExportLink,
+  type CloudProtectedExportLink,
+} from "@/lib/exomem/cloud-export-contract";
 
 export type HomeAccount = ExomemAccountView;
 export type HomeBilling = OwnerBillingSummary;
@@ -549,9 +554,15 @@ export type ExportStart =
   | { kind: "started"; summary: HomeExport }
   | { kind: "refused"; code: string; retryAfterMs: number | null };
 
-export async function startExport(exportId: string): Promise<ExportStart> {
+export type ExportProtection = { recipient: string; supersedes_export_id?: string };
+
+export async function startExport(
+  exportId: string,
+  protection?: ExportProtection
+): Promise<ExportStart> {
   const { status, body } = await send("POST", "/api/exomem/cloud/exports", {
     export_id: exportId,
+    ...(protection ? { format: CLOUD_ENCRYPTED_EXPORT_FORMAT, ...protection } : {}),
   });
   if (status === 200 || status === 201) {
     const summary = parseExport(body?.export);
@@ -563,17 +574,25 @@ export async function startExport(exportId: string): Promise<ExportStart> {
 
 export type ExportLink =
   | { kind: "link"; url: string }
+  | { kind: "encrypted"; link: CloudProtectedExportLink }
   | { kind: "pending" }
   | { kind: "refused"; code: string };
 
 /** Asks for a fresh, short-lived download link. Never stored: it is used at once. */
-export async function requestExportLink(exportId: string): Promise<ExportLink> {
+export async function requestExportLink(exportId: string, encrypted = false): Promise<ExportLink> {
   const { status, body } = await send(
     "POST",
     `/api/exomem/cloud/exports/${encodeURIComponent(exportId)}/link`,
-    {}
+    encrypted ? { format: CLOUD_ENCRYPTED_EXPORT_FORMAT } : {}
   );
-  if (status === 200 && typeof body?.url === "string") return { kind: "link", url: body.url };
+  if (status === 200 && encrypted) {
+    const parsed = cloudProtectedExportLink.safeParse(body);
+    if (parsed.success && parsed.data.export_id === exportId)
+      return { kind: "encrypted", link: parsed.data };
+    return { kind: "refused", code: "EXPORT_LINK_INVALID" };
+  }
+  if (status === 200 && body?.format === undefined && typeof body?.url === "string")
+    return { kind: "link", url: body.url };
   if (status === 202) return { kind: "pending" };
   return { kind: "refused", code: refusal(body).code ?? "REQUEST_FAILED" };
 }

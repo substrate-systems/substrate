@@ -8,12 +8,21 @@ import { ImportDocuments } from "./home-import";
 import { AccountEmailChange } from "./account-email-change";
 import { appPagePathHere, csrfCookie } from "@/lib/exomem-hosted/hosted-browser";
 import { HOME_YOUR_DATA_ANCHOR } from "@/lib/exomem/home-anchors";
+import { CLOUD_ENCRYPTED_EXPORT_FORMAT } from "@/lib/exomem/cloud-export-contract";
+import {
+  browserSupportsEncryptedExports,
+  chooseBrowserExportFile,
+  createBrowserExportRecipient,
+  readBrowserExportIdentity,
+  saveBrowserExport,
+} from "@/lib/exomem-hosted/cloud-export-browser";
 import { usePaddlePricePreview } from "@/lib/paddle";
 import { PENDING_TRANSACTION_KEY } from "@/components/PaddleTransactionOpener";
 import {
   billingDestination,
   disconnectApp,
   dismissWhatsNew,
+  type ExportProtection,
   type HomeAccount,
   type HomeActivity,
   type HomeApp,
@@ -44,7 +53,12 @@ import { ConnectedApps } from "./home-apps";
 import { PlanAndAccount, YourData } from "./home-account";
 import { MonthlyUpdateEmail } from "./home-monthly-update";
 import { HomeHeader, HomeWeb, StatusBlock } from "./home-chrome";
-import { DeleteDialog, type DeleteStep, SignedOutDialog } from "./home-dialogs";
+import {
+  DeleteDialog,
+  type DeleteStep,
+  ReplaceExportDialog,
+  SignedOutDialog,
+} from "./home-dialogs";
 import type { Clock } from "./home-format";
 import { InvolvementLevels } from "./home-levels";
 import { WhatsNewDrawer, WhatsNewLine } from "./home-whats-new";
@@ -86,6 +100,8 @@ const REFRESH_MS = 30_000;
 /** A pending download link is asked for again this many times, this far apart. */
 const LINK_ATTEMPTS = 3;
 const LINK_RETRY_MS = 2_000;
+const ENCRYPTED_EXPORT_BROWSER =
+  "Use a browser that can save to a file, or request an encrypted export with the Evermatter CLI.";
 const BILLING_FAILED = "Billing didn’t open. Try again in a minute.";
 type BillingControl = "subscribe" | "banner" | "plan";
 
@@ -125,6 +141,15 @@ export default function HomeClient({
     csrfToken: string;
   } | null>(null);
   const account = accountSnapshot?.view ?? null;
+  const exportAccount = account?.kind === "owner" ? account.supportReference : null;
+  const exportState = status?.exportSummary === NOT_RELEASED ? null : status?.exportSummary;
+  const encryptedExportOffered = exportState?.new_export_format === CLOUD_ENCRYPTED_EXPORT_FORMAT;
+  const encryptedExportId =
+    exportState?.format === CLOUD_ENCRYPTED_EXPORT_FORMAT &&
+    exportState.state !== "none" &&
+    exportState.state !== "expired"
+      ? exportState.export_id
+      : null;
   const [accountRead, setAccountRead] = useState<AccountRead>("loading");
   const [billing, setBilling] = useState<HomeBilling | null>(null);
   const [apps, setApps] = useState<HomeApp[] | null>(null);
@@ -157,6 +182,12 @@ export default function HomeClient({
   const [levelPending, setLevelPending] = useState<LevelContext | null>(null);
   const [levelMessage, setLevelMessage] = useState<string | null>(null);
   const [exportBusy, setExportBusy] = useState(false);
+  const [replaceExportId, setReplaceExportId] = useState<string | null>(null);
+  const pendingProtectedExport = useRef<{
+    account: string;
+    id: string;
+    protection: ExportProtection;
+  } | null>(null);
   const [exportMessage, setExportMessage] = useState<string | null>(null);
   const [downloadBusy, setDownloadBusy] = useState(false);
   const [billingBusy, setBillingBusy] = useState(false);
@@ -528,11 +559,42 @@ export default function HomeClient({
     }
   }
 
-  async function onExport() {
+  async function onExport(predecessor?: string) {
+    if (predecessor && !encryptedExportOffered) {
+      void refreshStatus();
+      return;
+    }
+    if (encryptedExportOffered && encryptedExportId && !predecessor) {
+      setReplaceExportId(encryptedExportId);
+      return;
+    }
     setExportBusy(true);
     setExportMessage(null);
     try {
-      const result = await startExport(crypto.randomUUID());
+      let exportId = crypto.randomUUID();
+      let protection: ExportProtection | undefined;
+      if (encryptedExportOffered) {
+        if (!exportAccount || !browserSupportsEncryptedExports()) {
+          setExportMessage(ENCRYPTED_EXPORT_BROWSER);
+          return;
+        }
+        const pending = pendingProtectedExport.current;
+        if (
+          pending?.account === exportAccount &&
+          pending.protection.supersedes_export_id === predecessor
+        ) {
+          exportId = pending.id;
+          protection = pending.protection;
+        } else {
+          protection = {
+            recipient: await createBrowserExportRecipient(exportAccount, exportId),
+            ...(predecessor ? { supersedes_export_id: predecessor } : {}),
+          };
+          pendingProtectedExport.current = { account: exportAccount, id: exportId, protection };
+        }
+      }
+      const result = await startExport(exportId, protection);
+      pendingProtectedExport.current = null;
       if (result.kind === "started") {
         setStatus((current) => (current ? { ...current, exportSummary: result.summary } : current));
       } else {
@@ -551,8 +613,29 @@ export default function HomeClient({
     setDownloadBusy(true);
     setExportMessage(null);
     try {
+      let save: { file: FileSystemFileHandle; identity: string } | null = null;
+      if (encryptedExportId === exportId) {
+        if (!exportAccount || !browserSupportsEncryptedExports()) {
+          setExportMessage(ENCRYPTED_EXPORT_BROWSER);
+          return;
+        }
+        const identity = await readBrowserExportIdentity(exportAccount, exportId);
+        if (!identity) {
+          setExportMessage(
+            "Open the browser that requested this export, or start a new export here."
+          );
+          return;
+        }
+        const file = await chooseBrowserExportFile(exportId);
+        if (!file) return;
+        save = { file, identity };
+      }
       for (let attempt = 1; attempt <= LINK_ATTEMPTS; attempt += 1) {
-        const link = await requestExportLink(exportId);
+        const link = await requestExportLink(exportId, save !== null);
+        if (link.kind === "encrypted" && save) {
+          await saveBrowserExport(save.file, save.identity, link.link);
+          return;
+        }
         if (link.kind === "link") {
           // The link is an attachment that lasts minutes; it is used now and never kept.
           window.location.assign(link.url);
@@ -573,6 +656,8 @@ export default function HomeClient({
       setExportMessage("The download link isn’t ready yet. Try again in a minute.");
     } catch (error) {
       if (error instanceof SignedOutError) goToSignIn();
+      else if (encryptedExportId === exportId)
+        setExportMessage("The ZIP wasn’t saved. Try downloading it again.");
       else setExportMessage("The download didn’t start. Try again in a minute.");
     } finally {
       if (mounted.current) setDownloadBusy(false);
@@ -638,6 +723,14 @@ export default function HomeClient({
       <SignedOutDialog
         open={signedOut}
         onDone={() => window.location.replace(appPagePathHere("/exomem"))}
+      />
+      <ReplaceExportDialog
+        open={replaceExportId !== null}
+        onReplace={() => {
+          if (replaceExportId) void onExport(replaceExportId);
+          setReplaceExportId(null);
+        }}
+        onClose={() => setReplaceExportId(null)}
       />
     </>
   );
@@ -725,9 +818,7 @@ export default function HomeClient({
   const homeNotices = notices(variant, account, storage, exportOffered, canAddStorage);
   const first = isLive(variant) ? firstNoteLine(facts, clock) : null;
   const accountBanner = banner(variant, account, billing, clock, exportOffered);
-  const exportSummary = status?.exportSummary;
-  const exportRow =
-    exportSummary && exportSummary !== NOT_RELEASED ? exportView(exportSummary, clock) : null;
+  const exportRow = exportState ? exportView(exportState, clock) : null;
   const levelState = levelsView(levels);
   const whatsNewSection = whatsNewView(whatsNew, clock);
   const codingLevel =
@@ -949,6 +1040,11 @@ export default function HomeClient({
                 downloadBusy={downloadBusy}
                 onExport={() => void onExport()}
                 onDownload={(exportId) => void onDownload(exportId)}
+                onReplaceExport={
+                  encryptedExportOffered && encryptedExportId && !exportBusy
+                    ? () => setReplaceExportId(encryptedExportId)
+                    : undefined
+                }
                 deletion={account?.kind ?? null}
                 onDelete={() => setDeleteStep("ask")}
               />

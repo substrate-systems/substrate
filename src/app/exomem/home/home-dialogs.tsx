@@ -6,6 +6,38 @@ import styles from "./home.module.css";
 
 export type DeleteStep = "ask" | "sending" | "sent" | "failed";
 
+export function ReplaceExportDialog({
+  open,
+  onReplace,
+  onClose,
+}: {
+  open: boolean;
+  onReplace: () => void;
+  onClose: () => void;
+}) {
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title="Start a new export?"
+      width={400}
+      placement="top"
+      phoneFullWidth
+    >
+      <p className={styles.dialogText}>
+        This replaces your current export and counts toward your export limit. The new ZIP reflects
+        your notes and files when it is prepared. Existing links keep their original expiry.
+      </p>
+      <Button variant="primary" size="dialog" onClick={onReplace}>
+        Start new export
+      </Button>
+      <Button variant="ghost" size="dialog" onClick={onClose}>
+        Cancel
+      </Button>
+    </Modal>
+  );
+}
+
 /** Delete asks first; nothing is deleted until the emailed link is opened. */
 export function DeleteDialog({
   step,

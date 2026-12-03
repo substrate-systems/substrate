@@ -141,6 +141,7 @@ export function YourData({
   downloadBusy,
   onExport,
   onDownload,
+  onReplaceExport,
   deletion,
   onDelete,
 }: {
@@ -152,6 +153,7 @@ export function YourData({
   downloadBusy: boolean;
   onExport: () => void;
   onDownload: (exportId: string) => void;
+  onReplaceExport?: () => void;
   /** Whose account this is: an owner may delete it, a reviewer may not; unknown leaves the row out. */
   deletion: "owner" | "reviewer" | null;
   onDelete: () => void;
@@ -197,6 +199,11 @@ export function YourData({
                 <div className={styles.pack} aria-hidden="true">
                   <div className={styles.packRun} />
                 </div>
+                {onReplaceExport && (
+                  <Button size="detail" variant="ghost" onClick={onReplaceExport}>
+                    Start over…
+                  </Button>
+                )}
               </div>
             )}
             {detail?.kind === "ready" && (
