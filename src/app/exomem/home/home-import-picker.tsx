@@ -7,6 +7,7 @@ import phone from "@/components/exomem/phone.module.css";
 import { Switch } from "@/components/exomem/Switch";
 import { TextField } from "@/components/exomem/TextField";
 import { ORIGIN_LABEL_MAX } from "@/lib/exomem/cloud-filing-contract";
+import { supportsDirectoryPicker } from "@/lib/exomem-hosted/cloud-import-envelope";
 import { EXPORT_GUIDE_HREF } from "../docs/export-guide";
 import {
   dropEntries,
@@ -91,7 +92,7 @@ export function ImportPicker({
   const connectFolder = useCallback((input: HTMLInputElement | null) => {
     folder.current = input;
     if (!input) return;
-    const supported = "webkitdirectory" in input;
+    const supported = supportsDirectoryPicker(navigator, "webkitdirectory" in input);
     input.toggleAttribute("webkitdirectory", supported);
     setCanChooseFolder(supported);
   }, []);

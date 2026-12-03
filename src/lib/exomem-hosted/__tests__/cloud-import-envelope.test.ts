@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { uploadOrigin, type BrowserIdentity } from "../cloud-import-envelope";
+import {
+  supportsDirectoryPicker,
+  uploadOrigin,
+  type BrowserIdentity,
+} from "../cloud-import-envelope";
 
 // One case per branch of the mapping: Client Hints where a browser sends them, else the
 // User-Agent string, and `other` for anything outside the closed families.
@@ -103,6 +107,48 @@ for (const [name, identity, device, browser] of cases) {
     });
   });
 }
+
+test("an iPhone only offers folder selection from the iOS picker fix", () => {
+  const identity = (version: string): BrowserIdentity => ({
+    userAgent: `Mozilla/5.0 (iPhone; CPU iPhone OS ${version} like Mac OS X) AppleWebKit/605.1.15 CriOS/151.0 Mobile/15E148 Safari/604.1`,
+  });
+  assert.equal(supportsDirectoryPicker(identity("18_3"), true), false);
+  assert.equal(supportsDirectoryPicker(identity("18_4"), true), true);
+});
+
+test("desktop mode on an iPad uses its Safari version for folder selection", () => {
+  const userAgent = (version: string) =>
+    `Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Version/${version} Safari/605.1.15`;
+  assert.equal(
+    supportsDirectoryPicker({ userAgent: userAgent("18.3"), maxTouchPoints: 5 }, true),
+    false
+  );
+  assert.equal(
+    supportsDirectoryPicker({ userAgent: userAgent("18.4"), maxTouchPoints: 5 }, true),
+    true
+  );
+  assert.equal(
+    supportsDirectoryPicker({ userAgent: userAgent("18.3"), maxTouchPoints: 0 }, true),
+    true
+  );
+});
+
+test("Android Chromium only offers folder selection after the picker fix", () => {
+  const identity = (version: number): BrowserIdentity => ({
+    userAgent: `Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 Chrome/${version}.0 Mobile Safari/537.36`,
+  });
+  assert.equal(supportsDirectoryPicker(identity(131), true), false);
+  assert.equal(supportsDirectoryPicker(identity(132), true), true);
+});
+
+test("Firefox on Android only offers folder selection when it returns relative paths", () => {
+  const identity = (version: number): BrowserIdentity => ({
+    userAgent: `Mozilla/5.0 (Android 14; Mobile; rv:${version}.0) Gecko/${version}.0 Firefox/${version}.0`,
+  });
+  assert.equal(supportsDirectoryPicker(identity(141), true), false);
+  assert.equal(supportsDirectoryPicker(identity(142), true), true);
+  assert.equal(supportsDirectoryPicker(identity(142), false), false);
+});
 
 // The cell drops a whole label that holds an unprintable character or is too long
 // (import_stage.origin_values). Home sends only what the cell keeps: invisible characters become

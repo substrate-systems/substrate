@@ -22,17 +22,28 @@ export type BrowserIdentity = {
 // user-agent parser would add a dependency to choose among five values.
 const DESKTOP_PLATFORMS = ["Windows", "macOS", "Linux", "Chrome OS"];
 
+function appleMobileFamily(identity: BrowserIdentity): "phone" | "tablet" | null {
+  const ua = identity.userAgent;
+  if (/iPhone|iPod/.test(ua)) return "phone";
+  // iPadOS Safari presents itself as a Mac when it requests the desktop site.
+  if (/iPad/.test(ua) || (/Macintosh/.test(ua) && (identity.maxTouchPoints ?? 0) > 1))
+    return "tablet";
+  return null;
+}
+
+function android(identity: BrowserIdentity): boolean {
+  return identity.userAgentData?.platform === "Android" || /\bAndroid\b/.test(identity.userAgent);
+}
+
 function deviceFamily(identity: BrowserIdentity): UploadDeviceFamily {
   const hints = identity.userAgentData;
   if (hints?.mobile) return "phone";
   if (hints?.platform === "Android") return "tablet";
   if (hints && DESKTOP_PLATFORMS.includes(hints.platform)) return "desktop";
+  const apple = appleMobileFamily(identity);
+  if (apple) return apple;
   const ua = identity.userAgent;
-  if (/iPhone|iPod/.test(ua)) return "phone";
-  // iPadOS Safari presents itself as a Mac; only a touch screen tells them apart.
-  if (/iPad/.test(ua) || (/Macintosh/.test(ua) && (identity.maxTouchPoints ?? 0) > 1))
-    return "tablet";
-  if (/Android/.test(ua)) return /Mobile/.test(ua) ? "phone" : "tablet";
+  if (android(identity)) return /Mobile/.test(ua) ? "phone" : "tablet";
   if (/Windows|Macintosh|Linux|CrOS/.test(ua)) return "desktop";
   return "other";
 }
@@ -49,6 +60,31 @@ function browserFamily(identity: BrowserIdentity): UploadBrowserFamily {
   if (/Chrome\/|CriOS\//.test(ua)) return "chrome";
   if (/Version\/[\d.]+.*Safari\//.test(ua)) return "safari";
   return "other";
+}
+
+/** Whether the browser can open a directory and return relative file paths. */
+export function supportsDirectoryPicker(
+  identity: BrowserIdentity,
+  exposesPicker: boolean
+): boolean {
+  if (!exposesPicker) return false;
+  const ua = identity.userAgent;
+  // Some mobile engines expose the input property before the picker works. The patterns
+  // read only their version tokens. WebKit 271705 was fixed in iOS and iPadOS 18.4.
+  if (appleMobileFamily(identity)) {
+    const version =
+      ua.match(/\b(?:CPU (?:iPhone )?OS|iPhone OS) (\d+)_(\d+)/) ??
+      ua.match(/\bVersion\/(\d+)\.(\d+)/);
+    const major = Number(version?.[1]);
+    return major > 18 || (major === 18 && Number(version?.[2]) >= 4);
+  }
+  if (android(identity)) {
+    // Firefox 142 returns relative paths (Mozilla 1973726). Chromium 132 has the
+    // directory picker and path fixes (Chromium 376834374 and 377716464).
+    const firefox = ua.match(/\bFirefox\/(\d+)/);
+    return firefox ? Number(firefox[1]) >= 142 : Number(ua.match(/\bChrome\/(\d+)/)?.[1]) >= 132;
+  }
+  return true;
 }
 
 /**
