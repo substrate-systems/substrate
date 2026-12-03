@@ -135,8 +135,9 @@ function cloudExportSummary(
   cell: Pick<LiveCell, "desired_state" | "encrypted_exports_enrolled_at"> | null,
   now: Date
 ): CloudExportSummary {
+  const visible = cell?.encrypted_exports_enrolled_at && !row?.recipient ? null : row;
   return {
-    ...cloudExportDisplay(row, now),
+    ...cloudExportDisplay(visible, now),
     pauses_assistants: cell?.desired_state === "running" || cell?.desired_state === "read_only",
     ...(row?.recipient ? { format: CLOUD_ENCRYPTED_EXPORT_FORMAT } : {}),
     ...(cell?.encrypted_exports_enrolled_at
@@ -244,13 +245,13 @@ async function createCloudExport(
     return await withExomemTransaction(async (tx) => {
       const cell = await lockLiveCell(tx, principal);
       if (!cell) throw unavailable();
+      if (recipient && !cell.encrypted_exports_enrolled_at) throw encryptionUnavailable();
+      if (!recipient && cell.encrypted_exports_enrolled_at) throw encryptionRequired();
       const retried = await exportRow(tx, cell.cell_id, exportId);
       if (retried) {
         if (retried.recipient !== recipient) throw conflict();
         return { export: cloudExportSummary(retried, cell, now), created: false };
       }
-      if (recipient && !cell.encrypted_exports_enrolled_at) throw encryptionUnavailable();
-      if (!recipient && cell.encrypted_exports_enrolled_at) throw encryptionRequired();
       if (!cell.observed_image) {
         // cellctl records an image only once a pod of the cell was ready, so a
         // cell without one never served and holds no vault to pack.

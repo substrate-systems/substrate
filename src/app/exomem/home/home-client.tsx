@@ -11,7 +11,7 @@ import { HOME_YOUR_DATA_ANCHOR } from "@/lib/exomem/home-anchors";
 import { CLOUD_ENCRYPTED_EXPORT_FORMAT } from "@/lib/exomem/cloud-export-contract";
 import {
   browserSupportsEncryptedExports,
-  chooseBrowserExportFile,
+  chooseBrowserExportDirectory,
   createBrowserExportRecipient,
   readBrowserExportIdentity,
   saveBrowserExport,
@@ -22,6 +22,7 @@ import {
   billingDestination,
   disconnectApp,
   dismissWhatsNew,
+  ExportAccountChangedError,
   type ExportProtection,
   type HomeAccount,
   type HomeActivity,
@@ -102,6 +103,7 @@ const LINK_ATTEMPTS = 3;
 const LINK_RETRY_MS = 2_000;
 const ENCRYPTED_EXPORT_BROWSER =
   "Use a browser that can save to a file, or request an encrypted export with the Evermatter CLI.";
+const EXPORT_ACCOUNT_CHANGED = "The signed-in account changed. Reload Home before exporting.";
 const BILLING_FAILED = "Billing didn’t open. Try again in a minute.";
 type BillingControl = "subscribe" | "banner" | "plan";
 
@@ -182,7 +184,7 @@ export default function HomeClient({
   const [levelPending, setLevelPending] = useState<LevelContext | null>(null);
   const [levelMessage, setLevelMessage] = useState<string | null>(null);
   const [exportBusy, setExportBusy] = useState(false);
-  const [replaceExportId, setReplaceExportId] = useState<string | null>(null);
+  const [replaceExport, setReplaceExport] = useState<{ id: string; csrf: string } | null>(null);
   const pendingProtectedExport = useRef<{
     account: string;
     id: string;
@@ -559,13 +561,18 @@ export default function HomeClient({
     }
   }
 
-  async function onExport(predecessor?: string) {
+  function askToReplaceExport(id: string) {
+    setReplaceExport({ id, csrf: accountSnapshot?.csrfToken ?? "" });
+  }
+
+  async function onExport(predecessor?: string, confirmedCsrf?: string) {
+    const ownerCsrf = confirmedCsrf ?? accountSnapshot?.csrfToken ?? "";
     if (predecessor && !encryptedExportOffered) {
       void refreshStatus();
       return;
     }
     if (encryptedExportOffered && encryptedExportId && !predecessor) {
-      setReplaceExportId(encryptedExportId);
+      askToReplaceExport(encryptedExportId);
       return;
     }
     setExportBusy(true);
@@ -593,7 +600,7 @@ export default function HomeClient({
           pendingProtectedExport.current = { account: exportAccount, id: exportId, protection };
         }
       }
-      const result = await startExport(exportId, protection);
+      const result = await startExport(exportId, protection, protection ? ownerCsrf : undefined);
       pendingProtectedExport.current = null;
       if (result.kind === "started") {
         setStatus((current) => (current ? { ...current, exportSummary: result.summary } : current));
@@ -603,6 +610,7 @@ export default function HomeClient({
       }
     } catch (error) {
       if (error instanceof SignedOutError) goToSignIn();
+      else if (error instanceof ExportAccountChangedError) setExportMessage(EXPORT_ACCOUNT_CHANGED);
       else setExportMessage(exportRefusalText("FAILED", null, { now: Date.now() }));
     } finally {
       if (mounted.current) setExportBusy(false);
@@ -610,10 +618,11 @@ export default function HomeClient({
   }
 
   async function onDownload(exportId: string) {
+    const ownerCsrf = accountSnapshot?.csrfToken ?? "";
     setDownloadBusy(true);
     setExportMessage(null);
     try {
-      let save: { file: FileSystemFileHandle; identity: string } | null = null;
+      let save: { directory: FileSystemDirectoryHandle; identity: string } | null = null;
       if (encryptedExportId === exportId) {
         if (!exportAccount || !browserSupportsEncryptedExports()) {
           setExportMessage(ENCRYPTED_EXPORT_BROWSER);
@@ -626,14 +635,14 @@ export default function HomeClient({
           );
           return;
         }
-        const file = await chooseBrowserExportFile(exportId);
-        if (!file) return;
-        save = { file, identity };
+        const directory = await chooseBrowserExportDirectory();
+        if (!directory) return;
+        save = { directory, identity };
       }
       for (let attempt = 1; attempt <= LINK_ATTEMPTS; attempt += 1) {
-        const link = await requestExportLink(exportId, save !== null);
+        const link = await requestExportLink(exportId, save !== null, save ? ownerCsrf : undefined);
         if (link.kind === "encrypted" && save) {
-          await saveBrowserExport(save.file, save.identity, link.link);
+          await saveBrowserExport(save.directory, save.identity, link.link);
           return;
         }
         if (link.kind === "link") {
@@ -656,6 +665,7 @@ export default function HomeClient({
       setExportMessage("The download link isn’t ready yet. Try again in a minute.");
     } catch (error) {
       if (error instanceof SignedOutError) goToSignIn();
+      else if (error instanceof ExportAccountChangedError) setExportMessage(EXPORT_ACCOUNT_CHANGED);
       else if (encryptedExportId === exportId)
         setExportMessage("The ZIP wasn’t saved. Try downloading it again.");
       else setExportMessage("The download didn’t start. Try again in a minute.");
@@ -725,12 +735,12 @@ export default function HomeClient({
         onDone={() => window.location.replace(appPagePathHere("/exomem"))}
       />
       <ReplaceExportDialog
-        open={replaceExportId !== null}
+        open={replaceExport !== null}
         onReplace={() => {
-          if (replaceExportId) void onExport(replaceExportId);
-          setReplaceExportId(null);
+          if (replaceExport) void onExport(replaceExport.id, replaceExport.csrf);
+          setReplaceExport(null);
         }}
-        onClose={() => setReplaceExportId(null)}
+        onClose={() => setReplaceExport(null)}
       />
     </>
   );
@@ -1042,7 +1052,7 @@ export default function HomeClient({
                 onDownload={(exportId) => void onDownload(exportId)}
                 onReplaceExport={
                   encryptedExportOffered && encryptedExportId && !exportBusy
-                    ? () => setReplaceExportId(encryptedExportId)
+                    ? () => askToReplaceExport(encryptedExportId)
                     : undefined
                 }
                 deletion={account?.kind ?? null}

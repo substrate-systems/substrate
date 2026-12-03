@@ -44,34 +44,51 @@ export async function createBrowserExportRecipient(
   return identityToRecipient(identity);
 }
 
-type ChooseExportFile = (options: { suggestedName: string }) => Promise<FileSystemFileHandle>;
+type ChooseExportDirectory = (options: { mode: "readwrite" }) => Promise<FileSystemDirectoryHandle>;
 
-type ExportBrowser = Window & { showSaveFilePicker?: ChooseExportFile };
+type ExportBrowser = Window & { showDirectoryPicker?: ChooseExportDirectory };
 
 export function browserSupportsEncryptedExports(): boolean {
   return (
     typeof navigator.storage?.getDirectory === "function" &&
-    typeof (window as ExportBrowser).showSaveFilePicker === "function"
+    typeof (window as ExportBrowser).showDirectoryPicker === "function"
   );
 }
 
-export async function chooseBrowserExportFile(
-  exportId: string
-): Promise<FileSystemFileHandle | null> {
+export async function chooseBrowserExportDirectory(): Promise<FileSystemDirectoryHandle | null> {
   try {
     const browser = window as ExportBrowser;
-    return (
-      (await browser.showSaveFilePicker?.({ suggestedName: `exomem-export-${exportId}.zip` })) ??
-      null
-    );
+    return (await browser.showDirectoryPicker?.({ mode: "readwrite" })) ?? null;
   } catch (error) {
     if (error instanceof DOMException && error.name === "AbortError") return null;
     throw error;
   }
 }
 
-/** Stream into the filesystem API's pending file. Close it only when age and the digest agree. */
+/** Use private browser staging until both the archive and its ciphertext have verified. */
 export async function saveBrowserExport(
+  destination: FileSystemDirectoryHandle,
+  identity: string,
+  link: CloudProtectedExportLink
+): Promise<void> {
+  const root = await navigator.storage.getDirectory();
+  const staging = await root.getDirectoryHandle("exomem-export-downloads", { create: true });
+  const name = crypto.randomUUID();
+  try {
+    const temporary = await staging.getFileHandle(name, { create: true });
+    await downloadVerifiedFile(temporary, identity, link);
+    const verified = await temporary.getFile();
+    const file = await destination.getFileHandle(`exomem-export-${link.export_id}.zip`, {
+      create: true,
+    });
+    await verified.stream().pipeTo(await file.createWritable());
+  } finally {
+    await staging.removeEntry(name).catch(() => undefined);
+  }
+}
+
+/** Close the private staging file only when age and the ciphertext digest agree. */
+async function downloadVerifiedFile(
   file: FileSystemFileHandle,
   identity: string,
   link: CloudProtectedExportLink
