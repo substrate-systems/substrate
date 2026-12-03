@@ -206,28 +206,35 @@ async function acceptReport(
   // in the receipt and use the opening instant as the lower bound for each observation.
   const { rows } = await tx`
     WITH measured AS MATERIALIZED (
-      SELECT measurement.*, retained_bytes > ceiling_bytes AS active
+      SELECT measurement.*, retained_bytes > ceiling_bytes AS active, run_id,
+        opened_at AS observed_from, greatest(opened_at, ${input.observed_through}::timestamptz) AS observed_through
       FROM exomem_cloud_backup_growth_batches AS batch
       CROSS JOIN LATERAL jsonb_to_recordset(batch.observations)
         AS measurement(cell_id text, retained_bytes bigint, ceiling_bytes bigint)
+      CROSS JOIN exomem_cloud_backup_growth_window WHERE singleton
     ), applied AS (
       INSERT INTO exomem_cloud_backup_growth_state (
-        cell_id, retained_bytes, ceiling_bytes, observed_from, observed_through, last_run_id, active
+        cell_id, retained_bytes, ceiling_bytes, observed_from, observed_through, active
       )
-      SELECT cell_id, retained_bytes, ceiling_bytes, opened_at,
-        greatest(opened_at, ${input.observed_through}::timestamptz), run_id, active
-      FROM measured CROSS JOIN exomem_cloud_backup_growth_window WHERE singleton
+      SELECT cell_id, retained_bytes, ceiling_bytes, observed_from, observed_through, active FROM measured
       ON CONFLICT (cell_id) DO UPDATE SET
         retained_bytes = excluded.retained_bytes,
         ceiling_bytes = excluded.ceiling_bytes,
         observed_from = excluded.observed_from,
         observed_through = excluded.observed_through,
-        last_run_id = excluded.last_run_id,
         active = excluded.active
+    ), crossings AS (
+      INSERT INTO exomem_cloud_backup_growth_crossings (
+        run_id, cell_id, retained_bytes, ceiling_bytes, observed_from, observed_through
+      )
+      SELECT measured.run_id, measured.cell_id, measured.retained_bytes, measured.ceiling_bytes,
+        measured.observed_from, measured.observed_through
+      FROM measured LEFT JOIN exomem_cloud_backup_growth_state AS before USING (cell_id)
+      WHERE measured.active AND before.active IS DISTINCT FROM true
+      RETURNING 1
     )
     SELECT count(*)::int AS crossed_count
-    FROM measured LEFT JOIN exomem_cloud_backup_growth_state AS before USING (cell_id)
-    WHERE measured.active AND before.active IS DISTINCT FROM true
+    FROM crossings
   `;
   const crossedCount = rows[0].crossed_count as number;
   await tx`

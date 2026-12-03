@@ -67,6 +67,7 @@ describe("Backup growth PostgreSQL receiver", { skip: !databaseUrl }, () => {
   beforeEach(async () => {
     await pool.query(`TRUNCATE exomem_cloud_backup_growth_runs, exomem_cloud_backup_growth_window,
                             exomem_cloud_backup_growth_batches, exomem_cloud_backup_growth_state,
+                            exomem_cloud_backup_growth_crossings,
                             exomem_hosted_alert_transitions`);
     await pool.query("INSERT INTO exomem_cloud_backup_growth_window DEFAULT VALUES");
   });
@@ -202,12 +203,25 @@ describe("Backup growth PostgreSQL receiver", { skip: !databaseUrl }, () => {
     assert.deepEqual(
       (
         await pool.query(
-          "SELECT cell_id, active, last_run_id FROM exomem_cloud_backup_growth_state ORDER BY cell_id"
+          "SELECT cell_id, active FROM exomem_cloud_backup_growth_state ORDER BY cell_id"
         )
       ).rows,
       [
-        { cell_id: firstCell, active: false, last_run_id: successor },
-        { cell_id: secondCell, active: true, last_run_id: run },
+        { cell_id: firstCell, active: false },
+        { cell_id: secondCell, active: true },
+      ]
+    );
+    assert.deepEqual(
+      (
+        await pool.query(
+          `SELECT cell_id, retained_bytes, ceiling_bytes FROM exomem_cloud_backup_growth_crossings
+         WHERE run_id = $1 ORDER BY cell_id`,
+          [run]
+        )
+      ).rows,
+      [
+        { cell_id: firstCell, retained_bytes: "101", ceiling_bytes: "100" },
+        { cell_id: secondCell, retained_bytes: "101", ceiling_bytes: "100" },
       ]
     );
     const { rows } = await pool.query(
@@ -269,9 +283,9 @@ describe("Backup growth PostgreSQL receiver", { skip: !databaseUrl }, () => {
     });
     await pool.query(
       `INSERT INTO exomem_cloud_backup_growth_state
-                        (cell_id, retained_bytes, ceiling_bytes, observed_from, observed_through, last_run_id, active)
-                      SELECT cell_id, 101, 100, now(), now(), $2, true FROM unnest($1::text[]) AS cell_id`,
-      [cells.slice(0, 10_000), run]
+                        (cell_id, retained_bytes, ceiling_bytes, observed_from, observed_through, active)
+                      SELECT cell_id, 101, 100, now(), now(), true FROM unnest($1::text[]) AS cell_id`,
+      [cells.slice(0, 10_000)]
     );
     for (let ordinal = 1; ordinal <= 20; ordinal++) {
       const observations = cells
