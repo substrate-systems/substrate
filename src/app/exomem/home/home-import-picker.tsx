@@ -92,7 +92,11 @@ export function ImportPicker({
   const connectFolder = useCallback((input: HTMLInputElement | null) => {
     folder.current = input;
     if (!input) return;
-    const supported = supportsDirectoryPicker(navigator, "webkitdirectory" in input);
+    const supported = supportsDirectoryPicker(
+      navigator,
+      "webkitdirectory" in input,
+      globalThis.CSS?.supports("writing-mode", "sideways-rl")
+    );
     input.toggleAttribute("webkitdirectory", supported);
     setCanChooseFolder(supported);
   }, []);
@@ -189,6 +193,7 @@ export function ImportPicker({
         ref={connectFolder}
         type="file"
         multiple
+        hidden={!canChooseFolder || reading}
         className="sr-only"
         aria-label="Folder to add"
         tabIndex={-1}

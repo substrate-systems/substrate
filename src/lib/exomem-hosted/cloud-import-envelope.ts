@@ -65,18 +65,20 @@ function browserFamily(identity: BrowserIdentity): UploadBrowserFamily {
 /** Whether the browser can open a directory and return relative file paths. */
 export function supportsDirectoryPicker(
   identity: BrowserIdentity,
-  exposesPicker: boolean
+  exposesPicker: boolean,
+  supportsSidewaysWritingMode = false
 ): boolean {
   if (!exposesPicker) return false;
   const ua = identity.userAgent;
   // Some mobile engines expose the input property before the picker works. The patterns
   // read only their version tokens. WebKit 271705 was fixed in iOS and iPadOS 18.4.
   if (appleMobileFamily(identity)) {
-    const version =
-      ua.match(/\b(?:CPU (?:iPhone )?OS|iPhone OS) (\d+)_(\d+)/) ??
-      ua.match(/\bVersion\/(\d+)\.(\d+)/);
-    const major = Number(version?.[1]);
-    return major > 18 || (major === 18 && Number(version?.[2]) >= 4);
+    const version = ua.match(/\b(?:CPU (?:iPhone )?OS|iPhone OS) (\d+)_(\d+)/);
+    // Desktop mode can mask the OS version. WebKit shipped sideways-rl and the
+    // mobile directory picker in the same Safari 18.4 release.
+    if (!version) return supportsSidewaysWritingMode;
+    const major = Number(version[1]);
+    return major > 18 || (major === 18 && Number(version[2]) >= 4);
   }
   if (android(identity)) {
     // Firefox 142 returns relative paths (Mozilla 1973726). Chromium 132 has the

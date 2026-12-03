@@ -116,21 +116,13 @@ test("an iPhone only offers folder selection from the iOS picker fix", () => {
   assert.equal(supportsDirectoryPicker(identity("18_4"), true), true);
 });
 
-test("desktop mode on an iPad uses its Safari version for folder selection", () => {
-  const userAgent = (version: string) =>
-    `Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Version/${version} Safari/605.1.15`;
-  assert.equal(
-    supportsDirectoryPicker({ userAgent: userAgent("18.3"), maxTouchPoints: 5 }, true),
-    false
-  );
-  assert.equal(
-    supportsDirectoryPicker({ userAgent: userAgent("18.4"), maxTouchPoints: 5 }, true),
-    true
-  );
-  assert.equal(
-    supportsDirectoryPicker({ userAgent: userAgent("18.3"), maxTouchPoints: 0 }, true),
-    true
-  );
+test("desktop-mode Chrome on iPad can pick folders despite its fixed Safari version", () => {
+  const userAgent =
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/151 Version/11.1.1 Safari/605.1.15";
+  const iPad = { userAgent, maxTouchPoints: 5 };
+  assert.equal(supportsDirectoryPicker(iPad, true, false), false);
+  assert.equal(supportsDirectoryPicker(iPad, true, true), true);
+  assert.equal(supportsDirectoryPicker({ userAgent, maxTouchPoints: 0 }, true, false), true);
 });
 
 test("Android Chromium only offers folder selection after the picker fix", () => {
