@@ -115,6 +115,7 @@ type WaitBudget = {
   lockTimeoutMs: number;
   statementTimeoutMs: number;
   signal: AbortSignal;
+  deadline?: number;
   active: Set<Promise<unknown>>;
   timedOut: boolean;
 };
@@ -131,12 +132,13 @@ const WAIT_TIMEOUT_STATES = new Set(["55P03", "57014"]);
  * statement) sets `lock_timeout` and `statement_timeout` in its transaction, so
  * a held lock ends the wait on its own. Once `signal` aborts, it opens no new
  * transaction. `idle` settles when every transaction opened under the budget
- * has ended; `timedOut` is true when a wait hit its limit.
+ * has ended. A monotonic deadline also limits each statement to the time left.
  */
 export function createExomemWaitBudget(limits: {
   lockTimeoutMs: number;
   statementTimeoutMs: number;
   signal: AbortSignal;
+  deadline?: number;
 }): {
   run: <T>(work: () => Promise<T>) => Promise<T>;
   idle: () => Promise<void>;
@@ -144,13 +146,40 @@ export function createExomemWaitBudget(limits: {
 } {
   const budget: WaitBudget = { ...limits, active: new Set(), timedOut: false };
   return {
-    run: (work) => waitBudgetScope.run(budget, work),
+    run: (work) =>
+      limits.deadline === undefined
+        ? waitBudgetScope.run(budget, work)
+        : waitUnlessAborted(budget.signal, () => waitBudgetScope.run(budget, work)),
     idle: async () => {
       await Promise.allSettled([...budget.active]);
     },
     get timedOut() {
       return budget.timedOut;
     },
+  };
+}
+
+function timeLeft(budget: WaitBudget, deadline: number): number {
+  budget.signal.throwIfAborted();
+  const remaining = Math.floor(deadline - performance.now());
+  if (remaining < 1) {
+    budget.timedOut = true;
+    throw new DOMException("Database deadline reached", "TimeoutError");
+  }
+  return remaining;
+}
+
+function deadlineSql(tx: ExomemSql, budget: WaitBudget, deadline: number): ExomemSql {
+  return async (strings, ...values) => {
+    const remaining = timeLeft(budget, deadline);
+    await tx`
+      SELECT set_config('lock_timeout', ${String(Math.min(budget.lockTimeoutMs, remaining))}, true),
+             set_config('statement_timeout', ${String(Math.min(budget.statementTimeoutMs, remaining))}, true)
+    `;
+    timeLeft(budget, deadline);
+    const result = await tx(strings, ...values);
+    timeLeft(budget, deadline);
+    return result;
   };
 }
 
@@ -167,6 +196,12 @@ export async function withExomemTransaction<T>(
   if (!budget) return openExomemTransaction(callback);
   budget.signal.throwIfAborted();
   const bounded = openExomemTransaction(async (tx) => {
+    const deadline = budget.deadline;
+    if (deadline !== undefined) {
+      const result = await callback(deadlineSql(tx, budget, deadline));
+      timeLeft(budget, deadline);
+      return result;
+    }
     await tx`SELECT set_config('lock_timeout', ${String(budget.lockTimeoutMs)}, true),
                     set_config('statement_timeout', ${String(budget.statementTimeoutMs)}, true)`;
     return callback(tx);
@@ -184,28 +219,31 @@ export async function withExomemTransaction<T>(
   }
 }
 
-/**
- * Takes a connection from the pool unless `signal` aborts first. The pool has
- * no way to cancel a queued checkout, so a checkout that the abort leaves
- * behind hands its connection straight back, before any SQL runs on it.
- */
-async function checkOutUnlessAborted(pool: Pool, signal: AbortSignal): Promise<PoolClient> {
+async function waitUnlessAborted<T>(signal: AbortSignal, work: () => Promise<T>): Promise<T> {
   signal.throwIfAborted();
   let onAbort = () => {};
   const aborted = new Promise<never>((_, reject) => {
     onAbort = () => reject(signal.reason);
     signal.addEventListener("abort", onAbort, { once: true });
   });
-  const checkedOut = pool.connect().then((client) => {
+  try {
+    return await Promise.race([work(), aborted]);
+  } finally {
+    signal.removeEventListener("abort", onAbort);
+  }
+}
+
+/**
+ * Takes a connection from the pool unless `signal` aborts first. A checkout
+ * left queued by the abort releases its connection before any SQL runs.
+ */
+function checkOutUnlessAborted(pool: Pool, signal: AbortSignal): Promise<PoolClient> {
+  return waitUnlessAborted(signal, async () => {
+    const client = await pool.connect();
     if (!signal.aborted) return client;
     client.release();
     throw signal.reason;
   });
-  try {
-    return await Promise.race([checkedOut, aborted]);
-  } finally {
-    signal.removeEventListener("abort", onAbort);
-  }
 }
 
 /** Closes the pool of `withExomemTransaction`, for a test that used it for real. */

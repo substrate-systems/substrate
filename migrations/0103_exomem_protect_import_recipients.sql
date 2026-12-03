@@ -37,6 +37,10 @@ BEGIN
     IF OLD.verified_recipient IS NOT NULL AND NEW.verified_recipient IS DISTINCT FROM OLD.verified_recipient THEN
       RAISE EXCEPTION 'the verified import recipient is immutable' USING ERRCODE = '23514';
     END IF;
+    IF NEW.verified_recipient IS NOT NULL AND OLD.verified_recipient IS NULL
+       AND (OLD.recipient_lookup_until IS NULL OR OLD.recipient_lookup_until <= clock_timestamp()) THEN
+      RETURN NULL;
+    END IF;
     -- Cleanup and observations that grant no transport authority can continue.
     IF NOT (
       (NEW.recipient IS NOT NULL AND NEW.recipient IS DISTINCT FROM OLD.recipient)

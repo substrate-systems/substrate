@@ -57,6 +57,7 @@ type ImportRow = {
 };
 type RecipientBinding = ReturnType<typeof cloudImportRecipientBinding.parse>;
 type LookupRecipient = (importId: string, signal: AbortSignal) => Promise<RecipientBinding | null>;
+const RECIPIENT_LOOKUP_MS = 4_000;
 
 function importError(code: string, status: number, message: string): ExomemHostedError {
   return new ExomemHostedError({ code, status, message });
@@ -236,19 +237,28 @@ async function publishVerifiedRecipient(
   row: ImportRow,
   lookup: LookupRecipient
 ): Promise<ImportRow | null> {
-  const signal = AbortSignal.timeout(4_000);
-  const budget = createExomemWaitBudget({ lockTimeoutMs: 200, statementTimeoutMs: 500, signal });
+  const deadline = performance.now() + RECIPIENT_LOOKUP_MS;
+  const signal = AbortSignal.timeout(RECIPIENT_LOOKUP_MS);
+  const budget = createExomemWaitBudget({
+    lockTimeoutMs: 200,
+    statementTimeoutMs: 500,
+    signal,
+    deadline,
+  });
   try {
-    const { rows } = await budget.run(
-      () => executeExomemSql`
+    const { rows } = await budget.run(() =>
+      withExomemTransaction(
+        (tx) => tx`
       UPDATE exomem_cloud_imports
-      SET recipient_lookup_until = date_trunc('milliseconds', clock_timestamp()) + interval '4 seconds'
+      SET recipient_lookup_until = date_trunc('milliseconds', clock_timestamp())
+        + ${Math.max(0, Math.floor(deadline - performance.now()))} * interval '1 millisecond'
       WHERE import_id = ${row.import_id}::uuid AND cell_id = ${principal.cellId}
         AND import_storage_binding_id = ${row.import_storage_binding_id}::uuid
         AND requested_state = 'requested' AND observed_state = 'key_ready' AND verified_recipient IS NULL
         AND (recipient_lookup_until IS NULL OR recipient_lookup_until <= statement_timestamp())
       RETURNING recipient_lookup_until
     `
+      )
     );
     const until = rows[0]?.recipient_lookup_until as Date | undefined;
     if (!until) return null;
@@ -276,7 +286,7 @@ async function publishVerifiedRecipient(
         AND request.import_storage_binding_id = ${receipt.storage_binding_id}::uuid
         AND request.requested_state = 'requested' AND request.observed_state = 'key_ready'
         AND request.verified_recipient IS NULL AND request.recipient_lookup_until = ${until}::timestamptz
-        AND request.recipient_lookup_until > statement_timestamp()
+        AND request.recipient_lookup_until > clock_timestamp()
         AND cell.cell_id = request.cell_id AND cell.import_storage_binding_id = request.import_storage_binding_id
         AND cell.desired_state = 'running' AND tenant.id = cell.tenant_id
         AND tenant.id = ${principal.tenantId}::uuid AND tenant.owner_user_id = ${principal.userId}::uuid

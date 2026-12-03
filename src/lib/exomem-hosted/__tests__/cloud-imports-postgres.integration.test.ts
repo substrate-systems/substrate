@@ -722,6 +722,29 @@ describe("Cloud import API PostgreSQL boundary", { skip: !databaseUrl }, () => {
       [id]
     );
 
+    const late = await call(alice, "status", undefined, id, undefined, async () => {
+      const blocking = await pool.connect();
+      await blocking.query("BEGIN");
+      const held = await blocking.query(
+        "SELECT recipient_lookup_until FROM exomem_cloud_imports WHERE import_id = $1 FOR UPDATE",
+        [id]
+      );
+      const remaining = held.rows[0].recipient_lookup_until.getTime() - Date.now();
+      const release = async () => {
+        await blocking.query("ROLLBACK");
+        blocking.release();
+      };
+      setTimeout(() => void release(), remaining + 60);
+      await new Promise((resolve) => setTimeout(resolve, remaining - 65));
+      return Response.json({ import_id: id, recipient, storage_binding_id: binding });
+    });
+    assert.equal(late.status, 200);
+    assert.equal((await late.json()).import.recipient, null);
+    await pool.query(
+      "UPDATE exomem_cloud_imports SET recipient_lookup_until = now() WHERE import_id = $1",
+      [id]
+    );
+
     const browserHeaders = { cookie: `exomem_session=${alice.cookie}; exomem_csrf=${alice.csrf}` };
     const locked = await pool.connect();
     try {
