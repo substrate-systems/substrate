@@ -123,6 +123,18 @@ async function create(who: Owner) {
   return (await response.json()).import;
 }
 
+async function seedRetiredLegacyImports(cellId: string) {
+  await pool.query(
+    "UPDATE exomem_cloud_cells SET legacy_imports_fenced_at = now() WHERE cell_id = $1",
+    [cellId]
+  );
+  // The fixture stands in for independent retirement evidence.
+  await pool.query(
+    "UPDATE exomem_cloud_cells SET legacy_import_retirement_evidence_id = $2 WHERE cell_id = $1",
+    [cellId, randomUUID()]
+  );
+}
+
 async function transport(who: Owner) {
   const row = await create(who);
   await pool.query(
@@ -245,7 +257,30 @@ describe("Cloud import API PostgreSQL boundary", { skip: !databaseUrl }, () => {
       "UPDATE exomem_cloud_imports SET recipient = 'age1legacy', observed_state = 'done' WHERE import_id = $1",
       [existing.import_id]
     );
+    const active = await create(principal);
+    await pool.query(
+      "UPDATE exomem_cloud_imports SET recipient = 'age1active', observed_state = 'key_ready' WHERE import_id = $1",
+      [active.import_id]
+    );
     const binding = randomUUID();
+    const evidence = randomUUID();
+    const markRetired = () =>
+      pool.query(
+        "UPDATE exomem_cloud_cells SET legacy_import_retirement_evidence_id = $2 WHERE cell_id = $1",
+        [principal.cellId, evidence]
+      );
+    const bind = () =>
+      pool.query(
+        "UPDATE exomem_cloud_cells SET import_storage_binding_id = $2 WHERE cell_id = $1",
+        [principal.cellId, binding]
+      );
+    const clear = async () =>
+      (
+        await pool.query("SELECT exomem_clear_retired_import_recipients($1) AS cleared", [
+          principal.cellId,
+        ])
+      ).rows[0].cleared;
+    await assert.rejects(markRetired(), { code: "23514" });
     await pool.query(
       "UPDATE exomem_cloud_cells SET legacy_imports_fenced_at = now() WHERE cell_id = $1",
       [principal.cellId]
@@ -257,20 +292,25 @@ describe("Cloud import API PostgreSQL boundary", { skip: !databaseUrl }, () => {
       ),
       { code: "23514" }
     );
-    await assert.rejects(
-      pool.query(
-        "UPDATE exomem_cloud_cells SET import_storage_binding_id = $2 WHERE cell_id = $1",
-        [principal.cellId, binding]
-      ),
-      { code: "23514" }
-    );
-    await pool.query("UPDATE exomem_cloud_imports SET recipient = NULL WHERE import_id = $1", [
-      existing.import_id,
-    ]);
+    assert.equal(await clear(), 0);
+    await assert.rejects(bind(), { code: "23514" });
+    await markRetired();
+    assert.equal(await clear(), 1);
+    assert.equal(await clear(), 0);
+    await assert.rejects(bind(), { code: "23514" });
+    const activeReply = await call(principal, "status", undefined, active.import_id);
+    assert.equal((await activeReply.json()).import.recipient, "age1active");
+    // A row that never published a recipient can still hold an import open.
     await pool.query(
-      "UPDATE exomem_cloud_cells SET import_storage_binding_id = $2 WHERE cell_id = $1",
-      [principal.cellId, binding]
+      "UPDATE exomem_cloud_imports SET recipient = NULL WHERE import_id = $1",
+      [active.import_id]
     );
+    await assert.rejects(bind(), { code: "23514" });
+    await pool.query(
+      "UPDATE exomem_cloud_imports SET observed_state = 'failed' WHERE import_id = $1",
+      [active.import_id]
+    );
+    await bind();
     const oldReply = await call(principal, "status", undefined, existing.import_id);
     assert.equal(oldReply.status, 200);
     assert.equal((await oldReply.json()).import.recipient, null);
@@ -286,10 +326,7 @@ describe("Cloud import API PostgreSQL boundary", { skip: !databaseUrl }, () => {
   it("keeps a protected import bound to the verified storage epoch", async () => {
     const principal = await owner();
     const binding = randomUUID();
-    await pool.query(
-      "UPDATE exomem_cloud_cells SET legacy_imports_fenced_at = now() WHERE cell_id = $1",
-      [principal.cellId]
-    );
+    await seedRetiredLegacyImports(principal.cellId);
     await pool.query(
       "UPDATE exomem_cloud_cells SET import_storage_binding_id = $2 WHERE cell_id = $1",
       [principal.cellId, binding]
@@ -333,10 +370,7 @@ describe("Cloud import API PostgreSQL boundary", { skip: !databaseUrl }, () => {
 
   it("refuses newly prepared part URLs after cancellation on the same binding", async () => {
     const principal = await owner();
-    await pool.query(
-      "UPDATE exomem_cloud_cells SET legacy_imports_fenced_at = now() WHERE cell_id = $1",
-      [principal.cellId]
-    );
+    await seedRetiredLegacyImports(principal.cellId);
     await pool.query(
       "UPDATE exomem_cloud_cells SET import_storage_binding_id = $2 WHERE cell_id = $1",
       [principal.cellId, randomUUID()]
@@ -663,10 +697,7 @@ describe("Cloud import API PostgreSQL boundary", { skip: !databaseUrl }, () => {
     let registrationId = randomUUID();
     let replyKey = generateKeyPairSync("ed25519");
     const recipient = "age1lvyvwawkr0mcnnnncaghunadrqkmuf9e6507x9y920xxpp866cnql7dp2z";
-    await pool.query(
-      "UPDATE exomem_cloud_cells SET legacy_imports_fenced_at = now() WHERE cell_id = $1",
-      [alice.cellId]
-    );
+    await seedRetiredLegacyImports(alice.cellId);
     const registerServing = () =>
       pool.query(
         `UPDATE exomem_cloud_cells SET import_storage_binding_id = $2, import_serving_pod_uid = $3,

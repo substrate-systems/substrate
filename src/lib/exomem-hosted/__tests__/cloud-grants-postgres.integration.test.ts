@@ -59,6 +59,7 @@ let ownerPool: Pool | undefined;
 let appPool: Pool | undefined;
 let cellctlPool: Pool | undefined;
 let gatewayPool: Pool | undefined;
+let executorPool: Pool | undefined;
 let schema: string | undefined;
 
 function cellId(fill: string): string {
@@ -204,7 +205,10 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
       }
       await applyMigrations({ databaseUrl: ownerUrl, migrationsDir: migrationRoot });
       for (const role of CLOUD_ROLES) await ensureRole(role);
-      await adminPool.query(`GRANT USAGE ON SCHEMA "${schema}" TO ${CLOUD_ROLES.join(", ")}`);
+      await ensureRole("exomem_executor");
+      await adminPool.query(
+        `GRANT USAGE ON SCHEMA "${schema}" TO ${CLOUD_ROLES.join(", ")}, exomem_executor`
+      );
       // Grants must also work before any of migration 0079's columns exist.
       await applyMigrations({ databaseUrl: ownerUrl, migrationsDir: migrationRoot });
     } finally {
@@ -216,12 +220,14 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
     appPool = new Pool({ connectionString: roleUrl(databaseUrl!, "substrate_app") });
     cellctlPool = new Pool({ connectionString: roleUrl(databaseUrl!, "exomem_cellctl") });
     gatewayPool = new Pool({ connectionString: roleUrl(databaseUrl!, "exomem_gateway") });
+    executorPool = new Pool({ connectionString: roleUrl(databaseUrl!, "exomem_executor") });
   });
 
   after(async () => {
     await appPool?.end();
     await cellctlPool?.end();
     await gatewayPool?.end();
+    await executorPool?.end();
     await ownerPool?.end();
     if (schema) await adminPool!.query(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
     await adminPool?.end();
@@ -1355,8 +1361,8 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
       );
       assert.equal(rows[0].allowed, false, column);
     }
-    for (const role of ["substrate_app", "exomem_cellctl", "exomem_gateway"]) {
-      for (const column of ["legacy_imports_fenced_at", "import_storage_binding_id", "import_serving_pod_uid", "import_serving_pod_ip"]) {
+    for (const role of [...CLOUD_ROLES, "exomem_executor"]) {
+      for (const column of ["legacy_imports_fenced_at", "legacy_import_retirement_evidence_id", "import_storage_binding_id", "import_serving_pod_uid", "import_serving_pod_ip"]) {
         const { rows } = await ownerPool!.query(
           "SELECT has_column_privilege($1, 'exomem_cloud_cells', $2, 'INSERT, UPDATE') AS allowed",
           [role, column]
@@ -1416,6 +1422,45 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
       ).rows[0].observed_state,
       "failed"
     );
+  });
+
+  it("allows only the executor to clear retired import recipients in bounded batches", async () => {
+    const tenantId = await newTenant();
+    const id = randomCloudCellId();
+    await ownerPool!.query(
+      "INSERT INTO exomem_cloud_cells (cell_id, tenant_id, desired_state) VALUES ($1, $2, 'running')",
+      [id, tenantId]
+    );
+    await ownerPool!.query(
+      `INSERT INTO exomem_cloud_imports
+         (cell_id, kind, declared_bytes, declared_files, observed_state, recipient)
+       SELECT $1, 'adopt', 1, 1, 'done', 'age1history' FROM generate_series(1, 101)`,
+      [id]
+    );
+
+    const clear = "SELECT exomem_clear_retired_import_recipients($1) AS cleared";
+    for (const connection of [appPool!, cellctlPool!, gatewayPool!]) {
+      await assert.rejects(connection.query(clear, [id]), { code: "42501" });
+    }
+    assert.equal((await executorPool!.query(clear, [id])).rows[0].cleared, 0);
+    await ownerPool!.query(
+      "UPDATE exomem_cloud_cells SET legacy_imports_fenced_at = now() WHERE cell_id = $1",
+      [id]
+    );
+    const record = "UPDATE exomem_cloud_cells SET legacy_import_retirement_evidence_id = $2 WHERE cell_id = $1";
+    const evidence = randomUUID();
+    await ownerPool!.query(record, [id, evidence]);
+    await assert.rejects(ownerPool!.query(record, [id, randomUUID()]), { code: "23514" });
+
+    assert.equal((await executorPool!.query(clear, [id])).rows[0].cleared, 100);
+    assert.equal((await executorPool!.query(clear, [id])).rows[0].cleared, 1);
+    assert.equal((await executorPool!.query(clear, [id])).rows[0].cleared, 0);
+    const history = await ownerPool!.query(
+      `SELECT count(*)::int AS requests, count(recipient)::int AS recipients
+       FROM exomem_cloud_imports WHERE cell_id = $1 AND observed_state = 'done'`,
+      [id]
+    );
+    assert.deepEqual(history.rows[0], { requests: 101, recipients: 0 });
   });
 
   // C6: Substrate writes the request columns, cellctl the observation

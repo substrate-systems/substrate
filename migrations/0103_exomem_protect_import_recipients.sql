@@ -1,5 +1,6 @@
 ALTER TABLE exomem_cloud_cells
   ADD COLUMN legacy_imports_fenced_at timestamptz,
+  ADD COLUMN legacy_import_retirement_evidence_id uuid,
   ADD COLUMN import_storage_binding_id uuid,
   ADD COLUMN import_serving_pod_uid uuid,
   ADD COLUMN import_serving_pod_ip inet,
@@ -7,7 +8,8 @@ ALTER TABLE exomem_cloud_cells
   ADD COLUMN import_serving_reply_key bytea,
   ADD COLUMN import_serving_reply_until timestamptz,
   ADD CONSTRAINT exomem_import_binding_requires_legacy_fence
-    CHECK (import_storage_binding_id IS NULL OR legacy_imports_fenced_at IS NOT NULL),
+    CHECK ((legacy_import_retirement_evidence_id IS NULL OR legacy_imports_fenced_at IS NOT NULL)
+      AND (import_storage_binding_id IS NULL OR legacy_import_retirement_evidence_id IS NOT NULL)),
   ADD CONSTRAINT exomem_import_serving_pod_requires_binding
     CHECK ((import_serving_pod_uid IS NULL) = (import_serving_pod_ip IS NULL)
       AND (import_serving_pod_uid IS NULL OR import_storage_binding_id IS NOT NULL)
@@ -117,10 +119,20 @@ BEGIN
   IF OLD.legacy_imports_fenced_at IS NOT NULL AND NEW.legacy_imports_fenced_at IS DISTINCT FROM OLD.legacy_imports_fenced_at THEN
     RAISE EXCEPTION 'the legacy import fence is permanent' USING ERRCODE = '23514';
   END IF;
+  IF NEW.legacy_import_retirement_evidence_id IS DISTINCT FROM OLD.legacy_import_retirement_evidence_id
+     AND (OLD.legacy_imports_fenced_at IS NULL OR OLD.legacy_import_retirement_evidence_id IS NOT NULL) THEN
+    RAISE EXCEPTION 'retire legacy import authority under the permanent fence' USING ERRCODE = '23514';
+  END IF;
   IF NEW.import_storage_binding_id IS NOT NULL
      AND NEW.import_storage_binding_id IS DISTINCT FROM OLD.import_storage_binding_id
-     AND (OLD.legacy_imports_fenced_at IS NULL OR EXISTS (
+     AND (OLD.legacy_import_retirement_evidence_id IS NULL OR EXISTS (
        SELECT 1 FROM exomem_cloud_imports WHERE cell_id = NEW.cell_id AND recipient IS NOT NULL
+     ) OR EXISTS (
+       SELECT 1 FROM exomem_cloud_imports WHERE cell_id = NEW.cell_id AND import_storage_binding_id IS NULL AND (
+         observed_state IS NULL
+         OR observed_state IN ('key_ready', 'importing', 'cleanup_running', 'cleanup_stopping', 'cleanup_discard_stopping', 'cleanup_pending')
+         OR (requested_state = 'discard_requested' AND observed_state IS DISTINCT FROM 'discarded')
+       )
      )) THEN
     RAISE EXCEPTION 'fence legacy imports and clear their recipients before enrolment' USING ERRCODE = '23514';
   END IF;
@@ -141,7 +153,40 @@ END;
 $$;
 
 CREATE TRIGGER exomem_cloud_import_enrolment_guard_trigger
-BEFORE UPDATE OF legacy_imports_fenced_at, import_storage_binding_id, import_serving_pod_uid,
+BEFORE UPDATE OF legacy_imports_fenced_at, legacy_import_retirement_evidence_id,
+  import_storage_binding_id, import_serving_pod_uid,
   import_serving_registration_id, import_serving_reply_key
 ON exomem_cloud_cells
 FOR EACH ROW EXECUTE FUNCTION exomem_cloud_import_enrolment_guard();
+
+DO $$
+DECLARE
+  target_schema text := current_schema();
+BEGIN
+  EXECUTE format($definition$
+    CREATE FUNCTION %1$I.exomem_clear_retired_import_recipients(target_cell text) RETURNS integer
+    LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog AS $body$
+      WITH retired AS (
+        SELECT request.import_id FROM %1$I.exomem_cloud_imports AS request
+        JOIN %1$I.exomem_cloud_cells AS cell ON cell.cell_id = request.cell_id
+        WHERE request.cell_id = target_cell AND request.recipient IS NOT NULL
+          AND cell.legacy_import_retirement_evidence_id IS NOT NULL
+          -- These are the C5 protocol's terminal observations.
+          AND request.observed_state IN ('done', 'failed', 'expired', 'discarded')
+          AND (request.requested_state <> 'discard_requested' OR request.observed_state = 'discarded')
+        ORDER BY request.import_id
+        LIMIT 100 FOR UPDATE OF request SKIP LOCKED
+      ), cleared AS (
+        UPDATE %1$I.exomem_cloud_imports AS request SET recipient = NULL
+        FROM retired WHERE request.import_id = retired.import_id
+        RETURNING request.import_id
+      )
+      SELECT count(*)::integer FROM cleared;
+    $body$;
+  $definition$, target_schema);
+  EXECUTE format(
+    'REVOKE ALL ON FUNCTION %I.exomem_clear_retired_import_recipients(text) FROM PUBLIC',
+    target_schema
+  );
+END;
+$$;

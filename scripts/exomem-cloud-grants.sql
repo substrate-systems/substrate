@@ -366,6 +366,7 @@ BEGIN
       ON exomem_cloud_cells TO exomem_executor;
     GRANT UPDATE (import_serving_registration_id, import_serving_reply_key, import_serving_reply_until)
       ON exomem_cloud_cells TO exomem_executor;
+    GRANT EXECUTE ON FUNCTION exomem_clear_retired_import_recipients(text) TO exomem_executor;
   END IF;
 
   -- C6 exists only after migration 0066. Like C5: revoke inherited table
