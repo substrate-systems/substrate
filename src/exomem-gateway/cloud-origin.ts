@@ -147,8 +147,7 @@ export async function signCloudUploadRoute(
 
 /**
  * Fresh origin for one forwarded request. An upload proof also names the
- * ticket it carries, and a download proof the path it reads, so neither can
- * authorize a different one.
+ * ticket it carries. Download and import-recipient proofs each name one target.
  */
 export function signCloudOriginProof(
   login: ActiveCloudOAuthLogin,
@@ -156,7 +155,8 @@ export function signCloudOriginProof(
   purpose:
     | { purpose: "mcp" }
     | { purpose: "upload"; ticket: string }
-    | { purpose: "download"; path: string },
+    | { purpose: "download"; path: string }
+    | { purpose: "import-recipient"; importId: string },
   now = nowSeconds()
 ): Promise<string> {
   let payload: JWTPayload;
@@ -165,11 +165,12 @@ export function signCloudOriginProof(
       purpose: "upload",
       ticket_sha256: createHash("sha256").update(purpose.ticket, "ascii").digest("hex"),
     };
-  } else if (purpose.purpose === "download") {
-    // The path as decoded from the query, hashed over its UTF-8 bytes; the cell hashes what it received.
+  } else if (purpose.purpose === "download" || purpose.purpose === "import-recipient") {
+    const target = purpose.purpose === "download" ? purpose.path : purpose.importId;
+    // The cell hashes the same decoded query value over its UTF-8 bytes.
     payload = {
-      purpose: "download",
-      target_sha256: createHash("sha256").update(purpose.path, "utf8").digest("hex"),
+      purpose: purpose.purpose,
+      target_sha256: createHash("sha256").update(target, "utf8").digest("hex"),
     };
   } else {
     payload = { purpose: "mcp" };

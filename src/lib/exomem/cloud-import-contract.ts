@@ -5,6 +5,14 @@ const count = z.number().int().nonnegative().safe();
 /** S3's multipart protocol fixes this maximum number of numbered parts. */
 export const MAX_IMPORT_PARTS = 10_000;
 
+export const CLOUD_IMPORT_RECIPIENT_PATH = "/import-recipient";
+export const cloudImportRecipientId = z.uuid().lowercase();
+export const cloudImportRecipientReply = z.strictObject({
+  import_id: cloudImportRecipientId,
+  // The native age X25519 recipient has a fixed prefix, alphabet and length.
+  recipient: z.string().regex(/^age1[023456789acdefghjklmnpqrstuvwxyz]{58}$/),
+});
+
 const importUploadPart = z.object({
   part_number: z.number().int().positive(),
   url: z.url(),
