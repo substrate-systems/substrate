@@ -22,6 +22,8 @@ export type ExomemSql = (
 
 let injectedSqlClient: ExomemSql | null = null;
 let transactionPool: Pool | null = null;
+const TRANSACTION_POOL_MAX = 10;
+const TRANSACTION_CHECKOUT_MS = 10_000;
 
 export type ExomemTransactionRunner = <T>(callback: (tx: ExomemSql) => Promise<T>) => Promise<T>;
 
@@ -124,6 +126,7 @@ const waitBudgetScope = new AsyncLocalStorage<WaitBudget>();
 
 /** PostgreSQL's states for a wait that hit `lock_timeout` or `statement_timeout`. */
 const WAIT_TIMEOUT_STATES = new Set(["55P03", "57014"]);
+class WaitBudgetBusy extends Error {}
 
 /**
  * Bounds the database work of one caller that has a deadline of its own, such
@@ -205,8 +208,9 @@ export async function withExomemTransaction<T>(
     await tx`SELECT set_config('lock_timeout', ${String(budget.lockTimeoutMs)}, true),
                     set_config('statement_timeout', ${String(budget.statementTimeoutMs)}, true)`;
     return callback(tx);
-  }, budget.signal).catch((error: unknown) => {
-    if (WAIT_TIMEOUT_STATES.has(String((error as { code?: unknown } | null)?.code))) {
+  }, budget.signal, budget.deadline !== undefined).catch((error: unknown) => {
+    if (error instanceof WaitBudgetBusy ||
+        WAIT_TIMEOUT_STATES.has(String((error as { code?: unknown } | null)?.code))) {
       budget.timedOut = true;
     }
     throw error;
@@ -255,7 +259,8 @@ export async function __closeExomemTransactionPoolForTests(): Promise<void> {
 
 async function openExomemTransaction<T>(
   callback: (tx: ExomemSql) => Promise<T>,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  discardOnAbort = false
 ): Promise<T> {
   if (transactionRunner) return transactionRunner(callback);
   if (injectedSqlClient) {
@@ -264,20 +269,50 @@ async function openExomemTransaction<T>(
 
   const databaseUrl = process.env.DATABASE_URL;
   if (!databaseUrl) throw new Error("DATABASE_URL is not set");
-  transactionPool ??= new Pool({ connectionString: databaseUrl });
+  if (!transactionPool) {
+    transactionPool = new Pool({
+      connectionString: databaseUrl,
+      max: TRANSACTION_POOL_MAX,
+      connectionTimeoutMillis: TRANSACTION_CHECKOUT_MS,
+    });
+    transactionPool.on("error", (error) => console.error("Exomem transaction pool error", { name: error.name }));
+  }
+  // An optional request can leave a checkout queued after returning. Bound how many can wait.
+  if (discardOnAbort && transactionPool.waitingCount >= TRANSACTION_POOL_MAX) {
+    throw new WaitBudgetBusy("The database is busy");
+  }
   const client = signal
     ? await checkOutUnlessAborted(transactionPool, signal)
     : await transactionPool.connect();
+  let discarded = false;
+  const discard = () => {
+    if (discarded) return;
+    discarded = true;
+    client.release(true);
+  };
+  if (discardOnAbort) {
+    signal?.addEventListener("abort", discard, { once: true });
+    if (signal?.aborted) discard();
+  }
   try {
+    if (discardOnAbort) signal?.throwIfAborted();
     await client.query("BEGIN ISOLATION LEVEL READ COMMITTED");
     const result = await callback(taggedPgSql(client));
+    if (discardOnAbort) signal?.throwIfAborted();
     await client.query("COMMIT");
     return result;
   } catch (error) {
-    await client.query("ROLLBACK");
+    if (!discarded) {
+      try {
+        await client.query("ROLLBACK");
+      } catch {
+        discard();
+      }
+    }
     throw error;
   } finally {
-    client.release();
+    if (discardOnAbort) signal?.removeEventListener("abort", discard);
+    if (!discarded) client.release();
   }
 }
 
