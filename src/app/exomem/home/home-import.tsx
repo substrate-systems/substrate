@@ -415,17 +415,18 @@ export function ImportDocuments({
     () => (parts ? selectImportFiles(parts, include) : null),
     [parts, include]
   );
+  const labelPending = label !== settledLabel;
   // The archive is the series file and the selection; the series file asks the cell to file it.
   const archive = useMemo(
     () =>
-      parts && selection && selection.files.length > 0
+      !labelPending && parts && selection && selection.files.length > 0
         ? importArchive(
             selection,
             selectionCollection(parts),
             uploadOrigin(navigator, settledLabel)
           )
         : null,
-    [parts, selection, settledLabel]
+    [labelPending, parts, selection, settledLabel]
   );
   // Creation is idempotent only for the same declaration, so a resumed selection must match it.
   const matches =
@@ -928,11 +929,12 @@ export function ImportDocuments({
                         cancel the import.
                       </p>
                     )}
-                    {measuring && measured === null && (
-                      <p className={dialog.text} role="status">
-                        Measuring the encrypted copy…
-                      </p>
-                    )}
+                    {selection.files.length > 0 &&
+                      (labelPending || (measuring && measured === null)) && (
+                        <p className={dialog.text} role="status">
+                          Measuring the encrypted copy…
+                        </p>
+                      )}
                     {measured && "failed" in measured && (
                       <p className={dialog.text} role="alert">
                         {measured.failed}
