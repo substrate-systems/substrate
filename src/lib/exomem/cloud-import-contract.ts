@@ -15,6 +15,7 @@ export const cloudImportRecipientReply = z.strictObject({
 });
 export const cloudImportRecipientBinding = cloudImportRecipientReply.extend({
   storage_binding_id: z.uuid(),
+  registration_id: z.uuid(),
 });
 
 const importUploadPart = z.object({

@@ -278,7 +278,8 @@ BEGIN
       WHERE table_schema = target_schema AND table_name = 'exomem_cloud_cells'
         AND column_name = 'import_serving_pod_uid'
     ) THEN
-      GRANT SELECT (import_storage_binding_id, import_serving_pod_uid, import_serving_pod_ip)
+      GRANT SELECT (import_storage_binding_id, import_serving_pod_uid, import_serving_pod_ip,
+        import_serving_registration_id, import_serving_reply_key, import_serving_reply_until)
         ON exomem_cloud_cells TO exomem_gateway;
     END IF;
   END IF;
@@ -329,7 +330,7 @@ BEGIN
           AND column_name = 'verified_recipient'
       ) THEN
         GRANT INSERT (import_storage_binding_id) ON exomem_cloud_imports TO substrate_app;
-        GRANT UPDATE (verified_recipient, recipient_lookup_until)
+        GRANT UPDATE (verified_recipient, verified_recipient_registration_id, recipient_lookup_until)
           ON exomem_cloud_imports TO substrate_app;
       END IF;
     END IF;
@@ -353,6 +354,18 @@ BEGIN
         GRANT UPDATE (staged_bytes) ON exomem_cloud_imports TO exomem_cellctl;
       END IF;
     END IF;
+  END IF;
+
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'exomem_executor') AND EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = target_schema AND table_name = 'exomem_cloud_cells'
+      AND column_name = 'import_serving_registration_id'
+  ) THEN
+    GRANT SELECT (cell_id, import_storage_binding_id, import_serving_pod_uid,
+      import_serving_registration_id, import_serving_reply_key, import_serving_reply_until)
+      ON exomem_cloud_cells TO exomem_executor;
+    GRANT UPDATE (import_serving_registration_id, import_serving_reply_key, import_serving_reply_until)
+      ON exomem_cloud_cells TO exomem_executor;
   END IF;
 
   -- C6 exists only after migration 0066. Like C5: revoke inherited table

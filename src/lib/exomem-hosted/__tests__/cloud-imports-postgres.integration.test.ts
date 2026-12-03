@@ -4,6 +4,7 @@ import { cp, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
+import { decodeJwt, SignJWT } from "jose";
 import { Pool, type PoolClient } from "pg";
 import { applyMigrations } from "../../../../scripts/migrate";
 import { handleCloudImportRecipientRequest } from "../../../exomem-gateway/cloud-handler";
@@ -658,17 +659,29 @@ describe("Cloud import API PostgreSQL boundary", { skip: !databaseUrl }, () => {
 
     const alice = await owner();
     const binding = randomUUID();
-    const podUid = randomUUID();
+    let podUid = randomUUID();
+    let registrationId = randomUUID();
+    let replyKey = generateKeyPairSync("ed25519");
     const recipient = "age1lvyvwawkr0mcnnnncaghunadrqkmuf9e6507x9y920xxpp866cnql7dp2z";
     await pool.query(
       "UPDATE exomem_cloud_cells SET legacy_imports_fenced_at = now() WHERE cell_id = $1",
       [alice.cellId]
     );
-    await pool.query(
-      `UPDATE exomem_cloud_cells SET import_storage_binding_id = $2, import_serving_pod_uid = $3,
-          import_serving_pod_ip = '192.0.2.30', ready = true WHERE cell_id = $1`,
-      [alice.cellId, binding, podUid]
-    );
+    const registerServing = () =>
+      pool.query(
+        `UPDATE exomem_cloud_cells SET import_storage_binding_id = $2, import_serving_pod_uid = $3,
+          import_serving_pod_ip = '192.0.2.30', ready = true, import_serving_registration_id = $4,
+          import_serving_reply_key = $5, import_serving_reply_until = now() + interval '1 minute'
+       WHERE cell_id = $1`,
+        [
+          alice.cellId,
+          binding,
+          podUid,
+          registrationId,
+          replyKey.publicKey.export({ type: "spki", format: "der" }),
+        ]
+      );
+    await registerServing();
     const { import_id: id } = await create(alice);
     await pool.query(
       "UPDATE exomem_cloud_imports SET observed_state = 'key_ready' WHERE import_id = $1",
@@ -713,9 +726,19 @@ describe("Cloud import API PostgreSQL boundary", { skip: !databaseUrl }, () => {
       [id]
     );
 
-    const obsolete = await call(alice, "status", undefined, id, undefined, async () =>
-      Response.json({ import_id: id, recipient, storage_binding_id: randomUUID() })
-    );
+    const obsolete = await call(alice, "status", undefined, id, undefined, async () => {
+      const oldPublish = await pool.query(
+        "UPDATE exomem_cloud_imports SET verified_recipient = $2 WHERE import_id = $1",
+        [id, recipient]
+      );
+      assert.equal(oldPublish.rowCount, 0);
+      return Response.json({
+        import_id: id,
+        recipient,
+        storage_binding_id: randomUUID(),
+        registration_id: registrationId,
+      });
+    });
     assert.equal((await obsolete.json()).import.recipient, null);
     await pool.query(
       "UPDATE exomem_cloud_imports SET recipient_lookup_until = now() WHERE import_id = $1",
@@ -736,10 +759,34 @@ describe("Cloud import API PostgreSQL boundary", { skip: !databaseUrl }, () => {
       };
       setTimeout(() => void release(), remaining + 60);
       await new Promise((resolve) => setTimeout(resolve, remaining - 65));
-      return Response.json({ import_id: id, recipient, storage_binding_id: binding });
+      return Response.json({
+        import_id: id,
+        recipient,
+        storage_binding_id: binding,
+        registration_id: registrationId,
+      });
     });
     assert.equal(late.status, 200);
     assert.equal((await late.json()).import.recipient, null);
+    await pool.query(
+      "UPDATE exomem_cloud_imports SET recipient_lookup_until = now() WHERE import_id = $1",
+      [id]
+    );
+
+    const rotated = await call(alice, "status", undefined, id, undefined, async () => {
+      const staleRegistration = registrationId;
+      podUid = randomUUID();
+      registrationId = randomUUID();
+      replyKey = generateKeyPairSync("ed25519");
+      await registerServing();
+      return Response.json({
+        import_id: id,
+        recipient,
+        storage_binding_id: binding,
+        registration_id: staleRegistration,
+      });
+    });
+    assert.equal((await rotated.json()).import.recipient, null);
     await pool.query(
       "UPDATE exomem_cloud_imports SET recipient_lookup_until = now() WHERE import_id = $1",
       [id]
@@ -780,9 +827,24 @@ describe("Cloud import API PostgreSQL boundary", { skip: !databaseUrl }, () => {
         config: gatewayConfig,
         takeRateLimit: async () => true,
         upstream: testUpstream(),
-        fetchCell: async (target) => {
+        fetchCell: async (target, options) => {
           assert.equal(String(target), `http://192.0.2.30:8765/import-recipient?import_id=${id}`);
-          return Response.json({ import_id: id, recipient });
+          const proof = decodeJwt(new Headers(options?.headers).get("x-exomem-cloud-origin")!);
+          const signed_recipient = await new SignJWT({
+            import_id: id,
+            recipient,
+            cell_id: alice.cellId,
+            serving_pod_uid: podUid,
+            storage_binding_id: binding,
+            registration_id: registrationId,
+            challenge: proof.jti,
+          })
+            .setProtectedHeader({ alg: "EdDSA", typ: "JWT" })
+            .setAudience("exomem-import-recipient-response")
+            .setIssuedAt()
+            .setExpirationTime("10 seconds")
+            .sign(replyKey.privateKey);
+          return Response.json({ signed_recipient });
         },
       });
     });
@@ -791,11 +853,19 @@ describe("Cloud import API PostgreSQL boundary", { skip: !databaseUrl }, () => {
     assert.deepEqual(
       (
         await pool.query(
-          "SELECT recipient, verified_recipient FROM exomem_cloud_imports WHERE import_id = $1",
+          "SELECT recipient, verified_recipient, verified_recipient_registration_id FROM exomem_cloud_imports WHERE import_id = $1",
           [id]
         )
       ).rows[0],
-      { recipient: null, verified_recipient: recipient }
+      {
+        recipient: null,
+        verified_recipient: recipient,
+        verified_recipient_registration_id: registrationId,
+      }
+    );
+    await pool.query(
+      "UPDATE exomem_cloud_cells SET import_serving_reply_until = now() WHERE cell_id = $1",
+      [alice.cellId]
     );
     const report = { ciphertext_sha256: "a".repeat(64), ciphertext_bytes: 256 };
     assert.equal((await call(alice, "prepare-upload", report, id)).status, 200);
@@ -820,7 +890,8 @@ describe("Cloud import API PostgreSQL boundary", { skip: !databaseUrl }, () => {
       recipient,
     });
     await pool.query(
-      `UPDATE exomem_cloud_cells SET import_storage_binding_id = $2, import_serving_pod_uid = $3
+      `UPDATE exomem_cloud_cells SET import_storage_binding_id = $2, import_serving_pod_uid = $3,
+          import_serving_registration_id = NULL, import_serving_reply_key = NULL, import_serving_reply_until = NULL
           WHERE cell_id = $1`,
       [alice.cellId, randomUUID(), randomUUID()]
     );

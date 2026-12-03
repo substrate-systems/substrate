@@ -3,7 +3,7 @@ import { createHash, createHmac, generateKeyPairSync, verify } from "node:crypto
 import { once } from "node:events";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { beforeEach, describe, it, mock } from "node:test";
-import { jwtVerify } from "jose";
+import { decodeJwt, jwtVerify, SignJWT } from "jose";
 import { deriveCloudCellBearer } from "../../lib/exomem-hosted/cloud-cell-bearer";
 import {
   loadExomemCloudConfig,
@@ -65,8 +65,10 @@ describe("Cloud import recipient at the gateway", () => {
   const importId = "1d4f6a2e-5b3c-4e7d-8f9a-0b1c2d3e4f5a";
   const bindingId = "0c74ffda-8a33-40f5-897f-45ad7df4a017";
   const podUid = "99d7c14b-abae-46ae-b10f-6efdb748c63e";
+  const registrationId = "10c8c0ce-ff0b-4592-acb9-7dd228455387";
   const recipient = "age1lvyvwawkr0mcnnnncaghunadrqkmuf9e6507x9y920xxpp866cnql7dp2z";
   const { privateKey, publicKey } = generateKeyPairSync("ed25519");
+  const serving = generateKeyPairSync("ed25519");
   const url = `https://gateway.example.test/import-recipient?import_id=${importId}`;
   const authorization = `Bearer ${"a".repeat(43)}`;
   const dependencies = {
@@ -83,8 +85,28 @@ describe("Cloud import recipient at the gateway", () => {
       binding_id: bindingId,
       pod_uid: podUid,
       pod_ip: "192.0.2.30",
+      registration_id: registrationId,
+      reply_key: serving.publicKey.export({ type: "spki", format: "der" }),
     }),
   } satisfies CloudGatewayDependencies;
+
+  async function signedResponse(proof: string) {
+    const signed_recipient = await new SignJWT({
+      import_id: importId,
+      recipient,
+      cell_id: TEST_CELL_ID,
+      storage_binding_id: bindingId,
+      serving_pod_uid: podUid,
+      registration_id: registrationId,
+      challenge: decodeJwt(proof).jti,
+    })
+      .setProtectedHeader({ alg: "EdDSA", typ: "JWT" })
+      .setAudience("exomem-import-recipient-response")
+      .setIssuedAt()
+      .setExpirationTime("10 seconds")
+      .sign(serving.privateKey);
+    return Response.json({ signed_recipient });
+  }
 
   it("uses the authenticated cell and signs the exact import ID without passing the owner bearer", async () => {
     const request = new Request(url, { headers: { authorization } });
@@ -105,15 +127,19 @@ describe("Cloud import recipient at the gateway", () => {
         assert.equal(proof.payload.cell_id, TEST_CELL_ID);
         assert.equal(proof.payload.purpose, "import-recipient");
         assert.equal(proof.payload.serving_pod_uid, podUid);
+        assert.equal(proof.payload.storage_binding_id, bindingId);
+        assert.equal(proof.payload.registration_id, registrationId);
         assert.equal(
           proof.payload.target_sha256,
           createHash("sha256").update(importId).digest("hex")
         );
-        return Response.json({ import_id: importId, recipient });
+        return signedResponse(headers.get("x-exomem-cloud-origin")!);
       },
     });
     assert.equal(response.status, 200);
-    assert.deepEqual(await response.json(), { import_id: importId, recipient, storage_binding_id: bindingId });
+    assert.deepEqual(await response.json(), {
+      import_id: importId, recipient, storage_binding_id: bindingId, registration_id: registrationId,
+    });
     assert.match(response.headers.get("cache-control")!, /no-store/);
   });
 
@@ -161,19 +187,39 @@ describe("Cloud import recipient at the gateway", () => {
     assert.equal(response.status, 503);
   });
 
-  it("refuses a recipient response for a different import", async () => {
+  it("refuses an unsigned recipient response from the serving address", async () => {
     const response = await handleCloudImportRecipientRequest(
       new Request(url, { headers: { authorization } }),
       {
         ...dependencies,
         fetchCell: async () =>
           Response.json({
-            import_id: "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
+            import_id: importId,
             recipient,
           }),
       }
     );
     assert.equal(response.status, 502);
+  });
+
+  it("refuses a signed reply returned for an earlier lookup", async () => {
+    const request = () => new Request(url, { headers: { authorization } });
+    let reply: Response | undefined;
+    const first = await handleCloudImportRecipientRequest(request(), {
+      ...dependencies,
+      fetchCell: async (_target, options) => {
+        const proof = new Headers(options?.headers).get("x-exomem-cloud-origin")!;
+        reply = await signedResponse(proof);
+        return reply.clone();
+      },
+    });
+    assert.equal(first.status, 200);
+    assert.ok(reply);
+    const later = await handleCloudImportRecipientRequest(request(), {
+      ...dependencies,
+      fetchCell: async () => reply!,
+    });
+    assert.equal(later.status, 502);
   });
 
   it("reports a waiting key only when the cell reports that outcome", async () => {

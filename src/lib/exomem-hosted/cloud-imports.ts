@@ -280,7 +280,9 @@ async function publishVerifiedRecipient(
     const published = await budget.run(
       () => executeExomemSql`
       UPDATE exomem_cloud_imports AS request
-      SET verified_recipient = ${receipt.recipient}, recipient_lookup_until = NULL
+      SET verified_recipient = ${receipt.recipient},
+          verified_recipient_registration_id = ${receipt.registration_id}::uuid,
+          recipient_lookup_until = NULL
       FROM exomem_cloud_cells AS cell, exomem_tenants AS tenant
       WHERE request.import_id = ${row.import_id}::uuid AND request.cell_id = ${principal.cellId}
         AND request.import_storage_binding_id = ${receipt.storage_binding_id}::uuid

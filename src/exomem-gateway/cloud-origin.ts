@@ -7,6 +7,7 @@ import { createHash, createPublicKey, type KeyObject } from "node:crypto";
 import { isIP } from "node:net";
 import { decodeJwt, jwtVerify, type JWTPayload } from "jose";
 import { z } from "zod";
+import { cloudImportRecipientBinding } from "../lib/exomem/cloud-import-contract";
 import type { ExomemCloudConfig } from "../lib/exomem-hosted/cloud-config";
 import { signCloudJwt } from "../lib/exomem-hosted/cloud-jwt";
 import type { ActiveCloudOAuthLogin } from "../lib/exomem-hosted/cloud-oauth";
@@ -14,6 +15,8 @@ import type { ActiveCloudOAuthLogin } from "../lib/exomem-hosted/cloud-oauth";
 // Version 1 of the protocol; the Exomem cell verifies the same names and formats.
 const CLOUD_ORIGIN_AUDIENCE = "exomem-cloud-origin";
 const CLOUD_UPLOAD_ROUTE_AUDIENCE = "exomem-cloud-upload-route";
+const IMPORT_RECIPIENT_REPLY_AUDIENCE = "exomem-import-recipient-response";
+const IMPORT_RECIPIENT_REPLY_LIFETIME_SECONDS = 10;
 export const CLOUD_ORIGIN_HEADER = "x-exomem-cloud-origin";
 export const CLOUD_UPLOAD_ROUTE_HEADER = "x-exomem-cloud-upload-route";
 export const CLOUD_UPLOAD_TICKET_HEADER = "x-exomem-cloud-upload-ticket";
@@ -53,6 +56,15 @@ const routeSchema = z.strictObject({
   exp: z.number().int(),
   jti: z.uuid(),
 });
+const importRecipientReplySchema = cloudImportRecipientBinding.extend({
+  aud: z.literal(IMPORT_RECIPIENT_REPLY_AUDIENCE),
+  iat: z.int(),
+  exp: z.int(),
+  cell_id: originFields.cell_id,
+  serving_pod_uid: z.uuid(),
+  challenge: z.uuid(),
+});
+const importRecipientReplyToken = z.strictObject({ signed_recipient: z.string().min(1) });
 
 export type CloudOAuthOrigin = z.infer<typeof originSchema>;
 export type CloudUploadRoute = z.infer<typeof routeSchema>;
@@ -156,7 +168,13 @@ export function signCloudOriginProof(
     | { purpose: "mcp" }
     | { purpose: "upload"; ticket: string }
     | { purpose: "download"; path: string }
-    | { purpose: "import-recipient"; importId: string; servingPodUid: string },
+    | {
+        purpose: "import-recipient";
+        importId: string;
+        servingPodUid: string;
+        storageBindingId: string;
+        registrationId: string;
+      },
   now = nowSeconds()
 ): Promise<string> {
   let payload: JWTPayload;
@@ -171,12 +189,60 @@ export function signCloudOriginProof(
     payload = {
       purpose: purpose.purpose,
       target_sha256: createHash("sha256").update(target, "utf8").digest("hex"),
-      ...(purpose.purpose === "import-recipient" ? { serving_pod_uid: purpose.servingPodUid } : {}),
+      ...(purpose.purpose === "import-recipient"
+        ? {
+            serving_pod_uid: purpose.servingPodUid,
+            storage_binding_id: purpose.storageBindingId,
+            registration_id: purpose.registrationId,
+          }
+        : {}),
     };
   } else {
     payload = { purpose: "mcp" };
   }
   return sign(payload, key, CLOUD_ORIGIN_AUDIENCE, login, ORIGIN_PROOF_TTL_SECONDS, now);
+}
+
+export async function verifyImportRecipientReply(
+  body: unknown,
+  replyKey: Buffer,
+  proof: string,
+  expected: {
+    cellId: string;
+    importId: string;
+    podUid: string;
+    storageBindingId: string;
+    registrationId: string;
+  }
+) {
+  const { signed_recipient } = importRecipientReplyToken.parse(body);
+  const key = createPublicKey({ key: replyKey, format: "der", type: "spki" });
+  const verified = await jwtVerify(signed_recipient, key, {
+    typ: "JWT",
+    algorithms: ["EdDSA"],
+    audience: IMPORT_RECIPIENT_REPLY_AUDIENCE,
+    maxTokenAge: IMPORT_RECIPIENT_REPLY_LIFETIME_SECONDS,
+  });
+  const reply = importRecipientReplySchema.parse(verified.payload);
+  const lifetime = reply.exp - reply.iat;
+  if (
+    lifetime <= 0 ||
+    lifetime > IMPORT_RECIPIENT_REPLY_LIFETIME_SECONDS ||
+    reply.cell_id !== expected.cellId ||
+    reply.import_id !== expected.importId ||
+    reply.serving_pod_uid !== expected.podUid ||
+    reply.storage_binding_id !== expected.storageBindingId ||
+    reply.registration_id !== expected.registrationId ||
+    reply.challenge !== decodeJwt(proof).jti
+  ) {
+    return null;
+  }
+  return {
+    import_id: reply.import_id,
+    recipient: reply.recipient,
+    storage_binding_id: reply.storage_binding_id,
+    registration_id: reply.registration_id,
+  };
 }
 
 export async function verifyCloudUploadRoute(

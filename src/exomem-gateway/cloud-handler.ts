@@ -28,6 +28,7 @@ import {
   signCloudOriginProof,
   signCloudUploadRoute,
   verifyCloudUploadRoute,
+  verifyImportRecipientReply,
   type CloudUploadRoute,
 } from "./cloud-origin";
 import { answerCloudTransferCall, parseCloudTransferCall } from "./cloud-transfer-tools";
@@ -43,7 +44,6 @@ import { hasForbiddenGatewayHeaders } from "./forbidden-headers";
 import {
   CLOUD_IMPORT_RECIPIENT_PATH,
   cloudImportRecipientId,
-  cloudImportRecipientReply,
 } from "../lib/exomem/cloud-import-contract";
 import { readBoundedJsonRequest } from "../lib/exomem-hosted/bounded-json";
 import { createExomemWaitBudget, executeExomemSql } from "../lib/exomem-hosted/db";
@@ -84,7 +84,7 @@ import { controlPlaneKeyFromEnv, digestSecret } from "../lib/exomem-hosted/secur
 
 const CACHE_HEADERS = { "cache-control": "private, no-store" };
 const IMPORT_RECIPIENT_TIMEOUT_MS = 3_000;
-const IMPORT_RECIPIENT_MAX_BYTES = 512;
+const IMPORT_RECIPIENT_MAX_BYTES = 1024;
 const FORWARDED_REQUEST_HEADERS = [
   "content-type",
   "accept",
@@ -1083,17 +1083,24 @@ export async function handleCloudDownloadRequest(
 async function findImportServingTarget(access: ActiveCloudOAuthLogin, importId: string) {
   const { rows } = await executeExomemSql`
     SELECT cell.import_storage_binding_id AS binding_id, cell.import_serving_pod_uid AS pod_uid,
-           host(cell.import_serving_pod_ip) AS pod_ip
+           host(cell.import_serving_pod_ip) AS pod_ip, cell.import_serving_registration_id AS registration_id,
+           cell.import_serving_reply_key AS reply_key
     FROM exomem_cloud_cells AS cell
     JOIN exomem_cloud_imports AS request
       ON request.cell_id = cell.cell_id AND request.import_storage_binding_id = cell.import_storage_binding_id
     WHERE cell.cell_id = ${access.cellId} AND cell.tenant_id = ${access.tenantId}::uuid
-      AND cell.desired_state = 'running' AND cell.import_serving_pod_uid IS NOT NULL
+      AND cell.desired_state = 'running' AND cell.import_serving_reply_until > clock_timestamp()
       AND request.import_id = ${importId}::uuid AND request.requested_state = 'requested'
       AND request.observed_state = 'key_ready'
       AND request.recipient_lookup_until > statement_timestamp()
   `;
-  return rows[0] as { binding_id: string; pod_uid: string; pod_ip: string } | undefined;
+  return rows[0] as {
+    binding_id: string;
+    pod_uid: string;
+    pod_ip: string;
+    registration_id: string;
+    reply_key: Buffer;
+  } | undefined;
 }
 
 export async function handleCloudImportRecipientRequest(
@@ -1149,6 +1156,8 @@ export async function handleCloudImportRecipientRequest(
       purpose: "import-recipient",
       importId: parsed.data,
       servingPodUid: target.pod_uid,
+      storageBindingId: target.binding_id,
+      registrationId: target.registration_id,
     }));
     const response = await budget.run(() => fetchCell(url, {
       method: "GET",
@@ -1164,10 +1173,14 @@ export async function handleCloudImportRecipientRequest(
         ? errorResponse(404, "IMPORT_KEY_NOT_READY")
         : errorResponse(502, "CELL_ANSWER_INVALID");
     }
-    const read = cloudImportRecipientReply.safeParse(body);
-    if (!read.success || read.data.import_id !== parsed.data)
-      return errorResponse(502, "CELL_ANSWER_INVALID");
-    return Response.json({ ...read.data, storage_binding_id: target.binding_id }, { headers: CACHE_HEADERS });
+    const reply = await budget.run(() => verifyImportRecipientReply(body, target.reply_key, proof, {
+      cellId: access.cellId,
+      importId: parsed.data,
+      podUid: target.pod_uid,
+      storageBindingId: target.binding_id,
+      registrationId: target.registration_id,
+    }));
+    return reply ? Response.json(reply, { headers: CACHE_HEADERS }) : errorResponse(502, "CELL_ANSWER_INVALID");
   } catch {
     if (signal.aborted || budget.timedOut) return errorResponse(503, "CELL_NOT_READY");
     return errorResponse(502, "CELL_ANSWER_INVALID");
