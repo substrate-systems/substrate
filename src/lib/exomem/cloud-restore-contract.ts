@@ -42,7 +42,7 @@ export const cloudRestoreIntent = z.strictObject({
   preview_expires_at: z.iso.datetime(),
   confirmed_at: z.iso.datetime().nullable(),
   provenance: z.literal("operator_attested"),
-  execution: z.literal("awaiting_verification"),
+  execution: z.enum(["awaiting_verification", "expired"]),
 });
 
 export type CloudRestoreIntent = z.infer<typeof cloudRestoreIntent>;

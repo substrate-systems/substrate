@@ -83,7 +83,8 @@ BEGIN
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'substrate_app') THEN
       REVOKE ALL ON exomem_cloud_restore_requests FROM substrate_app;
       GRANT SELECT, INSERT ON exomem_cloud_restore_requests TO substrate_app;
-      GRANT UPDATE (confirmed_at) ON exomem_cloud_restore_requests TO substrate_app;
+      GRANT UPDATE (confirmed_at, retired_at) ON exomem_cloud_restore_requests TO substrate_app;
+      GRANT EXECUTE ON FUNCTION exomem_prune_restore_previews() TO substrate_app;
     END IF;
   END IF;
 

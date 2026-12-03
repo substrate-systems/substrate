@@ -53,6 +53,9 @@ before(() => {
       },
     },
   });
+  mock.module("@/lib/exomem-hosted/cloud-restore-requests", {
+    namedExports: { pruneExpiredRestorePreviews: async () => 1 },
+  });
   mock.module("@/lib/exomem-hosted/cloud-deletion-finish", {
     namedExports: {
       runBoundedCloudDeletionFinish: async () => {
@@ -220,6 +223,7 @@ describe("GET /api/cron/exomem-reconcile", () => {
         deletionsFailed: 1,
         waitlistPromotion: { status: "ran", promoted: 2, settled: 1 },
         selfServePruned: { waitlistEntries: 3, startLinks: 4 },
+        restorePreviewsPruned: 1,
       },
       oauth: { disabledCimd: 2, retiredAutoRegistered: 1, retiredGeneric: 3 },
       receiptContacts: {

@@ -82,6 +82,11 @@ export default function RestoreClient() {
       ) {
         lock();
         setMessage("Read the backup and destination again, then load a new preview.");
+      } else if (
+        error instanceof OperatorRequestError &&
+        error.code === "RESTORE_REQUEST_PENDING"
+      ) {
+        setMessage("A restore request is already active for this cell.");
       } else {
         setMessage("The restore request could not be saved. Try again.");
       }
@@ -122,7 +127,9 @@ export default function RestoreClient() {
         {intent ? (
           <>
             <RestoreDetails intent={intent} />
-            {intent.confirmed_at ? (
+            {intent.execution === "expired" ? (
+              <p role="status">This request has expired. Lock the page and load a new preview.</p>
+            ) : intent.confirmed_at ? (
               <p role="status">
                 Request confirmed. The platform still needs to verify the mounted storage.
               </p>
@@ -130,6 +137,9 @@ export default function RestoreClient() {
               <div>
                 <p className={home.rowBody}>
                   A restore replaces the cell&apos;s contents with the selected snapshot.
+                </p>
+                <p className={home.rowBody}>
+                  Confirm before {new Date(intent.preview_expires_at).toLocaleTimeString()}.
                 </p>
                 <Button
                   type="button"

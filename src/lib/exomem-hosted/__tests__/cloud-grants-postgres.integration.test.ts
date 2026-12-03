@@ -1783,6 +1783,21 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
       const replay = await submit(confirm);
       assert.deepEqual((await replay.json()).restore, restore);
 
+      const conflict = await submit({ action: "preview", cell_id: cell, source, destination });
+      assert.equal(conflict.status, 409);
+      assert.equal((await conflict.json()).error.code, "RESTORE_REQUEST_PENDING");
+      const elapsed = await ownerPool!.query<{ confirmed_at: Date; preview_expires_at: Date }>(
+        `UPDATE exomem_cloud_restore_requests
+         SET confirmed_at = now() - interval '3 minutes', preview_expires_at = now() - interval '1 second'
+         WHERE id = $1 RETURNING confirmed_at, preview_expires_at`,
+        [preview.id]
+      );
+      const expiredReplay = await submit(confirm);
+      const { restore: retired } = await expiredReplay.json();
+      assert.equal(retired.execution, "expired");
+      assert.equal(retired.confirmed_at, elapsed.rows[0]!.confirmed_at.toISOString());
+      assert.equal(retired.preview_expires_at, elapsed.rows[0]!.preview_expires_at.toISOString());
+
       const next = await submit({ action: "preview", cell_id: cell, source, destination });
       const { restore: expired } = await next.json();
       await ownerPool!.query(
@@ -1798,6 +1813,15 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
         [cell]
       );
       assert.equal((await submit({ action: "confirm", id: staleTarget.id })).status, 409);
+
+      await assert.rejects(cellctlPool!.query("SELECT exomem_prune_restore_previews()"), { code: "42501" });
+      const pruned = await appPool!.query<{ pruned: number }>("SELECT exomem_prune_restore_previews() AS pruned");
+      assert.equal(pruned.rows[0]!.pruned, 1);
+      const remaining = await appPool!.query<{ id: string }>(
+        "SELECT id FROM exomem_cloud_restore_requests WHERE cell_id = $1 ORDER BY id",
+        [cell]
+      );
+      assert.deepEqual(remaining.rows.map((row) => row.id), [preview.id, staleTarget.id].sort());
     } finally {
       __setExomemSqlForTests(null);
       __setExomemTransactionForTests(null);
