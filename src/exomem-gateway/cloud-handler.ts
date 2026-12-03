@@ -1081,10 +1081,7 @@ export async function handleCloudDownloadRequest(
 }
 
 async function findImportServingTarget(access: ActiveCloudOAuthLogin, importId: string) {
-  const budget = createExomemWaitBudget({
-    lockTimeoutMs: 200, statementTimeoutMs: 300, signal: AbortSignal.timeout(500),
-  });
-  const { rows } = await budget.run(() => executeExomemSql`
+  const { rows } = await executeExomemSql`
     SELECT cell.import_storage_binding_id AS binding_id, cell.import_serving_pod_uid AS pod_uid,
            host(cell.import_serving_pod_ip) AS pod_ip
     FROM exomem_cloud_cells AS cell
@@ -1095,7 +1092,7 @@ async function findImportServingTarget(access: ActiveCloudOAuthLogin, importId: 
       AND request.import_id = ${importId}::uuid AND request.requested_state = 'requested'
       AND request.observed_state = 'key_ready'
       AND request.recipient_lookup_until > statement_timestamp()
-  `);
+  `;
   return rows[0] as { binding_id: string; pod_uid: string; pod_ip: string } | undefined;
 }
 
@@ -1109,29 +1106,37 @@ export async function handleCloudImportRecipientRequest(
   if (hasForbiddenGatewayHeaders(request.headers)) {
     return errorResponse(400, "HOSTED_SELECTOR_REJECTED");
   }
-  const admitted = await authenticateCloudBearer(request, dependencies, config, {
-    serviceCredentials: false,
-  });
-  if ("response" in admitted) return admitted.response;
-  const { access } = admitted;
-  const ids = new URL(request.url).searchParams.getAll("import_id");
-  const parsed = cloudImportRecipientId.safeParse(ids.length === 1 ? ids[0] : undefined);
-  if (!parsed.success) return errorResponse(400, "IMPORT_REQUEST_INVALID");
-  if (access.cellDesiredState !== "running") return errorResponse(503, "CELL_NOT_READY");
-
-  const identity = access.tenantId;
-  const takeRateLimit = dependencies.takeRateLimit ?? takeExomemRateLimit;
-  if (!(await takeRateLimit(EXOMEM_RATE_LIMITS.mcpIdentity, identity))) {
-    return errorResponse(429, "RATE_LIMITED");
-  }
-  const release = acquireCloudConcurrency(identity);
-  if (!release) return errorResponse(429, "RATE_LIMITED");
   const stop = new AbortController();
+  const deadline = performance.now() + IMPORT_RECIPIENT_TIMEOUT_MS;
+  const signal = AbortSignal.any([
+    request.signal,
+    stop.signal,
+    AbortSignal.timeout(IMPORT_RECIPIENT_TIMEOUT_MS),
+  ]);
+  const budget = createExomemWaitBudget({
+    lockTimeoutMs: 200, statementTimeoutMs: 300, signal, deadline,
+  });
+  let release: (() => void) | null = null;
   try {
-    const target = await (dependencies.findImportServingTarget ?? findImportServingTarget)(
-      access,
-      parsed.data
-    );
+    const admitted = await budget.run(() => authenticateCloudBearer(request, dependencies, config, {
+      serviceCredentials: false,
+    }));
+    if ("response" in admitted) return admitted.response;
+    const { access } = admitted;
+    const ids = new URL(request.url).searchParams.getAll("import_id");
+    const parsed = cloudImportRecipientId.safeParse(ids.length === 1 ? ids[0] : undefined);
+    if (!parsed.success) return errorResponse(400, "IMPORT_REQUEST_INVALID");
+    if (access.cellDesiredState !== "running") return errorResponse(503, "CELL_NOT_READY");
+
+    const identity = access.tenantId;
+    const takeRateLimit = dependencies.takeRateLimit ?? takeExomemRateLimit;
+    if (!(await budget.run(() => takeRateLimit(EXOMEM_RATE_LIMITS.mcpIdentity, identity)))) {
+      return errorResponse(429, "RATE_LIMITED");
+    }
+    release = acquireCloudConcurrency(identity);
+    if (!release) return errorResponse(429, "RATE_LIMITED");
+    const findTarget = dependencies.findImportServingTarget ?? findImportServingTarget;
+    const target = await budget.run(() => findTarget(access, parsed.data));
     if (!target) return errorResponse(503, "CELL_NOT_READY");
     const address = isIP(target.pod_ip);
     if (!address) return errorResponse(503, "CELL_NOT_READY");
@@ -1140,25 +1145,20 @@ export async function handleCloudImportRecipientRequest(
     const cell = dependencies.cellOrigin?.(access.cellId) ?? `http://${host}:${CELL_PORT}`;
     const url = new URL(CLOUD_IMPORT_RECIPIENT_PATH, cell);
     url.searchParams.set("import_id", parsed.data);
-    const response = await fetchCell(url, {
+    const proof = await budget.run(() => signCloudOriginProof(access, key, {
+      purpose: "import-recipient",
+      importId: parsed.data,
+      servingPodUid: target.pod_uid,
+    }));
+    const response = await budget.run(() => fetchCell(url, {
       method: "GET",
-      headers: {
-        [CLOUD_ORIGIN_HEADER]: await signCloudOriginProof(access, key, {
-          purpose: "import-recipient",
-          importId: parsed.data,
-          servingPodUid: target.pod_uid,
-        }),
-      },
+      headers: { [CLOUD_ORIGIN_HEADER]: proof },
       redirect: "manual",
-      signal: AbortSignal.any([
-        request.signal,
-        stop.signal,
-        AbortSignal.timeout(IMPORT_RECIPIENT_TIMEOUT_MS),
-      ]),
+      signal,
       dispatcher: (dependencies.upstream ?? gatewayCloudUpstream()).dispatcher,
-    } as RequestInit);
+    } as RequestInit));
     if (!response.ok && response.status !== 404) return errorResponse(502, "CELL_ANSWER_INVALID");
-    const body = await readBoundedJsonRequest(response, IMPORT_RECIPIENT_MAX_BYTES);
+    const body = await budget.run(() => readBoundedJsonRequest(response, IMPORT_RECIPIENT_MAX_BYTES));
     if (response.status === 404) {
       return body && typeof body === "object" && "code" in body && body.code === "IMPORT_KEY_NOT_READY"
         ? errorResponse(404, "IMPORT_KEY_NOT_READY")
@@ -1169,10 +1169,11 @@ export async function handleCloudImportRecipientRequest(
       return errorResponse(502, "CELL_ANSWER_INVALID");
     return Response.json({ ...read.data, storage_binding_id: target.binding_id }, { headers: CACHE_HEADERS });
   } catch {
+    if (signal.aborted || budget.timedOut) return errorResponse(503, "CELL_NOT_READY");
     return errorResponse(502, "CELL_ANSWER_INVALID");
   } finally {
     stop.abort();
-    release();
+    release?.();
   }
 }
 

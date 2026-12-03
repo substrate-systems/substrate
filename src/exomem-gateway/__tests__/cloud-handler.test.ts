@@ -125,6 +125,32 @@ describe("Cloud import recipient at the gateway", () => {
     assert.equal(response.status, 401);
   });
 
+  it("returns promptly when the client disconnects during OAuth lookup", async () => {
+    const stop = new AbortController();
+    const started = Promise.withResolvers<void>();
+    const pending = Promise.withResolvers<null>();
+    const response = handleCloudImportRecipientRequest(
+      new Request(url, { headers: { authorization }, signal: stop.signal }),
+      {
+        ...dependencies,
+        findAccessToken: () => {
+          started.resolve();
+          return pending.promise;
+        },
+        fetchCell: async () => assert.fail("a cancelled lookup cannot reach the serving Pod"),
+      }
+    );
+    const releaseLookup = setTimeout(() => pending.resolve(null), 500);
+    try {
+      await started.promise;
+      stop.abort();
+      assert.equal((await response).status, 503);
+    } finally {
+      clearTimeout(releaseLookup);
+      pending.resolve(null);
+    }
+  });
+
   it("does not use a cell service when there is no verified serving Pod", async () => {
     const request = new Request(url, { headers: { authorization } });
     const response = await handleCloudImportRecipientRequest(request, {
