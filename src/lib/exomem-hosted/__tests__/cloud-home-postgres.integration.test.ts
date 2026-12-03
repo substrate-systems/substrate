@@ -2295,7 +2295,21 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
       assert.deepEqual(after.custody.observation, observation);
       assert.equal(after.custody.content_keys_retired_at, "2026-10-20T03:00:00.000Z");
       assert.equal(after.custody.keys_expire_at, null);
+      assert.equal(after.custody.backup_expires_at, null);
       assert.equal(after.custody.retention_sources, null);
+    });
+
+    it("reports the backup expiry forecast before the backup bucket is confirmed empty", async () => {
+      const alice = await owner();
+      await pool.query(
+        "UPDATE exomem_cloud_cells SET desired_state='deleted', last_live_key_destroyed_at='2026-12-01T00:00:00Z', custody_observation=$2::jsonb WHERE cell_id=$1",
+        [alice.cellId, JSON.stringify({ backup_expires_at: "2027-01-03T00:00:00+00:00" })]
+      );
+
+      const { custody } = await getOwnerCloudHomeStatus(alice.tenantId);
+      assert.equal(custody.backup_expires_at, "2027-01-03T00:00:00.000Z");
+      assert.equal(custody.backup_absent_at, null);
+      assert.equal(custody.keys_expire_at, null);
     });
 
     it("reports a deleted cell's copies expired from the evidence cellctl recorded, not from the date alone", async () => {
