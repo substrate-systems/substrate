@@ -476,12 +476,8 @@ export function ImportFiling({
           </p>
           {filing.state === "parked" && <ParkedNext filing={filing} importId={importId} />}
           {/* Without the stage's size, there is no whole to measure progress against. */}
-          {progress?.total != null && progress.remaining !== null && (
-            <Meter
-              value={progress.total - progress.remaining}
-              total={progress.total}
-              label="Filed"
-            />
+          {progress?.total != null && (
+            <Meter value={progress.filed} total={progress.total} label="Filed" />
           )}
           <FilingCounts filing={filing} />
         </>

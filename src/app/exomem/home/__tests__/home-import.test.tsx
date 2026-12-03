@@ -203,7 +203,11 @@ async function home(options: {
   };
   const link = (label: string) =>
     [...dom.window.document.querySelectorAll("a")].find((element) => element.textContent === label);
-  return { browser, text, button, link, until, click, choose, type, leftOut, show };
+  const filedProgress = () =>
+    dom.window.document
+      .querySelector('[role="progressbar"][aria-label="Filed"]')
+      ?.getAttribute("aria-valuenow");
+  return { browser, text, button, link, until, click, choose, type, leftOut, show, filedProgress };
 }
 
 it("closing the dialog keeps the import running, and a pause shows how to resume", async () => {
@@ -409,6 +413,16 @@ const parked = (stop: string, needs: unknown[]) => ({
   stop: { code: stop, reason: "The cell's own words for agents." },
   needs,
   person: [{ need: "free_space", text: "The cell's own words for agents." }],
+});
+
+it("the Filed progress bar excludes duplicates and files left out", async () => {
+  const api = importApiDouble(await identityToRecipient(await generateIdentity()));
+  staged(api);
+  api.answerFiling(() => ({ state: "live", filing: working }));
+  const page = await home({ api });
+  await page.click("Add files…");
+  await page.until(() => page.filedProgress() !== undefined, "the Filed progress bar");
+  assert.equal(page.filedProgress(), "30");
 });
 
 // The filing panel branches on the cell's state; each case is one answer and what it must show.
