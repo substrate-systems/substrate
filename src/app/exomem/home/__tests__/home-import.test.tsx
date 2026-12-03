@@ -281,8 +281,6 @@ it("a labelled folder upload states the label and the device in the series file,
   await page.choose(folder("Workspace", 3), "Folder to add");
   await page.until(() => page.button("Encrypt and upload"), "the preflight");
   await page.type("Where is this from?", "Notion export");
-  // The label settles into the series file, and the preflight measures that archive again.
-  await act(() => new Promise((resolve) => setTimeout(resolve, 500)));
   await page.click("Encrypt and upload");
   await page.until(() => page.text().includes("Checking and staging your files."), "acceptance");
 
