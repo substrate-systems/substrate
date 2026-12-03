@@ -1900,6 +1900,14 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
         "UPDATE exomem_cloud_cells SET encrypted_exports_enrolled_at = now() WHERE cell_id = $1",
         [alice.cellId]
       );
+      const empty = await handleCloudExportsRequest(
+        bearerRequest(token, "GET", "/api/exomem/cloud/exports"),
+        { env }
+      );
+      const offered = cloudExportReply.parse(await empty.json()).export;
+      assert.equal(offered.state, "none");
+      assert.equal(offered.new_export_format, "age-v1");
+      assert.equal(offered.format, undefined);
       assert.equal((await start({ export_id: exportId })).status, 409);
       const unsigned = await handleCloudExportsRequest(
         bearerRequest(token, "POST", "/api/exomem/cloud/exports", payload),
@@ -1938,7 +1946,9 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
         bearerRequest(token, "GET", "/api/exomem/cloud/exports"),
         { env }
       );
-      assert.equal(((await json(view)).export as { state: string }).state, "packing");
+      const packing = cloudExportReply.parse(await view.json()).export;
+      assert.equal(packing.state, "packing");
+      assert.equal(packing.format, "age-v1");
       const path = `/api/exomem/cloud/exports/${exportId}/link`;
       const legacy = await handleCloudExportLinkRequest(
         bearerRequest(token, "POST", path),

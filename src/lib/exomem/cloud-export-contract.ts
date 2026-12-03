@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+export const CLOUD_ENCRYPTED_EXPORT_FORMAT = "age-v1";
+
 const count = z.number().int().nonnegative().safe();
 const timestamp = z.iso.datetime({ offset: true });
 
@@ -20,6 +22,8 @@ const cloudExport = z
     archive_sha256: z.string().optional(),
     error_code: z.string().optional(),
     pauses_assistants: z.boolean(),
+    format: z.literal(CLOUD_ENCRYPTED_EXPORT_FORMAT).optional(),
+    new_export_format: z.literal(CLOUD_ENCRYPTED_EXPORT_FORMAT).optional(),
   })
   .refine((view) => view.state === "none" || view.export_id !== undefined);
 

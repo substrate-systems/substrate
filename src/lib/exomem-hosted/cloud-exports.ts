@@ -20,6 +20,7 @@ import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { validate as validUuid } from "uuid";
 import { z } from "zod";
+import { CLOUD_ENCRYPTED_EXPORT_FORMAT } from "../exomem/cloud-export-contract";
 import { executeExomemSql, withExomemTransaction, type ExomemSql } from "./db";
 import { loadExomemCloudResource, type EnvironmentSource } from "./cloud-config";
 import { cloudBearerChallenge } from "./cloud-oauth";
@@ -39,7 +40,6 @@ const LINK_POLL_MS = 250;
 // controller sets.
 const LINK_LIFETIME_MS = 5 * 60 * 1000;
 const LINK_CLOCK_SKEW_MS = 60 * 1000;
-const PROTECTED_FORMAT = "age-v1";
 
 export type CloudExportRow = {
   export_id: string;
@@ -78,7 +78,11 @@ export type CloudExportDisplay =
  * cell that serves assistants. It keys on the desired state, because the
  * export hold itself moves the observed state to `stopping` and `stopped`.
  */
-export type CloudExportSummary = CloudExportDisplay & { pauses_assistants: boolean };
+export type CloudExportSummary = CloudExportDisplay & {
+  pauses_assistants: boolean;
+  format?: typeof CLOUD_ENCRYPTED_EXPORT_FORMAT;
+  new_export_format?: typeof CLOUD_ENCRYPTED_EXPORT_FORMAT;
+};
 
 export type CloudExportPrincipal = { userId: string; tenantId: string };
 
@@ -128,12 +132,16 @@ function cloudExportDisplay(row: CloudExportRow | null, now: Date): CloudExportD
 
 function cloudExportSummary(
   row: CloudExportRow | null,
-  desiredState: CellDesiredState | null,
+  cell: Pick<LiveCell, "desired_state" | "encrypted_exports_enrolled_at"> | null,
   now: Date
 ): CloudExportSummary {
   return {
     ...cloudExportDisplay(row, now),
-    pauses_assistants: desiredState === "running" || desiredState === "read_only",
+    pauses_assistants: cell?.desired_state === "running" || cell?.desired_state === "read_only",
+    ...(row?.recipient ? { format: CLOUD_ENCRYPTED_EXPORT_FORMAT } : {}),
+    ...(cell?.encrypted_exports_enrolled_at
+      ? { new_export_format: CLOUD_ENCRYPTED_EXPORT_FORMAT }
+      : {}),
   };
 }
 
@@ -193,7 +201,7 @@ export async function readCloudExport(
 ): Promise<CloudExportSummary> {
   const { rows } = await executeExomemSql`
     /* exomem-cloud:export-read */
-    SELECT cell.desired_state, newest.*
+    SELECT cell.desired_state, cell.encrypted_exports_enrolled_at, newest.*
     FROM exomem_cloud_cells AS cell
     JOIN exomem_tenants AS tenant ON tenant.id = cell.tenant_id
     LEFT JOIN LATERAL (
@@ -210,9 +218,11 @@ export async function readCloudExport(
       AND cell.desired_state <> 'deleted'
     LIMIT 1
   `;
-  const row = rows[0] as (CloudExportRow & { desired_state: CellDesiredState }) | undefined;
+  const row = rows[0] as
+    | (CloudExportRow & Pick<LiveCell, "desired_state" | "encrypted_exports_enrolled_at">)
+    | undefined;
   if (!row) return cloudExportSummary(null, null, now);
-  return cloudExportSummary(row.export_id ? row : null, row.desired_state, now);
+  return cloudExportSummary(row.export_id ? row : null, row, now);
 }
 
 /**
@@ -237,7 +247,7 @@ async function createCloudExport(
       const retried = await exportRow(tx, cell.cell_id, exportId);
       if (retried) {
         if (retried.recipient !== recipient) throw conflict();
-        return { export: cloudExportSummary(retried, cell.desired_state, now), created: false };
+        return { export: cloudExportSummary(retried, cell, now), created: false };
       }
       if (recipient && !cell.encrypted_exports_enrolled_at) throw encryptionUnavailable();
       if (!recipient && cell.encrypted_exports_enrolled_at) throw encryptionRequired();
@@ -306,7 +316,7 @@ async function createCloudExport(
         VALUES (${exportId}::uuid, ${cell.cell_id}, ${operationGrant}, ${recipient})
       `;
       const row = await exportRow(tx, cell.cell_id, exportId);
-      return { export: cloudExportSummary(row, cell.desired_state, now), created: true };
+      return { export: cloudExportSummary(row, cell, now), created: true };
     });
   } catch (error) {
     if (isUniqueViolation(error)) {
@@ -474,14 +484,16 @@ async function requestCloudExportLink(
 const CreateExportBody = z.union([
   z.strictObject({ export_id: z.uuid().optional() }),
   z.strictObject({
-    format: z.literal(PROTECTED_FORMAT),
+    format: z.literal(CLOUD_ENCRYPTED_EXPORT_FORMAT),
     export_id: z.uuid(),
     recipient: cloudExportRecipient,
     supersedes_export_id: z.uuid().optional(),
   }),
 ]);
 type CreateExportRequest = z.infer<typeof CreateExportBody>;
-const ExportLinkBody = z.strictObject({ format: z.literal(PROTECTED_FORMAT).optional() });
+const ExportLinkBody = z.strictObject({
+  format: z.literal(CLOUD_ENCRYPTED_EXPORT_FORMAT).optional(),
+});
 
 const EXPORT_HEADERS = {
   "cache-control": "private, no-store, max-age=0",
@@ -544,7 +556,7 @@ export async function handleCloudExportLinkRequest(
     const link = await requestCloudExportLink(
       owner,
       exportId.toLowerCase(),
-      body.data.format === PROTECTED_FORMAT,
+      body.data.format === CLOUD_ENCRYPTED_EXPORT_FORMAT,
       dependencies
     );
     return link.state === "issued"
