@@ -1339,10 +1339,31 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
       ),
       /permission denied/
     );
-    await assert.rejects(
-      gatewayPool!.query("SELECT import_id FROM exomem_cloud_imports"),
-      /permission denied/
+    const lookup = await gatewayPool!.query(
+      `SELECT cell.import_storage_binding_id, cell.import_serving_pod_uid, host(cell.import_serving_pod_ip),
+              request.requested_state, request.observed_state, request.recipient_lookup_until
+       FROM exomem_cloud_imports AS request
+       JOIN exomem_cloud_cells AS cell ON cell.cell_id = request.cell_id
+       WHERE request.import_id = $1 AND request.import_storage_binding_id = cell.import_storage_binding_id`,
+      [importId]
     );
+    assert.equal(lookup.rowCount, 0, "the legacy request has no verified binding");
+    for (const column of ["recipient", "verified_recipient", "part_urls", "operation_grant"]) {
+      const { rows } = await ownerPool!.query(
+        "SELECT has_column_privilege('exomem_gateway', 'exomem_cloud_imports', $1, 'SELECT') AS allowed",
+        [column]
+      );
+      assert.equal(rows[0].allowed, false, column);
+    }
+    for (const role of ["substrate_app", "exomem_cellctl", "exomem_gateway"]) {
+      for (const column of ["legacy_imports_fenced_at", "import_storage_binding_id", "import_serving_pod_uid", "import_serving_pod_ip"]) {
+        const { rows } = await ownerPool!.query(
+          "SELECT has_column_privilege($1, 'exomem_cloud_cells', $2, 'INSERT, UPDATE') AS allowed",
+          [role, column]
+        );
+        assert.equal(rows[0].allowed, false, `${role} ${column}`);
+      }
+    }
     await assert.rejects(
       gatewayPool!.query("UPDATE exomem_cloud_imports SET requested_state = 'cancelled'"),
       /permission denied/

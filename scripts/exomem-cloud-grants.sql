@@ -273,6 +273,14 @@ BEGIN
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'exomem_gateway')
      AND to_regclass('exomem_cloud_cells') IS NOT NULL THEN
     GRANT SELECT (cell_id, tenant_id, desired_state) ON exomem_cloud_cells TO exomem_gateway;
+    IF EXISTS (
+      SELECT 1 FROM information_schema.columns
+      WHERE table_schema = target_schema AND table_name = 'exomem_cloud_cells'
+        AND column_name = 'import_serving_pod_uid'
+    ) THEN
+      GRANT SELECT (import_storage_binding_id, import_serving_pod_uid, import_serving_pod_ip)
+        ON exomem_cloud_cells TO exomem_gateway;
+    END IF;
   END IF;
 
   -- C5 exists only after migration 0060. Revoke inherited table grants before
@@ -284,6 +292,14 @@ BEGIN
         EXECUTE format('REVOKE ALL ON exomem_cloud_imports FROM %I', cloud_role);
       END IF;
     END LOOP;
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'exomem_gateway') AND EXISTS (
+      SELECT 1 FROM information_schema.columns
+      WHERE table_schema = target_schema AND table_name = 'exomem_cloud_imports'
+        AND column_name = 'recipient_lookup_until'
+    ) THEN
+      GRANT SELECT (import_id, cell_id, import_storage_binding_id, requested_state, observed_state,
+        recipient_lookup_until) ON exomem_cloud_imports TO exomem_gateway;
+    END IF;
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'substrate_app') THEN
       GRANT SELECT ON exomem_cloud_imports TO substrate_app;
       GRANT INSERT (import_id, cell_id, kind, declared_bytes, declared_files, requested_state,
@@ -306,6 +322,15 @@ BEGIN
           AND column_name = 'operation_grant'
       ) THEN
         GRANT UPDATE (operation_grant) ON exomem_cloud_imports TO substrate_app;
+      END IF;
+      IF EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = target_schema AND table_name = 'exomem_cloud_imports'
+          AND column_name = 'verified_recipient'
+      ) THEN
+        GRANT INSERT (import_storage_binding_id) ON exomem_cloud_imports TO substrate_app;
+        GRANT UPDATE (verified_recipient, recipient_lookup_until)
+          ON exomem_cloud_imports TO substrate_app;
       END IF;
     END IF;
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'exomem_cellctl') THEN

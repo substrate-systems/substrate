@@ -6,6 +6,8 @@ import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { Pool, type PoolClient } from "pg";
 import { applyMigrations } from "../../../../scripts/migrate";
+import { handleCloudImportRecipientRequest } from "../../../exomem-gateway/cloud-handler";
+import { testUpstream } from "../../../exomem-gateway/__tests__/upstream-fixture";
 import { randomCloudCellId } from "../cloud-admission";
 import { __setExomemSqlForTests, __setExomemTransactionForTests, type ExomemSql } from "../db";
 import { digestSecret, generateExternalToken } from "../security";
@@ -92,7 +94,8 @@ async function call(
   action: "create" | "status" | "prepare-upload" | "complete" | "cancel" | "discard",
   body?: unknown,
   id?: string,
-  headers?: Record<string, string>
+  headers?: Record<string, string>,
+  fetchGateway?: typeof fetch
 ) {
   return handleCloudImportRequest(
     new Request(`https://app.example.test/api/exomem/cloud/imports${id ? `/${id}` : ""}`, {
@@ -104,7 +107,8 @@ async function call(
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     }),
     action,
-    id
+    id,
+    fetchGateway
   );
 }
 
@@ -231,6 +235,124 @@ describe("Cloud import API PostgreSQL boundary", { skip: !databaseUrl }, () => {
       400
     );
     assert.equal((await call(alice, "status", undefined, pending.import_id)).status, 200);
+  });
+
+  it("keeps a legacy API reader from releasing a pre-enrolment recipient", async () => {
+    const principal = await owner();
+    const existing = await create(principal);
+    await pool.query(
+      "UPDATE exomem_cloud_imports SET recipient = 'age1legacy', observed_state = 'done' WHERE import_id = $1",
+      [existing.import_id]
+    );
+    const binding = randomUUID();
+    await pool.query(
+      "UPDATE exomem_cloud_cells SET legacy_imports_fenced_at = now() WHERE cell_id = $1",
+      [principal.cellId]
+    );
+    await assert.rejects(
+      pool.query(
+        "UPDATE exomem_cloud_imports SET recipient = 'age1replacement' WHERE import_id = $1",
+        [existing.import_id]
+      ),
+      { code: "23514" }
+    );
+    await assert.rejects(
+      pool.query(
+        "UPDATE exomem_cloud_cells SET import_storage_binding_id = $2 WHERE cell_id = $1",
+        [principal.cellId, binding]
+      ),
+      { code: "23514" }
+    );
+    await pool.query("UPDATE exomem_cloud_imports SET recipient = NULL WHERE import_id = $1", [
+      existing.import_id,
+    ]);
+    await pool.query(
+      "UPDATE exomem_cloud_cells SET import_storage_binding_id = $2 WHERE cell_id = $1",
+      [principal.cellId, binding]
+    );
+    const oldReply = await call(principal, "status", undefined, existing.import_id);
+    assert.equal(oldReply.status, 200);
+    assert.equal((await oldReply.json()).import.recipient, null);
+    await assert.rejects(
+      pool.query(
+        "INSERT INTO exomem_cloud_imports (cell_id, kind, declared_bytes, declared_files) VALUES ($1, 'adopt', 1, 1)",
+        [principal.cellId]
+      ),
+      { code: "23514" }
+    );
+  });
+
+  it("keeps a protected import bound to the verified storage epoch", async () => {
+    const principal = await owner();
+    const binding = randomUUID();
+    await pool.query(
+      "UPDATE exomem_cloud_cells SET legacy_imports_fenced_at = now() WHERE cell_id = $1",
+      [principal.cellId]
+    );
+    await pool.query(
+      "UPDATE exomem_cloud_cells SET import_storage_binding_id = $2 WHERE cell_id = $1",
+      [principal.cellId, binding]
+    );
+    const protectedImport = await pool.query(
+      "INSERT INTO exomem_cloud_imports (cell_id, kind, declared_bytes, declared_files, import_storage_binding_id) " +
+        "VALUES ($1, 'adopt', 1, 1, $2) RETURNING import_id",
+      [principal.cellId, binding]
+    );
+    const importId = protectedImport.rows[0].import_id;
+    await assert.rejects(
+      pool.query(
+        "UPDATE exomem_cloud_imports SET recipient = 'age1controller' WHERE import_id = $1",
+        [importId]
+      ),
+      { code: "23514" }
+    );
+    await pool.query(
+      "UPDATE exomem_cloud_cells SET import_storage_binding_id = $2 WHERE cell_id = $1",
+      [principal.cellId, randomUUID()]
+    );
+    await assert.rejects(
+      pool.query(
+        "UPDATE exomem_cloud_imports SET upload_id = 'stale-upload' WHERE import_id = $1",
+        [importId]
+      ),
+      { code: "23514" }
+    );
+    await pool.query(
+      "UPDATE exomem_cloud_imports SET requested_state = 'cancelled' WHERE import_id = $1",
+      [importId]
+    );
+  });
+
+  it("does not wait on a cell lock while a legacy recipient write holds the import", async () => {
+    const current = await owner();
+    const unrelated = await owner();
+    const row = await create(current);
+    const otherRow = await create(unrelated);
+    const locked = await pool.connect();
+    try {
+      await locked.query("BEGIN");
+      await locked.query("SELECT 1 FROM exomem_cloud_cells WHERE cell_id = $1 FOR UPDATE", [
+        current.cellId,
+      ]);
+      await assert.rejects(
+        pool.query(
+          "UPDATE exomem_cloud_imports SET recipient = 'age1pending' WHERE import_id = $1",
+          [row.import_id]
+        ),
+        { code: "55P03" }
+      );
+      await pool.query(
+        "UPDATE exomem_cloud_imports SET recipient = 'age1unrelated' WHERE import_id = $1",
+        [otherRow.import_id]
+      );
+    } finally {
+      await locked.query("ROLLBACK");
+      locked.release();
+    }
+    await pool.query(
+      "UPDATE exomem_cloud_imports SET recipient = 'age1retried' WHERE import_id = $1",
+      [row.import_id]
+    );
   });
 
   it("freezes required storage at insertion, including an unpublished requirement", async () => {
@@ -480,6 +602,157 @@ describe("Cloud import API PostgreSQL boundary", { skip: !databaseUrl }, () => {
     );
     return rows[0].operation_grant;
   }
+
+  it("waits for the verified serving recipient and binds it into the protected import grant", async (t) => {
+    const grantKey = generateKeyPairSync("ed25519");
+    const savedKey = process.env.EXOMEM_CLOUD_GRANT_SIGNING_KEY;
+    const savedControlKey = process.env.EXOMEM_CONTROL_PLANE_KEY;
+    process.env.EXOMEM_CLOUD_GRANT_SIGNING_KEY = grantKey.privateKey
+      .export({ format: "pem", type: "pkcs8" })
+      .toString();
+    process.env.EXOMEM_CONTROL_PLANE_KEY = Buffer.alloc(32, 3).toString("base64url");
+    t.after(() => {
+      if (savedKey === undefined) delete process.env.EXOMEM_CLOUD_GRANT_SIGNING_KEY;
+      else process.env.EXOMEM_CLOUD_GRANT_SIGNING_KEY = savedKey;
+      if (savedControlKey === undefined) delete process.env.EXOMEM_CONTROL_PLANE_KEY;
+      else process.env.EXOMEM_CONTROL_PLANE_KEY = savedControlKey;
+    });
+
+    const alice = await owner();
+    const binding = randomUUID();
+    const podUid = randomUUID();
+    const recipient = "age1lvyvwawkr0mcnnnncaghunadrqkmuf9e6507x9y920xxpp866cnql7dp2z";
+    await pool.query(
+      "UPDATE exomem_cloud_cells SET legacy_imports_fenced_at = now() WHERE cell_id = $1",
+      [alice.cellId]
+    );
+    await pool.query(
+      `UPDATE exomem_cloud_cells SET import_storage_binding_id = $2, import_serving_pod_uid = $3,
+          import_serving_pod_ip = '192.0.2.30', ready = true WHERE cell_id = $1`,
+      [alice.cellId, binding, podUid]
+    );
+    const { import_id: id } = await create(alice);
+    await pool.query(
+      "UPDATE exomem_cloud_imports SET observed_state = 'key_ready' WHERE import_id = $1",
+      [id]
+    );
+
+    const gatewayConfig = {
+      mcpUrl: resource,
+      acceptedResources: [resource],
+      mcpPath: "/mcp/v1",
+      cellTokenKey: Buffer.alloc(32),
+      artifactSigningKey: grantKey.privateKey,
+    };
+    const unreserved = await handleCloudImportRecipientRequest(
+      new Request(`https://cloud.example.test/import-recipient?import_id=${id}`, {
+        headers: { authorization: `Bearer ${alice.token}` },
+      }),
+      {
+        config: gatewayConfig,
+        takeRateLimit: async () => true,
+        fetchCell: async () => assert.fail("an unreserved import cannot reach the serving Pod"),
+      }
+    );
+    assert.equal(unreserved.status, 503);
+
+    const pending = await call(
+      alice,
+      "status",
+      undefined,
+      id,
+      undefined,
+      async () => new Response(null, { status: 502 })
+    );
+    assert.equal(pending.status, 200);
+    assert.equal((await pending.json()).import.observed_state, "pending");
+    const busy = await call(alice, "status", undefined, id, undefined, async () =>
+      assert.fail("another poll holds the reservation")
+    );
+    assert.equal((await busy.json()).import.recipient, null);
+    await pool.query(
+      "UPDATE exomem_cloud_imports SET recipient_lookup_until = now() WHERE import_id = $1",
+      [id]
+    );
+
+    const obsolete = await call(alice, "status", undefined, id, undefined, async () =>
+      Response.json({ import_id: id, recipient, storage_binding_id: randomUUID() })
+    );
+    assert.equal((await obsolete.json()).import.recipient, null);
+    await pool.query(
+      "UPDATE exomem_cloud_imports SET recipient_lookup_until = now() WHERE import_id = $1",
+      [id]
+    );
+
+    const ready = await call(
+      alice,
+      "status",
+      undefined,
+      id,
+      { cookie: `exomem_session=${alice.cookie}; exomem_csrf=${alice.csrf}` },
+      async (url, init) => {
+        assert.equal(String(url), `https://cloud.example.test/import-recipient?import_id=${id}`);
+        assert.equal(init?.redirect, "manual");
+        const headers = new Headers(init.headers);
+        assert.equal(headers.has("cookie"), false);
+        assert.match(headers.get("authorization")!, /^Bearer /);
+        assert.notEqual(headers.get("authorization"), `Bearer ${alice.token}`);
+        return handleCloudImportRecipientRequest(new Request(url, init), {
+          config: gatewayConfig,
+          takeRateLimit: async () => true,
+          upstream: testUpstream(),
+          fetchCell: async (target) => {
+            assert.equal(String(target), `http://192.0.2.30:8765/import-recipient?import_id=${id}`);
+            return Response.json({ import_id: id, recipient });
+          },
+        });
+      }
+    );
+    assert.equal(ready.status, 200);
+    assert.equal((await ready.json()).import.recipient, recipient);
+    assert.deepEqual(
+      (
+        await pool.query(
+          "SELECT recipient, verified_recipient FROM exomem_cloud_imports WHERE import_id = $1",
+          [id]
+        )
+      ).rows[0],
+      { recipient: null, verified_recipient: recipient }
+    );
+    const report = { ciphertext_sha256: "a".repeat(64), ciphertext_bytes: 256 };
+    assert.equal((await call(alice, "prepare-upload", report, id)).status, 200);
+    const parts = [
+      { part_number: 1, url: "https://upload.example.test/part", part_size_bytes: 256 },
+    ];
+    await pool.query(
+      `UPDATE exomem_cloud_imports SET upload_id = 'multipart-test', part_urls = $2::jsonb,
+          urls_expire_at = now() + interval '1 hour' WHERE import_id = $1`,
+      [id, JSON.stringify(parts)]
+    );
+    const completion = { ...report, part_etags: [{ part_number: 1, etag: '"accepted"' }] };
+    assert.equal((await call(alice, "complete", completion, id)).status, 200);
+    await assertCellAcceptsGrant(await storedGrant(id), grantKey.publicKey, {
+      operation: "import",
+      tenantId: alice.tenantId,
+      cellId: alice.cellId,
+      operationId: id,
+      objectKey: `cells/${alice.cellId}/imports/${id}.age`,
+      ciphertextBytes: report.ciphertext_bytes,
+      ciphertextSha256: report.ciphertext_sha256,
+      recipient,
+    });
+    await pool.query(
+      `UPDATE exomem_cloud_cells SET import_storage_binding_id = $2, import_serving_pod_uid = $3
+          WHERE cell_id = $1`,
+      [alice.cellId, randomUUID(), randomUUID()]
+    );
+    const changed = await call(alice, "status", undefined, id);
+    const { import: stale } = await changed.json();
+    assert.equal(stale.recipient, null);
+    assert.equal(stale.part_urls, null);
+    assert.equal(stale.error_code, "IMPORT_STORAGE_CHANGED");
+    assert.equal((await call(alice, "complete", completion, id)).status, 409);
+  });
 
   it("signs the import grant when the upload completes, binding the declared ciphertext", async () => {
     const grantKey = generateKeyPairSync("ed25519");

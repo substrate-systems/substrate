@@ -2,13 +2,21 @@ import { randomUUID } from "node:crypto";
 import { validate as validUuid } from "uuid";
 import {
   cloudImportAvailable,
+  cloudImportFinished,
+  type cloudImportRecipientBinding,
   MAX_IMPORT_PARTS,
   type CloudImport,
   type UploadPart,
 } from "../exomem/cloud-import-contract";
 import { signCloudOperationGrant } from "./cloud-operation-grants";
 import { resolveCloudOwnerPrincipal } from "./cloud-owner-principal";
-import { executeExomemSql, withExomemTransaction, type ExomemSql } from "./db";
+import {
+  createExomemWaitBudget,
+  executeExomemSql,
+  withExomemTransaction,
+  type ExomemSql,
+} from "./db";
+import { EXOMEM_RATE_LIMITS, takeExomemRateLimit } from "./rate-limit";
 import { ExomemHostedError, exomemErrors } from "./errors";
 
 export type CloudImportAction =
@@ -36,6 +44,8 @@ type ImportRow = {
   ciphertext_sha256: string | null;
   ciphertext_bytes: string | null;
   recipient: string | null;
+  verified_recipient: string | null;
+  import_storage_binding_id: string | null;
   upload_id: string | null;
   part_urls: UploadPart[] | null;
   urls_expire_at: Date | null;
@@ -44,6 +54,8 @@ type ImportRow = {
   created_at: Date;
   updated_at: Date;
 };
+type RecipientBinding = ReturnType<typeof cloudImportRecipientBinding.parse>;
+type LookupRecipient = (importId: string, signal: AbortSignal) => Promise<RecipientBinding | null>;
 
 function importError(code: string, status: number, message: string): ExomemHostedError {
   return new ExomemHostedError({ code, status, message });
@@ -136,18 +148,31 @@ function storedCount(value: string): number {
   return parsed;
 }
 
-function status(row: ImportRow): CloudImport {
+function status(row: ImportRow, activeBinding = row.import_storage_binding_id): CloudImport {
+  const protectedImport = row.import_storage_binding_id !== null;
+  const staleBinding = protectedImport && row.import_storage_binding_id !== activeBinding;
+  const recipient = protectedImport
+    ? staleBinding
+      ? null
+      : row.verified_recipient
+    : row.recipient;
+  const observed = row.observed_state ?? "pending";
+  const unfinished = !cloudImportFinished({
+    observed_state: observed,
+    requested_state: row.requested_state,
+  });
+  const waiting = protectedImport && !recipient && observed === "key_ready";
   return {
     import_id: row.import_id,
     kind: row.kind,
     declared_bytes: storedCount(row.declared_bytes),
     declared_files: storedCount(row.declared_files),
     requested_state: row.requested_state,
-    observed_state: row.observed_state ?? "pending",
-    recipient: row.recipient,
-    part_urls: row.part_urls,
-    urls_expire_at: row.urls_expire_at?.toISOString() ?? null,
-    error_code: row.error_code,
+    observed_state: waiting ? "pending" : observed,
+    recipient,
+    part_urls: staleBinding ? null : row.part_urls,
+    urls_expire_at: staleBinding ? null : (row.urls_expire_at?.toISOString() ?? null),
+    error_code: row.error_code ?? (staleBinding && unfinished ? "IMPORT_STORAGE_CHANGED" : null),
     ciphertext_sha256: row.ciphertext_sha256,
     ciphertext_bytes: row.ciphertext_bytes === null ? null : storedCount(row.ciphertext_bytes),
     created_at: row.created_at.toISOString(),
@@ -155,29 +180,123 @@ function status(row: ImportRow): CloudImport {
   };
 }
 
-export async function readCloudImport(principal: CloudImportPrincipal, importId?: string) {
+export async function readCloudImport(
+  principal: CloudImportPrincipal,
+  importId?: string,
+  lookupRecipient?: LookupRecipient
+) {
   const id = importId === undefined ? null : uuid(importId);
-  // Migration 0061 fixes the open predicate; default status prefers unfinished work over history.
+  // Migration 0061 indexes the open predicate. Only consult history when there is no open request.
   const { rows } = await executeExomemSql`
-    SELECT request.* FROM exomem_cloud_imports AS request
+    SELECT request.*, cell.import_storage_binding_id AS active_import_binding,
+      (cell.ready AND cell.desired_state = 'running') AS serving
+    FROM exomem_cloud_imports AS request
     JOIN exomem_cloud_cells AS cell ON cell.cell_id = request.cell_id
     JOIN exomem_tenants AS tenant ON tenant.id = cell.tenant_id
     WHERE cell.cell_id = ${principal.cellId} AND cell.tenant_id = ${principal.tenantId}::uuid
       AND tenant.owner_user_id = ${principal.userId}::uuid
       AND tenant.status NOT IN ('deletion_pending', 'deleted') AND cell.desired_state <> 'deleted'
-      AND (${id}::uuid IS NULL OR request.import_id = ${id}::uuid)
-    ORDER BY (request.observed_state IS NULL
-      OR request.observed_state IN ('key_ready', 'importing', 'cleanup_running', 'cleanup_stopping', 'cleanup_discard_stopping', 'cleanup_pending')
-      OR (request.requested_state = 'discard_requested' AND request.observed_state IS DISTINCT FROM 'discarded')) DESC,
-      request.created_at DESC, request.import_id DESC LIMIT 1
+      AND request.import_id = COALESCE(
+        ${id}::uuid,
+        (SELECT unfinished.import_id FROM exomem_cloud_imports AS unfinished WHERE unfinished.cell_id = cell.cell_id AND (
+          unfinished.observed_state IS NULL
+          OR unfinished.observed_state IN ('key_ready', 'importing', 'cleanup_running', 'cleanup_stopping', 'cleanup_discard_stopping', 'cleanup_pending')
+          OR (unfinished.requested_state = 'discard_requested' AND unfinished.observed_state IS DISTINCT FROM 'discarded')
+        )),
+        (SELECT latest.import_id FROM exomem_cloud_imports AS latest WHERE latest.cell_id = cell.cell_id
+          ORDER BY latest.created_at DESC, latest.import_id DESC LIMIT 1)
+      )
   `;
   if (!rows[0] && id) throw notFound();
-  return rows[0] ? status(rows[0] as ImportRow) : null;
+  const row = rows[0] as
+    | (ImportRow & { active_import_binding: string | null; serving: boolean })
+    | undefined;
+  if (!row) return null;
+  if (
+    lookupRecipient &&
+    row.serving &&
+    row.requested_state === "requested" &&
+    row.observed_state === "key_ready" &&
+    !row.verified_recipient &&
+    row.import_storage_binding_id &&
+    row.import_storage_binding_id === row.active_import_binding
+  ) {
+    const updated = await publishVerifiedRecipient(principal, row, lookupRecipient);
+    if (updated) return status(updated, row.active_import_binding);
+  }
+  return status(row, row.active_import_binding);
+}
+
+async function publishVerifiedRecipient(
+  principal: CloudImportPrincipal,
+  row: ImportRow,
+  lookup: LookupRecipient
+): Promise<ImportRow | null> {
+  const signal = AbortSignal.timeout(4_000);
+  const budget = createExomemWaitBudget({ lockTimeoutMs: 200, statementTimeoutMs: 500, signal });
+  try {
+    const { rows } = await budget.run(
+      () => executeExomemSql`
+      UPDATE exomem_cloud_imports
+      SET recipient_lookup_until = date_trunc('milliseconds', clock_timestamp()) + interval '4 seconds'
+      WHERE import_id = ${row.import_id}::uuid AND cell_id = ${principal.cellId}
+        AND import_storage_binding_id = ${row.import_storage_binding_id}::uuid
+        AND requested_state = 'requested' AND observed_state = 'key_ready' AND verified_recipient IS NULL
+        AND (recipient_lookup_until IS NULL OR recipient_lookup_until <= statement_timestamp())
+      RETURNING recipient_lookup_until
+    `
+    );
+    const until = rows[0]?.recipient_lookup_until as Date | undefined;
+    if (!until) return null;
+    if (
+      !(await budget.run(() =>
+        takeExomemRateLimit(EXOMEM_RATE_LIMITS.ownerImportRecipient, principal.tenantId)
+      ))
+    ) {
+      return null;
+    }
+    const receipt = await lookup(row.import_id, signal);
+    if (
+      !receipt ||
+      receipt.import_id !== row.import_id ||
+      receipt.storage_binding_id !== row.import_storage_binding_id
+    ) {
+      return null;
+    }
+    const published = await budget.run(
+      () => executeExomemSql`
+      UPDATE exomem_cloud_imports AS request
+      SET verified_recipient = ${receipt.recipient}, recipient_lookup_until = NULL
+      FROM exomem_cloud_cells AS cell, exomem_tenants AS tenant
+      WHERE request.import_id = ${row.import_id}::uuid AND request.cell_id = ${principal.cellId}
+        AND request.import_storage_binding_id = ${receipt.storage_binding_id}::uuid
+        AND request.requested_state = 'requested' AND request.observed_state = 'key_ready'
+        AND request.verified_recipient IS NULL AND request.recipient_lookup_until = ${until}::timestamptz
+        AND request.recipient_lookup_until > statement_timestamp()
+        AND cell.cell_id = request.cell_id AND cell.import_storage_binding_id = request.import_storage_binding_id
+        AND cell.desired_state = 'running' AND tenant.id = cell.tenant_id
+        AND tenant.id = ${principal.tenantId}::uuid AND tenant.owner_user_id = ${principal.userId}::uuid
+        AND tenant.status NOT IN ('deletion_pending', 'deleted')
+      RETURNING request.*
+    `
+    );
+    return (published.rows[0] as ImportRow | undefined) ?? null;
+  } catch (error) {
+    if (
+      signal.aborted ||
+      budget.timedOut ||
+      (error && typeof error === "object" && "code" in error && error.code === "23514")
+    ) {
+      return null;
+    }
+    throw error;
+  }
 }
 
 async function lockCell(tx: ExomemSql, principal: CloudImportPrincipal, writable: boolean) {
   const { rows } = await tx`
-    SELECT cell.desired_state FROM exomem_cloud_cells AS cell
+    SELECT cell.desired_state, cell.legacy_imports_fenced_at, cell.import_storage_binding_id
+    FROM exomem_cloud_cells AS cell
     JOIN exomem_tenants AS tenant ON tenant.id = cell.tenant_id
     WHERE cell.cell_id = ${principal.cellId} AND cell.tenant_id = ${principal.tenantId}::uuid
       AND tenant.owner_user_id = ${principal.userId}::uuid
@@ -187,6 +306,11 @@ async function lockCell(tx: ExomemSql, principal: CloudImportPrincipal, writable
   if (!rows[0]) throw notFound();
   if (writable && !cloudImportAvailable(rows[0].desired_state))
     throw exomemErrors.entitlementDenied();
+  return rows[0] as {
+    desired_state: string;
+    legacy_imports_fenced_at: Date | null;
+    import_storage_binding_id: string | null;
+  };
 }
 
 export async function mutateCloudImport(
@@ -224,7 +348,8 @@ export async function mutateCloudImport(
   const parts = action === "complete" ? partETags(body.part_etags) : null;
   try {
     return await withExomemTransaction(async (tx) => {
-      await lockCell(tx, principal, action === "create" || prepared !== null);
+      const cell = await lockCell(tx, principal, action === "create" || prepared !== null);
+      const binding = cell.import_storage_binding_id;
       const existing = await tx`
         SELECT * FROM exomem_cloud_imports
         WHERE import_id = ${id}::uuid AND cell_id = ${principal.cellId} FOR UPDATE
@@ -238,17 +363,22 @@ export async function mutateCloudImport(
             storedCount(row.declared_files) !== creation.declared_files
           )
             throw conflict();
-          return { import: status(row), created: false };
+          return { import: status(row, binding), created: false };
         }
+        if (cell.legacy_imports_fenced_at && !binding) throw conflict();
         const inserted = await tx`
-          INSERT INTO exomem_cloud_imports (import_id, cell_id, kind, declared_bytes, declared_files)
-          VALUES (${id}::uuid, ${principal.cellId}, ${creation.kind}, ${creation.declared_bytes}, ${creation.declared_files})
+          INSERT INTO exomem_cloud_imports (import_id, cell_id, kind, declared_bytes, declared_files, import_storage_binding_id)
+          VALUES (${id}::uuid, ${principal.cellId}, ${creation.kind}, ${creation.declared_bytes}, ${creation.declared_files}, ${binding}::uuid)
           RETURNING *
         `;
         return { import: status(inserted.rows[0] as ImportRow), created: true };
       }
       if (!row) throw notFound();
       if (prepared) {
+        const protectedImport = row.import_storage_binding_id !== null;
+        if (protectedImport && row.import_storage_binding_id !== binding) throw conflict();
+        if (!protectedImport && cell.legacy_imports_fenced_at) throw conflict();
+        const recipient = protectedImport ? row.verified_recipient : row.recipient;
         if (
           row.ciphertext_sha256 !== null &&
           (row.ciphertext_sha256 !== prepared.ciphertext_sha256 ||
@@ -256,7 +386,7 @@ export async function mutateCloudImport(
         )
           throw conflict();
         if (action === "prepare-upload" && row.ciphertext_sha256 !== null) {
-          return { import: status(row), created: false };
+          return { import: status(row, binding), created: false };
         }
         if (parts && row.part_etags !== null) {
           if (
@@ -267,13 +397,9 @@ export async function mutateCloudImport(
             )
           )
             throw conflict();
-          return { import: status(row), created: false };
+          return { import: status(row, binding), created: false };
         }
-        if (
-          row.requested_state !== "requested" ||
-          row.observed_state !== "key_ready" ||
-          !row.recipient
-        )
+        if (row.requested_state !== "requested" || row.observed_state !== "key_ready" || !recipient)
           throw conflict();
         if (parts) {
           const issuedParts = row.part_urls?.map((part) => part.part_number).sort((a, b) => a - b);
@@ -300,8 +426,10 @@ export async function mutateCloudImport(
               operationId: id,
               ciphertextBytes: prepared.ciphertext_bytes,
               ciphertextSha256: prepared.ciphertext_sha256,
+              ...(protectedImport ? { recipient } : {}),
             })
           : null;
+        if (protectedImport && parts && !operationGrant) throw conflict();
         const updated = await tx`
           UPDATE exomem_cloud_imports
           SET ciphertext_sha256 = ${prepared.ciphertext_sha256}, ciphertext_bytes = ${prepared.ciphertext_bytes},
@@ -310,10 +438,11 @@ export async function mutateCloudImport(
               operation_grant = ${operationGrant}
           WHERE import_id = ${id}::uuid AND cell_id = ${principal.cellId} RETURNING *
         `;
-        return { import: status(updated.rows[0] as ImportRow), created: false };
+        return { import: status(updated.rows[0] as ImportRow, binding), created: false };
       }
       const requested = action === "cancel" ? "cancelled" : "discard_requested";
-      if (row.requested_state === requested) return { import: status(row), created: false };
+      if (row.requested_state === requested)
+        return { import: status(row, binding), created: false };
       // C5 fixes terminal observations; cancellation must never invent one.
       if (
         action === "cancel" &&
@@ -325,7 +454,7 @@ export async function mutateCloudImport(
         UPDATE exomem_cloud_imports SET requested_state = ${requested}
         WHERE import_id = ${id}::uuid AND cell_id = ${principal.cellId} RETURNING *
       `;
-      return { import: status(updated.rows[0] as ImportRow), created: false };
+      return { import: status(updated.rows[0] as ImportRow, binding), created: false };
     });
   } catch (error) {
     if (error && typeof error === "object" && "code" in error && error.code === "23505")

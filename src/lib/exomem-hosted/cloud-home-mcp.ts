@@ -454,7 +454,7 @@ export async function openHomeLoginForTicket(
  * grant, reuse or open its token family, and store the token's digest with a
  * 120-second expiry. The raw token exists only in the returned wrapper.
  */
-async function mintHomeAccessToken(
+export async function mintHomeAccessToken(
   principal: CloudHomePrincipal,
   resource: string,
   acceptedResources: readonly string[]

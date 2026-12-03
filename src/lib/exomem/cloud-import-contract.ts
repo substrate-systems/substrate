@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { cloudX25519Recipient } from "./cloud-age-recipient";
 
 const count = z.number().int().nonnegative().safe();
 
@@ -9,8 +10,10 @@ export const CLOUD_IMPORT_RECIPIENT_PATH = "/import-recipient";
 export const cloudImportRecipientId = z.uuid().lowercase();
 export const cloudImportRecipientReply = z.strictObject({
   import_id: cloudImportRecipientId,
-  // The native age X25519 recipient has a fixed prefix, alphabet and length.
-  recipient: z.string().regex(/^age1[023456789acdefghjklmnpqrstuvwxyz]{58}$/),
+  recipient: cloudX25519Recipient,
+});
+export const cloudImportRecipientBinding = cloudImportRecipientReply.extend({
+  storage_binding_id: z.uuid(),
 });
 
 const importUploadPart = z.object({

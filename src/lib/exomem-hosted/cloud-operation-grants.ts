@@ -11,6 +11,7 @@
  * exactly these claims and no others: `aud`, `iat`, `exp`, `jti`, `tenant_id`,
  * `cell_id`, `operation`, `operation_id` and `object_key`. An encrypted export
  * adds `recipient`. An import adds `ciphertext_bytes` and `ciphertext_sha256`.
+ * A protected import also adds `recipient`.
  *
  * No restore grant: Substrate has no restore request. Restores start in the
  * cell controller or the operator tooling, so there is nothing to sign at
@@ -18,7 +19,7 @@
  */
 
 import { z } from "zod";
-import { Encrypter } from "age-encryption";
+import { cloudX25519Recipient } from "../exomem/cloud-age-recipient";
 import {
   CLOUD_CELL_ID_PATTERN,
   loadCloudGrantSigningKey,
@@ -37,20 +38,6 @@ const GRANT_LIFETIME_SECONDS = 72 * 3600;
 // Format checks for what the cell requires of a claim: a canonical lowercase UUID, a lowercase SHA-256.
 const CANONICAL_UUID = z.string().regex(/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/);
 const SHA256 = z.string().regex(/^[0-9a-f]{64}$/);
-/** A native X25519 public key has the age HRP and 32 encoded key bytes. */
-export const cloudExportRecipient = z
-  .string()
-  .length(62)
-  .startsWith("age1")
-  .refine((value) => {
-    if (value !== value.toLowerCase()) return false;
-    try {
-      new Encrypter().addRecipient(value);
-      return true;
-    } catch {
-      return false;
-    }
-  });
 const common = {
   tenantId: CANONICAL_UUID,
   cellId: z.string().regex(CLOUD_CELL_ID_PATTERN),
@@ -60,13 +47,14 @@ const requestSchema = z.discriminatedUnion("operation", [
   z.strictObject({
     operation: z.literal("export"),
     ...common,
-    recipient: cloudExportRecipient.optional(),
+    recipient: cloudX25519Recipient.optional(),
   }),
   z.strictObject({
     operation: z.literal("import"),
     ...common,
     ciphertextBytes: z.number().int().positive(),
     ciphertextSha256: SHA256,
+    recipient: cloudX25519Recipient.optional(),
   }),
 ]);
 
@@ -104,9 +92,8 @@ export async function signCloudOperationGrant(
     object_key: objectKey(checked),
     ...(checked.operation === "import"
       ? { ciphertext_bytes: checked.ciphertextBytes, ciphertext_sha256: checked.ciphertextSha256 }
-      : checked.recipient
-        ? { recipient: checked.recipient }
-        : {}),
+      : {}),
+    ...(checked.recipient ? { recipient: checked.recipient } : {}),
   };
   return signCloudJwt(claims, {
     key,

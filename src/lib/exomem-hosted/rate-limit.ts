@@ -86,6 +86,12 @@ export const EXOMEM_RATE_LIMITS = {
     limit: 120,
     windowSeconds: 60,
   },
+  // Lookup reservations already permit one request per import at a time.
+  ownerImportRecipient: {
+    scope: "exomem:owner-import-recipient:tenant",
+    limit: 20,
+    windowSeconds: 60,
+  },
   oauthAuthorizeIp: {
     scope: "exomem:oauth-authorize:ip",
     limit: 60,

@@ -63,6 +63,8 @@ const VALID_ACCESS: ActiveCloudOAuthAccessToken = {
 
 describe("Cloud import recipient at the gateway", () => {
   const importId = "1d4f6a2e-5b3c-4e7d-8f9a-0b1c2d3e4f5a";
+  const bindingId = "0c74ffda-8a33-40f5-897f-45ad7df4a017";
+  const podUid = "99d7c14b-abae-46ae-b10f-6efdb748c63e";
   const recipient = "age1lvyvwawkr0mcnnnncaghunadrqkmuf9e6507x9y920xxpp866cnql7dp2z";
   const { privateKey, publicKey } = generateKeyPairSync("ed25519");
   const url = `https://gateway.example.test/import-recipient?import_id=${importId}`;
@@ -77,7 +79,11 @@ describe("Cloud import recipient at the gateway", () => {
       familyId: "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
     }),
     takeRateLimit: async () => true,
-    cellOrigin: (cellId: string) => `http://${cellId}.cell.invalid:8420`,
+    findImportServingTarget: async () => ({
+      binding_id: bindingId,
+      pod_uid: podUid,
+      pod_ip: "192.0.2.30",
+    }),
   } satisfies CloudGatewayDependencies;
 
   it("uses the authenticated cell and signs the exact import ID without passing the owner bearer", async () => {
@@ -87,7 +93,7 @@ describe("Cloud import recipient at the gateway", () => {
       fetchCell: async (target, options) => {
         assert.equal(
           String(target),
-          `http://${TEST_CELL_ID}.cell.invalid:8420/import-recipient?import_id=${importId}`
+          `http://192.0.2.30:8765/import-recipient?import_id=${importId}`
         );
         assert.equal(options?.redirect, "manual");
         const headers = new Headers(options?.headers);
@@ -98,6 +104,7 @@ describe("Cloud import recipient at the gateway", () => {
         });
         assert.equal(proof.payload.cell_id, TEST_CELL_ID);
         assert.equal(proof.payload.purpose, "import-recipient");
+        assert.equal(proof.payload.serving_pod_uid, podUid);
         assert.equal(
           proof.payload.target_sha256,
           createHash("sha256").update(importId).digest("hex")
@@ -106,7 +113,7 @@ describe("Cloud import recipient at the gateway", () => {
       },
     });
     assert.equal(response.status, 200);
-    assert.deepEqual(await response.json(), { import_id: importId, recipient });
+    assert.deepEqual(await response.json(), { import_id: importId, recipient, storage_binding_id: bindingId });
     assert.match(response.headers.get("cache-control")!, /no-store/);
   });
 
@@ -116,6 +123,16 @@ describe("Cloud import recipient at the gateway", () => {
       fetchCell: async () => assert.fail("the cell must not be contacted"),
     });
     assert.equal(response.status, 401);
+  });
+
+  it("does not use a cell service when there is no verified serving Pod", async () => {
+    const request = new Request(url, { headers: { authorization } });
+    const response = await handleCloudImportRecipientRequest(request, {
+      ...dependencies,
+      findImportServingTarget: async () => undefined,
+      fetchCell: async () => assert.fail("the cell must not be contacted"),
+    });
+    assert.equal(response.status, 503);
   });
 
   it("refuses a recipient response for a different import", async () => {

@@ -99,4 +99,30 @@ describe("operation grant signer", () => {
       signCloudOperationGrant({ ...request, recipient: recipient.slice(0, -1) + last }, { env })
     );
   });
+
+  it("binds a protected import recipient without changing the legacy import grant", async () => {
+    const { privateKey } = generateKeyPairSync("ed25519");
+    const env = { [KEY_VARIABLE]: privateKey.export({ format: "pem", type: "pkcs8" }).toString() };
+    const request = {
+      operation: "import" as const,
+      tenantId: randomUUID(),
+      cellId: CELL_ID,
+      operationId: randomUUID(),
+      ciphertextBytes: 32,
+      ciphertextSha256: "a".repeat(64),
+    };
+    const recipient = await identityToRecipient(await generateIdentity());
+    const protectedGrant = await signCloudOperationGrant({ ...request, recipient }, { env });
+    const legacy = await signCloudOperationGrant(request, { env });
+    assert.ok(protectedGrant && legacy);
+    const claims = JSON.parse(Buffer.from(protectedGrant.split(".")[1], "base64url").toString());
+    assert.equal(claims.recipient, recipient);
+    assert.equal(claims.object_key, `cells/${CELL_ID}/imports/${request.operationId}.age`);
+    assert.equal(claims.ciphertext_sha256, request.ciphertextSha256);
+    assert.equal(claims.ciphertext_bytes, request.ciphertextBytes);
+    assert.equal(
+      JSON.parse(Buffer.from(legacy.split(".")[1], "base64url").toString()).recipient,
+      undefined
+    );
+  });
 });

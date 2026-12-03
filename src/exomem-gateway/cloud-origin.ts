@@ -156,7 +156,7 @@ export function signCloudOriginProof(
     | { purpose: "mcp" }
     | { purpose: "upload"; ticket: string }
     | { purpose: "download"; path: string }
-    | { purpose: "import-recipient"; importId: string },
+    | { purpose: "import-recipient"; importId: string; servingPodUid: string },
   now = nowSeconds()
 ): Promise<string> {
   let payload: JWTPayload;
@@ -171,6 +171,7 @@ export function signCloudOriginProof(
     payload = {
       purpose: purpose.purpose,
       target_sha256: createHash("sha256").update(target, "utf8").digest("hex"),
+      ...(purpose.purpose === "import-recipient" ? { serving_pod_uid: purpose.servingPodUid } : {}),
     };
   } else {
     payload = { purpose: "mcp" };

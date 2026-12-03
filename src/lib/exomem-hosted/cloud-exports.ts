@@ -24,7 +24,8 @@ import { CLOUD_ENCRYPTED_EXPORT_FORMAT } from "../exomem/cloud-export-contract";
 import { executeExomemSql, withExomemTransaction, type ExomemSql } from "./db";
 import { loadExomemCloudResource, type EnvironmentSource } from "./cloud-config";
 import { cloudBearerChallenge } from "./cloud-oauth";
-import { cloudExportRecipient, signCloudOperationGrant } from "./cloud-operation-grants";
+import { cloudX25519Recipient } from "../exomem/cloud-age-recipient";
+import { signCloudOperationGrant } from "./cloud-operation-grants";
 import { resolveCloudOwnerPrincipal } from "./cloud-owner-principal";
 import { ExomemHostedError, exomemErrors, safeErrorResponse } from "./errors";
 import { readBoundedJsonRequest } from "./http";
@@ -489,7 +490,7 @@ const CreateExportBody = z.union([
   z.strictObject({
     format: z.literal(CLOUD_ENCRYPTED_EXPORT_FORMAT),
     export_id: z.uuid(),
-    recipient: cloudExportRecipient,
+    recipient: cloudX25519Recipient,
     supersedes_export_id: z.uuid().optional(),
   }),
 ]);
