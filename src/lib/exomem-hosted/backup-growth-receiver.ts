@@ -49,6 +49,7 @@ const requestSchema = z.discriminatedUnion("action", [
     action: z.literal("accept"),
     batch_count: z.number().int().min(0).max(MAX_BATCHES),
     complete: z.boolean(),
+    has_gaps: z.boolean(),
     resume_after: cellId.nullable(),
     observed_through: observedThrough,
   }),
@@ -60,6 +61,7 @@ type GrowthWindow = {
   accepted_run_id: string | null;
   accepted_batch_count: number | null;
   scan_complete: boolean | null;
+  scan_has_gaps: boolean;
   resume_after: string | null;
   crossed_count: number;
   live: boolean;
@@ -123,7 +125,11 @@ async function openWindow(tx: ExomemSql, window: GrowthWindow, runId: string) {
       WHERE singleton
     `;
   }
-  return { success: true, resume_after: window.resume_after };
+  return {
+    success: true,
+    resume_after: window.resume_after,
+    prior_gaps: window.resume_after !== null && window.scan_has_gaps,
+  };
 }
 
 async function activePage(tx: ExomemSql, after: string | null) {
@@ -177,6 +183,7 @@ async function acceptReport(
       !window.same_through ||
       window.accepted_batch_count !== input.batch_count ||
       window.scan_complete !== input.complete ||
+      window.scan_has_gaps !== input.has_gaps ||
       window.resume_after !== input.resume_after
     )
       throw reportConflict();
@@ -184,6 +191,11 @@ async function acceptReport(
   }
   if (window.run_id !== input.run_id || !window.live) throw windowClosed();
   if (!window.through_in_window) throw exomemErrors.invalidRequest();
+  if (
+    input.complete !== (input.resume_after === null && !input.has_gaps) ||
+    (window.resume_after !== null && window.scan_has_gaps && !input.has_gaps)
+  )
+    throw reportConflict();
   const staged = await tx`
     SELECT count(*) = ${input.batch_count} AND coalesce(max(ordinal), 0) = ${input.batch_count} AS ready
     FROM exomem_cloud_backup_growth_batches
@@ -200,16 +212,17 @@ async function acceptReport(
         AS measurement(cell_id text, retained_bytes bigint, ceiling_bytes bigint)
     ), applied AS (
       INSERT INTO exomem_cloud_backup_growth_state (
-        cell_id, retained_bytes, ceiling_bytes, observed_from, observed_through, active
+        cell_id, retained_bytes, ceiling_bytes, observed_from, observed_through, last_run_id, active
       )
       SELECT cell_id, retained_bytes, ceiling_bytes, opened_at,
-        greatest(opened_at, ${input.observed_through}::timestamptz), active
+        greatest(opened_at, ${input.observed_through}::timestamptz), run_id, active
       FROM measured CROSS JOIN exomem_cloud_backup_growth_window WHERE singleton
       ON CONFLICT (cell_id) DO UPDATE SET
         retained_bytes = excluded.retained_bytes,
         ceiling_bytes = excluded.ceiling_bytes,
         observed_from = excluded.observed_from,
         observed_through = excluded.observed_through,
+        last_run_id = excluded.last_run_id,
         active = excluded.active
     )
     SELECT count(*)::int AS crossed_count
@@ -221,7 +234,7 @@ async function acceptReport(
     UPDATE exomem_cloud_backup_growth_window
     SET accepted_run_id = run_id, accepted_at = clock_timestamp(),
       accepted_batch_count = ${input.batch_count},
-      scan_complete = ${input.complete}, resume_after = ${input.resume_after},
+      scan_complete = ${input.complete}, scan_has_gaps = ${input.has_gaps}, resume_after = ${input.resume_after},
       accepted_observed_through = ${input.observed_through}, crossed_count = ${crossedCount}
     WHERE singleton
   `;

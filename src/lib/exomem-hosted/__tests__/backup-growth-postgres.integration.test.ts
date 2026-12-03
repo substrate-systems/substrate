@@ -96,6 +96,7 @@ describe("Backup growth PostgreSQL receiver", { skip: !databaseUrl }, () => {
     assert.deepEqual(await (await post(expired, { action: "open" })).json(), {
       success: true,
       resume_after: null,
+      prior_gaps: false,
     });
     assert.equal((await post(run, { action: "open" })).status, 409);
     const firstBatch = { action: "batch", ordinal: 1, observations: [measurement(firstCell)] };
@@ -114,11 +115,13 @@ describe("Backup growth PostgreSQL receiver", { skip: !databaseUrl }, () => {
     assert.deepEqual(await (await post(run, { action: "open" })).json(), {
       success: true,
       resume_after: null,
+      prior_gaps: false,
     });
     const accept = {
       action: "accept",
       batch_count: 2,
       complete: false,
+      has_gaps: false,
       resume_after: firstCell,
       observed_through: new Date().toISOString(),
     };
@@ -165,6 +168,7 @@ describe("Backup growth PostgreSQL receiver", { skip: !databaseUrl }, () => {
     assert.deepEqual(await (await post(successor, { action: "open" })).json(), {
       success: true,
       resume_after: firstCell,
+      prior_gaps: false,
     });
     assert.deepEqual(await (await post(run, accept)).json(), receipt);
     assert.equal((await post(expired, { ...accept, batch_count: 0 })).status, 409);
@@ -198,12 +202,12 @@ describe("Backup growth PostgreSQL receiver", { skip: !databaseUrl }, () => {
     assert.deepEqual(
       (
         await pool.query(
-          "SELECT cell_id, active FROM exomem_cloud_backup_growth_state ORDER BY cell_id"
+          "SELECT cell_id, active, last_run_id FROM exomem_cloud_backup_growth_state ORDER BY cell_id"
         )
       ).rows,
       [
-        { cell_id: firstCell, active: false },
-        { cell_id: secondCell, active: true },
+        { cell_id: firstCell, active: false, last_run_id: successor },
+        { cell_id: secondCell, active: true, last_run_id: run },
       ]
     );
     const { rows } = await pool.query(
@@ -214,7 +218,7 @@ describe("Backup growth PostgreSQL receiver", { skip: !databaseUrl }, () => {
     ]);
   });
 
-  it("commits an empty report and advances the cursor without enqueueing an alert", async () => {
+  it("preserves an earlier coverage gap at the wrap without enqueueing an alert", async () => {
     const run = randomUUID();
     const next = randomUUID();
     assert.equal((await post(run, { action: "open" })).status, 200);
@@ -224,6 +228,7 @@ describe("Backup growth PostgreSQL receiver", { skip: !databaseUrl }, () => {
           action: "accept",
           batch_count: 0,
           complete: false,
+          has_gaps: true,
           resume_after: firstCell,
           observed_through: new Date().toISOString(),
         })
@@ -233,6 +238,20 @@ describe("Backup growth PostgreSQL receiver", { skip: !databaseUrl }, () => {
     assert.deepEqual(await (await post(next, { action: "open" })).json(), {
       success: true,
       resume_after: firstCell,
+      prior_gaps: true,
+    });
+    const wrap = {
+      action: "accept",
+      batch_count: 0,
+      resume_after: null,
+      observed_through: new Date().toISOString(),
+    };
+    assert.equal((await post(next, { ...wrap, complete: true, has_gaps: false })).status, 409);
+    assert.equal((await post(next, { ...wrap, complete: false, has_gaps: true })).status, 200);
+    assert.deepEqual(await (await post(randomUUID(), { action: "open" })).json(), {
+      success: true,
+      resume_after: null,
+      prior_gaps: false,
     });
     assert.deepEqual(
       (await pool.query("SELECT transition_id FROM exomem_hosted_alert_transitions")).rows,
@@ -250,9 +269,9 @@ describe("Backup growth PostgreSQL receiver", { skip: !databaseUrl }, () => {
     });
     await pool.query(
       `INSERT INTO exomem_cloud_backup_growth_state
-                        (cell_id, retained_bytes, ceiling_bytes, observed_from, observed_through, active)
-                      SELECT cell_id, 101, 100, now(), now(), true FROM unnest($1::text[]) AS cell_id`,
-      [cells.slice(0, 10_000)]
+                        (cell_id, retained_bytes, ceiling_bytes, observed_from, observed_through, last_run_id, active)
+                      SELECT cell_id, 101, 100, now(), now(), $2, true FROM unnest($1::text[]) AS cell_id`,
+      [cells.slice(0, 10_000), run]
     );
     for (let ordinal = 1; ordinal <= 20; ordinal++) {
       const observations = cells
@@ -265,6 +284,7 @@ describe("Backup growth PostgreSQL receiver", { skip: !databaseUrl }, () => {
       action: "accept",
       batch_count: 20,
       complete: true,
+      has_gaps: false,
       resume_after: null,
       observed_through: new Date().toISOString(),
     });
@@ -280,6 +300,7 @@ describe("Backup growth PostgreSQL receiver", { skip: !databaseUrl }, () => {
     assert.deepEqual(await (await post(next, { action: "open" })).json(), {
       success: true,
       resume_after: null,
+      prior_gaps: false,
     });
     assert.deepEqual(await (await post(next, { action: "active", after: null })).json(), {
       success: true,

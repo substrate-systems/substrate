@@ -12,6 +12,7 @@ CREATE TABLE exomem_cloud_backup_growth_window (
   accepted_at timestamptz,
   accepted_batch_count integer,
   scan_complete boolean,
+  scan_has_gaps boolean NOT NULL DEFAULT false,
   resume_after text CHECK (resume_after ~ '^[a-z2-7]{16}$'),
   accepted_observed_through timestamptz,
   crossed_count integer
@@ -31,8 +32,12 @@ CREATE TABLE exomem_cloud_backup_growth_state (
   ceiling_bytes bigint NOT NULL CHECK (ceiling_bytes > 0),
   observed_from timestamptz NOT NULL,
   observed_through timestamptz NOT NULL CHECK (observed_through >= observed_from),
+  last_run_id uuid NOT NULL REFERENCES exomem_cloud_backup_growth_runs (run_id),
   active boolean NOT NULL CHECK (active = (retained_bytes > ceiling_bytes))
 );
 
 CREATE INDEX exomem_cloud_backup_growth_active
   ON exomem_cloud_backup_growth_state (cell_id) WHERE active;
+
+CREATE INDEX exomem_cloud_backup_growth_active_run
+  ON exomem_cloud_backup_growth_state (last_run_id, cell_id) WHERE active;
