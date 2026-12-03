@@ -8,12 +8,14 @@ import {
   type ExomemSql,
 } from "./db";
 import { exomemErrors, ExomemHostedError } from "./errors";
+import { EXOMEM_RATE_LIMITS, takeExomemRateLimit } from "./rate-limit";
 
 export const BACKUP_GROWTH_MAX_BODY_BYTES = 256 * 1024;
 const MAX_BATCHES = 20;
 const PAGE_SIZE = 1000;
 const LEASE_SECONDS = 15 * 60;
 const MAX_SIGNED_BIGINT = BigInt("9223372036854775807");
+let reportInFlight = false;
 
 const cellId = z.string().regex(CLOUD_CELL_ID_PATTERN);
 const byteCount = z
@@ -86,10 +88,10 @@ function reportConflict() {
 }
 
 async function lockWindow(tx: ExomemSql, observedThrough: string | null): Promise<GrowthWindow> {
-  // Read the database clock after acquiring the lock, so a queued request cannot use an expired lease.
+  // Refuse contention immediately. Read the database clock only while holding the lock.
   const { rows } = await tx`
     WITH locked AS MATERIALIZED (
-      SELECT * FROM exomem_cloud_backup_growth_window WHERE singleton FOR UPDATE
+      SELECT * FROM exomem_cloud_backup_growth_window WHERE singleton FOR UPDATE NOWAIT
     )
     SELECT *, checked_at < opened_at + make_interval(secs => ${LEASE_SECONDS}) AS live,
       ${observedThrough}::timestamptz BETWEEN opened_at - interval '30 seconds'
@@ -261,29 +263,50 @@ async function acceptReport(
 }
 
 export async function receiveBackupGrowth(payload: unknown) {
+  if (reportInFlight) throw exomemErrors.capacityUnavailable();
   const validated = requestSchema.safeParse(payload);
   if (!validated.success) throw exomemErrors.invalidRequest();
   const input = validated.data;
+  const signal = AbortSignal.timeout(8000);
   const budget = createExomemWaitBudget({
-    lockTimeoutMs: 1000,
+    lockTimeoutMs: 350,
     statementTimeoutMs: 4000,
-    signal: AbortSignal.timeout(8000),
+    signal,
   });
-  return budget.run(() =>
-    withExomemTransaction(async (tx) => {
-      const window = await lockWindow(
-        tx,
-        input.action === "accept" ? input.observed_through : null
-      );
-      if (input.action === "open") return openWindow(tx, window, input.run_id);
-      if (input.action === "accept") return acceptReport(tx, window, input);
-      const committed = window.run_id === window.accepted_run_id;
-      if (window.run_id !== input.run_id || (!window.live && !committed)) throw windowClosed();
-      if (input.action === "batch") return stageBatch(tx, input, committed);
-      if (committed) throw windowClosed();
-      return activePage(tx, input.after);
-    })
-  );
+  // All valid versions of the capability share one bucket, even across instances.
+  const rule = EXOMEM_RATE_LIMITS.backupGrowthReports;
+  reportInFlight = true;
+  try {
+    return await budget.run(async () => {
+      if (!(await takeExomemRateLimit(rule, KEY_WATCHER_JOB))) {
+        throw new ExomemHostedError({
+          code: "RATE_LIMITED",
+          status: 429,
+          message: "retry the backup growth report after the rate window resets",
+          retryable: true,
+          retryAfterMs: rule.windowSeconds * 1000,
+        });
+      }
+      return withExomemTransaction(async (tx) => {
+        const window = await lockWindow(
+          tx,
+          input.action === "accept" ? input.observed_through : null
+        );
+        if (input.action === "open") return openWindow(tx, window, input.run_id);
+        if (input.action === "accept") return acceptReport(tx, window, input);
+        const committed = window.run_id === window.accepted_run_id;
+        if (window.run_id !== input.run_id || (!window.live && !committed)) throw windowClosed();
+        if (input.action === "batch") return stageBatch(tx, input, committed);
+        if (committed) throw windowClosed();
+        return activePage(tx, input.after);
+      });
+    });
+  } catch (error) {
+    if (budget.timedOut || signal.aborted) throw exomemErrors.capacityUnavailable();
+    throw error;
+  } finally {
+    reportInFlight = false;
+  }
 }
 
 /** The daily watcher check reclaims an expired stage even if no successor opens. */

@@ -6,8 +6,10 @@ import { Pool } from "pg";
 import { POST } from "@/app/api/exomem/backup-growth/[token]/route";
 import { closePgSqlPool } from "@/lib/db/pg-sql";
 import { applyMigrations } from "../../../../scripts/migrate";
+import { KEY_WATCHER_JOB } from "../alert-receiver";
 import { pruneExpiredBackupGrowthBatches } from "../backup-growth-receiver";
 import { __closeExomemTransactionPoolForTests } from "../db";
+import { EXOMEM_RATE_LIMITS, hashRateLimitKey } from "../rate-limit";
 import { ensureExomemPostgresTestExtensions } from "./postgres-test-extensions";
 
 const databaseUrl = process.env.EXOMEM_TEST_DATABASE_URL;
@@ -45,6 +47,7 @@ describe("Backup growth PostgreSQL receiver", { skip: !databaseUrl }, () => {
     await applyMigrations({ databaseUrl: scoped.toString() });
     pool = new Pool({ connectionString: scoped.toString() });
     process.env.DATABASE_URL = scoped.toString();
+    process.env.EXOMEM_CONTROL_PLANE_KEY = Buffer.alloc(32, 1).toString("base64url");
     process.env.EXOMEM_KEY_WATCHER_ALERT_TOKEN_SHA256 = createHash("sha256")
       .update(token)
       .digest("hex");
@@ -68,7 +71,7 @@ describe("Backup growth PostgreSQL receiver", { skip: !databaseUrl }, () => {
     await pool.query(`TRUNCATE exomem_cloud_backup_growth_runs, exomem_cloud_backup_growth_window,
                             exomem_cloud_backup_growth_batches, exomem_cloud_backup_growth_state,
                             exomem_cloud_backup_growth_crossings,
-                            exomem_hosted_alert_transitions`);
+                            exomem_hosted_alert_transitions, exomem_rate_limit_buckets`);
     await pool.query("INSERT INTO exomem_cloud_backup_growth_window DEFAULT VALUES");
   });
 
@@ -87,6 +90,48 @@ describe("Backup growth PostgreSQL receiver", { skip: !databaseUrl }, () => {
     assert.equal((await send(schedulerToken)).status, 404);
     assert.equal((await send(token)).status, 413);
     assert.equal((await post(randomUUID(), { action: "open", extra: true })).status, 400);
+  });
+
+  it("refuses contending reports before they fill the shared pool and admits a retry", async () => {
+    const holder = await pool.connect();
+    const run = randomUUID();
+    try {
+      await holder.query("BEGIN");
+      await holder.query("SELECT singleton FROM exomem_cloud_backup_growth_window FOR UPDATE");
+      const responses = await Promise.all(
+        Array.from({ length: 8 }, () => post(run, { action: "open" }))
+      );
+      for (const response of responses) {
+        assert.equal(response.status, 503);
+        const { error } = await response.json();
+        assert.deepEqual([error.code, error.retryable, error.retryAfterMs], [
+          "CAPACITY_UNAVAILABLE", true, 1000,
+        ]);
+      }
+      const { rows } = await pool.query("SELECT admitted_count FROM exomem_rate_limit_buckets");
+      assert.deepEqual(rows, [{ admitted_count: 1 }]);
+    } finally {
+      await holder.query("ROLLBACK");
+      holder.release();
+    }
+    assert.equal((await post(run, { action: "open" })).status, 200);
+  });
+
+  it("honors the shared publisher rate limit without opening a growth window", async () => {
+    const rule = EXOMEM_RATE_LIMITS.backupGrowthReports;
+    const key = hashRateLimitKey(rule, KEY_WATCHER_JOB);
+    await pool.query(
+      `INSERT INTO exomem_rate_limit_buckets
+        (scope, key_digest, window_started_at, admitted_count, updated_at)
+       VALUES ($1, $2, now(), $3, now())`,
+      [rule.scope, key, rule.limit]
+    );
+    const blocked = await post(randomUUID(), { action: "open" });
+    assert.equal(blocked.status, 429);
+    const { error } = await blocked.json();
+    assert.deepEqual([error.code, error.retryAfterMs], ["RATE_LIMITED", rule.windowSeconds * 1000]);
+    const { rows } = await pool.query("SELECT run_id FROM exomem_cloud_backup_growth_window");
+    assert.deepEqual(rows, [{ run_id: null }]);
   });
 
   it("fences an expired run, rejects incomplete and conflicting staging, and replays its accepted receipt", async () => {
