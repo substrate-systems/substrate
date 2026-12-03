@@ -3,14 +3,22 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/exomem/Button";
 import { Modal } from "@/components/exomem/Modal";
-import { cloudImportFinished, type CloudImport } from "@/lib/exomem/cloud-import-contract";
+import {
+  calculateImportAdmission,
+  cloudImportFinished,
+  importGrowthDeadline,
+  importPartLimits,
+  type CloudImport,
+  type CloudImportReply,
+  type ImportLimit,
+} from "@/lib/exomem/cloud-import-contract";
 import {
   forecastImport,
   type ImportFile,
   type ImportForecast,
 } from "@/lib/exomem-hosted/cloud-import-browser";
 import {
-  readBrowserImport,
+  readBrowserImportContext,
   readImportFiling,
   wakeImportFiling,
   requestBrowserImport,
@@ -29,7 +37,11 @@ import {
   keptCopyRetired,
   type ImportProgress,
 } from "@/lib/exomem-hosted/cloud-import-browser-upload";
-import { importArchive, uploadOrigin } from "@/lib/exomem-hosted/cloud-import-envelope";
+import {
+  importArchive,
+  SERIES_ENTRIES,
+  uploadOrigin,
+} from "@/lib/exomem-hosted/cloud-import-envelope";
 import {
   addToSelection,
   selectImportFiles,
@@ -43,6 +55,7 @@ import {
   ImportStop,
   importPaused,
   importStopFrom,
+  importStopText,
   type ImportStopNext,
 } from "@/lib/exomem-hosted/cloud-import-stop";
 import { friendlyHostedError, HostedBrowserError } from "@/lib/exomem-hosted/hosted-browser";
@@ -90,7 +103,14 @@ type Preflight = {
 /** Why this page's upload is not running, shown until the person acts on it. */
 type Stop =
   | { kind: "paused"; unavailable: boolean; phase: ImportProgress["phase"] | null }
-  | { kind: "failed"; importId: string; code: string | null; text: string; next: ImportStopNext };
+  | {
+      kind: "failed";
+      importId: string;
+      code: string | null;
+      text: string;
+      next: ImportStopNext;
+      limit?: ImportLimit;
+    };
 
 const NEXT_STEP: Record<ImportStopNext, string> = {
   resume: "Resume to try again, or cancel the import.",
@@ -99,7 +119,31 @@ const NEXT_STEP: Record<ImportStopNext, string> = {
   status: "Check the import’s current status above.",
 };
 
+/** The published bound on the wait for growth, which counts from the upload's start. */
+function GrowthLimit({ seconds }: { seconds: number }) {
+  return (
+    <dl className={dialog.totals}>
+      <div>
+        <dt>Growth time limit</dt>
+        <dd>{count(Math.ceil(seconds / 60))} minutes from the upload’s start</dd>
+      </div>
+    </dl>
+  );
+}
+
+function growthWait(operation: CloudImport): string | null {
+  return operation.requested_state === "requested" &&
+    operation.observed_state === "pending" &&
+    operation.required_storage_bytes != null &&
+    operation.storage_ready === false
+    ? // A no-break space keeps the size and its unit on one line in a narrow row.
+      `Storage growing to about ${byteSize(operation.required_storage_bytes).replace(" ", "\u00a0")}`
+    : null;
+}
+
 function observation(operation: CloudImport): string {
+  const growth = growthWait(operation);
+  if (growth) return growth;
   if (
     operation.requested_state === "uploaded" &&
     (operation.observed_state === "pending" || operation.observed_state === "key_ready")
@@ -182,6 +226,7 @@ export function ImportDocuments({
   const [open, setOpen] = useState(false);
   const [checked, setChecked] = useState(false);
   const [operation, setOperation] = useState<CloudImport | null>(null);
+  const [context, setContext] = useState<CloudImportReply | null>(null);
   // When this page last heard about the import: "measured N minutes ago" is read against it.
   const [heardAt, setHeardAt] = useState(0);
   // What the person chose so far, each pick under its own top-level name; null before any.
@@ -303,16 +348,18 @@ export function ImportDocuments({
     let timer: ReturnType<typeof setTimeout>;
     const read = async () => {
       try {
-        const value = await readBrowserImport(csrfToken, readImportId, controller.signal);
+        const response = await readBrowserImportContext(csrfToken, readImportId, controller.signal);
         if (controller.signal.aborted) return;
+        const value = response.import;
+        setContext(response);
         setOperation(value);
         setHeardAt(Date.now());
         setChecked(true);
         setReadMessage(null);
         if (!value || cloudImportFinished(value)) return;
-        // With the dialog closed, only an accepted upload is followed, so the row can say when
-        // it is staged and filing starts.
-        if (discover && value.requested_state !== "uploaded") return;
+        // With the dialog closed, only an accepted upload or a growth wait is followed, so the
+        // row can say when it is staged, or when the vault has grown and the upload can go on.
+        if (discover && value.requested_state !== "uploaded" && !growthWait(value)) return;
       } catch (error) {
         if (controller.signal.aborted) return;
         if (
@@ -492,6 +539,28 @@ export function ImportDocuments({
     return () => controller.abort();
   }, [measuring, resumingId, account, csrfToken, discards]);
   const measured = preflight && measuring && preflight.archive === measuring ? preflight : null;
+  const deadline = importGrowthDeadline.safeParse(context?.limits);
+  const admission =
+    measured && "forecast" in measured && context?.storage
+      ? calculateImportAdmission(
+          context.limits,
+          context.storage,
+          measured.forecast.plaintextBytes,
+          measured.forecast.members
+        )
+      : null;
+  // The exact ciphertext size is known here, so an upload above the multipart ceiling is
+  // refused before the vault grows for it or this device encrypts it.
+  const partLimits = importPartLimits.safeParse(context?.limits);
+  const partsCeiling = partLimits.success
+    ? partLimits.data.max_parts * partLimits.data.part_bytes
+    : null;
+  const partsRefused =
+    partsCeiling !== null &&
+    measured !== null &&
+    "forecast" in measured &&
+    measured.forecast.ciphertextBytes > partsCeiling;
+  const refused = Boolean(admission?.refusal) || partsRefused;
 
   const storedId = open && reported && !holding && !busy ? awaiting.import_id : null;
   useEffect(() => {
@@ -638,12 +707,13 @@ export function ImportDocuments({
       code: reason?.code ?? (error instanceof HostedBrowserError ? error.code : null),
       text: reason?.message ?? friendlyHostedError(error),
       next: reason?.next ?? "resume",
+      limit: reason?.limit,
     });
     if (reason?.cleanupFailed) failCleanup();
   }
 
   function start() {
-    if (!archive) return;
+    if (!archive || refused) return;
     const previous = upload.current;
     const resumeId = awaiting && !reported ? awaiting.import_id : undefined;
     upload.current = new BrowserImportUpload({
@@ -749,20 +819,23 @@ export function ImportDocuments({
     measured !== null &&
     "forecast" in measured &&
     (browserFree(measured.room) ?? Infinity) < measured.forecast.ciphertextBytes;
+  const growth = operation ? growthWait(operation) : null;
+  // A paused or stopped upload needs the person, so it wins over the growth wait.
   const rowStatus =
-    busy && progress
-      ? rowProgress(progress)
-      : stop?.kind === "paused"
-        ? "Upload paused. Open it to resume."
-        : stop
-          ? "Upload stopped. Open it for the next step."
-          : awaiting
-            ? "An upload is waiting to continue."
-            : openImport?.requested_state === "uploaded"
-              ? "Uploaded · checking the files"
-              : stagedId
-                ? filingRowText(filingRead)
-                : null;
+    stop?.kind === "paused"
+      ? "Upload paused. Open it to resume."
+      : stop
+        ? "Upload stopped. Open it for the next step."
+        : (growth ??
+          (busy && progress
+            ? rowProgress(progress)
+            : awaiting
+              ? "An upload is waiting to continue."
+              : openImport?.requested_state === "uploaded"
+                ? "Uploaded · checking the files"
+                : stagedId
+                  ? filingRowText(filingRead)
+                  : null));
   return (
     <>
       {(canStart || operation !== null || readMessage !== null) && (
@@ -806,7 +879,7 @@ export function ImportDocuments({
                 {earlier && <p className={dialog.text}>Earlier upload</p>}
                 <ImportFiling
                   read={filingRead}
-                  staged={{ bytes: operation.declared_bytes }}
+                  staged={{ bytes: operation.staged_bytes ?? null }}
                   storage={storage}
                   now={heardAt}
                 />
@@ -831,12 +904,34 @@ export function ImportDocuments({
                     </div>
                   </dl>
                   {operation.error_code && (
-                    <p className={dialog.text}>Evermatter reported: {operation.error_code}</p>
+                    <>
+                      <p className={dialog.text} role="alert">
+                        {importStopText(operation.error_code) ?? "Evermatter stopped the upload."}
+                      </p>
+                      <ImportReference importId={operation.import_id} code={operation.error_code} />
+                    </>
+                  )}
+                  {growth && deadline.success && (
+                    <GrowthLimit seconds={deadline.data.import_growth_deadline_seconds} />
                   )}
                 </>
               )
             )}
-            {busy && progress && <ImportProgressView progress={progress} />}
+            {busy &&
+              progress &&
+              (progress.phase === "preparing" && growth ? (
+                // Encryption waits for the vault to grow; the wait is the upload's state.
+                <>
+                  <p className={dialog.text} role="status">
+                    {growth}
+                  </p>
+                  {deadline.success && (
+                    <GrowthLimit seconds={deadline.data.import_growth_deadline_seconds} />
+                  )}
+                </>
+              ) : (
+                <ImportProgressView progress={progress} />
+              ))}
             {busy && progress && (
               <>
                 <Button size="dialog" onClick={pause}>
@@ -853,8 +948,38 @@ export function ImportDocuments({
             {!busy && stop?.kind === "failed" && (
               <>
                 <p className={dialog.text} role="alert">
-                  {stop.text} {NEXT_STEP[stop.next]}
+                  {/* A limit refusal already names its next step; "choose again" would invite it twice. */}
+                  {stop.text}{" "}
+                  {stop.code === "IMPORT_TOO_MANY_FILES" || stop.code === "IMPORT_STORAGE_LIMIT"
+                    ? ""
+                    : NEXT_STEP[stop.next]}
                 </p>
+                {stop.limit && (
+                  <dl className={dialog.totals}>
+                    <div>
+                      <dt>
+                        {stop.limit.unit === "files"
+                          ? "Files"
+                          : stop.code === "IMPORT_STORAGE_LIMIT"
+                            ? "Space needed to unpack"
+                            : "Encrypted copy"}
+                      </dt>
+                      <dd>
+                        {stop.limit.unit === "files"
+                          ? count(stop.limit.requested - SERIES_ENTRIES)
+                          : byteSize(stop.limit.requested)}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt>Published limit</dt>
+                      <dd>
+                        {stop.limit.unit === "files"
+                          ? count(stop.limit.value - SERIES_ENTRIES)
+                          : byteSize(stop.limit.value)}
+                      </dd>
+                    </div>
+                  </dl>
+                )}
                 <ImportReference importId={stop.importId} code={stop.code ?? undefined} />
               </>
             )}
@@ -900,7 +1025,9 @@ export function ImportDocuments({
               <>
                 {awaiting && parts === null && (
                   <p className={dialog.text} role="status">
-                    Upload stopped before its encrypted copy was finished
+                    {growth
+                      ? "Waiting for storage to grow. Choose the same files again to encrypt them."
+                      : "Upload stopped before its encrypted copy was finished"}
                   </p>
                 )}
                 <ImportPicker
@@ -941,6 +1068,10 @@ export function ImportDocuments({
                     {measured && "forecast" in measured && (
                       <ImportLimits
                         forecast={measured.forecast}
+                        admission={admission}
+                        limitsRead={context !== null}
+                        partsCeiling={partsRefused ? partsCeiling : null}
+                        importStorage={context?.storage ?? null}
                         room={measured.room}
                         others={measured.others}
                         storage={storage}
@@ -949,7 +1080,7 @@ export function ImportDocuments({
                         onDiscardOthers={() => void discardOthers()}
                       />
                     )}
-                    {measured && "forecast" in measured && !browserShort && (
+                    {measured && "forecast" in measured && !browserShort && !refused && (
                       <Button ref={startButton} variant="primary" size="dialog" onClick={start}>
                         {awaiting ? "Encrypt and continue" : "Encrypt and upload"}
                       </Button>

@@ -85,6 +85,8 @@ function staged(api: ReturnType<typeof importApiDouble>) {
     error_code: null,
     ciphertext_sha256: "0".repeat(64),
     ciphertext_bytes: 4_300_000,
+    staged_files: 41,
+    staged_bytes: 4_200_000,
     created_at: "2026-11-25T09:00:00Z",
     updated_at: "2026-11-25T09:05:00Z",
   });
@@ -97,6 +99,8 @@ async function home(options: {
   labels?: Record<string, string>;
   /** The tab starts hidden, as a tab opened in the background does. */
   hidden?: boolean;
+  /** Published limits and storage readings that the import route adds to each reply. */
+  context?: Record<string, unknown>;
 }) {
   const dom = new JSDOM('<!doctype html><div id="mount"></div>', {
     url: "http://localhost/exomem/home",
@@ -127,7 +131,15 @@ async function home(options: {
     document: dom.window.document,
     navigator: { userAgent: "synthetic", storage: browser.storage },
     IS_REACT_ACT_ENVIRONMENT: true,
-    fetch: options.api.receive,
+    fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
+      const response = await options.api.receive(input, init);
+      if (!String(input).startsWith("/api/exomem/cloud/imports") || !options.context)
+        return response;
+      return Response.json(
+        { ...(await response.json()), ...options.context },
+        { status: response.status }
+      );
+    },
   })) {
     originals.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
     Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
@@ -162,8 +174,8 @@ async function home(options: {
     [...dom.window.document.querySelectorAll("button")].find(
       (element) => element.textContent === label
     );
-  const until = async (ready: () => unknown, what: string) => {
-    for (let waited = 0; waited < 5_000; waited += 20) {
+  const until = async (ready: () => unknown, what: string, timeout = 5_000) => {
+    for (let waited = 0; waited < timeout; waited += 20) {
       if (ready()) return;
       await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
     }
@@ -226,7 +238,10 @@ it("closing the dialog keeps the import running, and a pause shows how to resume
   await page.click("Add files…");
   await page.click("Pause");
   await page.until(
-    () => page.text().includes("Paused. Parts already uploaded from this page are kept."),
+    () =>
+      page
+        .text()
+        .includes("Paused. Parts already uploaded from this page are kept."),
     "the paused state"
   );
   assert.ok(page.button("Resume upload"));
@@ -389,6 +404,244 @@ it("a selection whose encrypted copy cannot fit in this browser is refused befor
   assert.ok(!api.requests.some(({ body }) => body?.kind === "adopt"));
 });
 
+const GiB = 1024 ** 3;
+const published = {
+  max_members: 500,
+  reserve_bytes: GiB / 4,
+  space_factor: 2,
+  max_storage_gib: 20,
+  import_growth_deadline_seconds: 3600,
+};
+const readings = {
+  storage_gib: 2,
+  grown_storage_gib: null,
+  used_bytes: 2 * GiB,
+  filesystem_bytes: 2 * GiB,
+  observed_storage_capacity_bytes: 2 * GiB,
+  usage_observed_at: "2026-01-01T00:00:00Z",
+};
+
+it("preflight admits a selection at the entry limit, leaving one entry for the series file", async () => {
+  const api = importApiDouble("unused");
+  const page = await home({
+    api,
+    context: { limits: { ...published, max_members: 2 }, storage: readings },
+  });
+  await page.click("Add files…");
+  await page.choose(folder("research", 1), "Folder to add");
+  await page.until(() => page.text().includes("Files1 of 1"), "the files against the limit");
+  assert.ok(page.button("Encrypt and upload"));
+  assert.equal(api.rows.size, 0);
+});
+
+it("preflight refuses a selection with more entries than the limit and leaves no import", async () => {
+  const api = importApiDouble("unused");
+  const page = await home({
+    api,
+    context: { limits: { ...published, max_members: 2 }, storage: readings },
+  });
+  await page.click("Add files…");
+  await page.choose(folder("research", 2), "Folder to add");
+  await page.until(() => page.text().includes("more files than this vault accepts"), "the refusal");
+  assert.equal(page.button("Encrypt and upload"), undefined);
+  assert.equal(api.rows.size, 0);
+});
+
+it("preflight shows the growth that covers the need and no add-storage warning", async () => {
+  const page = await home({
+    api: importApiDouble("unused"),
+    context: { limits: published, storage: readings },
+  });
+  await page.click("Add files…");
+  await page.choose(folder("research", 1), "Folder to add");
+  await page.until(() => page.text().includes("Storage grows to"), "the storage growth estimate");
+  assert.ok(!page.text().includes("Add storage first"));
+  assert.ok(page.button("Encrypt and upload"));
+});
+
+it("preflight warns after the reserve when growth stops at the cap below the need, without refusing", async () => {
+  const page = await home({
+    api: importApiDouble("unused"),
+    context: { limits: { ...published, max_storage_gib: 2 }, storage: readings },
+  });
+  await page.click("Add files…");
+  await page.choose(folder("research", 1), "Folder to add");
+  await page.until(() => page.text().includes("Add storage first"), "the space warning");
+  assert.match(page.text(), /free after the .* reserve/);
+  assert.ok(!page.text().includes("Storage grows to"));
+  assert.ok(page.button("Encrypt and upload"));
+});
+
+it("preflight refuses an encrypted copy above the published multipart ceiling before any growth", async () => {
+  const api = importApiDouble("unused");
+  const page = await home({
+    api,
+    context: { limits: { ...published, part_bytes: 1024, max_parts: 1 }, storage: readings },
+  });
+  await page.click("Add files…");
+  await page.choose(folder("research", 1), "Folder to add");
+  await page.until(() => page.text().includes("upload limit"), "the parts refusal");
+  assert.equal(page.button("Encrypt and upload"), undefined);
+  assert.equal(api.rows.size, 0);
+});
+
+it("preflight refuses a need above the storage cap and leaves no import", async () => {
+  const api = importApiDouble("unused");
+  const page = await home({
+    api,
+    context: { limits: { ...published, space_factor: GiB, max_storage_gib: 1 }, storage: readings },
+  });
+  await page.click("Add files…");
+  await page.choose(folder("research", 1), "Folder to add");
+  await page.until(() => page.text().includes("cannot fit within"), "the storage refusal");
+  assert.equal(page.button("Encrypt and upload"), undefined);
+  assert.equal(api.rows.size, 0);
+});
+
+it("unpublished limits stay visibly unknown while a selection remains available", async () => {
+  const page = await home({ api: importApiDouble("unused") });
+  await page.click("Add files…");
+  await page.choose(folder("research", 1), "Folder to add");
+  await page.until(
+    () => page.text().includes("Import limitsnot published"),
+    "the unpublished limit notice"
+  );
+  assert.ok(page.button("Encrypt and upload"));
+});
+
+it("an upload that waits for growth shows the wait in the dialog, not a stalled encryption", async () => {
+  const api = importApiDouble("unused");
+  const receive = api.receive;
+  // The admitted import needs growth, so the cell holds its key until the vault has grown.
+  api.receive = async (input, init) => {
+    const response = await receive(input, init);
+    if (String(input) !== "/api/exomem/cloud/imports" || init?.method !== "POST") return response;
+    const { import: row } = await response.json();
+    Object.assign(api.rows.get(row.import_id)!, {
+      observed_state: "pending",
+      recipient: null,
+      required_storage_bytes: 3 * GiB,
+      storage_ready: false,
+    });
+    return Response.json({ import: api.rows.get(row.import_id) });
+  };
+  const page = await home({ api, context: { limits: published, storage: readings } });
+  await page.click("Add files…");
+  await page.choose(folder("research", 1), "Folder to add");
+  await page.click("Encrypt and upload");
+  await page.until(() => page.text().includes("growing to about"), "the growth wait");
+  assert.ok(page.text().includes("Growth time limit"));
+  assert.ok(page.text().includes("60 minutes"));
+});
+
+it("with the dialog closed, the row keeps reading a growth wait until the vault has grown", async () => {
+  const api = importApiDouble("unused");
+  const importId = crypto.randomUUID();
+  const row = {
+    import_id: importId,
+    kind: "adopt",
+    declared_files: 2,
+    declared_bytes: 99,
+    requested_state: "requested",
+    observed_state: "pending",
+    recipient: null,
+    part_urls: null,
+    urls_expire_at: null,
+    error_code: null,
+    ciphertext_sha256: null,
+    ciphertext_bytes: null,
+    required_storage_bytes: 3 * GiB,
+    storage_ready: false,
+    created_at: "2026-01-01T00:00:00Z",
+    updated_at: "2026-01-01T00:00:00Z",
+  };
+  api.rows.set(importId, row);
+  const page = await home({ api, context: { limits: published, storage: readings } });
+  await page.until(() => page.text().includes("growing to about"), "the row's growth wait");
+  Object.assign(row, { storage_ready: true, observed_state: "key_ready" });
+  await page.until(
+    () => page.text().includes("An upload is waiting to continue."),
+    "the row after the vault has grown",
+    20_000
+  );
+});
+
+it("Home shows the published growth wait on its row and dialog, then a fixed growth failure", async () => {
+  const api = importApiDouble("unused");
+  const importId = crypto.randomUUID();
+  const row = {
+    import_id: importId,
+    kind: "adopt",
+    declared_files: 1,
+    declared_bytes: 99,
+    requested_state: "requested",
+    observed_state: "pending",
+    recipient: null,
+    part_urls: null,
+    urls_expire_at: null,
+    error_code: null,
+    ciphertext_sha256: null,
+    ciphertext_bytes: null,
+    required_storage_bytes: 3 * GiB,
+    storage_ready: false,
+    created_at: "2026-01-01T00:00:00Z",
+    updated_at: "2026-01-01T00:00:00Z",
+  };
+  api.rows.set(importId, row);
+  const page = await home({ api, context: { limits: published, storage: readings } });
+  await page.until(() => page.text().includes("growing to about"), "the row's growth wait");
+  await page.click("Add files…");
+  await page.until(() => page.text().includes("60 minutes"), "the published wait bound");
+  assert.ok(page.text().includes("Waiting for storage to grow"));
+  assert.ok(!page.text().includes("stopped before"));
+  Object.assign(row, { observed_state: "failed", error_code: "IMPORT_STORAGE_UNAVAILABLE" });
+  await page.until(() => page.text().includes("did not grow in time"), "the fixed growth failure");
+  assert.ok(page.text().includes(importId));
+  await cleanup?.();
+  cleanup = null;
+  Object.assign(row, { error_code: "IMPORT_STORAGE_NO_ROOM" });
+  const unavailable = await home({ api, context: { limits: published, storage: readings } });
+  await unavailable.click("Add files…");
+  await unavailable.until(
+    () => unavailable.text().includes("cannot grow its storage right now"),
+    "the local growth refusal"
+  );
+  assert.ok(unavailable.text().includes("IMPORT_STORAGE_NO_ROOM"));
+});
+
+for (const [code, unit, reason] of [
+  ["IMPORT_TOO_MANY_FILES", "files", "more files than this vault accepts"],
+  ["IMPORT_STORAGE_LIMIT", "bytes", "cannot fit within this vault’s storage limit"],
+  ["IMPORT_PARTS_LIMIT", "bytes", "exceeds this vault’s upload limit"],
+] as const) {
+  it(`Home shows the fixed ${code} reason and typed limit from a stale preflight refusal`, async () => {
+    const api = importApiDouble("unused");
+    const receive = api.receive;
+    api.receive = async (input, init) =>
+      String(input) === "/api/exomem/cloud/imports" && init?.method === "POST"
+        ? Response.json(
+            {
+              error: {
+                code,
+                message: "untrusted wording",
+                limit: { unit, value: 2, requested: 3 },
+              },
+            },
+            { status: 422 }
+          )
+        : receive(input, init);
+    const page = await home({ api });
+    await page.click("Add files…");
+    await page.choose(folder("research", 1), "Folder to add");
+    await page.click("Encrypt and upload");
+    await page.until(() => page.text().includes(reason), "the fixed refusal");
+    assert.ok(page.text().includes("Published limit"));
+    assert.ok(!page.text().includes("untrusted wording"));
+    assert.ok(page.text().includes(code));
+    if (code !== "IMPORT_PARTS_LIMIT") assert.ok(!page.text().includes("Choose the files again"));
+  });
+}
+
 // Records as Home's filing route passes them on, in the shape settled with the cell.
 const working = {
   state: "working",
@@ -528,6 +781,17 @@ for (const { name, answer, shows, hides } of filingCases) {
     for (const text of hides) assert.ok(!page.text().includes(text), `shows "${text}"`);
   });
 }
+
+it("an import whose Job reported no staged size says so, and never shows its declared size as staged", async () => {
+  const api = importApiDouble(await identityToRecipient(await generateIdentity()));
+  staged(api);
+  Object.assign(api.rows.get(STAGED_ID)!, { staged_files: null, staged_bytes: null });
+  api.answerFiling(() => ({ state: "not_offered" }));
+  const page = await home({ api });
+  await page.click("Add files…");
+  await page.until(() => page.text().includes("Staged originalsnot recorded"), "the unknown size");
+  assert.ok(!page.text().includes("4.2 MB"));
+});
 
 const wakes = (api: ReturnType<typeof importApiDouble>) =>
   api.requests.filter(({ body }) => body?.call === "wake").length;

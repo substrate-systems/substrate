@@ -3,10 +3,10 @@
 ### Requirement: Home checks a folder import before it creates one
 
 Before Home creates an import, the dialog SHALL show the selection's file count and bytes beside each limit it can measure. It SHALL show the exact encrypted size, the browser's free space for this site, and the vault's free space with the age of that reading. When other accounts' kept copies use this browser's space, it SHALL show their files and bytes and offer to discard them.
-When the cell has published its import limits, the dialog SHALL also show the selection's member count against the published maximum, counting each folder as a member. It SHALL show the storage that the import needs against the published cap, computed by the function that admission uses. When the import needs more than the vault's current size, the dialog SHALL say that the vault's storage grows to about that size.
-Home SHALL refuse to start in three cases: the browser reports less free space than the exact encrypted size, the member count exceeds the published maximum, or the unscaled empty-vault lower bound exceeds the published cap. A vault reading whose free space, less the published reserve, is below the selection's bytes SHALL produce a warning only, because the reading can be stale.
-When the cell has published no limits, the dialog SHALL say that limits are not published and that the cell checks during the import. It SHALL NOT substitute a built-in value for a limit.
-By default, the selection SHALL leave out hidden items and the items that the folder's own `.gitignore` files exclude. The dialog SHALL show the files and bytes left out for each reason and SHALL let the owner bring each reason's items back. When a `.gitignore` file is too large to read as rules, the dialog SHALL say that its rules are not applied.
+When the cell has published the admission limits (`max_members`, `reserve_bytes`, `space_factor` and `max_storage_gib`), the dialog SHALL also show the selected file count against the published maximum less one, because the archive holds one entry per selected file plus the series file; implicit parent folders SHALL NOT add entries. It SHALL show the growth estimate, which includes the vault's current content, against the cap, both computed by the function that admission uses. When the estimate needs more than the vault's current size, the dialog SHALL say that the vault's storage grows to about the clamped target. Home SHALL need `import_growth_deadline_seconds` only to state the bound on the wait for growth.
+Home SHALL refuse to start in four cases: the browser reports less free space than the exact encrypted size, the entry count exceeds the published maximum, the unscaled empty-vault lower bound exceeds the cap, or the exact encrypted size exceeds the published `max_parts × part_bytes`. A vault reading whose free space, less the published reserve, is below the selection's bytes SHALL produce a warning only, because the reading can be stale. With published limits, Home SHALL give that warning only when the growth estimate is above the clamped target, because otherwise the vault grows for the import.
+When the cell has published no limits, the dialog SHALL show the import limits as not published, and the cell keeps checking during the import. When Home could not read the import route, it SHALL show them as not read. It SHALL NOT substitute a built-in value for a limit.
+By default, the selection SHALL leave out hidden items and the items that the folder's own `.gitignore` files exclude. The dialog SHALL show the files and bytes left out for each reason. It SHALL let the owner bring back the gitignored items; hidden items SHALL stay out. When a `.gitignore` file is too large to read as rules, the dialog SHALL say that its rules are not applied.
 Home SHALL NOT enforce the cell's path or name limits; the cell keeps enforcing them.
 
 #### Scenario: The encrypted copy cannot fit in the browser
@@ -18,6 +18,7 @@ Home SHALL NOT enforce the cell's path or name limits; the cell keeps enforcing 
 #### Scenario: The vault reading shows too little free space
 
 - **WHEN** the last vault reading has free space, less the published reserve, below the selection's bytes
+- **AND** the limits are unpublished, or the growth estimate is above the clamped target
 - **THEN** the dialog warns with the free bytes, the reserve and the age of the reading
 - **AND** the owner can still start the import
 
@@ -25,11 +26,12 @@ Home SHALL NOT enforce the cell's path or name limits; the cell keeps enforcing 
 
 - **WHEN** the owner chooses a folder with hidden items and items that its `.gitignore` files exclude
 - **THEN** the dialog shows the files and bytes left out for each reason
-- **AND** turning a reason on adds its items to the selection and to the declared totals
+- **AND** turning the gitignore reason on adds its items to the selection and to the declared totals
+- **AND** the hidden items stay out
 
 #### Scenario: The folder has more members than the cell accepts
 
-- **WHEN** the selection's files and folders exceed the published maximum
+- **WHEN** the selection's archive entries exceed the published maximum
 - **THEN** the dialog shows both numbers and offers no start
 - **AND** no import is created
 
@@ -41,14 +43,35 @@ Home SHALL NOT enforce the cell's path or name limits; the cell keeps enforcing 
 
 #### Scenario: The import cannot fit within the cap
 
-- **WHEN** the unscaled empty-vault lower bound is above the published cap
+- **WHEN** the unscaled empty-vault lower bound is above the cap
 - **THEN** the dialog shows the need and the cap and offers no start
+
+#### Scenario: The encrypted copy exceeds the upload ceiling
+
+- **WHEN** the exact encrypted size is above the published `max_parts × part_bytes`
+- **THEN** the dialog shows both sizes and offers no start
+- **AND** no import is created and the vault does not grow
 
 #### Scenario: The cell has published no limits
 
 - **WHEN** the cell's limits are unpublished
-- **THEN** the dialog says that limits are not published and that the cell checks during the import
+- **THEN** the dialog shows the import limits as not published
 - **AND** it shows no member or storage limit
+
+### Requirement: Home shows the space that staged originals take
+
+When an adopt import has staged its files on a cell without the filer, Home SHALL show the staged bytes beside the vault's last reading and its age. The staged bytes SHALL come from the count that the import Job reported to C5. When an import has no recorded count, Home SHALL say that the staged size is not recorded, and it SHALL NOT show the declared size in its place. Home SHALL say that filing makes separate copies, and it SHALL offer the existing removal of the staged originals. On a cell with the filer, the filing view takes this place.
+
+#### Scenario: An import has staged its files
+
+- **WHEN** an adopt import on a cell without the filer reaches `done` with a recorded staged count
+- **THEN** the dialog shows the staged bytes from the Job's report beside the vault reading
+- **AND** it offers to remove the staged originals
+
+#### Scenario: An older import has no recorded count
+
+- **WHEN** an import finished before the counts existed
+- **THEN** Home says the staged size is not recorded and shows no declared size as staged
 
 ## ADDED Requirements
 
@@ -76,32 +99,3 @@ When creation or prepare-upload returns `IMPORT_TOO_MANY_FILES`, `IMPORT_STORAGE
 - **WHEN** admission returns `IMPORT_TOO_MANY_FILES` because the preflight used a stale limit
 - **THEN** Home shows the reason with the limit and the requested count
 - **AND** it offers to choose a smaller folder
-
-### Requirement: Home shows the files an import staged and the files filed from them
-
-Home SHALL show an import's staged files and bytes from the counts that the import Job reported to C5. It SHALL say so when an import has no recorded counts, and it SHALL NOT show the declared counts in their place. Home SHALL read the adopted count from the scoped Adoption Studio status through the existing owner channel. The status SHALL count distinct original paths with successful filing outcomes beneath the import's staged folder, across all runs. Repeated and overlapping runs SHALL count an original once. Home SHALL NOT sum per-run totals. When the status is unavailable, incomplete or lacks `adopted_files`, Home SHALL show the adopted count as unknown, never as zero.
-
-#### Scenario: An import has staged its files
-
-- **WHEN** an adopt import reaches `done` with recorded staged counts
-- **THEN** Home shows the staged files and bytes from the Job's report
-
-#### Scenario: An older import has no recorded counts
-
-- **WHEN** an import finished before the counts existed
-- **THEN** Home says the staged counts are not recorded and shows no declared count as staged
-
-#### Scenario: Some staged files are filed
-
-- **WHEN** the scoped status reports complete adopted counts for the staged folder
-- **THEN** Home shows its distinct-original count
-
-#### Scenario: The same original appears in several runs
-
-- **WHEN** repeated or overlapping runs successfully file the same staged original
-- **THEN** the adopted count includes that original once
-
-#### Scenario: Adoption Studio cannot be read
-
-- **WHEN** the status call fails, is incomplete, or carries no `adopted_files`
-- **THEN** Home shows the adopted count as unknown

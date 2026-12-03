@@ -23,7 +23,7 @@ Current state, read from source on 2026-10-26:
 **Non-Goals:**
 
 - Plan-storage entitlement enforcement and the paid-storage baseline. The operator deferred both on 2026-10-26. The consequence is in the risks below.
-- Adopted counts in C5.
+- Filed counts. The cell's filing view reports them.
 - Path and name limits. The cell keeps enforcing them, and Home does not preflight them.
 - A refusal for a vault that is merely nearly full. A stale reading of `used_bytes` must not refuse an import that the cell can hold.
 
@@ -32,6 +32,8 @@ Current state, read from source on 2026-10-26:
 ### D1. Cellctl publishes each cell's effective limits
 
 Cellctl owns the values: it enforces them and renders them into the import Jobs. It writes them to `exomem_cloud_cells.import_limits`. A copy of any number in Substrate would drift, because the storage cap is operator configuration and a local cell's room depends on its node. Substrate branches on no storage-class name. It reads only `max_storage_gib`.
+
+The first delivery publishes limits for Hetzner claims. Cellctl reads the actual claim class and actively writes NULL for local claims, including clearing an older object. Local publication and import growth stay gated on authoritative capacity accounting shared by the local volume consumers and the local rehearsal. The paired Exomem task 1.7 remains open. Substrate keeps its unpublished-limits path: the requirement stays NULL and neither desired nor grown storage changes.
 
 *Rejected: constants in Substrate.* They need a code change each time the operator changes a cap.
 
@@ -69,7 +71,7 @@ The cells touch trigger does not change. A write of `import_limits` bumps no gen
 | `import_deadline_seconds`        | How long the import hold may last                            |
 | `import_growth_deadline_seconds` | How long cellctl waits for growth before the key exists       |
 
-A reader treats a value as unpublished when it is not an object, or when a key that the reader needs is missing or invalid. Admission needs the first four keys for creation and the two part keys for prepare-upload. Home also needs the two deadline keys.
+A reader treats a value as unpublished when it is not an object, or when a key that the reader needs is missing or invalid. Admission needs the first four keys for creation and the two part keys for prepare-upload. Home also needs `import_growth_deadline_seconds` for the growth wait.
 
 ### D3. Admission at creation
 
@@ -91,24 +93,26 @@ Prepare-upload keeps its flow. On the first report only, it refuses a `ciphertex
 A pure function in `src/lib/exomem/cloud-import-contract.ts` parses `import_limits` and computes the need and the target. The API and Home import it. Its parameters come only from `import_limits` and the cell's readings.
 
 - The growth estimate is `used + space_factor × declared_bytes + reserve_bytes`, in filesystem bytes.
-- The growth estimate is scaled by the ratio of `observed_storage_capacity_bytes` (0071) to `filesystem_bytes` (0066). That ratio estimates overhead but cannot decide refusal.
-- `used_bytes` and `filesystem_bytes` come from the cell's 0066 usage reading. Its age alone does not discard it; stale usage sizes growth but cannot alone refuse admission.
+- The growth estimate is scaled by the ratio of `observed_storage_capacity_bytes` (0071) to `filesystem_bytes` (0066), at least 1. The ratio applies only when the usage reading is at least as recent as the capacity reading; a usage reading from before growth describes the smaller volume and would inflate growth that cannot be undone. That ratio never decides refusal.
+- `used_bytes` and `filesystem_bytes` come from the cell's 0066 usage reading. A stale `used_bytes` can under-size growth; the cell's own per-member free-space check stays authoritative.
 - When `used_bytes` is unknown, the function sizes the import as if the whole current volume were used, with a ratio of 1.
 - The current size is `max(storage_gib, grown_storage_gib)`.
-- The function returns `required_storage_gib = min(ceil(need / GiB), max_storage_gib)`, where one GiB is 1,073,741,824 bytes.
+- The cap is the larger of `max_storage_gib` and the current size, so storage that paid storage raised before cellctl republishes is never refused.
+- The function returns `required_storage_gib = min(ceil(need / GiB), cap)`, where one GiB is 1,073,741,824 bytes.
 
 The `IMPORT_STORAGE_LIMIT` check uses the unscaled lower bound `space_factor × declared_bytes + reserve_bytes`. A filesystem reading can predate a resize, so its capacity ratio never decides refusal. When existing content alone pushes the need above the cap, both the requested growth and the recorded requirement equal the cap. Growth can therefore reach `key_ready`, and the cell's own per-member free-space check decides. Refusing only when necessary keeps a stale `used_bytes` reading from blocking an import that the cell can hold.
 
 ### D5. Growth at creation, and `key_ready` waits for it
 
-Admission writes the growth. Cellctl does not mint the import key until the claim has grown, so the owner never encrypts for a volume that cannot hold the archive. The exact wait, its deadline and its local-storage check belong to the Exomem change `publish-cloud-import-limits`. Before every larger local claim request, cellctl checks room and retains the last accepted request when it cannot grow. That includes cleanup and later ordinary reconciliation after a failed import. Desired `storage_gib` stays raised; no claim shrinks. Unknown room waits, while known insufficient room fails the import. The local cutover check must prove this before local import growth ships.
+Admission writes growth only when limits are published. Local limits stay NULL until the capacity accounting and rehearsal gates pass. Cellctl does not mint the import key until the claim has grown, so the owner never encrypts for a volume that cannot hold the archive. The exact wait, its deadline and its local-storage check belong to the Exomem change `publish-cloud-import-limits`. Before every larger local claim request, cellctl checks room and retains the last accepted request when it cannot grow. That includes cleanup and later ordinary reconciliation after a failed import. Desired `storage_gib` stays raised; no claim shrinks. Unknown room waits, while known insufficient room fails the import. The local cutover check must prove this before local import growth ships.
 
 The raise changes the cell's render digest, so it restarts the cell pod once. Home shows that wait as the cell preparing the import, not as a fault.
 
 Home and the status reply show the wait from two derived fields on the import:
 
 - `required_storage_bytes` is `required_storage_gib` in bytes, or null.
-- `storage_ready` is true when the cell's observed capacity covers `required_storage_bytes` and its storage receipt shows no resize pending. That is the same receipt that paid storage trusts: `observed_storage_capacity_bytes`, with `observed_storage_generation` equal to the cell's generation.
+- `storage_ready` is true when the cell's last observed claim capacity covers `required_storage_bytes`. A claim never shrinks, so an unrelated generation change, such as an image rollout, does not turn a covered requirement back into a wait. The field informs Home only; cellctl's own receipt decides `key_ready`.
+- Admission writes the cell only when the target is above the current size, `max(storage_gib, grown_storage_gib)`. Raising `storage_gib` below a larger `grown_storage_gib` would bump the generation and restart the cell without growing the claim.
 
 No new observed state exists. `key_ready` keeps its meaning.
 
@@ -124,21 +128,21 @@ The three codes join the closed set of import protocol codes. Their error envelo
 
 ### D7. Replies
 
-`GET /api/exomem/cloud/imports` and the create reply gain a top-level `limits`, the cell's published object or null. Each import gains `required_storage_bytes`, `storage_ready`, `staged_files` and `staged_bytes`. The zod schemas stay non-strict, so older clients ignore them.
+`GET /api/exomem/cloud/imports` and the create reply gain a top-level `limits`, the cell's published object or null. Each reply also carries a nullable `storage` object with the calculator readings: `storage_gib`, `grown_storage_gib`, `observed_storage_capacity_bytes`, `used_bytes`, `filesystem_bytes`, `usage_observed_at` and `observed_storage_at`. Unknown readings remain null. The same owner-scoped query reads these fields and the limits. Home reads the response once for its import and preflight context. Each import gains `required_storage_bytes`, `storage_ready`, `staged_files` and `staged_bytes`. The fields are optional in the zod schemas, so older replies and clients stay readable.
 
 ### D8. Home
 
-Home runs the shared function in its preflight, beside the checks from S1. It shows the member count against `max_members`, the storage need against the cap, and "grows to about N GB" when the need exceeds the current size. It refuses to start where admission would refuse. The vault warning from S1 now subtracts `reserve_bytes` from the free space.
+Home runs the shared function in its preflight, beside the checks from S1. It shows the selected files against `max_members` less the upload's own series entry, the growth estimate against the cap, and "Storage grows to about N GB" when the estimate exceeds the current size. The browser writes one file entry per selected file plus the series file; implicit parent folders add no TAR members. It refuses to start where admission would refuse, and also when the encrypted copy exceeds `max_parts × part_bytes`. The vault warning from S1 now subtracts `reserve_bytes` from the free space.
 
-With no published limits, Home says "limits not published; the cell checks during import". It substitutes no constant.
+With no published limits, Home shows "Import limits: not published", and the cell keeps checking during the import. It substitutes no constant.
 
 Home's wait for `key_ready` has no bound of its own. It follows the import's observed state, and it keeps polling at least as long as `import_growth_deadline_seconds`, which it reads from the limits. The CLI waits 7200 seconds per state, so the 60-minute default growth deadline expires first.
 
-### D9. Staged and adopted counts
+### D9. Staged counts
 
-Cellctl writes `staged_files` and `staged_bytes` when the import Job succeeds, from the report that the Job already emits. Home shows them instead of the declared counts. An import without them shows "not recorded".
+Cellctl records `staged_files` and `staged_bytes` from a valid successful Job report before cleanup deletes its Pods. This immutable pair records a successful staging observation and survives cleanup retries. A later cancellation, failure or expiry can retain that historical observation in the row. Terminal publication still waits for every phase Job and Pod to disappear.
 
-Filing happens later, after C5 reports `done`, so the Job cannot supply the adopted count. Home calls `adoption_studio(action="status", path="_Imports/<import id>")` through the existing owner channel. The scoped status returns `adopted_files`, counted by distinct original path across successful outcomes in all matching runs. Repeated and overlapping runs count each original once. Compact rows still carry `source_root` for grouping; Home never sums their totals. An incomplete status, or an older cell without the aggregate, leaves the adopted count unknown. This stays in P7.
+Import replies expose the pair only when the import is `done` with no pending cancellation or discard. Otherwise both fields are null. Home shows the recorded staged bytes instead of the declared size. An import without them shows "not recorded". Missing or malformed reports remain unknown and do not block cleanup.
 
 ### D10. C4 and C6
 
@@ -151,18 +155,20 @@ Substrate branches on no storage-class name and holds no copy of the cap, the re
 - **The raise restarts the cell pod once.** It changes the render digest that the pod template carries. The wait tolerates the restart.
 - **Hetzner online expansion has no production record.** Every cell class allows it, but nobody has raised a live volume. The Exomem rehearsal raises one real volume and records the capacity, the claim's conditions and any pod restart. The restart that the raise causes lets an expansion that completes only at mount time finish, so the wait holds in either mode.
 - **A stale `used_bytes` reading.** Admission refuses only what cannot fit in an empty vault. The cell's per-member check stays authoritative.
+- **Growth sized from a guess cannot be undone.** With no usage reading, each import sizes growth as if the whole volume were used, so repeated small imports can ratchet a vault toward the cap. A usage reading of any age also sizes growth. The cap bounds the cost. The deferred entitlement decision should settle whether growth needs a usage reading newer than a published bound.
+- **Paid storage after import growth.** A paid-storage quote previewed before an import grows the vault applies `GREATEST(grown, target)`, so the owner can pay for GiB they partly received through growth. This belongs to the same deferred entitlement decision.
 
 ## Migration Plan
 
 Roll out outside the 02:00–05:00 UTC backup window.
 
 1. Deploy migration 0079 and the grants. Undo: leave the columns. Older code ignores them.
-2. Roll out the Exomem controller and image through the ordinary cell rollout. Undo: return to the previous controller. The operator can set `import_limits` to NULL to stop growth.
-3. Deploy the admission code and the Home flow. Undo: roll the deployment back. Volumes that grew stay grown, which is harmless.
+2. Roll out the Exomem controller and image through the ordinary cell rollout. Undo: set `import_limits` to NULL, then return to the previous controller. Once step 3 is live the NULL write is required, because an older controller would mint keys before growth finishes.
+3. Deploy the admission code and the Home flow for the Hetzner delivery. Keep local limits NULL until its separate cutover passes. Undo: roll the deployment back. Volumes that grew stay grown, which is harmless.
 4. Release the CLI. Undo: pin the earlier CLI. Its fallback works against older servers.
 
 ## Proof Plan
 
-The workflow that changes is an owner importing a folder. One check proves it: Home starts an import that needs growth against a disposable PostgreSQL database and a stub controller, then reaches `key_ready` with the larger `storage_gib`.
+The workflow that changes is an owner importing a folder. One check proves it: Home starts an import that needs growth against a disposable PostgreSQL database and a stub controller, then reaches `key_ready` with the larger `storage_gib`. After one part is confirmed, a reload resumes at the next unrecorded part. A fresh database read verifies growth and accepted part receipts.
 
-Disposable PostgreSQL tests cover grants, trigger immutability, the update from a controller that omits the new columns, growth, replay, rollback on a conflict, each refusal, unpublished limits and a paid cell above the cap. Component tests cover the Home states. Chrome DevTools inspects the dialog at desktop and phone widths in both themes. Strict OpenSpec validation precedes review.
+Disposable PostgreSQL tests cover grants, trigger immutability, the update from a controller that omits the new columns, growth, replay, rollback on a conflict, each refusal, unpublished limits and a paid cell above the cap. The NULL-limits case verifies that required storage stays NULL and that desired storage, grown storage and generation all stay unchanged. Status tests keep historical staged counts private during cleanup and after cancellation or discard, then publish the pair only for successful completion. Component tests cover the Home states. Chrome DevTools inspects the dialog at desktop and phone widths in both themes, on the rebased Home. Strict OpenSpec validation precedes review.

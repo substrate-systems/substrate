@@ -4,7 +4,13 @@ import { Button } from "@/components/exomem/Button";
 import { Notice } from "@/components/exomem/Notice";
 import type { ImportForecast } from "@/lib/exomem-hosted/cloud-import-browser";
 import type { ImportProgress } from "@/lib/exomem-hosted/cloud-import-browser-upload";
+import { importStopText } from "@/lib/exomem-hosted/cloud-import-stop";
 import type { SelectionTotals } from "@/lib/exomem-hosted/cloud-import-selection";
+import {
+  IMPORT_GIB,
+  type calculateImportAdmission,
+  type ImportStorage,
+} from "@/lib/exomem/cloud-import-contract";
 import type { HomeStorage } from "./home-api";
 import { ago, byteSize, count, filesWord } from "./home-format";
 import styles from "./home.module.css";
@@ -17,10 +23,10 @@ function totals({ files, bytes }: SelectionTotals): string {
 }
 
 /** Free bytes in the vault from the last disk reading, or null when none is known. */
-function vaultFree(storage: HomeStorage | null) {
+function vaultFree(storage: HomeStorage | null, reserve: number) {
   if (storage?.state !== "known") return null;
   return {
-    bytes: Math.max(0, storage.filesystem_bytes - storage.used_bytes),
+    bytes: Math.max(0, storage.filesystem_bytes - storage.used_bytes - reserve),
     observedAt: storage.observed_at,
   };
 }
@@ -33,6 +39,10 @@ export function browserFree(room: BrowserRoom): number | null {
 /** The selection beside every limit Home can measure before the upload starts. */
 export function ImportLimits({
   forecast,
+  admission,
+  limitsRead,
+  partsCeiling,
+  importStorage,
   room,
   others,
   storage,
@@ -41,6 +51,14 @@ export function ImportLimits({
   onDiscardOthers,
 }: {
   forecast: ImportForecast;
+  /** The published limits applied to this selection; null when the cell published none. */
+  admission: ReturnType<typeof calculateImportAdmission> | null;
+  /** False while Home has no answer from the import route, so it cannot say what was published. */
+  limitsRead: boolean;
+  /** The published multipart ceiling when this selection's encrypted copy exceeds it. */
+  partsCeiling: number | null;
+  /** The import route's own vault reading, which wins over Home's when it has one. */
+  importStorage: ImportStorage | null;
   room: BrowserRoom;
   /** Kept copies outside this account's folder; null when they could not be read. */
   others: SelectionTotals | null;
@@ -50,10 +68,65 @@ export function ImportLimits({
   onDiscardOthers: () => void;
 }) {
   const browser = browserFree(room);
-  const vault = vaultFree(storage);
+  const reserve = admission?.limits.reserve_bytes ?? 0;
+  const vaultReading: HomeStorage | null =
+    importStorage?.used_bytes != null &&
+    importStorage.filesystem_bytes != null &&
+    importStorage.usage_observed_at
+      ? {
+          state: "known",
+          used_bytes: importStorage.used_bytes,
+          filesystem_bytes: importStorage.filesystem_bytes,
+          observed_at: importStorage.usage_observed_at,
+        }
+      : storage;
+  const vault = vaultFree(vaultReading, reserve);
+  const grows =
+    admission !== null &&
+    !admission.refusal &&
+    admission.required_storage_gib * IMPORT_GIB > admission.current_storage_bytes;
+  // With published limits the vault grows for the import, so free space alone is no reason to
+  // warn; only a need above what growth can reach can still stop it.
+  const short =
+    vault !== null &&
+    vault.bytes < forecast.plaintextBytes &&
+    (admission === null || admission.need_bytes > admission.required_storage_gib * IMPORT_GIB);
   return (
     <>
       <dl className={dialog.totals}>
+        {admission && (
+          <>
+            <div>
+              {/* The upload's own entries take part of the limit; the person's files get the rest. */}
+              <dt>Files</dt>
+              <dd>
+                {count(forecast.files)} of{" "}
+                {count(admission.limits.max_members - (forecast.members - forecast.files))}
+              </dd>
+            </div>
+            <div>
+              <dt>Storage needed, estimate</dt>
+              <dd>
+                {byteSize(admission.need_bytes)} of {byteSize(admission.cap_bytes)} maximum,{" "}
+                {importStorage?.used_bytes != null && importStorage.usage_observed_at
+                  ? `usage measured ${ago(importStorage.usage_observed_at, now)}`
+                  : "usage not measured"}
+              </dd>
+            </div>
+            {grows && (
+              <div>
+                <dt>Storage grows to</dt>
+                <dd>about {byteSize(admission.required_storage_gib * IMPORT_GIB)}</dd>
+              </div>
+            )}
+          </>
+        )}
+        {!admission && (
+          <div>
+            <dt>Import limits</dt>
+            <dd>{limitsRead ? "not published" : "not read"}</dd>
+          </div>
+        )}
         <div>
           <dt>Encrypted copy</dt>
           <dd>{byteSize(forecast.ciphertextBytes)}</dd>
@@ -84,6 +157,13 @@ export function ImportLimits({
           )
         )}
       </dl>
+      {partsCeiling !== null && (
+        <Notice attention>
+          The encrypted copy ({byteSize(forecast.ciphertextBytes)}) is above this vault’s upload
+          limit ({byteSize(partsCeiling)}). Choose fewer files.
+        </Notice>
+      )}
+      {admission?.refusal && <Notice attention>{importStopText(admission.refusal.code)}</Notice>}
       {others !== null && others.files > 0 && (
         <>
           <p className={dialog.text}>
@@ -103,9 +183,10 @@ export function ImportLimits({
           more room, then choose the files again.
         </Notice>
       )}
-      {vault !== null && vault.bytes < forecast.plaintextBytes && (
+      {short && vault !== null && (
         <Notice>
-          Your vault had {byteSize(vault.bytes)} free when it was measured{" "}
+          Your vault had {byteSize(vault.bytes)} free
+          {admission ? ` after the ${byteSize(reserve)} reserve` : ""} when it was measured{" "}
           {ago(vault.observedAt, now)}, and this selection adds {byteSize(forecast.plaintextBytes)}.
           Evermatter may stop the import while it stages the files. Add storage first, or choose
           fewer files.
@@ -229,7 +310,8 @@ export function StagedImportStorage({
   storage,
   now,
 }: {
-  stagedBytes: number;
+  /** The bytes the import Job reported staging; null when it recorded none. */
+  stagedBytes: number | null;
   storage: HomeStorage | null;
   now: number;
 }) {
@@ -238,7 +320,7 @@ export function StagedImportStorage({
       <dl className={dialog.totals}>
         <div>
           <dt>Staged originals</dt>
-          <dd>{byteSize(stagedBytes)}</dd>
+          <dd>{stagedBytes === null ? "not recorded" : byteSize(stagedBytes)}</dd>
         </div>
         <div>
           <dt>Your vault</dt>

@@ -50,7 +50,7 @@ export type ImportSelection = {
 
 // git's per-directory exclude file, a name git itself fixes.
 const GITIGNORE = ".gitignore";
-// A larger .gitignore is not a rules file, and reading it whole could exhaust browser memory.
+// Home reads each rules file whole into browser memory; this cap bounds that allocation.
 export const GITIGNORE_MAX_BYTES = 4 * 1024 * 1024;
 
 function gitignoreFile(path: string): boolean {

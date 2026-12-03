@@ -398,7 +398,7 @@ export function ImportFiling({
 }: {
   read: FilingRead | null;
   /** The import's declared bytes: what the staging folder holds. */
-  staged: { bytes: number };
+  staged: { bytes: number | null };
   storage: HomeStorage | null;
   now: number;
 }) {
