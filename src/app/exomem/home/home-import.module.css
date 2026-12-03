@@ -50,7 +50,7 @@
   text-decoration: underline;
 }
 
-/* A phone has no drag and drop and no folder picker: its words and controls differ. */
+/* Coarse pointers use the file picker wording. */
 .fine {
   display: contents;
 }

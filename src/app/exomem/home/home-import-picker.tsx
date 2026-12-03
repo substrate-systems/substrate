@@ -1,12 +1,13 @@
 "use client";
 
-import { useRef, useState, type Ref } from "react";
+import { useCallback, useRef, useState, type Ref } from "react";
 import { Button } from "@/components/exomem/Button";
 import { IconButton } from "@/components/exomem/IconButton";
 import phone from "@/components/exomem/phone.module.css";
 import { Switch } from "@/components/exomem/Switch";
 import { TextField } from "@/components/exomem/TextField";
 import { ORIGIN_LABEL_MAX } from "@/lib/exomem/cloud-filing-contract";
+import { supportsDirectoryPicker } from "@/lib/exomem-hosted/cloud-import-envelope";
 import { EXPORT_GUIDE_HREF } from "../docs/export-guide";
 import {
   dropEntries,
@@ -66,8 +67,8 @@ function UploadMark() {
 }
 
 /**
- * Where the person adds files: a drop zone that also opens the pickers. A phone has no drag
- * and drop and no folder picker, so it shows one picker, which opens the photo library and files.
+ * Where the person adds files: a drop zone that also opens the pickers.
+ * On a phone, the file picker can open the photo library.
  */
 export function ImportPicker({
   reading,
@@ -87,6 +88,18 @@ export function ImportPicker({
   const files = useRef<HTMLInputElement>(null);
   const folder = useRef<HTMLInputElement>(null);
   const [over, setOver] = useState(false);
+  const [canChooseFolder, setCanChooseFolder] = useState(false);
+  const connectFolder = useCallback((input: HTMLInputElement | null) => {
+    folder.current = input;
+    if (!input) return;
+    const supported = supportsDirectoryPicker(
+      navigator,
+      "webkitdirectory" in input,
+      globalThis.CSS?.supports("writing-mode", "sideways-rl")
+    );
+    input.toggleAttribute("webkitdirectory", supported);
+    setCanChooseFolder(supported);
+  }, []);
   const take = (input: HTMLInputElement) => {
     const chosen = [...(input.files ?? [])];
     input.value = "";
@@ -151,12 +164,10 @@ export function ImportPicker({
             </>
           )}
         </Button>
-        {!reading && (
-          <span className={local.fine}>
-            <Button size="account" onClick={() => folder.current?.click()}>
-              Choose a folder
-            </Button>
-          </span>
+        {!reading && canChooseFolder && (
+          <Button size="account" onClick={() => folder.current?.click()}>
+            Choose a folder
+          </Button>
         )}
       </div>
       {!compact && <span className={local.dropNote}>Encrypted on this device</span>}
@@ -179,12 +190,10 @@ export function ImportPicker({
         onChange={(event) => take(event.currentTarget)}
       />
       <input
-        ref={(node) => {
-          folder.current = node;
-          node?.setAttribute("webkitdirectory", "");
-        }}
+        ref={connectFolder}
         type="file"
         multiple
+        hidden={!canChooseFolder || reading}
         className="sr-only"
         aria-label="Folder to add"
         tabIndex={-1}
