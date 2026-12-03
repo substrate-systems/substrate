@@ -37,6 +37,42 @@ CREATE INDEX exomem_cloud_imports_legacy_recipient_idx
   ON exomem_cloud_imports (cell_id, import_id)
   WHERE recipient IS NOT NULL;
 
+CREATE OR REPLACE FUNCTION exomem_cloud_imports_touch() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+  IF TG_OP = 'UPDATE' THEN
+    IF ROW(NEW.import_id, NEW.cell_id, NEW.kind, NEW.declared_bytes, NEW.declared_files, NEW.required_storage_gib)
+       IS DISTINCT FROM ROW(OLD.import_id, OLD.cell_id, OLD.kind, OLD.declared_bytes, OLD.declared_files, OLD.required_storage_gib)
+       OR (OLD.ciphertext_sha256 IS NOT NULL AND
+         ROW(NEW.ciphertext_sha256, NEW.ciphertext_bytes) IS DISTINCT FROM
+         ROW(OLD.ciphertext_sha256, OLD.ciphertext_bytes))
+       OR (OLD.part_etags IS NOT NULL AND NEW.part_etags IS DISTINCT FROM OLD.part_etags)
+       OR (OLD.staged_files IS NOT NULL AND
+         ROW(NEW.staged_files, NEW.staged_bytes) IS DISTINCT FROM
+         ROW(OLD.staged_files, OLD.staged_bytes)) THEN
+      RAISE EXCEPTION 'import request and accepted report are immutable' USING ERRCODE = '23514';
+    END IF;
+    IF OLD.recipient IS NOT NULL AND NEW.recipient IS NULL THEN
+      -- Clearing only the retired recipient must preserve the history's timestamp.
+      NEW.recipient := OLD.recipient;
+      IF NEW IS NOT DISTINCT FROM OLD THEN
+        NEW.recipient := NULL;
+        RETURN NEW;
+      END IF;
+      NEW.recipient := NULL;
+    END IF;
+  END IF;
+  NEW.updated_at := now();
+  IF TG_OP = 'INSERT' THEN
+    PERFORM pg_notify('exomem_cloud_cells', NEW.cell_id);
+  ELSIF ROW(NEW.requested_state, NEW.ciphertext_sha256, NEW.ciphertext_bytes, NEW.part_etags)
+        IS DISTINCT FROM ROW(OLD.requested_state, OLD.ciphertext_sha256, OLD.ciphertext_bytes, OLD.part_etags) THEN
+    PERFORM pg_notify('exomem_cloud_cells', NEW.cell_id);
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
 CREATE FUNCTION exomem_cloud_import_authority_guard() RETURNS trigger
 LANGUAGE plpgsql AS $$
 DECLARE
@@ -163,6 +199,15 @@ DO $$
 DECLARE
   target_schema text := current_schema();
 BEGIN
+  -- The caller can change its search path. Resolve the real tables before pg_temp.
+  EXECUTE format(
+    'ALTER FUNCTION %1$I.exomem_cloud_import_authority_guard() SET search_path = pg_catalog, %1$I, pg_temp',
+    target_schema
+  );
+  EXECUTE format(
+    'ALTER FUNCTION %1$I.exomem_cloud_import_enrolment_guard() SET search_path = pg_catalog, %1$I, pg_temp',
+    target_schema
+  );
   EXECUTE format($definition$
     CREATE FUNCTION %1$I.exomem_clear_retired_import_recipients(target_cell text) RETURNS integer
     LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog AS $body$

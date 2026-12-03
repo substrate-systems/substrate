@@ -1437,6 +1437,9 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
        SELECT $1, 'adopt', 1, 1, 'done', 'age1history' FROM generate_series(1, 101)`,
       [id]
     );
+    const historyQuery = `SELECT to_jsonb(request) - 'recipient' AS record
+      FROM exomem_cloud_imports AS request WHERE cell_id = $1 ORDER BY import_id`;
+    const history = (await ownerPool!.query(historyQuery, [id])).rows;
 
     const clear = "SELECT exomem_clear_retired_import_recipients($1) AS cleared";
     for (const connection of [appPool!, cellctlPool!, gatewayPool!]) {
@@ -1452,15 +1455,27 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
     await ownerPool!.query(record, [id, evidence]);
     await assert.rejects(ownerPool!.query(record, [id, randomUUID()]), { code: "23514" });
 
+    const guardPaths = await ownerPool!.query(
+      `SELECT proconfig FROM pg_proc
+       WHERE oid IN ('exomem_cloud_import_authority_guard()'::regprocedure,
+                     'exomem_cloud_import_enrolment_guard()'::regprocedure)`
+    );
+    assert.deepEqual(guardPaths.rows, [
+      { proconfig: [`search_path=pg_catalog, ${schema}, pg_temp`] },
+      { proconfig: [`search_path=pg_catalog, ${schema}, pg_temp`] },
+    ]);
+
     assert.equal((await executorPool!.query(clear, [id])).rows[0].cleared, 100);
     assert.equal((await executorPool!.query(clear, [id])).rows[0].cleared, 1);
     assert.equal((await executorPool!.query(clear, [id])).rows[0].cleared, 0);
-    const history = await ownerPool!.query(
-      `SELECT count(*)::int AS requests, count(recipient)::int AS recipients
-       FROM exomem_cloud_imports WHERE cell_id = $1 AND observed_state = 'done'`,
-      [id]
+    assert.deepEqual((await ownerPool!.query(historyQuery, [id])).rows, history);
+    assert.equal(
+      (await ownerPool!.query(
+        "SELECT count(recipient)::int AS remaining FROM exomem_cloud_imports WHERE cell_id = $1",
+        [id]
+      )).rows[0].remaining,
+      0
     );
-    assert.deepEqual(history.rows[0], { requests: 101, recipients: 0 });
   });
 
   // C6: Substrate writes the request columns, cellctl the observation
