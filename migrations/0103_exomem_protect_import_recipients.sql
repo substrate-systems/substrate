@@ -42,7 +42,9 @@ BEGIN
       (NEW.recipient IS NOT NULL AND NEW.recipient IS DISTINCT FROM OLD.recipient)
       OR (NEW.upload_id IS NOT NULL AND NEW.upload_id IS DISTINCT FROM OLD.upload_id)
       OR (NEW.part_urls IS NOT NULL AND NEW.part_urls IS DISTINCT FROM OLD.part_urls)
-      OR (NEW.urls_expire_at IS NOT NULL AND NEW.urls_expire_at IS DISTINCT FROM OLD.urls_expire_at)
+      -- Without part URLs this timestamp can schedule another cleanup attempt.
+      OR (NEW.part_urls IS NOT NULL AND NEW.urls_expire_at IS NOT NULL
+          AND NEW.urls_expire_at IS DISTINCT FROM OLD.urls_expire_at)
       OR (NEW.ciphertext_sha256 IS NOT NULL AND NEW.ciphertext_sha256 IS DISTINCT FROM OLD.ciphertext_sha256)
       OR (NEW.part_etags IS NOT NULL AND NEW.part_etags IS DISTINCT FROM OLD.part_etags)
       OR (NEW.operation_grant IS NOT NULL AND NEW.operation_grant IS DISTINCT FROM OLD.operation_grant)
@@ -64,6 +66,11 @@ BEGIN
     END IF;
   ELSIF actual_binding IS NULL OR NEW.import_storage_binding_id IS DISTINCT FROM actual_binding THEN
     RAISE EXCEPTION 'import authority requires the current protected storage binding' USING ERRCODE = '23514';
+  END IF;
+  IF NEW.import_storage_binding_id IS NOT NULL AND (
+     NEW.requested_state NOT IN ('requested', 'uploaded')
+     OR (TG_OP = 'UPDATE' AND OLD.requested_state <> 'requested')) THEN
+    RAISE EXCEPTION 'only an open protected import can receive transport authority' USING ERRCODE = '23514';
   END IF;
   RETURN NEW;
 END;

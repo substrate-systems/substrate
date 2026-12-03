@@ -23,14 +23,17 @@ async function lookupImportRecipient(
   fetchGateway: typeof fetch
 ) {
   const { mcpUrl, acceptedResources } = loadExomemCloudResource();
+  const deadline = AbortSignal.any([request.signal, signal]);
   let authorization = request.headers.get("authorization");
   if (!authorization) {
     const session = await resolveExomemSession(request);
     if (session.tenantId !== principal.tenantId || session.userId !== principal.userId) return null;
-    const access = await mintHomeAccessToken(session, mcpUrl, acceptedResources);
+    if (deadline.aborted) return null;
+    const access = await mintHomeAccessToken(session, mcpUrl, acceptedResources, deadline);
     if ("refused" in access) return null;
     authorization = `Bearer ${access.token.reveal()}`;
   }
+  if (deadline.aborted) return null;
   const url = new URL(CLOUD_IMPORT_RECIPIENT_PATH, mcpUrl);
   url.searchParams.set("import_id", importId);
   try {
@@ -38,7 +41,7 @@ async function lookupImportRecipient(
       headers: { authorization },
       redirect: "manual",
       cache: "no-store",
-      signal: AbortSignal.any([request.signal, signal]),
+      signal: deadline,
     });
     if (!reply.ok) {
       await reply.body?.cancel().catch(() => undefined);

@@ -4,6 +4,7 @@ import {
   cloudImportAvailable,
   cloudImportFinished,
   type cloudImportRecipientBinding,
+  IMPORT_STORAGE_CHANGED,
   MAX_IMPORT_PARTS,
   type CloudImport,
   type UploadPart,
@@ -151,11 +152,14 @@ function storedCount(value: string): number {
 function status(row: ImportRow, activeBinding = row.import_storage_binding_id): CloudImport {
   const protectedImport = row.import_storage_binding_id !== null;
   const staleBinding = protectedImport && row.import_storage_binding_id !== activeBinding;
-  const recipient = protectedImport
-    ? staleBinding
-      ? null
-      : row.verified_recipient
-    : row.recipient;
+  const retired =
+    row.requested_state === "cancelled" || row.requested_state === "discard_requested";
+  const withholdTransport = protectedImport && (staleBinding || retired);
+  const recipient = withholdTransport
+    ? null
+    : protectedImport
+      ? row.verified_recipient
+      : row.recipient;
   const observed = row.observed_state ?? "pending";
   const unfinished = !cloudImportFinished({
     observed_state: observed,
@@ -170,9 +174,9 @@ function status(row: ImportRow, activeBinding = row.import_storage_binding_id): 
     requested_state: row.requested_state,
     observed_state: waiting ? "pending" : observed,
     recipient,
-    part_urls: staleBinding ? null : row.part_urls,
-    urls_expire_at: staleBinding ? null : (row.urls_expire_at?.toISOString() ?? null),
-    error_code: row.error_code ?? (staleBinding && unfinished ? "IMPORT_STORAGE_CHANGED" : null),
+    part_urls: withholdTransport ? null : row.part_urls,
+    urls_expire_at: withholdTransport ? null : (row.urls_expire_at?.toISOString() ?? null),
+    error_code: staleBinding && unfinished && !retired ? IMPORT_STORAGE_CHANGED : row.error_code,
     ciphertext_sha256: row.ciphertext_sha256,
     ciphertext_bytes: row.ciphertext_bytes === null ? null : storedCount(row.ciphertext_bytes),
     created_at: row.created_at.toISOString(),
@@ -255,7 +259,7 @@ async function publishVerifiedRecipient(
     ) {
       return null;
     }
-    const receipt = await lookup(row.import_id, signal);
+    const receipt = await budget.run(() => lookup(row.import_id, signal));
     if (
       !receipt ||
       receipt.import_id !== row.import_id ||
@@ -376,7 +380,13 @@ export async function mutateCloudImport(
       if (!row) throw notFound();
       if (prepared) {
         const protectedImport = row.import_storage_binding_id !== null;
-        if (protectedImport && row.import_storage_binding_id !== binding) throw conflict();
+        if (protectedImport && row.import_storage_binding_id !== binding) {
+          throw importError(
+            IMPORT_STORAGE_CHANGED,
+            409,
+            "The storage for this import changed. Cancel this import and start a new one."
+          );
+        }
         if (!protectedImport && cell.legacy_imports_fenced_at) throw conflict();
         const recipient = protectedImport ? row.verified_recipient : row.recipient;
         if (

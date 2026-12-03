@@ -321,6 +321,44 @@ describe("Cloud import API PostgreSQL boundary", { skip: !databaseUrl }, () => {
       "UPDATE exomem_cloud_imports SET requested_state = 'cancelled' WHERE import_id = $1",
       [importId]
     );
+    const retry = await pool.query(
+      `UPDATE exomem_cloud_imports SET observed_state = 'cleanup_pending',
+          part_urls = NULL, urls_expire_at = now() + interval '1 minute'
+       WHERE import_id = $1 RETURNING urls_expire_at`,
+      [importId]
+    );
+    assert.ok(retry.rows[0].urls_expire_at instanceof Date);
+  });
+
+  it("refuses newly prepared part URLs after cancellation on the same binding", async () => {
+    const principal = await owner();
+    await pool.query(
+      "UPDATE exomem_cloud_cells SET legacy_imports_fenced_at = now() WHERE cell_id = $1",
+      [principal.cellId]
+    );
+    await pool.query(
+      "UPDATE exomem_cloud_cells SET import_storage_binding_id = $2 WHERE cell_id = $1",
+      [principal.cellId, randomUUID()]
+    );
+    const { import_id: id } = await create(principal);
+    assert.equal((await call(principal, "cancel", undefined, id)).status, 200);
+    await assert.rejects(
+      pool.query(
+        `UPDATE exomem_cloud_imports SET upload_id = 'multipart-test', part_urls = $2,
+            urls_expire_at = now() + interval '1 minute' WHERE import_id = $1`,
+        [
+          id,
+          JSON.stringify([
+            { part_number: 1, url: "https://upload.example.test/1", part_size_bytes: 256 },
+          ]),
+        ]
+      ),
+      { code: "23514" }
+    );
+    const response = await call(principal, "status", undefined, id);
+    const { import: cancelled } = await response.json();
+    assert.equal(cancelled.requested_state, "cancelled");
+    assert.equal(cancelled.part_urls, null);
   });
 
   it("does not wait on a cell lock while a legacy recipient write holds the import", async () => {
@@ -684,30 +722,47 @@ describe("Cloud import API PostgreSQL boundary", { skip: !databaseUrl }, () => {
       [id]
     );
 
-    const ready = await call(
-      alice,
-      "status",
-      undefined,
-      id,
-      { cookie: `exomem_session=${alice.cookie}; exomem_csrf=${alice.csrf}` },
-      async (url, init) => {
-        assert.equal(String(url), `https://cloud.example.test/import-recipient?import_id=${id}`);
-        assert.equal(init?.redirect, "manual");
-        const headers = new Headers(init.headers);
-        assert.equal(headers.has("cookie"), false);
-        assert.match(headers.get("authorization")!, /^Bearer /);
-        assert.notEqual(headers.get("authorization"), `Bearer ${alice.token}`);
-        return handleCloudImportRecipientRequest(new Request(url, init), {
-          config: gatewayConfig,
-          takeRateLimit: async () => true,
-          upstream: testUpstream(),
-          fetchCell: async (target) => {
-            assert.equal(String(target), `http://192.0.2.30:8765/import-recipient?import_id=${id}`);
-            return Response.json({ import_id: id, recipient });
-          },
-        });
+    const browserHeaders = { cookie: `exomem_session=${alice.cookie}; exomem_csrf=${alice.csrf}` };
+    const locked = await pool.connect();
+    try {
+      await locked.query("BEGIN");
+      await locked.query("SET LOCAL idle_in_transaction_session_timeout = '2s'");
+      await locked.query("LOCK TABLE exomem_oauth_grants IN SHARE MODE");
+      // The write lock stays held until the owner request returns.
+      const waiting = await call(alice, "status", undefined, id, browserHeaders, async () =>
+        assert.fail("a Home grant lock must end the bounded lookup before cell contact")
+      );
+      assert.equal(waiting.status, 200);
+      assert.equal((await waiting.json()).import.recipient, null);
+    } finally {
+      try {
+        await locked.query("ROLLBACK");
+      } finally {
+        locked.release();
       }
+    }
+    await pool.query(
+      "UPDATE exomem_cloud_imports SET recipient_lookup_until = now() WHERE import_id = $1",
+      [id]
     );
+
+    const ready = await call(alice, "status", undefined, id, browserHeaders, async (url, init) => {
+      assert.equal(String(url), `https://cloud.example.test/import-recipient?import_id=${id}`);
+      assert.equal(init?.redirect, "manual");
+      const headers = new Headers(init.headers);
+      assert.equal(headers.has("cookie"), false);
+      assert.match(headers.get("authorization")!, /^Bearer /);
+      assert.notEqual(headers.get("authorization"), `Bearer ${alice.token}`);
+      return handleCloudImportRecipientRequest(new Request(url, init), {
+        config: gatewayConfig,
+        takeRateLimit: async () => true,
+        upstream: testUpstream(),
+        fetchCell: async (target) => {
+          assert.equal(String(target), `http://192.0.2.30:8765/import-recipient?import_id=${id}`);
+          return Response.json({ import_id: id, recipient });
+        },
+      });
+    });
     assert.equal(ready.status, 200);
     assert.equal((await ready.json()).import.recipient, recipient);
     assert.deepEqual(
