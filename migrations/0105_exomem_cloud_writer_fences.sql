@@ -5,7 +5,9 @@ ALTER TABLE exomem_cloud_restore_requests
   );
 
 CREATE TABLE exomem_cloud_writer_fences (
-  attempt_id uuid PRIMARY KEY,
+  writer_id uuid PRIMARY KEY,
+  attempt_id uuid NOT NULL,
+  previous_writer_id uuid UNIQUE REFERENCES exomem_cloud_writer_fences (writer_id),
   cell_id text NOT NULL,
   fence_generation bigint GENERATED ALWAYS AS IDENTITY UNIQUE,
   -- The protected executor implements this closed set of writer operations.
@@ -39,13 +41,19 @@ CREATE TABLE exomem_cloud_writer_fences (
 -- An expired grant stops new writes. Only observed unmount frees the writer slot.
 CREATE UNIQUE INDEX exomem_cloud_writer_fences_active_cell_idx
   ON exomem_cloud_writer_fences (cell_id) WHERE closed_at IS NULL;
+CREATE UNIQUE INDEX exomem_cloud_writer_fences_first_writer_idx
+  ON exomem_cloud_writer_fences (attempt_id) WHERE previous_writer_id IS NULL;
 CREATE UNIQUE INDEX exomem_cloud_writer_fences_grant_idx
   ON exomem_cloud_writer_fences (grant_id) WHERE grant_id IS NOT NULL;
+CREATE INDEX exomem_cloud_writer_fences_manual_consumption_idx
+  ON exomem_cloud_writer_fences (attempt_id) WHERE manual_restore AND grant_consumed_at IS NOT NULL;
 
 CREATE FUNCTION exomem_cloud_protect_writer_fence() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
-  IF NEW.attempt_id IS DISTINCT FROM OLD.attempt_id
+  IF NEW.writer_id IS DISTINCT FROM OLD.writer_id
+     OR NEW.attempt_id IS DISTINCT FROM OLD.attempt_id
+     OR NEW.previous_writer_id IS DISTINCT FROM OLD.previous_writer_id
      OR NEW.cell_id IS DISTINCT FROM OLD.cell_id
      OR NEW.fence_generation IS DISTINCT FROM OLD.fence_generation
      OR NEW.operation IS DISTINCT FROM OLD.operation
@@ -96,6 +104,13 @@ BEGIN
     CREATE FUNCTION %1$I.exomem_confirm_manual_writer_authority() RETURNS trigger
     LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $body$
     BEGIN
+      IF TG_OP = 'INSERT' AND NEW.previous_writer_id IS NOT NULL AND NOT EXISTS (
+        SELECT 1 FROM %1$I.exomem_cloud_writer_fences
+        WHERE writer_id = NEW.previous_writer_id AND attempt_id = NEW.attempt_id AND cell_id = NEW.cell_id
+          AND operation = NEW.operation AND manual_restore = NEW.manual_restore AND closed_at IS NOT NULL
+      ) THEN
+        RETURN NULL;
+      END IF;
       IF NOT NEW.manual_restore THEN
         IF EXISTS (SELECT 1 FROM %1$I.exomem_cloud_restore_requests WHERE id = NEW.attempt_id) THEN
           RETURN NULL;

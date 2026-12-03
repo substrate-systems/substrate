@@ -48,14 +48,17 @@ export default function RestoreClient() {
   const [bearer, setBearer] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [intent, setIntent] = useState<CloudRestoreIntent | null>(null);
+  const [issuedRequestId, setIssuedRequestId] = useState<string | null>(null);
   const [working, setWorking] = useState(false);
   const [message, setMessage] = useState("");
+  const permissionIssued = intent !== null && intent.id === issuedRequestId;
 
   function lock() {
     activeBearer.current = null;
     setBearer("");
     setFile(null);
     setIntent(null);
+    setIssuedRequestId(null);
     setMessage("");
   }
 
@@ -91,7 +94,7 @@ export default function RestoreClient() {
         error instanceof OperatorRequestError &&
         error.code === "RESTORE_PERMISSION_ISSUED"
       ) {
-        setMessage("The platform has issued permission to write for this restore.");
+        setIssuedRequestId(intent?.id ?? null);
       } else {
         setMessage("The restore request could not be saved. Try again.");
       }
@@ -124,7 +127,7 @@ export default function RestoreClient() {
 
   function cancel() {
     const token = activeBearer.current;
-    if (token && intent?.execution === "awaiting_verification" && !working) {
+    if (token && intent?.execution === "awaiting_verification" && !permissionIssued && !working) {
       void send({ action: "cancel", id: intent.id }, token);
     }
   }
@@ -143,6 +146,8 @@ export default function RestoreClient() {
               <p role="status">Restore request cancelled.</p>
             ) : intent.execution === "expired" ? (
               <p role="status">This request has expired. Lock the page and load a new preview.</p>
+            ) : permissionIssued ? (
+              <p role="status">The platform has issued write permission for this restore.</p>
             ) : intent.confirmed_at ? (
               <p role="status">
                 Request confirmed. The platform still needs to verify the mounted storage.
@@ -166,7 +171,7 @@ export default function RestoreClient() {
                 </Button>
               </div>
             )}
-            {intent.execution === "awaiting_verification" && (
+            {intent.execution === "awaiting_verification" && !permissionIssued && (
               <Button type="button" size="page" working={working} onClick={cancel}>
                 Cancel restore request
               </Button>

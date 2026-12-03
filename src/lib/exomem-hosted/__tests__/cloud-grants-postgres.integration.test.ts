@@ -283,10 +283,10 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
     try {
       const request = (attempt: string) => executor.query(
         `INSERT INTO exomem_cloud_writer_fences
-           (attempt_id, cell_id, operation, storage_binding_id, permit_until)
-         VALUES ($1, $2, 'restore', $3, now() + interval '1 minute')
+           (writer_id, attempt_id, cell_id, operation, storage_binding_id, permit_until)
+         VALUES ($1, $2, $3, 'restore', $4, now() + interval '1 minute')
          ON CONFLICT DO NOTHING RETURNING fence_generation`,
-        [attempt, fencedCell, randomUUID()]
+        [randomUUID(), attempt, fencedCell, randomUUID()]
       );
       const reservations = await Promise.all([request(randomUUID()), request(randomUUID())]);
       assert.equal(reservations.filter((result) => result.rowCount === 1).length, 1);
@@ -1857,43 +1857,100 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
           assert.equal(created.status, 200);
           return (await created.json()).restore.id as string;
         };
-        const open = (id: string, manual = true) => executor.query(
+        const open = (id: string, writer: string, manual = true) => executor.query(
           `INSERT INTO exomem_cloud_writer_fences
-             (attempt_id, cell_id, operation, manual_restore, storage_binding_id, permit_until)
-           VALUES ($1, $2, 'restore', $3, $4, now() + interval '1 minute') RETURNING attempt_id`,
-          [id, cell, manual, randomUUID()]
+             (writer_id, attempt_id, cell_id, operation, manual_restore, storage_binding_id, permit_until)
+           VALUES ($1, $2, $3, 'restore', $4, $5, now() + interval '1 minute') RETURNING writer_id`,
+          [writer, id, cell, manual, randomUUID()]
         );
         const bind = (id: string) => executor.query(
           `UPDATE exomem_cloud_writer_fences SET worker_pod_uid = $2, worker_account_uid = $3
-           WHERE attempt_id = $1`,
+           WHERE writer_id = $1`,
           [id, randomUUID(), randomUUID()]
         );
         const consume = (id: string) => executor.query(
           `UPDATE exomem_cloud_writer_fences SET grant_id = $2, grant_receipt = 'fixture-receipt'
-           WHERE attempt_id = $1 RETURNING grant_id`,
+           WHERE writer_id = $1 RETURNING grant_id`,
           [id, randomUUID()]
         );
         const beforeGrant = await fresh();
-        assert.equal((await open(beforeGrant)).rowCount, 0);
-        assert.equal((await open(beforeGrant, false)).rowCount, 0);
+        const cancelledWriter = randomUUID();
+        assert.equal((await open(beforeGrant, cancelledWriter)).rowCount, 0);
+        assert.equal((await open(beforeGrant, cancelledWriter, false)).rowCount, 0);
         assert.equal((await submit({ action: "confirm", id: beforeGrant })).status, 200);
-        assert.equal((await open(beforeGrant)).rowCount, 1);
-        await bind(beforeGrant);
+        assert.equal((await open(beforeGrant, cancelledWriter)).rowCount, 1);
+        await bind(cancelledWriter);
+        const cancelTransaction = await appPool!.connect();
+        try {
+          await cancelTransaction.query("BEGIN");
+          await cancelTransaction.query(
+            "UPDATE exomem_cloud_restore_requests SET cancelled_at = clock_timestamp() WHERE id = $1",
+            [beforeGrant]
+          );
+          await assert.rejects(consume(cancelledWriter), { code: "55P03" });
+          await cancelTransaction.query("COMMIT");
+        } finally {
+          await cancelTransaction.query("ROLLBACK");
+          cancelTransaction.release();
+        }
         const cancelled = await submit({ action: "cancel", id: beforeGrant });
         assert.equal(cancelled.status, 200);
         assert.equal((await cancelled.json()).restore.execution, "cancelled");
-        assert.equal((await consume(beforeGrant)).rowCount, 0);
+        assert.equal((await consume(cancelledWriter)).rowCount, 0);
         assert.equal((await submit({ action: "confirm", id: beforeGrant })).status, 409);
         await executor.query(
           `UPDATE exomem_cloud_writer_fences SET unmount_evidence_id = $2, closed_at = clock_timestamp()
-           WHERE attempt_id = $1`,
-          [beforeGrant, randomUUID()]
+           WHERE writer_id = $1`,
+          [cancelledWriter, randomUUID()]
         );
         const afterGrant = await fresh();
+        const issuedWriter = randomUUID();
         assert.equal((await submit({ action: "confirm", id: afterGrant })).status, 200);
-        assert.equal((await open(afterGrant)).rowCount, 1);
-        await bind(afterGrant);
-        assert.equal((await consume(afterGrant)).rowCount, 1);
+        assert.equal((await open(afterGrant, issuedWriter)).rowCount, 1);
+        await bind(issuedWriter);
+        const consuming = await executor.connect();
+        let pendingCancel: ReturnType<typeof submit> | undefined;
+        try {
+          const waiting = (await client.query<{ pid: number }>("SELECT pg_backend_pid() AS pid")).rows[0]!.pid;
+          const holder = (await consuming.query<{ pid: number }>("SELECT pg_backend_pid() AS pid")).rows[0]!.pid;
+          await consuming.query("BEGIN");
+          const granted = await consuming.query(
+            `UPDATE exomem_cloud_writer_fences SET grant_id = $2, grant_receipt = 'fixture-receipt'
+             WHERE writer_id = $1 RETURNING grant_id`,
+            [issuedWriter, randomUUID()]
+          );
+          assert.equal(granted.rowCount, 1);
+          pendingCancel = submit({ action: "cancel", id: afterGrant });
+          let waitingForGrant = false;
+          for (let check = 0; check < 20 && !waitingForGrant; check += 1) {
+            const lock = await ownerPool!.query<{ waiting: boolean }>(
+              "SELECT $2 = ANY(pg_blocking_pids($1)) AS waiting",
+              [waiting, holder]
+            );
+            waitingForGrant = lock.rows[0]!.waiting;
+            if (!waitingForGrant) await new Promise((resolve) => setTimeout(resolve, 10));
+          }
+          assert.equal(waitingForGrant, true);
+          await consuming.query("COMMIT");
+          const refusalAfterCommit = await pendingCancel;
+          assert.equal(refusalAfterCommit.status, 409);
+          assert.equal((await refusalAfterCommit.json()).error.code, "RESTORE_PERMISSION_ISSUED");
+        } finally {
+          await consuming.query("ROLLBACK");
+          consuming.release();
+          await pendingCancel;
+        }
+        await executor.query(
+          `UPDATE exomem_cloud_writer_fences SET unmount_evidence_id = $2, closed_at = clock_timestamp()
+           WHERE writer_id = $1`,
+          [issuedWriter, randomUUID()]
+        );
+        await executor.query(
+          `INSERT INTO exomem_cloud_writer_fences
+             (writer_id, attempt_id, previous_writer_id, cell_id, operation, manual_restore, storage_binding_id, permit_until)
+           VALUES ($1, $2, $3, $4, 'restore', true, $5, now() + interval '1 minute')`,
+          [randomUUID(), afterGrant, issuedWriter, cell, randomUUID()]
+        );
         const refused = await submit({ action: "cancel", id: afterGrant });
         assert.equal(refused.status, 409);
         assert.equal((await refused.json()).error.code, "RESTORE_PERMISSION_ISSUED");
