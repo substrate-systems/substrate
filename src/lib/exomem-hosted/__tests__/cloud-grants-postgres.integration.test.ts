@@ -1431,6 +1431,7 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
       "export_id",
       "link_requested_at",
       "operation_grant",
+      "recipient",
       "requested_state",
     ]);
     assert.deepEqual(await columnPrivileges("substrate_app", "exomem_cloud_exports", "UPDATE"), [
@@ -1462,6 +1463,13 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
         [role]
       );
       assert.equal(rows[0]!.can_delete, false, `${role} must not delete export rows`);
+      for (const privilege of ["INSERT", "UPDATE"]) {
+        const cellColumns = await columnPrivileges(role, "exomem_cloud_cells", privilege);
+        assert.ok(
+          !cellColumns.includes("encrypted_exports_enrolled_at"),
+          `${role} must not enroll a cell`
+        );
+      }
     }
 
     // Migration 0066's whole-volume figures and migration 0096's vault and media figures.

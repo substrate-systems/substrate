@@ -38,7 +38,7 @@ const GRANT_LIFETIME_SECONDS = 72 * 3600;
 const CANONICAL_UUID = z.string().regex(/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/);
 const SHA256 = z.string().regex(/^[0-9a-f]{64}$/);
 /** A native X25519 public key has the age HRP and 32 encoded key bytes. */
-const exportRecipient = z
+export const cloudExportRecipient = z
   .string()
   .length(62)
   .startsWith("age1")
@@ -60,7 +60,7 @@ const requestSchema = z.discriminatedUnion("operation", [
   z.strictObject({
     operation: z.literal("export"),
     ...common,
-    recipient: exportRecipient.optional(),
+    recipient: cloudExportRecipient.optional(),
   }),
   z.strictObject({
     operation: z.literal("import"),

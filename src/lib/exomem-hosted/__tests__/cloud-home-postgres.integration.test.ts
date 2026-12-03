@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import { randomBytes, randomUUID } from "node:crypto";
+import { generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
 import { cp, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it, mock } from "node:test";
+import { generateIdentity, identityToRecipient } from "age-encryption";
 import { Pool, type PoolClient } from "pg";
 import { applyMigrations } from "../../../../scripts/migrate";
 import { randomCloudCellId } from "../cloud-admission";
@@ -1876,6 +1877,138 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
   });
 
   describe("exports", () => {
+    it("binds an encrypted CLI request to its recipient and waits for independent evidence", async () => {
+      const alice = await owner({ desired: "stopped" });
+      const token = await mintCliToken(alice);
+      const { privateKey } = generateKeyPairSync("ed25519");
+      const env = {
+        ...ENV,
+        EXOMEM_CLOUD_GRANT_SIGNING_KEY: privateKey
+          .export({ format: "pem", type: "pkcs8" })
+          .toString(),
+      };
+      const exportId = randomUUID();
+      const recipient = await identityToRecipient(await generateIdentity());
+      const payload = { format: "age-v1", export_id: exportId, recipient };
+      const start = (body: unknown) =>
+        handleCloudExportsRequest(bearerRequest(token, "POST", "/api/exomem/cloud/exports", body), {
+          env,
+        });
+
+      assert.equal((await start(payload)).status, 409);
+      await pool.query(
+        "UPDATE exomem_cloud_cells SET encrypted_exports_enrolled_at = now() WHERE cell_id = $1",
+        [alice.cellId]
+      );
+      assert.equal((await start({ export_id: exportId })).status, 409);
+      const unsigned = await handleCloudExportsRequest(
+        bearerRequest(token, "POST", "/api/exomem/cloud/exports", payload),
+        { env: { ...env, EXOMEM_CLOUD_GRANT_SIGNING_KEY: "" } }
+      );
+      assert.equal(unsigned.status, 503);
+      assert.equal(
+        ((await json(unsigned)).error as { code: string }).code,
+        "EXPORT_SIGNING_UNAVAILABLE"
+      );
+      assert.equal((await start(payload)).status, 201);
+      assert.equal((await start(payload)).status, 200);
+      assert.equal(
+        (
+          await start({
+            ...payload,
+            recipient: await identityToRecipient(await generateIdentity()),
+          })
+        ).status,
+        409
+      );
+
+      const { rows } = await pool.query(
+        "SELECT recipient, operation_grant FROM exomem_cloud_exports WHERE export_id = $1",
+        [exportId]
+      );
+      assert.equal(rows[0].recipient, recipient);
+      const claims = JSON.parse(
+        Buffer.from(rows[0].operation_grant.split(".")[1], "base64url").toString()
+      );
+      assert.equal(claims.recipient, recipient);
+      assert.equal(claims.object_key, `exports/${alice.cellId}/${exportId}.age`);
+
+      await markReady(exportId);
+      const view = await handleCloudExportsRequest(
+        bearerRequest(token, "GET", "/api/exomem/cloud/exports"),
+        { env }
+      );
+      assert.equal(((await json(view)).export as { state: string }).state, "packing");
+      const path = `/api/exomem/cloud/exports/${exportId}/link`;
+      const legacy = await handleCloudExportLinkRequest(
+        bearerRequest(token, "POST", path),
+        exportId,
+        { env }
+      );
+      const protectedLink = await handleCloudExportLinkRequest(
+        bearerRequest(token, "POST", path, { format: "age-v1" }),
+        exportId,
+        { env }
+      );
+      assert.equal(legacy.status, 409);
+      assert.equal(protectedLink.status, 409);
+      assert.equal(
+        (
+          await pool.query(
+            "SELECT link_requested_at FROM exomem_cloud_exports WHERE export_id = $1",
+            [exportId]
+          )
+        ).rows[0].link_requested_at,
+        null
+      );
+    });
+
+    it("supersedes only the confirmed protected predecessor while it is still packing", async () => {
+      const alice = await owner();
+      const { privateKey } = generateKeyPairSync("ed25519");
+      const env = {
+        ...ENV,
+        EXOMEM_CLOUD_GRANT_SIGNING_KEY: privateKey
+          .export({ format: "pem", type: "pkcs8" })
+          .toString(),
+      };
+      await pool.query(
+        "UPDATE exomem_cloud_cells SET encrypted_exports_enrolled_at = now() WHERE cell_id = $1",
+        [alice.cellId]
+      );
+      const start = (body: unknown) =>
+        handleCloudExportsRequest(
+          browserRequest(alice, "POST", "/api/exomem/cloud/exports", body),
+          { env }
+        );
+      const first = {
+        format: "age-v1",
+        export_id: randomUUID(),
+        recipient: await identityToRecipient(await generateIdentity()),
+      };
+      const next = {
+        format: "age-v1",
+        export_id: randomUUID(),
+        recipient: await identityToRecipient(await generateIdentity()),
+      };
+
+      assert.equal((await start(first)).status, 201);
+      assert.equal((await start(next)).status, 409);
+      assert.equal((await start({ ...next, supersedes_export_id: randomUUID() })).status, 409);
+      assert.equal((await start({ ...next, supersedes_export_id: first.export_id })).status, 201);
+      const { rows } = await pool.query(
+        "SELECT export_id, requested_state FROM exomem_cloud_exports WHERE cell_id = $1",
+        [alice.cellId]
+      );
+      assert.deepEqual(
+        new Map(rows.map((row) => [row.export_id, row.requested_state])),
+        new Map([
+          [first.export_id, "superseded"],
+          [next.export_id, "requested"],
+        ])
+      );
+    });
+
     it("hides one tenant's export and its link from another tenant", async () => {
       const alice = await owner();
       const bob = await owner();

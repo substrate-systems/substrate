@@ -3,8 +3,9 @@
  *
  * Substrate writes only the request columns of `exomem_cloud_exports`:
  * `export_id`, `cell_id`, `requested_state`, `link_requested_at` and the signed
- * `operation_grant` that it stores once, at creation. The cell
- * controller packs the ZIP, records what it observes and presigns each link.
+ * `operation_grant` and `recipient` that it stores once, at creation. The cell
+ * controller packs legacy ZIPs and presigns their links. Encrypted requests
+ * require a separate verifier before a link can be issued.
  * Every read and write here joins the export to the caller's own tenant, so
  * an export id from another tenant is simply not found. The caller is the
  * owner's browser session or the owner's Cloud OAuth bearer
@@ -22,7 +23,7 @@ import { z } from "zod";
 import { executeExomemSql, withExomemTransaction, type ExomemSql } from "./db";
 import { loadExomemCloudResource, type EnvironmentSource } from "./cloud-config";
 import { cloudBearerChallenge } from "./cloud-oauth";
-import { signCloudOperationGrant } from "./cloud-operation-grants";
+import { cloudExportRecipient, signCloudOperationGrant } from "./cloud-operation-grants";
 import { resolveCloudOwnerPrincipal } from "./cloud-owner-principal";
 import { ExomemHostedError, exomemErrors, safeErrorResponse } from "./errors";
 import { readBoundedJsonRequest } from "./http";
@@ -38,9 +39,11 @@ const LINK_POLL_MS = 250;
 // controller sets.
 const LINK_LIFETIME_MS = 5 * 60 * 1000;
 const LINK_CLOCK_SKEW_MS = 60 * 1000;
+const PROTECTED_FORMAT = "age-v1";
 
 export type CloudExportRow = {
   export_id: string;
+  recipient: string | null;
   requested_state: "requested" | "superseded";
   observed_state: "packing" | "ready" | "failed" | "expired" | null;
   error_code: string | null;
@@ -95,6 +98,9 @@ function cloudExportDisplay(row: CloudExportRow | null, now: Date): CloudExportD
   if (!row) return { state: "none" };
   const base = { export_id: row.export_id, requested_at: row.created_at.toISOString() };
   if (row.requested_state === "superseded") return { state: "expired", ...base, expires_at: null };
+  // The controller can still write legacy observations. An encrypted link
+  // requires the independent verifier's receipt instead of those observations.
+  if (row.recipient) return { state: "packing", ...base };
   if (row.observed_state === "expired") {
     return { state: "expired", ...base, expires_at: row.expires_at?.toISOString() ?? null };
   }
@@ -144,8 +150,23 @@ const notReady = () => exportError("EXPORT_NOT_READY", 409, "the export has no d
 const expired = () => exportError("EXPORT_EXPIRED", 410, "the export has expired");
 const linkInvalid = () =>
   exportError("EXPORT_LINK_INVALID", 502, "the export link could not be issued");
+const encryptionUnavailable = () =>
+  exportError(
+    "EXPORT_ENCRYPTION_UNAVAILABLE",
+    409,
+    "this cell is not enrolled for encrypted exports"
+  );
+const encryptionRequired = () =>
+  exportError("EXPORT_ENCRYPTION_REQUIRED", 409, "request an encrypted export for this cell");
+const signingUnavailable = () =>
+  exportError("EXPORT_SIGNING_UNAVAILABLE", 503, "encrypted export signing is unavailable");
 
-type LiveCell = { cell_id: string; desired_state: CellDesiredState; observed_image: string | null };
+type LiveCell = {
+  cell_id: string;
+  desired_state: CellDesiredState;
+  observed_image: string | null;
+  encrypted_exports_enrolled_at: Date | null;
+};
 
 async function lockLiveCell(
   tx: ExomemSql,
@@ -153,7 +174,7 @@ async function lockLiveCell(
 ): Promise<LiveCell | null> {
   const { rows } = await tx`
     /* exomem-cloud:export-lock-cell */
-    SELECT cell.cell_id, cell.desired_state, cell.observed_image
+    SELECT cell.cell_id, cell.desired_state, cell.observed_image, cell.encrypted_exports_enrolled_at
     FROM exomem_cloud_cells AS cell
     JOIN exomem_tenants AS tenant ON tenant.id = cell.tenant_id
     WHERE cell.tenant_id = ${principal.tenantId}::uuid
@@ -176,7 +197,7 @@ export async function readCloudExport(
     FROM exomem_cloud_cells AS cell
     JOIN exomem_tenants AS tenant ON tenant.id = cell.tenant_id
     LEFT JOIN LATERAL (
-      SELECT export_id, requested_state, observed_state, error_code, archive_bytes,
+      SELECT export_id, recipient, requested_state, observed_state, error_code, archive_bytes,
              archive_sha256, ready_at, expires_at, created_at
       FROM exomem_cloud_exports
       WHERE cell_id = cell.cell_id
@@ -201,30 +222,40 @@ export async function readCloudExport(
  */
 async function createCloudExport(
   principal: CloudExportPrincipal,
-  requestedId: string | undefined,
+  request: CreateExportRequest,
   env: EnvironmentSource | undefined,
   now: Date = new Date()
 ): Promise<{ export: CloudExportSummary; created: boolean }> {
-  const exportId = requestedId ?? randomUUID();
+  const exportId = request.export_id?.toLowerCase() ?? randomUUID();
+  const recipient = "recipient" in request ? request.recipient : null;
+  const predecessor =
+    "supersedes_export_id" in request ? request.supersedes_export_id?.toLowerCase() : undefined;
   try {
     return await withExomemTransaction(async (tx) => {
       const cell = await lockLiveCell(tx, principal);
       if (!cell) throw unavailable();
       const retried = await exportRow(tx, cell.cell_id, exportId);
       if (retried) {
+        if (retried.recipient !== recipient) throw conflict();
         return { export: cloudExportSummary(retried, cell.desired_state, now), created: false };
       }
+      if (recipient && !cell.encrypted_exports_enrolled_at) throw encryptionUnavailable();
+      if (!recipient && cell.encrypted_exports_enrolled_at) throw encryptionRequired();
       if (!cell.observed_image) {
         // cellctl records an image only once a pod of the cell was ready, so a
         // cell without one never served and holds no vault to pack.
         throw noData();
       }
       const open = await tx`
-        SELECT 1 FROM exomem_cloud_exports
-        WHERE cell_id = ${cell.cell_id} AND (observed_state IS NULL OR observed_state = 'packing')
+        SELECT export_id, recipient FROM exomem_cloud_exports
+        WHERE cell_id = ${cell.cell_id} AND requested_state = 'requested'
+          AND (recipient IS NOT NULL OR observed_state IS NULL OR observed_state = 'packing')
         LIMIT 1
       `;
-      if (open.rows[0]) throw inProgress();
+      const current = open.rows[0];
+      if (predecessor && (!current?.recipient || current.export_id !== predecessor))
+        throw conflict();
+      if (current && !predecessor) throw inProgress();
       // Counted over the tenant's cells, so a re-admitted account keeps its window.
       const recent = await tx`
         SELECT count(*)::integer AS started,
@@ -247,10 +278,17 @@ async function createCloudExport(
           retryAfterMs,
         });
       }
-      await tx`
-        UPDATE exomem_cloud_exports SET requested_state = 'superseded'
-        WHERE cell_id = ${cell.cell_id} AND requested_state = 'requested' AND observed_state = 'ready'
-      `;
+      if (predecessor) {
+        await tx`
+          UPDATE exomem_cloud_exports SET requested_state = 'superseded'
+          WHERE cell_id = ${cell.cell_id} AND export_id = ${predecessor}::uuid
+        `;
+      } else if (!recipient) {
+        await tx`
+          UPDATE exomem_cloud_exports SET requested_state = 'superseded'
+          WHERE cell_id = ${cell.cell_id} AND requested_state = 'requested' AND observed_state = 'ready'
+        `;
+      }
       // Null when no grant key is configured; the cells then log `grant_missing`.
       const operationGrant = await signCloudOperationGrant(
         {
@@ -258,12 +296,14 @@ async function createCloudExport(
           tenantId: principal.tenantId,
           cellId: cell.cell_id,
           operationId: exportId,
+          ...(recipient ? { recipient } : {}),
         },
         { env }
       );
+      if (recipient && !operationGrant) throw signingUnavailable();
       await tx`
-        INSERT INTO exomem_cloud_exports (export_id, cell_id, operation_grant)
-        VALUES (${exportId}::uuid, ${cell.cell_id}, ${operationGrant})
+        INSERT INTO exomem_cloud_exports (export_id, cell_id, operation_grant, recipient)
+        VALUES (${exportId}::uuid, ${cell.cell_id}, ${operationGrant}, ${recipient})
       `;
       const row = await exportRow(tx, cell.cell_id, exportId);
       return { export: cloudExportSummary(row, cell.desired_state, now), created: true };
@@ -288,7 +328,7 @@ async function exportRow(
   exportId: string
 ): Promise<CloudExportRow | null> {
   const { rows } = await tx`
-    SELECT export_id, requested_state, observed_state, error_code, archive_bytes,
+    SELECT export_id, recipient, requested_state, observed_state, error_code, archive_bytes,
            archive_sha256, ready_at, expires_at, created_at
     FROM exomem_cloud_exports WHERE export_id = ${exportId}::uuid AND cell_id = ${cellId}
   `;
@@ -296,6 +336,7 @@ async function exportRow(
 }
 
 type LinkRow = CloudExportRow & {
+  encrypted_exports_enrolled_at: Date | null;
   download_url: string | null;
   download_url_expires_at: Date | null;
   // Compared in SQL: the driver's Date drops the microseconds both times carry.
@@ -308,9 +349,9 @@ async function readLinkRow(
 ): Promise<LinkRow | null> {
   const { rows } = await executeExomemSql`
     /* exomem-cloud:export-link-read */
-    SELECT export.export_id, export.requested_state, export.observed_state, export.error_code,
+    SELECT export.export_id, export.recipient, export.requested_state, export.observed_state, export.error_code,
            export.archive_bytes, export.archive_sha256, export.ready_at, export.expires_at,
-           export.created_at,
+           export.created_at, cell.encrypted_exports_enrolled_at,
            export.download_url, export.download_url_expires_at,
            COALESCE(export.link_issued_at >= export.link_requested_at, false) AS link_answered
     FROM exomem_cloud_exports AS export
@@ -333,6 +374,7 @@ async function readLinkRow(
 function assertLinkable(row: LinkRow, now: Date): void {
   const { state } = cloudExportDisplay(row, now);
   if (state === "expired") throw expired();
+  if (row.recipient || row.encrypted_exports_enrolled_at) throw encryptionRequired();
   if (state !== "ready") throw notReady();
 }
 
@@ -371,9 +413,16 @@ export type CloudExportLink =
 async function requestCloudExportLink(
   principal: CloudExportPrincipal,
   exportId: string,
+  protectedLink: boolean,
   dependencies: CloudExportDependencies = {}
 ): Promise<CloudExportLink> {
   if (!validUuid(exportId)) throw notFound();
+  if (protectedLink) {
+    const row = await readLinkRow(principal, exportId);
+    if (!row) throw notFound();
+    if (row.requested_state === "superseded") throw expired();
+    throw notReady();
+  }
   const { rows } = await executeExomemSql`
     /* exomem-cloud:export-link-request */
     UPDATE exomem_cloud_exports AS export
@@ -387,6 +436,8 @@ async function requestCloudExportLink(
       AND tenant.status NOT IN ('deletion_pending', 'deleted')
       AND cell.desired_state <> 'deleted'
       AND export.requested_state = 'requested'
+      AND export.recipient IS NULL
+      AND cell.encrypted_exports_enrolled_at IS NULL
       AND export.observed_state = 'ready'
       AND export.expires_at > now()
     RETURNING export.export_id
@@ -420,7 +471,17 @@ async function requestCloudExportLink(
   }
 }
 
-const CreateExportBody = z.strictObject({ export_id: z.uuid().optional() });
+const CreateExportBody = z.union([
+  z.strictObject({ export_id: z.uuid().optional() }),
+  z.strictObject({
+    format: z.literal(PROTECTED_FORMAT),
+    export_id: z.uuid(),
+    recipient: cloudExportRecipient,
+    supersedes_export_id: z.uuid().optional(),
+  }),
+]);
+type CreateExportRequest = z.infer<typeof CreateExportBody>;
+const ExportLinkBody = z.strictObject({ format: z.literal(PROTECTED_FORMAT).optional() });
 
 const EXPORT_HEADERS = {
   "cache-control": "private, no-store, max-age=0",
@@ -458,11 +519,7 @@ export async function handleCloudExportsRequest(
       request.body ? await readBoundedJsonRequest(request, 1024) : {}
     );
     if (!body.success) throw exomemErrors.invalidRequest();
-    const result = await createCloudExport(
-      owner,
-      body.data.export_id?.toLowerCase(),
-      dependencies.env
-    );
+    const result = await createCloudExport(owner, body.data, dependencies.env);
     return respond({ export: result.export }, result.created ? 201 : 200);
   } catch (error) {
     return errorResponse(error, request, dependencies.env);
@@ -478,9 +535,18 @@ export async function handleCloudExportLinkRequest(
   try {
     if (!cloudExportsEnabled(dependencies.env)) throw notFound();
     const owner = await resolveCloudOwnerPrincipal(request, dependencies.env);
+    const body = ExportLinkBody.safeParse(
+      request.body ? await readBoundedJsonRequest(request, 1024) : {}
+    );
+    if (!body.success) throw exomemErrors.invalidRequest();
     if (!(await takeExomemRateLimit(EXOMEM_RATE_LIMITS.ownerProviderCallTenant, owner.tenantId)))
       throw exomemErrors.rateLimited();
-    const link = await requestCloudExportLink(owner, exportId.toLowerCase(), dependencies);
+    const link = await requestCloudExportLink(
+      owner,
+      exportId.toLowerCase(),
+      body.data.format === PROTECTED_FORMAT,
+      dependencies
+    );
     return link.state === "issued"
       ? respond({ url: link.url, url_expires_at: link.url_expires_at })
       : respond({ state: "pending" }, 202);

@@ -353,6 +353,13 @@ BEGIN
       ) THEN
         GRANT INSERT (operation_grant) ON exomem_cloud_exports TO substrate_app;
       END IF;
+      IF EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = target_schema AND table_name = 'exomem_cloud_exports'
+          AND column_name = 'recipient'
+      ) THEN
+        GRANT INSERT (recipient) ON exomem_cloud_exports TO substrate_app;
+      END IF;
     END IF;
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'exomem_cellctl') THEN
       GRANT SELECT ON exomem_cloud_exports TO exomem_cellctl;
