@@ -86,6 +86,12 @@ export const EXOMEM_RATE_LIMITS = {
     limit: 120,
     windowSeconds: 60,
   },
+  // One report uses about 40 requests at the full window size. Leave room for retries.
+  backupGrowthReports: {
+    scope: "exomem:backup-growth:reports",
+    limit: 120,
+    windowSeconds: 60,
+  },
   oauthAuthorizeIp: {
     scope: "exomem:oauth-authorize:ip",
     limit: 60,

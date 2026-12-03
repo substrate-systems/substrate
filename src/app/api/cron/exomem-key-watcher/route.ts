@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextRequest, NextResponse, after } from "next/server";
 import { verifyCronAuth } from "@/lib/hosted-backup/cron-auth";
 import { emitAccessEvent, newRequestId } from "@/lib/exomem-hosted/http";
 import {
@@ -7,6 +7,7 @@ import {
   evaluateKeyWatcherHeartbeat,
   runAlertNotificationPass,
 } from "@/lib/exomem-hosted/alert-receiver";
+import { pruneExpiredBackupGrowthBatches } from "@/lib/exomem-hosted/backup-growth-receiver";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -24,6 +25,19 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     // without a trace.
     emitAccessEvent({ event: "alerts.key_watcher.check", outcome: "denied", requestId, errorCode: "CRON_AUTH_REJECTED" });
     return NextResponse.json({ success: false }, { status: 401, headers: { "cache-control": "no-store" } });
+  }
+  const logPruneFailure = () => {
+    emitAccessEvent({
+      event: "alerts.backup_growth.prune",
+      outcome: "failed",
+      requestId,
+      errorCode: "BACKUP_GROWTH_PRUNE_UNAVAILABLE",
+    });
+  };
+  try {
+    after(() => pruneExpiredBackupGrowthBatches().catch(logPruneFailure));
+  } catch {
+    logPruneFailure();
   }
   try {
     const heartbeat = await evaluateKeyWatcherHeartbeat(new Date());
