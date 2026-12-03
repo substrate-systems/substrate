@@ -7,7 +7,8 @@ ALTER TABLE exomem_cloud_restore_requests
 CREATE TABLE exomem_cloud_writer_fences (
   writer_id uuid PRIMARY KEY,
   attempt_id uuid NOT NULL,
-  previous_writer_id uuid UNIQUE REFERENCES exomem_cloud_writer_fences (writer_id),
+  previous_writer_id uuid REFERENCES exomem_cloud_writer_fences (writer_id),
+  replacement_writer_id uuid,
   cell_id text NOT NULL,
   fence_generation bigint GENERATED ALWAYS AS IDENTITY UNIQUE,
   -- The protected executor implements this closed set of writer operations.
@@ -34,8 +35,14 @@ CREATE TABLE exomem_cloud_writer_fences (
   ),
   CONSTRAINT exomem_writer_fence_close_after_unmount CHECK (
     (closed_at IS NULL) = (unmount_evidence_id IS NULL) AND
+    (replacement_writer_id IS NULL OR closed_at IS NOT NULL) AND
     (closed_at IS NULL OR closed_at >= COALESCE(grant_consumed_at, opened_at))
-  )
+  ),
+  UNIQUE (previous_writer_id, writer_id),
+  -- The old close and its exact successor must commit together.
+  FOREIGN KEY (writer_id, replacement_writer_id)
+    REFERENCES exomem_cloud_writer_fences (previous_writer_id, writer_id)
+    DEFERRABLE INITIALLY DEFERRED
 );
 
 -- An expired grant stops new writes. Only observed unmount frees the writer slot.
@@ -108,6 +115,7 @@ BEGIN
         SELECT 1 FROM %1$I.exomem_cloud_writer_fences
         WHERE writer_id = NEW.previous_writer_id AND attempt_id = NEW.attempt_id AND cell_id = NEW.cell_id
           AND operation = NEW.operation AND manual_restore = NEW.manual_restore AND closed_at IS NOT NULL
+          AND replacement_writer_id = NEW.writer_id
       ) THEN
         RETURN NULL;
       END IF;

@@ -84,7 +84,7 @@ BEGIN
       GRANT INSERT (writer_id, attempt_id, previous_writer_id, cell_id, operation, manual_restore, storage_binding_id, permit_until)
         ON exomem_cloud_writer_fences TO exomem_executor;
       GRANT UPDATE (worker_pod_uid, worker_account_uid, grant_id, grant_receipt,
-        unmount_evidence_id, closed_at)
+        unmount_evidence_id, closed_at, replacement_writer_id)
         ON exomem_cloud_writer_fences TO exomem_executor;
     END IF;
   END IF;

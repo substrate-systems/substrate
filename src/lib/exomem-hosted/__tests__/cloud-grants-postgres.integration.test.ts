@@ -1940,20 +1940,38 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
           consuming.release();
           await pendingCancel;
         }
-        await executor.query(
-          `UPDATE exomem_cloud_writer_fences SET unmount_evidence_id = $2, closed_at = clock_timestamp()
-           WHERE writer_id = $1`,
-          [issuedWriter, randomUUID()]
-        );
-        await executor.query(
-          `INSERT INTO exomem_cloud_writer_fences
-             (writer_id, attempt_id, previous_writer_id, cell_id, operation, manual_restore, storage_binding_id, permit_until)
-           VALUES ($1, $2, $3, $4, 'restore', true, $5, now() + interval '1 minute')`,
-          [randomUUID(), afterGrant, issuedWriter, cell, randomUUID()]
-        );
+        const replacement = randomUUID();
+        const reserve = `UPDATE exomem_cloud_writer_fences
+          SET unmount_evidence_id = $2, closed_at = clock_timestamp(), replacement_writer_id = $3
+          WHERE writer_id = $1`;
+        await assert.rejects(executor.query(reserve, [issuedWriter, randomUUID(), replacement]), { code: "23503" });
+        const reserveSuccessor = `INSERT INTO exomem_cloud_writer_fences
+          (writer_id, attempt_id, previous_writer_id, cell_id, operation, manual_restore, storage_binding_id, permit_until)
+          VALUES ($1, $2, $3, $4, 'restore', true, $5, now() + interval '1 minute')`;
+        const rotate = await executor.connect();
+        try {
+          await rotate.query("BEGIN");
+          await rotate.query(reserve, [issuedWriter, randomUUID(), replacement]);
+          assert.equal((await rotate.query(reserveSuccessor, [
+            replacement, afterGrant, issuedWriter, cell, randomUUID(),
+          ])).rowCount, 1);
+          await rotate.query("COMMIT");
+        } finally {
+          await rotate.query("ROLLBACK");
+          rotate.release();
+        }
         const refused = await submit({ action: "cancel", id: afterGrant });
         assert.equal(refused.status, 409);
         assert.equal((await refused.json()).error.code, "RESTORE_PERMISSION_ISSUED");
+        await executor.query(
+          `UPDATE exomem_cloud_writer_fences SET unmount_evidence_id = $2, closed_at = clock_timestamp()
+           WHERE writer_id = $1`,
+          [replacement, randomUUID()]
+        );
+        const afterFinalClose = await executor.query(reserveSuccessor, [
+          randomUUID(), afterGrant, replacement, cell, randomUUID(),
+        ]);
+        assert.equal(afterFinalClose.rowCount, 0);
       } finally {
         await executor.end();
       }
