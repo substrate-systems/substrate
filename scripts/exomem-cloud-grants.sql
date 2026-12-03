@@ -72,6 +72,21 @@ BEGIN
     END IF;
   END IF;
 
+  -- Only Substrate can record or confirm an operator restore request.
+  IF to_regclass('exomem_cloud_restore_requests') IS NOT NULL THEN
+    REVOKE ALL ON exomem_cloud_restore_requests FROM PUBLIC;
+    FOREACH cloud_role IN ARRAY ARRAY['exomem_cellctl', 'exomem_gateway'] LOOP
+      IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = cloud_role) THEN
+        EXECUTE format('REVOKE ALL ON exomem_cloud_restore_requests FROM %I', cloud_role);
+      END IF;
+    END LOOP;
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'substrate_app') THEN
+      REVOKE ALL ON exomem_cloud_restore_requests FROM substrate_app;
+      GRANT SELECT, INSERT ON exomem_cloud_restore_requests TO substrate_app;
+      GRANT UPDATE (confirmed_at) ON exomem_cloud_restore_requests TO substrate_app;
+    END IF;
+  END IF;
+
   -- ALTER DEFAULT PRIVILEGES FOR ROLE substrate_owner: guarded on the role
   -- existing (D7 round item 1). Must be run by substrate_owner itself or a
   -- superuser -- both are true of every path that applies this script

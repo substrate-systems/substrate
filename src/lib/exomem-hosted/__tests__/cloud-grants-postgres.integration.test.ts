@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { Pool, type PoolClient } from "pg";
+import { POST as postCloudRestore } from "@/app/api/exomem/admin/cloud-restores/route";
 import { applyMigrations } from "../../../../scripts/migrate";
 import { randomCloudCellId, redeemCloudInviteAtomic } from "../cloud-admission";
 import { handleCloudExportLinkRequest, handleCloudExportsRequest } from "../cloud-exports";
@@ -241,6 +242,7 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
         !(ACCESS_RECORD_TABLES as readonly string[]).includes(name) &&
         name !== "schema_migrations" &&
         name !== "exomem_cloud_image_history" &&
+        name !== "exomem_cloud_restore_requests" &&
         name !== "exomem_cloud_imports" &&
         name !== "exomem_cloud_exports"
     );
@@ -1681,6 +1683,130 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
       ),
       { code: "42501" }
     );
+  });
+
+  it("lets only the operator confirm the stored backup and destination, without issuing execution authority", async () => {
+    const tenantId = await newTenant();
+    const cell = randomCloudCellId();
+    await ownerPool!.query(
+      "INSERT INTO exomem_cloud_cells (cell_id, tenant_id, desired_state) VALUES ($1, $2, 'running')",
+      [cell, tenantId]
+    );
+    const source = {
+      endpoint: "https://backup.example.test",
+      bucket: "tenant-backups",
+      generation: "legacy",
+      snapshot_id: "a".repeat(64),
+    };
+    const destination = {
+      namespace_uid: randomUUID(),
+      claim_uid: randomUUID(),
+      volume_uid: randomUUID(),
+      csi_driver: "storage.example.test",
+      csi_volume_handle: "volume-1",
+    };
+    const savedAdminToken = process.env.EXOMEM_ADMIN_TOKEN;
+    const savedDeployToken = process.env.EXOMEM_DEPLOY_TOKEN;
+    const adminToken = generateExternalToken();
+    const deployToken = generateExternalToken();
+    process.env.EXOMEM_ADMIN_TOKEN = adminToken;
+    process.env.EXOMEM_DEPLOY_TOKEN = deployToken;
+    const submit = (body: object, bearer = adminToken) =>
+      postCloudRestore(
+        new Request("https://app.example.test/api/exomem/admin/cloud-restores", {
+          method: "POST",
+          headers: { authorization: `Bearer ${bearer}`, "content-type": "application/json" },
+          body: JSON.stringify(body),
+        })
+      );
+    const client = await appPool!.connect();
+    const sql = taggedSql(client);
+    const appTransaction = async <T>(work: (tx: ExomemSql) => Promise<T>): Promise<T> => {
+      await client.query("BEGIN");
+      try {
+        const result = await work(sql);
+        await client.query("COMMIT");
+        return result;
+      } catch (error) {
+        await client.query("ROLLBACK");
+        throw error;
+      }
+    };
+    __setExomemSqlForTests(sql);
+    __setExomemTransactionForTests(appTransaction);
+    try {
+      assert.equal(
+        (await submit({ action: "preview", cell_id: cell, source, destination }, deployToken))
+          .status,
+        401
+      );
+      const request = await submit({ action: "preview", cell_id: cell, source, destination });
+      assert.equal(request.status, 200);
+      const { restore: preview } = await request.json();
+      assert.equal(preview.tenant_id, tenantId);
+      assert.deepEqual(preview.source, source);
+      assert.deepEqual(preview.destination, destination);
+      assert.equal(preview.confirmed_at, null);
+      assert.equal(preview.provenance, "operator_attested");
+
+      await assert.rejects(
+        appPool!.query("UPDATE exomem_cloud_restore_requests SET source = '{}' WHERE id = $1", [
+          preview.id,
+        ]),
+        { code: "42501" }
+      );
+      await assert.rejects(cellctlPool!.query("SELECT id FROM exomem_cloud_restore_requests"), {
+        code: "42501",
+      });
+      await assert.rejects(gatewayPool!.query("SELECT id FROM exomem_cloud_restore_requests"), {
+        code: "42501",
+      });
+      const confirm = { action: "confirm", id: preview.id };
+      const wrongDestination = await submit({
+        ...confirm,
+        destination: { ...destination, csi_volume_handle: "volume-2" },
+      });
+      assert.equal(wrongDestination.status, 400);
+      const otherAdminToken = generateExternalToken();
+      process.env.EXOMEM_ADMIN_TOKEN = otherAdminToken;
+      assert.equal((await submit(confirm, otherAdminToken)).status, 409);
+      process.env.EXOMEM_ADMIN_TOKEN = adminToken;
+
+      const accepted = await submit(confirm);
+      assert.equal(accepted.status, 200);
+      const { restore } = await accepted.json();
+      assert.ok(restore.confirmed_at);
+      assert.deepEqual(restore.source, source);
+      assert.deepEqual(restore.destination, destination);
+      assert.equal(restore.execution, "awaiting_verification");
+      assert.equal(restore.operation_grant, undefined);
+      const replay = await submit(confirm);
+      assert.deepEqual((await replay.json()).restore, restore);
+
+      const next = await submit({ action: "preview", cell_id: cell, source, destination });
+      const { restore: expired } = await next.json();
+      await ownerPool!.query(
+        "UPDATE exomem_cloud_restore_requests SET preview_expires_at = now() - interval '1 second' WHERE id = $1",
+        [expired.id]
+      );
+      assert.equal((await submit({ action: "confirm", id: expired.id })).status, 409);
+
+      const stale = await submit({ action: "preview", cell_id: cell, source, destination });
+      const { restore: staleTarget } = await stale.json();
+      await ownerPool!.query(
+        "UPDATE exomem_cloud_cells SET desired_state = 'stopped' WHERE cell_id = $1",
+        [cell]
+      );
+      assert.equal((await submit({ action: "confirm", id: staleTarget.id })).status, 409);
+    } finally {
+      __setExomemSqlForTests(null);
+      __setExomemTransactionForTests(null);
+      client.release();
+      if (savedAdminToken === undefined) delete process.env.EXOMEM_ADMIN_TOKEN;
+      else process.env.EXOMEM_ADMIN_TOKEN = savedAdminToken;
+      if (savedDeployToken === undefined) delete process.env.EXOMEM_DEPLOY_TOKEN;
+      else process.env.EXOMEM_DEPLOY_TOKEN = savedDeployToken;
+    }
   });
 
   it("runs the Home mint and the export request AS substrate_app, and the gateway resolves the Home token AS exomem_gateway", async () => {

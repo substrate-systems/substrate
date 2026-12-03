@@ -4,6 +4,7 @@
  */
 
 import { createPrivateKey, type KeyObject } from "node:crypto";
+import { CLOUD_CELL_ID_PATTERN } from "../exomem/cloud-cell-id";
 import { cloudResourceListProblem, listedCloudResources } from "./cloud-resource-list";
 import { loggedOccurrence } from "./logged-occurrence";
 import { parseHostAuthority, withoutDnsRootDot } from "./public-origin";
@@ -344,7 +345,7 @@ function loadEd25519SigningKey(env: EnvironmentSource, variable: string): KeyObj
 }
 
 /** A Cloud cell ID: 16 lowercase base32 characters. */
-export const CLOUD_CELL_ID_PATTERN = /^[a-z2-7]{16}$/;
+export { CLOUD_CELL_ID_PATTERN };
 
 function cellIdList(env: EnvironmentSource, name: string): ReadonlySet<string> {
   let cells: unknown;

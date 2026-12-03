@@ -7,6 +7,7 @@ import styles from "./operator.module.css";
 
 const PAGES = [
   { key: "invitations", label: "Invitations", href: "/exomem/operator" },
+  { key: "restores", label: "Restores", href: "/exomem/operator/restores" },
   { key: "whats-new", label: "What's new", href: "/exomem/operator/whats-new" },
 ] as const;
 
