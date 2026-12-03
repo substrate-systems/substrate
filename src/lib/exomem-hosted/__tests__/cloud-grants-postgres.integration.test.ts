@@ -1963,15 +1963,52 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
         const refused = await submit({ action: "cancel", id: afterGrant });
         assert.equal(refused.status, 409);
         assert.equal((await refused.json()).error.code, "RESTORE_PERMISSION_ISSUED");
+
+        await ownerPool!.query(
+          `UPDATE exomem_cloud_restore_requests SET confirmed_at = now() - interval '3 minutes',
+            preview_expires_at = now() - interval '1 minute' WHERE id = $1`,
+          [afterGrant]
+        );
+        const stillActive = await submit({ action: "preview", cell_id: cell, source, destination });
+        assert.equal(stillActive.status, 409);
+        assert.equal((await stillActive.json()).error.code, "RESTORE_REQUEST_PENDING");
+
+        const undo = randomUUID();
+        const undoRotation = await executor.connect();
+        try {
+          await undoRotation.query("BEGIN");
+          await undoRotation.query(reserve, [replacement, randomUUID(), undo]);
+          assert.equal((await undoRotation.query(reserveSuccessor, [
+            undo, afterGrant, replacement, cell, randomUUID(),
+          ])).rowCount, 0);
+          const preparedUndo = await undoRotation.query(
+            `INSERT INTO exomem_cloud_writer_fences
+             (writer_id, attempt_id, previous_writer_id, cell_id, operation, manual_restore,
+              storage_binding_id, permit_until, undo_evidence_id)
+             VALUES ($1, $2, $3, $4, 'restore_undo', true, $5, now() + interval '1 minute', $6)`,
+            [undo, afterGrant, replacement, cell, randomUUID(), randomUUID()]
+          );
+          assert.equal(preparedUndo.rowCount, 1);
+          await undoRotation.query("COMMIT");
+        } finally {
+          await undoRotation.query("ROLLBACK");
+          undoRotation.release();
+        }
+        await bind(undo);
+        assert.equal((await consume(undo)).rowCount, 1);
         await executor.query(
           `UPDATE exomem_cloud_writer_fences SET unmount_evidence_id = $2, closed_at = clock_timestamp()
            WHERE writer_id = $1`,
-          [replacement, randomUUID()]
+          [undo, randomUUID()]
         );
         const afterFinalClose = await executor.query(reserveSuccessor, [
-          randomUUID(), afterGrant, replacement, cell, randomUUID(),
+          randomUUID(), afterGrant, undo, cell, randomUUID(),
         ]);
         assert.equal(afterFinalClose.rowCount, 0);
+        await fresh();
+        const historical = await submit({ action: "cancel", id: afterGrant });
+        assert.equal(historical.status, 409);
+        assert.equal((await historical.json()).error.code, "RESTORE_PERMISSION_ISSUED");
       } finally {
         await executor.end();
       }

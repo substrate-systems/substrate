@@ -72,7 +72,6 @@ async function cancelRequest(id: string, operatorDigest: Buffer) {
       UPDATE exomem_cloud_restore_requests
       SET cancelled_at = COALESCE(cancelled_at, clock_timestamp())
       WHERE id = ${id}::uuid AND operator_digest = ${operatorDigest}
-        AND (retired_at IS NULL OR cancelled_at IS NOT NULL)
       RETURNING id, cell_id, tenant_id, source, destination, preview_expires_at, confirmed_at,
                 'cancelled' AS execution
     `;

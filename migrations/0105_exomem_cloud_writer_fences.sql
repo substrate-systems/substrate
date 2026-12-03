@@ -12,9 +12,10 @@ CREATE TABLE exomem_cloud_writer_fences (
   cell_id text NOT NULL,
   fence_generation bigint GENERATED ALWAYS AS IDENTITY UNIQUE,
   -- The protected executor implements this closed set of writer operations.
-  operation text NOT NULL CHECK (operation IN ('restore', 'import', 'export')),
-  manual_restore boolean NOT NULL DEFAULT false CHECK (NOT manual_restore OR operation = 'restore'),
+  operation text NOT NULL CHECK (operation IN ('restore', 'restore_undo', 'import', 'export')),
+  manual_restore boolean NOT NULL DEFAULT false CHECK (NOT manual_restore OR operation IN ('restore', 'restore_undo')),
   storage_binding_id uuid NOT NULL,
+  undo_evidence_id uuid UNIQUE,
   opened_at timestamptz NOT NULL DEFAULT clock_timestamp(),
   permit_until timestamptz NOT NULL CHECK (permit_until > opened_at),
   worker_pod_uid uuid,
@@ -26,6 +27,10 @@ CREATE TABLE exomem_cloud_writer_fences (
   closed_at timestamptz,
   CONSTRAINT exomem_writer_fence_worker_complete CHECK (
     (worker_pod_uid IS NULL) = (worker_account_uid IS NULL)
+  ),
+  CONSTRAINT exomem_writer_fence_undo_authority CHECK (
+    (operation = 'restore_undo') = (undo_evidence_id IS NOT NULL) AND
+    (operation <> 'restore_undo' OR previous_writer_id IS NOT NULL)
   ),
   CONSTRAINT exomem_writer_fence_grant_complete CHECK (
     (grant_id IS NULL) = (grant_receipt IS NULL) AND
@@ -52,8 +57,8 @@ CREATE UNIQUE INDEX exomem_cloud_writer_fences_first_writer_idx
   ON exomem_cloud_writer_fences (attempt_id) WHERE previous_writer_id IS NULL;
 CREATE UNIQUE INDEX exomem_cloud_writer_fences_grant_idx
   ON exomem_cloud_writer_fences (grant_id) WHERE grant_id IS NOT NULL;
-CREATE INDEX exomem_cloud_writer_fences_manual_consumption_idx
-  ON exomem_cloud_writer_fences (attempt_id) WHERE manual_restore AND grant_consumed_at IS NOT NULL;
+CREATE INDEX exomem_cloud_writer_fences_consumption_idx
+  ON exomem_cloud_writer_fences (attempt_id) WHERE grant_consumed_at IS NOT NULL;
 
 CREATE FUNCTION exomem_cloud_protect_writer_fence() RETURNS trigger
 LANGUAGE plpgsql AS $$
@@ -66,6 +71,7 @@ BEGIN
      OR NEW.operation IS DISTINCT FROM OLD.operation
      OR NEW.manual_restore IS DISTINCT FROM OLD.manual_restore
      OR NEW.storage_binding_id IS DISTINCT FROM OLD.storage_binding_id
+     OR NEW.undo_evidence_id IS DISTINCT FROM OLD.undo_evidence_id
      OR NEW.opened_at IS DISTINCT FROM OLD.opened_at
      OR NEW.permit_until IS DISTINCT FROM OLD.permit_until
      OR (OLD.worker_pod_uid IS NOT NULL AND (
@@ -114,7 +120,13 @@ BEGIN
       IF TG_OP = 'INSERT' AND NEW.previous_writer_id IS NOT NULL AND NOT EXISTS (
         SELECT 1 FROM %1$I.exomem_cloud_writer_fences
         WHERE writer_id = NEW.previous_writer_id AND attempt_id = NEW.attempt_id AND cell_id = NEW.cell_id
-          AND operation = NEW.operation AND manual_restore = NEW.manual_restore AND closed_at IS NOT NULL
+          AND (operation = NEW.operation OR (
+            operation = 'restore' AND NEW.operation = 'restore_undo' AND EXISTS (
+              SELECT 1 FROM %1$I.exomem_cloud_writer_fences
+              WHERE attempt_id = NEW.attempt_id AND operation = 'restore' AND grant_consumed_at IS NOT NULL
+            )
+          ))
+          AND manual_restore = NEW.manual_restore AND closed_at IS NOT NULL
           AND replacement_writer_id = NEW.writer_id
       ) THEN
         RETURN NULL;
@@ -131,8 +143,10 @@ BEGIN
       -- Serialize cancellation and first consumption on the confirmed request.
       PERFORM 1 FROM %1$I.exomem_cloud_restore_requests
       WHERE id = NEW.attempt_id AND cell_id = NEW.cell_id
-        AND confirmed_at IS NOT NULL AND cancelled_at IS NULL AND retired_at IS NULL
-        AND preview_expires_at >= NEW.permit_until AND preview_expires_at > clock_timestamp()
+        AND confirmed_at IS NOT NULL AND cancelled_at IS NULL
+        AND (NEW.operation = 'restore_undo' OR (
+          retired_at IS NULL AND preview_expires_at >= NEW.permit_until AND preview_expires_at > clock_timestamp()
+        ))
       FOR SHARE NOWAIT;
       IF NOT FOUND THEN RETURN NULL; END IF;
       RETURN NEW;
@@ -151,13 +165,22 @@ BEGIN
         END IF;
         RETURN NEW;
       END IF;
-      IF NEW.cancelled_at IS NULL THEN RETURN NEW; END IF;
+      IF NEW.cancelled_at IS NULL THEN
+        IF OLD.retired_at IS NULL AND NEW.retired_at IS NOT NULL AND EXISTS (
+          SELECT 1 FROM %1$I.exomem_cloud_writer_fences
+          WHERE cell_id = NEW.cell_id AND attempt_id = NEW.id AND manual_restore AND closed_at IS NULL
+        ) THEN
+          RETURN NULL;
+        END IF;
+        RETURN NEW;
+      END IF;
       IF EXISTS (
         SELECT 1 FROM %1$I.exomem_cloud_writer_fences
         WHERE attempt_id = NEW.id AND manual_restore AND grant_consumed_at IS NOT NULL
       ) THEN
         RAISE EXCEPTION 'the restore writer already holds permission' USING ERRCODE = 'P0101';
       END IF;
+      IF OLD.retired_at IS NOT NULL THEN RETURN NULL; END IF;
       NEW.cancelled_at := clock_timestamp();
       NEW.retired_at := NEW.cancelled_at;
       RETURN NEW;
@@ -173,5 +196,5 @@ BEFORE INSERT OR UPDATE OF grant_id ON exomem_cloud_writer_fences
 FOR EACH ROW EXECUTE FUNCTION exomem_confirm_manual_writer_authority();
 
 CREATE TRIGGER exomem_cloud_cancel_manual_writer_trigger
-BEFORE UPDATE OF cancelled_at ON exomem_cloud_restore_requests
+BEFORE UPDATE OF cancelled_at, retired_at ON exomem_cloud_restore_requests
 FOR EACH ROW EXECUTE FUNCTION exomem_cancel_manual_writer_authority();
