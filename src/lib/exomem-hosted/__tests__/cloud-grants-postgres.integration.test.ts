@@ -35,6 +35,7 @@ process.env.EXOMEM_CONTROL_PLANE_KEY ??= randomBytes(32).toString("base64url");
 const databaseUrl = process.env.EXOMEM_TEST_DATABASE_URL;
 const TEST_PASSWORD = "exomem-cloud-grants-test";
 const CLOUD_ROLES = ["substrate_app", "exomem_cellctl", "exomem_gateway"] as const;
+const WRITER_EXECUTOR_ROLE = "exomem_executor";
 const C1_TABLES = [
   "exomem_cloud_cells",
   "exomem_cloud_settings",
@@ -205,11 +206,9 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
           await cp(join("migrations", name), join(migrationRoot, name));
       }
       await applyMigrations({ databaseUrl: ownerUrl, migrationsDir: migrationRoot });
-      for (const role of CLOUD_ROLES) await ensureRole(role);
-      await ensureRole("exomem_executor");
-      await adminPool.query(
-        `GRANT USAGE ON SCHEMA "${schema}" TO ${CLOUD_ROLES.join(", ")}, exomem_executor`
-      );
+      const roles = [...CLOUD_ROLES, WRITER_EXECUTOR_ROLE];
+      for (const role of roles) await ensureRole(role);
+      await adminPool.query(`GRANT USAGE ON SCHEMA "${schema}" TO ${roles.join(", ")}`);
       // Grants must also work before any of migration 0079's columns exist.
       await applyMigrations({ databaseUrl: ownerUrl, migrationsDir: migrationRoot });
     } finally {
@@ -243,6 +242,7 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
         name !== "schema_migrations" &&
         name !== "exomem_cloud_image_history" &&
         name !== "exomem_cloud_restore_requests" &&
+        name !== "exomem_cloud_writer_fences" &&
         name !== "exomem_cloud_imports" &&
         name !== "exomem_cloud_exports"
     );
@@ -274,6 +274,33 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
       [host]
     );
     assert.equal(gone.rowCount, 0);
+  });
+
+  it("keeps the only active writer fence under the protected executor role", async () => {
+    const table = "exomem_cloud_writer_fences";
+    const fencedCell = randomCloudCellId();
+    const executor = new Pool({ connectionString: roleUrl(databaseUrl!, WRITER_EXECUTOR_ROLE) });
+    try {
+      const request = (attempt: string) => executor.query(
+        `INSERT INTO exomem_cloud_writer_fences
+           (attempt_id, cell_id, operation, storage_binding_id, permit_until)
+         VALUES ($1, $2, 'restore', $3, now() + interval '1 minute')
+         ON CONFLICT DO NOTHING RETURNING fence_generation`,
+        [attempt, fencedCell, randomUUID()]
+      );
+      const reservations = await Promise.all([request(randomUUID()), request(randomUUID())]);
+      assert.equal(reservations.filter((result) => result.rowCount === 1).length, 1);
+      for (const runtime of [appPool!, cellctlPool!, gatewayPool!]) {
+        await assert.rejects(runtime.query("SELECT attempt_id FROM exomem_cloud_writer_fences"), {
+          code: "42501",
+        });
+      }
+      await assert.rejects(executor.query("DELETE FROM exomem_cloud_writer_fences"), { code: "42501" });
+      const grants = await tablePrivileges(WRITER_EXECUTOR_ROLE, [table]);
+      assert.deepEqual(grants[table], { select: true, insert: false, update: false, delete: false });
+    } finally {
+      await executor.end();
+    }
   });
 
   it("keeps retained evidence append-only and log-only credentials outside controller and gateway grants", async () => {
@@ -1822,6 +1849,57 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
         [cell]
       );
       assert.deepEqual(remaining.rows.map((row) => row.id), [preview.id, staleTarget.id].sort());
+
+      const executor = new Pool({ connectionString: roleUrl(databaseUrl!, WRITER_EXECUTOR_ROLE) });
+      try {
+        const fresh = async () => {
+          const created = await submit({ action: "preview", cell_id: cell, source, destination });
+          assert.equal(created.status, 200);
+          return (await created.json()).restore.id as string;
+        };
+        const open = (id: string, manual = true) => executor.query(
+          `INSERT INTO exomem_cloud_writer_fences
+             (attempt_id, cell_id, operation, manual_restore, storage_binding_id, permit_until)
+           VALUES ($1, $2, 'restore', $3, $4, now() + interval '1 minute') RETURNING attempt_id`,
+          [id, cell, manual, randomUUID()]
+        );
+        const bind = (id: string) => executor.query(
+          `UPDATE exomem_cloud_writer_fences SET worker_pod_uid = $2, worker_account_uid = $3
+           WHERE attempt_id = $1`,
+          [id, randomUUID(), randomUUID()]
+        );
+        const consume = (id: string) => executor.query(
+          `UPDATE exomem_cloud_writer_fences SET grant_id = $2, grant_receipt = 'fixture-receipt'
+           WHERE attempt_id = $1 RETURNING grant_id`,
+          [id, randomUUID()]
+        );
+        const beforeGrant = await fresh();
+        assert.equal((await open(beforeGrant)).rowCount, 0);
+        assert.equal((await open(beforeGrant, false)).rowCount, 0);
+        assert.equal((await submit({ action: "confirm", id: beforeGrant })).status, 200);
+        assert.equal((await open(beforeGrant)).rowCount, 1);
+        await bind(beforeGrant);
+        const cancelled = await submit({ action: "cancel", id: beforeGrant });
+        assert.equal(cancelled.status, 200);
+        assert.equal((await cancelled.json()).restore.execution, "cancelled");
+        assert.equal((await consume(beforeGrant)).rowCount, 0);
+        assert.equal((await submit({ action: "confirm", id: beforeGrant })).status, 409);
+        await executor.query(
+          `UPDATE exomem_cloud_writer_fences SET unmount_evidence_id = $2, closed_at = clock_timestamp()
+           WHERE attempt_id = $1`,
+          [beforeGrant, randomUUID()]
+        );
+        const afterGrant = await fresh();
+        assert.equal((await submit({ action: "confirm", id: afterGrant })).status, 200);
+        assert.equal((await open(afterGrant)).rowCount, 1);
+        await bind(afterGrant);
+        assert.equal((await consume(afterGrant)).rowCount, 1);
+        const refused = await submit({ action: "cancel", id: afterGrant });
+        assert.equal(refused.status, 409);
+        assert.equal((await refused.json()).error.code, "RESTORE_PERMISSION_ISSUED");
+      } finally {
+        await executor.end();
+      }
     } finally {
       __setExomemSqlForTests(null);
       __setExomemTransactionForTests(null);

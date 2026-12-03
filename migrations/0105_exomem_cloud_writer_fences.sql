@@ -1,0 +1,154 @@
+ALTER TABLE exomem_cloud_restore_requests
+  ADD COLUMN cancelled_at timestamptz,
+  ADD CONSTRAINT exomem_restore_request_remains_cancelled CHECK (
+    cancelled_at IS NULL OR retired_at IS NOT NULL AND retired_at = cancelled_at
+  );
+
+CREATE TABLE exomem_cloud_writer_fences (
+  attempt_id uuid PRIMARY KEY,
+  cell_id text NOT NULL,
+  fence_generation bigint GENERATED ALWAYS AS IDENTITY UNIQUE,
+  -- The protected executor implements this closed set of writer operations.
+  operation text NOT NULL CHECK (operation IN ('restore', 'import', 'export')),
+  manual_restore boolean NOT NULL DEFAULT false CHECK (NOT manual_restore OR operation = 'restore'),
+  storage_binding_id uuid NOT NULL,
+  opened_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+  permit_until timestamptz NOT NULL CHECK (permit_until > opened_at),
+  worker_pod_uid uuid,
+  worker_account_uid uuid,
+  grant_id uuid,
+  grant_receipt text,
+  grant_consumed_at timestamptz,
+  unmount_evidence_id uuid,
+  closed_at timestamptz,
+  CONSTRAINT exomem_writer_fence_worker_complete CHECK (
+    (worker_pod_uid IS NULL) = (worker_account_uid IS NULL)
+  ),
+  CONSTRAINT exomem_writer_fence_grant_complete CHECK (
+    (grant_id IS NULL) = (grant_receipt IS NULL) AND
+    (grant_id IS NULL) = (grant_consumed_at IS NULL) AND
+    (grant_id IS NULL OR worker_pod_uid IS NOT NULL AND grant_consumed_at < permit_until) AND
+    (grant_receipt IS NULL OR length(grant_receipt) BETWEEN 1 AND 16384)
+  ),
+  CONSTRAINT exomem_writer_fence_close_after_unmount CHECK (
+    (closed_at IS NULL) = (unmount_evidence_id IS NULL) AND
+    (closed_at IS NULL OR closed_at >= COALESCE(grant_consumed_at, opened_at))
+  )
+);
+
+-- An expired grant stops new writes. Only observed unmount frees the writer slot.
+CREATE UNIQUE INDEX exomem_cloud_writer_fences_active_cell_idx
+  ON exomem_cloud_writer_fences (cell_id) WHERE closed_at IS NULL;
+CREATE UNIQUE INDEX exomem_cloud_writer_fences_grant_idx
+  ON exomem_cloud_writer_fences (grant_id) WHERE grant_id IS NOT NULL;
+
+CREATE FUNCTION exomem_cloud_protect_writer_fence() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+  IF NEW.attempt_id IS DISTINCT FROM OLD.attempt_id
+     OR NEW.cell_id IS DISTINCT FROM OLD.cell_id
+     OR NEW.fence_generation IS DISTINCT FROM OLD.fence_generation
+     OR NEW.operation IS DISTINCT FROM OLD.operation
+     OR NEW.manual_restore IS DISTINCT FROM OLD.manual_restore
+     OR NEW.storage_binding_id IS DISTINCT FROM OLD.storage_binding_id
+     OR NEW.opened_at IS DISTINCT FROM OLD.opened_at
+     OR NEW.permit_until IS DISTINCT FROM OLD.permit_until
+     OR (OLD.worker_pod_uid IS NOT NULL AND (
+       NEW.worker_pod_uid IS DISTINCT FROM OLD.worker_pod_uid
+       OR NEW.worker_account_uid IS DISTINCT FROM OLD.worker_account_uid))
+     OR (OLD.grant_id IS NOT NULL AND (
+       NEW.grant_id IS DISTINCT FROM OLD.grant_id
+       OR NEW.grant_receipt IS DISTINCT FROM OLD.grant_receipt
+       OR NEW.grant_consumed_at IS DISTINCT FROM OLD.grant_consumed_at))
+     OR (OLD.closed_at IS NOT NULL AND NEW IS DISTINCT FROM OLD) THEN
+    RAISE EXCEPTION 'a protected writer fence cannot change recorded authority' USING ERRCODE = '23514';
+  END IF;
+  IF OLD.worker_pod_uid IS NULL AND NEW.worker_pod_uid IS NOT NULL
+     AND NEW.permit_until <= clock_timestamp() THEN
+    RETURN NULL;
+  END IF;
+  IF OLD.grant_id IS NULL AND NEW.grant_id IS NOT NULL THEN
+    -- Check time after the row is locked, even if the request arrived before expiry.
+    NEW.grant_consumed_at := clock_timestamp();
+    IF NEW.grant_consumed_at >= NEW.permit_until THEN
+      RETURN NULL;
+    END IF;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER exomem_cloud_protect_writer_fence_trigger
+BEFORE UPDATE ON exomem_cloud_writer_fences
+FOR EACH ROW EXECUTE FUNCTION exomem_cloud_protect_writer_fence();
+
+REVOKE ALL ON exomem_cloud_writer_fences FROM PUBLIC;
+DO $$
+DECLARE
+  target_schema text := current_schema();
+BEGIN
+  -- The schema's default privileges may have granted existing runtime roles access on creation.
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'substrate_app') THEN
+    REVOKE ALL ON exomem_cloud_writer_fences FROM substrate_app;
+  END IF;
+
+  EXECUTE format($definition$
+    CREATE FUNCTION %1$I.exomem_confirm_manual_writer_authority() RETURNS trigger
+    LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $body$
+    BEGIN
+      IF NOT NEW.manual_restore THEN
+        IF EXISTS (SELECT 1 FROM %1$I.exomem_cloud_restore_requests WHERE id = NEW.attempt_id) THEN
+          RETURN NULL;
+        END IF;
+        RETURN NEW;
+      END IF;
+      IF TG_OP = 'UPDATE' THEN
+        IF OLD.grant_id IS NOT NULL OR NEW.grant_id IS NULL THEN RETURN NEW; END IF;
+      END IF;
+      -- Serialize cancellation and first consumption on the confirmed request.
+      PERFORM 1 FROM %1$I.exomem_cloud_restore_requests
+      WHERE id = NEW.attempt_id AND cell_id = NEW.cell_id
+        AND confirmed_at IS NOT NULL AND cancelled_at IS NULL AND retired_at IS NULL
+        AND preview_expires_at >= NEW.permit_until AND preview_expires_at > clock_timestamp()
+      FOR SHARE NOWAIT;
+      IF NOT FOUND THEN RETURN NULL; END IF;
+      RETURN NEW;
+    END;
+    $body$;
+  $definition$, target_schema);
+  EXECUTE format('REVOKE ALL ON FUNCTION %I.exomem_confirm_manual_writer_authority() FROM PUBLIC', target_schema);
+
+  EXECUTE format($definition$
+    CREATE FUNCTION %1$I.exomem_cancel_manual_writer_authority() RETURNS trigger
+    LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $body$
+    BEGIN
+      IF OLD.cancelled_at IS NOT NULL THEN
+        IF NEW.cancelled_at IS DISTINCT FROM OLD.cancelled_at THEN
+          RAISE EXCEPTION 'a restore request cancellation is permanent' USING ERRCODE = '23514';
+        END IF;
+        RETURN NEW;
+      END IF;
+      IF NEW.cancelled_at IS NULL THEN RETURN NEW; END IF;
+      IF EXISTS (
+        SELECT 1 FROM %1$I.exomem_cloud_writer_fences
+        WHERE attempt_id = NEW.id AND manual_restore AND grant_consumed_at IS NOT NULL
+      ) THEN
+        RAISE EXCEPTION 'the restore writer already holds permission' USING ERRCODE = 'P0101';
+      END IF;
+      NEW.cancelled_at := clock_timestamp();
+      NEW.retired_at := NEW.cancelled_at;
+      RETURN NEW;
+    END;
+    $body$;
+  $definition$, target_schema);
+  EXECUTE format('REVOKE ALL ON FUNCTION %I.exomem_cancel_manual_writer_authority() FROM PUBLIC', target_schema);
+END;
+$$;
+
+CREATE TRIGGER exomem_cloud_confirm_manual_writer_trigger
+BEFORE INSERT OR UPDATE OF grant_id ON exomem_cloud_writer_fences
+FOR EACH ROW EXECUTE FUNCTION exomem_confirm_manual_writer_authority();
+
+CREATE TRIGGER exomem_cloud_cancel_manual_writer_trigger
+BEFORE UPDATE OF cancelled_at ON exomem_cloud_restore_requests
+FOR EACH ROW EXECUTE FUNCTION exomem_cancel_manual_writer_authority();

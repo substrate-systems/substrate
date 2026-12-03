@@ -87,6 +87,11 @@ export default function RestoreClient() {
         error.code === "RESTORE_REQUEST_PENDING"
       ) {
         setMessage("A restore request is already active for this cell.");
+      } else if (
+        error instanceof OperatorRequestError &&
+        error.code === "RESTORE_PERMISSION_ISSUED"
+      ) {
+        setMessage("The platform has issued permission to write for this restore.");
       } else {
         setMessage("The restore request could not be saved. Try again.");
       }
@@ -117,6 +122,13 @@ export default function RestoreClient() {
     }
   }
 
+  function cancel() {
+    const token = activeBearer.current;
+    if (token && intent?.execution === "awaiting_verification" && !working) {
+      void send({ action: "cancel", id: intent.id }, token);
+    }
+  }
+
   return (
     <>
       <OperatorHeader current="restores" onLock={intent && !working ? lock : undefined} />
@@ -127,7 +139,9 @@ export default function RestoreClient() {
         {intent ? (
           <>
             <RestoreDetails intent={intent} />
-            {intent.execution === "expired" ? (
+            {intent.execution === "cancelled" ? (
+              <p role="status">Restore request cancelled.</p>
+            ) : intent.execution === "expired" ? (
               <p role="status">This request has expired. Lock the page and load a new preview.</p>
             ) : intent.confirmed_at ? (
               <p role="status">
@@ -151,6 +165,11 @@ export default function RestoreClient() {
                   Confirm restore request
                 </Button>
               </div>
+            )}
+            {intent.execution === "awaiting_verification" && (
+              <Button type="button" size="page" working={working} onClick={cancel}>
+                Cancel restore request
+              </Button>
             )}
           </>
         ) : (

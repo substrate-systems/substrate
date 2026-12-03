@@ -72,8 +72,25 @@ BEGIN
     END IF;
   END IF;
 
+  IF to_regclass(format('%I.exomem_cloud_writer_fences', target_schema)) IS NOT NULL THEN
+    REVOKE ALL ON exomem_cloud_writer_fences FROM PUBLIC;
+    FOREACH cloud_role IN ARRAY ARRAY['substrate_app', 'exomem_cellctl', 'exomem_gateway'] LOOP
+      IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = cloud_role) THEN
+        EXECUTE format('REVOKE ALL ON exomem_cloud_writer_fences FROM %I', cloud_role);
+      END IF;
+    END LOOP;
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'exomem_executor') THEN
+      GRANT SELECT ON exomem_cloud_writer_fences TO exomem_executor;
+      GRANT INSERT (attempt_id, cell_id, operation, manual_restore, storage_binding_id, permit_until)
+        ON exomem_cloud_writer_fences TO exomem_executor;
+      GRANT UPDATE (worker_pod_uid, worker_account_uid, grant_id, grant_receipt,
+        unmount_evidence_id, closed_at)
+        ON exomem_cloud_writer_fences TO exomem_executor;
+    END IF;
+  END IF;
+
   -- Only Substrate can record or confirm an operator restore request.
-  IF to_regclass('exomem_cloud_restore_requests') IS NOT NULL THEN
+  IF to_regclass(format('%I.exomem_cloud_restore_requests', target_schema)) IS NOT NULL THEN
     REVOKE ALL ON exomem_cloud_restore_requests FROM PUBLIC;
     FOREACH cloud_role IN ARRAY ARRAY['exomem_cellctl', 'exomem_gateway'] LOOP
       IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = cloud_role) THEN
@@ -84,6 +101,13 @@ BEGIN
       REVOKE ALL ON exomem_cloud_restore_requests FROM substrate_app;
       GRANT SELECT, INSERT ON exomem_cloud_restore_requests TO substrate_app;
       GRANT UPDATE (confirmed_at, retired_at) ON exomem_cloud_restore_requests TO substrate_app;
+      IF EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = target_schema AND table_name = 'exomem_cloud_restore_requests'
+          AND column_name = 'cancelled_at'
+      ) THEN
+        GRANT UPDATE (cancelled_at) ON exomem_cloud_restore_requests TO substrate_app;
+      END IF;
       GRANT EXECUTE ON FUNCTION exomem_prune_restore_previews() TO substrate_app;
     END IF;
   END IF;

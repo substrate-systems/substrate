@@ -7,6 +7,7 @@ const PREVIEW_SECONDS = 300;
 const requestSchema = z.discriminatedUnion("action", [
   cloudRestorePreview,
   z.strictObject({ action: z.literal("confirm"), id: z.uuid() }),
+  z.strictObject({ action: z.literal("cancel"), id: z.uuid() }),
 ]);
 
 const unavailable = () =>
@@ -65,6 +66,28 @@ async function preparePreview(input: z.infer<typeof cloudRestorePreview>, operat
   });
 }
 
+async function cancelRequest(id: string, operatorDigest: Buffer) {
+  try {
+    return await executeExomemSql`
+      UPDATE exomem_cloud_restore_requests
+      SET cancelled_at = COALESCE(cancelled_at, clock_timestamp())
+      WHERE id = ${id}::uuid AND operator_digest = ${operatorDigest}
+        AND (retired_at IS NULL OR cancelled_at IS NOT NULL)
+      RETURNING id, cell_id, tenant_id, source, destination, preview_expires_at, confirmed_at,
+                'cancelled' AS execution
+    `;
+  } catch (error) {
+    if (error && typeof error === "object" && "code" in error && error.code === "P0101") {
+      throw new ExomemHostedError({
+        code: "RESTORE_PERMISSION_ISSUED",
+        status: 409,
+        message: "The platform has issued permission to write for this restore.",
+      });
+    }
+    throw error;
+  }
+}
+
 /** Record an operator's intent. The storage verifier must separately qualify execution. */
 export async function recordCloudRestoreRequest(body: unknown, operatorDigest: Buffer) {
   const parsed = requestSchema.safeParse(body);
@@ -75,14 +98,15 @@ export async function recordCloudRestoreRequest(body: unknown, operatorDigest: B
     statementTimeoutMs: 1_000,
     signal: AbortSignal.timeout(2_000),
   });
-  const { rows } = await budget.run(() =>
-    input.action === "preview"
-      ? preparePreview(input, operatorDigest)
-      : executeExomemSql`
+  const { rows } = await budget.run(() => {
+    if (input.action === "preview") return preparePreview(input, operatorDigest);
+    if (input.action === "cancel") return cancelRequest(input.id, operatorDigest);
+    return executeExomemSql`
       UPDATE exomem_cloud_restore_requests AS restore
       SET confirmed_at = COALESCE(restore.confirmed_at, statement_timestamp())
       FROM exomem_cloud_cells AS cell, exomem_tenants AS tenant
       WHERE restore.id = ${input.id}::uuid AND restore.operator_digest = ${operatorDigest}
+        AND restore.cancelled_at IS NULL
         AND (restore.confirmed_at IS NOT NULL OR (
           restore.retired_at IS NULL AND restore.preview_expires_at > statement_timestamp()
         ))
@@ -94,8 +118,8 @@ export async function recordCloudRestoreRequest(body: unknown, operatorDigest: B
                 restore.destination, restore.preview_expires_at, restore.confirmed_at,
                 CASE WHEN restore.retired_at IS NOT NULL OR restore.preview_expires_at <= statement_timestamp()
                      THEN 'expired' ELSE 'awaiting_verification' END AS execution
-    `
-  );
+    `;
+  });
   const intent = rows[0];
   if (!intent) throw unavailable();
   return { ...intent, provenance: "operator_attested" };
