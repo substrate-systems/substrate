@@ -48,11 +48,6 @@ const MAX_BODY_BYTES = 4096;
 export const RESTORE_EXECUTOR_SIGNATURE_HEADER = "x-exomem-executor-signature";
 
 const CANONICAL_UUID = z.string().regex(/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/);
-// The wire carries kernel IDs as canonical decimal strings, because they can pass JavaScript's safe integers.
-const KERNEL_ID = z
-  .string()
-  .regex(/^[1-9][0-9]{0,19}$/)
-  .refine((value) => BigInt(value) <= BigInt("18446744073709551615"));
 
 const requestSchema = z.strictObject({
   cell_id: z.string().regex(CLOUD_CELL_ID_PATTERN),
@@ -64,13 +59,6 @@ const requestSchema = z.strictObject({
   process_nonce: CANONICAL_UUID,
   storage_binding_id: CANONICAL_UUID,
   physical_device_id: z.string().min(1).max(512),
-  fingerprint: z.strictObject({
-    mount_id: KERNEL_ID,
-    device_major: z.int().nonnegative(),
-    device_minor: z.int().nonnegative(),
-    inode: KERNEL_ID,
-    read_only: z.boolean(),
-  }),
 });
 
 export type CloudRestorePermissionRequest = z.infer<typeof requestSchema>;
@@ -161,7 +149,6 @@ export async function signCloudRestorePermission(
         volume_uid: destination.volume_uid.toLowerCase(),
         csi_handle: destination.csi_volume_handle,
         physical_device_id: request.physical_device_id,
-        fingerprint: request.fingerprint,
       },
     },
     { key, audience: CLOUD_GRANT_AUDIENCE, lifetimeSeconds, now }

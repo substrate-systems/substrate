@@ -21,7 +21,6 @@ const body = JSON.stringify({
   process_nonce: randomUUID(),
   storage_binding_id: randomUUID(),
   physical_device_id: "device-fixture",
-  fingerprint: { mount_id: "1", device_major: 8, device_minor: 1, inode: "2", read_only: false },
 });
 const sign = (text: string, key = secret) =>
   `v1=${createHmac("sha256", key).update(text).digest("hex")}`;

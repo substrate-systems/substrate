@@ -2344,16 +2344,7 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
         );
         return { ...fence, generation: Number(rows[0]!.fence_generation) };
       };
-      const evidence = {
-        physical_device_id: "device-fixture",
-        fingerprint: {
-          mount_id: "18446744073709551615",
-          device_major: 8,
-          device_minor: 17,
-          inode: "2",
-          read_only: false,
-        },
-      };
+      const evidence = { physical_device_id: "device-fixture" };
       const requestFor = (
         { cell, id }: Confirmed,
         fence: Awaited<ReturnType<typeof admitted>>
@@ -2437,7 +2428,6 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
             volume_uid: destination.volume_uid.toLowerCase(),
             csi_handle: "volume-2",
             physical_device_id: "device-fixture",
-            fingerprint: evidence.fingerprint,
           },
           aud: undefined,
           iat: undefined,
