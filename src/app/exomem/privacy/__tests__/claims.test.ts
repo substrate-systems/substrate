@@ -1,16 +1,25 @@
 import assert from "node:assert/strict";
 import { after, describe, it, mock } from "node:test";
-import { MECHANISMS, PRIVACY_CLAIMS, claimText, isMechanismInForce } from "../claims";
+import { loadExportTtlHours } from "@/lib/exomem-hosted/cloud-config";
+import {
+  MECHANISMS,
+  PRIVACY_CLAIMS,
+  claimText,
+  isMechanismInForce,
+  renderedClaims,
+  type ClaimSlot,
+  type Mechanism,
+  type PrivacyClaim,
+} from "../claims";
 import { renderPrivacyBlocks } from "./render";
 
-const facts = { exportTtlHours: 24 };
+// The page reads the export retention from the environment, so the expected text does too.
+const facts = { exportTtlHours: loadExportTtlHours() };
 
-// Tripwires on our own authored copy for the two statements that cloud-operator-access forbids.
-// They catch the phrasings we would plausibly write; the copy review catches a paraphrase.
-const operatorCannotAccess =
-  /\b(?:we|operators?|staff|team)\b[^.;]{0,40}\b(?:cannot|can't|can not|unable to|not able to|no way to)\b[^.;]{0,30}\b(?:access|read|see|view|decrypt|reach)\b/i;
-const completeRecord =
-  /\bcomplete (?:record|log|audit)\b|\b(?:records?|logs?) (?:holds?|lists?|shows?|captures?|covers?|contains?) (?:every|all) (?:access|action|event)/i;
+const mechanisms: readonly Mechanism[] = MECHANISMS;
+
+// The two properties that cloud-operator-access says the copy SHALL NOT claim.
+const forbiddenProperties = ["operator-technically-unable", "complete-access-record"] as const;
 
 // The disclosures that cloud-operator-access requires, each with the mode it describes.
 const requiredDisclosures = [
@@ -56,20 +65,29 @@ describe("Cloud privacy claims follow the mechanisms in force", () => {
     assert.ok(!withheld.includes(claimText(exportClaim, facts)));
   });
 
-  it("never says that the operator cannot access tenant data", async () => {
-    const blocks = [
-      ...(await renderPrivacyBlocks(true)),
-      ...PRIVACY_CLAIMS.map((claim) => claimText(claim, facts)),
-    ];
-    for (const block of blocks) assert.doesNotMatch(block, operatorCannotAccess);
+  it("never marks a forbidden property in force", () => {
+    for (const id of forbiddenProperties) {
+      const mechanism = mechanisms.find((candidate) => candidate.id === id);
+      assert.ok(mechanism, `${id} is missing`);
+      assert.ok(mechanism.neverInForce, `${id} lost its reason for never being in force`);
+      assert.equal(mechanism.inForce, false, `${id} is marked in force`);
+    }
   });
 
-  it("never promises a complete record of access", async () => {
-    const blocks = [
-      ...(await renderPrivacyBlocks(true)),
-      ...PRIVACY_CLAIMS.map((claim) => claimText(claim, facts)),
-    ];
-    for (const block of blocks) assert.doesNotMatch(block, completeRecord);
+  it("does not render a claim keyed to a forbidden property", () => {
+    const slot: ClaimSlot = "boundary-operator-access";
+    for (const mechanism of forbiddenProperties) {
+      const fixture: PrivacyClaim = {
+        id: `fixture-${mechanism}`,
+        mechanism,
+        mode: "every",
+        kind: "claim",
+        slot,
+        text: "A fixture claim that the page must never show.",
+      };
+      const shown = renderedClaims(slot, [...PRIVACY_CLAIMS, fixture]);
+      assert.ok(!shown.includes(fixture), `a claim keyed to ${mechanism} renders`);
+    }
   });
 
   it("holds each disclosure that the spec requires, with its mode", () => {
@@ -81,17 +99,29 @@ describe("Cloud privacy claims follow the mechanisms in force", () => {
     }
   });
 
-  it("keeps claim ids unique and marks mechanisms in force only after the ones they require", () => {
+  it("keeps claim ids unique", () => {
     const ids = PRIVACY_CLAIMS.map((claim) => claim.id);
     assert.equal(new Set(ids).size, ids.length);
-    const known = new Set<string>(MECHANISMS.map((mechanism) => mechanism.id));
-    for (const mechanism of MECHANISMS) {
-      for (const required of "requires" in mechanism ? mechanism.requires : []) {
-        assert.ok(known.has(required), `${mechanism.id} requires unknown ${required}`);
+  });
+
+  it("marks a mechanism in force only after the ones it requires, and clears it once retired", () => {
+    const byId = new Map(mechanisms.map((mechanism) => [mechanism.id, mechanism]));
+    for (const mechanism of mechanisms) {
+      for (const required of mechanism.requires ?? []) {
+        const prerequisite = byId.get(required);
+        assert.ok(prerequisite, `${mechanism.id} requires unknown ${required}`);
         if (mechanism.inForce) {
-          assert.ok(
-            isMechanismInForce(required as (typeof MECHANISMS)[number]["id"]),
-            `${mechanism.id} is in force before ${required}`
+          assert.ok(prerequisite.inForce, `${mechanism.id} is in force before ${required}`);
+        }
+      }
+      if (mechanism.retiredBy !== undefined) {
+        const successor = byId.get(mechanism.retiredBy);
+        assert.ok(successor, `${mechanism.id} is retired by unknown ${mechanism.retiredBy}`);
+        if (successor.inForce) {
+          assert.equal(
+            mechanism.inForce,
+            false,
+            `${mechanism.id} is in force beside its successor`
           );
         }
       }

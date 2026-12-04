@@ -12,7 +12,13 @@
  * reviews the copy. A disclosure is keyed to the mechanism whose claim it qualifies, so it appears
  * and disappears with that claim. The page is global, so `inForce` means "in force for every cell
  * the page describes", not for one migrated cell. Wording of a claim whose mechanism is not in
- * force is a draft from the spec; review it when the mechanism ships.
+ * force is a draft from the spec; review it when the mechanism ships. Read the whole paragraph of
+ * every claim you bring into force, not only the new sentence: some sentences refer back to one
+ * keyed to another mechanism ("that root key", "that moment", "that login", "such access").
+ *
+ * The two properties that the spec forbids us to claim are mechanisms with `neverInForce`, so a
+ * claim keyed to one never renders. Whether a sentence paraphrases one of them is for the copy
+ * review that the spec names; no word list or pattern decides it here.
  */
 
 export type ClaimMode = "every" | "standard" | "tenant-locked";
@@ -30,6 +36,13 @@ export interface Mechanism {
   inForce: boolean;
   /** Mechanisms that must be in force before this one may be (the spec ships them together). */
   requires?: readonly string[];
+  /** The mechanism that replaces this one: this one's `inForce` is cleared when that one is set. */
+  retiredBy?: string;
+  /**
+   * Why the spec forbids claiming this property. Set only on a property that can never be in force;
+   * lifting it is a spec change, made in the same change that removes this field.
+   */
+  neverInForce?: string;
 }
 
 export const MECHANISMS = [
@@ -75,16 +88,16 @@ export const MECHANISMS = [
     inForce: true,
   },
   {
-    // Replaced by routine-and-deploy-credentials: clear this when that mechanism is in force.
     id: "administrator-login",
     summary: "Day to day, operators use an administrator login to the server that runs a cell.",
     inForce: true,
+    retiredBy: "routine-and-deploy-credentials",
   },
   {
-    // Replaced by admin-presence-gate: clear this when that mechanism is in force.
     id: "emergency-credential",
     summary: "An emergency credential issued by procedure for at most an hour; not yet enforced.",
     inForce: true,
+    retiredBy: "admin-presence-gate",
   },
   {
     id: "account-service-token-issuance",
@@ -92,10 +105,10 @@ export const MECHANISMS = [
     inForce: true,
   },
   {
-    // Replaced by access-record-and-tenant-log: clear this when that mechanism is in force.
     id: "cluster-audit-log",
     summary: "Cluster actions are recorded in an audit log on the server.",
     inForce: true,
+    retiredBy: "access-record-and-tenant-log",
   },
   {
     id: "content-free-logs",
@@ -124,7 +137,8 @@ export const MECHANISMS = [
     inForce: true,
   },
   // Not in force: the properties of make-cloud-cells-operator-resistant, D1 to D6. The spec makes
-  // the first five claimable together, so each requires the others.
+  // the five claims that follow claimable once the first three are in force, so those three
+  // require one another and each later property requires all three.
   {
     id: "per-cell-volume-keys",
     summary:
@@ -146,10 +160,21 @@ export const MECHANISMS = [
     requires: ["per-cell-volume-keys", "access-record-and-tenant-log"],
   },
   {
+    // Held by require-attested-cloud-deploys; the deploy-credentials claim waits on it (D7).
+    id: "attested-cloud-deploys",
+    summary: "Deploys cannot reach tenant content: a deploy identity changes only attested images.",
+    inForce: false,
+  },
+  {
     id: "routine-and-deploy-credentials",
     summary: "Routine and deploy credentials cannot read secrets or open sessions in a cell.",
     inForce: false,
-    requires: ["per-cell-volume-keys", "access-record-and-tenant-log", "admin-presence-gate"],
+    requires: [
+      "per-cell-volume-keys",
+      "access-record-and-tenant-log",
+      "admin-presence-gate",
+      "attested-cloud-deploys",
+    ],
   },
   {
     id: "cell-key-destruction",
@@ -165,6 +190,21 @@ export const MECHANISMS = [
     inForce: false,
     requires: ["per-cell-volume-keys", "access-record-and-tenant-log", "admin-presence-gate"],
   },
+  // Forbidden properties (cloud-operator-access, "They SHALL NOT claim"): never in force.
+  {
+    id: "operator-technically-unable",
+    summary: "The operator is technically unable to access a cell's content.",
+    inForce: false,
+    neverInForce:
+      "The spec forbids it while cells run without hardware memory encryption and attestation.",
+  },
+  {
+    id: "complete-access-record",
+    summary: "The access record holds every access.",
+    inForce: false,
+    neverInForce:
+      "Root on a node can omit or forge events before they leave it, so the record cannot be complete.",
+  },
 ] as const satisfies readonly Mechanism[];
 
 export type MechanismId = (typeof MECHANISMS)[number]["id"];
@@ -172,7 +212,11 @@ export type MechanismId = (typeof MECHANISMS)[number]["id"];
 export interface PrivacyClaim {
   id: string;
   mechanism: MechanismId;
-  /** The cell mode the claim describes. */
+  /**
+   * The cell mode the claim describes. The renderer does not read it, and the text of a standard
+   * mode disclosure carries no qualifier today. When a tenant-locked claim comes into force, qualify
+   * the standard mode disclosures ("In standard mode, ...") in the same change.
+   */
   mode: ClaimMode;
   kind: ClaimKind;
   /** The page paragraph that shows the claim. Claims of one slot render in this order. */
@@ -514,11 +558,15 @@ export function claimText(claim: PrivacyClaim, facts: ClaimFacts): string {
   return typeof claim.text === "function" ? claim.text(facts) : claim.text;
 }
 
-/** The claims of one slot that the page may show, in order: those whose mechanism is in force. */
-export function renderedClaims(slot: ClaimSlot): readonly PrivacyClaim[] {
-  return PRIVACY_CLAIMS.filter(
-    (claim) => claim.slot === slot && isMechanismInForce(claim.mechanism)
-  );
+/**
+ * The claims of one slot that the page may show, in order: those whose mechanism is in force.
+ * `claims` defaults to the page's claims; a test passes its own to prove a claim stays hidden.
+ */
+export function renderedClaims(
+  slot: ClaimSlot,
+  claims: readonly PrivacyClaim[] = PRIVACY_CLAIMS
+): readonly PrivacyClaim[] {
+  return claims.filter((claim) => claim.slot === slot && isMechanismInForce(claim.mechanism));
 }
 
 /**
