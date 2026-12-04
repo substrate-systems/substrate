@@ -2279,7 +2279,15 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
     const executor = new Pool({ connectionString: roleUrl(databaseUrl!, WRITER_EXECUTOR_ROLE) });
     try {
       // Each scenario gets its own tenant and cell: a tenant has one active cell and a cell one open restore.
-      const confirmed = async (restoreSource: object = source) => {
+      // A provider volume has one current binding, so each scenario confirms its own volume.
+      const freshDestination = (): typeof destination => ({
+        ...destination,
+        namespace_uid: randomUUID(),
+        claim_uid: randomUUID(),
+        volume_uid: randomUUID().toUpperCase(),
+        csi_volume_handle: `volume-${randomUUID()}`,
+      });
+      const confirmed = async (restoreSource: object = source, restoreDestination: typeof destination = freshDestination()) => {
         const tenantId = await newTenant();
         const cell = randomCloudCellId();
         await ownerPool!.query(
@@ -2290,20 +2298,37 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
           action: "preview",
           cell_id: cell,
           source: restoreSource,
-          destination,
+          destination: restoreDestination,
         });
         assert.equal(preview.status, 200);
         const id = (await preview.json()).restore.id as string;
         assert.equal((await submit({ action: "confirm", id })).status, 200);
-        return { tenantId, cell, id };
+        return { tenantId, cell, id, destination: restoreDestination };
       };
       type Confirmed = Awaited<ReturnType<typeof confirmed>>;
-      const admitted = async ({ cell, id: attempt }: Confirmed, permitSeconds = 60) => {
+      // The cell's current binding is the confirmed destination volume, as the executor records it.
+      const destinationBinding = async (cell: string, confirmedDestination: typeof destination) => {
+        const id = randomUUID();
+        await ownerPool!.query(
+          `INSERT INTO exomem_cloud_storage_bindings
+             (storage_binding_id, cell_id, provider, csi_volume_handle, namespace_uid, claim_uid, volume_uid)
+           VALUES ($1, $2, 'hetzner', $3, $4, $5, $6)`,
+          [id, cell, confirmedDestination.csi_volume_handle, confirmedDestination.namespace_uid,
+            confirmedDestination.claim_uid, confirmedDestination.volume_uid.toLowerCase()]
+        );
+        return id;
+      };
+      const admitted = async (
+        { cell, id: attempt, destination: confirmedDestination }: Confirmed,
+        permitSeconds = 60,
+        bindingFor: (cell: string, confirmedDestination: typeof destination) => Promise<string> =
+          destinationBinding
+      ) => {
         const fence = {
           writer: randomUUID(),
           pod: randomUUID(),
           account: randomUUID(),
-          binding: await bindingOf(cell),
+          binding: await bindingFor(cell, confirmedDestination),
         };
         const { rows } = await executor.query<{ fence_generation: string }>(
           `INSERT INTO exomem_cloud_writer_fences
@@ -2363,7 +2388,7 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
       };
 
       // The exact worker receives the permission that the cell's verifier reads.
-      const restore = await confirmed();
+      const restore = await confirmed(source, destination);
       const { tenantId, cell, id: attempt } = restore;
       const fence = await admitted(restore);
       const exact = requestFor(restore, fence);
@@ -2431,6 +2456,13 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
         "the permission never outlives the journal's permit"
       );
       assert.ok((payload.exp as number) - (payload.iat as number) <= 900);
+
+      // A fence on a volume other than the one the operator confirmed gets nothing.
+      const elsewhere = await confirmed();
+      assert.equal(
+        await refusedCode(requestFor(elsewhere, await admitted(elsewhere, 60, bindingOf))),
+        "RESTORE_PERMISSION_REFUSED"
+      );
 
       // Another Pod, account, writer generation, attempt or storage binding gets nothing.
       const other = {

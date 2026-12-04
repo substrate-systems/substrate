@@ -296,6 +296,10 @@ BEGIN
       FROM %1$I.exomem_cloud_writer_fences AS fence
       JOIN %1$I.exomem_cloud_restore_requests AS request
         ON request.id = fence.attempt_id AND request.cell_id = fence.cell_id
+      -- The operator confirmed a destination; the fence names the storage binding the worker mounts.
+      -- Sign only when they are the same volume, so the confirmation binds what the worker writes.
+      JOIN %1$I.exomem_cloud_storage_bindings AS binding
+        ON binding.storage_binding_id = fence.storage_binding_id AND binding.cell_id = fence.cell_id
       WHERE fence.writer_id = p_writer_id AND fence.fence_generation = p_fence_generation
         AND fence.cell_id = p_cell_id AND fence.attempt_id = p_attempt_id
         AND fence.operation = 'restore' AND fence.manual_restore
@@ -305,6 +309,11 @@ BEGIN
         AND request.confirmed_at IS NOT NULL AND request.cancelled_at IS NULL
         AND request.retired_at IS NULL AND request.preview_expires_at >= fence.permit_until
         AND request.preview_expires_at > clock_timestamp()
+        AND binding.superseded_at IS NULL
+        AND binding.namespace_uid::text = lower(request.destination->>'namespace_uid')
+        AND binding.claim_uid::text = lower(request.destination->>'claim_uid')
+        AND binding.volume_uid::text = lower(request.destination->>'volume_uid')
+        AND binding.csi_volume_handle = request.destination->>'csi_volume_handle'
     $body$;
   $definition$, target_schema);
   EXECUTE format(
