@@ -1869,7 +1869,8 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
           [id, randomUUID(), randomUUID()]
         );
         const consume = (id: string) => executor.query(
-          `UPDATE exomem_cloud_writer_fences SET grant_id = $2, grant_receipt = 'fixture-receipt'
+          `UPDATE exomem_cloud_writer_fences
+           SET grant_id = $2, grant_process_nonce = gen_random_uuid(), grant_receipt = 'fixture-receipt'
            WHERE writer_id = $1 RETURNING grant_id`,
           [id, randomUUID()]
         );
@@ -1915,7 +1916,8 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
           const holder = (await consuming.query<{ pid: number }>("SELECT pg_backend_pid() AS pid")).rows[0]!.pid;
           await consuming.query("BEGIN");
           const granted = await consuming.query(
-            `UPDATE exomem_cloud_writer_fences SET grant_id = $2, grant_receipt = 'fixture-receipt'
+            `UPDATE exomem_cloud_writer_fences
+             SET grant_id = $2, grant_process_nonce = gen_random_uuid(), grant_receipt = 'fixture-receipt'
              WHERE writer_id = $1 RETURNING grant_id`,
             [issuedWriter, randomUUID()]
           );
@@ -1935,6 +1937,10 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
           const refusalAfterCommit = await pendingCancel;
           assert.equal(refusalAfterCommit.status, 409);
           assert.equal((await refusalAfterCommit.json()).error.code, "RESTORE_PERMISSION_ISSUED");
+          await assert.rejects(executor.query(
+            `UPDATE exomem_cloud_writer_fences SET grant_process_nonce = $2 WHERE writer_id = $1`,
+            [issuedWriter, randomUUID()]
+          ), { code: "23514" });
         } finally {
           await consuming.query("ROLLBACK");
           consuming.release();

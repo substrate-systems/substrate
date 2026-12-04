@@ -21,6 +21,7 @@ CREATE TABLE exomem_cloud_writer_fences (
   worker_pod_uid uuid,
   worker_account_uid uuid,
   grant_id uuid,
+  grant_process_nonce uuid,
   grant_receipt text,
   grant_consumed_at timestamptz,
   unmount_evidence_id uuid,
@@ -33,6 +34,7 @@ CREATE TABLE exomem_cloud_writer_fences (
     (operation <> 'restore_undo' OR previous_writer_id IS NOT NULL)
   ),
   CONSTRAINT exomem_writer_fence_grant_complete CHECK (
+    (grant_id IS NULL) = (grant_process_nonce IS NULL) AND
     (grant_id IS NULL) = (grant_receipt IS NULL) AND
     (grant_id IS NULL) = (grant_consumed_at IS NULL) AND
     (grant_id IS NULL OR worker_pod_uid IS NOT NULL AND grant_consumed_at < permit_until) AND
@@ -79,6 +81,7 @@ BEGIN
        OR NEW.worker_account_uid IS DISTINCT FROM OLD.worker_account_uid))
      OR (OLD.grant_id IS NOT NULL AND (
        NEW.grant_id IS DISTINCT FROM OLD.grant_id
+       OR NEW.grant_process_nonce IS DISTINCT FROM OLD.grant_process_nonce
        OR NEW.grant_receipt IS DISTINCT FROM OLD.grant_receipt
        OR NEW.grant_consumed_at IS DISTINCT FROM OLD.grant_consumed_at))
      OR (OLD.closed_at IS NOT NULL AND NEW IS DISTINCT FROM OLD) THEN
