@@ -431,6 +431,15 @@ BEGIN
       ON exomem_cloud_cells TO exomem_executor;
     GRANT UPDATE (import_serving_registration_id, import_serving_reply_key, import_serving_reply_until)
       ON exomem_cloud_cells TO exomem_executor;
+    -- Migration 0103: the executor alone enrols a cell for protected imports. It moves the legacy fence,
+    -- binds the cell's storage and records the serving Pod. These grants live here, not in the migration,
+    -- because the REVOKE on exomem_cloud_cells above runs after every migration.
+    GRANT UPDATE (legacy_imports_fenced_at, legacy_import_retirement_evidence_id, import_storage_binding_id,
+      import_serving_pod_uid, import_serving_pod_ip)
+      ON exomem_cloud_cells TO exomem_executor;
+    -- The enrolment guard runs with its caller's privileges and reads exactly these import columns.
+    GRANT SELECT (cell_id, recipient, import_storage_binding_id, observed_state, requested_state)
+      ON exomem_cloud_imports TO exomem_executor;
     GRANT EXECUTE ON FUNCTION exomem_clear_retired_import_recipients(text) TO exomem_executor;
   END IF;
 

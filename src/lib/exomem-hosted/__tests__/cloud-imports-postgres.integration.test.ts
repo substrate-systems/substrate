@@ -123,6 +123,39 @@ async function create(who: Owner) {
   return (await response.json()).import;
 }
 
+/** Records the cell's next storage binding and supersedes the one it holds, as a volume replacement does. */
+async function recordBinding(cellId: string): Promise<string> {
+  const id = randomUUID();
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const held = await client.query(
+      "SELECT storage_binding_id FROM exomem_cloud_storage_bindings WHERE cell_id = $1 AND replacement_binding_id IS NULL",
+      [cellId]
+    );
+    const previous: string | null = held.rows[0]?.storage_binding_id ?? null;
+    if (previous) {
+      await client.query(
+        "UPDATE exomem_cloud_storage_bindings SET replacement_binding_id = $2 WHERE storage_binding_id = $1",
+        [previous, id]
+      );
+    }
+    await client.query(
+      `INSERT INTO exomem_cloud_storage_bindings
+         (storage_binding_id, cell_id, previous_binding_id, provider, csi_volume_handle, namespace_uid, claim_uid, volume_uid)
+       VALUES ($1, $2, $3, 'hetzner', $4, $5, $6, $7)`,
+      [id, cellId, previous, randomUUID(), randomUUID(), randomUUID(), randomUUID()]
+    );
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+  return id;
+}
+
 async function seedRetiredLegacyImports(cellId: string) {
   await pool.query(
     "UPDATE exomem_cloud_cells SET legacy_imports_fenced_at = now() WHERE cell_id = $1",
@@ -262,7 +295,7 @@ describe("Cloud import API PostgreSQL boundary", { skip: !databaseUrl }, () => {
       "UPDATE exomem_cloud_imports SET recipient = 'age1active', observed_state = 'key_ready' WHERE import_id = $1",
       [active.import_id]
     );
-    const binding = randomUUID();
+    const binding = await recordBinding(principal.cellId);
     const evidence = randomUUID();
     const markRetired = () =>
       pool.query(
@@ -325,7 +358,7 @@ describe("Cloud import API PostgreSQL boundary", { skip: !databaseUrl }, () => {
 
   it("keeps a protected import bound to the verified storage epoch", async () => {
     const principal = await owner();
-    const binding = randomUUID();
+    const binding = await recordBinding(principal.cellId);
     await seedRetiredLegacyImports(principal.cellId);
     await pool.query(
       "UPDATE exomem_cloud_cells SET import_storage_binding_id = $2 WHERE cell_id = $1",
@@ -346,7 +379,7 @@ describe("Cloud import API PostgreSQL boundary", { skip: !databaseUrl }, () => {
     );
     await pool.query(
       "UPDATE exomem_cloud_cells SET import_storage_binding_id = $2 WHERE cell_id = $1",
-      [principal.cellId, randomUUID()]
+      [principal.cellId, await recordBinding(principal.cellId)]
     );
     await assert.rejects(
       pool.query(
@@ -373,7 +406,7 @@ describe("Cloud import API PostgreSQL boundary", { skip: !databaseUrl }, () => {
     await seedRetiredLegacyImports(principal.cellId);
     await pool.query(
       "UPDATE exomem_cloud_cells SET import_storage_binding_id = $2 WHERE cell_id = $1",
-      [principal.cellId, randomUUID()]
+      [principal.cellId, await recordBinding(principal.cellId)]
     );
     const { import_id: id } = await create(principal);
     assert.equal((await call(principal, "cancel", undefined, id)).status, 200);
@@ -692,7 +725,7 @@ describe("Cloud import API PostgreSQL boundary", { skip: !databaseUrl }, () => {
     });
 
     const alice = await owner();
-    const binding = randomUUID();
+    const binding = await recordBinding(alice.cellId);
     let podUid = randomUUID();
     let registrationId = randomUUID();
     let replyKey = generateKeyPairSync("ed25519");
@@ -924,7 +957,7 @@ describe("Cloud import API PostgreSQL boundary", { skip: !databaseUrl }, () => {
       `UPDATE exomem_cloud_cells SET import_storage_binding_id = $2, import_serving_pod_uid = $3,
           import_serving_registration_id = NULL, import_serving_reply_key = NULL, import_serving_reply_until = NULL
           WHERE cell_id = $1`,
-      [alice.cellId, randomUUID(), randomUUID()]
+      [alice.cellId, await recordBinding(alice.cellId), randomUUID()]
     );
     const changed = await call(alice, "status", undefined, id);
     const { import: stale } = await changed.json();

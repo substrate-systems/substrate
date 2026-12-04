@@ -173,6 +173,23 @@ async function aclSnapshot(): Promise<{ relacl: unknown[]; attacl: unknown[] }> 
   return { relacl: relacl.rows, attacl: attacl.rows };
 }
 
+const bindingByCell = new Map<string, string>();
+
+/** A writer fence names a binding of its own cell, so a fixture that opens one records its cell's binding first. */
+async function bindingOf(cell: string): Promise<string> {
+  const known = bindingByCell.get(cell);
+  if (known) return known;
+  const id = randomUUID();
+  await ownerPool!.query(
+    `INSERT INTO exomem_cloud_storage_bindings
+       (storage_binding_id, cell_id, provider, csi_volume_handle, namespace_uid, claim_uid, volume_uid)
+     VALUES ($1, $2, 'hetzner', $3, $4, $5, $6)`,
+    [id, cell, randomUUID(), randomUUID(), randomUUID(), randomUUID()]
+  );
+  bindingByCell.set(cell, id);
+  return id;
+}
+
 async function newTenant(reviewerPurpose = false): Promise<string> {
   const email = `cloud-grants-${randomUUID()}@example.test`;
   const user = await ownerPool!.query<{ id: string }>(
@@ -288,12 +305,13 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
     const fencedCell = randomCloudCellId();
     const executor = new Pool({ connectionString: roleUrl(databaseUrl!, WRITER_EXECUTOR_ROLE) });
     try {
+      const binding = await bindingOf(fencedCell);
       const request = (attempt: string) => executor.query(
         `INSERT INTO exomem_cloud_writer_fences
            (writer_id, attempt_id, cell_id, operation, storage_binding_id, permit_until)
          VALUES ($1, $2, $3, 'restore', $4, now() + interval '1 minute')
          ON CONFLICT DO NOTHING RETURNING fence_generation`,
-        [randomUUID(), attempt, fencedCell, randomUUID()]
+        [randomUUID(), attempt, fencedCell, binding]
       );
       const reservations = await Promise.all([request(randomUUID()), request(randomUUID())]);
       assert.equal(reservations.filter((result) => result.rowCount === 1).length, 1);
@@ -408,6 +426,74 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
     } finally {
       await executor.end();
     }
+  });
+
+  it("lets a fence or an enrolled cell name only a storage binding recorded for its own cell", async () => {
+    const [cellA, cellB] = [randomCloudCellId(), randomCloudCellId()];
+    for (const id of [cellA, cellB]) {
+      await ownerPool!.query(
+        "INSERT INTO exomem_cloud_cells (cell_id, tenant_id, desired_state) VALUES ($1, $2, 'running')",
+        [id, await newTenant()]
+      );
+    }
+    const [bindingA, bindingB] = [await bindingOf(cellA), await bindingOf(cellB)];
+    const fence = (cell: string, binding: string) =>
+      executorPool!.query(
+        `INSERT INTO exomem_cloud_writer_fences
+           (writer_id, attempt_id, cell_id, operation, storage_binding_id, permit_until)
+         VALUES ($1, $2, $3, 'restore', $4, now() + interval '1 minute')`,
+        [randomUUID(), randomUUID(), cell, binding]
+      );
+    await assert.rejects(fence(cellA, bindingB), { code: "23503" });
+    await assert.rejects(fence(cellA, randomUUID()), { code: "23503" });
+    assert.equal((await fence(cellA, bindingA)).rowCount, 1);
+
+    await ownerPool!.query(
+      "UPDATE exomem_cloud_cells SET legacy_imports_fenced_at = now() WHERE cell_id = $1",
+      [cellA]
+    );
+    await ownerPool!.query(
+      "UPDATE exomem_cloud_cells SET legacy_import_retirement_evidence_id = $2 WHERE cell_id = $1",
+      [cellA, randomUUID()]
+    );
+    const enrol = (binding: string) =>
+      ownerPool!.query("UPDATE exomem_cloud_cells SET import_storage_binding_id = $2 WHERE cell_id = $1", [
+        cellA,
+        binding,
+      ]);
+    await assert.rejects(enrol(bindingB), { code: "23503" });
+    assert.equal((await enrol(bindingA)).rowCount, 1);
+  });
+
+  it("lets only the executor take a cell through the enrolment updates that the 0103 guard allows", async () => {
+    const cell = randomCloudCellId();
+    await ownerPool!.query(
+      "INSERT INTO exomem_cloud_cells (cell_id, tenant_id, desired_state) VALUES ($1, $2, 'running')",
+      [cell, await newTenant()]
+    );
+    const binding = await bindingOf(cell);
+    const steps: Array<[string, unknown[]]> = [
+      ["UPDATE exomem_cloud_cells SET legacy_imports_fenced_at = now() WHERE cell_id = $1", [cell]],
+      [
+        "UPDATE exomem_cloud_cells SET legacy_import_retirement_evidence_id = $2 WHERE cell_id = $1",
+        [cell, randomUUID()],
+      ],
+      [
+        `UPDATE exomem_cloud_cells SET import_storage_binding_id = $2, import_serving_pod_uid = $3,
+           import_serving_pod_ip = '10.1.2.3' WHERE cell_id = $1`,
+        [cell, binding, randomUUID()],
+      ],
+    ];
+    for (const runtime of [appPool!, cellctlPool!, gatewayPool!]) {
+      for (const [text, values] of steps) await assert.rejects(runtime.query(text, values), { code: "42501" });
+    }
+    // The guard reads imports as its caller, so the executor needs those columns to complete the last step.
+    for (const [text, values] of steps) assert.equal((await executorPool!.query(text, values)).rowCount, 1);
+    // The grant is the enrolment columns and nothing else on the cell.
+    await assert.rejects(
+      executorPool!.query("UPDATE exomem_cloud_cells SET desired_state = 'stopped' WHERE cell_id = $1", [cell]),
+      { code: "42501" }
+    );
   });
 
   it("keeps retained evidence append-only and log-only credentials outside controller and gateway grants", async () => {
@@ -1497,13 +1583,19 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
       );
       assert.equal(rows[0].allowed, false, column);
     }
+    // Only the executor enrols a cell, and by update: nobody inserts an enrolled cell.
     for (const role of [...CLOUD_ROLES, "exomem_executor"]) {
       for (const column of ["legacy_imports_fenced_at", "legacy_import_retirement_evidence_id", "import_storage_binding_id", "import_serving_pod_uid", "import_serving_pod_ip"]) {
         const { rows } = await ownerPool!.query(
-          "SELECT has_column_privilege($1, 'exomem_cloud_cells', $2, 'INSERT, UPDATE') AS allowed",
+          `SELECT has_column_privilege($1, 'exomem_cloud_cells', $2, 'INSERT') AS can_insert,
+                  has_column_privilege($1, 'exomem_cloud_cells', $2, 'UPDATE') AS can_update`,
           [role, column]
         );
-        assert.equal(rows[0].allowed, false, `${role} ${column}`);
+        assert.deepEqual(
+          rows[0],
+          { can_insert: false, can_update: role === "exomem_executor" },
+          `${role} ${column}`
+        );
       }
     }
     await assert.rejects(
@@ -1964,11 +2056,12 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
           assert.equal(created.status, 200);
           return (await created.json()).restore.id as string;
         };
+        const binding = await bindingOf(cell);
         const open = (id: string, writer: string, manual = true) => executor.query(
           `INSERT INTO exomem_cloud_writer_fences
              (writer_id, attempt_id, cell_id, operation, manual_restore, storage_binding_id, permit_until)
            VALUES ($1, $2, $3, 'restore', $4, $5, now() + interval '1 minute') RETURNING writer_id`,
-          [writer, id, cell, manual, randomUUID()]
+          [writer, id, cell, manual, binding]
         );
         const bind = (id: string) => executor.query(
           `UPDATE exomem_cloud_writer_fences SET worker_pod_uid = $2, worker_account_uid = $3
@@ -2066,7 +2159,7 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
           await rotate.query("BEGIN");
           await rotate.query(reserve, [issuedWriter, randomUUID(), replacement]);
           assert.equal((await rotate.query(reserveSuccessor, [
-            replacement, afterGrant, issuedWriter, cell, randomUUID(),
+            replacement, afterGrant, issuedWriter, cell, binding,
           ])).rowCount, 1);
           await rotate.query("COMMIT");
         } finally {
@@ -2092,14 +2185,14 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
           await undoRotation.query("BEGIN");
           await undoRotation.query(reserve, [replacement, randomUUID(), undo]);
           assert.equal((await undoRotation.query(reserveSuccessor, [
-            undo, afterGrant, replacement, cell, randomUUID(),
+            undo, afterGrant, replacement, cell, binding,
           ])).rowCount, 0);
           const preparedUndo = await undoRotation.query(
             `INSERT INTO exomem_cloud_writer_fences
              (writer_id, attempt_id, previous_writer_id, cell_id, operation, manual_restore,
               storage_binding_id, permit_until, undo_evidence_id)
              VALUES ($1, $2, $3, $4, 'restore_undo', true, $5, now() + interval '1 minute', $6)`,
-            [undo, afterGrant, replacement, cell, randomUUID(), randomUUID()]
+            [undo, afterGrant, replacement, cell, binding, randomUUID()]
           );
           assert.equal(preparedUndo.rowCount, 1);
           await undoRotation.query("COMMIT");
@@ -2115,7 +2208,7 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
           [undo, randomUUID()]
         );
         const afterFinalClose = await executor.query(reserveSuccessor, [
-          randomUUID(), afterGrant, undo, cell, randomUUID(),
+          randomUUID(), afterGrant, undo, cell, binding,
         ]);
         assert.equal(afterFinalClose.rowCount, 0);
         await fresh();
@@ -2210,7 +2303,7 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
           writer: randomUUID(),
           pod: randomUUID(),
           account: randomUUID(),
-          binding: randomUUID(),
+          binding: await bindingOf(cell),
         };
         const { rows } = await executor.query<{ fence_generation: string }>(
           `INSERT INTO exomem_cloud_writer_fences

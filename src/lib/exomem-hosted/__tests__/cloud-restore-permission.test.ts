@@ -48,6 +48,15 @@ test("a caller without the executor secret learns nothing and gets no signature"
     [sign(body.replace("1", "2")), configured],
     [sign(body), {}],
     [sign(body), { ...configured, EXOMEM_CLOUD_RESTORE_EXECUTOR_SECRET: "short" }],
+    // A secret copied with a BOM or a trailing newline is unconfigured, even when signed with itself.
+    [
+      sign(body, `\uFEFF${secret}`),
+      { ...configured, EXOMEM_CLOUD_RESTORE_EXECUTOR_SECRET: `\uFEFF${secret}` },
+    ],
+    [
+      sign(body, `${secret}\n`),
+      { ...configured, EXOMEM_CLOUD_RESTORE_EXECUTOR_SECRET: `${secret}\n` },
+    ],
   ] as const) {
     const response = await call(body, signature, env);
     assert.equal(response.status, 404);
