@@ -15,7 +15,7 @@ CREATE TABLE exomem_cloud_storage_bindings (
   cell_id text NOT NULL,
   previous_binding_id uuid,
   replacement_binding_id uuid,
-  -- The closed set of providers whose volume identity the node observer verifies.
+  -- The closed set of providers whose volume identity the executor reads from the Kubernetes API.
   provider text NOT NULL CHECK (provider IN ('topolvm', 'hetzner')),
   -- The CSI handle of the volume the binding was created from. For Hetzner it is the provider volume ID.
   csi_volume_handle text NOT NULL CHECK (length(csi_volume_handle) BETWEEN 1 AND 256),
