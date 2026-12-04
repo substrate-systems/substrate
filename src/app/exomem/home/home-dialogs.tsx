@@ -19,17 +19,14 @@ export function ReplaceExportDialog({
     <Modal
       open={open}
       onClose={onClose}
-      title="Start a new export?"
+      title="Replace your current export?"
       width={400}
       placement="top"
       phoneFullWidth
     >
-      <p className={styles.dialogText}>
-        This replaces your current export and counts toward your export limit. The new ZIP reflects
-        your notes and files when it is prepared. Existing links keep their original expiry.
-      </p>
+      <p className={styles.dialogText}>Counts toward your export limit.</p>
       <Button variant="primary" size="dialog" onClick={onReplace}>
-        Start new export
+        Replace export
       </Button>
       <Button variant="ghost" size="dialog" onClick={onClose}>
         Cancel

@@ -2447,6 +2447,26 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
       );
       assert.ok((payload.exp as number) - (payload.iat as number) <= 900);
 
+      // The preview deadline bounds only the start. A permit as long as the restore Job outlives the 300-second
+      // preview, and so do the permission and the grant's consumption.
+      const longRun = await confirmed();
+      const longFence = await admitted(longRun, 900);
+      const longSigned = await request(requestFor(longRun, longFence));
+      assert.equal(longSigned.status, 200);
+      const { payload: long } = await jwtVerify(
+        ((await longSigned.json()) as { grant: string }).grant,
+        grantKey.publicKey,
+        { algorithms: ["EdDSA"], audience: "exomem-cell-operation" }
+      );
+      assert.ok((long.exp as number) - (long.iat as number) > 300, "the permission outlives the preview");
+      const longConsumed = await executor.query(
+        `UPDATE exomem_cloud_writer_fences
+         SET grant_id = gen_random_uuid(), grant_process_nonce = gen_random_uuid(), grant_receipt = 'fixture-receipt'
+         WHERE writer_id = $1`,
+        [longFence.writer]
+      );
+      assert.equal(longConsumed.rowCount, 1);
+
       // A fence on a volume other than the one the operator confirmed gets nothing.
       const elsewhere = await confirmed();
       assert.equal(

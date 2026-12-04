@@ -145,20 +145,15 @@ export default function RestoreClient() {
             {intent.execution === "cancelled" ? (
               <p role="status">Restore request cancelled.</p>
             ) : intent.execution === "expired" ? (
-              <p role="status">This request has expired. Lock the page and load a new preview.</p>
+              <p role="status">Request expired. Lock the page and load a new preview.</p>
             ) : permissionIssued ? (
-              <p role="status">The platform has issued write permission for this restore.</p>
+              <p role="status">Write permission issued</p>
             ) : intent.confirmed_at ? (
-              <p role="status">
-                Request confirmed. The platform still needs to verify the mounted storage.
-              </p>
+              <p role="status">Confirmed · storage check pending</p>
             ) : (
               <div>
                 <p className={home.rowBody}>
-                  A restore replaces the cell&apos;s contents with the selected snapshot.
-                </p>
-                <p className={home.rowBody}>
-                  Confirm before {new Date(intent.preview_expires_at).toLocaleTimeString()}.
+                  Confirm by {new Date(intent.preview_expires_at).toLocaleTimeString()}
                 </p>
                 <Button
                   type="button"

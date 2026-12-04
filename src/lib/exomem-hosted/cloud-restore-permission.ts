@@ -61,7 +61,7 @@ const requestSchema = z.strictObject({
   physical_device_id: z.string().min(1).max(512),
 });
 
-export type CloudRestorePermissionRequest = z.infer<typeof requestSchema>;
+type CloudRestorePermissionRequest = z.infer<typeof requestSchema>;
 
 const basisSchema = z.object({
   tenant_id: CANONICAL_UUID,
@@ -90,7 +90,7 @@ const unavailable = () =>
  * The signed permission for one worker process, or a thrown refusal. Signing has no side effect,
  * so the executor may repeat a request that timed out with the same worker and process nonce.
  */
-export async function signCloudRestorePermission(
+async function signCloudRestorePermission(
   request: CloudRestorePermissionRequest,
   options: { env?: EnvironmentSource; now?: number } = {}
 ): Promise<string> {

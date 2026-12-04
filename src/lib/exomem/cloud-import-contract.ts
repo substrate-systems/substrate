@@ -9,7 +9,7 @@ export const MAX_IMPORT_PARTS = 10_000;
 export const IMPORT_STORAGE_CHANGED = "IMPORT_STORAGE_CHANGED";
 export const CLOUD_IMPORT_RECIPIENT_PATH = "/import-recipient";
 export const cloudImportRecipientId = z.uuid().lowercase();
-export const cloudImportRecipientReply = z.strictObject({
+const cloudImportRecipientReply = z.strictObject({
   import_id: cloudImportRecipientId,
   recipient: cloudX25519Recipient,
 });

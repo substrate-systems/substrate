@@ -238,7 +238,8 @@ BEGIN
       WHERE id = NEW.attempt_id AND cell_id = NEW.cell_id
         AND confirmed_at IS NOT NULL AND cancelled_at IS NULL
         AND (NEW.operation = 'restore_undo' OR (
-          retired_at IS NULL AND preview_expires_at >= NEW.permit_until AND preview_expires_at > clock_timestamp()
+          -- The preview deadline ends eligibility to start; the fence's permit, the restore Job's deadline, bounds the run.
+          retired_at IS NULL AND preview_expires_at > clock_timestamp()
         ))
       FOR SHARE NOWAIT;
       IF NOT FOUND THEN RETURN NULL; END IF;
@@ -307,8 +308,7 @@ BEGIN
         AND fence.worker_pod_uid = p_pod_uid AND fence.worker_account_uid = p_account_uid
         AND fence.storage_binding_id = p_storage_binding_id AND fence.grant_id IS NULL
         AND request.confirmed_at IS NOT NULL AND request.cancelled_at IS NULL
-        AND request.retired_at IS NULL AND request.preview_expires_at >= fence.permit_until
-        AND request.preview_expires_at > clock_timestamp()
+        AND request.retired_at IS NULL AND request.preview_expires_at > clock_timestamp()
         AND binding.superseded_at IS NULL
         AND binding.namespace_uid::text = lower(request.destination->>'namespace_uid')
         AND binding.claim_uid::text = lower(request.destination->>'claim_uid')
