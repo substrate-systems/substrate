@@ -90,6 +90,23 @@ BEGIN
     END IF;
   END IF;
 
+  -- The executor alone records which provider volume a storage binding names; no other role reads it.
+  IF to_regclass(format('%I.exomem_cloud_storage_bindings', target_schema)) IS NOT NULL THEN
+    REVOKE ALL ON exomem_cloud_storage_bindings FROM PUBLIC;
+    FOREACH cloud_role IN ARRAY ARRAY['substrate_app', 'exomem_cellctl', 'exomem_gateway'] LOOP
+      IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = cloud_role) THEN
+        EXECUTE format('REVOKE ALL ON exomem_cloud_storage_bindings FROM %I', cloud_role);
+      END IF;
+    END LOOP;
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'exomem_executor') THEN
+      GRANT SELECT ON exomem_cloud_storage_bindings TO exomem_executor;
+      GRANT INSERT (storage_binding_id, cell_id, previous_binding_id, provider, csi_volume_handle,
+        physical_uuid, lineage, namespace_uid, claim_uid, volume_uid)
+        ON exomem_cloud_storage_bindings TO exomem_executor;
+      GRANT UPDATE (replacement_binding_id) ON exomem_cloud_storage_bindings TO exomem_executor;
+    END IF;
+  END IF;
+
   -- Only Substrate can record or confirm an operator restore request.
   IF to_regclass(format('%I.exomem_cloud_restore_requests', target_schema)) IS NOT NULL THEN
     REVOKE ALL ON exomem_cloud_restore_requests FROM PUBLIC;

@@ -231,3 +231,90 @@ FOR EACH ROW EXECUTE FUNCTION exomem_confirm_manual_writer_authority();
 CREATE TRIGGER exomem_cloud_cancel_manual_writer_trigger
 BEFORE UPDATE OF cancelled_at, retired_at ON exomem_cloud_restore_requests
 FOR EACH ROW EXECUTE FUNCTION exomem_cancel_manual_writer_authority();
+
+-- Which provider volume a storage binding names. A restore writer fence carries a binding ID, and this
+-- record is what the protected executor expects the worker's mount to be. Only the executor role reads
+-- or writes it, from the provider-owned objects it reads itself (the volume reached through the cell's
+-- claim, and TopoLVM's physical volume UUID): the controller never supplies any of it.
+-- A binding advances only when the platform replaces the cell's volume. Desired-state generation,
+-- resizes and image updates keep the same binding.
+CREATE TABLE exomem_cloud_storage_bindings (
+  storage_binding_id uuid PRIMARY KEY,
+  cell_id text NOT NULL,
+  previous_binding_id uuid,
+  replacement_binding_id uuid,
+  -- The closed set of providers whose volume identity the node observer verifies.
+  provider text NOT NULL CHECK (provider IN ('topolvm', 'hetzner')),
+  -- The CSI handle of the volume the binding was created from. For Hetzner it is the provider volume ID.
+  csi_volume_handle text NOT NULL CHECK (length(csi_volume_handle) BETWEEN 1 AND 256),
+  -- TopoLVM's physical logical-volume UUID, and the physical UUIDs of its snapshot and clone origins, nearest first.
+  physical_uuid text,
+  lineage text[] NOT NULL DEFAULT '{}' CHECK (cardinality(lineage) <= 8),
+  namespace_uid uuid NOT NULL,
+  claim_uid uuid NOT NULL,
+  volume_uid uuid NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+  superseded_at timestamptz,
+  CONSTRAINT exomem_storage_binding_provider_identity CHECK (
+    (provider = 'topolvm') = (physical_uuid IS NOT NULL) AND
+    (provider = 'topolvm' OR cardinality(lineage) = 0)
+  ),
+  CONSTRAINT exomem_storage_binding_superseded_together CHECK (
+    (replacement_binding_id IS NULL) = (superseded_at IS NULL)
+  ),
+  UNIQUE (storage_binding_id, cell_id),
+  UNIQUE (previous_binding_id, storage_binding_id),
+  -- A successor belongs to the same cell as the binding it replaces.
+  FOREIGN KEY (previous_binding_id, cell_id)
+    REFERENCES exomem_cloud_storage_bindings (storage_binding_id, cell_id),
+  -- The old binding and its exact successor must commit together.
+  FOREIGN KEY (storage_binding_id, replacement_binding_id)
+    REFERENCES exomem_cloud_storage_bindings (previous_binding_id, storage_binding_id)
+    DEFERRABLE INITIALLY DEFERRED
+);
+
+-- One current binding per cell, and no provider volume current for two cells.
+CREATE UNIQUE INDEX exomem_cloud_storage_bindings_current_cell_idx
+  ON exomem_cloud_storage_bindings (cell_id) WHERE replacement_binding_id IS NULL;
+CREATE UNIQUE INDEX exomem_cloud_storage_bindings_current_volume_idx
+  ON exomem_cloud_storage_bindings (provider, csi_volume_handle) WHERE replacement_binding_id IS NULL;
+CREATE UNIQUE INDEX exomem_cloud_storage_bindings_current_physical_idx
+  ON exomem_cloud_storage_bindings (physical_uuid) WHERE replacement_binding_id IS NULL AND physical_uuid IS NOT NULL;
+
+CREATE FUNCTION exomem_cloud_protect_storage_binding() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+  IF NEW.storage_binding_id IS DISTINCT FROM OLD.storage_binding_id
+     OR NEW.cell_id IS DISTINCT FROM OLD.cell_id
+     OR NEW.previous_binding_id IS DISTINCT FROM OLD.previous_binding_id
+     OR NEW.provider IS DISTINCT FROM OLD.provider
+     OR NEW.csi_volume_handle IS DISTINCT FROM OLD.csi_volume_handle
+     OR NEW.physical_uuid IS DISTINCT FROM OLD.physical_uuid
+     OR NEW.lineage IS DISTINCT FROM OLD.lineage
+     OR NEW.namespace_uid IS DISTINCT FROM OLD.namespace_uid
+     OR NEW.claim_uid IS DISTINCT FROM OLD.claim_uid
+     OR NEW.volume_uid IS DISTINCT FROM OLD.volume_uid
+     OR NEW.created_at IS DISTINCT FROM OLD.created_at
+     OR (OLD.replacement_binding_id IS NOT NULL AND NEW IS DISTINCT FROM OLD) THEN
+    RAISE EXCEPTION 'a protected storage binding cannot change recorded identity' USING ERRCODE = '23514';
+  END IF;
+  IF OLD.replacement_binding_id IS NULL AND NEW.replacement_binding_id IS NOT NULL THEN
+    NEW.superseded_at := clock_timestamp();
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER exomem_cloud_protect_storage_binding_trigger
+BEFORE UPDATE ON exomem_cloud_storage_bindings
+FOR EACH ROW EXECUTE FUNCTION exomem_cloud_protect_storage_binding();
+
+REVOKE ALL ON exomem_cloud_storage_bindings FROM PUBLIC;
+DO $$
+BEGIN
+  -- The schema's default privileges may have granted existing runtime roles access on creation.
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'substrate_app') THEN
+    REVOKE ALL ON exomem_cloud_storage_bindings FROM substrate_app;
+  END IF;
+END;
+$$;

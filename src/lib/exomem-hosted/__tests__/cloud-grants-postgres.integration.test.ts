@@ -249,6 +249,7 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
         name !== "exomem_cloud_image_history" &&
         name !== "exomem_cloud_restore_requests" &&
         name !== "exomem_cloud_writer_fences" &&
+        name !== "exomem_cloud_storage_bindings" &&
         name !== "exomem_cloud_imports" &&
         name !== "exomem_cloud_exports"
     );
@@ -304,6 +305,106 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
       await assert.rejects(executor.query("DELETE FROM exomem_cloud_writer_fences"), { code: "42501" });
       const grants = await tablePrivileges(WRITER_EXECUTOR_ROLE, [table]);
       assert.deepEqual(grants[table], { select: true, insert: false, update: false, delete: false });
+    } finally {
+      await executor.end();
+    }
+  });
+
+  it("keeps the storage binding record under the protected executor role and advances it only with its successor", async () => {
+    const table = "exomem_cloud_storage_bindings";
+    const executor = new Pool({ connectionString: roleUrl(databaseUrl!, WRITER_EXECUTOR_ROLE) });
+    const cell = randomCloudCellId();
+    const physical = (letter: string) =>
+      [6, 4, 4, 4, 4, 4, 6].map((length) => letter.repeat(length)).join("-");
+    const record = (id: string, boundCell: string, handle: string, physicalUuid: string | null, previous: string | null = null) =>
+      executor.query(
+        `INSERT INTO exomem_cloud_storage_bindings
+           (storage_binding_id, cell_id, previous_binding_id, provider, csi_volume_handle, physical_uuid, lineage,
+            namespace_uid, claim_uid, volume_uid)
+         VALUES ($1, $2, $6, 'topolvm', $3, $4, $5, $7, $8, $9) RETURNING storage_binding_id`,
+        [id, boundCell, handle, physicalUuid, [physical("b")], previous, randomUUID(), randomUUID(), randomUUID()]
+      );
+    const first = randomUUID();
+    try {
+      assert.equal((await record(first, cell, "volume-a", physical("a"))).rowCount, 1);
+
+      // Neither the controller, the gateway nor Substrate's own role can read or write the record.
+      for (const runtime of [appPool!, cellctlPool!, gatewayPool!]) {
+        await assert.rejects(runtime.query("SELECT cell_id FROM exomem_cloud_storage_bindings"), { code: "42501" });
+        await assert.rejects(
+          runtime.query("UPDATE exomem_cloud_storage_bindings SET replacement_binding_id = $1", [randomUUID()]),
+          { code: "42501" }
+        );
+        await assert.rejects(
+          runtime.query(
+            `INSERT INTO exomem_cloud_storage_bindings
+               (storage_binding_id, cell_id, provider, csi_volume_handle, physical_uuid, namespace_uid, claim_uid, volume_uid)
+             VALUES ($1, $2, 'topolvm', 'forged', $3, $4, $4, $4)`,
+            [randomUUID(), cell, physical("f"), randomUUID()]
+          ),
+          { code: "42501" }
+        );
+      }
+      assert.deepEqual((await tablePrivileges(WRITER_EXECUTOR_ROLE, [table]))[table], {
+        select: true, insert: false, update: false, delete: false,
+      });
+      await assert.rejects(executor.query("DELETE FROM exomem_cloud_storage_bindings"), { code: "42501" });
+      // The executor can name no identity column in an update, and even the owner cannot change recorded identity.
+      await assert.rejects(
+        executor.query("UPDATE exomem_cloud_storage_bindings SET csi_volume_handle = 'other' WHERE storage_binding_id = $1", [first]),
+        { code: "42501" }
+      );
+      await assert.rejects(
+        ownerPool!.query("UPDATE exomem_cloud_storage_bindings SET physical_uuid = $2 WHERE storage_binding_id = $1", [first, physical("c")]),
+        { code: "23514" }
+      );
+
+      // One current binding per cell, and no provider volume current for two cells.
+      await assert.rejects(record(randomUUID(), cell, "volume-b", physical("d")), { code: "23505" });
+      await assert.rejects(record(randomUUID(), randomCloudCellId(), "volume-a", physical("d")), { code: "23505" });
+      await assert.rejects(record(randomUUID(), randomCloudCellId(), "volume-d", physical("a")), { code: "23505" });
+
+      // A binding is superseded only together with its exact successor, for the same cell.
+      await assert.rejects(
+        executor.query("UPDATE exomem_cloud_storage_bindings SET replacement_binding_id = $2 WHERE storage_binding_id = $1", [first, randomUUID()]),
+        { code: "23503" }
+      );
+      const second = randomUUID();
+      const advance = async (boundCell: string) => {
+        const client = await executor.connect();
+        try {
+          await client.query("BEGIN");
+          await client.query("UPDATE exomem_cloud_storage_bindings SET replacement_binding_id = $2 WHERE storage_binding_id = $1", [first, second]);
+          await client.query(
+            `INSERT INTO exomem_cloud_storage_bindings
+               (storage_binding_id, cell_id, previous_binding_id, provider, csi_volume_handle, physical_uuid, namespace_uid, claim_uid, volume_uid)
+             VALUES ($1, $2, $3, 'topolvm', 'volume-e', $4, $5, $5, $5)`,
+            [second, boundCell, first, physical("e"), randomUUID()]
+          );
+          await client.query("COMMIT");
+        } catch (error) {
+          await client.query("ROLLBACK");
+          throw error;
+        } finally {
+          client.release();
+        }
+      };
+      await assert.rejects(advance(randomCloudCellId()), { code: "23503" });
+      await advance(cell);
+      const state = await ownerPool!.query<{ id: string; current: boolean; stamped: boolean }>(
+        `SELECT storage_binding_id AS id, replacement_binding_id IS NULL AS current, superseded_at IS NOT NULL AS stamped
+         FROM exomem_cloud_storage_bindings WHERE cell_id = $1 ORDER BY created_at`,
+        [cell]
+      );
+      assert.deepEqual(state.rows, [
+        { id: first, current: false, stamped: true },
+        { id: second, current: true, stamped: false },
+      ]);
+      // The superseded binding stays as it was recorded, successor included.
+      await assert.rejects(
+        executor.query("UPDATE exomem_cloud_storage_bindings SET replacement_binding_id = $2 WHERE storage_binding_id = $1", [first, randomUUID()]),
+        { code: "23514" }
+      );
     } finally {
       await executor.end();
     }
