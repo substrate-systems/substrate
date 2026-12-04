@@ -3,6 +3,7 @@ import { loadExportTtlHours } from "@/lib/exomem-hosted/cloud-config";
 import { cloudExportsEnabled } from "@/lib/exomem-hosted/cloud-exports";
 import { buildExomemMetadata } from "@/lib/exomem/metadata";
 import { ExomemPublicPage } from "../public-page";
+import { slotText, type ClaimFacts, type ClaimSlot } from "./claims";
 
 export const metadata = buildExomemMetadata({
   title: "Evermatter Cloud Privacy Policy",
@@ -11,8 +12,16 @@ export const metadata = buildExomemMetadata({
   path: "/exomem/privacy",
 });
 
+// A paragraph of privacy claims. Each claim shows only while its mechanism is in force (claims.ts).
+function Claims({ slot, facts, lead }: { slot: ClaimSlot; facts: ClaimFacts; lead?: string }) {
+  const text = slotText(slot, facts, lead);
+  return text === null ? null : <p>{text}</p>;
+}
+
 export default function ExomemPrivacyPage() {
   const exportTtlHours = loadExportTtlHours();
+  const facts = { exportTtlHours };
+  const loggingText = slotText("operations-logging", facts);
   // Home offers the export only while the export flag is on (design.md deviation (s)). This
   // page is static, so it reads the flag at build, and a flag change takes a deploy.
   const exportOffered = cloudExportsEnabled();
@@ -46,8 +55,8 @@ export default function ExomemPrivacyPage() {
           <strong>Operations and security data:</strong> timestamps, coarse counts and sizes,
           a per-tenant quiet hour derived from those counts to schedule maintenance,
           client/protocol version, opaque request and resource identifiers, rate-limit records,
-          service health, and security events. Operational logging is designed to exclude note
-          content, queries, filenames, email addresses, tokens, and private endpoints.
+          service health, and security events.
+          {loggingText === null ? null : ` ${loggingText}`}
         </li>
         <li>
           <strong>Billing data:</strong> Paddle customer, transaction, subscription, product, and
@@ -71,50 +80,11 @@ export default function ExomemPrivacyPage() {
       </p>
 
       <h2>The security boundary</h2>
-      <p>
-        Each Evermatter Cloud account runs in its own isolated cell. Other accounts cannot reach
-        your data. Your knowledge store and its backups are encrypted at rest. Connections from your
-        client to the service are encrypted in transit. Inside our private server network, traffic
-        from our edge to our gateway and from the gateway to your cell is not yet encrypted; it
-        does not cross the public internet. The internet-facing edge that receives connections cannot read the keys that
-        protect your stored data.
-      </p>
-      <p>
-        Evermatter Cloud is not zero-knowledge or end-to-end encrypted. To search and serve your
-        knowledge, your cell processes it in plaintext, and our edge and gateway see requests and
-        responses as they pass through. We hold the encryption keys for your cell&apos;s storage and
-        backups, on the server that runs it and in encrypted recovery copies whose key we keep off
-        our servers, so we could deliberately read your content. We do not
-        claim otherwise.
-      </p>
-      <p>
-        Your cell may keep stored originals, such as recordings, videos, and large files, in a
-        separate object store at Backblaze instead of on the cell&apos;s disk. Your cell encrypts
-        each original before it leaves the cell. Backblaze, and the internal service that carries
-        these files between your cell and the store, see the encrypted bytes, their sizes, and
-        object names made with a secret key, not your content or your file names. The key that
-        decrypts the originals is wrapped under the same per-cell root key that protects your
-        cell&apos;s storage and backups. We can unwrap that root key, so we could deliberately
-        decrypt your stored originals. This is not zero-knowledge, and we make no claim that only
-        you can read them. When you play, download, or export an original, your cell decrypts it.
-        It then reaches you through our edge and gateway like any other response, and an export is
-        a plain ZIP.
-      </p>
-      <p>
-        What we have built is that nobody sees your content by accident. Day to day, our operators
-        use an administrator login to the server that runs your cell, and that login could reach
-        your data and its keys. Reaching your content is still a deliberate act, through that login
-        or with an emergency credential that our procedure issues for at most an hour. The cluster
-        does not yet enforce that one-hour limit. Our
-        account service, which issues the access tokens your clients use, could also issue one for
-        your account; that route is not recorded in the cluster audit log. Actions taken through the cluster, including issuing and using the emergency credential, are
-        recorded in an audit log on the server. What an administrator login does on the server
-        outside the cluster is not recorded there. That log sits on a server we control, so it is a
-        record of what happened, not tamper-proof evidence. We use such access only where necessary
-        to operate, support, or secure the service, or where the law requires it. Our services are
-        designed to keep your content out of their logs. Automated tests check your cell&apos;s logs.
-        After each change to the gateway or the cell controller, we also search their logs by hand.
-      </p>
+      <Claims slot="boundary-storage-and-transport" facts={facts} />
+      <Claims slot="boundary-plaintext-and-keys" facts={facts} />
+      <Claims slot="boundary-stored-originals" facts={facts} />
+      <Claims slot="boundary-operator-access" facts={facts} />
+      <Claims slot="boundary-tenant-lock" facts={facts} />
 
       <h2>AI clients and service providers</h2>
       <p>
@@ -152,13 +122,11 @@ export default function ExomemPrivacyPage() {
 
       <h2>Retention, export, and deletion</h2>
       {exportOffered ? (
-        <p>
-          Your canonical knowledge content remains yours and is kept while your Cloud account is
-          active. You can start an export from Home. An export is a plain ZIP of your Markdown notes
-          and files, not encrypted to a key of your own. We keep it in our object storage, which the
-          storage provider encrypts at rest, for up to {exportTtlHours} hours, and then we delete
-          it. You can download it only from Home, through a link that works for 5 minutes.
-        </p>
+        <Claims
+          slot="export"
+          facts={facts}
+          lead="Your canonical knowledge content remains yours and is kept while your Cloud account is active."
+        />
       ) : (
         <p>
           Your canonical knowledge content remains yours and is kept while your Cloud account is
@@ -167,27 +135,7 @@ export default function ExomemPrivacyPage() {
           deletion requests.
         </p>
       )}
-      <p>
-        You can start verified account deletion from the product. Access credentials expire on their
-        stated schedule. On deletion we revoke sessions and client access, close routing, and
-        destroy the tenant&apos;s compute and storage and the live copies of its keys through the
-        verified deletion workflow
-        rather than merely hiding the account. Encrypted copies in our backups and cluster snapshots
-        are not erased at that moment. Where our backup custodian manages an account&apos;s backups,
-        they expire automatically, normally within about 40 days. Otherwise we delete the backup
-        copies by hand after the deletion completes. Stored originals in the object store are
-        handled apart: deletion retires the content keys for them first, so what remains is
-        unreadable without keys that survive only in encrypted database backups until they
-        expire. Our systems then delete the stored copies with no manual step. They hide them
-        when the 7-day deletion grace ends, and the object store deletes the hidden copies 14 days
-        later, so about 21 days after the deletion they are gone. Until then they remain in the
-        store, encrypted. Backups
-        of the account database, which hold your cell&apos;s keys in encrypted form, expire on their
-        own retention schedule. Minimal billing, security, deletion-proof, and legal
-        records may be retained for the period required to resolve disputes, prevent abuse,
-        demonstrate deletion, or meet accounting and legal duties; they do not contain the deleted
-        knowledge store.
-      </p>
+      <Claims slot="deletion" facts={facts} />
       <p>
         When you ask to start Evermatter, we keep your email address with your place on the waitlist
         or with your start link. If you do not open an account, we delete it 180 days after your

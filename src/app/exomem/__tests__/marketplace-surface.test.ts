@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { describe, it } from "node:test";
+import { after, describe, it, mock } from "node:test";
 import sitemap from "../../sitemap";
+import { renderPrivacyBlocks } from "../privacy/__tests__/render";
 
 const source = (path: string) => readFileSync(resolve(process.cwd(), path), "utf8");
+
+after(() => mock.reset());
 
 describe("Exomem marketplace public surface", () => {
   it("keeps checkout off the public landing page", () => {
@@ -21,8 +24,9 @@ describe("Exomem marketplace public surface", () => {
     }
   });
 
-  it("describes the actual Cloud privacy boundary and support route", () => {
-    const privacy = source("src/app/exomem/privacy/page.tsx");
+  it("describes the actual Cloud privacy boundary and support route", async () => {
+    // The sentences live in privacy/claims.ts, so this reads the rendered page, not its source.
+    const privacy = (await renderPrivacyBlocks(true)).join("\n");
     const support = source("src/app/exomem/support/page.tsx");
 
     // The privacy requirement of the Exomem change
