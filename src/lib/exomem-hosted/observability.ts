@@ -35,6 +35,8 @@ const EVENT_NAMES = new Set([
   "exomem.cell-deletions.read",
   "exomem.cell-deletions.denied",
   "exomem.cell-deletions.failed",
+  "exomem.restore-permission.signed",
+  "exomem.restore-permission.refused",
   "oauth.authorize.declined",
   "oauth.authorize.kept",
   "oauth.app_signout.notified",
@@ -98,6 +100,8 @@ const ERROR_CODES = new Set([
   "CANARY_NOT_ACCEPTED",
   "CANARY_ACCEPTED_LATE",
   "CANARY_NOT_DELIVERED",
+  "RESTORE_PERMISSION_REFUSED",
+  "RESTORE_PERMISSION_UNAVAILABLE",
 ]);
 
 const OUTCOMES = new Set(["succeeded", "failed", "denied", "pending"]);

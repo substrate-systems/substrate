@@ -191,6 +191,36 @@ BEGIN
     $body$;
   $definition$, target_schema);
   EXECUTE format('REVOKE ALL ON FUNCTION %I.exomem_cancel_manual_writer_authority() FROM PUBLIC', target_schema);
+
+  -- Substrate signs a restore permission without any access to the journal: this returns what it
+  -- signs, and only when the journal holds this exact worker for a confirmed, current restore.
+  -- The consume trigger above stays the authority, because cancellation can still win after this read.
+  EXECUTE format($definition$
+    CREATE FUNCTION %1$I.exomem_read_restore_permission_basis(
+      p_writer_id uuid, p_fence_generation bigint, p_cell_id text, p_attempt_id uuid,
+      p_pod_uid uuid, p_account_uid uuid, p_storage_binding_id uuid
+    ) RETURNS TABLE (tenant_id uuid, source jsonb, destination jsonb, permit_until_epoch double precision)
+    LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog AS $body$
+      SELECT request.tenant_id, request.source, request.destination,
+             extract(epoch FROM fence.permit_until)::double precision
+      FROM %1$I.exomem_cloud_writer_fences AS fence
+      JOIN %1$I.exomem_cloud_restore_requests AS request
+        ON request.id = fence.attempt_id AND request.cell_id = fence.cell_id
+      WHERE fence.writer_id = p_writer_id AND fence.fence_generation = p_fence_generation
+        AND fence.cell_id = p_cell_id AND fence.attempt_id = p_attempt_id
+        AND fence.operation = 'restore' AND fence.manual_restore
+        AND fence.closed_at IS NULL AND fence.permit_until > clock_timestamp()
+        AND fence.worker_pod_uid = p_pod_uid AND fence.worker_account_uid = p_account_uid
+        AND fence.storage_binding_id = p_storage_binding_id AND fence.grant_id IS NULL
+        AND request.confirmed_at IS NOT NULL AND request.cancelled_at IS NULL
+        AND request.retired_at IS NULL AND request.preview_expires_at >= fence.permit_until
+        AND request.preview_expires_at > clock_timestamp()
+    $body$;
+  $definition$, target_schema);
+  EXECUTE format(
+    'REVOKE ALL ON FUNCTION %I.exomem_read_restore_permission_basis(uuid, bigint, text, uuid, uuid, uuid, uuid) FROM PUBLIC',
+    target_schema
+  );
 END;
 $$;
 

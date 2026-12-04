@@ -110,6 +110,13 @@ BEGIN
         GRANT UPDATE (cancelled_at) ON exomem_cloud_restore_requests TO substrate_app;
       END IF;
       GRANT EXECUTE ON FUNCTION exomem_prune_restore_previews() TO substrate_app;
+      -- Substrate reads the journal only through this function, so the journal itself stays closed to it.
+      IF to_regprocedure(format(
+        '%I.exomem_read_restore_permission_basis(uuid, bigint, text, uuid, uuid, uuid, uuid)', target_schema
+      )) IS NOT NULL THEN
+        GRANT EXECUTE ON FUNCTION exomem_read_restore_permission_basis(uuid, bigint, text, uuid, uuid, uuid, uuid)
+          TO substrate_app;
+      END IF;
     END IF;
   END IF;
 

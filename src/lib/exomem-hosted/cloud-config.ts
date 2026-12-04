@@ -314,6 +314,23 @@ export function loadCloudGrantSigningKey(
 }
 
 /**
+ * The secret that authenticates the platform executor's request for a restore permission
+ * (contain-cloud-controller-compromise D4): at least 32 characters, held by the executor and the
+ * web app, never by the cell controller. The route signs with `EXOMEM_CLOUD_GRANT_SIGNING_KEY`.
+ *
+ * Absent or shorter, the route answers 404 and signs nothing.
+ */
+const CLOUD_RESTORE_EXECUTOR_SECRET_ENV = "EXOMEM_CLOUD_RESTORE_EXECUTOR_SECRET";
+const RESTORE_EXECUTOR_SECRET_MIN_LENGTH = 32;
+
+export function loadCloudRestoreExecutorSecret(
+  env: EnvironmentSource = process.env
+): string | undefined {
+  const secret = env[CLOUD_RESTORE_EXECUTOR_SECRET_ENV]?.trim();
+  return secret && secret.length >= RESTORE_EXECUTOR_SECRET_MIN_LENGTH ? secret : undefined;
+}
+
+/**
  * The key that signs each cell's deletion grant (automate-cell-storage-deletion
  * D1): an Ed25519 private key in PEM form, apart from the operation grant key,
  * so the operator turns purges on independently of exports and imports. Only
