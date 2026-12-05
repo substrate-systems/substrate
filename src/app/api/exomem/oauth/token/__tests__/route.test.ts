@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { after, before, beforeEach, describe, it, mock } from "node:test";
+import { digestSecret } from "@/lib/exomem-hosted/security";
 
 // A real authorization code and a real PKCE verifier in shape, so the route gets
 // past its own field checks and the log assertions below are about a request that
@@ -8,6 +9,9 @@ const CODE = Buffer.alloc(32, 9).toString("base64url");
 const VERIFIER = "v".repeat(64);
 const REFRESH = Buffer.alloc(32, 11).toString("base64url");
 const RESOURCE = "https://gateway.example.test/mcp";
+// Another person's refresh token: a real token in shape, distinct for each number.
+const refreshTokenOf = (person: number) =>
+  Buffer.concat([Buffer.alloc(28, 13), Buffer.from([0, 0, 0, person])]).toString("base64url");
 
 let exchangeResult: unknown = null;
 let rotateResult: unknown = null;
@@ -27,6 +31,17 @@ let refetches = 0;
 let refetchFailures = 0;
 const REFETCH_FAILURE_SCOPE = "test-connector-metadata-refetch-failure";
 const REFETCH_FAILURE_LIMIT = 10;
+// Presentations counted per grant, like the real bucket keyed on the grant a credential names.
+const GRANT_SCOPE = "test-token-grant";
+const GRANT_LIMIT = 3;
+const grantPresentations = new Map<string, number>();
+// Which grant a refresh token's digest names; a credential that no row holds is absent.
+const grantOfRefresh = new Map<string, string>();
+// Refused calls counted per network key, like the real failure meter read before and taken after.
+const FAILURE_SCOPE = "test-token-failure";
+const FAILURE_LIMIT = 3;
+const networkFailures = new Map<string, number>();
+let callerAddress = "198.51.100.7";
 
 before(() => {
   process.env.EXOMEM_CLOUD_MCP_URL = RESOURCE;
@@ -39,15 +54,29 @@ before(() => {
   });
   mock.module("@/lib/exomem-hosted/rate-limit", {
     namedExports: {
-      takeExomemRateLimit: async (rule: { scope: string }) => {
+      takeExomemRateLimit: async (rule: { scope: string }, key: string) => {
+        if (rule.scope === GRANT_SCOPE) {
+          const count = (grantPresentations.get(key) ?? 0) + 1;
+          grantPresentations.set(key, count);
+          return count <= GRANT_LIMIT;
+        }
+        if (rule.scope === FAILURE_SCOPE) {
+          const count = (networkFailures.get(key) ?? 0) + 1;
+          networkFailures.set(key, count);
+          return count <= FAILURE_LIMIT;
+        }
         if (rule.scope !== REFETCH_FAILURE_SCOPE) return true;
         refetchFailures += 1;
         return refetchFailures <= REFETCH_FAILURE_LIMIT;
       },
-      exomemRateLimitHasRoom: async () => refetchFailures < REFETCH_FAILURE_LIMIT,
-      clientAddressKey: () => "test-address",
+      exomemRateLimitHasRoom: async (rule: { scope: string }, key: string) =>
+        rule.scope === FAILURE_SCOPE
+          ? (networkFailures.get(key) ?? 0) < FAILURE_LIMIT
+          : refetchFailures < REFETCH_FAILURE_LIMIT,
+      clientAddressKey: () => callerAddress,
       EXOMEM_RATE_LIMITS: {
-        oauthTokenIp: { scope: "test", limit: 60, windowSeconds: 600 },
+        oauthTokenFailureIp: { scope: FAILURE_SCOPE, limit: FAILURE_LIMIT, windowSeconds: 60 },
+        oauthTokenGrant: { scope: GRANT_SCOPE, limit: GRANT_LIMIT, windowSeconds: 300 },
         oauthConnectorMetadataRefetchFailureClient: {
           scope: REFETCH_FAILURE_SCOPE,
           limit: REFETCH_FAILURE_LIMIT,
@@ -60,6 +89,8 @@ before(() => {
     namedExports: {
       issueOAuthTokensFromCodeAtomic: async () => exchangeResult,
       oauthClientIsRegistered: async () => clientRegistered,
+      findRefreshTokenGrantId: async (digest: Buffer) =>
+        grantOfRefresh.get(digest.toString("hex")) ?? null,
       refreshCimdMetadataState: async () => {
         beforeMetadataState?.();
         if (!refreshLive || !clientRegistered) return "not_eligible";
@@ -100,6 +131,10 @@ beforeEach(() => {
   beforeMetadataState = null;
   refetches = 0;
   refetchFailures = 0;
+  grantPresentations.clear();
+  grantOfRefresh.clear();
+  networkFailures.clear();
+  callerAddress = "198.51.100.7";
 });
 
 function post(fields: Record<string, string>): Request {
@@ -449,7 +484,7 @@ describe("POST /api/exomem/oauth/token", () => {
         capture(
           post({
             grant_type: "refresh_token",
-            refresh_token: REFRESH,
+            refresh_token: refreshTokenOf(refresh),
             client_id: "https://claude.example.test/client.json",
             resource: RESOURCE,
           })
@@ -469,7 +504,7 @@ describe("POST /api/exomem/oauth/token", () => {
         capture(
           post({
             grant_type: "refresh_token",
-            refresh_token: REFRESH,
+            refresh_token: refreshTokenOf(refresh),
             client_id: "https://chatgpt.example.test/client.json",
             resource: RESOURCE,
           })
@@ -527,6 +562,105 @@ describe("POST /api/exomem/oauth/token", () => {
       if (previous === undefined) delete process.env.EXOMEM_CLOUD_MCP_URLS;
       else process.env.EXOMEM_CLOUD_MCP_URLS = previous;
     }
+  });
+
+  const refreshBy = (token: string) =>
+    withControlPlaneKey(() =>
+      capture(
+        post({
+          grant_type: "refresh_token",
+          refresh_token: token,
+          client_id: "client-1",
+          resource: RESOURCE,
+        })
+      )
+    );
+
+  // One live refresh token presented again and again writes a token row each time. The limit is
+  // on the grant that a real credential names, and must stop only that grant.
+  it("refuses a grant's refresh token presented past the grant's limit and still serves another grant", async () => {
+    const OTHER_REFRESH = refreshTokenOf(99);
+    grantOfRefresh.set(digestSecret(REFRESH).toString("hex"), "grant-1");
+    grantOfRefresh.set(digestSecret(OTHER_REFRESH).toString("hex"), "grant-2");
+    // Each network address presents only twice, so only the grant's own limit can refuse the fourth call.
+    const presentFrom = async (address: string, token: string) => {
+      callerAddress = address;
+      return refreshBy(token);
+    };
+
+    for (let attempt = 0; attempt < GRANT_LIMIT; attempt += 1) {
+      assert.equal((await presentFrom(`198.51.100.${attempt}`, REFRESH)).response.status, 400);
+    }
+    rotatedResource = null;
+    const limited = await presentFrom("198.51.100.200", REFRESH);
+    assert.equal(limited.response.status, 429);
+    assert.deepEqual(await limited.response.json(), { error: "temporarily_unavailable" });
+    assert.equal(limited.response.headers.get("retry-after"), "300");
+    assert.equal(rotatedResource, null, "a limited presentation must not reach the store");
+    assert.equal((await presentFrom("198.51.100.201", OTHER_REFRESH)).response.status, 400);
+  });
+
+  it("takes no grant row for a refresh token that no row holds", async () => {
+    // The credential names no grant, so presenting it past the grant limit is still a plain refusal.
+    for (let attempt = 0; attempt < GRANT_LIMIT + 2; attempt += 1) {
+      callerAddress = `198.51.100.${attempt}`;
+      assert.equal((await refreshBy(refreshTokenOf(attempt))).response.status, 400);
+    }
+    assert.equal(grantPresentations.size, 0);
+  });
+
+  // An assistant's servers exchange for all its users from one network address, so the network address counts
+  // only the calls the server refused. A call that succeeds takes nothing.
+  it("counts only refused calls against the network address and refuses once it has spent them", async () => {
+    exchangeResult = { scopes: ["exomem.read", "exomem.write"], refreshInserted: true };
+    const exchangeCode = () =>
+      withControlPlaneKey(() =>
+        capture(
+          post({
+            grant_type: "authorization_code",
+            code: CODE,
+            client_id: "client-1",
+            redirect_uri: "https://client.example/callback",
+            code_verifier: VERIFIER,
+            resource: RESOURCE,
+          })
+        )
+      );
+    for (let user = 0; user < FAILURE_LIMIT * 3; user += 1) {
+      assert.equal((await exchangeCode()).response.status, 200);
+    }
+    assert.equal(networkFailures.size, 0, "successful exchanges take no count");
+
+    exchangeResult = null;
+    for (let attempt = 0; attempt < FAILURE_LIMIT; attempt += 1) {
+      assert.equal((await exchangeCode()).response.status, 400);
+    }
+    const limited = await exchangeCode();
+    assert.equal(limited.response.status, 429);
+    assert.equal(limited.response.headers.get("retry-after"), "60");
+
+    callerAddress = "198.51.100.8";
+    exchangeResult = { scopes: ["exomem.read", "exomem.write"], refreshInserted: true };
+    assert.equal(
+      (await exchangeCode()).response.status,
+      200,
+      "another network address is still served"
+    );
+  });
+
+  it("keys the failure count on an IPv6 address's /64", async () => {
+    for (let attempt = 0; attempt < FAILURE_LIMIT; attempt += 1) {
+      callerAddress = `2001:db8:1:2:${attempt}::1`;
+      assert.equal((await refreshBy(REFRESH)).response.status, 400);
+    }
+    callerAddress = "2001:db8:1:2:ffff::9";
+    assert.equal((await refreshBy(REFRESH)).response.status, 429);
+    callerAddress = "2001:db8:1:3::1";
+    assert.equal(
+      (await refreshBy(REFRESH)).response.status,
+      400,
+      "the next /64 is a different key"
+    );
   });
 
   it("names an unsupported grant type", async () => {

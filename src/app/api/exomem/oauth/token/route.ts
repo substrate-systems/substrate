@@ -11,8 +11,13 @@ import {
   OAuthProtocolError,
   pkceS256,
 } from "@/lib/exomem-hosted/oauth";
-import { readOAuthForm, oauthNoStoreHeaders } from "@/lib/exomem-hosted/oauth-http";
 import {
+  clientNetworkKey,
+  readOAuthForm,
+  oauthNoStoreHeaders,
+} from "@/lib/exomem-hosted/oauth-http";
+import {
+  findRefreshTokenGrantId,
   issueOAuthTokensFromCodeAtomic,
   oauthClientIsRegistered,
   refreshCimdMetadataState,
@@ -24,6 +29,7 @@ import {
   EXOMEM_RATE_LIMITS,
   exomemRateLimitHasRoom,
   takeExomemRateLimit,
+  type ExomemRateLimitRule,
 } from "@/lib/exomem-hosted/rate-limit";
 import { tokenDigest } from "@/lib/exomem-hosted/security";
 
@@ -216,14 +222,16 @@ async function assertCloudTokenIssuancePermitted(grantId: string): Promise<boole
   }
 }
 
-function rateLimited(): NextResponse {
+function rateLimited(
+  rule: ExomemRateLimitRule = EXOMEM_RATE_LIMITS.oauthTokenFailureIp
+): NextResponse {
   return NextResponse.json(
     { error: "temporarily_unavailable" },
     {
       status: 429,
       headers: {
         ...oauthNoStoreHeaders(),
-        "retry-after": String(EXOMEM_RATE_LIMITS.oauthTokenIp.windowSeconds),
+        "retry-after": String(rule.windowSeconds),
       },
     }
   );
@@ -246,13 +254,31 @@ function tokenResponse(input: {
   );
 }
 
+/**
+ * The network address is a failure meter: a refused call (400 or 401, the answers that a caller's
+ * own credential, client or request earns) takes one count, and a call that succeeds takes none. A
+ * 429 or 5xx is not the caller's refusal. An assistant's servers exchange for all its users from a
+ * few network addresses, so counting every call would add every user to one count.
+ */
 export async function POST(request: Request): Promise<NextResponse> {
-  try {
-    const allowed = await takeExomemRateLimit(
-      EXOMEM_RATE_LIMITS.oauthTokenIp,
-      clientAddressKey(request) ?? "unavailable"
+  const response = await exchange(request);
+  if (response.status === 400 || response.status === 401) {
+    // The refusal stands whether or not the count lands; a limiter error only loses one count.
+    await takeExomemRateLimit(EXOMEM_RATE_LIMITS.oauthTokenFailureIp, networkOf(request)).catch(
+      () => false
     );
-    if (!allowed) return rateLimited();
+  }
+  return response;
+}
+
+function networkOf(request: Request): string {
+  return clientNetworkKey(clientAddressKey(request) ?? "unavailable");
+}
+
+async function exchange(request: Request): Promise<NextResponse> {
+  try {
+    if (!(await exomemRateLimitHasRoom(EXOMEM_RATE_LIMITS.oauthTokenFailureIp, networkOf(request))))
+      return rateLimited();
     const form = await readOAuthForm(request, TOKEN_FIELDS, { ignoreUnrecognized: true });
     if (form.grant_type === "authorization_code") {
       const resource = resolveRequestedResource(form.resource);
@@ -277,14 +303,15 @@ export async function POST(request: Request): Promise<NextResponse> {
           field_names: Object.keys(form).sort().join(",") || "none",
           resource_matches: resource !== null,
         });
-      if (!tokenDigest(form.code) || !isPkceVerifier(form.code_verifier))
+      const codeDigest = tokenDigest(form.code);
+      if (!codeDigest || !isPkceVerifier(form.code_verifier))
         return invalidGrant("code_shape", {
-          code_wellformed: !!tokenDigest(form.code),
+          code_wellformed: !!codeDigest,
           verifier_wellformed: isPkceVerifier(form.code_verifier),
         });
       const material = mintOpaqueTokenMaterial({ refreshAllowed: true });
       const issued = await issueOAuthTokensFromCodeAtomic({
-        codeDigest: tokenDigest(form.code)!,
+        codeDigest,
         clientId: form.client_id,
         redirectUri: form.redirect_uri,
         resource,
@@ -335,6 +362,15 @@ export async function POST(request: Request): Promise<NextResponse> {
         });
       const refreshDigest = tokenDigest(form.refresh_token);
       if (!refreshDigest) return invalidGrant("refresh_shape");
+      // One live refresh token presented again and again writes a token row each time, so the
+      // grant it names is metered before the rotation. A code needs none: its first presentation
+      // spends it, and a replay is a refusal that the network meter counts.
+      const grantId = await findRefreshTokenGrantId(refreshDigest);
+      if (
+        grantId !== null &&
+        !(await takeExomemRateLimit(EXOMEM_RATE_LIMITS.oauthTokenGrant, grantId))
+      )
+        return rateLimited(EXOMEM_RATE_LIMITS.oauthTokenGrant);
       const material = mintOpaqueTokenMaterial({ refreshAllowed: true });
       const rotate = () =>
         rotateOAuthRefreshTokenAtomic({

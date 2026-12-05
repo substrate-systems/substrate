@@ -259,6 +259,48 @@ describe("Cloud upload handoff at the gateway", () => {
     }
   });
 
+  // An assistant's servers upload for all of its users from a few network addresses. Only a handoff that
+  // fails pays the network address bucket, so a resolved upload never counts against its neighbours.
+  it("makes a failed handoff pay the network address bucket and a resolved one take only the identity limit", async () => {
+    process.env.EXOMEM_GATEWAY_TRUSTED_INGRESS_SOURCE_HEADER = "x-ingress-trusted";
+    process.env.EXOMEM_GATEWAY_TRUSTED_INGRESS_SOURCE_VALUE = "traefik";
+    try {
+      const buckets: string[] = [];
+      const takeRateLimit: CloudGatewayDependencies["takeRateLimit"] = async (rule) => {
+        buckets.push(rule.scope);
+        return true;
+      };
+      const send = async (token: string, overrides: Partial<CloudGatewayDependencies>) => {
+        const { request } = uploadRequest(token);
+        request.headers.set("x-ingress-trusted", "traefik");
+        request.headers.set("x-real-ip", "203.0.113.9");
+        return handleCloudUploadRequest(request, deps({ takeRateLimit, ...overrides }));
+      };
+
+      const { privateKey: otherKey } = generateKeyPairSync("ed25519");
+      assert.equal((await send(await handoffToken(LOGIN, otherKey), {})).status, 401);
+      assert.deepEqual(buckets, ["exomem:mcp-failure:ip"], "a forged capsule pays");
+
+      buckets.length = 0;
+      assert.equal((await send(await handoffToken(), { findLogin: async () => null })).status, 401);
+      assert.deepEqual(buckets, ["exomem:mcp-failure:ip"], "a revoked login pays");
+
+      buckets.length = 0;
+      const resolved = await send(await handoffToken(), {
+        fetchCell: async () => new Response("{}", { status: 200 }),
+      });
+      assert.equal(resolved.status, 200);
+      assert.deepEqual(
+        buckets,
+        ["exomem:mcp:identity"],
+        "a resolved upload never pays the network address"
+      );
+    } finally {
+      delete process.env.EXOMEM_GATEWAY_TRUSTED_INGRESS_SOURCE_HEADER;
+      delete process.env.EXOMEM_GATEWAY_TRUSTED_INGRESS_SOURCE_VALUE;
+    }
+  });
+
   it("streams the body to the cell's fixed receiver with fresh origin bound to the exact ticket", async () => {
     const held = { state: "held", file: { download_url: "exomem-held:synthetic" } };
     let url = "";

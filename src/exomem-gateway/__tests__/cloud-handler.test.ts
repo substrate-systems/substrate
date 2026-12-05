@@ -10,6 +10,7 @@ import {
   type ExomemCloudConfig,
 } from "../../lib/exomem-hosted/cloud-config";
 import type { ActiveCloudOAuthAccessToken } from "../../lib/exomem-hosted/cloud-oauth";
+import { EXOMEM_RATE_LIMITS } from "../../lib/exomem-hosted/rate-limit";
 import type { ActiveCloudServiceCredential } from "../../lib/exomem-hosted/cloud-service-credentials";
 import {
   buildCloudProtectedResourceMetadata,
@@ -501,7 +502,7 @@ describe("Exomem Cloud gateway handler", () => {
     assert.equal(fetchCalls, 0);
   });
 
-  it("applies the IP rate limit before the identity rate limit when a trusted client address is present, and both before any cell contact", async () => {
+  it("makes an unresolved bearer pay the IP bucket before its 401, and a resolved one only its identity limit, both before any cell contact", async () => {
     const previousHeader = process.env.EXOMEM_GATEWAY_TRUSTED_INGRESS_SOURCE_HEADER;
     const previousValue = process.env.EXOMEM_GATEWAY_TRUSTED_INGRESS_SOURCE_VALUE;
     process.env.EXOMEM_GATEWAY_TRUSTED_INGRESS_SOURCE_HEADER = "x-ingress-trusted";
@@ -509,36 +510,43 @@ describe("Exomem Cloud gateway handler", () => {
     try {
       const trustedHeaders = { "x-ingress-trusted": "traefik", "x-real-ip": "203.0.113.9" };
       let fetchCalls = 0;
+      const unreachableCell = (async () => {
+        fetchCalls += 1;
+        return new Response("unreachable");
+      }) as typeof fetch;
+
+      const buckets: string[] = [];
       const ipLimited = await handleCloudMcpRequest(
         postRequest({ bearer: CLIENT_BEARER, headers: trustedHeaders }),
         baseDeps({
-          takeRateLimit: async () => false,
-          fetchCell: (async () => {
-            fetchCalls += 1;
-            return new Response("unreachable");
-          }) as typeof fetch,
+          findAccessToken: async () => null,
+          takeRateLimit: async (rule) => {
+            buckets.push(rule.scope);
+            return false;
+          },
+          fetchCell: unreachableCell,
         })
       );
-      assert.equal(ipLimited.status, 429);
-      assert.equal(fetchCalls, 0);
+      assert.equal(ipLimited.status, 429, "a spent network address answers 429 instead of the 401");
+      assert.deepEqual(buckets, ["exomem:mcp-failure:ip"]);
 
-      let rateLimitCalls = 0;
+      buckets.length = 0;
       const identityLimited = await handleCloudMcpRequest(
         postRequest({ bearer: CLIENT_BEARER, headers: trustedHeaders }),
         baseDeps({
-          takeRateLimit: async () => {
-            rateLimitCalls += 1;
-            // First call is the IP limit, second is the identity limit.
-            return rateLimitCalls === 1;
+          takeRateLimit: async (rule) => {
+            buckets.push(rule.scope);
+            return false;
           },
-          fetchCell: (async () => {
-            fetchCalls += 1;
-            return new Response("unreachable");
-          }) as typeof fetch,
+          fetchCell: unreachableCell,
         })
       );
       assert.equal(identityLimited.status, 429);
-      assert.equal(rateLimitCalls, 2);
+      assert.deepEqual(
+        buckets,
+        ["exomem:mcp:identity"],
+        "a resolved bearer never pays the network address"
+      );
       assert.equal(fetchCalls, 0);
     } finally {
       if (previousHeader === undefined)
@@ -553,10 +561,10 @@ describe("Exomem Cloud gateway handler", () => {
   // Security review finding 6: the IP bucket used to fall back to one shared
   // "aggregate" key whenever the request was untrusted or carried no client
   // address, so one sender could rate-limit every user through it. It must
-  // now be skipped entirely instead — proven here by the identity limit
-  // being the ONLY rate-limit call made, regardless of whether the
-  // ingress-trust config is absent or the trusted header is present without
-  // an x-real-ip value.
+  // now be skipped entirely instead — proven here by an unresolved bearer
+  // (the request that would pay it) making no rate-limit call at all,
+  // whether the ingress-trust config is absent or the trusted header is
+  // present without an x-real-ip value.
   it("skips the IP bucket entirely, never a shared one, when there is no trusted client address", async () => {
     resetCloudGatewayConcurrencyForTests();
     const warn = mock.method(console, "warn", () => undefined);
@@ -574,9 +582,11 @@ describe("Exomem Cloud gateway handler", () => {
         const response = await handleCloudMcpRequest(
           postRequest({ bearer: CLIENT_BEARER, headers }),
           baseDeps({
+            // An unresolved bearer is what would pay the IP bucket.
+            findAccessToken: async () => null,
             takeRateLimit: async () => {
               rateLimitCalls += 1;
-              return false; // the one call made must be the identity limit
+              return false;
             },
             fetchCell: (async () => {
               fetchCalls += 1;
@@ -584,8 +594,12 @@ describe("Exomem Cloud gateway handler", () => {
             }) as typeof fetch,
           })
         );
-        assert.equal(response.status, 429);
-        assert.equal(rateLimitCalls, 1, "only the identity limit should have been consulted");
+        assert.equal(
+          response.status,
+          401,
+          "the request is refused as unauthenticated, not limited"
+        );
+        assert.equal(rateLimitCalls, 0, "no shared bucket was consulted");
         assert.equal(fetchCalls, 0);
       } finally {
         if (previousHeader === undefined)
@@ -614,10 +628,10 @@ describe("Exomem Cloud gateway handler", () => {
     }
   });
 
-  // Home's server calls for every owner from a few shared addresses. Only a
-  // token that the lookup resolved to the first-party client skips the IP
-  // bucket; an unknown or ordinary token from that address still takes it.
-  it("skips the IP bucket only for a first-party token, and keeps its identity limit", async () => {
+  // Home's server and an assistant's servers call for every owner or user from a few shared
+  // network addresses. Only a bearer that the lookup refused pays the IP bucket; every resolved token,
+  // first-party or not, takes just its identity limit.
+  it("skips the IP bucket for every resolved token, and keeps its identity limit", async () => {
     const previousHeader = process.env.EXOMEM_GATEWAY_TRUSTED_INGRESS_SOURCE_HEADER;
     const previousValue = process.env.EXOMEM_GATEWAY_TRUSTED_INGRESS_SOURCE_VALUE;
     process.env.EXOMEM_GATEWAY_TRUSTED_INGRESS_SOURCE_HEADER = "x-ingress-trusted";
@@ -645,11 +659,97 @@ describe("Exomem Cloud gateway handler", () => {
       const home = await send({ ...VALID_ACCESS, firstParty: true });
       assert.equal(home.status, 200);
       assert.deepEqual(buckets, ["exomem:mcp:identity"]);
-      assert.equal((await send(VALID_ACCESS)).status, 429);
-      assert.equal((await send(null)).status, 429);
+      buckets.length = 0;
+      assert.equal((await send(VALID_ACCESS)).status, 200, "an assistant's token passes too");
+      assert.deepEqual(buckets, ["exomem:mcp:identity"]);
+      assert.equal(
+        (await send(null)).status,
+        429,
+        "an unknown token meets the spent network address"
+      );
       identityAllowed = false;
       assert.equal((await send({ ...VALID_ACCESS, firstParty: true })).status, 429);
-      assert.equal(fetchCalls, 1);
+      assert.equal((await send(VALID_ACCESS)).status, 429);
+      assert.equal(fetchCalls, 2);
+    } finally {
+      if (previousHeader === undefined)
+        delete process.env.EXOMEM_GATEWAY_TRUSTED_INGRESS_SOURCE_HEADER;
+      else process.env.EXOMEM_GATEWAY_TRUSTED_INGRESS_SOURCE_HEADER = previousHeader;
+      if (previousValue === undefined)
+        delete process.env.EXOMEM_GATEWAY_TRUSTED_INGRESS_SOURCE_VALUE;
+      else process.env.EXOMEM_GATEWAY_TRUSTED_INGRESS_SOURCE_VALUE = previousValue;
+    }
+  });
+
+  // An assistant's servers call for every one of its users from a few network addresses, so one network address
+  // carries many tenants. A single test account never fills a per-network-address bucket, which is how a
+  // bucket of 120 a minute passed review: a directory launch is where it refuses real people.
+  it("serves many tenants behind one network address and still refuses the one that floods", async () => {
+    resetCloudGatewayConcurrencyForTests();
+    const previousHeader = process.env.EXOMEM_GATEWAY_TRUSTED_INGRESS_SOURCE_HEADER;
+    const previousValue = process.env.EXOMEM_GATEWAY_TRUSTED_INGRESS_SOURCE_VALUE;
+    process.env.EXOMEM_GATEWAY_TRUSTED_INGRESS_SOURCE_HEADER = "x-ingress-trusted";
+    process.env.EXOMEM_GATEWAY_TRUSTED_INGRESS_SOURCE_VALUE = "traefik";
+    try {
+      const sharedAddress = { "x-ingress-trusted": "traefik", "x-real-ip": "203.0.113.9" };
+      // One real bucket per rule and key, counted against the rule's own limit.
+      const taken = new Map<string, number>();
+      const takeRateLimit: CloudGatewayDependencies["takeRateLimit"] = async (rule, key) => {
+        const bucket = `${rule.scope}|${key}`;
+        const count = (taken.get(bucket) ?? 0) + 1;
+        taken.set(bucket, count);
+        return count <= rule.limit;
+      };
+      let caller = VALID_ACCESS;
+      const send = async () => {
+        const response = await handleCloudMcpRequest(
+          postRequest({ bearer: CLIENT_BEARER, headers: sharedAddress, body: "{}" }),
+          baseDeps({
+            findAccessToken: async () => caller,
+            takeRateLimit,
+            fetchCell: (async () =>
+              new Response("{}", {
+                status: 200,
+                headers: { "content-type": "application/json" },
+              })) as typeof fetch,
+          })
+        );
+        await response.text();
+        return response.status;
+      };
+
+      // More tenants in one minute than the failure meter admits: 120.
+      const tenants = 200;
+      for (let tenant = 0; tenant < tenants; tenant += 1) {
+        caller = { ...VALID_ACCESS, tenantId: `tenant-${tenant}` };
+        assert.equal(await send(), 200, `tenant ${tenant}`);
+      }
+
+      // One tenant that floods meets its own limit, while a neighbour on the network address is served.
+      caller = { ...VALID_ACCESS, tenantId: "tenant-flood" };
+      for (let call = 0; call < EXOMEM_RATE_LIMITS.mcpIdentity.limit; call += 1) {
+        assert.equal(await send(), 200);
+      }
+      assert.equal(await send(), 429, "the flooding tenant is refused");
+      caller = { ...VALID_ACCESS, tenantId: "tenant-neighbour" };
+      assert.equal(await send(), 200, "a neighbour on the same network address is still served");
+
+      // A guesser behind the same network address pays the failure meter until it is spent, and the
+      // tenants that the network address carries are served throughout.
+      const sendGuess = async () => {
+        const response = await handleCloudMcpRequest(
+          postRequest({ bearer: CLIENT_BEARER, headers: sharedAddress, body: "{}" }),
+          baseDeps({ findAccessToken: async () => null, takeRateLimit })
+        );
+        await response.text();
+        return response.status;
+      };
+      for (let guess = 0; guess < EXOMEM_RATE_LIMITS.mcpFailureIp.limit; guess += 1) {
+        assert.equal(await sendGuess(), 401, `guess ${guess}`);
+      }
+      assert.equal(await sendGuess(), 429, "the network address that guesses is refused");
+      caller = { ...VALID_ACCESS, tenantId: "tenant-after-guesses" };
+      assert.equal(await send(), 200, "a resolved tenant on that network address is still served");
     } finally {
       if (previousHeader === undefined)
         delete process.env.EXOMEM_GATEWAY_TRUSTED_INGRESS_SOURCE_HEADER;
@@ -1907,7 +2007,7 @@ describe("Exomem Cloud service credentials", () => {
           })
         );
         assert.equal(unresolved.status, 401);
-        assert.deepEqual(buckets, ["exomem:mcp:ip"]);
+        assert.deepEqual(buckets, ["exomem:mcp-failure:ip"]);
       } finally {
         if (previousHeader === undefined)
           delete process.env.EXOMEM_GATEWAY_TRUSTED_INGRESS_SOURCE_HEADER;

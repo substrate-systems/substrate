@@ -41,6 +41,8 @@ const EVENT_NAMES = new Set([
   "exomem.restore-permission.refused",
   "oauth.authorize.declined",
   "oauth.authorize.kept",
+  "oauth.authorize.refused",
+  "oauth.authorize.admitted",
   "oauth.app_signout.notified",
 ]);
 
@@ -143,6 +145,17 @@ export type OperationalEvent = {
   limit?: string;
   /** Where a refused sign-in code stopped: a fixed stage name in code, never the code or an account. */
   stage?: string;
+  /** The check that refused an authorization request: a fixed name in code, never a request value. */
+  reason?: string;
+  /** How an authorization request's client was registered: a fixed name in code, never its ID. */
+  clientKind?: string;
+  /** The platform of an operator-registered client, and the metadata host of a CIMD client: public vendor values, never an ID. */
+  clientPlatform?: string;
+  clientMetadataHost?: string;
+  /** Whether an authorization request named a `resource`, a `scope` and `offline_access`; never the values. */
+  resourcePresent?: boolean;
+  scopePresent?: boolean;
+  offlineAccessPresent?: boolean;
   /** Provider send attempts made for the email, and milliseconds from due to provider acceptance. */
   attempts?: number;
   queueMs?: number;
@@ -156,6 +169,10 @@ function optionalUuid(value: unknown): string | undefined {
 
 function optionalBoundedLabel(value: unknown): string | undefined {
   return typeof value === "string" && /^[A-Za-z0-9_.:-]{1,64}$/.test(value) ? value : undefined;
+}
+
+function optionalBoolean(value: unknown): boolean | undefined {
+  return typeof value === "boolean" ? value : undefined;
 }
 
 function optionalCount(value: unknown): number | undefined {
@@ -245,6 +262,25 @@ export function buildOperationalEvent(
       : {}),
     ...(optionalBoundedLabel(input.limit) ? { limit: optionalBoundedLabel(input.limit) } : {}),
     ...(optionalBoundedLabel(input.stage) ? { stage: optionalBoundedLabel(input.stage) } : {}),
+    ...(optionalBoundedLabel(input.reason) ? { reason: optionalBoundedLabel(input.reason) } : {}),
+    ...(optionalBoundedLabel(input.clientKind)
+      ? { clientKind: optionalBoundedLabel(input.clientKind) }
+      : {}),
+    ...(optionalBoundedLabel(input.clientPlatform)
+      ? { clientPlatform: optionalBoundedLabel(input.clientPlatform) }
+      : {}),
+    ...(optionalBoundedLabel(input.clientMetadataHost)
+      ? { clientMetadataHost: optionalBoundedLabel(input.clientMetadataHost) }
+      : {}),
+    ...(optionalBoolean(input.resourcePresent) !== undefined
+      ? { resourcePresent: optionalBoolean(input.resourcePresent) }
+      : {}),
+    ...(optionalBoolean(input.scopePresent) !== undefined
+      ? { scopePresent: optionalBoolean(input.scopePresent) }
+      : {}),
+    ...(optionalBoolean(input.offlineAccessPresent) !== undefined
+      ? { offlineAccessPresent: optionalBoolean(input.offlineAccessPresent) }
+      : {}),
     ...(optionalCount(input.attempts) !== undefined
       ? { attempts: optionalCount(input.attempts) }
       : {}),

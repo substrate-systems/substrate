@@ -4,14 +4,31 @@ import { useState, type FormEvent } from "react";
 import { Button } from "@/components/exomem/Button";
 import { TextField } from "@/components/exomem/TextField";
 import { normalizeSignInCode } from "@/lib/exomem/access-limits";
+import { currentExomemTheme, currentExomemThemeChoice } from "@/lib/exomem/theme";
 import { codeCopy, failureCopy } from "./copy";
 import styles from "./journey.module.css";
+
+/**
+ * A page never leaves the site on a response alone. It follows a path on this site, or the https or
+ * loopback http URL of the app's own redirect, which the server admits only for the app
+ * request this window started and builds from the registered URL.
+ */
+function followable(destination: string): boolean {
+  if (destination.startsWith("/exomem/")) return true;
+  try {
+    const { protocol } = new URL(destination);
+    return protocol === "https:" || protocol === "http:";
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Signs this window in with the code from the sign-in email: an app's own browser window cannot
  * open the emailed link, so the code is how that window finishes. POST
  * /api/exomem/access/magic-link/code answers one refusal for every cause, and the page shows its
  * words. The form nonce, when the page has one, ties the destination to this window's own app request.
+ * The code of a new person's start or invitation email works the same way.
  */
 export function SignInCodeForm({ formNonce }: { formNonce?: string }) {
   const [code, setCode] = useState("");
@@ -34,7 +51,13 @@ export function SignInCodeForm({ formNonce }: { formNonce?: string }) {
       const response = await fetch("/api/exomem/access/magic-link/code", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ code: digits, ...(formNonce ? { formNonce } : {}) }),
+        body: JSON.stringify({
+          code: digits,
+          ...(formNonce ? { formNonce } : {}),
+          timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+          emailScheme: currentExomemTheme(document.documentElement),
+          themeChoice: currentExomemThemeChoice(document.documentElement),
+        }),
         credentials: "same-origin",
         cache: "no-store",
         signal: AbortSignal.timeout(15_000),
@@ -50,8 +73,7 @@ export function SignInCodeForm({ formNonce }: { formNonce?: string }) {
     } catch {
       /* The generic failure stands: a network error says nothing about the code. */
     }
-    // Only a path on this site: the server names it, but a page must never leave the site on a response alone.
-    if (destination?.startsWith("/exomem/")) {
+    if (destination && followable(destination)) {
       window.location.replace(destination);
       return;
     }

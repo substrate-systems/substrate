@@ -1,11 +1,14 @@
 import { createHash } from "node:crypto";
 import { NextResponse } from "next/server";
+import { emitAccessEvent } from "@/lib/exomem-hosted/http";
 import {
+  type AuthorizationRefusalReason,
   OAuthProtocolError,
   parseAuthorizeParameters,
   validateAuthorizationRequest,
 } from "@/lib/exomem-hosted/oauth";
 import {
+  type ApprovedOAuthContinuationClient,
   createOAuthContinuation,
   oauthConsentPath,
   resolveActiveOAuthClient,
@@ -13,6 +16,7 @@ import {
 } from "@/lib/exomem-hosted/oauth-continuity";
 import { isAcceptedCloudResource, loadExomemCloudResource } from "@/lib/exomem-hosted/cloud-config";
 import { resolveCloudAuthorizationScope } from "@/lib/exomem-hosted/cloud-oauth";
+import { clientNetworkKey } from "@/lib/exomem-hosted/oauth-http";
 import { registerAdmittedCimdClient } from "@/lib/exomem-hosted/oauth-store";
 import { exomemPublicBaseUrlFromEnv, exomemPublicPageUrl } from "@/lib/exomem-hosted/public-origin";
 import {
@@ -34,6 +38,53 @@ type AuthorizeStage =
 
 type AuthorizeErrorClass = "error" | "non_error";
 type AuthorizeRejectionStage = "client_resolution" | "redirect_validation";
+
+/** What refused the request: the validator's six checks and the route's own. */
+type AuthorizeRefusalReason =
+  | AuthorizationRefusalReason
+  | "parameters"
+  | "response_type"
+  | "scope_required"
+  | "unknown_client"
+  | "rate_limited";
+
+// How the client was registered, named from the registry's own closed admission modes.
+const CLIENT_KIND: Record<ApprovedOAuthContinuationClient["admissionMode"], string> = {
+  pinned: "operator",
+  cimd: "cimd",
+  generic: "dynamic",
+};
+
+/**
+ * One event for each authorize request that this route refuses or admits. It names the check and
+ * the kind of client, and whether the request carried `resource`, `scope` and `offline_access`.
+ * For a client that the operator registered it also names the platform, and for a CIMD client the
+ * host that serves its metadata: both are public vendor values that the operator's allowlist
+ * fixes. A dynamically registered client carries nothing beyond its kind, because its registrant
+ * chose every value. The event never carries a client ID, redirect, state, scope text or identity.
+ */
+function emitAuthorizeEvent(input: {
+  reason: AuthorizeRefusalReason | null;
+  client: ApprovedOAuthContinuationClient | null;
+  query: URLSearchParams | null;
+}): void {
+  const scope = input.query?.get("scope") ?? "";
+  emitAccessEvent({
+    event: input.reason ? "oauth.authorize.refused" : "oauth.authorize.admitted",
+    outcome: input.reason ? "denied" : "succeeded",
+    ...(input.reason ? { reason: input.reason } : {}),
+    clientKind: input.client ? CLIENT_KIND[input.client.admissionMode] : "unknown",
+    ...(input.client?.admissionMode === "pinned" && input.client.platform
+      ? { clientPlatform: input.client.platform }
+      : {}),
+    ...(input.client?.admissionMode === "cimd" && input.client.cimdHost
+      ? { clientMetadataHost: input.client.cimdHost }
+      : {}),
+    resourcePresent: input.query?.has("resource") ?? false,
+    scopePresent: scope !== "",
+    offlineAccessPresent: scope.split(" ").includes("offline_access"),
+  });
+}
 
 const SAFE_NODE_ERROR_CODES = new Set([
   "EAI_AGAIN",
@@ -176,25 +227,34 @@ function onAnotherHost(request: Request, url: URL): NextResponse | null {
 export async function GET(request: Request): Promise<NextResponse> {
   let callback: { redirectUri: string; state: string | null } | null = null;
   let stage: AuthorizeStage = "ip_rate_limit";
+  let client: ApprovedOAuthContinuationClient | null = null;
+  let query: URLSearchParams | null = null;
+  const refuse = (reason: AuthorizeRefusalReason) => emitAuthorizeEvent({ reason, client, query });
   try {
     const url = new URL(request.url);
     const moved = onAnotherHost(request, url);
     if (moved) return moved;
-    const ipAllowed = await takeExomemRateLimit(
-      EXOMEM_RATE_LIMITS.oauthAuthorizeIp,
-      clientAddressKey(request) ?? "unavailable"
-    );
-    if (!ipAllowed) return rateLimited();
+    query = url.searchParams;
+    // An IPv6 host owns a /64, so its key is the /64, as on the register route.
+    const network = clientNetworkKey(clientAddressKey(request) ?? "unavailable");
+    const ipAllowed = await takeExomemRateLimit(EXOMEM_RATE_LIMITS.oauthAuthorizeIp, network);
+    if (!ipAllowed) {
+      refuse("rate_limited");
+      return rateLimited();
+    }
     stage = "client_parameter_parsing";
     const clientId = parameter(url.searchParams, "client_id");
-    if (!clientId || clientId.length > 2048) return error();
+    if (!clientId || clientId.length > 2048) {
+      refuse("unknown_client");
+      return error();
+    }
     stage = "client_resolution";
     // Item 4 / task 3.5 (design D2): resolveActiveOAuthClient
     // (oauth-continuity.ts) is the single resolver shared by initial admission
     // here and by every later re-validation of the continuation it mints.
     // `registerAdmittedCimdClient` inserts into the same `exomem_oauth_clients`
     // and admitted-CIMD-host tables that resolver reads.
-    let client = await resolveActiveOAuthClient(clientId);
+    client = await resolveActiveOAuthClient(clientId);
     if (!client) {
       // A client we cannot admit may simply be one we have never met. Register it
       // when its host is allowlisted, then re-resolve so admission stays the single
@@ -207,7 +267,7 @@ export async function GET(request: Request): Promise<NextResponse> {
       try {
         const registerAllowed = await takeExomemRateLimit(
           EXOMEM_RATE_LIMITS.oauthClientAutoRegisterIp,
-          clientAddressKey(request) ?? "unavailable"
+          network
         );
         if (registerAllowed && (await registerAdmittedCimdClient(clientId))) {
           client = await resolveActiveOAuthClient(clientId);
@@ -218,6 +278,7 @@ export async function GET(request: Request): Promise<NextResponse> {
     }
     if (!client) {
       logAuthorizeRejection("client_resolution");
+      refuse("unknown_client");
       return unknownApp();
     }
     stage = "redirect_validation";
@@ -227,29 +288,16 @@ export async function GET(request: Request): Promise<NextResponse> {
         requestedRedirectUri: redirectUri,
         approvedRedirectUris: client.redirectUris,
       });
+      refuse("redirect");
       return error();
     }
     callback = { redirectUri, state: callbackState(url.searchParams) };
     stage = "post_callback";
     const parameters = parseAuthorizeParameters(url.searchParams);
-    if (parameters.response_type !== "code")
+    if (parameters.response_type !== "code") {
+      refuse("response_type");
       return authorizationError(callback.redirectUri, callback.state, "invalid_request");
-    // A continuation cookie left over from an earlier attempt used to refuse
-    // this one outright, which made the browser that held it unable to start any
-    // authorization at all: every retry produced the same `invalid_request`, and
-    // the only escape was clearing site cookies by hand. That is the failure
-    // that cost the 2026-08-22 promotion window.
-    //
-    // Superseding is also the safer of the two behaviours, not the more lenient
-    // one. Refusing lets anyone who can make this browser touch /authorize plant
-    // a continuation that locks the victim out until they clear cookies. The new
-    // continuation below overwrites both cookies, so the planted transaction is
-    // discarded rather than honoured; it stays unconsumed and expires on its own
-    // TTL. Nothing is authorized here either way -- the holder still has to
-    // submit the fresh consent form, with the matching form nonce, to mint a
-    // code, and that nonce cookie is httpOnly.
-    if (!(await takeExomemRateLimit(EXOMEM_RATE_LIMITS.oauthAuthorizeClient, client.clientId)))
-      return authorizationError(callback.redirectUri, callback.state, "temporarily_unavailable");
+    }
     // A misconfigured Cloud deployment throws ExomemCloudConfigurationError
     // here, which the outer catch below turns into the bound client's
     // temporarily_unavailable callback.
@@ -265,6 +313,7 @@ export async function GET(request: Request): Promise<NextResponse> {
     // runs, since that function's own rule accepts a subset.
     const scope = resolveCloudAuthorizationScope(parameters.scope ?? "");
     if (scope === null) {
+      refuse("scope_required");
       return authorizationError(
         callback.redirectUri,
         callback.state,
@@ -282,9 +331,24 @@ export async function GET(request: Request): Promise<NextResponse> {
       codeChallenge: parameters.code_challenge,
       codeChallengeMethod: parameters.code_challenge_method,
     });
+    // A continuation cookie left over from an earlier attempt used to refuse
+    // this one outright, which made the browser that held it unable to start any
+    // authorization at all: every retry produced the same `invalid_request`, and
+    // the only escape was clearing site cookies by hand. That is the failure
+    // that cost the 2026-08-22 promotion window.
+    //
+    // Superseding is also the safer of the two behaviours, not the more lenient
+    // one. Refusing lets anyone who can make this browser touch /authorize plant
+    // a continuation that locks the victim out until they clear cookies. The new
+    // continuation below overwrites both cookies, so the planted transaction is
+    // discarded rather than honoured; it stays unconsumed and expires on its own
+    // TTL. Nothing is authorized here either way -- the holder still has to
+    // submit the fresh consent form, with the matching form nonce, to mint a
+    // code, and that nonce cookie is httpOnly.
     const transaction = await createOAuthContinuation(authorization);
     if (!transaction)
       return authorizationError(callback.redirectUri, callback.state, "temporarily_unavailable");
+    emitAuthorizeEvent({ reason: null, client, query });
     const response = NextResponse.redirect(
       exomemPublicPageUrl(oauthConsentPath(transaction.transaction)),
       303
@@ -294,7 +358,8 @@ export async function GET(request: Request): Promise<NextResponse> {
     setOAuthContinuationCookie(response, transaction);
     return response;
   } catch (caught) {
-    if (!(caught instanceof OAuthProtocolError)) logOperationalFailure(stage, caught);
+    if (caught instanceof OAuthProtocolError) refuse(caught.reason ?? "parameters");
+    else logOperationalFailure(stage, caught);
     return callback
       ? authorizationError(
           callback.redirectUri,

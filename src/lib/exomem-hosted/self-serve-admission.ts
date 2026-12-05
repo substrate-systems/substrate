@@ -145,22 +145,55 @@ function mintStartLink(randomBytes?: RandomBytesSource): StartLinkMaterial {
  * place the invitation holds is the same place. The invitation's emails that
  * still carry the earlier token cancel themselves at send; the friend
  * reminder is rewritten to carry the new one.
+ *
+ * The new link's email carries a code that only the browser of this request
+ * can use, so the invitation is bound to that browser and its tries start
+ * again: the code is a new one. A request with no browser leaves the row
+ * unbound, and its email carries no code.
  */
 async function rotateInvitationLink(
   tx: ExomemSql,
   payload: StartLinkPayload,
-  digest: Buffer
+  digest: Buffer,
+  browserChallengeDigest: Buffer | null
 ): Promise<void> {
   await tx`
     /* exomem:rotate-invitation-link */
     UPDATE exomem_invites
-    SET token_digest = ${digest}
+    SET token_digest = ${digest},
+        browser_challenge_digest = ${browserChallengeDigest},
+        code_attempts = NULL
     WHERE id = ${payload.inviteId}::uuid
       AND consumed_at IS NULL
       AND revoked_at IS NULL
       AND expires_at > now()
   `;
   await carryRotatedInvitationLink(tx, payload);
+}
+
+/**
+ * Moves the browser an invitation's code answers to the browser of the latest request, when an
+ * email with a code is already sent or in flight and this request queued none. Each start
+ * request replaces the cookie of its browser, so without this the earlier email's code would
+ * fit a cookie the browser no longer holds. The link and the tries already spent are
+ * unchanged, and an invitation that no email gave a code stays unbound.
+ */
+async function rebindInvitationBrowser(
+  tx: ExomemSql,
+  inviteId: string,
+  browserChallengeDigest: Buffer | null
+): Promise<void> {
+  if (!browserChallengeDigest) return;
+  await tx`
+    /* exomem:rebind-invitation-browser */
+    UPDATE exomem_invites
+    SET browser_challenge_digest = ${browserChallengeDigest}
+    WHERE id = ${inviteId}::uuid
+      AND browser_challenge_digest IS NOT NULL
+      AND consumed_at IS NULL
+      AND revoked_at IS NULL
+      AND expires_at > now()
+  `;
 }
 
 async function insertStartLink(
@@ -170,6 +203,8 @@ async function insertStartLink(
     link: StartLinkMaterial;
     /** An ISO timestamp, or the database's own text form of one. */
     expiresAt: string;
+    /** The browser that asked for the email, which the email's code answers; null sends no code. */
+    browserChallengeDigest?: Buffer | null;
   }
 ): Promise<{ inviteId: string; expiresAt: string }> {
   const { rows } = await tx`
@@ -177,7 +212,7 @@ async function insertStartLink(
     INSERT INTO exomem_invites (
       token_digest, email_normalized, entitlement_source, entitlement_capabilities,
       entitlement_limits, marketplace_reviewer_purpose, created_by_principal_digest,
-      expires_at, self_serve, recipient_time_zone
+      expires_at, self_serve, recipient_time_zone, browser_challenge_digest
     ) VALUES (
       ${input.link.digest},
       ${input.emailNormalized},
@@ -189,7 +224,8 @@ async function insertStartLink(
       ${input.expiresAt}::timestamptz,
       true,
       -- A start request uses its browser zone for delivery, never as a stored preference.
-      NULL
+      NULL,
+      ${input.browserChallengeDigest ?? null}
     )
     RETURNING id, expires_at
   `;
@@ -247,7 +283,7 @@ async function enqueueStartLinkEmail(
 async function lockOpenInvitation(
   tx: ExomemSql,
   email: string
-): Promise<{ id: string; expires_at: Date | string } | "being_sent" | null> {
+): Promise<{ id: string; expires_at: Date | string } | { id: string; beingSent: true } | null> {
   const candidate = await tx`
     /* exomem:start-open-invitation */
     SELECT id
@@ -269,7 +305,8 @@ async function lockOpenInvitation(
     /* exomem:serialize-start-requests */
     SELECT pg_advisory_xact_lock(hashtextextended('exomem-start-invitation:' || ${inviteId}::text, 0))
   `;
-  if (await invitationEmailInFlight(tx, { inviteId, email })) return "being_sent";
+  if (await invitationEmailInFlight(tx, { inviteId, email }))
+    return { id: inviteId, beingSent: true };
   // Serializes this request with a redemption and with another request's rotation.
   const locked = await tx`
     /* exomem:lock-open-invitation */
@@ -320,10 +357,16 @@ export async function startSelfServeAtomic(input: {
   /** Absent is unknown: the emails are dark. */
   emailScheme?: ExomemEmailScheme | null;
   themeChoice?: ExomemThemeChoice | null;
+  /**
+   * The browser that asked for the email. The start email and the invitation email carry a code
+   * that only this browser can use; absent, no code is sent.
+   */
+  browserChallengeDigest?: Buffer | null;
   mode: "waitlist" | "open";
   randomBytes?: RandomBytesSource;
 }): Promise<StartResult> {
   const link = mintStartLink(input.randomBytes);
+  const browserChallengeDigest = input.browserChallengeDigest ?? null;
   const emailScheme = input.emailScheme ?? null;
   const themeChoice = input.themeChoice ?? "auto";
   // The health canary never holds a Cloud place, whatever the mode and however it asks: it is
@@ -331,7 +374,11 @@ export async function startSelfServeAtomic(input: {
   const isCanary = input.emailNormalized === healthCanaryAddress();
   return withExomemTransaction(async (tx) => {
     const open = await lockOpenInvitation(tx, input.emailNormalized);
-    if (open === "being_sent") return { outcome: "invitation_waiting", emailId: null };
+    if (open && "beingSent" in open) {
+      // The email in flight is the answer, and its code must fit this request's browser.
+      await rebindInvitationBrowser(tx, open.id, browserChallengeDigest);
+      return { outcome: "invitation_waiting", emailId: null };
+    }
     if (open) {
       const payload: StartLinkPayload = {
         version: 1,
@@ -350,8 +397,9 @@ export async function startSelfServeAtomic(input: {
         expiresAt: new Date(Date.now() + WAITLIST_EMAIL_TTL_MS),
       });
       // A repeat inside the window queued nothing, and the link its email
-      // carries is still the current one: rotating now would kill it.
-      if (emailId) await rotateInvitationLink(tx, payload, link.digest);
+      // carries is still the current one: rotating now would kill it, so only the browser moves.
+      if (emailId) await rotateInvitationLink(tx, payload, link.digest, browserChallengeDigest);
+      else await rebindInvitationBrowser(tx, open.id, browserChallengeDigest);
       return { outcome: "invitation_waiting", emailId };
     }
 
@@ -384,6 +432,7 @@ export async function startSelfServeAtomic(input: {
         link,
         // The database's own text: a JavaScript Date would drop microseconds.
         expiresAt: held.expires_at,
+        browserChallengeDigest,
       });
       return {
         outcome: "reissued",
@@ -418,6 +467,7 @@ export async function startSelfServeAtomic(input: {
           emailNormalized: input.emailNormalized,
           link,
           expiresAt: new Date(Date.now() + START_LINK_TTL_MS).toISOString(),
+          browserChallengeDigest,
         });
         return {
           outcome: "admitted",

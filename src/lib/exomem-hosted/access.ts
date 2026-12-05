@@ -8,8 +8,10 @@ import {
   type StartLimit,
 } from "@/lib/exomem/access-limits";
 import {
+  countInviteCodeAttempt,
   countSignInCodeAttempt,
   createMagicAccessToken,
+  findInviteCodeEmail,
   findSignInCodeAccount,
   redeemMagicAccessTokenAtomic,
   type CreateMagicAccessTokenInput,
@@ -36,8 +38,10 @@ import {
   constantTimeSecretEqual,
   encryptSecret,
   generateExternalToken,
+  inviteCodePurpose,
   signInCodeForTokenDigest,
   tokenDigest,
+  type EmailedCodePurpose,
   type RandomBytesSource,
   type SecretEnvelope,
 } from "./security";
@@ -60,6 +64,7 @@ export type AccessDependencies = {
     timeZone: string | null;
     emailScheme: ExomemEmailScheme | null;
     themeChoice?: ExomemThemeChoice | null;
+    browserChallengeDigest: Buffer;
     mode: "waitlist" | "open";
   }) => Promise<StartResult>;
   /** Sends the outbox rows the request queued, once their transaction has committed. */
@@ -305,6 +310,7 @@ export async function requestStart(
             timeZone: input.timeZone,
             emailScheme: input.emailScheme,
             themeChoice: input.themeChoice,
+            browserChallengeDigest: input.browserChallengeDigest,
             mode,
           });
           // The row is committed: send it now rather than at the next job run.
@@ -377,6 +383,8 @@ export type SignInCodeDependencies = Pick<
   ) => Promise<boolean>;
   findSignInCodeAccount: typeof findSignInCodeAccount;
   countSignInCodeAttempt: typeof countSignInCodeAttempt;
+  findInviteCodeEmail: typeof findInviteCodeEmail;
+  countInviteCodeAttempt: typeof countInviteCodeAttempt;
 };
 
 /** Where a refused sign-in code stopped. A fixed set for the content-free log; the answer never names it. */
@@ -385,46 +393,103 @@ export type SignInCodeRefusalStage = "budget" | "no_live_link" | "mismatch" | "l
 /** Every stage the code route logs: the redeem stages plus the two it refuses before redeeming. */
 export type SignInCodeRouteRefusalStage = SignInCodeRefusalStage | "no_challenge" | "bad_format";
 
+export type SignInCodeOutcome =
+  /** An owner's code: this is the session of the link it consumed. */
+  | { ok: true; kind: "sign_in"; session: RedeemedMagicAccess & SessionMaterial }
+  /** A new person's code was right. The route redeems the invitation, as opening its link does. */
+  | { ok: true; kind: "invite"; inviteDigest: Buffer }
+  | { ok: false; stage: SignInCodeRefusalStage };
+
 /**
- * Signs a browser in with the six-digit code from its own sign-in email, in place of opening the
- * link. The code and the link are one credential: the same row is consumed through
- * `redeemMagicAccessTokenAtomic`, so each refuses once the other has been used. Only the browser
- * that holds the link's challenge can use the code.
+ * Checks the six-digit code of an emailed link typed in the browser that asked for the email, in
+ * place of opening the link. The code and the link are one credential: an owner's code consumes
+ * the same row through `redeemMagicAccessTokenAtomic`, so each refuses once the other has been
+ * used. A new person's code, from a start or an invitation email, returns the invitation's
+ * digest for the route to redeem the way the link does. Only the browser that holds the
+ * challenge of the request that sent the email can use the code.
  *
- * The account's failure budget is read first, then the try is counted against the link in one
- * statement, and only then is the code compared. A miss takes one unit from the budget. A budget
- * that is spent refuses the code and never the link. `code` is already normalised to six digits.
+ * Two failure budgets are read first: the owner's account or a new person's email address, and
+ * the caller's network address. Then the try is counted against the link in one statement, and
+ * only then is the code compared. A miss takes one unit from each budget. A budget that is spent
+ * refuses the code and never the link. `code` is already normalised to six digits, and `network`
+ * is the caller's rate-limit key for its network address.
  */
 export async function redeemSignInCode(
-  input: { code: string; browserChallenge: string },
+  input: {
+    code: string;
+    browserChallenge: string;
+    /** The caller's network address as a rate-limit key (`clientNetworkKey`). */
+    network: string;
+    /** What the link's redeem records for the account, from the window that redeems. */
+    timeZone?: string | null;
+    emailScheme?: ExomemEmailScheme | null;
+    themeChoice?: ExomemThemeChoice | null;
+  },
   dependencies?: Partial<SignInCodeDependencies>
-): Promise<
-  | { ok: true; session: RedeemedMagicAccess & SessionMaterial }
-  | { ok: false; stage: SignInCodeRefusalStage }
-> {
+): Promise<SignInCodeOutcome> {
   const deps: SignInCodeDependencies = {
     ...defaults(),
     rateLimitHasRoom: exomemRateLimitHasRoom,
     findSignInCodeAccount,
     countSignInCodeAttempt,
+    findInviteCodeEmail,
+    countInviteCodeAttempt,
     ...dependencies,
   };
   const browserChallengeDigest = tokenDigest(input.browserChallenge);
   if (!browserChallengeDigest) return { ok: false, stage: "no_live_link" };
-  const rule = EXOMEM_RATE_LIMITS.signInCodeFailureAccount;
+
+  // An owner's link comes first; a browser that asked for an email holds one challenge, so at
+  // most one of the two matches.
   const account = await deps.findSignInCodeAccount(browserChallengeDigest);
-  if (!account) return { ok: false, stage: "no_live_link" };
-  if (!(await deps.rateLimitHasRoom(rule, account.tenantId))) return { ok: false, stage: "budget" };
-  const counted = await deps.countSignInCodeAttempt({
-    browserChallengeDigest,
-    tenantId: account.tenantId,
-    maxAttempts: SIGN_IN_CODE_MAX_ATTEMPTS,
-  });
+  const person = account ? null : await deps.findInviteCodeEmail(browserChallengeDigest);
+  if (!account && !person) return { ok: false, stage: "no_live_link" };
+  const rule = account
+    ? EXOMEM_RATE_LIMITS.signInCodeFailureAccount
+    : EXOMEM_RATE_LIMITS.signInCodeFailureEmail;
+  const budgetKey = account
+    ? account.tenantId
+    : normalizedEmailRateLimitKey(person!.emailNormalized);
+  const networkRule = EXOMEM_RATE_LIMITS.signInCodeFailureNetwork;
+  if (
+    !(await deps.rateLimitHasRoom(rule, budgetKey)) ||
+    !(await deps.rateLimitHasRoom(networkRule, input.network))
+  ) {
+    return { ok: false, stage: "budget" };
+  }
+
+  let counted: { tokenDigest: Buffer; purpose: EmailedCodePurpose } | null;
+  if (account) {
+    const owner = await deps.countSignInCodeAttempt({
+      browserChallengeDigest,
+      tenantId: account.tenantId,
+      maxAttempts: SIGN_IN_CODE_MAX_ATTEMPTS,
+    });
+    counted = owner && { tokenDigest: owner.tokenDigest, purpose: "sign_in" };
+  } else {
+    const invite = await deps.countInviteCodeAttempt({
+      browserChallengeDigest,
+      emailNormalized: person!.emailNormalized,
+      maxAttempts: SIGN_IN_CODE_MAX_ATTEMPTS,
+    });
+    counted = invite && {
+      tokenDigest: invite.tokenDigest,
+      purpose: inviteCodePurpose(invite.selfServe),
+    };
+  }
   if (!counted) return { ok: false, stage: "no_live_link" };
-  if (!constantTimeSecretEqual(signInCodeForTokenDigest(counted.tokenDigest), input.code)) {
-    await deps.takeRateLimit(rule, counted.tenantId);
+  if (
+    !constantTimeSecretEqual(
+      signInCodeForTokenDigest(counted.tokenDigest, counted.purpose),
+      input.code
+    )
+  ) {
+    await deps.takeRateLimit(rule, budgetKey);
+    await deps.takeRateLimit(networkRule, input.network);
     return { ok: false, stage: "mismatch" };
   }
+  if (!account) return { ok: true, kind: "invite", inviteDigest: counted.tokenDigest };
+
   const session = mintSessionMaterial({ now: deps.now(), randomBytes: deps.randomBytes });
   const row = await deps.redeemMagicAccessTokenAtomic({
     tokenDigest: counted.tokenDigest,
@@ -433,8 +498,11 @@ export async function redeemSignInCode(
     sessionDigest: session.sessionDigest,
     csrfDigest: session.csrfDigest,
     sessionExpiresAt: session.expiresAt,
+    timeZone: input.timeZone ?? null,
+    emailScheme: input.emailScheme ?? null,
+    themeChoice: input.themeChoice ?? null,
   });
   // The link was used, replaced or expired between the count and the redeem.
   if (!row) return { ok: false, stage: "link_gone" };
-  return { ok: true, session: { ...row, ...session } };
+  return { ok: true, kind: "sign_in", session: { ...row, ...session } };
 }

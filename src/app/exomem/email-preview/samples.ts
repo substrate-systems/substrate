@@ -63,9 +63,10 @@ export function exomemEmailSamples(now: Date, publicBaseUrl: string): EmailSampl
     {
       id: "01w",
       number: "01w",
-      note: "start with your email",
+      note: "start with your email, with the sign-in code",
       email: renderExomemWelcomeEmail({
         accessUrl: link("/exomem/invite"),
+        signInCode: "482913",
         expiresAt: at(48 * HOUR),
         now,
         timeZone: ZONE,

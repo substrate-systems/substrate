@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
+import { exomemEmailScheme } from "@/lib/email-templates/exomem-email";
 import { normalizeSignInCode } from "@/lib/exomem/access-limits";
+import { exomemThemeChoice } from "@/lib/exomem/theme";
 import {
   padStartResponse,
   redeemSignInCode,
@@ -12,11 +14,12 @@ import {
   newRequestId,
   readBoundedJsonRequest,
 } from "@/lib/exomem-hosted/http";
+import { admitInviteForBrowser, type AdmittedInvite } from "@/lib/exomem-hosted/invite-redemption";
+import { clientNetworkKey } from "@/lib/exomem-hosted/oauth-http";
 import {
-  oauthConsentPath,
-  oauthContinuationToken,
-  resolveOAuthContinuation,
-  validateOAuthContinuationNonce,
+  clearOAuthContinuationCookie,
+  liveOAuthContinuationForNonce,
+  oauthConsentPathForNonce,
 } from "@/lib/exomem-hosted/oauth-continuity";
 import {
   applySessionCookies,
@@ -24,13 +27,16 @@ import {
   magicLinkChallengeFromRequest,
   validatePublicAccessRequest,
 } from "@/lib/exomem-hosted/sessions";
+import { clientAddressKey } from "@/lib/exomem-hosted/rate-limit";
+import { normalizeTimeZone } from "@/lib/exomem-hosted/time-zone";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-// A six-digit code and, from an app's sign-in page, its form nonce.
+// A six-digit code, from an app's sign-in page its form nonce, and the window's time zone, email
+// scheme and theme, which the link's redeem routes record too.
 const MAX_BODY_BYTES = 1024;
-const BODY_KEYS = new Set(["code", "formNonce"]);
+const BODY_KEYS = new Set(["code", "formNonce", "timeZone", "emailScheme", "themeChoice"]);
 const NO_STORE = { "cache-control": "no-store" } as const;
 // The consent page of no live request: it shows the expired request and asks the person to start again from their app.
 const EXPIRED_REQUEST_PATH = "/exomem/authorize";
@@ -47,22 +53,15 @@ function refusal(): NextResponse {
 }
 
 /**
- * Where the window that typed the code goes next. Mirrors `access/session/route.ts`: an app's
- * sign-in page names its own request with its form nonce, so a different tab's request cannot
- * redirect it. A request that is gone, replaced or expired sends the person to the expired-request page.
+ * Where the window that typed the code goes next. An app's sign-in page names its own request with
+ * its form nonce. A request that is gone, replaced or expired sends the person to the expired-request page.
  */
 async function destinationFor(
   request: NextRequest,
   formNonce: string | undefined
 ): Promise<string> {
   if (formNonce === undefined) return "/exomem/home";
-  const transaction = oauthContinuationToken(request);
-  const continuation = transaction ? await resolveOAuthContinuation(request) : null;
-  return transaction &&
-    continuation &&
-    validateOAuthContinuationNonce({ continuation, transaction, formNonce })
-    ? oauthConsentPath(transaction)
-    : EXPIRED_REQUEST_PATH;
+  return (await oauthConsentPathForNonce(request, formNonce)) ?? EXPIRED_REQUEST_PATH;
 }
 
 async function answer(request: NextRequest, requestId: string): Promise<NextResponse> {
@@ -94,26 +93,60 @@ async function answer(request: NextRequest, requestId: string): Promise<NextResp
     if (!browserChallenge) return refuse("no_challenge");
     const code = typeof body.code === "string" ? normalizeSignInCode(body.code) : null;
     if (!code) return refuse("bad_format");
-    const outcome = await redeemSignInCode({ code, browserChallenge });
+    const timeZone = normalizeTimeZone(body.timeZone);
+    const emailScheme = exomemEmailScheme(body.emailScheme);
+    const themeChoice = exomemThemeChoice(body.themeChoice);
+    const formNonce = body.formNonce as string | undefined;
+    const outcome = await redeemSignInCode({
+      code,
+      browserChallenge,
+      network: clientNetworkKey(clientAddressKey(request) ?? "unavailable"),
+      timeZone,
+      emailScheme,
+      themeChoice,
+    });
     if (!outcome.ok) return refuse(outcome.stage);
 
+    let destination: string;
+    let session: AdmittedInvite["session"];
+    let tenantId: string;
+    let connected = false;
+    if (outcome.kind === "sign_in") {
+      destination = await destinationFor(request, formNonce);
+      session = outcome.session;
+      tenantId = outcome.session.tenantId;
+    } else {
+      // A new person's code admits the invitation as its link does, through the app's request
+      // that this window names, when that request is still live. A window with no request, or
+      // whose request is gone, is admitted without it and does not connect an app.
+      const live =
+        formNonce === undefined ? null : await liveOAuthContinuationForNonce(request, formNonce);
+      const admitted = await admitInviteForBrowser({
+        inviteDigest: outcome.inviteDigest,
+        oauth: live,
+        // The code path has no switch for the monthly update email, so it starts off.
+        options: { timeZone, emailScheme, themeChoice, monthlyUpdateEmail: false },
+      });
+      if (!admitted) return refuse("link_gone");
+      destination = formNonce !== undefined && !live ? EXPIRED_REQUEST_PATH : admitted.destination;
+      session = admitted.session;
+      tenantId = admitted.tenantId;
+      connected = admitted.connected;
+    }
+
     const response = NextResponse.json(
-      {
-        success: true,
-        status: "accepted",
-        destination: await destinationFor(request, body.formNonce as string | undefined),
-        requestId,
-      },
+      { success: true, status: "accepted", destination, requestId },
       { status: 200, headers: NO_STORE }
     );
-    await applySessionCookies(response, outcome.session, request);
+    await applySessionCookies(response, session, request);
     // The challenge belongs to a link that is now used. A refusal keeps it, so the person can try again.
     clearMagicLinkChallengeCookie(response);
+    if (connected) clearOAuthContinuationCookie(response);
     emitAccessEvent({
       event: "access.sign_in_code.redeemed",
       outcome: "succeeded",
       requestId,
-      tenantId: outcome.session.tenantId,
+      tenantId,
     });
     return response;
   } catch (error) {

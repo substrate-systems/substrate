@@ -82,7 +82,14 @@ import {
   exomemPublicFragmentUrl,
   parseExomemPublicBaseUrl,
 } from "./public-origin";
-import { decryptSecret, encryptSecret, tokenDigest, type SecretEnvelope } from "./security";
+import {
+  decryptSecret,
+  encryptSecret,
+  inviteCodePurpose,
+  signInCodeForTokenDigest,
+  tokenDigest,
+  type SecretEnvelope,
+} from "./security";
 
 const MAX_EMAILS_PER_TICK = 20;
 const LEASE_SECONDS = 60;
@@ -303,7 +310,36 @@ async function revokeUndeliveredStartLink(
   `;
 }
 
-function startLinkUrl(input: EmailRenderInput<StartLinkPayload, true>): string {
+/**
+ * The code beside a start or invitation link, when the request that sent the link is bound to the
+ * browser that made it, so only that browser's window can type it. A link no browser asked for (a
+ * waiting person's place, an invitation nobody asked to start) carries none. Derived from the
+ * stored token's digest, the same value the code route recomputes, so nothing is stored.
+ */
+async function startLinkWithCode(
+  tx: ExomemSql,
+  payload: StartLinkPayload
+): Promise<{ code: string | null } | null> {
+  const digest = tokenDigest(payload.token);
+  if (!digest) return null;
+  const { rows } = await tx`
+    /* exomem:email-start-link-code */
+    SELECT self_serve, browser_challenge_digest IS NOT NULL AS bound
+    FROM exomem_invites
+    WHERE id = ${payload.inviteId}::uuid
+      AND token_digest = ${digest}
+      AND consumed_at IS NULL
+      AND revoked_at IS NULL
+      AND expires_at > now()
+  `;
+  const row = rows[0] as { self_serve: boolean; bound: boolean } | undefined;
+  if (!row) return null;
+  return {
+    code: row.bound ? signInCodeForTokenDigest(digest, inviteCodePurpose(row.self_serve)) : null,
+  };
+}
+
+function startLinkUrl(input: { publicBaseUrl: string; payload: StartLinkPayload }): string {
   return exomemPublicFragmentUrl(input.publicBaseUrl, "/exomem/invite", input.payload.token);
 }
 
@@ -732,10 +768,11 @@ const EXOMEM_EMAILS = {
   /** Email 01w: a start link from "Start with your email", or a re-sent one. */
   start: defineEmail({
     readPayload: readStartLinkPayload,
-    stillHolds: startLinkStillUsable,
+    stillHolds: startLinkWithCode,
     render: (input) =>
       renderExomemWelcomeEmail({
         accessUrl: startLinkUrl(input),
+        signInCode: input.context.code,
         expiresAt: new Date(input.payload.expiresAt),
         now: input.now,
         timeZone: input.timeZone,
@@ -786,20 +823,25 @@ const EXOMEM_EMAILS = {
    * A person with no account asked to start while an operator invitation to
    * their address is still open. The request rotated that invitation's link,
    * so this email carries the new one and the earlier link is dead. It holds
-   * only while its token is still the invitation's (`startLinkStillUsable`):
+   * only while its token is still the invitation's (`startLinkWithCode`):
    * a later request that rotates again cancels this row, and only the newest
    * link is ever sent. A refused send is retried, not failed at once, because
-   * the person's earlier link no longer works. A row queued before the email
+   * the person's earlier link no longer works. The email carries the code of
+   * the new link, for the browser that asked. A row queued before the email
    * carried a link holds only `{version, inviteId}`: it is cancelled, as a
    * rejected payload would count as a failed email in the health proof.
    */
   invitation_waiting: defineEmail({
     readPayload: (value) => readStartLinkPayload(value) ?? readInvitationNoticePayload(value),
-    stillHolds: async (tx, payload) =>
-      carriesLink(payload) && (await startLinkStillUsable(tx, payload)) ? payload : null,
+    stillHolds: async (tx, payload) => {
+      if (!carriesLink(payload)) return null;
+      const held = await startLinkWithCode(tx, payload);
+      return held && { ...payload, code: held.code };
+    },
     render: ({ context, timeZone, emailScheme, themeChoice, publicBaseUrl }) =>
       renderExomemInvitationWaitingEmail({
         accessUrl: invitationUrl({ publicBaseUrl, payload: context }),
+        signInCode: context.code,
         expiresAt: new Date(context.expiresAt),
         timeZone,
         scheme: emailScheme,

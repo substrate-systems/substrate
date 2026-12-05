@@ -459,3 +459,54 @@ describe("generic MCP client registration", () => {
     );
   });
 });
+
+// Where each assistant's documented sign-in lands, run through the real admission rules, so a
+// later tightening that would lock one assistant out of Evermatter Cloud fails here. Only the
+// redirect values come from each vendor's documentation; the rest of a registration is the
+// ordinary public-client shape the rules above already admit.
+describe("documented assistant redirects", () => {
+  function register(redirectUris: string[]) {
+    return validateGenericClientRegistration({
+      client_name: "Assistant",
+      redirect_uris: redirectUris,
+      grant_types: ["authorization_code", "refresh_token"],
+      response_types: ["code"],
+      token_endpoint_auth_method: "none",
+    });
+  }
+
+  it("registers Perplexity's connection callback", () => {
+    const redirect = "https://www.perplexity.ai/rest/connections/oauth_callback";
+    assert.deepEqual(register([redirect])?.redirectUris, [redirect]);
+  });
+
+  it("registers Cursor's local callback and its hosted agents callback together", () => {
+    const redirects = [
+      "http://localhost:8787/callback",
+      "https://www.cursor.com/agents/mcp/oauth/callback",
+    ];
+    assert.deepEqual(register(redirects)?.redirectUris, redirects);
+  });
+
+  it("registers a Gemini project's redirect on the Google redirect host", () => {
+    // A project id is lower-case letters, digits and hyphens, so it is already canonical.
+    const redirect = "https://oauth-redirect.googleusercontent.com/r/example-project-123456";
+    assert.deepEqual(register([redirect])?.redirectUris, [redirect]);
+  });
+
+  it("admits VS Code's client metadata document and both of its redirects", () => {
+    const clientId = "https://vscode.dev/oauth/client-metadata.json";
+    const redirects = ["http://127.0.0.1:33418/", "https://vscode.dev/redirect"];
+    const fetched = parseCimdDocument(
+      JSON.stringify({
+        client_id: clientId,
+        client_name: "Visual Studio Code",
+        redirect_uris: redirects,
+        token_endpoint_auth_method: "none",
+      }),
+      clientId
+    );
+    assert.deepEqual(fetched.document.redirect_uris, redirects);
+    assert.equal(cimdRedirectsAdmissible(fetched.document.redirect_uris, "vscode.dev"), true);
+  });
+});

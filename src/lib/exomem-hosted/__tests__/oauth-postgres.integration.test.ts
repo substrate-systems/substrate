@@ -2216,9 +2216,12 @@ describe("OAuth admission PostgreSQL integration", { skip: !databaseUrl, concurr
       const unsafe = { ...valid, redirect_uris: ["http://agent.example.test/callback"] };
       assert.deepEqual(await refusal(await post(unsafe, "unsafe")), disabled);
       assert.deepEqual(await refusal(await post("{not json", "malformed")), disabled);
-      for (let attempt = 0; attempt < EXOMEM_RATE_LIMITS.oauthClientRegisterIp.limit; attempt += 1) {
-        await post(unsafe, "flood");
-      }
+      // The limit is in the thousands, so the flood runs concurrently: each take is atomic.
+      await Promise.all(
+        Array.from({ length: EXOMEM_RATE_LIMITS.oauthClientRegisterIp.limit }, () =>
+          post(unsafe, "flood")
+        )
+      );
       assert.deepEqual(await refusal(await post(valid, "flood")), disabled, "rate limited");
       assert.equal(await clients(), clientsBefore, "no refusal writes a client");
 
@@ -2595,6 +2598,67 @@ describe("OAuth admission PostgreSQL integration", { skip: !databaseUrl, concurr
       // /token answers invalid_client for it, so its app registers again.
       assert.equal(await oauthClientIsRegistered(idle), false);
       assert.equal(await oauthClientIsRegistered(recentlyDisconnected), true);
+    } finally {
+      await setGenericLane(false);
+      await removeClients(registered);
+    }
+  });
+
+  // A registration that no grant ever named holds a slot of the 500,000 bound for nothing, so it
+  // retires after an hour instead of a day. A client that is still being connected, or that once
+  // held a grant, keeps the longer grace.
+  it("retires a generic client that no grant ever named after an hour, never one still connecting", async () => {
+    const redirectUri = genericRegistration.redirectUris[0]!;
+    await setGenericLane(true);
+    const registered: string[] = [];
+    try {
+      for (let index = 0; index < 4; index += 1) {
+        const client = await registerGenericMcpClient(genericRegistration);
+        assert.ok(client);
+        registered.push(client.clientId);
+      }
+      const [abandoned, connectingNow, connectingLate, grantedBefore] = registered as [
+        string,
+        string,
+        string,
+        string,
+      ];
+      await pool!.query(
+        "UPDATE exomem_oauth_clients SET created_at = now() - interval '2 hours' WHERE client_id = ANY($1)",
+        [[abandoned, connectingLate, grantedBefore]]
+      );
+      // Registered half an hour ago and mid-authorization: well inside the unused grace.
+      await pool!.query(
+        "UPDATE exomem_oauth_clients SET created_at = now() - interval '30 minutes' WHERE client_id = $1",
+        [connectingNow]
+      );
+      // Registered two hours ago, but its person has just opened the consent page.
+      assert.ok(await beginAuthorization(connectingLate, redirectUri));
+      // Held a grant that ended two hours ago: the day's grace still applies to it.
+      const internal = await pool!.query<{ id: string }>(
+        "SELECT id FROM exomem_oauth_clients WHERE client_id = $1",
+        [grantedBefore]
+      );
+      const connected = await seedAuthorizationCode(internal.rows[0]!.id, 7002, false);
+      await pool!.query(
+        "UPDATE exomem_oauth_authorization_codes SET consumed_at = now() - interval '2 hours' WHERE grant_id = $1",
+        [connected.grantId]
+      );
+      await pool!.query(
+        `UPDATE exomem_oauth_grants
+         SET revoked_at = now() - interval '2 hours', updated_at = now() - interval '2 hours'
+         WHERE id = $1`,
+        [connected.grantId]
+      );
+
+      await pruneExpiredOAuthState(retirementGrace);
+
+      assert.deepEqual(await clientStates(registered), {
+        [abandoned]: { enabled: false, retired: true },
+        [connectingNow]: { enabled: true, retired: false },
+        [connectingLate]: { enabled: true, retired: false },
+        [grantedBefore]: { enabled: true, retired: false },
+      });
     } finally {
       await setGenericLane(false);
       await removeClients(registered);

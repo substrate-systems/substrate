@@ -92,14 +92,13 @@ export const EXOMEM_RATE_LIMITS = {
     limit: 20,
     windowSeconds: 60,
   },
+  // Authorize runs in a person's own browser, so one network address (IPv6 by its /64) carries a
+  // household or an office, not an assistant: 60 in 10 minutes is far above a person's pace.
+  // No ceiling per client ID: the ID is public, so such a ceiling would let anyone lock every user
+  // of an assistant out.
   oauthAuthorizeIp: {
     scope: "exomem:oauth-authorize:ip",
     limit: 60,
-    windowSeconds: 10 * 60,
-  },
-  oauthAuthorizeClient: {
-    scope: "exomem:oauth-authorize:client",
-    limit: 120,
     windowSeconds: 10 * 60,
   },
   // First-authorization CIMD registration is an unauthenticated write that also
@@ -112,16 +111,36 @@ export const EXOMEM_RATE_LIMITS = {
   },
   // Generic client registration (RFC 7591) is the same class of unauthenticated
   // write as CIMD auto-registration, without the outbound fetch, and a real
-  // client registers once per install. Its population bound is the backstop.
+  // client registers once per install. A web assistant may register from its own servers for each
+  // user, so one network address may be shared by all of them. 500 per 10 minutes is 3,000 an hour
+  // and 72,000 a day per network address, seven times the load target (10,000 tenants) arriving in one day.
+  // Filling the generic population bound (migration 0107, 500,000) takes about 167 network addresses
+  // sustained for the hour that an unused client lives before the sweep retires it.
   oauthClientRegisterIp: {
     scope: "exomem:oauth-client-register:ip",
-    limit: 5,
+    limit: 500,
     windowSeconds: 10 * 60,
   },
-  oauthTokenIp: {
-    scope: "exomem:oauth-token:ip",
-    limit: 30,
+  // Token calls that the server refused (invalid_grant, invalid_client, invalid_request), counted
+  // per network address. Read before the call and taken after a refusal, so a successful exchange
+  // takes no row and an assistant's servers, which exchange for all its users from a few
+  // network addresses, never share one count. Load target (10,000 tenants): a tenth active refreshes once
+  // an hour, 1,000 successes an hour, none counted. If one in a hundred of those is refused, that
+  // is 10 an hour; 120 a minute holds a guesser to two credentials a second.
+  oauthTokenFailureIp: {
+    scope: "exomem:oauth-token-failure:ip",
+    limit: 120,
     windowSeconds: 60,
+  },
+  // One live refresh token presented again and again: a client stuck in a retry loop, or a replay,
+  // each presentation writing a token row. It is keyed on the grant that a real credential names,
+  // taken only after the credential lookup found one, so a made-up credential costs no row here.
+  // A person refreshes once an hour, and a lost reply or concurrent refresh adds a few more, so
+  // 10 in 10 minutes never meets the load target (10,000 tenants, one refresh each per hour).
+  oauthTokenGrant: {
+    scope: "exomem:oauth-token:grant",
+    limit: 10,
+    windowSeconds: 10 * 60,
   },
   // Failed fetches of a connector's lapsed metadata document at refresh. Past
   // the limit, a refresh is refused without a fetch, so a document that keeps
@@ -138,8 +157,15 @@ export const EXOMEM_RATE_LIMITS = {
     limit: 30,
     windowSeconds: 60,
   },
-  mcpIp: {
-    scope: "exomem:mcp:ip",
+  // A failure meter per network address: only a request whose bearer did not resolve pays it, so
+  // an assistant's servers, which call for all its users from a few network addresses, never share one
+  // count. A resolved call takes only its mcpIdentity limit. Load target (10,000 tenants): a tenth
+  // of them active through one network address at ten calls a minute is 10,000 resolved calls a minute,
+  // and none pay here. An expired bearer (one hour) costs its user one failure an hour, so those
+  // 1,000 active tenants cost 17 a minute; 120 a minute is seven times that and holds a guesser
+  // to two bearers a second.
+  mcpFailureIp: {
+    scope: "exomem:mcp-failure:ip",
     limit: 120,
     windowSeconds: 60,
   },
@@ -156,6 +182,29 @@ export const EXOMEM_RATE_LIMITS = {
     scope: "exomem:sign-in-code-failure:account",
     limit: 20,
     windowSeconds: 24 * 60 * 60,
+  },
+  // Wrong codes from a new person's start or invitation email, counted per email address across
+  // every emailed link, because that person has no account yet to count them on. Read before the
+  // try and taken after a miss, as for the account above, so a right code never fills it. Twenty a
+  // day leaves room for typos and a guesser about twenty tries in a million per day. At 10,000
+  // tenants arriving once each, a row exists only for an email address that missed, so at most
+  // 10,000 rows a day, each purged with the other buckets after the longest window.
+  signInCodeFailureEmail: {
+    scope: "exomem:sign-in-code-failure:email",
+    limit: 20,
+    windowSeconds: 24 * 60 * 60,
+  },
+  // Wrong codes from one network address, for an owner's and a new person's code alike, so a
+  // guesser cannot spread tries over many email addresses (twenty each) from one place. Read
+  // before the try and taken after a miss, so a right code takes nothing and a shared egress that
+  // signs people in draws no row. Fifty an hour lets about ten people behind one office network address
+  // each miss five times; a guesser behind one network address gets 1,200 tries a day, 0.12 % of one
+  // link's million codes, spread over every link it can reach. A row exists only for a network
+  // network address that missed, so 10,000 tenants arriving once each cost at most 10,000 rows.
+  signInCodeFailureNetwork: {
+    scope: "exomem:sign-in-code-failure:network",
+    limit: 50,
+    windowSeconds: 60 * 60,
   },
   deletionConfirmation: {
     scope: "exomem:deletion-confirmation",

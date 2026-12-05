@@ -23,7 +23,7 @@ before(async () => {
   });
   mock.module("@/lib/exomem-hosted/cloud-admission", {
     namedExports: {
-      redeemCloudInvite: async () => {
+      redeemCloudInviteByDigest: async () => {
         cloudInviteCalls += 1;
         if (cloudInviteError) throw cloudInviteError;
         return {
@@ -151,7 +151,7 @@ describe("Exomem access routes", () => {
     assert.equal(body.includes(SENTINEL), false);
   });
 
-  it("redeems a plain invite through redeemCloudInvite without an OAuth admission", async () => {
+  it("redeems a plain invite through the invite redemption without an OAuth admission", async () => {
     const { POST } = await import("../redeem/route");
     const response = await POST(post("/api/exomem/access/redeem", { token: SENTINEL }));
     assert.equal(response.status, 200);

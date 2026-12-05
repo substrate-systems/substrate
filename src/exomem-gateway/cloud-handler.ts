@@ -472,6 +472,28 @@ export type CloudGatewayDependencies = {
 type PreparedBody = Awaited<ReturnType<typeof readCloudArtifactBody>>;
 
 /**
+ * The per-network-address bucket is a failure meter: only a request whose credential did not
+ * resolve pays it, so a resolved call takes no row on the network address and an assistant's
+ * servers, which call for all its users from a few network addresses, are never counted together.
+ * Each resolved caller's bound is its identity limit. A request with no trusted network address
+ * skips the bucket (D3 step 3).
+ * Returns the 429 when the network address has spent it.
+ */
+async function payFailureBucket(
+  request: Request,
+  takeRateLimit: NonNullable<CloudGatewayDependencies["takeRateLimit"]>
+): Promise<Response | null> {
+  const ipKey = trustedIngressClientAddress(request);
+  if (ipKey === null) {
+    recordIpBucketSkip();
+    return null;
+  }
+  return (await takeRateLimit(EXOMEM_RATE_LIMITS.mcpFailureIp, ipKey))
+    ? null
+    : errorResponse(429, "RATE_LIMITED");
+}
+
+/**
  * Review B4: the one place a Cloud route turns the Authorization header into
  * access — bearer parse, D2's prefix dispatch, the IP bucket, the refusal and
  * the required-scope check — shared by the MCP, discovery and download routes
@@ -480,9 +502,9 @@ type PreparedBody = Awaited<ReturnType<typeof readCloudArtifactBody>>;
  * `serviceCredentials` is the route's contract: the MCP and discovery routes
  * admit both credential kinds; the download route keeps its OAuth-only
  * contract, where an `exs_` bearer is refused without touching either lookup.
- * A resolved first-party or service credential skips the IP bucket — its
- * identity limit is the bound — while a bearer the lookup refused, including
- * an unresolved `exs_`, pays it before the 401 (D4).
+ * A resolved credential of any kind skips the IP bucket — its identity limit
+ * is the bound — while a bearer the lookup refused, including an unresolved
+ * `exs_`, pays it before the 401 (D4).
  */
 async function authenticateCloudBearer(
   request: Request,
@@ -506,15 +528,10 @@ async function authenticateCloudBearer(
       : await findAccessToken(digestSecret(bearer), config.acceptedResources)
     : null;
 
-  if (!access?.firstParty && !isServiceCredentialAccess(access)) {
-    const ipKey = trustedIngressClientAddress(request);
-    if (ipKey === null) {
-      recordIpBucketSkip();
-    } else if (!(await takeRateLimit(EXOMEM_RATE_LIMITS.mcpIp, ipKey))) {
-      return { response: errorResponse(429, "RATE_LIMITED") };
-    }
+  if (!access) {
+    const refused = await payFailureBucket(request, takeRateLimit);
+    return { response: refused ?? unauthorized(config, request) };
   }
-  if (!access) return { response: unauthorized(config, request) };
   // Security review finding 2: a cell exposes one fixed non-owner principal
   // and cannot itself enforce a read-only grant, so a credential missing
   // either required scope is refused here, before any cell contact.
@@ -885,15 +902,8 @@ export async function handleCloudUploadRequest(
     return errorResponse(400, "HOSTED_SELECTOR_REJECTED");
   }
 
-  // 2. Every upload takes the IP bucket: Home's first-party client never uploads here.
-  const ipKey = trustedIngressClientAddress(request);
-  if (ipKey === null) {
-    recordIpBucketSkip();
-  } else if (!(await takeRateLimit(EXOMEM_RATE_LIMITS.mcpIp, ipKey))) {
-    return errorResponse(429, "RATE_LIMITED");
-  }
-
-  // 3. The capsule's signature, audience, issuer, lifetime and endpoint.
+  // 2. The capsule's signature, audience, issuer, lifetime and endpoint. A capsule that fails
+  // pays the IP bucket, as an unknown bearer does; a resolved upload takes only its identity limit.
   let ticket: string;
   let route: CloudUploadRoute;
   try {
@@ -901,13 +911,13 @@ export async function handleCloudUploadRequest(
     ticket = handoff.ticket;
     route = await verifyCloudUploadRoute(handoff.capsule, key, config.acceptedResources);
   } catch {
-    return uploadUnavailable();
+    return (await payFailureBucket(request, takeRateLimit)) ?? uploadUnavailable();
   }
 
-  // 4. Current authority, then write admission: only a running cell takes
+  // 3. Current authority, then write admission: only a running cell takes
   // bytes. The transfer tools' availability for held cells is not write authority.
   const login = await currentUploadLogin(route, config, findLogin);
-  if (!login) return uploadUnavailable();
+  if (!login) return (await payFailureBucket(request, takeRateLimit)) ?? uploadUnavailable();
   if (login.cellDesiredState !== "running") return errorResponse(503, "CELL_NOT_READY");
   if (!CLOUD_CELL_ID_PATTERN.test(login.cellId)) {
     console.error({ event: "exomem_cloud_gateway_cell_id_invalid" });
@@ -951,7 +961,7 @@ async function relayUploadToCell(
 ): Promise<Response> {
   const fetchCell = dependencies.fetchCell ?? defaultFetchCell;
   const origin = (dependencies.cellOrigin ?? defaultCellOrigin)(login.cellId);
-  // 5. Fresh origin bound to this ticket, the derived cell bearer, and the
+  // 4. Fresh origin bound to this ticket, the derived cell bearer, and the
   // cell's fixed receiver. The caller's bearer and headers never reach it.
   const headers = new Headers({
     "accept-encoding": "identity",
@@ -983,7 +993,7 @@ async function relayUploadToCell(
   if (upstream.status === 401 && answer.code !== "UPLOAD_HANDOFF_UNAVAILABLE") {
     return errorResponse(502, "CELL_AUTH_MISMATCH");
   }
-  // 6. A login revoked while the bytes streamed gets no handle; the unused hold expires.
+  // 5. A login revoked while the bytes streamed gets no handle; the unused hold expires.
   if (upstream.status === 201 && !(await recheck())) return uploadUnavailable();
   return Response.json(answer, { status: upstream.status, headers: CACHE_HEADERS });
 }
@@ -1223,13 +1233,10 @@ async function serveTicketDownload(
   );
   if (!claims) {
     // An unrecognised credential pays the IP bucket, as an unknown bearer does.
-    const ipKey = trustedIngressClientAddress(request);
-    if (ipKey === null) {
-      recordIpBucketSkip();
-    } else if (!(await takeRateLimit(EXOMEM_RATE_LIMITS.mcpIp, ipKey))) {
-      return errorResponse(429, "RATE_LIMITED");
-    }
-    return errorResponse(401, "DOWNLOAD_TICKET_INVALID");
+    return (
+      (await payFailureBucket(request, takeRateLimit)) ??
+      errorResponse(401, "DOWNLOAD_TICKET_INVALID")
+    );
   }
 
   return serveDownloadForLogin(

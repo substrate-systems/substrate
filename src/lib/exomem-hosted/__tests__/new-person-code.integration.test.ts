@@ -1,0 +1,531 @@
+import assert from "node:assert/strict";
+import { randomBytes, randomUUID } from "node:crypto";
+import { after, before, describe, it } from "node:test";
+import { Pool, type PoolClient } from "pg";
+import { applyMigrations } from "../../../../scripts/migrate";
+import { SIGN_IN_CODE_MAX_ATTEMPTS } from "../../exomem/access-limits";
+import { redeemSignInCode } from "../access";
+import { __setExomemSqlForTests, __setExomemTransactionForTests, type ExomemSql } from "../db";
+import { drainExomemEmailOutbox } from "../email-outbox";
+import { admitInviteForBrowser } from "../invite-redemption";
+import type { OAuthContinuation } from "../oauth-continuity";
+import {
+  EXOMEM_RATE_LIMITS,
+  exomemRateLimitHasRoom,
+  normalizedEmailRateLimitKey,
+  takeExomemRateLimit,
+} from "../rate-limit";
+import {
+  generateExternalToken,
+  signInCodeForTokenDigest,
+  tokenDigest,
+  type EmailedCodePurpose,
+} from "../security";
+import { startSelfServeAtomic } from "../self-serve-admission";
+import { ensureExomemPostgresTestExtensions } from "./postgres-test-extensions";
+
+// The code in a new person's start or invitation email, against real PostgreSQL. The emails are
+// sent by the real outbox, so each test reads the code from the email text the person would read
+// and proves the code route accepts that value. Each guarantee that lives in SQL (the browser
+// binding, the try cap under a burst, the email address budget, the reset on a new link) is proved here;
+// the route's uniform answer is proved by the route's own tests.
+const KEY = Buffer.alloc(32, 9).toString("base64url");
+const CLOUD_ENV = {
+  EXOMEM_CONTROL_PLANE_KEY: KEY,
+  EXOMEM_PUBLIC_BASE_URL: "https://substratesystems.io",
+  EXOMEM_CLOUD_MCP_URL: "https://cloud.example.test/mcp/v1",
+  EXOMEM_CLOUD_MCP_PATH: "/api/exomem/cloud/mcp/v1",
+  // Every test starts a person; the hourly pace would put the later ones on the waitlist.
+  EXOMEM_SELF_SERVE_ADMISSIONS_PER_HOUR: "1000",
+};
+const priorEnv: Record<string, string | undefined> = {};
+
+const DATABASE_URL = process.env.EXOMEM_TEST_DATABASE_URL;
+const PUBLIC_BASE_URL = CLOUD_ENV.EXOMEM_PUBLIC_BASE_URL;
+
+/** A code try from a network address of its own, so one test's misses never fill another's budget. */
+type CodeTry = Omit<Parameters<typeof redeemSignInCode>[0], "network"> & { network?: string };
+const redeem = (input: CodeTry) => redeemSignInCode({ network: randomUUID(), ...input });
+
+function taggedSql(client: Pool | PoolClient): ExomemSql {
+  return async (strings, ...values) => {
+    const text = strings.reduce(
+      (query, part, index) => query + part + (index < values.length ? `$${index + 1}` : ""),
+      ""
+    );
+    const result = await client.query(text, values);
+    return { rows: result.rows, rowCount: result.rowCount ?? 0 };
+  };
+}
+
+describe("a new person's code against real PostgreSQL", { skip: !DATABASE_URL }, () => {
+  let pool: Pool;
+  let schema: string;
+
+  async function interactiveTransaction<T>(callback: (tx: ExomemSql) => Promise<T>): Promise<T> {
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN ISOLATION LEVEL READ COMMITTED");
+      const result = await callback(taggedSql(client));
+      await client.query("COMMIT");
+      return result;
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  before(async () => {
+    for (const [name, value] of Object.entries(CLOUD_ENV)) {
+      priorEnv[name] = process.env[name];
+      process.env[name] = value;
+    }
+    schema = `new_person_code_${randomUUID().replaceAll("-", "")}`;
+    await ensureExomemPostgresTestExtensions(DATABASE_URL!);
+    const admin = new Pool({ connectionString: DATABASE_URL });
+    await admin.query(`CREATE SCHEMA "${schema}"`);
+    await admin.end();
+    const scoped = new URL(DATABASE_URL!);
+    scoped.searchParams.set("options", `-c search_path=${schema},public`);
+    await applyMigrations({ databaseUrl: scoped.toString() });
+    pool = new Pool({ connectionString: scoped.toString(), max: 12 });
+    __setExomemSqlForTests(taggedSql(pool));
+    __setExomemTransactionForTests(interactiveTransaction);
+    await pool.query(
+      "INSERT INTO exomem_cloud_capacity (node, cell_slots, observed_at) VALUES ('node-code', 500, now())"
+    );
+  });
+
+  after(async () => {
+    __setExomemSqlForTests(null);
+    __setExomemTransactionForTests(null);
+    await pool.end();
+    const admin = new Pool({ connectionString: DATABASE_URL });
+    await admin.query(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
+    await admin.end();
+    for (const [name, value] of Object.entries(priorEnv)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  });
+
+  // Every test uses email addresses of its own, so no test reads another's rows or budget.
+  const newAddress = () => `person-${randomUUID()}@example.test`;
+  const browser = () => generateExternalToken();
+
+  /** A person asks to start from a browser, as the start route does after its answer. */
+  function askToStart(email: string, challenge: string | null) {
+    return startSelfServeAtomic({
+      emailNormalized: email,
+      timeZone: null,
+      mode: "open",
+      browserChallengeDigest: challenge ? tokenDigest(challenge)! : null,
+    });
+  }
+
+  /** Every email the outbox sends now, as the person would read it. */
+  async function sentTo(email: string): Promise<{ subject: string; text: string }[]> {
+    const sent: { to: string; subject: string; text: string }[] = [];
+    for (let tick = 0; tick < 5; tick += 1) {
+      const before = sent.length;
+      await drainExomemEmailOutbox(
+        {},
+        {
+          publicBaseUrl: PUBLIC_BASE_URL,
+          sendEmail: async (message) => {
+            sent.push({ to: message.to, subject: message.subject, text: message.textContent });
+            return { success: true };
+          },
+        }
+      );
+      if (sent.length === before) break;
+    }
+    return sent.filter((message) => message.to === email);
+  }
+
+  /** The code and the link token that an email carries, read from its text. */
+  function readEmail(text: string): { code: string; token: string } {
+    // The six-digit format and the link's fragment are fixed shapes of our own templates.
+    const code = /sign-in code is (\d{6})/.exec(text)?.[1];
+    const token = /\/exomem\/invite#([A-Za-z0-9_-]+)/.exec(text)?.[1];
+    assert.ok(code && token, "the email carries a code and a link");
+    return { code, token };
+  }
+
+  async function startEmail(email: string, challenge: string) {
+    await askToStart(email, challenge);
+    const [message] = await sentTo(email);
+    assert.ok(message);
+    return { ...readEmail(message.text), subject: message.subject };
+  }
+
+  /** An operator's invitation, delivered, as `issueOperatorInvite` leaves it. */
+  async function operatorInvitation(
+    email: string,
+    source: "complimentary" | "paddle" = "paddle"
+  ): Promise<Buffer> {
+    const digest = randomBytes(32);
+    await pool.query(
+      `INSERT INTO exomem_invites (
+         token_digest, email_normalized, entitlement_source, entitlement_capabilities,
+         entitlement_limits, created_by_principal_digest, expires_at, delivery_state
+       ) VALUES ($1, $2, $3, '["capture","recall"]'::jsonb, '{}'::jsonb, $4,
+                 now() + interval '7 days', 'sent')`,
+      [digest, email, source, randomBytes(32)]
+    );
+    return digest;
+  }
+
+  async function codeAttempts(email: string): Promise<number | null> {
+    const { rows } = await pool.query<{ code_attempts: number | null }>(
+      `SELECT code_attempts FROM exomem_invites
+       WHERE email_normalized = $1 AND consumed_at IS NULL AND revoked_at IS NULL
+       ORDER BY created_at DESC LIMIT 1`,
+      [email]
+    );
+    return rows[0]!.code_attempts;
+  }
+
+  function wrongCodes(code: string, count: number): string[] {
+    const wrong: string[] = [];
+    for (let guess = 100_000; wrong.length < count; guess += 1) {
+      if (String(guess) !== code) wrong.push(String(guess));
+    }
+    return wrong;
+  }
+
+  /** Admits an invitation with no app request, as the code route does for a window without one. */
+  function admit(inviteDigest: Buffer) {
+    return admitInviteForBrowser({ inviteDigest, oauth: null, options: {} });
+  }
+
+  it("signs in the browser that asked, with the code of its start email, and spends the link", async () => {
+    const email = newAddress();
+    const challenge = browser();
+    const mail = await startEmail(email, challenge);
+    assert.equal(mail.subject, "Start your Evermatter");
+
+    const outcome = await redeem({ code: mail.code, browserChallenge: challenge });
+
+    assert.equal(outcome.ok && outcome.kind, "invite");
+    assert.ok(outcome.ok && outcome.kind === "invite");
+    assert.deepEqual(outcome.inviteDigest, tokenDigest(mail.token));
+    const admitted = await admit(outcome.inviteDigest);
+    assert.ok(admitted, "the invitation is admitted as its link admits it");
+    assert.equal(
+      (await pool.query("SELECT 1 FROM exomem_tenants WHERE id = $1", [admitted.tenantId]))
+        .rowCount,
+      1
+    );
+    assert.equal(await admit(outcome.inviteDigest), null, "the link is spent with the code");
+  });
+
+  it("refuses the right code from another browser, and counts nothing against the link", async () => {
+    const email = newAddress();
+    const mail = await startEmail(email, browser());
+
+    const outcome = await redeem({ code: mail.code, browserChallenge: browser() });
+
+    assert.deepEqual(outcome, { ok: false, stage: "no_live_link" });
+    assert.equal(await codeAttempts(email), null, "a stranger's try is not counted");
+    assert.ok(await admit(tokenDigest(mail.token)!), "the link still works");
+  });
+
+  it("carries the code of an operator's invitation when its holder asks to start", async () => {
+    const email = newAddress();
+    const challenge = browser();
+    await operatorInvitation(email);
+
+    const mail = await startEmail(email, challenge);
+    const outcome = await redeem({ code: mail.code, browserChallenge: challenge });
+
+    assert.equal(mail.subject, "Your Evermatter invitation is waiting");
+    assert.ok(outcome.ok && outcome.kind === "invite");
+    assert.deepEqual(outcome.inviteDigest, tokenDigest(mail.token));
+  });
+
+  it("keeps each purpose's code apart for the same link", async () => {
+    const challenge = browser();
+    const email = newAddress();
+    await operatorInvitation(email);
+    const mail = await startEmail(email, challenge);
+    const digest = tokenDigest(mail.token)!;
+    const others: EmailedCodePurpose[] = ["start", "sign_in"];
+
+    for (const purpose of others) {
+      const code = signInCodeForTokenDigest(digest, purpose);
+      assert.notEqual(code, mail.code);
+      assert.deepEqual(await redeem({ code, browserChallenge: challenge }), {
+        ok: false,
+        stage: "mismatch",
+      });
+    }
+    const outcome = await redeem({ code: mail.code, browserChallenge: challenge });
+    assert.ok(outcome.ok, "the invitation's own code still works");
+  });
+
+  it("sends no code in an email that no browser asked for", async () => {
+    const email = newAddress();
+    await askToStart(email, null);
+    const [message] = await sentTo(email);
+
+    assert.ok(message);
+    assert.doesNotMatch(message.text, /sign-in code/i);
+    assert.match(message.text, /\/exomem\/invite#/, "the link is all it carries");
+  });
+
+  it("caps 20 parallel wrong codes at five tries, then refuses even the right code", async () => {
+    const email = newAddress();
+    const challenge = browser();
+    const mail = await startEmail(email, challenge);
+
+    const outcomes = await Promise.all(
+      wrongCodes(mail.code, 20).map((code) => redeem({ code, browserChallenge: challenge }))
+    );
+
+    assert.equal(outcomes.filter((outcome) => outcome.ok).length, 0);
+    assert.equal(
+      outcomes.filter((outcome) => !outcome.ok && outcome.stage === "mismatch").length,
+      SIGN_IN_CODE_MAX_ATTEMPTS
+    );
+    assert.equal(await codeAttempts(email), SIGN_IN_CODE_MAX_ATTEMPTS);
+    assert.deepEqual(await redeem({ code: mail.code, browserChallenge: challenge }), {
+      ok: false,
+      stage: "no_live_link",
+    });
+    assert.ok(await admit(tokenDigest(mail.token)!), "the link is not limited by the code's tries");
+  });
+
+  it("refuses the right code once the email address's daily failure budget is spent, and the link still works", async () => {
+    const email = newAddress();
+    const challenge = browser();
+    const mail = await startEmail(email, challenge);
+    const rule = EXOMEM_RATE_LIMITS.signInCodeFailureEmail;
+    for (let taken = 0; taken < rule.limit; taken += 1) {
+      assert.equal(await takeExomemRateLimit(rule, normalizedEmailRateLimitKey(email)), true);
+    }
+    assert.equal(await exomemRateLimitHasRoom(rule, normalizedEmailRateLimitKey(email)), false);
+
+    assert.deepEqual(await redeem({ code: mail.code, browserChallenge: challenge }), {
+      ok: false,
+      stage: "budget",
+    });
+    assert.equal(await codeAttempts(email), null, "a refused budget counts no try");
+    assert.ok(await admit(tokenDigest(mail.token)!), "the budget never limits the link");
+
+    // The budget is the email address's own: another person is not held back.
+    const otherChallenge = browser();
+    const other = await startEmail(newAddress(), otherChallenge);
+    assert.ok((await redeem({ code: other.code, browserChallenge: otherChallenge })).ok);
+  });
+
+  it("refuses the right code once the network address's hourly failure budget is spent, and the link still works", async () => {
+    const email = newAddress();
+    const challenge = browser();
+    const mail = await startEmail(email, challenge);
+    const network = `net-${randomUUID()}`;
+    const rule = EXOMEM_RATE_LIMITS.signInCodeFailureNetwork;
+    for (let taken = 0; taken < rule.limit; taken += 1) {
+      assert.equal(await takeExomemRateLimit(rule, network), true);
+    }
+
+    assert.deepEqual(await redeem({ code: mail.code, browserChallenge: challenge, network }), {
+      ok: false,
+      stage: "budget",
+    });
+    assert.equal(await codeAttempts(email), null, "a refused budget counts no try");
+    assert.ok(await admit(tokenDigest(mail.token)!), "the budget never limits the link");
+
+    // The budget is the network address's own: the same code from another one is accepted.
+    const otherChallenge = browser();
+    const other = await startEmail(newAddress(), otherChallenge);
+    assert.ok((await redeem({ code: other.code, browserChallenge: otherChallenge })).ok);
+  });
+
+  it("takes a miss from both budgets and never a right code", async () => {
+    const email = newAddress();
+    const challenge = browser();
+    const mail = await startEmail(email, challenge);
+    const network = `net-${randomUUID()}`;
+    const rows = async (rule: { scope: string }) =>
+      (
+        await pool.query<{ count: number }>(
+          "SELECT COALESCE(sum(admitted_count), 0)::int AS count FROM exomem_rate_limit_buckets WHERE scope = $1",
+          [rule.scope]
+        )
+      ).rows[0]!.count;
+    const emailBefore = await rows(EXOMEM_RATE_LIMITS.signInCodeFailureEmail);
+    const networkBefore = await rows(EXOMEM_RATE_LIMITS.signInCodeFailureNetwork);
+
+    await redeem({ code: wrongCodes(mail.code, 1)[0]!, browserChallenge: challenge, network });
+    assert.equal(await rows(EXOMEM_RATE_LIMITS.signInCodeFailureEmail), emailBefore + 1);
+    assert.equal(await rows(EXOMEM_RATE_LIMITS.signInCodeFailureNetwork), networkBefore + 1);
+    await redeem({ code: mail.code, browserChallenge: challenge, network });
+    assert.equal(await rows(EXOMEM_RATE_LIMITS.signInCodeFailureEmail), emailBefore + 1);
+    assert.equal(
+      await rows(EXOMEM_RATE_LIMITS.signInCodeFailureNetwork),
+      networkBefore + 1,
+      "a right code takes nothing"
+    );
+  });
+
+  it("moves the code to the browser of a repeat request without giving back spent tries", async () => {
+    const email = newAddress();
+    const first = browser();
+    const second = browser();
+    await operatorInvitation(email);
+    const mail = await startEmail(email, first);
+    for (const code of wrongCodes(mail.code, 2)) {
+      await redeem({ code, browserChallenge: first });
+    }
+
+    await askToStart(email, second);
+
+    assert.equal((await sentTo(email)).length, 0, "a repeat inside the window sends no new email");
+    assert.deepEqual(await redeem({ code: mail.code, browserChallenge: first }), {
+      ok: false,
+      stage: "no_live_link",
+    });
+    assert.equal(await codeAttempts(email), 2, "the tries already spent stay spent");
+    assert.ok((await redeem({ code: mail.code, browserChallenge: second })).ok);
+  });
+
+  it("starts the tries again for a new link, and the earlier link's code is dead", async () => {
+    const email = newAddress();
+    const first = browser();
+    await operatorInvitation(email);
+    const earlier = await startEmail(email, first);
+    for (const code of wrongCodes(earlier.code, SIGN_IN_CODE_MAX_ATTEMPTS)) {
+      await redeem({ code, browserChallenge: first });
+    }
+    assert.equal(await codeAttempts(email), SIGN_IN_CODE_MAX_ATTEMPTS);
+    // The reply window has passed: the next request is answered with a new link.
+    await pool.query(
+      "UPDATE exomem_email_outbox SET dedupe_key = dedupe_key || ':window-passed' WHERE recipient = $1",
+      [email]
+    );
+
+    const second = browser();
+    const later = await startEmail(email, second);
+
+    assert.notEqual(later.token, earlier.token);
+    assert.equal(await codeAttempts(email), null, "the new link has all its tries");
+    assert.deepEqual(await redeem({ code: earlier.code, browserChallenge: first }), {
+      ok: false,
+      stage: "no_live_link",
+    });
+    assert.ok((await redeem({ code: later.code, browserChallenge: second })).ok);
+  });
+
+  describe("inside an app's request", () => {
+    /** An app's pending request, with the continuation a window that holds its cookies resolves. */
+    async function appRequest() {
+      const host = `app-${randomUUID()}.example.test`;
+      const redirectUris = [`https://${host}/callback`];
+      await pool.query(
+        "INSERT INTO exomem_oauth_admitted_cimd_hosts (platform, host) VALUES ('claude', $1)",
+        [host]
+      );
+      const client = await pool.query<{ id: string }>(
+        `INSERT INTO exomem_oauth_clients (
+           client_id, admission_mode, enabled, redirect_uris, redirect_uris_digest,
+           metadata_document_digest, metadata_fetched_at, metadata_ttl_seconds, metadata_expires_at,
+           cimd_host, client_platform, oauth_client_config_sha256
+         ) VALUES (
+           $1, 'cimd', true, $2::jsonb, digest(convert_to($2::jsonb::text, 'utf8'), 'sha256'),
+           $3, now(), 3600, now() + interval '1 hour', $4, 'claude', $5
+         ) RETURNING id`,
+        [
+          `https://${host}/client.json`,
+          JSON.stringify(redirectUris),
+          randomBytes(32),
+          host,
+          randomBytes(32).toString("hex"),
+        ]
+      );
+      const transactionDigest = randomBytes(32);
+      await pool.query(
+        `INSERT INTO exomem_oauth_authorization_transactions (
+           transaction_digest, client_id, redirect_uri, resource, requested_scopes,
+           state_digest, state_envelope, form_nonce_digest, continuation_binding, pkce_challenge, expires_at
+         ) VALUES ($1, $2, $3, $4, ARRAY['exomem.read'], $5, '{}'::jsonb, $6, $7, 'challenge',
+                   now() + interval '1 hour')`,
+        [
+          transactionDigest,
+          client.rows[0]!.id,
+          redirectUris[0],
+          CLOUD_ENV.EXOMEM_CLOUD_MCP_URL,
+          randomBytes(32),
+          randomBytes(32),
+          randomBytes(32),
+        ]
+      );
+      const continuation = {
+        clientId: `https://${host}/client.json`,
+        redirectUri: redirectUris[0]!,
+        resource: CLOUD_ENV.EXOMEM_CLOUD_MCP_URL,
+        scopes: ["exomem.read"],
+        state: "app-state",
+      } as unknown as OAuthContinuation;
+      return {
+        transactionDigest,
+        oauth: { transaction: "app-transaction", transactionDigest, continuation },
+      };
+    }
+
+    async function transactionConsumed(transactionDigest: Buffer): Promise<boolean> {
+      const { rows } = await pool.query<{ consumed: boolean }>(
+        "SELECT consumed_at IS NOT NULL AS consumed FROM exomem_oauth_authorization_transactions WHERE transaction_digest = $1",
+        [transactionDigest]
+      );
+      return rows[0]!.consumed;
+    }
+
+    it("connects the app of a covered invitation, as opening its link in that browser does", async () => {
+      const email = newAddress();
+      const challenge = browser();
+      await operatorInvitation(email, "complimentary");
+      const mail = await startEmail(email, challenge);
+      const app = await appRequest();
+
+      const outcome = await redeem({ code: mail.code, browserChallenge: challenge });
+      assert.ok(outcome.ok && outcome.kind === "invite");
+      const admitted = await admitInviteForBrowser({
+        inviteDigest: outcome.inviteDigest,
+        oauth: app.oauth,
+        options: { monthlyUpdateEmail: false },
+      });
+
+      assert.ok(admitted);
+      assert.equal(admitted.connected, true);
+      const redirect = new URL(admitted.destination);
+      assert.equal(redirect.origin + redirect.pathname, app.oauth.continuation.redirectUri);
+      assert.ok(redirect.searchParams.get("code"), "the app gets its authorization code");
+      assert.equal(redirect.searchParams.get("state"), "app-state");
+      assert.equal(await transactionConsumed(app.transactionDigest), true);
+    });
+
+    it("continues a paid invitation at the consent page and leaves the app's request open", async () => {
+      const email = newAddress();
+      const challenge = browser();
+      await operatorInvitation(email, "paddle");
+      const mail = await startEmail(email, challenge);
+      const app = await appRequest();
+
+      const outcome = await redeem({ code: mail.code, browserChallenge: challenge });
+      assert.ok(outcome.ok && outcome.kind === "invite");
+      const admitted = await admitInviteForBrowser({
+        inviteDigest: outcome.inviteDigest,
+        oauth: app.oauth,
+        options: { monthlyUpdateEmail: false },
+      });
+
+      assert.ok(admitted);
+      assert.equal(admitted.connected, false);
+      assert.match(admitted.destination, /^\/exomem\/authorize\?confirmation=/);
+      assert.equal(await transactionConsumed(app.transactionDigest), false);
+    });
+  });
+});

@@ -333,6 +333,22 @@ export async function refreshCimdMetadataState(input: {
   return row.lapsed ? "lapsed" : "fresh";
 }
 
+/**
+ * The grant that a refresh token's family belongs to, whatever the token's state, or null when no
+ * row holds this credential. A caller meters a credential per grant only once a row names one, so
+ * a made-up credential costs no rate-limit row. The digest column is unique, so this is one probe.
+ */
+export async function findRefreshTokenGrantId(refreshDigest: Buffer): Promise<string | null> {
+  const { rows } = await executeExomemSql`
+    /* exomem:refresh-token-grant */
+    SELECT family.grant_id
+    FROM exomem_oauth_refresh_tokens AS token
+    JOIN exomem_oauth_token_families AS family ON family.id = token.family_id
+    WHERE token.refresh_digest = ${refreshDigest}
+  `;
+  return (rows[0] as { grant_id: string } | undefined)?.grant_id ?? null;
+}
+
 /** Whether `clientId` names a client that holds its registration: a row that is not retired. */
 export async function oauthClientIsRegistered(clientId: string): Promise<boolean> {
   const { rows } = await executeExomemSql`
@@ -659,10 +675,15 @@ export async function attachExistingOwnerAuthorizationAtomic(input: {
 const DEFAULT_LAPSED_CONNECTOR_GRACE_HOURS = 336;
 /** Default for `EXOMEM_OAUTH_IDLE_CLIENT_GRACE_HOURS`: 24 hours. */
 const DEFAULT_IDLE_CLIENT_GRACE_HOURS = 24;
+/** Default for `EXOMEM_OAUTH_UNUSED_GENERIC_CLIENT_GRACE_HOURS`: 1 hour. */
+const DEFAULT_UNUSED_GENERIC_CLIENT_GRACE_HOURS = 1;
 
 // Each sweep retires at most this many clients per partition. It runs every
-// minute and a partition holds at most its bound of unretired clients.
-const RETIREMENTS_PER_PARTITION_PER_SWEEP = 100;
+// minute, so it retires 60,000 an hour. One network address registers at most 3,000 an hour
+// (`oauthClientRegisterIp`), so the sweep keeps pace with about 20 network addresses at their full limit,
+// and the partition bound of 500,000 takes about 167 network addresses sustained to fill within the
+// one-hour grace of a client that no one used.
+const RETIREMENTS_PER_PARTITION_PER_SWEEP = 1_000;
 
 export type OAuthClientRetirementGrace = {
   /**
@@ -672,9 +693,16 @@ export type OAuthClientRetirementGrace = {
   lapsedConnectorHours: number;
   /**
    * Hours a client must have held nothing before it retires: a generic client
-   * with no live authority, or a CIMD connector that never held a grant.
+   * with no live authority and a grant's activity, or a CIMD connector that
+   * never held a grant.
    */
   idleHours: number;
+  /**
+   * Hours a generic client that no grant ever named must have existed before it retires. A person
+   * who registers and starts connecting is mid-authorization well inside this hour: the liveness
+   * view also keeps any client with an unconsumed transaction.
+   */
+  unusedGenericHours: number;
 };
 
 function graceHours(env: EnvironmentSource, name: string, fallback: number): number {
@@ -699,14 +727,23 @@ function loadOAuthClientRetirementGrace(
       "EXOMEM_OAUTH_LAPSED_CONNECTOR_GRACE_HOURS",
       DEFAULT_LAPSED_CONNECTOR_GRACE_HOURS
     ),
-    // Keeps a registration whose person is still connecting (consent pending,
-    // account being admitted, reconnecting after a disconnect) for a day. Too
-    // short strands a returning generic app until it registers again; too long
-    // lets a registration flood keep its partition full that long.
+    // Keeps a registration that held a grant, whose person is reconnecting after
+    // a disconnect, for a day. Too short strands a returning generic app until it
+    // registers again; too long lets a registration flood keep its partition full
+    // that long. A registration that never held a grant has the unused grace below.
     idleHours: graceHours(
       env,
       "EXOMEM_OAUTH_IDLE_CLIENT_GRACE_HOURS",
       DEFAULT_IDLE_CLIENT_GRACE_HOURS
+    ),
+    // A registration that never became a grant is a flood's footprint or an abandoned install, and
+    // it holds a slot of the 500,000 bound. An hour is far beyond one authorization (a transaction
+    // lives minutes); a person who returns later registers again, as an MCP client does on
+    // `invalid_client`.
+    unusedGenericHours: graceHours(
+      env,
+      "EXOMEM_OAUTH_UNUSED_GENERIC_CLIENT_GRACE_HOURS",
+      DEFAULT_UNUSED_GENERIC_CLIENT_GRACE_HOURS
     ),
   };
 }
@@ -940,8 +977,12 @@ export async function pruneExpiredOAuthState(
     `;
     // A generic client that holds no live authority and has held none within
     // the grace: registered before it, with no grant created, renewed or revoked
-    // since. Disabled in the same write. Registration never names an existing
+    // since. A client that no grant ever named retires after the shorter unused
+    // grace: the grant test below keeps any client with grant activity for the
+    // idle grace from that activity, so only the registration age is left to read.
+    // Disabled in the same write. Registration never names an existing
     // id, so nothing revives it.
+    const earliestRetirementHours = Math.min(grace.idleHours, grace.unusedGenericHours);
     const retiredGeneric = await tx`
       /* exomem:retire-idle-generic-clients */
       UPDATE exomem_oauth_clients AS client
@@ -951,7 +992,7 @@ export async function pruneExpiredOAuthState(
         FROM exomem_oauth_clients AS candidate
         WHERE candidate.admission_mode = 'generic'
           AND candidate.retired_at IS NULL
-          AND candidate.created_at <= now() - make_interval(hours => ${grace.idleHours})
+          AND candidate.created_at <= now() - make_interval(hours => ${earliestRetirementHours})
           AND NOT EXISTS (
             SELECT 1 FROM exomem_oauth_grants AS oauth_grant
             WHERE oauth_grant.client_id = candidate.id
