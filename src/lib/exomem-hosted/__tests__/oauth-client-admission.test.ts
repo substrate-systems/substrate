@@ -396,8 +396,14 @@ describe("generic MCP client registration", () => {
       ["empty fragment", { redirect_uris: ["https://agent.example.test/callback#"] }],
       ["non-canonical spelling", { redirect_uris: ["https://AGENT.example.test/callback"] }],
       ["over-long", { redirect_uris: [`https://agent.example.test/${"a".repeat(1024)}`] }],
-      ["private-use scheme", { redirect_uris: ["agent.example://oauth/callback"] }],
+      ["private-use scheme with credentials", { redirect_uris: ["agent://user:pass@oauth/cb"] }],
+      ["private-use scheme with a fragment", { redirect_uris: ["agent://oauth/callback#code"] }],
       ["no redirect", { redirect_uris: [] }],
+      // A repeated entry is still refused after the dropping, as before it.
+      [
+        "repeated private-use redirect",
+        { redirect_uris: ["agent://oauth/cb", "agent://oauth/cb"] },
+      ],
       [
         "repeated redirect",
         { redirect_uris: ["https://a.example.test/cb", "https://a.example.test/cb"] },
@@ -418,6 +424,60 @@ describe("generic MCP client registration", () => {
       );
     }
     assert.equal(validateGenericClientRegistration([valid]), null);
+  });
+
+  it("registers a private-use scheme redirect, and refuses a scheme that runs or reads content", () => {
+    for (const redirect of [
+      "cursor://anysphere.cursor-mcp/oauth/callback",
+      "com.example.agent:/oauth2redirect",
+    ]) {
+      assert.deepEqual(validateGenericClientRegistration({ ...valid, redirect_uris: [redirect] }), {
+        redirectUris: [redirect],
+        clientName: "Local agent",
+      });
+    }
+    for (const redirect of [
+      "javascript://example.test/%0Aalert(1)",
+      "data://text/html,x",
+      "file:///etc/passwd",
+      "blob://example.test/id",
+      "about://blank",
+      "vbscript://example.test/x",
+      "ftp://agent.example.test/cb",
+      "wss://agent.example.test/cb",
+      // Opaque forms open a script, mail or phone action rather than an app.
+      "javascript:alert(1)",
+      "data:text/html,x",
+      "mailto:someone@example.test",
+      "tel:+15555550100",
+      // A single letter is a Windows drive letter.
+      "c:/Windows/system32",
+    ]) {
+      assert.equal(
+        validateGenericClientRegistration({ ...valid, redirect_uris: [redirect] }),
+        null,
+        `${redirect} must be refused`
+      );
+    }
+  });
+
+  it("registers the admissible subset of a redirect list that mixes in entries nobody can deliver to", () => {
+    // Cursor's registration can name a callback it cannot deliver to next to its loopback one.
+    assert.deepEqual(
+      validateGenericClientRegistration({
+        ...valid,
+        redirect_uris: ["not a uri", "http://localhost:8787/callback", 42, "javascript:alert(1)"],
+      })?.redirectUris,
+      ["http://localhost:8787/callback"]
+    );
+    // Junk beside nothing admissible leaves nothing to register.
+    assert.equal(
+      validateGenericClientRegistration({
+        ...valid,
+        redirect_uris: ["not a uri", "javascript:alert(1)", "http://agent.example.test/cb"],
+      }),
+      null
+    );
   });
 
   it("shows a declared client name as plain text, and stores none for a name nobody can read", () => {
@@ -486,6 +546,11 @@ describe("documented assistant redirects", () => {
       "https://www.cursor.com/agents/mcp/oauth/callback",
     ];
     assert.deepEqual(register(redirects)?.redirectUris, redirects);
+  });
+
+  it("registers Cursor's custom-scheme callback", () => {
+    const redirect = "cursor://anysphere.cursor-mcp/oauth/callback";
+    assert.deepEqual(register([redirect])?.redirectUris, [redirect]);
   });
 
   it("registers a Gemini project's redirect on the Google redirect host", () => {

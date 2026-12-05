@@ -22,11 +22,16 @@ export type OAuthClientIdentity = {
   redirectUris: string[];
 };
 
-/** The host an authorization code sent to `redirectUri` reaches. */
+/**
+ * The host an authorization code sent to `redirectUri` reaches. A private-use scheme redirect
+ * with no host, such as `com.example.app:/callback`, reaches the app that owns the scheme, so the
+ * scheme names it.
+ */
 export function redirectHost(redirectUri: string): string {
   // Registration accepts only redirects that parse as URLs, so this cannot throw
   // for a stored client; a row that broke that invariant fails the read.
-  return new URL(redirectUri).hostname;
+  const url = new URL(redirectUri);
+  return url.hostname || url.protocol.slice(0, -1);
 }
 
 /**

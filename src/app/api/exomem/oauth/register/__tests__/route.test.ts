@@ -13,6 +13,7 @@ let registered: {
   issuedAt: Date;
 } | null;
 let registerCalls = 0;
+let lastRegistration: { redirectUris: string[] } | null = null;
 
 before(() => {
   mock.module("@/lib/exomem-hosted/rate-limit", {
@@ -29,9 +30,11 @@ before(() => {
   mock.module("@/lib/exomem-hosted/oauth-store", {
     namedExports: {
       genericClientLaneEnabled: async () => laneEnabled,
-      registerGenericMcpClient: async () => {
+      registerGenericMcpClient: async (registration: { redirectUris: string[] }) => {
         registerCalls += 1;
-        return registered;
+        lastRegistration = registration;
+        // The store keeps what it is given, as the real one does.
+        return registered && { ...registered, redirectUris: registration.redirectUris };
       },
     },
   });
@@ -44,6 +47,7 @@ beforeEach(() => {
   laneEnabled = true;
   resetSeconds = 337;
   registerCalls = 0;
+  lastRegistration = null;
   registered = {
     clientId: "client-1",
     clientName: "An assistant",
@@ -116,6 +120,21 @@ describe("POST /api/exomem/oauth/register", () => {
     assert.equal(full.status, 404);
     assert.equal(full.headers.get("retry-after"), null);
     assert.equal(await full.text(), "");
+  });
+
+  // RFC 7591 section 3.2.1: the answer states the redirects the server registered, so a client that
+  // sent an entry it cannot use next to a usable one learns which one stands.
+  it("registers the admissible redirects of a mixed list and answers with exactly those", async () => {
+    const response = await register({
+      ...registration,
+      redirect_uris: ["not a uri", "cursor://anysphere.cursor-mcp/oauth/callback", "javascript:1"],
+    });
+    assert.equal(response.status, 201);
+    const body = (await response.json()) as { redirect_uris?: string[] };
+    assert.deepEqual(lastRegistration?.redirectUris, [
+      "cursor://anysphere.cursor-mcp/oauth/callback",
+    ]);
+    assert.deepEqual(body.redirect_uris, ["cursor://anysphere.cursor-mcp/oauth/callback"]);
   });
 
   it("registers a client within the limit", async () => {

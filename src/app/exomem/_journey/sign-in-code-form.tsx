@@ -4,23 +4,18 @@ import { useState, type FormEvent } from "react";
 import { Button } from "@/components/exomem/Button";
 import { TextField } from "@/components/exomem/TextField";
 import { normalizeSignInCode } from "@/lib/exomem/access-limits";
+import { isFollowableAppRedirect } from "@/lib/exomem/oauth-redirect";
 import { currentExomemTheme, currentExomemThemeChoice } from "@/lib/exomem/theme";
 import { codeCopy, failureCopy } from "./copy";
 import styles from "./journey.module.css";
 
 /**
- * A page never leaves the site on a response alone. It follows a path on this site, or the https or
- * loopback http URL of the app's own redirect, which the server admits only for the app
- * request this window started and builds from the registered URL.
+ * A page never leaves the site on a response alone. It follows a path on this site, or the app's
+ * own redirect: https, http on loopback only, or a private-use scheme. The server admits it only for
+ * the app request this window started and builds it from the registered URL.
  */
 function followable(destination: string): boolean {
-  if (destination.startsWith("/exomem/")) return true;
-  try {
-    const { protocol } = new URL(destination);
-    return protocol === "https:" || protocol === "http:";
-  } catch {
-    return false;
-  }
+  return destination.startsWith("/exomem/") || isFollowableAppRedirect(destination);
 }
 
 /**

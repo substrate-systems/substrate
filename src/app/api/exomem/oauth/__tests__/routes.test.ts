@@ -981,6 +981,40 @@ describe("Exomem OAuth routes", () => {
     });
   });
 
+  // RFC 8252 section 7.1: an app that registers its own scheme gets the same exact match, and its
+  // answer travels to that scheme the way an http answer travels to its host.
+  describe("private-use scheme redirect_uri", () => {
+    const APP_REDIRECT = "cursor://anysphere.cursor-mcp/oauth/callback";
+
+    it("binds the exact registered redirect and sends an error back to the app's scheme", async () => {
+      const { GET } = await import("../authorize/route");
+      approvedRedirectUris = [APP_REDIRECT];
+      const accepted = await GET(authorizeRequest("app-state", { redirect_uri: APP_REDIRECT }));
+      assert.equal(accepted.status, 303);
+      const stored = continuations.get(
+        digestKey(digestSecret(cookie(accepted, "exomem_oauth_tx")))
+      );
+      assert.equal(stored?.redirectUri, APP_REDIRECT);
+
+      const refused = await GET(
+        authorizeRequest("app-state", {
+          redirect_uri: APP_REDIRECT,
+          code_challenge_method: "plain",
+        })
+      );
+      assert.equal(refused.status, 303);
+      const callback = new URL(refused.headers.get("location")!);
+      assert.equal(`${callback.protocol}//${callback.host}${callback.pathname}`, APP_REDIRECT);
+      assert.equal(callback.searchParams.get("error"), "invalid_request");
+
+      const elsewhere = await GET(
+        authorizeRequest("app-state", { redirect_uri: "cursor://anysphere.cursor-mcp/other" })
+      );
+      assert.equal(elsewhere.status, 400);
+      assert.equal(elsewhere.headers.get("location"), null);
+    });
+  });
+
   // Design D2: /authorize resolves the client through
   // resolveApprovedCloudOAuthClient and binds the Cloud resource.
   it("authorizes through the Cloud OAuth client resolver and binds the Cloud resource", async () => {
