@@ -14,6 +14,7 @@ import {
   attachExistingOwnerAuthorizationAtomic,
   createAuthorizationTransaction,
   findLiveRefreshTokenFamilyId,
+  genericPartitionUnderPressure,
   findPendingOAuthAuthorization,
   GENERIC_PARTITION_FREE_SLOTS,
   issueOAuthTokensFromCodeAtomic,
@@ -2750,6 +2751,39 @@ describe("OAuth admission PostgreSQL integration", { skip: !databaseUrl, concurr
       );
       return Number(rows[0]!.count);
     }
+
+    // Registration takes its /48 limit only while a flood can threaten a slot, so the read has to
+    // follow the counter's own bound and used columns, at the headroom exactly, and keep the limit
+    // when the partition is uncounted.
+    it("reads pressure from the counter: below the headroom, or uncounted, but not at it", async () => {
+      const { generic } = await readOAuthClientHeadroom();
+      try {
+        await leaveFree(GENERIC_PARTITION_FREE_SLOTS + 1);
+        assert.equal(
+          await genericPartitionUnderPressure(),
+          false,
+          "more room than the sweep keeps"
+        );
+        await leaveFree(GENERIC_PARTITION_FREE_SLOTS);
+        assert.equal(
+          await genericPartitionUnderPressure(),
+          false,
+          "exactly the room the sweep keeps"
+        );
+        await leaveFree(GENERIC_PARTITION_FREE_SLOTS - 1);
+        assert.equal(await genericPartitionUnderPressure(), true, "one slot below it");
+        await restoreBound(generic.bound);
+        await pool!.query(
+          "UPDATE exomem_oauth_client_partition_bounds SET used = NULL WHERE client_partition = 'generic'"
+        );
+        assert.equal(await genericPartitionUnderPressure(), true, "an uncounted partition");
+      } finally {
+        await pool!.query(
+          "UPDATE exomem_oauth_client_partition_bounds SET bound = $1, used = $2 WHERE client_partition = 'generic'",
+          [generic.bound, generic.used]
+        );
+      }
+    });
 
     it("retires the oldest unused clients first, only down to the free slots it keeps, and counts them", async () => {
       await setGenericLane(true);

@@ -697,16 +697,17 @@ const DEFAULT_IDLE_CLIENT_GRACE_HOURS = 24;
 const RETIREMENTS_PER_PARTITION_PER_SWEEP = 1_000;
 
 // The free slots that the sweep keeps in the generic partition, which is also the most it retires
-// in one run (`retireUnusedGenericClients`). One IPv4 address registers at most 50 a minute
-// (`oauthClientRegisterIp`: 500 in 10 minutes). One IPv6 /48 registers at most 500 a minute
-// (`oauthClientRegisterIpv6Prefix`: 5,000 in 10 minutes), however many /64s it spans. So 15,000 a
-// minute takes more than 30 /48 networks registering at once, or more than 300 IPv4 addresses.
-// Below that the sweep leaves 15,000 slots free at the end of every minute once a flood's first
-// clients pass the floor below. A flood of that size outruns the sweep, and every registration
-// then gets 429 until it stops or its clients pass the floor. So does one that registers more
-// than the partition's free slots inside the first hour, before any of its clients can retire:
-// about 17 /48 networks at their 30,000 an hour, or about 167 IPv4 addresses at their 3,000, fill
-// an empty 500,000.
+// in one run (`retireUnusedGenericClients`). Each minute the sweep restores up to this many free
+// slots, once a flood's first clients pass the floor below, and people share whatever the flood
+// leaves before the next sweep: a flood of 14,500 a minute leaves about 500. One IPv4 address
+// registers at most 50 a minute (`oauthClientRegisterIp`: 500 in 10 minutes). While fewer than
+// this many slots are free (`genericPartitionUnderPressure`), one IPv6 /48 registers at most 500 a
+// minute (`oauthClientRegisterIpv6Prefix`: 5,000 in 10 minutes), however many /64s it spans. So
+// 15,000 a minute takes more than 30 /48 networks registering at once, or more than 300 IPv4
+// addresses, and such a flood outruns the sweep: every registration then gets 429 until it stops or
+// its clients pass the floor. So does one that registers more than the partition's free slots
+// inside the first hour, before any of its clients can retire: about 17 /48 networks at their
+// 30,000 an hour, or about 167 IPv4 addresses at their 3,000, fill an empty 500,000.
 export const GENERIC_PARTITION_FREE_SLOTS = 15_000;
 
 // The sweep never retires a client for its slot unless it has been untouched this long. It covers a
@@ -905,17 +906,39 @@ async function recountDueClientPartitions(): Promise<Record<string, number | nul
   return recounted;
 }
 
-/** How many slots the generic partition lacks of `GENERIC_PARTITION_FREE_SLOTS`, or 0 when none. */
-async function genericPartitionShortfall(sql: ExomemSql): Promise<number> {
+/**
+ * The free slots of the generic partition by its maintained counter, or null while it is uncounted
+ * (`used` NULL until the hourly recount counts it). A plain read: it takes no lock, so it never
+ * waits for a sweep that has retired clients and not yet committed.
+ */
+async function genericPartitionFreeSlots(sql: ExomemSql): Promise<number | null> {
   const { rows } = await sql`
     /* exomem:read-generic-partition-room */
     SELECT bound - used AS free
     FROM exomem_oauth_client_partition_bounds
     WHERE client_partition = 'generic' AND used IS NOT NULL
   `;
-  // An uncounted partition (`used` NULL) retires nothing; the hourly recount counts it.
-  if (!rows[0]) return 0;
-  return Math.max(0, GENERIC_PARTITION_FREE_SLOTS - Number(rows[0].free));
+  return rows[0] ? Number(rows[0].free) : null;
+}
+
+/** How many slots the generic partition lacks of `GENERIC_PARTITION_FREE_SLOTS`, or 0 when none. */
+async function genericPartitionShortfall(sql: ExomemSql): Promise<number> {
+  const free = await genericPartitionFreeSlots(sql);
+  // An uncounted partition retires nothing; the hourly recount counts it.
+  return free === null ? 0 : Math.max(0, GENERIC_PARTITION_FREE_SLOTS - free);
+}
+
+/**
+ * Whether the generic partition has fewer than `GENERIC_PARTITION_FREE_SLOTS` free slots, the only
+ * time that a flood of registrations can push anyone out. An uncounted partition counts as under
+ * pressure: with no count the route keeps the limit that bounds a flood, whose wrong firing costs
+ * a wait and not a refusal of a slot. One unlocked single-row read.
+ */
+export async function genericPartitionUnderPressure(
+  sql: ExomemSql = executeExomemSql
+): Promise<boolean> {
+  const free = await genericPartitionFreeSlots(sql);
+  return free === null || free < GENERIC_PARTITION_FREE_SLOTS;
 }
 
 /**

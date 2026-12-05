@@ -8,6 +8,7 @@ import {
 } from "@/lib/exomem-hosted/oauth-http";
 import {
   genericClientLaneEnabled,
+  genericPartitionUnderPressure,
   registerGenericMcpClient,
 } from "@/lib/exomem-hosted/oauth-store";
 import {
@@ -71,6 +72,17 @@ function rateLimited(rule: ExomemRateLimitRule, networkKey: string): Promise<Nex
   );
 }
 
+/**
+ * Whether the /48 key applies to this request. Unrelated customers share a /48 (a cloud carves
+ * /64s or /56s out of one), so the key lets a neighbour spend what an assistant on the same /48
+ * needs; it applies only while the generic partition has fewer free slots than the sweep keeps,
+ * the one time that a flood threatens anyone's slot. A partition whose room cannot be read keeps
+ * the key: a wait is cheaper than a flood that nothing bounds.
+ */
+function prefixKeyApplies(): Promise<boolean> {
+  return genericPartitionUnderPressure().catch(() => true);
+}
+
 /** RFC 7591 dynamic client registration for generic MCP clients. */
 export async function POST(request: Request): Promise<NextResponse> {
   try {
@@ -84,6 +96,7 @@ export async function POST(request: Request): Promise<NextResponse> {
     const prefixKey = clientNetworkPrefixKey(address);
     if (
       prefixKey !== null &&
+      (await prefixKeyApplies()) &&
       !(await takeExomemRateLimit(EXOMEM_RATE_LIMITS.oauthClientRegisterIpv6Prefix, prefixKey))
     ) {
       return await rateLimited(EXOMEM_RATE_LIMITS.oauthClientRegisterIpv6Prefix, prefixKey);

@@ -122,15 +122,20 @@ export const EXOMEM_RATE_LIMITS = {
     limit: 500,
     windowSeconds: 10 * 60,
   },
-  // The same registration, keyed by the /48 of an IPv6 address, taken after the /64 key (never for
-  // IPv4). A /48 holds 65,536 /64s, so under the /64 key alone one holder of a /48 could register
-  // 32.8 million in 10 minutes (65,536 x 500) and fill the generic partition by itself. 5,000 in
-  // 10 minutes is 30,000 an hour and 720,000 a day, ten /64 keys at their full rate; it cuts a /48
-  // holder's rate about 6,500-fold (not the 2^16 that the count of /64s suggests, because the
-  // /64 key already allows 500 each), and is still 72 times the load target in one day, so an
-  // assistant that registers for every user from one /48 does not meet it. One /48 can no longer
-  // fill the partition (500,000, migration 0107) or outrun the sweep; it takes about 17 /48s
-  // registering at once to fill it inside an hour, as it takes about 167 IPv4 addresses.
+  // The same registration, keyed by the /48 of an IPv6 address, taken after the /64 key and only
+  // while the generic partition has fewer free slots than the sweep keeps (never for IPv4). A /48
+  // holds 65,536 /64s, so under the /64 key alone one holder of a /48 could register 32.8 million
+  // in 10 minutes (65,536 x 500) and fill the generic partition by itself. 5,000 in 10 minutes is
+  // 30,000 an hour and 720,000 a day, ten /64 keys at their full rate; it cuts a /48 holder's rate
+  // about 6,500-fold (not the 2^16 that the count of /64s suggests, because the /64 key already
+  // allows 500 each), and is still 72 times the load target in one day, so an assistant that
+  // registers for every user from one /48 does not meet it. The key is conditional because
+  // unrelated customers share a /48, so a neighbour can spend it: while the partition has room,
+  // nobody's slot is threatened and the /64 key alone applies. Under pressure a /48 neighbour can
+  // still spend the shared budget; that is the price of bounding a flood. While the partition has
+  // room one /48 can drain the free slots above the sweep's headroom through many /64s; below it, one
+  // /48 registers 500 a minute against a headroom whose clients retire only an hour after they
+  // registered, which empties 15,000 free slots in 30 minutes.
   oauthClientRegisterIpv6Prefix: {
     scope: "exomem:oauth-client-register:ipv6-48",
     limit: 5_000,

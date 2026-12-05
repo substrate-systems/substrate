@@ -17,6 +17,8 @@ let registered: {
   issuedAt: Date;
 } | null;
 let registerCalls = 0;
+let underPressure: boolean | Error = true;
+let pressureReads = 0;
 let lastRegistration: { redirectUris: string[] } | null = null;
 
 before(() => {
@@ -40,6 +42,11 @@ before(() => {
   mock.module("@/lib/exomem-hosted/oauth-store", {
     namedExports: {
       genericClientLaneEnabled: async () => laneEnabled,
+      genericPartitionUnderPressure: async () => {
+        pressureReads += 1;
+        if (underPressure instanceof Error) throw underPressure;
+        return underPressure;
+      },
       registerGenericMcpClient: async (registration: { redirectUris: string[] }) => {
         registerCalls += 1;
         lastRegistration = registration;
@@ -60,6 +67,8 @@ beforeEach(() => {
   laneEnabled = true;
   resetSeconds = 337;
   registerCalls = 0;
+  underPressure = true;
+  pressureReads = 0;
   lastRegistration = null;
   registered = {
     clientId: "client-1",
@@ -105,8 +114,9 @@ describe("POST /api/exomem/oauth/register", () => {
   });
 
   // One holder of a /48 owns 65,536 /64 keys, so the /64 key alone does not bound what it writes.
-  it("limits an IPv6 caller by its /48 as well, and answers with the /48's own wait", async () => {
+  it("limits an IPv6 caller by its /48 as well under pressure, with the /48's own wait", async () => {
     callerAddress = "2001:db8:1:2::9";
+    underPressure = true;
     prefixWithinLimit = false;
     const response = await register();
     assert.equal(response.status, 429);
@@ -129,6 +139,29 @@ describe("POST /api/exomem/oauth/register", () => {
     callerAddress = "198.51.100.7";
     assert.equal((await register()).status, 201);
     assert.deepEqual(takes, [{ scope: RULE.scope, key: "198.51.100.7" }]);
+    assert.equal(pressureReads, 0, "the partition is read only where the /48 key could apply");
+  });
+
+  // Unrelated customers share a /48, so a neighbour that spent the budget must not make an
+  // assistant on the same /48 wait while the partition has room and nobody's slot is at risk.
+  it("leaves the /48 key out while the partition has room", async () => {
+    callerAddress = "2001:db8:1:2::9";
+    underPressure = false;
+    prefixWithinLimit = false;
+    const response = await register();
+    assert.equal(response.status, 201);
+    assert.deepEqual(takes, [{ scope: RULE.scope, key: "2001:db8:1:2::/64" }]);
+    assert.equal(registerCalls, 1);
+  });
+
+  it("keeps the /48 key when the partition's room cannot be read", async () => {
+    callerAddress = "2001:db8:1:2::9";
+    underPressure = new Error("database unavailable");
+    prefixWithinLimit = false;
+    const response = await register();
+    assert.equal(response.status, 429);
+    assert.equal(response.headers.get("retry-after"), "411");
+    assert.equal(registerCalls, 0);
   });
 
   it("falls back to the whole window when the wait cannot be read", async () => {

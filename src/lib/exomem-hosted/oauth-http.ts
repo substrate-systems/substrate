@@ -128,8 +128,11 @@ export function clientNetworkKey(address: string): string {
 
 /**
  * The coarser key that goes with `clientNetworkKey` for a limit on writes: an IPv6 address by its
- * /48, the smallest prefix that a provider commonly hands to one customer, which holds 65,536
- * /64 keys. Null for an address that has no such prefix (IPv4, IPv4-mapped, not an address).
+ * /48, which holds 65,536 /64 keys. A /48 is the largest allocation that is common for one
+ * customer; clouds also give separate customers /56 or /64 blocks inside a shared range, so
+ * unrelated customers can share a /48 key. The register route therefore takes it only while the
+ * generic partition has fewer free slots than the sweep keeps. Null for an address that has no
+ * such prefix (IPv4, IPv4-mapped, not an address).
  */
 export function clientNetworkPrefixKey(address: string): string | null {
   const pieces = ipv6Pieces(address);
