@@ -648,6 +648,38 @@ describe("POST /api/exomem/oauth/token", () => {
     );
   });
 
+  // A guesser behind the same network address as an assistant's servers spends the count. The
+  // users whose credentials are right must still be served, or one guesser locks all of them out.
+  it("serves a valid credential from a network address that has spent its failure count", async () => {
+    const exchangeCode = () =>
+      withControlPlaneKey(() =>
+        capture(
+          post({
+            grant_type: "authorization_code",
+            code: CODE,
+            client_id: "client-1",
+            redirect_uri: "https://client.example/callback",
+            code_verifier: VERIFIER,
+            resource: RESOURCE,
+          })
+        )
+      );
+    exchangeResult = null;
+    for (let attempt = 0; attempt <= FAILURE_LIMIT; attempt += 1) await exchangeCode();
+    assert.equal((await exchangeCode()).response.status, 429, "the count is spent");
+
+    exchangeResult = { scopes: ["exomem.read", "exomem.write"], refreshInserted: true };
+    assert.equal((await exchangeCode()).response.status, 200, "a valid code exchange is served");
+    rotateResult = {
+      grantId: "grant-1",
+      familyId: "family-1",
+      clientId: "client-1",
+      resource: RESOURCE,
+      scopes: ["exomem.read", "exomem.write"],
+    };
+    assert.equal((await refreshBy(REFRESH)).response.status, 200, "a valid refresh is served");
+  });
+
   it("keys the failure count on an IPv6 address's /64", async () => {
     for (let attempt = 0; attempt < FAILURE_LIMIT; attempt += 1) {
       callerAddress = `2001:db8:1:2:${attempt}::1`;

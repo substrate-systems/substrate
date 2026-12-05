@@ -16,6 +16,7 @@ import {
   markMagicLinkDeliverySent,
   pruneStaleRateLimitBuckets,
   rateLimitHasRoom,
+  rateLimitResetSeconds,
   recordExomemCheckoutTransaction,
   redeemMagicAccessTokenAtomic,
   releaseMagicLinkDelivery,
@@ -199,6 +200,42 @@ describe("real PostgreSQL hosted contracts", { skip: !DATABASE_URL }, () => {
     );
     assert.equal(await rateLimitHasRoom(bucket), true, "a lapsed window has room again");
     assert.equal(await takeRateLimit(bucket), true);
+  });
+
+  // A refused registration tells the assistant how long to wait. A wrong wait either sends it back
+  // while the window is still spent or leaves it idle after the window has ended.
+  it("reads the seconds a bucket's window has left, within one and the window", async () => {
+    const bucket = {
+      scope: "exomem:postgres-integration-reset",
+      keyDigest: "d".repeat(64),
+      limit: 1,
+      windowSeconds: 600,
+    };
+    assert.equal(await rateLimitResetSeconds(bucket), 1, "a missing bucket has no wait left");
+    await takeRateLimit(bucket);
+    const fresh = await rateLimitResetSeconds(bucket);
+    assert.ok(
+      fresh >= 599 && fresh <= 600,
+      `a fresh window has about all of it left, got ${fresh}`
+    );
+    await pool.query(
+      "UPDATE exomem_rate_limit_buckets SET window_started_at = now() - interval '590 seconds' WHERE scope = $1",
+      [bucket.scope]
+    );
+    const late = await rateLimitResetSeconds(bucket);
+    assert.ok(
+      late >= 9 && late <= 10,
+      `a window that began 590 seconds ago has about 10 left, got ${late}`
+    );
+    await pool.query(
+      "UPDATE exomem_rate_limit_buckets SET window_started_at = now() - interval '700 seconds' WHERE scope = $1",
+      [bucket.scope]
+    );
+    assert.equal(
+      await rateLimitResetSeconds(bucket),
+      1,
+      "a lapsed window waits one second at most"
+    );
   });
 
   it("prunes only stale limiter buckets in bounded batches", async () => {

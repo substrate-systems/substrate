@@ -2,7 +2,7 @@
 
 ### Requirement: OAuth and gateway limits count failures, not the successes of many users
 
-A limit that the users of one assistant share, such as a client ID or its servers' network address, SHALL NOT refuse a call that succeeds. The token endpoint and the gateway SHALL count a call against the per-network-address limit only when its credential is refused or missing. A refresh token SHALL also draw on a limit per grant. No limit SHALL key on a client ID. Each limit value SHALL live in one module with a one-line arithmetic comment.
+A limit that the users of one assistant share, such as a client ID or its servers' network address, SHALL NOT refuse a call that succeeds. The token endpoint and the gateway SHALL check the credential first and count only a refused or missing one against the network address; a valid credential SHALL be served whatever the count. A refresh token SHALL also draw on a limit per grant. No limit SHALL key on a client ID. Each limit value SHALL live in one commented module.
 
 #### Scenario: One assistant's users connect at launch
 
@@ -19,7 +19,12 @@ A limit that the users of one assistant share, such as a client ID or its server
 #### Scenario: A network address presents wrong credentials
 
 - **WHEN** one network address presents more than 120 refused token requests in a minute, or 120 failed or missing bearers in a minute
-- **THEN** the endpoint refuses further calls from it until the minute ends
+- **THEN** a further refused call from it gets a 429 in place of its refusal until the minute ends
+
+#### Scenario: A valid credential from a network address that has spent its count
+
+- **WHEN** a network address has spent its failure count and a call from it carries a valid credential
+- **THEN** the token endpoint and the gateway serve the call
 
 #### Scenario: A client loops on one grant
 
@@ -30,7 +35,27 @@ A limit that the users of one assistant share, such as a client ID or its server
 #### Scenario: A flood of registrations
 
 - **WHEN** dynamic registrations from one network address pass 500 in ten minutes, or the generic partition is full
-- **THEN** the system refuses them with the one indistinguishable refusal
+- **THEN** the system refuses them, a registration past the limit as the next requirement says and a full partition with the one indistinguishable refusal
+
+### Requirement: A registration refused by the network address's limit names its wait
+
+A registration refused by its network address's limit while the generic lane is enabled SHALL answer 429 with a `Retry-After` header of the seconds until the limit's window ends, and an empty body. This is the one exception to the single indistinguishable refusal of dynamic registration: the metadata document already advertises the endpoint then. Every other refusal, and every refusal while the lane is disabled, SHALL stay the empty 404.
+
+#### Scenario: An assistant registers past the limit while the lane is enabled
+
+- **WHEN** a network address passes 500 registrations in ten minutes and the lane is enabled
+- **THEN** the next registration gets a 429 with `Retry-After` set to the seconds left in the window and an empty body
+- **AND** the assistant's retry after that wait registers
+
+#### Scenario: The same flood while the lane is disabled
+
+- **WHEN** a network address passes the limit while the lane is disabled
+- **THEN** the answer is the empty 404, which discloses nothing about the lane
+
+#### Scenario: Any other registration refusal
+
+- **WHEN** a registration is malformed, unsafe or meets a full generic partition
+- **THEN** the answer is the empty 404 with no `Retry-After`
 
 ### Requirement: A registration that no grant named retires after an hour
 

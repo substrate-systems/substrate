@@ -2166,7 +2166,9 @@ describe("OAuth admission PostgreSQL integration", { skip: !databaseUrl, concurr
 
   it("keeps the registration endpoint undiscoverable while disabled, and refuses every request alike", async () => {
     // A refusal that differed by cause would tell an anonymous caller whether the
-    // lane is on, how full it is, or which rule a probe tripped.
+    // lane is on, how full it is, or which rule a probe tripped. The one exception is the network
+    // address's limit while the lane is on, which names its wait and tells nothing the metadata
+    // document does not.
     const previousKey = process.env.EXOMEM_CONTROL_PLANE_KEY;
     const previousBaseUrl = process.env.EXOMEM_PUBLIC_BASE_URL;
     process.env.EXOMEM_CONTROL_PLANE_KEY = Buffer.alloc(32, 9).toString("base64url");
@@ -2207,6 +2209,13 @@ describe("OAuth admission PostgreSQL integration", { skip: !databaseUrl, concurr
       assert.equal(await registrationEndpoint(), undefined, "a disabled lane is not advertised");
       const disabled = await refusal(await post(valid, "disabled"));
       assert.equal(disabled.status, 404);
+      // The same flood while the lane is off still reads as a route that does not exist.
+      await Promise.all(
+        Array.from({ length: EXOMEM_RATE_LIMITS.oauthClientRegisterIp.limit }, () =>
+          post(valid, "disabled-flood")
+        )
+      );
+      assert.deepEqual(await refusal(await post(valid, "disabled-flood")), disabled);
 
       await setGenericLane(true);
       assert.equal(
@@ -2222,7 +2231,14 @@ describe("OAuth admission PostgreSQL integration", { skip: !databaseUrl, concurr
           post(unsafe, "flood")
         )
       );
-      assert.deepEqual(await refusal(await post(valid, "flood")), disabled, "rate limited");
+      const limited = await post(valid, "flood");
+      assert.equal(limited.status, 429, "rate limited, while the lane is enabled");
+      const wait = Number(limited.headers.get("retry-after"));
+      assert.ok(
+        wait >= 1 && wait <= EXOMEM_RATE_LIMITS.oauthClientRegisterIp.windowSeconds,
+        `the wait is the seconds left in the window, got ${wait}`
+      );
+      assert.equal(await limited.text(), "");
       assert.equal(await clients(), clientsBefore, "no refusal writes a client");
 
       // The MCP SDK's example client asks for a secret it can post. RFC 7591 lets

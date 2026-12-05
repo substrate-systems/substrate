@@ -255,20 +255,23 @@ function tokenResponse(input: {
 }
 
 /**
- * The network address is a failure meter: a refused call (400 or 401, the answers that a caller's
- * own credential, client or request earns) takes one count, and a call that succeeds takes none. A
- * 429 or 5xx is not the caller's refusal. An assistant's servers exchange for all its users from a
- * few network addresses, so counting every call would add every user to one count.
+ * The network address is a failure meter, read after the credential: a refused call (400 or 401,
+ * the answers that a caller's own credential, client or request earns) takes one count, and when
+ * that count is spent the caller gets the 429 in place of the refusal. A call that succeeds takes
+ * no count and is never refused by the meter, however many refusals the network address has
+ * spent. An assistant's servers exchange for all its users from a few network addresses, so a
+ * meter read before the credential would refuse every one of those users for one user's failures.
+ * A 429 or 5xx is not the caller's refusal.
  */
 export async function POST(request: Request): Promise<NextResponse> {
   const response = await exchange(request);
-  if (response.status === 400 || response.status === 401) {
-    // The refusal stands whether or not the count lands; a limiter error only loses one count.
-    await takeExomemRateLimit(EXOMEM_RATE_LIMITS.oauthTokenFailureIp, networkOf(request)).catch(
-      () => false
-    );
-  }
-  return response;
+  if (response.status !== 400 && response.status !== 401) return response;
+  // A limiter error only loses one count: the refusal stands.
+  const withinLimit = await takeExomemRateLimit(
+    EXOMEM_RATE_LIMITS.oauthTokenFailureIp,
+    networkOf(request)
+  ).catch(() => true);
+  return withinLimit ? response : rateLimited();
 }
 
 function networkOf(request: Request): string {
@@ -277,8 +280,6 @@ function networkOf(request: Request): string {
 
 async function exchange(request: Request): Promise<NextResponse> {
   try {
-    if (!(await exomemRateLimitHasRoom(EXOMEM_RATE_LIMITS.oauthTokenFailureIp, networkOf(request))))
-      return rateLimited();
     const form = await readOAuthForm(request, TOKEN_FIELDS, { ignoreUnrecognized: true });
     if (form.grant_type === "authorization_code") {
       const resource = resolveRequestedResource(form.resource);

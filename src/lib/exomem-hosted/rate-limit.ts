@@ -1,5 +1,5 @@
 import { createHmac } from "node:crypto";
-import { rateLimitHasRoom, takeRateLimit as takeRateLimitQuery } from "./db";
+import { rateLimitHasRoom, rateLimitResetSeconds, takeRateLimit as takeRateLimitQuery } from "./db";
 import { controlPlaneKeyFromEnv } from "./security";
 
 export type ExomemRateLimitRule = {
@@ -110,20 +110,23 @@ export const EXOMEM_RATE_LIMITS = {
     windowSeconds: 10 * 60,
   },
   // Generic client registration (RFC 7591) is the same class of unauthenticated
-  // write as CIMD auto-registration, without the outbound fetch, and a real
-  // client registers once per install. A web assistant may register from its own servers for each
-  // user, so one network address may be shared by all of them. 500 per 10 minutes is 3,000 an hour
-  // and 72,000 a day per network address, seven times the load target (10,000 tenants) arriving in one day.
-  // Filling the generic population bound (migration 0107, 500,000) takes about 167 network addresses
-  // sustained for the hour that an unused client lives before the sweep retires it.
+  // write as CIMD auto-registration, without the outbound fetch. A client registers once per
+  // install, but an assistant whose callback is server-side may register from its own servers for
+  // each user, so one network address may be shared by all of them. 500 per 10 minutes is 3,000 an
+  // hour and 72,000 a day per network address, seven times the load target (10,000 tenants)
+  // arriving in one day. The sweep retires 60,000 unused clients an hour, so above about 20 sustained
+  // network addresses the backlog grows by (3,000 x N - 60,000) an hour: 30 addresses fill the
+  // generic bound (migration 0107, 500,000) in about 17 hours and 50 in about 6. An IPv6 /48 holds
+  // 65,536 /64 keys, so this limit alone does not stop a determined flood; the partition bound does.
   oauthClientRegisterIp: {
     scope: "exomem:oauth-client-register:ip",
     limit: 500,
     windowSeconds: 10 * 60,
   },
   // Token calls that the server refused (invalid_grant, invalid_client, invalid_request), counted
-  // per network address. Read before the call and taken after a refusal, so a successful exchange
-  // takes no row and an assistant's servers, which exchange for all its users from a few
+  // per network address. The credential is checked first and a refusal takes one count; once the
+  // count is spent the refusal answers 429. A call that succeeds takes no row and is never refused
+  // by the count, so an assistant's servers, which exchange for all its users from a few
   // network addresses, never share one count. Load target (10,000 tenants): a tenth active refreshes once
   // an hour, 1,000 successes an hour, none counted. If one in a hundred of those is refused, that
   // is 10 an hour; 120 a minute holds a guesser to two credentials a second.
@@ -269,6 +272,18 @@ export async function exomemRateLimitHasRoom(
     scope: rule.scope,
     keyDigest: hashRateLimitKey(rule, value),
     limit: rule.limit,
+    windowSeconds: rule.windowSeconds,
+  });
+}
+
+// Seconds until the rule's window ends for this value: the Retry-After of a request it refused.
+export async function exomemRateLimitResetSeconds(
+  rule: ExomemRateLimitRule,
+  value: string
+): Promise<number> {
+  return rateLimitResetSeconds({
+    scope: rule.scope,
+    keyDigest: hashRateLimitKey(rule, value),
     windowSeconds: rule.windowSeconds,
   });
 }

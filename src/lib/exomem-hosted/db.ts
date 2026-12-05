@@ -1580,6 +1580,27 @@ export async function rateLimitHasRoom(input: {
   return Boolean((rows[0] as { has_room?: boolean } | undefined)?.has_room);
 }
 
+// Seconds until a bucket's window ends and it admits again, at least 1 and at most the window. A
+// missing bucket has no wait left. Read only for a request that the bucket refused.
+export async function rateLimitResetSeconds(input: {
+  scope: string;
+  keyDigest: string;
+  windowSeconds: number;
+}): Promise<number> {
+  const { rows } = await sql`
+    /* exomem:rate-limit-reset-seconds */
+    SELECT LEAST(
+      ${input.windowSeconds}::int,
+      GREATEST(1, CEIL(EXTRACT(EPOCH FROM (
+        window_started_at + (${input.windowSeconds} * interval '1 second') - now()
+      ))))
+    )::int AS seconds
+    FROM exomem_rate_limit_buckets
+    WHERE scope = ${input.scope} AND key_digest = ${input.keyDigest}
+  `;
+  return Number((rows[0] as { seconds?: number } | undefined)?.seconds ?? 1);
+}
+
 export async function pruneStaleRateLimitBuckets(
   retentionSeconds: number,
   limit = 1_000

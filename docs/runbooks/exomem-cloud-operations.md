@@ -457,14 +457,16 @@ The levels and recent activity show again.
 ### Limits that one assistant's users share
 
 An assistant's servers call from a few network addresses for all of its users,
-and one client ID serves all of them. A limit on either counts failures only, so
-a successful call takes nothing. Every value lives in
+and one client ID serves all of them. A limit on either counts failures only. The
+token endpoint and the gateway check the credential first, so a valid credential
+is served whatever the count and a successful call takes nothing. Every value lives in
 `src/lib/exomem-hosted/rate-limit.ts` with its arithmetic for the load target of
 10,000 tenants.
 
 | Rule                       | Counts                                                 | Limit                            |
 | -------------------------- | ------------------------------------------------------ | -------------------------------- |
 | `oauthAuthorizeIp`         | every `/authorize` request of one network address      | 60 in 10 minutes                 |
+| `oauthClientRegisterIp`    | every dynamic registration of one network address      | 500 in 10 minutes                |
 | `oauthTokenFailureIp`      | token requests refused with 400 or 401                 | 120 a minute per network address |
 | `oauthTokenGrant`          | refresh tokens presented for one grant, found in a row | 10 in 10 minutes                 |
 | `mcpFailureIp` (gateway)   | bearers that failed or were missing                    | 120 a minute per network address |
@@ -476,12 +478,14 @@ a successful call takes nothing. Every value lives in
 There is no limit on a client ID: it is public, so such a limit would let anyone
 lock every user of an assistant out. The authorize event
 (`oauth.authorize.refused` or `oauth.authorize.admitted`) names the reason, the
-client kind, and for an operator or CIMD client its platform or metadata host. A
-token answer of `429` for a person whose credentials are right means the
-network address has spent `oauthTokenFailureIp` on failures: look for a client
-that sends a wrong credential in a loop. The gateway image reads its limit from
-the same file, so a change to `mcpFailureIp` needs an image build and a Helm
-roll.
+client kind, and for an operator or CIMD client its platform or metadata host.
+A CIMD client that the generic lane admitted names a host that its registrant
+chose. A token answer of `429` to a refused call, in place of its `400` or
+`401`, means the network address has spent `oauthTokenFailureIp` on failures:
+look for a client that sends a wrong credential in a loop. A call with a valid
+credential from that network address is still served. The gateway image reads its
+limit from the same file, so a change to `mcpFailureIp` needs an image build
+and a Helm roll.
 
 ### Generic MCP clients
 
@@ -509,9 +513,11 @@ Registration has these bounds:
 - 500 registrations in 10 minutes per IPv4 address, or per IPv6 /64: 3,000 an
   hour and 72,000 a day, seven times the load target's 10,000 tenants arriving
   in one day. A web assistant may register from its own servers for each user,
-  so one network address may be shared by all of them. Filling the 500,000 bound
-  takes about 167 network addresses sustained for the hour that an unused client
-  lives.
+  so one network address may be shared by all of them. The sweep retires 60,000
+  an hour, so above about 20 sustained network addresses the backlog grows by
+  (3,000 x N - 60,000) an hour: 30 addresses fill the 500,000 bound in about 17
+  hours and 50 in about 6. An IPv6 /48 holds 65,536 /64 keys, so the bound is the
+  backstop, not this limit.
 - The generic partition's bound of unretired clients, 500,000 at launch,
   counted apart from operator and allowlisted-CIMD clients. Lane-admitted CIMD
   clients -- auto-registered rows with no platform -- count in the generic
@@ -519,7 +525,11 @@ Registration has these bounds:
   the slot of a client that has held nothing for its grace; see "Client slots
   and retirement". When the partition is full, every new registration is
   refused. Read it with `SELECT * FROM exomem_oauth_client_partitions();`.
-- Every refusal answers `404` with an empty body, whatever the cause. The log
+- A registration that the network address's limit refused answers `429` with a
+  `Retry-After` of the seconds left in the limit's window and an empty body, while
+  the lane is enabled. The metadata document advertises the endpoint then, so
+  this discloses nothing. Every other refusal answers `404` with an empty body,
+  whatever the cause, and so does that one while the lane is disabled. The log
   event `exomem_oauth_register_rejection` names the stage, never a request value.
 
 Deploy order: the web deploy applies the migration and the grants script; both

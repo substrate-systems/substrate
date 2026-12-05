@@ -10,9 +10,10 @@ Evermatter Cloud plans for 10,000 tenants (`openspec/project.md`). Three things 
 
 - A limit that the users of one assistant share counts failures only, and an unused registration no longer holds a slot for a day:
   - The per-client authorize ceiling (120 per 10 minutes) is removed, because a client ID is public and a ceiling on it lets anyone lock every user of an assistant out. The per-network-address authorize limit stays, and keys an IPv6 address by its /64.
-  - The token endpoint's per-network-address limit (30 a minute, every call) counts refused calls only, 120 a minute. A refresh token also draws on a limit per grant, 10 in 10 minutes, taken after its row is found.
+  - The token endpoint's per-network-address limit (30 a minute, every call) counts refused calls only, 120 a minute, and checks the credential first: a valid credential is served whatever the count, and a refused call gets a 429 in place of its refusal once the count is spent. A refresh token also draws on a limit per grant, 10 in 10 minutes, taken after its row is found.
   - Dynamic client registration rises from 5 to 500 per 10 minutes per network address. The generic client partition bound rises from 50,000 to 500,000 (migration 0107). A generic client that no grant ever named retires after 1 hour instead of 1 day, and the sweep retires up to 1,000 per partition per run instead of 100.
-  - The gateway's per-network-address limit counts failed or missing bearers only, at 120 a minute. A resolved bearer takes only the per-tenant identity limit, which is unchanged.
+  - A registration that the network address's limit refused answers 429 with `Retry-After` while the lane is enabled, so an assistant that registers a client for each user retries. Every other refusal stays the empty 404.
+  - The gateway's per-network-address limit counts failed or missing bearers only, at 120 a minute, checked after the bearer. A resolved bearer takes only the per-tenant identity limit, which is unchanged.
   - The limit on CIMD client auto-registration keeps its value and keys an IPv6 address by its /64.
 - A refused or admitted authorize request emits one content-free event that names the reason, the client kind and which of `resource`, `scope` and `offline_access` were present. For an operator-registered client it also names the platform, and for a CIMD client the metadata host. The client still sees the same answer.
 - The start email and the operator-invitation email that a start request sends carry a six-digit code. A person types it in the app's own window, and it does exactly what the link does in that browser:
@@ -29,11 +30,11 @@ Evermatter Cloud plans for 10,000 tenants (`openspec/project.md`). Three things 
 ### Modified Capabilities
 
 - `exomem-hosted-access`: a new person's start email and invitation email carry a code that finishes admission in the requesting window, under a bounded, uniform-refusal rule; both kinds of code share an hourly failure budget per network address.
-- `exomem-hosted-mcp-oauth`: limits that count failures, not the successes of many users; a generic client that no grant named retires after an hour; a refused authorize request names its reason in an operator event.
+- `exomem-hosted-mcp-oauth`: limits that count failures, not the successes of many users; a valid credential is served whatever a network address's failure count; a registration past the network address's limit names its wait while the lane is enabled; a generic client that no grant named retires after an hour; a refused authorize request names its reason in an operator event.
 
 ## Impact
 
-- `src/lib/exomem-hosted/rate-limit.ts` (every limit value), `src/app/api/exomem/oauth/{authorize,token,register}/route.ts`, `src/exomem-gateway/cloud-handler.ts`, `migrations/0107_exomem_raise_generic_client_bound.sql`
+- `src/lib/exomem-hosted/rate-limit.ts` (every limit value), `src/app/api/exomem/oauth/{authorize,token,register}/route.ts`, `src/lib/exomem-hosted/db.ts` (the seconds left in a window), `src/exomem-gateway/cloud-handler.ts`, `migrations/0107_exomem_raise_generic_client_bound.sql`
 - `src/lib/exomem-hosted/oauth-store.ts` (the sweep's unused-client grace and cap, the refresh token's grant lookup), `cloud-oauth.ts`
 - `src/lib/exomem-hosted/oauth.ts`, `oauth-continuity.ts`, `observability.ts` (the refusal reason and event)
 - `migrations/0108_exomem_invite_code_binding.sql`: two columns and a partial index on `exomem_invites`

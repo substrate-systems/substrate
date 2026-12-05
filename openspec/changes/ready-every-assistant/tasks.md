@@ -3,10 +3,11 @@
 - [x] 1.1 Drop the per-client authorize ceiling, key the authorize limit on the /64, raise the registration limit to 500 per 10 minutes; cite the load target in each comment
 - [x] 1.2 Raise the generic client partition bound to 500,000 (migration 0107)
 - [x] 1.3 Count only failed or missing bearers against the gateway's per-network-address limit, restored to 120 a minute, and prove the per-tenant identity limit still applies
-- [x] 1.4 Count only refused calls against the token endpoint's per-network-address limit, and limit refresh tokens per grant after the row is found
+- [x] 1.4 Check the credential first, count only refused calls against the token endpoint's per-network-address limit, answer 429 in place of a refusal once it is spent, serve a valid credential whatever the count, and limit refresh tokens per grant after the row is found
 - [x] 1.5 Retire a generic client that no grant named after one hour, and raise the sweep's cap to 1,000 per partition; prove a client that is connecting is never retired
 - [x] 1.6 Update the runbook's limits list and settings
-- [ ] 1.7 Build the gateway image and roll it through Helm (ships separately from the Vercel deploy)
+- [x] 1.7 Answer a registration that the network address's limit refused with 429 and `Retry-After` while the lane is enabled, and the empty 404 otherwise
+- [ ] 1.8 Build the gateway image and roll it through Helm (ships separately from the Vercel deploy)
 
 ## 2. A refused authorize request names its check
 

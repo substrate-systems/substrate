@@ -678,11 +678,12 @@ const DEFAULT_IDLE_CLIENT_GRACE_HOURS = 24;
 /** Default for `EXOMEM_OAUTH_UNUSED_GENERIC_CLIENT_GRACE_HOURS`: 1 hour. */
 const DEFAULT_UNUSED_GENERIC_CLIENT_GRACE_HOURS = 1;
 
-// Each sweep retires at most this many clients per partition. It runs every
-// minute, so it retires 60,000 an hour. One network address registers at most 3,000 an hour
-// (`oauthClientRegisterIp`), so the sweep keeps pace with about 20 network addresses at their full limit,
-// and the partition bound of 500,000 takes about 167 network addresses sustained to fill within the
-// one-hour grace of a client that no one used.
+// Each sweep retires at most this many clients per partition. It runs every minute, so it retires
+// 60,000 an hour. One network address registers at most 3,000 an hour (`oauthClientRegisterIp`), so the
+// sweep keeps pace with about 20 sustained network addresses. Above that the unused clients pile up by
+// (3,000 x N - 60,000) an hour, and the partition bound of 500,000 fills in about 17 hours at 30
+// network addresses and about 6 at 50. A holder of an IPv6 /48 has 65,536 /64 keys, so the bound is
+// the backstop, not the per-network-address limit.
 const RETIREMENTS_PER_PARTITION_PER_SWEEP = 1_000;
 
 export type OAuthClientRetirementGrace = {
