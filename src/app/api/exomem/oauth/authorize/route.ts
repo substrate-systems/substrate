@@ -25,6 +25,7 @@ import {
   takeExomemRateLimit,
 } from "@/lib/exomem-hosted/rate-limit";
 import { redirectUriApproved } from "@/lib/exomem-hosted/oauth-client-admission";
+import { isPrivateUseSchemeRedirect } from "@/lib/exomem/oauth-redirect";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -177,6 +178,19 @@ function callbackState(params: URLSearchParams): string | null {
   return state !== null && state.length <= 2048 ? state : null;
 }
 
+/**
+ * Where a request that failed before consent goes when its redirect is an app's own scheme. The
+ * redirect would launch whatever program on the person's computer registered that scheme, with the
+ * request's `state` in its address and no page of ours between, and anyone can register a client
+ * with such a redirect (RFC 9700 section 4.11.1). The person gets a page here instead.
+ */
+function cannotStart(): NextResponse {
+  return NextResponse.redirect(exomemPublicPageUrl("/exomem/authorize/cannot-start"), {
+    status: 303,
+    headers: { "cache-control": "no-store", "referrer-policy": "no-referrer" },
+  });
+}
+
 function authorizationError(
   redirectUri: string,
   state: string | null,
@@ -185,6 +199,7 @@ function authorizationError(
 ): NextResponse {
   try {
     const redirect = new URL(redirectUri);
+    if (isPrivateUseSchemeRedirect(redirect)) return cannotStart();
     redirect.searchParams.set("error", errorCode);
     if (errorDescription) redirect.searchParams.set("error_description", errorDescription);
     if (state !== null) redirect.searchParams.set("state", state);

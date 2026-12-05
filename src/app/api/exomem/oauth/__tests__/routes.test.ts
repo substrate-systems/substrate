@@ -981,12 +981,15 @@ describe("Exomem OAuth routes", () => {
     });
   });
 
-  // RFC 8252 section 7.1: an app that registers its own scheme gets the same exact match, and its
-  // answer travels to that scheme the way an http answer travels to its host.
+  // RFC 8252 section 7.1: an app that registers its own scheme gets the same exact match. Its
+  // consent answer travels to that scheme the way an http answer travels to its host, but an error
+  // before consent does not: redirecting there launches whatever program on the person's computer
+  // registered the scheme, with `state` in its address and no page of ours between, and anyone can
+  // register a client with such a redirect (RFC 9700 section 4.11.1).
   describe("private-use scheme redirect_uri", () => {
     const APP_REDIRECT = "cursor://anysphere.cursor-mcp/oauth/callback";
 
-    it("binds the exact registered redirect and sends an error back to the app's scheme", async () => {
+    it("binds the exact registered redirect and sends an error before consent to a page", async () => {
       const { GET } = await import("../authorize/route");
       approvedRedirectUris = [APP_REDIRECT];
       const accepted = await GET(authorizeRequest("app-state", { redirect_uri: APP_REDIRECT }));
@@ -996,16 +999,21 @@ describe("Exomem OAuth routes", () => {
       );
       assert.equal(stored?.redirectUri, APP_REDIRECT);
 
-      const refused = await GET(
-        authorizeRequest("app-state", {
-          redirect_uri: APP_REDIRECT,
-          code_challenge_method: "plain",
-        })
-      );
-      assert.equal(refused.status, 303);
-      const callback = new URL(refused.headers.get("location")!);
-      assert.equal(`${callback.protocol}//${callback.host}${callback.pathname}`, APP_REDIRECT);
-      assert.equal(callback.searchParams.get("error"), "invalid_request");
+      const changes: Record<string, string>[] = [
+        { code_challenge_method: "plain" },
+        { scope: "exomem.read" },
+        { response_type: "token" },
+      ];
+      for (const change of changes) {
+        const refused = await GET(
+          authorizeRequest("app-state", { redirect_uri: APP_REDIRECT, ...change })
+        );
+        assert.equal(refused.status, 303);
+        const location = new URL(refused.headers.get("location")!);
+        assert.equal(location.pathname, "/exomem/authorize/cannot-start");
+        assert.equal(location.search, "");
+        assert.equal(refused.headers.get("cache-control"), "no-store");
+      }
 
       const elsewhere = await GET(
         authorizeRequest("app-state", { redirect_uri: "cursor://anysphere.cursor-mcp/other" })

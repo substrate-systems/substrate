@@ -420,6 +420,16 @@ export const unknownAppCopy = {
 };
 
 /**
+ * Where the authorization endpoint sends a request that failed before consent, for an app that
+ * opens by its own address scheme: the error would otherwise launch that app with no page here
+ * first. Not drawn by the board; listed for the owner's approval.
+ */
+export const cannotStartCopy = {
+  title: "That didn’t start",
+  lede: "The app’s request could not be used. Start again from the app.",
+};
+
+/**
  * Failures the boards do not draw. Each follows the board's own wording ("That
  * didn’t work.", "Try again in a minute.") and is listed for the owner's approval.
  * The failed bot check has its own wording: it says that no email was sent and why.

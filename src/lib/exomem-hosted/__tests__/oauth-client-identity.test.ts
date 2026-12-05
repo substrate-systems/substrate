@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { displayNameClaimedByApp } from "../client-platforms";
 import { oauthClientContext, oauthClientDisplayName, redirectHost } from "../oauth-client-identity";
 
 describe("oauthClientContext", () => {
@@ -19,20 +20,21 @@ describe("oauthClientContext", () => {
 });
 
 describe("a client with a private-use scheme redirect", () => {
-  it("names the app by its host, or by its scheme when the redirect has no host", () => {
+  it("names the app by its scheme, never by the text after it that any app can write", () => {
     assert.equal(redirectHost("https://assistant.example/callback"), "assistant.example");
-    assert.equal(
-      redirectHost("cursor://anysphere.cursor-mcp/oauth/callback"),
-      "anysphere.cursor-mcp"
-    );
+    // An app that registers this redirect owns `xclaude` and nothing at claude.ai.
+    assert.equal(redirectHost("xclaude://claude.ai/callback"), "xclaude");
+    assert.equal(redirectHost("cursor://anysphere.cursor-mcp/oauth/callback"), "cursor");
     assert.equal(redirectHost("com.example.agent:/oauth2redirect"), "com.example.agent");
-    // An unnamed client still gives the consent page something to ask the owner about.
-    assert.equal(
-      oauthClientDisplayName(
-        { clientName: null, admissionMode: "generic", platform: null },
-        "com.example.agent:/oauth2redirect"
-      ).displayName,
-      "com.example.agent"
-    );
+  });
+
+  it("shows an unnamed app's scheme as the app's own claim, and a web redirect's host as no claim", () => {
+    const unnamed = { clientName: null, admissionMode: "generic", platform: null };
+    const imitation = oauthClientDisplayName(unnamed, "xclaude://claude.ai/callback");
+    assert.deepEqual(imitation, { displayName: "xclaude", displayNameSource: "redirect_scheme" });
+    assert.equal(displayNameClaimedByApp(imitation.displayNameSource), true);
+    const web = oauthClientDisplayName(unnamed, "https://assistant.example/callback");
+    assert.deepEqual(web, { displayName: "assistant.example", displayNameSource: "redirect_host" });
+    assert.equal(displayNameClaimedByApp(web.displayNameSource), false);
   });
 });
