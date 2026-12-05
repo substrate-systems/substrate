@@ -222,9 +222,7 @@ async function assertCloudTokenIssuancePermitted(grantId: string): Promise<boole
   }
 }
 
-function rateLimited(
-  rule: ExomemRateLimitRule = EXOMEM_RATE_LIMITS.oauthTokenFailureIp
-): NextResponse {
+function rateLimited(rule: ExomemRateLimitRule): NextResponse {
   return NextResponse.json(
     { error: "temporarily_unavailable" },
     {
@@ -255,29 +253,21 @@ function tokenResponse(input: {
 }
 
 /**
- * The network address is a failure meter, read after the credential: a refused call (400 or 401,
- * the answers that a caller's own credential, client or request earns) takes one count, and when
- * that count is spent the caller gets the 429 in place of the refusal. A call that succeeds takes
- * no count and is never refused by the meter, however many refusals the network address has
- * spent. An assistant's servers exchange for all its users from a few network addresses, so a
- * meter read before the credential would refuse every one of those users for one user's failures.
- * A 429 or 5xx is not the caller's refusal.
+ * The one limit on a network address here is the coarse ceiling on every call, taken before the
+ * form is read: it bounds the work one network address can cause, and sits far above what the
+ * assistants that share a network address send. A refused credential always gets its real 400 or
+ * 401, never a 429 for the network address's other refusals: `invalid_client` tells an MCP client
+ * to register again, and a stranger who shared an assistant's network address could otherwise
+ * keep that answer from every user of the assistant. What bounds a guess is the credential's
+ * 256-bit space, and a refresh token's own limit is per grant.
  */
 export async function POST(request: Request): Promise<NextResponse> {
-  // The coarse ceiling bounds the work one network address causes; a limiter error lets the call on.
+  // A limiter error lets the call on.
   const withinCeiling = await takeExomemRateLimit(
     EXOMEM_RATE_LIMITS.oauthTokenIp,
     networkOf(request)
   ).catch(() => true);
-  if (!withinCeiling) return rateLimited();
-  const response = await exchange(request);
-  if (response.status !== 400 && response.status !== 401) return response;
-  // A limiter error only loses one count: the refusal stands.
-  const withinLimit = await takeExomemRateLimit(
-    EXOMEM_RATE_LIMITS.oauthTokenFailureIp,
-    networkOf(request)
-  ).catch(() => true);
-  return withinLimit ? response : rateLimited();
+  return withinCeiling ? exchange(request) : rateLimited(EXOMEM_RATE_LIMITS.oauthTokenIp);
 }
 
 function networkOf(request: Request): string {

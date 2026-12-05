@@ -37,15 +37,14 @@ const GRANT_LIMIT = 3;
 const grantPresentations = new Map<string, number>();
 // Which grant a refresh token's digest names; a credential that no row holds is absent.
 const grantOfRefresh = new Map<string, string>();
-// Refused calls counted per network key, like the real failure meter read before and taken after.
-const FAILURE_SCOPE = "test-token-failure";
-const FAILURE_LIMIT = 3;
-const networkFailures = new Map<string, number>();
 // Every call counted per network key, like the real coarse ceiling taken before the form is read.
 const CEILING_SCOPE = "test-token-ceiling";
 // Unlimited unless a case sets it, so the other cases never meet the ceiling.
 let ceilingLimit = Number.POSITIVE_INFINITY;
 const networkCalls = new Map<string, number>();
+// When set, every rule that the route has no case for is spent, so any limit added after the
+// credential is checked would turn a refusal into a 429.
+let otherRulesSpent = false;
 let callerAddress = "198.51.100.7";
 
 before(() => {
@@ -70,22 +69,13 @@ before(() => {
           networkCalls.set(key, count);
           return count <= ceilingLimit;
         }
-        if (rule.scope === FAILURE_SCOPE) {
-          const count = (networkFailures.get(key) ?? 0) + 1;
-          networkFailures.set(key, count);
-          return count <= FAILURE_LIMIT;
-        }
-        if (rule.scope !== REFETCH_FAILURE_SCOPE) return true;
+        if (rule.scope !== REFETCH_FAILURE_SCOPE) return !otherRulesSpent;
         refetchFailures += 1;
         return refetchFailures <= REFETCH_FAILURE_LIMIT;
       },
-      exomemRateLimitHasRoom: async (rule: { scope: string }, key: string) =>
-        rule.scope === FAILURE_SCOPE
-          ? (networkFailures.get(key) ?? 0) < FAILURE_LIMIT
-          : refetchFailures < REFETCH_FAILURE_LIMIT,
+      exomemRateLimitHasRoom: async () => refetchFailures < REFETCH_FAILURE_LIMIT,
       clientAddressKey: () => callerAddress,
       EXOMEM_RATE_LIMITS: {
-        oauthTokenFailureIp: { scope: FAILURE_SCOPE, limit: FAILURE_LIMIT, windowSeconds: 60 },
         oauthTokenGrant: { scope: GRANT_SCOPE, limit: GRANT_LIMIT, windowSeconds: 300 },
         oauthTokenIp: { scope: CEILING_SCOPE, limit: 2, windowSeconds: 60 },
         oauthConnectorMetadataRefetchFailureClient: {
@@ -144,9 +134,9 @@ beforeEach(() => {
   refetchFailures = 0;
   grantPresentations.clear();
   grantOfRefresh.clear();
-  networkFailures.clear();
   networkCalls.clear();
   ceilingLimit = Number.POSITIVE_INFINITY;
+  otherRulesSpent = false;
   callerAddress = "198.51.100.7";
 });
 
@@ -622,10 +612,10 @@ describe("POST /api/exomem/oauth/token", () => {
     assert.equal(grantPresentations.size, 0);
   });
 
-  // An assistant's servers exchange for all its users from one network address, so the network address counts
-  // only the calls the server refused. A call that succeeds takes nothing.
-  it("counts only refused calls against the network address and refuses once it has spent them", async () => {
-    exchangeResult = { scopes: ["exomem.read", "exomem.write"], refreshInserted: true };
+  // An assistant's servers exchange for all its users from one network address. `invalid_client` is what
+  // tells an MCP client to register again, and a stranger who shares that network address must not be
+  // able to keep it from them: a refusal is always the real answer, however many came before it.
+  it("answers every refused call with its real 400 or 401, however many refusals the network address has sent", async () => {
     const exchangeCode = () =>
       withControlPlaneKey(() =>
         capture(
@@ -639,47 +629,16 @@ describe("POST /api/exomem/oauth/token", () => {
           })
         )
       );
-    for (let user = 0; user < FAILURE_LIMIT * 3; user += 1) {
-      assert.equal((await exchangeCode()).response.status, 200);
-    }
-    assert.equal(networkFailures.size, 0, "successful exchanges take no count");
-
+    otherRulesSpent = true;
     exchangeResult = null;
-    for (let attempt = 0; attempt < FAILURE_LIMIT; attempt += 1) {
+    for (let attempt = 0; attempt < 500; attempt += 1) {
       assert.equal((await exchangeCode()).response.status, 400);
     }
-    const limited = await exchangeCode();
-    assert.equal(limited.response.status, 429);
-    assert.equal(limited.response.headers.get("retry-after"), "60");
-
-    callerAddress = "198.51.100.8";
-    exchangeResult = { scopes: ["exomem.read", "exomem.write"], refreshInserted: true };
-    assert.equal(
-      (await exchangeCode()).response.status,
-      200,
-      "another network address is still served"
-    );
-  });
-
-  // A guesser behind the same network address as an assistant's servers spends the count. The
-  // users whose credentials are right must still be served, or one guesser locks all of them out.
-  it("serves a valid credential from a network address that has spent its failure count", async () => {
-    const exchangeCode = () =>
-      withControlPlaneKey(() =>
-        capture(
-          post({
-            grant_type: "authorization_code",
-            code: CODE,
-            client_id: "client-1",
-            redirect_uri: "https://client.example/callback",
-            code_verifier: VERIFIER,
-            resource: RESOURCE,
-          })
-        )
-      );
-    exchangeResult = null;
-    for (let attempt = 0; attempt <= FAILURE_LIMIT; attempt += 1) await exchangeCode();
-    assert.equal((await exchangeCode()).response.status, 429, "the count is spent");
+    clientRegistered = false;
+    const unknownClient = await exchangeCode();
+    assert.equal(unknownClient.response.status, 401);
+    assert.deepEqual(await unknownClient.response.json(), { error: "invalid_client" });
+    clientRegistered = true;
 
     exchangeResult = { scopes: ["exomem.read", "exomem.write"], refreshInserted: true };
     assert.equal((await exchangeCode()).response.status, 200, "a valid code exchange is served");
@@ -716,8 +675,9 @@ describe("POST /api/exomem/oauth/token", () => {
     assert.equal(request.bodyUsed, false, "the form is never read");
   });
 
-  it("keys the failure count on an IPv6 address's /64", async () => {
-    for (let attempt = 0; attempt < FAILURE_LIMIT; attempt += 1) {
+  it("keys the coarse ceiling on an IPv6 address's /64", async () => {
+    ceilingLimit = 2;
+    for (let attempt = 0; attempt < ceilingLimit; attempt += 1) {
       callerAddress = `2001:db8:1:2:${attempt}::1`;
       assert.equal((await refreshBy(REFRESH)).response.status, 400);
     }

@@ -123,24 +123,15 @@ export const EXOMEM_RATE_LIMITS = {
     limit: 500,
     windowSeconds: 10 * 60,
   },
-  // Token calls that the server refused (invalid_grant, invalid_client, invalid_request), counted
-  // per network address. The credential is checked first and a refusal takes one count; once the
-  // count is spent the refusal answers 429. A call that succeeds takes no row and is never refused
-  // by the count, so an assistant's servers, which exchange for all its users from a few
-  // network addresses, never share one count. Load target (10,000 tenants): a tenth active refreshes once
-  // an hour, 1,000 successes an hour, none counted. If one in a hundred of those is refused, that
-  // is 10 an hour. The bearer's 256-bit space, not this count, bounds a guesser.
-  oauthTokenFailureIp: {
-    scope: "exomem:oauth-token-failure:ip",
-    limit: 120,
-    windowSeconds: 60,
-  },
-  // A coarse ceiling on every token call per network address, taken before the form is read, so
-  // one network address cannot make the endpoint open unbounded transactions. Traffic that shares
-  // an assistant's network address could spend it, but at this value that is a remote lever.
-  // Load target (10,000 tenants):
-  // all refreshing hourly is 167 a minute; 6,000 absorbs a backlog of about 36 minutes after an
-  // outage arriving at once.
+  // The one limit on a network address at the token endpoint: a coarse ceiling on every call, taken
+  // before the form is read, so one network address cannot make the endpoint open unbounded
+  // transactions. It never counts a refusal, and a refused credential always gets its real answer:
+  // `invalid_client` tells an MCP client to register again, and a stranger who shares an
+  // assistant's network address could otherwise withhold it from every user of that assistant.
+  // The 256-bit credential space bounds a guesser. Load target (10,000 tenants): all refreshing
+  // hourly is 167 a minute; 6,000 absorbs a backlog of about 36 minutes after an outage arriving
+  // at once. Traffic that shares an assistant's network address could spend it, but at this value
+  // that is a remote lever.
   oauthTokenIp: {
     scope: "exomem:oauth-token:ip",
     limit: 6_000,
@@ -169,18 +160,6 @@ export const EXOMEM_RATE_LIMITS = {
   oauthRevokeIp: {
     scope: "exomem:oauth-revoke:ip",
     limit: 30,
-    windowSeconds: 60,
-  },
-  // A failure meter per network address: only a request whose bearer did not resolve pays it, so
-  // an assistant's servers, which call for all its users from a few network addresses, never share one
-  // count. A resolved call takes only its mcpIdentity limit. Load target (10,000 tenants): a tenth
-  // of them active through one network address at ten calls a minute is 10,000 resolved calls a minute,
-  // and none pay here. An expired bearer (one hour) costs its user one failure an hour, so those
-  // 1,000 active tenants cost 17 a minute; 120 a minute is seven times that and holds a guesser
-  // to two bearers a second.
-  mcpFailureIp: {
-    scope: "exomem:mcp-failure:ip",
-    limit: 120,
     windowSeconds: 60,
   },
   mcpIdentity: {

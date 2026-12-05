@@ -344,7 +344,7 @@ before(() => {
     namedExports: {
       EXOMEM_RATE_LIMITS: {
         oauthAuthorizeIp: { scope: "test-authorize-ip" },
-        oauthTokenFailureIp: { windowSeconds: 60 },
+        oauthTokenIp: { windowSeconds: 60 },
         oauthTokenGrant: { windowSeconds: 600 },
         oauthRevokeIp: { windowSeconds: 60 },
       },
@@ -2003,9 +2003,7 @@ describe("Exomem OAuth routes", () => {
     assert.equal((await response.text()).includes(FORM_SECRET), false);
   });
 
-  // The count is read after the credential, so a spent network address still has its form read. Its
-  // refusal then leaves as a 429 that holds none of the form.
-  it("answers a refused token request from a spent network address with a 429 that never echoes the form", async () => {
+  it("rate limits token requests before reading form data or invoking the token store", async () => {
     const { POST } = await import("../token/route");
     rateLimitAllowed = false;
     const body = new ReadableStream<Uint8Array>({
@@ -2027,6 +2025,8 @@ describe("Exomem OAuth routes", () => {
     assert.equal(response.headers.get("cache-control"), "no-store");
     assert.equal(response.headers.get("referrer-policy"), "no-referrer");
     assert.equal(response.headers.get("retry-after"), "60");
+    assert.equal(request.bodyUsed, false);
+    assert.equal(tokenStoreCalls, 0);
     assert.equal(responseBody.includes(FORM_SECRET), false);
   });
 
