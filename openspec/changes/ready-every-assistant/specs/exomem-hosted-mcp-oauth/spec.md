@@ -1,46 +1,46 @@
 ## ADDED Requirements
 
-### Requirement: OAuth and gateway limits count failures, not the successes of many users
+### Requirement: A shared limit never refuses a call whose credential is valid
 
-A limit that the users of one assistant share, such as its servers' network address, SHALL count only refused or missing credentials, checked after the credential, and SHALL serve a valid credential whatever the count. One coarse ceiling on all token calls per network address, taken before the form is read, is the exception. A refresh token SHALL also draw on a limit per grant. No limit SHALL key on a client ID.
+A limit that the users of one assistant share, such as its servers' network address, SHALL NOT refuse a call whose credential is valid, except the token endpoint's coarse per-network-address ceiling. A missing or wrong credential SHALL get its ordinary answer, never a 429 in its place. A refresh token SHALL also draw on a per-grant limit that counts only a live token of the presenting client. Registration's per-network-address limit and the per-client metadata refetch limit are separate rules.
 
 #### Scenario: One assistant's users connect at launch
 
 - **WHEN** the users of one assistant, all under one client ID, start authorizing within an hour of each other
-- **THEN** no limit keyed on the client ID refuses them
+- **THEN** no authorize limit keyed on the client ID refuses them
 - **AND** each network address keeps its own authorize limit, keyed by its /64 for an IPv6 address
 
 #### Scenario: An assistant's servers call from one network address
 
 - **WHEN** an assistant's servers exchange and refresh credentials and call MCP for all its users through a few network addresses
-- **THEN** their successful calls take nothing from the per-network-address limits
+- **THEN** every call with a valid credential is served, whatever other calls from those addresses presented
 - **AND** one tenant's calls stay bounded by the identity limit
 
-#### Scenario: A network address presents wrong credentials
+#### Scenario: A wrong credential gets its own answer
 
-- **WHEN** one network address presents more than 120 refused token requests in a minute, or 120 failed or missing bearers in a minute
-- **THEN** a further refused call from it gets a 429 in place of its refusal until the minute ends
+- **WHEN** a call presents a missing or wrong bearer, refresh token or authorization code, however many such calls its network address has made
+- **THEN** it gets the refusal it would get otherwise, and no 429 replaces it
 
 #### Scenario: A network address passes the coarse token ceiling
 
 - **WHEN** one network address sends more than 6,000 token requests in a minute
 - **THEN** a further request from it gets a 429 before its form is read, until the minute ends
 
-#### Scenario: A valid credential from a network address that has spent its count
-
-- **WHEN** a network address has spent its failure count and a call from it carries a valid credential
-- **THEN** the token endpoint and the gateway serve the call
-
 #### Scenario: A client loops on one grant
 
-- **WHEN** a client presents refresh tokens of one grant more than ten times in ten minutes
+- **WHEN** a client presents live refresh tokens of one grant more than ten times in ten minutes
 - **THEN** the token endpoint refuses further presentations for that grant
 - **AND** other grants from the same network address are unaffected
 
-#### Scenario: A flood of registrations
+#### Scenario: A token that is not live takes nothing from a grant's limit
 
-- **WHEN** dynamic registrations from one network address pass 500 in ten minutes, or the generic partition is full
-- **THEN** the system refuses them, a registration past the limit as the next requirement says and a full partition with the one indistinguishable refusal
+- **WHEN** a client presents a spent refresh token, a made-up one, or another client's token of that grant
+- **THEN** the presentation draws nothing on that grant's limit
+
+#### Scenario: A flood of registrations from one network address
+
+- **WHEN** dynamic registrations from one network address pass 500 in ten minutes
+- **THEN** the system refuses them as the next requirement says
 
 ### Requirement: A registration refused by the network address's limit names its wait
 
@@ -59,27 +59,46 @@ A registration refused by its network address's limit while the generic lane is 
 
 #### Scenario: Any other registration refusal
 
-- **WHEN** a registration is malformed, unsafe or meets a full generic partition
+- **WHEN** a registration is malformed, unsafe or meets a full generic partition with no unused client to replace
 - **THEN** the answer is the empty 404 with no `Retry-After`
 
-### Requirement: A registration that no grant named retires after an hour
+### Requirement: A full generic partition admits a registration by replacing the oldest unused client
 
-A generic client that no grant ever named and that holds no live authority SHALL be retired one hour after its registration. A generic client that held a grant keeps the idle client grace period. A client with an authorization in progress SHALL NOT be retired.
+When the generic partition is full, a registration SHALL take the slot of the oldest generic client that no grant ever named and that holds no live grant, authorization transaction or code, retiring that client in the same transaction. A client that held a grant, or holds any of that, SHALL NOT be retired this way. Registrations SHALL NOT exceed the partition's bound. When no client can be replaced, the registration is refused.
 
-#### Scenario: An abandoned registration returns its slot
+#### Scenario: A full partition admits a registration
 
-- **WHEN** a generic client that no grant ever named is more than an hour old and holds nothing live
-- **THEN** the sweep disables and retires it
+- **WHEN** the generic partition is full and a client that no grant ever named holds nothing live
+- **THEN** a new registration retires the oldest such client and is admitted
 
-#### Scenario: A client that is connecting keeps its slot
+#### Scenario: A client that is connecting or was granted keeps its slot
 
-- **WHEN** a generic client is under an hour old, or has an authorization in progress
-- **THEN** the sweep leaves it enabled
+- **WHEN** the generic partition is full and every client has a live authorization transaction or code, or has held a grant
+- **THEN** a new registration is refused and no client is retired
 
-#### Scenario: A client that held a grant keeps the longer grace
+#### Scenario: Concurrent registrations at the bound
 
-- **WHEN** a generic client's only grant ended two hours ago
-- **THEN** the sweep leaves it enabled until the idle client grace period passes
+- **WHEN** many registrations arrive at once while the partition is full
+- **THEN** each takes a different slot and the partition never holds more clients than its bound
+
+### Requirement: Generic registration admits a private-use scheme redirect and drops redirects it cannot use
+
+A generic client registration SHALL admit a private-use URI scheme redirect (RFC 8252 section 7.1) beside https and loopback http, and SHALL refuse a scheme that runs script or carries or reads inline, local or browser-internal content, and any redirect with credentials or a fragment. An entry that is not admissible SHALL be dropped. The response SHALL list the redirects registered, and registration SHALL be refused only when none remains.
+
+#### Scenario: An app registers its own scheme
+
+- **WHEN** a client registers `cursor://anysphere.cursor-mcp/oauth/callback`
+- **THEN** it is registered, and authorization delivers its code to that exact redirect
+
+#### Scenario: A list mixes a usable redirect with one nobody can deliver to
+
+- **WHEN** a client registers a loopback redirect together with an entry that is not a URI
+- **THEN** the loopback redirect is registered and the response lists only it
+
+#### Scenario: Only a script or inline-content scheme is offered
+
+- **WHEN** a client registers a `javascript:` or `data:` redirect alone
+- **THEN** registration is refused and no client row is written
 
 ### Requirement: A refused authorize request names its check for the operator
 

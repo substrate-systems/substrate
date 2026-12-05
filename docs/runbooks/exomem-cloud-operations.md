@@ -78,7 +78,6 @@ grants. Never reuse a cell credential as a control-plane secret.
 | `EXOMEM_CONNECTOR_SETTINGS_URLS`                                                                                                                                                                                                                                                                                           | Optional JSON object from client platform to the https page where its users manage connectors. The consent view offers it for "Connect after all". An unset or invalid entry offers no link.                                                                                                                                                                                                                                                                                                                                                                                            |
 | `EXOMEM_OAUTH_LAPSED_CONNECTOR_GRACE_HOURS`                                                                                                                                                                                                                                                                                | Optional. Hours after its metadata expired before the sweep retires a connector that held a grant. Default 336 (14 days). A value that is not a whole number of at least 1 fails the sweep.                                                                                                                                                                                                                                                                                                                                                                                             |
 | `EXOMEM_OAUTH_IDLE_CLIENT_GRACE_HOURS`                                                                                                                                                                                                                                                                                     | Optional. Hours before the sweep retires a generic client that held a grant and now holds nothing, or a connector with no grant since it registered. Default 24. A value that is not a whole number of at least 1 fails the sweep.                                                                                                                                                                                                                                                                                                                                                      |
-| `EXOMEM_OAUTH_UNUSED_GENERIC_CLIENT_GRACE_HOURS`                                                                                                                                                                                                                                                                           | Optional. Hours before the sweep retires a generic client that no grant ever named and that holds nothing live. Default 1. A value that is not a whole number of at least 1 fails the sweep.                                                                                                                                                                                                                                                                                                                                                                                            |
 | `EXOMEM_OAUTH_REFRESH_IDLE_DAYS`                                                                                                                                                                                                                                                                                           | Optional. Days a connected app's refresh token stays valid unused. Every refresh renews it. Default 30, maximum 90. See "Connected-app sessions" below.                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `EXOMEM_OAUTH_SESSION_MAX_DAYS`                                                                                                                                                                                                                                                                                            | Optional. Days from sign-in at which a connected app must authorize again, however active it is. Default 365, maximum 730. Applies to new sign-ins only.                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `EXOMEM_OAUTH_REFRESH_REUSE_SECONDS`                                                                                                                                                                                                                                                                                       | Optional. Seconds after a refresh token is spent in which its own client may present it again and get a fresh pair. Default 604800 (7 days), maximum 2592000 (30 days). Unset reads as 604800; 0, or a value that is not a whole number, turns it off.                                                                                                                                                                                                                                                                                                                                  |
@@ -430,9 +429,9 @@ leave the client out.
 Deploy the gateway that admits the mode before you set
 `EXOMEM_CLOUD_HOME_CHANNEL_ENABLED`. An older gateway refuses every Home token
 with `401`, and Home then shows the cell as unreachable. Home's server calls
-for every owner from a few shared network addresses, so a resolved token, a
-first-party token included, takes nothing from the gateway's per-network-address limit.
-The per-tenant limit still applies to it.
+for every owner from a few shared network addresses, and the gateway keeps no
+per-network-address limit, so a first-party token is bounded only by the
+per-tenant limit.
 
 Migration 0066 stops if an ordinary client already holds the id
 `exomem-cloud-home`. Rename or delete that client, then run the migration again.
@@ -457,9 +456,10 @@ The levels and recent activity show again.
 ### Limits that one assistant's users share
 
 An assistant's servers call from a few network addresses for all of its users,
-and one client ID serves all of them. A limit on either counts failures only. The
-token endpoint and the gateway check the credential first, so a valid credential
-is served whatever the count and a successful call takes nothing. Every value lives in
+and one client ID serves all of them. No limit refuses a call whose credential is
+valid, except the token endpoint's coarse ceiling per network address, and a missing
+or wrong credential always gets its own answer: the gateway's `401`, and the token
+endpoint's `400` or `401`. Every value lives in
 `src/lib/exomem-hosted/rate-limit.ts` with its arithmetic for the load target of
 10,000 tenants.
 
@@ -467,26 +467,31 @@ is served whatever the count and a successful call takes nothing. Every value li
 | -------------------------- | ------------------------------------------------------ | ---------------------------------- |
 | `oauthAuthorizeIp`         | every `/authorize` request of one network address      | 60 in 10 minutes                   |
 | `oauthClientRegisterIp`    | every dynamic registration of one network address      | 500 in 10 minutes                  |
-| `oauthTokenFailureIp`      | token requests refused with 400 or 401                 | 120 a minute per network address   |
 | `oauthTokenIp`             | every token request, before the form is read           | 6,000 a minute per network address |
-| `oauthTokenGrant`          | refresh tokens presented for one grant, found in a row | 10 in 10 minutes                   |
-| `mcpFailureIp` (gateway)   | bearers that failed or were missing                    | 120 a minute per network address   |
+| `oauthTokenGrant`          | live refresh tokens presented for one grant            | 10 in 10 minutes                   |
+| `oauthRevokeIp`            | every revocation request, before the body is read      | 6,000 a minute per network address |
 | `mcpIdentity` (gateway)    | every call of one tenant and client                    | 300 a minute                       |
 | `signInCodeFailureAccount` | wrong codes for one owner's account                    | 20 a day                           |
 | `signInCodeFailureEmail`   | wrong codes for one new person's email address         | 20 a day                           |
 | `signInCodeFailureNetwork` | wrong sign-in codes from one network address           | 50 an hour                         |
 
-There is no limit on a client ID: it is public, so such a limit would let anyone
-lock every user of an assistant out. The authorize event
-(`oauth.authorize.refused` or `oauth.authorize.admitted`) names the reason, the
-client kind, and for an operator or CIMD client its platform or metadata host.
-A CIMD client that the generic lane admitted names a host that its registrant
-chose. A token answer of `429` to a refused call, in place of its `400` or
-`401`, means the network address has spent `oauthTokenFailureIp` on failures:
-look for a client that sends a wrong credential in a loop. A call with a valid
-credential from that network address is still served. The gateway image reads its
-limit from the same file, so a change to `mcpFailureIp` needs an image build
-and a Helm roll.
+No authorize or token limit keys on a client ID: it is public, so such a limit
+would let anyone lock every user of an assistant out. One limit does key on a
+client ID, `oauthConnectorMetadataRefetchFailureClient`, 10 in 10 minutes. It
+counts failed fetches of a connector's lapsed metadata document, never a call
+(see "Withdraw or revive a self-registering client"). Registration's
+`oauthClientRegisterIp` is a per-network-address limit on writes (see "Generic
+MCP clients").
+
+The authorize event (`oauth.authorize.refused` or `oauth.authorize.admitted`) names
+the reason, the client kind, and for an operator or CIMD client its platform or
+metadata host. A CIMD client that the generic lane admitted names a host that its
+registrant chose. A token answer of `429` means the network address passed the
+coarse `oauthTokenIp` ceiling: look for a client that loops. A refused credential
+is never answered `429` in place of its `400` or `401`. The gateway keeps no
+per-address bucket: a call with no bearer costs no query, and a wrong bearer costs
+one indexed read. The gateway image reads its other limits from the same file, so a
+change to `mcpIdentity` needs an image build and a Helm roll.
 
 ### Generic MCP clients
 
@@ -514,18 +519,34 @@ Registration has these bounds:
 - 500 registrations in 10 minutes per IPv4 address, or per IPv6 /64: 3,000 an
   hour and 72,000 a day, seven times the load target's 10,000 tenants arriving
   in one day. A web assistant may register from its own servers for each user,
-  so one network address may be shared by all of them. The sweep retires 60,000
-  an hour, so above about 20 sustained network addresses the backlog grows by
-  (3,000 x N - 60,000) an hour: 30 addresses fill the 500,000 bound in about 17
-  hours and 50 in about 6. An IPv6 /48 holds 65,536 /64 keys, so the bound is the
-  backstop, not this limit.
+  so one network address may be shared by all of them. An IPv6 /48 holds 65,536
+  /64 keys, so many addresses can still fill the partition. The bound is the
+  backstop, not this limit, and a full partition replaces its oldest unused
+  client (below), so a fill refuses no person.
 - The generic partition's bound of unretired clients, 500,000 at launch,
   counted apart from operator and allowlisted-CIMD clients. Lane-admitted CIMD
   clients -- auto-registered rows with no platform -- count in the generic
   partition, so a CIMD flood draws on the same bound as DCR. The sweep frees
   the slot of a client that has held nothing for its grace; see "Client slots
-  and retirement". When the partition is full, every new registration is
-  refused. Read it with `SELECT * FROM exomem_oauth_client_partitions();`.
+  and retirement". Read it with `SELECT * FROM exomem_oauth_client_partitions();`.
+- When the generic partition is full, a registration retires the oldest generic
+  client that no grant ever named and that holds nothing live (no grant that is
+  not revoked, no authorization in progress, no unexpired code or token) and
+  takes its slot, in the same transaction. A flood therefore replaces only rows
+  that never carried a person's access. A client that was granted, or is
+  connecting, is never replaced. The registration is refused with the `404`
+  only when no client can be replaced. Migration 0109 keeps the choice cheap: the
+  column `exomem_oauth_clients.first_granted_at` is set by a trigger when a grant
+  first names a client, and a partial index lists the unused generic clients in
+  age order. A replaced client's ID answers `invalid_client`.
+- Redirects: https, loopback http, or a private-use URI scheme such as
+  `cursor://anysphere.cursor-mcp/oauth/callback`, without credentials or a
+  fragment. A scheme that runs script or carries or reads inline, local or
+  browser-internal content is refused (`src/lib/exomem/oauth-redirect.ts` holds
+  the closed list). A registration that mixes an admissible redirect with one it
+  cannot use registers the admissible ones, and the `201` answer lists them. It
+  is refused only when none is admissible. Another app on the same computer can
+  claim a private-use scheme; PKCE S256 and the exact redirect match bound that.
 - A registration that the network address's limit refused answers `429` with a
   `Retry-After` of the seconds left in the limit's window and an empty body, while
   the lane is enabled. The metadata document advertises the endpoint then, so
@@ -602,10 +623,10 @@ WHERE family.client_id = client.id AND client.admission_mode = 'generic';
 To stop one generic client, set `enabled = false` on its row. Registration never
 rewrites an existing row, so that client ID stays stopped. The app can still
 register again under a new client ID while the lane is enabled. Once the stopped
-client holds nothing, the sweep retires it after
-`EXOMEM_OAUTH_UNUSED_GENERIC_CLIENT_GRACE_HOURS` when no grant ever named it,
-and after `EXOMEM_OAUTH_IDLE_CLIENT_GRACE_HOURS` when one did. Then `/token`
-answers `invalid_client`, and SDK-based apps register again by themselves. To keep one person's apps out, revoke that person's access
+client holds nothing for `EXOMEM_OAUTH_IDLE_CLIENT_GRACE_HOURS`, the sweep
+retires it, or a registration into a full partition replaces it when no grant
+ever named it. Then `/token` answers `invalid_client`, and SDK-based apps
+register again by themselves. To keep one person's apps out, revoke that person's access
 instead.
 
 ### Client slots and retirement
@@ -672,11 +693,9 @@ Each run does these things:
 - It disables and retires a generic client that has held nothing for
   `EXOMEM_OAUTH_IDLE_CLIENT_GRACE_HOURS`: the client registered before the
   grace began, and no grant of it was created, renewed or revoked since.
-- It disables and retires a generic client that no grant ever named once it is
-  older than `EXOMEM_OAUTH_UNUSED_GENERIC_CLIENT_GRACE_HOURS` and holds nothing
-  live. A client with an authorization in progress is never retired.
-- It retires at most 1,000 clients per partition. One network address registers
-  at most 3,000 an hour, and the sweep retires 60,000 an hour.
+- It retires at most 1,000 clients per partition, 60,000 an hour. One network
+  address registers at most 3,000 an hour. A full generic partition also frees
+  a slot when a registration replaces an unused client.
 - Once an hour per partition, it recounts the partition's unretired clients
   exactly and corrects `used`. The response's `partitionRecounts` gives the
   correction for each partition that was due. A non-zero correction logs
