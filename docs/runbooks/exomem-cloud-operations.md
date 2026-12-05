@@ -464,25 +464,28 @@ endpoint's `400` or `401`. Every value lives in
 `src/lib/exomem-hosted/rate-limit.ts` with its arithmetic for the load target of
 10,000 tenants.
 
-| Rule                       | Counts                                                 | Limit                              |
-| -------------------------- | ------------------------------------------------------ | ---------------------------------- |
-| `oauthAuthorizeIp`         | every `/authorize` request of one network address      | 60 in 10 minutes                   |
-| `oauthClientRegisterIp`    | every dynamic registration of one network address      | 500 in 10 minutes                  |
-| `oauthTokenIp`             | every token request, before the form is read           | 6,000 a minute per network address |
-| `oauthTokenGrant`          | live refresh tokens presented for one grant            | 200 in 10 minutes                  |
-| `oauthRevokeIp`            | every revocation request, before the body is read      | 6,000 a minute per network address |
-| `mcpIdentity` (gateway)    | every call of one tenant and client                    | 300 a minute                       |
-| `signInCodeFailureAccount` | wrong codes for one owner's account                    | 20 a day                           |
-| `signInCodeFailureEmail`   | wrong codes for one new person's email address         | 20 a day                           |
-| `signInCodeFailureNetwork` | wrong sign-in codes from one network address           | 50 an hour                         |
+| Rule                            | Counts                                             | Limit                              |
+| ------------------------------- | -------------------------------------------------- | ---------------------------------- |
+| `oauthAuthorizeIp`              | every `/authorize` request of one network address  | 60 in 10 minutes                   |
+| `oauthClientRegisterIp`         | every dynamic registration of one network address  | 500 in 10 minutes                  |
+| `oauthClientRegisterIpv6Prefix` | every dynamic registration of one IPv6 /48         | 5,000 in 10 minutes                |
+| `oauthTokenIp`                  | every token request, before the form is read       | 6,000 a minute per network address |
+| `oauthTokenFamily`              | live refresh tokens presented for one token family | 200 in 10 minutes                  |
+| `oauthRevokeIp`                 | every revocation request, before the body is read  | 6,000 a minute per network address |
+| `mcpIdentity` (gateway)         | every call of one tenant and client                | 300 a minute                       |
+| `signInCodeFailureAccount`      | wrong codes for one owner's account                | 20 a day                           |
+| `signInCodeFailureEmail`        | wrong codes for one new person's email address     | 20 a day                           |
+| `signInCodeFailureNetwork`      | wrong sign-in codes from one network address       | 50 an hour                         |
 
 No authorize or token limit keys on a client ID: it is public, so such a limit
 would let anyone lock every user of an assistant out. One limit does key on a
 client ID, `oauthConnectorMetadataRefetchFailureClient`, 10 in 10 minutes. It
 counts failed fetches of a connector's lapsed metadata document, never a call
 (see "Withdraw or revive a self-registering client"). Registration's
-`oauthClientRegisterIp` is a per-network-address limit on writes (see "Generic
-MCP clients").
+`oauthClientRegisterIp` and `oauthClientRegisterIpv6Prefix` are
+per-network limits on writes (see "Generic MCP clients"). A token family is one
+code exchange's chain of refresh tokens, so one client ID on several devices has
+one family per device on its one grant.
 
 The authorize event (`oauth.authorize.refused` or `oauth.authorize.admitted`) names
 the reason, the client kind, and for an operator or CIMD client its platform or
@@ -520,10 +523,12 @@ Registration has these bounds:
 - 500 registrations in 10 minutes per IPv4 address, or per IPv6 /64: 3,000 an
   hour and 72,000 a day, seven times the load target's 10,000 tenants arriving
   in one day. A web assistant may register from its own servers for each user,
-  so one network address may be shared by all of them. An IPv6 /48 holds 65,536
-  /64 keys, so many addresses can still fill the partition. The bound is the
-  backstop, not this limit, and the sweep keeps free slots in the partition
-  (below).
+  so one network address may be shared by all of them. An IPv6 address is also
+  limited by its /48, 5,000 in 10 minutes, taken after the /64's: a /48 holds
+  65,536 /64 keys, so under the /64 key alone one holder could register 32.8
+  million in 10 minutes. The /48 key cuts that about 6,500-fold, to 500 a
+  minute (30,000 an hour). The sweep keeps free slots in the partition (below);
+  the bound is the backstop.
 - The generic partition's bound of unretired clients, 500,000 at launch,
   counted apart from operator and allowlisted-CIMD clients. Lane-admitted CIMD
   clients -- auto-registered rows with no platform -- count in the generic
@@ -540,16 +545,25 @@ Registration has these bounds:
   therefore replaces only rows that never carried a person's access. Migration
   0109 keeps the choice cheap: the column `exomem_oauth_clients.first_granted_at`
   is set by a trigger when a grant first names a client, and a partial index
-  lists the unused clients of the partition in age order. A retired client's ID
+  lists the unused clients of the partition in age order. The sweep chooses the
+  clients before it takes the cohort lock, reading that index to the floor and
+  stopping after the slots the partition lacks, and checks each again under the
+  lock. A sweep that retired clients holds the partition counter's generic row
+  until it commits, so a registration waits at the counter for that long; a sweep
+  that retired none stalls no registration. A retired client's ID
   meets the unknown-app page at `/authorize`, which tells the person to remove
   the connection from the app and add it again; a lane-admitted CIMD client
   registers again by itself at its next authorization.
-- One network address registers at most 50 a minute, so a /56 (256 /64
-  networks) registers at most 12,800, which the 15,000 a run exceeds. A flood
-  that registers more than 15,000 a minute, or more than the partition's free
-  slots inside its first hour, outruns the sweep. Every registration then gets
-  `429` until the flood stops or its clients pass the hour, and no client in use
-  is retired. The `retiredUnusedGeneric` count in the reconcile response shows
+- One IPv4 address or IPv6 /64 registers at most 50 a minute, and one IPv6 /48
+  at most 500 a minute however many /64s it uses, so one /48 holder can neither
+  fill the partition nor outrun the sweep. A holder of many /48s can: about 17
+  /48 networks at their 30,000 an hour (or about 167 IPv4 addresses at their
+  3,000) fill an empty partition inside the first hour, and more than 30 /48
+  networks (or more than 300 IPv4 addresses) register more than the 15,000 a
+  minute that the sweep frees. A flood that registers more than 15,000 a minute,
+  or more than the partition's free slots inside its first hour, outruns the
+  sweep. Every registration then gets `429` until the flood stops or its clients
+  pass the hour, and no client in use is retired. The `retiredUnusedGeneric` count in the reconcile response shows
   the sweep's work, and the headroom read below shows the fill.
 - Redirects: https, loopback http, or a private-use URI scheme such as
   `cursor://anysphere.cursor-mcp/oauth/callback`, without credentials or a
@@ -564,8 +578,9 @@ Registration has these bounds:
   `/exomem/authorize/cannot-start`, never on the scheme, because the redirect
   would launch the program that owns it. The consent page and the Home app list
   name a client with no name by its scheme and mark it as the app's own claim.
-- A registration that the network address's limit refused answers `429` with a
-  `Retry-After` of the seconds left in the limit's window and an empty body, while
+- A registration that a network limit refused (the address's, or for IPv6 the
+  /64's or /48's) answers `429` with a
+  `Retry-After` of the seconds left in that limit's window and an empty body, while
   the lane is enabled. One that a full generic partition refused answers `429`
   with a `Retry-After` of 60, the sweep's interval. The metadata document
   advertises the endpoint then; the second answer does disclose that the partition

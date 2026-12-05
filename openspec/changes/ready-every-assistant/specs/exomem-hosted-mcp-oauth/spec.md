@@ -2,7 +2,7 @@
 
 ### Requirement: A shared limit never refuses a call whose credential is valid
 
-A limit that the users of one assistant share SHALL NOT refuse a call whose credential is valid, except the coarse per-network-address ceilings of the token and revocation endpoints. A missing or wrong credential SHALL get its ordinary answer, not a 429. A refresh token SHALL also draw on a per-grant limit that counts only a live token of the presenting client. Registration's per-network-address limit and the metadata refetch limit are separate rules.
+A limit that the users of one assistant share SHALL NOT refuse a call whose credential is valid, except the coarse per-network-address ceilings of the token and revocation endpoints. A missing or wrong credential SHALL get its ordinary answer, not a 429. A refresh token SHALL also draw on a per-family limit, one family being one code exchange's chain of tokens, that counts only a live token of the presenting client. Registration's network limits and the metadata refetch limit are separate rules.
 
 #### Scenario: One assistant's users connect at launch
 
@@ -31,30 +31,36 @@ A limit that the users of one assistant share SHALL NOT refuse a call whose cred
 - **WHEN** one network address, keyed by its /64 for an IPv6 address, sends more than 6,000 revocation requests in a minute
 - **THEN** a further request from it gets a 429 before its body is read, until the minute ends
 
-#### Scenario: A client loops on one grant
+#### Scenario: A client loops on one token family
 
-- **WHEN** a client presents live refresh tokens of one grant more than 200 times in ten minutes
-- **THEN** the token endpoint refuses further presentations for that grant
-- **AND** other grants from the same network address are unaffected
+- **WHEN** a client presents live refresh tokens of one family more than 200 times in ten minutes
+- **THEN** the token endpoint refuses further presentations for that family
+- **AND** other families from the same network address are unaffected, including the other devices that use the same client ID and grant
 
 #### Scenario: Parallel sessions that share one credential
 
 - **WHEN** 64 sessions that reused one spent refresh token each refresh their own chain within ten minutes
-- **THEN** every refresh is served, because the per-grant limit sits above two presentations for each of 65 chains
+- **THEN** every refresh is served, because the per-family limit sits above two presentations for each of 65 chains
 
-#### Scenario: A token that is not live takes nothing from a grant's limit
+#### Scenario: A token that is not live takes nothing from a family's limit
 
-- **WHEN** a client presents a spent refresh token, a made-up one, or another client's token of that grant
-- **THEN** the presentation draws nothing on that grant's limit
+- **WHEN** a client presents a spent refresh token, a made-up one, or another client's token of that family
+- **THEN** the presentation draws nothing on that family's limit
 
 #### Scenario: A flood of registrations from one network address
 
 - **WHEN** dynamic registrations from one network address pass 500 in ten minutes
 - **THEN** the system refuses them as the next requirement says
 
+#### Scenario: A holder of one IPv6 /48 registers from many /64s
+
+- **WHEN** dynamic registrations from the /64s of one /48 pass 5,000 in ten minutes
+- **THEN** the system refuses them as the next requirement says
+- **AND** a registration that its /64 refused spends nothing from the /48
+
 ### Requirement: A registration that finds no room names its wait
 
-While the generic lane is enabled, a registration refused by its network address's limit SHALL answer 429 with `Retry-After` of the seconds until the limit's window ends, and one refused for a full generic partition SHALL answer 429 with `Retry-After` of 60, the sweep's interval, each with an empty body. The second answer discloses that the partition is full. Every other refusal, and every refusal while the lane is disabled, SHALL stay the empty 404.
+While the generic lane is enabled, a registration refused by a network limit (its address, or for IPv6 its /64 or /48) SHALL answer 429 with `Retry-After` of the seconds until that limit's window ends, and one refused for a full generic partition SHALL answer 429 with `Retry-After` of 60, the sweep's interval, each with an empty body. The second answer discloses that the partition is full. Every other refusal, and every refusal while the lane is disabled, SHALL stay the empty 404.
 
 #### Scenario: An assistant registers past the limit while the lane is enabled
 
@@ -80,7 +86,7 @@ While the generic lane is enabled, a registration refused by its network address
 
 ### Requirement: The sweep keeps free slots in the generic partition
 
-The OAuth sweep SHALL keep 15,000 slots free in the generic partition by retiring its oldest clients that no grant ever named, whatever their admission mode, at most 15,000 a run. It SHALL spare a client touched within the hour and a client that holds a grant or live authority (an authorization transaction, code or token). Registration SHALL NOT retire a client or take the cohort lock, and a registration finding no slot is refused until a sweep makes one.
+The OAuth sweep SHALL keep 15,000 slots free in the generic partition by retiring its oldest never-granted clients of any admission mode, at most 15,000 a run, and spare a client touched within the hour or holding a grant or live authority (an authorization transaction, code or token). Registration SHALL NOT retire a client or take the cohort lock, and one finding no slot is refused until a sweep makes one. It waits on the partition counter only while a sweep that retired clients is uncommitted.
 
 #### Scenario: A flood fills the partition
 
@@ -99,10 +105,21 @@ The OAuth sweep SHALL keep 15,000 slots free in the generic partition by retirin
 - **THEN** registrations get the 429 above until the flood stops or its clients pass the hour
 - **AND** no client in use is retired
 
-#### Scenario: A running sweep does not stop registration
+#### Scenario: A client gains authority after the sweep chose it
 
-- **WHEN** the cohort lock is held exclusively
-- **THEN** a registration finishes without waiting for it, and a registration at a full partition is refused at once
+- **WHEN** a never-granted client that the sweep chose before taking the cohort lock starts authorizing, is touched or is granted before the sweep takes it
+- **THEN** the sweep leaves it and retires only the chosen clients that still qualify
+- **AND** the sweep's read of the unused clients stops after the slots the partition lacks, however many unused clients exist
+
+#### Scenario: A running sweep that retired nothing does not stop registration
+
+- **WHEN** the cohort lock is held exclusively by a sweep that has retired no client
+- **THEN** a registration takes no cohort lock and finishes without waiting for the sweep, and a registration at a full partition is refused at once
+
+#### Scenario: A running sweep that retired clients delays registration at the counter
+
+- **WHEN** a sweep has retired a client and has not committed
+- **THEN** a registration waits on the partition counter until the sweep commits, and then proceeds
 
 ### Requirement: Registration admits https, loopback and private-use scheme redirects and drops the rest
 
@@ -125,7 +142,7 @@ A registration SHALL admit only canonical https URLs, loopback http URLs and pri
 
 ### Requirement: A request that fails before consent never redirects to a private-use scheme
 
-When an authorization request fails before consent and its registered redirect is a private-use scheme, the authorization endpoint SHALL answer with a redirect to its own page and SHALL NOT redirect to that scheme. Anyone can register such a redirect, and following it would launch the program that owns the scheme (RFC 9700 section 4.11.1). A web or loopback redirect keeps the error callback.
+When an authorization request fails before consent and its registered redirect is a private-use scheme, the authorization endpoint SHALL answer with a redirect to its own page and SHALL NOT redirect to that scheme. Anyone can register such a redirect, and following it would launch the program that owns the scheme (RFC 9700 section 4.11.2). A web or loopback redirect keeps the error callback.
 
 #### Scenario: A private-use client sends an unusable request
 
@@ -181,7 +198,7 @@ The authorization endpoint SHALL emit one content-free event for each refused or
 
 Registration SHALL follow RFC 7591 and register every client as a public client using the PKCE authorization code flow, with `token_endpoint_auth_method` of `none`. A request for a client-secret method SHALL be answered with `none`, as RFC 7591 permits; a request for a method that needs a client-held key SHALL be refused. Redirect URIs SHALL follow the redirect requirement below. The response SHALL report only what the server honours for the client.
 
-Registration SHALL be rate limited per requesting address, keying an IPv6 address by its /64, and SHALL occupy the generic population partition, separate from operator-registered and allowlisted auto-registered CIMD clients, so that an anonymous flood exhausts only that partition. Lane-admitted CIMD clients count in the same generic partition.
+Registration SHALL be rate limited per requesting address, keying an IPv6 address by its /64 and by its /48, and SHALL occupy the generic population partition, separate from operator-registered and allowlisted auto-registered CIMD clients, so that an anonymous flood exhausts only that partition. Lane-admitted CIMD clients count in the same generic partition.
 
 A registration request SHALL NOT be able to create, modify, enable or rewrite a client of any other admission mode. Every failure SHALL return one indistinguishable empty 404, disclosing nothing about existing clients, admitted hosts, or whether the lane is enabled, except the 429 that the wait requirement below names.
 
@@ -192,7 +209,7 @@ A registration request SHALL NOT be able to create, modify, enable or rewrite a 
 
 #### Scenario: Registration is flooded
 
-- **WHEN** registrations arrive beyond the per-address rate limit or fill the generic partition
+- **WHEN** registrations arrive beyond a per-address or per-/48 rate limit or fill the generic partition
 - **THEN** further registrations are refused, and so are new lane-admitted CIMD clients, which share the generic partition
 - **AND** the sweep frees slots from the oldest never-granted clients, as the sweep requirement below says
 - **AND** operator and allowlisted CIMD client capacity remain unaffected
