@@ -2,6 +2,7 @@ import { createHash, createHmac } from "node:crypto";
 import { request as httpsRequest } from "node:https";
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
+import { isLoopbackHost, isPrivateUseSchemeRedirect } from "../exomem/oauth-redirect";
 import { exomemErrors } from "./errors";
 import { controlPlaneKeyFromEnv } from "./security";
 
@@ -67,10 +68,6 @@ function configuredHosts(value: string | undefined): string[] {
     .split(",")
     .map((entry) => entry.trim().toLowerCase())
     .filter((entry) => /^[a-z0-9.-]+$/.test(entry));
-}
-
-function isLoopbackHost(hostname: string): boolean {
-  return hostname === "localhost" || hostname === "127.0.0.1" || hostname === "[::1]";
 }
 
 function safeRedirectUri(value: string, customHosts: readonly string[]): boolean {
@@ -197,9 +194,16 @@ export function isSafeLoopbackOAuthRedirect(value: string): boolean {
 /**
  * Redirect rule for a generic (dynamically registered) client. Nobody vouches
  * for such a client, so it gets the self-registration rule rather than the
- * operator one: https without credentials or fragment, bounded, or loopback
- * http for a local agent that is served from no host (RFC 8252 section 7.3).
- * It is `safeRedirectUri` with no operator-configured cleartext hosts.
+ * operator one: https without credentials or fragment, bounded, loopback
+ * http for a local agent that is served from no host (RFC 8252 section 7.3),
+ * or a private-use URI scheme for an app that registers its own (RFC 8252
+ * section 7.1, `isPrivateUseSchemeRedirect`). It is `safeRedirectUri` with no
+ * operator-configured cleartext hosts, plus the private-use scheme.
+ *
+ * A private-use scheme can be claimed by another app on the same computer, which
+ * then receives the code. PKCE S256, which every authorization request carries,
+ * binds the code to the client that started the flow, and the redirect is matched
+ * exactly; RFC 8252 accepts that trade for apps that have no loopback listener.
  *
  * The value must also already be its own canonical URL. `new URL` repairs what
  * it parses: it drops tabs and newlines, so "https://good.example\n.evil.example/cb"
@@ -215,12 +219,14 @@ function isGenericClientRedirect(value: string): boolean {
     // as a fragment delimiter.
     if (code <= 0x20 || code === 0x7f || character === "#") return false;
   }
+  let url: URL;
   try {
-    if (new URL(value).href !== value) return false;
+    url = new URL(value);
   } catch {
     return false;
   }
-  return safeRedirectUri(value, []);
+  if (url.href !== value) return false;
+  return safeRedirectUri(value, []) || isPrivateUseSchemeRedirect(url);
 }
 
 // Characters that let a declared name render as something other than the text
@@ -288,9 +294,15 @@ export function validateGenericClientRegistration(body: unknown): GenericClientR
   if (!GENERIC_CLIENT_AUTH_METHODS.has(request.token_endpoint_auth_method as string | undefined)) {
     return null;
   }
-  if (!exactStringList(request.redirect_uris)) return null;
-  const redirectUris = request.redirect_uris;
-  if (!redirectUris.every(isGenericClientRedirect)) return null;
+  if (!Array.isArray(request.redirect_uris)) return null;
+  // RFC 7591 section 3.2.1 lets the server register less than was asked, and the response
+  // states what it registered. A client such as Cursor sends a list that mixes a usable
+  // redirect with an entry no one can deliver to, so an entry that is not admissible is
+  // dropped, and the registration is refused only when none remains.
+  const redirectUris = request.redirect_uris.filter(
+    (entry): entry is string => typeof entry === "string" && isGenericClientRedirect(entry)
+  );
+  if (!exactStringList(redirectUris)) return null;
 
   const responseTypes = optionalStringList(request.response_types);
   if (!responseTypes || responseTypes.some((type) => type !== "code")) return null;

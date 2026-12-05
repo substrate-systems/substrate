@@ -161,7 +161,6 @@ export function cloudMediaDownloadLimit(
   }
   return limit;
 }
-let ipBucketSkips = 0;
 let appUseLosses = 0;
 // When this process last asked to record each grant's use. The table's own
 // WHERE holds replicas to one change per window; this map spares a busy app a
@@ -174,32 +173,14 @@ export function resetCloudGatewayConcurrencyForTests(): void {
     pool.active = 0;
     pool.byIdentity.clear();
   }
-  ipBucketSkips = 0;
   appUseLosses = 0;
   appUseAskedAt.clear();
   resetCloudHoldForTests();
 }
 
-/** Requests this process served without an IP bucket (D3 step 3). */
-export function cloudGatewayIpBucketSkips(): number {
-  return ipBucketSkips;
-}
-
-/**
- * Counts an IP-bucket skip and logs it, content-free, so an ingress that
- * blanks `x-real-ip` is visible. Logged on the 1st, 2nd, 4th, 8th... skip,
- * which keeps a sustained misconfiguration loud without one line per request.
- */
-function recordIpBucketSkip(): void {
-  ipBucketSkips += 1;
-  if (loggedOccurrence(ipBucketSkips)) {
-    console.warn({ event: "exomem_cloud_gateway_ip_bucket_skipped", count: ipBucketSkips });
-  }
-}
-
 /**
  * Logs an app's use that the gateway could not record, with the database's
- * error code only, on the same schedule as an IP-bucket skip.
+ * error code only, on the first, second, fourth, eighth... loss.
  */
 function recordAppUseLoss(error: unknown): void {
   appUseLosses += 1;
@@ -359,8 +340,8 @@ function errorResponse(status: number, code: string): Response {
 /**
  * Design D4's mark: access the service-credential lookup resolved rather than
  * the OAuth one (add-cloud-service-credentials D2). A resolved service
- * credential skips the IP bucket — its `tenant:principal` identity limit is
- * the bound — and notes no OAuth app use.
+ * credential is bounded by its `tenant:principal` identity limit, and notes no
+ * OAuth app use.
  */
 function isServiceCredentialAccess(
   access: ActiveCloudOAuthAccessToken | null
@@ -398,29 +379,6 @@ function unauthorized(config: ExomemCloudConfig, request: Request): Response {
       headers: { ...CACHE_HEADERS, "www-authenticate": cloudBearerChallenge(config, resource) },
     }
   );
-}
-
-/**
- * D3 step 3: "keyed on X-Real-Ip. Our own Traefik overwrites that header,
- * and a NetworkPolicy admits only Traefik to the gateway... If the request
- * carries no client address, the IP bucket is skipped. It is never
- * collapsed into one shared bucket, because a single sender could then
- * rate-limit every user."
- *
- * Security review finding 6: this used to fall back to the literal string
- * `"aggregate"` whenever the trusted-ingress check failed or no address was
- * present -- every such request then shared one bucket, so one sender could
- * exhaust it for everyone. Returning `null` here means "skip the IP bucket
- * entirely"; the caller never rate-limits on a shared key. `x-real-ip`, not
- * `clientAddressKey`'s `x-forwarded-for`: the design names the header
- * Traefik itself overwrites.
- */
-function trustedIngressClientAddress(request: Request): string | null {
-  const header = process.env.EXOMEM_GATEWAY_TRUSTED_INGRESS_SOURCE_HEADER;
-  const value = process.env.EXOMEM_GATEWAY_TRUSTED_INGRESS_SOURCE_VALUE;
-  if (!header || !value || request.headers.get(header) !== value) return null;
-  const realIp = request.headers.get("x-real-ip")?.trim();
-  return realIp || null;
 }
 
 export function buildCloudProtectedResourceMetadata(
@@ -473,16 +431,16 @@ type PreparedBody = Awaited<ReturnType<typeof readCloudArtifactBody>>;
 
 /**
  * Review B4: the one place a Cloud route turns the Authorization header into
- * access — bearer parse, D2's prefix dispatch, the IP bucket, the refusal and
- * the required-scope check — shared by the MCP, discovery and download routes
+ * access — bearer parse, D2's prefix dispatch, the refusal and the
+ * required-scope check — shared by the MCP, discovery and download routes
  * so the dispatch can never drift between them again.
  *
  * `serviceCredentials` is the route's contract: the MCP and discovery routes
  * admit both credential kinds; the download route keeps its OAuth-only
  * contract, where an `exs_` bearer is refused without touching either lookup.
- * A resolved first-party or service credential skips the IP bucket — its
- * identity limit is the bound — while a bearer the lookup refused, including
- * an unresolved `exs_`, pays it before the 401 (D4).
+ * A resolved credential of any kind is bounded by its identity limit, which
+ * the caller takes. A bearer that the lookup refused, including an unresolved
+ * `exs_`, gets the 401 (D4).
  */
 async function authenticateCloudBearer(
   request: Request,
@@ -492,7 +450,6 @@ async function authenticateCloudBearer(
 ): Promise<{ access: ActiveCloudOAuthAccessToken; bearer: string } | { response: Response }> {
   const findAccessToken = dependencies.findAccessToken ?? findCloudOAuthAccessToken;
   const findServiceCredential = dependencies.findServiceCredential ?? findCloudServiceCredential;
-  const takeRateLimit = dependencies.takeRateLimit ?? takeExomemRateLimit;
 
   const bearer = parseBearerAuthorization(request.headers.get("authorization"));
   const access = bearer
@@ -506,14 +463,10 @@ async function authenticateCloudBearer(
       : await findAccessToken(digestSecret(bearer), config.acceptedResources)
     : null;
 
-  if (!access?.firstParty && !isServiceCredentialAccess(access)) {
-    const ipKey = trustedIngressClientAddress(request);
-    if (ipKey === null) {
-      recordIpBucketSkip();
-    } else if (!(await takeRateLimit(EXOMEM_RATE_LIMITS.mcpIp, ipKey))) {
-      return { response: errorResponse(429, "RATE_LIMITED") };
-    }
-  }
+  // A missing or unresolved bearer always gets the real 401 with its WWW-Authenticate challenge:
+  // an MCP client refreshes on it, so no limit on the network address stands in for it. The work
+  // it causes is bounded without one: a missing bearer costs no query, a wrong bearer one indexed
+  // read, and the bearer's 256-bit space bounds a guess.
   if (!access) return { response: unauthorized(config, request) };
   // Security review finding 2: a cell exposes one fixed non-owner principal
   // and cannot itself enforce a read-only grant, so a credential missing
@@ -548,8 +501,8 @@ export async function handleCloudMcpRequest(
     return errorResponse(400, "HOSTED_SELECTOR_REJECTED");
   }
 
-  // 3–4. Bearer admission — parse, D2's prefix dispatch, the IP bucket, the
-  // refusal and the scope check — is the shared helper every Cloud route
+  // 3–4. Bearer admission — parse, D2's prefix dispatch, the refusal and the
+  // scope check — is the shared helper every Cloud route
   // uses (review B4). This route admits both credential kinds.
   const admitted = await authenticateCloudBearer(request, dependencies, config, {
     serviceCredentials: true,
@@ -885,15 +838,8 @@ export async function handleCloudUploadRequest(
     return errorResponse(400, "HOSTED_SELECTOR_REJECTED");
   }
 
-  // 2. Every upload takes the IP bucket: Home's first-party client never uploads here.
-  const ipKey = trustedIngressClientAddress(request);
-  if (ipKey === null) {
-    recordIpBucketSkip();
-  } else if (!(await takeRateLimit(EXOMEM_RATE_LIMITS.mcpIp, ipKey))) {
-    return errorResponse(429, "RATE_LIMITED");
-  }
-
-  // 3. The capsule's signature, audience, issuer, lifetime and endpoint.
+  // 2. The capsule's signature, audience, issuer, lifetime and endpoint. A capsule that fails
+  // costs no query; a valid one costs one indexed read, and its identity limit applies after.
   let ticket: string;
   let route: CloudUploadRoute;
   try {
@@ -904,7 +850,7 @@ export async function handleCloudUploadRequest(
     return uploadUnavailable();
   }
 
-  // 4. Current authority, then write admission: only a running cell takes
+  // 3. Current authority, then write admission: only a running cell takes
   // bytes. The transfer tools' availability for held cells is not write authority.
   const login = await currentUploadLogin(route, config, findLogin);
   if (!login) return uploadUnavailable();
@@ -951,7 +897,7 @@ async function relayUploadToCell(
 ): Promise<Response> {
   const fetchCell = dependencies.fetchCell ?? defaultFetchCell;
   const origin = (dependencies.cellOrigin ?? defaultCellOrigin)(login.cellId);
-  // 5. Fresh origin bound to this ticket, the derived cell bearer, and the
+  // 4. Fresh origin bound to this ticket, the derived cell bearer, and the
   // cell's fixed receiver. The caller's bearer and headers never reach it.
   const headers = new Headers({
     "accept-encoding": "identity",
@@ -983,7 +929,7 @@ async function relayUploadToCell(
   if (upstream.status === 401 && answer.code !== "UPLOAD_HANDOFF_UNAVAILABLE") {
     return errorResponse(502, "CELL_AUTH_MISMATCH");
   }
-  // 6. A login revoked while the bytes streamed gets no handle; the unused hold expires.
+  // 5. A login revoked while the bytes streamed gets no handle; the unused hold expires.
   if (upstream.status === 201 && !(await recheck())) return uploadUnavailable();
   return Response.json(answer, { status: upstream.status, headers: CACHE_HEADERS });
 }
@@ -1046,7 +992,7 @@ export async function handleCloudDownloadRequest(
     return forBrowser(await serveTicketDownload(request, requestUrl, tickets, config, dependencies));
   }
 
-  // 2. Token lookup and IP bucket, in the MCP route's order — the shared
+  // 2. Token lookup, in the MCP route's order — the shared
   // admission helper (review B4). This route keeps its OAuth-only contract:
   // an `exs_` bearer is refused without touching either lookup, so no service
   // credential — and no OAuth token whose bytes collided with the prefix —
@@ -1206,7 +1152,6 @@ async function serveTicketDownload(
   dependencies: CloudGatewayDependencies
 ): Promise<Response> {
   const key = config.artifactSigningKey as KeyObject;
-  const takeRateLimit = dependencies.takeRateLimit ?? takeExomemRateLimit;
 
   // A ticket in the URL plus a bearer is two answers to "who is asking".
   if (request.headers.has("authorization")) return errorResponse(400, "AMBIGUOUS_CREDENTIAL");
@@ -1221,16 +1166,7 @@ async function serveTicketDownload(
     path,
     dependencies.controlPlaneKey ?? controlPlaneKeyFromEnv()
   );
-  if (!claims) {
-    // An unrecognised credential pays the IP bucket, as an unknown bearer does.
-    const ipKey = trustedIngressClientAddress(request);
-    if (ipKey === null) {
-      recordIpBucketSkip();
-    } else if (!(await takeRateLimit(EXOMEM_RATE_LIMITS.mcpIp, ipKey))) {
-      return errorResponse(429, "RATE_LIMITED");
-    }
-    return errorResponse(401, "DOWNLOAD_TICKET_INVALID");
-  }
+  if (!claims) return errorResponse(401, "DOWNLOAD_TICKET_INVALID");
 
   return serveDownloadForLogin(
     request,

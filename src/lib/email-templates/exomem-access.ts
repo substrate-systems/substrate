@@ -33,7 +33,6 @@ function linkLimit(expiresAt: Date, now: Date, until: string): string {
   return left ? `${until} (${left})` : until;
 }
 
-
 /**
  * Email 01: a sign-in code and link for the owner of an Exomem. The code comes first: a person in
  * an app's own browser window cannot open the link there, so they type the code in that window.
@@ -75,6 +74,8 @@ export function renderExomemMagicLinkEmail(input: {
  */
 export function renderExomemWelcomeEmail(input: {
   accessUrl: string;
+  /** The six-digit code that continues the window that asked for this email, when it has one. */
+  signInCode?: string | null;
   expiresAt: Date;
   now?: Date;
   timeZone?: string | null;
@@ -83,6 +84,26 @@ export function renderExomemWelcomeEmail(input: {
 }): RenderedExomemAccessEmail {
   const now = input.now ?? new Date();
   const left = emailDuration(now, input.expiresAt);
+  const limit = linkLimit(input.expiresAt, now, emailDateTime(input.expiresAt, input.timeZone));
+  const next = "Next: choose your plan, then add Evermatter to your assistant.";
+  if (input.signInCode) {
+    return renderExomemEmail({
+      base: input.scheme ?? null,
+      themeChoice: input.themeChoice,
+      subject: "Start your Evermatter",
+      preheader: left
+        ? `Your code and link work once, for ${left}.`
+        : "Your code and link work once.",
+      band: "arrive",
+      headline: `Your sign-in code is ${input.signInCode}`,
+      body: [
+        "Type it in the window where you asked to start, or tap the link below. Never share this code.",
+        next,
+      ],
+      action: { label: "Start Evermatter", url: input.accessUrl },
+      smallPrint: `The code and the link work once, until ${limit}. If you didn’t ask for it, ignore this email.`,
+    });
+  }
   return renderExomemEmail({
     base: input.scheme ?? null,
     themeChoice: input.themeChoice,
@@ -90,9 +111,9 @@ export function renderExomemWelcomeEmail(input: {
     preheader: left ? `Your link works once, for ${left}.` : "Your link works once.",
     band: "arrive",
     headline: "Let’s start your Evermatter.",
-    body: ["One tap and you’re in. Next: choose your plan, then add Evermatter to your assistant."],
+    body: [`One tap and you’re in. ${next}`],
     action: { label: "Start Evermatter", url: input.accessUrl },
-    smallPrint: `The link works once, until ${linkLimit(input.expiresAt, now, emailDateTime(input.expiresAt, input.timeZone))}. If you didn’t ask for it, ignore this email.`,
+    smallPrint: `The link works once, until ${limit}. If you didn’t ask for it, ignore this email.`,
   });
 }
 
@@ -208,12 +229,30 @@ export function renderExomemWaitlistStillWaitingEmail(
  */
 export function renderExomemInvitationWaitingEmail(input: {
   accessUrl: string;
+  /** The six-digit code that continues the window that asked for this email, when it has one. */
+  signInCode?: string | null;
   expiresAt: Date;
   timeZone?: string | null;
   scheme?: ExomemEmailScheme | null;
   themeChoice?: ExomemThemeChoice | null;
 }): RenderedExomemAccessEmail {
   const until = emailDate(input.expiresAt, input.timeZone);
+  if (input.signInCode) {
+    return renderExomemEmail({
+      base: input.scheme ?? null,
+      themeChoice: input.themeChoice,
+      subject: "Your Evermatter invitation is waiting",
+      preheader: `Your invitation stays open until ${until}.`,
+      band: "arrive",
+      headline: `Your sign-in code is ${input.signInCode}`,
+      body: [
+        `Type it in the window where you asked to start, or open the invitation below. The invitation stays open until ${until}. Never share this code.`,
+      ],
+      action: { label: "Open invitation", url: input.accessUrl },
+      smallPrint:
+        "This code and link replace any earlier ones we sent you. If you didn’t ask for this, ignore this email.",
+    });
+  }
   return renderExomemEmail({
     base: input.scheme ?? null,
     themeChoice: input.themeChoice,

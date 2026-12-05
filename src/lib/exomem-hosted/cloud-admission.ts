@@ -34,7 +34,6 @@ import {
   type ExomemPaddleConfig,
   type ExomemPaddleEnvironment,
 } from "./paddle-config";
-import { tokenDigest } from "./security";
 import { mintSessionMaterial, type SessionMaterial } from "./sessions";
 
 // 16 lowercase base32 characters (a-z2-7), matching migration 0056's
@@ -516,22 +515,22 @@ async function lockExistingCloudTenant(
 
 export type RedeemedCloudBrowserAccess = RedeemedCloudAccess & SessionMaterial;
 
+export type CloudInviteRedemptionOptions = {
+  timeZone?: string | null;
+  emailScheme?: ExomemEmailScheme | null;
+  themeChoice?: ExomemThemeChoice | null;
+  monthlyUpdateEmail?: boolean;
+};
+
 /**
- * The browser-facing wrapper `/api/exomem/access/redeem`'s plain (non-OAuth-
- * continuation) branch calls: mints session material and calls
- * `redeemCloudInviteAtomic`.
+ * Mints session material and calls `redeemCloudInviteAtomic` for an invitation named by its token
+ * digest, or returns null when no live invitation has it. A sign-in code names the invitation by
+ * the digest its row holds, never by the token.
  */
-export async function redeemCloudInvite(
-  token: string,
-  options: {
-    timeZone?: string | null;
-    emailScheme?: ExomemEmailScheme | null;
-    themeChoice?: ExomemThemeChoice | null;
-    monthlyUpdateEmail?: boolean;
-  } = {}
-): Promise<RedeemedCloudBrowserAccess> {
-  const digest = tokenDigest(token);
-  if (!digest) throw exomemErrors.accessTokenInvalid();
+export async function redeemCloudInviteByDigest(
+  digest: Buffer,
+  options: CloudInviteRedemptionOptions = {}
+): Promise<RedeemedCloudBrowserAccess | null> {
   const session = mintSessionMaterial();
   const row = await redeemCloudInviteAtomic({
     tokenDigest: digest,
@@ -543,8 +542,7 @@ export async function redeemCloudInvite(
     themeChoice: options.themeChoice ?? null,
     monthlyUpdateEmail: options.monthlyUpdateEmail,
   });
-  if (!row) throw exomemErrors.accessTokenInvalid();
-  return { ...row, ...session };
+  return row && { ...row, ...session };
 }
 
 class CloudOAuthAdmissionRejected extends Error {}

@@ -14,6 +14,7 @@ import {
   generateExternalToken,
   signInCodeForTokenDigest,
   tokenDigest,
+  type EmailedCodePurpose,
 } from "../../src/lib/exomem-hosted/security";
 import {
   generateMarketplaceReviewerCredential,
@@ -354,35 +355,47 @@ export async function signInLinkFor(email: string): Promise<string> {
 }
 
 /**
- * The six-digit code that email 01 carries next to `link`: derived from the link's token the way
- * the sender derives it, since the outbox holds the token and never a code.
+ * The six-digit code that an access email carries next to `link`: derived from the link's token
+ * the way the sender derives it, since the outbox holds the token and never a code. `purpose` is
+ * the email's: sign-in (01) by default, a self-serve start link, or an operator's invitation.
  */
-export function signInCodeFor(link: string): string {
+export function signInCodeFor(link: string, purpose: EmailedCodePurpose = "sign_in"): string {
   const digest = tokenDigest(new URL(link).hash.slice(1));
   if (!digest) throw new Error("the sign-in link carries no token");
-  return signInCodeForTokenDigest(digest);
+  return signInCodeForTokenDigest(digest, purpose);
 }
 
 /**
- * The start link a new person's "Start with your email" queued (email 01w). The start
- * route queues it after it answers, so this waits a few seconds for the row.
+ * The link a new person's request queued: a start link (email 01w) after "Start with your
+ * email", or the invitation's new link when an operator's invitation was open to the address.
+ * The start route queues it after it answers, so this waits a few seconds for the row. It also
+ * marks the invitation delivered, as the delivery worker does once Brevo accepts the email.
  */
-export async function startLinkFor(email: string): Promise<string> {
+export async function startLinkFor(
+  email: string,
+  kind: "start" | "invitation_waiting" = "start"
+): Promise<string> {
   const deadline = Date.now() + 5_000;
   for (;;) {
     const { rows } = await pool.query<{ payload: unknown }>(
       `SELECT payload_ciphertext AS payload FROM exomem_email_outbox
-       WHERE recipient = $1 AND kind = 'start'
+       WHERE recipient = $1 AND kind = $2
        ORDER BY created_at DESC LIMIT 1`,
-      [email]
+      [email, kind]
     );
     if (rows[0]) {
       const payload = JSON.parse(
         decryptSecret(rows[0].payload as Parameters<typeof decryptSecret>[0]).reveal()
-      ) as { token: string };
+      ) as { token: string; inviteId: string };
+      // This stands in for Brevo, as signInLinkFor does: the code of an email works only once the
+      // email went out, which the delivery worker records when Brevo accepts it.
+      await pool.query(
+        "UPDATE exomem_invites SET delivery_state = 'sent', delivered_at = now() WHERE id = $1",
+        [payload.inviteId]
+      );
       return `${BASE_URL}/exomem/invite#${payload.token}`;
     }
-    if (Date.now() > deadline) throw new Error(`no start link queued for ${email}`);
+    if (Date.now() > deadline) throw new Error(`no ${kind} link queued for ${email}`);
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
 }

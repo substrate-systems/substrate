@@ -888,6 +888,67 @@ export async function countSignInCodeAttempt(input: {
   return row ? { tokenDigest: Buffer.from(row.token_digest), tenantId: row.tenant_id } : null;
 }
 
+/**
+ * The email address behind the newest live invitation or start link that this browser's challenge
+ * holds, or null. The code route reads that email address's failure budget with it before it
+ * counts a try. Only an invitation that a start request bound to a browser has a challenge.
+ */
+export async function findInviteCodeEmail(
+  browserChallengeDigest: Buffer
+): Promise<{ emailNormalized: string } | null> {
+  const { rows } = await sql`
+    /* exomem:find-invite-code-email */
+    SELECT invite.email_normalized::text AS email_normalized
+    FROM exomem_invites AS invite
+    WHERE invite.browser_challenge_digest = ${browserChallengeDigest}
+      AND invite.delivery_state = 'sent'
+      AND invite.consumed_at IS NULL
+      AND invite.revoked_at IS NULL
+      AND invite.expires_at > now()
+    ORDER BY invite.created_at DESC
+    LIMIT 1
+  `;
+  const row = rows[0] as { email_normalized: string } | undefined;
+  return row ? { emailNormalized: row.email_normalized } : null;
+}
+
+/**
+ * Counts one code try against the newest live invitation of this browser's challenge and returns
+ * its current link's token digest, or null when no live invitation has a try left. One statement,
+ * so concurrent tries each take their own unit and the cap holds however many arrive together.
+ * The caller counts before it compares. `selfServe` tells a start link from an operator's
+ * invitation, which have their own code labels.
+ */
+export async function countInviteCodeAttempt(input: {
+  browserChallengeDigest: Buffer;
+  emailNormalized: string;
+  maxAttempts: number;
+}): Promise<{ tokenDigest: Buffer; selfServe: boolean } | null> {
+  const { rows } = await sql`
+    /* exomem:count-invite-code-attempt */
+    UPDATE exomem_invites AS invite
+    SET code_attempts = COALESCE(invite.code_attempts, 0) + 1
+    WHERE invite.id = (
+        SELECT newest.id
+        FROM exomem_invites AS newest
+        WHERE newest.browser_challenge_digest = ${input.browserChallengeDigest}
+          AND newest.email_normalized = ${input.emailNormalized}
+          AND newest.consumed_at IS NULL
+          AND newest.revoked_at IS NULL
+        ORDER BY newest.created_at DESC
+        LIMIT 1
+      )
+      AND invite.consumed_at IS NULL
+      AND invite.revoked_at IS NULL
+      AND invite.expires_at > now()
+      AND invite.delivery_state = 'sent'
+      AND COALESCE(invite.code_attempts, 0) < ${input.maxAttempts}
+    RETURNING invite.token_digest, invite.self_serve
+  `;
+  const row = rows[0] as { token_digest: Buffer; self_serve: boolean } | undefined;
+  return row ? { tokenDigest: Buffer.from(row.token_digest), selfServe: row.self_serve } : null;
+}
+
 export async function redeemMagicAccessTokenAtomic(
   input: RedeemMagicAccessTokenInput
 ): Promise<RedeemedMagicAccess | null> {
@@ -1517,6 +1578,27 @@ export async function rateLimitHasRoom(input: {
     ) AS has_room
   `;
   return Boolean((rows[0] as { has_room?: boolean } | undefined)?.has_room);
+}
+
+// Seconds until a bucket's window ends and it admits again, at least 1 and at most the window. A
+// missing bucket has no wait left. Read only for a request that the bucket refused.
+export async function rateLimitResetSeconds(input: {
+  scope: string;
+  keyDigest: string;
+  windowSeconds: number;
+}): Promise<number> {
+  const { rows } = await sql`
+    /* exomem:rate-limit-reset-seconds */
+    SELECT LEAST(
+      ${input.windowSeconds}::int,
+      GREATEST(1, CEIL(EXTRACT(EPOCH FROM (
+        window_started_at + (${input.windowSeconds} * interval '1 second') - now()
+      ))))
+    )::int AS seconds
+    FROM exomem_rate_limit_buckets
+    WHERE scope = ${input.scope} AND key_digest = ${input.keyDigest}
+  `;
+  return Number((rows[0] as { seconds?: number } | undefined)?.seconds ?? 1);
 }
 
 export async function pruneStaleRateLimitBuckets(

@@ -1,5 +1,5 @@
 import { createHmac } from "node:crypto";
-import { rateLimitHasRoom, takeRateLimit as takeRateLimitQuery } from "./db";
+import { rateLimitHasRoom, rateLimitResetSeconds, takeRateLimit as takeRateLimitQuery } from "./db";
 import { controlPlaneKeyFromEnv } from "./security";
 
 export type ExomemRateLimitRule = {
@@ -92,14 +92,13 @@ export const EXOMEM_RATE_LIMITS = {
     limit: 20,
     windowSeconds: 60,
   },
+  // Authorize runs in a person's own browser, so one network address (IPv6 by its /64) carries a
+  // household or an office, not an assistant: 60 in 10 minutes is far above a person's pace.
+  // No ceiling per client ID: the ID is public, so such a ceiling would let anyone lock every user
+  // of an assistant out.
   oauthAuthorizeIp: {
     scope: "exomem:oauth-authorize:ip",
     limit: 60,
-    windowSeconds: 10 * 60,
-  },
-  oauthAuthorizeClient: {
-    scope: "exomem:oauth-authorize:client",
-    limit: 120,
     windowSeconds: 10 * 60,
   },
   // First-authorization CIMD registration is an unauthenticated write that also
@@ -111,17 +110,66 @@ export const EXOMEM_RATE_LIMITS = {
     windowSeconds: 10 * 60,
   },
   // Generic client registration (RFC 7591) is the same class of unauthenticated
-  // write as CIMD auto-registration, without the outbound fetch, and a real
-  // client registers once per install. Its population bound is the backstop.
+  // write as CIMD auto-registration, without the outbound fetch. A client registers once per
+  // install, but an assistant whose callback is server-side may register from its own servers for
+  // each user, so one network address may be shared by all of them. 500 per 10 minutes is 3,000 an
+  // hour and 72,000 a day per network address, seven times the load target (10,000 tenants)
+  // arriving in one day. This key is the address, or the /64 of an IPv6 address; the coarser key
+  // below bounds a holder of many /64s. Neither key bounds the partition against a flood from many
+  // networks: the sweep that keeps free slots in it does (`GENERIC_PARTITION_FREE_SLOTS`).
   oauthClientRegisterIp: {
     scope: "exomem:oauth-client-register:ip",
-    limit: 5,
+    limit: 500,
     windowSeconds: 10 * 60,
   },
+  // The same registration, keyed by the /48 of an IPv6 address, taken after the /64 key (never for
+  // IPv4). A /48 holds 65,536 /64s, so under the /64 key alone one holder of a /48 could register
+  // 32.8 million in 10 minutes (65,536 x 500) and fill the generic partition by itself. 5,000 in
+  // 10 minutes is 30,000 an hour and 720,000 a day, ten /64 keys at their full rate; it cuts a /48
+  // holder's rate about 6,500-fold (not the 2^16 that the count of /64s suggests, because the
+  // /64 key already allows 500 each), and is still 72 times the load target in one day, so an
+  // assistant that registers for every user from one /48 does not meet it. One /48 can no longer
+  // fill the partition (500,000, migration 0107) or outrun the sweep; it takes about 17 /48s
+  // registering at once to fill it inside an hour, as it takes about 167 IPv4 addresses. The key
+  // always applies, on purpose: unrelated customers can share a /48, so a neighbour can spend it
+  // and delay that /48's registrations for up to the window, a cost that stays inside the /48,
+  // where taking the key only while the partition has room would let a lone /48 holder drain the
+  // free slots and fill the partition for everyone.
+  oauthClientRegisterIpv6Prefix: {
+    scope: "exomem:oauth-client-register:ipv6-48",
+    limit: 5_000,
+    windowSeconds: 10 * 60,
+  },
+  // The one limit on a network address at the token endpoint: a coarse ceiling on every call, taken
+  // before the form is read, so one network address cannot make the endpoint open unbounded
+  // transactions. It never counts a refusal, and a refused credential always gets its real answer:
+  // `invalid_client` tells an MCP client to register again, and a stranger who shares an
+  // assistant's network address could otherwise withhold it from every user of that assistant.
+  // The 256-bit credential space bounds a guesser. Load target (10,000 tenants): all refreshing
+  // hourly is 167 a minute; 6,000 absorbs a backlog of about 36 minutes after an outage arriving
+  // at once. Traffic that shares an assistant's network address could spend it, but at this value
+  // that is a remote lever.
   oauthTokenIp: {
     scope: "exomem:oauth-token:ip",
-    limit: 30,
+    limit: 6_000,
     windowSeconds: 60,
+  },
+  // Live refresh tokens presented again and again under one token family: a client stuck in a
+  // retry loop, or a replay, each presentation writing a token row. It is keyed on the family that
+  // a real credential names, taken only after the credential lookup found one, so a made-up
+  // credential costs no row here. The family, not its grant, is the unit: a grant is unique per
+  // user, client and resource, so one client ID used on several devices puts one family per device
+  // on one grant, and a limit on the grant would make the devices share one bucket. One credential
+  // shared by parallel sessions is the largest honest burst inside a family: the reuse rule admits
+  // up to 64 children of one spent token (`MAX_SPENT_TOKEN_REPLACEMENTS`), each an independent
+  // chain, and every chain refreshes on the same hour. 65 chains (the 64 and the original) x 2
+  // presentations of a still-live token (a refresh, and a retry after a lost reply that overlaps
+  // it) = 130 per family in one window, so 200 leaves 70 spare. A loop still stops: at most 200
+  // token rows per family in 10 minutes. A person alone refreshes once an hour.
+  oauthTokenFamily: {
+    scope: "exomem:oauth-token:family",
+    limit: 200,
+    windowSeconds: 10 * 60,
   },
   // Failed fetches of a connector's lapsed metadata document at refresh. Past
   // the limit, a refresh is refused without a fetch, so a document that keeps
@@ -133,14 +181,14 @@ export const EXOMEM_RATE_LIMITS = {
     limit: 10,
     windowSeconds: 10 * 60,
   },
+  // A coarse ceiling on revocation calls per network address (IPv6 by its /64), like the token
+  // endpoint's: an assistant revokes for all its users from a few shared network addresses, so
+  // 30 a minute would refuse real users at launch. Each call is one indexed write. Load target
+  // (10,000 tenants): all of them disconnecting within ten minutes is 1,000 a minute; 6,000 is six
+  // times that and bounds the writes one network address can cause.
   oauthRevokeIp: {
     scope: "exomem:oauth-revoke:ip",
-    limit: 30,
-    windowSeconds: 60,
-  },
-  mcpIp: {
-    scope: "exomem:mcp:ip",
-    limit: 120,
+    limit: 6_000,
     windowSeconds: 60,
   },
   mcpIdentity: {
@@ -156,6 +204,29 @@ export const EXOMEM_RATE_LIMITS = {
     scope: "exomem:sign-in-code-failure:account",
     limit: 20,
     windowSeconds: 24 * 60 * 60,
+  },
+  // Wrong codes from a new person's start or invitation email, counted per email address across
+  // every emailed link, because that person has no account yet to count them on. Read before the
+  // try and taken after a miss, as for the account above, so a right code never fills it. Twenty a
+  // day leaves room for typos and a guesser about twenty tries in a million per day. At 10,000
+  // tenants arriving once each, a row exists only for an email address that missed, so at most
+  // 10,000 rows a day, each purged with the other buckets after the longest window.
+  signInCodeFailureEmail: {
+    scope: "exomem:sign-in-code-failure:email",
+    limit: 20,
+    windowSeconds: 24 * 60 * 60,
+  },
+  // Wrong codes from one network address, for an owner's and a new person's code alike, so a
+  // guesser cannot spread tries over many email addresses (twenty each) from one place. Read
+  // before the try and taken after a miss, so a right code takes nothing and a shared egress that
+  // signs people in draws no row. Fifty an hour lets about ten people behind one office network address
+  // each miss five times; a guesser behind one network address gets 1,200 tries a day, 0.12 % of one
+  // link's million codes, spread over every link it can reach. A row exists only for a network
+  // network address that missed, so 10,000 tenants arriving once each cost at most 10,000 rows.
+  signInCodeFailureNetwork: {
+    scope: "exomem:sign-in-code-failure:network",
+    limit: 50,
+    windowSeconds: 60 * 60,
   },
   deletionConfirmation: {
     scope: "exomem:deletion-confirmation",
@@ -220,6 +291,18 @@ export async function exomemRateLimitHasRoom(
     scope: rule.scope,
     keyDigest: hashRateLimitKey(rule, value),
     limit: rule.limit,
+    windowSeconds: rule.windowSeconds,
+  });
+}
+
+// Seconds until the rule's window ends for this value: the Retry-After of a request it refused.
+export async function exomemRateLimitResetSeconds(
+  rule: ExomemRateLimitRule,
+  value: string
+): Promise<number> {
+  return rateLimitResetSeconds({
+    scope: rule.scope,
+    keyDigest: hashRateLimitKey(rule, value),
     windowSeconds: rule.windowSeconds,
   });
 }

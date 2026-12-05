@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { MAX_SPENT_TOKEN_REPLACEMENTS } from "../oauth-store";
 import { EXOMEM_RATE_LIMITS, hashRateLimitKey, normalizedEmailRateLimitKey } from "../rate-limit";
 
 const EMAIL = "owner@example.com";
@@ -61,4 +62,11 @@ test("marketplace reviewer authentication uses independent pre-KDF IP and userna
     hashRateLimitKey(ip, "203.0.113.1", FIRST_KEY),
     hashRateLimitKey(username, "reviewer", FIRST_KEY)
   );
+});
+
+test("the per-family refresh limit admits every chain that parallel sessions on one credential start", () => {
+  // The reuse rule admits up to 64 children of one spent token, each an independent chain that
+  // refreshes on the same hour; the original chain refreshes as well.
+  const chains = MAX_SPENT_TOKEN_REPLACEMENTS + 1;
+  assert.ok(EXOMEM_RATE_LIMITS.oauthTokenFamily.limit >= 2 * chains);
 });

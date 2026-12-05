@@ -103,13 +103,27 @@ export type ValidAuthorizationRequest = {
   codeChallenge: string;
 };
 
+/**
+ * The check that refused an authorization request. A client sees only OAUTH_INVALID_REQUEST;
+ * the reason is for the operator's content-free event, so a refused connector can be told apart.
+ */
+export type AuthorizationRefusalReason =
+  | "resource"
+  | "redirect"
+  | "state"
+  | "pkce_method"
+  | "challenge"
+  | "scope";
+
 export class OAuthProtocolError extends Error {
   readonly code: "OAUTH_INVALID_REQUEST" | "OAUTH_INVALID_GRANT";
+  readonly reason: AuthorizationRefusalReason | null;
 
-  constructor(code: OAuthProtocolError["code"]) {
+  constructor(code: OAuthProtocolError["code"], reason: AuthorizationRefusalReason | null = null) {
     super(code);
     this.name = "OAuthProtocolError";
     this.code = code;
+    this.reason = reason;
   }
 }
 
@@ -156,30 +170,26 @@ export function isPkceVerifier(value: string): boolean {
   return PKCE_VERIFIER.test(value);
 }
 
-function invalidRequest(): never {
-  throw new OAuthProtocolError("OAUTH_INVALID_REQUEST");
+function invalidRequest(reason: AuthorizationRefusalReason | null = null): never {
+  throw new OAuthProtocolError("OAUTH_INVALID_REQUEST", reason);
 }
 
 export function validateAuthorizationRequest(
   input: AuthorizationRequest
 ): ValidAuthorizationRequest {
-  if (
-    input.requestedResource !== input.resource ||
-    !redirectUriApproved(input.client.redirectUris, input.redirectUri) ||
-    !input.state ||
-    input.state.length > 2048 ||
-    input.codeChallengeMethod !== "S256" ||
-    !PKCE_S256_CHALLENGE.test(input.codeChallenge)
-  ) {
-    return invalidRequest();
-  }
+  if (input.requestedResource !== input.resource) return invalidRequest("resource");
+  if (!redirectUriApproved(input.client.redirectUris, input.redirectUri))
+    return invalidRequest("redirect");
+  if (!input.state || input.state.length > 2048) return invalidRequest("state");
+  if (input.codeChallengeMethod !== "S256") return invalidRequest("pkce_method");
+  if (!PKCE_S256_CHALLENGE.test(input.codeChallenge)) return invalidRequest("challenge");
   const scopes = [...new Set(input.scope.split(" ").filter(Boolean))];
   if (
     scopes.length === 0 ||
     scopes.some((scope) => !SUPPORTED_SCOPES.has(scope)) ||
     !scopes.some((scope) => scope === "exomem.read" || scope === "exomem.write")
   ) {
-    return invalidRequest();
+    return invalidRequest("scope");
   }
   return {
     clientId: input.client.clientId,

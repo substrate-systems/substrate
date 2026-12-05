@@ -69,7 +69,7 @@ const MAX_PENDING_OAUTH_AUTHORIZATIONS = 2_000;
 // times, and past the bound the extra presentations refuse like any other. It
 // does not bound a thief — every minted token can fan out again, so only
 // revoking the family or the grant ends what a stolen token starts.
-const MAX_SPENT_TOKEN_REPLACEMENTS = 64;
+export const MAX_SPENT_TOKEN_REPLACEMENTS = 64;
 
 async function withCohortLock<T>(work: (tx: ExomemSql) => Promise<T>): Promise<T> {
   return withExomemTransaction(async (tx) => {
@@ -243,8 +243,10 @@ type RegisteredGenericMcpClient = {
  *
  * The identifier is always server-assigned, so this path can create a generic
  * client and nothing else: it never names, enables or rewrites an existing row.
- * Returns null on every refusal (lane disabled, partition full, collision), and
- * the caller must answer all of them identically.
+ * Returns null on every refusal (lane disabled, partition full, collision); the
+ * route tells a full partition from the rest by the lane flag, and answers the
+ * others identically. Registration takes no cohort lock and retires nothing: the
+ * sweep keeps free slots in the partition (`selectUnusedGenericClientCandidates`).
  */
 export async function registerGenericMcpClient(
   registration: GenericClientRegistration,
@@ -331,6 +333,35 @@ export async function refreshCimdMetadataState(input: {
   const row = rows[0] as { lapsed: boolean } | undefined;
   if (!row) return "not_eligible";
   return row.lapsed ? "lapsed" : "fresh";
+}
+
+/**
+ * The token family of a refresh token that is live (unspent, unexpired, in a live family) and that
+ * `clientId` itself holds, or null for anything else. A caller meters a refresh per family only
+ * for such a token, so a made-up credential, a spent one that a thief replays and another client's
+ * token each cost no row and cannot spend the family's limit for the person who holds the live
+ * one. A family, not its grant, is the unit: a grant is unique per user, client and resource, so
+ * one client ID used on several devices puts one family per device on the same grant. The digest
+ * column is unique, so this is one probe.
+ */
+export async function findLiveRefreshTokenFamilyId(
+  refreshDigest: Buffer,
+  clientId: string
+): Promise<string | null> {
+  const { rows } = await executeExomemSql`
+    /* exomem:refresh-token-live-family */
+    SELECT family.id
+    FROM exomem_oauth_refresh_tokens AS token
+    JOIN exomem_oauth_token_families AS family ON family.id = token.family_id
+    JOIN exomem_oauth_clients AS client ON client.id = family.client_id
+    WHERE token.refresh_digest = ${refreshDigest}
+      AND client.client_id = ${clientId}
+      AND token.consumed_at IS NULL
+      AND token.expires_at > now()
+      AND family.revoked_at IS NULL
+      AND family.expires_at > now()
+  `;
+  return (rows[0] as { id: string } | undefined)?.id ?? null;
 }
 
 /** Whether `clientId` names a client that holds its registration: a row that is not retired. */
@@ -660,9 +691,37 @@ const DEFAULT_LAPSED_CONNECTOR_GRACE_HOURS = 336;
 /** Default for `EXOMEM_OAUTH_IDLE_CLIENT_GRACE_HOURS`: 24 hours. */
 const DEFAULT_IDLE_CLIENT_GRACE_HOURS = 24;
 
-// Each sweep retires at most this many clients per partition. It runs every
-// minute and a partition holds at most its bound of unretired clients.
-const RETIREMENTS_PER_PARTITION_PER_SWEEP = 100;
+// Each sweep retires at most this many clients per partition. It runs every minute, so it retires
+// 60,000 an hour. This pace sets how long idle clients linger; `GENERIC_PARTITION_FREE_SLOTS`
+// keeps registrations from waiting on it.
+const RETIREMENTS_PER_PARTITION_PER_SWEEP = 1_000;
+
+// The free slots that the sweep keeps in the generic partition, which is also the most it retires
+// in one run (`retireUnusedGenericClients`). Each minute the sweep restores up to this many free
+// slots, once a flood's first clients pass the floor below, and people share whatever the flood
+// leaves before the next sweep: a flood of 14,500 a minute leaves about 500. One IPv4 address
+// registers at most 50 a minute (`oauthClientRegisterIp`: 500 in 10 minutes). One IPv6 /48
+// registers at most 500 a minute (`oauthClientRegisterIpv6Prefix`: 5,000 in 10 minutes), however
+// many /64s it spans. So 15,000 a minute takes more than 30 /48 networks registering at once, or
+// more than 300 IPv4 addresses, and such a flood outruns the sweep: every registration then gets
+// 429 until it stops or its clients pass the floor. So does one that registers more than the
+// partition's free slots inside the first hour, before any of its clients can retire: about 17 /48
+// networks at their 30,000 an hour, or about 167 IPv4 addresses at their 3,000, fill an empty
+// 500,000.
+export const GENERIC_PARTITION_FREE_SLOTS = 15_000;
+
+// The sweep never retires a client for its slot unless it has been untouched this long. It covers a
+// person who registered an app and is part-way through connecting, with no authorization
+// transaction yet, or none left: a waitlist, a checkout or a late email.
+const UNUSED_GENERIC_CLIENT_FLOOR_SECONDS = 60 * 60;
+
+// The selection reads candidates in batches, and filters each batch with one read of the
+// live-authority view. A batch is at least this large, so a small shortfall still looks past a few
+// clients that hold an authorization in progress, and the selection stops after this many batches,
+// so a crowd of such clients cannot keep it reading. Stopping early retires fewer clients and the
+// next sweep carries on.
+const UNUSED_GENERIC_CLIENT_MIN_BATCH = 100;
+const UNUSED_GENERIC_CLIENT_MAX_BATCHES = 4;
 
 export type OAuthClientRetirementGrace = {
   /**
@@ -702,7 +761,8 @@ function loadOAuthClientRetirementGrace(
     // Keeps a registration whose person is still connecting (consent pending,
     // account being admitted, reconnecting after a disconnect) for a day. Too
     // short strands a returning generic app until it registers again; too long
-    // lets a registration flood keep its partition full that long.
+    // keeps an abandoned registration's slot that long. A nearly full generic partition does not
+    // wait for it: the sweep retires its oldest unused clients first.
     idleHours: graceHours(
       env,
       "EXOMEM_OAUTH_IDLE_CLIENT_GRACE_HOURS",
@@ -715,7 +775,7 @@ export type OAuthStatePruneResult = {
   /** CIMD clients whose metadata expired, disabled by this sweep. */
   disabledCimd: number;
   /** Clients retired by this sweep, per partition. */
-  retired: { autoRegistered: number; generic: number };
+  retired: { autoRegistered: number; generic: number; unusedGeneric: number };
   /**
    * The app sign-out notice lane's counts; `null` when that lane failed —
    * reported, never silently zero. (notify-owner-of-app-signout)
@@ -854,10 +914,173 @@ async function recountDueClientPartitions(): Promise<Record<string, number | nul
   return recounted;
 }
 
+/** How many slots the generic partition lacks of `GENERIC_PARTITION_FREE_SLOTS`, or 0 when none. */
+async function genericPartitionShortfall(sql: ExomemSql): Promise<number> {
+  const { rows } = await sql`
+    /* exomem:read-generic-partition-room */
+    SELECT bound - used AS free
+    FROM exomem_oauth_client_partition_bounds
+    WHERE client_partition = 'generic' AND used IS NOT NULL
+  `;
+  // An uncounted partition (`used` NULL) retires nothing; the hourly recount counts it.
+  if (!rows[0]) return 0;
+  return Math.max(0, GENERIC_PARTITION_FREE_SLOTS - Number(rows[0].free));
+}
+
+/**
+ * The oldest clients that the sweep may retire to keep `GENERIC_PARTITION_FREE_SLOTS` free in the
+ * generic partition, as many as the partition lacks. The partition is the one
+ * `exomem_oauth_client_partition_of` defines, so a CIMD client that only the generic lane admitted
+ * counts with the dynamically registered ones; a retired CIMD client revives itself on its next
+ * authorization. A client qualifies when it holds no live authority, has no grant (the grants
+ * table decides, not the `first_granted_at` marker that orders the index) and was last touched
+ * before the floor, so a flood replaces rows that carried no one's access.
+ *
+ * The sweep calls this before it takes the cohort lock, so that the walk costs the people who
+ * share that lock nothing. The walk is the unused-client index in `created_at` order, read in
+ * batches by keyset. Its `created_at` bound is implied by the `updated_at` one (a row is never
+ * touched before it is created) and ends the walk at the floor instead of reading every young row
+ * of a flood's first hour. The grant probe is written `NOT (SELECT EXISTS ...)` on purpose: it is
+ * an index lookup per row, and a plain `NOT EXISTS` is planned as an anti-join over every unused
+ * client, which reads them all before the limit applies. Live authority has no `client_id` index
+ * on its tables, so each batch is checked with one set-based read of the view, written as a
+ * semi-join (`WHERE EXISTS`) on the batch so that it reads each table once and does not test the
+ * ids one by one. A join with `DISTINCT` over the same view was planned as a merge join that sorts
+ * every live row, and `client_id = ANY(array)` filters every live row against the whole array when
+ * the planner does not fold it into a constant. The
+ * loop goes on while the selection is short and candidates remain, up to a bound on batches.
+ * `retireUnusedGenericClients` checks the result again under the lock, because it is a read.
+ */
+export async function selectUnusedGenericClientCandidates(
+  sql: ExomemSql = executeExomemSql
+): Promise<string[]> {
+  const shortfall = await genericPartitionShortfall(sql);
+  if (shortfall === 0) return [];
+  const batchSize = Math.max(shortfall, UNUSED_GENERIC_CLIENT_MIN_BATCH);
+  const selected: string[] = [];
+  // The last candidate read, as the text that Postgres prints, because a JS Date keeps
+  // milliseconds and `created_at` has microseconds.
+  let after: { createdAt: string; id: string } | null = null;
+  for (let batch = 0; batch < UNUSED_GENERIC_CLIENT_MAX_BATCHES; batch += 1) {
+    const afterCreatedAt: string | null = after?.createdAt ?? null;
+    const afterId: string | null = after?.id ?? null;
+    const { rows } = await sql`
+      /* exomem:select-unused-generic-clients */
+      WITH batch AS MATERIALIZED (
+        SELECT candidate.id, candidate.created_at, candidate.created_at::text AS created_text
+        FROM exomem_oauth_clients AS candidate
+        WHERE exomem_oauth_client_partition_of(
+                candidate.admission_mode, candidate.auto_registered, candidate.client_platform
+              ) = 'generic'
+          AND candidate.retired_at IS NULL
+          AND candidate.first_granted_at IS NULL
+          AND candidate.created_at <= now() - make_interval(secs => ${UNUSED_GENERIC_CLIENT_FLOOR_SECONDS})
+          AND candidate.updated_at <= now() - make_interval(secs => ${UNUSED_GENERIC_CLIENT_FLOOR_SECONDS})
+          AND (${afterId}::uuid IS NULL
+               OR (candidate.created_at >= ${afterCreatedAt}::timestamptz
+                   AND (candidate.created_at, candidate.id) > (${afterCreatedAt}::timestamptz, ${afterId}::uuid)))
+          AND NOT (
+            SELECT EXISTS (
+              SELECT 1 FROM exomem_oauth_grants AS oauth_grant
+              WHERE oauth_grant.client_id = candidate.id
+            )
+          )
+        ORDER BY candidate.created_at, candidate.id
+        LIMIT ${batchSize}
+      ), live AS MATERIALIZED (
+        SELECT batch.id AS client_id
+        FROM batch
+        WHERE EXISTS (
+          SELECT 1 FROM exomem_oauth_clients_holding_live_authority AS authority
+          WHERE authority.client_id = batch.id
+        )
+      )
+      SELECT batch.id, batch.created_text, batch.id IN (SELECT client_id FROM live) AS live
+      FROM batch
+      ORDER BY batch.created_at, batch.id
+    `;
+    for (const row of rows) {
+      if (!row.live && selected.length < shortfall) selected.push(String(row.id));
+    }
+    if (selected.length >= shortfall || rows.length < batchSize) break;
+    const last: Record<string, unknown> = rows[rows.length - 1]!;
+    after = { createdAt: String(last.created_text), id: String(last.id) };
+  }
+  return selected;
+}
+
+/**
+ * Retire, oldest first, those of `candidateIds` that still qualify, only as many as the partition
+ * still lacks, and return how many it retired. The caller holds the cohort lock exclusively, which
+ * is what keeps a client from gaining authority between this check and the retirement. The
+ * selection ran without that lock, so every condition of it is checked again here, and the work is
+ * bounded by `candidateIds`, at most what the partition lacked when it was read, and not by the
+ * number of unused clients. Two forms keep it so. Each id is looked up by primary key in a lateral
+ * subquery, because the planner chooses a scan of the whole unused-client index for a plain
+ * join (`OFFSET 0` keeps the subquery from being flattened into one), and the grant probe is
+ * `NOT (SELECT EXISTS ...)` for the reason `selectUnusedGenericClientCandidates` gives. Live
+ * authority is read once for all of `candidateIds`, as a materialized semi-join on `unnest(ids)`
+ * as in `selectUnusedGenericClientCandidates`, and not probed per id: no live-authority table but
+ * the grants has a `client_id` index, so a probe per id would scan the live tokens, families,
+ * codes and transactions once for each one.
+ */
+export async function retireUnusedGenericClients(
+  tx: ExomemSql,
+  candidateIds: string[]
+): Promise<number> {
+  if (candidateIds.length === 0) return 0;
+  const shortfall = await genericPartitionShortfall(tx);
+  if (shortfall === 0) return 0;
+  const { rows: stillUnused } = await tx`
+    /* exomem:recheck-unused-generic-clients */
+    WITH live AS MATERIALIZED (
+      SELECT chosen.id AS client_id
+      FROM unnest(${candidateIds}::uuid[]) AS chosen(id)
+      WHERE EXISTS (
+        SELECT 1 FROM exomem_oauth_clients_holding_live_authority AS authority
+        WHERE authority.client_id = chosen.id
+      )
+    )
+    SELECT candidate.id
+    FROM unnest(${candidateIds}::uuid[]) AS chosen(id)
+    CROSS JOIN LATERAL (
+      SELECT checked.id, checked.created_at
+      FROM exomem_oauth_clients AS checked
+      WHERE checked.id = chosen.id
+        AND exomem_oauth_client_partition_of(
+              checked.admission_mode, checked.auto_registered, checked.client_platform
+            ) = 'generic'
+        AND checked.retired_at IS NULL
+        AND checked.first_granted_at IS NULL
+        AND checked.updated_at <= now() - make_interval(secs => ${UNUSED_GENERIC_CLIENT_FLOOR_SECONDS})
+        AND NOT (
+          SELECT EXISTS (
+            SELECT 1 FROM exomem_oauth_grants AS oauth_grant
+            WHERE oauth_grant.client_id = checked.id
+          )
+        )
+      OFFSET 0
+    ) AS candidate
+    WHERE candidate.id NOT IN (SELECT client_id FROM live)
+    ORDER BY candidate.created_at
+    LIMIT ${shortfall}
+  `;
+  if (stillUnused.length === 0) return 0;
+  const { rows } = await tx`
+    /* exomem:retire-unused-generic-clients */
+    UPDATE exomem_oauth_clients
+    SET enabled = false, retired_at = now(), updated_at = now()
+    WHERE id = ANY(${stillUnused.map((row) => String(row.id))}::uuid[])
+    RETURNING id
+  `;
+  return rows.length;
+}
+
 /**
  * The scheduled OAuth maintenance sweep: delete expired transactions, codes and
  * tokens, disable CIMD clients whose metadata expired, give back the slots
- * of clients that can no longer be used, recount the partition counters
+ * of clients that can no longer be used, keep free slots in the generic
+ * partition, recount the partition counters
  * hourly, and tell owners when an app lost its
  * last live token family without their action (notify-owner-of-app-signout).
  * Retirement keeps the row and is
@@ -880,6 +1103,9 @@ export async function pruneExpiredOAuthState(
     console.error("exomem-oauth: app sign-out notice lane failed");
   }
   await deleteExpiredOAuthCredentials();
+  // Chosen before the cohort lock: the walk over the unused clients costs the lock's other takers
+  // nothing, and the locked transaction rechecks only these.
+  const unusedGenericCandidates = await selectUnusedGenericClientCandidates();
   const retired = await withExomemTransaction(async (tx) => {
     // A client without live authority gains some only through a new
     // authorization transaction or a CIMD re-registration, and both take this
@@ -967,11 +1193,14 @@ export async function pruneExpiredOAuthState(
       )
       RETURNING client.id
     `;
+    // After the idle retirements above, whose slots already count in the partition's counter.
+    const unusedGeneric = await retireUnusedGenericClients(tx, unusedGenericCandidates);
     return {
       disabledCimd: disabled.rows.length,
       retired: {
         autoRegistered: retiredAutoRegistered.rows.length,
         generic: retiredGeneric.rows.length,
+        unusedGeneric,
       },
     };
   });

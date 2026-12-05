@@ -29,6 +29,10 @@ const USER = "11111111-1111-4111-8111-111111111111";
 const TENANT = "22222222-2222-4222-8222-222222222222";
 const EMAIL = "owner@example.com";
 
+/** A code try from a network address of its own, so one test's misses never fill another's budget. */
+type CodeTry = Omit<Parameters<typeof redeemSignInCode>[0], "network"> & { network?: string };
+const redeem = (input: CodeTry) => redeemSignInCode({ network: randomUUID(), ...input });
+
 function taggedSql(client: Pool | PoolClient): ExomemSql {
   return async (strings, ...values) => {
     const text = strings.reduce(
@@ -150,9 +154,8 @@ describe("sign-in code against real PostgreSQL", { skip: !DATABASE_URL }, () => 
   it("signs in the window that holds the challenge, consumes the token, and the link then refuses", async () => {
     const challenge = generateExternalToken();
     const link = await sendLink({ digestByte: 0x11, challenge });
-    const outcome = await redeemSignInCode({ code: link.code, browserChallenge: challenge });
-    assert.equal(outcome.ok, true);
-    if (!outcome.ok) return;
+    const outcome = await redeem({ code: link.code, browserChallenge: challenge });
+    if (!outcome.ok || outcome.kind !== "sign_in") return assert.fail("the owner's code signs in");
     assert.equal(outcome.session.tenantId, TENANT);
     const session = await findExomemSessionByDigest(outcome.session.sessionDigest);
     assert.equal(session?.userId, USER);
@@ -165,9 +168,32 @@ describe("sign-in code against real PostgreSQL", { skip: !DATABASE_URL }, () => 
     assert.equal(await redeemLink(link), null, "the link is spent with the code");
   });
 
+  it("records the window's time zone, email scheme and theme on the account, as the link does", async () => {
+    const challenge = generateExternalToken();
+    const link = await sendLink({ digestByte: 0x1a, challenge });
+    const outcome = await redeem({
+      code: link.code,
+      browserChallenge: challenge,
+      timeZone: "Europe/Helsinki",
+      emailScheme: "dark",
+      themeChoice: "auto",
+    });
+    assert.equal(outcome.ok, true);
+    const tenant = await pool.query<{
+      time_zone: string | null;
+      email_scheme: string | null;
+      theme_choice: string | null;
+    }>("SELECT time_zone, email_scheme, theme_choice FROM exomem_tenants WHERE id = $1", [TENANT]);
+    assert.deepEqual(tenant.rows[0], {
+      time_zone: "Europe/Helsinki",
+      email_scheme: "dark",
+      theme_choice: "auto",
+    });
+  });
+
   it("refuses the right code from another browser challenge", async () => {
     const link = await sendLink({ digestByte: 0x12, challenge: generateExternalToken() });
-    const outcome = await redeemSignInCode({
+    const outcome = await redeem({
       code: link.code,
       browserChallenge: generateExternalToken(),
     });
@@ -184,9 +210,7 @@ describe("sign-in code against real PostgreSQL", { skip: !DATABASE_URL }, () => 
     const challenge = generateExternalToken();
     const link = await sendLink({ digestByte: 0x13, challenge });
     const outcomes = await Promise.all(
-      wrongCodes(link.code, 20).map((code) =>
-        redeemSignInCode({ code, browserChallenge: challenge })
-      )
+      wrongCodes(link.code, 20).map((code) => redeem({ code, browserChallenge: challenge }))
     );
     assert.equal(outcomes.filter((outcome) => outcome.ok).length, 0);
     assert.equal(
@@ -194,7 +218,7 @@ describe("sign-in code against real PostgreSQL", { skip: !DATABASE_URL }, () => 
       SIGN_IN_CODE_MAX_ATTEMPTS
     );
     assert.equal(await codeAttempts(link.linkDigest), SIGN_IN_CODE_MAX_ATTEMPTS);
-    assert.deepEqual(await redeemSignInCode({ code: link.code, browserChallenge: challenge }), {
+    assert.deepEqual(await redeem({ code: link.code, browserChallenge: challenge }), {
       ok: false,
       stage: "no_live_link",
     });
@@ -209,7 +233,7 @@ describe("sign-in code against real PostgreSQL", { skip: !DATABASE_URL }, () => 
       assert.equal(await takeExomemRateLimit(rule, TENANT), true);
     }
     assert.equal(await exomemRateLimitHasRoom(rule, TENANT), false);
-    assert.deepEqual(await redeemSignInCode({ code: link.code, browserChallenge: challenge }), {
+    assert.deepEqual(await redeem({ code: link.code, browserChallenge: challenge }), {
       ok: false,
       stage: "budget",
     });
@@ -217,11 +241,28 @@ describe("sign-in code against real PostgreSQL", { skip: !DATABASE_URL }, () => 
     assert.ok(await redeemLink(link), "the budget never limits the link");
   });
 
+  it("refuses the right code once the network address's hourly failure budget is spent, and the link still redeems", async () => {
+    const challenge = generateExternalToken();
+    const link = await sendLink({ digestByte: 0x18, challenge });
+    const network = "198.51.100.77";
+    const rule = EXOMEM_RATE_LIMITS.signInCodeFailureNetwork;
+    for (let taken = 0; taken < rule.limit; taken += 1) {
+      assert.equal(await takeExomemRateLimit(rule, network), true);
+    }
+    assert.deepEqual(await redeem({ code: link.code, browserChallenge: challenge, network }), {
+      ok: false,
+      stage: "budget",
+    });
+    assert.equal(await codeAttempts(link.linkDigest), null, "a refused budget counts no try");
+    // Another network address is not held back, and the link was never limited.
+    assert.equal((await redeem({ code: link.code, browserChallenge: challenge })).ok, true);
+  });
+
   it("refuses the code of a link that was already used", async () => {
     const challenge = generateExternalToken();
     const link = await sendLink({ digestByte: 0x15, challenge });
     assert.ok(await redeemLink(link));
-    assert.deepEqual(await redeemSignInCode({ code: link.code, browserChallenge: challenge }), {
+    assert.deepEqual(await redeem({ code: link.code, browserChallenge: challenge }), {
       ok: false,
       stage: "no_live_link",
     });
@@ -232,11 +273,11 @@ describe("sign-in code against real PostgreSQL", { skip: !DATABASE_URL }, () => 
     const newChallenge = generateExternalToken();
     const oldLink = await sendLink({ digestByte: 0x16, challenge: oldChallenge });
     const newLink = await sendLink({ digestByte: 0x17, challenge: newChallenge });
-    assert.deepEqual(
-      await redeemSignInCode({ code: oldLink.code, browserChallenge: oldChallenge }),
-      { ok: false, stage: "no_live_link" }
-    );
-    const outcome = await redeemSignInCode({ code: newLink.code, browserChallenge: newChallenge });
+    assert.deepEqual(await redeem({ code: oldLink.code, browserChallenge: oldChallenge }), {
+      ok: false,
+      stage: "no_live_link",
+    });
+    const outcome = await redeem({ code: newLink.code, browserChallenge: newChallenge });
     assert.equal(outcome.ok, true);
   });
 });

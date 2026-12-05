@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { after, before, beforeEach, describe, it, mock } from "node:test";
+import { digestSecret } from "@/lib/exomem-hosted/security";
 
 // A real authorization code and a real PKCE verifier in shape, so the route gets
 // past its own field checks and the log assertions below are about a request that
@@ -8,6 +9,9 @@ const CODE = Buffer.alloc(32, 9).toString("base64url");
 const VERIFIER = "v".repeat(64);
 const REFRESH = Buffer.alloc(32, 11).toString("base64url");
 const RESOURCE = "https://gateway.example.test/mcp";
+// Another person's refresh token: a real token in shape, distinct for each number.
+const refreshTokenOf = (person: number) =>
+  Buffer.concat([Buffer.alloc(28, 13), Buffer.from([0, 0, 0, person])]).toString("base64url");
 
 let exchangeResult: unknown = null;
 let rotateResult: unknown = null;
@@ -27,6 +31,23 @@ let refetches = 0;
 let refetchFailures = 0;
 const REFETCH_FAILURE_SCOPE = "test-connector-metadata-refetch-failure";
 const REFETCH_FAILURE_LIMIT = 10;
+// Presentations counted per family, like the real bucket keyed on the token family a credential
+// names.
+const FAMILY_SCOPE = "test-token-family";
+const FAMILY_LIMIT = 3;
+const familyPresentations = new Map<string, number>();
+// Which family a live refresh token names for the client that holds it, keyed `client:digest`; a
+// credential that no live row of that client holds is absent.
+const familyOfRefresh = new Map<string, string>();
+// Every call counted per network key, like the real coarse ceiling taken before the form is read.
+const CEILING_SCOPE = "test-token-ceiling";
+// Unlimited unless a case sets it, so the other cases never meet the ceiling.
+let ceilingLimit = Number.POSITIVE_INFINITY;
+const networkCalls = new Map<string, number>();
+// When set, every rule that the route has no case for is spent, so any limit added after the
+// credential is checked would turn a refusal into a 429.
+let otherRulesSpent = false;
+let callerAddress = "198.51.100.7";
 
 before(() => {
   process.env.EXOMEM_CLOUD_MCP_URL = RESOURCE;
@@ -39,15 +60,26 @@ before(() => {
   });
   mock.module("@/lib/exomem-hosted/rate-limit", {
     namedExports: {
-      takeExomemRateLimit: async (rule: { scope: string }) => {
-        if (rule.scope !== REFETCH_FAILURE_SCOPE) return true;
+      takeExomemRateLimit: async (rule: { scope: string }, key: string) => {
+        if (rule.scope === FAMILY_SCOPE) {
+          const count = (familyPresentations.get(key) ?? 0) + 1;
+          familyPresentations.set(key, count);
+          return count <= FAMILY_LIMIT;
+        }
+        if (rule.scope === CEILING_SCOPE) {
+          const count = (networkCalls.get(key) ?? 0) + 1;
+          networkCalls.set(key, count);
+          return count <= ceilingLimit;
+        }
+        if (rule.scope !== REFETCH_FAILURE_SCOPE) return !otherRulesSpent;
         refetchFailures += 1;
         return refetchFailures <= REFETCH_FAILURE_LIMIT;
       },
       exomemRateLimitHasRoom: async () => refetchFailures < REFETCH_FAILURE_LIMIT,
-      clientAddressKey: () => "test-address",
+      clientAddressKey: () => callerAddress,
       EXOMEM_RATE_LIMITS: {
-        oauthTokenIp: { scope: "test", limit: 60, windowSeconds: 600 },
+        oauthTokenFamily: { scope: FAMILY_SCOPE, limit: FAMILY_LIMIT, windowSeconds: 300 },
+        oauthTokenIp: { scope: CEILING_SCOPE, limit: 2, windowSeconds: 60 },
         oauthConnectorMetadataRefetchFailureClient: {
           scope: REFETCH_FAILURE_SCOPE,
           limit: REFETCH_FAILURE_LIMIT,
@@ -60,6 +92,8 @@ before(() => {
     namedExports: {
       issueOAuthTokensFromCodeAtomic: async () => exchangeResult,
       oauthClientIsRegistered: async () => clientRegistered,
+      findLiveRefreshTokenFamilyId: async (digest: Buffer, clientId: string) =>
+        familyOfRefresh.get(`${clientId}:${digest.toString("hex")}`) ?? null,
       refreshCimdMetadataState: async () => {
         beforeMetadataState?.();
         if (!refreshLive || !clientRegistered) return "not_eligible";
@@ -100,6 +134,12 @@ beforeEach(() => {
   beforeMetadataState = null;
   refetches = 0;
   refetchFailures = 0;
+  familyPresentations.clear();
+  familyOfRefresh.clear();
+  networkCalls.clear();
+  ceilingLimit = Number.POSITIVE_INFINITY;
+  otherRulesSpent = false;
+  callerAddress = "198.51.100.7";
 });
 
 function post(fields: Record<string, string>): Request {
@@ -449,7 +489,7 @@ describe("POST /api/exomem/oauth/token", () => {
         capture(
           post({
             grant_type: "refresh_token",
-            refresh_token: REFRESH,
+            refresh_token: refreshTokenOf(refresh),
             client_id: "https://claude.example.test/client.json",
             resource: RESOURCE,
           })
@@ -469,7 +509,7 @@ describe("POST /api/exomem/oauth/token", () => {
         capture(
           post({
             grant_type: "refresh_token",
-            refresh_token: REFRESH,
+            refresh_token: refreshTokenOf(refresh),
             client_id: "https://chatgpt.example.test/client.json",
             resource: RESOURCE,
           })
@@ -527,6 +567,151 @@ describe("POST /api/exomem/oauth/token", () => {
       if (previous === undefined) delete process.env.EXOMEM_CLOUD_MCP_URLS;
       else process.env.EXOMEM_CLOUD_MCP_URLS = previous;
     }
+  });
+
+  const refreshBy = (token: string) =>
+    withControlPlaneKey(() =>
+      capture(
+        post({
+          grant_type: "refresh_token",
+          refresh_token: token,
+          client_id: "client-1",
+          resource: RESOURCE,
+        })
+      )
+    );
+
+  // One live refresh token presented again and again writes a token row each time. The limit is
+  // on the token family that a real credential names, and must stop only that family: one client
+  // ID used on two devices puts two families on the same grant, and the second device keeps working.
+  it("refuses a family's refresh token presented past the family's limit and still serves another family", async () => {
+    const OTHER_REFRESH = refreshTokenOf(99);
+    familyOfRefresh.set(`client-1:${digestSecret(REFRESH).toString("hex")}`, "family-1");
+    familyOfRefresh.set(`client-1:${digestSecret(OTHER_REFRESH).toString("hex")}`, "family-2");
+    // Each network address presents only twice, so only the family's own limit can refuse the fourth call.
+    const presentFrom = async (address: string, token: string) => {
+      callerAddress = address;
+      return refreshBy(token);
+    };
+
+    for (let attempt = 0; attempt < FAMILY_LIMIT; attempt += 1) {
+      assert.equal((await presentFrom(`198.51.100.${attempt}`, REFRESH)).response.status, 400);
+    }
+    rotatedResource = null;
+    const limited = await presentFrom("198.51.100.200", REFRESH);
+    assert.equal(limited.response.status, 429);
+    assert.deepEqual(await limited.response.json(), { error: "temporarily_unavailable" });
+    assert.equal(limited.response.headers.get("retry-after"), "300");
+    assert.equal(rotatedResource, null, "a limited presentation must not reach the store");
+    assert.equal((await presentFrom("198.51.100.201", OTHER_REFRESH)).response.status, 400);
+  });
+
+  // A thief replays a leaked refresh token that the client already spent, or presents it as another
+  // client. Neither is the live token of the presenting client, so neither may spend the family.
+  it("takes no family row for a token that is not live for the presenting client", async () => {
+    familyOfRefresh.set(`client-1:${digestSecret(REFRESH).toString("hex")}`, "family-1");
+    for (let attempt = 0; attempt < FAMILY_LIMIT + 2; attempt += 1) {
+      const { response } = await withControlPlaneKey(() =>
+        capture(
+          post({
+            grant_type: "refresh_token",
+            refresh_token: REFRESH,
+            client_id: "client-2",
+            resource: RESOURCE,
+          })
+        )
+      );
+      assert.equal(response.status, 400);
+    }
+    assert.equal(familyPresentations.size, 0);
+  });
+
+  it("takes no family row for a refresh token that no row holds", async () => {
+    // The credential names no family, so presenting it past the family limit is still a plain refusal.
+    for (let attempt = 0; attempt < FAMILY_LIMIT + 2; attempt += 1) {
+      callerAddress = `198.51.100.${attempt}`;
+      assert.equal((await refreshBy(refreshTokenOf(attempt))).response.status, 400);
+    }
+    assert.equal(familyPresentations.size, 0);
+  });
+
+  // An assistant's servers exchange for all its users from one network address. `invalid_client` is what
+  // tells an MCP client to register again, and a stranger who shares that network address must not be
+  // able to keep it from them: a refusal is always the real answer, however many came before it.
+  it("answers every refused call with its real 400 or 401, however many refusals the network address has sent", async () => {
+    const exchangeCode = () =>
+      withControlPlaneKey(() =>
+        capture(
+          post({
+            grant_type: "authorization_code",
+            code: CODE,
+            client_id: "client-1",
+            redirect_uri: "https://client.example/callback",
+            code_verifier: VERIFIER,
+            resource: RESOURCE,
+          })
+        )
+      );
+    otherRulesSpent = true;
+    exchangeResult = null;
+    for (let attempt = 0; attempt < 500; attempt += 1) {
+      assert.equal((await exchangeCode()).response.status, 400);
+    }
+    clientRegistered = false;
+    const unknownClient = await exchangeCode();
+    assert.equal(unknownClient.response.status, 401);
+    assert.deepEqual(await unknownClient.response.json(), { error: "invalid_client" });
+    clientRegistered = true;
+
+    exchangeResult = { scopes: ["exomem.read", "exomem.write"], refreshInserted: true };
+    assert.equal((await exchangeCode()).response.status, 200, "a valid code exchange is served");
+    rotateResult = {
+      grantId: "grant-1",
+      familyId: "family-1",
+      clientId: "client-1",
+      resource: RESOURCE,
+      scopes: ["exomem.read", "exomem.write"],
+    };
+    assert.equal((await refreshBy(REFRESH)).response.status, 200, "a valid refresh is served");
+  });
+
+  // One network address must not open unbounded transactions: past the coarse ceiling the endpoint
+  // answers 429 without reading the form or calling the token store.
+  it("refuses past the coarse ceiling before reading the form", async () => {
+    ceilingLimit = 2;
+    exchangeResult = { scopes: ["exomem.read", "exomem.write"], refreshInserted: true };
+    const exchange = () =>
+      post({
+        grant_type: "authorization_code",
+        code: CODE,
+        client_id: "client-1",
+        redirect_uri: "https://client.example/callback",
+        code_verifier: VERIFIER,
+        resource: RESOURCE,
+      });
+    for (let call = 0; call < ceilingLimit; call += 1) {
+      assert.equal((await withControlPlaneKey(() => capture(exchange()))).response.status, 200);
+    }
+    const request = exchange();
+    const limited = await withControlPlaneKey(() => capture(request));
+    assert.equal(limited.response.status, 429);
+    assert.equal(request.bodyUsed, false, "the form is never read");
+  });
+
+  it("keys the coarse ceiling on an IPv6 address's /64", async () => {
+    ceilingLimit = 2;
+    for (let attempt = 0; attempt < ceilingLimit; attempt += 1) {
+      callerAddress = `2001:db8:1:2:${attempt}::1`;
+      assert.equal((await refreshBy(REFRESH)).response.status, 400);
+    }
+    callerAddress = "2001:db8:1:2:ffff::9";
+    assert.equal((await refreshBy(REFRESH)).response.status, 429);
+    callerAddress = "2001:db8:1:3::1";
+    assert.equal(
+      (await refreshBy(REFRESH)).response.status,
+      400,
+      "the next /64 is a different key"
+    );
   });
 
   it("names an unsupported grant type", async () => {

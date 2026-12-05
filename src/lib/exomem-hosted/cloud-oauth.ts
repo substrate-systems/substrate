@@ -55,6 +55,10 @@ export type ApprovedCloudOAuthClient = {
   clientId: string;
   redirectUris: string[];
   admissionMode: "pinned" | "cimd" | "generic";
+  /** The operator's own name for a pinned client's platform; null for the others. */
+  platform: string | null;
+  /** The allowlisted host that serves a CIMD client's metadata document; null for the others. */
+  cimdHost: string | null;
 };
 
 /**
@@ -70,7 +74,7 @@ export async function resolveApprovedCloudOAuthClient(
 ): Promise<ApprovedCloudOAuthClient | null> {
   const { rows } = await executeExomemSql`
     /* exomem-cloud:resolve-approved-oauth-client */
-    SELECT id, client_id, redirect_uris, admission_mode
+    SELECT id, client_id, redirect_uris, admission_mode, client_platform, cimd_host
     FROM exomem_oauth_clients AS client
     WHERE client.client_id = ${clientId}
       AND redirect_uris_digest = digest(convert_to(redirect_uris::text, 'utf8'), 'sha256')
@@ -90,6 +94,8 @@ export async function resolveApprovedCloudOAuthClient(
         client_id: string;
         redirect_uris: string[];
         admission_mode: ApprovedCloudOAuthClient["admissionMode"];
+        client_platform: string | null;
+        cimd_host: string | null;
       }
     | undefined;
   return row
@@ -98,6 +104,8 @@ export async function resolveApprovedCloudOAuthClient(
         clientId: row.client_id,
         redirectUris: row.redirect_uris,
         admissionMode: row.admission_mode,
+        platform: row.client_platform,
+        cimdHost: row.cimd_host,
       }
     : null;
 }

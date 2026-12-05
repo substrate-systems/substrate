@@ -1,6 +1,6 @@
 import { createHmac } from "node:crypto";
 import { NextResponse } from "next/server";
-import { resolveApprovedCloudOAuthClient } from "./cloud-oauth";
+import { resolveApprovedCloudOAuthClient, type ApprovedCloudOAuthClient } from "./cloud-oauth";
 import { mintAuthorizationCode, type AuthorizationCodeRecord } from "./oauth";
 import {
   createAuthorizationTransaction,
@@ -202,7 +202,10 @@ export function matchesOAuthConfirmationHandle(
   );
 }
 
-export type ApprovedOAuthContinuationClient = { clientId: string; redirectUris: string[] };
+export type ApprovedOAuthContinuationClient = Pick<
+  ApprovedCloudOAuthClient,
+  "clientId" | "redirectUris" | "admissionMode" | "platform" | "cimdHost"
+>;
 
 // An OAuth continuation is re-validated with the same client resolver that
 // admitted it at /authorize, at every later use (the invite POST,
@@ -269,6 +272,42 @@ export async function resolveOAuthContinuationToken(
   } catch {
     return null;
   }
+}
+
+/**
+ * The consent page of the app request that a window names with its form nonce, or null when that
+ * request is gone, replaced or expired. A different tab may replace the browser's app request, so
+ * a window finds only its own request here and a request it did not start never redirects it.
+ */
+export async function oauthConsentPathForNonce(
+  request: Request,
+  formNonce: string
+): Promise<string | null> {
+  const live = await liveOAuthContinuationForNonce(request, formNonce);
+  return live ? oauthConsentPath(live.transaction) : null;
+}
+
+/**
+ * The live app request that a window names with its form nonce, or null when it is gone, replaced
+ * or expired. Both the consent path and the invitation admission read it from here.
+ */
+export async function liveOAuthContinuationForNonce(
+  request: Request,
+  formNonce: string
+): Promise<{
+  transaction: string;
+  transactionDigest: Buffer;
+  continuation: OAuthContinuation;
+} | null> {
+  const transaction = oauthContinuationToken(request);
+  const transactionDigest = oauthContinuationDigest(request);
+  const continuation = transaction ? await resolveOAuthContinuation(request) : null;
+  return transaction &&
+    transactionDigest &&
+    continuation &&
+    validateOAuthContinuationNonce({ continuation, transaction, formNonce })
+    ? { transaction, transactionDigest, continuation }
+    : null;
 }
 
 export function validateOAuthContinuationNonce(input: {

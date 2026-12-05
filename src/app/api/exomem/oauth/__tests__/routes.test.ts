@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
 import { after, before, beforeEach, describe, it, mock } from "node:test";
 import { NextRequest } from "next/server";
+import { setOperationalEventSinkForTests } from "@/lib/exomem-hosted/observability";
 import { pkceS256 } from "@/lib/exomem-hosted/oauth";
 import { readOAuthForm } from "@/lib/exomem-hosted/oauth-http";
 import { digestSecret } from "@/lib/exomem-hosted/security";
@@ -55,6 +56,20 @@ type StoredContinuation = {
 const continuations = new Map<string, StoredContinuation>();
 const attached: Array<{ sessionId: string; transactionDigest: Buffer; codeDigest: Buffer }> = [];
 let rateLimitAllowed = true;
+// The network address the rate-limit mock reports, and the keys that the authorize limits were taken on.
+let callerAddress = "203.0.113.10";
+let authorizeLimitKeys: string[] = [];
+let revokeLimitKeys: string[] = [];
+// How the mock resolver names CLIENT_ID: the registry's admission mode, platform and metadata host.
+let clientIdentity: {
+  admissionMode: "pinned" | "cimd" | "generic";
+  platform: string | null;
+  cimdHost: string | null;
+} = {
+  admissionMode: "pinned",
+  platform: "claude",
+  cimdHost: null,
+};
 let oauthClientResolutions = 0;
 let oauthClientResolutionError: Error | null = null;
 let approvedRedirectUris = [REDIRECT_URI];
@@ -152,7 +167,7 @@ before(() => {
             id: "018f2d91-7c42-7000-8000-000000000041",
             clientId: CLIENT_ID,
             redirectUris: approvedRedirectUris,
-            admissionMode: "pinned" as const,
+            ...clientIdentity,
           };
         }
         if (clientId === CLOUD_CLIENT_ID) {
@@ -223,6 +238,7 @@ before(() => {
         return { grantId: "grant-1", tenantId: "tenant-1" };
       },
       oauthClientIsRegistered: async () => true,
+      findLiveRefreshTokenFamilyId: async () => "family-1",
       refreshCimdMetadataState: async () => "not_eligible",
       registerAdmittedCimdClient: async () => null,
       issueOAuthTokensFromCodeAtomic: async (input: {
@@ -328,13 +344,18 @@ before(() => {
   mock.module("@/lib/exomem-hosted/rate-limit", {
     namedExports: {
       EXOMEM_RATE_LIMITS: {
-        oauthAuthorizeIp: {},
-        oauthAuthorizeClient: {},
+        oauthAuthorizeIp: { scope: "test-authorize-ip" },
         oauthTokenIp: { windowSeconds: 60 },
-        oauthRevokeIp: { windowSeconds: 60 },
+        oauthTokenFamily: { windowSeconds: 600 },
+        oauthRevokeIp: { scope: "test-revoke-ip", windowSeconds: 60 },
       },
-      clientAddressKey: () => "203.0.113.10",
-      takeExomemRateLimit: async () => rateLimitAllowed,
+      clientAddressKey: () => callerAddress,
+      takeExomemRateLimit: async (rule: { scope?: string } | undefined, key: string) => {
+        if (rule?.scope === "test-authorize-ip") authorizeLimitKeys.push(key);
+        if (rule?.scope === "test-revoke-ip") revokeLimitKeys.push(key);
+        return rateLimitAllowed;
+      },
+      exomemRateLimitHasRoom: async () => rateLimitAllowed,
     },
   });
   mock.module("@/lib/exomem-hosted/public-origin", {
@@ -378,12 +399,22 @@ before(() => {
 
 after(() => {
   mock.reset();
+  setOperationalEventSinkForTests(null);
 });
 
+// Operational events that the routes emitted, for the authorize cases that read them.
+let operationalEvents: Array<Record<string, unknown>> = [];
+
 beforeEach(() => {
+  operationalEvents = [];
+  setOperationalEventSinkForTests((line) => operationalEvents.push(JSON.parse(line)));
   continuations.clear();
   attached.length = 0;
   rateLimitAllowed = true;
+  callerAddress = "203.0.113.10";
+  authorizeLimitKeys = [];
+  revokeLimitKeys = [];
+  clientIdentity = { admissionMode: "pinned", platform: "claude", cimdHost: null };
   oauthClientResolutions = 0;
   oauthClientResolutionError = null;
   approvedRedirectUris = [REDIRECT_URI];
@@ -486,6 +517,9 @@ describe("Exomem OAuth routes", () => {
     assert.equal(response.headers.get("retry-after"), "600");
     assert.equal(oauthClientResolutions, 0);
     assert.equal(continuations.size, 0);
+    const refusal = operationalEvents.find((event) => event.event === "oauth.authorize.refused");
+    assert.equal(refusal?.reason, "rate_limited");
+    assert.equal(refusal?.clientKind, "unknown");
   });
 
   it("returns a safe local outage response and log when client resolution throws", async () => {
@@ -663,6 +697,156 @@ describe("Exomem OAuth routes", () => {
     assert.deepEqual(await response.json(), { error: "invalid_request" });
   });
 
+  // A refused connector used to look the same whichever check refused it, so a launch could not
+  // tell a missing resource from a bad challenge. The client still sees only invalid_request.
+  const refusedChecks: Array<{
+    reason: string;
+    change: (query: URLSearchParams) => void;
+  }> = [
+    { reason: "resource", change: (query) => query.delete("resource") },
+    { reason: "state", change: (query) => query.delete("state") },
+    { reason: "pkce_method", change: (query) => query.set("code_challenge_method", "plain") },
+    { reason: "challenge", change: (query) => query.set("code_challenge", "too-short") },
+    {
+      reason: "scope",
+      change: (query) => query.set("scope", "exomem.read exomem.write unsupported.scope"),
+    },
+    { reason: "scope_required", change: (query) => query.set("scope", "exomem.read") },
+    { reason: "response_type", change: (query) => query.set("response_type", "token") },
+    { reason: "parameters", change: (query) => query.append("state", "again") },
+    {
+      reason: "redirect",
+      change: (query) => query.set("redirect_uri", "https://attacker.example.test/callback"),
+    },
+    {
+      reason: "unknown_client",
+      change: (query) => query.set("client_id", "https://unknown.test/c"),
+    },
+  ];
+  for (const check of refusedChecks) {
+    it(`names the ${check.reason} check in one event without any request value`, async () => {
+      const { GET } = await import("../authorize/route");
+      const query = new URL(authorizeRequest("state-sentinel").url).searchParams;
+      check.change(query);
+      const response = await GET(
+        new Request(`${BASE_URL}/api/exomem/oauth/authorize?${query}`, {
+          headers: { "x-forwarded-for": "203.0.113.10" },
+        })
+      );
+
+      assert.notEqual(response.status, 200);
+      const events = operationalEvents.filter((event) =>
+        String(event.event).startsWith("oauth.authorize.")
+      );
+      assert.equal(events.length, 1);
+      assert.equal(events[0].event, "oauth.authorize.refused");
+      assert.equal(events[0].outcome, "denied");
+      assert.equal(events[0].reason, check.reason);
+      assert.equal(
+        events[0].clientKind,
+        check.reason === "unknown_client" ? "unknown" : "operator"
+      );
+      const serialized = JSON.stringify(events[0]);
+      for (const value of [
+        "state-sentinel",
+        CLIENT_ID,
+        REDIRECT_URI,
+        pkceS256(VERIFIER),
+        "attacker.example.test",
+        "unsupported.scope",
+        "too-short",
+      ])
+        assert.equal(serialized.includes(value), false, `the event must not carry ${value}`);
+    });
+  }
+
+  it("records an admitted authorization with what the request carried and none of its values", async () => {
+    const { GET } = await import("../authorize/route");
+    const response = await GET(authorizeRequest("state-sentinel"));
+
+    assert.equal(response.status, 303);
+    const events = operationalEvents.filter((event) =>
+      String(event.event).startsWith("oauth.authorize.")
+    );
+    assert.equal(events.length, 1);
+    assert.equal(events[0].event, "oauth.authorize.admitted");
+    assert.equal(events[0].outcome, "succeeded");
+    assert.equal("reason" in events[0], false);
+    assert.equal(events[0].clientKind, "operator");
+    assert.equal(events[0].resourcePresent, true);
+    assert.equal(events[0].scopePresent, true);
+    assert.equal(events[0].offlineAccessPresent, true);
+    assert.equal(JSON.stringify(events[0]).includes("state-sentinel"), false);
+  });
+
+  it("records that a request carried no offline_access", async () => {
+    const { GET } = await import("../authorize/route");
+    await GET(authorizeRequest("state", { scope: "exomem.read exomem.write" }));
+
+    const events = operationalEvents.filter((event) => event.event === "oauth.authorize.admitted");
+    assert.equal(events.length, 1);
+    assert.equal(events[0].offlineAccessPresent, false);
+  });
+
+  // The platform of a client the operator registered and the metadata host of a CIMD client are
+  // public vendor values. A client that anyone registered names neither, even when its row holds one.
+  for (const [name, identity, expected] of [
+    [
+      "an operator client",
+      { admissionMode: "pinned", platform: "claude", cimdHost: null },
+      { clientKind: "operator", clientPlatform: "claude" },
+    ],
+    [
+      "a CIMD client",
+      { admissionMode: "cimd", platform: "claude", cimdHost: "claude.ai" },
+      { clientKind: "cimd", clientMetadataHost: "claude.ai" },
+    ],
+    [
+      "a dynamic client",
+      { admissionMode: "generic", platform: "claude", cimdHost: "attacker.example.test" },
+      { clientKind: "dynamic" },
+    ],
+  ] as const) {
+    it(`names ${name} by its kind and public vendor values only`, async () => {
+      const { GET } = await import("../authorize/route");
+      clientIdentity = { ...identity };
+
+      await GET(authorizeRequest());
+
+      const events = operationalEvents.filter((event) =>
+        String(event.event).startsWith("oauth.authorize.")
+      );
+      assert.equal(events.length, 1);
+      const { clientKind, clientPlatform, clientMetadataHost } = events[0];
+      assert.deepEqual(
+        {
+          clientKind,
+          ...(clientPlatform ? { clientPlatform } : {}),
+          ...(clientMetadataHost ? { clientMetadataHost } : {}),
+        },
+        expected
+      );
+    });
+  }
+
+  // One IPv6 host owns a /64, so a key on the whole network address would give one caller 2^64 limits.
+  it("keys the per-network-address authorize limit on an IPv6 address's /64", async () => {
+    const { GET } = await import("../authorize/route");
+
+    callerAddress = "2001:db8:1:2:aaaa:bbbb:cccc:dddd";
+    await GET(authorizeRequest());
+    callerAddress = "2001:db8:1:2::1";
+    await GET(authorizeRequest());
+    callerAddress = "198.51.100.4";
+    await GET(authorizeRequest());
+
+    assert.deepEqual(authorizeLimitKeys, [
+      "2001:db8:1:2::/64",
+      "2001:db8:1:2::/64",
+      "198.51.100.4",
+    ]);
+  });
+
   it("omits an oversized state from an approved authorization error callback", async () => {
     const { GET } = await import("../authorize/route");
     const response = await GET(
@@ -794,6 +978,48 @@ describe("Exomem OAuth routes", () => {
       assert.equal(`${callback.origin}${callback.pathname}`, "http://127.0.0.1:33418/callback");
       assert.equal(callback.searchParams.get("error"), "invalid_request");
       assert.equal(callback.searchParams.get("state"), "loop.127.0.0.1");
+    });
+  });
+
+  // RFC 8252 section 7.1: an app that registers its own scheme gets the same exact match. Its
+  // consent answer travels to that scheme the way an http answer travels to its host, but an error
+  // before consent does not: redirecting there launches whatever program on the person's computer
+  // registered the scheme, with `state` in its address and no page of ours between, and anyone can
+  // register a client with such a redirect (RFC 9700 section 4.11.2).
+  describe("private-use scheme redirect_uri", () => {
+    const APP_REDIRECT = "cursor://anysphere.cursor-mcp/oauth/callback";
+
+    it("binds the exact registered redirect and sends an error before consent to a page", async () => {
+      const { GET } = await import("../authorize/route");
+      approvedRedirectUris = [APP_REDIRECT];
+      const accepted = await GET(authorizeRequest("app-state", { redirect_uri: APP_REDIRECT }));
+      assert.equal(accepted.status, 303);
+      const stored = continuations.get(
+        digestKey(digestSecret(cookie(accepted, "exomem_oauth_tx")))
+      );
+      assert.equal(stored?.redirectUri, APP_REDIRECT);
+
+      const changes: Record<string, string>[] = [
+        { code_challenge_method: "plain" },
+        { scope: "exomem.read" },
+        { response_type: "token" },
+      ];
+      for (const change of changes) {
+        const refused = await GET(
+          authorizeRequest("app-state", { redirect_uri: APP_REDIRECT, ...change })
+        );
+        assert.equal(refused.status, 303);
+        const location = new URL(refused.headers.get("location")!);
+        assert.equal(location.pathname, "/exomem/authorize/cannot-start");
+        assert.equal(location.search, "");
+        assert.equal(refused.headers.get("cache-control"), "no-store");
+      }
+
+      const elsewhere = await GET(
+        authorizeRequest("app-state", { redirect_uri: "cursor://anysphere.cursor-mcp/other" })
+      );
+      assert.equal(elsewhere.status, 400);
+      assert.equal(elsewhere.headers.get("location"), null);
     });
   });
 
@@ -1806,6 +2032,21 @@ describe("Exomem OAuth routes", () => {
     assert.equal(request.bodyUsed, false);
     assert.equal(tokenStoreCalls, 0);
     assert.equal(responseBody.includes(FORM_SECRET), false);
+  });
+
+  it("keys the revocation limit on an IPv6 address's /64", async () => {
+    const { POST } = await import("../revoke/route");
+    for (const address of ["2001:db8:1:2::1", "2001:db8:1:2:ffff::9", "198.51.100.4"]) {
+      callerAddress = address;
+      await POST(
+        new Request(`${BASE_URL}/api/exomem/oauth/revoke`, {
+          method: "POST",
+          headers: { "content-type": "application/x-www-form-urlencoded" },
+          body: `client_id=${CLIENT_ID}&token=${FORM_SECRET}`,
+        })
+      );
+    }
+    assert.deepEqual(revokeLimitKeys, ["2001:db8:1:2::/64", "2001:db8:1:2::/64", "198.51.100.4"]);
   });
 
   it("rejects oversized and non-form token requests without reflecting credentials", async () => {

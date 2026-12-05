@@ -137,7 +137,7 @@ describe("durable Exomem magic-link delivery", () => {
     assert.match(String(email?.textContent), /\/exomem\/sign-in#[A-Za-z0-9_-]+/);
     assert.doesNotMatch(String(email?.textContent), /[?&]token=/);
     // The email carries the code the code route derives from the stored digest, never a stored one.
-    const code = signInCodeForTokenDigest(tokenDigest(TOKEN)!, KEY);
+    const code = signInCodeForTokenDigest(tokenDigest(TOKEN)!, "sign_in", KEY);
     assert.ok(String(email?.textContent).includes(code), "the text part carries the code");
     assert.ok(String(email?.htmlContent).includes(code), "the HTML part carries the code");
     // The provider's id for the accepted send is recorded with the row.

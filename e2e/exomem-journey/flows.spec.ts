@@ -312,6 +312,41 @@ test("the emailed code finishes an app's sign-in in its own window while the lin
   expect((await page.context().cookies()).some((c) => c.name === "exomem_session")).toBe(true);
 });
 
+// A new person starts from an app's request and the email's link opens in their default browser,
+// not in the app's window. The invitation's code, typed in the app's own window, admits the
+// invitation as the link does: the covered invitation connects the app that asked.
+test("the code of an invitation's email connects the app that asked, in its own window", async ({
+  page,
+}) => {
+  await seedCapacity();
+  const email = uniqueEmail("code-invitee");
+  const invitation = await seedInvitation({ email, kind: "covered", inviterName: "Alex" });
+  const client = await seedClient({
+    name: "Journey Invitee App",
+    redirectUri: "https://invitee-app.example.test/callback",
+    platform: null,
+  });
+  const reached = await appCallback(page, "https://invitee-app.example.test");
+  const request = authorizeRequest(client);
+
+  await page.goto(request.url);
+  await page.getByLabel(startCopy.emailLabel).fill(email);
+  await page.getByRole("button", { name: startCopy.app(client.name).primary }).click();
+  await expect(page.getByRole("heading", { name: sentCopy.title })).toBeVisible();
+  // The request gave the open invitation a new link and queued its email, which carries the code.
+  const code = signInCodeFor(await startLinkFor(email, "invitation_waiting"), "invitation");
+
+  await page.getByLabel(codeCopy.label).fill(code);
+  await page.getByRole("button", { name: codeCopy.submit, exact: true }).click();
+
+  await page.waitForURL("https://invitee-app.example.test/**");
+  expect(reached).toHaveLength(1);
+  expect(reached[0]!.searchParams.get("state")).toBe(request.state);
+  expect(reached[0]!.searchParams.get("code")).toBeTruthy();
+  expect(await invitationConsumed(invitation.id)).toBe(true);
+  expect(await grantCount(client)).toBe(1);
+});
+
 test("a denied theme save stays visible and does not claim an account preference", async ({
   page,
   context,

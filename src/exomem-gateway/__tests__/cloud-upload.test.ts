@@ -259,6 +259,32 @@ describe("Cloud upload handoff at the gateway", () => {
     }
   });
 
+  // An assistant's servers upload for all of its users from a few network addresses. A failed
+  // handoff gets its 401 and takes nothing, and a resolved one takes only its identity limit.
+  it("answers a failed handoff with its 401 and takes only the identity limit for a resolved one", async () => {
+    const buckets: string[] = [];
+    const takeRateLimit: CloudGatewayDependencies["takeRateLimit"] = async (rule) => {
+      buckets.push(rule.scope);
+      return true;
+    };
+    const send = async (token: string, overrides: Partial<CloudGatewayDependencies>) => {
+      const { request } = uploadRequest(token);
+      request.headers.set("x-real-ip", "203.0.113.9");
+      return handleCloudUploadRequest(request, deps({ takeRateLimit, ...overrides }));
+    };
+
+    const { privateKey: otherKey } = generateKeyPairSync("ed25519");
+    assert.equal((await send(await handoffToken(LOGIN, otherKey), {})).status, 401);
+    assert.equal((await send(await handoffToken(), { findLogin: async () => null })).status, 401);
+    assert.deepEqual(buckets, [], "a forged capsule and a revoked login take nothing");
+
+    const resolved = await send(await handoffToken(), {
+      fetchCell: async () => new Response("{}", { status: 200 }),
+    });
+    assert.equal(resolved.status, 200);
+    assert.deepEqual(buckets, ["exomem:mcp:identity"]);
+  });
+
   it("streams the body to the cell's fixed receiver with fresh origin bound to the exact ticket", async () => {
     const held = { state: "held", file: { download_url: "exomem-held:synthetic" } };
     let url = "";
