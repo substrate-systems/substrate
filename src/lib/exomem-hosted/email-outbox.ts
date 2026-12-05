@@ -252,22 +252,32 @@ function readStartLinkPayload(value: Record<string, unknown>): StartLinkPayload 
   return { version: 1, ...fields };
 }
 
-async function startLinkStillUsable(
+/** The invitation row behind a start link, while its token is the row's and the row is live. */
+async function liveStartLink(
   tx: ExomemSql,
   payload: StartLinkPayload
-): Promise<true | null> {
+): Promise<{ digest: Buffer; selfServe: boolean; bound: boolean } | null> {
   const digest = tokenDigest(payload.token);
   if (!digest) return null;
   const { rows } = await tx`
-    /* exomem:email-start-link-usable */
-    SELECT 1 FROM exomem_invites
+    /* exomem:email-start-link-live */
+    SELECT self_serve, browser_challenge_digest IS NOT NULL AS bound
+    FROM exomem_invites
     WHERE id = ${payload.inviteId}::uuid
       AND token_digest = ${digest}
       AND consumed_at IS NULL
       AND revoked_at IS NULL
       AND expires_at > now()
   `;
-  return rows.length === 1 ? true : null;
+  const row = rows[0] as { self_serve: boolean; bound: boolean } | undefined;
+  return row ? { digest, selfServe: row.self_serve, bound: row.bound } : null;
+}
+
+async function startLinkStillUsable(
+  tx: ExomemSql,
+  payload: StartLinkPayload
+): Promise<true | null> {
+  return (await liveStartLink(tx, payload)) ? true : null;
 }
 
 /** Narrows the payloads that hold a token from the ones that hold an invitation's id only. */
@@ -320,22 +330,12 @@ async function startLinkWithCode(
   tx: ExomemSql,
   payload: StartLinkPayload
 ): Promise<{ code: string | null } | null> {
-  const digest = tokenDigest(payload.token);
-  if (!digest) return null;
-  const { rows } = await tx`
-    /* exomem:email-start-link-code */
-    SELECT self_serve, browser_challenge_digest IS NOT NULL AS bound
-    FROM exomem_invites
-    WHERE id = ${payload.inviteId}::uuid
-      AND token_digest = ${digest}
-      AND consumed_at IS NULL
-      AND revoked_at IS NULL
-      AND expires_at > now()
-  `;
-  const row = rows[0] as { self_serve: boolean; bound: boolean } | undefined;
-  if (!row) return null;
+  const link = await liveStartLink(tx, payload);
+  if (!link) return null;
   return {
-    code: row.bound ? signInCodeForTokenDigest(digest, inviteCodePurpose(row.self_serve)) : null,
+    code: link.bound
+      ? signInCodeForTokenDigest(link.digest, inviteCodePurpose(link.selfServe))
+      : null,
   };
 }
 
