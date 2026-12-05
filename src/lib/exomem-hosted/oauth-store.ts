@@ -69,7 +69,7 @@ const MAX_PENDING_OAUTH_AUTHORIZATIONS = 2_000;
 // times, and past the bound the extra presentations refuse like any other. It
 // does not bound a thief — every minted token can fan out again, so only
 // revoking the family or the grant ends what a stolen token starts.
-const MAX_SPENT_TOKEN_REPLACEMENTS = 64;
+export const MAX_SPENT_TOKEN_REPLACEMENTS = 64;
 
 async function withCohortLock<T>(work: (tx: ExomemSql) => Promise<T>): Promise<T> {
   return withExomemTransaction(async (tx) => {

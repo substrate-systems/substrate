@@ -137,14 +137,18 @@ export const EXOMEM_RATE_LIMITS = {
     limit: 6_000,
     windowSeconds: 60,
   },
-  // One live refresh token presented again and again: a client stuck in a retry loop, or a replay,
-  // each presentation writing a token row. It is keyed on the grant that a real credential names,
-  // taken only after the credential lookup found one, so a made-up credential costs no row here.
-  // A person refreshes once an hour, and a lost reply or concurrent refresh adds a few more, so
-  // 10 in 10 minutes never meets the load target (10,000 tenants, one refresh each per hour).
+  // Live refresh tokens presented again and again under one grant: a client stuck in a retry loop,
+  // or a replay, each presentation writing a token row. It is keyed on the grant that a real
+  // credential names, taken only after the credential lookup found one, so a made-up credential
+  // costs no row here. One credential shared by parallel sessions is the largest honest burst: the
+  // reuse rule admits up to 64 children of one spent token (`MAX_SPENT_TOKEN_REPLACEMENTS`), each
+  // an independent chain, and every chain refreshes on the same hour. 65 chains (the 64 and the
+  // original) x 2 presentations of a still-live token (a refresh, and a retry after a lost reply
+  // that overlaps it) = 130 in one window, so 200 leaves 70 spare. A loop still stops: at most 200
+  // token rows per grant in 10 minutes. A person alone refreshes once an hour.
   oauthTokenGrant: {
     scope: "exomem:oauth-token:grant",
-    limit: 10,
+    limit: 200,
     windowSeconds: 10 * 60,
   },
   // Failed fetches of a connector's lapsed metadata document at refresh. Past
