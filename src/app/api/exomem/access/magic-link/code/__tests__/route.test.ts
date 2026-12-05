@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { after, before, beforeEach, describe, it, mock } from "node:test";
 import type { NextRequest } from "next/server";
+import { setOperationalEventSinkForTests } from "@/lib/exomem-hosted/observability";
 
 const CHALLENGE = Buffer.alloc(32, 0x23).toString("base64url");
 const RIGHT_CODE = "482913";
@@ -28,6 +29,7 @@ let admissions: {
 }[] = [];
 // What the invitation admission answers: the destination and whether it used up the app request.
 let admission: { destination: string; connected: boolean } | null = null;
+let events: { event: string; tenantId?: string }[] = [];
 
 before(async () => {
   mock.module("@/lib/exomem-hosted/access", {
@@ -91,8 +93,13 @@ before(async () => {
     },
   });
 });
-after(() => mock.reset());
+after(() => {
+  setOperationalEventSinkForTests(null);
+  mock.reset();
+});
 beforeEach(() => {
+  events = [];
+  setOperationalEventSinkForTests((line) => events.push(JSON.parse(line)));
   redeemCalls = [];
   admissions = [];
   admission = { destination: "/exomem/home", connected: false };
@@ -147,6 +154,11 @@ describe("sign-in code route", () => {
   it("keeps the challenge cookie after a refusal so the person can try again", async () => {
     const refused = await submit({ code: "000000" });
     assert.doesNotMatch(refused.headers.getSetCookie().join("\n"), /exomem_magic_challenge/);
+  });
+
+  it("counts no invitation when an owner signs in", async () => {
+    await submit({ code: RIGHT_CODE });
+    assert.equal(events.filter((event) => event.event === "access.invite.redeemed").length, 0);
   });
 
   it("signs in on the right code, with spaces, and clears the challenge cookie", async () => {
@@ -246,6 +258,22 @@ describe("sign-in code route", () => {
       const cookies = response.headers.getSetCookie().join("\n");
       assert.match(cookies, /exomem_session=/);
       assert.match(cookies, /exomem_magic_challenge=.*Max-Age=0/i);
+    });
+
+    // The link's route counts an invitation it admits without an app request; the code path counts
+    // it the same way, so the redemption count does not depend on which email the person used.
+    it("counts the invitation as redeemed, as its link does", async () => {
+      await submit({ code: INVITE_CODE });
+      const redeemed = events.filter((event) => event.event === "access.invite.redeemed");
+      assert.deepEqual(
+        redeemed.map((event) => event.tenantId),
+        ["018f2d91-7c42-7000-8000-000000000042"]
+      );
+    });
+
+    it("leaves an invitation that the app's own request carried to the app's events", async () => {
+      await submit({ code: INVITE_CODE, formNonce: "original-form-nonce" });
+      assert.equal(events.filter((event) => event.event === "access.invite.redeemed").length, 0);
     });
 
     it("resumes the window's own live app request and ends it when the app is connected", async () => {

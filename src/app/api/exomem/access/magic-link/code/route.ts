@@ -111,6 +111,8 @@ async function answer(request: NextRequest, requestId: string): Promise<NextResp
     let session: AdmittedInvite["session"];
     let tenantId: string;
     let connected = false;
+    // The invitation's own event, counted as the invitation link's route counts it.
+    let invitationRedeemed = false;
     if (outcome.kind === "sign_in") {
       destination = await destinationFor(request, formNonce);
       session = outcome.session;
@@ -132,6 +134,7 @@ async function answer(request: NextRequest, requestId: string): Promise<NextResp
       session = admitted.session;
       tenantId = admitted.tenantId;
       connected = admitted.connected;
+      invitationRedeemed = !admitted.viaOAuth;
     }
 
     const response = NextResponse.json(
@@ -148,6 +151,14 @@ async function answer(request: NextRequest, requestId: string): Promise<NextResp
       requestId,
       tenantId,
     });
+    if (invitationRedeemed) {
+      emitAccessEvent({
+        event: "access.invite.redeemed",
+        outcome: "succeeded",
+        requestId,
+        tenantId,
+      });
+    }
     return response;
   } catch (error) {
     const response = accessErrorResponse({ error, event: "access.request.denied", requestId });

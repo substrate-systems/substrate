@@ -34,7 +34,6 @@ import {
   type ExomemPaddleConfig,
   type ExomemPaddleEnvironment,
 } from "./paddle-config";
-import { tokenDigest } from "./security";
 import { mintSessionMaterial, type SessionMaterial } from "./sessions";
 
 // 16 lowercase base32 characters (a-z2-7), matching migration 0056's
@@ -515,20 +514,6 @@ async function lockExistingCloudTenant(
 }
 
 export type RedeemedCloudBrowserAccess = RedeemedCloudAccess & SessionMaterial;
-
-/**
- * The browser-facing wrapper `/api/exomem/access/redeem`'s plain (non-OAuth-
- * continuation) branch calls with the link's token.
- */
-export async function redeemCloudInvite(
-  token: string,
-  options: CloudInviteRedemptionOptions = {}
-): Promise<RedeemedCloudBrowserAccess> {
-  const digest = tokenDigest(token);
-  const redeemed = digest && (await redeemCloudInviteByDigest(digest, options));
-  if (!redeemed) throw exomemErrors.accessTokenInvalid();
-  return redeemed;
-}
 
 export type CloudInviteRedemptionOptions = {
   timeZone?: string | null;
