@@ -454,10 +454,11 @@ export async function openHomeLoginForTicket(
  * grant, reuse or open its token family, and store the token's digest with a
  * 120-second expiry. The raw token exists only in the returned wrapper.
  */
-async function mintHomeAccessToken(
+export async function mintHomeAccessToken(
   principal: CloudHomePrincipal,
   resource: string,
-  acceptedResources: readonly string[]
+  acceptedResources: readonly string[],
+  signal?: AbortSignal
 ): Promise<{ token: SensitiveSecret } | { refused: MintRefusal }> {
   try {
     await assertPrincipalOwnsCloudCell(principal.tenantId);
@@ -470,6 +471,7 @@ async function mintHomeAccessToken(
   const token = new SensitiveSecret(generateExternalToken());
   const reviewerCredentialId = principal.reviewerCredentialId ?? null;
   return withExomemTransaction(async (tx) => {
+    signal?.throwIfAborted();
     const login = await openHomeLogin(
       tx,
       principal,
@@ -478,6 +480,7 @@ async function mintHomeAccessToken(
       CLOUD_HOME_TOKEN_TTL_SECONDS
     );
     if ("refused" in login) return login;
+    signal?.throwIfAborted();
     // Home mints one token per call and nothing in production prunes expired
     // access tokens, so each mint removes its own grant's expired ones.
     await tx`
@@ -495,6 +498,7 @@ async function mintHomeAccessToken(
         now() + make_interval(secs => ${CLOUD_HOME_TOKEN_TTL_SECONDS}), ${reviewerCredentialId}::uuid
       )
     `;
+    signal?.throwIfAborted();
     return { token };
   });
 }

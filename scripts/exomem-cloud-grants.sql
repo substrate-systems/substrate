@@ -72,6 +72,71 @@ BEGIN
     END IF;
   END IF;
 
+  IF to_regclass(format('%I.exomem_cloud_writer_fences', target_schema)) IS NOT NULL THEN
+    REVOKE ALL ON exomem_cloud_writer_fences FROM PUBLIC;
+    FOREACH cloud_role IN ARRAY ARRAY['substrate_app', 'exomem_cellctl', 'exomem_gateway'] LOOP
+      IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = cloud_role) THEN
+        EXECUTE format('REVOKE ALL ON exomem_cloud_writer_fences FROM %I', cloud_role);
+      END IF;
+    END LOOP;
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'exomem_executor') THEN
+      GRANT SELECT ON exomem_cloud_writer_fences TO exomem_executor;
+      GRANT INSERT (writer_id, attempt_id, previous_writer_id, cell_id, operation, manual_restore,
+        storage_binding_id, permit_until, undo_evidence_id)
+        ON exomem_cloud_writer_fences TO exomem_executor;
+      GRANT UPDATE (worker_pod_uid, worker_account_uid, grant_id, grant_process_nonce, grant_receipt,
+        unmount_evidence_id, closed_at, replacement_writer_id)
+        ON exomem_cloud_writer_fences TO exomem_executor;
+    END IF;
+  END IF;
+
+  -- The executor alone records which provider volume a storage binding names; no other role reads it.
+  IF to_regclass(format('%I.exomem_cloud_storage_bindings', target_schema)) IS NOT NULL THEN
+    REVOKE ALL ON exomem_cloud_storage_bindings FROM PUBLIC;
+    FOREACH cloud_role IN ARRAY ARRAY['substrate_app', 'exomem_cellctl', 'exomem_gateway'] LOOP
+      IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = cloud_role) THEN
+        EXECUTE format('REVOKE ALL ON exomem_cloud_storage_bindings FROM %I', cloud_role);
+      END IF;
+    END LOOP;
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'exomem_executor') THEN
+      GRANT SELECT ON exomem_cloud_storage_bindings TO exomem_executor;
+      GRANT INSERT (storage_binding_id, cell_id, previous_binding_id, provider, csi_volume_handle,
+        physical_uuid, lineage, namespace_uid, claim_uid, volume_uid)
+        ON exomem_cloud_storage_bindings TO exomem_executor;
+      GRANT UPDATE (replacement_binding_id) ON exomem_cloud_storage_bindings TO exomem_executor;
+    END IF;
+  END IF;
+
+  -- Only Substrate can record or confirm an operator restore request.
+  IF to_regclass(format('%I.exomem_cloud_restore_requests', target_schema)) IS NOT NULL THEN
+    REVOKE ALL ON exomem_cloud_restore_requests FROM PUBLIC;
+    FOREACH cloud_role IN ARRAY ARRAY['exomem_cellctl', 'exomem_gateway'] LOOP
+      IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = cloud_role) THEN
+        EXECUTE format('REVOKE ALL ON exomem_cloud_restore_requests FROM %I', cloud_role);
+      END IF;
+    END LOOP;
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'substrate_app') THEN
+      REVOKE ALL ON exomem_cloud_restore_requests FROM substrate_app;
+      GRANT SELECT, INSERT ON exomem_cloud_restore_requests TO substrate_app;
+      GRANT UPDATE (confirmed_at, retired_at) ON exomem_cloud_restore_requests TO substrate_app;
+      IF EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = target_schema AND table_name = 'exomem_cloud_restore_requests'
+          AND column_name = 'cancelled_at'
+      ) THEN
+        GRANT UPDATE (cancelled_at) ON exomem_cloud_restore_requests TO substrate_app;
+      END IF;
+      GRANT EXECUTE ON FUNCTION exomem_prune_restore_previews() TO substrate_app;
+      -- Substrate reads the journal only through this function, so the journal itself stays closed to it.
+      IF to_regprocedure(format(
+        '%I.exomem_read_restore_permission_basis(uuid, bigint, text, uuid, uuid, uuid, uuid)', target_schema
+      )) IS NOT NULL THEN
+        GRANT EXECUTE ON FUNCTION exomem_read_restore_permission_basis(uuid, bigint, text, uuid, uuid, uuid, uuid)
+          TO substrate_app;
+      END IF;
+    END IF;
+  END IF;
+
   -- ALTER DEFAULT PRIVILEGES FOR ROLE substrate_owner: guarded on the role
   -- existing (D7 round item 1). Must be run by substrate_owner itself or a
   -- superuser -- both are true of every path that applies this script
@@ -273,6 +338,15 @@ BEGIN
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'exomem_gateway')
      AND to_regclass('exomem_cloud_cells') IS NOT NULL THEN
     GRANT SELECT (cell_id, tenant_id, desired_state) ON exomem_cloud_cells TO exomem_gateway;
+    IF EXISTS (
+      SELECT 1 FROM information_schema.columns
+      WHERE table_schema = target_schema AND table_name = 'exomem_cloud_cells'
+        AND column_name = 'import_serving_pod_uid'
+    ) THEN
+      GRANT SELECT (import_storage_binding_id, import_serving_pod_uid, import_serving_pod_ip,
+        import_serving_registration_id, import_serving_reply_key, import_serving_reply_until)
+        ON exomem_cloud_cells TO exomem_gateway;
+    END IF;
   END IF;
 
   -- C5 exists only after migration 0060. Revoke inherited table grants before
@@ -284,6 +358,14 @@ BEGIN
         EXECUTE format('REVOKE ALL ON exomem_cloud_imports FROM %I', cloud_role);
       END IF;
     END LOOP;
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'exomem_gateway') AND EXISTS (
+      SELECT 1 FROM information_schema.columns
+      WHERE table_schema = target_schema AND table_name = 'exomem_cloud_imports'
+        AND column_name = 'recipient_lookup_until'
+    ) THEN
+      GRANT SELECT (import_id, cell_id, import_storage_binding_id, requested_state, observed_state,
+        recipient_lookup_until) ON exomem_cloud_imports TO exomem_gateway;
+    END IF;
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'substrate_app') THEN
       GRANT SELECT ON exomem_cloud_imports TO substrate_app;
       GRANT INSERT (import_id, cell_id, kind, declared_bytes, declared_files, requested_state,
@@ -306,6 +388,15 @@ BEGIN
           AND column_name = 'operation_grant'
       ) THEN
         GRANT UPDATE (operation_grant) ON exomem_cloud_imports TO substrate_app;
+      END IF;
+      IF EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = target_schema AND table_name = 'exomem_cloud_imports'
+          AND column_name = 'verified_recipient'
+      ) THEN
+        GRANT INSERT (import_storage_binding_id) ON exomem_cloud_imports TO substrate_app;
+        GRANT UPDATE (verified_recipient, verified_recipient_registration_id, recipient_lookup_until)
+          ON exomem_cloud_imports TO substrate_app;
       END IF;
     END IF;
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'exomem_cellctl') THEN
@@ -330,6 +421,28 @@ BEGIN
     END IF;
   END IF;
 
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'exomem_executor') AND EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = target_schema AND table_name = 'exomem_cloud_cells'
+      AND column_name = 'import_serving_registration_id'
+  ) THEN
+    GRANT SELECT (cell_id, import_storage_binding_id, import_serving_pod_uid,
+      import_serving_registration_id, import_serving_reply_key, import_serving_reply_until)
+      ON exomem_cloud_cells TO exomem_executor;
+    GRANT UPDATE (import_serving_registration_id, import_serving_reply_key, import_serving_reply_until)
+      ON exomem_cloud_cells TO exomem_executor;
+    -- Migration 0103: the executor alone enrols a cell for protected imports. It moves the legacy fence,
+    -- binds the cell's storage and records the serving Pod. These grants live here, not in the migration,
+    -- because the REVOKE on exomem_cloud_cells above runs after every migration.
+    GRANT UPDATE (legacy_imports_fenced_at, legacy_import_retirement_evidence_id, import_storage_binding_id,
+      import_serving_pod_uid, import_serving_pod_ip)
+      ON exomem_cloud_cells TO exomem_executor;
+    -- The enrolment guard runs with its caller's privileges and reads exactly these import columns.
+    GRANT SELECT (cell_id, recipient, import_storage_binding_id, observed_state, requested_state)
+      ON exomem_cloud_imports TO exomem_executor;
+    GRANT EXECUTE ON FUNCTION exomem_clear_retired_import_recipients(text) TO exomem_executor;
+  END IF;
+
   -- C6 exists only after migration 0066. Like C5: revoke inherited table
   -- grants, then apply the request/observation column split. The gateway
   -- holds nothing on C6.
@@ -352,6 +465,13 @@ BEGIN
           AND column_name = 'operation_grant'
       ) THEN
         GRANT INSERT (operation_grant) ON exomem_cloud_exports TO substrate_app;
+      END IF;
+      IF EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = target_schema AND table_name = 'exomem_cloud_exports'
+          AND column_name = 'recipient'
+      ) THEN
+        GRANT INSERT (recipient) ON exomem_cloud_exports TO substrate_app;
       END IF;
     END IF;
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'exomem_cellctl') THEN

@@ -1,4 +1,8 @@
-import { cloudImportFinished, type CloudImport } from "../exomem/cloud-import-contract";
+import {
+  cloudImportFinished,
+  IMPORT_STORAGE_CHANGED,
+  type CloudImport,
+} from "../exomem/cloud-import-contract";
 import {
   assertImportAccount,
   requestBrowserImport,
@@ -143,6 +147,11 @@ export class BrowserImportUpload {
     progress: (value: ImportProgress) => void,
     signal: AbortSignal
   ) {
+    const reportObservation = (operation: CloudImport) => {
+      observed(operation);
+      if (operation.error_code === IMPORT_STORAGE_CHANGED)
+        throw new ImportStop(IMPORT_STORAGE_CHANGED);
+    };
     progress({ phase: "preparing" });
     let operation: CloudImport;
     if (this.files) {
@@ -163,7 +172,7 @@ export class BrowserImportUpload {
       if (!current) throw new ImportStop("UNAVAILABLE");
       operation = current;
     }
-    observed(operation);
+    reportObservation(operation);
     signal.throwIfAborted();
     if (operation.requested_state !== "requested") {
       if (this.encrypted) {
@@ -189,7 +198,7 @@ export class BrowserImportUpload {
         signal.throwIfAborted();
         if (!next) throw new ImportStop("UNAVAILABLE");
         operation = next;
-        observed(operation);
+        reportObservation(operation);
       }
     };
 
@@ -246,7 +255,7 @@ export class BrowserImportUpload {
       encrypted.report,
       signal
     );
-    observed(operation);
+    reportObservation(operation);
     await waitFor((value) => Boolean(value.part_urls?.length));
     if (
       !operation.part_urls ||
@@ -283,7 +292,7 @@ export class BrowserImportUpload {
       },
       signal
     );
-    observed(operation);
+    reportObservation(operation);
     await encrypted.remove();
     this.encrypted = null;
   }

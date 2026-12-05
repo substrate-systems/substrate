@@ -9,6 +9,7 @@ import { runBoundedCloudDeletionFinish } from "@/lib/exomem-hosted/cloud-deletio
 import { runBoundedPaddleReceiptContacts } from "@/lib/exomem-hosted/paddle-receipt-contact";
 import { pruneExpiredExomemEmailChanges } from "@/lib/exomem-hosted/email-change";
 import { pruneExpiredOAuthState } from "@/lib/exomem-hosted/oauth-store";
+import { pruneExpiredRestorePreviews } from "@/lib/exomem-hosted/cloud-restore-requests";
 import {
   promoteWaitlistedPeople,
   pruneStaleSelfServeRecords,
@@ -38,14 +39,16 @@ async function runCloudLane(): Promise<{
   deletionsFailed: number;
   waitlistPromotion: WaitlistPromotionResult | { status: "failed"; promoted: null; settled: null };
   selfServePruned: SelfServePruneResult | null;
+  restorePreviewsPruned: number | null;
 }> {
   // Security review finding 8: expiry and the reconcile sweep run
   // independently — a failure in one (each already isolates its own
   // per-tenant failures) must not prevent the other from running this tick.
-  const [expiryResult, sweepResult, noticeResult] = await Promise.allSettled([
+  const [expiryResult, sweepResult, noticeResult, restorePreviewResult] = await Promise.allSettled([
     expireCloudAwaitingCheckoutTenants(),
     runBoundedCloudReconcile({ maxTenants: 200 }),
     retryPendingCloudCancellationNotices(),
+    pruneExpiredRestorePreviews(),
   ]);
   if (expiryResult.status === "rejected") {
     console.error("exomem-cloud: awaiting-checkout expiry lane failed");
@@ -55,6 +58,9 @@ async function runCloudLane(): Promise<{
   }
   if (noticeResult.status === "rejected") {
     console.error("exomem-cloud: cancellation notice retry lane failed");
+  }
+  if (restorePreviewResult.status === "rejected") {
+    console.error("exomem-cloud: restore preview retention lane failed");
   }
   // Waitlist promotion runs after expiry and the sweep, so a slot they freed
   // goes to the oldest waiting person in the same tick. It is isolated: its
@@ -109,6 +115,7 @@ async function runCloudLane(): Promise<{
     deletionsFailed: deletions.failed,
     waitlistPromotion,
     selfServePruned,
+    restorePreviewsPruned: restorePreviewResult.status === "fulfilled" ? restorePreviewResult.value : null,
   };
 }
 

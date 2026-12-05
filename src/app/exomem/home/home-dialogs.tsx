@@ -6,6 +6,35 @@ import styles from "./home.module.css";
 
 export type DeleteStep = "ask" | "sending" | "sent" | "failed";
 
+export function ReplaceExportDialog({
+  open,
+  onReplace,
+  onClose,
+}: {
+  open: boolean;
+  onReplace: () => void;
+  onClose: () => void;
+}) {
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title="Replace your current export?"
+      width={400}
+      placement="top"
+      phoneFullWidth
+    >
+      <p className={styles.dialogText}>Counts toward your export limit.</p>
+      <Button variant="primary" size="dialog" onClick={onReplace}>
+        Replace export
+      </Button>
+      <Button variant="ghost" size="dialog" onClick={onClose}>
+        Cancel
+      </Button>
+    </Modal>
+  );
+}
+
 /** Delete asks first; nothing is deleted until the emailed link is opened. */
 export function DeleteDialog({
   step,

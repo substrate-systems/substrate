@@ -1,3 +1,4 @@
+import { IMPORT_STORAGE_CHANGED } from "../exomem/cloud-import-contract";
 import { HostedBrowserError } from "./hosted-browser";
 
 /**
@@ -5,6 +6,7 @@ import { HostedBrowserError } from "./hosted-browser";
  * it and start again, or read its status, which has moved on without this page.
  */
 export type ImportStopNext = "resume" | "choose" | "cancel" | "status";
+export const IMPORT_STORAGE_CHANGED_TEXT = "The storage for this import changed.";
 
 // Our own reasons for stopping a browser import. The text never carries a file name, a path
 // or a browser's message, because those can name private folder content.
@@ -43,6 +45,7 @@ const STOPS = {
     text: "The encrypted copy in this browser does not match the one this import reported.",
   },
   LINKS_EXPIRED: { next: "cancel", text: "The upload links have expired." },
+  [IMPORT_STORAGE_CHANGED]: { next: "cancel", text: IMPORT_STORAGE_CHANGED_TEXT },
   DESTINATION: { next: "resume", text: "The upload destination is unavailable." },
   PARTS: { next: "cancel", text: "The upload parts do not match the encrypted copy." },
   STORAGE_REFUSED: { next: "resume", text: "Storage did not accept a part of the upload." },
@@ -96,6 +99,8 @@ export function importPaused(error: unknown): boolean {
  * keep their own content-free codes and wording.
  */
 export function importStopFrom(error: unknown): ImportStop | null {
+  if (error instanceof HostedBrowserError && error.code === IMPORT_STORAGE_CHANGED)
+    return new ImportStop(IMPORT_STORAGE_CHANGED);
   if (importPaused(error) || error instanceof HostedBrowserError) return null;
   if (error instanceof ImportStop) return error;
   if (error instanceof AggregateError) {

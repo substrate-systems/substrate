@@ -992,10 +992,13 @@ const EXPORT_DESCRIPTION = "All your notes and files, as Markdown. Works in ever
 
 export function exportView(summary: HomeExport, clock: Clock): ExportView {
   const pauses = summary.pauses_assistants;
+  const instructions = summary.new_export_format
+    ? `${EXPORT_DESCRIPTION} Keep this browser available until you save the ZIP.`
+    : EXPORT_DESCRIPTION;
   const description =
     pauses && summary.state !== "packing"
-      ? `${EXPORT_DESCRIPTION} Your assistants pause for a few minutes while we pack it.`
-      : EXPORT_DESCRIPTION;
+      ? `${instructions} Your assistants pause for a few minutes while we pack it.`
+      : instructions;
   switch (summary.state) {
     case "none":
       return { description, detail: null, busy: false };

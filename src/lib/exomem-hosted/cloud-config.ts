@@ -4,6 +4,7 @@
  */
 
 import { createPrivateKey, type KeyObject } from "node:crypto";
+import { CLOUD_CELL_ID_PATTERN } from "../exomem/cloud-cell-id";
 import { cloudResourceListProblem, listedCloudResources } from "./cloud-resource-list";
 import { loggedOccurrence } from "./logged-occurrence";
 import { parseHostAuthority, withoutDnsRootDot } from "./public-origin";
@@ -313,6 +314,32 @@ export function loadCloudGrantSigningKey(
 }
 
 /**
+ * The secret that authenticates the platform executor's request for a restore permission
+ * (contain-cloud-controller-compromise D4): at least 32 characters, held by the executor and the
+ * web app, never by the cell controller. The route signs with `EXOMEM_CLOUD_GRANT_SIGNING_KEY`.
+ *
+ * Absent, shorter or holding any character outside printable ASCII (a trailing newline, a BOM, a
+ * space), the route answers 404 and signs nothing. Neither side trims: JavaScript and Python do not
+ * agree on what whitespace is, so one side trimming would sign with a different key than the other.
+ * The executor applies the same rule at its startup (`cloud_executor_service.py`).
+ */
+const CLOUD_RESTORE_EXECUTOR_SECRET_ENV = "EXOMEM_CLOUD_RESTORE_EXECUTOR_SECRET";
+const RESTORE_EXECUTOR_SECRET_MIN_LENGTH = 32;
+// A shape check on a credential, not a reading of meaning: printable ASCII with no whitespace.
+const RESTORE_EXECUTOR_SECRET_SHAPE = /^[\x21-\x7e]+$/;
+
+export function loadCloudRestoreExecutorSecret(
+  env: EnvironmentSource = process.env
+): string | undefined {
+  const secret = env[CLOUD_RESTORE_EXECUTOR_SECRET_ENV];
+  return secret &&
+    secret.length >= RESTORE_EXECUTOR_SECRET_MIN_LENGTH &&
+    RESTORE_EXECUTOR_SECRET_SHAPE.test(secret)
+    ? secret
+    : undefined;
+}
+
+/**
  * The key that signs each cell's deletion grant (automate-cell-storage-deletion
  * D1): an Ed25519 private key in PEM form, apart from the operation grant key,
  * so the operator turns purges on independently of exports and imports. Only
@@ -344,7 +371,7 @@ function loadEd25519SigningKey(env: EnvironmentSource, variable: string): KeyObj
 }
 
 /** A Cloud cell ID: 16 lowercase base32 characters. */
-export const CLOUD_CELL_ID_PATTERN = /^[a-z2-7]{16}$/;
+export { CLOUD_CELL_ID_PATTERN };
 
 function cellIdList(env: EnvironmentSource, name: string): ReadonlySet<string> {
   let cells: unknown;

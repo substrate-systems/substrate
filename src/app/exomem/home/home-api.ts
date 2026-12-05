@@ -31,6 +31,11 @@ import {
   type OAuthClientContext,
 } from "@/lib/exomem-hosted/oauth-client-context";
 import { type Lifecycle, parseCloudConnectorUrl, parseLifecycleResponse } from "./home-state";
+import {
+  CLOUD_ENCRYPTED_EXPORT_FORMAT,
+  cloudProtectedExportLink,
+  type CloudProtectedExportLink,
+} from "@/lib/exomem/cloud-export-contract";
 
 export type HomeAccount = ExomemAccountView;
 export type HomeBilling = OwnerBillingSummary;
@@ -82,11 +87,15 @@ async function read(path: string): Promise<Record<string, unknown>> {
 async function send(
   method: "POST" | "PUT",
   path: string,
-  body: Record<string, unknown>
+  body: Record<string, unknown>,
+  ownerCsrf?: string
 ): Promise<{ status: number; body: Record<string, unknown> | null; date: string | null }> {
+  const csrf = csrfCookie();
+  if (ownerCsrf !== undefined && (!ownerCsrf || csrf !== ownerCsrf))
+    throw new ExportAccountChangedError();
   const response = await fetch(path, {
     method,
-    headers: { "content-type": "application/json", "x-exomem-csrf": csrfCookie() },
+    headers: { "content-type": "application/json", "x-exomem-csrf": csrf },
     body: JSON.stringify(body),
     credentials: "same-origin",
     cache: "no-store",
@@ -98,6 +107,7 @@ async function send(
   } catch {
     parsed = null;
   }
+  if (ownerCsrf !== undefined && csrfCookie() !== ownerCsrf) throw new ExportAccountChangedError();
   return { status: response.status, body: record(parsed), date: response.headers.get("date") };
 }
 
@@ -545,17 +555,38 @@ export async function dismissWhatsNew(version: string): Promise<boolean> {
 
 // --- Export ---
 
+export class ExportAccountChangedError extends Error {}
+
 export type ExportStart =
   | { kind: "started"; summary: HomeExport }
   | { kind: "refused"; code: string; retryAfterMs: number | null };
 
-export async function startExport(exportId: string): Promise<ExportStart> {
-  const { status, body } = await send("POST", "/api/exomem/cloud/exports", {
-    export_id: exportId,
-  });
+export type ExportProtection = { recipient: string; supersedes_export_id?: string };
+
+export async function startExport(
+  exportId: string,
+  protection?: ExportProtection,
+  ownerCsrf?: string
+): Promise<ExportStart> {
+  const { status, body } = await send(
+    "POST",
+    "/api/exomem/cloud/exports",
+    {
+      export_id: exportId,
+      ...(protection ? { format: CLOUD_ENCRYPTED_EXPORT_FORMAT, ...protection } : {}),
+    },
+    ownerCsrf
+  );
   if (status === 200 || status === 201) {
     const summary = parseExport(body?.export);
-    if (summary) return { kind: "started", summary };
+    if (
+      summary &&
+      (!protection ||
+        (summary.state !== "none" &&
+          summary.export_id === exportId &&
+          summary.format === CLOUD_ENCRYPTED_EXPORT_FORMAT))
+    )
+      return { kind: "started", summary };
   }
   const { code, retryAfterMs } = refusal(body);
   return { kind: "refused", code: code ?? "REQUEST_FAILED", retryAfterMs };
@@ -563,17 +594,30 @@ export async function startExport(exportId: string): Promise<ExportStart> {
 
 export type ExportLink =
   | { kind: "link"; url: string }
+  | { kind: "encrypted"; link: CloudProtectedExportLink }
   | { kind: "pending" }
   | { kind: "refused"; code: string };
 
 /** Asks for a fresh, short-lived download link. Never stored: it is used at once. */
-export async function requestExportLink(exportId: string): Promise<ExportLink> {
+export async function requestExportLink(
+  exportId: string,
+  encrypted = false,
+  ownerCsrf?: string
+): Promise<ExportLink> {
   const { status, body } = await send(
     "POST",
     `/api/exomem/cloud/exports/${encodeURIComponent(exportId)}/link`,
-    {}
+    encrypted ? { format: CLOUD_ENCRYPTED_EXPORT_FORMAT } : {},
+    ownerCsrf
   );
-  if (status === 200 && typeof body?.url === "string") return { kind: "link", url: body.url };
+  if (status === 200 && encrypted) {
+    const parsed = cloudProtectedExportLink.safeParse(body);
+    if (parsed.success && parsed.data.export_id === exportId)
+      return { kind: "encrypted", link: parsed.data };
+    return { kind: "refused", code: "EXPORT_LINK_INVALID" };
+  }
+  if (status === 200 && body?.format === undefined && typeof body?.url === "string")
+    return { kind: "link", url: body.url };
   if (status === 202) return { kind: "pending" };
   return { kind: "refused", code: refusal(body).code ?? "REQUEST_FAILED" };
 }

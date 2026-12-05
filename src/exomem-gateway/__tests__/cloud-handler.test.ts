@@ -3,6 +3,7 @@ import { createHash, createHmac, generateKeyPairSync, verify } from "node:crypto
 import { once } from "node:events";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { beforeEach, describe, it, mock } from "node:test";
+import { decodeJwt, jwtVerify, SignJWT } from "jose";
 import { deriveCloudCellBearer } from "../../lib/exomem-hosted/cloud-cell-bearer";
 import {
   loadExomemCloudConfig,
@@ -14,6 +15,7 @@ import {
   buildCloudProtectedResourceMetadata,
   cloudGatewayIpBucketSkips,
   handleCloudDiscoveryRequest,
+  handleCloudImportRecipientRequest,
   handleCloudMcpRequest,
   resetCloudGatewayConcurrencyForTests,
   type CloudGatewayDependencies,
@@ -58,6 +60,183 @@ const VALID_ACCESS: ActiveCloudOAuthAccessToken = {
   },
   firstParty: false,
 };
+
+describe("Cloud import recipient at the gateway", () => {
+  const importId = "1d4f6a2e-5b3c-4e7d-8f9a-0b1c2d3e4f5a";
+  const bindingId = "0c74ffda-8a33-40f5-897f-45ad7df4a017";
+  const podUid = "99d7c14b-abae-46ae-b10f-6efdb748c63e";
+  const registrationId = "10c8c0ce-ff0b-4592-acb9-7dd228455387";
+  const recipient = "age1lvyvwawkr0mcnnnncaghunadrqkmuf9e6507x9y920xxpp866cnql7dp2z";
+  const { privateKey, publicKey } = generateKeyPairSync("ed25519");
+  const serving = generateKeyPairSync("ed25519");
+  const url = `https://gateway.example.test/import-recipient?import_id=${importId}`;
+  const authorization = `Bearer ${"a".repeat(43)}`;
+  const dependencies = {
+    config: { ...TEST_CONFIG, artifactSigningKey: privateKey },
+    upstream: testUpstream(),
+    findAccessToken: async () => ({
+      ...VALID_ACCESS,
+      tenantId: "6f1c1b7e-2a4b-4c55-9d8e-0a1b2c3d4e5f",
+      grantId: "1d4f6a2e-5b3c-4e7d-8f9a-0b1c2d3e4f5a",
+      familyId: "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
+    }),
+    takeRateLimit: async () => true,
+    findImportServingTarget: async () => ({
+      binding_id: bindingId,
+      pod_uid: podUid,
+      pod_ip: "192.0.2.30",
+      registration_id: registrationId,
+      reply_key: serving.publicKey.export({ type: "spki", format: "der" }),
+    }),
+  } satisfies CloudGatewayDependencies;
+
+  async function signedResponse(proof: string) {
+    const signed_recipient = await new SignJWT({
+      import_id: importId,
+      recipient,
+      cell_id: TEST_CELL_ID,
+      storage_binding_id: bindingId,
+      serving_pod_uid: podUid,
+      registration_id: registrationId,
+      challenge: decodeJwt(proof).jti,
+    })
+      .setProtectedHeader({ alg: "EdDSA", typ: "JWT" })
+      .setAudience("exomem-import-recipient-response")
+      .setIssuedAt()
+      .setExpirationTime("10 seconds")
+      .sign(serving.privateKey);
+    return Response.json({ signed_recipient });
+  }
+
+  it("uses the authenticated cell and signs the exact import ID without passing the owner bearer", async () => {
+    const request = new Request(url, { headers: { authorization } });
+    const response = await handleCloudImportRecipientRequest(request, {
+      ...dependencies,
+      fetchCell: async (target, options) => {
+        assert.equal(
+          String(target),
+          `http://192.0.2.30:8765/import-recipient?import_id=${importId}`
+        );
+        assert.equal(options?.redirect, "manual");
+        const headers = new Headers(options?.headers);
+        assert.equal(headers.get("authorization"), null);
+        const proof = await jwtVerify(headers.get("x-exomem-cloud-origin")!, publicKey, {
+          audience: "exomem-cloud-origin",
+          issuer: TEST_CLOUD_RESOURCE,
+        });
+        assert.equal(proof.payload.cell_id, TEST_CELL_ID);
+        assert.equal(proof.payload.purpose, "import-recipient");
+        assert.equal(proof.payload.serving_pod_uid, podUid);
+        assert.equal(proof.payload.storage_binding_id, bindingId);
+        assert.equal(proof.payload.registration_id, registrationId);
+        assert.equal(
+          proof.payload.target_sha256,
+          createHash("sha256").update(importId).digest("hex")
+        );
+        return signedResponse(headers.get("x-exomem-cloud-origin")!);
+      },
+    });
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), {
+      import_id: importId, recipient, storage_binding_id: bindingId, registration_id: registrationId,
+    });
+    assert.match(response.headers.get("cache-control")!, /no-store/);
+  });
+
+  it("refuses an unauthenticated owner before contacting a cell", async () => {
+    const response = await handleCloudImportRecipientRequest(new Request(url), {
+      ...dependencies,
+      fetchCell: async () => assert.fail("the cell must not be contacted"),
+    });
+    assert.equal(response.status, 401);
+  });
+
+  it("returns promptly when the client disconnects during OAuth lookup", async () => {
+    const stop = new AbortController();
+    const started = Promise.withResolvers<void>();
+    const pending = Promise.withResolvers<null>();
+    const response = handleCloudImportRecipientRequest(
+      new Request(url, { headers: { authorization }, signal: stop.signal }),
+      {
+        ...dependencies,
+        findAccessToken: () => {
+          started.resolve();
+          return pending.promise;
+        },
+        fetchCell: async () => assert.fail("a cancelled lookup cannot reach the serving Pod"),
+      }
+    );
+    const releaseLookup = setTimeout(() => pending.resolve(null), 500);
+    try {
+      await started.promise;
+      stop.abort();
+      assert.equal((await response).status, 503);
+    } finally {
+      clearTimeout(releaseLookup);
+      pending.resolve(null);
+    }
+  });
+
+  it("does not use a cell service when there is no verified serving Pod", async () => {
+    const request = new Request(url, { headers: { authorization } });
+    const response = await handleCloudImportRecipientRequest(request, {
+      ...dependencies,
+      findImportServingTarget: async () => undefined,
+      fetchCell: async () => assert.fail("the cell must not be contacted"),
+    });
+    assert.equal(response.status, 503);
+  });
+
+  it("refuses an unsigned recipient response from the serving address", async () => {
+    const response = await handleCloudImportRecipientRequest(
+      new Request(url, { headers: { authorization } }),
+      {
+        ...dependencies,
+        fetchCell: async () =>
+          Response.json({
+            import_id: importId,
+            recipient,
+          }),
+      }
+    );
+    assert.equal(response.status, 502);
+  });
+
+  it("refuses a signed reply returned for an earlier lookup", async () => {
+    const request = () => new Request(url, { headers: { authorization } });
+    let reply: Response | undefined;
+    const first = await handleCloudImportRecipientRequest(request(), {
+      ...dependencies,
+      fetchCell: async (_target, options) => {
+        const proof = new Headers(options?.headers).get("x-exomem-cloud-origin")!;
+        reply = await signedResponse(proof);
+        return reply.clone();
+      },
+    });
+    assert.equal(first.status, 200);
+    assert.ok(reply);
+    const later = await handleCloudImportRecipientRequest(request(), {
+      ...dependencies,
+      fetchCell: async () => reply!,
+    });
+    assert.equal(later.status, 502);
+  });
+
+  it("reports a waiting key only when the cell reports that outcome", async () => {
+    const request = new Request(url, { headers: { authorization } });
+    const waiting = await handleCloudImportRecipientRequest(request, {
+      ...dependencies,
+      fetchCell: async () => Response.json({ code: "IMPORT_KEY_NOT_READY" }, { status: 404 }),
+    });
+    assert.equal(waiting.status, 404);
+    assert.deepEqual(await waiting.json(), { error: "IMPORT_KEY_NOT_READY" });
+    const missingRoute = await handleCloudImportRecipientRequest(request, {
+      ...dependencies,
+      fetchCell: async () => new Response(null, { status: 404 }),
+    });
+    assert.equal(missingRoute.status, 502);
+  });
+});
 
 type StandInCellBehavior =
   | { kind: "ok"; chunks: string[]; chunkDelayMs?: number }
