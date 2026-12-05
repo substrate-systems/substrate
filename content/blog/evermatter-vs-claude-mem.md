@@ -1,6 +1,6 @@
 ---
 title: "Evermatter vs claude-mem: session continuity and durable knowledge are different problems"
-slug: exomem-vs-claude-mem
+slug: evermatter-vs-claude-mem
 description: "claude-mem captures what your agent did and replays it into the next session. Evermatter stores what you concluded, in Markdown you own. An honest comparison of two tools that get filed together and solve different problems."
 published: 2026-07-25
 updated: 2026-11-25
@@ -101,7 +101,7 @@ That runs fully local and read-only, and finishes in about a second.
 
 ## Where you can get it
 
-Evermatter is on [PyPI](https://pypi.org/project/evermatter/) and [GitHub](https://github.com/substrate-systems/evermatter), under FSL-1.1-ALv2, and the product page is at [evermatter.ai](https://evermatter.ai). The comparison against mem0, Letta, Zep, cognee and Basic Memory — the other tools people weigh this against — is [here](/blog/exomem-vs-mem0-letta-zep).
+Evermatter is on [PyPI](https://pypi.org/project/evermatter/) and [GitHub](https://github.com/substrate-systems/evermatter), under FSL-1.1-ALv2, and the product page is at [evermatter.ai](https://evermatter.ai). The comparison against mem0, Letta, Zep, cognee and Basic Memory — the other tools people weigh this against — is [here](/blog/evermatter-vs-mem0-letta-zep).
 
 ## FAQ
 

@@ -80,7 +80,7 @@ describe("the theme is applied before first paint", () => {
   it("leaves the rest of the site untouched", () => {
     // The marker restyles the page ground and scrollbar; outside /exomem it must not appear,
     // including on a path that only starts with the same letters.
-    for (const pathname of ["/", "/blog/exomem-vs-claude-mem", "/exomemx"]) {
+    for (const pathname of ["/", "/blog/evermatter-vs-claude-mem", "/exomemx"]) {
       assert.equal(runBeforePaint(pathname, () => "light").size, 0, pathname);
     }
   });
