@@ -157,9 +157,14 @@ export const EXOMEM_RATE_LIMITS = {
     limit: 10,
     windowSeconds: 10 * 60,
   },
+  // A coarse ceiling on revocation calls per network address (IPv6 by its /64), like the token
+  // endpoint's: an assistant revokes for all its users from a few shared network addresses, so
+  // 30 a minute would refuse real users at launch. Each call is one indexed write. Load target
+  // (10,000 tenants): all of them disconnecting within ten minutes is 1,000 a minute; 6,000 is six
+  // times that and bounds the writes one network address can cause.
   oauthRevokeIp: {
     scope: "exomem:oauth-revoke:ip",
-    limit: 30,
+    limit: 6_000,
     windowSeconds: 60,
   },
   mcpIdentity: {

@@ -59,6 +59,7 @@ let rateLimitAllowed = true;
 // The network address the rate-limit mock reports, and the keys that the authorize limits were taken on.
 let callerAddress = "203.0.113.10";
 let authorizeLimitKeys: string[] = [];
+let revokeLimitKeys: string[] = [];
 // How the mock resolver names CLIENT_ID: the registry's admission mode, platform and metadata host.
 let clientIdentity: {
   admissionMode: "pinned" | "cimd" | "generic";
@@ -346,11 +347,12 @@ before(() => {
         oauthAuthorizeIp: { scope: "test-authorize-ip" },
         oauthTokenIp: { windowSeconds: 60 },
         oauthTokenGrant: { windowSeconds: 600 },
-        oauthRevokeIp: { windowSeconds: 60 },
+        oauthRevokeIp: { scope: "test-revoke-ip", windowSeconds: 60 },
       },
       clientAddressKey: () => callerAddress,
       takeExomemRateLimit: async (rule: { scope?: string } | undefined, key: string) => {
         if (rule?.scope === "test-authorize-ip") authorizeLimitKeys.push(key);
+        if (rule?.scope === "test-revoke-ip") revokeLimitKeys.push(key);
         return rateLimitAllowed;
       },
       exomemRateLimitHasRoom: async () => rateLimitAllowed,
@@ -411,6 +413,7 @@ beforeEach(() => {
   rateLimitAllowed = true;
   callerAddress = "203.0.113.10";
   authorizeLimitKeys = [];
+  revokeLimitKeys = [];
   clientIdentity = { admissionMode: "pinned", platform: "claude", cimdHost: null };
   oauthClientResolutions = 0;
   oauthClientResolutionError = null;
@@ -1987,6 +1990,21 @@ describe("Exomem OAuth routes", () => {
     assert.equal(request.bodyUsed, false);
     assert.equal(tokenStoreCalls, 0);
     assert.equal(responseBody.includes(FORM_SECRET), false);
+  });
+
+  it("keys the revocation limit on an IPv6 address's /64", async () => {
+    const { POST } = await import("../revoke/route");
+    for (const address of ["2001:db8:1:2::1", "2001:db8:1:2:ffff::9", "198.51.100.4"]) {
+      callerAddress = address;
+      await POST(
+        new Request(`${BASE_URL}/api/exomem/oauth/revoke`, {
+          method: "POST",
+          headers: { "content-type": "application/x-www-form-urlencoded" },
+          body: `client_id=${CLIENT_ID}&token=${FORM_SECRET}`,
+        })
+      );
+    }
+    assert.deepEqual(revokeLimitKeys, ["2001:db8:1:2::/64", "2001:db8:1:2::/64", "198.51.100.4"]);
   });
 
   it("rejects oversized and non-form token requests without reflecting credentials", async () => {
