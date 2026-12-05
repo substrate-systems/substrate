@@ -264,6 +264,12 @@ function tokenResponse(input: {
  * A 429 or 5xx is not the caller's refusal.
  */
 export async function POST(request: Request): Promise<NextResponse> {
+  // The coarse ceiling bounds the work one network address causes; a limiter error lets the call on.
+  const withinCeiling = await takeExomemRateLimit(
+    EXOMEM_RATE_LIMITS.oauthTokenIp,
+    networkOf(request)
+  ).catch(() => true);
+  if (!withinCeiling) return rateLimited();
   const response = await exchange(request);
   if (response.status !== 400 && response.status !== 401) return response;
   // A limiter error only loses one count: the refusal stands.

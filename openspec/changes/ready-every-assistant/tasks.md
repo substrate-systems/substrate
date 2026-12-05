@@ -30,7 +30,7 @@
 ## 4. Assistant redirects stay admissible
 
 - [x] 4.1 Run the documented Perplexity, Cursor, VS Code and Gemini redirects through the real admission functions
-- [ ] 4.2 Add the Grok and Mistral cases when a live run documents their redirects
+- [ ] 4.2 Add the Mistral case when a live run documents its redirect
 
 ## 5. Closure
 

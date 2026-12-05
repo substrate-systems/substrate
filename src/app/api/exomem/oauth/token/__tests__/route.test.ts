@@ -41,6 +41,11 @@ const grantOfRefresh = new Map<string, string>();
 const FAILURE_SCOPE = "test-token-failure";
 const FAILURE_LIMIT = 3;
 const networkFailures = new Map<string, number>();
+// Every call counted per network key, like the real coarse ceiling taken before the form is read.
+const CEILING_SCOPE = "test-token-ceiling";
+// Unlimited unless a case sets it, so the other cases never meet the ceiling.
+let ceilingLimit = Number.POSITIVE_INFINITY;
+const networkCalls = new Map<string, number>();
 let callerAddress = "198.51.100.7";
 
 before(() => {
@@ -60,6 +65,11 @@ before(() => {
           grantPresentations.set(key, count);
           return count <= GRANT_LIMIT;
         }
+        if (rule.scope === CEILING_SCOPE) {
+          const count = (networkCalls.get(key) ?? 0) + 1;
+          networkCalls.set(key, count);
+          return count <= ceilingLimit;
+        }
         if (rule.scope === FAILURE_SCOPE) {
           const count = (networkFailures.get(key) ?? 0) + 1;
           networkFailures.set(key, count);
@@ -77,6 +87,7 @@ before(() => {
       EXOMEM_RATE_LIMITS: {
         oauthTokenFailureIp: { scope: FAILURE_SCOPE, limit: FAILURE_LIMIT, windowSeconds: 60 },
         oauthTokenGrant: { scope: GRANT_SCOPE, limit: GRANT_LIMIT, windowSeconds: 300 },
+        oauthTokenIp: { scope: CEILING_SCOPE, limit: 2, windowSeconds: 60 },
         oauthConnectorMetadataRefetchFailureClient: {
           scope: REFETCH_FAILURE_SCOPE,
           limit: REFETCH_FAILURE_LIMIT,
@@ -134,6 +145,8 @@ beforeEach(() => {
   grantPresentations.clear();
   grantOfRefresh.clear();
   networkFailures.clear();
+  networkCalls.clear();
+  ceilingLimit = Number.POSITIVE_INFINITY;
   callerAddress = "198.51.100.7";
 });
 
@@ -678,6 +691,29 @@ describe("POST /api/exomem/oauth/token", () => {
       scopes: ["exomem.read", "exomem.write"],
     };
     assert.equal((await refreshBy(REFRESH)).response.status, 200, "a valid refresh is served");
+  });
+
+  // One network address must not open unbounded transactions: past the coarse ceiling the endpoint
+  // answers 429 without reading the form or calling the token store.
+  it("refuses past the coarse ceiling before reading the form", async () => {
+    ceilingLimit = 2;
+    exchangeResult = { scopes: ["exomem.read", "exomem.write"], refreshInserted: true };
+    const exchange = () =>
+      post({
+        grant_type: "authorization_code",
+        code: CODE,
+        client_id: "client-1",
+        redirect_uri: "https://client.example/callback",
+        code_verifier: VERIFIER,
+        resource: RESOURCE,
+      });
+    for (let call = 0; call < ceilingLimit; call += 1) {
+      assert.equal((await withControlPlaneKey(() => capture(exchange()))).response.status, 200);
+    }
+    const request = exchange();
+    const limited = await withControlPlaneKey(() => capture(request));
+    assert.equal(limited.response.status, 429);
+    assert.equal(request.bodyUsed, false, "the form is never read");
   });
 
   it("keys the failure count on an IPv6 address's /64", async () => {

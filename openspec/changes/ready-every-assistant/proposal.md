@@ -23,7 +23,7 @@ Evermatter Cloud plans for 10,000 tenants (`openspec/project.md`). Three things 
   - A correct code admits the person, resumes a live app request and completes a covered invitation's connection in the same step.
   - The waiting page shows the "Sign-in code" field for these emails.
   - Waitlist, place-opened, friend, covered and other operator invitation emails carry no code, because they carry no link that a browser requested.
-- Unit cases run each documented assistant redirect and metadata document (Perplexity, Cursor, VS Code and Gemini) through the real admission functions, so a later tightening that would lock one out fails a test. Grok and Mistral document no redirect yet: their cases follow from live runs.
+- Unit cases run each documented assistant redirect and metadata document (Perplexity, Cursor, VS Code and Gemini) through the real admission functions, so a later tightening that would lock one out fails a test. Grok's connector redirect is already admitted by an existing registration integration case. Mistral documents no redirect yet: its case follows from a live run.
 
 ## Capabilities
 

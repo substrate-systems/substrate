@@ -129,10 +129,20 @@ export const EXOMEM_RATE_LIMITS = {
   // by the count, so an assistant's servers, which exchange for all its users from a few
   // network addresses, never share one count. Load target (10,000 tenants): a tenth active refreshes once
   // an hour, 1,000 successes an hour, none counted. If one in a hundred of those is refused, that
-  // is 10 an hour; 120 a minute holds a guesser to two credentials a second.
+  // is 10 an hour. The bearer's 256-bit space, not this count, bounds a guesser.
   oauthTokenFailureIp: {
     scope: "exomem:oauth-token-failure:ip",
     limit: 120,
+    windowSeconds: 60,
+  },
+  // A coarse ceiling on every token call per network address, taken before the form is read, so
+  // one network address cannot make the endpoint open unbounded transactions. Nobody can send from
+  // an assistant's own network address, so this is no lockout lever. Load target (10,000 tenants):
+  // all refreshing hourly is 167 a minute; 6,000 absorbs a backlog of about 36 minutes after an
+  // outage arriving at once.
+  oauthTokenIp: {
+    scope: "exomem:oauth-token:ip",
+    limit: 6_000,
     windowSeconds: 60,
   },
   // One live refresh token presented again and again: a client stuck in a retry loop, or a replay,
