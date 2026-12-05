@@ -14,8 +14,11 @@
   cursor: pointer;
 }
 
+/* Side padding 16 px and a 10 px gap, so "pip install evermatter" still shares the hero's row with
+   the main button in the 524 px row (landing.module.css, .heroCtas). */
 .hero {
-  padding: 13px 18px;
+  gap: 10px;
+  padding: 13px 16px;
   border: 1px solid var(--exo-border-card);
   background: transparent;
   color: var(--fg-body);
