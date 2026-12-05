@@ -12,7 +12,7 @@
 - [x] 1.11 Count an invitation that a code admits as redeemed, and delete `redeemCloudInvite`, which only tests called
 - [x] 1.12 Size the per-family refresh limit above what 65 parallel chains present, and keep the arithmetic in `rate-limit.ts` with a guard against the reuse bound
 - [x] 1.13 End a pre-consent authorize error for a private-use redirect on an Evermatter page, and name a private-use client by its scheme in the consent page and the Home app list
-- [x] 1.14 Bound a holder of many IPv6 /64s with a registration limit on the /48, taken after the /64's
+- [x] 1.14 Bound a holder of many IPv6 /64s with a registration limit on the /48, taken after the /64's and only while the generic partition has fewer than 15,000 free slots
 - [ ] 1.8 Build the gateway image and roll it through Helm (ships separately from the Vercel deploy)
 
 ## 2. A refused authorize request names its check

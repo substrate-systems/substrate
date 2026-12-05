@@ -54,9 +54,14 @@ A limit that the users of one assistant share SHALL NOT refuse a call whose cred
 
 #### Scenario: A holder of one IPv6 /48 registers from many /64s
 
-- **WHEN** dynamic registrations from the /64s of one /48 pass 5,000 in ten minutes
+- **WHEN** fewer than 15,000 generic slots are free and dynamic registrations from the /64s of one /48 pass 5,000 in ten minutes
 - **THEN** the system refuses them as the next requirement says
 - **AND** a registration that its /64 refused spends nothing from the /48
+
+#### Scenario: A neighbour in a shared /48 spends its budget while the partition has room
+
+- **WHEN** at least 15,000 generic slots are free and other /64s of one /48 have used its 5,000 in ten minutes
+- **THEN** a registration from another /64 of that /48 is admitted by its /64 key alone
 
 ### Requirement: A registration that finds no room names its wait
 
@@ -198,7 +203,7 @@ The authorization endpoint SHALL emit one content-free event for each refused or
 
 Registration SHALL follow RFC 7591 and register every client as a public client using the PKCE authorization code flow, with `token_endpoint_auth_method` of `none`. A request for a client-secret method SHALL be answered with `none`, as RFC 7591 permits; a request for a method that needs a client-held key SHALL be refused. Redirect URIs SHALL follow the redirect requirement below. The response SHALL report only what the server honours for the client.
 
-Registration SHALL be rate limited per requesting address, keying an IPv6 address by its /64 and by its /48, and SHALL occupy the generic population partition, separate from operator-registered and allowlisted auto-registered CIMD clients, so that an anonymous flood exhausts only that partition. Lane-admitted CIMD clients count in the same generic partition.
+Registration SHALL be rate limited per requesting address, keying an IPv6 address by its /64 and, while the generic partition has fewer than 15,000 free slots, by its /48 as well, and SHALL occupy the generic population partition, separate from operator-registered and allowlisted auto-registered CIMD clients, so that an anonymous flood exhausts only that partition. Lane-admitted CIMD clients count in the same generic partition.
 
 A registration request SHALL NOT be able to create, modify, enable or rewrite a client of any other admission mode. Every failure SHALL return one indistinguishable empty 404, disclosing nothing about existing clients, admitted hosts, or whether the lane is enabled, except the 429 that the wait requirement below names.
 
