@@ -715,6 +715,14 @@ export const GENERIC_PARTITION_FREE_SLOTS = 15_000;
 // transaction yet, or none left: a waitlist, a checkout or a late email.
 const UNUSED_GENERIC_CLIENT_FLOOR_SECONDS = 60 * 60;
 
+// The selection reads candidates in batches, and filters each batch with one read of the
+// live-authority view. A batch is at least this large, so a small shortfall still looks past a few
+// clients that hold an authorization in progress, and the selection stops after this many batches,
+// so a crowd of such clients cannot keep it reading. Stopping early retires fewer clients and the
+// next sweep carries on.
+const UNUSED_GENERIC_CLIENT_MIN_BATCH = 100;
+const UNUSED_GENERIC_CLIENT_MAX_BATCHES = 4;
+
 export type OAuthClientRetirementGrace = {
   /**
    * Hours after its metadata expired before a disabled auto-registered CIMD
@@ -951,12 +959,18 @@ export async function genericPartitionUnderPressure(
  * before the floor, so a flood replaces rows that carried no one's access.
  *
  * The sweep calls this before it takes the cohort lock, so that the walk costs the people who
- * share that lock nothing. The walk is the unused-client index in `created_at` order. Its
- * `created_at` bound is implied by the `updated_at` one (a row is never touched before it is
- * created) and ends the walk at the floor instead of reading every young row of a flood's first
- * hour. The two grant and authority probes are written `NOT (SELECT EXISTS ...)` on purpose: a
- * plain `NOT EXISTS` is planned as an anti-join over every unused client, which reads them all
- * before the limit applies, while this form is probed per row and stops after the limit.
+ * share that lock nothing. The walk is the unused-client index in `created_at` order, read in
+ * batches by keyset. Its `created_at` bound is implied by the `updated_at` one (a row is never
+ * touched before it is created) and ends the walk at the floor instead of reading every young row
+ * of a flood's first hour. The grant probe is written `NOT (SELECT EXISTS ...)` on purpose: it is
+ * an index lookup per row, and a plain `NOT EXISTS` is planned as an anti-join over every unused
+ * client, which reads them all before the limit applies. Live authority has no `client_id` index
+ * on its tables, so each batch is checked with one set-based read of the view, written as a
+ * semi-join (`WHERE EXISTS`) on the batch so that it reads each table once and does not test the
+ * ids one by one. A join with `DISTINCT` over the same view was planned as a merge join that sorts
+ * every live row, and `client_id = ANY(array)` filters every live row against the whole array when
+ * the planner does not fold it into a constant. The
+ * loop goes on while the selection is short and candidates remain, up to a bound on batches.
  * `retireUnusedGenericClients` checks the result again under the lock, because it is a read.
  */
 export async function selectUnusedGenericClientCandidates(
@@ -964,33 +978,57 @@ export async function selectUnusedGenericClientCandidates(
 ): Promise<string[]> {
   const shortfall = await genericPartitionShortfall(sql);
   if (shortfall === 0) return [];
-  const { rows } = await sql`
-    /* exomem:select-unused-generic-clients */
-    SELECT candidate.id
-    FROM exomem_oauth_clients AS candidate
-    WHERE exomem_oauth_client_partition_of(
-            candidate.admission_mode, candidate.auto_registered, candidate.client_platform
-          ) = 'generic'
-      AND candidate.retired_at IS NULL
-      AND candidate.first_granted_at IS NULL
-      AND candidate.created_at <= now() - make_interval(secs => ${UNUSED_GENERIC_CLIENT_FLOOR_SECONDS})
-      AND candidate.updated_at <= now() - make_interval(secs => ${UNUSED_GENERIC_CLIENT_FLOOR_SECONDS})
-      AND NOT (
-        SELECT EXISTS (
-          SELECT 1 FROM exomem_oauth_grants AS oauth_grant
-          WHERE oauth_grant.client_id = candidate.id
+  const batchSize = Math.max(shortfall, UNUSED_GENERIC_CLIENT_MIN_BATCH);
+  const selected: string[] = [];
+  // The last candidate read, as the text that Postgres prints, because a JS Date keeps
+  // milliseconds and `created_at` has microseconds.
+  let after: { createdAt: string; id: string } | null = null;
+  for (let batch = 0; batch < UNUSED_GENERIC_CLIENT_MAX_BATCHES; batch += 1) {
+    const afterCreatedAt: string | null = after?.createdAt ?? null;
+    const afterId: string | null = after?.id ?? null;
+    const { rows } = await sql`
+      /* exomem:select-unused-generic-clients */
+      WITH batch AS MATERIALIZED (
+        SELECT candidate.id, candidate.created_at, candidate.created_at::text AS created_text
+        FROM exomem_oauth_clients AS candidate
+        WHERE exomem_oauth_client_partition_of(
+                candidate.admission_mode, candidate.auto_registered, candidate.client_platform
+              ) = 'generic'
+          AND candidate.retired_at IS NULL
+          AND candidate.first_granted_at IS NULL
+          AND candidate.created_at <= now() - make_interval(secs => ${UNUSED_GENERIC_CLIENT_FLOOR_SECONDS})
+          AND candidate.updated_at <= now() - make_interval(secs => ${UNUSED_GENERIC_CLIENT_FLOOR_SECONDS})
+          AND (${afterId}::uuid IS NULL
+               OR (candidate.created_at >= ${afterCreatedAt}::timestamptz
+                   AND (candidate.created_at, candidate.id) > (${afterCreatedAt}::timestamptz, ${afterId}::uuid)))
+          AND NOT (
+            SELECT EXISTS (
+              SELECT 1 FROM exomem_oauth_grants AS oauth_grant
+              WHERE oauth_grant.client_id = candidate.id
+            )
+          )
+        ORDER BY candidate.created_at, candidate.id
+        LIMIT ${batchSize}
+      ), live AS MATERIALIZED (
+        SELECT batch.id AS client_id
+        FROM batch
+        WHERE EXISTS (
+          SELECT 1 FROM exomem_oauth_clients_holding_live_authority AS authority
+          WHERE authority.client_id = batch.id
         )
       )
-      AND NOT (
-        SELECT EXISTS (
-          SELECT 1 FROM exomem_oauth_clients_holding_live_authority AS live
-          WHERE live.client_id = candidate.id
-        )
-      )
-    ORDER BY candidate.created_at
-    LIMIT ${shortfall}
-  `;
-  return rows.map((row) => String(row.id));
+      SELECT batch.id, batch.created_text, batch.id IN (SELECT client_id FROM live) AS live
+      FROM batch
+      ORDER BY batch.created_at, batch.id
+    `;
+    for (const row of rows) {
+      if (!row.live && selected.length < shortfall) selected.push(String(row.id));
+    }
+    if (selected.length >= shortfall || rows.length < batchSize) break;
+    const last: Record<string, unknown> = rows[rows.length - 1]!;
+    after = { createdAt: String(last.created_text), id: String(last.id) };
+  }
+  return selected;
 }
 
 /**
@@ -999,10 +1037,14 @@ export async function selectUnusedGenericClientCandidates(
  * is what keeps a client from gaining authority between this check and the retirement. The
  * selection ran without that lock, so every condition of it is checked again here, and the work is
  * bounded by `candidateIds`, at most what the partition lacked when it was read, and not by the
- * number of unused clients. Two forms keep it so, because the planner chooses a scan of the whole
- * unused-client index for either of the plain ones: each id is looked up by primary key in a
- * lateral subquery (`OFFSET 0` keeps it from being flattened into a join), and the probes are
- * `NOT (SELECT EXISTS ...)` for the reason `selectUnusedGenericClientCandidates` gives.
+ * number of unused clients. Two forms keep it so. Each id is looked up by primary key in a lateral
+ * subquery, because the planner chooses a scan of the whole unused-client index for a plain
+ * join (`OFFSET 0` keeps the subquery from being flattened into one), and the grant probe is
+ * `NOT (SELECT EXISTS ...)` for the reason `selectUnusedGenericClientCandidates` gives. Live
+ * authority is read once for all of `candidateIds`, as a materialized semi-join on `unnest(ids)`
+ * as in `selectUnusedGenericClientCandidates`, and not probed per id: no live-authority table but
+ * the grants has a `client_id` index, so a probe per id would scan the live tokens, families,
+ * codes and transactions once for each one.
  */
 export async function retireUnusedGenericClients(
   tx: ExomemSql,
@@ -1013,6 +1055,14 @@ export async function retireUnusedGenericClients(
   if (shortfall === 0) return 0;
   const { rows: stillUnused } = await tx`
     /* exomem:recheck-unused-generic-clients */
+    WITH live AS MATERIALIZED (
+      SELECT chosen.id AS client_id
+      FROM unnest(${candidateIds}::uuid[]) AS chosen(id)
+      WHERE EXISTS (
+        SELECT 1 FROM exomem_oauth_clients_holding_live_authority AS authority
+        WHERE authority.client_id = chosen.id
+      )
+    )
     SELECT candidate.id
     FROM unnest(${candidateIds}::uuid[]) AS chosen(id)
     CROSS JOIN LATERAL (
@@ -1031,14 +1081,9 @@ export async function retireUnusedGenericClients(
             WHERE oauth_grant.client_id = checked.id
           )
         )
-        AND NOT (
-          SELECT EXISTS (
-            SELECT 1 FROM exomem_oauth_clients_holding_live_authority AS live
-            WHERE live.client_id = checked.id
-          )
-        )
       OFFSET 0
     ) AS candidate
+    WHERE candidate.id NOT IN (SELECT client_id FROM live)
     ORDER BY candidate.created_at
     LIMIT ${shortfall}
   `;

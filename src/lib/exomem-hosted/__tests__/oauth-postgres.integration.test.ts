@@ -3098,6 +3098,208 @@ describe("OAuth admission PostgreSQL integration", { skip: !databaseUrl, concurr
       }
     });
 
+    // The live tokens, families, codes and transactions have no client_id index, so a liveness probe
+    // per chosen client scans each of them once per client, and the retirement holds the cohort
+    // lock for all of it. The tables' scan counters in this transaction show how many reads it took.
+    it("checks live authority with one read of each live table, not one per chosen client", async () => {
+      await setGenericLane(true);
+      const redirectUri = genericRegistration.redirectUris[0]!;
+      const registered: string[] = [];
+      const { generic } = await readOAuthClientHeadroom();
+      try {
+        // Forty-one unused clients past the floor; the oldest has an authorization in progress.
+        for (let index = 0; index < 41; index += 1) {
+          const client = await registerGenericMcpClient(genericRegistration);
+          assert.ok(client);
+          registered.push(client.clientId);
+        }
+        for (const [rank, clientId] of registered.entries()) await age(clientId, rank + 1);
+        const connecting = registered[0]!;
+        assert.ok(await beginAuthorization(connecting, redirectUri));
+
+        // Live authority beside them in every table that the view reads, held by one other client:
+        // a grant, and codes, token families, refresh tokens, access tokens and transactions. There
+        // are enough rows, and fresh statistics, that probing each client would cost far more than
+        // reading the table once, whatever the earlier tests left in them.
+        const holder = await registerGenericMcpClient(genericRegistration);
+        assert.ok(holder);
+        registered.push(holder.clientId);
+        const holderId = await internalId(holder.clientId);
+        const { grantId } = await seedAuthorizationCode(holderId, 7301, true);
+        await pool!.query(
+          `INSERT INTO exomem_oauth_authorization_codes (
+             code_digest, grant_id, client_id, redirect_uri, resource, pkce_challenge, expires_at
+           )
+           SELECT digest('code-' || n, 'sha256'), $1, $2, $3, $4, 'challenge', now() + interval '1 hour'
+           FROM generate_series(1, 3000) AS n`,
+          [grantId, holderId, redirectUri, resource]
+        );
+        await pool!.query(
+          `INSERT INTO exomem_oauth_authorization_transactions (
+             transaction_digest, client_id, redirect_uri, resource, requested_scopes, state_digest,
+             pkce_challenge, expires_at, state_envelope, form_nonce_digest, continuation_binding
+           )
+           SELECT digest('transaction-' || n, 'sha256'), $1, $2, $3, ARRAY['exomem.read'],
+                  digest('state', 'sha256'), 'challenge', now() + interval '10 minutes',
+                  '{}'::jsonb, digest('nonce', 'sha256'), digest('binding', 'sha256')
+           FROM generate_series(1, 3000) AS n`,
+          [holderId, redirectUri, resource]
+        );
+        await pool!.query(
+          `INSERT INTO exomem_oauth_token_families (grant_id, client_id, expires_at)
+           SELECT $1, $2, now() + interval '1 day' FROM generate_series(1, 3000)`,
+          [grantId, holderId]
+        );
+        await pool!.query(
+          `INSERT INTO exomem_oauth_refresh_tokens (refresh_digest, family_id, expires_at)
+           SELECT digest('refresh-' || id, 'sha256'), id, now() + interval '1 day'
+           FROM exomem_oauth_token_families WHERE client_id = $1`,
+          [holderId]
+        );
+        await pool!.query(
+          `INSERT INTO exomem_oauth_access_tokens (
+             access_digest, grant_id, family_id, client_id, resource, scopes, expires_at
+           )
+           SELECT digest('access-' || id, 'sha256'), $1, id, $2, $3, ARRAY['exomem.read'],
+                  now() + interval '1 hour'
+           FROM exomem_oauth_token_families WHERE client_id = $2`,
+          [grantId, holderId, resource]
+        );
+        await pool!.query(
+          `ANALYZE exomem_oauth_authorization_codes, exomem_oauth_authorization_transactions,
+                   exomem_oauth_token_families, exomem_oauth_refresh_tokens, exomem_oauth_access_tokens`
+        );
+        assert.equal(
+          await evictableElsewhere(registered),
+          0,
+          "the fixture holds no other unused client"
+        );
+
+        // Forty slots short: the forty that are neither connecting nor holding anything.
+        await leaveFree(GENERIC_PARTITION_FREE_SLOTS - 40);
+        const liveTables = [
+          "exomem_oauth_authorization_codes",
+          "exomem_oauth_access_tokens",
+          "exomem_oauth_token_families",
+          "exomem_oauth_refresh_tokens",
+          "exomem_oauth_authorization_transactions",
+        ];
+        const { selected, retired, scans } = await interactiveTransaction(async (tx) => {
+          // A parallel scan counts once for each worker; one process keeps the counts to the reads.
+          await tx`SET LOCAL max_parallel_workers_per_gather = 0`;
+          // This connection may carry counts from statements that ran before the transaction.
+          const scanCounts = async () => {
+            const { rows } = await tx`
+              SELECT relname, coalesce(seq_scan, 0) + coalesce(idx_scan, 0) AS scans
+              FROM pg_stat_xact_user_tables
+              WHERE schemaname = current_schema() AND relname = ANY(${liveTables}::text[])
+            `;
+            return Object.fromEntries(rows.map((row) => [String(row.relname), Number(row.scans)]));
+          };
+          const before = await scanCounts();
+          const selected = await selectUnusedGenericClientCandidates(tx);
+          const retired = await retireUnusedGenericClients(tx, selected);
+          const after = await scanCounts();
+          return {
+            selected,
+            retired,
+            scans: Object.fromEntries(
+              liveTables.map((table) => [table, after[table]! - before[table]!])
+            ),
+          };
+        });
+        assert.equal(selected.length, 40);
+        assert.equal(retired, 40);
+        assert.equal(selected.includes(await internalId(connecting)), false);
+        assert.deepEqual(
+          Object.keys(scans).sort(),
+          [...liveTables].sort(),
+          "the counters cover every live table"
+        );
+        // The selection reads each table once and the retirement once, plus a few index probes that
+        // the planner makes to estimate a range. A probe per client reads each table at least once
+        // for every client, in both calls.
+        for (const [table, count] of Object.entries(scans)) {
+          assert.ok(count < selected.length, `${table} was read ${count} times for 40 clients`);
+        }
+        const states = await clientStates(registered);
+        assert.deepEqual(states[connecting], { enabled: true, retired: false });
+        assert.deepEqual(states[holder.clientId], { enabled: true, retired: false });
+        assert.equal(Object.values(states).filter((state) => state.retired).length, 40);
+      } finally {
+        await restoreBound(generic.bound);
+        await setGenericLane(false);
+        await removeClients(registered);
+      }
+    });
+
+    // Clients that hold an authorization in progress are passed over, however many of the oldest
+    // there are: the selection reads on in keyset order, and clients registered by one statement
+    // share their created_at, so the order has to break ties.
+    it("looks past a batch of oldest clients that all hold live authority", async () => {
+      const prefix = `batch-${randomUUID()}-`;
+      const { generic } = await readOAuthClientHeadroom();
+      try {
+        // 130 unused clients with one created_at, 100 of them first in order, each connecting.
+        await pool!.query(
+          `INSERT INTO exomem_oauth_clients (
+             client_id, admission_mode, enabled, redirect_uris, redirect_uris_digest, created_at, updated_at
+           )
+           SELECT $1 || n, 'generic', true, '["https://client.example.test/callback"]'::jsonb,
+                  digest(convert_to('["https://client.example.test/callback"]'::jsonb::text, 'utf8'), 'sha256'),
+                  now() - interval '3 hours', now() - interval '3 hours'
+           FROM generate_series(1, 130) AS n`,
+          [prefix]
+        );
+        await pool!.query(
+          `INSERT INTO exomem_oauth_authorization_transactions (
+             transaction_digest, client_id, redirect_uri, resource, requested_scopes, state_digest,
+             pkce_challenge, expires_at, state_envelope, form_nonce_digest, continuation_binding
+           )
+           SELECT digest(oldest.id::text, 'sha256'), oldest.id, 'https://client.example.test/callback', $2,
+                  ARRAY['exomem.read'], digest('state', 'sha256'), 'challenge', now() + interval '10 minutes',
+                  '{}'::jsonb, digest('nonce', 'sha256'), digest('binding', 'sha256')
+           FROM (
+             SELECT id FROM exomem_oauth_clients WHERE client_id LIKE $1 || '%'
+             ORDER BY created_at, id LIMIT 100
+           ) AS oldest`,
+          [prefix, resource]
+        );
+        const free = await scalar(
+          `SELECT count(*) FROM exomem_oauth_clients AS client
+           WHERE client.client_id NOT LIKE $1 || '%' AND client.retired_at IS NULL
+             AND exomem_oauth_client_partition_of(
+                   client.admission_mode, client.auto_registered, client.client_platform
+                 ) = 'generic'
+             AND NOT EXISTS (SELECT 1 FROM exomem_oauth_grants WHERE client_id = client.id)`,
+          [prefix]
+        );
+        assert.equal(free, 0, "the fixture holds no other unused client");
+
+        // Three slots short: the first hundred are live, so the three come from the next batch.
+        await leaveFree(GENERIC_PARTITION_FREE_SLOTS - 3);
+        const selected = await selectUnusedGenericClientCandidates();
+        const expected = (
+          await pool!.query<{ id: string }>(
+            `SELECT id FROM exomem_oauth_clients WHERE client_id LIKE $1 || '%'
+             ORDER BY created_at, id OFFSET 100 LIMIT 3`,
+            [prefix]
+          )
+        ).rows.map((row) => row.id);
+        assert.deepEqual(selected, expected);
+      } finally {
+        await restoreBound(generic.bound);
+        await pool!.query(
+          `DELETE FROM exomem_oauth_authorization_transactions WHERE client_id IN
+             (SELECT id FROM exomem_oauth_clients WHERE client_id LIKE $1 || '%')`,
+          [prefix]
+        );
+        await pool!.query("DELETE FROM exomem_oauth_clients WHERE client_id LIKE $1 || '%'", [
+          prefix,
+        ]);
+      }
+    });
+
     // A flood must not stall refreshes, code exchanges and authorizations, which share the cohort
     // lock: Postgres queues every later shared taker behind a waiting exclusive one.
     it("registers, and refuses at a full partition, without waiting for the cohort lock", async () => {
