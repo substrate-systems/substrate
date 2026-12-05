@@ -238,7 +238,7 @@ before(() => {
         return { grantId: "grant-1", tenantId: "tenant-1" };
       },
       oauthClientIsRegistered: async () => true,
-      findRefreshTokenGrantId: async () => "grant-1",
+      findLiveRefreshTokenGrantId: async () => "grant-1",
       refreshCimdMetadataState: async () => "not_eligible",
       registerAdmittedCimdClient: async () => null,
       issueOAuthTokensFromCodeAtomic: async (input: {

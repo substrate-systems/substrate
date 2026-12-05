@@ -35,7 +35,8 @@ const REFETCH_FAILURE_LIMIT = 10;
 const GRANT_SCOPE = "test-token-grant";
 const GRANT_LIMIT = 3;
 const grantPresentations = new Map<string, number>();
-// Which grant a refresh token's digest names; a credential that no row holds is absent.
+// Which grant a live refresh token names for the client that holds it, keyed `client:digest`; a
+// credential that no live row of that client holds is absent.
 const grantOfRefresh = new Map<string, string>();
 // Every call counted per network key, like the real coarse ceiling taken before the form is read.
 const CEILING_SCOPE = "test-token-ceiling";
@@ -90,8 +91,8 @@ before(() => {
     namedExports: {
       issueOAuthTokensFromCodeAtomic: async () => exchangeResult,
       oauthClientIsRegistered: async () => clientRegistered,
-      findRefreshTokenGrantId: async (digest: Buffer) =>
-        grantOfRefresh.get(digest.toString("hex")) ?? null,
+      findLiveRefreshTokenGrantId: async (digest: Buffer, clientId: string) =>
+        grantOfRefresh.get(`${clientId}:${digest.toString("hex")}`) ?? null,
       refreshCimdMetadataState: async () => {
         beforeMetadataState?.();
         if (!refreshLive || !clientRegistered) return "not_eligible";
@@ -583,8 +584,8 @@ describe("POST /api/exomem/oauth/token", () => {
   // on the grant that a real credential names, and must stop only that grant.
   it("refuses a grant's refresh token presented past the grant's limit and still serves another grant", async () => {
     const OTHER_REFRESH = refreshTokenOf(99);
-    grantOfRefresh.set(digestSecret(REFRESH).toString("hex"), "grant-1");
-    grantOfRefresh.set(digestSecret(OTHER_REFRESH).toString("hex"), "grant-2");
+    grantOfRefresh.set(`client-1:${digestSecret(REFRESH).toString("hex")}`, "grant-1");
+    grantOfRefresh.set(`client-1:${digestSecret(OTHER_REFRESH).toString("hex")}`, "grant-2");
     // Each network address presents only twice, so only the grant's own limit can refuse the fourth call.
     const presentFrom = async (address: string, token: string) => {
       callerAddress = address;
@@ -601,6 +602,26 @@ describe("POST /api/exomem/oauth/token", () => {
     assert.equal(limited.response.headers.get("retry-after"), "300");
     assert.equal(rotatedResource, null, "a limited presentation must not reach the store");
     assert.equal((await presentFrom("198.51.100.201", OTHER_REFRESH)).response.status, 400);
+  });
+
+  // A thief replays a leaked refresh token that the client already spent, or presents it as another
+  // client. Neither is the live token of the presenting client, so neither may spend the grant.
+  it("takes no grant row for a token that is not live for the presenting client", async () => {
+    grantOfRefresh.set(`client-1:${digestSecret(REFRESH).toString("hex")}`, "grant-1");
+    for (let attempt = 0; attempt < GRANT_LIMIT + 2; attempt += 1) {
+      const { response } = await withControlPlaneKey(() =>
+        capture(
+          post({
+            grant_type: "refresh_token",
+            refresh_token: REFRESH,
+            client_id: "client-2",
+            resource: RESOURCE,
+          })
+        )
+      );
+      assert.equal(response.status, 400);
+    }
+    assert.equal(grantPresentations.size, 0);
   });
 
   it("takes no grant row for a refresh token that no row holds", async () => {

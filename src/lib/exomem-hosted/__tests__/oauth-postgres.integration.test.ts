@@ -13,6 +13,7 @@ import { __setExomemSqlForTests, __setExomemTransactionForTests, type ExomemSql 
 import {
   attachExistingOwnerAuthorizationAtomic,
   createAuthorizationTransaction,
+  findLiveRefreshTokenGrantId,
   findPendingOAuthAuthorization,
   issueOAuthTokensFromCodeAtomic,
   oauthClientIsRegistered,
@@ -984,6 +985,50 @@ describe("OAuth admission PostgreSQL integration", { skip: !databaseUrl, concurr
       ),
       1
     );
+  });
+
+  // A leaked refresh token that the client already spent, or one presented under another client ID,
+  // must not name the grant to the per-grant limit, or a thief could spend it for the real person.
+  it("names a grant only for a live refresh token that the presenting client holds", async () => {
+    const internal = await seedClient();
+    const fixture = await seedAuthorizationCode(internal, 270, true);
+    const issued = await issueOAuthTokensFromCodeAtomic({
+      codeDigest: fixture.codeDigest,
+      clientId,
+      redirectUri: "https://client.example.test/callback",
+      resource,
+      pkceChallenge: "challenge",
+      refreshDigest: digest(271),
+      accessDigest: digest(272),
+      accessExpiresAt: new Date(Date.now() + 60_000),
+    });
+    assert.ok(issued);
+    assert.equal(await findLiveRefreshTokenGrantId(digest(271), clientId), fixture.grantId);
+    assert.equal(
+      await findLiveRefreshTokenGrantId(digest(271), "https://other.example.test/c"),
+      null
+    );
+    assert.equal(await findLiveRefreshTokenGrantId(digest(999), clientId), null);
+
+    await pool!.query(
+      "UPDATE exomem_oauth_refresh_tokens SET created_at = now() - interval '2 days', expires_at = now() - interval '1 day' WHERE refresh_digest = $1",
+      [digest(271)]
+    );
+    assert.equal(await findLiveRefreshTokenGrantId(digest(271), clientId), null, "expired");
+    await pool!.query(
+      "UPDATE exomem_oauth_refresh_tokens SET created_at = now() - interval '1 day', expires_at = now() + interval '1 day', consumed_at = now() WHERE refresh_digest = $1",
+      [digest(271)]
+    );
+    assert.equal(await findLiveRefreshTokenGrantId(digest(271), clientId), null, "spent");
+    await pool!.query(
+      "UPDATE exomem_oauth_refresh_tokens SET consumed_at = NULL WHERE refresh_digest = $1",
+      [digest(271)]
+    );
+    assert.equal(await findLiveRefreshTokenGrantId(digest(271), clientId), fixture.grantId);
+    await pool!.query("UPDATE exomem_oauth_token_families SET revoked_at = now() WHERE id = $1", [
+      issued!.familyId,
+    ]);
+    assert.equal(await findLiveRefreshTokenGrantId(digest(271), clientId), null, "revoked family");
   });
 
   it("fails closed for an expired CIMD client without relying on the prune job", async () => {

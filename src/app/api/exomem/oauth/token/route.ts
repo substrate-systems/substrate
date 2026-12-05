@@ -17,7 +17,7 @@ import {
   oauthNoStoreHeaders,
 } from "@/lib/exomem-hosted/oauth-http";
 import {
-  findRefreshTokenGrantId,
+  findLiveRefreshTokenGrantId,
   issueOAuthTokensFromCodeAtomic,
   oauthClientIsRegistered,
   refreshCimdMetadataState,
@@ -360,9 +360,11 @@ async function exchange(request: Request): Promise<NextResponse> {
       const refreshDigest = tokenDigest(form.refresh_token);
       if (!refreshDigest) return invalidGrant("refresh_shape");
       // One live refresh token presented again and again writes a token row each time, so the
-      // grant it names is metered before the rotation. A code needs none: its first presentation
-      // spends it, and a replay is a refusal that the network meter counts.
-      const grantId = await findRefreshTokenGrantId(refreshDigest);
+      // grant it names is metered before the rotation, but only for a live token that this client
+      // holds: a spent or foreign token that a thief replays cannot spend the grant's limit. A
+      // spent token inside the reuse interval is bounded by its own child cap instead. A code needs
+      // no limit: its first presentation spends it.
+      const grantId = await findLiveRefreshTokenGrantId(refreshDigest, form.client_id);
       if (
         grantId !== null &&
         !(await takeExomemRateLimit(EXOMEM_RATE_LIMITS.oauthTokenGrant, grantId))

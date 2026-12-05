@@ -334,17 +334,28 @@ export async function refreshCimdMetadataState(input: {
 }
 
 /**
- * The grant that a refresh token's family belongs to, whatever the token's state, or null when no
- * row holds this credential. A caller meters a credential per grant only once a row names one, so
- * a made-up credential costs no rate-limit row. The digest column is unique, so this is one probe.
+ * The grant of a refresh token that is live (unspent, unexpired, in a live family) and that
+ * `clientId` itself holds, or null for anything else. A caller meters a refresh per grant only
+ * for such a token, so a made-up credential, a spent one that a thief replays and another client's
+ * token each cost no row and cannot spend the grant's limit for the person who holds the live one.
+ * The digest column is unique, so this is one probe.
  */
-export async function findRefreshTokenGrantId(refreshDigest: Buffer): Promise<string | null> {
+export async function findLiveRefreshTokenGrantId(
+  refreshDigest: Buffer,
+  clientId: string
+): Promise<string | null> {
   const { rows } = await executeExomemSql`
-    /* exomem:refresh-token-grant */
+    /* exomem:refresh-token-live-grant */
     SELECT family.grant_id
     FROM exomem_oauth_refresh_tokens AS token
     JOIN exomem_oauth_token_families AS family ON family.id = token.family_id
+    JOIN exomem_oauth_clients AS client ON client.id = family.client_id
     WHERE token.refresh_digest = ${refreshDigest}
+      AND client.client_id = ${clientId}
+      AND token.consumed_at IS NULL
+      AND token.expires_at > now()
+      AND family.revoked_at IS NULL
+      AND family.expires_at > now()
   `;
   return (rows[0] as { grant_id: string } | undefined)?.grant_id ?? null;
 }
