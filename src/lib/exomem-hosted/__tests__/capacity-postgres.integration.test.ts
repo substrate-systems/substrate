@@ -376,7 +376,7 @@ describe("Exomem start admission PostgreSQL integration", { skip: !databaseUrl }
     for (const answer of answers) assert.ok(answer.elapsedMs >= 600, `${answer.elapsedMs} ms`);
   });
 
-  it("builds the emails a light page asks for on light, for an owner and a newcomer alike", async () => {
+  it("builds a newcomer's email on the light page's scheme and an owner's sign-in email on the reader's", async () => {
     const { POST } = await import("../../../app/api/exomem/access/start/route");
     const owner = newAddress("owner");
     const ownerUser = await pool!.query<{ id: string }>(
@@ -410,10 +410,10 @@ describe("Exomem start admission PostgreSQL integration", { skip: !databaseUrl }
       }
     );
 
-    // A light-based email switches to dark in its block; a dark-based one would switch to light.
-    for (const email of [owner, newcomer]) {
-      assert.ok(sent.get(email)?.includes(`@media ${exomemEmailSchemeQuery("dark")}`), email);
-    }
+    // A light-based email switches to dark in its block. The owner's sign-in email
+    // ignores the page: it is dark-based and switches to light where the reader's client says so.
+    assert.ok(sent.get(newcomer)?.includes(`@media ${exomemEmailSchemeQuery("dark")}`), newcomer);
+    assert.ok(sent.get(owner)?.includes(`@media ${exomemEmailSchemeQuery("light")}`), owner);
   });
 
   // The sixth request within the hour used to get the same "sent" page as the

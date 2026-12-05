@@ -429,7 +429,7 @@ The start form and the redemption routes SHALL accept an optional IANA time zone
 
 ### Requirement: Emails follow the person's site theme
 
-The Exomem pages SHALL show the device's colour scheme until the person picks a theme with the switch, SHALL take a change of that scheme while a page is open without a reload, and SHALL keep a picked theme when the device changes. The start form and the redemption routes SHALL accept an optional email scheme, `dark` or `light`, which the page sends as its current theme. The system SHALL treat any other value, or no value, as unknown, never as an error. Each email SHALL use one base scheme for its inline styles and the images it shows first, and SHALL carry the other scheme in a `prefers-color-scheme` block. An email for an unknown scheme SHALL be dark. A redemption SHALL store a known scheme on the account. A start request SHALL use its scheme for the email that answers it and SHALL store it on the person's waitlist entry. A start request MUST NOT change the account's scheme. An invitation SHALL store no scheme, and its email MUST NOT use the inviter's scheme.
+The Exomem pages SHALL show the device's colour scheme until the person picks a theme with the switch, SHALL take a change of that scheme while a page is open without a reload, and SHALL keep a picked theme when the device changes. The start form and the redemption routes SHALL accept an optional email scheme, `dark` or `light`, which the page sends as its current theme. The system SHALL treat any other value, or no value, as unknown, never as an error. Each email SHALL use one base scheme for its inline styles and the images it shows first, and SHALL carry the other scheme in a `prefers-color-scheme` block. An email for an unknown scheme SHALL be dark. A redemption SHALL store a known scheme on the account. A start request SHALL use its scheme for the email that answers it, except an owner's sign-in email, and SHALL store it on the person's waitlist entry. An owner's sign-in email SHALL be dark in its inline styles and the images it shows first, and light in its `prefers-color-scheme: light` block, whatever the request's scheme. A start request MUST NOT change the account's scheme. An invitation SHALL store no scheme, and its email MUST NOT use the inviter's scheme.
 
 #### Scenario: The device changes while a page is open
 
@@ -440,8 +440,8 @@ The Exomem pages SHALL show the device's colour scheme until the person picks a 
 #### Scenario: A light page asks for a sign-in link
 
 - **WHEN** an owner asks for a sign-in link from a page in the light theme
-- **THEN** the sign-in email uses the light colours in its inline styles
-- **AND** it uses the dark colours only in its `prefers-color-scheme: dark` block
+- **THEN** the sign-in email uses the dark colours in its inline styles
+- **AND** it uses the light colours, band and wordmark only in its `prefers-color-scheme: light` block
 
 #### Scenario: Unknown scheme
 

@@ -204,10 +204,6 @@ async function deliverClaimedMagicLink(
     signInCode: signInCodeForTokenDigest(payload.tokenDigest),
     expiresAt: payload.expiresAt,
     timeZone: record.recipientTimeZone ?? payload.timeZone,
-    // The page that asked for the link decides: a scheme changes only how the email
-    // looks, so this one email may follow a request that has not signed in yet.
-    scheme: payload.emailScheme ?? record.recipientEmailScheme,
-    themeChoice: payload.themeChoice,
   });
   let answer: Awaited<ReturnType<SendEmail>> | null = null;
   try {
