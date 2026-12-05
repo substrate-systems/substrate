@@ -366,7 +366,7 @@ export function renderExomemEmail(slots: ExomemEmailSlots): RenderedExomemEmail 
     ),
     "line-height: 0; font-size: 0;"
   );
-  if (slots.headline) row(
+  row(
     escapeHtml(slots.headline),
     `font-family: ${MONO}; font-weight: 500; font-size: 24px; letter-spacing: -0.02em; line-height: 1.25; ${headline.css}`,
     `${headline.cls} x-headline`
