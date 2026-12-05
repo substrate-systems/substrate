@@ -91,9 +91,9 @@ The provisioning engine is open source — you can read exactly what it does bef
 
 Evermatter is a source-available, self-hosted MCP server that gives AI agents (Claude, Codex, Cursor, or any MCP client) durable long-term memory over your own Markdown / Obsidian vault. Your files stay plain markdown on your machine — no import into a proprietary store, no cloud dependency.
 
-- Install: `pip install exomem` (PyPI: https://pypi.org/project/exomem/)
+- Install: `pip install evermatter` (PyPI: https://pypi.org/project/evermatter/)
 - Source (FSL-1.1-ALv2; releases before the licence change: AGPL-3.0-or-later): https://github.com/substrate-systems/evermatter
-- Product page: https://substratesystems.io/exomem
+- Product page: https://evermatter.ai
 
 ### Features
 
@@ -102,7 +102,7 @@ Evermatter is a source-available, self-hosted MCP server that gives AI agents (C
 - **Typed knowledge operations:** raw sources, compiled notes, entities, evidence, and supersession history live in typed folders; MCP tools cover search, capture, notes, evidence, audit, and review queues.
 - **Human review loop:** audit and attention queues surface stale conclusions, unprocessed sources, broken links, and close-by claims for human review.
 - **Measures, never judges:** the server does deterministic work (search, extraction, ranking, embeddings, file writes, graph checks); reasoning stays in the client model.
-- **Three matching surfaces:** MCP tools, a CLI (`kb`/`exomem`), and a personal REST facade — all generated from the same operation registry.
+- **Three matching surfaces:** MCP tools, a CLI (`evermatter`/`kb`), and a personal REST facade — all generated from the same operation registry.
 
 ### FAQ
 
@@ -241,9 +241,9 @@ Endstate already reinstalls applications through WinGet and Chocolatey. Integrat
 - Sponsor an integration: https://substratesystems.io/endstate/sponsor-an-integration
 - Endstate engine (GitHub): https://github.com/substrate-systems/endstate
 - Endstate GUI (GitHub): https://github.com/substrate-systems/endstate-gui
-- Evermatter product page: https://substratesystems.io/exomem
+- Evermatter product page: https://evermatter.ai
 - Evermatter (GitHub): https://github.com/substrate-systems/evermatter
-- Evermatter (PyPI): https://pypi.org/project/exomem/
+- Evermatter (PyPI): https://pypi.org/project/evermatter/
 - Q: https://useq.ai
 - Writing: https://substratesystems.io/blog
 - Why Endstate: https://substratesystems.io/endstate/why

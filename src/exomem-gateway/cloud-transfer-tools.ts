@@ -33,8 +33,8 @@ const CONTROL_PLANE_TIMEOUT_MS = 8_000;
 const MAX_CONTROL_PLANE_ANSWER_BYTES = 1024 * 1024;
 const IMPORTS_PATH = "/api/exomem/cloud/imports";
 const EXPORTS_PATH = "/api/exomem/cloud/exports";
-// The `exomem cloud` CLI's program name and subcommands, which the Exomem repo owns.
-const CLI_PREFIX = ["uvx", "exomem", "cloud"] as const;
+// The `evermatter cloud` CLI's program name and subcommands, which the Exomem repo owns.
+const CLI_PREFIX = ["uvx", "evermatter", "cloud"] as const;
 
 type ToolName = keyof typeof CLOUD_TRANSFER_TOOLS;
 type JsonRpcId = string | number;

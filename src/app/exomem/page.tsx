@@ -46,7 +46,7 @@ const HEADER_WORDMARK_HEIGHT = 17;
 const HOW_IT_WORKS_ID = "how-it-works";
 
 const GITHUB = "https://github.com/substrate-systems/evermatter";
-const PYPI = "https://pypi.org/project/exomem/";
+const PYPI = "https://pypi.org/project/evermatter/";
 const README = `${GITHUB}#readme`;
 const ASSISTANTS = Object.entries(CLIENT_FAMILY_NAMES)
   .filter(([family]) => family !== "other")

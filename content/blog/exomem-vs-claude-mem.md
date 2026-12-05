@@ -5,7 +5,7 @@ description: "claude-mem captures what your agent did and replays it into the ne
 published: 2026-07-25
 updated: 2026-11-25
 tags:
-  - exomem
+  - evermatter
   - agent-memory
   - ai-agents
   - mcp
@@ -94,14 +94,14 @@ irm https://raw.githubusercontent.com/substrate-systems/evermatter/main/scripts/
 Or try it against a bundled sample vault before installing anything:
 
 ```
-uvx exomem demo
+uvx evermatter demo
 ```
 
 That runs fully local and read-only, and finishes in about a second.
 
 ## Where you can get it
 
-Evermatter is on [PyPI](https://pypi.org/project/exomem/) and [GitHub](https://github.com/substrate-systems/evermatter), under FSL-1.1-ALv2, and the product page is at [substratesystems.io/exomem](/exomem). The comparison against mem0, Letta, Zep, cognee and Basic Memory — the other tools people weigh this against — is [here](/blog/exomem-vs-mem0-letta-zep).
+Evermatter is on [PyPI](https://pypi.org/project/evermatter/) and [GitHub](https://github.com/substrate-systems/evermatter), under FSL-1.1-ALv2, and the product page is at [evermatter.ai](https://evermatter.ai). The comparison against mem0, Letta, Zep, cognee and Basic Memory — the other tools people weigh this against — is [here](/blog/exomem-vs-mem0-letta-zep).
 
 ## FAQ
 

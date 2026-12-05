@@ -4,11 +4,11 @@ import { useEffect, useRef, useState } from "react";
 import phone from "@/components/exomem/phone.module.css";
 import styles from "./PipInstall.module.css";
 
-const COMMAND = "pip install exomem";
+const COMMAND = "pip install evermatter";
 const COPIED_MS = 1600;
 
 /**
- * "$ pip install exomem" with Copy: bordered beside the hero's main action, or a filled
+ * "$ pip install evermatter" with Copy: bordered beside the hero's main action, or a filled
  * box in the self-host door. "Copied" shows only once the clipboard took the command.
  */
 export function PipInstall({ look }: { look: "hero" | "door" }) {
