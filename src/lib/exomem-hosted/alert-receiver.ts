@@ -372,7 +372,7 @@ export async function countAlertBacklog(): Promise<AlertBacklog> {
 
 function renderNotification(transition: AlertTransition) {
   const state = transition.active ? "FIRING" : "RESOLVED";
-  const subject = `[Exomem Hosted] ${state}: ${transition.alert} (${transition.job})`;
+  const subject = `[Evermatter Hosted] ${state}: ${transition.alert} (${transition.job})`;
   const lines = [
     `Alert: ${transition.alert}`,
     `Job: ${transition.job}`,

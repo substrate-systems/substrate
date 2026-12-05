@@ -269,7 +269,7 @@ describe("SEO crawl signals", () => {
     // shipped orphaned once already, so reachability is asserted rather than assumed.
     assert.match(source("src/app/exomem/page.tsx"), /href="\/exomem\/benchmarks"/);
     assert.match(source("src/app/exomem/public-page.tsx"), /href="\/exomem\/benchmarks"/);
-    assert.match(source("public/llms.txt"), /substratesystems\.io\/exomem\/benchmarks\)/);
+    assert.match(source("public/llms.txt"), /evermatter\.ai\/benchmarks\)/);
 
     // The page's whole value is that it precedes results and admits the withdrawal.
     // If either disappears it has become marketing.

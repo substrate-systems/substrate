@@ -5,7 +5,7 @@ description: "An honest comparison of memory for AI agents — Evermatter vs mem
 published: 2026-07-04
 updated: 2026-11-25
 tags:
-  - exomem
+  - evermatter
   - ai-agents
   - agent-memory
   - mcp
@@ -14,7 +14,7 @@ author: Hugo Ander Kivi
 status: published
 ---
 
-I built [Evermatter](https://substratesystems.io/exomem), so take the framing here for what it is: I have a horse in this race. But I've spent enough time reading how the other agent-memory tools actually work — where they put your data, what they charge, what you're locked into — that I think the comparison is worth writing down plainly, including the parts where the others are the better choice.
+I built [Evermatter](https://evermatter.ai), so take the framing here for what it is: I have a horse in this race. But I've spent enough time reading how the other agent-memory tools actually work — where they put your data, what they charge, what you're locked into — that I think the comparison is worth writing down plainly, including the parts where the others are the better choice.
 
 "Memory for AI agents" has become a crowded category, and most of the tools in it are solving a slightly different problem than the one Evermatter solves. If you're an agent developer choosing a memory layer, the marketing pages all sound the same ("persistent long-term memory for your agents"), so the differences that matter are buried. This post is an attempt to surface them.
 
@@ -73,7 +73,7 @@ But "purely text notes" is the whole gap. Basic Memory is **text-only** — no O
 
 Evermatter is built to be the most capable tool in the "your files stay plain Markdown you own" camp, and against the extract-into-a-store crowd it makes a deliberate bet: **your memory should _be_ your vault, not a derived artifact locked in someone's store.** Concretely:
 
-- **Your data stays plain and portable.** Notes are Markdown files in a vault you own; the search index is a local SQLite sidecar next to them. There's no import into a proprietary store and no cloud dependency for the lean install — FTS5 keyword search ships inside Python's bundled SQLite, so `pip install exomem` works with zero extra services.
+- **Your data stays plain and portable.** Notes are Markdown files in a vault you own; the search index is a local SQLite sidecar next to them. There's no import into a proprietary store and no cloud dependency for the lean install — FTS5 keyword search ships inside Python's bundled SQLite, so `pip install evermatter` works with zero extra services.
 - **Retrieval is measured, not asserted.** Evermatter's hybrid `find()` runs **sub-second end-to-end at 50,000 notes — 864 ms measured on the reference desktop (Ryzen 7 5800X3D / RTX 5080 / 32 GB), hot cache off** — with the keyword/lexical lanes answering in milliseconds from the FTS5 index. The [benchmark methodology](https://github.com/substrate-systems/evermatter/blob/main/docs/benchmarks.md) is published in the repo so you can reproduce it. Most tools in this space don't publish reproducible numbers at scale at all.
 - **It indexes more than text, fully locally.** Optional extras add local embeddings and CLIP image search, plus OCR (Tesseract), PDF/Office extraction, and speech-to-text (faster-whisper) — so screenshots, scans, audio, and video become searchable without anything leaving your machine.
 - **It's built for knowledge that changes.** Typed folders for raw sources, compiled notes, entities, and evidence; a supersession history; and human review queues (audit and attention) that surface stale conclusions, unprocessed sources, and broken links. The server does deterministic work — search, extraction, ranking, file writes — and leaves the reasoning to your client model.
@@ -82,7 +82,7 @@ The honest tradeoff runs the other way too: if you want a fully managed memory A
 
 ## Where you can get it
 
-Evermatter is [source-available under FSL-1.1-ALv2 on GitHub](https://github.com/substrate-systems/evermatter) (releases before the licence change stay AGPL-3.0-or-later), installs with `pip install exomem`, and runs against your existing Obsidian or Markdown vault. You can read the [product page](https://substratesystems.io/exomem) for the full feature list, check the [benchmarks](https://github.com/substrate-systems/evermatter/blob/main/docs/benchmarks.md) before you trust the numbers, or just point it at a vault and search.
+Evermatter is [source-available under FSL-1.1-ALv2 on GitHub](https://github.com/substrate-systems/evermatter) (releases before the licence change stay AGPL-3.0-or-later), installs with `pip install evermatter`, and runs against your existing Obsidian or Markdown vault. You can read the [product page](https://evermatter.ai) for the full feature list, check the [benchmarks](https://github.com/substrate-systems/evermatter/blob/main/docs/benchmarks.md) before you trust the numbers, or just point it at a vault and search.
 
 ## FAQ
 

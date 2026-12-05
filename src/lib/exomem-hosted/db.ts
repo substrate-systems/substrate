@@ -264,7 +264,7 @@ async function openExomemTransaction<T>(
 ): Promise<T> {
   if (transactionRunner) return transactionRunner(callback);
   if (injectedSqlClient) {
-    throw new Error("interactive Exomem transaction runner is not configured");
+    throw new Error("interactive Evermatter transaction runner is not configured");
   }
 
   const databaseUrl = process.env.DATABASE_URL;
@@ -275,7 +275,7 @@ async function openExomemTransaction<T>(
       max: TRANSACTION_POOL_MAX,
       connectionTimeoutMillis: TRANSACTION_CHECKOUT_MS,
     });
-    transactionPool.on("error", (error) => console.error("Exomem transaction pool error", { name: error.name }));
+    transactionPool.on("error", (error) => console.error("Evermatter transaction pool error", { name: error.name }));
   }
   // An optional request can leave a checkout queued after returning. Bound how many can wait.
   if (discardOnAbort && transactionPool.waitingCount >= TRANSACTION_POOL_MAX) {
