@@ -4,3 +4,15 @@ export const OWNER_SIGN_IN_TTL_MS = 15 * 60 * 1000;
 // The three limits that can refuse a start request. A closed set that the server names in its answer and the page words.
 export const START_LIMITS = ["ip", "browser", "address"] as const;
 export type StartLimit = (typeof START_LIMITS)[number];
+
+// The sign-in code in the owner's email: six digits, tried at most this many times per emailed link. The
+// try is counted before it is compared, so a burst of guesses cannot exceed it.
+export const SIGN_IN_CODE_DIGITS = 6;
+export const SIGN_IN_CODE_MAX_ATTEMPTS = 5;
+
+/** The six digits in what a person typed, ignoring spaces, or null when the input is not exactly six digits. */
+export function normalizeSignInCode(value: string): string | null {
+  const digits = value.replace(/\s+/g, "");
+  // A format check on a closed shape (ASCII digits only), not a reading of what the person meant.
+  return digits.length === SIGN_IN_CODE_DIGITS && /^[0-9]+$/.test(digits) ? digits : null;
+}

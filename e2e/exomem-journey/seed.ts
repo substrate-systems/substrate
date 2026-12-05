@@ -12,6 +12,7 @@ import {
   decryptSecret,
   digestSecret,
   generateExternalToken,
+  signInCodeForTokenDigest,
   tokenDigest,
 } from "../../src/lib/exomem-hosted/security";
 import {
@@ -350,6 +351,16 @@ export async function signInLinkFor(email: string): Promise<string> {
     decryptSecret(rows[0].secret as Parameters<typeof decryptSecret>[0]).reveal()
   ) as { token: string };
   return `${BASE_URL}/exomem/sign-in#${payload.token}`;
+}
+
+/**
+ * The six-digit code that email 01 carries next to `link`: derived from the link's token the way
+ * the sender derives it, since the outbox holds the token and never a code.
+ */
+export function signInCodeFor(link: string): string {
+  const digest = tokenDigest(new URL(link).hash.slice(1));
+  if (!digest) throw new Error("the sign-in link carries no token");
+  return signInCodeForTokenDigest(digest);
 }
 
 /**

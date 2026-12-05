@@ -1,0 +1,242 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { after, before, beforeEach, describe, it } from "node:test";
+import { Pool, type PoolClient } from "pg";
+import { applyMigrations } from "../../../../scripts/migrate";
+import { SIGN_IN_CODE_MAX_ATTEMPTS } from "../../exomem/access-limits";
+import { redeemSignInCode } from "../access";
+import {
+  __setExomemSqlForTests,
+  __setExomemTransactionForTests,
+  claimMagicLinkDelivery,
+  createMagicAccessToken,
+  findExomemSessionByDigest,
+  markMagicLinkDeliverySent,
+  redeemMagicAccessTokenAtomic,
+  type ExomemSql,
+} from "../db";
+import { EXOMEM_RATE_LIMITS, exomemRateLimitHasRoom, takeExomemRateLimit } from "../rate-limit";
+import { generateExternalToken, signInCodeForTokenDigest, tokenDigest } from "../security";
+import { ensureExomemPostgresTestExtensions } from "./postgres-test-extensions";
+
+// The sign-in code against real PostgreSQL: the route tests mock the access module, so the
+// guarantees that live in SQL (one credential with the link, the attempt cap under a burst, the
+// account budget) are proved here. The key is fixed so every code is the same on every run.
+process.env.EXOMEM_CONTROL_PLANE_KEY = Buffer.alloc(32, 7).toString("base64url");
+
+const DATABASE_URL = process.env.EXOMEM_TEST_DATABASE_URL;
+const USER = "11111111-1111-4111-8111-111111111111";
+const TENANT = "22222222-2222-4222-8222-222222222222";
+const EMAIL = "owner@example.com";
+
+function taggedSql(client: Pool | PoolClient): ExomemSql {
+  return async (strings, ...values) => {
+    const text = strings.reduce(
+      (query, part, index) => query + part + (index < values.length ? `$${index + 1}` : ""),
+      ""
+    );
+    const result = await client.query(text, values);
+    return { rows: result.rows, rowCount: result.rowCount ?? 0 };
+  };
+}
+
+describe("sign-in code against real PostgreSQL", { skip: !DATABASE_URL }, () => {
+  let pool: Pool;
+
+  async function interactiveTransaction<T>(callback: (tx: ExomemSql) => Promise<T>): Promise<T> {
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN ISOLATION LEVEL READ COMMITTED");
+      const result = await callback(taggedSql(client));
+      await client.query("COMMIT");
+      return result;
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  before(async () => {
+    const schema = `sign_in_code_${randomUUID().replaceAll("-", "")}`;
+    await ensureExomemPostgresTestExtensions(DATABASE_URL!);
+    const admin = new Pool({ connectionString: DATABASE_URL });
+    await admin.query(`CREATE SCHEMA "${schema}"`);
+    const scoped = new URL(DATABASE_URL!);
+    scoped.searchParams.set("options", `-c search_path=${schema},public`);
+    await applyMigrations({ databaseUrl: scoped.toString() });
+    await admin.end();
+    pool = new Pool({ connectionString: scoped.toString(), max: 12 });
+    __setExomemSqlForTests(taggedSql(pool));
+    __setExomemTransactionForTests(interactiveTransaction);
+  });
+
+  beforeEach(async () => {
+    await pool.query("TRUNCATE TABLE exomem_users, users CASCADE");
+    await pool.query("TRUNCATE TABLE exomem_rate_limit_buckets");
+    await pool.query("INSERT INTO exomem_users (id, email) VALUES ($1, $2)", [USER, EMAIL]);
+    await pool.query(
+      `INSERT INTO exomem_tenants (id, owner_user_id, status, desired_state)
+       VALUES ($1, $2, 'active', 'running')`,
+      [TENANT, USER]
+    );
+  });
+
+  after(async () => {
+    __setExomemSqlForTests(null);
+    __setExomemTransactionForTests(null);
+    await pool.end();
+  });
+
+  /** An emailed link as the sender leaves it: queued, then marked sent. Returns what the email carries. */
+  async function sendLink(options: { digestByte: number; challenge: string }) {
+    const linkDigest = Buffer.alloc(32, options.digestByte);
+    const challengeDigest = tokenDigest(options.challenge)!;
+    const created = await createMagicAccessToken({
+      emailNormalized: EMAIL,
+      tokenDigest: linkDigest,
+      browserChallengeDigest: challengeDigest,
+      expiresAt: new Date(Date.now() + 15 * 60_000),
+      deliverySecretCiphertext: {
+        version: 1,
+        algorithm: "A256GCM",
+        iv: "opaque-iv",
+        ciphertext: "opaque-ciphertext",
+        tag: "opaque-tag",
+      },
+    });
+    assert.ok(created);
+    const leaseOwner = randomUUID();
+    assert.ok(await claimMagicLinkDelivery({ leaseOwner, deliveryId: created.deliveryId }));
+    assert.equal(
+      await markMagicLinkDeliverySent({ deliveryId: created.deliveryId, leaseOwner }),
+      true
+    );
+    return {
+      linkDigest,
+      challengeDigest,
+      code: signInCodeForTokenDigest(linkDigest),
+    };
+  }
+
+  function redeemLink(link: { linkDigest: Buffer; challengeDigest: Buffer }) {
+    return redeemMagicAccessTokenAtomic({
+      tokenDigest: link.linkDigest,
+      browserChallengeDigest: link.challengeDigest,
+      sessionDigest: Buffer.alloc(32, 0xa1),
+      csrfDigest: Buffer.alloc(32, 0xa2),
+      sessionExpiresAt: new Date(Date.now() + 60_000),
+    });
+  }
+
+  async function codeAttempts(linkDigest: Buffer): Promise<number | null> {
+    const { rows } = await pool.query<{ code_attempts: number | null }>(
+      "SELECT code_attempts FROM exomem_access_tokens WHERE token_digest = $1",
+      [linkDigest]
+    );
+    return rows[0]!.code_attempts;
+  }
+
+  /** Six-digit codes that are all wrong for `code`. */
+  function wrongCodes(code: string, count: number): string[] {
+    const wrong: string[] = [];
+    for (let guess = 100_000; wrong.length < count; guess += 1) {
+      if (String(guess) !== code) wrong.push(String(guess));
+    }
+    return wrong;
+  }
+
+  it("signs in the window that holds the challenge, consumes the token, and the link then refuses", async () => {
+    const challenge = generateExternalToken();
+    const link = await sendLink({ digestByte: 0x11, challenge });
+    const outcome = await redeemSignInCode({ code: link.code, browserChallenge: challenge });
+    assert.equal(outcome.ok, true);
+    if (!outcome.ok) return;
+    assert.equal(outcome.session.tenantId, TENANT);
+    const session = await findExomemSessionByDigest(outcome.session.sessionDigest);
+    assert.equal(session?.userId, USER);
+    assert.equal(session?.tenantId, TENANT);
+    const row = await pool.query<{ consumed: boolean }>(
+      "SELECT consumed_at IS NOT NULL AS consumed FROM exomem_access_tokens WHERE token_digest = $1",
+      [link.linkDigest]
+    );
+    assert.equal(row.rows[0]?.consumed, true);
+    assert.equal(await redeemLink(link), null, "the link is spent with the code");
+  });
+
+  it("refuses the right code from another browser challenge", async () => {
+    const link = await sendLink({ digestByte: 0x12, challenge: generateExternalToken() });
+    const outcome = await redeemSignInCode({
+      code: link.code,
+      browserChallenge: generateExternalToken(),
+    });
+    assert.deepEqual(outcome, { ok: false, stage: "no_live_link" });
+    assert.equal(
+      await codeAttempts(link.linkDigest),
+      null,
+      "a stranger's try is not counted on the link"
+    );
+    assert.ok(await redeemLink(link), "the owner's link still works");
+  });
+
+  it("caps 20 parallel wrong codes at five tries, then refuses even the right code", async () => {
+    const challenge = generateExternalToken();
+    const link = await sendLink({ digestByte: 0x13, challenge });
+    const outcomes = await Promise.all(
+      wrongCodes(link.code, 20).map((code) =>
+        redeemSignInCode({ code, browserChallenge: challenge })
+      )
+    );
+    assert.equal(outcomes.filter((outcome) => outcome.ok).length, 0);
+    assert.equal(
+      outcomes.filter((outcome) => !outcome.ok && outcome.stage === "mismatch").length,
+      SIGN_IN_CODE_MAX_ATTEMPTS
+    );
+    assert.equal(await codeAttempts(link.linkDigest), SIGN_IN_CODE_MAX_ATTEMPTS);
+    assert.deepEqual(await redeemSignInCode({ code: link.code, browserChallenge: challenge }), {
+      ok: false,
+      stage: "no_live_link",
+    });
+    assert.ok(await redeemLink(link), "the link is not limited by the code's tries");
+  });
+
+  it("refuses the right code once the account's failure budget is spent, and the link still redeems", async () => {
+    const challenge = generateExternalToken();
+    const link = await sendLink({ digestByte: 0x14, challenge });
+    const rule = EXOMEM_RATE_LIMITS.signInCodeFailureAccount;
+    for (let taken = 0; taken < rule.limit; taken += 1) {
+      assert.equal(await takeExomemRateLimit(rule, TENANT), true);
+    }
+    assert.equal(await exomemRateLimitHasRoom(rule, TENANT), false);
+    assert.deepEqual(await redeemSignInCode({ code: link.code, browserChallenge: challenge }), {
+      ok: false,
+      stage: "budget",
+    });
+    assert.equal(await codeAttempts(link.linkDigest), null, "a refused budget counts no try");
+    assert.ok(await redeemLink(link), "the budget never limits the link");
+  });
+
+  it("refuses the code of a link that was already used", async () => {
+    const challenge = generateExternalToken();
+    const link = await sendLink({ digestByte: 0x15, challenge });
+    assert.ok(await redeemLink(link));
+    assert.deepEqual(await redeemSignInCode({ code: link.code, browserChallenge: challenge }), {
+      ok: false,
+      stage: "no_live_link",
+    });
+  });
+
+  it("refuses the code of a superseded link after a new link is sent", async () => {
+    const oldChallenge = generateExternalToken();
+    const newChallenge = generateExternalToken();
+    const oldLink = await sendLink({ digestByte: 0x16, challenge: oldChallenge });
+    const newLink = await sendLink({ digestByte: 0x17, challenge: newChallenge });
+    assert.deepEqual(
+      await redeemSignInCode({ code: oldLink.code, browserChallenge: oldChallenge }),
+      { ok: false, stage: "no_live_link" }
+    );
+    const outcome = await redeemSignInCode({ code: newLink.code, browserChallenge: newChallenge });
+    assert.equal(outcome.ok, true);
+  });
+});

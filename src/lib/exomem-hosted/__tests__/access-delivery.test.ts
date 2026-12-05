@@ -5,9 +5,11 @@ import {
   drainMagicLinkDeliveries,
   type MagicLinkDeliveryDependencies,
 } from "../access-delivery";
-import { decryptSecret, encryptSecret, tokenDigest } from "../security";
+import { decryptSecret, encryptSecret, signInCodeForTokenDigest, tokenDigest } from "../security";
 
 const KEY = Buffer.alloc(32, 0x44);
+// The sender derives the sign-in code from the control-plane key.
+process.env.EXOMEM_CONTROL_PLANE_KEY = KEY.toString("base64url");
 const TOKEN = Buffer.alloc(32, 0x61).toString("base64url");
 const EMAIL = "owner@example.com";
 const EXPIRES = "2026-07-12T12:15:00.000Z";
@@ -134,6 +136,10 @@ describe("durable Exomem magic-link delivery", () => {
     assert.equal(email?.to, EMAIL);
     assert.match(String(email?.textContent), /\/exomem\/sign-in#[A-Za-z0-9_-]+/);
     assert.doesNotMatch(String(email?.textContent), /[?&]token=/);
+    // The email carries the code the code route derives from the stored digest, never a stored one.
+    const code = signInCodeForTokenDigest(tokenDigest(TOKEN)!, KEY);
+    assert.ok(String(email?.textContent).includes(code), "the text part carries the code");
+    assert.ok(String(email?.htmlContent).includes(code), "the HTML part carries the code");
     // The provider's id for the accepted send is recorded with the row.
     assert.deepEqual(marked, {
       deliveryId: "delivery-1",

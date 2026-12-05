@@ -24,6 +24,7 @@ const CONFIRM = {
   lede: "Continue only if you requested this sign-in link.",
   emailLede:
     "Continue only if you requested this sign-in link. Enter the email address you used to request it.",
+  /** This page is the link's other-browser case: an app's own window cannot be finished from here. */
   primary: "Continue sign-in",
 };
 

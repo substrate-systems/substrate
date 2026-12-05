@@ -820,6 +820,74 @@ export type RedeemMagicAccessTokenInput = {
   themeChoice?: ExomemThemeChoice | null;
 };
 
+/**
+ * The account behind the newest live sign-in link that this browser's challenge holds, or null.
+ * The code route reads that account's failure budget with it before it counts a try.
+ */
+export async function findSignInCodeAccount(
+  browserChallengeDigest: Buffer
+): Promise<{ tenantId: string } | null> {
+  const { rows } = await sql`
+    /* exomem:find-sign-in-code-account */
+    SELECT token.tenant_id
+    FROM exomem_access_tokens AS token
+    JOIN exomem_tenants AS tenant
+      ON tenant.id = token.tenant_id
+     AND tenant.owner_user_id = token.user_id
+     AND token.magic_link_generation = tenant.magic_link_generation
+    WHERE token.purpose = 'magic_link'
+      AND token.browser_challenge_digest = ${browserChallengeDigest}
+      AND token.delivery_state = 'sent'
+      AND token.consumed_at IS NULL
+      AND token.revoked_at IS NULL
+      AND token.expires_at > now()
+    ORDER BY token.created_at DESC
+    LIMIT 1
+  `;
+  const row = rows[0] as { tenant_id: string } | undefined;
+  return row ? { tenantId: row.tenant_id } : null;
+}
+
+/**
+ * Counts one code try against the newest live sign-in link of this browser's challenge and returns
+ * that link's token digest, or null when no live link has a try left. One statement, so concurrent
+ * tries each take their own unit and the cap holds however many arrive together. The caller counts
+ * before it compares.
+ */
+export async function countSignInCodeAttempt(input: {
+  browserChallengeDigest: Buffer;
+  tenantId: string;
+  maxAttempts: number;
+}): Promise<{ tokenDigest: Buffer; tenantId: string } | null> {
+  const { rows } = await sql`
+    /* exomem:count-sign-in-code-attempt */
+    UPDATE exomem_access_tokens AS token
+    SET code_attempts = COALESCE(token.code_attempts, 0) + 1
+    WHERE token.id = (
+        SELECT newest.id
+        FROM exomem_access_tokens AS newest
+        WHERE newest.purpose = 'magic_link'
+          AND newest.browser_challenge_digest = ${input.browserChallengeDigest}
+          AND newest.tenant_id = ${input.tenantId}::uuid
+          AND newest.consumed_at IS NULL
+          AND newest.revoked_at IS NULL
+        ORDER BY newest.created_at DESC
+        LIMIT 1
+      )
+      AND token.consumed_at IS NULL
+      AND token.revoked_at IS NULL
+      AND token.expires_at > now()
+      AND token.delivery_state = 'sent'
+      AND COALESCE(token.code_attempts, 0) < ${input.maxAttempts}
+      AND token.magic_link_generation = (
+        SELECT tenant.magic_link_generation FROM exomem_tenants AS tenant WHERE tenant.id = token.tenant_id
+      )
+    RETURNING token.token_digest, token.tenant_id
+  `;
+  const row = rows[0] as { token_digest: Buffer; tenant_id: string } | undefined;
+  return row ? { tokenDigest: Buffer.from(row.token_digest), tenantId: row.tenant_id } : null;
+}
+
 export async function redeemMagicAccessTokenAtomic(
   input: RedeemMagicAccessTokenInput
 ): Promise<RedeemedMagicAccess | null> {

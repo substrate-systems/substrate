@@ -19,6 +19,7 @@ import {
 } from "./copy";
 import { JourneyPage, type AppTile } from "./JourneyPage";
 import { openElsewhere, SentCard, StepActions, StepHeading, StepNotice } from "./parts";
+import { SignInCodeForm } from "./sign-in-code-form";
 import { ChallengeError, useTurnstile } from "./turnstile";
 import phone from "@/components/exomem/phone.module.css";
 import styles from "./journey.module.css";
@@ -442,6 +443,7 @@ export function StartFlow({
                   : limitedCopy.nowAllowed)}
             </StepNotice>
           </div>
+          <SignInCodeForm formNonce={formNonce} />
           <StepActions
             primary={{
               label: resendLabel,
@@ -464,6 +466,7 @@ export function StartFlow({
             />
             {challenge}
           </div>
+          <SignInCodeForm formNonce={formNonce} />
           <StepNotice alert visible={!!failure}>
             {failure ?? failureCopy.generic}
           </StepNotice>
