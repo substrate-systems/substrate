@@ -312,7 +312,7 @@ export async function recordCloudAppUse(grantId: string): Promise<void> {
 
 export class CloudPrincipalHasNoCellError extends Error {
   constructor() {
-    super("this principal owns no non-deleted Exomem Cloud cell row");
+    super("this principal owns no non-deleted Evermatter Cloud cell row");
     this.name = "CloudPrincipalHasNoCellError";
   }
 }

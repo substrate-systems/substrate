@@ -28,7 +28,7 @@ export const CLOUD_SWEEP_PADDLE_BUDGET_MS = 5_000;
 
 export class ExomemCloudConfigurationError extends Error {
   constructor(readonly missing: readonly string[]) {
-    super(`Exomem Cloud configuration is incomplete: ${missing.join(", ")}`);
+    super(`Evermatter Cloud configuration is incomplete: ${missing.join(", ")}`);
     this.name = "ExomemCloudConfigurationError";
   }
 }
