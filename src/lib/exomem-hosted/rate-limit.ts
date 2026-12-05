@@ -136,8 +136,9 @@ export const EXOMEM_RATE_LIMITS = {
     windowSeconds: 60,
   },
   // A coarse ceiling on every token call per network address, taken before the form is read, so
-  // one network address cannot make the endpoint open unbounded transactions. Nobody can send from
-  // an assistant's own network address, so this is no lockout lever. Load target (10,000 tenants):
+  // one network address cannot make the endpoint open unbounded transactions. Traffic that shares
+  // an assistant's network address could spend it, but at this value that is a remote lever.
+  // Load target (10,000 tenants):
   // all refreshing hourly is 167 a minute; 6,000 absorbs a backlog of about 36 minutes after an
   // outage arriving at once.
   oauthTokenIp: {

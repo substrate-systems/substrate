@@ -2,7 +2,7 @@
 
 ### Requirement: OAuth and gateway limits count failures, not the successes of many users
 
-A limit that the users of one assistant share, such as a client ID or its servers' network address, SHALL NOT refuse a call that succeeds. The token endpoint and the gateway SHALL check the credential first and count only a refused or missing one against the network address; a valid credential SHALL be served whatever the count. A refresh token SHALL also draw on a limit per grant. No limit SHALL key on a client ID. Each limit value SHALL live in one commented module.
+A limit that the users of one assistant share, such as its servers' network address, SHALL count only refused or missing credentials, checked after the credential, and SHALL serve a valid credential whatever the count. One coarse ceiling on all token calls per network address, taken before the form is read, is the exception. A refresh token SHALL also draw on a limit per grant. No limit SHALL key on a client ID.
 
 #### Scenario: One assistant's users connect at launch
 
@@ -20,6 +20,11 @@ A limit that the users of one assistant share, such as a client ID or its server
 
 - **WHEN** one network address presents more than 120 refused token requests in a minute, or 120 failed or missing bearers in a minute
 - **THEN** a further refused call from it gets a 429 in place of its refusal until the minute ends
+
+#### Scenario: A network address passes the coarse token ceiling
+
+- **WHEN** one network address sends more than 6,000 token requests in a minute
+- **THEN** a further request from it gets a 429 before its form is read, until the minute ends
 
 #### Scenario: A valid credential from a network address that has spent its count
 
