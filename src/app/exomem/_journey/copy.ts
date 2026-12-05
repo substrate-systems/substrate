@@ -50,10 +50,23 @@ export const sentCopy = {
   spam: "Nothing after a minute? Look in spam.",
   openHere: "Open it in this browser and this tab moves on by itself.",
   /** Only the requesting browser can resume an app's consent, so the app journey says so. */
-  openHereForApp: (app: string) => `Open it in this browser to finish connecting ${app}.`,
+  openHereForApp: (app: string) =>
+    `Type the code here, or open the link in this browser, to finish connecting ${app}.`,
   resend: "Send again",
   resendIn: (wait: string) => `Send again ${wait}`,
   differentEmail: "Use a different email",
+};
+
+/**
+ * The code field on the steps that wait for the emailed link. An app's own browser window cannot
+ * open the link, so the person types the email's code in the window that asked for it.
+ */
+export const codeCopy = {
+  label: "Sign-in code",
+  submit: "Continue",
+  working: "Checking…",
+  /** The field is not six digits: nothing is sent, so the answer can say what is wrong. */
+  invalid: "Enter the six-digit code from the email.",
 };
 
 /**
