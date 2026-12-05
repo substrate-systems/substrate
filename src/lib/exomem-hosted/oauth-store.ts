@@ -243,50 +243,119 @@ type RegisteredGenericMcpClient = {
  *
  * The identifier is always server-assigned, so this path can create a generic
  * client and nothing else: it never names, enables or rewrites an existing row.
- * Returns null on every refusal (lane disabled, partition full, collision), and
- * the caller must answer all of them identically.
+ *
+ * A full partition does not refuse the registration. It takes the slot of the
+ * oldest generic client that no grant ever named and that holds nothing live
+ * (`evictOldestUnusedGenericClient`), so a flood of registrations only ever
+ * replaces rows that carried no one's access. Returns null on every refusal
+ * (lane disabled, a partition whose every client is in use, collision), and the
+ * caller must answer all of them identically.
  */
 export async function registerGenericMcpClient(
   registration: GenericClientRegistration,
   dependencies: { newClientId?: () => string } = {}
 ): Promise<RegisteredGenericMcpClient | null> {
   const clientId = (dependencies.newClientId ?? randomUUID)();
+  // The common case takes no cohort lock: the partition check locks only the partition's counter
+  // row, until this transaction commits, which serialises registrations so that a concurrent burst
+  // cannot push the partition past its bound.
+  const direct = await withExomemTransaction((tx) =>
+    insertGenericClient(tx, clientId, registration)
+  );
+  if (direct) return direct;
+  // Eviction cures only a full partition, and it takes the cohort lock, so a disabled lane must
+  // never reach it.
+  if (!(await genericClientLaneEnabled())) return null;
+  return withExomemTransaction(async (tx) => {
+    // The cohort lock comes first, as the sweep takes it: the liveness check and the retirement
+    // must not interleave with a transaction that gives the client live authority.
+    await tx`SELECT pg_advisory_xact_lock(hashtext('exomem-hosted-alpha-cohort'))`;
+    // Read the partition again under the lock: another registration or the sweep may have freed a
+    // slot while this one waited, and then nothing is evicted.
+    const { rows } = await tx`
+      SELECT exomem_oauth_generic_client_partition_available() AS available
+    `;
+    const { available } = rows[0] as { available: boolean };
+    if (!available && !(await evictOldestUnusedGenericClient(tx))) return null;
+    return insertGenericClient(tx, clientId, registration);
+  });
+}
+
+/** The insert, gated in its own statement on the lane and on a free slot in the generic partition. */
+async function insertGenericClient(
+  tx: ExomemSql,
+  clientId: string,
+  registration: GenericClientRegistration
+): Promise<RegisteredGenericMcpClient | null> {
   const redirectJson = JSON.stringify(registration.redirectUris);
   const provenance = JSON.stringify({ version: 1, mode: "generic" });
-  return withExomemTransaction(async (tx) => {
-    // The partition check locks the generic partition's counter row until this
-    // transaction commits, which serialises registrations: a concurrent burst
-    // cannot push the partition past its bound.
-    const { rows } = await tx`
-      /* exomem:register-generic-mcp-client */
-      INSERT INTO exomem_oauth_clients (
-        client_id, admission_mode, enabled, auto_registered, metadata_provenance,
-        redirect_uris, redirect_uris_digest, client_name, authority_version, client_context
-      )
-      SELECT ${clientId}, 'generic', true, false, ${provenance}::jsonb,
-             ${redirectJson}::jsonb,
-             digest(convert_to(${redirectJson}::jsonb::text, 'utf8'), 'sha256'),
-             ${registration.clientName}, gen_random_uuid(),
-             ${oauthClientContext(registration.redirectUris)}
-      -- Register only while a generic client would be admitted, and only into
-      -- the generic partition, in the same statement as the insert.
-      WHERE exomem_oauth_generic_client_admitted('generic')
-        AND exomem_oauth_generic_client_partition_available()
-      ON CONFLICT (client_id) DO NOTHING
-      RETURNING client_id, client_name, redirect_uris, created_at
-    `;
-    const row = rows[0] as
-      | { client_id: string; client_name: string | null; redirect_uris: string[]; created_at: Date }
-      | undefined;
-    return row
-      ? {
-          clientId: row.client_id,
-          clientName: row.client_name,
-          redirectUris: row.redirect_uris,
-          issuedAt: row.created_at,
-        }
-      : null;
-  });
+  const { rows } = await tx`
+    /* exomem:register-generic-mcp-client */
+    INSERT INTO exomem_oauth_clients (
+      client_id, admission_mode, enabled, auto_registered, metadata_provenance,
+      redirect_uris, redirect_uris_digest, client_name, authority_version, client_context
+    )
+    SELECT ${clientId}, 'generic', true, false, ${provenance}::jsonb,
+           ${redirectJson}::jsonb,
+           digest(convert_to(${redirectJson}::jsonb::text, 'utf8'), 'sha256'),
+           ${registration.clientName}, gen_random_uuid(),
+           ${oauthClientContext(registration.redirectUris)}
+    -- Register only while a generic client would be admitted, and only into
+    -- the generic partition, in the same statement as the insert.
+    WHERE exomem_oauth_generic_client_admitted('generic')
+      AND exomem_oauth_generic_client_partition_available()
+    ON CONFLICT (client_id) DO NOTHING
+    RETURNING client_id, client_name, redirect_uris, created_at
+  `;
+  const row = rows[0] as
+    | { client_id: string; client_name: string | null; redirect_uris: string[]; created_at: Date }
+    | undefined;
+  return row
+    ? {
+        clientId: row.client_id,
+        clientName: row.client_name,
+        redirectUris: row.redirect_uris,
+        issuedAt: row.created_at,
+      }
+    : null;
+}
+
+/**
+ * Retire the oldest generic client that no grant ever named and that holds no live authority, and
+ * report whether one was retired. The caller holds the cohort lock exclusively, as the sweep does,
+ * so no transaction can give the client authority between the liveness check and the retirement.
+ * `SKIP LOCKED` passes over a client whose row another writer holds, for example one whose first
+ * grant is being created. The partial index lists the unused clients in age order, so this reads
+ * the first entries, not the clients that did get a grant. The retirement frees the slot through
+ * the same counter trigger as the sweep's.
+ */
+async function evictOldestUnusedGenericClient(tx: ExomemSql): Promise<boolean> {
+  const { rows } = await tx`
+    /* exomem:evict-oldest-unused-generic-client */
+    UPDATE exomem_oauth_clients AS client
+    SET enabled = false, retired_at = now(), updated_at = now()
+    WHERE client.id = (
+      SELECT candidate.id
+      FROM exomem_oauth_clients AS candidate
+      WHERE candidate.admission_mode = 'generic'
+        AND candidate.retired_at IS NULL
+        AND candidate.first_granted_at IS NULL
+        -- The grants table decides, not the marker column, which only orders the index.
+        AND NOT EXISTS (
+          SELECT 1 FROM exomem_oauth_grants AS oauth_grant
+          WHERE oauth_grant.client_id = candidate.id
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM exomem_oauth_clients_holding_live_authority AS live
+          WHERE live.client_id = candidate.id
+        )
+      ORDER BY candidate.created_at
+      LIMIT 1
+      FOR UPDATE SKIP LOCKED
+    )
+    RETURNING client.id
+  `;
+  return rows.length === 1;
 }
 
 /**
@@ -686,15 +755,11 @@ export async function attachExistingOwnerAuthorizationAtomic(input: {
 const DEFAULT_LAPSED_CONNECTOR_GRACE_HOURS = 336;
 /** Default for `EXOMEM_OAUTH_IDLE_CLIENT_GRACE_HOURS`: 24 hours. */
 const DEFAULT_IDLE_CLIENT_GRACE_HOURS = 24;
-/** Default for `EXOMEM_OAUTH_UNUSED_GENERIC_CLIENT_GRACE_HOURS`: 1 hour. */
-const DEFAULT_UNUSED_GENERIC_CLIENT_GRACE_HOURS = 1;
 
 // Each sweep retires at most this many clients per partition. It runs every minute, so it retires
-// 60,000 an hour. One network address registers at most 3,000 an hour (`oauthClientRegisterIp`), so the
-// sweep keeps pace with about 20 sustained network addresses. Above that the unused clients pile up by
-// (3,000 x N - 60,000) an hour, and the partition bound of 500,000 fills in about 17 hours at 30
-// network addresses and about 6 at 50. A holder of an IPv6 /48 has 65,536 /64 keys, so the bound is
-// the backstop, not the per-network-address limit.
+// 60,000 an hour. A registration into a full generic partition evicts the slot it needs
+// (`registerGenericMcpClient`), so this pace sets how long idle clients linger, not whether a
+// person can register.
 const RETIREMENTS_PER_PARTITION_PER_SWEEP = 1_000;
 
 export type OAuthClientRetirementGrace = {
@@ -705,16 +770,9 @@ export type OAuthClientRetirementGrace = {
   lapsedConnectorHours: number;
   /**
    * Hours a client must have held nothing before it retires: a generic client
-   * with no live authority and a grant's activity, or a CIMD connector that
-   * never held a grant.
+   * with no live authority, or a CIMD connector that never held a grant.
    */
   idleHours: number;
-  /**
-   * Hours a generic client that no grant ever named must have existed before it retires. A person
-   * who registers and starts connecting is mid-authorization well inside this hour: the liveness
-   * view also keeps any client with an unconsumed transaction.
-   */
-  unusedGenericHours: number;
 };
 
 function graceHours(env: EnvironmentSource, name: string, fallback: number): number {
@@ -739,23 +797,15 @@ function loadOAuthClientRetirementGrace(
       "EXOMEM_OAUTH_LAPSED_CONNECTOR_GRACE_HOURS",
       DEFAULT_LAPSED_CONNECTOR_GRACE_HOURS
     ),
-    // Keeps a registration that held a grant, whose person is reconnecting after
-    // a disconnect, for a day. Too short strands a returning generic app until it
-    // registers again; too long lets a registration flood keep its partition full
-    // that long. A registration that never held a grant has the unused grace below.
+    // Keeps a registration whose person is still connecting (consent pending,
+    // account being admitted, reconnecting after a disconnect) for a day. Too
+    // short strands a returning generic app until it registers again; too long
+    // keeps an abandoned registration's slot that long. A full partition does not
+    // wait for it: registration evicts the oldest unused client.
     idleHours: graceHours(
       env,
       "EXOMEM_OAUTH_IDLE_CLIENT_GRACE_HOURS",
       DEFAULT_IDLE_CLIENT_GRACE_HOURS
-    ),
-    // A registration that never became a grant is a flood's footprint or an abandoned install, and
-    // it holds a slot of the 500,000 bound. An hour is far beyond one authorization (a transaction
-    // lives minutes); a person who returns later registers again, as an MCP client does on
-    // `invalid_client`.
-    unusedGenericHours: graceHours(
-      env,
-      "EXOMEM_OAUTH_UNUSED_GENERIC_CLIENT_GRACE_HOURS",
-      DEFAULT_UNUSED_GENERIC_CLIENT_GRACE_HOURS
     ),
   };
 }
@@ -989,12 +1039,8 @@ export async function pruneExpiredOAuthState(
     `;
     // A generic client that holds no live authority and has held none within
     // the grace: registered before it, with no grant created, renewed or revoked
-    // since. A client that no grant ever named retires after the shorter unused
-    // grace: the grant test below keeps any client with grant activity for the
-    // idle grace from that activity, so only the registration age is left to read.
-    // Disabled in the same write. Registration never names an existing
+    // since. Disabled in the same write. Registration never names an existing
     // id, so nothing revives it.
-    const earliestRetirementHours = Math.min(grace.idleHours, grace.unusedGenericHours);
     const retiredGeneric = await tx`
       /* exomem:retire-idle-generic-clients */
       UPDATE exomem_oauth_clients AS client
@@ -1004,7 +1050,7 @@ export async function pruneExpiredOAuthState(
         FROM exomem_oauth_clients AS candidate
         WHERE candidate.admission_mode = 'generic'
           AND candidate.retired_at IS NULL
-          AND candidate.created_at <= now() - make_interval(hours => ${earliestRetirementHours})
+          AND candidate.created_at <= now() - make_interval(hours => ${grace.idleHours})
           AND NOT EXISTS (
             SELECT 1 FROM exomem_oauth_grants AS oauth_grant
             WHERE oauth_grant.client_id = candidate.id

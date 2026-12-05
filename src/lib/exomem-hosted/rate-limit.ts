@@ -114,10 +114,10 @@ export const EXOMEM_RATE_LIMITS = {
   // install, but an assistant whose callback is server-side may register from its own servers for
   // each user, so one network address may be shared by all of them. 500 per 10 minutes is 3,000 an
   // hour and 72,000 a day per network address, seven times the load target (10,000 tenants)
-  // arriving in one day. The sweep retires 60,000 unused clients an hour, so above about 20 sustained
-  // network addresses the backlog grows by (3,000 x N - 60,000) an hour: 30 addresses fill the
-  // generic bound (migration 0107, 500,000) in about 17 hours and 50 in about 6. An IPv6 /48 holds
-  // 65,536 /64 keys, so this limit alone does not stop a determined flood; the partition bound does.
+  // arriving in one day. The limit bounds one address's write rate, not the partition: an IPv6 /48
+  // holds 65,536 /64 keys, so many addresses can still fill the generic bound (migration 0107,
+  // 500,000). A registration into a full partition takes the slot of the oldest client that no
+  // grant ever named, so that fill costs a person no registration.
   oauthClientRegisterIp: {
     scope: "exomem:oauth-client-register:ip",
     limit: 500,
