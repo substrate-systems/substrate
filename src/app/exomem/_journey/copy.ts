@@ -426,7 +426,7 @@ export const unknownAppCopy = {
  */
 export const cannotStartCopy = {
   title: "That didn’t start",
-  lede: "The app’s request could not be used. Start again from the app.",
+  lede: "Start again from the app.",
 };
 
 /**
