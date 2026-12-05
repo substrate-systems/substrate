@@ -297,9 +297,6 @@ test("the emailed code finishes an app's sign-in in its own window while the lin
     await opened.goto(link);
     await expect.poll(() => new URL(opened.url()).hash).toBe("");
     await opened.getByRole("button", { name: CONTINUE_SIGN_IN }).click();
-    await expect(
-      opened.getByText("Go back to its window and type the code from the email.")
-    ).toBeVisible();
     // Opening the link elsewhere does not sign the app's window in.
     await expect(page.getByRole("heading", { name: sentCopy.title })).toBeVisible();
     expect((await page.context().cookies()).some((c) => c.name === "exomem_session")).toBe(false);

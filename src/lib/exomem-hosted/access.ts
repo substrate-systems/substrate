@@ -382,6 +382,9 @@ export type SignInCodeDependencies = Pick<
 /** Where a refused sign-in code stopped. A fixed set for the content-free log; the answer never names it. */
 export type SignInCodeRefusalStage = "budget" | "no_live_link" | "mismatch" | "link_gone";
 
+/** Every stage the code route logs: the redeem stages plus the two it refuses before redeeming. */
+export type SignInCodeRouteRefusalStage = SignInCodeRefusalStage | "no_challenge" | "bad_format";
+
 /**
  * Signs a browser in with the six-digit code from its own sign-in email, in place of opening the
  * link. The code and the link are one credential: the same row is consumed through

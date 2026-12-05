@@ -33,11 +33,6 @@ function linkLimit(expiresAt: Date, now: Date, until: string): string {
   return left ? `${until} (${left})` : until;
 }
 
-/** "123456" as "123 456", the way a person reads out and types a code. */
-function spacedSignInCode(code: string): string {
-  const half = Math.ceil(code.length / 2);
-  return `${code.slice(0, half)} ${code.slice(half)}`;
-}
 
 /**
  * Email 01: a sign-in code and link for the owner of an Exomem. The code comes first: a person in
@@ -63,7 +58,7 @@ export function renderExomemMagicLinkEmail(input: {
       ? `Your code and link work once, for ${left}.`
       : "Your code and link work once.",
     band: "arrive",
-    headline: `Your sign-in code is ${spacedSignInCode(input.signInCode)}`,
+    headline: `Your sign-in code is ${input.signInCode}`,
     body: [
       "Type it in the window where you started signing in, or open the link below. Never share this code.",
       "The link opens in any browser. We may ask you to confirm your email address.",

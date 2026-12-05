@@ -33,7 +33,7 @@ describe("Exomem emails", () => {
     assert.equal(rendered.htmlContent.includes(`?token=${token}`), false);
   });
 
-  it("shows the sign-in code first, spaced as a person types it, in the text and the HTML", () => {
+  it("shows the sign-in code first, unspaced so phones offer it as a one-time code, in the text and the HTML", () => {
     const accessUrl = "https://substratesystems.io/exomem/sign-in#token";
     const rendered = renderExomemMagicLinkEmail({
       accessUrl,
@@ -42,15 +42,14 @@ describe("Exomem emails", () => {
       now: NOW,
     });
     for (const part of [rendered.textContent, rendered.htmlContent]) {
-      assert.ok(part.includes("048 913"), "the code is spaced in the middle and keeps its zero");
+      assert.ok(part.includes("048913"), "the code keeps its leading zero");
       // The HTML header image also links to the address, so the action is its last occurrence.
       assert.ok(
-        part.indexOf("048 913") < part.lastIndexOf(accessUrl),
+        part.indexOf("048913") < part.lastIndexOf(accessUrl),
         "the code comes before the link"
       );
     }
     assert.ok(rendered.textContent.includes("Never share this code."));
-    assert.equal(rendered.htmlContent.includes("048913"), false, "only the spaced form is shown");
   });
 
   it("builds a light email on light throughout, with dark only in its dark-scheme block", () => {

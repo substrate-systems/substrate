@@ -1,6 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { normalizeSignInCode } from "@/lib/exomem/access-limits";
-import { padStartResponse, redeemSignInCode } from "@/lib/exomem-hosted/access";
+import {
+  padStartResponse,
+  redeemSignInCode,
+  type SignInCodeRouteRefusalStage,
+} from "@/lib/exomem-hosted/access";
 import { exomemErrors } from "@/lib/exomem-hosted/errors";
 import {
   accessErrorResponse,
@@ -77,7 +81,7 @@ async function answer(request: NextRequest, requestId: string): Promise<NextResp
     if (body.formNonce !== undefined && typeof body.formNonce !== "string") {
       throw exomemErrors.invalidRequest();
     }
-    const refuse = (stage: string): NextResponse => {
+    const refuse = (stage: SignInCodeRouteRefusalStage): NextResponse => {
       emitAccessEvent({
         event: "access.sign_in_code.refused",
         outcome: "denied",

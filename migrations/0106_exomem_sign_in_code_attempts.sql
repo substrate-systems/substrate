@@ -10,8 +10,7 @@
 SET LOCAL lock_timeout = '5s';
 
 ALTER TABLE exomem_access_tokens
-  ADD COLUMN code_attempts integer
-    CHECK (code_attempts IS NULL OR code_attempts >= 0);
+  ADD COLUMN code_attempts integer;
 
 CREATE INDEX exomem_access_tokens_live_challenge_idx
   ON exomem_access_tokens (browser_challenge_digest)

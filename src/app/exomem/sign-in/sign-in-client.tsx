@@ -25,7 +25,6 @@ const CONFIRM = {
   emailLede:
     "Continue only if you requested this sign-in link. Enter the email address you used to request it.",
   /** This page is the link's other-browser case: an app's own window cannot be finished from here. */
-  appHint: "Signing in to an app? Go back to its window and type the code from the email.",
   primary: "Continue sign-in",
 };
 
@@ -159,7 +158,7 @@ export default function SignInClient({
       >
         <StepHeading
           title={CONFIRM.title}
-          lede={emailRequired ? `${CONFIRM.emailLede} ${CONFIRM.appHint}` : CONFIRM.lede}
+          lede={emailRequired ? CONFIRM.emailLede : CONFIRM.lede}
         />
         {emailRequired ? (
           <form className={styles.form} onSubmit={submit} noValidate>

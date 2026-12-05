@@ -50,7 +50,8 @@ export const sentCopy = {
   spam: "Nothing after a minute? Look in spam.",
   openHere: "Open it in this browser and this tab moves on by itself.",
   /** Only the requesting browser can resume an app's consent, so the app journey says so. */
-  openHereForApp: (app: string) => `Open it in this browser to finish connecting ${app}.`,
+  openHereForApp: (app: string) =>
+    `Type the code here, or open the link in this browser, to finish connecting ${app}.`,
   resend: "Send again",
   resendIn: (wait: string) => `Send again ${wait}`,
   differentEmail: "Use a different email",
@@ -61,7 +62,7 @@ export const sentCopy = {
  * open the link, so the person types the email's code in the window that asked for it.
  */
 export const codeCopy = {
-  label: "If your email has a code, type it here.",
+  label: "Sign-in code",
   submit: "Continue",
   working: "Checking…",
   /** The field is not six digits: nothing is sent, so the answer can say what is wrong. */
