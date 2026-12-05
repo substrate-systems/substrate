@@ -109,17 +109,27 @@ describe("POST /api/exomem/oauth/register", () => {
     assert.equal(await response.text(), "");
   });
 
-  it("keeps the empty 404 for a malformed request and for a full partition", async () => {
+  it("keeps the empty 404 for a malformed request", async () => {
     const malformed = await register({ redirect_uris: "not a list" });
     assert.equal(malformed.status, 404);
     assert.equal(await malformed.text(), "");
     assert.equal(registerCalls, 0);
+  });
 
+  // The sweep frees slots once a minute, so an assistant that registers a client for each user
+  // retries after that wait instead of reading a 404 as a route that does not exist.
+  it("answers a full partition with 429 and a wait while the lane is enabled, and 404 while it is disabled", async () => {
     registered = null;
     const full = await register();
-    assert.equal(full.status, 404);
-    assert.equal(full.headers.get("retry-after"), null);
+    assert.equal(full.status, 429);
+    assert.equal(full.headers.get("retry-after"), "60");
     assert.equal(await full.text(), "");
+
+    laneEnabled = false;
+    const disabled = await register();
+    assert.equal(disabled.status, 404);
+    assert.equal(disabled.headers.get("retry-after"), null);
+    assert.equal(await disabled.text(), "");
   });
 
   // RFC 7591 section 3.2.1: the answer states the redirects the server registered, so a client that

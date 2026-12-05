@@ -18,13 +18,21 @@ export const dynamic = "force-dynamic";
 
 const MAX_REGISTRATION_BODY_BYTES = 16 * 1024;
 
-type RegisterRejectionStage = "rate_limit" | "request" | "registration" | "unhandled";
+type RegisterRejectionStage =
+  | "rate_limit"
+  | "request"
+  | "registration"
+  | "partition_full"
+  | "unhandled";
+
+// The sweep that frees slots in a full partition runs every minute, so a retry sooner finds nothing.
+const FULL_PARTITION_RETRY_AFTER_SECONDS = 60;
 
 /**
- * The one answer to every refusal but the network address's limit while the lane is enabled
- * (`rateLimited`): a disabled lane, a malformed or unsafe request, a full partition and a storage
- * failure all look like a route that does not exist. A difference between any two of them would
- * tell an anonymous caller whether the lane is enabled or how full it is.
+ * The one answer to every refusal but the two that say "busy" while the lane is enabled
+ * (`busy`): a disabled lane, a malformed or unsafe request and a storage failure all look like a
+ * route that does not exist. A difference between any two of them would tell an anonymous caller
+ * whether the lane is enabled.
  */
 function refused(stage: RegisterRejectionStage): NextResponse {
   // The stage is for the operator; no request value is logged.
@@ -33,24 +41,30 @@ function refused(stage: RegisterRejectionStage): NextResponse {
 }
 
 /**
- * The one refusal that says so: the network address's limit, while the lane is enabled. The
- * server's metadata already advertises this endpoint then, so the answer tells a caller nothing it
- * cannot read, and an assistant that registers a client for each user retries after the wait
- * instead of reading a 404 as a route that does not exist. A disabled lane stays a 404.
+ * The two refusals that say "busy": the network address's limit and a full generic partition,
+ * while the lane is enabled. The server's metadata already advertises this endpoint then, so the
+ * answer tells a caller nothing it cannot read, and an assistant that registers a client for each
+ * user retries after the wait instead of reading a 404 as a route that does not exist. A disabled
+ * lane stays a 404.
  */
-async function rateLimited(networkKey: string): Promise<NextResponse> {
-  const rule = EXOMEM_RATE_LIMITS.oauthClientRegisterIp;
+async function busy(stage: RegisterRejectionStage, waitSeconds: () => Promise<number>) {
   try {
-    if (!(await genericClientLaneEnabled())) return refused("rate_limit");
+    if (!(await genericClientLaneEnabled())) return refused(stage);
   } catch {
-    return refused("rate_limit");
+    return refused(stage);
   }
-  console.error({ event: "exomem_oauth_register_rejection", stage: "rate_limit" });
-  const wait = await exomemRateLimitResetSeconds(rule, networkKey).catch(() => rule.windowSeconds);
+  console.error({ event: "exomem_oauth_register_rejection", stage });
   return new NextResponse(null, {
     status: 429,
-    headers: { ...oauthNoStoreHeaders(), "retry-after": String(wait) },
+    headers: { ...oauthNoStoreHeaders(), "retry-after": String(await waitSeconds()) },
   });
+}
+
+function rateLimited(networkKey: string): Promise<NextResponse> {
+  const rule = EXOMEM_RATE_LIMITS.oauthClientRegisterIp;
+  return busy("rate_limit", () =>
+    exomemRateLimitResetSeconds(rule, networkKey).catch(() => rule.windowSeconds)
+  );
 }
 
 /** RFC 7591 dynamic client registration for generic MCP clients. */
@@ -69,7 +83,9 @@ export async function POST(request: Request): Promise<NextResponse> {
     const registration = validateGenericClientRegistration(body);
     if (!registration) return refused("request");
     const client = await registerGenericMcpClient(registration);
-    if (!client) return refused("registration");
+    // A null with the lane enabled is a full partition: a lane that is disabled never reaches here
+    // with a client, and a server-assigned identifier does not collide.
+    if (!client) return busy("partition_full", async () => FULL_PARTITION_RETRY_AFTER_SECONDS);
     // Only what this server honours for the client: no secret, the code flow,
     // and the redirects and name it stored.
     return NextResponse.json(

@@ -1,18 +1,19 @@
--- Eviction at a full generic client partition.
+-- Reclaiming the slots of generic clients that no one ever connected.
 --
--- A registration into a full generic partition retires the oldest generic client that no grant
--- ever named and that holds nothing live, and takes its slot. A flood then replaces only rows that
--- never carried a person's access, and a person registering an app is never refused for the fill.
+-- The generic client partition counts every dynamically registered client and every CIMD client
+-- that only the generic lane admitted. A flood of registrations can fill it with clients that no
+-- grant ever named. The OAuth sweep (pruneExpiredOAuthState) keeps a headroom of free slots in
+-- that partition by retiring the oldest such clients, so a flood replaces only rows that carried
+-- no one's access and a person registering an app finds a free slot.
 --
 -- first_granted_at records when a grant first named the client, set by the trigger below. It lets
--- one partial index list the unused clients in age order, so choosing the oldest unused client
--- reads the first index entry. Without it the choice has to walk past every client that did get a
--- grant, once per registration, while holding the lock that the sweep also takes. The eviction
--- still checks the grants table itself, so a client that this column wrongly lists as unused is
--- skipped, never retired.
+-- one partial index list the unused clients of the partition in age order, so choosing the oldest
+-- reads the first index entries. Without it the choice has to walk past every client that did get
+-- a grant. The sweep still checks the grants table and the live-authority view itself, so a
+-- client that this column wrongly lists as unused is skipped, never retired.
 --
--- A client whose grants were all deleted stays marked. That only keeps it out of eviction; the
--- sweep retires it as before.
+-- A client whose grants were all deleted stays marked. That only keeps it out of this retirement;
+-- the idle-client sweep retires it as before.
 SET LOCAL lock_timeout = '5s';
 
 ALTER TABLE exomem_oauth_clients
@@ -31,8 +32,6 @@ CREATE FUNCTION exomem_oauth_grant_marks_client() RETURNS trigger
 LANGUAGE plpgsql
 AS $$
 BEGIN
-  -- The row lock that this takes on a client that no grant has named yet is what an eviction's
-  -- SKIP LOCKED sees, so a client that is being granted is never retired under it.
   UPDATE exomem_oauth_clients
   SET first_granted_at = now()
   WHERE id = NEW.client_id AND first_granted_at IS NULL;
@@ -44,6 +43,10 @@ CREATE TRIGGER exomem_oauth_grants_mark_client
   AFTER INSERT ON exomem_oauth_grants
   FOR EACH ROW EXECUTE FUNCTION exomem_oauth_grant_marks_client();
 
+-- The partition is the one that exomem_oauth_client_partition_of defines (0093), so a CIMD client
+-- that the generic lane admitted is listed with the dynamically registered ones.
 CREATE INDEX exomem_oauth_clients_unused_generic_idx
   ON exomem_oauth_clients (created_at)
-  WHERE admission_mode = 'generic' AND retired_at IS NULL AND first_granted_at IS NULL;
+  WHERE retired_at IS NULL
+    AND first_granted_at IS NULL
+    AND exomem_oauth_client_partition_of(admission_mode, auto_registered, client_platform) = 'generic';

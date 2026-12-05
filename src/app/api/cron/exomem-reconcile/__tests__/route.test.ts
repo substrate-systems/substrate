@@ -80,7 +80,7 @@ before(() => {
       pruneExpiredOAuthState: async () => {
         oauthPruneCalls += 1;
         if (oauthPruneShouldFail) throw new Error("private oauth failure");
-        return { disabledCimd: 2, retired: { autoRegistered: 1, generic: 3 } };
+        return { disabledCimd: 2, retired: { autoRegistered: 1, generic: 3, unusedGeneric: 4 } };
       },
     },
   });
@@ -225,7 +225,12 @@ describe("GET /api/cron/exomem-reconcile", () => {
         selfServePruned: { waitlistEntries: 3, startLinks: 4 },
         restorePreviewsPruned: 1,
       },
-      oauth: { disabledCimd: 2, retiredAutoRegistered: 1, retiredGeneric: 3 },
+      oauth: {
+        disabledCimd: 2,
+        retiredAutoRegistered: 1,
+        retiredGeneric: 3,
+        retiredUnusedGeneric: 4,
+      },
       receiptContacts: {
         configured: true,
         attempted: 1,

@@ -15,6 +15,7 @@ import {
   createAuthorizationTransaction,
   findLiveRefreshTokenGrantId,
   findPendingOAuthAuthorization,
+  GENERIC_PARTITION_FREE_SLOTS,
   issueOAuthTokensFromCodeAtomic,
   oauthClientIsRegistered,
   pruneExpiredOAuthState,
@@ -1858,11 +1859,10 @@ describe("OAuth admission PostgreSQL integration", { skip: !databaseUrl, concurr
     clientName: "Local agent",
   };
 
-  it("refuses a further generic registration at its bound when every client is in use, while leaving operator and connector slots free", async () => {
+  it("refuses a further generic registration at its bound while leaving operator and connector slots free", async () => {
     // Registration is an anonymous write. A flood must exhaust only its own
     // partition -- never operator control or the ChatGPT and Claude connectors --
-    // and the clients those partitions hold must not shrink it either. The
-    // fillers are marked as granted, so none is a client to evict.
+    // and the clients those partitions hold must not shrink it either.
     const filler = `generic-bound-${randomUUID()}`;
     const overflow = `generic-overflow-${randomUUID()}`;
     await setGenericLane(true);
@@ -1877,13 +1877,12 @@ describe("OAuth admission PostgreSQL integration", { skip: !databaseUrl, concurr
       const { generic } = await readOAuthClientHeadroom();
       await pool!.query(
         `INSERT INTO exomem_oauth_clients (
-           client_id, admission_mode, enabled, redirect_uris, redirect_uris_digest, client_name,
-           first_granted_at
+           client_id, admission_mode, enabled, redirect_uris, redirect_uris_digest, client_name
          )
          SELECT format('%s-%s', $1::text, step), 'generic', true,
                 '["http://127.0.0.1/callback"]'::jsonb,
                 digest(convert_to('["http://127.0.0.1/callback"]'::jsonb::text, 'utf8'), 'sha256'),
-                'Filler', now()
+                'Filler'
          FROM generate_series(1, $2::int) AS step`,
         [filler, generic.bound - generic.used - 1]
       );
@@ -1892,14 +1891,10 @@ describe("OAuth admission PostgreSQL integration", { skip: !databaseUrl, concurr
         newClientId: () => `${filler}-last`,
       });
       assert.ok(last, "the last generic slot must be usable while other clients exist");
-      await pool!.query(
-        "UPDATE exomem_oauth_clients SET first_granted_at = now() WHERE client_id = $1",
-        [`${filler}-last`]
-      );
       assert.equal(
         await registerGenericMcpClient(genericRegistration, { newClientId: () => overflow }),
         null,
-        "a full generic partition whose clients are all in use must refuse"
+        "a full generic partition must refuse"
       );
       assert.equal(
         (await pool!.query("SELECT 1 FROM exomem_oauth_clients WHERE client_id = $1", [overflow]))
@@ -1918,10 +1913,9 @@ describe("OAuth admission PostgreSQL integration", { skip: !databaseUrl, concurr
       assert.deepEqual(free.rows[0], { operator: true, connector: true });
     } finally {
       await setGenericLane(false);
-      await pool!.query(
-        "DELETE FROM exomem_oauth_clients WHERE client_id LIKE $1 OR client_id = $2",
-        [`${filler}%`, overflow]
-      );
+      await pool!.query("DELETE FROM exomem_oauth_clients WHERE client_id LIKE $1", [
+        `${filler}%`,
+      ]);
     }
   });
 
@@ -2672,41 +2666,67 @@ describe("OAuth admission PostgreSQL integration", { skip: !databaseUrl, concurr
     }
   });
 
-  // A flood fills the generic partition with registrations that no one ever connected. A full
-  // partition must not turn the next person away: it takes the slot of the oldest such client.
-  describe("a full generic partition", () => {
-    const longAgo = (rank: number) =>
-      `now() - interval '10 years' + make_interval(mins => ${rank})`;
+  // A flood fills the generic partition with registrations that no one ever connected. Registration
+  // never makes room: the once-a-minute sweep does, so a flood costs the cohort lock nothing.
+  describe("the sweep that keeps free slots in the generic partition", () => {
+    // Older than the one-hour floor and younger than the idle grace, so only this sweep step
+    // reaches the row.
+    const idleFor = (rank: number) => `now() - interval '2 hours' + make_interval(mins => ${rank})`;
+    const cohortLock = "SELECT pg_advisory_xact_lock(hashtext('exomem-hosted-alpha-cohort'))";
 
     async function age(clientId: string, rank: number): Promise<void> {
       await pool!.query(
-        `UPDATE exomem_oauth_clients SET created_at = ${longAgo(rank)} WHERE client_id = $1`,
+        `UPDATE exomem_oauth_clients
+         SET created_at = ${idleFor(rank)}, updated_at = ${idleFor(rank)}
+         WHERE client_id = $1`,
         [clientId]
       );
     }
 
-    async function fillPartition(): Promise<void> {
+    /** Leave `free` slots in the generic partition. */
+    async function leaveFree(free: number): Promise<void> {
       await pool!.query(
         `UPDATE exomem_oauth_client_partition_bounds
-         SET bound = (SELECT used FROM exomem_oauth_client_partitions() WHERE client_partition = 'generic')
-         WHERE client_partition = 'generic'`
+         SET bound = (SELECT used FROM exomem_oauth_client_partitions() WHERE client_partition = 'generic') + $1
+         WHERE client_partition = 'generic'`,
+        [free]
       );
     }
 
-    async function unusedElsewhere(mine: string[]): Promise<number> {
+    async function restoreBound(bound: number): Promise<void> {
+      await pool!.query(
+        "UPDATE exomem_oauth_client_partition_bounds SET bound = $1 WHERE client_partition = 'generic'",
+        [bound]
+      );
+    }
+
+    async function internalId(clientId: string): Promise<string> {
+      return (
+        await pool!.query<{ id: string }>(
+          "SELECT id FROM exomem_oauth_clients WHERE client_id = $1",
+          [clientId]
+        )
+      ).rows[0]!.id;
+    }
+
+    /** Unretired generic-partition clients without a grant that the sweep could take. */
+    async function evictableElsewhere(mine: string[]): Promise<number> {
       const { rows } = await pool!.query<{ count: string }>(
         `SELECT count(*) FROM exomem_oauth_clients AS client
-         WHERE client.admission_mode = 'generic' AND client.retired_at IS NULL
-           AND client.client_id <> ALL($1)
+         WHERE exomem_oauth_client_partition_of(
+                 client.admission_mode, client.auto_registered, client.client_platform
+               ) = 'generic'
+           AND client.retired_at IS NULL AND client.client_id <> ALL($1)
            AND NOT EXISTS (SELECT 1 FROM exomem_oauth_grants WHERE client_id = client.id)`,
         [mine]
       );
       return Number(rows[0]!.count);
     }
 
-    it("admits a registration by retiring the oldest unused client, and counts it in the bound", async () => {
+    it("retires the oldest unused clients first, only down to the free slots it keeps, and counts them", async () => {
       await setGenericLane(true);
       const registered: string[] = [];
+      const cimdId = `https://sweep-${randomUUID()}.example.test/oauth/client.json`;
       const { generic } = await readOAuthClientHeadroom();
       try {
         for (let index = 0; index < 3; index += 1) {
@@ -2714,66 +2734,78 @@ describe("OAuth admission PostgreSQL integration", { skip: !databaseUrl, concurr
           assert.ok(client);
           registered.push(client.clientId);
         }
-        const [oldest, middle, newest] = registered as [string, string, string];
-        await age(oldest, 1);
-        await age(middle, 2);
-        await age(newest, 3);
-        await fillPartition();
-        const full = await readOAuthClientHeadroom();
-        assert.equal(full.generic.free, 0);
+        // A client the lane admitted by its metadata document counts in the same partition.
+        const host = new URL(cimdId).host;
+        assert.ok(
+          await registerAdmittedCimdClient(cimdId, {
+            fetchCimd: async () => cimdMetadata(cimdId, [`https://${host}/callback`], "lane"),
+          })
+        );
+        registered.push(cimdId);
+        const [oldest, middle, newest] = registered as [string, string, string, string];
+        await age(cimdId, 1);
+        await age(oldest, 2);
+        await age(middle, 3);
+        await age(newest, 4);
+        assert.equal(
+          await evictableElsewhere(registered),
+          0,
+          "the fixture holds no other unused client"
+        );
 
-        const first = await registerGenericMcpClient(genericRegistration);
-        assert.ok(first, "a full partition admits a new registration");
-        registered.push(first.clientId);
-        assert.deepEqual(await clientStates([oldest, middle, newest]), {
+        // Two slots short of the headroom: the sweep frees exactly two, the oldest two.
+        await leaveFree(GENERIC_PARTITION_FREE_SLOTS - 2);
+        const before = (await readOAuthClientHeadroom()).generic;
+        const swept = await pruneExpiredOAuthState(retirementGrace);
+        assert.equal(swept.retired.unusedGeneric, 2);
+        assert.deepEqual(await clientStates(registered), {
+          [cimdId]: { enabled: false, retired: true },
           [oldest]: { enabled: false, retired: true },
           [middle]: { enabled: true, retired: false },
           [newest]: { enabled: true, retired: false },
         });
-        assert.deepEqual((await readOAuthClientHeadroom()).generic, full.generic);
+        const after = (await readOAuthClientHeadroom()).generic;
+        assert.equal(after.used, before.used - 2);
+        assert.equal(after.free, GENERIC_PARTITION_FREE_SLOTS);
         assert.equal(await oauthClientIsRegistered(oldest), false);
 
-        const second = await registerGenericMcpClient(genericRegistration);
-        assert.ok(second);
-        registered.push(second.clientId);
-        assert.equal((await clientStates([middle]))[middle]!.retired, true, "then the next oldest");
-        assert.deepEqual((await readOAuthClientHeadroom()).generic, full.generic);
+        // At the headroom it retires nothing more.
+        assert.equal((await pruneExpiredOAuthState(retirementGrace)).retired.unusedGeneric, 0);
+        assert.equal((await clientStates([middle]))[middle]!.retired, false);
       } finally {
-        await pool!.query(
-          "UPDATE exomem_oauth_client_partition_bounds SET bound = $1 WHERE client_partition = 'generic'",
-          [generic.bound]
-        );
+        await restoreBound(generic.bound);
         await setGenericLane(false);
         await removeClients(registered);
       }
     });
 
-    it("never retires a client that holds a grant or an authorization in progress, and refuses when only those are left", async () => {
+    it("never retires a client with a grant, a live authorization or less than the floor of idleness, and a full partition then refuses", async () => {
       await setGenericLane(true);
       const redirectUri = genericRegistration.redirectUris[0]!;
       const registered: string[] = [];
       const { generic } = await readOAuthClientHeadroom();
-      const internalId = async (clientId: string) =>
-        (
-          await pool!.query<{ id: string }>(
-            "SELECT id FROM exomem_oauth_clients WHERE client_id = $1",
-            [clientId]
-          )
-        ).rows[0]!.id;
       try {
-        for (let index = 0; index < 4; index += 1) {
+        for (let index = 0; index < 6; index += 1) {
           const client = await registerGenericMcpClient(genericRegistration);
           assert.ok(client);
           registered.push(client.clientId);
-          await age(client.clientId, index + 1);
         }
-        // The three oldest are in use, so the youngest of the four is the only one to take.
-        const [granted, disconnected, connecting, spare] = registered as [
-          string,
-          string,
-          string,
-          string,
-        ];
+        const [granted, disconnected, connecting, justRegistered, justTouched, spare] =
+          registered as [string, string, string, string, string, string];
+        for (const [rank, clientId] of [
+          granted,
+          disconnected,
+          connecting,
+          justTouched,
+          spare,
+        ].entries()) {
+          await age(clientId, rank + 1);
+        }
+        // Registered long ago and renewed or touched just now: the floor counts from the touch.
+        await pool!.query(
+          "UPDATE exomem_oauth_clients SET updated_at = now() WHERE client_id = $1",
+          [justTouched]
+        );
         await seedAuthorizationCode(await internalId(granted), 7101, false);
         const ended = await seedAuthorizationCode(await internalId(disconnected), 7102, false);
         await pool!.query(
@@ -2784,101 +2816,72 @@ describe("OAuth admission PostgreSQL integration", { skip: !databaseUrl, concurr
           ended.grantId,
         ]);
         assert.ok(await beginAuthorization(connecting, redirectUri));
-        const marked = await pool!.query<{ client_id: string; marked: boolean }>(
-          "SELECT client_id, first_granted_at IS NOT NULL AS marked FROM exomem_oauth_clients WHERE client_id = ANY($1)",
-          [registered]
-        );
-        assert.deepEqual(
-          Object.fromEntries(marked.rows.map((row) => [row.client_id, row.marked])),
-          { [granted]: true, [disconnected]: true, [connecting]: false, [spare]: false },
-          "a grant marks its client at once, and an authorization alone does not"
-        );
-        assert.equal(
-          await unusedElsewhere(registered),
-          0,
-          "the fixture holds no other unused client"
-        );
         // The marker only orders the index. A client whose marker was lost (a restore, a write
         // that skipped the trigger) is still protected by its grant row.
         await pool!.query(
           "UPDATE exomem_oauth_clients SET first_granted_at = NULL WHERE client_id = $1",
           [disconnected]
         );
-        await fillPartition();
+        assert.equal(
+          await evictableElsewhere(registered),
+          0,
+          "the fixture holds no other unused client"
+        );
 
-        const first = await registerGenericMcpClient(genericRegistration);
-        assert.ok(first);
-        registered.push(first.clientId);
-        const inUse = {
+        await leaveFree(0);
+        const swept = await pruneExpiredOAuthState(retirementGrace);
+        assert.equal(swept.retired.unusedGeneric, 1);
+        assert.deepEqual(await clientStates(registered), {
           [granted]: { enabled: true, retired: false },
           [disconnected]: { enabled: true, retired: false },
           [connecting]: { enabled: true, retired: false },
-        };
-        assert.deepEqual(await clientStates([granted, disconnected, connecting]), inUse);
-        assert.equal((await clientStates([spare]))[spare]!.retired, true, "the unused one went");
+          [justRegistered]: { enabled: true, retired: false },
+          [justTouched]: { enabled: true, retired: false },
+          [spare]: { enabled: false, retired: true },
+        });
 
-        // The client just admitted is itself unused, so it is the next to go until a grant names it.
-        await seedAuthorizationCode(await internalId(first.clientId), 7103, false);
-        assert.equal(
-          await registerGenericMcpClient(genericRegistration),
-          null,
-          "a partition whose every client is in use refuses"
-        );
-        assert.deepEqual(await clientStates([granted, disconnected, connecting]), inUse);
-        assert.equal((await clientStates([first.clientId]))[first.clientId]!.retired, false);
+        // One slot is free again, then none: with only protected clients left it stays full.
+        const taken = await registerGenericMcpClient(genericRegistration);
+        assert.ok(taken);
+        registered.push(taken.clientId);
+        assert.equal((await pruneExpiredOAuthState(retirementGrace)).retired.unusedGeneric, 0);
+        assert.equal(await registerGenericMcpClient(genericRegistration), null);
         assert.equal((await readOAuthClientHeadroom()).generic.free, 0);
       } finally {
-        await pool!.query(
-          "UPDATE exomem_oauth_client_partition_bounds SET bound = $1 WHERE client_partition = 'generic'",
-          [generic.bound]
-        );
+        await restoreBound(generic.bound);
         await setGenericLane(false);
         await removeClients(registered);
       }
     });
 
-    it("passes over a client whose row another transaction holds, instead of waiting for it", async () => {
+    // A flood must not stall refreshes, code exchanges and authorizations, which share the cohort
+    // lock: Postgres queues every later shared taker behind a waiting exclusive one.
+    it("registers, and refuses at a full partition, without waiting for the cohort lock", async () => {
       await setGenericLane(true);
       const registered: string[] = [];
       const { generic } = await readOAuthClientHeadroom();
-      const other = await pool!.connect();
+      const holder = await pool!.connect();
       try {
-        for (let index = 0; index < 2; index += 1) {
-          const client = await registerGenericMcpClient(genericRegistration);
-          assert.ok(client);
-          registered.push(client.clientId);
-          await age(client.clientId, index + 1);
-        }
-        const [beingGranted, idle] = registered as [string, string];
-        await fillPartition();
-        // What the first grant's insert does to the client row, held open.
-        await other.query("BEGIN");
-        await other.query(
-          "UPDATE exomem_oauth_clients SET first_granted_at = now() WHERE client_id = $1",
-          [beingGranted]
-        );
-        const timeout = new Promise<"waited">((resolve) =>
-          setTimeout(() => resolve("waited"), 4_000)
-        );
-        const outcome = await Promise.race([
-          registerGenericMcpClient(genericRegistration),
-          timeout,
-        ]);
-        assert.ok(outcome !== "waited", "registration waited for the held row");
-        assert.ok(outcome);
-        registered.push(outcome.clientId);
-        const states = await clientStates([beingGranted, idle]);
-        assert.deepEqual(states, {
-          [beingGranted]: { enabled: true, retired: false },
-          [idle]: { enabled: false, retired: true },
-        });
+        await holder.query("BEGIN");
+        await holder.query(cohortLock);
+        const within = <T>(work: Promise<T>) =>
+          Promise.race([
+            work,
+            new Promise<"waited">((resolve) => setTimeout(() => resolve("waited"), 4_000)),
+          ]);
+
+        const admitted = await within(registerGenericMcpClient(genericRegistration));
+        assert.ok(admitted !== "waited", "registration waited for the exclusive cohort lock");
+        assert.ok(admitted);
+        registered.push(admitted.clientId);
+
+        await leaveFree(0);
+        const refused = await within(registerGenericMcpClient(genericRegistration));
+        assert.equal(refused, null, "a full partition refuses at once");
       } finally {
-        await other.query("ROLLBACK").catch(() => undefined);
-        other.release();
-        await pool!.query(
-          "UPDATE exomem_oauth_client_partition_bounds SET bound = $1 WHERE client_partition = 'generic'",
-          [generic.bound]
-        );
+        await holder.query("ROLLBACK").catch(() => undefined);
+        holder.release();
+        await restoreBound(generic.bound);
         await setGenericLane(false);
         await removeClients(registered);
       }
@@ -2889,59 +2892,22 @@ describe("OAuth admission PostgreSQL integration", { skip: !databaseUrl, concurr
       const registered: string[] = [];
       const { generic } = await readOAuthClientHeadroom();
       try {
-        for (let index = 0; index < 6; index += 1) {
-          const client = await registerGenericMcpClient(genericRegistration);
-          assert.ok(client);
-          registered.push(client.clientId);
-          await age(client.clientId, index + 1);
-        }
-        await fillPartition();
-        const full = (await readOAuthClientHeadroom()).generic;
-
+        await leaveFree(5);
         const burst = await Promise.all(
           Array.from({ length: 24 }, () => registerGenericMcpClient(genericRegistration))
         );
-        for (const client of burst) {
-          assert.ok(client, "every registration of the burst finds or makes a slot");
-          registered.push(client.clientId);
-        }
-        assert.deepEqual((await readOAuthClientHeadroom()).generic, full);
-        const { rows } = await pool!.query<{ live: string; retired: string }>(
-          `SELECT count(*) FILTER (WHERE retired_at IS NULL) AS live,
-                  count(*) FILTER (WHERE retired_at IS NOT NULL) AS retired
-           FROM exomem_oauth_clients WHERE client_id = ANY($1)`,
-          [registered]
-        );
-        assert.equal(
-          Number(rows[0]!.live),
-          6,
-          "the six slots held by this fixture stay six, never more"
-        );
-        assert.equal(
-          Number(rows[0]!.retired),
-          24,
-          "each admitted registration retired exactly one"
-        );
+        const admitted = burst.filter((client) => client !== null);
+        registered.push(...admitted.map((client) => client.clientId));
+        assert.equal(admitted.length, 5, "exactly the free slots are admitted, never more");
+        assert.equal((await readOAuthClientHeadroom()).generic.free, 0);
 
         await setGenericLane(false);
+        await restoreBound(generic.bound);
+        const before = (await readOAuthClientHeadroom()).generic.used;
         assert.equal(await registerGenericMcpClient(genericRegistration), null);
-        assert.equal(
-          Number(
-            (
-              await pool!.query(
-                "SELECT count(*) FROM exomem_oauth_clients WHERE client_id = ANY($1) AND retired_at IS NULL",
-                [registered]
-              )
-            ).rows[0]!.count
-          ),
-          6,
-          "a disabled lane retires nothing"
-        );
+        assert.equal((await readOAuthClientHeadroom()).generic.used, before);
       } finally {
-        await pool!.query(
-          "UPDATE exomem_oauth_client_partition_bounds SET bound = $1 WHERE client_partition = 'generic'",
-          [generic.bound]
-        );
+        await restoreBound(generic.bound);
         await setGenericLane(false);
         await removeClients(registered);
       }
