@@ -464,18 +464,18 @@ endpoint's `400` or `401`. Every value lives in
 `src/lib/exomem-hosted/rate-limit.ts` with its arithmetic for the load target of
 10,000 tenants.
 
-| Rule                            | Counts                                                                             | Limit                              |
-| ------------------------------- | ---------------------------------------------------------------------------------- | ---------------------------------- |
-| `oauthAuthorizeIp`              | every `/authorize` request of one network address                                  | 60 in 10 minutes                   |
-| `oauthClientRegisterIp`         | every dynamic registration of one network address                                  | 500 in 10 minutes                  |
-| `oauthClientRegisterIpv6Prefix` | every dynamic registration of one IPv6 /48, while fewer than 15,000 slots are free | 5,000 in 10 minutes                |
-| `oauthTokenIp`                  | every token request, before the form is read                                       | 6,000 a minute per network address |
-| `oauthTokenFamily`              | live refresh tokens presented for one token family                                 | 200 in 10 minutes                  |
-| `oauthRevokeIp`                 | every revocation request, before the body is read                                  | 6,000 a minute per network address |
-| `mcpIdentity` (gateway)         | every call of one tenant and client                                                | 300 a minute                       |
-| `signInCodeFailureAccount`      | wrong codes for one owner's account                                                | 20 a day                           |
-| `signInCodeFailureEmail`        | wrong codes for one new person's email address                                     | 20 a day                           |
-| `signInCodeFailureNetwork`      | wrong sign-in codes from one network address                                       | 50 an hour                         |
+| Rule                            | Counts                                             | Limit                              |
+| ------------------------------- | -------------------------------------------------- | ---------------------------------- |
+| `oauthAuthorizeIp`              | every `/authorize` request of one network address  | 60 in 10 minutes                   |
+| `oauthClientRegisterIp`         | every dynamic registration of one network address  | 500 in 10 minutes                  |
+| `oauthClientRegisterIpv6Prefix` | every dynamic registration of one IPv6 /48         | 5,000 in 10 minutes                |
+| `oauthTokenIp`                  | every token request, before the form is read       | 6,000 a minute per network address |
+| `oauthTokenFamily`              | live refresh tokens presented for one token family | 200 in 10 minutes                  |
+| `oauthRevokeIp`                 | every revocation request, before the body is read  | 6,000 a minute per network address |
+| `mcpIdentity` (gateway)         | every call of one tenant and client                | 300 a minute                       |
+| `signInCodeFailureAccount`      | wrong codes for one owner's account                | 20 a day                           |
+| `signInCodeFailureEmail`        | wrong codes for one new person's email address     | 20 a day                           |
+| `signInCodeFailureNetwork`      | wrong sign-in codes from one network address       | 50 an hour                         |
 
 No authorize or token limit keys on a client ID: it is public, so such a limit
 would let anyone lock every user of an assistant out. One limit does key on a
@@ -524,14 +524,14 @@ Registration has these bounds:
   hour and 72,000 a day, seven times the load target's 10,000 tenants arriving
   in one day. A web assistant may register from its own servers for each user,
   so one network address may be shared by all of them. An IPv6 address is also
-  limited by its /48, 5,000 in 10 minutes, taken after the /64's and only while
-  the generic partition has fewer than 15,000 free slots: a /48 holds 65,536
-  /64 keys, so under the /64 key alone one holder could register 32.8 million
-  in 10 minutes. The /48 key cuts that about 6,500-fold, to 500 a minute
-  (30,000 an hour). Unrelated customers share a /48, so a neighbour can spend
-  the key's budget: it is off while the partition has room, and under pressure
-  a neighbour can still make an assistant on the same /48 wait. The sweep keeps free slots in the partition (below);
-  the bound is the backstop.
+  limited by its /48, 5,000 in 10 minutes, taken after the /64's: a /48 holds
+  65,536 /64 keys, so under the /64 key alone one holder could register 32.8
+  million in 10 minutes. The /48 key cuts that about 6,500-fold, to 500 a
+  minute (30,000 an hour). The key always applies. Unrelated customers can
+  share a /48, so a neighbour that spends its budget delays that /48's
+  registrations for up to the 10-minute window; the cost stays inside the /48.
+  The sweep keeps free slots in the partition (below); the bound is the
+  backstop.
 - The generic partition's bound of unretired clients, 500,000 at launch,
   counted apart from operator and allowlisted-CIMD clients. Lane-admitted CIMD
   clients -- auto-registered rows with no platform -- count in the generic
@@ -563,14 +563,11 @@ Registration has these bounds:
   meets the unknown-app page at `/authorize`, which tells the person to remove
   the connection from the app and add it again; a lane-admitted CIMD client
   registers again by itself at its next authorization.
-- One IPv4 address or IPv6 /64 registers at most 50 a minute. While the
-  partition has fewer than 15,000 free slots one IPv6 /48 registers at most 500
-  a minute however many /64s it uses, so one /48 holder cannot outrun the sweep.
-  While the partition has room only the /64 keys bound a /48 holder, who can
-  drain the free slots above the 15,000, then use up the 15,000 in about 30
-  minutes and hold the partition full until its first clients pass the hour.
-  The sweep restores up to 15,000 free slots each minute, and people share what
-  a flood leaves before the next sweep: a flood of 14,500 a minute leaves about 500. A holder of many /48s can fill it too: about 17
+- One IPv4 address or IPv6 /64 registers at most 50 a minute, and one IPv6 /48
+  at most 500 a minute however many /64s it uses, so one /48 holder can neither
+  fill the partition nor outrun the sweep. The sweep restores up to 15,000 free
+  slots each minute, and people share what a flood leaves before the next sweep:
+  a flood of 14,500 a minute leaves about 500. A holder of many /48s can fill it: about 17
   /48 networks at their 30,000 an hour (or about 167 IPv4 addresses at their
   3,000) fill an empty partition inside the first hour, and more than 30 /48
   networks (or more than 300 IPv4 addresses) register more than the 15,000 a
