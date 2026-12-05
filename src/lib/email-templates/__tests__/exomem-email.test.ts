@@ -24,6 +24,7 @@ describe("Exomem emails", () => {
     const accessUrl = `https://substratesystems.io/exomem/sign-in#${token}`;
     const rendered = renderExomemMagicLinkEmail({
       accessUrl,
+      signInCode: "482913",
       expiresAt: new Date(NOW.getTime() + 15 * 60_000),
       now: NOW,
     });
@@ -32,12 +33,33 @@ describe("Exomem emails", () => {
     assert.equal(rendered.htmlContent.includes(`?token=${token}`), false);
   });
 
+  it("shows the sign-in code first, spaced as a person types it, in the text and the HTML", () => {
+    const accessUrl = "https://substratesystems.io/exomem/sign-in#token";
+    const rendered = renderExomemMagicLinkEmail({
+      accessUrl,
+      signInCode: "048913",
+      expiresAt: new Date(NOW.getTime() + 15 * 60_000),
+      now: NOW,
+    });
+    for (const part of [rendered.textContent, rendered.htmlContent]) {
+      assert.ok(part.includes("048 913"), "the code is spaced in the middle and keeps its zero");
+      // The HTML header image also links to the address, so the action is its last occurrence.
+      assert.ok(
+        part.indexOf("048 913") < part.lastIndexOf(accessUrl),
+        "the code comes before the link"
+      );
+    }
+    assert.ok(rendered.textContent.includes("Never share this code."));
+    assert.equal(rendered.htmlContent.includes("048913"), false, "only the spaced form is shown");
+  });
+
   it("builds a light email on light throughout, with dark only in its dark-scheme block", () => {
     // Gmail on the web reads the inline styles and shows the first image only. A light
     // base must put every light value there, and the dark values only in the block.
     const { dark, light } = exomemTokens();
     const html = renderExomemMagicLinkEmail({
       accessUrl: "https://substratesystems.io/exomem/sign-in#token",
+      signInCode: "482913",
       expiresAt: new Date(NOW.getTime() + 15 * 60_000),
       now: NOW,
       scheme: "light",
@@ -239,6 +261,7 @@ describe("explicit account email theme", () => {
     it(`keeps an explicit ${themeChoice} email in that scheme without a device override`, () => {
       const email = renderExomemMagicLinkEmail({
         accessUrl: "https://example.test/sign-in",
+        signInCode: "482913",
         expiresAt: new Date(Date.now() + 60_000),
         scheme: themeChoice === "light" ? "dark" : "light",
         themeChoice,

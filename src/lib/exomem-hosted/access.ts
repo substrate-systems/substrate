@@ -2,9 +2,15 @@ import { type ExomemThemeChoice } from "@/lib/exomem/theme";
 import { randomBytes as nodeRandomBytes } from "node:crypto";
 import { after } from "next/server";
 import type { ExomemEmailScheme } from "@/lib/email-templates/exomem-email";
-import { OWNER_SIGN_IN_TTL_MS, type StartLimit } from "@/lib/exomem/access-limits";
 import {
+  OWNER_SIGN_IN_TTL_MS,
+  SIGN_IN_CODE_MAX_ATTEMPTS,
+  type StartLimit,
+} from "@/lib/exomem/access-limits";
+import {
+  countSignInCodeAttempt,
   createMagicAccessToken,
+  findSignInCodeAccount,
   redeemMagicAccessTokenAtomic,
   type CreateMagicAccessTokenInput,
   type RedeemMagicAccessTokenInput,
@@ -13,7 +19,12 @@ import {
 import { dispatchQueuedEmailsSoon } from "./email-outbox";
 import { exomemErrors } from "./errors";
 import { buildOperationalEvent, emitOperationalEvent } from "./observability";
-import { EXOMEM_RATE_LIMITS, normalizedEmailRateLimitKey, takeExomemRateLimit } from "./rate-limit";
+import {
+  EXOMEM_RATE_LIMITS,
+  exomemRateLimitHasRoom,
+  normalizedEmailRateLimitKey,
+  takeExomemRateLimit,
+} from "./rate-limit";
 import {
   selfServeAdmissionMode,
   startSelfServeAtomic,
@@ -22,8 +33,10 @@ import {
 } from "./self-serve-admission";
 import { mintSessionMaterial, type SessionMaterial } from "./sessions";
 import {
+  constantTimeSecretEqual,
   encryptSecret,
   generateExternalToken,
+  signInCodeForTokenDigest,
   tokenDigest,
   type RandomBytesSource,
   type SecretEnvelope,
@@ -71,7 +84,8 @@ export type AccessDependencies = {
   afterResponse: (work: () => Promise<void>) => Promise<void>;
 };
 
-async function padStartResponse(startedAtMs: number): Promise<void> {
+/** Waits out the rest of the start response floor. The sign-in code route pads its answers to the same floor. */
+export async function padStartResponse(startedAtMs: number): Promise<void> {
   const elapsedMs = performance.now() - startedAtMs;
   const remainingMs = START_RESPONSE_FLOOR_MS - elapsedMs;
   if (remainingMs > 0) {
@@ -349,4 +363,75 @@ export async function redeemMagicLink(
       ? exomemErrors.emailConfirmationRequired()
       : exomemErrors.accessTokenInvalid();
   return { ...row, ...session };
+}
+
+/** What the sign-in code needs beyond the link's own redeem path. */
+export type SignInCodeDependencies = Pick<
+  AccessDependencies,
+  "now" | "randomBytes" | "redeemMagicAccessTokenAtomic" | "takeRateLimit"
+> & {
+  /** Whether a failures-only limit would admit one more, without taking a unit. */
+  rateLimitHasRoom: (
+    rule: (typeof EXOMEM_RATE_LIMITS)[keyof typeof EXOMEM_RATE_LIMITS],
+    value: string
+  ) => Promise<boolean>;
+  findSignInCodeAccount: typeof findSignInCodeAccount;
+  countSignInCodeAttempt: typeof countSignInCodeAttempt;
+};
+
+/** Where a refused sign-in code stopped. A fixed set for the content-free log; the answer never names it. */
+export type SignInCodeRefusalStage = "budget" | "no_live_link" | "mismatch" | "link_gone";
+
+/**
+ * Signs a browser in with the six-digit code from its own sign-in email, in place of opening the
+ * link. The code and the link are one credential: the same row is consumed through
+ * `redeemMagicAccessTokenAtomic`, so each refuses once the other has been used. Only the browser
+ * that holds the link's challenge can use the code.
+ *
+ * The account's failure budget is read first, then the try is counted against the link in one
+ * statement, and only then is the code compared. A miss takes one unit from the budget. A budget
+ * that is spent refuses the code and never the link. `code` is already normalised to six digits.
+ */
+export async function redeemSignInCode(
+  input: { code: string; browserChallenge: string },
+  dependencies?: Partial<SignInCodeDependencies>
+): Promise<
+  | { ok: true; session: RedeemedMagicAccess & SessionMaterial }
+  | { ok: false; stage: SignInCodeRefusalStage }
+> {
+  const deps: SignInCodeDependencies = {
+    ...defaults(),
+    rateLimitHasRoom: exomemRateLimitHasRoom,
+    findSignInCodeAccount,
+    countSignInCodeAttempt,
+    ...dependencies,
+  };
+  const browserChallengeDigest = tokenDigest(input.browserChallenge);
+  if (!browserChallengeDigest) return { ok: false, stage: "no_live_link" };
+  const rule = EXOMEM_RATE_LIMITS.signInCodeFailureAccount;
+  const account = await deps.findSignInCodeAccount(browserChallengeDigest);
+  if (!account) return { ok: false, stage: "no_live_link" };
+  if (!(await deps.rateLimitHasRoom(rule, account.tenantId))) return { ok: false, stage: "budget" };
+  const counted = await deps.countSignInCodeAttempt({
+    browserChallengeDigest,
+    tenantId: account.tenantId,
+    maxAttempts: SIGN_IN_CODE_MAX_ATTEMPTS,
+  });
+  if (!counted) return { ok: false, stage: "no_live_link" };
+  if (!constantTimeSecretEqual(signInCodeForTokenDigest(counted.tokenDigest), input.code)) {
+    await deps.takeRateLimit(rule, counted.tenantId);
+    return { ok: false, stage: "mismatch" };
+  }
+  const session = mintSessionMaterial({ now: deps.now(), randomBytes: deps.randomBytes });
+  const row = await deps.redeemMagicAccessTokenAtomic({
+    tokenDigest: counted.tokenDigest,
+    browserChallengeDigest,
+    expectedEmailNormalized: null,
+    sessionDigest: session.sessionDigest,
+    csrfDigest: session.csrfDigest,
+    sessionExpiresAt: session.expiresAt,
+  });
+  // The link was used, replaced or expired between the count and the redeem.
+  if (!row) return { ok: false, stage: "link_gone" };
+  return { ok: true, session: { ...row, ...session } };
 }

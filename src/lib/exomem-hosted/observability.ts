@@ -8,6 +8,8 @@ const EVENT_NAMES = new Set([
   "access.magic_link.redeemed",
   "access.magic_link.sent",
   "access.magic_link.delivery_failed",
+  "access.sign_in_code.redeemed",
+  "access.sign_in_code.refused",
   "access.email.accepted",
   "access.email.delivery_failed",
   "access.email.cancelled",
@@ -139,6 +141,8 @@ export type OperationalEvent = {
   emailKind?: string;
   /** Which start-request limit refused: `ip`, `browser` or `address`. */
   limit?: string;
+  /** Where a refused sign-in code stopped: a fixed stage name in code, never the code or an account. */
+  stage?: string;
   /** Provider send attempts made for the email, and milliseconds from due to provider acceptance. */
   attempts?: number;
   queueMs?: number;
@@ -240,6 +244,7 @@ export function buildOperationalEvent(
       ? { emailKind: optionalBoundedLabel(input.emailKind) }
       : {}),
     ...(optionalBoundedLabel(input.limit) ? { limit: optionalBoundedLabel(input.limit) } : {}),
+    ...(optionalBoundedLabel(input.stage) ? { stage: optionalBoundedLabel(input.stage) } : {}),
     ...(optionalCount(input.attempts) !== undefined
       ? { attempts: optionalCount(input.attempts) }
       : {}),

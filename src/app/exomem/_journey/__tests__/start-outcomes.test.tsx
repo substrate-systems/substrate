@@ -3,7 +3,7 @@ import { after, before, it, mock } from "node:test";
 import { JSDOM } from "jsdom";
 import { act, createElement, type ReactNode } from "react";
 import { EXOMEM_SIGN_IN_EVENT_KEY } from "@/lib/exomem-hosted/hosted-browser";
-import { failureCopy, limitedCopy } from "../copy";
+import { codeCopy, failureCopy, limitedCopy } from "../copy";
 
 // The start flow runs for real against a stubbed /api/exomem/access/start. Stylesheets, the drawn
 // field, tiles, wordmark and theme control are stood in for, since this runner loads no CSS.
@@ -99,6 +99,7 @@ async function submitAddress(answer: { status: number; body: Record<string, unkn
   return {
     page: () => document.body.textContent ?? "",
     input: () => document.querySelector('input[name="email"]'),
+    codeInput: () => document.querySelector<HTMLInputElement>('input[name="code"]'),
     focused: () => document.activeElement,
     sessionChecks: () => sessionChecks,
     async close() {
@@ -130,6 +131,33 @@ for (const limit of ["browser", "ip"] as const) {
       assert.ok(start.page().includes(limitedCopy.lede[limit]), start.page());
       assert.ok(start.page().includes(limitedCopy.wait("in about 1 minute")), start.page());
       assert.equal(start.page().includes("emailed"), false, start.page());
+    } finally {
+      await start.close();
+    }
+  });
+}
+
+// An app's own browser window cannot open the emailed link, so the person types the email's code
+// there. Both steps that wait for the email carry the field, and a phone fills it from the message.
+for (const [step, body] of [
+  ["sent", { success: true, status: "if_eligible_email_sent", retryAfterSeconds: 59 }],
+  [
+    "rate-limited",
+    {
+      success: true,
+      status: "if_eligible_email_sent",
+      retryAfterSeconds: 59,
+      limitedBy: "browser",
+      retryLimited: true,
+    },
+  ],
+] as const) {
+  it(`offers the emailed code on the ${step} step`, async () => {
+    const start = await submitAddress({ status: 202, body });
+    try {
+      assert.ok(start.page().includes(codeCopy.label), start.page());
+      assert.equal(start.codeInput()?.getAttribute("autocomplete"), "one-time-code");
+      assert.equal(start.codeInput()?.getAttribute("inputmode"), "numeric");
     } finally {
       await start.close();
     }

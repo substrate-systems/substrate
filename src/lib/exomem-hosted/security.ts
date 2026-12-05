@@ -2,10 +2,12 @@ import {
   createCipheriv,
   createDecipheriv,
   createHash,
+  createHmac,
   randomBytes as nodeRandomBytes,
   timingSafeEqual,
 } from "node:crypto";
 import { inspect } from "node:util";
+import { SIGN_IN_CODE_DIGITS } from "../exomem/access-limits";
 import { exomemErrors } from "./errors";
 import { SERVICE_CREDENTIAL_PREFIX } from "./service-credential-format";
 
@@ -47,6 +49,23 @@ export function tokenDigest(value: string): Buffer | null {
     return null;
   }
   return digestSecret(value);
+}
+
+/**
+ * The six-digit code that the owner's sign-in email carries next to the link, derived from the
+ * link's token digest and the control-plane key, so nothing is stored and no delivery field
+ * carries it. The sender digests the raw token; the code route reads the stored digest.
+ */
+export function signInCodeForTokenDigest(
+  digest: Buffer,
+  key: Buffer = controlPlaneKeyFromEnv()
+): string {
+  const mac = createHmac("sha256", key).update("sign-in-code\0", "utf8").update(digest).digest();
+  // The whole 256-bit MAC read as an unsigned big-endian integer, reduced one byte at a time.
+  const modulus = 10 ** SIGN_IN_CODE_DIGITS;
+  let value = 0;
+  for (const byte of mac) value = (value * 256 + byte) % modulus;
+  return value.toString().padStart(SIGN_IN_CODE_DIGITS, "0");
 }
 
 export function constantTimeSecretEqual(left: string, right: string): boolean {

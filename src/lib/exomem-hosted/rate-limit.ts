@@ -148,6 +148,15 @@ export const EXOMEM_RATE_LIMITS = {
     limit: 300,
     windowSeconds: 60,
   },
+  // Wrong sign-in codes, counted per account across every emailed link. A failure takes one unit
+  // (read before the try, taken after a miss), so a right code never fills it. The link itself
+  // is never limited by it. Twenty a day leaves a person room for typos and a guesser about
+  // twenty tries in a million per day.
+  signInCodeFailureAccount: {
+    scope: "exomem:sign-in-code-failure:account",
+    limit: 20,
+    windowSeconds: 24 * 60 * 60,
+  },
   deletionConfirmation: {
     scope: "exomem:deletion-confirmation",
     limit: 3,

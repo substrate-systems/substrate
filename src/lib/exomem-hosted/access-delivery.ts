@@ -21,7 +21,13 @@ import {
 import { normalizeProviderMessageId } from "./email-provider-events";
 import { buildOperationalEvent, emitOperationalEvent } from "./observability";
 import { EXOMEM_RATE_LIMIT_RETENTION_SECONDS } from "./rate-limit";
-import { decryptSecret, tokenDigest, type SecretEnvelope, type SensitiveSecret } from "./security";
+import {
+  decryptSecret,
+  signInCodeForTokenDigest,
+  tokenDigest,
+  type SecretEnvelope,
+  type SensitiveSecret,
+} from "./security";
 
 type SendEmail = typeof sendTransactionalEmail;
 
@@ -72,6 +78,7 @@ function parseDeliveryPayload(
   now: Date
 ): {
   token: string;
+  tokenDigest: Buffer;
   expiresAt: Date;
   timeZone: string | null;
   emailScheme: ExomemEmailScheme | null;
@@ -111,6 +118,7 @@ function parseDeliveryPayload(
     if (!Number.isFinite(expiresAt.getTime()) || expiresAt <= now) return null;
     return {
       token: value.token,
+      tokenDigest: digest,
       expiresAt,
       timeZone: normalizeTimeZone(value.timeZone),
       emailScheme: exomemEmailScheme(value.emailScheme),
@@ -191,6 +199,9 @@ async function deliverClaimedMagicLink(
 
   const rendered = renderExomemMagicLinkEmail({
     accessUrl: exomemPublicFragmentUrl(publicBaseUrl, "/exomem/sign-in", payload.token),
+    // Derived from the token's digest, which `parseDeliveryPayload` checked against the row's:
+    // the code route derives the same code from the stored digest, so the code is never stored.
+    signInCode: signInCodeForTokenDigest(payload.tokenDigest),
     expiresAt: payload.expiresAt,
     timeZone: record.recipientTimeZone ?? payload.timeZone,
     // The page that asked for the link decides: a scheme changes only how the email

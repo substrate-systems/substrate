@@ -11,6 +11,7 @@ import {
   breakCopy,
   chooseCopy,
   claimCopy,
+  codeCopy,
   consentCopy,
   handbackCopy,
   inviteCopy,
@@ -31,6 +32,7 @@ import {
   seedInvitation,
   seedOwner,
   seedSubscription,
+  signInCodeFor,
   signInLinkFor,
   startLinkFor,
   uniqueEmail,
@@ -269,6 +271,48 @@ test("a replaced app request cannot advance the original waiting tab", async ({
   expect(await response!.json()).toEqual({ authenticated: true, destination: null });
   await expect(page.getByRole("heading", { name: sentCopy.title })).toBeVisible();
   await replacement.close();
+});
+
+test("the emailed code finishes an app's sign-in in its own window while the link opens elsewhere", async ({
+  page,
+  browser,
+}) => {
+  const owner = await seedOwner("ready");
+  const client = await seedClient({
+    name: "Journey Code App",
+    redirectUri: "https://code-app.example.test/callback",
+    platform: null,
+  });
+  await page.goto(authorizeRequest(client).url);
+  await page.getByLabel(startCopy.emailLabel).fill(owner.email);
+  await page.getByRole("button", { name: startCopy.app(client.name).primary }).click();
+  await expect(page.getByRole("heading", { name: sentCopy.title })).toBeVisible();
+  const link = await signInLinkFor(owner.email);
+  const code = signInCodeFor(link);
+
+  // The emailed link opens in the person's default browser, not in the app's window.
+  const defaultBrowser = await browser.newContext({ baseURL: process.env.EXOMEM_E2E_BASE_URL });
+  try {
+    const opened = await defaultBrowser.newPage();
+    await opened.goto(link);
+    await expect.poll(() => new URL(opened.url()).hash).toBe("");
+    await opened.getByRole("button", { name: CONTINUE_SIGN_IN }).click();
+    await expect(
+      opened.getByText("Go back to its window and type the code from the email.")
+    ).toBeVisible();
+    // Opening the link elsewhere does not sign the app's window in.
+    await expect(page.getByRole("heading", { name: sentCopy.title })).toBeVisible();
+    expect((await page.context().cookies()).some((c) => c.name === "exomem_session")).toBe(false);
+  } finally {
+    await defaultBrowser.close();
+  }
+
+  // The code, typed in the app's own window with the spacing the email shows, continues its request.
+  await page.getByLabel(codeCopy.label).fill(`${code.slice(0, 3)} ${code.slice(3)}`);
+  await page.getByRole("button", { name: codeCopy.submit, exact: true }).click();
+  await expect(page.getByRole("heading", { name: consentCopy.title(client.name) })).toBeVisible();
+  await expect(page.getByRole("button", { name: consentCopy.connect, exact: true })).toBeVisible();
+  expect((await page.context().cookies()).some((c) => c.name === "exomem_session")).toBe(true);
 });
 
 test("a denied theme save stays visible and does not claim an account preference", async ({

@@ -57,6 +57,18 @@ export const sentCopy = {
 };
 
 /**
+ * The code field on the steps that wait for the emailed link. An app's own browser window cannot
+ * open the link, so the person types the email's code in the window that asked for it.
+ */
+export const codeCopy = {
+  label: "If your email has a code, type it here.",
+  submit: "Continue",
+  working: "Checking…",
+  /** The field is not six digits: nothing is sent, so the answer can say what is wrong. */
+  invalid: "Enter the six-digit code from the email.",
+};
+
+/**
  * A request that a limit refused sent nothing, and each line says so. No line says the
  * address was emailed: every limit counts requests, and a waiting or invited person gets at
  * most one email per window however often they ask.
