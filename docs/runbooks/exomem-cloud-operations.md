@@ -457,7 +457,8 @@ The levels and recent activity show again.
 
 An assistant's servers call from a few network addresses for all of its users,
 and one client ID serves all of them. No limit refuses a call whose credential is
-valid, except the token endpoint's coarse ceiling per network address, and a missing
+valid, except the coarse ceilings per network address of the token and revocation
+endpoints, and a missing
 or wrong credential always gets its own answer: the gateway's `401`, and the token
 endpoint's `400` or `401`. Every value lives in
 `src/lib/exomem-hosted/rate-limit.ts` with its arithmetic for the load target of
@@ -468,7 +469,7 @@ endpoint's `400` or `401`. Every value lives in
 | `oauthAuthorizeIp`         | every `/authorize` request of one network address      | 60 in 10 minutes                   |
 | `oauthClientRegisterIp`    | every dynamic registration of one network address      | 500 in 10 minutes                  |
 | `oauthTokenIp`             | every token request, before the form is read           | 6,000 a minute per network address |
-| `oauthTokenGrant`          | live refresh tokens presented for one grant            | 10 in 10 minutes                   |
+| `oauthTokenGrant`          | live refresh tokens presented for one grant            | 200 in 10 minutes                  |
 | `oauthRevokeIp`            | every revocation request, before the body is read      | 6,000 a minute per network address |
 | `mcpIdentity` (gateway)    | every call of one tenant and client                    | 300 a minute                       |
 | `signInCodeFailureAccount` | wrong codes for one owner's account                    | 20 a day                           |
@@ -521,38 +522,57 @@ Registration has these bounds:
   in one day. A web assistant may register from its own servers for each user,
   so one network address may be shared by all of them. An IPv6 /48 holds 65,536
   /64 keys, so many addresses can still fill the partition. The bound is the
-  backstop, not this limit, and a full partition replaces its oldest unused
-  client (below), so a fill refuses no person.
+  backstop, not this limit, and the sweep keeps free slots in the partition
+  (below).
 - The generic partition's bound of unretired clients, 500,000 at launch,
   counted apart from operator and allowlisted-CIMD clients. Lane-admitted CIMD
   clients -- auto-registered rows with no platform -- count in the generic
   partition, so a CIMD flood draws on the same bound as DCR. The sweep frees
   the slot of a client that has held nothing for its grace; see "Client slots
   and retirement". Read it with `SELECT * FROM exomem_oauth_client_partitions();`.
-- When the generic partition is full, a registration retires the oldest generic
-  client that no grant ever named and that holds nothing live (no grant that is
-  not revoked, no authorization in progress, no unexpired code or token) and
-  takes its slot, in the same transaction. A flood therefore replaces only rows
-  that never carried a person's access. A client that was granted, or is
-  connecting, is never replaced. The registration is refused with the `404`
-  only when no client can be replaced. Migration 0109 keeps the choice cheap: the
-  column `exomem_oauth_clients.first_granted_at` is set by a trigger when a grant
-  first names a client, and a partial index lists the unused generic clients in
-  age order. A replaced client's ID answers `invalid_client`.
+- Registration never makes room, and takes no cohort lock. The once-a-minute
+  sweep keeps 15,000 slots free in the generic partition: while fewer are free,
+  it retires up to 15,000 of the oldest clients of the whole partition (dynamic
+  registrations and lane-admitted CIMD clients) that no grant ever named and that
+  hold nothing live (no grant that is not revoked, no authorization in progress,
+  no unexpired code or token). It spares a client that was touched within the
+  last hour, so a person part-way through connecting keeps the slot. A flood
+  therefore replaces only rows that never carried a person's access. Migration
+  0109 keeps the choice cheap: the column `exomem_oauth_clients.first_granted_at`
+  is set by a trigger when a grant first names a client, and a partial index
+  lists the unused clients of the partition in age order. A retired client's ID
+  meets the unknown-app page at `/authorize`, which tells the person to remove
+  the connection from the app and add it again; a lane-admitted CIMD client
+  registers again by itself at its next authorization.
+- One network address registers at most 50 a minute, so a /56 (256 /64
+  networks) registers at most 12,800, which the 15,000 a run exceeds. A flood
+  that registers more than 15,000 a minute, or more than the partition's free
+  slots inside its first hour, outruns the sweep. Every registration then gets
+  `429` until the flood stops or its clients pass the hour, and no client in use
+  is retired. The `retiredUnusedGeneric` count in the reconcile response shows
+  the sweep's work, and the headroom read below shows the fill.
 - Redirects: https, loopback http, or a private-use URI scheme such as
   `cursor://anysphere.cursor-mcp/oauth/callback`, without credentials or a
-  fragment. A scheme that runs script or carries or reads inline, local or
-  browser-internal content is refused (`src/lib/exomem/oauth-redirect.ts` holds
-  the closed list). A registration that mixes an admissible redirect with one it
+  fragment. The URL must be hierarchical (`scheme:/`), and its scheme must be
+  longer than one letter and none of http, https, ws, wss, ftp, ftps, file, blob,
+  data, javascript, vbscript, about, view-source or filesystem
+  (`src/lib/exomem/oauth-redirect.ts` holds the closed list). A registration that mixes an admissible redirect with one it
   cannot use registers the admissible ones, and the `201` answer lists them. It
   is refused only when none is admissible. Another app on the same computer can
   claim a private-use scheme; PKCE S256 and the exact redirect match bound that.
+  A request that fails before consent for such a client ends on the page
+  `/exomem/authorize/cannot-start`, never on the scheme, because the redirect
+  would launch the program that owns it. The consent page and the Home app list
+  name a client with no name by its scheme and mark it as the app's own claim.
 - A registration that the network address's limit refused answers `429` with a
   `Retry-After` of the seconds left in the limit's window and an empty body, while
-  the lane is enabled. The metadata document advertises the endpoint then, so
-  this discloses nothing. Every other refusal answers `404` with an empty body,
-  whatever the cause, and so does that one while the lane is disabled. The log
-  event `exomem_oauth_register_rejection` names the stage, never a request value.
+  the lane is enabled. One that a full generic partition refused answers `429`
+  with a `Retry-After` of 60, the sweep's interval. The metadata document
+  advertises the endpoint then; the second answer does disclose that the partition
+  is full. Every other refusal answers `404` with an empty body, whatever the
+  cause, and so does either one while the lane is disabled. The log event
+  `exomem_oauth_register_rejection` names the stage (`rate_limit`,
+  `partition_full`, `request`, `registration`), never a request value.
 
 Deploy order: the web deploy applies the migration and the grants script; both
 predate the image that needs them. Migration 0062 adds the lane and its arm;
@@ -624,9 +644,11 @@ To stop one generic client, set `enabled = false` on its row. Registration never
 rewrites an existing row, so that client ID stays stopped. The app can still
 register again under a new client ID while the lane is enabled. Once the stopped
 client holds nothing for `EXOMEM_OAUTH_IDLE_CLIENT_GRACE_HOURS`, the sweep
-retires it, or a registration into a full partition replaces it when no grant
-ever named it. Then `/token` answers `invalid_client`, and SDK-based apps
-register again by themselves. To keep one person's apps out, revoke that person's access
+retires it. A client that no grant ever named also retires early, once it has been
+untouched for an hour, while the partition is short of free slots. Then `/token`
+answers `invalid_client` for a client that held a grant, and `/authorize` shows
+the unknown-app page for one that did not. SDK-based apps register again by
+themselves. To keep one person's apps out, revoke that person's access
 instead.
 
 ### Client slots and retirement
@@ -694,8 +716,10 @@ Each run does these things:
   `EXOMEM_OAUTH_IDLE_CLIENT_GRACE_HOURS`: the client registered before the
   grace began, and no grant of it was created, renewed or revoked since.
 - It retires at most 1,000 clients per partition, 60,000 an hour. One network
-  address registers at most 3,000 an hour. A full generic partition also frees
-  a slot when a registration replaces an unused client.
+  address registers at most 3,000 an hour.
+- While fewer than 15,000 slots are free in the generic partition, it retires the
+  oldest never-granted clients, up to 15,000, as "Generic MCP clients" says. This
+  step runs after the idle retirements, in the same transaction.
 - Once an hour per partition, it recounts the partition's unretired clients
   exactly and corrects `used`. The response's `partitionRecounts` gives the
   correction for each partition that was due. A non-zero correction logs

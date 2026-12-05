@@ -4,12 +4,14 @@
 - [x] 1.2 Raise the generic client partition bound to 500,000 (migration 0107)
 - [x] 1.3 Drop the gateway's per-address bucket, so a missing or wrong bearer gets its real 401, and prove the per-tenant identity limit still applies
 - [x] 1.4 Keep one coarse per-network-address ceiling at the token endpoint before the form, always answer a refused credential with its real 400 or 401, and limit refresh tokens per grant, counting only a live token of the presenting client
-- [x] 1.5 Admit a registration into a full generic partition by retiring the oldest unused client (migration 0109), and raise the sweep's cap to 1,000 per partition; prove a client that is connecting or was granted is never retired and concurrent registrations never exceed the bound
+- [x] 1.5 Keep 15,000 slots free in the generic partition from the sweep by retiring the oldest never-granted clients that were untouched for an hour (migration 0109), and raise the idle sweep's cap to 1,000 per partition; prove a client that is connecting, was granted or is young is never retired, registration takes no cohort lock, and concurrent registrations never exceed the bound
 - [x] 1.6 Update the runbook's limits list and settings
-- [x] 1.7 Answer a registration that the network address's limit refused with 429 and `Retry-After` while the lane is enabled, and the empty 404 otherwise
+- [x] 1.7 Answer a registration that the network address's limit or a full partition refused with 429 and `Retry-After` while the lane is enabled, and the empty 404 otherwise
 - [x] 1.9 Key the revocation limit by the /64 and size it as a coarse ceiling
 - [x] 1.10 Admit a private-use scheme redirect for a generic client, drop redirects that are not admissible, and answer with the registered list
 - [x] 1.11 Count an invitation that a code admits as redeemed, and delete `redeemCloudInvite`, which only tests called
+- [x] 1.12 Size the per-grant refresh limit above what 65 parallel chains present, and keep the arithmetic in `rate-limit.ts` with a guard against the reuse bound
+- [x] 1.13 End a pre-consent authorize error for a private-use redirect on an Evermatter page, and name a private-use client by its scheme in the consent page and the Home app list
 - [ ] 1.8 Build the gateway image and roll it through Helm (ships separately from the Vercel deploy)
 
 ## 2. A refused authorize request names its check
@@ -37,4 +39,4 @@
 
 ## 5. Closure
 
-- [ ] 5.1 After merge and release, sync the deltas into the canonical specs, fold the private-use scheme and the dropped entries into the canonical registration requirement, and archive with `openspec archive`
+- [ ] 5.1 After merge and release, archive the change with `openspec archive`; its MODIFIED deltas carry the registration, capacity and reclaim requirements
