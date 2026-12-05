@@ -168,8 +168,8 @@ export default function ExomemBenchmarksPage() {
           Evermatter itself is a source-available, MCP-native memory server over a Markdown vault you
           own — see <Link href="/exomem">the product page</Link>, or the honest comparisons
           with{" "}
-          <Link href="/blog/exomem-vs-mem0-letta-zep">mem0, Letta, Zep and Basic Memory</Link>{" "}
-          and <Link href="/blog/exomem-vs-claude-mem">claude-mem</Link>, which are written
+          <Link href="/blog/evermatter-vs-mem0-letta-zep">mem0, Letta, Zep and Basic Memory</Link>{" "}
+          and <Link href="/blog/evermatter-vs-claude-mem">claude-mem</Link>, which are written
           from published behaviour rather than from benchmark runs.
         </p>
       </ExomemPublicPage>

@@ -1,6 +1,6 @@
 ---
 title: "Evermatter vs mem0, Letta, Zep, cognee, and Basic Memory: an honest comparison of memory for AI agents"
-slug: exomem-vs-mem0-letta-zep
+slug: evermatter-vs-mem0-letta-zep
 description: "An honest comparison of memory for AI agents — Evermatter vs mem0, Letta, Zep, cognee, and Basic Memory — on hosting, data ownership, storage format, retrieval, MCP support, license, and price."
 published: 2026-07-04
 updated: 2026-11-25
@@ -102,7 +102,7 @@ Not with Evermatter's lean install. Keyword/BM25 search runs on SQLite FTS5, whi
 Self-hosting is free, with no account required: you run it on your own machine against your own vault. The code is public [on GitHub](https://github.com/substrate-systems/evermatter) under FSL-1.1-ALv2, which allows any use except offering a competing commercial product or service, and each release becomes Apache-2.0 two years after it is published. Releases before the licence change stay AGPL-3.0-or-later.
 
 **What about claude-mem?**
-It is the most popular memory tool for Claude Code, but it belongs in a different comparison: it captures and replays session activity rather than storing curated conclusions. I cover that difference in [Evermatter vs claude-mem](/blog/exomem-vs-claude-mem).
+It is the most popular memory tool for Claude Code, but it belongs in a different comparison: it captures and replays session activity rather than storing curated conclusions. I cover that difference in [Evermatter vs claude-mem](/blog/evermatter-vs-claude-mem).
 
 **Which agents and clients can use these?**
 Evermatter, Basic Memory, mem0, Zep (via Graphiti), and cognee all expose an MCP server, so any MCP-capable client — Claude Code, Claude Desktop, Codex, Cursor, or a custom agent — can use them. Letta is the exception: it's an agent runtime that _consumes_ MCP tools rather than a memory server you attach to an existing agent.
