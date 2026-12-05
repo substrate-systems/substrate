@@ -93,6 +93,19 @@ export type ExomemEmailSlots = {
   band: ExomemEmailBand;
   /** Slot 5: six words or fewer; names the state. */
   headline: string;
+  /**
+   * Slot 5b: a one-time code shown as its own field under the headline, as
+   * selectable text in its own cell so one tap or double-click takes only the code.
+   */
+  code?: { label: string; value: string } | null;
+  /**
+   * The email is dark unless the reader's mail client says it shows light: dark
+   * inline styles and images, which every client shows whole and which no
+   * client's own dark mode breaks, and the light scheme, images included, in the
+   * prefers-color-scheme block for the clients that read it (Apple Mail, iOS
+   * Mail, Outlook for Mac). Overrides `base` and `themeChoice`.
+   */
+  followReader?: boolean;
   /** Slot 6: one or two short paragraphs. */
   body: readonly string[];
   /**
@@ -184,6 +197,11 @@ const ROLES = {
   footer: { property: "color", dark: "--fg-footer", light: "--fg-footer" },
   buttonFill: { property: "background-color", dark: "--fg-primary", light: "--fg-primary" },
   buttonText: { property: "color", dark: "--bg-base", light: "--bg-base" },
+  // The fill's own colour as an edge: invisible in both schemes, and the outline an
+  // inverting client (Gmail's apps) keeps when it lightens the edge but not the fill.
+  buttonEdge: { property: "border-color", dark: "--fg-primary", light: "--fg-primary" },
+  field: { property: "background-color", dark: "--bg-elevated", light: "--bg-elevated" },
+  fieldBorder: { property: "border-color", dark: "--exo-border-card", light: "--exo-border-card" },
 } as const satisfies Record<string, { property: string; dark: TokenName; light: TokenName }>;
 
 type Role = keyof typeof ROLES;
@@ -259,7 +277,9 @@ function factRowsOf(slots: ExomemEmailSlots): readonly ExomemEmailFact[] {
 }
 
 function textPart(slots: ExomemEmailSlots): string {
-  const blocks: string[] = [slots.headline, ...slots.body];
+  const blocks: string[] = [slots.headline];
+  if (slots.code) blocks.push(`${slots.code.label}: ${slots.code.value}`);
+  blocks.push(...slots.body);
   const detail = slots.detail;
   if (detail?.kind === "note") blocks.push(`“${detail.text}”\n${detail.author}`);
   if (detail?.kind === "items") {
@@ -302,8 +322,12 @@ const PREHEADER_FILLER = "\u034f\u200c\u00a0".repeat(60);
  * load from the configured public base URL.
  */
 export function renderExomemEmail(slots: ExomemEmailSlots): RenderedExomemEmail {
-  const automatic = slots.themeChoice !== "light" && slots.themeChoice !== "dark";
-  const scheme = effectiveExomemTheme(slots.themeChoice ?? "auto", slots.base === "light");
+  const followReader = slots.followReader === true;
+  const automatic =
+    followReader || (slots.themeChoice !== "light" && slots.themeChoice !== "dark");
+  const scheme: ExomemEmailScheme = followReader
+    ? "dark"
+    : effectiveExomemTheme(slots.themeChoice ?? "auto", slots.base === "light");
   const other = otherScheme(scheme);
   const palette = exomemTokens();
   const assetBaseUrl = exomemPublicBaseUrlFromEnv();
@@ -342,11 +366,25 @@ export function renderExomemEmail(slots: ExomemEmailSlots): RenderedExomemEmail 
     ),
     "line-height: 0; font-size: 0;"
   );
-  row(
+  if (slots.headline) row(
     escapeHtml(slots.headline),
     `font-family: ${MONO}; font-weight: 500; font-size: 24px; letter-spacing: -0.02em; line-height: 1.25; ${headline.css}`,
     `${headline.cls} x-headline`
   );
+  if (slots.code) {
+    const field = p("field", "fieldBorder");
+    const value = p("primary");
+    // Letter spacing, not spaces, separates the digits, so a copy is the six digits alone.
+    // The left padding equals the spacing the last digit carries, so the code sits centred.
+    row(
+      `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="${field.cls}" style="table-layout: fixed; border: 1px solid; border-collapse: separate; border-radius: ${token(palette[scheme], "--r-card")}; ${field.css}">` +
+        `<tr><td align="center" style="padding: 16px 12px 18px 12px;">` +
+        `<div class="${quiet.cls}" style="font-family: ${MONO}; font-size: 13px; line-height: 18px; ${quiet.css}">${escapeHtml(slots.code.label)}</div>` +
+        `<div class="x-code ${value.cls}" style="padding: 6px 0 0 10px; font-family: ${MONO}; font-size: 36px; line-height: 44px; font-weight: 500; letter-spacing: 10px; -webkit-user-select: all; user-select: all; ${value.css}">${escapeHtml(slots.code.value)}</div>` +
+        `</td></tr></table>`,
+      "padding-bottom: 20px;"
+    );
+  }
   for (const paragraph of slots.body) {
     row(
       escapeHtml(paragraph),
@@ -416,7 +454,7 @@ export function renderExomemEmail(slots: ExomemEmailSlots): RenderedExomemEmail 
   }
 
   if (slots.action) {
-    const fill = p("buttonFill");
+    const fill = p("buttonFill", "buttonEdge");
     const label = p("buttonText");
     const link = p("primary");
     const radius = token(palette[scheme], "--r-ctl");
@@ -425,8 +463,8 @@ export function renderExomemEmail(slots: ExomemEmailSlots): RenderedExomemEmail 
       : "";
     row(
       `<table role="presentation" class="x-action" cellpadding="0" cellspacing="0" border="0"><tr>` +
-        `<td class="${fill.cls}" style="${fill.css} border-radius: ${radius}; mso-padding-alt: 13px 20px;">` +
-        `<a class="${label.cls}" href="${escapeHtml(slots.action.url)}" style="display: block; box-sizing: border-box; max-width: 100%; padding: 13px 20px; font-family: ${MONO}; font-size: 14px; line-height: 18px; font-weight: 500; text-decoration: none; overflow-wrap: anywhere; word-break: break-word; border-radius: ${radius}; ${label.css}">${escapeHtml(slots.action.label)}</a>` +
+        `<td class="${fill.cls}" align="center" style="border: 1px solid; ${fill.css} border-radius: ${radius}; mso-padding-alt: 13px 20px; text-align: center;">` +
+        `<a class="${label.cls}" href="${escapeHtml(slots.action.url)}" style="display: block; box-sizing: border-box; max-width: 100%; padding: 13px 20px; text-align: center; font-family: ${MONO}; font-size: 14px; line-height: 18px; font-weight: 500; text-decoration: none; overflow-wrap: anywhere; word-break: break-word; border-radius: ${radius}; ${label.css}">${escapeHtml(slots.action.label)}</a>` +
         `</td>${textLink}</tr></table>`,
       "padding-top: 6px;"
     );
@@ -468,17 +506,20 @@ export function renderExomemEmail(slots: ExomemEmailSlots): RenderedExomemEmail 
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="format-detection" content="telephone=no, date=no, address=no, email=no">
   <meta name="color-scheme" content="${schemes}">
   <meta name="supported-color-schemes" content="${schemes}">
   <title>${escapeHtml(slots.subject)}</title>
   <style>
   :root { color-scheme: ${schemes}; supported-color-schemes: ${schemes}; }
   body { margin: 0; padding: 0; }
+  a[x-apple-data-detectors] { color: inherit !important; text-decoration: none !important; }
   ${schemeBlock}
   @media (max-width: 480px) {
     .x-frame-pad { padding: 0 !important; }
     .x-card, .x-band { border-radius: 0 !important; }
     .x-pad { padding: 22px 22px 30px 22px !important; }
+    .x-code { font-size: 32px !important; letter-spacing: 8px !important; padding-left: 8px !important; }
     .x-headline { font-size: 22px !important; }
     .x-action { width: 100% !important; }
     .x-action td { display: block !important; }

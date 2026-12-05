@@ -45,26 +45,26 @@ export function renderExomemMagicLinkEmail(input: {
   expiresAt: Date;
   now?: Date;
   timeZone?: string | null;
-  scheme?: ExomemEmailScheme | null;
-  themeChoice?: ExomemThemeChoice | null;
 }): RenderedExomemAccessEmail {
   const now = input.now ?? new Date();
   const left = emailDuration(now, input.expiresAt);
   return renderExomemEmail({
-    base: input.scheme ?? null,
-    themeChoice: input.themeChoice,
-    subject: "Sign in to Evermatter",
+    // The reader's mail client decides the scheme, not the page that asked for the email.
+    base: null,
+    followReader: true,
+    // The code leads the subject, so a notification shows it and the clients' own code detection finds it.
+    subject: `${input.signInCode} is your Evermatter code`,
     preheader: left
-      ? `Your code and link work once, for ${left}.`
-      : "Your code and link work once.",
+      ? `Sign in to Evermatter. The code and link work once, for ${left}.`
+      : "Sign in to Evermatter. The code and link work once.",
     band: "arrive",
-    headline: `Your sign-in code is ${input.signInCode}`,
+    headline: "Sign in to Evermatter",
+    code: { label: "Your sign-in code", value: input.signInCode },
     body: [
       "Type it in the window where you started signing in, or open the link below. Never share this code.",
-      "The link opens in any browser. We may ask you to confirm your email address.",
     ],
     action: { label: "Sign in to Evermatter", url: input.accessUrl },
-    smallPrint: `The code and the link work once, until ${linkLimit(input.expiresAt, now, emailClock(input.expiresAt, input.timeZone))}. If you didn’t ask for this, ignore it: nothing happens.`,
+    smallPrint: `The code and the link work once, until ${linkLimit(input.expiresAt, now, emailClock(input.expiresAt, input.timeZone))}. The link opens in any browser and may ask you to confirm your email. If you didn’t ask for this, ignore it.`,
   });
 }
 
