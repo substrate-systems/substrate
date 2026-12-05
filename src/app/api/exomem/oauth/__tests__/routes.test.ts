@@ -238,7 +238,7 @@ before(() => {
         return { grantId: "grant-1", tenantId: "tenant-1" };
       },
       oauthClientIsRegistered: async () => true,
-      findLiveRefreshTokenGrantId: async () => "grant-1",
+      findLiveRefreshTokenFamilyId: async () => "family-1",
       refreshCimdMetadataState: async () => "not_eligible",
       registerAdmittedCimdClient: async () => null,
       issueOAuthTokensFromCodeAtomic: async (input: {
@@ -346,7 +346,7 @@ before(() => {
       EXOMEM_RATE_LIMITS: {
         oauthAuthorizeIp: { scope: "test-authorize-ip" },
         oauthTokenIp: { windowSeconds: 60 },
-        oauthTokenGrant: { windowSeconds: 600 },
+        oauthTokenFamily: { windowSeconds: 600 },
         oauthRevokeIp: { scope: "test-revoke-ip", windowSeconds: 60 },
       },
       clientAddressKey: () => callerAddress,
@@ -985,7 +985,7 @@ describe("Exomem OAuth routes", () => {
   // consent answer travels to that scheme the way an http answer travels to its host, but an error
   // before consent does not: redirecting there launches whatever program on the person's computer
   // registered the scheme, with `state` in its address and no page of ours between, and anyone can
-  // register a client with such a redirect (RFC 9700 section 4.11.1).
+  // register a client with such a redirect (RFC 9700 section 4.11.2).
   describe("private-use scheme redirect_uri", () => {
     const APP_REDIRECT = "cursor://anysphere.cursor-mcp/oauth/callback";
 

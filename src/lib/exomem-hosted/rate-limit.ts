@@ -114,13 +114,26 @@ export const EXOMEM_RATE_LIMITS = {
   // install, but an assistant whose callback is server-side may register from its own servers for
   // each user, so one network address may be shared by all of them. 500 per 10 minutes is 3,000 an
   // hour and 72,000 a day per network address, seven times the load target (10,000 tenants)
-  // arriving in one day. The limit bounds one address's write rate, not the partition: an IPv6 /48
-  // holds 65,536 /64 keys, so many addresses can still fill the generic bound (migration 0107,
-  // 500,000). A registration into a full partition takes the slot of the oldest client that no
-  // grant ever named, so that fill costs a person no registration.
+  // arriving in one day. This key is the address, or the /64 of an IPv6 address; the coarser key
+  // below bounds a holder of many /64s. Neither key bounds the partition against a flood from many
+  // networks: the sweep that keeps free slots in it does (`GENERIC_PARTITION_FREE_SLOTS`).
   oauthClientRegisterIp: {
     scope: "exomem:oauth-client-register:ip",
     limit: 500,
+    windowSeconds: 10 * 60,
+  },
+  // The same registration, keyed by the /48 of an IPv6 address, taken after the /64 key (never for
+  // IPv4). A /48 holds 65,536 /64s, so under the /64 key alone one holder of a /48 could register
+  // 32.8 million in 10 minutes (65,536 x 500) and fill the generic partition by itself. 5,000 in
+  // 10 minutes is 30,000 an hour and 720,000 a day, ten /64 keys at their full rate; it cuts a /48
+  // holder's rate about 6,500-fold (not the 2^16 that the count of /64s suggests, because the
+  // /64 key already allows 500 each), and is still 72 times the load target in one day, so an
+  // assistant that registers for every user from one /48 does not meet it. One /48 can no longer
+  // fill the partition (500,000, migration 0107) or outrun the sweep; it takes about 17 /48s
+  // registering at once to fill it inside an hour, as it takes about 167 IPv4 addresses.
+  oauthClientRegisterIpv6Prefix: {
+    scope: "exomem:oauth-client-register:ipv6-48",
+    limit: 5_000,
     windowSeconds: 10 * 60,
   },
   // The one limit on a network address at the token endpoint: a coarse ceiling on every call, taken
@@ -137,17 +150,20 @@ export const EXOMEM_RATE_LIMITS = {
     limit: 6_000,
     windowSeconds: 60,
   },
-  // Live refresh tokens presented again and again under one grant: a client stuck in a retry loop,
-  // or a replay, each presentation writing a token row. It is keyed on the grant that a real
-  // credential names, taken only after the credential lookup found one, so a made-up credential
-  // costs no row here. One credential shared by parallel sessions is the largest honest burst: the
-  // reuse rule admits up to 64 children of one spent token (`MAX_SPENT_TOKEN_REPLACEMENTS`), each
-  // an independent chain, and every chain refreshes on the same hour. 65 chains (the 64 and the
-  // original) x 2 presentations of a still-live token (a refresh, and a retry after a lost reply
-  // that overlaps it) = 130 in one window, so 200 leaves 70 spare. A loop still stops: at most 200
-  // token rows per grant in 10 minutes. A person alone refreshes once an hour.
-  oauthTokenGrant: {
-    scope: "exomem:oauth-token:grant",
+  // Live refresh tokens presented again and again under one token family: a client stuck in a
+  // retry loop, or a replay, each presentation writing a token row. It is keyed on the family that
+  // a real credential names, taken only after the credential lookup found one, so a made-up
+  // credential costs no row here. The family, not its grant, is the unit: a grant is unique per
+  // user, client and resource, so one client ID used on several devices puts one family per device
+  // on one grant, and a limit on the grant would make the devices share one bucket. One credential
+  // shared by parallel sessions is the largest honest burst inside a family: the reuse rule admits
+  // up to 64 children of one spent token (`MAX_SPENT_TOKEN_REPLACEMENTS`), each an independent
+  // chain, and every chain refreshes on the same hour. 65 chains (the 64 and the original) x 2
+  // presentations of a still-live token (a refresh, and a retry after a lost reply that overlaps
+  // it) = 130 per family in one window, so 200 leaves 70 spare. A loop still stops: at most 200
+  // token rows per family in 10 minutes. A person alone refreshes once an hour.
+  oauthTokenFamily: {
+    scope: "exomem:oauth-token:family",
     limit: 200,
     windowSeconds: 10 * 60,
   },

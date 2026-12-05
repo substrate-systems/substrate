@@ -1,7 +1,11 @@
 import { NextResponse } from "next/server";
 import { readBoundedJsonRequest } from "@/lib/exomem-hosted/http";
 import { validateGenericClientRegistration } from "@/lib/exomem-hosted/oauth-client-admission";
-import { clientNetworkKey, oauthNoStoreHeaders } from "@/lib/exomem-hosted/oauth-http";
+import {
+  clientNetworkKey,
+  clientNetworkPrefixKey,
+  oauthNoStoreHeaders,
+} from "@/lib/exomem-hosted/oauth-http";
 import {
   genericClientLaneEnabled,
   registerGenericMcpClient,
@@ -11,6 +15,7 @@ import {
   EXOMEM_RATE_LIMITS,
   exomemRateLimitResetSeconds,
   takeExomemRateLimit,
+  type ExomemRateLimitRule,
 } from "@/lib/exomem-hosted/rate-limit";
 
 export const runtime = "nodejs";
@@ -60,8 +65,7 @@ async function busy(stage: RegisterRejectionStage, waitSeconds: () => Promise<nu
   });
 }
 
-function rateLimited(networkKey: string): Promise<NextResponse> {
-  const rule = EXOMEM_RATE_LIMITS.oauthClientRegisterIp;
+function rateLimited(rule: ExomemRateLimitRule, networkKey: string): Promise<NextResponse> {
   return busy("rate_limit", () =>
     exomemRateLimitResetSeconds(rule, networkKey).catch(() => rule.windowSeconds)
   );
@@ -70,9 +74,19 @@ function rateLimited(networkKey: string): Promise<NextResponse> {
 /** RFC 7591 dynamic client registration for generic MCP clients. */
 export async function POST(request: Request): Promise<NextResponse> {
   try {
-    const networkKey = clientNetworkKey(clientAddressKey(request) ?? "unavailable");
+    const address = clientAddressKey(request) ?? "unavailable";
+    const networkKey = clientNetworkKey(address);
     if (!(await takeExomemRateLimit(EXOMEM_RATE_LIMITS.oauthClientRegisterIp, networkKey))) {
-      return await rateLimited(networkKey);
+      return await rateLimited(EXOMEM_RATE_LIMITS.oauthClientRegisterIp, networkKey);
+    }
+    // The /48 comes second so that a request the /64 refuses never spends from it: one noisy /64
+    // then cannot use up the /48 for its neighbours.
+    const prefixKey = clientNetworkPrefixKey(address);
+    if (
+      prefixKey !== null &&
+      !(await takeExomemRateLimit(EXOMEM_RATE_LIMITS.oauthClientRegisterIpv6Prefix, prefixKey))
+    ) {
+      return await rateLimited(EXOMEM_RATE_LIMITS.oauthClientRegisterIpv6Prefix, prefixKey);
     }
     let body: unknown;
     try {

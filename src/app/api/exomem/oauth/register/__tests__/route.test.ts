@@ -2,8 +2,12 @@ import assert from "node:assert/strict";
 import { after, before, beforeEach, describe, it, mock } from "node:test";
 
 const RULE = { scope: "test-register", limit: 500, windowSeconds: 600 };
+const PREFIX_RULE = { scope: "test-register-48", limit: 5000, windowSeconds: 600 };
 
 let withinLimit = true;
+let prefixWithinLimit = true;
+let callerAddress = "198.51.100.7";
+let takes: Array<{ scope: string; key: string }> = [];
 let laneEnabled = true;
 let resetSeconds: number | Error = 337;
 let registered: {
@@ -18,13 +22,19 @@ let lastRegistration: { redirectUris: string[] } | null = null;
 before(() => {
   mock.module("@/lib/exomem-hosted/rate-limit", {
     namedExports: {
-      takeExomemRateLimit: async () => withinLimit,
-      exomemRateLimitResetSeconds: async () => {
-        if (resetSeconds instanceof Error) throw resetSeconds;
-        return resetSeconds;
+      takeExomemRateLimit: async (rule: { scope: string }, key: string) => {
+        takes.push({ scope: rule.scope, key });
+        return rule.scope === PREFIX_RULE.scope ? prefixWithinLimit : withinLimit;
       },
-      clientAddressKey: () => "198.51.100.7",
-      EXOMEM_RATE_LIMITS: { oauthClientRegisterIp: RULE },
+      exomemRateLimitResetSeconds: async (rule: { scope: string }) => {
+        if (resetSeconds instanceof Error) throw resetSeconds;
+        return rule.scope === PREFIX_RULE.scope ? 411 : resetSeconds;
+      },
+      clientAddressKey: () => callerAddress,
+      EXOMEM_RATE_LIMITS: {
+        oauthClientRegisterIp: RULE,
+        oauthClientRegisterIpv6Prefix: PREFIX_RULE,
+      },
     },
   });
   mock.module("@/lib/exomem-hosted/oauth-store", {
@@ -44,6 +54,9 @@ after(() => mock.reset());
 
 beforeEach(() => {
   withinLimit = true;
+  prefixWithinLimit = true;
+  callerAddress = "198.51.100.7";
+  takes = [];
   laneEnabled = true;
   resetSeconds = 337;
   registerCalls = 0;
@@ -89,6 +102,33 @@ describe("POST /api/exomem/oauth/register", () => {
     assert.equal(response.headers.get("retry-after"), "337");
     assert.equal(await response.text(), "");
     assert.equal(registerCalls, 0, "a limited request registers nothing");
+  });
+
+  // One holder of a /48 owns 65,536 /64 keys, so the /64 key alone does not bound what it writes.
+  it("limits an IPv6 caller by its /48 as well, and answers with the /48's own wait", async () => {
+    callerAddress = "2001:db8:1:2::9";
+    prefixWithinLimit = false;
+    const response = await register();
+    assert.equal(response.status, 429);
+    assert.equal(response.headers.get("retry-after"), "411");
+    assert.deepEqual(takes, [
+      { scope: RULE.scope, key: "2001:db8:1:2::/64" },
+      { scope: PREFIX_RULE.scope, key: "2001:db8:1::/48" },
+    ]);
+    assert.equal(registerCalls, 0, "a caller over its /48 registers nothing");
+  });
+
+  it("spends from the /48 only for a request that its /64 admitted, and never for IPv4", async () => {
+    callerAddress = "2001:db8:1:2::9";
+    withinLimit = false;
+    assert.equal((await register()).status, 429);
+    assert.deepEqual(takes, [{ scope: RULE.scope, key: "2001:db8:1:2::/64" }]);
+
+    takes = [];
+    withinLimit = true;
+    callerAddress = "198.51.100.7";
+    assert.equal((await register()).status, 201);
+    assert.deepEqual(takes, [{ scope: RULE.scope, key: "198.51.100.7" }]);
   });
 
   it("falls back to the whole window when the wait cannot be read", async () => {

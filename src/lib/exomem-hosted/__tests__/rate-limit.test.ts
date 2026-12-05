@@ -64,9 +64,9 @@ test("marketplace reviewer authentication uses independent pre-KDF IP and userna
   );
 });
 
-test("the per-grant refresh limit admits every chain that parallel sessions on one credential start", () => {
+test("the per-family refresh limit admits every chain that parallel sessions on one credential start", () => {
   // The reuse rule admits up to 64 children of one spent token, each an independent chain that
   // refreshes on the same hour; the original chain refreshes as well.
   const chains = MAX_SPENT_TOKEN_REPLACEMENTS + 1;
-  assert.ok(EXOMEM_RATE_LIMITS.oauthTokenGrant.limit >= 2 * chains);
+  assert.ok(EXOMEM_RATE_LIMITS.oauthTokenFamily.limit >= 2 * chains);
 });

@@ -17,7 +17,7 @@ import {
   oauthNoStoreHeaders,
 } from "@/lib/exomem-hosted/oauth-http";
 import {
-  findLiveRefreshTokenGrantId,
+  findLiveRefreshTokenFamilyId,
   issueOAuthTokensFromCodeAtomic,
   oauthClientIsRegistered,
   refreshCimdMetadataState,
@@ -259,7 +259,7 @@ function tokenResponse(input: {
  * 401, never a 429 for the network address's other refusals: `invalid_client` tells an MCP client
  * to register again, and a stranger who shared an assistant's network address could otherwise
  * keep that answer from every user of the assistant. What bounds a guess is the credential's
- * 256-bit space, and a refresh token's own limit is per grant.
+ * 256-bit space, and a refresh token's own limit is per family.
  */
 export async function POST(request: Request): Promise<NextResponse> {
   // A limiter error lets the call on.
@@ -360,16 +360,16 @@ async function exchange(request: Request): Promise<NextResponse> {
       const refreshDigest = tokenDigest(form.refresh_token);
       if (!refreshDigest) return invalidGrant("refresh_shape");
       // One live refresh token presented again and again writes a token row each time, so the
-      // grant it names is metered before the rotation, but only for a live token that this client
-      // holds: a spent or foreign token that a thief replays cannot spend the grant's limit. A
+      // family it names is metered before the rotation, but only for a live token that this client
+      // holds: a spent or foreign token that a thief replays cannot spend the family's limit. A
       // spent token inside the reuse interval is bounded by its own child cap instead. A code needs
       // no limit: its first presentation spends it.
-      const grantId = await findLiveRefreshTokenGrantId(refreshDigest, form.client_id);
+      const familyId = await findLiveRefreshTokenFamilyId(refreshDigest, form.client_id);
       if (
-        grantId !== null &&
-        !(await takeExomemRateLimit(EXOMEM_RATE_LIMITS.oauthTokenGrant, grantId))
+        familyId !== null &&
+        !(await takeExomemRateLimit(EXOMEM_RATE_LIMITS.oauthTokenFamily, familyId))
       )
-        return rateLimited(EXOMEM_RATE_LIMITS.oauthTokenGrant);
+        return rateLimited(EXOMEM_RATE_LIMITS.oauthTokenFamily);
       const material = mintOpaqueTokenMaterial({ refreshAllowed: true });
       const rotate = () =>
         rotateOAuthRefreshTokenAtomic({

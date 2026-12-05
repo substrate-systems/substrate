@@ -13,11 +13,13 @@ import { __setExomemSqlForTests, __setExomemTransactionForTests, type ExomemSql 
 import {
   attachExistingOwnerAuthorizationAtomic,
   createAuthorizationTransaction,
-  findLiveRefreshTokenGrantId,
+  findLiveRefreshTokenFamilyId,
   findPendingOAuthAuthorization,
   GENERIC_PARTITION_FREE_SLOTS,
   issueOAuthTokensFromCodeAtomic,
   oauthClientIsRegistered,
+  retireUnusedGenericClients,
+  selectUnusedGenericClientCandidates,
   pruneExpiredOAuthState,
   refreshCimdMetadataState,
   registerAdmittedCimdClient,
@@ -989,8 +991,10 @@ describe("OAuth admission PostgreSQL integration", { skip: !databaseUrl, concurr
   });
 
   // A leaked refresh token that the client already spent, or one presented under another client ID,
-  // must not name the grant to the per-grant limit, or a thief could spend it for the real person.
-  it("names a grant only for a live refresh token that the presenting client holds", async () => {
+  // must not name its family to the refresh limit, or a thief could spend it for the real person.
+  // The family is the unit, not the grant: one client ID used on two devices puts two families on
+  // one grant.
+  it("names a token family only for a live refresh token that the presenting client holds", async () => {
     const internal = await seedClient();
     const fixture = await seedAuthorizationCode(internal, 270, true);
     const issued = await issueOAuthTokensFromCodeAtomic({
@@ -1004,32 +1008,56 @@ describe("OAuth admission PostgreSQL integration", { skip: !databaseUrl, concurr
       accessExpiresAt: new Date(Date.now() + 60_000),
     });
     assert.ok(issued);
-    assert.equal(await findLiveRefreshTokenGrantId(digest(271), clientId), fixture.grantId);
+    assert.equal(await findLiveRefreshTokenFamilyId(digest(271), clientId), issued!.familyId);
     assert.equal(
-      await findLiveRefreshTokenGrantId(digest(271), "https://other.example.test/c"),
+      await findLiveRefreshTokenFamilyId(digest(271), "https://other.example.test/c"),
       null
     );
-    assert.equal(await findLiveRefreshTokenGrantId(digest(999), clientId), null);
+    assert.equal(await findLiveRefreshTokenFamilyId(digest(999), clientId), null);
+
+    // A second device's code exchange on the same grant starts a second family.
+    await pool!.query(
+      `INSERT INTO exomem_oauth_authorization_codes (
+         code_digest, grant_id, client_id, redirect_uri, resource, pkce_challenge, refresh_allowed, expires_at
+       ) VALUES ($1, $2, $3, 'https://client.example.test/callback', $4, 'challenge', true, now() + interval '1 hour')`,
+      [digest(273), fixture.grantId, internal, resource]
+    );
+    const secondDevice = await issueOAuthTokensFromCodeAtomic({
+      codeDigest: digest(273),
+      clientId,
+      redirectUri: "https://client.example.test/callback",
+      resource,
+      pkceChallenge: "challenge",
+      refreshDigest: digest(274),
+      accessDigest: digest(275),
+      accessExpiresAt: new Date(Date.now() + 60_000),
+    });
+    assert.ok(secondDevice);
+    assert.notEqual(secondDevice!.familyId, issued!.familyId);
+    assert.equal(
+      await findLiveRefreshTokenFamilyId(digest(274), clientId),
+      secondDevice!.familyId
+    );
 
     await pool!.query(
       "UPDATE exomem_oauth_refresh_tokens SET created_at = now() - interval '2 days', expires_at = now() - interval '1 day' WHERE refresh_digest = $1",
       [digest(271)]
     );
-    assert.equal(await findLiveRefreshTokenGrantId(digest(271), clientId), null, "expired");
+    assert.equal(await findLiveRefreshTokenFamilyId(digest(271), clientId), null, "expired");
     await pool!.query(
       "UPDATE exomem_oauth_refresh_tokens SET created_at = now() - interval '1 day', expires_at = now() + interval '1 day', consumed_at = now() WHERE refresh_digest = $1",
       [digest(271)]
     );
-    assert.equal(await findLiveRefreshTokenGrantId(digest(271), clientId), null, "spent");
+    assert.equal(await findLiveRefreshTokenFamilyId(digest(271), clientId), null, "spent");
     await pool!.query(
       "UPDATE exomem_oauth_refresh_tokens SET consumed_at = NULL WHERE refresh_digest = $1",
       [digest(271)]
     );
-    assert.equal(await findLiveRefreshTokenGrantId(digest(271), clientId), fixture.grantId);
+    assert.equal(await findLiveRefreshTokenFamilyId(digest(271), clientId), issued!.familyId);
     await pool!.query("UPDATE exomem_oauth_token_families SET revoked_at = now() WHERE id = $1", [
       issued!.familyId,
     ]);
-    assert.equal(await findLiveRefreshTokenGrantId(digest(271), clientId), null, "revoked family");
+    assert.equal(await findLiveRefreshTokenFamilyId(digest(271), clientId), null, "revoked family");
   });
 
   it("fails closed for an expired CIMD client without relying on the prune job", async () => {
@@ -2854,6 +2882,188 @@ describe("OAuth admission PostgreSQL integration", { skip: !databaseUrl, concurr
       }
     });
 
+    // In a flood's first hour every unused client is younger than the floor, and reading all of
+    // them to find none would be work for every sweep. The index lists the candidates by
+    // `created_at`, and the selection's `created_at` bound ends the walk at the floor.
+    it("ends its walk of the unused clients at the floor, so a flood's first hour costs it no read", async () => {
+      const filler = `young-flood-${randomUUID()}`;
+      const { generic } = await readOAuthClientHeadroom();
+      try {
+        await pool!.query(
+          `INSERT INTO exomem_oauth_clients (
+             client_id, admission_mode, enabled, redirect_uris, redirect_uris_digest, client_name
+           )
+           SELECT format('%s-%s', $1::text, step), 'generic', true,
+                  '["http://127.0.0.1/callback"]'::jsonb,
+                  digest(convert_to('["http://127.0.0.1/callback"]'::jsonb::text, 'utf8'), 'sha256'),
+                  'Young filler'
+           FROM generate_series(1, 2000) AS step`,
+          [filler]
+        );
+        await leaveFree(0);
+        const walked = await interactiveTransaction(async (tx) => {
+          // The planner may prefer a scan and a sort on so small a table. The claim is about the
+          // plan that walks the index.
+          await tx`SET LOCAL enable_seqscan = off`;
+          await tx`SET LOCAL enable_bitmapscan = off`;
+          // Client rows that index scans fetched from the heap in this transaction: a candidate
+          // is fetched to test its `updated_at` and its grants, so every one the walk reaches counts.
+          const read = async () =>
+            Number(
+              (
+                await tx`
+                  SELECT COALESCE(sum(idx_tup_fetch), 0) AS read
+                  FROM pg_stat_xact_user_tables
+                  WHERE relid = 'exomem_oauth_clients'::regclass
+                `
+              ).rows[0]!.read
+            );
+          const before = await read();
+          const candidates = await selectUnusedGenericClientCandidates(tx);
+          return { candidates, entriesRead: (await read()) - before };
+        });
+        assert.deepEqual(walked.candidates, [], "a young client is never a candidate");
+        assert.ok(
+          walked.entriesRead < 50,
+          `the walk fetched ${walked.entriesRead} of 2000 young clients`
+        );
+      } finally {
+        await restoreBound(generic.bound);
+        await pool!.query("DELETE FROM exomem_oauth_clients WHERE client_id LIKE $1", [
+          `${filler}-%`,
+        ]);
+      }
+    });
+
+    // The selection runs for every sweep that finds the partition short, so it must stop after the
+    // clients the partition lacks and not read every unused client first. A plain NOT EXISTS is
+    // planned as an anti-join over all of them.
+    it("reads only as many unused clients as the partition lacks, when it chooses and when it rechecks", async () => {
+      // The planner chooses to read every unused client only when the partition lacks a large
+      // share of them, so it lacks 30% of the 30,000 unused clients here.
+      const lacking = 9000;
+      const filler = `old-flood-${randomUUID()}`;
+      const { generic } = await readOAuthClientHeadroom();
+      try {
+        await pool!.query(
+          `INSERT INTO exomem_oauth_clients (
+             client_id, admission_mode, enabled, redirect_uris, redirect_uris_digest, client_name,
+             created_at, updated_at
+           )
+           SELECT format('%s-%s', $1::text, step), 'generic', true,
+                  '["http://127.0.0.1/callback"]'::jsonb,
+                  digest(convert_to('["http://127.0.0.1/callback"]'::jsonb::text, 'utf8'), 'sha256'),
+                  'Old filler',
+                  now() - interval '5 hours' + make_interval(secs => step * 0.1),
+                  now() - interval '5 hours' + make_interval(secs => step * 0.1)
+           FROM generate_series(1, 30000) AS step`,
+          [filler]
+        );
+        // The planner needs the table's size to choose the plans of a large partition.
+        await pool!.query("ANALYZE exomem_oauth_clients");
+        await leaveFree(GENERIC_PARTITION_FREE_SLOTS - lacking);
+        const walked = await interactiveTransaction(async (tx) => {
+          await tx`SET LOCAL enable_seqscan = off`;
+          await tx`SET LOCAL enable_bitmapscan = off`;
+          const read = async () =>
+            Number(
+              (
+                await tx`
+                  SELECT COALESCE(sum(idx_tup_fetch), 0) AS read
+                  FROM pg_stat_xact_user_tables
+                  WHERE relid = 'exomem_oauth_clients'::regclass
+                `
+              ).rows[0]!.read
+            );
+          const beforeChoosing = await read();
+          const candidates = await selectUnusedGenericClientCandidates(tx);
+          const choosing = (await read()) - beforeChoosing;
+          const beforeRetiring = await read();
+          const retired = await retireUnusedGenericClients(tx, candidates);
+          return { candidates, choosing, retired, retiring: (await read()) - beforeRetiring };
+        });
+        assert.equal(walked.candidates.length, lacking);
+        assert.equal(walked.retired, lacking);
+        // A scan of every unused client reads 30,000; the walk to the limit reads about `lacking`
+        // for choosing and about twice that for the recheck and the update by primary key.
+        assert.ok(
+          walked.choosing < lacking * 1.2,
+          `choosing read ${walked.choosing} index entries for ${lacking} slots`
+        );
+        assert.ok(
+          walked.retiring < lacking * 2.5,
+          `rechecking and retiring read ${walked.retiring} index entries for ${lacking} slots`
+        );
+      } finally {
+        await restoreBound(generic.bound);
+        await pool!.query("DELETE FROM exomem_oauth_clients WHERE client_id LIKE $1", [
+          `${filler}-%`,
+        ]);
+        await pool!.query("ANALYZE exomem_oauth_clients");
+      }
+    });
+
+    // The selection runs without the cohort lock, so a client it chose can gain authority before
+    // the sweep takes the lock. The sweep checks each again under the lock.
+    it("retires a chosen client only if it still qualifies under the lock, and never one it did not choose", async () => {
+      await setGenericLane(true);
+      const redirectUri = genericRegistration.redirectUris[0]!;
+      const registered: string[] = [];
+      const { generic } = await readOAuthClientHeadroom();
+      try {
+        for (let index = 0; index < 6; index += 1) {
+          const client = await registerGenericMcpClient(genericRegistration);
+          assert.ok(client);
+          registered.push(client.clientId);
+        }
+        const [connecting, touched, granted, qualifies, alsoQualifies, notChosen] = registered as [
+          string,
+          string,
+          string,
+          string,
+          string,
+          string,
+        ];
+        for (const [rank, clientId] of registered.entries()) await age(clientId, rank + 1);
+        assert.equal(
+          await evictableElsewhere(registered),
+          0,
+          "the fixture holds no other unused client"
+        );
+
+        // Five slots short: the selection takes the five oldest, and the youngest is not chosen.
+        await leaveFree(GENERIC_PARTITION_FREE_SLOTS - 5);
+        const allIds = await Promise.all(registered.map(internalId));
+        const chosen = await selectUnusedGenericClientCandidates();
+        assert.deepEqual(chosen, allIds.slice(0, 5));
+
+        // After the choice and before the lock: one starts connecting, one is touched, one is granted.
+        assert.ok(await beginAuthorization(connecting, redirectUri));
+        await pool!.query(
+          "UPDATE exomem_oauth_clients SET updated_at = now() WHERE client_id = $1",
+          [touched]
+        );
+        await seedAuthorizationCode(await internalId(granted), 7201, false);
+
+        const retired = await interactiveTransaction((tx) =>
+          retireUnusedGenericClients(tx, chosen)
+        );
+        assert.equal(retired, 2);
+        assert.deepEqual(await clientStates(registered), {
+          [connecting]: { enabled: true, retired: false },
+          [touched]: { enabled: true, retired: false },
+          [granted]: { enabled: true, retired: false },
+          [qualifies]: { enabled: false, retired: true },
+          [alsoQualifies]: { enabled: false, retired: true },
+          [notChosen]: { enabled: true, retired: false },
+        });
+      } finally {
+        await restoreBound(generic.bound);
+        await setGenericLane(false);
+        await removeClients(registered);
+      }
+    });
+
     // A flood must not stall refreshes, code exchanges and authorizations, which share the cohort
     // lock: Postgres queues every later shared taker behind a waiting exclusive one.
     it("registers, and refuses at a full partition, without waiting for the cohort lock", async () => {
@@ -2878,6 +3088,46 @@ describe("OAuth admission PostgreSQL integration", { skip: !databaseUrl, concurr
         await leaveFree(0);
         const refused = await within(registerGenericMcpClient(genericRegistration));
         assert.equal(refused, null, "a full partition refuses at once");
+      } finally {
+        await holder.query("ROLLBACK").catch(() => undefined);
+        holder.release();
+        await restoreBound(generic.bound);
+        await setGenericLane(false);
+        await removeClients(registered);
+      }
+    });
+
+    // The sweep's retirements update the partition counter, which locks the generic row of the
+    // bounds table until the sweep commits. Registration reads that row to count its slot.
+    it("waits on the partition counter while a sweep that retired a client has not committed", async () => {
+      await setGenericLane(true);
+      const registered: string[] = [];
+      const { generic } = await readOAuthClientHeadroom();
+      const holder = await pool!.connect();
+      try {
+        const idle = await registerGenericMcpClient(genericRegistration);
+        assert.ok(idle);
+        registered.push(idle.clientId);
+
+        await holder.query("BEGIN");
+        await holder.query(cohortLock);
+        const retired = await holder.query(
+          "UPDATE exomem_oauth_clients SET enabled = false, retired_at = now() WHERE client_id = $1",
+          [idle.clientId]
+        );
+        assert.equal(retired.rowCount, 1);
+
+        let outcome: "pending" | "settled" = "pending";
+        const registering = registerGenericMcpClient(genericRegistration).finally(() => {
+          outcome = "settled";
+        });
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        assert.equal(outcome, "pending", "registration did not wait for the sweep's commit");
+
+        await holder.query("COMMIT");
+        const admitted = await registering;
+        assert.ok(admitted, "registration admits once the sweep has committed");
+        registered.push(admitted.clientId);
       } finally {
         await holder.query("ROLLBACK").catch(() => undefined);
         holder.release();

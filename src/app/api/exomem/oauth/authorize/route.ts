@@ -182,7 +182,7 @@ function callbackState(params: URLSearchParams): string | null {
  * Where a request that failed before consent goes when its redirect is an app's own scheme. The
  * redirect would launch whatever program on the person's computer registered that scheme, with the
  * request's `state` in its address and no page of ours between, and anyone can register a client
- * with such a redirect (RFC 9700 section 4.11.1). The person gets a page here instead.
+ * with such a redirect (RFC 9700 section 4.11.2). The person gets a page here instead.
  */
 function cannotStart(): NextResponse {
   return NextResponse.redirect(exomemPublicPageUrl("/exomem/authorize/cannot-start"), {

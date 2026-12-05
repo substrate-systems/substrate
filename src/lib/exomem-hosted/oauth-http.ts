@@ -89,20 +89,19 @@ export function oauthNoStoreHeaders(): HeadersInit {
 }
 
 /**
- * The rate-limit key for a client address. One IPv6 host is usually given a
- * whole /64, so a full-address key would hand a single caller 2^64 buckets; an
- * IPv6 address is keyed by its /64 instead. IPv4, an IPv4-mapped IPv6 address
- * (one IPv4 host) and anything that is not an IP address keep their own key.
+ * An IPv6 address as its eight lowercase hex pieces, or null for anything else: IPv4, an
+ * IPv4-mapped IPv6 address (one IPv4 host) and a string that is not an IP address. Those keep their
+ * own key, and have no network prefix.
  */
-export function clientNetworkKey(address: string): string {
-  if (isIP(address) !== 6) return address;
+function ipv6Pieces(address: string): string[] | null {
+  if (isIP(address) !== 6) return null;
   let canonical: string;
   try {
     // The URL parser is the IPv6 parser here. It serialises the address as
     // lowercase hex pieces with at most one "::", which the split below expands.
     canonical = new URL(`http://[${address}]/`).hostname.slice(1, -1);
   } catch {
-    return address;
+    return null;
   }
   const [head, tail] = canonical.split("::") as [string, string | undefined];
   const leading = head ? head.split(":") : [];
@@ -111,7 +110,28 @@ export function clientNetworkKey(address: string): string {
     tail === undefined
       ? leading
       : [...leading, ...Array(8 - leading.length - trailing.length).fill("0"), ...trailing];
-  if (pieces.length !== 8) return address;
-  if (pieces.slice(0, 5).every((piece) => piece === "0") && pieces[5] === "ffff") return address;
-  return `${pieces.slice(0, 4).join(":")}::/64`;
+  if (pieces.length !== 8) return null;
+  if (pieces.slice(0, 5).every((piece) => piece === "0") && pieces[5] === "ffff") return null;
+  return pieces;
+}
+
+/**
+ * The rate-limit key for a client address. One IPv6 host is usually given a
+ * whole /64, so a full-address key would hand a single caller 2^64 buckets; an
+ * IPv6 address is keyed by its /64 instead. IPv4, an IPv4-mapped IPv6 address
+ * (one IPv4 host) and anything that is not an IP address keep their own key.
+ */
+export function clientNetworkKey(address: string): string {
+  const pieces = ipv6Pieces(address);
+  return pieces ? `${pieces.slice(0, 4).join(":")}::/64` : address;
+}
+
+/**
+ * The coarser key that goes with `clientNetworkKey` for a limit on writes: an IPv6 address by its
+ * /48, the smallest prefix that a provider commonly hands to one customer, which holds 65,536
+ * /64 keys. Null for an address that has no such prefix (IPv4, IPv4-mapped, not an address).
+ */
+export function clientNetworkPrefixKey(address: string): string | null {
+  const pieces = ipv6Pieces(address);
+  return pieces ? `${pieces.slice(0, 3).join(":")}::/48` : null;
 }

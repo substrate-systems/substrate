@@ -31,13 +31,14 @@ let refetches = 0;
 let refetchFailures = 0;
 const REFETCH_FAILURE_SCOPE = "test-connector-metadata-refetch-failure";
 const REFETCH_FAILURE_LIMIT = 10;
-// Presentations counted per grant, like the real bucket keyed on the grant a credential names.
-const GRANT_SCOPE = "test-token-grant";
-const GRANT_LIMIT = 3;
-const grantPresentations = new Map<string, number>();
-// Which grant a live refresh token names for the client that holds it, keyed `client:digest`; a
+// Presentations counted per family, like the real bucket keyed on the token family a credential
+// names.
+const FAMILY_SCOPE = "test-token-family";
+const FAMILY_LIMIT = 3;
+const familyPresentations = new Map<string, number>();
+// Which family a live refresh token names for the client that holds it, keyed `client:digest`; a
 // credential that no live row of that client holds is absent.
-const grantOfRefresh = new Map<string, string>();
+const familyOfRefresh = new Map<string, string>();
 // Every call counted per network key, like the real coarse ceiling taken before the form is read.
 const CEILING_SCOPE = "test-token-ceiling";
 // Unlimited unless a case sets it, so the other cases never meet the ceiling.
@@ -60,10 +61,10 @@ before(() => {
   mock.module("@/lib/exomem-hosted/rate-limit", {
     namedExports: {
       takeExomemRateLimit: async (rule: { scope: string }, key: string) => {
-        if (rule.scope === GRANT_SCOPE) {
-          const count = (grantPresentations.get(key) ?? 0) + 1;
-          grantPresentations.set(key, count);
-          return count <= GRANT_LIMIT;
+        if (rule.scope === FAMILY_SCOPE) {
+          const count = (familyPresentations.get(key) ?? 0) + 1;
+          familyPresentations.set(key, count);
+          return count <= FAMILY_LIMIT;
         }
         if (rule.scope === CEILING_SCOPE) {
           const count = (networkCalls.get(key) ?? 0) + 1;
@@ -77,7 +78,7 @@ before(() => {
       exomemRateLimitHasRoom: async () => refetchFailures < REFETCH_FAILURE_LIMIT,
       clientAddressKey: () => callerAddress,
       EXOMEM_RATE_LIMITS: {
-        oauthTokenGrant: { scope: GRANT_SCOPE, limit: GRANT_LIMIT, windowSeconds: 300 },
+        oauthTokenFamily: { scope: FAMILY_SCOPE, limit: FAMILY_LIMIT, windowSeconds: 300 },
         oauthTokenIp: { scope: CEILING_SCOPE, limit: 2, windowSeconds: 60 },
         oauthConnectorMetadataRefetchFailureClient: {
           scope: REFETCH_FAILURE_SCOPE,
@@ -91,8 +92,8 @@ before(() => {
     namedExports: {
       issueOAuthTokensFromCodeAtomic: async () => exchangeResult,
       oauthClientIsRegistered: async () => clientRegistered,
-      findLiveRefreshTokenGrantId: async (digest: Buffer, clientId: string) =>
-        grantOfRefresh.get(`${clientId}:${digest.toString("hex")}`) ?? null,
+      findLiveRefreshTokenFamilyId: async (digest: Buffer, clientId: string) =>
+        familyOfRefresh.get(`${clientId}:${digest.toString("hex")}`) ?? null,
       refreshCimdMetadataState: async () => {
         beforeMetadataState?.();
         if (!refreshLive || !clientRegistered) return "not_eligible";
@@ -133,8 +134,8 @@ beforeEach(() => {
   beforeMetadataState = null;
   refetches = 0;
   refetchFailures = 0;
-  grantPresentations.clear();
-  grantOfRefresh.clear();
+  familyPresentations.clear();
+  familyOfRefresh.clear();
   networkCalls.clear();
   ceilingLimit = Number.POSITIVE_INFINITY;
   otherRulesSpent = false;
@@ -581,18 +582,19 @@ describe("POST /api/exomem/oauth/token", () => {
     );
 
   // One live refresh token presented again and again writes a token row each time. The limit is
-  // on the grant that a real credential names, and must stop only that grant.
-  it("refuses a grant's refresh token presented past the grant's limit and still serves another grant", async () => {
+  // on the token family that a real credential names, and must stop only that family: one client
+  // ID used on two devices puts two families on the same grant, and the second device keeps working.
+  it("refuses a family's refresh token presented past the family's limit and still serves another family", async () => {
     const OTHER_REFRESH = refreshTokenOf(99);
-    grantOfRefresh.set(`client-1:${digestSecret(REFRESH).toString("hex")}`, "grant-1");
-    grantOfRefresh.set(`client-1:${digestSecret(OTHER_REFRESH).toString("hex")}`, "grant-2");
-    // Each network address presents only twice, so only the grant's own limit can refuse the fourth call.
+    familyOfRefresh.set(`client-1:${digestSecret(REFRESH).toString("hex")}`, "family-1");
+    familyOfRefresh.set(`client-1:${digestSecret(OTHER_REFRESH).toString("hex")}`, "family-2");
+    // Each network address presents only twice, so only the family's own limit can refuse the fourth call.
     const presentFrom = async (address: string, token: string) => {
       callerAddress = address;
       return refreshBy(token);
     };
 
-    for (let attempt = 0; attempt < GRANT_LIMIT; attempt += 1) {
+    for (let attempt = 0; attempt < FAMILY_LIMIT; attempt += 1) {
       assert.equal((await presentFrom(`198.51.100.${attempt}`, REFRESH)).response.status, 400);
     }
     rotatedResource = null;
@@ -605,10 +607,10 @@ describe("POST /api/exomem/oauth/token", () => {
   });
 
   // A thief replays a leaked refresh token that the client already spent, or presents it as another
-  // client. Neither is the live token of the presenting client, so neither may spend the grant.
-  it("takes no grant row for a token that is not live for the presenting client", async () => {
-    grantOfRefresh.set(`client-1:${digestSecret(REFRESH).toString("hex")}`, "grant-1");
-    for (let attempt = 0; attempt < GRANT_LIMIT + 2; attempt += 1) {
+  // client. Neither is the live token of the presenting client, so neither may spend the family.
+  it("takes no family row for a token that is not live for the presenting client", async () => {
+    familyOfRefresh.set(`client-1:${digestSecret(REFRESH).toString("hex")}`, "family-1");
+    for (let attempt = 0; attempt < FAMILY_LIMIT + 2; attempt += 1) {
       const { response } = await withControlPlaneKey(() =>
         capture(
           post({
@@ -621,16 +623,16 @@ describe("POST /api/exomem/oauth/token", () => {
       );
       assert.equal(response.status, 400);
     }
-    assert.equal(grantPresentations.size, 0);
+    assert.equal(familyPresentations.size, 0);
   });
 
-  it("takes no grant row for a refresh token that no row holds", async () => {
-    // The credential names no grant, so presenting it past the grant limit is still a plain refusal.
-    for (let attempt = 0; attempt < GRANT_LIMIT + 2; attempt += 1) {
+  it("takes no family row for a refresh token that no row holds", async () => {
+    // The credential names no family, so presenting it past the family limit is still a plain refusal.
+    for (let attempt = 0; attempt < FAMILY_LIMIT + 2; attempt += 1) {
       callerAddress = `198.51.100.${attempt}`;
       assert.equal((await refreshBy(refreshTokenOf(attempt))).response.status, 400);
     }
-    assert.equal(grantPresentations.size, 0);
+    assert.equal(familyPresentations.size, 0);
   });
 
   // An assistant's servers exchange for all its users from one network address. `invalid_client` is what
