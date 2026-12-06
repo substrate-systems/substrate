@@ -96,13 +96,14 @@ describe("sign-in code against real PostgreSQL", { skip: !DATABASE_URL }, () => 
   });
 
   /** An emailed code as the sender leaves it: queued, then marked sent. Returns the token and its code. */
-  async function sendLink(options: { digestByte: number; challenge: string }) {
+  async function sendLink(options: { digestByte: number; challenge: string; device?: Buffer }) {
     const linkDigest = Buffer.alloc(32, options.digestByte);
     const challengeDigest = tokenDigest(options.challenge)!;
     const created = await createMagicAccessToken({
       emailNormalized: EMAIL,
       tokenDigest: linkDigest,
       browserChallengeDigest: challengeDigest,
+      signInDeviceDigest: options.device ?? null,
       expiresAt: new Date(Date.now() + 15 * 60_000),
       deliverySecretCiphertext: {
         version: 1,
@@ -319,10 +320,14 @@ describe("sign-in code against real PostgreSQL", { skip: !DATABASE_URL }, () => 
       { ok: false, stage: "budget" }
     );
 
+    // A stranger also spent the address's start budget, so no new code could be asked for.
+    const start = EXOMEM_RATE_LIMITS.startEmail;
+    while (await exomemRateLimitHasRoom(start, EMAIL)) await takeExomemRateLimit(start, EMAIL);
     assert.deepEqual(await unlockSignInCodes({ email: EMAIL, networkAddress: network }), {
-      cleared: 2,
+      cleared: 3,
       account: true,
     });
+    assert.equal(await exomemRateLimitHasRoom(start, EMAIL), true);
     assert.equal(
       (await redeem({ code: link.code, browserChallenge: challenge, network, deviceCookie })).ok,
       true
@@ -371,16 +376,52 @@ describe("sign-in code against real PostgreSQL", { skip: !DATABASE_URL }, () => 
     });
   });
 
-  it("refuses the code of a superseded token after a new code is sent", async () => {
-    const oldChallenge = generateExternalToken();
-    const newChallenge = generateExternalToken();
-    const oldLink = await sendLink({ digestByte: 0x16, challenge: oldChallenge });
-    const newLink = await sendLink({ digestByte: 0x17, challenge: newChallenge });
-    assert.deepEqual(await redeem({ code: oldLink.code, browserChallenge: oldChallenge }), {
+  it("replaces only the earlier code of the same browser when a code is sent", async () => {
+    const challenge = generateExternalToken();
+    const earlier = await sendLink({ digestByte: 0x16, challenge });
+    const later = await sendLink({ digestByte: 0x17, challenge });
+    assert.deepEqual(await redeem({ code: earlier.code, browserChallenge: challenge }), {
+      ok: false,
+      stage: "mismatch",
+    });
+    assert.equal((await redeem({ code: later.code, browserChallenge: challenge })).ok, true);
+  });
+
+  // Catches the start path's lockout: a stranger's request for the address used to void the
+  // owner's live code in their own browser.
+  it("keeps a known browser's code through any number of other browsers' requests, and keeps three codes of unknown browsers", async () => {
+    const ownerChallenge = generateExternalToken();
+    const owner = await sendLink({
+      digestByte: 0x30,
+      challenge: ownerChallenge,
+      device: Buffer.alloc(32, 0xd1),
+    });
+    const strangers: { code: string; challenge: string }[] = [];
+    for (let index = 0; index < 4; index += 1) {
+      const challenge = generateExternalToken();
+      strangers.push({ ...(await sendLink({ digestByte: 0x31 + index, challenge })), challenge });
+    }
+    // The oldest of four unknown browsers' codes is gone; the newest three still work.
+    assert.deepEqual(
+      await redeem({ code: strangers[0]!.code, browserChallenge: strangers[0]!.challenge }),
+      { ok: false, stage: "no_live_link" }
+    );
+    assert.equal(
+      (await redeem({ code: strangers[3]!.code, browserChallenge: strangers[3]!.challenge })).ok,
+      true
+    );
+    assert.equal((await redeem({ code: owner.code, browserChallenge: ownerChallenge })).ok, true);
+  });
+
+  it("replaces a known browser's earlier code when that browser asks again with a new challenge", async () => {
+    const device = Buffer.alloc(32, 0xd2);
+    const firstChallenge = generateExternalToken();
+    const first = await sendLink({ digestByte: 0x40, challenge: firstChallenge, device });
+    const secondChallenge = generateExternalToken();
+    await sendLink({ digestByte: 0x41, challenge: secondChallenge, device });
+    assert.deepEqual(await redeem({ code: first.code, browserChallenge: firstChallenge }), {
       ok: false,
       stage: "no_live_link",
     });
-    const outcome = await redeem({ code: newLink.code, browserChallenge: newChallenge });
-    assert.equal(outcome.ok, true);
   });
 });

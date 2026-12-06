@@ -52,7 +52,7 @@ function request(): import("next/server").NextRequest {
 }
 
 describe("POST /api/exomem/access/logout", () => {
-  it("revokes database state and clears both product cookies", async () => {
+  it("revokes database state, clears both product cookies and forgets the browser", async () => {
     const { POST } = await import("../route");
     const response = await POST(request());
     assert.equal(response.status, 200);
@@ -61,6 +61,8 @@ describe("POST /api/exomem/access/logout", () => {
     assert.match(cookies, /exomem_session=/);
     assert.match(cookies, /exomem_csrf=/);
     assert.match(cookies, /Max-Age=0/i);
+    // Signed out, the browser counts as unknown for sign-in budgets until it signs in again.
+    assert.match(cookies, /exomem_sign_in_device=;.*Path=\/api\/exomem\/access;.*Max-Age=0/i);
   });
 
   it("rejects CSRF failure before revocation", async () => {

@@ -2,11 +2,11 @@ import { EXOMEM_THEME_CHOICES, type ExomemThemeChoice } from "@/lib/exomem/theme
 import { z } from "zod";
 import { after, NextResponse } from "next/server";
 import { EXOMEM_EMAIL_SCHEMES, type ExomemEmailScheme } from "@/lib/email-templates/exomem-email";
-import { requestStart } from "./access";
+import { requestStart, type StartAddressBudget } from "./access";
 import { dispatchMagicLinkDelivery } from "./access-delivery";
 import { executeExomemSql } from "./db";
 import { buildOperationalEvent, emitOperationalEvent } from "./observability";
-import { EXOMEM_RATE_LIMITS, hashRateLimitKey, normalizedEmailRateLimitKey } from "./rate-limit";
+import { EXOMEM_RATE_LIMITS, hashRateLimitKey } from "./rate-limit";
 import {
   cookieValue,
   EXOMEM_ACCESS_RECOVERY_COOKIE,
@@ -15,6 +15,7 @@ import {
   mintMagicLinkChallenge,
 } from "./sessions";
 import { clientAddressKey } from "./rate-limit";
+import { signInDeviceCookieFromRequest } from "./sign-in-device";
 import {
   decryptSecret,
   encryptSecret,
@@ -146,18 +147,17 @@ export async function accessStartRetryAfterSeconds(
 }
 
 /**
- * Seconds until the per-address bucket admits another request for this
- * address. Read only for a request that this bucket refused, so the wait shows
- * what the person was told, and never for a request that succeeded.
+ * Seconds until the per-address bucket that refused the request (the address's, or a known
+ * browser's own) admits another. Read only for a request that this bucket refused, so the wait
+ * shows what the person was told, and never for a request that succeeded.
  */
-async function addressStartRetryAfterSeconds(email: string): Promise<number> {
-  const rule = EXOMEM_RATE_LIMITS.startEmail;
+async function addressStartRetryAfterSeconds([rule, key]: StartAddressBudget): Promise<number> {
   const { rows } = await executeExomemSql`
     SELECT COALESCE(MAX(GREATEST(0, CEIL(EXTRACT(EPOCH FROM
       (window_started_at + ${rule.windowSeconds}::int * interval '1 second' - now()))))), 0)::int AS seconds
     FROM exomem_rate_limit_buckets
     WHERE scope = ${rule.scope}
-      AND key_digest = ${hashRateLimitKey(rule, normalizedEmailRateLimitKey(email))}
+      AND key_digest = ${hashRateLimitKey(rule, key)}
       AND admitted_count >= ${rule.limit}
   `;
   return Number(rows[0].seconds);
@@ -215,6 +215,7 @@ export async function uniformAccessStartResponse(
     themeChoice: recovery.receipt.themeChoice ?? null,
     browserChallengeDigest: challenge.challengeDigest,
     browserKey: recovery.receipt.browserKey,
+    deviceCookie: signInDeviceCookieFromRequest(request),
     networkKey,
     requestId: input.requestId,
   });
@@ -228,8 +229,11 @@ export async function uniformAccessStartResponse(
   );
   // The browser and network waits come from the common buckets; the address bucket adds its own.
   const retryAfterSeconds =
-    limitedBy === "address"
-      ? Math.max(commonRetryAfterSeconds, await addressStartRetryAfterSeconds(requestedEmail))
+    limitedBy === "address" && started.addressBudget
+      ? Math.max(
+          commonRetryAfterSeconds,
+          await addressStartRetryAfterSeconds(started.addressBudget)
+        )
       : commonRetryAfterSeconds;
   const response = NextResponse.json(
     {

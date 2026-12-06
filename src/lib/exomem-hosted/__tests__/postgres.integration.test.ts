@@ -1052,8 +1052,11 @@ describe("real PostgreSQL hosted contracts", { skip: !DATABASE_URL }, () => {
     });
   }
 
-  it("invalidates an older unconsumed magic link when a newer request is queued", async () => {
-    await pool.query("INSERT INTO exomem_users (id, email) VALUES ($1, $2)", [USER, "owner@example.com"]);
+  it("invalidates an older unconsumed sign-in token of the same browser when a newer request is queued", async () => {
+    await pool.query("INSERT INTO exomem_users (id, email) VALUES ($1, $2)", [
+      USER,
+      "owner@example.com",
+    ]);
     await pool.query(
       `INSERT INTO exomem_tenants (id, owner_user_id, status, desired_state)
        VALUES ($1, $2, 'active', 'running')`,
@@ -1076,7 +1079,8 @@ describe("real PostgreSQL hosted contracts", { skip: !DATABASE_URL }, () => {
     const second = await createMagicAccessToken({
       emailNormalized: "owner@example.com",
       tokenDigest: Buffer.alloc(32, 0x63),
-      browserChallengeDigest: Buffer.alloc(32, 0x64),
+      // The same browser asks again: its earlier code ends. Another browser's would not.
+      browserChallengeDigest: Buffer.alloc(32, 0x62),
       expiresAt: new Date(Date.now() + 15 * 60_000),
       deliverySecretCiphertext: secret,
     });
@@ -1101,8 +1105,13 @@ describe("real PostgreSQL hosted contracts", { skip: !DATABASE_URL }, () => {
     assert.deepEqual(firstOutbox.rows[0], { state: "failed", secret_ciphertext: null });
   });
 
-  it("admits only the newest generation when magic-link requests race", async () => {
-    await pool.query("INSERT INTO exomem_users (id, email) VALUES ($1, $2)", [USER, "owner@example.com"]);
+  // Requests for one account take turns on the tenant row, so a race keeps exactly the newest
+  // code of one browser, and leaves another browser's code alone.
+  it("keeps only the newest code of one browser when its requests race, and another browser's code", async () => {
+    await pool.query("INSERT INTO exomem_users (id, email) VALUES ($1, $2)", [
+      USER,
+      "owner@example.com",
+    ]);
     await pool.query(
       `INSERT INTO exomem_tenants (id, owner_user_id, status, desired_state)
        VALUES ($1, $2, 'active', 'running')`,
@@ -1115,17 +1124,13 @@ describe("real PostgreSQL hosted contracts", { skip: !DATABASE_URL }, () => {
       ciphertext: "opaque-ciphertext",
       tag: "opaque-tag",
     };
+    const sameBrowser = Buffer.alloc(32, 0x66);
+    const otherBrowser = Buffer.alloc(32, 0x70);
     const candidates = [
-      {
-        tokenDigest: Buffer.alloc(32, 0x65),
-        browserChallengeDigest: Buffer.alloc(32, 0x66),
-      },
-      {
-        tokenDigest: Buffer.alloc(32, 0x67),
-        browserChallengeDigest: Buffer.alloc(32, 0x68),
-      },
+      { tokenDigest: Buffer.alloc(32, 0x65), browserChallengeDigest: sameBrowser },
+      { tokenDigest: Buffer.alloc(32, 0x67), browserChallengeDigest: sameBrowser },
+      { tokenDigest: Buffer.alloc(32, 0x71), browserChallengeDigest: otherBrowser },
     ];
-
     const created = await Promise.all(
       candidates.map((candidate) =>
         createMagicAccessToken({
@@ -1136,78 +1141,39 @@ describe("real PostgreSQL hosted contracts", { skip: !DATABASE_URL }, () => {
         })
       )
     );
-    assert.equal(created.filter(Boolean).length, 2);
+    assert.equal(created.filter(Boolean).length, 3);
 
-    const firstClaim = await claimMagicLinkDelivery({
-      leaseOwner: "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
-    });
-    assert.ok(firstClaim);
-    const secondClaim = await claimMagicLinkDelivery({
-      leaseOwner: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
-    });
-    assert.equal(secondClaim, null);
+    const live = await pool.query<{ browser_challenge_digest: Buffer; n: number }>(
+      `SELECT browser_challenge_digest, count(*)::int AS n FROM exomem_access_tokens
+       WHERE purpose = 'magic_link' AND revoked_at IS NULL
+       GROUP BY browser_challenge_digest`
+    );
+    assert.deepEqual(
+      live.rows
+        .map((row) => [Buffer.from(row.browser_challenge_digest).equals(sameBrowser), row.n])
+        .sort(),
+      [
+        [false, 1],
+        [true, 1],
+      ]
+    );
 
-    assert.equal(
-      await markMagicLinkDeliverySent({
-        deliveryId: firstClaim.deliveryId,
-        leaseOwner: "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
-      }),
-      true
-    );
-    const generations = await pool.query<{
-      token_digest: Buffer;
-      magic_link_generation: string;
-      tenant_generation: string;
-    }>(
-      `SELECT token.token_digest,
-              token.magic_link_generation::text,
-              tenant.magic_link_generation::text AS tenant_generation
-       FROM exomem_access_tokens AS token
-       JOIN exomem_tenants AS tenant ON tenant.id = token.tenant_id
-       WHERE token.purpose = 'magic_link'
-       ORDER BY token.magic_link_generation`
-    );
-    assert.equal(generations.rows.length, 2);
-    const winner = generations.rows.find(
-      (row) => row.magic_link_generation === row.tenant_generation
-    );
-    const loser = generations.rows.find(
-      (row) => row.magic_link_generation !== row.tenant_generation
-    );
-    assert.ok(winner);
-    assert.ok(loser);
-    assert.deepEqual(firstClaim.tokenDigest, winner.token_digest);
-
-    // Delivery state is not the authority: even a stale row marked sent must
-    // fail the generation fence at redemption.
+    // Delivery state is not the authority: a replaced row marked sent still redeems nothing.
     await pool.query(
       "UPDATE exomem_access_tokens SET delivery_state = 'sent', delivered_at = now()"
     );
-    const loserCandidate = candidates.find((candidate) =>
-      candidate.tokenDigest.equals(loser.token_digest)
-    );
-    const winnerCandidate = candidates.find((candidate) =>
-      candidate.tokenDigest.equals(winner.token_digest)
-    );
-    assert.ok(loserCandidate);
-    assert.ok(winnerCandidate);
-    assert.equal(
-      await redeemMagicAccessTokenAtomic({
-        ...loserCandidate,
-        sessionDigest: Buffer.alloc(32, 0x69),
-        csrfDigest: Buffer.alloc(32, 0x6a),
-        sessionExpiresAt: new Date(Date.now() + 60_000),
-      }),
-      null
-    );
-    assert.ok(
-      await redeemMagicAccessTokenAtomic({
-        ...winnerCandidate,
-        sessionDigest: Buffer.alloc(32, 0x6b),
-        csrfDigest: Buffer.alloc(32, 0x6c),
-        sessionExpiresAt: new Date(Date.now() + 60_000),
-      })
-    );
+    const outcomes = [];
+    for (const candidate of candidates.slice(0, 2)) {
+      outcomes.push(
+        await redeemMagicAccessTokenAtomic({
+          ...candidate,
+          sessionDigest: Buffer.alloc(32, 0x69 + outcomes.length),
+          csrfDigest: Buffer.alloc(32, 0x6b + outcomes.length),
+          sessionExpiresAt: new Date(Date.now() + 60_000),
+        })
+      );
+    }
+    assert.equal(outcomes.filter(Boolean).length, 1);
   });
 
   it("fences and gates a confirmed deletion on the tenant row before any cell is bound", async () => {

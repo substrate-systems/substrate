@@ -420,9 +420,19 @@ export type CreateMagicAccessTokenInput = {
   emailNormalized: string;
   tokenDigest: Buffer;
   browserChallengeDigest: Buffer;
+  /** The SHA-256 of a known browser's device budget key (`sign-in-device.ts`), or null. */
+  signInDeviceDigest?: Buffer | null;
   expiresAt: Date;
   deliverySecretCiphertext: SecretEnvelope;
 };
+
+/**
+ * Live sign-in codes kept per account from browsers that never signed in to it, the new one
+ * included. Every try is compared with one code only, the newest of the trying browser, so this
+ * bound does not change the odds of a guess; it stops a stranger from piling up codes, and it
+ * never pushes out a known browser's code.
+ */
+export const UNKNOWN_BROWSER_LIVE_CODES = 3;
 
 export async function createMagicAccessToken(
   input: CreateMagicAccessTokenInput
@@ -452,16 +462,28 @@ export async function createMagicAccessToken(
         AND tenant.status IN ('provisioning', 'active', 'suspended')
         AND tenant.deleted_at IS NULL
     ), generation AS (
-      UPDATE exomem_tenants AS tenant
-      SET magic_link_generation = tenant.magic_link_generation + 1,
-          updated_at = now()
-      FROM owner
-      WHERE tenant.id = owner.tenant_id
-        AND tenant.owner_user_id = owner.user_id
-      RETURNING tenant.owner_user_id AS user_id,
-                tenant.id AS tenant_id,
-                tenant.magic_link_generation
+      -- The token takes the account's current generation; a new request no longer raises it, so
+      -- it no longer voids the codes of other browsers. An email change still raises it.
+      SELECT tenant.owner_user_id AS user_id, tenant.id AS tenant_id, tenant.magic_link_generation
+      FROM exomem_tenants AS tenant
+      JOIN owner ON owner.tenant_id = tenant.id AND owner.user_id = tenant.owner_user_id
+    ), kept_unknown AS (
+      -- The newest live codes of unknown browsers that stay beside a new one from an unknown browser.
+      SELECT kept.id
+      FROM exomem_access_tokens AS kept
+      JOIN generation ON kept.tenant_id = generation.tenant_id
+      WHERE kept.purpose = 'magic_link'
+        AND kept.consumed_at IS NULL
+        AND kept.revoked_at IS NULL
+        AND kept.expires_at > now()
+        AND kept.sign_in_device_digest IS NULL
+        AND kept.browser_challenge_digest IS DISTINCT FROM ${input.browserChallengeDigest}
+      ORDER BY kept.created_at DESC
+      LIMIT ${UNKNOWN_BROWSER_LIVE_CODES - 1}
     ), prior_tokens AS (
+      -- A new code replaces the earlier codes of the same browser: the same challenge, or the same
+      -- known browser. A new code from an unknown browser also ends the unknown browsers' codes
+      -- beyond the bound. A known browser's code is never replaced from another browser.
       UPDATE exomem_access_tokens AS prior
       SET revoked_at = COALESCE(prior.revoked_at, now()),
           delivery_state = 'failed',
@@ -472,6 +494,15 @@ export async function createMagicAccessToken(
         AND prior.purpose = 'magic_link'
         AND prior.consumed_at IS NULL
         AND prior.revoked_at IS NULL
+        AND (
+          prior.browser_challenge_digest = ${input.browserChallengeDigest}
+          OR prior.sign_in_device_digest = ${input.signInDeviceDigest ?? null}::bytea
+          OR (
+            ${input.signInDeviceDigest ?? null}::bytea IS NULL
+            AND prior.sign_in_device_digest IS NULL
+            AND prior.id NOT IN (SELECT id FROM kept_unknown)
+          )
+        )
       RETURNING prior.id
     ), prior_outbox AS (
       UPDATE exomem_access_delivery_outbox AS outbox
@@ -486,12 +517,13 @@ export async function createMagicAccessToken(
       RETURNING outbox.id
     ), token AS (
       INSERT INTO exomem_access_tokens (
-        purpose, token_digest, browser_challenge_digest, magic_link_generation,
-        user_id, tenant_id, expires_at
+        purpose, token_digest, browser_challenge_digest, sign_in_device_digest,
+        magic_link_generation, user_id, tenant_id, expires_at
       )
       SELECT 'magic_link',
              ${input.tokenDigest},
              ${input.browserChallengeDigest},
+             ${input.signInDeviceDigest ?? null}::bytea,
              generation.magic_link_generation,
              generation.user_id,
              generation.tenant_id,
@@ -817,6 +849,18 @@ export type RedeemMagicAccessTokenInput = {
   emailScheme?: ExomemEmailScheme | null;
   themeChoice?: ExomemThemeChoice | null;
 };
+
+/** The live account that an email address owns, or null. One indexed read. */
+export async function findOwnerTenantId(emailNormalized: string): Promise<string | null> {
+  const { rows } = await sql`
+    /* exomem:find-owner-tenant */
+    SELECT tenant.id::text AS tenant_id
+    FROM exomem_tenants AS tenant
+    JOIN exomem_users AS owner ON owner.id = tenant.owner_user_id
+    WHERE owner.email = ${emailNormalized} AND owner.deleted_at IS NULL AND tenant.deleted_at IS NULL
+  `;
+  return (rows[0] as { tenant_id: string } | undefined)?.tenant_id ?? null;
+}
 
 /**
  * The account behind the newest live sign-in token that this browser's challenge holds, or null.

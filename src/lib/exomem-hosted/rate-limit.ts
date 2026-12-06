@@ -37,6 +37,15 @@ export const EXOMEM_RATE_LIMITS = {
     limit: 5,
     windowSeconds: 60 * 60,
   },
+  // The same limit for a browser that signed in to the address's account before
+  // (`sign-in-device.ts`), in place of `startEmail`, so a stranger who spends the
+  // address's budget cannot stop that browser from getting a code. Only a browser
+  // that already signed in to the account can draw it, so it tells nobody more.
+  startDevice: {
+    scope: "exomem:start:device",
+    limit: 5,
+    windowSeconds: 60 * 60,
+  },
   startIp: {
     scope: "exomem:start:ip",
     limit: 20,

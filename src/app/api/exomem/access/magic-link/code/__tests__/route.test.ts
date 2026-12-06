@@ -192,11 +192,11 @@ describe("sign-in code route", () => {
     const cookies = response.headers.getSetCookie().join("\n");
     assert.match(cookies, /exomem_session=/);
     assert.match(cookies, /exomem_magic_challenge=.*Max-Age=0/i);
-    // The browser is now known to the account, for 400 days, and only the code route reads it.
+    // The browser is now known to the account, for 400 days, and only the access routes receive it.
     const device = response.headers
       .getSetCookie()
       .find((cookie) => cookie.startsWith("exomem_sign_in_device="));
-    assert.match(device ?? "", /Path=\/api\/exomem\/access\/magic-link/);
+    assert.match(device ?? "", /Path=\/api\/exomem\/access(;|$)/);
     assert.match(device ?? "", /Max-Age=34560000/);
     assert.match(device ?? "", /HttpOnly/i);
     assert.match(device ?? "", /SameSite=lax/i);

@@ -12,6 +12,7 @@ import {
   countSignInCodeAttempt,
   createMagicAccessToken,
   findInviteCodeEmail,
+  findOwnerTenantId,
   findSignInCodeAccount,
   redeemMagicAccessTokenAtomic,
   type CreateMagicAccessTokenInput,
@@ -37,6 +38,7 @@ import { mintSessionMaterial, type SessionMaterial } from "./sessions";
 import { knownSignInDevice } from "./sign-in-device";
 import {
   constantTimeSecretEqual,
+  digestSecret,
   encryptSecret,
   generateExternalToken,
   inviteCodePurpose,
@@ -76,6 +78,8 @@ export type AccessDependencies = {
   createMagicAccessToken: (
     input: CreateMagicAccessTokenInput
   ) => Promise<{ tokenId: string; deliveryId: string; emailNormalized?: string } | null>;
+  /** The live account an address owns, read only for a browser that sent a device cookie. */
+  findOwnerTenantId: (emailNormalized: string) => Promise<string | null>;
   encryptDeliverySecret: (value: string) => SecretEnvelope;
   redeemMagicAccessTokenAtomic: (
     input: RedeemMagicAccessTokenInput
@@ -159,6 +163,7 @@ function defaults(): AccessDependencies {
     startSelfServe: (input) => startSelfServeAtomic(input),
     dispatchQueuedEmails: (emailIds, options) => dispatchQueuedEmailsSoon(emailIds, options),
     createMagicAccessToken,
+    findOwnerTenantId,
     encryptDeliverySecret: (value) => encryptSecret(value),
     redeemMagicAccessTokenAtomic,
     takeRateLimit: takeExomemRateLimit,
@@ -188,6 +193,7 @@ async function queueOwnerSignInLink(
   deps: AccessDependencies,
   emailNormalized: string,
   browserChallengeDigest: Buffer,
+  signInDevice: string | null,
   timeZone: string | null,
   emailScheme: ExomemEmailScheme | null,
   themeChoice: ExomemThemeChoice | null
@@ -213,6 +219,7 @@ async function queueOwnerSignInLink(
     emailNormalized,
     tokenDigest: digest,
     browserChallengeDigest,
+    signInDeviceDigest: signInDevice === null ? null : digestSecret(signInDevice),
     expiresAt,
     deliverySecretCiphertext,
   });
@@ -255,14 +262,30 @@ export async function requestStart(
     emailScheme: ExomemEmailScheme | null;
     themeChoice?: ExomemThemeChoice | null;
     browserKey?: string;
+    /** The browser's device cookie (`sign-in-device.ts`), when it sent one. */
+    deviceCookie?: string | null;
     /** Names the request in the dispatch's content-free log events. */
     requestId?: string;
   },
   dependencies?: Partial<AccessDependencies>
-): Promise<{ accepted: true; deliveryId?: string; limitedBy?: StartLimit }> {
+): Promise<{
+  accepted: true;
+  deliveryId?: string;
+  limitedBy?: StartLimit;
+  /** The per-address budget that refused the request, so the caller can read its wait. */
+  addressBudget?: StartAddressBudget;
+}> {
   const deps = withDefaults(dependencies);
   const startedAtMs = performance.now();
   try {
+    // A browser that signed in to the address's account before draws its own per-address
+    // budget, so a stranger who spends the address's budget cannot keep it from a code. Only a
+    // valid cookie for that account changes anything, and its holder already signed in there;
+    // without one the request does exactly what it always did. Read inside the time floor.
+    const signInDevice = await knownStartDevice(deps, input.email, input.deviceCookie ?? null);
+    const addressBudget: StartAddressBudget = signInDevice
+      ? [EXOMEM_RATE_LIMITS.startDevice, signInDevice]
+      : [EXOMEM_RATE_LIMITS.startEmail, normalizedEmailRateLimitKey(input.email)];
     const networkAllowed = await deps.takeRateLimit(EXOMEM_RATE_LIMITS.startIp, input.networkKey);
     if (!networkAllowed) {
       emitStartSuppressed("ip", input.requestId);
@@ -275,13 +298,9 @@ export async function requestStart(
       emitStartSuppressed("browser", input.requestId);
       return { accepted: true, limitedBy: "browser" };
     }
-    const addressAllowed = await deps.takeRateLimit(
-      EXOMEM_RATE_LIMITS.startEmail,
-      normalizedEmailRateLimitKey(input.email)
-    );
-    if (!addressAllowed) {
+    if (!(await deps.takeRateLimit(...addressBudget))) {
       emitStartSuppressed("address", input.requestId);
-      return { accepted: true, limitedBy: "address" };
+      return { accepted: true, limitedBy: "address", addressBudget };
     }
 
     let emailNormalized: string;
@@ -296,6 +315,7 @@ export async function requestStart(
         deps,
         emailNormalized,
         input.browserChallengeDigest,
+        signInDevice,
         input.timeZone,
         input.emailScheme,
         input.themeChoice ?? null
@@ -330,6 +350,26 @@ export async function requestStart(
 }
 
 type CodeFailureRule = (typeof EXOMEM_RATE_LIMITS)[keyof typeof EXOMEM_RATE_LIMITS];
+
+/** The per-address start budget a request draws: the address's, or a known browser's own. */
+export type StartAddressBudget = [CodeFailureRule, string];
+
+/** The device budget key of a browser that signed in to the address's account, else null. */
+async function knownStartDevice(
+  deps: AccessDependencies,
+  email: string,
+  deviceCookie: string | null
+): Promise<string | null> {
+  if (!deviceCookie) return null;
+  let emailNormalized: string;
+  try {
+    emailNormalized = normalizeAccessEmail(email);
+  } catch {
+    return null;
+  }
+  const tenantId = await deps.findOwnerTenantId(emailNormalized);
+  return tenantId ? knownSignInDevice(deviceCookie, tenantId) : null;
+}
 
 /** What the sign-in code needs. */
 export type SignInCodeDependencies = Pick<

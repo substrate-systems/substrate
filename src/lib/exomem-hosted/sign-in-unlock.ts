@@ -1,38 +1,36 @@
-import { executeExomemSql } from "./db";
+import { executeExomemSql, findOwnerTenantId } from "./db";
 import { clientNetworkKey } from "./oauth-http";
 import { EXOMEM_RATE_LIMITS, hashRateLimitKey, normalizedEmailRateLimitKey } from "./rate-limit";
 
+type Budget = [(typeof EXOMEM_RATE_LIMITS)[keyof typeof EXOMEM_RATE_LIMITS], string];
+
 /**
  * The operator's unlock for sign-in codes (runbook, "Unlock sign-in codes"). It clears every
- * failure budget that can hold one person's sign-in shut: the owner's account budget and a new
- * person's email address budget, and with `networkAddress` that network address's budget. A
- * browser that signed in before and spent its own budget counts as an unknown browser, so
- * clearing the account's budget lets it sign in too. It never signs anybody in, and it changes
- * no code, token or session: the person asks for a new code. Returns how many budget rows it
- * cleared, so the operator sees whether anything was spent.
+ * budget that can hold one person's sign-in shut: the owner's account failure budget, a new
+ * person's email address failure budget and the address's start budget, and with
+ * `networkAddress` that network address's failure and start budgets. A browser that signed in
+ * before and spent its own failure budget counts as an unknown browser, so clearing the account's
+ * budget lets it sign in too. It never signs anybody in, and it changes no code, token or
+ * session: the person asks for a new code. Returns how many budget rows it cleared, so the
+ * operator sees whether anything was spent.
  */
 export async function unlockSignInCodes(input: {
   email: string;
   networkAddress?: string | null;
 }): Promise<{ cleared: number; account: boolean }> {
   const emailKey = normalizedEmailRateLimitKey(input.email);
-  const { rows } = await executeExomemSql`
-    /* exomem:sign-in-unlock-owner */
-    SELECT tenant.id::text AS tenant_id
-    FROM exomem_tenants AS tenant
-    JOIN exomem_users AS owner ON owner.id = tenant.owner_user_id
-    WHERE owner.email = ${emailKey} AND tenant.deleted_at IS NULL
-  `;
-  const tenantId = (rows[0] as { tenant_id: string } | undefined)?.tenant_id ?? null;
-  const budgets: [(typeof EXOMEM_RATE_LIMITS)[keyof typeof EXOMEM_RATE_LIMITS], string][] = [
+  const tenantId = await findOwnerTenantId(emailKey);
+  const budgets: Budget[] = [
     [EXOMEM_RATE_LIMITS.signInCodeFailureEmail, emailKey],
+    [EXOMEM_RATE_LIMITS.startEmail, emailKey],
   ];
   if (tenantId) budgets.push([EXOMEM_RATE_LIMITS.signInCodeFailureAccount, tenantId]);
   if (input.networkAddress) {
-    budgets.push([
-      EXOMEM_RATE_LIMITS.signInCodeFailureNetwork,
-      clientNetworkKey(input.networkAddress),
-    ]);
+    budgets.push(
+      [EXOMEM_RATE_LIMITS.signInCodeFailureNetwork, clientNetworkKey(input.networkAddress)],
+      // The start route keys its network budget by the client address itself (`clientAddressKey`).
+      [EXOMEM_RATE_LIMITS.startIp, input.networkAddress]
+    );
   }
   let cleared = 0;
   for (const [rule, value] of budgets) {

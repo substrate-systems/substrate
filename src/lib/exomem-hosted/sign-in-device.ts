@@ -9,9 +9,11 @@ import { cookieValue } from "./sessions";
 
 /**
  * The browser a person signed in from before, for the sign-in code failure budgets (OWASP's
- * "device cookie"). A wrong code from a browser that holds a valid device cookie for the account
- * spends only that browser's own budget, so a stranger's wrong codes cannot lock out a browser
- * that has signed in before. The cookie is not a credential: it signs nobody in and opens nothing.
+ * "device cookie"). A browser that holds a valid device cookie for the account draws its own
+ * budgets: its wrong codes spend only its own failure budget, its start requests draw its own
+ * per-address budget, and its codes are never replaced from another browser. So a stranger on
+ * another network cannot lock out a browser that has signed in before. The cookie is not a
+ * credential: it signs nobody in and opens nothing. Sign-out clears it.
  *
  * - Binding: the MAC covers the account's tenant id, so the cookie counts only for the account it
  *   was set for. The tenant id is not in the cookie; the server checks the MAC against the
@@ -25,8 +27,8 @@ import { cookieValue } from "./sessions";
  */
 export const EXOMEM_SIGN_IN_DEVICE_COOKIE = "exomem_sign_in_device";
 export const SIGN_IN_DEVICE_TTL_SECONDS = 400 * 24 * 60 * 60;
-// The cookie goes only to the code route, the one route that reads it.
-const COOKIE_PATH = "/api/exomem/access/magic-link";
+// The cookie goes only to the access routes: the code and start routes read it, sign-out clears it.
+const COOKIE_PATH = "/api/exomem/access";
 const LABEL = "exomem-sign-in-device:v1\0";
 const NONCE_BYTES = 16;
 // An issue time this far ahead of the server clock still counts, for clock skew between instances.
@@ -89,6 +91,17 @@ export function applySignInDeviceCookie(response: NextResponse, tenantId: string
     sameSite: "lax",
     path: COOKIE_PATH,
     maxAge: SIGN_IN_DEVICE_TTL_SECONDS,
+    httpOnly: true,
+  });
+}
+
+/** Forgets this browser at sign-out: it counts as unknown until its next sign-in. */
+export function clearSignInDeviceCookie(response: NextResponse): void {
+  response.cookies.set(EXOMEM_SIGN_IN_DEVICE_COOKIE, "", {
+    secure: process.env.NODE_ENV === "production",
+    sameSite: "lax",
+    path: COOKIE_PATH,
+    maxAge: 0,
     httpOnly: true,
   });
 }
