@@ -2,7 +2,7 @@
 
 - [x] 1.1 Add migration 0112 with decision 13's tables, columns and session trigger. Only add; the preparatory build and later builds must run on it. Add `GRANT SELECT (factors_pending_since) ON exomem_tenants TO exomem_gateway` to `scripts/exomem-cloud-grants.sql`
 - [x] 1.2 As the backstop behind the trigger, refuse in every path that creates an owner session an emailed code alone for an account with an active passkey, an authenticator app or pending enrolment, and say that sign-in for it is unavailable for now; refuse such an account an email change with the same words; in every such path, lock the tenant row before reading factors or inserting the session
-- [x] 1.3 Prove the trigger and 1.2 with a PostgreSQL integration test that inserts a factor row directly: the trigger refuses an owner-session insert without a factor method, also when the only factor is a locked authenticator app, spares a marketplace reviewer's tenant, and the code path answers that sign-in and the email change are unavailable. Then release this build before any later task ships
+- [ ] 1.3 Prove the trigger and 1.2 with a PostgreSQL integration test that inserts a factor row directly: the trigger refuses an owner-session insert without a factor method, also when the only factor is a locked authenticator app, spares a marketplace reviewer's tenant, and the code path answers that sign-in and the email change are unavailable. Then release this build before any later task ships
 - [x] 1.4 Delete every new table's rows for the account in the account-deletion scrub; prune used challenges after their expiry, expired pending rows, expired email checks and expired recovery sessions in the existing maintenance job
 
 ## 2. Settings and passkeys
