@@ -8,7 +8,8 @@
 --    the transaction that completes the step.
 -- 3. The shared tenant predicate refuses every token and service credential of an account
 --    pending enrolment.
--- 4. The outbox learns the factor notice and the session email check.
+-- 4. A new assistant grant is refused while the account is pending enrolment.
+-- 5. The outbox learns the factor notice and the session email check.
 -- It only adds or replaces, so the preparatory build keeps running on it.
 SET LOCAL lock_timeout = '5s';
 
@@ -89,6 +90,32 @@ RETURNS boolean LANGUAGE sql STABLE AS $function$
       )
   )
 $function$;
+
+-- A new assistant grant waits for a recovery that holds the tenant row and is then refused: one
+-- that committed after the recovery revoked every grant would come alive at the new factor. The
+-- upsert's conflict path fires this trigger too. Families and tokens need no trigger: the token
+-- lookup requires a live grant, and no path revives a revoked one. Cost per grant write: one
+-- primary-key read with a row lock that only a tenant FOR UPDATE blocks.
+CREATE FUNCTION exomem_oauth_grants_refuse_pending_enrolment() RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+DECLARE
+  pending timestamptz;
+BEGIN
+  -- Lock by id alone: a WHERE on the pending column would skip the row unlocked when it is unset.
+  SELECT factors_pending_since INTO pending
+  FROM exomem_tenants WHERE id = NEW.tenant_id FOR SHARE;
+  IF pending IS NOT NULL THEN
+    RAISE EXCEPTION 'grant refused: the account is pending enrolment after a recovery'
+      USING ERRCODE = 'check_violation', CONSTRAINT = 'exomem_oauth_grants_not_pending_enrolment';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER exomem_oauth_grants_not_pending_enrolment
+  BEFORE INSERT ON exomem_oauth_grants
+  FOR EACH ROW EXECUTE FUNCTION exomem_oauth_grants_refuse_pending_enrolment();
 
 -- The list repeats migration 0098's, plus the two kinds. NOT VALID: the new list is a superset, so
 -- existing rows hold and the outbox needs no scan under the lock.

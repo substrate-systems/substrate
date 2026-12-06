@@ -714,7 +714,7 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
       assert.equal(await count("SELECT count(*)::int AS n FROM exomem_tenants WHERE factors_pending_since IS NOT NULL"), 0);
     });
 
-    it("keeps service credentials but refuses them, and a token issued in a race, until a new factor, and sends the app's window to Home", async () => {
+    it("keeps service credentials but refuses them until a new factor, refuses a new grant, and sends the app's window to Home", async () => {
       const { recovery } = await accountWithFactorAndGrant();
       const resource = "https://example.test/mcp";
       await pool.query("INSERT INTO exomem_cloud_cells (cell_id, tenant_id, desired_state) VALUES ('flowscellaaaaaaa', $1, 'running')", [TENANT]);
@@ -729,29 +729,103 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
       const recovered = await recover(recovery);
       assert.equal(await count("SELECT count(*)::int AS n FROM exomem_cloud_service_credentials WHERE revoked_at IS NULL"), 1);
       assert.equal(await findCloudServiceCredential(credentialDigest, resource), null);
-      // A grant and token that a token exchange committed just after the recovery's revocation.
+      // An assistant grant written after the recovery is refused outright.
       const client = await pool.query<{ id: string }>("SELECT id FROM exomem_oauth_clients WHERE client_id = 'exomem-cloud-cli'");
-      const grant = await pool.query<{ id: string }>(
-        `INSERT INTO exomem_oauth_grants (user_id, tenant_id, client_id, resource, scopes)
-         VALUES ($1, $2, $3, $4, ARRAY['exomem.read', 'exomem.write']) RETURNING id`,
-        [USER, TENANT, client.rows[0]!.id, resource]
+      await assert.rejects(
+        pool.query(
+          `INSERT INTO exomem_oauth_grants (user_id, tenant_id, client_id, resource, scopes)
+           VALUES ($1, $2, $3, $4, ARRAY['exomem.read', 'exomem.write'])`,
+          [USER, TENANT, client.rows[0]!.id, resource]
+        ),
+        { code: "23514", constraint: "exomem_oauth_grants_not_pending_enrolment" }
       );
-      const family = await pool.query<{ id: string }>(
-        "INSERT INTO exomem_oauth_token_families (grant_id, client_id, expires_at) VALUES ($1, $2, now() + interval '1 day') RETURNING id",
-        [grant.rows[0]!.id, client.rows[0]!.id]
-      );
-      const accessDigest = randomBytes(32);
-      await pool.query(
-        `INSERT INTO exomem_oauth_access_tokens (access_digest, grant_id, family_id, client_id, resource, scopes, expires_at)
-         VALUES ($1, $2, $3, $4, $5, ARRAY['exomem.read', 'exomem.write'], now() + interval '1 hour')`,
-        [accessDigest, grant.rows[0]!.id, family.rows[0]!.id, client.rows[0]!.id, resource]
-      );
-      assert.equal(await findCloudOAuthAccessToken(accessDigest, [resource]), null);
       assert.equal(await finishRecoveryFirst(recovered.recovery.sessionToken), true);
 
       await addApp({ kind: "recovery", recoverySessionId: recovered.recovery.recoverySessionId, tenantId: TENANT }, null, SETTINGS_OFF);
       assert.ok(await findCloudServiceCredential(credentialDigest, resource));
       assert.equal(await finishRecoveryFirst(recovered.recovery.sessionToken), false);
+    });
+
+    it("refuses an assistant grant that races a recovery, in either order, and leaves none alive after the new factor", async () => {
+      const { recovery } = await accountWithFactorAndGrant();
+      const resource = "https://example.test/mcp";
+      await pool.query("INSERT INTO exomem_cloud_cells (cell_id, tenant_id, desired_state) VALUES ('flowscellbbbbbbb', $1, 'running')", [TENANT]);
+      const clientId = (await pool.query<{ id: string }>("SELECT id FROM exomem_oauth_clients WHERE client_id = 'exomem-cloud-cli'")).rows[0]!.id;
+      const insertGrant = (db: Pool | PoolClient) =>
+        db.query<{ id: string }>(
+          `INSERT INTO exomem_oauth_grants (user_id, tenant_id, client_id, resource, scopes)
+           VALUES ($1, $2, $3, $4, ARRAY['exomem.read', 'exomem.write']) RETURNING id`,
+          [USER, TENANT, clientId, resource]
+        );
+      // Tests run one at a time, so any lock wait in the database is the one this case started.
+      const someoneWaits = async () => {
+        for (let attempt = 0; attempt < 100; attempt += 1) {
+          if (await count("SELECT count(*)::int AS n FROM pg_locks WHERE NOT granted")) return;
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        }
+        assert.fail("no statement waited on a lock");
+      };
+
+      // The recovery first: a grant written while a transaction holds the tenant row FOR UPDATE
+      // waits, then reads the pending mark that transaction set, and is refused.
+      const holding = await pool.connect();
+      const waiting = await pool.connect();
+      try {
+        await holding.query("BEGIN");
+        await holding.query("SELECT id FROM exomem_tenants WHERE id = $1 FOR UPDATE", [TENANT]);
+        const racing = insertGrant(waiting).then(
+          () => "inserted",
+          (error: { code?: string; constraint?: string }) => `${error.code} ${error.constraint}`
+        );
+        await someoneWaits();
+        await holding.query("UPDATE exomem_tenants SET factors_pending_since = now() WHERE id = $1", [TENANT]);
+        await holding.query("COMMIT");
+        assert.equal(await racing, "23514 exomem_oauth_grants_not_pending_enrolment");
+      } finally {
+        holding.release();
+        waiting.release();
+      }
+      // That transaction stood in for a recovery; the account is not really pending.
+      await pool.query("UPDATE exomem_tenants SET factors_pending_since = NULL WHERE id = $1", [TENANT]);
+
+      // The grant first: the recovery waits for it to commit, then revokes it with its token.
+      const pending = await openPending();
+      const challenge = await recoveryChallenge(pending);
+      const signature = recovery.sign(TENANT, Buffer.from(challenge.challenge, "hex"));
+      const granting = await pool.connect();
+      const accessDigest = randomBytes(32);
+      let recovered: Awaited<ReturnType<typeof recoverWithCode>> | undefined;
+      try {
+        await granting.query("BEGIN");
+        const grantId = (await insertGrant(granting)).rows[0]!.id;
+        const family = await granting.query<{ id: string }>(
+          "INSERT INTO exomem_oauth_token_families (grant_id, client_id, expires_at) VALUES ($1, $2, now() + interval '1 day') RETURNING id",
+          [grantId, clientId]
+        );
+        await granting.query(
+          `INSERT INTO exomem_oauth_access_tokens (access_digest, grant_id, family_id, client_id, resource, scopes, expires_at)
+           VALUES ($1, $2, $3, $4, $5, ARRAY['exomem.read', 'exomem.write'], now() + interval '1 hour')`,
+          [accessDigest, grantId, family.rows[0]!.id, clientId, resource]
+        );
+        const recovering = recoverWithCode(pending, { codeKeyId: challenge.codeKeys[0]!.id, signature, deviceCookie: null, network: "203.0.113.9" });
+        await someoneWaits();
+        await granting.query("COMMIT");
+        recovered = await recovering;
+      } finally {
+        granting.release();
+      }
+      assert.ok(recovered, "the recovery completes after the grant commits");
+      const raced = await pool.query(
+        `SELECT token.revoked_at IS NOT NULL AS token_revoked, oauth_grant.revoked_at IS NOT NULL AS grant_revoked
+         FROM exomem_oauth_access_tokens AS token JOIN exomem_oauth_grants AS oauth_grant ON oauth_grant.id = token.grant_id
+         WHERE token.access_digest = $1`,
+        [accessDigest]
+      );
+      assert.deepEqual(raced.rows[0], { token_revoked: true, grant_revoked: true });
+
+      await addApp({ kind: "recovery", recoverySessionId: recovered.recovery.recoverySessionId, tenantId: TENANT }, null, SETTINGS_OFF);
+      assert.equal(await count("SELECT count(*)::int AS n FROM exomem_oauth_grants WHERE revoked_at IS NULL"), 0);
+      assert.equal(await findCloudOAuthAccessToken(accessDigest, [resource]), null);
     });
 
     for (const factorsSwitch of ["on", "off"]) {
