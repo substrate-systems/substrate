@@ -177,7 +177,10 @@ function invalidRequest(reason: AuthorizationRefusalReason | null = null): never
 export function validateAuthorizationRequest(
   input: AuthorizationRequest
 ): ValidAuthorizationRequest {
-  if (input.requestedResource !== input.resource) return invalidRequest("resource");
+  // RFC 8707 section 2 lets a client omit `resource`; the grant then binds to the resource
+  // the caller resolved. Some MCP clients omit it. A named resource must match.
+  if (input.requestedResource != null && input.requestedResource !== input.resource)
+    return invalidRequest("resource");
   if (!redirectUriApproved(input.client.redirectUris, input.redirectUri))
     return invalidRequest("redirect");
   if (!input.state || input.state.length > 2048) return invalidRequest("state");

@@ -16,6 +16,7 @@ const refreshTokenOf = (person: number) =>
 let exchangeResult: unknown = null;
 let rotateResult: unknown = null;
 let rotatedResource: string | null = null;
+let exchangedResource: string | null | undefined;
 let clientRegistered = true;
 // A connector's cached metadata, and whether fetching it again succeeds.
 let metadataFresh = true;
@@ -90,7 +91,10 @@ before(() => {
   });
   mock.module("@/lib/exomem-hosted/oauth-store", {
     namedExports: {
-      issueOAuthTokensFromCodeAtomic: async () => exchangeResult,
+      issueOAuthTokensFromCodeAtomic: async (input: { resource: string | null }) => {
+        exchangedResource = input.resource;
+        return exchangeResult;
+      },
       oauthClientIsRegistered: async () => clientRegistered,
       findLiveRefreshTokenFamilyId: async (digest: Buffer, clientId: string) =>
         familyOfRefresh.get(`${clientId}:${digest.toString("hex")}`) ?? null,
@@ -248,6 +252,33 @@ describe("POST /api/exomem/oauth/token", () => {
       !JSON.stringify(record).includes(VERIFIER),
       "naming a field must not record its value"
     );
+  });
+
+  // An MCP client may name no `resource` at the exchange, which RFC 8707 allows.
+  // The route must hand the store no resource, so the token keeps the code's own.
+  it("exchanges a code whose request names no resource, keeping the code's resource", async () => {
+    exchangeResult = {
+      grantId: "grant-1",
+      familyId: "family-1",
+      clientId: "client-1",
+      resource: RESOURCE,
+      scopes: ["exomem.read", "exomem.write"],
+      refreshInserted: true,
+    };
+    const { response } = await withControlPlaneKey(() =>
+      capture(
+        post({
+          grant_type: "authorization_code",
+          code: CODE,
+          client_id: "client-1",
+          redirect_uri: "https://client.example/callback",
+          code_verifier: VERIFIER,
+        })
+      )
+    );
+
+    assert.equal(response.status, 200);
+    assert.equal(exchangedResource, null);
   });
 
   it("separates a malformed code from a malformed verifier", async () => {

@@ -388,6 +388,24 @@ describe("OAuth admission PostgreSQL integration", { skip: !databaseUrl, concurr
     );
   });
 
+  // An MCP client may name no `resource` at the exchange (RFC 8707 section 2.2 allows
+  // it). The token must keep the code's own resource, never one the request did not name.
+  it("exchanges a code whose request names no resource, keeping the code's resource", async () => {
+    const internal = await seedClient();
+    const fixture = await seedAuthorizationCode(internal, 9110, true);
+    const issued = await issueOAuthTokensFromCodeAtomic({
+      codeDigest: fixture.codeDigest,
+      clientId,
+      redirectUri: "https://client.example.test/callback",
+      resource: null,
+      pkceChallenge: "challenge",
+      refreshDigest: digest(9111),
+      accessDigest: digest(9112),
+      accessExpiresAt: new Date(Date.now() + 60_000),
+    });
+    assert.equal(issued?.resource, resource);
+  });
+
   it("admits a registered client without binding its service policy to an artifact", async () => {
     const admittedClientId = `https://bound-client.example.test/${randomUUID()}`;
     const redirectUri = "https://bound-client.example.test/callback";

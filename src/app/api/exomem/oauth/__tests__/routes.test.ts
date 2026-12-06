@@ -697,7 +697,10 @@ describe("Exomem OAuth routes", () => {
     reason: string;
     change: (query: URLSearchParams) => void;
   }> = [
-    { reason: "resource", change: (query) => query.delete("resource") },
+    {
+      reason: "resource",
+      change: (query) => query.set("resource", "https://attacker.example.test/mcp"),
+    },
     { reason: "state", change: (query) => query.delete("state") },
     { reason: "pkce_method", change: (query) => query.set("code_challenge_method", "plain") },
     { reason: "challenge", change: (query) => query.set("code_challenge", "too-short") },
@@ -771,6 +774,24 @@ describe("Exomem OAuth routes", () => {
     assert.equal(events[0].scopePresent, true);
     assert.equal(events[0].offlineAccessPresent, true);
     assert.equal(JSON.stringify(events[0]).includes("state-sentinel"), false);
+  });
+
+  // An MCP client may name no `resource`; RFC 8707 section 2 lets the server bind the
+  // grant to the one resource it protects. Refusing it stopped such a client before consent.
+  it("admits a request that names no resource and records that it carried none", async () => {
+    const { GET } = await import("../authorize/route");
+    const query = new URL(authorizeRequest("state").url).searchParams;
+    query.delete("resource");
+    const response = await GET(
+      new Request(`${BASE_URL}/api/exomem/oauth/authorize?${query}`, {
+        headers: { "x-forwarded-for": "203.0.113.10" },
+      })
+    );
+
+    assert.equal(response.status, 303);
+    const events = operationalEvents.filter((event) => event.event === "oauth.authorize.admitted");
+    assert.equal(events.length, 1);
+    assert.equal(events[0].resourcePresent, false);
   });
 
   it("records that a request carried no offline_access", async () => {

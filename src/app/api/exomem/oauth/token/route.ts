@@ -278,26 +278,24 @@ async function exchange(request: Request): Promise<NextResponse> {
   try {
     const form = await readOAuthForm(request, TOKEN_FIELDS, { ignoreUnrecognized: true });
     if (form.grant_type === "authorization_code") {
-      const resource = resolveRequestedResource(form.resource);
+      // RFC 8707 section 2.2 lets the exchange omit `resource`; the token then keeps the
+      // code's resource, as on refresh. Some MCP clients omit it.
+      const resourceNamed = form.resource !== undefined;
+      const resource = resourceNamed ? resolveRequestedResource(form.resource) : null;
+      const fields = ["grant_type", "code", "client_id", "redirect_uri", "code_verifier"];
       if (
-        !hasExactFields(form, [
-          "grant_type",
-          "code",
-          "client_id",
-          "redirect_uri",
-          "code_verifier",
-          "resource",
-        ]) ||
+        !hasExactFields(form, resourceNamed ? [...fields, "resource"] : fields) ||
         !form.code ||
         !form.client_id ||
         !form.redirect_uri ||
         !form.code_verifier ||
-        resource === null
+        (resourceNamed && resource === null)
       )
         // The resource mismatch is the one a client gets wrong on its own, and it
         // is indistinguishable from a missing field without this.
         return invalidRequest("code_fields", {
           field_names: Object.keys(form).sort().join(",") || "none",
+          resource_named: resourceNamed,
           resource_matches: resource !== null,
         });
       const codeDigest = tokenDigest(form.code);
