@@ -67,7 +67,7 @@ export function parseLifecycleResponse(value: unknown): Lifecycle | null {
 }
 
 /**
- * Item 6 / task 3.7: the Cloud MCP connector URL /api/exomem/status returns.
+ * Item 6 / task 3.7: the Cloud MCP connector URL /api/evermatter/status returns.
  * Only an https URL with no credentials, query or fragment is shown, even
  * though this is our own server's response.
  */

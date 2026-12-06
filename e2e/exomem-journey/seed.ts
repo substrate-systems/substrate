@@ -178,8 +178,8 @@ export async function seedOwner(state: OwnerState, email = uniqueEmail(state)): 
     tenantId,
     supportReference: `EX-${tenant.rows[0]!.support_reference}`,
     cookies: [
-      { name: "exomem_session", value: session, url: BASE_URL },
-      { name: "exomem_csrf", value: csrf, url: BASE_URL },
+      { name: "evermatter_session", value: session, url: BASE_URL },
+      { name: "evermatter_csrf", value: csrf, url: BASE_URL },
     ],
   };
 }

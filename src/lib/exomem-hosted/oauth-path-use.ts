@@ -23,9 +23,11 @@ export function oauthPathOf(request: Request): OAuthPath {
  */
 export async function recordLegacyTokenUse(request: Request): Promise<void> {
   if (oauthPathOf(request) !== LEGACY_OAUTH_PATH) return;
-  const appOrigin = appOriginOnHost(request.headers.get("host"), exomemPublicBaseUrlFromEnv());
+  const host = request.headers.get("host");
   const work = async (): Promise<void> => {
     try {
+      // Resolved inside the guard: a throw here must never cost the response its rotated tokens.
+      const appOrigin = appOriginOnHost(host, exomemPublicBaseUrlFromEnv());
       // last_seen_at moves at most once an hour, so most calls write nothing.
       await executeExomemSql`
         /* exomem:record-legacy-token-use */

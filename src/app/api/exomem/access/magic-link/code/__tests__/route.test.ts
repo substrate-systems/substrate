@@ -150,7 +150,10 @@ describe("sign-in code route", () => {
       assert.equal(response.status, 401);
       assert.equal(response.headers.get("cache-control"), "no-store");
       assert.deepEqual(await response.json(), REFUSAL);
-      assert.doesNotMatch(response.headers.getSetCookie().join("\n"), /exomem_session=/);
+      assert.doesNotMatch(
+        response.headers.getSetCookie().join("\n"),
+        /(evermatter|exomem)_session=/
+      );
     }
     // Only the well-formed tries with a challenge reach the redeem step.
     assert.equal(redeemCalls.length, 3);
@@ -159,7 +162,10 @@ describe("sign-in code route", () => {
 
   it("keeps the challenge cookie after a refusal so the person can try again", async () => {
     const refused = await submit({ code: "000000" });
-    assert.doesNotMatch(refused.headers.getSetCookie().join("\n"), /exomem_magic_challenge/);
+    assert.doesNotMatch(
+      refused.headers.getSetCookie().join("\n"),
+      /(evermatter|exomem)_magic_challenge/
+    );
   });
 
   it("counts no invitation when an owner signs in", async () => {
@@ -172,7 +178,10 @@ describe("sign-in code route", () => {
     assert.equal(redeemCalls[0]!.deviceCookie, "v1.1.device.mac");
     assert.equal(refused.status, 401);
     assert.deepEqual(await refused.json(), REFUSAL);
-    assert.doesNotMatch(refused.headers.getSetCookie().join("\n"), /exomem_sign_in_device/);
+    assert.doesNotMatch(
+      refused.headers.getSetCookie().join("\n"),
+      /(evermatter|exomem)_sign_in_device/
+    );
   });
 
   it("signs in on the right code, with spaces, and clears the challenge cookie", async () => {
@@ -190,13 +199,14 @@ describe("sign-in code route", () => {
       },
     ]);
     const cookies = response.headers.getSetCookie().join("\n");
-    assert.match(cookies, /exomem_session=/);
-    assert.match(cookies, /exomem_magic_challenge=.*Max-Age=0/i);
-    // The browser is now known to the account, for 400 days, and only the access routes receive it.
+    assert.match(cookies, /evermatter_session=/);
+    assert.match(cookies, /evermatter_magic_challenge=.*Max-Age=0/i);
+    // The browser is now known to the account, for 400 days, and only the current access routes
+    // receive it, whichever prefix the sign-in came through.
     const device = response.headers
       .getSetCookie()
-      .find((cookie) => cookie.startsWith("exomem_sign_in_device="));
-    assert.match(device ?? "", /Path=\/api\/exomem\/access(;|$)/);
+      .find((cookie) => cookie.startsWith("evermatter_sign_in_device="));
+    assert.match(device ?? "", /Path=\/api\/evermatter\/access(;|$)/);
     assert.match(device ?? "", /Max-Age=34560000/);
     assert.match(device ?? "", /HttpOnly/i);
     assert.match(device ?? "", /SameSite=lax/i);
@@ -279,8 +289,8 @@ describe("sign-in code route", () => {
       assert.equal(admissions[0]!.options.timeZone, "Europe/Helsinki");
       assert.equal(admissions[0]!.options.monthlyUpdateEmail, false);
       const cookies = response.headers.getSetCookie().join("\n");
-      assert.match(cookies, /exomem_session=/);
-      assert.match(cookies, /exomem_magic_challenge=.*Max-Age=0/i);
+      assert.match(cookies, /evermatter_session=/);
+      assert.match(cookies, /evermatter_magic_challenge=.*Max-Age=0/i);
     });
 
     // The link's route counts an invitation it admits without an app request; the code path counts
@@ -324,7 +334,10 @@ describe("sign-in code route", () => {
       const response = await submit({ code: INVITE_CODE });
       assert.equal(response.status, 401);
       assert.deepEqual(await response.json(), REFUSAL);
-      assert.doesNotMatch(response.headers.getSetCookie().join("\n"), /exomem_session=/);
+      assert.doesNotMatch(
+        response.headers.getSetCookie().join("\n"),
+        /(evermatter|exomem)_session=/
+      );
       assert.equal(paddedAnswers, 1);
     });
   });

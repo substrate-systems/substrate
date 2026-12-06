@@ -8,7 +8,19 @@ import {
   rotateExomemSessionAtomic,
   type ExomemSessionRow,
 } from "./db";
+import type { CookieMove } from "./cookie-path-move";
 import { exomemErrors } from "./errors";
+import {
+  apiPrefixOf,
+  API_PREFIX,
+  clearRenamedCookie,
+  CSRF_COOKIE,
+  CSRF_HEADER,
+  MAGIC_CHALLENGE_COOKIE,
+  renamedValue,
+  SESSION_COOKIE,
+  setRenamedCookie,
+} from "./renamed-cookies";
 import {
   constantTimeSecretEqual,
   digestSecret,
@@ -17,11 +29,6 @@ import {
   type RandomBytesSource,
 } from "./security";
 
-export const EXOMEM_SESSION_COOKIE = "exomem_session";
-export const EXOMEM_CSRF_COOKIE = "exomem_csrf";
-export const EXOMEM_CSRF_HEADER = "x-exomem-csrf";
-export const EXOMEM_MAGIC_CHALLENGE_COOKIE = "exomem_magic_challenge";
-export const EXOMEM_ACCESS_RECOVERY_COOKIE = "exomem_access_recovery";
 export const EXOMEM_SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 export type SessionMaterial = {
@@ -82,32 +89,65 @@ export function cookieValue(request: Request, name: string): string | null {
 }
 
 export function magicLinkChallengeFromRequest(request: Request): string | null {
-  return cookieValue(request, EXOMEM_MAGIC_CHALLENGE_COOKIE);
+  return renamedValue(MAGIC_CHALLENGE_COOKIE, (name) => cookieValue(request, name));
 }
+
+// The challenge goes only to the code route, under the API prefix the request came in on.
+const MAGIC_LINK_PATH = "/access/magic-link";
 
 export function applyMagicLinkChallengeCookie(
   response: NextResponse,
-  material: MagicLinkChallengeMaterial
+  material: MagicLinkChallengeMaterial,
+  request: Request
 ): void {
-  response.cookies.set(EXOMEM_MAGIC_CHALLENGE_COOKIE, material.challengeToken, {
-    secure: process.env.NODE_ENV === "production",
-    sameSite: "lax",
-    path: "/api/exomem/access/magic-link",
-    expires: material.expiresAt,
-    maxAge: Math.floor(OWNER_SIGN_IN_TTL_MS / 1000),
-    httpOnly: true,
-  });
+  setRenamedCookie(
+    response,
+    MAGIC_CHALLENGE_COOKIE,
+    material.challengeToken,
+    {
+      secure: process.env.NODE_ENV === "production",
+      sameSite: "lax",
+      path: `${apiPrefixOf(request)}${MAGIC_LINK_PATH}`,
+      expires: material.expiresAt,
+      maxAge: Math.floor(OWNER_SIGN_IN_TTL_MS / 1000),
+      httpOnly: true,
+    },
+    `${API_PREFIX.legacy}${MAGIC_LINK_PATH}`
+  );
 }
 
-export function clearMagicLinkChallengeCookie(response: NextResponse): void {
-  response.cookies.set(EXOMEM_MAGIC_CHALLENGE_COOKIE, "", {
-    secure: process.env.NODE_ENV === "production",
-    sameSite: "lax",
-    path: "/api/exomem/access/magic-link",
-    maxAge: 0,
-    httpOnly: true,
-  });
+export function clearMagicLinkChallengeCookie(response: NextResponse, request: Request): void {
+  clearRenamedCookie(
+    response,
+    MAGIC_CHALLENGE_COOKIE,
+    {
+      secure: process.env.NODE_ENV === "production",
+      sameSite: "lax",
+      path: `${apiPrefixOf(request)}${MAGIC_LINK_PATH}`,
+      httpOnly: true,
+    },
+    `${API_PREFIX.legacy}${MAGIC_LINK_PATH}`
+  );
 }
+
+/**
+ * Moves a challenge cookie set under the former prefix. The cookie does not carry its expiry, so it
+ * gets the full sign-in lifetime again; the code it answers still expires on the server's clock.
+ */
+export const MAGIC_CHALLENGE_COOKIE_MOVE: CookieMove = {
+  renamed: MAGIC_CHALLENGE_COOKIE,
+  legacyPath: `${API_PREFIX.legacy}${MAGIC_LINK_PATH}`,
+  next: (value) =>
+    tokenDigest(value)
+      ? {
+          secure: process.env.NODE_ENV === "production",
+          sameSite: "lax",
+          path: `${API_PREFIX.name}${MAGIC_LINK_PATH}`,
+          maxAge: Math.floor(OWNER_SIGN_IN_TTL_MS / 1000),
+          httpOnly: true,
+        }
+      : null,
+};
 
 export type ExomemSessionContext = ExomemSessionRow;
 
@@ -144,7 +184,7 @@ export async function resolveExomemSession(
     findSession?: typeof findExomemSessionByDigest;
   } = {}
 ): Promise<ExomemSessionContext> {
-  const sessionToken = cookieValue(request, EXOMEM_SESSION_COOKIE);
+  const sessionToken = renamedValue(SESSION_COOKIE, (name) => cookieValue(request, name));
   if (!sessionToken) throw exomemErrors.sessionInvalid();
   const digest = tokenDigest(sessionToken);
   if (!digest) throw exomemErrors.sessionInvalid();
@@ -172,8 +212,9 @@ export function validateMutationRequest(
   ) {
     throw exomemErrors.csrfRejected();
   }
-  const csrfCookie = cookieValue(request, EXOMEM_CSRF_COOKIE);
-  const csrfHeader = request.headers.get(EXOMEM_CSRF_HEADER);
+  // Double submit: the header must carry the value of the cookie read here, the current name first.
+  const csrfCookie = renamedValue(CSRF_COOKIE, (name) => cookieValue(request, name));
+  const csrfHeader = renamedValue(CSRF_HEADER, (name) => request.headers.get(name));
   if (
     !csrfCookie ||
     !csrfHeader ||
@@ -202,14 +243,21 @@ export async function applySessionCookies(
     // including a session capped earlier than the usual seven days.
     maxAge: Math.max(0, Math.floor((material.expiresAt.getTime() - now.getTime()) / 1000)),
   };
-  response.cookies.set(EXOMEM_SESSION_COOKIE, material.sessionToken, {
-    ...common,
-    httpOnly: true,
-  });
-  response.cookies.set(EXOMEM_CSRF_COOKIE, material.csrfToken, {
-    ...common,
-    httpOnly: false,
-  });
+  const carried = (name: string) => (request ? cookieValue(request, name) !== null : false);
+  setRenamedCookie(
+    response,
+    SESSION_COOKIE,
+    material.sessionToken,
+    { ...common, httpOnly: true },
+    carried(SESSION_COOKIE.legacy)
+  );
+  setRenamedCookie(
+    response,
+    CSRF_COOKIE,
+    material.csrfToken,
+    { ...common, httpOnly: false },
+    carried(CSRF_COOKIE.legacy)
+  );
   pruneExomemThemeSnapshots(response, request, themeBindingFromCsrfToken(material.csrfToken));
   await refreshExomemThemeSnapshot(response, material.sessionToken, material.csrfToken);
 }
@@ -221,14 +269,8 @@ export function clearSessionCookies(response: NextResponse, request?: Request): 
     path: "/",
     maxAge: 0,
   };
-  response.cookies.set(EXOMEM_SESSION_COOKIE, "", {
-    ...common,
-    httpOnly: true,
-  });
-  response.cookies.set(EXOMEM_CSRF_COOKIE, "", {
-    ...common,
-    httpOnly: false,
-  });
+  clearRenamedCookie(response, SESSION_COOKIE, { ...common, httpOnly: true });
+  clearRenamedCookie(response, CSRF_COOKIE, { ...common, httpOnly: false });
   pruneExomemThemeSnapshots(response, request);
 }
 

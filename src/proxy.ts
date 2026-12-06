@@ -3,7 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { productSiteHost } from "@/lib/exomem/product-site";
 import { isExomemPath } from "@/lib/exomem/theme";
 import { exomemThemeCookieName, themeBindingFromCsrfToken } from "@/lib/exomem/theme-binding";
-import { EXOMEM_SESSION_COOKIE, EXOMEM_CSRF_COOKIE } from "@/lib/exomem-hosted/sessions";
+import { CSRF_COOKIE, renamedValue, SESSION_COOKIE } from "@/lib/exomem-hosted/renamed-cookies";
 import { refreshExomemThemeSnapshot } from "@/lib/exomem-hosted/theme-snapshot";
 
 export async function proxy(req: NextRequest): Promise<NextResponse> {
@@ -29,12 +29,15 @@ export async function proxy(req: NextRequest): Promise<NextResponse> {
     !req.headers.has("x-middleware-prefetch") &&
     !req.headers.has("rsc")
   ) {
-    const csrf = req.cookies.get(EXOMEM_CSRF_COOKIE)?.value ?? null;
+    const read = (name: string) => req.cookies.get(name)?.value;
+    const csrf = renamedValue(CSRF_COOKIE, read);
+    const theme = exomemThemeCookieName(themeBindingFromCsrfToken(csrf ?? ""));
     await refreshExomemThemeSnapshot(
       response,
-      req.cookies.get(EXOMEM_SESSION_COOKIE)?.value ?? null,
+      renamedValue(SESSION_COOKIE, read),
       csrf,
-      req.cookies.get(exomemThemeCookieName(themeBindingFromCsrfToken(csrf ?? "")))?.value
+      renamedValue(theme, read),
+      read(theme.legacy) !== undefined
     );
   }
   return response;

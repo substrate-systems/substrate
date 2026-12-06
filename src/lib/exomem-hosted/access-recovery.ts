@@ -4,15 +4,18 @@ import { after, NextResponse } from "next/server";
 import { EXOMEM_EMAIL_SCHEMES, type ExomemEmailScheme } from "@/lib/email-templates/exomem-email";
 import { requestStart, type StartAddressBudget } from "./access";
 import { dispatchMagicLinkDelivery } from "./access-delivery";
+import type { CookieMove } from "./cookie-path-move";
 import { executeExomemSql } from "./db";
 import { buildOperationalEvent, emitOperationalEvent } from "./observability";
 import { EXOMEM_RATE_LIMITS, hashRateLimitKey } from "./rate-limit";
+import { cookieValue, applyMagicLinkChallengeCookie, mintMagicLinkChallenge } from "./sessions";
 import {
-  cookieValue,
-  EXOMEM_ACCESS_RECOVERY_COOKIE,
-  applyMagicLinkChallengeCookie,
-  mintMagicLinkChallenge,
-} from "./sessions";
+  ACCESS_RECOVERY_COOKIE,
+  API_PREFIX,
+  apiPrefixOf,
+  renamedValue,
+  setRenamedCookie,
+} from "./renamed-cookies";
 import { canonicalNetworkAddress, clientAddressKey } from "./rate-limit";
 import { signInDeviceCookieFromRequest } from "./sign-in-device";
 import {
@@ -46,7 +49,13 @@ export function readAccessRecoveryReceipt(
   request: Request,
   now = new Date()
 ): AccessRecoveryReceipt | null {
-  const raw = cookieValue(request, EXOMEM_ACCESS_RECOVERY_COOKIE);
+  return accessRecoveryReceiptFrom(
+    renamedValue(ACCESS_RECOVERY_COOKIE, (name) => cookieValue(request, name)),
+    now
+  );
+}
+
+function accessRecoveryReceiptFrom(raw: string | null, now: Date): AccessRecoveryReceipt | null {
   if (!raw || raw.length > 2048) return null;
   try {
     const envelope = JSON.parse(Buffer.from(raw, "base64url").toString("utf8")) as SecretEnvelope;
@@ -106,17 +115,43 @@ export function mintAccessRecoveryReceipt(
 
 function applyAccessRecoveryCookie(
   response: NextResponse,
-  material: ReturnType<typeof mintAccessRecoveryReceipt>
+  material: ReturnType<typeof mintAccessRecoveryReceipt>,
+  request: Request
 ) {
-  response.cookies.set(EXOMEM_ACCESS_RECOVERY_COOKIE, material.token, {
-    secure: process.env.NODE_ENV === "production",
-    httpOnly: true,
-    sameSite: "lax",
-    path: "/api/exomem/access",
-    expires: new Date(material.receipt.expiresAt),
-    maxAge: material.ttl,
-  });
+  setRenamedCookie(
+    response,
+    ACCESS_RECOVERY_COOKIE,
+    material.token,
+    {
+      secure: process.env.NODE_ENV === "production",
+      httpOnly: true,
+      sameSite: "lax",
+      path: `${apiPrefixOf(request)}/access`,
+      expires: new Date(material.receipt.expiresAt),
+      maxAge: material.ttl,
+    },
+    `${API_PREFIX.legacy}/access`
+  );
 }
+
+/** Moves a receipt cookie set under the former prefix; it lasts as long as its receipt. */
+export const ACCESS_RECOVERY_COOKIE_MOVE: CookieMove = {
+  renamed: ACCESS_RECOVERY_COOKIE,
+  legacyPath: `${API_PREFIX.legacy}/access`,
+  next(value) {
+    const now = new Date();
+    const receipt = accessRecoveryReceiptFrom(value, now);
+    if (!receipt) return null;
+    return {
+      secure: process.env.NODE_ENV === "production",
+      httpOnly: true,
+      sameSite: "lax",
+      path: `${API_PREFIX.name}/access`,
+      expires: new Date(receipt.expiresAt),
+      maxAge: Math.max(1, Math.ceil((Date.parse(receipt.expiresAt) - now.getTime()) / 1000)),
+    };
+  },
+};
 
 /**
  * The wait that the browser and network buckets impose, which every request
@@ -246,8 +281,8 @@ export async function uniformAccessStartResponse(
   // The challenge cookie's path is the code route's, so this route never receives it: a limited
   // request, which sent no email, leaves the browser's cookie, and the code it answers, alone.
   // The body already names the limit, so the missing cookie tells nothing more.
-  if (!limitedBy) applyMagicLinkChallengeCookie(response, challenge);
-  applyAccessRecoveryCookie(response, recovery);
+  if (!limitedBy) applyMagicLinkChallengeCookie(response, challenge, request);
+  applyAccessRecoveryCookie(response, recovery, request);
   return response;
 }
 

@@ -116,12 +116,12 @@ describe("Exomem access routes", () => {
     const response = await POST(post("/api/exomem/access/redeem", { token: SENTINEL }));
     assert.equal(response.status, 200);
     const cookies = response.headers.getSetCookie().join("\n");
-    assert.match(cookies, /exomem_session=/);
-    assert.match(cookies, /exomem_csrf=/);
+    assert.match(cookies, /evermatter_session=/);
+    assert.match(cookies, /evermatter_csrf=/);
     assert.match(cookies, /HttpOnly/);
     assert.match(cookies, /SameSite=lax/i);
     // The browser that redeemed is known to the new account for its sign-in code budget.
-    assert.match(cookies, /exomem_sign_in_device=v1\./);
+    assert.match(cookies, /evermatter_sign_in_device=v1\./);
     const body = await response.text();
     assert.equal(body.includes(SESSION_TOKEN), false);
     assert.equal(body.includes(CSRF_TOKEN), false);

@@ -21,7 +21,12 @@ import type {
   CloudMediaStorage,
   CloudStorageObservation,
 } from "@/lib/exomem-hosted/cloud-status";
-import { csrfCookie, getPrivateJson, HostedBrowserError } from "@/lib/exomem-hosted/hosted-browser";
+import {
+  csrfCookie,
+  csrfHeaders,
+  getPrivateJson,
+  HostedBrowserError,
+} from "@/lib/exomem-hosted/hosted-browser";
 import type { OwnerApp } from "@/lib/exomem-hosted/owner-apps";
 import type { loadExomemEmailChange } from "@/lib/exomem-hosted/email-change";
 import type { loadPaddleReceiptContact } from "@/lib/exomem-hosted/paddle-receipt-contact";
@@ -95,7 +100,7 @@ async function send(
     throw new ExportAccountChangedError();
   const response = await fetch(path, {
     method,
-    headers: { "content-type": "application/json", "x-exomem-csrf": csrf },
+    headers: { "content-type": "application/json", ...csrfHeaders(csrf) },
     body: JSON.stringify(body),
     credentials: "same-origin",
     cache: "no-store",
@@ -200,7 +205,7 @@ function parseExport(value: unknown): HomeExport | null {
 }
 
 export async function readStatus(): Promise<StatusRead> {
-  const response = await read("/api/exomem/status");
+  const response = await read("/api/evermatter/status");
   const lifecycle = parseLifecycleResponse(response);
   if (!lifecycle) throw new Error("invalid status");
   return {
@@ -227,7 +232,7 @@ export async function readAccount(): Promise<{
 }> {
   // A late response may describe a previous session. Its view and pre-request nonce stay paired.
   const csrfToken = csrfCookie();
-  const response = await read("/api/exomem/account");
+  const response = await read("/api/evermatter/account");
   const account = record(response.account);
   const plan = record(account?.plan);
   const accountOk =
@@ -270,7 +275,7 @@ export type HomeEmailChange = {
 };
 
 export async function readEmailChange(): Promise<HomeEmailChange | null> {
-  const response = await read("/api/exomem/account/email-change");
+  const response = await read("/api/evermatter/account/email-change");
   const pending = record(response.pending);
   const receipts = record(response.receipts);
   // These states are fixed by the outbox schema, not inferred from message text.
@@ -317,7 +322,7 @@ export async function requestEmailChange(
   if (!current()) return null;
   let response: Record<string, unknown>;
   try {
-    response = await postPrivateJson("/api/exomem/account/email-change", { email }, "POST", {
+    response = await postPrivateJson("/api/evermatter/account/email-change", { email }, "POST", {
       csrfToken,
     });
   } catch (error) {
@@ -342,13 +347,17 @@ export async function requestEmailChange(
 export async function saveMonthlyUpdateEmail(
   change: { enabled: boolean } | { dismissInvitation: true }
 ): Promise<boolean> {
-  const { status, body } = await send("PUT", "/api/exomem/account/monthly-update-email", change);
+  const { status, body } = await send(
+    "PUT",
+    "/api/evermatter/account/monthly-update-email",
+    change
+  );
   return status >= 200 && status < 300 && body?.success === true;
 }
 
 /** Opens Paddle checkout or the customer portal; resolves with the address to go to. */
 export async function billingDestination(kind: "checkout" | "portal"): Promise<string | null> {
-  const { status, body } = await send("POST", `/api/exomem/billing/${kind}`, {});
+  const { status, body } = await send("POST", `/api/evermatter/billing/${kind}`, {});
   if (status < 200 || status >= 300 || !body) return null;
   const destination = kind === "checkout" ? body.checkoutUrl : body.portalUrl;
   return typeof destination === "string" ? destination : null;
@@ -376,7 +385,7 @@ function appSessionOf(value: unknown): HomeApp["session"] {
 }
 
 export async function readApps(): Promise<HomeApp[] | null> {
-  const response = await read("/api/exomem/apps");
+  const response = await read("/api/evermatter/apps");
   if (!Array.isArray(response.apps)) return null;
   const apps: HomeApp[] = [];
   for (const app of response.apps) {
@@ -401,7 +410,7 @@ export async function readApps(): Promise<HomeApp[] | null> {
 export async function disconnectApp(id: string): Promise<"disconnected" | "gone" | "failed"> {
   const { status } = await send(
     "POST",
-    `/api/exomem/apps/${encodeURIComponent(id)}/disconnect`,
+    `/api/evermatter/apps/${encodeURIComponent(id)}/disconnect`,
     {}
   );
   if (status === 200) return "disconnected";
@@ -414,7 +423,7 @@ export async function setAppContext(
   id: string,
   context: OAuthClientContext
 ): Promise<"updated" | "gone" | "failed"> {
-  const { status } = await send("POST", `/api/exomem/apps/${encodeURIComponent(id)}/context`, {
+  const { status } = await send("POST", `/api/evermatter/apps/${encodeURIComponent(id)}/context`, {
     context,
   });
   if (status === 200) return "updated";
@@ -456,7 +465,7 @@ async function readChannel<T>(
 }
 
 export function readLevels(): Promise<HomeLevels | typeof NOT_RELEASED> {
-  return readChannel("/api/exomem/cloud/home/levels", parseLevels);
+  return readChannel("/api/evermatter/cloud/home/levels", parseLevels);
 }
 
 export type LevelWrite =
@@ -469,7 +478,7 @@ export async function writeLevel(
   level: LevelKey,
   expectedRevision: string
 ): Promise<LevelWrite> {
-  const { status, body } = await send("PUT", "/api/exomem/cloud/home/levels", {
+  const { status, body } = await send("PUT", "/api/evermatter/cloud/home/levels", {
     context,
     level,
     expected_revision: expectedRevision,
@@ -507,7 +516,7 @@ function parseActivity(value: unknown): HomeActivity | null {
 }
 
 export function readActivity(): Promise<HomeActivity | typeof NOT_RELEASED> {
-  return readChannel("/api/exomem/cloud/home/live", parseActivity);
+  return readChannel("/api/evermatter/cloud/home/live", parseActivity);
 }
 
 function parseWhatsNew(value: unknown): HomeWhatsNew | null {
@@ -544,12 +553,12 @@ function parseWhatsNew(value: unknown): HomeWhatsNew | null {
 
 /** Read once when Home loads: the releases do not change while the page is open. */
 export function readWhatsNew(): Promise<HomeWhatsNew | typeof NOT_RELEASED> {
-  return readChannel("/api/exomem/cloud/home/whats-new", parseWhatsNew);
+  return readChannel("/api/evermatter/cloud/home/whats-new", parseWhatsNew);
 }
 
 /** Records "Got it" at the version Home showed; false when the server did not take it. */
 export async function dismissWhatsNew(version: string): Promise<boolean> {
-  const { status } = await send("POST", "/api/exomem/cloud/home/whats-new", { version });
+  const { status } = await send("POST", "/api/evermatter/cloud/home/whats-new", { version });
   return status === 200;
 }
 
@@ -570,7 +579,7 @@ export async function startExport(
 ): Promise<ExportStart> {
   const { status, body } = await send(
     "POST",
-    "/api/exomem/cloud/exports",
+    "/api/evermatter/cloud/exports",
     {
       export_id: exportId,
       ...(protection ? { format: CLOUD_ENCRYPTED_EXPORT_FORMAT, ...protection } : {}),
@@ -606,7 +615,7 @@ export async function requestExportLink(
 ): Promise<ExportLink> {
   const { status, body } = await send(
     "POST",
-    `/api/exomem/cloud/exports/${encodeURIComponent(exportId)}/link`,
+    `/api/evermatter/cloud/exports/${encodeURIComponent(exportId)}/link`,
     encrypted ? { format: CLOUD_ENCRYPTED_EXPORT_FORMAT } : {},
     ownerCsrf
   );
@@ -634,7 +643,7 @@ export async function requestDeletion(): Promise<{
   expiresAt: string | null;
   serverDate: string | null;
 }> {
-  const { status, body, date } = await send("POST", "/api/exomem/deletion/request", {});
+  const { status, body, date } = await send("POST", "/api/evermatter/deletion/request", {});
   return {
     ok: status >= 200 && status < 300,
     expiresAt: typeof body?.expiresAt === "string" ? body.expiresAt : null,
@@ -644,7 +653,7 @@ export async function requestDeletion(): Promise<{
 
 export async function signOut(): Promise<boolean> {
   try {
-    const { status } = await send("POST", "/api/exomem/access/logout", {});
+    const { status } = await send("POST", "/api/evermatter/access/logout", {});
     return status >= 200 && status < 300;
   } catch (error) {
     // A session that already ended is signed out.

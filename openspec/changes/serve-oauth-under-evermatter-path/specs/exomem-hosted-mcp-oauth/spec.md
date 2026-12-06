@@ -162,7 +162,7 @@ Each issuer SHALL name the scopes in its own spelling: `evermatter.read` and `ev
 
 ### Requirement: The Legacy Token Endpoint Records Its Use
 
-The application SHALL record, per app origin, the last time the legacy token endpoint issued tokens, after the response. Only a successful code exchange or refresh SHALL count. The record SHALL add no latency to the token response, and a failed write SHALL NOT fail it. When the legacy issuer stops serving on an app origin, a host check SHALL stop it there, and the route files SHALL stay while another app origin serves it.
+The application SHALL record, per app origin, the last time the legacy token endpoint issued tokens, after the response. Only a successful code exchange or refresh SHALL count. The record SHALL add no latency to the token response, and a failed write SHALL NOT fail it.
 
 #### Scenario: A live legacy connection refreshes
 

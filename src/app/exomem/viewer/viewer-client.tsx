@@ -1,5 +1,6 @@
 "use client";
 
+import { productHref } from "@/lib/exomem/product-href";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { select } from "d3-selection";
 import { zoom, zoomIdentity, type ZoomBehavior, type ZoomTransform } from "d3-zoom";
@@ -22,7 +23,7 @@ type MapNote = ViewerMapView["nodes"][number];
 type Reach = "loading" | "live" | "lost" | "signed_out";
 
 async function readViewer<T>(operation: "map" | "search" | "read", body: Record<string, unknown>) {
-  const result = await postPrivateJson(`/api/exomem/cloud/viewer/${operation}`, body);
+  const result = await postPrivateJson(`/api/evermatter/cloud/viewer/${operation}`, body);
   if (result.state !== "live" || typeof result.tenantId !== "string")
     throw new Error("The view is unavailable");
   return { tenantId: result.tenantId, value: result.value as T };
@@ -535,9 +536,13 @@ export default function ViewerClient() {
     );
   };
   return (
-    <main className={`brand-exomem ${styles.page}`} data-reach={reach}>
+    <main className={`brand-evermatter ${styles.page}`} data-reach={reach}>
       <header className={styles.header}>
-        <a href="/exomem/home" className={styles.wordmark} aria-label="Evermatter home">
+        <a
+          href={productHref("/exomem/home")}
+          className={styles.wordmark}
+          aria-label="Evermatter home"
+        >
           <Mark size={26} state={reach === "lost" ? "off" : "rest"} />
         </a>
         <div className={styles.search}>
@@ -609,7 +614,7 @@ export default function ViewerClient() {
         )}
         <div className={styles.headerEnd}>
           <ThemeToggle align="end" />
-          <ButtonLink href="/exomem/home" variant="ghost">
+          <ButtonLink href={productHref("/exomem/home")} variant="ghost">
             Home
           </ButtonLink>
         </div>
@@ -629,7 +634,7 @@ export default function ViewerClient() {
         <section className={styles.empty}>
           <Mark state="off" />
           <h1>Sign in to see your notes</h1>
-          <ButtonLink href="/exomem/sign-in">Sign in</ButtonLink>
+          <ButtonLink href={productHref("/exomem/sign-in")}>Sign in</ButtonLink>
         </section>
       ) : !map ? (
         <section className={styles.empty}>

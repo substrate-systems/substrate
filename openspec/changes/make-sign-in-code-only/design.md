@@ -4,7 +4,7 @@ The facts this change rests on, with where each lives in the repository:
 
 - An owner sign-in email (01) is queued by `queueOwnerSignInLink` in `src/lib/exomem-hosted/access.ts`. It stores a random token's digest with the requesting browser's challenge digest. The six-digit code is `signInCodeForTokenDigest(digest, purpose)` in `security.ts`: an HMAC of the digest under the control-plane key, so no code is stored.
 - The token expires `OWNER_SIGN_IN_TTL_MS` (15 minutes) after the request (`src/lib/exomem/access-limits.ts`).
-- The browser's challenge is the `exomem_magic_challenge` cookie. It is HTTP-only, scoped to `/api/exomem/access/magic-link` and lives `OWNER_SIGN_IN_TTL_MS` (`applyMagicLinkChallengeCookie` in `sessions.ts`). The code route refuses a request without it, so any code works only in the browser that asked, and only for 15 minutes after the request.
+- The browser's challenge is the `evermatter_magic_challenge` cookie. It is HTTP-only, scoped to `/api/evermatter/access/magic-link` and lives `OWNER_SIGN_IN_TTL_MS` (`applyMagicLinkChallengeCookie` in `sessions.ts`). The code route refuses a request without it, so any code works only in the browser that asked, and only for 15 minutes after the request.
 - A start link lasts 48 hours (`START_LINK_TTL_MS` in `self-serve-admission.ts`) and holds a Cloud place while it lives. An operator invitation lasts up to 30 days.
 - Before this change, a start request for an address with an open operator invitation replaced the invitation's token (`rotateInvitationLink`), so the link in the operator's invitation email stopped working, and bound the invitation to the requesting browser (columns `browser_challenge_digest` and `code_attempts`, migration 0108).
 - The code route `POST /api/exomem/access/magic-link/code` answers one refusal (`401`, `code_refused`) for every cause and pads every answer to the start route's time floor.
@@ -72,11 +72,11 @@ In the first two cases the slots lock, "Send again" becomes the step's main acti
 
 Before this change a stranger who knew an owner's address could request four sign-in emails, miss every try, and spend the account's 20 misses for the day. The link no longer covers that case, and the fixed window could be spent again each day, so it would be a lockout from every browser for as long as the stranger kept it up. The stranger had two more ways in through the start route: each start request voided every live code of the account, and five requests an hour spent the address's start budget. Keying any of these by network does not raise the cost against a stranger with Tor, proxies or a few cloud regions.
 
-Each successful sign-in now sets a device cookie (OWASP's "device cookie" control), `exomem_sign_in_device` in `sign-in-device.ts`:
+Each successful sign-in now sets a device cookie (OWASP's "device cookie" control), `evermatter_sign_in_device` in `sign-in-device.ts`:
 
 - **Binding.** An HMAC-SHA256 under the control-plane key, with its own label, over the account's tenant id, the issue time and a random 16-byte nonce. The cookie holds the issue time, the nonce and the MAC, not the tenant id. The code route checks the MAC against the account that the code belongs to, and the start route against the account that the typed address owns, so the cookie counts only for that account.
 - **Lifetime and rotation.** 400 days from the sign-in that set it, the longest that Chromium keeps a cookie. Every sign-in by code or by invitation sets a new cookie with a new nonce, so a browser that signs in at least once in 400 days stays known. A browser holds one: a sign-in to another account replaces it. Sign-out clears it. A rotated control-plane key makes every cookie unknown.
-- **Flags.** `HttpOnly`, `SameSite=Lax`, `Secure` in production, and `Path=/api/exomem/access`, so only the access routes receive it.
+- **Flags.** `HttpOnly`, `SameSite=Lax`, `Secure` in production, and `Path=/api/evermatter/access`, so only the access routes receive it.
 - **Not a credential.** It signs nobody in and opens nothing. A missing, malformed, forged, expired or other account's cookie behaves exactly as no cookie, and the cookie changes no answer either route gives to anyone without a valid one.
 
 A browser with a valid cookie for the account draws its own budget at each step where a stranger could otherwise spend a shared one:

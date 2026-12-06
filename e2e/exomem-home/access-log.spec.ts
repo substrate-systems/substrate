@@ -7,13 +7,13 @@ test("retrying an interrupted log read clears the failure and shows the real rec
 }) => {
   const owner = await createOwner({ plan: "complimentary" });
   await signIn(page.context(), owner);
-  await page.route("**/api/exomem/cloud/access-log", (route) => route.abort("failed"));
+  await page.route("**/api/evermatter/cloud/access-log", (route) => route.abort("failed"));
   await page.goto("/exomem/access-log");
   const error = page.getByRole("alert").filter({ hasText: "The access log cannot be read" });
   await expect(error).toHaveText(
     "The access log cannot be read right now. Try again."
   );
-  await page.unroute("**/api/exomem/cloud/access-log");
+  await page.unroute("**/api/evermatter/cloud/access-log");
   await page.getByRole("button", { name: "Try again", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Received events" })).toBeVisible();
   await expect(
@@ -77,15 +77,15 @@ test("a stopped cell's received log survives erasure through a fresh restricted 
     await retained.reload();
     await expect(retained.getByText("<img src=x onerror=alert(1)>", { exact: true })).toBeVisible();
     expect(
-      (await fresh.request.get(`/api/exomem/cloud/access-log?cellId=${other.cellId}`)).status()
+      (await fresh.request.get(`/api/evermatter/cloud/access-log?cellId=${other.cellId}`)).status()
     ).toBe(401);
-    for (const path of ["/api/exomem/account", "/api/exomem/status"]) {
+    for (const path of ["/api/evermatter/account", "/api/evermatter/status"]) {
       expect((await fresh.request.get(path)).status()).toBe(401);
     }
     for (const path of [
-      "/api/exomem/billing/portal",
-      "/api/exomem/cloud/exports",
-      "/api/exomem/cloud/access-log/recovery",
+      "/api/evermatter/billing/portal",
+      "/api/evermatter/cloud/exports",
+      "/api/evermatter/cloud/access-log/recovery",
     ]) {
       expect((await fresh.request.post(path, { data: { cellId: owner.cellId } })).status()).toBe(
         401
@@ -95,7 +95,7 @@ test("a stopped cell's received log survives erasure through a fresh restricted 
       (
         await fresh.request.post(homeE2eEnvironment().mcpUrl, {
           headers: {
-            authorization: `Bearer ${(await fresh.cookies()).find((cookie) => cookie.name === "exomem_access_log_session")!.value}`,
+            authorization: `Bearer ${(await fresh.cookies()).find((cookie) => cookie.name === "evermatter_access_log_session")!.value}`,
           },
           data: { jsonrpc: "2.0", id: 1, method: "tools/list" },
         })
