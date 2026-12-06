@@ -139,6 +139,8 @@ const ERROR_CODES = new Set([
   "CEREMONY_PROOF_REFUSED",
   "RECOVERY_SESSION_INVALID",
   "NOT_FOUND",
+  "RECOVERY_CODE_REQUIRED",
+  "RECOVERY_UNFINISHED",
 ]);
 
 const OUTCOMES = new Set(["succeeded", "failed", "denied", "pending"]);

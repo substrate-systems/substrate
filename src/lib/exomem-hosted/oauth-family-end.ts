@@ -18,6 +18,8 @@ export const OAUTH_FAMILY_END_REASON = {
   cloudCellDeleted: "cloud_cell_deleted",
   /** The reviewer credential the grant depended on was revoked. */
   reviewerCredentialRevoked: "reviewer_credential_revoked",
+  /** The owner recovered the account with a code: every grant ends (sign-in factors, decision 7). */
+  accountRecovered: "account_recovered",
   /** An operator revoked the family or the whole account. */
   operatorRevoked: "operator_revoked",
   /**
@@ -44,6 +46,8 @@ const OAUTH_FAMILY_END_NOTIFIES: Record<OAuthFamilyEndReason, boolean> = {
   lifecycle_deleted: false,
   cloud_cell_deleted: false,
   reviewer_credential_revoked: false,
+  // The recovery notice already lists the apps to connect again.
+  account_recovered: false,
   operator_revoked: true,
   refresh_replayed: true,
 };

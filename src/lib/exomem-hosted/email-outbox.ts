@@ -17,7 +17,7 @@
  * `exomem_email_outbox_kind_check` constraint.
  */
 
-import { CODE_EMAIL_MIN_LIFE_MS } from "@/lib/exomem/access-limits";
+import { CODE_EMAIL_MIN_LIFE_MS, SESSION_EMAIL_CHECK_MAX_TRIES } from "@/lib/exomem/access-limits";
 import type { ExomemThemeChoice } from "@/lib/exomem/theme";
 
 import { randomUUID } from "node:crypto";
@@ -54,6 +54,12 @@ import {
 } from "@/lib/email-templates/exomem-invites";
 import type { ExomemEmailScheme } from "@/lib/email-templates/exomem-email";
 import { EXOMEM_SENDER } from "@/lib/exomem-hosted/mail-sender";
+import {
+  isSignInFactorNoticeChange,
+  renderExomemSessionEmailCheckEmail,
+  renderExomemSignInFactorNoticeEmail,
+  type SignInFactorNoticeChange,
+} from "@/lib/email-templates/exomem-sign-in-factors";
 import { exomemPaddleDunningDays, loadExomemAccountView } from "./account-view";
 import { cloudCancelledKeptUntil } from "./cloud-lifecycle";
 import { cloudExportsEnabled } from "./cloud-exports";
@@ -736,6 +742,48 @@ async function emailChangeStillPending(
         OR (${action} = 'cancel' AND change.cancellation_digest = ${tokenDigest(payload.token)}))
   `;
   return (rows[0] as { proposed_email: string; expires_at: Date | string } | undefined) ?? null;
+}
+
+type SignInFactorNoticePayload = {
+  version: 1;
+  tenantId: string;
+  change: SignInFactorNoticeChange;
+  occurredAt: string;
+  factorName: string | null;
+  firstFactor: boolean;
+};
+
+function readSignInFactorNoticePayload(value: Record<string, unknown>): SignInFactorNoticePayload | null {
+  const keys = ["change", "factorName", "firstFactor", "occurredAt", "tenantId", "version"];
+  if (value.version !== 1 || Object.keys(value).sort().join(",") !== keys.join(",")) return null;
+  const { tenantId, change, occurredAt, factorName, firstFactor } = value;
+  if (
+    typeof tenantId !== "string" ||
+    !UUID.test(tenantId) ||
+    !isSignInFactorNoticeChange(change) ||
+    typeof occurredAt !== "string" ||
+    Number.isNaN(Date.parse(occurredAt)) ||
+    (factorName !== null && (typeof factorName !== "string" || factorName.length > 64)) ||
+    typeof firstFactor !== "boolean"
+  ) {
+    return null;
+  }
+  return { version: 1, tenantId, change, occurredAt, factorName, firstFactor };
+}
+
+/** The owner of a live account that is no reviewer's, as the factor emails address it. */
+async function liveOwnerOf(tx: ExomemSql, tenantId: string): Promise<ExomemEmailAddressee | null> {
+  const { rows } = await tx`
+    /* exomem:email-live-owner */
+    SELECT owner.email::text AS owner_email, tenant.time_zone, tenant.email_scheme, tenant.theme_choice
+    FROM exomem_tenants AS tenant
+    JOIN exomem_users AS owner ON owner.id = tenant.owner_user_id AND owner.deleted_at IS NULL
+    WHERE tenant.id = ${tenantId}::uuid
+      AND tenant.status IN ('provisioning', 'active', 'suspended') AND tenant.deleted_at IS NULL
+      AND NOT tenant.marketplace_reviewer_purpose
+  `;
+  const row = rows[0] as OwnerRow | undefined;
+  return row ? ownerOf(row) : null;
 }
 
 const EXOMEM_EMAILS = {
@@ -1435,6 +1483,77 @@ const EXOMEM_EMAILS = {
         startedAt: context.startsAt,
         resolvedAt: context.resolvedAt as Date,
         statusUrl: statusPageUrl(),
+        timeZone,
+        scheme: emailScheme,
+        themeChoice,
+      }),
+  }),
+  /**
+   * A change to how the account signs in (decision 12 of `add-sign-in-passkeys`), queued in the
+   * change's transaction. It goes to the account's address as it is at send time, and only while
+   * the account lives.
+   */
+  sign_in_factor_notice: defineEmail({
+    readPayload: readSignInFactorNoticePayload,
+    stillHolds: async (tx, payload): Promise<{ owner: ExomemEmailAddressee } | null> => {
+      const owner = await liveOwnerOf(tx, payload.tenantId);
+      return owner && { owner };
+    },
+    addressee: (context) => context.owner,
+    render: ({ payload, emailScheme, themeChoice, timeZone, publicBaseUrl }) =>
+      renderExomemSignInFactorNoticeEmail({
+        change: payload.change,
+        factorName: payload.factorName,
+        firstFactor: payload.firstFactor,
+        occurredAt: new Date(payload.occurredAt),
+        homeUrl: exomemHomeUrl(publicBaseUrl),
+        timeZone,
+        scheme: emailScheme,
+        themeChoice,
+      }),
+  }),
+  /**
+   * Decision 8's email check: the code of one check, derived at send time from the check's stored
+   * digest, so no row holds it. It is sent only while the check is open and its session lives.
+   */
+  session_email_check: defineEmail({
+    readPayload: (value) => readShape(value, { checkId: "uuid" }),
+    stillHolds: async (
+      tx,
+      payload
+    ): Promise<{ owner: ExomemEmailAddressee; code: string; expiresAt: Date } | null> => {
+      const { rows } = await tx`
+        /* exomem:email-session-check-open */
+        SELECT owner.email::text AS owner_email, tenant.time_zone, tenant.email_scheme, tenant.theme_choice,
+               email_check.code_digest, email_check.expires_at
+        FROM exomem_session_email_checks AS email_check
+        LEFT JOIN exomem_sessions AS session
+          ON session.id = email_check.session_id AND session.revoked_at IS NULL AND session.expires_at > now()
+        LEFT JOIN exomem_recovery_sessions AS recovery
+          ON recovery.id = email_check.recovery_session_id AND recovery.revoked_at IS NULL
+         AND recovery.expires_at > now()
+        JOIN exomem_tenants AS tenant
+          ON tenant.id = COALESCE(session.tenant_id, recovery.tenant_id)
+         AND tenant.status IN ('provisioning', 'active', 'suspended') AND tenant.deleted_at IS NULL
+        JOIN exomem_users AS owner ON owner.id = tenant.owner_user_id AND owner.deleted_at IS NULL
+        WHERE email_check.id = ${payload.checkId}::uuid
+          AND email_check.passed_at IS NULL AND email_check.expires_at > now()
+          AND email_check.tries < ${SESSION_EMAIL_CHECK_MAX_TRIES}
+      `;
+      const row = rows[0] as (OwnerRow & { code_digest: Buffer; expires_at: Date }) | undefined;
+      if (!row) return null;
+      return {
+        owner: ownerOf(row),
+        code: signInCodeForTokenDigest(row.code_digest, "email_check"),
+        expiresAt: new Date(row.expires_at),
+      };
+    },
+    addressee: (context) => context.owner,
+    render: ({ context, now, timeZone, emailScheme, themeChoice }) =>
+      renderExomemSessionEmailCheckEmail({
+        code: context.code,
+        expiresAt: context.expiresAt,
+        now,
         timeZone,
         scheme: emailScheme,
         themeChoice,

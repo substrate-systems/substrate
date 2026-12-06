@@ -828,7 +828,24 @@ export type RedeemMagicAccessTokenInput = {
   /** The signing-in page's email scheme, already normalized. */
   emailScheme?: ExomemEmailScheme | null;
   themeChoice?: ExomemThemeChoice | null;
+  /** The pending sign-in's cookie digest, used when the account holds a factor (the second step). */
+  pendingDigest: Buffer;
+  /** The app request's form nonce, which the second step carries to its completion. */
+  formNonce?: string | null;
+  /** The recovery session's digests, used when the account is pending enrolment. */
+  recoverySessionDigest: Buffer;
+  recoveryCsrfDigest: Buffer;
 };
+
+/** The second step and the recovery session each live this long (decisions 2 and 7). */
+export const SIGN_IN_PENDING_TTL_MS = 10 * 60 * 1000;
+export const RECOVERY_SESSION_TTL_MS = 60 * 60 * 1000;
+
+/** What a right emailed code opened: a session, the second step, or a recovery session. */
+export type RedeemedSignIn =
+  | ({ kind: "session" } & RedeemedAccess)
+  | { kind: "second_step"; tenantId: string; pendingId: string }
+  | { kind: "recovery"; tenantId: string; recoverySessionId: string };
 
 /** The live account that an email address owns, or null. One indexed read. */
 export async function findOwnerTenantId(emailNormalized: string): Promise<string | null> {
@@ -1026,12 +1043,32 @@ export async function refuseAccountNeedingFactor(
   if (rows[0]?.refused === true) throw exomemErrors.signInUnavailable();
 }
 
+/** Whether the tenant is pending enrolment, and whether it holds a factor the session rule counts. */
+export async function readOwnerFactorState(
+  tx: ExomemSql,
+  tenantId: string
+): Promise<{ pending: boolean; hasFactor: boolean } | null> {
+  const { rows } = await tx`
+    /* exomem:owner-session-factor-state */
+    SELECT tenant.factors_pending_since IS NOT NULL AS pending,
+           NOT tenant.marketplace_reviewer_purpose AND (
+             EXISTS (SELECT 1 FROM exomem_passkeys AS passkey
+               WHERE passkey.tenant_id = tenant.id AND passkey.revoked_at IS NULL)
+             OR EXISTS (SELECT 1 FROM exomem_totp_authenticators AS app
+               WHERE app.tenant_id = tenant.id AND app.removed_at IS NULL AND app.confirmed_at IS NOT NULL)
+           ) AS has_factor
+    FROM exomem_tenants AS tenant WHERE tenant.id = ${tenantId}::uuid
+  `;
+  const row = rows[0] as { pending: boolean; has_factor: boolean } | undefined;
+  return row ? { pending: row.pending, hasFactor: row.has_factor } : null;
+}
+
 export async function redeemMagicAccessTokenAtomic(
   input: RedeemMagicAccessTokenInput
-): Promise<RedeemedAccess | null> {
+): Promise<RedeemedSignIn | null> {
   return withExomemTransaction(async (tx) => {
     await tx`SELECT pg_advisory_xact_lock_shared(hashtext('exomem-hosted-alpha-cohort'))`;
-    // Tenant first, in its own statement, then the factor check: the redeem below reads factors
+    // Tenant first, in its own statement, then the factor read: the redeem below reads factors
     // and inserts the session only after a concurrent recovery or enrolment has committed.
     const locked = await tx`
       /* exomem:redeem-magic-access-token-lock */
@@ -1043,7 +1080,43 @@ export async function redeemMagicAccessTokenAtomic(
     `;
     const lockedTenant = locked.rows[0] as { id: string } | undefined;
     if (!lockedTenant) return null;
-    await refuseAccountNeedingFactor(tx, lockedTenant.id);
+    const factors = await readOwnerFactorState(tx, lockedTenant.id);
+    if (factors && (factors.pending || factors.hasFactor)) {
+      // The code is used either way; what it opens grants no owner session by itself.
+      const consumed = await tx`
+        /* exomem:redeem-magic-access-token-for-step */
+        UPDATE exomem_access_tokens AS token SET consumed_at = now()
+        FROM exomem_users AS owner, exomem_tenants AS tenant
+        WHERE token.token_digest = ${input.tokenDigest}
+          AND owner.id = token.user_id AND owner.deleted_at IS NULL
+          AND tenant.id = token.tenant_id AND tenant.owner_user_id = token.user_id
+          AND tenant.status IN ('provisioning', 'active', 'suspended') AND tenant.deleted_at IS NULL
+          AND token.magic_link_generation = tenant.magic_link_generation
+          AND token.browser_challenge_digest = ${input.browserChallengeDigest}
+          AND token.purpose = 'magic_link' AND token.delivery_state = 'sent'
+          AND token.consumed_at IS NULL AND token.revoked_at IS NULL AND token.expires_at > now()
+        RETURNING token.tenant_id
+      `;
+      if (consumed.rows.length !== 1) return null;
+      if (factors.pending) {
+        const recovery = await tx`
+          /* exomem:open-recovery-session */
+          INSERT INTO exomem_recovery_sessions (tenant_id, session_digest, csrf_digest, auth_methods, expires_at)
+          VALUES (${lockedTenant.id}::uuid, ${input.recoverySessionDigest}, ${input.recoveryCsrfDigest},
+                  ARRAY['email_code']::text[], now() + ${RECOVERY_SESSION_TTL_MS} * interval '1 millisecond')
+          RETURNING id
+        `;
+        return { kind: "recovery", tenantId: lockedTenant.id, recoverySessionId: recovery.rows[0]!.id as string };
+      }
+      const pending = await tx`
+        /* exomem:open-second-step */
+        INSERT INTO exomem_sign_in_pending (secret_digest, tenant_id, form_nonce, expires_at)
+        VALUES (${input.pendingDigest}, ${lockedTenant.id}::uuid, ${input.formNonce ?? null},
+                now() + ${SIGN_IN_PENDING_TTL_MS} * interval '1 millisecond')
+        RETURNING id
+      `;
+      return { kind: "second_step", tenantId: lockedTenant.id, pendingId: pending.rows[0]!.id as string };
+    }
     const { rows } = await tx`
     /* exomem:redeem-magic-access-token */
     WITH locked_token AS (
@@ -1067,13 +1140,15 @@ export async function redeemMagicAccessTokenAtomic(
     ),
     product_session AS (
       INSERT INTO exomem_sessions (
-        user_id, tenant_id, session_digest, csrf_digest, expires_at
+        user_id, tenant_id, session_digest, csrf_digest, expires_at, authenticated_at, auth_methods
       )
       SELECT user_id,
              tenant_id,
              ${input.sessionDigest},
              ${input.csrfDigest},
-             ${input.sessionExpiresAt.toISOString()}
+             ${input.sessionExpiresAt.toISOString()},
+             now(),
+             ARRAY['email_code']::text[]
       FROM locked_token
       RETURNING id, user_id, tenant_id
     ),
@@ -1112,6 +1187,7 @@ export async function redeemMagicAccessTokenAtomic(
       input.emailScheme ?? null
     );
     return {
+      kind: "session",
       userId: row.user_id,
       tenantId: row.tenant_id,
       sessionId: row.session_id,

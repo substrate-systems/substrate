@@ -52,7 +52,7 @@ export function signInFactorSettings(env: Env = process.env): SignInFactorSettin
   const factorsOn = env.EXOMEM_SIGN_IN_FACTORS?.trim() === "on";
   const rawRpId = env.EXOMEM_PASSKEY_RP_ID?.trim().toLowerCase() || null;
   if (rawRpId !== null && !RP_ID_SHAPE.test(rawRpId)) throw exomemErrors.signInFactorConfigurationInvalid();
-  const base = new URL(parseExomemPublicBaseUrl(env.EXOMEM_PUBLIC_BASE_URL, env.NODE_ENV));
+  const base = new URL(parseExomemPublicBaseUrl(env.EXOMEM_PUBLIC_BASE_URL, env.NODE_ENV as typeof process.env.NODE_ENV));
   const expectedOrigins = env.EXOMEM_PASSKEY_ORIGINS?.trim()
     ? env.EXOMEM_PASSKEY_ORIGINS.split(",").filter((item) => item.trim()).map(parseOrigin)
     : [base.origin];

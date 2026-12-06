@@ -25,7 +25,9 @@ export const CEREMONY_OPERATIONS = {
 
 export type CeremonyOperation = keyof typeof CEREMONY_OPERATIONS;
 
-export type CodeKeyKind = "recovery" | "contact";
+/** The kinds `exomem_code_keys.kind` allows (migration 0112): the one typed source in code. */
+export const CODE_KEY_KINDS = ["recovery", "contact"] as const;
+export type CodeKeyKind = (typeof CODE_KEY_KINDS)[number];
 
 export type CodeKeyInput = { kind: CodeKeyKind; version: number; publicKey: string };
 

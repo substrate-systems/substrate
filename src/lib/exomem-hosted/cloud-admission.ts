@@ -16,10 +16,10 @@ import { recordCellDeletionGrant } from "./cloud-deletion-grants";
 import {
   executeExomemSql,
   initializeExomemTheme,
-  refuseAccountNeedingFactor,
   withExomemTransaction,
   type ExomemSql,
 } from "./db";
+import { ownerSessionMethods, type AuthMethod, type OwnerFactorCheck } from "./sign-in-factor-state";
 import { enqueueExomemEmail } from "./email-outbox";
 import { FIRST_PAYMENT_SOURCE_STATES, LIVE_SUBSCRIPTION_SOURCE_STATES } from "./entitlements";
 import { ExomemHostedError, exomemErrors } from "./errors";
@@ -239,6 +239,8 @@ export type RedeemCloudInviteInput = {
   themeChoice?: ExomemThemeChoice | null;
   /** The new owner's "Monthly update email" setting: on only when the signup showed the switch and left it on. Absent is off. */
   monthlyUpdateEmail?: boolean;
+  /** The second step's factor check, when an existing owner with a factor completes it here. */
+  ownerFactorCheck?: OwnerFactorCheck;
 };
 
 export type RedeemedCloudAccess = {
@@ -312,9 +314,11 @@ export async function redeemCloudInviteAtomic(
     }
 
     let tenantId: string;
+    let methods: AuthMethod[] = ["invitation"];
     if (existing) {
-      // lockExistingCloudTenant holds the row FOR UPDATE. A new tenant holds no factor.
-      await refuseAccountNeedingFactor(tx, existing.id);
+      // lockExistingCloudTenant holds the row FOR UPDATE. A new tenant holds no factor. An owner
+      // with one completes the second step first; this admission then runs inside it.
+      methods = await ownerSessionMethods(tx, existing.id, "invitation", input.ownerFactorCheck);
       await tx`
         UPDATE exomem_tenants
         SET status = 'provisioning', desired_state = 'running', deleted_at = NULL,
@@ -404,10 +408,10 @@ export async function redeemCloudInviteAtomic(
     if (!cellId) throw exomemErrors.accessTokenInvalid();
 
     const sessionResult = await tx`
-      INSERT INTO exomem_sessions (user_id, tenant_id, session_digest, csrf_digest, expires_at)
+      INSERT INTO exomem_sessions (user_id, tenant_id, session_digest, csrf_digest, expires_at, authenticated_at, auth_methods)
       VALUES (
         ${owner.id}::uuid, ${tenantId}::uuid, ${input.sessionDigest}, ${input.csrfDigest},
-        ${input.sessionExpiresAt.toISOString()}
+        ${input.sessionExpiresAt.toISOString()}, now(), ${methods}::text[]
       )
       RETURNING id
     `;
@@ -523,6 +527,7 @@ export type CloudInviteRedemptionOptions = {
   emailScheme?: ExomemEmailScheme | null;
   themeChoice?: ExomemThemeChoice | null;
   monthlyUpdateEmail?: boolean;
+  ownerFactorCheck?: OwnerFactorCheck;
 };
 
 /**
@@ -544,6 +549,7 @@ export async function redeemCloudInviteByDigest(
     emailScheme: options.emailScheme ?? null,
     themeChoice: options.themeChoice ?? null,
     monthlyUpdateEmail: options.monthlyUpdateEmail,
+    ownerFactorCheck: options.ownerFactorCheck,
   });
   return row && { ...row, ...session };
 }
@@ -586,6 +592,7 @@ export async function admitFirstCloudOAuthInviteAtomic(input: {
   themeChoice?: ExomemThemeChoice | null;
   /** The new owner's "Monthly update email" setting: on only when the signup showed the switch and left it on. Absent is off. */
   monthlyUpdateEmail?: boolean;
+  ownerFactorCheck?: OwnerFactorCheck;
 }): Promise<CloudOAuthInviteAdmission | null> {
   try {
     // Security review finding 15: without this, an OAuth transaction minted
@@ -678,9 +685,10 @@ export async function admitFirstCloudOAuthInviteAtomic(input: {
       }
 
       let tenantId: string;
+      let methods: AuthMethod[] = ["invitation"];
       if (existing) {
         // See redeemCloudInviteAtomic's matching check.
-        await refuseAccountNeedingFactor(tx, existing.id);
+        methods = await ownerSessionMethods(tx, existing.id, "invitation", input.ownerFactorCheck);
         await tx`
           UPDATE exomem_tenants
           SET status = 'provisioning', desired_state = 'running', deleted_at = NULL,
@@ -760,10 +768,10 @@ export async function admitFirstCloudOAuthInviteAtomic(input: {
       if (!cellId) throw new CloudOAuthAdmissionRejected();
 
       const sessionResult = await tx`
-        INSERT INTO exomem_sessions (user_id, tenant_id, session_digest, csrf_digest, expires_at)
+        INSERT INTO exomem_sessions (user_id, tenant_id, session_digest, csrf_digest, expires_at, authenticated_at, auth_methods)
         VALUES (
           ${owner.id}::uuid, ${tenantId}::uuid, ${input.sessionDigest}, ${input.csrfDigest},
-          ${input.sessionExpiresAt.toISOString()}
+          ${input.sessionExpiresAt.toISOString()}, now(), ${methods}::text[]
         )
         RETURNING id
       `;

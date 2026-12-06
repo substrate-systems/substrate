@@ -265,6 +265,21 @@ export const exomemErrors = {
       status: 401,
       message: "This recovery expired. Sign in again.",
     }),
+  /** The first factor of an account without a recovery code key is saved with a new recovery code. */
+  recoveryCodeRequired: () =>
+    new ExomemHostedError({
+      code: "RECOVERY_CODE_REQUIRED",
+      status: 409,
+      message: "Save your recovery code with your first passkey or authenticator app.",
+      remediation: "mint_recovery_code",
+    }),
+  /** The account is pending enrolment after a recovery: nothing signs in until a new factor. */
+  recoveryUnfinished: () =>
+    new ExomemHostedError({
+      code: "RECOVERY_UNFINISHED",
+      status: 403,
+      message: "Sign in on Home to finish recovery: add a passkey or an authenticator app first.",
+    }),
   notFound: () =>
     new ExomemHostedError({
       code: "NOT_FOUND",

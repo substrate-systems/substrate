@@ -20,3 +20,7 @@ export function normalizeSignInCode(value: string): string | null {
   // A format check on a closed shape (ASCII digits only), not a reading of what the person meant.
   return digits.length === SIGN_IN_CODE_DIGITS && /^[0-9]+$/.test(digits) ? digits : null;
 }
+
+/** Decision 8 of `add-sign-in-passkeys`: a session's email check lives 15 minutes with five tries. */
+export const SESSION_EMAIL_CHECK_TTL_MS = 15 * 60 * 1000;
+export const SESSION_EMAIL_CHECK_MAX_TRIES = 5;
