@@ -1116,15 +1116,21 @@ route refuses every code it covers, the right one too. Codes are the only way
 to sign in, so a spent budget blocks new sign-ins; browsers already signed in
 and connected apps keep working. The budgets are in `rate-limit.ts`:
 
-- per account, or per new person's email address, from one network block (an
-  IPv4 /24, an IPv6 /48): 20 a day;
-- per account, or per email address, from every network together: 100 a day;
-- per network address: 50 an hour, never applied to a code's first try.
+- per browser that signed in to the account before (its device cookie,
+  `sign-in-device.ts`): 20 a day. Such a browser spends only this budget, so
+  a stranger cannot lock it out. Once it is spent, the browser counts as an
+  unknown one;
+- per account, or per new person's email address, for every unknown browser:
+  20 a day;
+- per network address, for every unknown browser: 50 an hour.
 
-A stranger who knows an address spends only the share of the network blocks
-they send from. To lock an account out for the rest of the day they need five
-blocks, and each of their requests emails the owner a code the owner did not
-ask for. When a person reports that every code they type is refused:
+A stranger who knows an address can spend the account's 20 each day. That
+holds out browsers that never signed in to the account, such as a new phone or
+a newly added assistant's sign-in window, and each of the stranger's requests
+emails the owner a code the owner did not ask for. Nothing automatic can tell
+the owner from the stranger, so the person asks for the unlock. After codes
+from two of their emails were refused, the code step links them to support.
+When a person reports that every code they type is refused:
 
 1. Ask for the email address, and for their network address if they know it.
 2. Send the unlock. Leave out `networkAddress` when it is unknown.
@@ -1136,10 +1142,15 @@ ask for. When a person reports that every code they type is refused:
 3. Tell the person to ask for a new code and type it in the window that asked.
 
 The response is `{"success":true,"cleared":<n>,"account":<true|false>,...}`.
+The unlock clears every budget that can hold that person's sign-in shut: the
+account's, the email address's and, when given, the network address's. A
+browser that spent its own budget counts as unknown, so it signs in too.
 `cleared` counts the budgets that held misses, and `0` means none was spent, so
 the refusal has another cause: a code typed in another browser, an older email,
 or a code past the time its email prints. `account` says whether the address
 owns an account. The unlock signs nobody in and changes no code or session.
+A stranger who keeps at it needs one unlock a day for each person they hold
+out.
 
 ### Historical invitation cutover
 

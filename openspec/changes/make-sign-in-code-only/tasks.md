@@ -5,7 +5,7 @@
 - [x] 1.3 Give every code email one subject from `signInCodeSubject`
 - [x] 1.4 Say "sign-in codes" in the email-change page, the Home account card and the email-change confirmation email
 - [x] 1.5 Keep only the owner token's digest in the queued sign-in email, and accept a queued row that still holds a token
-- [x] 1.6 Print the code's deadline in the start and invitation-waiting emails, expire their outbox rows with the code, and cancel a row whose code has under a minute left or was replaced
+- [x] 1.6 Print the code's deadline in the start and invitation-waiting emails, and expire their outbox rows with the code. Send no code email with under a minute left or a replaced code; fail such a start row and revoke its start link
 
 ## 2. Remove the link-redeem path
 
@@ -17,14 +17,15 @@
 ## 3. New-person codes have their own credentials
 
 - [x] 3.1 Add `exomem_invite_codes` (migration 0110) and issue one code per start request that an email answers, bound to the asking browser and ending with its challenge
-- [x] 3.2 Stop replacing an invitation's token on a start request; move the window's code to a repeating browser
+- [x] 3.2 Stop replacing an invitation's token on a start request; move the window's code, with the new browser's deadline, to a repeating browser
 - [x] 3.3 Count and compare new-person codes against the code table, and prune expired codes in the delivery job
 - [x] 3.4 Delete the tests that only protected the token rotation; prove that a stranger's request leaves the invitation link working
 
 ## 4. Failure budgets
 
-- [x] 4.1 Keep the account and email budgets per network block (IPv4 /24, IPv6 /48) and across every network; never refuse a code's first try on the network address's budget
-- [x] 4.2 Add the operator's sign-in unlock route and its runbook entry
+- [x] 4.1 Set a signed device cookie at each sign-in; let a known browser spend only its own budget; keep the account, email and network address budgets for every other browser
+- [x] 4.2 Add the operator's sign-in unlock route, clearing every budget that holds a person's sign-in shut, and its runbook entry
+- [x] 4.3 Name support in the code step once codes from two of the tab's emails were refused
 
 ## 5. The code step
 
@@ -44,5 +45,5 @@
 
 ## 7. Delivery
 
-- [ ] 7.1 Put the proposal and design in front of a blind critic and resolve its findings
+- [ ] 7.1 Put the proposal and design in front of a blind critic and resolve its findings (two rounds resolved; the device-cookie budgets need a recheck)
 - [ ] 7.2 Archive this change with `openspec archive` only after `launch-exomem-cloud-web`, `end-silent-sign-in` and `ready-every-assistant` are archived. Those changes add or modify requirements that this change removes or modifies; archived before them, this change's text would be overwritten. Until all three are archived, this change stays active even when every other task is done.

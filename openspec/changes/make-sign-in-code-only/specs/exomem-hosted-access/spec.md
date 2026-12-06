@@ -152,7 +152,7 @@ The system SHALL accept an owner's code only from the browser that holds the ema
 
 ### Requirement: An owner's code tries and failures are bounded
 
-The system SHALL count each try before comparing it and MUST refuse a token's code after five tries. A miss SHALL take one unit from the account's budget for the caller's network block (20 a day), the account's budget across every network (100 a day) and the network address's budget (50 an hour). While a budget is spent the system MUST refuse the codes it covers, except that the network address's budget never refuses a code's first try.
+The system SHALL count each try before comparing it and MUST refuse a token's code after five tries. A miss from a browser that signed in to the account before SHALL take one unit only from that browser's own budget (20 a day) while it has room. A miss from any other browser SHALL take one unit from the account's budget (20 a day) and the network address's budget (50 an hour). While a budget is spent the system MUST refuse the codes it covers.
 
 #### Scenario: Parallel guesses are capped
 
@@ -160,38 +160,56 @@ The system SHALL count each try before comparing it and MUST refuse a token's co
 - **THEN** at most five are compared
 - **AND** the token's code is refused afterwards even when correct
 
-#### Scenario: A stranger's misses spend only their own network's share
+#### Scenario: A stranger cannot lock out a browser that signed in before
 
-- **WHEN** wrong codes for an account from one network block spend that block's daily budget
-- **THEN** a correct code for the account from that block is refused
-- **AND** the same code from another network block is accepted
+- **WHEN** strangers have spent the account's daily budget and the network address's hourly budget
+- **THEN** a correct code from a browser that signed in to the account before is accepted
+- **AND** a wrong code from that browser takes nothing from the account's or the network address's budget
 
-#### Scenario: Spent account budget refuses every code for the account
+#### Scenario: Spent account budget refuses unknown browsers
 
-- **WHEN** an account's daily budget across every network is spent
-- **THEN** a correct code for that account is refused, from a new sign-in email too
+- **WHEN** an account's daily budget is spent
+- **THEN** a correct code for that account from a browser without a valid device cookie for it is refused, from a new sign-in email too
 - **AND** browsers already signed in and connected apps keep working
 
-#### Scenario: A spent network address still compares a code's first try
+#### Scenario: A known browser that spent its own budget
 
-- **WHEN** a network address has failed 50 codes in an hour
-- **THEN** a code's first try from it is still compared
-- **AND** its later tries are refused, and the same code from another network address is accepted
+- **WHEN** a browser that signed in before has spent its own daily budget
+- **THEN** its tries count as an unknown browser's
+
+#### Scenario: A spent network address
+
+- **WHEN** a network address has failed 50 codes from unknown browsers in an hour
+- **THEN** a code from an unknown browser at that address is refused, and the same code from another network address is accepted
 
 #### Scenario: A typo keeps the remaining tries
 
 - **WHEN** a wrong code is refused
 - **THEN** the browser keeps its browser proof, so a corrected code still completes in that browser
 
+### Requirement: A browser that signed in is known to the account
+
+Each sign-in SHALL set a signed, HTTP-only, same-site device cookie bound to the account, renewed at every sign-in and valid for 400 days. The cookie SHALL sign nobody in. A missing, invalid, expired or other account's device cookie MUST behave exactly as no cookie, and the cookie MUST change no answer of the code route.
+
+#### Scenario: A forged cookie
+
+- **WHEN** a browser sends a device cookie whose signature does not match the account
+- **THEN** its tries count as an unknown browser's
+
 ### Requirement: The operator can lift spent sign-in budgets
 
-The system SHALL let the operator, and nobody else, clear the failure budgets that wrong codes spent for one email address, and for one network address when the operator names it. Clearing SHALL sign nobody in and SHALL change no code, token or session, and its answer SHALL say how many budgets held misses.
+The system SHALL let the operator, and nobody else, clear every failure budget that can hold one person's sign-in shut: the account's and the email address's, and the network address's when the operator names it. Clearing SHALL sign nobody in and SHALL change no code, token or session, and its answer SHALL say how many budgets held misses. Once codes from two of a tab's emails were refused, the code step SHALL name support, for every address alike.
 
 #### Scenario: An owner locked out by a stranger
 
-- **WHEN** the operator clears the budgets for an owner's email address after strangers spent the account's budget
-- **THEN** the owner's next correct code signs them in
+- **WHEN** the operator clears the budgets for an owner's email address and network address after the account's, the network address's and the owner's own browser's budgets were spent
+- **THEN** the owner's next correct code from that browser signs them in
 - **AND** the answer counts the budgets it cleared
+
+#### Scenario: The code step names support
+
+- **WHEN** the server refused codes from two of this tab's emails
+- **THEN** the code step adds a line that links to support
 
 ### Requirement: A new person's code admits the invitation in the window that asked
 
@@ -237,7 +255,7 @@ Each start request that a start or invitation-waiting email answers SHALL get a 
 
 ### Requirement: A new person's code tries and failures are bounded
 
-The system SHALL count each try of a new person's code before comparing it, and MUST refuse a code after five tries. A miss SHALL take one unit from the email address's budget for the caller's network block (20 a day), the email address's budget across every network (100 a day) and the network address's budget (50 an hour). While a budget is spent the system MUST refuse the codes it covers, except that the network address's budget never refuses a code's first try.
+The system SHALL count each try of a new person's code before comparing it, and MUST refuse a code after five tries. A miss SHALL take one unit from the email address's budget (20 a day) and the network address's budget (50 an hour). While a budget is spent the system MUST refuse the codes it covers.
 
 #### Scenario: Parallel guesses at a new person's code are capped
 
@@ -247,7 +265,7 @@ The system SHALL count each try of a new person's code before comparing it, and 
 
 #### Scenario: Spent email budget refuses every code for that address
 
-- **WHEN** an email address's daily budget across every network is spent
+- **WHEN** an email address's daily budget is spent
 - **THEN** a correct code for that email address is refused, from a new start email too
 
 #### Scenario: A guesser spreads tries over many email addresses
@@ -422,9 +440,9 @@ Every Exomem email SHALL go through the email outbox. The system MUST enqueue ea
 
 ### Requirement: Sign-in code tries are bounded
 
-**Reason**: A spent budget used to leave the link working. That fallback is gone. The requirement returns as "An owner's code tries and failures are bounded", where a stranger's misses spend only their own network block's share and a network address never refuses a code's first try, and "The operator can lift spent sign-in budgets".
+**Reason**: A spent budget used to leave the link working. That fallback is gone. The requirement returns as "An owner's code tries and failures are bounded", where a browser that signed in before spends only its own budget, so a stranger cannot lock it out, and "The operator can lift spent sign-in budgets". This is a loss for a browser that never signed in to the account: while a stranger holds the account's budget spent, it needs the operator's unlock or the next day.
 
-**Migration**: None. The five-try cap and the hourly network budget are unchanged; the daily account budget becomes 20 per network block and 100 across every network.
+**Migration**: None. The five-try cap, the daily account budget and the hourly network budget are unchanged. Browsers that signed in before this change get their device cookie at their next sign-in.
 
 ### Requirement: A new person's start and invitation emails carry a sign-in code
 
@@ -434,9 +452,9 @@ Every Exomem email SHALL go through the email outbox. The system MUST enqueue ea
 
 ### Requirement: New-person code tries are bounded
 
-**Reason**: Added by change `ready-every-assistant` with the link as the way in while a budget is spent. It returns as "A new person's code tries and failures are bounded".
+**Reason**: Added by change `ready-every-assistant` with the link as the way in while a budget is spent. It returns as "A new person's code tries and failures are bounded" and "The operator can lift spent sign-in budgets". This is a loss: while a stranger holds the email address's budget spent, the new person needs the operator's unlock or the next day.
 
-**Migration**: None. The five-try cap and the hourly network budget are unchanged; the daily email budget becomes 20 per network block and 100 across every network.
+**Migration**: None. The five-try cap, the daily email budget and the hourly network budget are unchanged.
 
 ### Requirement: Sign-in recovery cannot authenticate or enumerate accounts
 

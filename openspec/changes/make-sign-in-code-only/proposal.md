@@ -15,14 +15,14 @@ The link also covered three things that the code did not, and this change gives 
 - Sign-in is by emailed code only. The owner sign-in email (01), the start email (01w) and the invitation-waiting email carry the code and no link. Each puts the code first in its subject, as `482913 is your Evermatter code`, and the start and invitation-waiting emails print the time the code stops working.
 - An email that no browser asked for keeps its link: an operator, friend or covered invitation, a place-opened email, and their reminders. A code works only in the window that asked for it, so these emails cannot carry one. Their link opens the invitation page, which redeems only after the person presses its button.
 - A start request never replaces an invitation's token. Each start request that a start or invitation-waiting email answers gets a code from a credential of its own (`exomem_invite_codes`, migration 0110), bound to the browser that asked and ending with that browser's challenge. A stranger who submits an invited address gets a code only their browser can use, sent only to the invited address, and the link in the invitation email keeps working.
-- A code email still queued when its code has less than a minute left is cancelled, not sent with a dead code.
+- A code email still queued when its code has less than a minute left is not sent. A start email in that state fails and revokes its start link, so its Cloud place returns.
 - The owner sign-in email's queue holds no token: the code is derived at send from the stored digest.
 - The link-redeem route `POST /api/exomem/access/magic-link/redeem`, its "confirm your email in another browser" path, the recovery page for an expired or used link and its resend route `POST /api/exomem/access/magic-link/recover` are removed. The sign-in page takes a link token from an older email out of the address bar, redeems nothing, and points to the code in that same email.
-- The code's safeguards stay: five tries per code, single use, expiry, superseding by a newer email, and acceptance only in the browser that asked. The failure budgets change so that a stranger cannot lock a person out from their own network:
-  - a miss spends the account's (or a new person's email address's) budget for the caller's network block, 20 a day; a block is an IPv4 /24 or an IPv6 /48;
-  - and its budget across every network, 100 a day, the bound on guessing;
-  - the network address's budget, 50 an hour, never refuses a code's first try;
-  - the operator can clear spent budgets for one address (`POST /api/exomem/admin/sign-in-unlock`, runbook "Unlock sign-in codes").
+- The code's safeguards stay: five tries per code, single use, expiry, superseding by a newer email, and acceptance only in the browser that asked. The failure budgets change so that a stranger cannot lock out a browser that signed in before:
+  - each sign-in sets a signed device cookie bound to the account, for 400 days, renewed at every sign-in;
+  - a miss from a browser with a valid device cookie for the account spends only that browser's own budget, 20 a day;
+  - a miss from any other browser spends the account's budget (a new person's: the email address's), 20 a day, and the network address's, 50 an hour; this bounds guessing at about 0.7 % a year per account;
+  - the operator can clear every budget that holds one person's sign-in shut (`POST /api/exomem/admin/sign-in-unlock`, runbook "Unlock sign-in codes"), and the code step names support once codes from two emails were refused.
 - The code step is redrawn, code first:
   - six slots over one native text input (`autocomplete="one-time-code"`, `inputmode="numeric"`), so typing, paste, phone autofill and screen readers meet one field;
   - the step sends the code when the sixth digit lands, with no button;
@@ -37,7 +37,7 @@ The link also covered three things that the code did not, and this change gives 
 
 ### Modified Capabilities
 
-- `exomem-hosted-access`: sign-in emails carry a code and no link; the link-redeem path and the recovery page are removed; new-person codes have their own credentials; the failure budgets are kept per network block with an operator unlock; the code step's behaviour is specified. The requirements that changes `launch-exomem-cloud-web`, `end-silent-sign-in` and `ready-every-assistant` add or modify about sign-in links, start links and their emails are removed or modified here.
+- `exomem-hosted-access`: sign-in emails carry a code and no link; the link-redeem path and the recovery page are removed; new-person codes have their own credentials; a browser that signed in before has its own failure budget, with an operator unlock; the code step's behaviour is specified. The requirements that changes `launch-exomem-cloud-web`, `end-silent-sign-in` and `ready-every-assistant` add or modify about sign-in links, start links and their emails are removed or modified here.
 - `exomem-hosted-mcp-oauth`: "Login Reuses Invite And Magic-Link Identity Without Setup" resumes through the sign-in code.
 - `exomem-account-email`: a confirmed new address receives future sign-in codes.
 - Wording in two unarchived deltas is corrected in place: the consent page's sign-in returns "after the emailed code" (`route-connector-consent-by-account-state`), and the scenario "A sign-in link" is dropped from `evermatter-public-hosts` (`move-cloud-to-evermatter-hosts`), because no sign-in email carries a link to a host.
@@ -46,8 +46,9 @@ The link also covered three things that the code did not, and this change gives 
 
 - `migrations/0110_exomem_invite_codes.sql` (new table; the 0108 columns on `exomem_invites` are no longer used)
 - `src/lib/email-templates/exomem-access.ts`, `src/lib/exomem-hosted/access-delivery.ts`, `email-outbox.ts`, `self-serve-admission.ts`
-- `src/lib/exomem-hosted/access.ts`, `db.ts`, `access-recovery.ts`, `errors.ts`, `rate-limit.ts`, `oauth-http.ts` (`clientNetworkBlockKey`)
-- New: `src/lib/exomem-hosted/sign-in-unlock.ts`, `src/app/api/exomem/admin/sign-in-unlock/route.ts`
+- `src/lib/exomem-hosted/access.ts`, `db.ts`, `access-recovery.ts`, `errors.ts`, `rate-limit.ts`
+- The code route and the two invitation redeem routes set the device cookie
+- New: `src/lib/exomem-hosted/sign-in-device.ts`, `src/lib/exomem-hosted/sign-in-unlock.ts`, `src/app/api/exomem/admin/sign-in-unlock/route.ts`
 - Removed: `src/app/api/exomem/access/magic-link/redeem/route.ts`, `src/app/api/exomem/access/magic-link/recover/route.ts`, `src/app/exomem/sign-in/recovery.tsx`
 - `src/components/exomem/CodeSlots.tsx` (new shared component), `src/app/exomem/_journey/` (code step, copy, `code-step-store.ts`), `src/app/exomem/sign-in/sign-in-client.tsx`
 - Owner-facing copy that said "sign-in links": the email-change page, the Home account card and the email-change confirmation email
