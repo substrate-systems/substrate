@@ -110,7 +110,13 @@ export default defineConfig({
         {
           name: "chromium",
           use: { ...devices["Desktop Chrome"] },
-          testIgnore: ["exomem-design/**", "exomem-journey/**", "exomem-home/**"],
+          testIgnore: [
+            "exomem-design/**",
+            "exomem-journey/**",
+            "exomem-home/**",
+            // Runs against the live site on its own schedule (e2e/production-sign-in/playwright.config.ts).
+            "production-sign-in/**",
+          ],
         },
         // The Exomem design checks run at the sizes the design is drawn for: desktop, and the
         // two phones its QA list names. Only the specs under e2e/exomem-design run here; the

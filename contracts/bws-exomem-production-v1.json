@@ -10,6 +10,20 @@
       "env": "EXOMEM_ADMIN_TOKEN",
       "format": "opaque-line"
     },
+    "sign-in-proof-secret": {
+      "project_id": "69843186-5161-40a2-951f-b487011122ce",
+      "secret_id": "082c27fb-de66-4b2e-97fc-b518012058e0",
+      "expected_key": "SUBSTRATE_EXOMEM_SIGN_IN_PROOF_SECRET",
+      "env": "EXOMEM_SIGN_IN_PROOF_SECRET",
+      "format": "opaque-line"
+    },
+    "test-inbox-token": {
+      "project_id": "69843186-5161-40a2-951f-b487011122ce",
+      "secret_id": "babe9a7b-9be4-460b-8ec6-b5180119c903",
+      "expected_key": "SUBSTRATE_TEST_INBOX_TOKEN",
+      "env": "TEST_INBOX_TOKEN",
+      "format": "opaque-line"
+    },
     "transactional-mail": {
       "project_id": "69843186-5161-40a2-951f-b487011122ce",
       "secret_id": "f1ed7bcd-c8d7-4fc5-b11c-b48c013bcd7e",

@@ -25,6 +25,7 @@ classes:
     - ".github/quality.yml"
     - ".github/workflows/test.yml"
     - ".github/workflows/exomem-instruction-blocks-drift.yml" # weekly check, fails on drift; ships nothing
+    - ".github/workflows/test-inbox-worker.yml" # type-checks the test inbox Worker; ships nothing
     - ".claude/*" # agent settings and skills; never ships
     - ".gitignore"
     - ".gitattributes"
@@ -73,6 +74,8 @@ javascript:
     entry:
       # `npm test` runs src/**/*.test.tsx too; the Node plugin only knows *.test.ts.
       - "src/**/*.test.tsx"
+      # The test inbox Worker's entry; knip does not read Wrangler's `main`.
+      - "infra/test-inbox-worker/src/index.ts"
       # Run by hand from the README; nothing else references it.
       - "scripts/generate-jwt-keypair.ts"
       # Run by hand from the runbook, at the Exomem rollout's backfill step.

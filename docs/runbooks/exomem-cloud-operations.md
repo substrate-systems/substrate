@@ -62,6 +62,8 @@ grants. Never reuse a cell credential as a control-plane secret.
 | `EXOMEM_PADDLE_FRIEND_DISCOUNT_ID`                                                                                                                                                                                                                                                                                         | The legacy recurring friend discount. Existing subscriptions remain recognized; checkout uses it only while the dedicated friend price is unset.                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `EXOMEM_TURNSTILE_SECRET_KEY`                                                                                                                                                                                                                                                                                              | Cloudflare Turnstile secret for "Start with your email". Unset, a secret that Cloudflare rejects, or a Cloudflare test secret in production leaves only the rate limits, and the web app logs `bot check unavailable` at error level.                                                                                                                                                                                                                                                                                                                                                   |
 | `NEXT_PUBLIC_EXOMEM_TURNSTILE_SITE_KEY`                                                                                                                                                                                                                                                                                    | The matching Turnstile site key for the start form's widget.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `EXOMEM_SIGN_IN_PROOF_ADDRESSES`                                                                                                                                                                                                                                                                                           | Comma-separated test addresses that may skip the start form's bot check with the proof secret. Unset or empty turns the exemption off. See "Production sign-in proof".                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `EXOMEM_SIGN_IN_PROOF_SECRET`                                                                                                                                                                                                                                                                                              | The production sign-in proof's secret, from the `sign-in-proof-secret` binding in `contracts/bws-exomem-production-v1.json`. Unset or empty turns the exemption off.                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `EXOMEM_SELF_SERVE_ADMISSION`                                                                                                                                                                                                                                                                                              | `waitlist` (default) or `open`. See "Start admission" below. An unset or unrecognized value reads as `waitlist`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `EXOMEM_SELF_SERVE_ADMISSIONS_PER_HOUR`                                                                                                                                                                                                                                                                                    | Start links that `open` mode hands out per hour, to newcomers and promoted people together. Unset or not a positive whole number reads as 5. See "Start admission" below.                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `EXOMEM_CLOUD_EXPORTS_ENABLED`                                                                                                                                                                                                                                                                                             | `true` turns on the owner export once the cell controller packs exports; anything else is off. The landing and privacy pages read it at build time, so a change needs a redeploy.                                                                                                                                                                                                                                                                                                                                                                                                       |
@@ -1273,6 +1275,68 @@ Do step 3 only after step 2. Until the account stores Paddle's event without
 the discount, a delayed Paddle event that still carries the discount can record
 the offer again. Without step 3, a resubscribe after the subscription ends
 charges the friend price again.
+
+### Production sign-in proof
+
+The workflow `production-sign-in.yml` signs the address `signin-test@evermatter.ai` in at
+evermatter.ai once a day. It reads the emailed code from the test inbox Worker
+(`infra/test-inbox-worker`, which its README describes). The spec
+`e2e/production-sign-in/sign-in.spec.ts` lists its cases and what each proves.
+
+The coded sign-in skips the start form's bot check. The start route skips Turnstile only when the
+typed address is in `EXOMEM_SIGN_IN_PROOF_ADDRESSES` and the request's
+`x-evermatter-sign-in-proof` header matches `EXOMEM_SIGN_IN_PROOF_SECRET`. Every start and
+code-failure rate limit still applies. Each use logs `access.start.challenge_exempted`; nothing
+reads or alerts on that event yet. Two other cases load the real bot check without submitting, and
+show that the server refuses a start request for the test address without a Turnstile token.
+
+Threat model:
+
+- `TEST_INBOX_TOKEN` is the bigger secret. With it alone, a person can read every code that the
+  test address receives, ask for a code in their own browser and sign in to the test tenant.
+  Keep the test tenant free of data. Each run opens one session and ends it by signing out, and
+  spends two code failures; it stores nothing in the tenant.
+- `SIGN_IN_PROOF_SECRET` alone lets a caller send start requests for the test addresses without
+  the bot check, within the per-address limits. The mail goes only to the test inbox.
+- The workflow passes each secret only to the step that checks for it and the step that runs the
+  proof. The proof step runs the installed dependencies with both secrets, so the lockfile decides
+  which code can read them.
+- The test inbox reads no authentication verdict. Forged mail that claims the site's sender can
+  reach the proof, which then types a wrong code and fails. It cannot sign anyone in.
+
+Roll out the proof:
+
+1. Deploy the Worker with its `INBOX_TOKEN` secret from the `test-inbox-token` binding, as the
+   Worker README says.
+2. Deploy the web app that contains the exemption.
+3. Set `EXOMEM_SIGN_IN_PROOF_ADDRESSES=signin-test@evermatter.ai` and `EXOMEM_SIGN_IN_PROOF_SECRET`
+   from the `sign-in-proof-secret` binding, then redeploy.
+4. Issue a covered invitation to the test address ("Issue an invite"). It takes one Cloud place.
+5. Redeem the invitation from the email in the test inbox. Home opens.
+6. Set the repository secrets `TEST_INBOX_TOKEN` and `SIGN_IN_PROOF_SECRET` from the same bindings.
+7. Set the repository variable `SIGN_IN_PROOF_ENABLED` to `true`.
+8. Run the workflow from "Run workflow". Every case passes.
+
+While `SIGN_IN_PROOF_ENABLED` is not `true`, the workflow skips with a notice and opens no issue.
+Once it is, a missing secret fails the run. A failed run opens the issue "Production sign-in proof
+is failing", or comments on it; a later passing run closes it.
+
+Rotate `SIGN_IN_PROOF_SECRET`:
+
+1. Write a new value to the BWS key of the `sign-in-proof-secret` binding.
+2. Set `EXOMEM_SIGN_IN_PROOF_SECRET` from it and redeploy.
+3. Set the repository secret `SIGN_IN_PROOF_SECRET` from it.
+4. Run the workflow. Every case passes.
+
+Rotate `TEST_INBOX_TOKEN`:
+
+1. Write a new value to the BWS key of the `test-inbox-token` binding.
+2. Run `npx wrangler secret put INBOX_TOKEN` in `infra/test-inbox-worker` with the new value.
+3. Set the repository secret `TEST_INBOX_TOKEN` from it.
+4. Run the workflow. Every case passes.
+
+To stop the proof, set `SIGN_IN_PROOF_ENABLED` to anything but `true`, then unset either web
+setting and redeploy. The exemption is off.
 
 ## Email delivery
 
