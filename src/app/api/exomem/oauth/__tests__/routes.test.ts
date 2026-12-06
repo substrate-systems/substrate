@@ -190,8 +190,8 @@ before(() => {
         }
         return null;
       },
-      // D2's scope rule, real logic (pure, no DB) rather than a stub: an
-      // omitted scope receives both; a subset is refused.
+      // This module is mocked whole, so the scope rule is a copy here;
+      // cloud-oauth-scope.test.ts tests the real resolver.
       resolveCloudAuthorizationScope: (requestedScope: string): string | null => {
         const requested = requestedScope.trim();
         if (!requested) return "evermatter.read evermatter.write";

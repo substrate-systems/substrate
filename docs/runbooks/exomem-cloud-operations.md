@@ -192,7 +192,7 @@ cutover, which uses the same host check on a set date.
 2. Take the larger of the largest idle window and the largest reuse interval configured since that roll.
 3. Read the record, read-only:
    `SELECT app_origin, first_seen_at, last_seen_at FROM exomem_oauth_legacy_token_use ORDER BY app_origin;`
-4. If the `https://evermatter.ai` row's `last_seen_at` is older than that window, and the window has passed since the roll, gate the legacy path off on that origin.
+4. If the `https://evermatter.ai` row's `last_seen_at` is older than that window plus one hour, and the window has passed since the roll, gate the legacy path off on that origin. The extra hour covers the record's hourly throttle: the last legacy call can be up to an hour later than `last_seen_at`.
 
 Gating off means a host check in the legacy handlers and the legacy metadata
 route that stops serving `/api/exomem/oauth` on `evermatter.ai`. Do not delete
