@@ -1,32 +1,38 @@
 ## Why
 
-The public OAuth endpoints of the Evermatter Cloud still carry the old product name. A person or an agent client sees it in the issuer that discovery names, in the address of the sign-in request, in the consent form's endpoints and in the scope names. The product name in every public address and scope must be Evermatter.
+The OAuth addresses and scope names of the Evermatter Cloud still carry the old product name. A client stores them when it connects: the issuer that discovery names, the authorize, token, register and revoke endpoints, and the scopes it requests. Those values must name Evermatter for every new connection.
+
+This change covers only what a client stores. The follow-up change on branch `feat/web-evermatter-names` renames the rest of the web app's names: the `/api/exomem/access/*` routes, the `exomem_*` cookies (including `exomem_oauth_tx` and `exomem_oauth_form_nonce`), the unsubscribe address and the page links.
 
 ## What Changes
 
 - The OAuth endpoints serve under `/api/evermatter/oauth`: authorize, consent completion and decline, token, register and revoke. The web app serves the authorization-server metadata of that issuer at `/.well-known/oauth-authorization-server/api/evermatter/oauth`.
 - The protected-resource metadata of `mcp.evermatter.ai` names `https://evermatter.ai/api/evermatter/oauth`. A new connection discovers, registers, signs in and refreshes under that path. The consent page posts to it.
-- Discovery, the bearer challenge and token responses name the scopes `evermatter.read`, `evermatter.write` and `offline_access`. The server accepts the legacy `exomem.read` and `exomem.write` as equivalents. Grants and tokens keep storing the legacy names, so no stored row changes and no connection consents again.
-- The legacy path `/api/exomem/oauth` keeps serving every endpoint and its metadata, which keeps naming the legacy issuer. Both paths use one implementation and one store, and tokens never carry the issuer, so every token, refresh token and client registration stays valid on either path. The legacy path stays as compatibility with no retirement date, and no Evermatter host advertises it.
-- The MCP host under the company site keeps naming its legacy issuer. Its connections hold that issuer, and the host retires with them.
+- Each issuer names the scopes in its own spelling. The Evermatter issuer, and an MCP host that names it, advertise `evermatter.read`, `evermatter.write` and `offline_access`. The legacy issuer keeps advertising and answering `exomem.read` and `exomem.write`, so a connection that holds it sees no change. Both issuers accept both spellings and store the legacy names, so no stored grant or token changes and no existing connection consents again. The consent page shows the Evermatter names.
+- The legacy path `/api/exomem/oauth` keeps serving every endpoint and its metadata, which keeps naming the legacy issuer. Both paths use one implementation and one store, and tokens never carry the issuer, so every token, refresh token and client registration stays valid on either path.
+- The web app records, per app origin, the last successful call to each legacy authorize, token, register and revoke endpoint (migration `0112`). On `evermatter.ai`, the legacy path retires once that record shows no call for one full maximum refresh idle window after the gateway roll. Every connection must refresh inside that window, so no live connection still holds the legacy issuer then.
+- The MCP host under the company site keeps naming its legacy issuer. Its connections hold that issuer, and the legacy path on the company origin retires with that host (move-cloud-to-evermatter-hosts D2).
+- The unused `/api/exomem/oauth/authorize/invite` route is removed as old debt. Nothing in the app, the clients or the runbook calls it.
 
 ## Residual risk for existing connections
 
-The protected-resource metadata cannot tell an existing connection from a new one. An existing connection on `mcp.evermatter.ai` that discovers again sees the Evermatter issuer. Its tokens and registration stay valid on both paths. A client that keys its stored registration by issuer may register again and ask its person to sign in once. While the dynamic-registration lane is off, the Evermatter metadata names no registration endpoint, so such a client can connect again only as a pinned or allowlisted client-metadata-document client.
+The protected-resource metadata cannot tell an existing connection from a new one. An existing connection on `mcp.evermatter.ai` that discovers again sees the Evermatter issuer and the Evermatter scope names. Its tokens and registration stay valid on both paths. A client that keys its stored registration by issuer may register again and ask its person to sign in once. While the dynamic-registration lane is off, the Evermatter metadata names no registration endpoint, so such a client can connect again only as a pinned or allowlisted client-metadata-document client.
+
+A client that takes the Evermatter scope names from the new metadata but keeps its stored legacy endpoints gets `exomem.read exomem.write` back in the legacy token response. OAuth treats that field as informational, and the stored grant is the same, but a client that compares the granted scopes with the requested ones could ask its person to sign in again.
 
 Existing connections that never discover again, the operator's own included, keep showing `/api/exomem/oauth` in their client's connector settings until they reconnect.
 
-Before the gateway rolls, the operator counts the live token families on `https://mcp.evermatter.ai/mcp` by client kind and decides from that count whether those people get a notice.
+Before this change merges, the coordinator counts the live token families on `https://mcp.evermatter.ai/mcp` by client kind and client name, read-only. The operator decides from that count whether those people get a notice.
 
 ## Capabilities
 
 ### Modified Capabilities
 
-- `exomem-hosted-mcp-oauth`: the issuer that discovery names, the scope names, the legacy issuer that keeps serving, and the issuer that token families bind to.
+- `exomem-hosted-mcp-oauth`: the issuer that discovery names, the scope names per issuer, the legacy issuer that keeps serving and its retirement rule, and the issuer that token families bind to.
 
 ## Impact
 
-- **Code:** the OAuth paths in `src/lib/exomem/oauth-paths.ts` and the scope names in `src/lib/exomem/oauth-scopes.ts`; routes under `src/app/api/evermatter/oauth/` that re-export the legacy routes; the metadata route of each path; the gateway's protected-resource metadata; the consent page.
+- **Code:** the OAuth paths in `src/lib/exomem/oauth-paths.ts` and the scope names in `src/lib/exomem/oauth-scopes.ts`; routes under `src/app/api/evermatter/oauth/` that re-export the legacy routes; the legacy-use record in `src/lib/exomem-hosted/oauth-path-use.ts`; the metadata route of each path; the gateway's protected-resource metadata; the consent page.
 - **Deploy:** the web app deploys before a gateway image with this change rolls, because the gateway names an issuer that only the new web build serves. Once this merges, the next gateway image that rolls, for any reason, carries the issuer change.
-- **Rollback:** free only until the first connection exists under the Evermatter issuer. After that, neither the gateway image nor the web build may roll back to one without the Evermatter path.
-- **Data:** none.
+- **Rollback:** the gateway roll is the trigger. Before it, both the web build and the gateway image roll back freely. After it, a web build without the Evermatter path is never allowed, because every connection made since then loses its endpoints and must sign in again. A gateway rollback after it re-advertises the legacy issuer; tokens stay valid on both paths, so only issuer-keyed clients are affected, as at the roll.
+- **Data:** migration `0112` adds the table `exomem_oauth_legacy_path_use`. No existing row changes.

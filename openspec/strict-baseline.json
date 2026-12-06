@@ -60,6 +60,7 @@
     "too-long change/serve-cloud-transfer-tools/exomem-hosted-gateway :: Transfer tool contract is generated from the Exomem registry",
     "too-long change/serve-cloud-transfer-tools/exomem-hosted-gateway :: Transfer tool results carry no capability and no bytes",
     "too-long change/serve-cloud-transfer-tools/exomem-tenant-control-plane :: Owner exports accept the owner's Cloud OAuth bearer",
+    "too-long change/serve-oauth-under-evermatter-path/exomem-hosted-mcp-oauth :: OAuth Authorization Is Client-Bound And Exomem-Owned",
     "too-long change/serve-oauth-under-evermatter-path/exomem-hosted-mcp-oauth :: Token Families Provide Durable Revocable Continuity",
     "too-long change/sign-cell-deletion-grants/exomem-tenant-control-plane :: Substrate signs a deletion grant when it deletes a cell",
     "too-long change/sign-cell-deletion-grants/exomem-tenant-control-plane :: The key watcher reads the deletion set",

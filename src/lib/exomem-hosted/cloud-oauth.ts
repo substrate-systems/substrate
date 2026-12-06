@@ -1,6 +1,8 @@
-import type { ExomemCloudResource } from "./cloud-config";
-import { ADVERTISED_SCOPES } from "./oauth";
-import { STORED_READ, STORED_WRITE, storedScope } from "../exomem/oauth-scopes";
+import { cloudIssuerOrigin, type ExomemCloudResource } from "./cloud-config";
+import { exomemPublicBaseUrlFromEnv } from "./public-origin";
+import { LEGACY_OAUTH_PATH, OAUTH_PATH, type OAuthPath } from "../exomem/oauth-paths";
+import { advertisedScopes, STORED_READ, STORED_WRITE, storedScope } from "../exomem/oauth-scopes";
+import { appOrigins, isCompanyOrigin } from "../exomem/product-site";
 import type { OAuthClientContext } from "./oauth-client-context";
 import type { OAuthClientIdentity } from "./oauth-client-identity";
 /**
@@ -385,5 +387,19 @@ export function cloudBearerChallenge(
   resource: string = config.mcpUrl
 ): string {
   const metadata = `${new URL(resource).origin}/.well-known/oauth-protected-resource${config.mcpPath}`;
-  return `Bearer resource_metadata="${metadata}", scope="${ADVERTISED_SCOPES.join(" ")}"`;
+  const scopes = advertisedScopes(cloudResourceIssuer(resource).path);
+  return `Bearer resource_metadata="${metadata}", scope="${scopes.join(" ")}"`;
+}
+
+/**
+ * The issuer that an MCP resource names: the app origin its host sits under, and the issuer path.
+ * A host under the company site keeps the legacy path: its connections hold that issuer and
+ * retire with the host (move-cloud-to-evermatter-hosts D2), so moving it would gain nothing.
+ */
+export function cloudResourceIssuer(resource: string): { origin: string; path: OAuthPath } {
+  const base = exomemPublicBaseUrlFromEnv();
+  // The gateway's startup check refuses a host under no app origin
+  // (validateGatewayEnvironment), so the base is a type-level fallback.
+  const origin = cloudIssuerOrigin(resource, appOrigins(base)) ?? base;
+  return { origin, path: isCompanyOrigin(origin) ? LEGACY_OAUTH_PATH : OAUTH_PATH };
 }

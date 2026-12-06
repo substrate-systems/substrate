@@ -9,7 +9,10 @@ import {
   loadExomemCloudConfig,
   type ExomemCloudConfig,
 } from "../../lib/exomem-hosted/cloud-config";
-import type { ActiveCloudOAuthAccessToken } from "../../lib/exomem-hosted/cloud-oauth";
+import {
+  cloudBearerChallenge,
+  type ActiveCloudOAuthAccessToken,
+} from "../../lib/exomem-hosted/cloud-oauth";
 import { EXOMEM_RATE_LIMITS } from "../../lib/exomem-hosted/rate-limit";
 import type { ActiveCloudServiceCredential } from "../../lib/exomem-hosted/cloud-service-credentials";
 import {
@@ -433,7 +436,7 @@ describe("Exomem Cloud gateway handler", () => {
   it("challenges a 401 with the Cloud resource metadata and scopes", async () => {
     const expected =
       'Bearer resource_metadata="https://cloud.example.test/.well-known/oauth-protected-resource/api/exomem/cloud/mcp/v1", ' +
-      'scope="evermatter.read evermatter.write offline_access"';
+      'scope="exomem.read exomem.write offline_access"';
     const noBearer = await handleCloudMcpRequest(postRequest({}), baseDeps());
     assert.equal(noBearer.headers.get("www-authenticate"), expected);
     const unknownToken = await handleCloudMcpRequest(
@@ -1832,10 +1835,11 @@ describe("Exomem Cloud protected-resource metadata", () => {
       ]);
       // Security review finding 2: a client that discovers the resource
       // before the authorization server must still learn it needs both
-      // scopes from this document.
+      // scopes from this document. The company host's connections hold the legacy issuer, so
+      // they keep the legacy scope names.
       assert.deepEqual(metadata.scopes_supported, [
-        "evermatter.read",
-        "evermatter.write",
+        "exomem.read",
+        "exomem.write",
         "offline_access",
       ]);
     } finally {
@@ -1867,6 +1871,27 @@ describe("Exomem Cloud protected-resource metadata", () => {
         assert.deepEqual(issuer("mcp.evermatter.ai"), [
           "https://evermatter.ai/api/evermatter/oauth",
         ]);
+        // Each host names the scope spelling of its issuer, in its document and its 401.
+        const scopes = (host: string) =>
+          buildCloudProtectedResourceMetadata(config, host).scopes_supported;
+        assert.deepEqual(scopes("exomem.substratesystems.io"), [
+          "exomem.read",
+          "exomem.write",
+          "offline_access",
+        ]);
+        assert.deepEqual(scopes("mcp.evermatter.ai"), [
+          "evermatter.read",
+          "evermatter.write",
+          "offline_access",
+        ]);
+        assert.match(
+          cloudBearerChallenge(config, NEW_HOST),
+          /scope="evermatter\.read evermatter\.write offline_access"$/
+        );
+        assert.match(
+          cloudBearerChallenge(config, OLD_HOST),
+          /scope="exomem\.read exomem\.write offline_access"$/
+        );
       }
     } finally {
       for (const [name, value] of [

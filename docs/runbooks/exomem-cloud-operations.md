@@ -95,17 +95,19 @@ The authorization server metadata is at
 `/api/evermatter/oauth/authorize`, `/token`, `/register` and `/revoke`. The legacy
 path `/api/exomem/oauth` serves the same endpoints and its own metadata, for
 connections that discovered it. Both paths use one store, so a token or client
-registration from either path works on both. The legacy path stays as
-compatibility with no retirement date: no row records the issuer that a
-connection discovered, so no count can show that the last one is gone. No
-Evermatter host advertises it. Each token is bound to one
+registration from either path works on both. No Evermatter host advertises the
+legacy path. Each token is bound to one
 resource by exact equality, and the Cloud accepts a token for any resource in
 `EXOMEM_CLOUD_MCP_URLS` (`EXOMEM_CLOUD_MCP_URL` alone while that is unset). A grant always carries both
-the read and the write scope. Discovery, the bearer challenge and token
-responses name them `evermatter.read` and `evermatter.write`. The server also
-accepts the legacy `exomem.read` and `exomem.write`, and grants and tokens store
-the legacy names, so existing connections keep working without new consent. Token issuance requires a non-deleted cell
-row for the tenant.
+the read and the write scope. Each issuer names them in its own spelling: the
+Evermatter path's metadata, token responses and `invalid_scope` message name
+`evermatter.read` and `evermatter.write`, and the legacy path's name
+`exomem.read` and `exomem.write`, as before. An MCP host's protected-resource
+metadata and bearer challenge use the spelling of the issuer it names. Both
+paths accept both spellings, and grants and tokens store the legacy names, so
+existing connections keep working without new consent. The consent page shows
+the Evermatter names. Token issuance requires a non-deleted cell row for the
+tenant.
 
 MCP bearer credentials belong only in the `Authorization` header. Never put
 them in a URL, cookie, tool argument, log or cell header.
@@ -133,9 +135,14 @@ serves. So deploy the web app before you roll a gateway image that names it.
 Every gateway image built after that change names the Evermatter issuer, so the
 next image that rolls, for any reason, carries the issuer change.
 
-Both rollbacks are free only until the first connection exists under the
-Evermatter issuer: until then, roll the gateway back first, then the web app.
-After that, both are on the never-roll-back list below. A client discards
+The gateway roll that names the Evermatter issuer is the rollback trigger.
+Before it, no host names that issuer, so both rollbacks are free: roll the
+gateway back first, then the web app. After it, a web build without the
+Evermatter path is on the never-roll-back list below, because every connection
+made since the roll loses its endpoints and must sign in again. A gateway
+rollback after it stays allowed: it only re-advertises the legacy issuer, and
+every token stays valid on both paths, so only clients that key their
+registration by issuer and discover again are affected, as at the roll. A client discards
 metadata whose issuer differs from the one the gateway named. So
 `EVERMATTER_SITE_ORIGIN` must be equal on the web app and the gateway, where the
 platform chart sets it from `cloudGateway.siteOrigin`. The gateway's startup
@@ -158,13 +165,32 @@ Never roll back to any of these:
 - a Vercel deployment built before the web deploy that carries the per-host
   authorization-server metadata, the checkout URLs of either app origin and the
   start tokens of either app host.
-- once any connection exists under the Evermatter issuer, a gateway image or
-  Vercel build without the Evermatter path.
+- once a gateway image that names the Evermatter issuer has rolled, a Vercel
+  build without the `/api/evermatter/oauth` path.
 
 The operator holds these bans; nothing enforces them, which is a known gap.
 Neither Vercel Instant Rollback nor `helm rollback` can lock out one revision,
 and the startup check stops only a new image from serving on a chart revision
 without the value.
+
+### Legacy OAuth path retirement
+
+The web app records the last successful call to each legacy endpoint
+(authorize, token, register, revoke) per app origin in
+`exomem_oauth_legacy_path_use`. It moves `last_seen_at` at most once an hour.
+A connection must refresh within the idle window
+(`EXOMEM_OAUTH_REFRESH_IDLE_DAYS`) or sign in again. So when no legacy call
+arrives for one full idle window, no live connection holds the legacy issuer.
+
+1. Note the time of the gateway roll that names the Evermatter issuer.
+2. Take the largest idle window configured since that roll.
+3. Read the record, read-only:
+   `SELECT app_origin, route, last_seen_at FROM exomem_oauth_legacy_path_use ORDER BY app_origin, route;`
+4. If every `https://evermatter.ai` row's `last_seen_at` is older than that window, and the window has fully passed since the roll, remove the legacy path from that origin.
+
+The legacy path on `https://substratesystems.io` retires with the company MCP
+host, not by this rule. The expected result: the legacy path goes only when no
+live connection still holds it.
 
 ### Connected-app sessions
 

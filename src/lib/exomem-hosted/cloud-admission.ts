@@ -560,9 +560,8 @@ export type CloudOAuthInviteAdmission = {
 };
 
 /**
- * The OAuth-continuation admission `/api/exomem/access/redeem` and
- * `/api/exomem/oauth/authorize/invite` both call for a first-time invite that
- * arrived via an OAuth client's "connect" flow. It consumes the invite, binds
+ * The OAuth-continuation admission `/api/exomem/access/redeem` calls for a
+ * first-time invite that arrived via an OAuth client's "connect" flow. It consumes the invite, binds
  * the OAuth transaction, and issues the grant and authorization code, with the
  * same plain capacity-gated cell creation `redeemCloudInviteAtomic` uses.
  *

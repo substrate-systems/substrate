@@ -20,21 +20,34 @@ The protected-resource metadata has no caller identity, so it cannot name the ol
 
 Connections that never discover again keep their stored legacy endpoints. Their client keeps showing `/api/exomem/oauth` until the person reconnects; that includes the operator's own connections, which the operator reconnects before a directory submission.
 
-### D3. Scope names: advertise Evermatter, store legacy
+### D3. Scope names: each issuer its own spelling, store legacy
 
-Discovery, the bearer challenge, token responses and the `invalid_scope` message name `evermatter.read` and `evermatter.write`. Authorize maps either spelling to one stored form, the legacy names. Storing the legacy names needs no rewrite of grant, family, token, service-credential or continuation rows, and the gateway's scope check stays one comparison. Storing the Evermatter names would need a data migration, or every check to accept both forms, for no change a person sees. A refresh takes no scope parameter, so a family keeps its stored scopes on either path.
+The Evermatter issuer's metadata, token responses and `invalid_scope` message name `evermatter.read` and `evermatter.write`. The legacy issuer keeps naming `exomem.read` and `exomem.write`, so a connection that holds it sees exactly what it saw before. The protected-resource metadata and the bearer challenge of an MCP host use the spelling of the issuer that the host names. The consent page shows the Evermatter names on both paths.
+
+Authorize on either path maps either spelling to one stored form, the legacy names. Storing the legacy names needs no rewrite of grant, family, token, service-credential or continuation rows, and the gateway's scope check stays one comparison. Storing the Evermatter names would need a data migration, or every check to accept both forms, for no change a person sees. A refresh takes no scope parameter, so a family keeps its stored scopes on either path.
+
+A client that takes the Evermatter names from the new resource metadata but keeps its stored legacy endpoints gets the legacy names back from the legacy token endpoint. OAuth treats the response's `scope` as informational, so this is named as a residual risk, not designed around.
 
 ### D4. Deploy order and rollback
 
-The web app deploys from `main` on merge, and a gateway image rolls later through the platform chart. That order is required: a gateway that names the Evermatter issuer before the web app serves its metadata breaks discovery. Once this change merges, the next gateway image that rolls, for any reason, carries the issuer change, so it rolls only after the web deploy.
+The web app deploys from `main` on merge, and a gateway image rolls later through the platform chart. That order is required: a gateway that names the Evermatter issuer before the web app serves its metadata breaks discovery. Once this change merges, the next gateway image that rolls, for any reason, carries the issuer change, so it rolls only after the web deploy. Between the two, an existing connection refreshes and answers a tool call, which proves the legacy path unchanged on the new web build.
 
-Both rollbacks are free only until the first connection exists under the Evermatter issuer: until then, roll the gateway back first, then the web app. After that, a gateway image or web build without the Evermatter path breaks the issuer that the connection holds, and its client must sign in again. The runbook adds both to its list of rollbacks that are never allowed.
+The gateway roll is the rollback trigger, because it is the first moment any Evermatter host names the new issuer, and the operator can see it. The severity model is which endpoints a connection loses:
 
-### D5. The legacy path stays
+- Before the gateway roll, no host names the Evermatter issuer. Both rollbacks are free: roll the gateway back first, then the web app.
+- After the gateway roll, a web build without the Evermatter path removes the endpoints that every new connection holds, so those connections must sign in again. The runbook lists it as never allowed.
+- After the gateway roll, a gateway rollback only re-advertises the legacy issuer. Every token stays valid on both paths, so only issuer-keyed clients that discover again are affected, as at the roll. It stays allowed.
 
-The legacy path is kept indefinitely as compatibility and is never advertised by an Evermatter host. No row records the issuer that a connection discovered, so no count can show that the last connection holding it is gone. Keeping it costs nothing beyond the legacy routes, which hold the handlers that both paths share.
+### D5. The legacy path retires on recorded disuse
+
+A connection that holds the legacy issuer refreshes at its stored legacy token endpoint. Every connection must refresh within the idle window (`EXOMEM_OAUTH_REFRESH_IDLE_DAYS`, 30 days by default) and within its family ceiling, or it must sign in again. So a full idle window without a legacy call proves that no live connection still holds the legacy issuer.
+
+The web app records that call. Table `exomem_oauth_legacy_path_use` keeps one row per app origin and legacy endpoint (authorize, token, register, revoke) with its first and last successful call. A call moves `last_seen_at` at most once an hour, so most calls run one primary-key read and write nothing. A failed write logs a warning and never fails the OAuth call. The Evermatter path records nothing. Operational events go to logs that are not kept long enough to cover an idle window, so they cannot serve as the evidence.
+
+On `evermatter.ai`, the legacy path retires once `last_seen_at` for every legacy endpoint on that origin is older than one full maximum idle window, counted from the gateway roll. The maximum is the largest idle window configured since the roll. The legacy path on the company origin follows move-cloud-to-evermatter-hosts D2 and retires with the company MCP host.
 
 ## Risks / Trade-offs
 
-- **An issuer-keyed client signs in once.** D2 names the case. The legacy endpoints stay, so its old refresh token and its old registration keep working if it does not discard them. The operator counts the live families on the Evermatter MCP host before the gateway rolls and decides on a notice.
-- **Two paths and two scope spellings to operate.** The second path is route files only, and the scope equivalence is one map; no setting, table or job changes.
+- **An issuer-keyed client signs in once.** D2 names the case. The legacy endpoints stay, so its old refresh token and its old registration keep working if it does not discard them. The coordinator counts the live families on the Evermatter MCP host before merge, and the operator decides on a notice.
+- **A scope comparison on a mixed client.** D3 names the case: a client with the new resource metadata and the old endpoints sees the legacy scope names in the token response.
+- **Two paths and two scope spellings to operate.** The second path is route files only, and the scope spelling is one map per path. The legacy-use record is one small table that the retirement reads once.

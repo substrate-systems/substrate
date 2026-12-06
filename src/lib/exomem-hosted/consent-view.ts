@@ -22,6 +22,7 @@ import {
 import { findOAuthClientIdentity, oauthClientDisplayName, redirectHost } from "./owner-apps";
 import { marketplaceReviewerAccessEnabled } from "./reviewer-access";
 import { tokenDigest } from "./security";
+import { publicScope } from "../exomem/oauth-scopes";
 
 /** The app a request is from, as the consent page names and draws it. */
 export type ConsentApp = {
@@ -115,7 +116,8 @@ export async function loadConsentView(
   return {
     step: consentStep(visitor),
     app,
-    scopes: continuation.scopes,
+    // The page shows what the app may do, under the Evermatter scope names on either path.
+    scopes: continuation.scopes.map((scope) => publicScope(scope)),
     signedInEmail: visitor?.email ?? null,
     alreadyConnected: visitor?.alreadyConnected ?? false,
     cellStarting: visitor?.cellStarting ?? false,

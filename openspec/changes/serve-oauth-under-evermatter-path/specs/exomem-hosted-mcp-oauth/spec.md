@@ -2,13 +2,13 @@
 
 ### Requirement: Public MCP Is A Standards-Compatible Protected Resource
 
-The Exomem Cloud MCP resource SHALL be a Streamable HTTP endpoint at the configured Cloud MCP URL, protected by OAuth. The gateway SHALL serve RFC 9728 protected-resource metadata at `/.well-known/oauth-protected-resource` followed by the MCP path, naming the Exomem authorization server, header bearer delivery and the supported scopes. The web application SHALL serve RFC 8414 authorization server metadata for the issuer `<app origin>/api/evermatter/oauth`. A protected request MUST carry its access token in the `Authorization` header; a token in a URL, cookie, MCP argument or session field grants no authority.
+The Exomem Cloud MCP resource SHALL be a Streamable HTTP endpoint at the configured Cloud MCP URL, protected by OAuth. The gateway SHALL serve RFC 9728 protected-resource metadata at `/.well-known/oauth-protected-resource` followed by the MCP path, naming the Evermatter authorization server, header bearer delivery and its scopes. The web application SHALL serve RFC 8414 authorization server metadata for the issuer `<app origin>/api/evermatter/oauth`. A protected request MUST carry its access token in the `Authorization` header; a token in a URL, cookie, MCP argument or session field grants no authority.
 
 #### Scenario: Unauthenticated client discovers authorization
 
 - **WHEN** a client calls the MCP resource without a valid access token
 - **THEN** it receives an HTTP `401` whose `WWW-Authenticate: Bearer` challenge names the resource's metadata document and the scopes to request
-- **AND** the metadata identifies the Exomem authorization server and the exact resource without revealing account or tenant state
+- **AND** the metadata identifies the Evermatter authorization server and the exact resource without revealing account or tenant state
 
 #### Scenario: A new client discovers the Evermatter issuer
 
@@ -26,6 +26,36 @@ The Exomem Cloud MCP resource SHALL be a Streamable HTTP endpoint at the configu
 
 - **WHEN** a caller supplies a token in a query string, cookie, tool argument, or MCP session field instead of the Authorization header
 - **THEN** that value grants no authority, and the gateway authenticates to the cell only with its own derived cell bearer
+
+### Requirement: OAuth Authorization Is Client-Bound And Exomem-Owned
+
+The authorization server SHALL implement the authorization code grant with PKCE S256, exact redirect URI binding apart from the RFC 8252 loopback port rule, short-lived single-use codes, CSRF-safe browser state, resource-indicator binding to an accepted Cloud MCP resource, and explicit read and write scopes. A Cloud grant SHALL carry both the read and the write scope. The server SHALL advertise them as `evermatter.read` and `evermatter.write`, and SHALL accept and store them as `exomem.read` and `exomem.write`. A request that omits the scope receives both, and a request for only one is refused with `invalid_scope`. Clients SHALL be admitted only through an operator registration or a validated Client ID Metadata Document from an operator-allowlisted host. While the operator enables the generic client lane, the server SHALL also admit dynamic registration and a validated Client ID Metadata Document from any HTTPS host; otherwise it SHALL refuse both. Admission SHALL confer no authority over a tenant: an admitted client reaches one only where an unspent invite or an existing ownership entitles the signed-in identity. Client resolution, authorization, consent, owner attachment, invite admission, code exchange, access lookup and refresh SHALL all apply one admission rule, so that no stage admits a client that another stage refuses. The server MUST NOT accept or pass through another provider's access token as an Exomem credential.
+
+#### Scenario: Approved public client authorizes correctly
+
+- **WHEN** an approved client presents an exact registered redirect, an accepted resource, both scopes or no scope, a state value and an S256 PKCE challenge
+- **THEN** the server begins one short-lived Exomem authorization transaction bound to those values
+
+#### Scenario: Authorization code is intercepted or replayed
+
+- **WHEN** a code is exchanged with a wrong client, redirect, resource, verifier, after expiry, or after prior use
+- **THEN** token issuance fails without revealing identity, invite, tenant, or grant state
+
+#### Scenario: Client metadata is unsafe or unapproved
+
+- **WHEN** metadata resolution targets a private/non-HTTPS address, exceeds fetch bounds, redirects outside policy, mismatches its URL client ID, declares an unapproved redirect, or uses a disabled registration mechanism
+- **THEN** authorization fails before user, entitlement, tenant, token, or infrastructure state is created
+
+#### Scenario: Client is served by a host outside the allowlist
+
+- **WHEN** an unknown client presents an HTTPS Client ID Metadata Document URL whose host is not on the operator allowlist, while the generic client lane is disabled
+- **THEN** authorization fails without registering a client, fetching that host's metadata, or disclosing whether any other client is admitted
+
+#### Scenario: Upstream identity service is unavailable after authorization
+
+- **WHEN** an already-authorized client refreshes or calls MCP while the email or upstream login provider is unavailable
+- **THEN** Exomem-owned token and policy state remains authoritative
+- **AND** no new upstream provider token is minted for that client request
 
 ### Requirement: Token Families Provide Durable Revocable Continuity
 
@@ -112,20 +142,29 @@ The web application SHALL keep serving the legacy issuer `<app origin>/api/exome
 
 ### Requirement: Scopes Carry The Evermatter Names
 
-The authorization-server metadata of both issuers, the protected-resource metadata and the bearer challenge SHALL name the scopes `evermatter.read`, `evermatter.write` and `offline_access`. The authorization server SHALL accept `exomem.read` and `exomem.write` as equivalents, so an existing grant or token family keeps working without new consent. A token response SHALL name the Evermatter scopes. An `invalid_scope` refusal SHALL name `evermatter.read` and `evermatter.write`.
+Each issuer SHALL name the scopes in its own spelling: `evermatter.read` and `evermatter.write` for the Evermatter issuer, `exomem.read` and `exomem.write` for the legacy issuer. The spelling covers the issuer's metadata, token responses and `invalid_scope` refusals, and an MCP host's protected-resource metadata and bearer challenge. Either issuer SHALL accept both spellings and store the legacy one, so an existing grant or token family keeps working without new consent.
 
 #### Scenario: A new client requests the Evermatter scopes
 
-- **WHEN** a client requests `evermatter.read evermatter.write offline_access`
-- **THEN** consent lists the read and the write permission, and the token response names `evermatter.read evermatter.write`
+- **WHEN** a client requests `evermatter.read evermatter.write offline_access` from the Evermatter issuer
+- **THEN** consent lists the read and the write permission under the Evermatter names, and the token response names `evermatter.read evermatter.write`
 
-#### Scenario: An existing connection requests the legacy scopes
+#### Scenario: An existing connection keeps the legacy spelling
 
-- **WHEN** a client authorizes or refreshes with `exomem.read exomem.write`
-- **THEN** the server grants the same stored scopes as for the Evermatter names
+- **WHEN** a client authorizes or refreshes at the legacy issuer with `exomem.read exomem.write`
+- **THEN** the server grants the same stored scopes, and the token response names `exomem.read exomem.write`
 - **AND** the connection's existing grant and token family keep working
 
 #### Scenario: A client requests only one scope
 
 - **WHEN** a client requests only the read or only the write scope, under either name
-- **THEN** the server refuses with `invalid_scope`, naming `evermatter.read` and `evermatter.write`
+- **THEN** the server refuses with `invalid_scope`, naming the read and the write scope in the spelling of the issuer it called
+
+### Requirement: The Legacy OAuth Issuer Retires On Recorded Disuse
+
+The application SHALL record, per app origin, the last time each legacy authorize, token, register and revoke endpoint answered a call successfully. The legacy issuer SHALL be removed from an app origin only after the record shows no call on that origin for one full maximum refresh idle window, counted after the gateway names the Evermatter issuer.
+
+#### Scenario: The legacy issuer retires once no connection holds it
+
+- **WHEN** the record shows no legacy call on an app origin for one full maximum refresh idle window after the gateway roll
+- **THEN** the operator may remove the legacy issuer from that origin, because every connection that still held it would have refreshed inside that window

@@ -10,7 +10,7 @@ import {
 import { redirectUriApproved } from "./oauth-client-admission";
 import { OAUTH_PATH, type OAuthPath } from "../exomem/oauth-paths";
 import {
-  ADVERTISED_SCOPES,
+  advertisedScopes,
   STORED_READ,
   STORED_WRITE,
   storedScope,
@@ -35,7 +35,7 @@ const PKCE_S256_CHALLENGE = /^[A-Za-z0-9_-]{43}$/;
 // read and write scopes while the authorization server listed `offline_access` too.
 // `refresh_allowed` is derived from the scope the client actually requests, so
 // that omission decided, silently, which clients got a refresh token.
-export { ADVERTISED_SCOPES } from "../exomem/oauth-scopes";
+// All three read `advertisedScopes`.
 
 export type OAuthClient = {
   clientId: string;
@@ -159,7 +159,7 @@ export function buildAuthorizationServerMetadata(
     code_challenge_methods_supported: ["S256"],
     client_id_metadata_document_supported: true,
     token_endpoint_auth_methods_supported: ["none"],
-    scopes_supported: [...ADVERTISED_SCOPES],
+    scopes_supported: advertisedScopes(options.path),
   };
 }
 

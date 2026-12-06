@@ -11,6 +11,7 @@ import {
   takeExomemRateLimit,
 } from "@/lib/exomem-hosted/rate-limit";
 import { digestSecret } from "@/lib/exomem-hosted/security";
+import { recordLegacyOAuthPathUse } from "@/lib/exomem-hosted/oauth-path-use";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -39,6 +40,12 @@ function rateLimited(): NextResponse {
 }
 
 export async function POST(request: Request): Promise<NextResponse> {
+  const response = await revoke(request);
+  if (response.ok) await recordLegacyOAuthPathUse(request, "revoke");
+  return response;
+}
+
+async function revoke(request: Request): Promise<NextResponse> {
   try {
     const allowed = await takeExomemRateLimit(
       EXOMEM_RATE_LIMITS.oauthRevokeIp,

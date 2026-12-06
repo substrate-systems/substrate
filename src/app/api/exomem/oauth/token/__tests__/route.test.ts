@@ -769,8 +769,8 @@ describe("POST /api/exomem/oauth/token", () => {
     assert.equal(response.status, 200);
     const body = (await response.json()) as Record<string, unknown>;
     assert.equal(body.token_type, "Bearer");
-    // Grants store the legacy names; the client sees the Evermatter names.
-    assert.equal(body.scope, "evermatter.read evermatter.write");
+    // The legacy path answers in the legacy scope names, as before.
+    assert.equal(body.scope, "exomem.read exomem.write");
     assert.ok(body.access_token, "an admitted exchange must return an access token");
     assert.ok(body.refresh_token, "an admitted exchange must return a refresh token");
   });

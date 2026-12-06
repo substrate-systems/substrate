@@ -14,6 +14,7 @@ import {
 } from "../cloud-oauth";
 import { __setExomemSqlForTests, type ExomemSql } from "../db";
 import { oauthClientContext, oauthClientDisplayName } from "../oauth-client-identity";
+import { recordLegacyOAuthPathUse } from "../oauth-path-use";
 import { ensureExomemPostgresTestExtensions } from "./postgres-test-extensions";
 
 // Task 3.5: Cloud OAuth client admission and exact-resource token binding
@@ -495,5 +496,40 @@ describe("Exomem Cloud OAuth admission PostgreSQL integration", { skip: !databas
       await pool!.query(restore, [id]);
       assert.equal((await current())?.familyId, login.familyId, restore);
     }
+  });
+  // The legacy path retires on this record (migration 0112): a legacy call that goes unrecorded
+  // could retire the path under a live connection, and a record that moved on every call would
+  // make each refresh wait on one row.
+  it("records each legacy endpoint's last use at most once an hour, and no Evermatter use", async () => {
+    const call = (path: string) =>
+      new Request(`https://evermatter.example.test${path}/token`, {
+        method: "POST",
+        headers: { host: "evermatter.example.test" },
+      });
+    const rows = async () =>
+      (
+        await pool!.query<{ route: string; last_seen_at: Date }>(
+          "SELECT route, last_seen_at FROM exomem_oauth_legacy_path_use ORDER BY route"
+        )
+      ).rows;
+
+    await recordLegacyOAuthPathUse(call("/api/evermatter/oauth"), "token");
+    assert.deepEqual(await rows(), []);
+
+    await recordLegacyOAuthPathUse(call("/api/exomem/oauth"), "token");
+    const [first] = await rows();
+    assert.equal(first?.route, "token");
+
+    await recordLegacyOAuthPathUse(call("/api/exomem/oauth"), "token");
+    assert.deepEqual(await rows(), [first]);
+
+    await pool!.query(
+      "UPDATE exomem_oauth_legacy_path_use SET last_seen_at = last_seen_at - interval '2 hours'"
+    );
+    const [shifted] = await rows();
+    await recordLegacyOAuthPathUse(call("/api/exomem/oauth"), "token");
+    const later = await rows();
+    assert.equal(later.length, 1);
+    assert.ok(later[0]!.last_seen_at.getTime() - shifted!.last_seen_at.getTime() > 3_600_000);
   });
 });

@@ -40,6 +40,7 @@ describe("Exomem Hosted OAuth protocol", () => {
 
   // A connection that discovered the legacy issuer refetches this document. It must keep naming
   // that issuer (RFC 8414 §3.3) and the endpoints the connection already uses.
+  // It also keeps the legacy scope names, so a connection that holds it sees no change.
   it("keeps every endpoint of the legacy issuer's metadata under that issuer", () => {
     const metadata = buildAuthorizationServerMetadata(baseUrl, {
       registrationEnabled: true,
@@ -56,6 +57,7 @@ describe("Exomem Hosted OAuth protocol", () => {
       ],
       [legacy, `${legacy}/authorize`, `${legacy}/token`, `${legacy}/revoke`, `${legacy}/register`]
     );
+    assert.deepEqual(metadata.scopes_supported, ["exomem.read", "exomem.write", "offline_access"]);
   });
 
   // Guards the derivation, not the constant: a grant is only refreshable when
