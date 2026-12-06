@@ -882,11 +882,14 @@ decision; take it from this number.
 
 ### OpenAI domain proof
 
-OpenAI issues the value for `OPENAI_APPS_CHALLENGE`.
+OpenAI issues the value for `OPENAI_APPS_CHALLENGE` and fetches it from the host of the
+app's URL. The web app serves the canonical origin; the Cloud gateway serves the Cloud MCP
+host.
 
-1. Store the exact single-line value in each deployment that serves the canonical origin.
-2. Redeploy.
-3. Request `/.well-known/openai-apps-challenge`.
+1. For the canonical origin, store the exact single-line value in each web deployment.
+2. For the Cloud MCP host, set `cloudGateway.openaiAppsChallenge` in the private platform values.
+3. Redeploy the web app, or upgrade the platform release for the gateway.
+4. Request `/.well-known/openai-apps-challenge` on that host.
 
 The route returns only the plain-text value with `Cache-Control: no-store`. An
 absent or unsafe value returns `404`. Never put the value in a shell command,
