@@ -7,8 +7,7 @@
 - [x] 1.5 Update the runbook's OAuth section
 - [x] 1.6 Name the scopes in each issuer's own spelling, accept both spellings on either path, keep storing the legacy names, and show the Evermatter names on the consent page
 - [ ] 1.7 Point the browser journey at the Evermatter path, with one case on the legacy path; the proof is a green "Exomem journey end-to-end" job in CI on this change
-- [x] 1.8 Record the last successful call to each legacy authorize, token, register and revoke endpoint per app origin (migration `0112`)
-- [x] 1.9 Remove the unused `/api/exomem/oauth/authorize/invite` route
+- [x] 1.8 Record, per app origin, the last successful legacy token call: a code exchange or a refresh (migration `0113`). Authorize, register and revoke are not recorded, because a caller without credentials can reach them
 
 ## 2. Before merge
 
@@ -22,8 +21,6 @@
 - [ ] 3.4 After the gateway roll, check that a connection made before it still answers a tool call after its access token expires, and that a new connection signs in under the Evermatter path
 - [ ] 3.5 Before the directory submission, the operator reconnects their own connections, so each shows the Evermatter path
 
-## 4. Retirement and archive
+## 4. Archive
 
-- [ ] 4.1 Once `exomem_oauth_legacy_token_use` shows no legacy token call on `evermatter.ai` for the larger of the largest refresh idle window and the largest reuse interval after the gateway roll, gate the legacy path and its metadata off on that origin with a host check; keep the route files, because the company origin serves them until the company MCP host retires (move-cloud-to-evermatter-hosts D2, not before 2027-11-23)
-- [ ] 4.2 At archive, remove this change's `too-long change/serve-oauth-under-evermatter-path/...` keys from `openspec/strict-baseline.json`, and run the strict gate before and after
-- [ ] 4.3 Operator decision: dated cutover of `/api/exomem/oauth` on `evermatter.ai`. Option: two weeks after the gateway roll, behind a host gate and one setting that reverses it; it costs each connection that still holds the legacy path there one sign-in, with an optional notice. Alternative: the disuse rule in 4.1 alone. The token-use record is the evidence for either
+- [ ] 4.1 At archive, remove this change's `too-long change/serve-oauth-under-evermatter-path/...` keys from `openspec/strict-baseline.json`, and run the strict gate before and after

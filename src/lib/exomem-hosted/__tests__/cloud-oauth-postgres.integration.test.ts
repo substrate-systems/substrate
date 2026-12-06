@@ -498,7 +498,7 @@ describe("Exomem Cloud OAuth admission PostgreSQL integration", { skip: !databas
     }
   });
 
-  // The legacy path retires on this record (migration 0112): a legacy token call that goes
+  // The legacy path retires on this record (migration 0113): a legacy token call that goes
   // unrecorded could retire the path under a live connection, and a record that moved on every
   // call would write on each refresh.
   it("records the legacy token endpoint's last use at most once an hour, and no Evermatter use", async () => {

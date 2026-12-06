@@ -52,12 +52,12 @@ Load and latency: the product's load target is 10,000 tenants with about five co
 
 Under the disuse rule, the legacy path on an app origin stops once `last_seen_at` is older than the larger of the largest idle window and the largest reuse interval configured since the gateway roll, and that window has passed since the roll. Retiring means a host gate in the legacy handlers and the legacy metadata route that stops serving the legacy path on that origin. The route files stay, because the company origin still serves them. The company origin serves the legacy path to connections made on the company MCP host and keeps it until that host retires (move-cloud-to-evermatter-hosts D2, not before 2027-11-23).
 
-The rule has no end date. A client that never discovers again keeps the legacy path for as long as it stays active, so the rule may never fire on `evermatter.ai`. Only connections made on `mcp.evermatter.ai` before the gateway roll can hold it there. The operator chooses between two endings (task 4.3):
+The rule has no end date. A client that never discovers again keeps the legacy path for as long as it stays active, so the rule may never fire on `evermatter.ai`. Only connections made on `mcp.evermatter.ai` before the gateway roll can hold it there. The operator chooses between two endings (outside this change, in the runbook's "Legacy OAuth path retirement" procedure):
 
 - **Disuse rule alone.** No connection signs in again; the legacy path may serve indefinitely.
 - **Dated cutover.** Two weeks after the gateway roll, a host gate stops the legacy path on `evermatter.ai`, behind one setting that reverses it. It costs at most those connections one sign-in, with an optional notice.
 
-The record is the evidence for either ending. This change does not build the host gate.
+The record is the evidence for either ending. This change does not build the host gate and does not choose the ending: the operator chooses it, and the runbook's "Legacy OAuth path retirement" procedure or a follow-up change builds the gate, so this change archives once its production checks pass.
 
 ## Risks / Trade-offs
 

@@ -16,7 +16,7 @@ export function oauthPathOf(request: Request): OAuthPath {
 
 /**
  * Records that the legacy token endpoint issued tokens: the evidence that retires the legacy path
- * (migration 0112). Only a successful token call counts, because only a live connection can make
+ * (migration 0113). Only a successful token call counts, because only a live connection can make
  * one; revoke answers anyone, and any visitor can drive authorize or register. The write runs
  * after the response, so a slow database never delays tokens whose refresh already rotated, and a
  * failed write only logs.
