@@ -61,6 +61,39 @@ async function deliveredActions(owner: Owner, label: string): Promise<string[]> 
   });
 }
 
+/**
+ * Decision 8's mailbox proof, walked as Home shows it: the dialog mails a check code to the
+ * current address, the cron delivery puts it in the fake sender, and the typed code passes so
+ * the dialog can send its change again. The session's own sign-in never counts.
+ */
+async function passMailboxProof(page: Page, owner: Owner): Promise<void> {
+  const proof = page.getByRole("dialog", { name: "Check your email" });
+  await expect(proof).toBeVisible();
+  await expect(
+    proof.getByText(`sent a code to ${owner.email}`, { exact: false })
+  ).toBeVisible();
+  const delivered = await page.request.get("/api/cron/exomem-access-delivery", {
+    headers: { authorization: `Bearer ${homeE2eEnvironment().schedulerSecret}` },
+  });
+  expect(delivered.ok()).toBe(true);
+  // Newest first: a resent check closes the ones before it, so only the last code can work.
+  const checkCode = async (): Promise<string | null> => {
+    for (const email of [...(await emailsTo(owner))].reverse()) {
+      const code = /^(\d{6}) is your Evermatter check code$/.exec(email.subject)?.[1];
+      if (code) return code;
+    }
+    return null;
+  };
+  await expect.poll(async () => (await checkCode()) !== null).toBe(true);
+  const passed = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname === "/api/evermatter/access/factors/email-check/pass" &&
+      response.request().method() === "POST"
+  );
+  await proof.getByLabel("Check code", { exact: true }).fill((await checkCode())!);
+  expect((await passed).ok()).toBe(true);
+}
+
 test("email confirmation changes the canonical address only after an explicit action", async ({
   page,
 }) => {
@@ -123,7 +156,18 @@ test("email confirmation changes the canonical address only after an explicit ac
     .getByRole("dialog")
     .getByRole("button", { name: "Send the links", exact: true })
     .click();
-  const response = await requested;
+  const refused = await requested;
+  // Decision 8: an account without a factor proves its mailbox first, so the request is
+  // refused until the emailed check code passes; the dialog then sends the change again.
+  expect(refused.status()).toBe(403);
+  expect((await refused.json()).error.code).toBe("MAILBOX_PROOF_REQUIRED");
+  const retried = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname === "/api/evermatter/account/email-change" &&
+      response.request().method() === "POST"
+  );
+  await passMailboxProof(page, owner);
+  const response = await retried;
   expect(response.status()).toBe(202);
   const request = await response.json();
   expect(request).toMatchObject({ success: true, state: "pending", delivery: "queued" });
@@ -235,7 +279,18 @@ test("the old inbox stops a pending change, closes its Home dialog and reveals n
     .getByRole("dialog")
     .getByRole("button", { name: "Send the links", exact: true })
     .click();
-  const response = await requested;
+  const refused = await requested;
+  // Decision 8: an account without a factor proves its mailbox first, so the request is
+  // refused until the emailed check code passes; the dialog then sends the change again.
+  expect(refused.status()).toBe(403);
+  expect((await refused.json()).error.code).toBe("MAILBOX_PROOF_REQUIRED");
+  const retried = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname === "/api/evermatter/account/email-change" &&
+      response.request().method() === "POST"
+  );
+  await passMailboxProof(page, owner);
+  const response = await retried;
   expect(response.status()).toBe(202);
   const request = await response.json();
   expect(request).toMatchObject({ success: true, state: "pending", delivery: "queued" });

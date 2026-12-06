@@ -1328,7 +1328,7 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
     const tenantId = await newTenant();
     const owner = await ownerPool!.query<{ owner_user_id: string }>("SELECT owner_user_id FROM exomem_tenants WHERE id = $1", [tenantId]);
     const userId = owner.rows[0]!.owner_user_id;
-    await ownerPool!.query("INSERT INTO exomem_cloud_cells (cell_id, tenant_id, desired_state) VALUES ($1, $2, 'running')", [cellId("p"), tenantId]);
+    await ownerPool!.query("INSERT INTO exomem_cloud_cells (cell_id, tenant_id, desired_state) VALUES ($1, $2, 'running')", [cellId("d"), tenantId]);
     const client = await ownerPool!.query<{ id: string }>("SELECT id FROM exomem_oauth_clients WHERE client_id = 'exomem-cloud-cli'");
     const clientDbId = client.rows[0]!.id;
     const grant = await ownerPool!.query<{ id: string }>(
