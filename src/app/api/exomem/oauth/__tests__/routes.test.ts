@@ -2148,9 +2148,6 @@ describe("Evermatter OAuth path", () => {
     assert.ok(redirect.searchParams.get("code"));
   });
 
-  // Existing connections keep requesting the legacy names. Both spellings must
-  // reach consent and store the same grant scopes, or a reconnect re-consents
-  // under a different grant.
   it("names the Evermatter scopes when it refuses a subset on the Evermatter path", async () => {
     const { GET } = await import("../../../evermatter/oauth/authorize/route");
     const refused = await GET(
@@ -2171,6 +2168,9 @@ describe("Evermatter OAuth path", () => {
     );
   });
 
+  // Existing connections keep requesting the legacy names. Both spellings must
+  // reach consent and store the same grant scopes, or a reconnect re-consents
+  // under a different grant.
   it("stores the same scopes for the Evermatter and the legacy scope names", async () => {
     const { GET } = await import("../../../evermatter/oauth/authorize/route");
     for (const scope of [

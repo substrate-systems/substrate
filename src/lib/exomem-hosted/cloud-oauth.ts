@@ -1,7 +1,7 @@
 import { cloudIssuerOrigin, type ExomemCloudResource } from "./cloud-config";
 import { exomemPublicBaseUrlFromEnv } from "./public-origin";
 import { LEGACY_OAUTH_PATH, OAUTH_PATH, type OAuthPath } from "../exomem/oauth-paths";
-import { advertisedScopes, STORED_READ, STORED_WRITE, storedScope } from "../exomem/oauth-scopes";
+import { advertisedScopes, publicScope, STORED_READ, STORED_WRITE, storedScope } from "../exomem/oauth-scopes";
 import { appOrigins, isCompanyOrigin } from "../exomem/product-site";
 import type { OAuthClientContext } from "./oauth-client-context";
 import type { OAuthClientIdentity } from "./oauth-client-identity";
@@ -47,7 +47,7 @@ export const REQUIRED_CLOUD_SCOPES = [STORED_READ, STORED_WRITE] as const;
  */
 export function resolveCloudAuthorizationScope(requestedScope: string): string | null {
   const requested = requestedScope.trim();
-  if (!requested) return "evermatter.read evermatter.write";
+  if (!requested) return [publicScope(STORED_READ), publicScope(STORED_WRITE)].join(" ");
   // Either spelling counts: a connection authorized before the Evermatter names requests the
   // legacy ones.
   const scopes = new Set(requested.split(" ").filter(Boolean).map(storedScope));

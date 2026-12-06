@@ -189,7 +189,7 @@ These steps apply the disuse rule. The operator may instead choose a dated
 cutover, which uses the same host check on a set date.
 
 1. Note the time of the gateway roll that names the Evermatter issuer.
-2. Take the larger of the largest idle window and the largest reuse interval configured since that roll.
+2. Take the largest idle window or reuse interval in effect for any still-live legacy token. A refresh token keeps the idle window set when it was issued, so include settings from before the roll.
 3. Read the record, read-only:
    `SELECT app_origin, first_seen_at, last_seen_at FROM exomem_oauth_legacy_token_use ORDER BY app_origin;`
 4. If the `https://evermatter.ai` row's `last_seen_at` is older than that window plus one hour, and the window has passed since the roll, gate the legacy path off on that origin. The extra hour covers the record's hourly throttle: the last legacy call can be up to an hour later than `last_seen_at`.
