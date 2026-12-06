@@ -6,11 +6,17 @@ import {
   autofillRuns,
   cancelCeremony,
   CeremonyError,
+  sendAssertion,
   useWebAuthnRuns,
 } from "./ceremony";
 import { passkeySignInCopy } from "./copy";
 import { refusalCode, signInOptions, signInWithPasskey } from "./factor-api";
 import { followSignIn } from "./follow";
+
+function refusedText(code: string | null): string {
+  if (code === "PASSKEY_UNKNOWN") return passkeySignInCopy.unknown;
+  return code === "FACTOR_REFUSED" ? passkeySignInCopy.refused : passkeySignInCopy.failed;
+}
 
 /**
  * A passkey sign-in on its own (decision 2), from the email field's autofill and from "Sign in
@@ -41,10 +47,13 @@ export function usePasskeySignIn({
       for (;;) {
         if (!live || modalRunning.current) return;
         try {
-          const response = await authenticate(await signInOptions(), { autofill: true });
+          const options = await signInOptions();
+          const response = await authenticate(options, { autofill: true });
           if (!live) return;
           setWorking(true);
-          const { destination } = await signInWithPasskey(response, formNonce);
+          const { destination } = await sendAssertion(options, response, () =>
+            signInWithPasskey(response, formNonce)
+          );
           if (followSignIn(destination)) return;
           setMessage(passkeySignInCopy.failed);
         } catch (error) {
@@ -60,13 +69,7 @@ export function usePasskeySignIn({
               setMessage(passkeySignInCopy.failed);
             return;
           } else {
-            // An unknown credential would be signalled to the provider here, but the route
-            // answers it as any other refusal (FACTOR_REFUSED), so the page cannot tell it apart.
-            setMessage(
-              refusalCode(error) === "FACTOR_REFUSED"
-                ? passkeySignInCopy.refused
-                : passkeySignInCopy.failed
-            );
+            setMessage(refusedText(refusalCode(error)));
           }
         }
       }
@@ -86,9 +89,12 @@ export function usePasskeySignIn({
     try {
       for (let attempt = 0; ; attempt += 1) {
         // Starting this ceremony aborts the waiting autofill request.
-        const response = await authenticate(await signInOptions());
+        const options = await signInOptions();
+        const response = await authenticate(options);
         try {
-          const { destination } = await signInWithPasskey(response, formNonce);
+          const { destination } = await sendAssertion(options, response, () =>
+            signInWithPasskey(response, formNonce)
+          );
           if (followSignIn(destination)) return;
           setMessage(passkeySignInCopy.failed);
           break;
@@ -103,11 +109,7 @@ export function usePasskeySignIn({
         if (error.failure !== "stopped" && error.failure !== "aborted")
           setMessage(passkeySignInCopy.failed);
       } else {
-        setMessage(
-          refusalCode(error) === "FACTOR_REFUSED"
-            ? passkeySignInCopy.refused
-            : passkeySignInCopy.failed
-        );
+        setMessage(refusedText(refusalCode(error)));
       }
     }
     modalRunning.current = false;

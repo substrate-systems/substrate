@@ -9,6 +9,7 @@ export const passkeySignInCopy = {
   button: "Sign in with a passkey",
   working: "Waiting for your passkey…",
   refused: "That passkey didn’t sign you in. Use your email instead.",
+  unknown: "That passkey no longer signs in here. Use another passkey or your email.",
   failed: "Your passkey didn’t answer. Try again, or use your email.",
 };
 
@@ -30,6 +31,7 @@ export const secondStepCopy = {
   cantRun: "This window can’t use passkeys.",
   stopped: "Your passkey didn’t finish.",
   refused: "That passkey didn’t work for this account.",
+  unknown: "That passkey no longer signs in to this account. Use another one.",
   otherDevice: "Use a passkey on another device",
   otherBrowser: "Or start again in another browser on this device.",
   lost: "Lost your passkey or authenticator app?",
@@ -105,7 +107,9 @@ export const cardCopy = {
   lossWarning:
     "If you lose every passkey, the authenticator app and your codes, you lose this account. We can’t reset it.",
   recovered: "Recovered. Replace the code you used and connect your apps again.",
-  recoveredApps: (count: number) => `Apps to connect again: ${count}`,
+  recoveredApps: (apps: string[], more: boolean) =>
+    `Apps to connect again: ${apps.join(", ")}${more ? " and more" : ""}.`,
+  unnamedApp: (day: string) => `an app connected ${day}`,
   replaceCode: "Replace recovery code",
   connectApps: "Connect apps",
 };

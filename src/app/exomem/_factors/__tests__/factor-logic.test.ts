@@ -6,6 +6,7 @@ import { isLastFactor, proofNeeded, recommendationFor, recoveryCodeNeeded } from
 
 const NOW = Date.parse("2026-12-06T12:00:00Z");
 const minutesAgo = (minutes: number) => new Date(NOW - minutes * 60_000).toISOString();
+const minutesAhead = (minutes: number) => new Date(NOW + minutes * 60_000).toISOString();
 
 const passkey: PasskeyView = {
   id: "00000000-0000-4000-8000-0000000000a1",
@@ -30,9 +31,13 @@ const fresh: SecurityCard = {
   passkeys: [],
   authenticatorApp: null,
   codeKeys: [],
+  highestCodeKeyVersion: 0,
   methods: ["email_code"],
   authenticatedAt: minutesAgo(2),
+  mailboxProofUntil: minutesAhead(8),
   factorCheckedAt: null,
+  recommendationDismissedAt: null,
+  recovery: null,
 };
 
 const on = { factorsOn: true, passkeysOffered: true, dismissed: false };
@@ -69,11 +74,11 @@ it("offers no first factor while the switch is off, nor anything in a recovery s
   );
 });
 
-it("lets a fresh emailed-code sign-in add a first factor, and asks an older one for the email check", () => {
+it("lets a sign-in that still proves the mailbox add a first factor, and asks otherwise for the email check", () => {
   assert.equal(proofNeeded(fresh, NOW), "none");
-  assert.equal(proofNeeded({ ...fresh, authenticatedAt: minutesAgo(11) }, NOW), "mailbox");
-  // A passkey sign-in proves no mailbox.
-  assert.equal(proofNeeded({ ...fresh, methods: ["passkey"] }, NOW), "mailbox");
+  assert.equal(proofNeeded({ ...fresh, mailboxProofUntil: minutesAgo(1) }, NOW), "mailbox");
+  // A passkey sign-in, or a proof already spent, proves no mailbox: the server answers null.
+  assert.equal(proofNeeded({ ...fresh, mailboxProofUntil: null }, NOW), "mailbox");
 });
 
 it("asks an account with a factor for a check older than 15 minutes", () => {
@@ -84,17 +89,6 @@ it("asks an account with a factor for a check older than 15 minutes", () => {
     "factor_check"
   );
   assert.equal(proofNeeded(withPasskey, NOW), "factor_check");
-});
-
-it("lets a recovery session enrol on its own recovery within 10 minutes", () => {
-  const recovering: SecurityCard = {
-    ...fresh,
-    session: "recovery",
-    pendingEnrolment: true,
-    methods: [],
-  };
-  assert.equal(proofNeeded(recovering, NOW), "none");
-  assert.equal(proofNeeded({ ...recovering, authenticatedAt: minutesAgo(12) }, NOW), "mailbox");
 });
 
 it("issues a recovery code only with the first factor of an account without one", () => {

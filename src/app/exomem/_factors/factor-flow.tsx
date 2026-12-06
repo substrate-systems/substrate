@@ -37,6 +37,7 @@ import {
   sendEmailCheck,
   startApp,
   type AppEnrolment,
+  type CodeKeySignature,
   type CodeKeyInput,
   type PasskeyKind,
   type SecurityCard,
@@ -877,21 +878,17 @@ function CodeProofStep({
     setWorking(true);
     setError(null);
     try {
-      // The page cannot tell which code key the typed code belongs to: it tries each in turn.
-      for (let index = 0; index < card.codeKeys.length; index += 1) {
-        const key = card.codeKeys[index]!;
-        const challenge = await recoverySessionChallenge();
+      // The page cannot tell which code key the typed code belongs to, so it signs one
+      // challenge with each key's derivation and the server checks them in one call.
+      const challenge = await recoverySessionChallenge();
+      const signatures: CodeKeySignature[] = [];
+      for (const key of card.codeKeys) {
         const signature = await signSessionChallenge(typed, tenantId, key.version, challenge);
         if (!signature) return setError(recoveryCopy.malformed);
-        try {
-          await proveCodeInRecovery({ challenge, codeKeyId: key.id, signature });
-          return onProved();
-        } catch (refused) {
-          if (refusalCode(refused) !== "FACTOR_REFUSED" || index === card.codeKeys.length - 1)
-            throw refused;
-        }
+        signatures.push({ codeKeyId: key.id, signature });
       }
-      setError(recoveryCopy.wrong);
+      await proveCodeInRecovery({ challenge, signatures });
+      onProved();
     } catch (refused) {
       const code = refusalCode(refused);
       if (code === "RECOVERY_SESSION_INVALID") return onSignedOut();

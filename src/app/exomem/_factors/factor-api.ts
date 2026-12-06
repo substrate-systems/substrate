@@ -1,5 +1,5 @@
 /**
- * The browser's side of the sign-in factor routes (`/api/exomem/access/factors/**`,
+ * The browser's side of the sign-in factor routes (`/api/evermatter/access/factors/**`,
  * `/passkey/**` and `/second-step/**`). Every call is same-origin; a mutation carries the CSRF
  * header of the session that the request's cookies name: the owner session's when this browser
  * holds one, else the recovery session's (`sign-in-factor-cookies.ts` picks the actor the same way).
@@ -13,9 +13,12 @@ import type {
 } from "@simplewebauthn/browser";
 import {
   browserCookie,
+  csrfCookie,
+  csrfHeaders,
   HostedBrowserError,
   type HostedErrorBody,
 } from "@/lib/exomem-hosted/hosted-browser";
+import { RECOVERY_CSRF_COOKIE } from "@/lib/exomem-hosted/renamed-cookies";
 import type { SecondStepView } from "@/lib/exomem-hosted/second-step";
 import type { SecurityCard } from "@/lib/exomem-hosted/security-card";
 
@@ -23,13 +26,11 @@ export type { SecondStepView, SecurityCard };
 export type PasskeyKind = "passkey" | "security_key";
 export type CodeKeyInput = { kind: "recovery" | "contact"; version: number; publicKey: string };
 
-const OWNER_CSRF_COOKIE = "exomem_csrf";
-const RECOVERY_CSRF_COOKIE = "exomem_recovery_csrf";
 const TIMEOUT_MS = 15_000;
 
 function csrfHeader(): Record<string, string> {
-  const csrf = browserCookie(OWNER_CSRF_COOKIE) || browserCookie(RECOVERY_CSRF_COOKIE);
-  return csrf ? { "x-exomem-csrf": csrf } : {};
+  const csrf = csrfCookie() || browserCookie(RECOVERY_CSRF_COOKIE.name);
+  return csrf ? csrfHeaders(csrf) : {};
 }
 
 function errorBody(body: unknown): HostedErrorBody {
@@ -73,21 +74,23 @@ export function refusalCode(error: unknown): string | null {
 // --- Home ---
 
 export type FactorsRead = {
+  /** The account the session belongs to: the client derives recovery and contact codes for it. */
+  tenantId: string | null;
   card: SecurityCard;
   factorsOn: boolean;
   passkeysOffered: boolean;
   /**
    * The relying party and the account's WebAuthn user handle, which the signal calls need.
-   * The route does not answer them yet (reported against task 7.3); until it does, Home sends
-   * no `allAcceptedCredentials` or `currentUserDetails` signal.
+   * Null when passkeys are not offered; Home then sends no WebAuthn signal.
    */
   webauthn: { rpId: string; userHandle: string } | null;
 };
 
 export async function readFactors(): Promise<FactorsRead> {
-  const body = await factorCall<Record<string, unknown>>("/api/exomem/access/factors", "GET");
-  const webauthn = body.webauthn as { rpId?: unknown; userHandle?: unknown } | undefined;
+  const body = await factorCall<Record<string, unknown>>("/api/evermatter/access/factors", "GET");
+  const webauthn = body.webauthn as { rpId?: unknown; userHandle?: unknown } | null | undefined;
   return {
+    tenantId: typeof body.tenantId === "string" ? body.tenantId : null,
     card: body.card as SecurityCard,
     factorsOn: body.factorsOn === true,
     passkeysOffered: body.passkeysOffered === true,
@@ -103,7 +106,7 @@ export async function registrationOptions(
 ): Promise<PublicKeyCredentialCreationOptionsJSON> {
   return (
     await factorCall<{ options: PublicKeyCredentialCreationOptionsJSON }>(
-      "/api/exomem/access/factors/passkeys/options",
+      "/api/evermatter/access/factors/passkeys/options",
       "POST",
       { kind }
     )
@@ -119,7 +122,7 @@ export async function savePasskey(input: {
   recoveryCodeKey: CodeKeyInput | null;
 }): Promise<FactorSaved & { passkeyId: string }> {
   const body = await factorCall<{ passkeyId: string; status?: string }>(
-    "/api/exomem/access/factors/passkeys",
+    "/api/evermatter/access/factors/passkeys",
     "POST",
     {
       response: input.response,
@@ -131,13 +134,13 @@ export async function savePasskey(input: {
 }
 
 export async function renamePasskey(id: string, name: string): Promise<void> {
-  await factorCall(`/api/exomem/access/factors/passkeys/${encodeURIComponent(id)}`, "PATCH", {
+  await factorCall(`/api/evermatter/access/factors/passkeys/${encodeURIComponent(id)}`, "PATCH", {
     name,
   });
 }
 
 export async function removePasskey(id: string): Promise<void> {
-  await factorCall(`/api/exomem/access/factors/passkeys/${encodeURIComponent(id)}`, "DELETE");
+  await factorCall(`/api/evermatter/access/factors/passkeys/${encodeURIComponent(id)}`, "DELETE");
 }
 
 export type AppEnrolment = {
@@ -148,7 +151,7 @@ export type AppEnrolment = {
 };
 
 export async function startApp(): Promise<AppEnrolment> {
-  const body = await factorCall<AppEnrolment>("/api/exomem/access/factors/app", "POST");
+  const body = await factorCall<AppEnrolment>("/api/evermatter/access/factors/app", "POST");
   return {
     authenticatorId: body.authenticatorId,
     uri: body.uri,
@@ -162,7 +165,7 @@ export async function confirmApp(
   recoveryCodeKey: CodeKeyInput | null
 ): Promise<FactorSaved> {
   const body = await factorCall<{ status?: string }>(
-    "/api/exomem/access/factors/app/confirm",
+    "/api/evermatter/access/factors/app/confirm",
     "POST",
     {
       code,
@@ -173,64 +176,81 @@ export async function confirmApp(
 }
 
 export async function removeApp(): Promise<void> {
-  await factorCall("/api/exomem/access/factors/app", "DELETE");
+  await factorCall("/api/evermatter/access/factors/app", "DELETE");
 }
 
 export async function checkOptions(): Promise<PublicKeyCredentialRequestOptionsJSON> {
   return (
     await factorCall<{ options: PublicKeyCredentialRequestOptionsJSON }>(
-      "/api/exomem/access/factors/check/options"
+      "/api/evermatter/access/factors/check/options"
     )
   ).options;
 }
 
 export async function checkPasskey(response: AuthenticationResponseJSON): Promise<void> {
-  await factorCall("/api/exomem/access/factors/check/passkey", "POST", { response });
+  await factorCall("/api/evermatter/access/factors/check/passkey", "POST", { response });
 }
 
 export async function checkApp(code: string): Promise<void> {
-  await factorCall("/api/exomem/access/factors/check/app", "POST", { code });
+  await factorCall("/api/evermatter/access/factors/check/app", "POST", { code });
 }
 
 export async function sendEmailCheck(): Promise<{ expiresAt: string }> {
-  const body = await factorCall<{ expiresAt: string }>("/api/exomem/access/factors/email-check");
+  const body = await factorCall<{ expiresAt: string }>(
+    "/api/evermatter/access/factors/email-check"
+  );
   return { expiresAt: body.expiresAt };
 }
 
 export async function passEmailCheck(code: string): Promise<void> {
-  await factorCall("/api/exomem/access/factors/email-check/pass", "POST", { code });
+  await factorCall("/api/evermatter/access/factors/email-check/pass", "POST", { code });
 }
 
 export async function addCodeKey(key: CodeKeyInput): Promise<void> {
-  await factorCall("/api/exomem/access/factors/code-keys", "POST", { key });
+  await factorCall("/api/evermatter/access/factors/code-keys", "POST", { key });
 }
 
 export async function replaceCodeKeys(keys: CodeKeyInput[]): Promise<void> {
-  await factorCall("/api/exomem/access/factors/code-keys", "PUT", { codeKeys: keys });
+  await factorCall("/api/evermatter/access/factors/code-keys", "PUT", { codeKeys: keys });
 }
 
 export async function revokeCodeKey(id: string): Promise<void> {
-  await factorCall(`/api/exomem/access/factors/code-keys/${encodeURIComponent(id)}`, "DELETE");
+  await factorCall(`/api/evermatter/access/factors/code-keys/${encodeURIComponent(id)}`, "DELETE");
 }
 
 export async function recoverySessionChallenge(): Promise<string> {
   return (
     await factorCall<{ challenge: string }>(
-      "/api/exomem/access/factors/recovery/code-key/challenge"
+      "/api/evermatter/access/factors/recovery/code-key/challenge"
     )
   ).challenge;
 }
 
+/** One code key's signature over a challenge; a recovery sends one per active key in one call. */
+export type CodeKeySignature = { codeKeyId: string; signature: string };
+
 export async function proveCodeInRecovery(input: {
   challenge: string;
-  codeKeyId: string;
-  signature: string;
+  signatures: CodeKeySignature[];
 }): Promise<void> {
-  await factorCall("/api/exomem/access/factors/recovery/code-key", "POST", input);
+  await factorCall("/api/evermatter/access/factors/recovery/code-key", "POST", input);
 }
 
 export async function endRecoverySession(): Promise<void> {
-  await factorCall("/api/exomem/access/factors/recovery/sign-out");
+  await factorCall("/api/evermatter/access/factors/recovery/sign-out");
+}
+
+/** Hides the recommendation to add a second factor, on every device; answers when it was hidden. */
+export async function dismissRecommendation(): Promise<{ dismissedAt: string }> {
+  const body = await factorCall<{ dismissedAt: string }>(
+    "/api/evermatter/access/factors/recommendation/dismiss"
+  );
+  return { dismissedAt: body.dismissedAt };
+}
+
+/** Closes the notice that a recovery disconnected the account's apps. */
+export async function acknowledgeRecovery(): Promise<void> {
+  await factorCall("/api/evermatter/access/factors/recovery/acknowledge");
 }
 
 // --- Sign-in ---
@@ -241,7 +261,7 @@ export type SignedIn = { destination: string };
 export async function signInOptions(): Promise<PublicKeyCredentialRequestOptionsJSON> {
   return (
     await factorCall<{ options: PublicKeyCredentialRequestOptionsJSON }>(
-      "/api/exomem/access/passkey/options"
+      "/api/evermatter/access/passkey/options"
     )
   ).options;
 }
@@ -250,7 +270,7 @@ export async function signInWithPasskey(
   response: AuthenticationResponseJSON,
   formNonce: string | null
 ): Promise<SignedIn> {
-  const body = await factorCall<{ destination: string }>("/api/exomem/access/passkey", "POST", {
+  const body = await factorCall<{ destination: string }>("/api/evermatter/access/passkey", "POST", {
     response,
     ...(formNonce ? { formNonce } : {}),
   });
@@ -258,14 +278,15 @@ export async function signInWithPasskey(
 }
 
 export async function readSecondStep(): Promise<SecondStepView> {
-  return (await factorCall<{ secondStep: SecondStepView }>("/api/exomem/access/second-step", "GET"))
-    .secondStep;
+  return (
+    await factorCall<{ secondStep: SecondStepView }>("/api/evermatter/access/second-step", "GET")
+  ).secondStep;
 }
 
 export async function secondStepOptions(): Promise<PublicKeyCredentialRequestOptionsJSON> {
   return (
     await factorCall<{ options: PublicKeyCredentialRequestOptionsJSON }>(
-      "/api/exomem/access/second-step/passkey/options"
+      "/api/evermatter/access/second-step/passkey/options"
     )
   ).options;
 }
@@ -273,9 +294,13 @@ export async function secondStepOptions(): Promise<PublicKeyCredentialRequestOpt
 export async function secondStepPasskey(response: AuthenticationResponseJSON): Promise<SignedIn> {
   return {
     destination: (
-      await factorCall<{ destination: string }>("/api/exomem/access/second-step/passkey", "POST", {
-        response,
-      })
+      await factorCall<{ destination: string }>(
+        "/api/evermatter/access/second-step/passkey",
+        "POST",
+        {
+          response,
+        }
+      )
     ).destination,
   };
 }
@@ -283,7 +308,7 @@ export async function secondStepPasskey(response: AuthenticationResponseJSON): P
 export async function secondStepApp(code: string): Promise<SignedIn> {
   return {
     destination: (
-      await factorCall<{ destination: string }>("/api/exomem/access/second-step/app", "POST", {
+      await factorCall<{ destination: string }>("/api/evermatter/access/second-step/app", "POST", {
         code,
       })
     ).destination,
@@ -291,7 +316,7 @@ export async function secondStepApp(code: string): Promise<SignedIn> {
 }
 
 export type RecoveryChallenge = {
-  /** Null when the route does not name the account (see the change's task 5.5). */
+  /** The account the codes are derived for; null only if the answer lacks it. */
   tenantId: string | null;
   challenge: string;
   codeKeys: { id: string; version: number }[];
@@ -302,7 +327,7 @@ export async function secondStepRecoveryChallenge(): Promise<RecoveryChallenge> 
     tenantId?: unknown;
     challenge: string;
     codeKeys: { id: string; version: number }[];
-  }>("/api/exomem/access/second-step/recovery/challenge");
+  }>("/api/evermatter/access/second-step/recovery/challenge");
   return {
     tenantId: typeof body.tenantId === "string" ? body.tenantId : null,
     challenge: body.challenge,
@@ -310,13 +335,17 @@ export async function secondStepRecoveryChallenge(): Promise<RecoveryChallenge> 
   };
 }
 
-export async function recover(codeKeyId: string, signature: string): Promise<SignedIn> {
+/** The page cannot tell which code it holds, so it sends a signature for every active key at once. */
+export async function recover(signatures: CodeKeySignature[]): Promise<SignedIn> {
   return {
     destination: (
-      await factorCall<{ destination: string }>("/api/exomem/access/second-step/recovery", "POST", {
-        codeKeyId,
-        signature,
-      })
+      await factorCall<{ destination: string }>(
+        "/api/evermatter/access/second-step/recovery",
+        "POST",
+        {
+          signatures,
+        }
+      )
     ).destination,
   };
 }

@@ -118,7 +118,6 @@ function visibleNow(): boolean {
 }
 
 export default function HomeClient({
-  tenantId,
   priceId,
   exportOffered,
   channelOn,
@@ -126,8 +125,6 @@ export default function HomeClient({
   storageOffered = false,
   accessLogOffered = false,
 }: {
-  /** The signed-in account, read on the server; the sign-in section derives codes for it. */
-  tenantId: string | null;
   priceId: string | null;
   /** Whether Home offers an export: the export flag (design.md deviation (s)). */
   exportOffered: boolean;
@@ -711,7 +708,6 @@ export default function HomeClient({
   // Sign-in protection: the recommendation, the "Sign-in" section and its dialog (task 7.3).
   const factors = useHomeFactors({
     enabled: account?.kind === "owner" && !signedOut && !signingOut,
-    tenantId,
     email: account?.kind === "owner" ? account.email : null,
     onSignedOut: goToSignIn,
   });

@@ -7,7 +7,13 @@ import { TextField } from "@/components/exomem/TextField";
 import { JourneyPage, type AppTile } from "../_journey/JourneyPage";
 import { StepActions, StepHeading, StepNotice } from "../_journey/parts";
 import journey from "../_journey/journey.module.css";
-import { authenticate, CeremonyError, hybridMayWork, useWebAuthnRuns } from "./ceremony";
+import {
+  authenticate,
+  CeremonyError,
+  hybridMayWork,
+  sendAssertion,
+  useWebAuthnRuns,
+} from "./ceremony";
 import { codeShapeValid, signHexChallenge } from "./codes";
 import { recoveryCopy, secondStepCopy } from "./copy";
 import { followSignIn } from "./follow";
@@ -19,6 +25,7 @@ import {
   secondStepOptions,
   secondStepPasskey,
   secondStepRecoveryChallenge,
+  type CodeKeySignature,
   type SecondStepView,
 } from "./factor-api";
 import styles from "./factors.module.css";
@@ -32,14 +39,14 @@ type Screen =
   | { kind: "recover"; view: SecondStepView };
 
 /** Why the passkey did not finish, which decides the fallbacks shown under it (decision 11). */
-type PasskeyTrouble = "stopped" | "refused" | "failed" | null;
+type PasskeyTrouble = "stopped" | "refused" | "unknown" | "failed" | null;
 
 type Capabilities = { passkeysHere: boolean; runs: boolean; hybrid: boolean };
 
 /**
  * The second step after a correct emailed code: a passkey of the account, the authenticator
  * app's code, and the fallbacks of design decision 11 ending in recovery. The step lives 10
- * minutes in an HTTP-only cookie (`GET /api/exomem/access/second-step` says what it offers).
+ * minutes in an HTTP-only cookie (`GET /api/evermatter/access/second-step` says what it offers).
  */
 /** Why a second step follows the emailed code, named from what this account has. */
 function secondStepLede(view: SecondStepView, passkeyUsable: boolean): string {
@@ -164,12 +171,13 @@ function usePasskeyStep(onExpired: () => void) {
     try {
       // A refusal as expired asks for new options and starts again (decision 4).
       for (let attempt = 0; ; attempt += 1) {
-        const response = await authenticate(
-          await secondStepOptions(),
-          hybrid ? { hints: ["hybrid"] } : {}
-        );
+        const options = await secondStepOptions();
+        const response = await authenticate(options, hybrid ? { hints: ["hybrid"] } : {});
         try {
-          const { destination } = await secondStepPasskey(response);
+          // The options list only this account's passkeys, so an unknown one here was revoked.
+          const { destination } = await sendAssertion(options, response, () =>
+            secondStepPasskey(response)
+          );
           if (followSignIn(destination)) return;
           setTrouble("failed");
           break;
@@ -185,7 +193,10 @@ function usePasskeyStep(onExpired: () => void) {
         setTrouble(
           error.failure === "aborted" ? null : error.failure === "stopped" ? "stopped" : "failed"
         );
-      } else setTrouble(code === "FACTOR_REFUSED" ? "refused" : "failed");
+      } else
+        setTrouble(
+          code === "PASSKEY_UNKNOWN" ? "unknown" : code === "FACTOR_REFUSED" ? "refused" : "failed"
+        );
     }
     setWorking(null);
   };
@@ -195,6 +206,7 @@ function usePasskeyStep(onExpired: () => void) {
 function troubleText(trouble: PasskeyTrouble): string | null {
   if (trouble === "stopped") return secondStepCopy.stopped;
   if (trouble === "refused") return secondStepCopy.refused;
+  if (trouble === "unknown") return secondStepCopy.unknown;
   if (trouble === "failed") return secondStepCopy.failed;
   return null;
 }
@@ -417,30 +429,20 @@ function RecoverWithCode({
     setWorking(true);
     setError(null);
     try {
-      let challenge = await secondStepRecoveryChallenge();
+      const challenge = await secondStepRecoveryChallenge();
       const tenantId = challenge.tenantId;
       if (!tenantId) return refuse(recoveryCopy.unavailable);
-      // The page cannot tell which code key a typed code belongs to, so it tries each in turn,
-      // each over a fresh challenge. A key it guessed wrong costs one of the step's tries.
-      const keys = challenge.codeKeys;
-      for (let index = 0; index < keys.length; index += 1) {
-        const signature = await signHexChallenge(
-          typed,
-          tenantId,
-          keys[index]!.version,
-          challenge.challenge
-        );
+      if (challenge.codeKeys.length === 0) return refuse(recoveryCopy.none);
+      // The page cannot tell which code key a typed code belongs to, so it signs the one
+      // challenge with each key's derivation and sends them together: one try, not one per key.
+      const signatures: CodeKeySignature[] = [];
+      for (const key of challenge.codeKeys) {
+        const signature = await signHexChallenge(typed, tenantId, key.version, challenge.challenge);
         if (!signature) return refuse(recoveryCopy.malformed);
-        try {
-          const { destination } = await recover(keys[index]!.id, signature);
-          if (!followSignIn(destination)) refuse(secondStepCopy.failed);
-          return;
-        } catch (refused) {
-          if (refusalCode(refused) !== "FACTOR_REFUSED" || index === keys.length - 1) throw refused;
-          challenge = await secondStepRecoveryChallenge();
-        }
+        signatures.push({ codeKeyId: key.id, signature });
       }
-      refuse(recoveryCopy.none);
+      const { destination } = await recover(signatures);
+      if (!followSignIn(destination)) refuse(secondStepCopy.failed);
     } catch (refused) {
       const code = refusalCode(refused);
       if (code === "SECOND_STEP_INVALID") return onExpired();

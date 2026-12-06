@@ -1,44 +1,30 @@
 import { cookies } from "next/headers";
-import { findExomemSessionByDigest } from "@/lib/exomem-hosted/db";
-import { tokenDigest } from "@/lib/exomem-hosted/security";
-import { EXOMEM_SESSION_COOKIE } from "@/lib/exomem-hosted/sessions";
 import {
-  EXOMEM_RECOVERY_SESSION_COOKIE,
-  resolveRecoveryActor,
-} from "@/lib/exomem-hosted/sign-in-factor-cookies";
+  RECOVERY_SESSION_COOKIE,
+  renamedValue,
+  SESSION_COOKIE,
+} from "@/lib/exomem-hosted/renamed-cookies";
+import { resolveRecoveryActor } from "@/lib/exomem-hosted/sign-in-factor-cookies";
 
 /**
  * Which session opens Home, read on the server like the factor routes read it: the owner
- * session when its cookie is present, else a recovery session. The tenant ID is what a client
- * derives recovery and contact codes for (decision 6); the security card does not carry it.
+ * session when its cookie is present, else a live recovery session. The pages read the account
+ * ID that codes are derived for (decision 6) from the factors route, not from here.
  */
-export type HomeSession =
-  | { kind: "owner"; tenantId: string | null }
-  | { kind: "recovery"; tenantId: string }
-  | { kind: "none" };
+export type HomeSession = { kind: "owner" } | { kind: "recovery" } | { kind: "none" };
 
 export async function homeSession(): Promise<HomeSession> {
   const store = await cookies();
-  const owner = store.get(EXOMEM_SESSION_COOKIE)?.value;
-  if (owner) {
-    try {
-      const digest = tokenDigest(owner);
-      const session = digest ? await findExomemSessionByDigest(digest) : null;
-      return { kind: "owner", tenantId: session?.tenantId ?? null };
-    } catch {
-      // Home reads the session again in the browser; only the codes need this ID.
-      return { kind: "owner", tenantId: null };
-    }
-  }
-  const recovery = store.get(EXOMEM_RECOVERY_SESSION_COOKIE)?.value;
+  if (renamedValue(SESSION_COOKIE, (name) => store.get(name)?.value)) return { kind: "owner" };
+  const recovery = store.get(RECOVERY_SESSION_COOKIE.name)?.value;
   if (!recovery) return { kind: "none" };
   try {
     // The recovery actor reads its cookie from a request: this one carries only that cookie.
     const request = new Request("https://home.invalid/exomem/home", {
-      headers: { cookie: `${EXOMEM_RECOVERY_SESSION_COOKIE}=${recovery}` },
+      headers: { cookie: `${RECOVERY_SESSION_COOKIE.name}=${recovery}` },
     });
-    const actor = await resolveRecoveryActor(request, { mutation: false });
-    return { kind: "recovery", tenantId: actor.tenantId };
+    await resolveRecoveryActor(request, { mutation: false });
+    return { kind: "recovery" };
   } catch {
     return { kind: "none" };
   }

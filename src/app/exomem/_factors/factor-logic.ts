@@ -9,8 +9,6 @@ import type { SecurityCard } from "@/lib/exomem-hosted/security-card";
 
 /** Decision 12: a factor check opens 15 minutes of factor changes in its session. */
 export const FACTOR_CHECK_WINDOW_MS = 15 * 60 * 1000;
-/** Decision 8: a session's own emailed-code, invitation or recovery sign-in proves the mailbox for 10 minutes. */
-export const MAILBOX_PROOF_WINDOW_MS = 10 * 60 * 1000;
 /** Decision 3: ten active passkeys per account. */
 export const MAX_PASSKEYS = 10;
 
@@ -59,14 +57,9 @@ export function proofNeeded(card: SecurityCard, now: number): "factor_check" | "
     const checked = card.factorCheckedAt === null ? null : Date.parse(card.factorCheckedAt);
     return checked !== null && now - checked < FACTOR_CHECK_WINDOW_MS ? "none" : "factor_check";
   }
-  const signedInWithMailbox =
-    card.session === "recovery" ||
-    card.methods.includes("email_code") ||
-    card.methods.includes("invitation");
-  const at = card.authenticatedAt === null ? null : Date.parse(card.authenticatedAt);
-  return signedInWithMailbox && at !== null && now - at < MAILBOX_PROOF_WINDOW_MS
-    ? "none"
-    : "mailbox";
+  // The server says until when the session's own sign-in proves the mailbox (decision 8).
+  const until = card.mailboxProofUntil === null ? null : Date.parse(card.mailboxProofUntil);
+  return until !== null && now < until ? "none" : "mailbox";
 }
 
 /** A recovery session on an account that keeps a code key enrols only after proving that code (decision 7). */
@@ -82,12 +75,12 @@ export function recoveryCodeNeeded(card: SecurityCard): boolean {
 }
 
 /**
- * A version for a new code key: above every active key's. A revoked key keeps its version and
- * the card does not list it, so the server can still refuse this one as taken; a code-key change
- * then tries the next version (the code the person saved does not depend on it).
+ * A version for a new code key: above every version the account ever held, revoked ones
+ * included, so the server never refuses it as taken. A code-key change still retries at the
+ * next version if another tab took this one first.
  */
 export function nextCodeKeyVersion(card: SecurityCard, after = 0): number {
-  return Math.max(after, ...card.codeKeys.map((key) => key.version)) + 1;
+  return Math.max(after, card.highestCodeKeyVersion) + 1;
 }
 
 /** Decision 3: suggest another factor when every passkey is device-only and there is no app. */

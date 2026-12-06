@@ -9,7 +9,6 @@ import home from "../home/home.module.css";
 import { cardCopy, recoveryHomeCopy } from "./copy";
 import { endRecoverySession, readFactors, refusalCode, type FactorsRead } from "./factor-api";
 import { FactorFlow, type FactorTask } from "./factor-flow";
-import { RECOVERED_KEY } from "./home-factors";
 import styles from "./factors.module.css";
 
 type Read =
@@ -23,7 +22,7 @@ type Read =
  * sign-out. Nothing here reaches the vault. The first factor ends the recovery and gives this
  * browser an owner session; Home then asks for a new recovery code and the apps again.
  */
-export function RecoveryHome({ tenantId }: { tenantId: string | null }) {
+export function RecoveryHome() {
   const [read, setRead] = useState<Read>({ state: "loading" });
   const [task, setTask] = useState<FactorTask | null>(null);
   const [signingOut, setSigningOut] = useState(false);
@@ -139,19 +138,12 @@ export function RecoveryHome({ tenantId }: { tenantId: string | null }) {
         <FactorFlow
           task={task}
           card={factors.card}
-          tenantId={tenantId}
+          tenantId={factors.tenantId}
           email={null}
           passkeysOffered={passkeys}
           onChanged={refresh}
-          onRecovered={() => {
-            try {
-              if (tenantId)
-                window.localStorage.setItem(RECOVERED_KEY(tenantId), new Date().toISOString());
-            } catch {
-              /* Without storage Home cannot remind; the recovery email still asks. */
-            }
-            window.location.replace(appPagePathHere("/exomem/home"));
-          }}
+          // The owner's Home reads the after-recovery notice from the server's card.
+          onRecovered={() => window.location.replace(appPagePathHere("/exomem/home"))}
           onClose={() => setTask(null)}
           onSignedOut={() => setRead({ state: "expired" })}
         />

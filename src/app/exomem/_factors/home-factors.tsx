@@ -1,13 +1,6 @@
 "use client";
 
-import {
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-  useSyncExternalStore,
-  type ReactNode,
-} from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "@/components/exomem/Button";
 import { Notice } from "@/components/exomem/Notice";
 import { appPagePathHere } from "@/lib/exomem-hosted/hosted-browser";
@@ -16,8 +9,15 @@ import { Section } from "../home/home-chrome";
 import { dayMonth } from "../home/home-format";
 import home from "../home/home.module.css";
 import { signalAcceptedCredentials } from "./ceremony";
-import { cardCopy, recommendationCopy } from "./copy";
-import { readFactors, refusalCode, type FactorsRead, type SecurityCard } from "./factor-api";
+import { cardCopy, flowCopy, recommendationCopy } from "./copy";
+import {
+  acknowledgeRecovery,
+  dismissRecommendation,
+  readFactors,
+  refusalCode,
+  type FactorsRead,
+  type SecurityCard,
+} from "./factor-api";
 import { FactorFlow, type FactorTask } from "./factor-flow";
 import {
   everyPasskeyOnOneDevice,
@@ -29,76 +29,26 @@ import styles from "./factors.module.css";
 
 type Read = { state: "loading" } | { state: "failed" } | { state: "ready"; factors: FactorsRead };
 
-// The browser keeps "Not now" and a finished recovery per account. The server keeps neither
-// yet, so another browser shows the recommendation once more (reported against task 7.3).
-const DISMISSED_KEY = (tenantId: string) => `exomem-factor-recommendation-dismissed:${tenantId}`;
-export const RECOVERED_KEY = (tenantId: string) => `exomem-recovered:${tenantId}`;
-
-// This tab's own writes, which the storage event (other tabs only) does not report.
-const storeListeners = new Set<() => void>();
-
-function subscribeStore(listener: () => void): () => void {
-  storeListeners.add(listener);
-  window.addEventListener("storage", listener);
-  return () => {
-    storeListeners.delete(listener);
-    window.removeEventListener("storage", listener);
-  };
-}
-
-function stored(key: string | null): string | null {
-  if (!key) return null;
-  try {
-    return window.localStorage.getItem(key);
-  } catch {
-    return null;
-  }
-}
-
-function store(key: string | null, value: string | null): void {
-  if (!key) return;
-  try {
-    if (value === null) window.localStorage.removeItem(key);
-    else window.localStorage.setItem(key, value);
-  } catch {
-    /* A blocked storage only means the notice may show again. */
-  }
-  storeListeners.forEach((listener) => listener());
-}
-
-/** Whether the browser keeps `key`; "kept" in the server render, so nothing flashes before hydration. */
-function useStored(key: string | null): boolean {
-  return useSyncExternalStore(
-    subscribeStore,
-    () => stored(key) !== null,
-    () => true
-  );
-}
-
 /**
  * Home's sign-in protection: the recommendation over the page's notices, the "Sign-in" section
  * beside the plan, and the dialog of the change in progress. One read of the security card
- * (GET /api/exomem/access/factors, one query) feeds all three.
+ * (GET /api/evermatter/access/factors, one query) feeds all three. The server keeps "Not now"
+ * and the after-recovery notice per account, so every device agrees.
  */
 export function useHomeFactors({
   enabled,
-  tenantId,
   email,
   onSignedOut,
 }: {
   /** An owner's Home: a reviewer account adds no factor. */
   enabled: boolean;
-  tenantId: string | null;
   email: string | null;
   onSignedOut: () => void;
 }): { recommendation: ReactNode; section: ReactNode; dialog: ReactNode } {
   const [read, setRead] = useState<Read>({ state: "loading" });
   const [task, setTask] = useState<FactorTask | null>(null);
-  const dismissedKey = tenantId ? DISMISSED_KEY(tenantId) : null;
-  const recoveredKey = tenantId ? RECOVERED_KEY(tenantId) : null;
-  // Without the account's ID the browser cannot keep "Not now", so the recommendation waits.
-  const dismissed = useStored(dismissedKey) || !dismissedKey;
-  const recovered = useStored(recoveredKey) && recoveredKey !== null;
+  // Hidden at once on a click; the server's answer, read again after it, keeps it hidden.
+  const [hidden, setHidden] = useState<"recommendation" | "recovery" | null>(null);
   const reading = useRef<Promise<SecurityCard | null> | null>(null);
 
   const refresh = useCallback(async (): Promise<SecurityCard | null> => {
@@ -150,16 +100,27 @@ export function useHomeFactors({
     return next;
   };
 
+  // A refused or unanswered close shows the notice again, so its state stays the server's.
+  const close = (which: "recommendation" | "recovery") => {
+    setHidden(which);
+    const call = which === "recommendation" ? dismissRecommendation() : acknowledgeRecovery();
+    void call
+      .then(() => refresh())
+      .catch(() => undefined)
+      .finally(() => setHidden(null));
+  };
+
   const kind =
     card && factors
       ? recommendationFor(card, {
           factorsOn: factors.factorsOn,
           passkeysOffered: factors.passkeysOffered,
-          dismissed,
+          dismissed: card.recommendationDismissedAt !== null || hidden === "recommendation",
         })
       : null;
+  const recovery = card && hidden !== "recovery" ? card.recovery : null;
   const recommendation =
-    card && recovered && card.session === "owner" ? (
+    recovery && card?.session === "owner" ? (
       <Notice
         layout="row"
         attention
@@ -168,13 +129,21 @@ export function useHomeFactors({
             <Button size="detail" onClick={() => open({ op: "replace_recovery" })}>
               {cardCopy.replaceCode}
             </Button>
-            <Button size="detail" variant="ghost" onClick={() => store(recoveredKey, null)}>
-              {recommendationCopy.notNow}
+            <Button size="detail" variant="ghost" onClick={() => close("recovery")}>
+              {flowCopy.done}
             </Button>
           </div>
         }
       >
         {cardCopy.recovered}
+        {recovery.apps.length > 0
+          ? ` ${cardCopy.recoveredApps(
+              recovery.apps.map(
+                (app) => app.name ?? cardCopy.unnamedApp(dayMonth(app.connectedAt))
+              ),
+              recovery.more
+            )}`
+          : null}
       </Notice>
     ) : kind ? (
       <Notice
@@ -199,11 +168,7 @@ export function useHomeFactors({
                 {recommendationCopy.addApp}
               </Button>
             ) : null}
-            <Button
-              size="detail"
-              variant="ghost"
-              onClick={() => store(dismissedKey, new Date().toISOString())}
-            >
+            <Button size="detail" variant="ghost" onClick={() => close("recommendation")}>
               {recommendationCopy.notNow}
             </Button>
           </div>
@@ -239,22 +204,12 @@ export function useHomeFactors({
         key={JSON.stringify(task.op)}
         task={task}
         card={card}
-        tenantId={tenantId}
+        tenantId={factors.tenantId}
         email={email}
         passkeysOffered={factors.passkeysOffered}
         onChanged={afterChange}
         onRecovered={() => window.location.replace(appPagePathHere("/exomem/home"))}
-        onClose={() => {
-          setTask(null);
-          if (task.op === "replace_recovery") {
-            const before = card.codeKeys.find((key) => key.kind === "recovery")?.id;
-            void refresh().then((next) => {
-              // A replaced recovery code ends the after-recovery notice.
-              if (next && next.codeKeys.find((key) => key.kind === "recovery")?.id !== before)
-                store(recoveredKey, null);
-            });
-          }
-        }}
+        onClose={() => setTask(null)}
         onSignedOut={onSignedOut}
       />
     ) : null;

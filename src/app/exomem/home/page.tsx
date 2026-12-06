@@ -36,14 +36,13 @@ export default async function ExomemHomePage({
     // A recovery session sees only its way back in: a new factor, or sign-out (decision 7).
     return (
       <main className={`${styles.page} brand-exomem`} data-alive-surface>
-        <RecoveryHome tenantId={session.tenantId} />
+        <RecoveryHome />
       </main>
     );
   }
   return (
     <main className={`${styles.page} brand-evermatter`} data-alive-surface>
       <HomeClient
-        tenantId={session.kind === "owner" ? session.tenantId : null}
         priceId={exomemCheckoutPriceId()}
         exportOffered={cloudExportsEnabled()}
         accessLogOffered={process.env.EXOMEM_CLOUD_ACCESS_LOG_ENABLED === "true"}

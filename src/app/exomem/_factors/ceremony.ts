@@ -21,6 +21,7 @@ import {
   type PublicKeyCredentialRequestOptionsJSON,
   type RegistrationResponseJSON,
 } from "@simplewebauthn/browser";
+import { refusalCode } from "./factor-api";
 
 /**
  * stopped: the person closed the prompt, or no passkey answered in time (both are
@@ -130,6 +131,24 @@ export function cancelCeremony(): void {
  */
 export function signalUnknownCredential(rpID: string, credentialID: string): void {
   void sendSignal({ signalName: "unknownCredential", rpID, credentialID }).catch(() => undefined);
+}
+
+/**
+ * Sends a passkey's assertion; when the server answers that it no longer knows the credential
+ * (revoked, or its account deleted), tells the provider so it stops offering it, then rethrows.
+ */
+export async function sendAssertion<T>(
+  options: PublicKeyCredentialRequestOptionsJSON,
+  response: AuthenticationResponseJSON,
+  send: () => Promise<T>
+): Promise<T> {
+  try {
+    return await send();
+  } catch (error) {
+    if (refusalCode(error) === "PASSKEY_UNKNOWN" && options.rpId)
+      signalUnknownCredential(options.rpId, response.id);
+    throw error;
+  }
 }
 
 /** Tells the provider which of the account's passkeys the server still accepts. Best effort. */
