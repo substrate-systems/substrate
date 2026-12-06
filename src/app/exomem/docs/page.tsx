@@ -109,11 +109,11 @@ export default function ExomemDocsPage() {
           Run <code>/plugin install evermatter@evermatter</code>.
         </li>
         <li>
-          Run <code>/mcp</code>, select <code>exomem</code>, and sign in.
+          Run <code>/mcp</code>, select <code>evermatter</code>, and sign in.
         </li>
       </ol>
       <p>
-        <code>/mcp</code> now shows <code>exomem</code> as connected.
+        <code>/mcp</code> now shows <code>evermatter</code> as connected.
       </p>
 
       <h2>Connect ChatGPT</h2>
