@@ -51,9 +51,11 @@ describe("authenticator-app secret at rest", () => {
 
   it("names the issuer and the secret in the enrolment URI", () => {
     const { uri, secretText } = totpEnrolmentUri(RFC_SECRET, "owner@example.com");
-    assert.equal(secretText, "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ");
+    // The Base32 of RFC 6238's test secret "1234567890", twice.
+    const rfcSecretText = "GEZDGNBVGY3TQOJQ".repeat(2);
+    assert.equal(secretText, rfcSecretText);
     assert.match(uri, /^otpauth:\/\/totp\/Evermatter:owner%40example\.com\?/);
     assert.match(uri, /issuer=Evermatter/);
-    assert.match(uri, /secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ/);
+    assert.match(uri, new RegExp(`secret=${rfcSecretText}`));
   });
 });
