@@ -258,6 +258,23 @@ describe("sign-in code against real PostgreSQL", { skip: !DATABASE_URL }, () => 
     assert.equal((await redeem({ code: link.code, browserChallenge: challenge })).ok, true);
   });
 
+  it("refuses the right code once its link has expired, and counts no try", async () => {
+    const challenge = generateExternalToken();
+    const link = await sendLink({ digestByte: 0x19, challenge });
+    // The link was sent 20 minutes ago and lived for 15, as a person who comes back late finds it.
+    await pool.query(
+      `UPDATE exomem_access_tokens
+       SET created_at = now() - interval '20 minutes', expires_at = now() - interval '5 minutes'
+       WHERE token_digest = $1`,
+      [link.linkDigest]
+    );
+    assert.deepEqual(await redeem({ code: link.code, browserChallenge: challenge }), {
+      ok: false,
+      stage: "no_live_link",
+    });
+    assert.equal(await codeAttempts(link.linkDigest), null);
+  });
+
   it("refuses the code of a link that was already used", async () => {
     const challenge = generateExternalToken();
     const link = await sendLink({ digestByte: 0x15, challenge });

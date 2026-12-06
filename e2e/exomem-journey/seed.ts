@@ -247,6 +247,11 @@ export async function seedReviewer(): Promise<{ username: string; password: stri
   return { username, password };
 }
 
+/** Self-registered apps register and are admitted only while the operator keeps their lane open. */
+export async function openSelfRegistration(): Promise<void> {
+  await pool.query("UPDATE exomem_oauth_generic_client_lane SET enabled = true");
+}
+
 type SeededClient = {
   clientId: string;
   redirectUri: string;
@@ -268,8 +273,7 @@ export async function seedClient(input: {
   const clientId = `journey-e2e-${randomUUID()}`;
   const redirectUris = JSON.stringify([input.redirectUri]);
   const selfNamed = input.namedBy === "itself";
-  // Self-registered apps are admitted only while the operator keeps their lane open.
-  if (selfNamed) await pool.query("UPDATE exomem_oauth_generic_client_lane SET enabled = true");
+  if (selfNamed) await openSelfRegistration();
   await pool.query(
     `INSERT INTO exomem_oauth_clients (
        client_id, admission_mode, enabled, redirect_uris, redirect_uris_digest,
@@ -289,8 +293,15 @@ export async function seedClient(input: {
   return { clientId, redirectUri: input.redirectUri, name: input.name };
 }
 
-/** An authorization request the way an app opens it: the URL the browser goes to first. */
-export function authorizeRequest(client: SeededClient): { url: string; state: string } {
+/**
+ * An authorization request the way an app opens it: the URL the browser goes to first, and the
+ * PKCE verifier the app keeps for its token exchange.
+ */
+export function authorizeRequest(client: SeededClient): {
+  url: string;
+  state: string;
+  verifier: string;
+} {
   const state = `state-${randomUUID()}`;
   const verifier = randomBytes(32).toString("base64url");
   const challenge = createHash("sha256").update(verifier).digest("base64url");
@@ -305,7 +316,7 @@ export function authorizeRequest(client: SeededClient): { url: string; state: st
     scope: "exomem.read exomem.write",
     resource: CLOUD_MCP_URL,
   }).toString();
-  return { url: url.toString(), state };
+  return { url: url.toString(), state, verifier };
 }
 
 /** How many live grants this app holds. */

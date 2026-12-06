@@ -12,6 +12,7 @@ import {
   takeFragmentToken,
 } from "@/lib/exomem-hosted/hosted-browser";
 import type { InvitationDecision, InvitationInspection } from "@/lib/exomem-hosted/invites";
+import { isFollowableSignInDestination } from "@/lib/exomem/oauth-redirect";
 import { currentExomemTheme, currentExomemThemeChoice } from "@/lib/exomem/theme";
 import { signOut } from "../_journey/account-actions";
 import { failureCopy, inviteCopy, TRY_AGAIN } from "../_journey/copy";
@@ -170,7 +171,10 @@ export default function InviteClient() {
       });
       token.current = null;
       window.location.replace(
-        typeof result.destination === "string" ? result.destination : "/exomem/home"
+        typeof result.destination === "string" &&
+          isFollowableSignInDestination(result.destination)
+          ? result.destination
+          : "/exomem/home"
       );
     } catch (error) {
       if (refused(error)) setMode({ kind: "unusable" });

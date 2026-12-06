@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { isFollowableAppRedirect } from "../oauth-redirect";
+import { isFollowableAppRedirect, isFollowableSignInDestination } from "../oauth-redirect";
 
 describe("the redirect a sign-in page may follow", () => {
   it("follows https, loopback http and a private-use scheme, and nothing else", () => {
@@ -22,6 +22,21 @@ describe("the redirect a sign-in page may follow", () => {
       "not a url",
     ]) {
       assert.equal(isFollowableAppRedirect(destination), false, destination);
+    }
+  });
+
+  it("lets a sign-in page follow this site's paths and app redirects, never a script or a path outside /exomem/", () => {
+    assert.equal(isFollowableSignInDestination("/exomem/home"), true);
+    assert.equal(
+      isFollowableSignInDestination("cursor://anysphere.cursor-mcp/oauth/callback?code=1"),
+      true
+    );
+    for (const destination of [
+      "javascript:alert(1)",
+      "//evil.example/exomem/home",
+      "/home/../../evil",
+    ]) {
+      assert.equal(isFollowableSignInDestination(destination), false, destination);
     }
   });
 });

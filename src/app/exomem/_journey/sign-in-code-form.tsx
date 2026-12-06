@@ -4,19 +4,10 @@ import { useState, type FormEvent } from "react";
 import { Button } from "@/components/exomem/Button";
 import { TextField } from "@/components/exomem/TextField";
 import { normalizeSignInCode } from "@/lib/exomem/access-limits";
-import { isFollowableAppRedirect } from "@/lib/exomem/oauth-redirect";
+import { isFollowableSignInDestination } from "@/lib/exomem/oauth-redirect";
 import { currentExomemTheme, currentExomemThemeChoice } from "@/lib/exomem/theme";
 import { codeCopy, failureCopy } from "./copy";
 import styles from "./journey.module.css";
-
-/**
- * A page never leaves the site on a response alone. It follows a path on this site, or the app's
- * own redirect: https, http on loopback only, or a private-use scheme. The server admits it only for
- * the app request this window started and builds it from the registered URL.
- */
-function followable(destination: string): boolean {
-  return destination.startsWith("/exomem/") || isFollowableAppRedirect(destination);
-}
 
 /**
  * Signs this window in with the code from the sign-in email: an app's own browser window cannot
@@ -68,7 +59,7 @@ export function SignInCodeForm({ formNonce }: { formNonce?: string }) {
     } catch {
       /* The generic failure stands: a network error says nothing about the code. */
     }
-    if (destination && followable(destination)) {
+    if (destination && isFollowableSignInDestination(destination)) {
       window.location.replace(destination);
       return;
     }

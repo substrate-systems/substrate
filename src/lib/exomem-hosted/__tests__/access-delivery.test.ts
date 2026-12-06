@@ -148,6 +148,26 @@ describe("durable Exomem magic-link delivery", () => {
     });
   });
 
+  it("sends the link on the configured public address and the code in the subject", async () => {
+    let email: { subject: string; textContent: string; htmlContent: string } | undefined;
+    await drainMagicLinkDeliveries(
+      { maxMessages: 1 },
+      dependencies({
+        // Not the production origin, so a link built from a fixed or default origin fails here.
+        publicBaseUrl: "https://cloud.example.test",
+        sendEmail: async (input) => {
+          email = input;
+          return { success: true };
+        },
+      })
+    );
+    const link = `https://cloud.example.test/exomem/sign-in#${TOKEN}`;
+    assert.ok(email?.textContent.includes(link), "the text part links to the public address");
+    assert.ok(email?.htmlContent.includes(link), "the HTML part links to the public address");
+    const code = signInCodeForTokenDigest(tokenDigest(TOKEN)!, "sign_in", KEY);
+    assert.ok(email?.subject.includes(code), "the subject carries the code");
+  });
+
   for (const storedZone of [null, "Europe/Paris"]) {
     it(`renders the browser zone only without a stored account zone (${storedZone ?? "unknown"})`, async () => {
       const pending = { ...record("Asia/Tokyo"), recipientTimeZone: storedZone };
