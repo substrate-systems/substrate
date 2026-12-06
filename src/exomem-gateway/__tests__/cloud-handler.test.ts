@@ -1844,8 +1844,9 @@ describe("Exomem Cloud protected-resource metadata", () => {
     }
   });
 
-  // move-cloud-to-evermatter-hosts D4: moving a connection's issuer later is a disconnect, so each
-  // MCP host names the issuer of the site it sits under, whatever the gateway's base says.
+  // move-cloud-to-evermatter-hosts D4: each MCP host names the issuer of the site it sits under,
+  // whatever the gateway's base says. The product host names the Evermatter path; the company
+  // host keeps the legacy path its connections hold, and retires with them.
   it("names each MCP host's own issuer, whatever the gateway's base URL says", () => {
     const OLD_HOST = "https://exomem.substratesystems.io/api/exomem/cloud/mcp/v1";
     const NEW_HOST = "https://mcp.evermatter.ai/api/exomem/cloud/mcp/v1";
@@ -1863,7 +1864,9 @@ describe("Exomem Cloud protected-resource metadata", () => {
         assert.deepEqual(issuer("exomem.substratesystems.io"), [
           "https://substratesystems.io/api/exomem/oauth",
         ]);
-        assert.deepEqual(issuer("mcp.evermatter.ai"), ["https://evermatter.ai/api/exomem/oauth"]);
+        assert.deepEqual(issuer("mcp.evermatter.ai"), [
+          "https://evermatter.ai/api/evermatter/oauth",
+        ]);
       }
     } finally {
       for (const [name, value] of [

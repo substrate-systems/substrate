@@ -500,7 +500,7 @@ for (const reducedMotion of ["no-preference", "reduce"] as const)
 
     await page.goto(request.url);
     const completed = page.waitForResponse(
-      (response) => new URL(response.url()).pathname === "/api/exomem/oauth/authorize/complete"
+      (response) => new URL(response.url()).pathname === "/api/evermatter/oauth/authorize/complete"
     );
     await page.getByRole("button", { name: consentCopy.connect, exact: true }).click();
     expect((await completed).status()).toBe(200);
@@ -562,7 +562,7 @@ test("a lost answer to Connect is not reported as nothing changed", async ({ pag
     platform: null,
   });
   const served: number[] = [];
-  await page.route("**/api/exomem/oauth/authorize/complete", async (route) => {
+  await page.route("**/api/evermatter/oauth/authorize/complete", async (route) => {
     served.push((await route.fetch()).status());
     await route.abort("connectionreset");
   });
@@ -592,7 +592,7 @@ test("a 500 from Connect is not reported as nothing changed", async ({ page, con
     platform: null,
   });
   const served: number[] = [];
-  await page.route("**/api/exomem/oauth/authorize/complete", async (route) => {
+  await page.route("**/api/evermatter/oauth/authorize/complete", async (route) => {
     served.push((await route.fetch()).status());
     await route.fulfill({
       status: 500,

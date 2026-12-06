@@ -65,6 +65,41 @@ describe("Exomem OAuth metadata routes", () => {
     }
   });
 
+  // Discovery names the Evermatter issuer; each app host's document under that path names the
+  // Evermatter issuer on that host, while the legacy document above keeps the legacy issuer.
+  it("names the Evermatter issuer of the app host under the Evermatter path", async () => {
+    const { GET } =
+      await import("../../../../.well-known/oauth-authorization-server/api/evermatter/oauth/route");
+    const previousSite = process.env.EVERMATTER_SITE_ORIGIN;
+    process.env.EVERMATTER_SITE_ORIGIN = "https://evermatter.ai";
+    process.env.EXOMEM_PUBLIC_BASE_URL = "https://evermatter.ai";
+    try {
+      for (const origin of ["https://substratesystems.io", "https://evermatter.ai"]) {
+        const host = new URL(origin).host;
+        const response = await GET(
+          new Request(`${origin}/.well-known/oauth-authorization-server/api/evermatter/oauth`, {
+            headers: { host },
+          })
+        );
+        const body = (await response.json()) as Record<string, string>;
+        assert.deepEqual(
+          [body.issuer, body.authorization_endpoint, body.token_endpoint, body.revocation_endpoint],
+          [
+            `${origin}/api/evermatter/oauth`,
+            `${origin}/api/evermatter/oauth/authorize`,
+            `${origin}/api/evermatter/oauth/token`,
+            `${origin}/api/evermatter/oauth/revoke`,
+          ],
+          origin
+        );
+      }
+    } finally {
+      process.env.EXOMEM_PUBLIC_BASE_URL = "https://hosted.example.test";
+      if (previousSite === undefined) delete process.env.EVERMATTER_SITE_ORIGIN;
+      else process.env.EVERMATTER_SITE_ORIGIN = previousSite;
+    }
+  });
+
   it("serves the metadata document without database or control-plane configuration", async () => {
     const previousDatabaseUrl = process.env.DATABASE_URL;
     const previousControlPlaneKey = process.env.EXOMEM_CONTROL_PLANE_KEY;

@@ -2268,9 +2268,14 @@ describe("OAuth admission PostgreSQL integration", { skip: !databaseUrl, concurr
     const { GET: metadata } =
       await import("../../../app/.well-known/oauth-authorization-server/api/exomem/oauth/route");
     const { POST: register } = await import("../../../app/api/exomem/oauth/register/route");
+    // Discovery names the Evermatter path; the legacy path keeps serving earlier connections.
+    const { GET: evermatterMetadata } =
+      await import("../../../app/.well-known/oauth-authorization-server/api/evermatter/oauth/route");
+    const { POST: evermatterRegister } =
+      await import("../../../app/api/evermatter/oauth/register/route");
     const run = randomUUID();
-    const post = (body: unknown, address: string) =>
-      register(
+    const post = (body: unknown, address: string, route = register) =>
+      route(
         new Request("https://hosted.example.test/api/exomem/oauth/register", {
           method: "POST",
           headers: { "content-type": "application/json", "x-forwarded-for": `${address}-${run}` },
@@ -2313,6 +2318,16 @@ describe("OAuth admission PostgreSQL integration", { skip: !databaseUrl, concurr
       assert.equal(
         await registrationEndpoint(),
         "https://hosted.example.test/api/exomem/oauth/register"
+      );
+      const evermatterDocument = await evermatterMetadata(
+        new Request(
+          "https://hosted.example.test/.well-known/oauth-authorization-server/api/evermatter/oauth"
+        )
+      );
+      assert.equal(
+        ((await evermatterDocument.json()) as { registration_endpoint?: string })
+          .registration_endpoint,
+        "https://hosted.example.test/api/evermatter/oauth/register"
       );
       const unsafe = { ...valid, redirect_uris: ["http://agent.example.test/callback"] };
       assert.deepEqual(await refusal(await post(unsafe, "unsafe")), disabled);
@@ -2363,14 +2378,16 @@ describe("OAuth admission PostgreSQL integration", { skip: !databaseUrl, concurr
       });
 
       // A public https redirect registers the same way -- this is Grok's
-      // connectors exchange endpoint -- and stores the conversation context.
+      // connectors exchange endpoint -- and stores the conversation context. It registers on
+      // the Evermatter path, into the same client registry.
       const grok = await post(
         {
           client_name: "Grok",
           redirect_uris: ["https://grok.com/connectors-oauth-exchange-code/"],
           token_endpoint_auth_method: "none",
         },
-        "grok"
+        "grok",
+        evermatterRegister
       );
       assert.equal(grok.status, 201);
       grokClientId = String(((await grok.json()) as Record<string, unknown>).client_id);

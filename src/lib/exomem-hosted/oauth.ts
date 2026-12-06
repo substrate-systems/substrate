@@ -8,8 +8,10 @@ import {
   tokenDigest,
 } from "./security";
 import { redirectUriApproved } from "./oauth-client-admission";
+import { OAUTH_PATH, type OAuthPath } from "../exomem/oauth-paths";
 
-const OAUTH_PATH = "/api/exomem/oauth";
+export { LEGACY_OAUTH_PATH, OAUTH_PATH, type OAuthPath } from "../exomem/oauth-paths";
+
 const AUTHORIZATION_CODE_TTL_MS = 5 * 60 * 1000;
 // One hour: parallel CLI sessions refresh on their own cadence, and revocation
 // still lands at once because every call checks the family and grant.
@@ -127,8 +129,8 @@ export class OAuthProtocolError extends Error {
   }
 }
 
-export function issuerUrl(baseUrl: string): string {
-  return `${parseExomemPublicBaseUrl(baseUrl)}${OAUTH_PATH}`;
+export function issuerUrl(baseUrl: string, path: OAuthPath = OAUTH_PATH): string {
+  return `${parseExomemPublicBaseUrl(baseUrl)}${path}`;
 }
 
 /**
@@ -137,9 +139,9 @@ export function issuerUrl(baseUrl: string): string {
  */
 export function buildAuthorizationServerMetadata(
   baseUrl: string,
-  options: { registrationEnabled?: boolean } = {}
+  options: { registrationEnabled?: boolean; path?: OAuthPath } = {}
 ): Record<string, unknown> {
-  const issuer = issuerUrl(baseUrl);
+  const issuer = issuerUrl(baseUrl, options.path);
   return {
     issuer,
     authorization_endpoint: `${issuer}/authorize`,

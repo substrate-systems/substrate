@@ -71,13 +71,19 @@ import {
   type ActiveCloudServiceCredential,
 } from "../lib/exomem-hosted/cloud-service-credentials";
 import { SERVICE_CREDENTIAL_PREFIX } from "../lib/exomem-hosted/service-credential-format";
-import { ADVERTISED_SCOPES, issuerUrl, parseBearerAuthorization } from "../lib/exomem-hosted/oauth";
+import {
+  ADVERTISED_SCOPES,
+  issuerUrl,
+  LEGACY_OAUTH_PATH,
+  OAUTH_PATH,
+  parseBearerAuthorization,
+} from "../lib/exomem-hosted/oauth";
 import {
   oauthClientDisplayName,
   type OAuthClientIdentity,
 } from "../lib/exomem-hosted/oauth-client-identity";
 import { exomemPublicBaseUrlFromEnv } from "../lib/exomem-hosted/public-origin";
-import { appOrigins } from "../lib/exomem/product-site";
+import { appOrigins, isCompanyOrigin } from "../lib/exomem/product-site";
 import { currentNoticeHeader, NOTICE_HEADER } from "../lib/exomem-hosted/service-notice-header";
 import { EXOMEM_RATE_LIMITS, takeExomemRateLimit } from "../lib/exomem-hosted/rate-limit";
 import { controlPlaneKeyFromEnv, digestSecret } from "../lib/exomem-hosted/security";
@@ -390,9 +396,12 @@ export function buildCloudProtectedResourceMetadata(
   // Each MCP host names the issuer of the app origin it sits under; the startup check refuses a
   // host that sits under none (validateGatewayEnvironment), so the base is a type-level fallback.
   const issuerOrigin = cloudIssuerOrigin(resource, appOrigins(base)) ?? base;
+  // A host under the company site keeps the legacy issuer path: its connections hold that issuer
+  // and retire with the host (move-cloud-to-evermatter-hosts D2), so moving it would gain nothing.
+  const path = isCompanyOrigin(issuerOrigin) ? LEGACY_OAUTH_PATH : OAUTH_PATH;
   return {
     resource,
-    authorization_servers: [issuerUrl(issuerOrigin)],
+    authorization_servers: [issuerUrl(issuerOrigin, path)],
     bearer_methods_supported: ["header"],
     // Security review finding 2: the Cloud resource document must advertise
     // its scopes too, exactly like the hosted one already does — a client
