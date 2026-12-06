@@ -57,7 +57,7 @@
 
 - [x] 8.1 Add the notice emails to the outbox, queued in the transaction of each change
 - [x] 8.2 Add the content-free events to `observability.ts` and the new routes to the per-route timing and error events
-- [ ] 8.3 Document the preparatory release, the session trigger, the switch, the RP ID, the seed key ring and its rotation, the rollback lockout, that the preparatory build changes the email of an account without a factor with the session alone, the ban on rolling back below the preparatory build, which does so for every account, and the absence of any reset in `docs/runbooks/exomem-cloud-operations.md`
+- [x] 8.3 Document the preparatory release, the session trigger, the switch, the RP ID, the seed key ring and its rotation, the rollback lockout, that the preparatory build changes the email of an account without a factor with the session alone, the ban on rolling back below the preparatory build, which does so for every account, and the absence of any reset in `docs/runbooks/exomem-cloud-operations.md`
 
 ## 9. Proof
 
