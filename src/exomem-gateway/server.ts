@@ -12,6 +12,10 @@ import {
 import { CLOUD_DISCOVERY_PATH, CLOUD_DOWNLOAD_PATH, CLOUD_UPLOAD_PATH } from "./cloud-origin";
 import { CLOUD_IMPORT_RECIPIENT_PATH } from "../lib/exomem/cloud-import-contract";
 import { FAVICON, FAVICON_HEADERS, FAVICON_PATH } from "./favicon";
+import {
+  OPENAI_APPS_CHALLENGE_PATH,
+  openAiAppsChallengeResponse,
+} from "../lib/openai/apps-challenge";
 import { functionalHealthResponse } from "../lib/exomem-hosted/functional-health";
 import {
   cloudIssuerPairingProblem,
@@ -208,6 +212,10 @@ export function createGatewayServer(options: GatewayServerOptions = {}): Server 
         response
           .writeHead(200, FAVICON_HEADERS)
           .end(request.method === "GET" ? FAVICON : undefined);
+        return;
+      }
+      if (path === OPENAI_APPS_CHALLENGE_PATH && request.method === "GET") {
+        await writeResponse(openAiAppsChallengeResponse(), response);
         return;
       }
       if (cloudMetadataPath && path === cloudMetadataPath) {
