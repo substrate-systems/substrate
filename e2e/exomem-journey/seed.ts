@@ -23,6 +23,7 @@ import {
   EXOMEM_INVITE_CAPABILITIES,
   EXOMEM_INVITE_LIMITS,
 } from "../../src/lib/exomem-hosted/self-serve-admission";
+import { LEGACY_OAUTH_PATH, OAUTH_PATH } from "../../src/lib/exomem/oauth-paths";
 
 const databaseUrl = process.env.EXOMEM_E2E_DATABASE_URL;
 if (!databaseUrl) {
@@ -294,9 +295,13 @@ export async function seedClient(input: {
 
 /**
  * An authorization request the way an app opens it: the URL the browser goes to first, and the
- * PKCE verifier the app keeps for its token exchange.
+ * PKCE verifier the app keeps for its token exchange. `legacy` opens it the way a connection made
+ * before the Evermatter path does: the legacy path and scope names.
  */
-export function authorizeRequest(client: SeededClient): {
+export function authorizeRequest(
+  client: SeededClient,
+  { legacy = false }: { legacy?: boolean } = {}
+): {
   url: string;
   state: string;
   verifier: string;
@@ -304,7 +309,7 @@ export function authorizeRequest(client: SeededClient): {
   const state = `state-${randomUUID()}`;
   const verifier = randomBytes(32).toString("base64url");
   const challenge = createHash("sha256").update(verifier).digest("base64url");
-  const url = new URL("/api/exomem/oauth/authorize", BASE_URL);
+  const url = new URL(`${legacy ? LEGACY_OAUTH_PATH : OAUTH_PATH}/authorize`, BASE_URL);
   url.search = new URLSearchParams({
     response_type: "code",
     client_id: client.clientId,
@@ -312,7 +317,7 @@ export function authorizeRequest(client: SeededClient): {
     state,
     code_challenge: challenge,
     code_challenge_method: "S256",
-    scope: "exomem.read exomem.write",
+    scope: legacy ? "exomem.read exomem.write" : "evermatter.read evermatter.write",
     resource: CLOUD_MCP_URL,
   }).toString();
   return { url: url.toString(), state, verifier };

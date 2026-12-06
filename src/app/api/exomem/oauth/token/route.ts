@@ -32,6 +32,7 @@ import {
   type ExomemRateLimitRule,
 } from "@/lib/exomem-hosted/rate-limit";
 import { tokenDigest } from "@/lib/exomem-hosted/security";
+import { publicScope } from "@/lib/exomem/oauth-scopes";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -245,7 +246,8 @@ function tokenResponse(input: {
       access_token: input.accessToken,
       token_type: "Bearer",
       expires_in: ACCESS_TOKEN_TTL_SECONDS,
-      scope: input.scopes.join(" "),
+      // Grants store the legacy names; a client sees the Evermatter names on either path.
+      scope: input.scopes.map(publicScope).join(" "),
       ...(input.refreshToken ? { refresh_token: input.refreshToken } : {}),
     },
     { headers: oauthNoStoreHeaders() }

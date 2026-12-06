@@ -34,7 +34,11 @@ import {
   selectWhatsNew,
   type WhatsNewRelease,
 } from "./cloud-home-whats-new";
-import { assertPrincipalOwnsCloudCell, CloudPrincipalHasNoCellError } from "./cloud-oauth";
+import {
+  assertPrincipalOwnsCloudCell,
+  CloudPrincipalHasNoCellError,
+  REQUIRED_CLOUD_SCOPES,
+} from "./cloud-oauth";
 import { executeExomemSql, withExomemTransaction, type ExomemSql } from "./db";
 import { ExomemHostedError, exomemErrors, safeErrorResponse } from "./errors";
 import { readBoundedBytes, readBoundedJsonRequest } from "./http";
@@ -53,7 +57,7 @@ const MAX_CELL_ANSWER_BYTES = 256 * 1024;
 const MCP_PROTOCOL_VERSION = "2026-07-28";
 const HOME_CLIENT_INFO = { name: "exomem-cloud-home", version: "1" };
 // D2's Cloud scope pair: the gateway refuses a token without both.
-const HOME_SCOPES = ["exomem.read", "exomem.write"];
+const HOME_SCOPES = [...REQUIRED_CLOUD_SCOPES];
 
 // The cell's closed enums for `configure_memory` (prominence levels, contexts
 // and the precedence step that decided a level).

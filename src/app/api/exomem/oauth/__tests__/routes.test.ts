@@ -6,6 +6,7 @@ import { setOperationalEventSinkForTests } from "@/lib/exomem-hosted/observabili
 import { pkceS256 } from "@/lib/exomem-hosted/oauth";
 import { readOAuthForm } from "@/lib/exomem-hosted/oauth-http";
 import { digestSecret } from "@/lib/exomem-hosted/security";
+import { storedScope } from "@/lib/exomem/oauth-scopes";
 
 const BASE_URL = "https://hosted.example.test";
 const RESOURCE = "https://cloud.example.test/mcp/v1";
@@ -192,8 +193,8 @@ before(() => {
       // omitted scope receives both; a subset is refused.
       resolveCloudAuthorizationScope: (requestedScope: string): string | null => {
         const requested = requestedScope.trim();
-        if (!requested) return "exomem.read exomem.write";
-        const scopes = new Set(requested.split(" ").filter(Boolean));
+        if (!requested) return "evermatter.read evermatter.write";
+        const scopes = new Set(requested.split(" ").filter(Boolean).map(storedScope));
         if (!scopes.has("exomem.read") || !scopes.has("exomem.write")) return null;
         return requested;
       },
@@ -430,7 +431,7 @@ function authorizeRequest(state = "client-state", overrides: Record<string, stri
     client_id: CLIENT_ID,
     redirect_uri: REDIRECT_URI,
     resource: RESOURCE,
-    scope: "exomem.read exomem.write offline_access",
+    scope: "evermatter.read evermatter.write offline_access",
     state,
     code_challenge: pkceS256(VERIFIER),
     code_challenge_method: "S256",
@@ -1100,7 +1101,7 @@ describe("Exomem OAuth routes", () => {
         client_id: CLOUD_CLIENT_ID,
         redirect_uri: CLOUD_REDIRECT_URI,
         resource: RESOURCE,
-        scope: "exomem.read",
+        scope: "evermatter.read",
       })
     );
     assert.equal(subset.status, 303);
@@ -1108,7 +1109,10 @@ describe("Exomem OAuth routes", () => {
     assert.equal(subsetLocation.origin + subsetLocation.pathname, CLOUD_REDIRECT_URI);
     assert.equal(subsetLocation.searchParams.get("error"), "invalid_scope");
     assert.equal(subsetLocation.searchParams.get("state"), "cloud-subset-state");
-    assert.ok(subsetLocation.searchParams.get("error_description"));
+    assert.equal(
+      subsetLocation.searchParams.get("error_description"),
+      "Evermatter Cloud needs both evermatter.read and evermatter.write"
+    );
     assert.equal(subset.headers.get("set-cookie"), null);
 
     const query = new URLSearchParams({
@@ -2128,6 +2132,27 @@ describe("Evermatter OAuth path", () => {
     assert.equal(redirect.origin + redirect.pathname, REDIRECT_URI);
     assert.equal(redirect.searchParams.get("state"), "new-path-state");
     assert.ok(redirect.searchParams.get("code"));
+  });
+
+  // Existing connections keep requesting the legacy names. Both spellings must
+  // reach consent and store the same grant scopes, or a reconnect re-consents
+  // under a different grant.
+  it("stores the same scopes for the Evermatter and the legacy scope names", async () => {
+    const { GET } = await import("../../../evermatter/oauth/authorize/route");
+    for (const scope of [
+      "evermatter.read evermatter.write offline_access",
+      "exomem.read exomem.write offline_access",
+    ]) {
+      const started = await GET(onNewPath(authorizeRequest(`scope-${scope}`, { scope })));
+      assert.equal(started.status, 303, scope);
+      const stored = continuations.get(digestKey(digestSecret(cookie(started, "exomem_oauth_tx"))));
+      assert.ok(stored, scope);
+      assert.deepEqual(
+        new Set(stored.scopes),
+        new Set(["exomem.read", "exomem.write", "offline_access"]),
+        scope
+      );
+    }
   });
 
   it("sends an authorize request on another host to the base origin on the same path", async () => {
