@@ -1104,6 +1104,15 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
       tenantId,
     ]);
     assert.equal(tenantRead.rows[0]!.id, tenantId);
+    // The gateway refuses an MCP call while the account is pending enrolment (migration 0112),
+    // and reads nothing else of its sign-in factors.
+    await gatewayPool!.query("SELECT factors_pending_since FROM exomem_tenants WHERE id = $1", [
+      tenantId,
+    ]);
+    await assert.rejects(
+      gatewayPool!.query("SELECT webauthn_user_handle FROM exomem_tenants WHERE id = $1", [tenantId]),
+      /permission denied/
+    );
     await assert.rejects(
       gatewayPool!.query("SELECT created_at FROM exomem_tenants WHERE id = $1", [tenantId]),
       /permission denied/

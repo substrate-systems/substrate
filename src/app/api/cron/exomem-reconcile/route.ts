@@ -9,6 +9,7 @@ import { runBoundedCloudDeletionFinish } from "@/lib/exomem-hosted/cloud-deletio
 import { runBoundedPaddleReceiptContacts } from "@/lib/exomem-hosted/paddle-receipt-contact";
 import { pruneExpiredExomemEmailChanges } from "@/lib/exomem-hosted/email-change";
 import { pruneExpiredOAuthState } from "@/lib/exomem-hosted/oauth-store";
+import { pruneExpiredSignInFactorState } from "@/lib/exomem-hosted/sign-in-factor-retention";
 import { pruneExpiredRestorePreviews } from "@/lib/exomem-hosted/cloud-restore-requests";
 import {
   promoteWaitlistedPeople,
@@ -135,25 +136,36 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     // of clients that can no longer be used (reclaim-oauth-client-slots). It is
     // bounded per run and runs beside the other lanes, so a failure in any one
     // still lets the others finish this tick before the route reports it.
-    const [paddleResult, cloudResult, oauthResult, contactsResult, changesResult, accessLogResult] =
-      await Promise.allSettled([
-        runBoundedPaddleReconcile({
-          maxSubscriptions: 5,
-          timeBudgetMs: 8_000,
-        }),
-        runCloudLane(),
-        pruneExpiredOAuthState(),
-        runBoundedPaddleReceiptContacts({ maxContacts: 5, timeBudgetMs: 8_000 }),
-        pruneExpiredExomemEmailChanges(),
-        accessLogEnabled() ? pruneAccessLogAuth() : Promise.resolve(null),
-      ]);
+    const [
+      paddleResult,
+      cloudResult,
+      oauthResult,
+      contactsResult,
+      changesResult,
+      accessLogResult,
+      signInFactorResult,
+    ] = await Promise.allSettled([
+      runBoundedPaddleReconcile({
+        maxSubscriptions: 5,
+        timeBudgetMs: 8_000,
+      }),
+      runCloudLane(),
+      pruneExpiredOAuthState(),
+      runBoundedPaddleReceiptContacts({ maxContacts: 5, timeBudgetMs: 8_000 }),
+      pruneExpiredExomemEmailChanges(),
+      accessLogEnabled() ? pruneAccessLogAuth() : Promise.resolve(null),
+      pruneExpiredSignInFactorState(),
+    ]);
     if (oauthResult.status === "rejected") {
       console.error("exomem-oauth: expired state and client retirement lane failed");
     }
     if (contactsResult.status === "rejected") console.error("exomem: receipt contact lane failed");
     if (changesResult.status === "rejected")
       console.error("exomem: expired email change cleanup failed");
+    if (signInFactorResult.status === "rejected")
+      console.error("exomem: expired sign-in factor state cleanup failed");
     if (
+      signInFactorResult.status === "rejected" ||
       accessLogResult.status === "rejected" ||
       contactsResult.status === "rejected" ||
       changesResult.status === "rejected" ||
@@ -181,6 +193,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
           receiptContacts: contactsResult.value,
           emailChangesPruned: changesResult.value,
           accessLogAuthPruned: accessLogResult.value,
+          signInFactorStatePruned: signInFactorResult.value,
           oauth: {
             disabledCimd: oauthResult.value.disabledCimd,
             retiredAutoRegistered: oauthResult.value.retired.autoRegistered,

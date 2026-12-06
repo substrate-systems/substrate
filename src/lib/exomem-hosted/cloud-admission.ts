@@ -16,6 +16,7 @@ import { recordCellDeletionGrant } from "./cloud-deletion-grants";
 import {
   executeExomemSql,
   initializeExomemTheme,
+  refuseAccountNeedingFactor,
   withExomemTransaction,
   type ExomemSql,
 } from "./db";
@@ -312,6 +313,8 @@ export async function redeemCloudInviteAtomic(
 
     let tenantId: string;
     if (existing) {
+      // lockExistingCloudTenant holds the row FOR UPDATE. A new tenant holds no factor.
+      await refuseAccountNeedingFactor(tx, existing.id);
       await tx`
         UPDATE exomem_tenants
         SET status = 'provisioning', desired_state = 'running', deleted_at = NULL,
@@ -676,6 +679,8 @@ export async function admitFirstCloudOAuthInviteAtomic(input: {
 
       let tenantId: string;
       if (existing) {
+        // See redeemCloudInviteAtomic's matching check.
+        await refuseAccountNeedingFactor(tx, existing.id);
         await tx`
           UPDATE exomem_tenants
           SET status = 'provisioning', desired_state = 'running', deleted_at = NULL,

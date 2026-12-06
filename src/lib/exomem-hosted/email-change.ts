@@ -1,5 +1,10 @@
 import { normalizeAccessEmail } from "./access";
-import { executeExomemSql, withExomemTransaction, type ExomemSql } from "./db";
+import {
+  executeExomemSql,
+  refuseAccountNeedingFactor,
+  withExomemTransaction,
+  type ExomemSql,
+} from "./db";
 import { dispatchQueuedEmailsSoon, enqueueExomemEmail } from "./email-outbox";
 import { exomemErrors } from "./errors";
 import { recordPaddleReceiptContactIntent } from "./paddle-receipt-contact";
@@ -70,6 +75,9 @@ export async function requestExomemEmailChange(
   const requested = await withExomemTransaction<EmailChangeRequested>(async (tx) => {
     const owner = await lockChangeOwner(tx, session.tenantId);
     if (!owner || owner.owner_user_id !== session.userId) throw exomemErrors.sessionInvalid();
+    // Until an email change can ask for a passkey or the authenticator app, an account that holds
+    // one, or is pending enrolment, keeps its address: the session alone never moves it.
+    await refuseAccountNeedingFactor(tx, session.tenantId);
     if (owner.email.toLowerCase() === proposed) throw exomemErrors.invalidRequest();
     const { rows } = await tx`
       INSERT INTO exomem_email_changes (
