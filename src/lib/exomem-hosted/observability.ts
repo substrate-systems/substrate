@@ -1,6 +1,21 @@
 import { ExomemHostedError } from "./errors";
 
 const EVENT_NAMES = new Set([
+  "access.passkey.signed_in",
+  "access.passkey.refused",
+  "access.second_step.passed",
+  "access.second_step.refused",
+  "access.factor.added",
+  "access.factor.removed",
+  "access.factor.locked",
+  "access.email_check.passed",
+  "access.email_check.refused",
+  "access.recovery.completed",
+  "access.recovery.refused",
+  "access.code_key.changed",
+  "access.passkey.counter_refused",
+  "access.ceremony_proof.refused",
+  "access.factor_route.served",
   "access.invite.created",
   "access.invite.redeemed",
   "access.invite.delivery_failed",
@@ -109,6 +124,21 @@ const ERROR_CODES = new Set([
   "CANARY_NOT_DELIVERED",
   "RESTORE_PERMISSION_REFUSED",
   "RESTORE_PERMISSION_UNAVAILABLE",
+  "SIGN_IN_UNAVAILABLE",
+  "SIGN_IN_FACTOR_CONFIGURATION_INVALID",
+  "PASSKEYS_UNAVAILABLE",
+  "CEREMONY_EXPIRED",
+  "FACTOR_REFUSED",
+  "AUTHENTICATOR_LOCKED",
+  "SECOND_STEP_INVALID",
+  "FACTOR_CHECK_REQUIRED",
+  "MAILBOX_PROOF_REQUIRED",
+  "SESSION_CHECKS_SPENT",
+  "FACTOR_LIMIT_REACHED",
+  "CODE_KEY_CHANGE_REFUSED",
+  "CEREMONY_PROOF_REFUSED",
+  "RECOVERY_SESSION_INVALID",
+  "NOT_FOUND",
 ]);
 
 const OUTCOMES = new Set(["succeeded", "failed", "denied", "pending"]);
