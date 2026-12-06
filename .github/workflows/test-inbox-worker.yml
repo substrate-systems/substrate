@@ -1,0 +1,32 @@
+name: test inbox worker
+
+# Type-checks and builds the test inbox Worker (infra/test-inbox-worker) when it changes. The
+# root type check excludes it, because it compiles against the Workers runtime's types.
+
+on:
+  pull_request:
+    paths: ["infra/test-inbox-worker/**", ".github/workflows/test-inbox-worker.yml"]
+  push:
+    branches: [main]
+    paths: ["infra/test-inbox-worker/**", ".github/workflows/test-inbox-worker.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: infra/test-inbox-worker
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: infra/test-inbox-worker/package-lock.json
+      - run: npm ci
+      # tsc, then a Wrangler build that stops before any upload; it needs no Cloudflare credentials.
+      - run: npm run check

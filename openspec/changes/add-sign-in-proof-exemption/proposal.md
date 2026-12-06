@@ -56,11 +56,16 @@ instead of a pattern, and a secret, so knowing a test address is not enough.
 - `TEST_INBOX_TOKEN` is the bigger secret. It reads every code that the test
   address receives, so with it alone a person can ask for a code in their own
   browser and sign in to the test tenant. The test tenant therefore holds no
-  data beyond what the proof writes, and the proof writes none.
+  data. Each run opens one session and ends it by signing out, and spends two
+  code failures; it stores nothing in the tenant.
 - `SIGN_IN_PROOF_SECRET` alone only lets a caller skip the bot check for the
   test addresses, within their rate limits.
-- The workflow gives each secret only to the steps that read it, never to
-  `npm ci` or the browser install.
+- The workflow passes each secret only to the steps that read it. The proof
+  step runs the installed dependencies with both secrets, so the lockfile, not
+  step scoping, decides which code can read them.
+- The test inbox reads no authentication verdict, so forged mail that claims
+  the site's sender can reach the proof. The proof then types a wrong code and
+  fails; forged mail cannot sign anyone in.
 
 ## Capabilities
 
@@ -73,7 +78,8 @@ instead of a pattern, and a secret, so knowing a test address is not enough.
 
 - Web app: `src/lib/exomem-hosted/sign-in-proof.ts` (new), the start route, the
   access event registry, and the export of the code email's subject builder.
-- Proof: `e2e/production-sign-in/` and `.github/workflows/production-sign-in.yml`.
+- Proof: `e2e/production-sign-in/`, `.github/workflows/production-sign-in.yml`,
+  and the Worker check `.github/workflows/test-inbox-worker.yml`.
 - Test inbox: the Cloudflare Email Worker `evermatter-test-inbox` with its read
   API on workers.dev, its Workers KV namespace, the Email Routing rule for
   `signin-test@evermatter.ai`, and its packages (`postal-mime`, and for

@@ -1,13 +1,15 @@
 name: production sign-in
 
 # Signs the test address in at the live site once a day, reading its codes from the test inbox
-# (infra/test-inbox-worker): the right code reaches Home, a wrong or used code is refused, and an
-# old sign-in link shows that links no longer work. The coded sign-in skips the start form's bot
-# check: the site exempts the configured test address when the request carries
-# SIGN_IN_PROOF_SECRET (src/lib/exomem-hosted/sign-in-proof.ts). A separate case loads the real
-# bot check without submitting. A failure opens one issue, or comments on the open one; it pages
-# nobody. Until both secrets exist in the repository, the run skips with a notice and opens no
-# issue.
+# (infra/test-inbox-worker). The cases are listed with what each proves in
+# e2e/production-sign-in/sign-in.spec.ts. The coded sign-in skips the start form's bot check: the
+# site exempts the configured test address when the request carries SIGN_IN_PROOF_SECRET
+# (src/lib/exomem-hosted/sign-in-proof.ts). Other cases load the real bot check and show that the
+# server refuses a request without it.
+#
+# The run skips with a notice while the repository variable SIGN_IN_PROOF_ENABLED is not "true".
+# Once it is, a missing secret fails the run. A failure opens one issue, or comments on the open
+# one; a later passing run closes it. It pages nobody.
 
 on:
   schedule:
@@ -25,34 +27,42 @@ jobs:
   proof:
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    # Each secret goes only to the steps that read it, never to npm ci or the browser install.
+    outputs:
+      ran: ${{ steps.enabled.outputs.ran }}
+    # The secrets go only to the steps that read them. Dependency code still runs with them in the
+    # proof step, so the lockfile, not this scoping, decides which code can read them.
     steps:
-      - name: Check the proof's secrets
-        id: secrets
+      - name: Check that the proof is enabled
+        id: enabled
         env:
+          ENABLED: ${{ vars.SIGN_IN_PROOF_ENABLED }}
           TEST_INBOX_TOKEN: ${{ secrets.TEST_INBOX_TOKEN }}
           SIGN_IN_PROOF_SECRET: ${{ secrets.SIGN_IN_PROOF_SECRET }}
         run: |
-          if [ -z "$TEST_INBOX_TOKEN" ] || [ -z "$SIGN_IN_PROOF_SECRET" ]; then
-            echo "::notice::Skipped: set TEST_INBOX_TOKEN and SIGN_IN_PROOF_SECRET in the repository's Actions secrets."
-            echo "ready=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "ready=true" >> "$GITHUB_OUTPUT"
+          if [ "$ENABLED" != "true" ]; then
+            echo "::notice::Skipped: the repository variable SIGN_IN_PROOF_ENABLED is not \"true\"."
+            echo "ran=false" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
-      - if: steps.secrets.outputs.ready == 'true'
+          echo "ran=true" >> "$GITHUB_OUTPUT"
+          if [ -z "$TEST_INBOX_TOKEN" ] || [ -z "$SIGN_IN_PROOF_SECRET" ]; then
+            echo "::error::Set TEST_INBOX_TOKEN and SIGN_IN_PROOF_SECRET in the repository's Actions secrets."
+            exit 1
+          fi
+      - if: steps.enabled.outputs.ran == 'true'
         uses: actions/checkout@v6
-      - if: steps.secrets.outputs.ready == 'true'
+      - if: steps.enabled.outputs.ran == 'true'
         uses: actions/setup-node@v6
         with:
           node-version: 24
           cache: npm
-      - if: steps.secrets.outputs.ready == 'true'
+      - if: steps.enabled.outputs.ran == 'true'
         run: npm ci
       # Bounded as in test.yml: a stalled apt archive falls back to the browser alone.
-      - if: steps.secrets.outputs.ready == 'true'
+      - if: steps.enabled.outputs.ran == 'true'
         run: timeout 300 npx playwright install --with-deps chromium || npx playwright install chromium
       - name: Sign in at the live site
-        if: steps.secrets.outputs.ready == 'true'
+        if: steps.enabled.outputs.ran == 'true'
         env:
           TEST_INBOX_TOKEN: ${{ secrets.TEST_INBOX_TOKEN }}
           SIGN_IN_PROOF_SECRET: ${{ secrets.SIGN_IN_PROOF_SECRET }}
@@ -60,24 +70,29 @@ jobs:
 
   report:
     needs: proof
-    if: failure()
+    # A failed run opens or updates the issue; a passing run that ran closes it. A skip does neither.
+    if: always() && (needs.proof.result == 'failure' || needs.proof.outputs.ran == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       issues: write
     steps:
-      - name: Open or update the failure issue
+      - name: Open, update or close the failure issue
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          RESULT: ${{ needs.proof.result }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           title="Production sign-in proof is failing"
           number=$(gh issue list --state open --search "in:title \"$title\"" --json number,title \
             --jq "map(select(.title == \"$title\")) | .[0].number // empty")
-          body="The production sign-in proof failed: $RUN_URL"
-          if [ -n "$number" ]; then
-            gh issue comment "$number" --body "$body"
+          if [ "$RESULT" = "success" ]; then
+            if [ -n "$number" ]; then
+              gh issue close "$number" --comment "The production sign-in proof passed again: $RUN_URL"
+            fi
+          elif [ -n "$number" ]; then
+            gh issue comment "$number" --body "The production sign-in proof failed: $RUN_URL"
           else
-            gh issue create --title "$title" --body "$body"
+            gh issue create --title "$title" --body "The production sign-in proof failed: $RUN_URL"
           fi

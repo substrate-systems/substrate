@@ -2,7 +2,7 @@
 
 This Cloudflare Email Worker receives mail for the test addresses in `wrangler.jsonc` and keeps each message for 24 hours in Workers KV. The production sign-in proof (`e2e/production-sign-in/`) reads sign-in codes from it.
 
-The Worker keeps the recipient, the From address, the envelope sender, the subject, the date and the text body of each message. The list route shows the From address, which names the site's sender; the envelope sender is the mail provider's bounce address. It keeps no HTML and no attachments, and it rejects mail for any other recipient. Email Routing subaddressing is on for the zone, so `signin-test+run1@evermatter.ai` reaches the Worker and gets its own inbox.
+The Worker keeps the recipient, the From address, the envelope sender, the subject, the date and the text body of each message. The list route shows the From address, which names the site's sender; the envelope sender is the mail provider's bounce address. The Worker reads no authentication verdict, so a forged From address is stored as sent: forged mail that claims the site's sender makes the proof type a wrong code and fail, and cannot sign anyone in. It keeps no HTML and no attachments, and it rejects mail for any other recipient. Email Routing subaddressing is on for the zone, so `signin-test+run1@evermatter.ai` reaches the Worker and gets its own inbox.
 
 The operations runbook (`docs/runbooks/exomem-cloud-operations.md`, "Production sign-in proof") holds the proof's rollout, threat model and secret rotation.
 

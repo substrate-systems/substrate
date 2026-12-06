@@ -5,6 +5,8 @@ import type { Page } from "@playwright/test";
 // proof's secret (src/lib/exomem-hosted/sign-in-proof.ts); every rate limit still applies.
 
 const TURNSTILE_SCRIPT = "https://challenges.cloudflare.com/turnstile/v0/api.js**";
+// SIGN_IN_PROOF_HEADER in sign-in-proof.ts, named here because importing it would load the
+// database modules into the proof. A renamed header fails the proof loudly at the start form.
 const PROOF_HEADER = "x-evermatter-sign-in-proof";
 
 // Answers the page's widget at once with a placeholder token, which the exempt request ignores.

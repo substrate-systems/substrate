@@ -17,7 +17,13 @@
 - [x] 2.3 Add a case that loads the real Turnstile script and renders the
       widget without submitting.
 - [x] 2.4 Give each secret only to the workflow steps that read it; skip with a
-      notice when either is absent.
+      notice while `SIGN_IN_PROOF_ENABLED` is not `true`, and fail on a missing
+      secret once it is.
+- [x] 2.5 Add a case that posts a start request without a Turnstile token or
+      the proof secret and expects `challenge_failed`.
+- [x] 2.6 Sign out at the end of the run; close the failure issue when a later
+      run passes.
+- [x] 2.7 Type-check and build the test inbox Worker in CI when it changes.
 
 ## 3. Operations
 
@@ -37,7 +43,8 @@
       and redeem it from the test inbox. It takes one Cloud place.
 - [ ] 4.5 Set the repository secrets `TEST_INBOX_TOKEN` and
       `SIGN_IN_PROOF_SECRET` from the same bindings.
-- [ ] 4.6 Run the workflow once; all five cases pass.
+- [ ] 4.6 Set the repository variable `SIGN_IN_PROOF_ENABLED` to `true`.
+- [ ] 4.7 Run the workflow once; every case passes.
 
 ## 5. Archive
 

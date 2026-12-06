@@ -24,8 +24,10 @@ const TTL_SECONDS = 24 * 60 * 60;
 // Sign-in mail is a few kilobytes; anything far larger is not a message under test.
 const MAX_RAW_BYTES = 1024 * 1024;
 const MAX_TEXT_CHARS = 100_000;
-// KV metadata holds at most 1024 bytes; two fields of 120 characters stay inside it in any script.
 const MAX_FIELD_CHARS = 120;
+// KV metadata holds at most 1024 bytes of JSON. These budgets, counted in encoded bytes, sum to
+// 680, and the keys and the fixed-length receivedAt add under 100.
+const METADATA_BYTES = { from: 200, subject: 400, date: 80 } as const;
 const LIST_LIMIT = 20;
 // Keys sort ascending; a key that counts down from this instant lists the newest message first.
 const KEY_CLOCK_END = 10 ** 13;
@@ -48,6 +50,23 @@ function cut(value: string | undefined, max: number): string {
   return (value ?? "").slice(0, max);
 }
 
+const encoder = new TextEncoder();
+
+/** The longest prefix whose JSON encoding fits `maxBytes`, cut between code points. */
+function fitJson(value: string, maxBytes: number): string {
+  const points = Array.from(value);
+  let size = 0;
+  let end = 0;
+  for (const point of points) {
+    // JSON.stringify of one code point, without its quotes: escapes count at their full length.
+    const bytes = encoder.encode(JSON.stringify(point)).length - 2;
+    if (size + bytes > maxBytes) break;
+    size += bytes;
+    end += 1;
+  }
+  return points.slice(0, end).join("");
+}
+
 async function handleEmail(message: ForwardableEmailMessage, env: Env): Promise<void> {
   const recipient = message.to.trim().toLowerCase();
   if (!acceptedAddresses(env).has(baseAddress(recipient))) {
@@ -63,9 +82,11 @@ async function handleEmail(message: ForwardableEmailMessage, env: Env): Promise<
   const summary: Summary = {
     // The From header's address names the site's sender; the envelope sender is the mail
     // provider's bounce address, kept with the message only (not in the size-capped metadata).
-    from: cut(parsed.from?.address ?? "", MAX_FIELD_CHARS),
-    subject: cut(parsed.subject, MAX_FIELD_CHARS),
-    date: parsed.date ?? null,
+    // The From header can be forged: this Worker reads no authentication verdict, so forged mail
+    // that claims the site's sender reaches the proof, which then fails (see README).
+    from: fitJson(parsed.from?.address ?? "", METADATA_BYTES.from),
+    subject: fitJson(parsed.subject ?? "", METADATA_BYTES.subject),
+    date: parsed.date ? fitJson(parsed.date, METADATA_BYTES.date) : null,
     receivedAt: receivedAt.toISOString(),
   };
   const stored: Stored = {
