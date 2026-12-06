@@ -406,6 +406,36 @@ describe("OAuth admission PostgreSQL integration", { skip: !databaseUrl, concurr
     assert.equal(issued?.resource, resource);
   });
 
+  // Once the code's resource is no longer accepted, an exchange that names none is
+  // refused and spends nothing, instead of minting a token for the retired resource.
+  it("refuses an exchange that names no resource once the code's resource is retired", async () => {
+    const internal = await seedClient();
+    const fixture = await seedAuthorizationCode(internal, 9113, true);
+    process.env.EXOMEM_CLOUD_MCP_URL = "https://gateway-next.example.test/mcp";
+    try {
+      const retired = await issueOAuthTokensFromCodeAtomic({
+        codeDigest: fixture.codeDigest,
+        clientId,
+        redirectUri: "https://client.example.test/callback",
+        resource: null,
+        pkceChallenge: "challenge",
+        refreshDigest: digest(9114),
+        accessDigest: digest(9115),
+        accessExpiresAt: new Date(Date.now() + 60_000),
+      });
+      assert.equal(retired, null);
+    } finally {
+      process.env.EXOMEM_CLOUD_MCP_URL = resource;
+    }
+    assert.equal(
+      await scalar(
+        "SELECT count(*) FROM exomem_oauth_authorization_codes WHERE code_digest = $1 AND consumed_at IS NULL",
+        [fixture.codeDigest]
+      ),
+      1
+    );
+  });
+
   it("admits a registered client without binding its service policy to an artifact", async () => {
     const admittedClientId = `https://bound-client.example.test/${randomUUID()}`;
     const redirectUri = "https://bound-client.example.test/callback";

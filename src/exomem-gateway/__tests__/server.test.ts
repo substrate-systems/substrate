@@ -122,6 +122,9 @@ describe("standalone Exomem gateway adapter", () => {
       assert.equal(response.status, 200);
       assert.match(response.headers.get("cache-control") ?? "", /no-store/i);
       assert.equal(await response.text(), "domain-proof-test-value");
+      const head = await fetch(`${baseUrl}/.well-known/openai-apps-challenge`, { method: "HEAD" });
+      assert.equal(head.status, 200);
+      assert.equal(await head.text(), "");
       delete process.env.OPENAI_APPS_CHALLENGE;
       assert.equal((await fetch(`${baseUrl}/.well-known/openai-apps-challenge`)).status, 404);
     } finally {
