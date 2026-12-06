@@ -14,7 +14,7 @@ import {
   magicLinkChallengeFromRequest,
   mintMagicLinkChallenge,
 } from "./sessions";
-import { clientAddressKey } from "./rate-limit";
+import { canonicalNetworkAddress, clientAddressKey } from "./rate-limit";
 import { signInDeviceCookieFromRequest } from "./sign-in-device";
 import {
   decryptSecret,
@@ -190,7 +190,8 @@ export async function uniformAccessStartResponse(
     challengeDigest: challenge.challengeDigest,
     prior,
   });
-  const networkKey = clientAddressKey(request) ?? "unavailable";
+  const address = clientAddressKey(request);
+  const networkKey = address ? canonicalNetworkAddress(address) : "unavailable";
   // A limited request must not invalidate the newest link that is already in
   // the browser's email: it keeps the earlier challenge and receipt.
   const keepPriorLink = (earlier: AccessRecoveryReceipt) => {

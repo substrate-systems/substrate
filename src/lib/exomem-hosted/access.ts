@@ -278,7 +278,7 @@ export async function requestStart(
   const deps = withDefaults(dependencies);
   const startedAtMs = performance.now();
   try {
-    // A browser that signed in to the address's account before draws its own per-address
+    // A browser with a valid device cookie for the address's account draws its own per-address
     // budget, so a stranger who spends the address's budget cannot keep it from a code. Only a
     // valid cookie for that account changes anything, and its holder already signed in there;
     // without one the request does exactly what it always did. Read inside the time floor.

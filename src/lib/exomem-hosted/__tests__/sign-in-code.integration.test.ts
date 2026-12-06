@@ -15,7 +15,12 @@ import {
   redeemMagicAccessTokenAtomic,
   type ExomemSql,
 } from "../db";
-import { EXOMEM_RATE_LIMITS, exomemRateLimitHasRoom, takeExomemRateLimit } from "../rate-limit";
+import {
+  canonicalNetworkAddress,
+  EXOMEM_RATE_LIMITS,
+  exomemRateLimitHasRoom,
+  takeExomemRateLimit,
+} from "../rate-limit";
 import { generateExternalToken, signInCodeForTokenDigest, tokenDigest } from "../security";
 import { mintSignInDeviceCookie } from "../sign-in-device";
 import { unlockSignInCodes } from "../sign-in-unlock";
@@ -334,6 +339,16 @@ describe("sign-in code against real PostgreSQL", { skip: !DATABASE_URL }, () => 
     );
   });
 
+  // Catches an unlock that names the address in another text form than the start route's key,
+  // reports success and leaves the network's start budget spent.
+  it("clears the start budget of a network address whatever its IPv6 spelling", async () => {
+    const start = EXOMEM_RATE_LIMITS.startIp;
+    const keyed = canonicalNetworkAddress("2001:db8::7");
+    while (await exomemRateLimitHasRoom(start, keyed)) await takeExomemRateLimit(start, keyed);
+    await unlockSignInCodes({ email: EMAIL, networkAddress: "2001:DB8:0:0:0:0:0:7" });
+    assert.equal(await exomemRateLimitHasRoom(start, keyed), true);
+  });
+
   it("refuses the right code once the network address's budget is spent, and counts no try", async () => {
     const challenge = generateExternalToken();
     const link = await sendLink({ digestByte: 0x1c, challenge });
@@ -388,29 +403,24 @@ describe("sign-in code against real PostgreSQL", { skip: !DATABASE_URL }, () => 
   });
 
   // Catches the start path's lockout: a stranger's request for the address used to void the
-  // owner's live code in their own browser.
-  it("keeps a known browser's code through any number of other browsers' requests, and keeps three codes of unknown browsers", async () => {
-    const ownerChallenge = generateExternalToken();
-    const owner = await sendLink({
+  // owner's live code in their own browser, known to the account or not.
+  it("keeps every other browser's code through a stranger's requests", async () => {
+    const knownChallenge = generateExternalToken();
+    const known = await sendLink({
       digestByte: 0x30,
-      challenge: ownerChallenge,
+      challenge: knownChallenge,
       device: Buffer.alloc(32, 0xd1),
     });
-    const strangers: { code: string; challenge: string }[] = [];
+    const newChallenge = generateExternalToken();
+    const newBrowser = await sendLink({ digestByte: 0x31, challenge: newChallenge });
     for (let index = 0; index < 4; index += 1) {
-      const challenge = generateExternalToken();
-      strangers.push({ ...(await sendLink({ digestByte: 0x31 + index, challenge })), challenge });
+      await sendLink({ digestByte: 0x32 + index, challenge: generateExternalToken() });
     }
-    // The oldest of four unknown browsers' codes is gone; the newest three still work.
-    assert.deepEqual(
-      await redeem({ code: strangers[0]!.code, browserChallenge: strangers[0]!.challenge }),
-      { ok: false, stage: "no_live_link" }
-    );
     assert.equal(
-      (await redeem({ code: strangers[3]!.code, browserChallenge: strangers[3]!.challenge })).ok,
+      (await redeem({ code: newBrowser.code, browserChallenge: newChallenge })).ok,
       true
     );
-    assert.equal((await redeem({ code: owner.code, browserChallenge: ownerChallenge })).ok, true);
+    assert.equal((await redeem({ code: known.code, browserChallenge: knownChallenge })).ok, true);
   });
 
   it("replaces a known browser's earlier code when that browser asks again with a new challenge", async () => {

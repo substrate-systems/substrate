@@ -1,6 +1,11 @@
 import { executeExomemSql, findOwnerTenantId } from "./db";
 import { clientNetworkKey } from "./oauth-http";
-import { EXOMEM_RATE_LIMITS, hashRateLimitKey, normalizedEmailRateLimitKey } from "./rate-limit";
+import {
+  canonicalNetworkAddress,
+  EXOMEM_RATE_LIMITS,
+  hashRateLimitKey,
+  normalizedEmailRateLimitKey,
+} from "./rate-limit";
 
 type Budget = [(typeof EXOMEM_RATE_LIMITS)[keyof typeof EXOMEM_RATE_LIMITS], string];
 
@@ -28,8 +33,8 @@ export async function unlockSignInCodes(input: {
   if (input.networkAddress) {
     budgets.push(
       [EXOMEM_RATE_LIMITS.signInCodeFailureNetwork, clientNetworkKey(input.networkAddress)],
-      // The start route keys its network budget by the client address itself (`clientAddressKey`).
-      [EXOMEM_RATE_LIMITS.startIp, input.networkAddress]
+      // The same key as the start route's, so any spelling of the address clears its budget.
+      [EXOMEM_RATE_LIMITS.startIp, canonicalNetworkAddress(input.networkAddress)]
     );
   }
   let cleared = 0;

@@ -12,7 +12,7 @@ import { cookieValue } from "./sessions";
  * "device cookie"). A browser that holds a valid device cookie for the account draws its own
  * budgets: its wrong codes spend only its own failure budget, its start requests draw its own
  * per-address budget, and its codes are never replaced from another browser. So a stranger on
- * another network cannot lock out a browser that has signed in before. The cookie is not a
+ * another network cannot lock out a browser that holds a valid cookie. The cookie is not a
  * credential: it signs nobody in and opens nothing. Sign-out clears it.
  *
  * - Binding: the MAC covers the account's tenant id, so the cookie counts only for the account it

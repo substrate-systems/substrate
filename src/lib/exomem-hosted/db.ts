@@ -426,14 +426,6 @@ export type CreateMagicAccessTokenInput = {
   deliverySecretCiphertext: SecretEnvelope;
 };
 
-/**
- * Live sign-in codes kept per account from browsers that never signed in to it, the new one
- * included. Every try is compared with one code only, the newest of the trying browser, so this
- * bound does not change the odds of a guess; it stops a stranger from piling up codes, and it
- * never pushes out a known browser's code.
- */
-export const UNKNOWN_BROWSER_LIVE_CODES = 3;
-
 export async function createMagicAccessToken(
   input: CreateMagicAccessTokenInput
 ): Promise<{ tokenId: string; deliveryId: string; emailNormalized: string } | null> {
@@ -467,23 +459,11 @@ export async function createMagicAccessToken(
       SELECT tenant.owner_user_id AS user_id, tenant.id AS tenant_id, tenant.magic_link_generation
       FROM exomem_tenants AS tenant
       JOIN owner ON owner.tenant_id = tenant.id AND owner.user_id = tenant.owner_user_id
-    ), kept_unknown AS (
-      -- The newest live codes of unknown browsers that stay beside a new one from an unknown browser.
-      SELECT kept.id
-      FROM exomem_access_tokens AS kept
-      JOIN generation ON kept.tenant_id = generation.tenant_id
-      WHERE kept.purpose = 'magic_link'
-        AND kept.consumed_at IS NULL
-        AND kept.revoked_at IS NULL
-        AND kept.expires_at > now()
-        AND kept.sign_in_device_digest IS NULL
-        AND kept.browser_challenge_digest IS DISTINCT FROM ${input.browserChallengeDigest}
-      ORDER BY kept.created_at DESC
-      LIMIT ${UNKNOWN_BROWSER_LIVE_CODES - 1}
     ), prior_tokens AS (
-      -- A new code replaces the earlier codes of the same browser: the same challenge, or the same
-      -- known browser. A new code from an unknown browser also ends the unknown browsers' codes
-      -- beyond the bound. A known browser's code is never replaced from another browser.
+      -- A new code replaces the earlier codes of the same browser only: the same challenge, or the
+      -- same known browser. Every try is compared with one code and the failure budgets bound the
+      -- tries, so voiding other browsers' codes would protect nothing and let a stranger's request
+      -- void the owner's code.
       UPDATE exomem_access_tokens AS prior
       SET revoked_at = COALESCE(prior.revoked_at, now()),
           delivery_state = 'failed',
@@ -497,11 +477,6 @@ export async function createMagicAccessToken(
         AND (
           prior.browser_challenge_digest = ${input.browserChallengeDigest}
           OR prior.sign_in_device_digest = ${input.signInDeviceDigest ?? null}::bytea
-          OR (
-            ${input.signInDeviceDigest ?? null}::bytea IS NULL
-            AND prior.sign_in_device_digest IS NULL
-            AND prior.id NOT IN (SELECT id FROM kept_unknown)
-          )
         )
       RETURNING prior.id
     ), prior_outbox AS (

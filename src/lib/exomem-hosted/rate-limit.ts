@@ -1,4 +1,5 @@
 import { createHmac } from "node:crypto";
+import { isIP } from "node:net";
 import { rateLimitHasRoom, rateLimitResetSeconds, takeRateLimit as takeRateLimitQuery } from "./db";
 import { controlPlaneKeyFromEnv } from "./security";
 
@@ -37,7 +38,7 @@ export const EXOMEM_RATE_LIMITS = {
     limit: 5,
     windowSeconds: 60 * 60,
   },
-  // The same limit for a browser that signed in to the address's account before
+  // The same limit for a browser with a valid device cookie for the address's account
   // (`sign-in-device.ts`), in place of `startEmail`, so a stranger who spends the
   // address's budget cannot stop that browser from getting a code. Only a browser
   // that already signed in to the account can draw it, so it tells nobody more.
@@ -205,7 +206,7 @@ export const EXOMEM_RATE_LIMITS = {
     limit: 300,
     windowSeconds: 60,
   },
-  // Wrong sign-in codes from a browser that signed in to the account before (`sign-in-device.ts`),
+  // Wrong sign-in codes from a browser with a valid device cookie for the account (`sign-in-device.ts`),
   // per browser. Such a browser spends only this budget, never the account's or the network
   // address's, so a stranger's wrong codes cannot lock it out. Only someone at that browser can
   // spend it. Once it is spent, the browser's tries count as an unknown browser's, so the
@@ -220,7 +221,7 @@ export const EXOMEM_RATE_LIMITS = {
   // sign-in email: the bound on guessing. A failure takes one unit (read before the try, taken
   // after a miss), so a right code never fills it. Twenty a day is 7,300 tries a year against
   // codes of a million values: about 0.7 % a year for a stranger who spends it every day. A
-  // stranger who spends it locks out only browsers that never signed in to the account; the
+  // stranger who spends it locks out only browsers without a valid device cookie for it; the
   // operator clears it with the sign-in unlock (runbook, "Unlock sign-in codes").
   signInCodeFailureAccount: {
     scope: "exomem:sign-in-code-failure:account",
@@ -330,6 +331,16 @@ export function clientAddressKey(request: Request): string | null {
   const forwarded = request.headers.get("x-forwarded-for");
   const first = forwarded?.split(",")[0]?.trim();
   return first || null;
+}
+
+/**
+ * One text form for a network address, so two spellings of one address share a budget: an IPv6
+ * address in its compressed lower-case form (the WHATWG URL serializer's), anything else as
+ * given. The start route keys `startIp` by it, and the operator's unlock clears that key.
+ */
+export function canonicalNetworkAddress(address: string): string {
+  if (isIP(address) !== 6) return address;
+  return new URL(`http://[${address}]/`).hostname.slice(1, -1);
 }
 
 export function normalizedEmailRateLimitKey(value: string): string {
