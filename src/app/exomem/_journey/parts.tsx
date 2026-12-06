@@ -4,7 +4,6 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "@/components/exomem/Button";
 import { Mark } from "@/components/exomem/Mark";
 import { EXOMEM_SENDER } from "@/lib/exomem-hosted/mail-sender";
-import { signInCodeSubject } from "@/lib/exomem/sign-in-email";
 import { Notice } from "@/components/exomem/Notice";
 import { FadeIn, Swap } from "@/components/exomem/Transitions";
 import { SegmentedSwitch } from "@/components/exomem/SegmentedSwitch";
@@ -340,21 +339,21 @@ export function WorkingBar({ label }: { label: string }) {
  * screen reader skips it; the code field carries the step.
  */
 export function CodeEmail() {
+  // The sender as an inbox lists it, from the sender the mail goes out as. The subject differs by
+  // outcome (a code, or a waitlist place), so the drawing shows only what every email shares.
   return (
-    <div className={`${styles.panel} ${styles.mailRow}`} aria-hidden="true">
-      <span className={styles.mailMark}>
+    <div className={`${styles.panel} ${styles.mailRow}`}>
+      <span className={styles.mailMark} aria-hidden="true">
         <Mark size={18} />
       </span>
       <span className={styles.mailText}>
+        <span className={styles.srOnly}>{sentCopy.from} </span>
         <span className={styles.mailSender}>{EXOMEM_SENDER.senderName}</span>
-        <span className={styles.mailSubject}>{signInCodeSubject(HIDDEN_CODE)}</span>
+        <span className={styles.mailAddress}>{EXOMEM_SENDER.senderEmail}</span>
       </span>
     </div>
   );
 }
-
-/** The hidden digits in the drawn subject, grouped as the email prints the code. */
-const HIDDEN_CODE = "••• •••";
 
 /** Where the email went, with Change beside it. */
 export function SentLine({ email, onChange }: { email: string; onChange: () => void }) {

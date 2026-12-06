@@ -36,14 +36,16 @@ export const startCopy = {
 
 export const sentCopy = {
   /**
-   * The board says "Check your email". Every email that can sign a person in now carries a code
-   * and no link, so the step asks for the code. The page claims nothing about the address: it is
-   * the same step for every address, and an email without a code (a waitlist place, a note about
-   * an invitation) says what happens next itself (deviation (j)).
+   * The board says "Check your email". The step is the same for every address and claims nothing
+   * about it: an owner, an admitted or an invited person gets a code, a person on the waitlist
+   * gets an email that says what happens next (deviation (j)). So the heading and the field's
+   * line stay true for every outcome.
    */
-  title: "Enter the code",
+  title: "Check your email",
   /** An app's sign-in names the app that waits for it. */
-  titleForApp: (app: string) => `Enter the code to connect ${app}`,
+  titleForApp: (app: string) => `Check your email to connect ${app}`,
+  /** Read before the drawn email's sender, which is a picture for everyone else. */
+  from: "Email from",
   sentTo: "Sent to",
   change: "Change",
   /** Shown once a minute has passed since the send, when the email may have gone to spam. */
@@ -59,9 +61,14 @@ export const sentCopy = {
  */
 export const codeCopy = {
   label: "Sign-in code",
+  /** Under the empty field, and its description: true whether or not the email has a code. */
+  hint: "If your email has a code, type its six digits. The page goes on by itself.",
   working: "Checking…",
-  /** Every refusal, whatever its cause: the server never says which part was wrong. */
-  wrong: "That code didn’t work. Check the newest email.",
+  /**
+   * Every refusal, whatever its cause: the server never says which part was wrong, and its try
+   * limit can be spent where this page did not count, so the line offers a new email too.
+   */
+  wrong: "That code didn’t work. Check it, or send a new one.",
   /** No code can work in this window any more, so the next step is a new email. */
   spent: {
     expired: "This code has expired. Send a new one.",
@@ -441,8 +448,12 @@ export const failureCopy = {
   /** The server refused an address the browser accepted; no email was sent. */
   invalidEmail: "Check the address. It doesn’t look like an email address.",
   generic: "That didn’t work. Try again in a minute.",
-  /** A sign-in link from an email sent before sign-in moved to codes. */
-  linkRetired: "Sign-in links no longer work. Enter your email for a code.",
+  /**
+   * A sign-in link from an email sent before sign-in moved to codes. That email also carried a
+   * code, which still works in the window that asked for it, so the line points there first.
+   */
+  linkRetired:
+    "Sign-in links no longer work. Type the code from that email in the window where you asked for it, or enter your email for a new one.",
   /** Unchanged from the page this journey replaces. */
   invitationNotReady: "Your invitation is fine — Evermatter itself is not ready to open it yet.",
 };

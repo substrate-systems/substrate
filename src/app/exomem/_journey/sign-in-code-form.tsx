@@ -6,6 +6,7 @@ import { EXOMEM_SIGN_IN_EVENT_KEY } from "@/lib/exomem-hosted/hosted-browser";
 import { OWNER_SIGN_IN_TTL_MS, SIGN_IN_CODE_MAX_ATTEMPTS } from "@/lib/exomem/access-limits";
 import { isFollowableSignInDestination } from "@/lib/exomem/oauth-redirect";
 import { currentExomemTheme, currentExomemThemeChoice } from "@/lib/exomem/theme";
+import { clearCodeStep, saveCodeTries, storedCodeTries } from "./code-step-store";
 import { codeCopy, failureCopy } from "./copy";
 import styles from "./journey.module.css";
 
@@ -41,8 +42,12 @@ export function SignInCode({
   onSpent?: (why: SpentCode | null) => void;
 }) {
   const [code, setCode] = useState("");
-  const [phase, setPhase] = useState<Phase>({ kind: "idle" });
-  const [tries, setTries] = useState(0);
+  // A reload keeps the refused tries of this email (`code-step-store.ts`); the step mounts only
+  // in the browser, after a send or a restored step, so the stored count is readable here.
+  const [tries, setTries] = useState(() => storedCodeTries(sentAt));
+  const [phase, setPhase] = useState<Phase>(() =>
+    tries >= SIGN_IN_CODE_MAX_ATTEMPTS ? { kind: "spent", why: "tries" } : { kind: "idle" }
+  );
   const lineId = useId();
 
   const spent = phase.kind === "spent" ? phase.why : null;
@@ -107,6 +112,7 @@ export function SignInCode({
       } catch {
         /* A blocked storage only means the other tabs notice later. */
       }
+      clearCodeStep();
       window.location.replace(destination);
       return;
     }
@@ -117,6 +123,7 @@ export function SignInCode({
     }
     const count = tries + 1;
     setTries(count);
+    if (sentAt !== null) saveCodeTries(sentAt, count);
     setPhase(
       count >= SIGN_IN_CODE_MAX_ATTEMPTS
         ? { kind: "spent", why: "tries" }
@@ -124,6 +131,8 @@ export function SignInCode({
     );
   }
 
+  // Idle, the line says what the field takes; it is the field's description too, so a screen
+  // reader hears it with the field.
   const line =
     phase.kind === "refused"
       ? phase.message
@@ -131,7 +140,7 @@ export function SignInCode({
         ? codeCopy.spent[phase.why]
         : phase.kind === "checking"
           ? codeCopy.working
-          : null;
+          : codeCopy.hint;
   return (
     <div className={styles.code}>
       <CodeSlots
@@ -143,22 +152,20 @@ export function SignInCode({
         }}
         onComplete={(digits) => void submit(digits)}
         state={phase.kind}
-        describedBy={line ? lineId : undefined}
+        describedBy={lineId}
         stepFocus
       />
-      {line ? (
-        <p
-          id={lineId}
-          className={
-            phase.kind === "checking"
-              ? styles.codeLine
-              : `${styles.codeLine} ${styles.codeLineAlert}`
-          }
-          data-step-status
-        >
-          {line}
-        </p>
-      ) : null}
+      <p
+        id={lineId}
+        className={
+          phase.kind === "refused" || phase.kind === "spent"
+            ? `${styles.codeLine} ${styles.codeLineAlert}`
+            : styles.codeLine
+        }
+        data-step-status
+      >
+        {line}
+      </p>
     </div>
   );
 }

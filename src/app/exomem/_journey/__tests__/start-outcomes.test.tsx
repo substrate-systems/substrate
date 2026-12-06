@@ -81,17 +81,14 @@ async function submitAddress(answer: { status: number; body: Record<string, unkn
   // React DOM reads the browser it runs in when it loads, so it loads after the globals.
   const { createRoot } = await import("react-dom/client");
   const { StartFlow } = await import("../start-flow");
-  const root = createRoot(document.getElementById("mount")!);
-  await act(async () =>
-    root.render(
-      createElement(StartFlow, {
-        context: { kind: "web" },
-        reviewerEnabled: false,
-        statusPageUrl: "https://status.example.test/",
-        frame: {},
-      })
-    )
-  );
+  const flow = createElement(StartFlow, {
+    context: { kind: "web" },
+    reviewerEnabled: false,
+    statusPageUrl: "https://status.example.test/",
+    frame: {},
+  });
+  let root = createRoot(document.getElementById("mount")!);
+  await act(async () => root.render(flow));
   const input = document.querySelector<HTMLInputElement>('input[name="email"]')!;
   await act(async () => {
     Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!.call(
@@ -123,6 +120,12 @@ async function submitAddress(answer: { status: number; body: Record<string, unkn
         await new Promise((resolve) => setImmediate(resolve));
       });
       await act(async () => new Promise((resolve) => setImmediate(resolve)));
+    },
+    /** Opens the page again in the same tab, as a reload does: only the tab's storage is kept. */
+    async reload() {
+      await act(async () => root.unmount());
+      root = createRoot(document.getElementById("mount")!);
+      await act(async () => root.render(flow));
     },
     async close() {
       await act(async () => root.unmount());
@@ -244,7 +247,27 @@ it("sends the code on the sixth digit, clears a refused one, and stops after the
     assert.equal(start.codesTried().length, SIGN_IN_CODE_MAX_ATTEMPTS);
     assert.ok(start.page().includes(codeCopy.spent.tries), start.page());
     assert.equal(start.codeInput()?.disabled, true);
-    assert.ok(start.page().includes(sentCopy.resend), "a new email is the way on");
+    assert.equal(start.focused()?.textContent, sentCopy.resend, "the focus moves to the way on");
+  } finally {
+    await start.close();
+  }
+});
+
+// Catches a reload, or a return to the tab, that drops the person back on the empty form while the
+// emailed code still works, and a reload that gives back the tries the server already counted.
+it("opens the code step again after a reload, with the address and the tries already spent", async () => {
+  const start = await submitAddress({
+    status: 202,
+    body: { success: true, status: "if_eligible_email_sent", retryAfterSeconds: 0 },
+  });
+  try {
+    for (let tries = 1; tries < SIGN_IN_CODE_MAX_ATTEMPTS; tries += 1)
+      await start.typeCode("418290");
+    await start.reload();
+    assert.ok(start.codeInput(), start.page());
+    assert.ok(start.page().includes("person@example.com"), start.page());
+    await start.typeCode("418290");
+    assert.ok(start.page().includes(codeCopy.spent.tries), start.page());
   } finally {
     await start.close();
   }

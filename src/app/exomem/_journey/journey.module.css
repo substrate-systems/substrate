@@ -899,10 +899,20 @@
   font-weight: 600;
 }
 
-.mailSubject {
+.mailAddress {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 13.5px;
   color: var(--fg-secondary);
+}
+
+/* Text for screen readers only, such as the "Email from" before the drawn sender. */
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }

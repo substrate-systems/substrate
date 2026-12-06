@@ -49,7 +49,7 @@ function buttonClasses(variant: Variant, size: Size, countdown = false): string 
 
 /**
  * The Exomem button. A disabled button keeps the reason in its label
- * ("Send another link in 0:42"); a working one changes its label ("Connecting…").
+ * ("Send again in 0:42"); a working one changes its label ("Connecting…").
  */
 export function Button({
   variant = "secondary",
