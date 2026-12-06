@@ -1,0 +1,170 @@
+/* A one-time code as six slots in two groups of three, the grouping the email prints.
+   The input lies over the whole row and draws nothing; the slots draw its value. */
+.slots {
+  position: relative;
+  width: 100%;
+  display: flex;
+  justify-content: center;
+}
+
+.row {
+  display: flex;
+  gap: 8px;
+  width: 100%;
+  max-width: 392px;
+  justify-content: center;
+}
+
+.slot {
+  position: relative;
+  flex: 0 1 56px;
+  min-width: 0;
+  height: 64px;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--exo-border-field);
+  border-radius: var(--r-field);
+  background: var(--bg-raised);
+  color: var(--fg-primary);
+  font-family: var(--font-mono-exo);
+  font-size: 26px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  transition:
+    border-color var(--dur-hover) ease,
+    box-shadow var(--dur-hover) ease,
+    color var(--dur-state) ease;
+}
+
+/* The gap between the groups: "418 290". */
+.split {
+  margin-left: 12px;
+}
+
+.slots:hover .slot {
+  border-color: var(--exo-border-strong);
+}
+
+.active,
+.slots:hover .active {
+  border-color: var(--exo-amber);
+  box-shadow: 0 0 0 3px var(--exo-focus-ring);
+}
+
+.caret {
+  width: 2px;
+  height: 28px;
+  background: var(--exo-amber);
+  animation: blink 1.1s steps(1) infinite;
+}
+
+@keyframes blink {
+  50% {
+    opacity: 0;
+  }
+}
+
+/* The input is the field for every keyboard, paste, autofill and screen reader; it draws
+   nothing itself. 16 px keeps iOS from zooming in when it takes the focus. */
+.input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: transparent;
+  caret-color: transparent;
+  /* The text stays in place, transparent, so the phone's Paste callout opens over the slots. */
+  font-size: 16px;
+  z-index: 1;
+  cursor: text;
+}
+
+.slots .input::selection {
+  background: transparent;
+}
+
+/* The active slot draws the focus (amber edge and ring); the page's ring would circle the row. */
+.slots .input:focus-visible {
+  box-shadow: none;
+}
+
+/* With the server: the digits stay, the frame quiets. */
+.slots[data-state="checking"] .slot {
+  color: var(--fg-secondary);
+  border-color: var(--exo-border-card);
+}
+
+.slots[data-state="checking"] .filled {
+  animation: checking 1.2s var(--ease-settle) infinite;
+}
+
+.slots[data-state="checking"] .filled:nth-child(n + 4) {
+  animation-delay: 0.15s;
+}
+
+@keyframes checking {
+  50% {
+    color: var(--fg-primary);
+  }
+}
+
+/* The last code did not work: the frame takes the error ink, as a failed field does. */
+.slots[data-state="refused"] .slot {
+  border-color: var(--fg-primary);
+}
+
+.slots[data-state="refused"] .row {
+  animation: refused 0.32s var(--ease-settle);
+}
+
+@keyframes refused {
+  25% {
+    transform: translateX(-5px);
+  }
+  75% {
+    transform: translateX(5px);
+  }
+}
+
+.slots[data-state="refused"] .active {
+  border-color: var(--exo-amber);
+}
+
+/* No code can work in this window any more. */
+.slots[data-state="spent"] .slot {
+  border-color: var(--exo-border-card);
+  background: transparent;
+  color: var(--fg-tertiary);
+}
+
+.slots[data-state="spent"] .input {
+  cursor: default;
+}
+
+@media (max-width: 400px) {
+  .row {
+    gap: 6px;
+  }
+  .slot {
+    height: 58px;
+    font-size: 24px;
+  }
+  .split {
+    margin-left: 8px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .caret,
+  .slots[data-state="checking"] .filled,
+  .slots[data-state="refused"] .row {
+    animation: none;
+  }
+}
