@@ -6,6 +6,7 @@ import { TextField } from "@/components/exomem/TextField";
 import { EXOMEM_SIGN_IN_EVENT_KEY } from "@/lib/exomem-hosted/hosted-browser";
 import { START_LIMITS, type StartLimit } from "@/lib/exomem/access-limits";
 import { inboxProvider, inboxProviderForDomain, inboxUrl, phoneMailApp } from "@/lib/exomem/inbox";
+import { isFollowableSignInDestination } from "@/lib/exomem/oauth-redirect";
 import { currentExomemTheme, currentExomemThemeChoice } from "@/lib/exomem/theme";
 import {
   breakCopy,
@@ -240,7 +241,8 @@ export function StartFlow({
           !controller.signal.aborted &&
           version === requestVersion.current &&
           body?.authenticated === true &&
-          typeof body.destination === "string"
+          typeof body.destination === "string" &&
+          isFollowableSignInDestination(body.destination)
         ) {
           window.location.replace(body.destination);
           return;
@@ -595,7 +597,12 @@ function ReviewerSignIn({
         cache: "no-store",
       });
       const body = (await response.json().catch(() => null)) as { destination?: unknown } | null;
-      if (response.ok && typeof body?.destination === "string") destination = body.destination;
+      if (
+        response.ok &&
+        typeof body?.destination === "string" &&
+        isFollowableSignInDestination(body.destination)
+      )
+        destination = body.destination;
     } catch {
       destination = null;
     }

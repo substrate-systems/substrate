@@ -179,7 +179,7 @@
 
 @keyframes draw {
   0% {
-    /* Not 0: a zero scale on a non-scaling stroke exhausts Chrome's tile memory and stalls the main thread. */
+    /* Not 0: see .edge[data-new] .link. */
     transform: scaleX(0.001);
     stroke: var(--exo-amber);
     stroke-opacity: 0.95;
@@ -254,7 +254,7 @@
 
 @keyframes grow {
   0% {
-    /* Not 0: a zero scale on a non-scaling stroke exhausts Chrome's tile memory and stalls the main thread. */
+    /* Not 0: see .edge[data-new] .link. */
     transform: scaleX(0.001);
     stroke: var(--exo-amber);
     stroke-opacity: 0.9;

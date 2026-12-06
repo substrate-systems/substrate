@@ -25,7 +25,7 @@ describe("the redirect a sign-in page may follow", () => {
     }
   });
 
-  it("lets a sign-in page follow this site's paths and app redirects, never a script or another site's path", () => {
+  it("lets a sign-in page follow this site's paths and app redirects, never a script or a path outside /exomem/", () => {
     assert.equal(isFollowableSignInDestination("/exomem/home"), true);
     assert.equal(
       isFollowableSignInDestination("cursor://anysphere.cursor-mcp/oauth/callback?code=1"),
