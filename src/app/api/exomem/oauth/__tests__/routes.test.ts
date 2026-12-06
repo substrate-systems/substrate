@@ -33,6 +33,8 @@ class CloudPrincipalHasNoCellErrorMock extends Error {}
 // Security review finding 11: the invite route's admission call under Cloud.
 let cloudAdmissionError: Error | null = null;
 let cloudAdmitCalls: Array<Record<string, unknown>> = [];
+// The second steps that the invite route opened for an owner with a factor.
+let secondStepOpens: Array<{ tenantId: string; inviteDigest: Buffer; formNonce: string | null }> = [];
 
 // A client that was admitted when its continuation was minted, but has since
 // lost admission: resolveOAuthContinuationToken must refuse re-validation once
@@ -218,6 +220,13 @@ before(() => {
           grantId: "cloud-grant-1",
           cellId: "aaaaaaaaaaaaaaaa",
         };
+      },
+    },
+  });
+  mock.module("@/lib/exomem-hosted/second-step", {
+    namedExports: {
+      openInvitationSecondStep: async (input: { tenantId: string; inviteDigest: Buffer; formNonce: string | null }) => {
+        secondStepOpens.push(input);
       },
     },
   });
@@ -423,6 +432,7 @@ beforeEach(() => {
   cloudGrantOwnershipChecks = 0;
   cloudAdmissionError = null;
   cloudAdmitCalls = [];
+  secondStepOpens = [];
   revokedCloudClientStillCloudAdmitted = true;
 });
 
@@ -1448,6 +1458,44 @@ describe("Exomem OAuth routes", () => {
       error_description: "Sign-in for this account is unavailable for now.",
     });
     assert.equal(cloudAdmitCalls.length, 3);
+  });
+
+  it("opens the second step for an owner with a factor, keeping the invitation and the app request", async () => {
+    const { SecondStepRequired } = await import("@/lib/exomem-hosted/sign-in-factor-state");
+    const { GET } = await import("../authorize/route");
+    const { POST } = await import("../authorize/invite/route");
+    const started = await GET(
+      authorizeRequest("cloud-second-step-state", {
+        client_id: CLOUD_CLIENT_ID,
+        redirect_uri: CLOUD_REDIRECT_URI,
+        resource: RESOURCE,
+        scope: "exomem.read exomem.write",
+      })
+    );
+    const transaction = cookie(started, "exomem_oauth_tx");
+    const nonce = cookie(started, "exomem_oauth_form_nonce");
+    const token = Buffer.alloc(32, 0x4a).toString("base64url");
+    cloudAdmissionError = new SecondStepRequired("cloud-tenant-1");
+
+    const response = await POST(
+      new Request(`${BASE_URL}/api/exomem/oauth/authorize/invite`, {
+        method: "POST",
+        headers: { "content-type": "application/json", origin: BASE_URL, cookie: `exomem_oauth_tx=${transaction}` },
+        body: JSON.stringify({ token, nonce }),
+      })
+    );
+
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).status, "second_step");
+    assert.ok(cookie(response, "exomem_sign_in_pending"));
+    // No owner session yet, and the app request stays open for the step to resume.
+    const set = response.headers.getSetCookie().join("\n");
+    assert.doesNotMatch(set, /exomem_session=/);
+    assert.doesNotMatch(set, /exomem_oauth_tx=;/);
+    assert.equal(secondStepOpens.length, 1);
+    assert.equal(secondStepOpens[0].tenantId, "cloud-tenant-1");
+    assert.equal(secondStepOpens[0].formNonce, nonce);
+    assert.deepEqual(secondStepOpens[0].inviteDigest, digestSecret(token));
   });
 
   it("answers a network over its redemption limit with a retryable temporarily_unavailable, before admission", async () => {

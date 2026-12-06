@@ -3,7 +3,7 @@ import { exomemEmailScheme } from "@/lib/email-templates/exomem-email";
 import { normalizeTimeZone } from "@/lib/exomem-hosted/time-zone";
 import { NextResponse } from "next/server";
 import { admitFirstCloudOAuthInviteAtomic } from "@/lib/exomem-hosted/cloud-admission";
-import { ExomemHostedError, exomemErrors } from "@/lib/exomem-hosted/errors";
+import { ExomemHostedError } from "@/lib/exomem-hosted/errors";
 import { SecondStepRequired } from "@/lib/exomem-hosted/sign-in-factor-state";
 import { newRequestId } from "@/lib/exomem-hosted/http";
 import { readBoundedJsonRequest } from "@/lib/exomem-hosted/http";
@@ -31,6 +31,7 @@ import {
   validatePublicAccessRequest,
 } from "@/lib/exomem-hosted/sessions";
 import { applySignInDeviceCookie } from "@/lib/exomem-hosted/sign-in-device";
+import { openInvitationStep } from "@/lib/exomem-hosted/second-step-routes";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -97,20 +98,30 @@ export async function POST(request: Request): Promise<NextResponse> {
     }
     const inviteDigest = tokenDigest((body as { token: string }).token);
     if (!inviteDigest) return accessDenied();
+    const formNonce = (body as { nonce: string }).nonce;
     const session = mintSessionMaterial();
     const code = mintContinuationCode(continuation);
-    const admitted = await admitFirstCloudOAuthInviteAtomic({
-      inviteDigest,
-      transactionDigest,
-      sessionDigest: session.sessionDigest,
-      csrfDigest: session.csrfDigest,
-      sessionExpiresAt: session.expiresAt,
-      codeDigest: code.codeDigest,
-      codeExpiresAt: code.codeExpiresAt,
-      timeZone: normalizeTimeZone((body as Record<string, unknown>).timeZone),
-      emailScheme: exomemEmailScheme((body as Record<string, unknown>).emailScheme),
-      themeChoice: exomemThemeChoice((body as Record<string, unknown>).themeChoice),
-    });
+    let admitted: Awaited<ReturnType<typeof admitFirstCloudOAuthInviteAtomic>>;
+    try {
+      admitted = await admitFirstCloudOAuthInviteAtomic({
+        inviteDigest,
+        transactionDigest,
+        sessionDigest: session.sessionDigest,
+        csrfDigest: session.csrfDigest,
+        sessionExpiresAt: session.expiresAt,
+        codeDigest: code.codeDigest,
+        codeExpiresAt: code.codeExpiresAt,
+        timeZone: normalizeTimeZone((body as Record<string, unknown>).timeZone),
+        emailScheme: exomemEmailScheme((body as Record<string, unknown>).emailScheme),
+        themeChoice: exomemThemeChoice((body as Record<string, unknown>).themeChoice),
+      });
+    } catch (caught) {
+      // Reachable when the owner of a pre-payment account, which keeps its factors (a deleted one
+      // loses them), redeems another invitation here. The invitation waits, unused, for the second
+      // step, which completes through this window's app request (the form nonce), as on redeem.
+      if (!(caught instanceof SecondStepRequired)) throw caught;
+      return await openInvitationStep(requestId, { tenantId: caught.tenantId, inviteDigest, formNonce });
+    }
     if (!admitted) return accessDenied();
     // A paid invite is admitted without a code; the consent page continues at checkout.
     const connected = admitted.grantId !== null;
@@ -126,18 +137,15 @@ export async function POST(request: Request): Promise<NextResponse> {
     applySignInDeviceCookie(response, admitted.tenantId);
     if (connected) clearOAuthContinuationCookie(response);
     return response;
-  } catch (caught) {
-    // This form route opens no second step: an owner with a factor gets the readable refusal and
-    // accepts the invitation from the email's link or code, which can.
-    const error = caught instanceof SecondStepRequired ? exomemErrors.signInUnavailable() : caught;
+  } catch (error) {
     // HOSTED_ADMISSION_CLOSED is Cloud admission's "no room right now"
     // (cloud-admission.ts): retryable and never the invite's fault, so it gets
     // a 503 rather than an ordinary access denial.
     if (error instanceof ExomemHostedError && error.code === "HOSTED_ADMISSION_CLOSED") {
       return temporarilyUnavailable(requestId);
     }
-    // The invitation is fine, but its account needs a passkey or the authenticator app: the
-    // page shows the readable answer rather than a denial of the invitation.
+    // The account is pending enrolment after a recovery: the page shows the readable answer rather
+    // than a denial of the invitation.
     if (error instanceof ExomemHostedError && error.code === "SIGN_IN_UNAVAILABLE") {
       return NextResponse.json(
         { error: "sign_in_unavailable", error_description: error.message },
