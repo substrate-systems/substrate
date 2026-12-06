@@ -32,6 +32,7 @@ import type { PaddleTransport } from "../paddle-billing";
 import type { ExomemPaddleConfig } from "../paddle-config";
 import { generateExternalToken, tokenDigest } from "../security";
 import { ensureExomemPostgresTestExtensions } from "./postgres-test-extensions";
+import { mailboxProvenSession } from "./sign-in-factor-fixtures";
 
 // The lifecycle emails this suite's facts enqueue carry an encrypted payload.
 process.env.EXOMEM_CONTROL_PLANE_KEY ??= randomBytes(32).toString("base64url");
@@ -735,7 +736,7 @@ describe("Exomem Cloud deletion finish PostgreSQL integration", { skip: !databas
     const tenant = await admitCloudTenant({ source: "paddle", offlineAccess: true });
     const subscription = await activateSubscription(tenant);
     await requestExomemEmailChange(
-      { ...tenant, reviewerCredentialId: null },
+      await mailboxProvenSession(pool!, tenant),
       `pending-${randomUUID()}@example.test`
     );
     await pool!.query(
@@ -1540,8 +1541,8 @@ describe("Exomem Cloud deletion finish PostgreSQL integration", { skip: !databas
       [id, randomBytes(16), randomBytes(77), randomBytes(16)]
     );
     await pool!.query(
-      `INSERT INTO exomem_totp_authenticators (tenant_id, secret_envelope)
-       VALUES ($1, '{"sealed":"opaque"}'::jsonb)`,
+      `INSERT INTO exomem_totp_authenticators (tenant_id, secret_envelope, confirmed_at)
+       VALUES ($1, '{"sealed":"opaque"}'::jsonb, now())`,
       [id]
     );
     await pool!.query(

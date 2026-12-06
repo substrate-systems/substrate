@@ -4,6 +4,7 @@ import { after, before, beforeEach, describe, it } from "node:test";
 import { Pool, type PoolClient } from "pg";
 import { applyMigrations } from "../../../../scripts/migrate";
 import { ensureExomemPostgresTestExtensions } from "./postgres-test-extensions";
+import { mailboxProvenSession } from "./sign-in-factor-fixtures";
 import {
   __setExomemSqlForTests,
   __setExomemTransactionForTests,
@@ -109,6 +110,12 @@ function paidActivationApplication(input: {
       scheduledChangeAt: null,
     },
   };
+}
+
+
+/** Digests for the second step and the recovery session that a redeem opens for an account with a factor. */
+function secondStepDigests() {
+  return { pendingDigest: randomBytes(32), recoverySessionDigest: randomBytes(32), recoveryCsrfDigest: randomBytes(32) };
 }
 
 describe("real PostgreSQL hosted contracts", { skip: !DATABASE_URL }, () => {
@@ -793,6 +800,7 @@ describe("real PostgreSQL hosted contracts", { skip: !DATABASE_URL }, () => {
 
     assert.equal(
       await redeemMagicAccessTokenAtomic({
+        ...secondStepDigests(),
         tokenDigest,
         browserChallengeDigest: Buffer.alloc(32, 0x53),
         sessionDigest: Buffer.alloc(32, 0x54),
@@ -802,6 +810,7 @@ describe("real PostgreSQL hosted contracts", { skip: !DATABASE_URL }, () => {
       null
     );
     const redeemed = await redeemMagicAccessTokenAtomic({
+        ...secondStepDigests(),
       tokenDigest,
       browserChallengeDigest: Buffer.alloc(32, 0x52),
       sessionDigest: Buffer.alloc(32, 0x56),
@@ -811,6 +820,7 @@ describe("real PostgreSQL hosted contracts", { skip: !DATABASE_URL }, () => {
     assert.ok(redeemed);
     assert.equal(
       await redeemMagicAccessTokenAtomic({
+        ...secondStepDigests(),
         tokenDigest,
         browserChallengeDigest: Buffer.alloc(32, 0x52),
         sessionDigest: Buffer.alloc(32, 0x58),
@@ -838,6 +848,7 @@ describe("real PostgreSQL hosted contracts", { skip: !DATABASE_URL }, () => {
     );
     const attempt = (browserChallengeDigest: Buffer) =>
       redeemMagicAccessTokenAtomic({
+        ...secondStepDigests(),
         tokenDigest,
         browserChallengeDigest,
         sessionDigest: randomBytes(32),
@@ -904,7 +915,7 @@ describe("real PostgreSQL hosted contracts", { skip: !DATABASE_URL }, () => {
       true
     );
     await requestExomemEmailChange(
-      { tenantId: TENANT, userId: USER, reviewerCredentialId: null },
+      await mailboxProvenSession(pool, { tenantId: TENANT, userId: USER }),
       "canonical@example.test"
     );
     const queuedChange = (
@@ -919,6 +930,7 @@ describe("real PostgreSQL hosted contracts", { skip: !DATABASE_URL }, () => {
     );
     assert.equal(
       await redeemMagicAccessTokenAtomic({
+        ...secondStepDigests(),
         tokenDigest: oldTokenDigest,
         browserChallengeDigest,
         sessionDigest: randomBytes(32),
@@ -944,6 +956,7 @@ describe("real PostgreSQL hosted contracts", { skip: !DATABASE_URL }, () => {
       true
     );
     const redemption = {
+      ...secondStepDigests(),
       tokenDigest,
       browserChallengeDigest,
       sessionDigest: randomBytes(32),
@@ -951,8 +964,9 @@ describe("real PostgreSQL hosted contracts", { skip: !DATABASE_URL }, () => {
       sessionExpiresAt: new Date(Date.now() + 60_000),
     };
     const redeemed = await redeemMagicAccessTokenAtomic(redemption);
-    assert.equal(redeemed?.userId, USER);
-    assert.equal(redeemed?.tenantId, TENANT);
+    assert.ok(redeemed?.kind === "session");
+    assert.equal(redeemed.userId, USER);
+    assert.equal(redeemed.tenantId, TENANT);
     const session = await findExomemSessionByDigest(existingDigest);
     assert.equal(session?.id, existing.rows[0]!.id);
     assert.equal(session?.userId, USER);
@@ -1052,6 +1066,7 @@ describe("real PostgreSQL hosted contracts", { skip: !DATABASE_URL }, () => {
         await pool.query("UPDATE exomem_access_tokens SET delivery_state = 'pending'");
       assert.equal(
         await redeemMagicAccessTokenAtomic({
+        ...secondStepDigests(),
           tokenDigest,
           browserChallengeDigest: challenge,
           sessionDigest: randomBytes(32),
@@ -1191,6 +1206,7 @@ describe("real PostgreSQL hosted contracts", { skip: !DATABASE_URL }, () => {
     for (const candidate of candidates.slice(0, 2)) {
       outcomes.push(
         await redeemMagicAccessTokenAtomic({
+        ...secondStepDigests(),
           ...candidate,
           sessionDigest: Buffer.alloc(32, 0x69 + outcomes.length),
           csrfDigest: Buffer.alloc(32, 0x6b + outcomes.length),

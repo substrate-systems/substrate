@@ -6,6 +6,7 @@ import { resolve } from "node:path";
 import { Pool, type PoolClient } from "pg";
 import { applyMigrations } from "../../../../scripts/migrate";
 import { ensureExomemPostgresTestExtensions } from "./postgres-test-extensions";
+import { mailboxProvenSession } from "./sign-in-factor-fixtures";
 import { admitFirstCloudOAuthInviteAtomic, randomCloudCellId } from "../cloud-admission";
 import { findCloudOAuthAccessToken, resolveApprovedCloudOAuthClient } from "../cloud-oauth";
 import { ExomemHostedError } from "../errors";
@@ -774,7 +775,7 @@ describe("OAuth admission PostgreSQL integration", { skip: !databaseUrl, concurr
         })
       );
       await requestExomemEmailChange(
-        { ...fixture, reviewerCredentialId: null },
+        await mailboxProvenSession(pool!, fixture),
         `confirmed-${randomUUID()}@example.test`
       );
       const queued = (
