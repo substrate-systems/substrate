@@ -3,7 +3,8 @@ import { exomemEmailScheme } from "@/lib/email-templates/exomem-email";
 import { normalizeTimeZone } from "@/lib/exomem-hosted/time-zone";
 import { NextResponse } from "next/server";
 import { admitFirstCloudOAuthInviteAtomic } from "@/lib/exomem-hosted/cloud-admission";
-import { ExomemHostedError } from "@/lib/exomem-hosted/errors";
+import { ExomemHostedError, exomemErrors } from "@/lib/exomem-hosted/errors";
+import { SecondStepRequired } from "@/lib/exomem-hosted/sign-in-factor-state";
 import { newRequestId } from "@/lib/exomem-hosted/http";
 import { readBoundedJsonRequest } from "@/lib/exomem-hosted/http";
 import {
@@ -125,7 +126,10 @@ export async function POST(request: Request): Promise<NextResponse> {
     applySignInDeviceCookie(response, admitted.tenantId);
     if (connected) clearOAuthContinuationCookie(response);
     return response;
-  } catch (error) {
+  } catch (caught) {
+    // This form route opens no second step: an owner with a factor gets the readable refusal and
+    // accepts the invitation from the email's link or code, which can.
+    const error = caught instanceof SecondStepRequired ? exomemErrors.signInUnavailable() : caught;
     // HOSTED_ADMISSION_CLOSED is Cloud admission's "no room right now"
     // (cloud-admission.ts): retryable and never the invite's fault, so it gets
     // a 503 rather than an ordinary access denial.

@@ -19,8 +19,15 @@ import { clientNetworkKey } from "@/lib/exomem-hosted/oauth-http";
 import {
   clearOAuthContinuationCookie,
   liveOAuthContinuationForNonce,
-  oauthConsentPathForNonce,
 } from "@/lib/exomem-hosted/oauth-continuity";
+import {
+  destinationFor,
+  EXPIRED_REQUEST_PATH,
+  openInvitationStep,
+  recoveryOpened,
+  secondStepOpened,
+} from "@/lib/exomem-hosted/second-step-routes";
+import { SecondStepRequired } from "@/lib/exomem-hosted/sign-in-factor-state";
 import {
   applySessionCookies,
   clearMagicLinkChallengeCookie,
@@ -42,8 +49,6 @@ export const dynamic = "force-dynamic";
 const MAX_BODY_BYTES = 1024;
 const BODY_KEYS = new Set(["code", "formNonce", "timeZone", "emailScheme", "themeChoice"]);
 const NO_STORE = { "cache-control": "no-store" } as const;
-// The consent page of no live request: it shows the expired request and asks the person to start again from their app.
-const EXPIRED_REQUEST_PATH = "/exomem/authorize";
 
 /** Every refusal, whatever stopped it, so the answer never tells a guesser which part was wrong. */
 function refusal(): NextResponse {
@@ -54,18 +59,6 @@ function refusal(): NextResponse {
     },
     { status: 401, headers: NO_STORE }
   );
-}
-
-/**
- * Where the window that typed the code goes next. An app's sign-in page names its own request with
- * its form nonce. A request that is gone, replaced or expired sends the person to the expired-request page.
- */
-async function destinationFor(
-  request: NextRequest,
-  formNonce: string | undefined
-): Promise<string> {
-  if (formNonce === undefined) return "/exomem/home";
-  return (await oauthConsentPathForNonce(request, formNonce)) ?? EXPIRED_REQUEST_PATH;
 }
 
 async function answer(request: NextRequest, requestId: string): Promise<NextResponse> {
@@ -107,11 +100,15 @@ async function answer(request: NextRequest, requestId: string): Promise<NextResp
       browserChallenge,
       network: clientNetworkKey(address),
       deviceCookie: signInDeviceCookieFromRequest(request),
+      formNonce: formNonce ?? null,
       timeZone,
       emailScheme,
       themeChoice,
     });
     if (!outcome.ok) return refuse(outcome.stage);
+    // An account with a factor goes on to its second step; one pending enrolment to Home's recovery view.
+    if (outcome.kind === "second_step") return secondStepOpened(requestId, outcome.pendingSecret);
+    if (outcome.kind === "recovery") return recoveryOpened(requestId, outcome.tenantId, outcome.recovery);
 
     let destination: string;
     let session: AdmittedInvite["session"];
@@ -129,12 +126,23 @@ async function answer(request: NextRequest, requestId: string): Promise<NextResp
       // whose request is gone, is admitted without it and does not connect an app.
       const live =
         formNonce === undefined ? null : await liveOAuthContinuationForNonce(request, formNonce);
-      const admitted = await admitInviteForBrowser({
-        inviteDigest: outcome.inviteDigest,
-        oauth: live,
-        // The code path has no switch for the monthly update email, so it starts off.
-        options: { timeZone, emailScheme, themeChoice, monthlyUpdateEmail: false },
-      });
+      let admitted: AdmittedInvite | null;
+      try {
+        admitted = await admitInviteForBrowser({
+          inviteDigest: outcome.inviteDigest,
+          oauth: live,
+          // The code path has no switch for the monthly update email, so it starts off.
+          options: { timeZone, emailScheme, themeChoice, monthlyUpdateEmail: false },
+        });
+      } catch (error) {
+        // An existing owner with a factor: the invitation waits, unused, for the second step.
+        if (!(error instanceof SecondStepRequired)) throw error;
+        return openInvitationStep(requestId, {
+          tenantId: error.tenantId,
+          inviteDigest: outcome.inviteDigest,
+          formNonce: formNonce ?? null,
+        });
+      }
       if (!admitted) return refuse("link_gone");
       destination = formNonce !== undefined && !live ? EXPIRED_REQUEST_PATH : admitted.destination;
       session = admitted.session;
