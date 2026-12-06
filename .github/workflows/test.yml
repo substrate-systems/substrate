@@ -49,6 +49,7 @@ jobs:
           src/lib/exomem-hosted/__tests__/migration-runner.integration.test.ts
           src/lib/exomem-hosted/__tests__/postgres.integration.test.ts
           src/lib/exomem-hosted/__tests__/sign-in-code.integration.test.ts
+          src/lib/exomem-hosted/__tests__/sign-in-factors-postgres.integration.test.ts
           src/lib/exomem-hosted/__tests__/new-person-code.integration.test.ts
           src/lib/exomem-hosted/__tests__/alert-receiver-postgres.integration.test.ts
           src/lib/exomem-hosted/__tests__/access-recovery.test.ts

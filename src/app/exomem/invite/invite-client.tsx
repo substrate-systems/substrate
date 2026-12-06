@@ -177,7 +177,10 @@ export default function InviteClient() {
           : "/exomem/home"
       );
     } catch (error) {
-      if (refused(error)) setMode({ kind: "unusable" });
+      // The invitation is fine, but its account needs more than the link: the server's own words.
+      if (error instanceof HostedBrowserError && error.code === "SIGN_IN_UNAVAILABLE")
+        setMode({ kind: "invite", inspection, failure: error.message });
+      else if (refused(error)) setMode({ kind: "unusable" });
       else setMode({ kind: "invite", inspection, failure: failureCopy.invitationNotReady });
     }
   }

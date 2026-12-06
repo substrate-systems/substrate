@@ -95,6 +95,8 @@ export function SignInCode({
     let destination: string | null = null;
     // Null: the answer never came, which says nothing about the code.
     let refusal: string | null = null;
+    // The code was right but the account needs its passkey or app: show the server's words, not a miss.
+    let unavailable: string | null = null;
     try {
       const response = await fetch("/api/exomem/access/magic-link/code", {
         method: "POST",
@@ -113,9 +115,15 @@ export function SignInCode({
       const body = (await response.json().catch(() => null)) as {
         destination?: unknown;
         status?: unknown;
+        error?: { code?: unknown; message?: unknown };
       } | null;
       if (response.ok && typeof body?.destination === "string") destination = body.destination;
       else if (body?.status === "code_refused") refusal = codeCopy.wrong;
+      else if (
+        body?.error?.code === "SIGN_IN_UNAVAILABLE" &&
+        typeof body.error.message === "string"
+      )
+        unavailable = body.error.message;
     } catch {
       /* The answer never came. */
     }
@@ -132,6 +140,10 @@ export function SignInCode({
       return;
     }
     setCode("");
+    if (unavailable !== null) {
+      setPhase({ kind: "refused", message: unavailable });
+      return;
+    }
     if (refusal === null) {
       setPhase({ kind: "refused", message: failureCopy.generic });
       return;

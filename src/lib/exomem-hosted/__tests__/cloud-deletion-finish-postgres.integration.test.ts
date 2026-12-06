@@ -1522,6 +1522,65 @@ describe("Exomem Cloud deletion finish PostgreSQL integration", { skip: !databas
     await assertFinishedReceipt(tenant, { sourceState: "complimentary_active" });
   });
 
+  it("deletes the account's passkeys, authenticator app, code keys, second steps and recovery sessions", async () => {
+    await resetFleet();
+    const tenant = await admitCloudTenant({ source: "complimentary" });
+    const id = tenant.tenantId;
+    await pool!.query("UPDATE exomem_tenants SET webauthn_user_handle = $2 WHERE id = $1", [
+      id,
+      randomBytes(32),
+    ]);
+    await pool!.query(
+      `INSERT INTO exomem_passkeys (
+         tenant_id, credential_id, public_key, algorithm, aaguid,
+         backup_eligible, backup_state, user_verified, name, revoked_at, revoked_cause
+       ) VALUES
+         ($1, $2, $3, -7, gen_random_uuid(), true, true, true, 'Laptop', NULL, NULL),
+         ($1, $4, $3, -7, gen_random_uuid(), true, true, true, 'Old key', now(), 'owner')`,
+      [id, randomBytes(16), randomBytes(77), randomBytes(16)]
+    );
+    await pool!.query(
+      `INSERT INTO exomem_totp_authenticators (tenant_id, secret_envelope)
+       VALUES ($1, '{"sealed":"opaque"}'::jsonb)`,
+      [id]
+    );
+    await pool!.query(
+      "INSERT INTO exomem_code_keys (tenant_id, kind, version, public_key) VALUES ($1, 'recovery', 1, $2)",
+      [id, randomBytes(32)]
+    );
+    await pool!.query(
+      `INSERT INTO exomem_sign_in_pending (secret_digest, tenant_id, expires_at)
+       VALUES ($1, $2, now() + interval '5 minutes')`,
+      [randomBytes(32), id]
+    );
+    const recovery = await pool!.query<{ id: string }>(
+      `INSERT INTO exomem_recovery_sessions (tenant_id, session_digest, csrf_digest, expires_at)
+       VALUES ($1, $2, $3, now() + interval '1 hour') RETURNING id`,
+      [id, randomBytes(32), randomBytes(32)]
+    );
+    await pool!.query(
+      `INSERT INTO exomem_session_email_checks (recovery_session_id, code_digest, expires_at)
+       VALUES ($1, $2, now() + interval '10 minutes')`,
+      [recovery.rows[0]!.id, randomBytes(32)]
+    );
+    await pool!.query(
+      `INSERT INTO exomem_session_email_checks (session_id, code_digest, expires_at)
+       SELECT id, $2, now() + interval '10 minutes' FROM exomem_sessions WHERE tenant_id = $1`,
+      [id, randomBytes(32)]
+    );
+
+    await confirmCloudDeletion(tenant, (tenantId) =>
+      finishCloudAccountDeletion(tenantId, withPaddle(fakePaddle()))
+    );
+    // The footprint walk finds every row keyed by the tenant, so any factor row left fails here.
+    await assertFinishedReceipt(tenant, { sourceState: "complimentary_active" });
+    const handle = await pool!.query(
+      "SELECT webauthn_user_handle, factors_pending_since FROM exomem_tenants WHERE id = $1",
+      [id]
+    );
+    assert.deepEqual(handle.rows[0], { webauthn_user_handle: null, factors_pending_since: null });
+  });
+
   it("finishes a never-paid awaiting_checkout tenant, with no references, without any Paddle call", async () => {
     await resetFleet();
     const tenant = await admitCloudTenant({ source: "paddle" });

@@ -104,6 +104,16 @@ before(() => {
   mock.module("@/lib/exomem-hosted/email-change", {
     namedExports: { pruneExpiredExomemEmailChanges: async () => 2 },
   });
+  mock.module("@/lib/exomem-hosted/sign-in-factor-retention", {
+    namedExports: {
+      pruneExpiredSignInFactorState: async () => ({
+        usedChallenges: 4,
+        pendingSignIns: 3,
+        emailChecks: 2,
+        recoverySessions: 1,
+      }),
+    },
+  });
   mock.module("@/lib/exomem-hosted/cloud-access-log", {
     namedExports: {
       accessLogEnabled: () => accessLogIsEnabled,
@@ -242,6 +252,12 @@ describe("GET /api/cron/exomem-reconcile", () => {
       },
       emailChangesPruned: 2,
       accessLogAuthPruned: null,
+      signInFactorStatePruned: {
+        usedChallenges: 4,
+        pendingSignIns: 3,
+        emailChecks: 2,
+        recoverySessions: 1,
+      },
     });
   });
 

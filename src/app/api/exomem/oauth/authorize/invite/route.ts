@@ -132,6 +132,14 @@ export async function POST(request: Request): Promise<NextResponse> {
     if (error instanceof ExomemHostedError && error.code === "HOSTED_ADMISSION_CLOSED") {
       return temporarilyUnavailable(requestId);
     }
+    // The invitation is fine, but its account needs a passkey or the authenticator app: the
+    // page shows the readable answer rather than a denial of the invitation.
+    if (error instanceof ExomemHostedError && error.code === "SIGN_IN_UNAVAILABLE") {
+      return NextResponse.json(
+        { error: "sign_in_unavailable", error_description: error.message },
+        { status: error.status, headers: oauthNoStoreHeaders() }
+      );
+    }
     return accessDenied();
   }
 }

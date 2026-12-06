@@ -89,6 +89,17 @@ export const exomemErrors = {
       status: 401,
       message: "the access link is invalid or unavailable",
     }),
+  /**
+   * An account with a passkey or an authenticator app, or pending enrolment after a recovery,
+   * asked for an owner session or an email change with the emailed code alone. Only someone who
+   * proved the mailbox (a right code or an invitation link) sees it. Pages show the message as is.
+   */
+  signInUnavailable: () =>
+    new ExomemHostedError({
+      code: "SIGN_IN_UNAVAILABLE",
+      status: 403,
+      message: "Sign-in for this account is unavailable for now.",
+    }),
   sessionInvalid: () =>
     new ExomemHostedError({
       code: "EXOMEM_SESSION_INVALID",
