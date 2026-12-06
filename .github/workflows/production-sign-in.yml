@@ -1,0 +1,60 @@
+name: production sign-in
+
+# Signs the test address in at the live site once a day, reading its codes from the test inbox
+# (infra/test-inbox-worker): the right code reaches Home, a wrong or used code is refused, and an
+# old sign-in link shows that links no longer work. A failure opens one issue, or comments on the
+# open one; it pages nobody.
+
+on:
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-sign-in
+  cancel-in-progress: false
+
+jobs:
+  proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      # Bounded as in test.yml: a stalled apt archive falls back to the browser alone.
+      - run: timeout 300 npx playwright install --with-deps chromium || npx playwright install chromium
+      - name: Sign in at the live site
+        env:
+          TEST_INBOX_TOKEN: ${{ secrets.TEST_INBOX_TOKEN }}
+        run: npx playwright test -c e2e/production-sign-in/playwright.config.ts
+
+  report:
+    needs: proof
+    if: failure()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Open or update the failure issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="Production sign-in proof is failing"
+          number=$(gh issue list --state open --search "in:title \"$title\"" --json number,title \
+            --jq "map(select(.title == \"$title\")) | .[0].number // empty")
+          body="The production sign-in proof failed: $RUN_URL"
+          if [ -n "$number" ]; then
+            gh issue comment "$number" --body "$body"
+          else
+            gh issue create --title "$title" --body "$body"
+          fi

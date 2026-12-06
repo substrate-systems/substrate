@@ -1,0 +1,82 @@
+import { expect, test, type BrowserContext, type Cookie, type Page } from "@playwright/test";
+import { codeCopy, failureCopy, sentCopy, startCopy } from "../../src/app/exomem/_journey/copy";
+import { inboxSettings, waitForMessage } from "./inbox";
+
+// Sign-in at the live site, as a person does it: ask for a code, read it from the email, type it.
+// One run sends one email and spends two refused tries, far inside the address's limits.
+
+test("an old sign-in link shows that links no longer work", async ({ page }) => {
+  // Sign-in emails sent before the move to codes carried a token in the link's fragment.
+  await page.goto("/sign-in/#an-old-sign-in-link-token");
+  await expect(page.getByText(failureCopy.linkRetired)).toBeVisible();
+  await expect(page.getByLabel(startCopy.emailLabel)).toBeVisible();
+  await expect(page).not.toHaveURL(/#/);
+});
+
+test.describe.serial("sign-in with an emailed code", () => {
+  let context: BrowserContext;
+  let page: Page;
+  let code: string;
+  /** The browser's cookies just before the right code was typed: the window that asked. */
+  let askingWindow: Cookie[];
+
+  test.beforeAll(async ({ browser }) => {
+    const { address } = inboxSettings();
+    context = await browser.newContext();
+    page = await context.newPage();
+    // A second of slack for the clocks of the inbox and this runner.
+    const since = new Date(Date.now() - 1_000);
+    await page.goto("/sign-in/");
+    await page.getByLabel(startCopy.emailLabel).fill(address);
+    await page.getByRole("button", { name: startCopy.web.primary }).click();
+    await expect(
+      page.getByRole("heading", { name: sentCopy.title }),
+      "The start form sent nothing: the bot check may be asking this browser for a click."
+    ).toBeVisible({ timeout: 30_000 });
+    const message = await waitForMessage(since);
+    // Every email that carries a code leads its subject with the six digits
+    // (signInCodeSubject in src/lib/email-templates/exomem-access.ts); this checks that shape.
+    const first = message.subject.split(" ")[0];
+    if (!/^\d{6}$/.test(first)) {
+      throw new Error(
+        `The test address got an email without a code ("${message.subject}"): ` +
+          "it owns no Evermatter account, so it cannot sign in."
+      );
+    }
+    code = first;
+  });
+
+  test.afterAll(async () => {
+    await context?.close();
+  });
+
+  test("a wrong code is refused", async () => {
+    const wrong = String((Number(code) + 1) % 1_000_000).padStart(6, "0");
+    await page.getByLabel(codeCopy.label).fill(wrong);
+    await expect(page.getByLabel(codeCopy.label)).toHaveAccessibleDescription(codeCopy.wrong);
+  });
+
+  test("the right code signs in and reaches Home", async () => {
+    askingWindow = await context.cookies();
+    await page.getByLabel(codeCopy.label).fill(code);
+    await expect(page).toHaveURL(/\/home$/, { timeout: 30_000 });
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  });
+
+  test("a code that signed in once is refused", async ({ browser, baseURL }) => {
+    // The same window, back as it was before the code was typed: same challenge, no session.
+    const replay = await browser.newContext();
+    try {
+      await replay.addCookies(askingWindow);
+      // The route takes only a same-origin JSON request, as the page's own form sends it.
+      const response = await replay.request.post(
+        new URL("/api/exomem/access/magic-link/code", baseURL).toString(),
+        { data: { code }, headers: { origin: new URL(baseURL!).origin } }
+      );
+      expect(response.status()).toBe(401);
+      expect(await response.json()).toMatchObject({ status: "code_refused" });
+    } finally {
+      await replay.close();
+    }
+  });
+});

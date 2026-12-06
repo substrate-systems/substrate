@@ -1,0 +1,18 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "evermatter-test-inbox",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-27",
+  // The read routes live on workers.dev only; no route or DNS record on the product domain.
+  "workers_dev": true,
+  "preview_urls": false,
+  // Off on purpose: request logs could carry the Authorization header, and message bodies
+  // must never reach a log.
+  "observability": { "enabled": false },
+  "kv_namespaces": [{ "binding": "INBOX", "id": "52a96396dc0541158ca4f3f303a97a2c" }],
+  // Wrangler creates one Email Routing rule per entry, routing that address to this Worker.
+  // TEST_ADDRESSES repeats the list so the Worker still refuses other mail if a wider rule
+  // (a catch-all) ever points here; change both together.
+  "addresses": ["signin-test@evermatter.ai"],
+  "vars": { "TEST_ADDRESSES": "signin-test@evermatter.ai" },
+}
