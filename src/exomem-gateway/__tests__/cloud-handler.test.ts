@@ -1633,6 +1633,193 @@ describe("Cloud artifact fetch authority", () => {
   });
 });
 
+describe("Cloud acquire grant", () => {
+  beforeEach(() => resetCloudGatewayConcurrencyForTests());
+  const { privateKey, publicKey } = generateKeyPairSync("ed25519");
+  const SELECTED = {
+    ...TEST_CONFIG,
+    artifactSigningKey: privateKey,
+    artifactCells: new Set([TEST_CELL_ID]),
+  };
+
+  /** Sends one tools/call through the gateway; returns the grant header the cell receives. */
+  async function forwardedGrant(
+    name: string,
+    args: Record<string, unknown>,
+    config: ExomemCloudConfig = SELECTED
+  ): Promise<string | null> {
+    let grant: string | null = null;
+    const response = await handleCloudMcpRequest(
+      postRequest({
+        bearer: CLIENT_BEARER,
+        body: JSON.stringify({ method: "tools/call", params: { name, arguments: args } }),
+      }),
+      baseDeps({
+        config,
+        fetchCell: async (_url, init) => {
+          grant = new Headers(init!.headers).get("x-exomem-artifact-grant");
+          return new Response("ok");
+        },
+      })
+    );
+    assert.equal(await response.text(), "ok");
+    return grant;
+  }
+
+  function claimsOf(grant: string): Record<string, unknown> {
+    const [header, payload, signature] = grant.split(".");
+    assert.equal(
+      verify(
+        null,
+        Buffer.from(`${header}.${payload}`),
+        publicKey,
+        Buffer.from(signature!, "base64url")
+      ),
+      true,
+      "the gateway key signs the grant"
+    );
+    return JSON.parse(Buffer.from(payload!, "base64url").toString());
+  }
+
+  // Spaces and a fragment: the grant carries the exact string, never a parsed or trimmed URL.
+  const LINK = "https://Example.test/a b?x=1#frag";
+
+  it("signs an acquire grant with exactly the spec's claims for a link alone", async () => {
+    const grant = await forwardedGrant("save_source", {
+      title: "A page",
+      url: LINK,
+      source_kind: "article",
+      tags: ["reading"],
+      sensitivity: "private",
+    });
+    assert.ok(grant, "the cell needs the grant to fetch the link");
+    const { jti, issued_ms, exp, ...rest } = claimsOf(grant);
+    assert.deepEqual(rest, {
+      v: 1,
+      aud: "exomem-artifact-broker",
+      sub: TEST_CELL_ID,
+      op: "acquire",
+      // Computed here from the UTF-8 bytes, not by the gateway's own code path.
+      url_sha256: createHash("sha256").update(Buffer.from(LINK, "utf8")).digest("hex"),
+      max_bytes: 200 * 1024 * 1024,
+    });
+    assert.match(String(jti), /^[0-9a-f-]{36}$/);
+    assert.equal(typeof issued_ms, "number");
+    assert.equal(typeof exp, "number");
+  });
+
+  it("closes the grant window 15 minutes after it opens", async () => {
+    const grant = await forwardedGrant("save_source", { title: "A page", url: LINK });
+    const { issued_ms, exp } = claimsOf(grant!) as { issued_ms: number; exp: number };
+    // exp is in whole seconds, as in every grant; flooring may cost under a second.
+    const window = exp * 1000 - issued_ms;
+    assert.ok(window > 899_000 && window <= 900_000, String(window));
+  });
+
+  it("signs a fresh single-use jti for each call", async () => {
+    const first = claimsOf((await forwardedGrant("save_source", { title: "A", url: LINK }))!);
+    const second = claimsOf((await forwardedGrant("save_source", { title: "A", url: LINK }))!);
+    assert.notEqual(first.jti, second.jti);
+  });
+
+  it("signs for a link when content, files and options are empty or null", async () => {
+    for (const empty of [
+      { content: "" },
+      { content: "  \n\u0085 " },
+      { content: null, files: null, options: null },
+      { files: [] },
+      { options: {} },
+    ]) {
+      const grant = await forwardedGrant("save_source", { title: "A", url: LINK, ...empty });
+      assert.equal(claimsOf(grant!).op, "acquire", JSON.stringify(empty));
+    }
+  });
+
+  it("signs no acquire grant when the call carries content", async () => {
+    const grant = await forwardedGrant("save_source", {
+      title: "A",
+      url: LINK,
+      content: "the page text, saved by the caller",
+    });
+    assert.equal(grant, null);
+  });
+
+  it("signs no acquire grant when the call carries non-empty options", async () => {
+    const grant = await forwardedGrant("save_source", {
+      title: "A",
+      url: LINK,
+      options: { capture: "link" },
+    });
+    assert.equal(grant, null);
+  });
+
+  it("keeps today's file grant when the call carries files", async () => {
+    const file = { file_id: "synthetic-file", download_url: "https://files.example.test/proof" };
+    const grant = await forwardedGrant("save_source", { title: "A", url: LINK, files: [file] });
+    const claims = claimsOf(grant!);
+    assert.equal(claims.op, "save_source");
+    assert.equal(claims.max_files, 8);
+    assert.equal(claims.max_bytes, 100 * 1024 * 1024);
+    assert.equal((claims.handles as string[]).length, 1);
+    assert.equal("url" in claims, false);
+    assert.ok((claims.exp as number) * 1000 - (claims.issued_ms as number) <= 60000);
+  });
+
+  it("signs no acquire grant for a url that is not a string or is empty", async () => {
+    for (const url of [42, ["https://example.test"], {}, ""]) {
+      const grant = await forwardedGrant("save_source", { title: "A", url });
+      assert.equal(grant, null, JSON.stringify(url));
+    }
+  });
+
+  it("signs a url of 8192 characters and no url of 8193", async () => {
+    const urlOf = (chars: number) => `https://example.test/${"a".repeat(chars - 21)}`;
+    const atBound = await forwardedGrant("save_source", { title: "A", url: urlOf(8192) });
+    assert.equal(
+      claimsOf(atBound!).url_sha256,
+      createHash("sha256").update(urlOf(8192), "utf8").digest("hex")
+    );
+    assert.equal(await forwardedGrant("save_source", { title: "A", url: urlOf(8193) }), null);
+  });
+
+  it("keeps the grant size fixed for a short, a CJK and an emoji url", async () => {
+    const urls = [
+      "https://example.test/a",
+      `https://example.test/${"\u65e5\u672c\u8a9e".repeat(2000)}`,
+      `https://example.test/${"\u{1f600}".repeat(4000)}`,
+    ];
+    const sizes = new Set<number>();
+    for (const url of urls) {
+      const grant = await forwardedGrant("save_source", { title: "A", url });
+      const claims = claimsOf(grant!);
+      assert.equal(
+        claims.url_sha256,
+        createHash("sha256").update(Buffer.from(url, "utf8")).digest("hex")
+      );
+      assert.equal("url" in claims, false, "the grant never carries the url itself");
+      sizes.add(grant!.length);
+    }
+    // jti, issued_ms and exp have fixed widths, so one size means the url left no trace in it.
+    assert.equal(sizes.size, 1, [...sizes].join(","));
+  });
+
+  it("signs no acquire grant for another tool or for no url", async () => {
+    assert.equal(await forwardedGrant("save_evidence", { scope: "s", url: LINK }), null);
+    assert.equal(await forwardedGrant("ask_memory", { url: LINK }), null);
+    assert.equal(await forwardedGrant("save_source", { title: "A" }), null);
+    assert.equal(await forwardedGrant("save_source", { title: "A", url: null }), null);
+  });
+
+  it("signs nothing for a cell that artifact transport does not select", async () => {
+    const grant = await forwardedGrant(
+      "save_source",
+      { title: "A", url: LINK },
+      { ...SELECTED, artifactCells: new Set() }
+    );
+    assert.equal(grant, null);
+  });
+});
+
 describe("Exomem Cloud protected-resource metadata", () => {
   it("names the Cloud resource and an authorization server, not the hosted one", () => {
     const previous = process.env.EXOMEM_PUBLIC_BASE_URL;

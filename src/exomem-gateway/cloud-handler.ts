@@ -701,9 +701,9 @@ async function proxyToCell(
     request.method === "DELETE" ? undefined : read ? read.body : request.body;
   // contain-cloud-controller-compromise D1: with the signing key set, every cell learns which
   // login sent this request. Only a cell selected for uploads also gets the route capsule that
-  // its upload handoff carries (bridge-cloud-agent-uploads). The proofs and the artifact grant
-  // live 60 s, so they are signed before each connect attempt: a hold can outlast them, and a
-  // retry with expired proofs reads as bearer-only.
+  // its upload handoff carries (bridge-cloud-agent-uploads). The proofs and a file grant live
+  // 60 s (an acquire grant 15 min), so they are signed before each connect attempt: a hold can
+  // outlast them, and a retry with expired proofs reads as bearer-only.
   const signProofs = async () => {
     const key = config.artifactSigningKey;
     if (!key) return;
