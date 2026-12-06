@@ -50,6 +50,8 @@ import { ensureExomemPostgresTestExtensions } from "./postgres-test-extensions";
 // real PostgreSQL, through the library calls that the routes make, with a software authenticator
 // standing in for the browser's WebAuthn and an app's TOTP codes computed from the enrolled secret.
 process.env.EXOMEM_CONTROL_PLANE_KEY = Buffer.alloc(32, 9).toString("base64url");
+// The keys side's own checkTotp reads its ring from the environment.
+process.env.EXOMEM_TOTP_SEED_KEYS = `k1:${Buffer.alloc(32, 5).toString("base64url")}`;
 
 const DATABASE_URL = process.env.EXOMEM_TEST_DATABASE_URL;
 const USER = "55555555-5555-4555-8555-555555555555";
@@ -63,7 +65,7 @@ const SETTINGS_ON: SignInFactorSettings = {
   passkeysOffered: true,
 };
 const SETTINGS_OFF: SignInFactorSettings = { ...SETTINGS_ON, factorsOn: false };
-const RING = totpSeedKeyRing({ EXOMEM_TOTP_SEED_KEYS: `k1:${Buffer.alloc(32, 5).toString("base64url")}` });
+const RING = totpSeedKeyRing();
 
 function taggedSql(client: Pool | PoolClient): ExomemSql {
   return async (strings, ...values) => {
@@ -467,16 +469,17 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
       assert.equal(completed.kind, "session");
 
       await renamePasskey(fresh, passkeyId, "Work laptop");
-      await removePasskey(fresh, passkeyId, SETTINGS_ON);
-      const row = await pool.query("SELECT name, revoked_at IS NOT NULL AS revoked, revoked_cause FROM exomem_passkeys WHERE id = $1", [passkeyId]);
-      assert.deepEqual(row.rows[0], { name: "Work laptop", revoked: true, revoked_cause: "owner" });
-      // A removed passkey gets its own code, so the page can tell the browser's provider to forget it.
+      // A removed passkey gets its own code, so the page can tell the browser's provider to forget
+      // it. The options come while the passkey is still active, as the page's own would have.
       const removedPending = await openPending();
       const { pendingId: removedPendingId } = await findPendingSignIn(removedPending);
       passkey.counter = 3;
       const removed = passkey.assert(
         await passkeyAuthenticationOptions({ purpose: "second_step", pendingId: removedPendingId, tenantId: TENANT }, SETTINGS_ON)
       );
+      await removePasskey(fresh, passkeyId, SETTINGS_ON);
+      const row = await pool.query("SELECT name, revoked_at IS NOT NULL AS revoked, revoked_cause FROM exomem_passkeys WHERE id = $1", [passkeyId]);
+      assert.deepEqual(row.rows[0], { name: "Work laptop", revoked: true, revoked_cause: "owner" });
       await assert.rejects(completeSecondStepWithPasskey(removedPending, removed, SETTINGS_ON, async () => null), { code: "PASSKEY_UNKNOWN" });
     });
 
@@ -862,7 +865,8 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
 
     it("refuses an assistant grant that races a recovery, in either order, and leaves none alive after the new factor", async () => {
       const { recovery } = await accountWithFactorAndGrant();
-      const resource = "https://example.test/mcp";
+      // The racing grant needs its own identity: the helper's grant at /mcp is still active.
+      const resource = "https://example.test/mcp-assistant";
       await pool.query("INSERT INTO exomem_cloud_cells (cell_id, tenant_id, desired_state) VALUES ('flowscellbbbbbbb', $1, 'running')", [TENANT]);
       const clientId = (await pool.query<{ id: string }>("SELECT id FROM exomem_oauth_clients WHERE client_id = 'exomem-cloud-cli'")).rows[0]!.id;
       const insertGrant = (db: Pool | PoolClient) =>
@@ -896,6 +900,8 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
         await holding.query("COMMIT");
         assert.equal(await racing, "23514 exomem_oauth_grants_not_pending_enrolment");
       } finally {
+        // A client released with an open transaction aborts whatever the pool hands it to next.
+        await holding.query("ROLLBACK").catch(() => undefined);
         holding.release();
         waiting.release();
       }
@@ -930,6 +936,7 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
         await granting.query("COMMIT");
         recovered = await recovering;
       } finally {
+        await granting.query("ROLLBACK").catch(() => undefined);
         granting.release();
       }
       assert.ok(recovered, "the recovery completes after the grant commits");

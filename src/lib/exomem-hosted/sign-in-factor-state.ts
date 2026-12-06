@@ -372,16 +372,25 @@ export async function afterFactorAdded(
 
 /**
  * Takes one unit of the owner session's budget of 10 before a compare, in its own statement, so
- * parallel tries never compare more than the budget allows. A right answer gives it back.
+ * parallel tries never compare more than the budget allows. A right answer gives it back. A
+ * session that is gone or ended is invalid; one that spent its budget is spent.
  */
 export async function takeSessionCheckUnit(execute: ExomemSql, sessionId: string): Promise<void> {
   const { rows } = await execute`
     /* exomem:take-session-check-unit */
     UPDATE exomem_sessions SET factor_check_misses = factor_check_misses + 1
-    WHERE id = ${sessionId}::uuid AND factor_check_misses < ${SESSION_CHECK_BUDGET}
+    WHERE id = ${sessionId}::uuid AND revoked_at IS NULL AND expires_at > now()
+      AND factor_check_misses < ${SESSION_CHECK_BUDGET}
     RETURNING id
   `;
-  if (rows.length !== 1) throw exomemErrors.sessionChecksSpent();
+  if (rows.length === 1) return;
+  const { rows: live } = await execute`
+    /* exomem:session-check-unit-live */
+    SELECT id FROM exomem_sessions
+    WHERE id = ${sessionId}::uuid AND revoked_at IS NULL AND expires_at > now()
+  `;
+  if (live.length !== 1) throw exomemErrors.sessionInvalid();
+  throw exomemErrors.sessionChecksSpent();
 }
 
 export async function giveBackSessionCheckUnit(execute: ExomemSql, sessionId: string): Promise<void> {
