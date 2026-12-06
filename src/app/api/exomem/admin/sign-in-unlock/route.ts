@@ -15,8 +15,9 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 /**
- * POST `{ email, networkAddress? }`: clears the sign-in code failure budgets that wrong codes
- * spent for one email address, and for one network address when it is given. Operator only.
+ * POST `{ email, networkAddress? }`: clears the start and failure budgets that can hold one
+ * email address's sign-in shut, and one network address's when it is given, and answers which
+ * budgets were spent (`spent`). Operator only.
  */
 export async function POST(request: NextRequest): Promise<NextResponse> {
   const requestId = newRequestId();

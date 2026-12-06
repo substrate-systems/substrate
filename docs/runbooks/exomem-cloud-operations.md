@@ -1172,8 +1172,9 @@ determined automated stranger, who solves the bot check, drops the receipt
 cookie and rotates full IPv6 addresses, can spend them again right after it.
 Against such a stranger, a browser without a valid device cookie may never get
 a working code, and no operator action guarantees one. The person's way in is
-a browser that still holds a valid device cookie for the account. This
-residual is not new: link sign-in draws the same per-address start budget.
+a browser that still holds a valid device cookie for the account. Link
+sign-in shared the address's start budget, but holding new browsers out is now
+cheaper, because a link bypassed the account's failure budget.
 
 #### Before you deploy migration 0111
 
