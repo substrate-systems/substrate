@@ -6,6 +6,8 @@ import { setOperationalEventSinkForTests } from "@/lib/exomem-hosted/observabili
 import { pkceS256 } from "@/lib/exomem-hosted/oauth";
 import { readOAuthForm } from "@/lib/exomem-hosted/oauth-http";
 import { digestSecret } from "@/lib/exomem-hosted/security";
+import { storedScope } from "@/lib/exomem/oauth-scopes";
+import { __setExomemSqlForTests } from "@/lib/exomem-hosted/db";
 
 const BASE_URL = "https://hosted.example.test";
 const RESOURCE = "https://cloud.example.test/mcp/v1";
@@ -192,8 +194,8 @@ before(() => {
       // omitted scope receives both; a subset is refused.
       resolveCloudAuthorizationScope: (requestedScope: string): string | null => {
         const requested = requestedScope.trim();
-        if (!requested) return "exomem.read exomem.write";
-        const scopes = new Set(requested.split(" ").filter(Boolean));
+        if (!requested) return "evermatter.read evermatter.write";
+        const scopes = new Set(requested.split(" ").filter(Boolean).map(storedScope));
         if (!scopes.has("exomem.read") || !scopes.has("exomem.write")) return null;
         return requested;
       },
@@ -430,7 +432,7 @@ function authorizeRequest(state = "client-state", overrides: Record<string, stri
     client_id: CLIENT_ID,
     redirect_uri: REDIRECT_URI,
     resource: RESOURCE,
-    scope: "exomem.read exomem.write offline_access",
+    scope: "evermatter.read evermatter.write offline_access",
     state,
     code_challenge: pkceS256(VERIFIER),
     code_challenge_method: "S256",
@@ -1100,7 +1102,7 @@ describe("Exomem OAuth routes", () => {
         client_id: CLOUD_CLIENT_ID,
         redirect_uri: CLOUD_REDIRECT_URI,
         resource: RESOURCE,
-        scope: "exomem.read",
+        scope: "evermatter.read",
       })
     );
     assert.equal(subset.status, 303);
@@ -1108,7 +1110,11 @@ describe("Exomem OAuth routes", () => {
     assert.equal(subsetLocation.origin + subsetLocation.pathname, CLOUD_REDIRECT_URI);
     assert.equal(subsetLocation.searchParams.get("error"), "invalid_scope");
     assert.equal(subsetLocation.searchParams.get("state"), "cloud-subset-state");
-    assert.ok(subsetLocation.searchParams.get("error_description"));
+    // The legacy path keeps the legacy scope names; the Evermatter path's case is below.
+    assert.equal(
+      subsetLocation.searchParams.get("error_description"),
+      "Evermatter Cloud needs both exomem.read and exomem.write"
+    );
     assert.equal(subset.headers.get("set-cookie"), null);
 
     const query = new URLSearchParams({
@@ -2100,5 +2106,173 @@ describe("Exomem OAuth routes", () => {
       (error: unknown) =>
         error instanceof Error && "code" in error && error.code === "INVALID_REQUEST"
     );
+  });
+});
+
+// Discovery names the Evermatter path, and a connection made before keeps the legacy path it
+// discovered. Both serve one store, so a connection may move between them mid-life.
+describe("Evermatter OAuth path", () => {
+  const onNewPath = (request: Request, init: RequestInit = {}) =>
+    new Request(request.url.replace("/api/exomem/oauth/", "/api/evermatter/oauth/"), {
+      method: request.method,
+      headers: request.headers,
+      body: request.body,
+      duplex: "half",
+      ...init,
+    } as RequestInit);
+  const tokenForm = (path: string, body: Record<string, string>) =>
+    new Request(`${BASE_URL}${path}`, {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams(body),
+    });
+
+  it("authorizes and completes consent under the Evermatter path", async () => {
+    const { GET } = await import("../../../evermatter/oauth/authorize/route");
+    const { POST } = await import("../../../evermatter/oauth/authorize/complete/route");
+    const started = await GET(onNewPath(authorizeRequest("new-path-state")));
+    assert.equal(started.status, 303);
+    const complete = await POST(
+      onNewPath(
+        completionRequest({
+          transaction: cookie(started, "exomem_oauth_tx"),
+          nonce: cookie(started, "exomem_oauth_form_nonce"),
+          confirmation: confirmation(started),
+        })
+      )
+    );
+    assert.equal(complete.status, 303);
+    const redirect = new URL(complete.headers.get("location")!);
+    assert.equal(redirect.origin + redirect.pathname, REDIRECT_URI);
+    assert.equal(redirect.searchParams.get("state"), "new-path-state");
+    assert.ok(redirect.searchParams.get("code"));
+  });
+
+  // Existing connections keep requesting the legacy names. Both spellings must
+  // reach consent and store the same grant scopes, or a reconnect re-consents
+  // under a different grant.
+  it("names the Evermatter scopes when it refuses a subset on the Evermatter path", async () => {
+    const { GET } = await import("../../../evermatter/oauth/authorize/route");
+    const refused = await GET(
+      onNewPath(
+        authorizeRequest("new-path-subset-state", {
+          client_id: CLOUD_CLIENT_ID,
+          redirect_uri: CLOUD_REDIRECT_URI,
+          resource: RESOURCE,
+          scope: "evermatter.read",
+        })
+      )
+    );
+    const location = new URL(refused.headers.get("location")!);
+    assert.equal(location.searchParams.get("error"), "invalid_scope");
+    assert.equal(
+      location.searchParams.get("error_description"),
+      "Evermatter Cloud needs both evermatter.read and evermatter.write"
+    );
+  });
+
+  it("stores the same scopes for the Evermatter and the legacy scope names", async () => {
+    const { GET } = await import("../../../evermatter/oauth/authorize/route");
+    for (const scope of [
+      "evermatter.read evermatter.write offline_access",
+      "exomem.read exomem.write offline_access",
+    ]) {
+      const started = await GET(onNewPath(authorizeRequest(`scope-${scope}`, { scope })));
+      assert.equal(started.status, 303, scope);
+      const stored = continuations.get(digestKey(digestSecret(cookie(started, "exomem_oauth_tx"))));
+      assert.ok(stored, scope);
+      assert.deepEqual(
+        new Set(stored.scopes),
+        new Set(["exomem.read", "exomem.write", "offline_access"]),
+        scope
+      );
+    }
+  });
+
+  it("sends an authorize request on another host to the base origin on the same path", async () => {
+    const { GET } = await import("../../../evermatter/oauth/authorize/route");
+    const original = new URL(onNewPath(authorizeRequest()).url);
+    const response = await GET(
+      new Request(original, {
+        headers: { "x-forwarded-for": "203.0.113.10", host: "old-host.example.test" },
+      })
+    );
+    assert.equal(response.status, 307);
+    assert.equal(
+      response.headers.get("location"),
+      `${BASE_URL}/api/evermatter/oauth/authorize${original.search}`
+    );
+  });
+
+  // The legacy path answers in its own scope spelling, so a connection that holds it sees no
+  // change. Each legacy success is recorded: that record is the evidence that retires the legacy
+  // path, so a legacy call that goes unrecorded could retire it under a live connection.
+  it("issues on one path, refreshes on the other and revokes the family on either", async (t) => {
+    const newToken = (await import("../../../evermatter/oauth/token/route")).POST;
+    const legacyToken = (await import("../token/route")).POST;
+    const newRevoke = (await import("../../../evermatter/oauth/revoke/route")).POST;
+    const legacyUse: unknown[][] = [];
+    __setExomemSqlForTests(async (strings, ...values) => {
+      if (strings.join("").includes("record-legacy-token-use")) legacyUse.push(values);
+      return { rows: [] };
+    });
+    t.after(() => __setExomemSqlForTests(null));
+    const code = Buffer.alloc(32, 0x5a).toString("base64url");
+    seedCode(code);
+    const issued = await newToken(
+      tokenForm("/api/evermatter/oauth/token", {
+        grant_type: "authorization_code",
+        code,
+        client_id: CLIENT_ID,
+        redirect_uri: REDIRECT_URI,
+        code_verifier: VERIFIER,
+        resource: RESOURCE,
+      })
+    );
+    assert.equal(issued.status, 200);
+    const first = (await issued.json()) as { refresh_token: string; scope: string };
+    assert.equal(first.scope, "evermatter.read");
+    assert.equal(legacyUse.length, 0);
+
+    // A legacy connection refreshes on the legacy path; its family is the same either way.
+    const refreshed = await legacyToken(
+      tokenForm("/api/exomem/oauth/token", {
+        grant_type: "refresh_token",
+        refresh_token: first.refresh_token,
+        client_id: CLIENT_ID,
+        resource: RESOURCE,
+      })
+    );
+    assert.equal(refreshed.status, 200);
+    const second = (await refreshed.json()) as { refresh_token: string; scope: string };
+    assert.equal(second.scope, "exomem.read");
+    assert.equal(legacyUse.length, 1);
+    const familyId = refreshCredentials.get(tokenKey(second.refresh_token))?.familyId;
+    assert.ok(familyId);
+
+    const revoked = await newRevoke(
+      tokenForm("/api/evermatter/oauth/revoke", {
+        client_id: CLIENT_ID,
+        token: second.refresh_token,
+      })
+    );
+    assert.equal(revoked.status, 200);
+    assert.equal(families.get(familyId)?.revoked, true);
+    assert.equal(legacyUse.length, 1);
+  });
+
+  it("exports only supported Next.js fields from each Evermatter route", async () => {
+    const routes = {
+      authorize: await import("../../../evermatter/oauth/authorize/route"),
+      complete: await import("../../../evermatter/oauth/authorize/complete/route"),
+      decline: await import("../../../evermatter/oauth/authorize/decline/route"),
+      register: await import("../../../evermatter/oauth/register/route"),
+      revoke: await import("../../../evermatter/oauth/revoke/route"),
+      token: await import("../../../evermatter/oauth/token/route"),
+    };
+    for (const [name, route] of Object.entries(routes)) {
+      const method = name === "authorize" ? "GET" : "POST";
+      assert.deepEqual(Object.keys(route).sort(), [method, "dynamic", "runtime"], name);
+    }
   });
 });

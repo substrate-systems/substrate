@@ -91,12 +91,23 @@ buckets older than the longest window plus one hour, in bounded batches.
 ## OAuth and client admission
 
 The authorization server metadata is at
-`/.well-known/oauth-authorization-server/api/exomem/oauth`. The endpoints are
-`/api/exomem/oauth/authorize`, `/token` and `/revoke`. Each token is bound to one
+`/.well-known/oauth-authorization-server/api/evermatter/oauth`. The endpoints are
+`/api/evermatter/oauth/authorize`, `/token`, `/register` and `/revoke`. The legacy
+path `/api/exomem/oauth` serves the same endpoints and its own metadata, for
+connections that discovered it. Both paths use one store, so a token or client
+registration from either path works on both. No Evermatter host advertises the
+legacy path. Each token is bound to one
 resource by exact equality, and the Cloud accepts a token for any resource in
 `EXOMEM_CLOUD_MCP_URLS` (`EXOMEM_CLOUD_MCP_URL` alone while that is unset). A grant always carries both
-`exomem.read` and `exomem.write`. Token issuance requires a non-deleted cell
-row for the tenant.
+the read and the write scope. Each issuer names them in its own spelling: the
+Evermatter path's metadata, token responses and `invalid_scope` message name
+`evermatter.read` and `evermatter.write`, and the legacy path's name
+`exomem.read` and `exomem.write`, as before. An MCP host's protected-resource
+metadata and bearer challenge use the spelling of the issuer it names. Both
+paths accept both spellings, and grants and tokens store the legacy names, so
+existing connections keep working without new consent. The consent page shows
+the Evermatter names. Token issuance requires a non-deleted cell row for the
+tenant.
 
 MCP bearer credentials belong only in the `Authorization` header. Never put
 them in a URL, cookie, tool argument, log or cell header.
@@ -113,9 +124,25 @@ The gateway's protected-resource metadata names, for each MCP host, the issuer
 of the app origin that the host sits under:
 `https://exomem.substratesystems.io/mcp` names
 `https://substratesystems.io/api/exomem/oauth`, and
-`https://mcp.evermatter.ai/mcp` names `https://evermatter.ai/api/exomem/oauth`.
+`https://mcp.evermatter.ai/mcp` names `https://evermatter.ai/api/evermatter/oauth`.
+The company host keeps the legacy path, because its connections hold that issuer.
 The web app's authorization-server metadata names the issuer of the app origin
-it serves on, and the base's issuer on any other host. A client discards
+it serves on, and the base's issuer on any other host. Each metadata path names
+its own path's issuer.
+
+The gateway names an issuer that only a web build with the Evermatter path
+serves. So deploy the web app before you roll a gateway image that names it.
+Every gateway image built after that change names the Evermatter issuer, so the
+next image that rolls, for any reason, carries the issuer change.
+
+The gateway roll that names the Evermatter issuer is the rollback trigger.
+Before it, no host names that issuer, so both rollbacks are free: roll the
+gateway back first, then the web app. After it, a web build without the
+Evermatter path is on the never-roll-back list below, because every connection
+made since the roll loses its endpoints and must sign in again. A gateway
+rollback after it stays allowed: it only re-advertises the legacy issuer, and
+every token stays valid on both paths, so only clients that key their
+registration by issuer and discover again are affected, as at the roll. A client discards
 metadata whose issuer differs from the one the gateway named. So
 `EVERMATTER_SITE_ORIGIN` must be equal on the web app and the gateway, where the
 platform chart sets it from `cloudGateway.siteOrigin`. The gateway's startup
@@ -138,11 +165,42 @@ Never roll back to any of these:
 - a Vercel deployment built before the web deploy that carries the per-host
   authorization-server metadata, the checkout URLs of either app origin and the
   start tokens of either app host.
+- once a gateway image that names the Evermatter issuer has rolled, a Vercel
+  build without the `/api/evermatter/oauth` path.
 
 The operator holds these bans; nothing enforces them, which is a known gap.
 Neither Vercel Instant Rollback nor `helm rollback` can lock out one revision,
 and the startup check stops only a new image from serving on a chart revision
 without the value.
+
+### Legacy OAuth path retirement
+
+The web app records, per app origin, the last time the legacy token endpoint
+issued tokens, in `exomem_oauth_legacy_token_use`. Only a successful code
+exchange or refresh counts: revoke answers anyone, and any visitor can drive
+authorize or register. The write runs after the response and moves
+`last_seen_at` at most once an hour. A connection must refresh within the idle
+window (`EXOMEM_OAUTH_REFRESH_IDLE_DAYS`), and a spent refresh token counts for
+the reuse interval (`EXOMEM_OAUTH_REFRESH_REUSE_SECONDS`). So when the legacy
+token endpoint issues nothing for the larger of the two, no live connection
+holds the legacy issuer.
+
+These steps apply the disuse rule. The operator may instead choose a dated
+cutover, which uses the same host check on a set date.
+
+1. Note the time of the gateway roll that names the Evermatter issuer.
+2. Take the larger of the largest idle window and the largest reuse interval configured since that roll.
+3. Read the record, read-only:
+   `SELECT app_origin, first_seen_at, last_seen_at FROM exomem_oauth_legacy_token_use ORDER BY app_origin;`
+4. If the `https://evermatter.ai` row's `last_seen_at` is older than that window, and the window has passed since the roll, gate the legacy path off on that origin.
+
+Gating off means a host check in the legacy handlers and the legacy metadata
+route that stops serving `/api/exomem/oauth` on `evermatter.ai`. Do not delete
+the route files under `src/app/api/exomem/oauth/`: the company origin serves
+them to the connections made on the company MCP host. The legacy path on `https://substratesystems.io`
+retires with the company MCP host (move-cloud-to-evermatter-hosts D2, not
+before 2027-11-23), not by this rule. The expected result: the legacy path
+stops on an origin only when no live connection still holds it there.
 
 ### Connected-app sessions
 
@@ -358,7 +416,7 @@ checks the family and grant, and a refresh token fails at its next use.
    authorizing again. No route lifts that block, so use it only when every app
    of that account must lose access for good. The response gives
    `revokedFamilies`.
-4. An app can revoke its own token through `/api/exomem/oauth/revoke` (RFC 7009),
+4. An app can revoke its own token through `/api/evermatter/oauth/revoke` (RFC 7009),
    with the form fields `token` and `client_id`. Substrate answers `200` for a
    well-formed request, whether or not the token existed.
 

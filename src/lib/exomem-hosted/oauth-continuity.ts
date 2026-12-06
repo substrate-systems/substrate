@@ -17,6 +17,7 @@ import {
   tokenDigest,
 } from "./security";
 import { redirectUriApproved } from "./oauth-client-admission";
+import { STORED_READ, STORED_WRITE, type StoredScope } from "../exomem/oauth-scopes";
 
 export const EXOMEM_OAUTH_CONTINUITY_COOKIE = "exomem_oauth_tx";
 export const EXOMEM_OAUTH_FORM_NONCE_COOKIE = "exomem_oauth_form_nonce";
@@ -349,8 +350,7 @@ export function mintContinuationCode(continuation: OAuthContinuation): {
     redirectUri: continuation.redirectUri,
     resource: continuation.resource,
     scopes: continuation.scopes.filter(
-      (scope): scope is "exomem.read" | "exomem.write" =>
-        scope === "exomem.read" || scope === "exomem.write"
+      (scope): scope is StoredScope => scope === STORED_READ || scope === STORED_WRITE
     ),
     offlineAccess: continuation.scopes.includes("offline_access"),
     codeChallenge: "",

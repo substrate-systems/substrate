@@ -26,6 +26,8 @@ import {
 } from "@/lib/exomem-hosted/rate-limit";
 import { redirectUriApproved } from "@/lib/exomem-hosted/oauth-client-admission";
 import { isPrivateUseSchemeRedirect } from "@/lib/exomem/oauth-redirect";
+import { scopeRequiredMessage } from "@/lib/exomem/oauth-scopes";
+import { oauthPathOf } from "@/lib/exomem-hosted/oauth-path-use";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -322,8 +324,8 @@ export async function GET(request: Request): Promise<NextResponse> {
     const resource = isAcceptedCloudResource(cloud, parameters.resource)
       ? parameters.resource
       : cloud.mcpUrl;
-    // D2: a Cloud-resource grant always carries both exomem.read and
-    // exomem.write. An omitted scope receives both; a request naming only a
+    // D2: a Cloud-resource grant always carries both the read and the
+    // write scope. An omitted scope receives both; a request naming only a
     // subset is refused with invalid_scope before validateAuthorizationRequest
     // runs, since that function's own rule accepts a subset.
     const scope = resolveCloudAuthorizationScope(parameters.scope ?? "");
@@ -333,7 +335,7 @@ export async function GET(request: Request): Promise<NextResponse> {
         callback.redirectUri,
         callback.state,
         "invalid_scope",
-        "Evermatter Cloud needs both exomem.read and exomem.write"
+        scopeRequiredMessage(oauthPathOf(request))
       );
     }
     const authorization = validateAuthorizationRequest({

@@ -51,7 +51,6 @@ import { deriveCloudCellBearer } from "../lib/exomem-hosted/cloud-cell-bearer";
 import { verifyDownloadTicket } from "../lib/exomem-hosted/cloud-download-ticket";
 import {
   CLOUD_CELL_ID_PATTERN,
-  cloudIssuerOrigin,
   cloudResourceForHost,
   loadExomemCloudConfig,
   type ExomemCloudConfig,
@@ -59,6 +58,7 @@ import {
 import { loggedOccurrence } from "../lib/exomem-hosted/logged-occurrence";
 import {
   APP_USE_WINDOW_SECONDS,
+  cloudResourceIssuer,
   findCloudOAuthAccessToken,
   findCloudOAuthLogin,
   recordCloudAppUse,
@@ -71,13 +71,13 @@ import {
   type ActiveCloudServiceCredential,
 } from "../lib/exomem-hosted/cloud-service-credentials";
 import { SERVICE_CREDENTIAL_PREFIX } from "../lib/exomem-hosted/service-credential-format";
-import { ADVERTISED_SCOPES, issuerUrl, parseBearerAuthorization } from "../lib/exomem-hosted/oauth";
+import { issuerUrl, parseBearerAuthorization } from "../lib/exomem-hosted/oauth";
+import { advertisedScopes } from "../lib/exomem/oauth-scopes";
 import {
   oauthClientDisplayName,
   type OAuthClientIdentity,
 } from "../lib/exomem-hosted/oauth-client-identity";
 import { exomemPublicBaseUrlFromEnv } from "../lib/exomem-hosted/public-origin";
-import { appOrigins } from "../lib/exomem/product-site";
 import { currentNoticeHeader, NOTICE_HEADER } from "../lib/exomem-hosted/service-notice-header";
 import { EXOMEM_RATE_LIMITS, takeExomemRateLimit } from "../lib/exomem-hosted/rate-limit";
 import { controlPlaneKeyFromEnv, digestSecret } from "../lib/exomem-hosted/security";
@@ -386,19 +386,17 @@ export function buildCloudProtectedResourceMetadata(
   host?: string | null
 ): Record<string, unknown> {
   const resource = cloudResourceForHost(config, host);
-  const base = exomemPublicBaseUrlFromEnv();
-  // Each MCP host names the issuer of the app origin it sits under; the startup check refuses a
-  // host that sits under none (validateGatewayEnvironment), so the base is a type-level fallback.
-  const issuerOrigin = cloudIssuerOrigin(resource, appOrigins(base)) ?? base;
+  // Each MCP host names the issuer of the app origin it sits under.
+  const issuer = cloudResourceIssuer(resource);
   return {
     resource,
-    authorization_servers: [issuerUrl(issuerOrigin)],
+    authorization_servers: [issuerUrl(issuer.origin, issuer.path)],
     bearer_methods_supported: ["header"],
     // Security review finding 2: the Cloud resource document must advertise
     // its scopes too, exactly like the hosted one already does — a client
     // that discovers the resource before the authorization server otherwise
-    // never learns it needs both exomem.read and exomem.write.
-    scopes_supported: [...ADVERTISED_SCOPES],
+    // never learns it needs both the read and the write scope.
+    scopes_supported: advertisedScopes(issuer.path),
   };
 }
 

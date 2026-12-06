@@ -26,6 +26,11 @@ const COMPANY_ORIGIN = "https://substratesystems.io";
 
 type Env = Record<string, string | undefined>;
 
+/** Whether `origin` is the product's legacy host, whose issuer retires with that host. */
+export function isCompanyOrigin(origin: string): boolean {
+  return origin === COMPANY_ORIGIN;
+}
+
 /** The product site's host for the theme rule on <html>, or null while the site is off. */
 export function productSiteHost(env: Env = process.env): string | null {
   const origin = productSiteOrigin(env);

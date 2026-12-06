@@ -5,6 +5,7 @@ import {
   buildAuthorizationServerMetadata,
   exchangeAuthorizationCode,
   isPkceVerifier,
+  LEGACY_OAUTH_PATH,
   mintAuthorizationCode,
   parseAuthorizeParameters,
   parseBearerAuthorization,
@@ -24,17 +25,39 @@ const client = {
 describe("Exomem Hosted OAuth protocol", () => {
   it("publishes canonical authorization-server metadata", () => {
     assert.deepEqual(buildAuthorizationServerMetadata(baseUrl), {
-      issuer: `${baseUrl}/api/exomem/oauth`,
-      authorization_endpoint: `${baseUrl}/api/exomem/oauth/authorize`,
-      token_endpoint: `${baseUrl}/api/exomem/oauth/token`,
-      revocation_endpoint: `${baseUrl}/api/exomem/oauth/revoke`,
+      issuer: `${baseUrl}/api/evermatter/oauth`,
+      authorization_endpoint: `${baseUrl}/api/evermatter/oauth/authorize`,
+      token_endpoint: `${baseUrl}/api/evermatter/oauth/token`,
+      revocation_endpoint: `${baseUrl}/api/evermatter/oauth/revoke`,
       response_types_supported: ["code"],
       grant_types_supported: ["authorization_code", "refresh_token"],
       code_challenge_methods_supported: ["S256"],
       client_id_metadata_document_supported: true,
       token_endpoint_auth_methods_supported: ["none"],
-      scopes_supported: ["exomem.read", "exomem.write", "offline_access"],
+      scopes_supported: ["evermatter.read", "evermatter.write", "offline_access"],
     });
+  });
+
+  // A connection that discovered the legacy issuer refetches this document. It must keep naming
+  // that issuer (RFC 8414 §3.3) and the endpoints the connection already uses.
+  // It also keeps the legacy scope names, so a connection that holds it sees no change.
+  it("keeps every endpoint of the legacy issuer's metadata under that issuer", () => {
+    const metadata = buildAuthorizationServerMetadata(baseUrl, {
+      registrationEnabled: true,
+      path: LEGACY_OAUTH_PATH,
+    });
+    const legacy = `${baseUrl}/api/exomem/oauth`;
+    assert.deepEqual(
+      [
+        metadata.issuer,
+        metadata.authorization_endpoint,
+        metadata.token_endpoint,
+        metadata.revocation_endpoint,
+        metadata.registration_endpoint,
+      ],
+      [legacy, `${legacy}/authorize`, `${legacy}/token`, `${legacy}/revoke`, `${legacy}/register`]
+    );
+    assert.deepEqual(metadata.scopes_supported, ["exomem.read", "exomem.write", "offline_access"]);
   });
 
   // Guards the derivation, not the constant: a grant is only refreshable when

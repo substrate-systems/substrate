@@ -278,6 +278,8 @@ test("a replaced app request cannot advance the original waiting tab", async ({
   await replacement.close();
 });
 
+// This case opens the legacy path with the legacy scope names, the way a connection made before
+// the Evermatter path does; the rest of the journey uses the Evermatter path.
 test("the emailed code finishes an app's sign-in in its own window", async ({ page }) => {
   const owner = await seedOwner("ready");
   const client = await seedClient({
@@ -285,7 +287,7 @@ test("the emailed code finishes an app's sign-in in its own window", async ({ pa
     redirectUri: "https://code-app.example.test/callback",
     platform: null,
   });
-  await page.goto(authorizeRequest(client).url);
+  await page.goto(authorizeRequest(client, { legacy: true }).url);
   await page.getByLabel(startCopy.emailLabel).fill(owner.email);
   await page.getByRole("button", { name: startCopy.app(client.name).primary }).click();
   await expect(
@@ -344,7 +346,7 @@ test("a self-registered assistant's code sign-in ends in a token that opens its 
   const owner = await seedOwner("ready");
   await openSelfRegistration();
   const redirectUri = "https://assistant.example.test/callback";
-  const registered = await page.request.post("/api/exomem/oauth/register", {
+  const registered = await page.request.post("/api/evermatter/oauth/register", {
     data: {
       client_name: "Journey Assistant",
       redirect_uris: [redirectUri],
@@ -380,7 +382,7 @@ test("a self-registered assistant's code sign-in ends in a token that opens its 
     extraHTTPHeaders: { "x-forwarded-for": "198.18.255.1" },
   });
   try {
-    const exchanged = await assistant.post("/api/exomem/oauth/token", {
+    const exchanged = await assistant.post("/api/evermatter/oauth/token", {
       form: {
         grant_type: "authorization_code",
         code: code!,
@@ -391,8 +393,13 @@ test("a self-registered assistant's code sign-in ends in a token that opens its 
       },
     });
     expect(exchanged.status()).toBe(200);
-    const token = (await exchanged.json()) as { access_token: string; token_type: string };
+    const token = (await exchanged.json()) as {
+      access_token: string;
+      token_type: string;
+      scope: string;
+    };
     expect(token.token_type.toLowerCase()).toBe("bearer");
+    expect(token.scope).toBe("evermatter.read evermatter.write");
 
     const opened = await assistant.get("/api/exomem/cloud/imports", {
       headers: { authorization: `Bearer ${token.access_token}` },
@@ -500,7 +507,7 @@ for (const reducedMotion of ["no-preference", "reduce"] as const)
 
     await page.goto(request.url);
     const completed = page.waitForResponse(
-      (response) => new URL(response.url()).pathname === "/api/exomem/oauth/authorize/complete"
+      (response) => new URL(response.url()).pathname === "/api/evermatter/oauth/authorize/complete"
     );
     await page.getByRole("button", { name: consentCopy.connect, exact: true }).click();
     expect((await completed).status()).toBe(200);
@@ -562,7 +569,7 @@ test("a lost answer to Connect is not reported as nothing changed", async ({ pag
     platform: null,
   });
   const served: number[] = [];
-  await page.route("**/api/exomem/oauth/authorize/complete", async (route) => {
+  await page.route("**/api/evermatter/oauth/authorize/complete", async (route) => {
     served.push((await route.fetch()).status());
     await route.abort("connectionreset");
   });
@@ -592,7 +599,7 @@ test("a 500 from Connect is not reported as nothing changed", async ({ page, con
     platform: null,
   });
   const served: number[] = [];
-  await page.route("**/api/exomem/oauth/authorize/complete", async (route) => {
+  await page.route("**/api/evermatter/oauth/authorize/complete", async (route) => {
     served.push((await route.fetch()).status());
     await route.fulfill({
       status: 500,
