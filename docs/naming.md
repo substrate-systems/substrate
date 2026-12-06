@@ -6,7 +6,7 @@ Public names and the internal identifiers that deliberately do not match them.
 
 | Thing                                                | Public name                | Never write                                |
 | ---------------------------------------------------- | -------------------------- | ------------------------------------------ |
-| The Windows setup and restore product                | **Endstate**               | — (unchanged; the product was not renamed) |
+| The machine setup and restore product                | **Endstate**               | — (unchanged; the product was not renamed) |
 | The managed encrypted backup service                 | **Endstate Cloud**         | "Hosted Backup"                            |
 | Voluntary one-time contributions to the project      | **Support Endstate**       | "Supporter License"                        |
 | Funding deeper migration support for one application | **Sponsor an integration** | —                                          |

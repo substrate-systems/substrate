@@ -60,7 +60,7 @@ const softwareJsonLd = {
     "@type": "SoftwareSourceCode",
     name: "Endstate provisioning engine",
     description:
-      "Open-source Go CLI that performs app detection, installation, and settings backup and restore on Windows via winget.",
+      "Open-source Go CLI that performs app detection, installation, and settings backup and restore on Windows, Linux and macOS.",
     codeRepository: "https://github.com/substrate-systems/endstate",
     programmingLanguage: "Go",
     license: "https://www.apache.org/licenses/LICENSE-2.0",

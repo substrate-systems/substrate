@@ -116,7 +116,7 @@ Honest limitations right now:
 - It's only as good as winget's catalog. Apps not on winget (or installed outside it) aren't
   captured for reinstall yet — I'm working on more sources.
 - Settings restore covers common app/system settings, not every app's full config.
-- Windows only. Not a disk-image / full-system backup — by design it's a clean rebuild, not a clone.
+- The desktop app is Windows only; the open-source engine also runs on Linux and macOS. Not a disk-image / full-system backup — by design it's a clean rebuild, not a clone.
 
 Engine: https://github.com/substrate-systems/endstate
 GUI: https://github.com/substrate-systems/endstate-gui
