@@ -182,8 +182,9 @@ authorize or register. The write runs after the response and moves
 `last_seen_at` at most once an hour. A connection must refresh within the idle
 window (`EXOMEM_OAUTH_REFRESH_IDLE_DAYS`), and a spent refresh token counts for
 the reuse interval (`EXOMEM_OAUTH_REFRESH_REUSE_SECONDS`). So when the legacy
-token endpoint issues nothing for the larger of the two, no live connection
-holds the legacy issuer.
+token endpoint issues nothing for the largest idle window or reuse interval in
+effect for any still-live legacy token, plus one hour for the record's hourly
+throttle, no live connection holds the legacy issuer.
 
 These steps apply the disuse rule. The operator may instead choose a dated
 cutover, which uses the same host check on a set date.
