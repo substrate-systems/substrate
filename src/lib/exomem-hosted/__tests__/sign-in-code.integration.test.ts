@@ -329,7 +329,7 @@ describe("sign-in code against real PostgreSQL", { skip: !DATABASE_URL }, () => 
     const start = EXOMEM_RATE_LIMITS.startEmail;
     while (await exomemRateLimitHasRoom(start, EMAIL)) await takeExomemRateLimit(start, EMAIL);
     assert.deepEqual(await unlockSignInCodes({ email: EMAIL, networkAddress: network }), {
-      cleared: 3,
+      spent: ["startEmail", "signInCodeFailureAccount", "signInCodeFailureNetwork"],
       account: true,
     });
     assert.equal(await exomemRateLimitHasRoom(start, EMAIL), true);
@@ -339,13 +339,31 @@ describe("sign-in code against real PostgreSQL", { skip: !DATABASE_URL }, () => 
     );
   });
 
+  // Catches an unlock answer that names a budget the person's own request only touched, which
+  // would hide that the refusal has another cause.
+  it("names no budget for a person's own single start request and miss", async () => {
+    const challenge = generateExternalToken();
+    const link = await sendLink({ digestByte: 0x1d, challenge });
+    const network = "198.51.100.80";
+    await takeExomemRateLimit(EXOMEM_RATE_LIMITS.startEmail, EMAIL);
+    const [typo] = wrongCodes(link.code, 1);
+    await redeem({ code: typo!, browserChallenge: challenge, network });
+    assert.deepEqual(await unlockSignInCodes({ email: EMAIL, networkAddress: network }), {
+      spent: [],
+      account: true,
+    });
+  });
+
   // Catches an unlock that names the address in another text form than the start route's key,
   // reports success and leaves the network's start budget spent.
   it("clears the start budget of a network address whatever its IPv6 spelling", async () => {
     const start = EXOMEM_RATE_LIMITS.startIp;
     const keyed = canonicalNetworkAddress("2001:db8::7");
     while (await exomemRateLimitHasRoom(start, keyed)) await takeExomemRateLimit(start, keyed);
-    await unlockSignInCodes({ email: EMAIL, networkAddress: "2001:DB8:0:0:0:0:0:7" });
+    assert.deepEqual(
+      (await unlockSignInCodes({ email: EMAIL, networkAddress: "2001:DB8:0:0:0:0:0:7" })).spent,
+      ["startIp"]
+    );
     assert.equal(await exomemRateLimitHasRoom(start, keyed), true);
   });
 
