@@ -1,0 +1,174 @@
+/**
+ * Decision 10's ceremony proofs: the keys side's signed replacement for the 15-minute factor
+ * check. Sign-in rebuilds the signed message from the call itself, so a proof made for another
+ * call, session, argument list or cell fails the signature.
+ */
+
+import canonicalize from "canonicalize";
+import type { ExomemSql } from "./db";
+import { verifyEd25519 } from "./ed25519-verify";
+import { exomemErrors } from "./errors";
+import { consumeChallengeDigest } from "./sign-in-challenge";
+import { digestSecret } from "./security";
+
+const PROOF_LABEL = "evermatter/signin/v1/ceremony-proof";
+const MAX_LIFETIME_SECONDS = 300;
+const MAX_FUTURE_SKEW_SECONDS = 60;
+
+export const CEREMONY_OPERATIONS = {
+  revokePasskey: "signin/v1/revokePasskey",
+  completeRekey: "signin/v1/completeRekey",
+  addCodeKey: "signin/v1/addCodeKey",
+  revokeCodeKey: "signin/v1/revokeCodeKey",
+  replaceCodeKeys: "signin/v1/replaceCodeKeys",
+} as const;
+
+export type CeremonyOperation = keyof typeof CEREMONY_OPERATIONS;
+
+export type CodeKeyKind = "recovery" | "contact";
+
+export type CodeKeyInput = { kind: CodeKeyKind; version: number; publicKey: string };
+
+export type CeremonyArguments = {
+  revokePasskey: { credentialId: string };
+  completeRekey: { keep: readonly string[]; codeKeys: readonly CodeKeyInput[] };
+  addCodeKey: CodeKeyInput;
+  revokeCodeKey: { codeKeyId: string };
+  replaceCodeKeys: { codeKeys: readonly CodeKeyInput[] };
+};
+
+export type CeremonyProof = { challenge: string; iat: number; exp: number; signature: string };
+
+function jcs(value: unknown): string {
+  const text = canonicalize(value);
+  if (text === undefined) throw exomemErrors.invalidRequest();
+  return text;
+}
+
+function codeKeyJson(key: CodeKeyInput) {
+  return { kind: key.kind, version: key.version, publicKey: key.publicKey.toLowerCase() };
+}
+
+function sortedCodeKeys(keys: readonly CodeKeyInput[]) {
+  return [...keys].sort((left, right) => left.version - right.version).map(codeKeyJson);
+}
+
+/**
+ * The argument object each operation hashes. `keep` sorts by UTF-16 code units, JavaScript's
+ * default sort and RFC 8785's member order; a locale-aware compare gives another hash.
+ */
+export function ceremonyArgumentJson<O extends CeremonyOperation>(op: O, args: CeremonyArguments[O]): unknown {
+  switch (op) {
+    case "revokePasskey":
+      return { credentialId: (args as CeremonyArguments["revokePasskey"]).credentialId };
+    case "completeRekey": {
+      const call = args as CeremonyArguments["completeRekey"];
+      return { keep: [...new Set(call.keep)].sort(), codeKeys: sortedCodeKeys(call.codeKeys) };
+    }
+    case "addCodeKey":
+      return codeKeyJson(args as CodeKeyInput);
+    case "revokeCodeKey":
+      return { codeKeyId: (args as CeremonyArguments["revokeCodeKey"]).codeKeyId.toLowerCase() };
+    case "replaceCodeKeys":
+      return { codeKeys: sortedCodeKeys((args as CeremonyArguments["replaceCodeKeys"]).codeKeys) };
+  }
+  throw exomemErrors.invalidRequest();
+}
+
+export function ceremonyArgumentHash<O extends CeremonyOperation>(op: O, args: CeremonyArguments[O]): string {
+  return digestSecret(jcs(ceremonyArgumentJson(op, args))).toString("hex");
+}
+
+export function ceremonyProofMessage(input: {
+  op: CeremonyOperation;
+  argumentHash: string;
+  cell: string;
+  sessionId: string;
+  challenge: string;
+  iat: number;
+  exp: number;
+}): Buffer {
+  const body = jcs({
+    v: 1,
+    op: CEREMONY_OPERATIONS[input.op],
+    cell: input.cell,
+    session: input.sessionId.toLowerCase(),
+    args: input.argumentHash,
+    challenge: input.challenge,
+    iat: input.iat,
+    exp: input.exp,
+  });
+  return Buffer.concat([Buffer.from(PROOF_LABEL, "ascii"), Buffer.from([0]), Buffer.from(body, "utf8")]);
+}
+
+/**
+ * What sign-in reads from the keys side. Sign-in keeps no copy of its own: the lock's state, each
+ * cell's ceremony public key and the re-key record that names a new cell are the keys side's
+ * records. No such records exist in this repository yet, so the default answers "lock off, no
+ * ceremony key, no re-key", and every call that needs a proof refuses.
+ */
+export type KeysSideRecords = {
+  lockOn(tx: ExomemSql, tenantId: string): Promise<boolean>;
+  ceremonyPublicKey(tx: ExomemSql, cellId: string): Promise<Uint8Array | null>;
+  rekeyNewCell(tx: ExomemSql, tenantId: string): Promise<string | null>;
+};
+
+export const NO_KEYS_SIDE_RECORDS: KeysSideRecords = {
+  lockOn: async () => false,
+  ceremonyPublicKey: async () => null,
+  rekeyNewCell: async () => null,
+};
+
+const CHALLENGE_SHAPE = /^[A-Za-z0-9_-]{43}$/;
+const SIGNATURE_SHAPE = /^[A-Za-z0-9_-]{86}$/;
+
+/**
+ * Steps 1-3 of decision 10 in the call's transaction: the times, the signature against that
+ * cell's ceremony key and no other, and the one-use record until `exp`.
+ */
+export async function verifyCeremonyProof<O extends CeremonyOperation>(
+  tx: ExomemSql,
+  input: {
+    op: O;
+    args: CeremonyArguments[O];
+    sessionId: string;
+    cell: string | null;
+    proof: CeremonyProof | null | undefined;
+    records: KeysSideRecords;
+    now?: Date;
+  }
+): Promise<void> {
+  const { proof, cell } = input;
+  if (!proof || !cell) throw exomemErrors.ceremonyProofRefused();
+  if (
+    !Number.isSafeInteger(proof.iat) ||
+    !Number.isSafeInteger(proof.exp) ||
+    !CHALLENGE_SHAPE.test(proof.challenge) ||
+    !SIGNATURE_SHAPE.test(proof.signature)
+  ) {
+    throw exomemErrors.ceremonyProofRefused();
+  }
+  const nowSeconds = Math.floor((input.now ?? new Date()).getTime() / 1000);
+  if (proof.exp <= nowSeconds || proof.iat > nowSeconds + MAX_FUTURE_SKEW_SECONDS || proof.exp > proof.iat + MAX_LIFETIME_SECONDS) {
+    throw exomemErrors.ceremonyProofRefused();
+  }
+  const publicKey = await input.records.ceremonyPublicKey(tx, cell);
+  if (!publicKey) throw exomemErrors.ceremonyProofRefused();
+  const message = ceremonyProofMessage({
+    op: input.op,
+    argumentHash: ceremonyArgumentHash(input.op, input.args),
+    cell,
+    sessionId: input.sessionId,
+    challenge: proof.challenge,
+    iat: proof.iat,
+    exp: proof.exp,
+  });
+  if (!verifyEd25519(publicKey, message, Buffer.from(proof.signature, "base64url"))) {
+    throw exomemErrors.ceremonyProofRefused();
+  }
+  try {
+    await consumeChallengeDigest(tx, digestSecret(Buffer.from(proof.challenge, "base64url")), new Date(proof.exp * 1000));
+  } catch {
+    throw exomemErrors.ceremonyProofRefused();
+  }
+}
