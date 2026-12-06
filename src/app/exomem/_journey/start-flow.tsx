@@ -1,14 +1,6 @@
 "use client";
 
-import {
-  useEffect,
-  useId,
-  useMemo,
-  useRef,
-  useState,
-  useSyncExternalStore,
-  type FormEvent,
-} from "react";
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import { Button, ButtonLink } from "@/components/exomem/Button";
 import { TextField } from "@/components/exomem/TextField";
 import { EXOMEM_SIGN_IN_EVENT_KEY } from "@/lib/exomem-hosted/hosted-browser";
@@ -120,6 +112,8 @@ function emailDomain(address: string): string {
 }
 
 const noStoreEvents = () => () => {};
+const isClient = () => true;
+const isServer = () => false;
 
 /**
  * Start with your email, check your email, and the reviewer sign-in beside them. A tab that
@@ -128,12 +122,18 @@ const noStoreEvents = () => () => {};
  * client render agree, and the steps mount again once with what the tab kept.
  */
 export function StartFlow(props: StartFlowProps) {
-  const stored = useSyncExternalStore(noStoreEvents, storedCodeStepSnapshot, () => null);
+  // The decision is made once per mount, after hydration: the stored step changes as the steps
+  // save it, and its expiry depends on the clock, so a fresh read on a later render would remount
+  // the steps. A state initialiser alone would read storage in the first client render, which
+  // must match the server's.
+  const hydrated = useSyncExternalStore(noStoreEvents, isClient, isServer);
   const formNonce = props.context.kind === "app" ? props.context.nonce : null;
-  const restored = useMemo(() => {
-    const step = parseStoredCodeStep(stored);
-    return step && step.formNonce === formNonce ? step : null;
-  }, [stored, formNonce]);
+  const [decision, setDecision] = useState<{ restored: StoredCodeStep | null } | null>(null);
+  if (hydrated && decision === null) {
+    const step = parseStoredCodeStep(storedCodeStepSnapshot());
+    setDecision({ restored: step && step.formNonce === formNonce ? step : null });
+  }
+  const restored = decision?.restored ?? null;
   return <StartSteps key={restored ? "restored" : "fresh"} {...props} restored={restored} />;
 }
 

@@ -121,6 +121,10 @@ async function submitAddress(answer: { status: number; body: Record<string, unkn
       });
       await act(async () => new Promise((resolve) => setImmediate(resolve)));
     },
+    /** Renders the flow again with the same props, as a parent's update does. */
+    async rerender() {
+      await act(async () => root.render(createElement(StartFlow, flow.props)));
+    },
     /** Opens the page again in the same tab, as a reload does: only the tab's storage is kept. */
     async reload() {
       await act(async () => root.unmount());
@@ -303,6 +307,28 @@ it("opens the code step again after a reload, with the address and the tries alr
     await start.typeCode("418290");
     assert.ok(start.page().includes(codeCopy.spent.tries), start.page());
   } finally {
+    await start.close();
+  }
+});
+
+// Catches a restore decision read again on every render: the stored step appears once the email
+// is sent and lapses with the clock, so a parent's re-render swapped the steps for a new mount and
+// dropped the person back on the empty form.
+it("keeps the code step through re-renders, also once its code has expired", async () => {
+  const start = await submitAddress({
+    status: 202,
+    body: { success: true, status: "if_eligible_email_sent", retryAfterSeconds: 0 },
+  });
+  const realNow = Date.now;
+  try {
+    await start.rerender();
+    const later = realNow() + OWNER_SIGN_IN_TTL_MS + 1_000;
+    Date.now = () => later;
+    await start.rerender();
+    assert.ok(start.codeInput(), start.page());
+    assert.equal(start.input(), null, start.page());
+  } finally {
+    Date.now = realNow;
     await start.close();
   }
 });

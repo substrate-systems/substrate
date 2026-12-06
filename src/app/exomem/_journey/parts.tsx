@@ -334,9 +334,9 @@ export function WorkingBar({ label }: { label: string }) {
 }
 
 /**
- * The email that carries the code, drawn as an inbox lists it: the sender, and the subject with
- * the digits hidden. It shows the person which email to look for. A picture, not a control, so a
- * screen reader skips it; the code field carries the step.
+ * The email to look for, drawn as an inbox lists its sender: the Evermatter mark, the sender's
+ * name and address. No subject, as it differs by outcome. Screen readers hear it as "Email from"
+ * the sender; the code field carries the step.
  */
 export function CodeEmail() {
   // The sender as an inbox lists it, from the sender the mail goes out as. The subject differs by
