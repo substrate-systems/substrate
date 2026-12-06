@@ -42,11 +42,11 @@ type Capabilities = { passkeysHere: boolean; runs: boolean; hybrid: boolean };
  * minutes in an HTTP-only cookie (`GET /api/exomem/access/second-step` says what it offers).
  */
 /** Why a second step follows the emailed code, named from what this account has. */
-function secondStepLede(view: SecondStepView): string {
+function secondStepLede(view: SecondStepView, passkeyUsable: boolean): string {
   const app = view.authenticatorApp === "active";
-  if (view.passkey && app) return secondStepCopy.ledeEither;
+  if (passkeyUsable && app) return secondStepCopy.ledeEither;
   if (app) return secondStepCopy.ledeApp;
-  return view.passkey ? secondStepCopy.ledePasskey : secondStepCopy.ledeOther;
+  return passkeyUsable ? secondStepCopy.ledePasskey : secondStepCopy.ledeOther;
 }
 
 export function SecondStep({
@@ -245,12 +245,12 @@ function MainStep({
   const trouble = troubleText(passkey.trouble);
   return (
     <>
-      <StepHeading title={secondStepCopy.title} lede={secondStepLede(view)} />
+      <StepHeading title={secondStepCopy.title} lede={secondStepLede(view, passkeyUsable)} />
       {view.passkey && !capabilities.passkeysHere ? (
         <StepNotice>{secondStepCopy.unavailableHere}</StepNotice>
       ) : null}
       {view.passkey && capabilities.passkeysHere && !capabilities.runs ? (
-        <StepNotice>{`${secondStepCopy.cantRun} ${secondStepCopy.otherBrowser}`}</StepNotice>
+        <StepNotice>{`${secondStepCopy.cantRun} ${secondStepCopy.otherBrowserAlone}`}</StepNotice>
       ) : null}
       {passkeyUsable ? (
         <div className={journey.actions}>
@@ -269,18 +269,21 @@ function MainStep({
               then another browser; the app and recovery stay below. */}
           {trouble ? (
             <p className={`${journey.codeLine} ${journey.codeLineAlert}`} data-step-status>
-              {`${trouble} ${secondStepCopy.otherBrowser}`}
+              {capabilities.hybrid ? trouble : `${trouble} ${secondStepCopy.otherBrowserAlone}`}
             </p>
           ) : null}
           {trouble && capabilities.hybrid ? (
-            <Button
-              variant="ghost"
-              size="page"
-              working={passkey.working === "hybrid"}
-              onClick={() => void passkey.run(true)}
-            >
-              {passkey.working === "hybrid" ? secondStepCopy.working : secondStepCopy.otherDevice}
-            </Button>
+            <>
+              <Button
+                variant="ghost"
+                size="page"
+                working={passkey.working === "hybrid"}
+                onClick={() => void passkey.run(true)}
+              >
+                {passkey.working === "hybrid" ? secondStepCopy.working : secondStepCopy.otherDevice}
+              </Button>
+              <p className={journey.codeLine}>{secondStepCopy.otherBrowser}</p>
+            </>
           ) : null}
         </div>
       ) : null}
