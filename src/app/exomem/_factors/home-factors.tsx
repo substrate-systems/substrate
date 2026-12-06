@@ -368,11 +368,20 @@ export function SignInSection({
           </span>
         </div>
         {app === null ? (
-          <Button size="detail" onClick={() => onOpen({ op: "add_app" })}>
+          <Button
+            size="detail"
+            aria-label={cardCopy.addAppName}
+            onClick={() => onOpen({ op: "add_app" })}
+          >
             {cardCopy.add}
           </Button>
         ) : (
-          <Button size="detail" variant="quiet" onClick={() => onOpen({ op: "remove_app" })}>
+          <Button
+            size="detail"
+            variant="quiet"
+            aria-label={cardCopy.removeAppName}
+            onClick={() => onOpen({ op: "remove_app" })}
+          >
             {cardCopy.remove}
           </Button>
         )}
@@ -385,7 +394,11 @@ export function SignInSection({
               {cardCopy.codeSaved(dayMonth(recoveryKey.createdAt))}
             </span>
           </div>
-          <Button size="detail" onClick={() => onOpen({ op: "replace_recovery" })}>
+          <Button
+            size="detail"
+            aria-label={cardCopy.replaceCode}
+            onClick={() => onOpen({ op: "replace_recovery" })}
+          >
             {cardCopy.replace}
           </Button>
         </div>
@@ -395,19 +408,26 @@ export function SignInSection({
           <div className={home.rowText}>
             <span className={home.rowTitle}>{cardCopy.contactCode}</span>
             <span className={home.rowMeta}>
-              {contactKey ? cardCopy.codeSaved(dayMonth(contactKey.createdAt)) : cardCopy.codeNone}
+              {contactKey
+                ? cardCopy.codeSaved(dayMonth(contactKey.createdAt))
+                : cardCopy.contactNone}
             </span>
           </div>
           {contactKey ? (
             <Button
               size="detail"
               variant="quiet"
+              aria-label={cardCopy.removeContactName}
               onClick={() => onOpen({ op: "remove_contact", codeKeyId: contactKey.id })}
             >
               {cardCopy.remove}
             </Button>
           ) : (
-            <Button size="detail" onClick={() => onOpen({ op: "add_contact" })}>
+            <Button
+              size="detail"
+              aria-label={cardCopy.addContactName}
+              onClick={() => onOpen({ op: "add_contact" })}
+            >
               {cardCopy.add}
             </Button>
           )}

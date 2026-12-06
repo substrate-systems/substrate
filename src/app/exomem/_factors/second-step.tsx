@@ -41,6 +41,14 @@ type Capabilities = { passkeysHere: boolean; runs: boolean; hybrid: boolean };
  * app's code, and the fallbacks of design decision 11 ending in recovery. The step lives 10
  * minutes in an HTTP-only cookie (`GET /api/exomem/access/second-step` says what it offers).
  */
+/** Why a second step follows the emailed code, named from what this account has. */
+function secondStepLede(view: SecondStepView): string {
+  const app = view.authenticatorApp === "active";
+  if (view.passkey && app) return secondStepCopy.ledeEither;
+  if (app) return secondStepCopy.ledeApp;
+  return view.passkey ? secondStepCopy.ledePasskey : secondStepCopy.ledeOther;
+}
+
 export function SecondStep({
   passkeysHere,
   app,
@@ -237,7 +245,7 @@ function MainStep({
   const trouble = troubleText(passkey.trouble);
   return (
     <>
-      <StepHeading title={secondStepCopy.title} />
+      <StepHeading title={secondStepCopy.title} lede={secondStepLede(view)} />
       {view.passkey && !capabilities.passkeysHere ? (
         <StepNotice>{secondStepCopy.unavailableHere}</StepNotice>
       ) : null}

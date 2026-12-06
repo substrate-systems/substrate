@@ -48,9 +48,10 @@ export function usePasskeySignIn({
           if (followSignIn(destination)) return;
           setMessage(passkeySignInCopy.failed);
         } catch (error) {
-          if (!live) return;
+          // The page moved on, or the button started its own ceremony: that one takes over and
+          // owns `working`. Clearing it here would hide the button's waiting state.
+          if (!live || modalRunning.current) return;
           setWorking(false);
-          // The page moved on, or the button started its own ceremony: that one takes over.
           if (error instanceof CeremonyError && error.failure === "aborted") return;
           if (refusalCode(error) === "CEREMONY_EXPIRED") continue;
           if (error instanceof CeremonyError) {

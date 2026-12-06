@@ -570,11 +570,11 @@ function ConfirmStep({
     task.op === "remove_passkey"
       ? isLastFactor(card, "passkey")
         ? flowCopy.removeLast
-        : null
+        : flowCopy.removeLine
       : task.op === "remove_app"
         ? isLastFactor(card, "app")
           ? flowCopy.removeLast
-          : null
+          : flowCopy.removeLine
         : task.op === "replace_recovery"
           ? flowCopy.replaceCodeLine
           : task.op === "remove_contact"
@@ -597,6 +597,14 @@ function ConfirmStep({
       </div>
     </>
   );
+}
+
+/** A base32 key in groups of four, as authenticator apps print it; copying takes it whole. */
+function inGroups(secret: string): string {
+  const plain = secret.replaceAll(" ", "");
+  const groups: string[] = [];
+  for (let at = 0; at < plain.length; at += 4) groups.push(plain.slice(at, at + 4));
+  return groups.join(" ");
 }
 
 /** A factor check: the account's passkey, or the authenticator app's code (decision 12). */
@@ -672,6 +680,7 @@ function CheckStep({
 
   return (
     <>
+      <p className={home.dialogText}>{flowCopy.checkLine(passkey, app)}</p>
       {passkey ? (
         <div className={styles.dialogActions}>
           <Button
@@ -1073,13 +1082,14 @@ function AppStep({
   }
   return (
     <>
+      <p className={home.dialogText}>{flowCopy.appLine}</p>
       <div className={styles.qrWrap}>
         <QrCode value={enrolment.uri} label={flowCopy.qrLabel} />
       </div>
       <div>
         <span className={styles.secretLabel}>{flowCopy.secretLabel}</span>
         <div className={styles.secretRow}>
-          <span className={styles.secret}>{enrolment.secretText}</span>
+          <span className={styles.secret}>{inGroups(enrolment.secretText)}</span>
           <Button
             size="detail"
             onClick={() =>

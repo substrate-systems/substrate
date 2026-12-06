@@ -15,6 +15,10 @@ export const passkeySignInCopy = {
 /** The second step after a correct emailed code (decision 2) and its fallbacks (decision 11). */
 export const secondStepCopy = {
   title: "Finish signing in",
+  ledeEither: "Your email code worked. Now use your passkey or your authenticator app.",
+  ledePasskey: "Your email code worked. Now use your passkey.",
+  ledeApp: "Your email code worked. Now type the code from your authenticator app.",
+  ledeOther: "Your email code worked. One more step to finish.",
   usePasskey: "Use your passkey",
   working: "Waiting for your passkey…",
   appLabel: "Authenticator app code",
@@ -86,11 +90,16 @@ export const cardCopy = {
   deviceOnlyHint: "Every passkey is on one device. Add another, or an authenticator app.",
   app: "Authenticator app",
   appNone: "Not added",
-  appLocked: "Locked after too many wrong codes",
+  appLocked: "Locked after too many wrong codes. Remove it, then add it again.",
   add: "Add",
+  // Spoken names for the short row buttons: two rows show "Add" and "Remove".
+  addAppName: "Add an authenticator app",
+  removeAppName: "Remove the authenticator app",
+  addContactName: "Add a contact code",
+  removeContactName: "Remove the contact code",
   recoveryCode: "Recovery code",
   contactCode: "Contact code",
-  codeNone: "None",
+  contactNone: "None. Someone you trust can use one to help you back in.",
   codeSaved: (day: string) => `Saved ${day}`,
   replace: "Replace",
   lossWarning:
@@ -110,6 +119,14 @@ export const flowCopy = {
   failed: "That didn’t finish. Try again.",
   // Confirming a change on an account with a factor (decision 12's check).
   checkTitle: "Confirm it’s you",
+  checkLine: (passkey: boolean, app: boolean) =>
+    passkey && app
+      ? "This change needs your passkey or authenticator app first."
+      : passkey
+        ? "This change needs your passkey first."
+        : app
+          ? "This change needs a code from your authenticator app first."
+          : "This change needs your passkey, and this window can’t use it. Open Home in another browser.",
   usePasskey: "Use your passkey",
   passkeyWorking: "Waiting for your passkey…",
   appLabel: "Authenticator app code",
@@ -120,8 +137,8 @@ export const flowCopy = {
   passkeyStopped: "Your passkey didn’t finish. Try again.",
   // The mailbox proof on an account without a factor (decision 8).
   emailTitle: "Check your email",
-  emailSentTo: (email: string) => `Code sent to ${email}`,
-  emailSent: "Code sent to your email",
+  emailSentTo: (email: string) => `To confirm it’s you, we sent a code to ${email}.`,
+  emailSent: "To confirm it’s you, we sent a code to your email.",
   emailSending: "Sending…",
   emailLabel: "Check code",
   emailWrong: "That code didn’t work. Check it, or send a new one.",
@@ -154,10 +171,12 @@ export const flowCopy = {
   renameTitle: "Rename passkey",
   removeTitle: (name: string) => `Remove “${name}”?`,
   removeLast: "The emailed code alone will then sign in.",
+  removeLine: "It stops signing in at once.",
   removePrimary: "Remove",
   removing: "Removing…",
   // The authenticator app.
   appTitle: "Add an authenticator app",
+  appLine: "Scan this with your authenticator app, then type the 6 digits it shows.",
   qrLabel: "QR code for your authenticator app",
   secretLabel: "Or type this key",
   appConfirmLabel: "Code from the app",

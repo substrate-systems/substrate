@@ -357,8 +357,10 @@ function EmailChangeDialog({
           onSignedOut={onAccountChanged}
         />
       ) : null}
+      {/* Hidden, not unmounted, while the check runs: two stacked dialogs read as one broken one,
+          and the typed address must survive for the retry. */}
       <Modal
-        open
+        open={proof === null}
         onClose={onClose}
         title={queued ? "Check both inboxes" : "Change your email"}
         width={420}

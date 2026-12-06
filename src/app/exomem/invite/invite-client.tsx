@@ -186,7 +186,10 @@ export default function InviteClient({ passkeysHere }: { passkeysHere: boolean }
       );
     } catch (error) {
       // The invitation is fine, but its account needs more than the link: the server's own words.
-      if (error instanceof HostedBrowserError && error.code === "SIGN_IN_UNAVAILABLE")
+      if (
+        error instanceof HostedBrowserError &&
+        (error.code === "SIGN_IN_UNAVAILABLE" || error.code === "RECOVERY_UNFINISHED")
+      )
         setMode({ kind: "invite", inspection, failure: error.message });
       else if (refused(error)) setMode({ kind: "unusable" });
       else setMode({ kind: "invite", inspection, failure: failureCopy.invitationNotReady });
