@@ -126,8 +126,8 @@ describe("sign-in factors against real PostgreSQL", { skip: !DATABASE_URL }, () 
 
   it("counts a locked authenticator app as a factor, and a revoked passkey or removed app as none", async () => {
     await pool.query(
-      `INSERT INTO exomem_totp_authenticators (tenant_id, secret_envelope, locked_at)
-       VALUES ($1, '{"sealed":"opaque"}'::jsonb, now())`,
+      `INSERT INTO exomem_totp_authenticators (tenant_id, secret_envelope, locked_at, confirmed_at)
+       VALUES ($1, '{"sealed":"opaque"}'::jsonb, now(), now())`,
       [TENANT]
     );
     await assert.rejects(insertSession(pool, ["email_code"]), refusedByTrigger);
@@ -155,8 +155,8 @@ describe("sign-in factors against real PostgreSQL", { skip: !DATABASE_URL }, () 
 
   it("refuses a session that names a passkey when the account's only factor is the authenticator app", async () => {
     await pool.query(
-      `INSERT INTO exomem_totp_authenticators (tenant_id, secret_envelope)
-       VALUES ($1, '{"sealed":"opaque"}'::jsonb)`,
+      `INSERT INTO exomem_totp_authenticators (tenant_id, secret_envelope, confirmed_at)
+       VALUES ($1, '{"sealed":"opaque"}'::jsonb, now())`,
       [TENANT]
     );
     await assert.rejects(insertSession(pool, ["email_code", "passkey"]), refusedByTrigger);
@@ -182,8 +182,8 @@ describe("sign-in factors against real PostgreSQL", { skip: !DATABASE_URL }, () 
     await assert.rejects(addPasskey(), refusedFactor);
     await assert.rejects(
       pool.query(
-        `INSERT INTO exomem_totp_authenticators (tenant_id, secret_envelope)
-         VALUES ($1, '{"sealed":"opaque"}'::jsonb)`,
+        `INSERT INTO exomem_totp_authenticators (tenant_id, secret_envelope, confirmed_at)
+         VALUES ($1, '{"sealed":"opaque"}'::jsonb, now())`,
         [TENANT]
       ),
       refusedFactor
@@ -242,7 +242,7 @@ describe("sign-in factors against real PostgreSQL", { skip: !DATABASE_URL }, () 
     }
   });
 
-  it("answers the right emailed code with sign-in unavailable, and leaves the code unspent and no session", async () => {
+  it("opens the second step for the right emailed code on an account with a passkey, and creates no session", async () => {
     const challenge = generateExternalToken();
     const linkDigest = Buffer.alloc(32, 0x5a);
     const created = await createMagicAccessToken({
@@ -266,32 +266,36 @@ describe("sign-in factors against real PostgreSQL", { skip: !DATABASE_URL }, () 
     assert.ok(await markMagicLinkDeliverySent({ deliveryId: created.deliveryId, leaseOwner }));
     await addPasskey();
 
-    await assert.rejects(
-      redeemSignInCode({
-        code: signInCodeForTokenDigest(linkDigest),
-        browserChallenge: challenge,
-        network: randomUUID(),
-      }),
-      signInUnavailable
-    );
+    const outcome = await redeemSignInCode({
+      code: signInCodeForTokenDigest(linkDigest),
+      browserChallenge: challenge,
+      network: randomUUID(),
+      formNonce: "app-form-nonce",
+    });
+    assert.ok(outcome.ok && outcome.kind === "second_step");
+    const pending = await pool.query("SELECT tenant_id, form_nonce, secret_digest FROM exomem_sign_in_pending");
+    assert.deepEqual(pending.rows, [
+      { tenant_id: TENANT, form_nonce: "app-form-nonce", secret_digest: tokenDigest(outcome.pendingSecret) },
+    ]);
     const token = await pool.query(
       "SELECT consumed_at FROM exomem_access_tokens WHERE token_digest = $1",
       [linkDigest]
     );
-    assert.equal(token.rows[0]!.consumed_at, null);
+    assert.notEqual(token.rows[0]!.consumed_at, null);
     const sessions = await pool.query("SELECT count(*)::int AS n FROM exomem_sessions");
     assert.equal(sessions.rows[0]!.n, 0);
   });
 
-  it("refuses an email change for an account with a passkey", async () => {
+  it("refuses an email change for an account with a passkey until the session checks a factor", async () => {
     await addPasskey();
+    const session = await insertSession(pool, ["email_code", "passkey"]);
     await assert.rejects(
       requestExomemEmailChange(
-        { tenantId: TENANT, userId: USER, reviewerCredentialId: null },
+        { id: session.rows[0]!.id, tenantId: TENANT, userId: USER, reviewerCredentialId: null },
         "moved@example.com",
         { dispatchQueuedEmails: async () => {} }
       ),
-      signInUnavailable
+      { code: "FACTOR_CHECK_REQUIRED" }
     );
     const changes = await pool.query("SELECT count(*)::int AS n FROM exomem_email_changes");
     assert.equal(changes.rows[0]!.n, 0);
@@ -341,8 +345,16 @@ describe("sign-in factors against real PostgreSQL", { skip: !DATABASE_URL }, () 
     assert.equal(kept.rows[0]!.revoked_at, null, "a refused rotation revokes nothing");
   });
 
-  it("prunes expired challenges, second steps, email checks and recovery sessions, and keeps live ones", async () => {
+  it("prunes expired challenges, second steps, email checks, recovery sessions and unconfirmed apps, and keeps live ones", async () => {
     const session = await insertSession(pool, []);
+    // An account holds one active app row, so the live unconfirmed app belongs to a second account.
+    const otherUser = randomUUID();
+    const otherTenant = randomUUID();
+    await pool.query("INSERT INTO exomem_users (id, email) VALUES ($1, 'other@example.com')", [otherUser]);
+    await pool.query(
+      `INSERT INTO exomem_tenants (id, owner_user_id, status, desired_state) VALUES ($1, $2, 'active', 'running')`,
+      [otherTenant, otherUser]
+    );
     for (const expired of [true, false]) {
       const window = expired
         ? ["now() - interval '2 hours'", "now() - interval '1 hour'"]
@@ -366,6 +378,11 @@ describe("sign-in factors against real PostgreSQL", { skip: !DATABASE_URL }, () 
          VALUES ($1, $2, $3, ${window[0]}, ${window[1]})`,
         [TENANT, randomBytes(32), randomBytes(32)]
       );
+      await pool.query(
+        `INSERT INTO exomem_totp_authenticators (tenant_id, secret_envelope, created_at, expires_at)
+         VALUES ($1, '{"sealed":"opaque"}'::jsonb, ${window[0]}, ${window[1]})`,
+        [expired ? TENANT : otherTenant]
+      );
     }
 
     assert.deepEqual(await pruneExpiredSignInFactorState(), {
@@ -373,6 +390,7 @@ describe("sign-in factors against real PostgreSQL", { skip: !DATABASE_URL }, () 
       pendingSignIns: 1,
       emailChecks: 1,
       recoverySessions: 1,
+      unconfirmedApps: 1,
     });
     const left = await pool.query(
       `SELECT
@@ -380,11 +398,13 @@ describe("sign-in factors against real PostgreSQL", { skip: !DATABASE_URL }, () 
          (SELECT count(*)::int FROM exomem_sign_in_pending WHERE expires_at > now()) AS pending,
          (SELECT count(*)::int FROM exomem_session_email_checks WHERE expires_at > now()) AS checks,
          (SELECT count(*)::int FROM exomem_recovery_sessions WHERE expires_at > now()) AS recovery,
+         (SELECT count(*)::int FROM exomem_totp_authenticators WHERE expires_at > now()) AS apps,
          (SELECT count(*)::int FROM exomem_sign_in_used_challenges) +
          (SELECT count(*)::int FROM exomem_sign_in_pending) +
          (SELECT count(*)::int FROM exomem_session_email_checks) +
-         (SELECT count(*)::int FROM exomem_recovery_sessions) AS total`
+         (SELECT count(*)::int FROM exomem_recovery_sessions) +
+         (SELECT count(*)::int FROM exomem_totp_authenticators) AS total`
     );
-    assert.deepEqual(left.rows[0], { challenges: 1, pending: 1, checks: 1, recovery: 1, total: 4 });
+    assert.deepEqual(left.rows[0], { challenges: 1, pending: 1, checks: 1, recovery: 1, apps: 1, total: 5 });
   });
 });
