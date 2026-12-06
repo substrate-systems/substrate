@@ -27,6 +27,8 @@ export const secondStepCopy = {
   appWorking: "Checking…",
   appWrong: "That code didn’t work. Wait for a new one and try again.",
   appLocked: "Your authenticator app is locked.",
+  /** A miss budget ran out: the answer is to wait, not to start the sign-in again. */
+  limited: "Too many tries. Wait a while, then try again.",
   unavailableHere: "Passkeys are unavailable here for now.",
   cantRun: "This window can’t use passkeys.",
   stopped: "Your passkey didn’t finish.",

@@ -161,6 +161,7 @@ export async function startApp(): Promise<AppEnrolment> {
 }
 
 export async function confirmApp(
+  authenticatorId: string,
   code: string,
   recoveryCodeKey: CodeKeyInput | null
 ): Promise<FactorSaved> {
@@ -169,6 +170,7 @@ export async function confirmApp(
     "POST",
     {
       code,
+      authenticatorId,
       ...(recoveryCodeKey ? { recoveryCodeKey } : {}),
     }
   );

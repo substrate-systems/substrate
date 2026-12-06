@@ -105,7 +105,7 @@ export async function enrolAuthenticatorApp(
  */
 export async function confirmAuthenticatorApp(
   actor: FactorActor,
-  input: { code: string; recoveryCodeKey: CodeKeyInput | null },
+  input: { code: string; authenticatorId: string; recoveryCodeKey: CodeKeyInput | null },
   settings: SignInFactorSettings,
   ring: TotpSeedKeyRing
 ): Promise<{ ownerSession: (SessionMaterial & { sessionId: string }) | null }> {
@@ -121,7 +121,9 @@ export async function confirmAuthenticatorApp(
         AND confirmed_at IS NULL AND expires_at > now()
     `;
     const app = rows[0] as { id: string; secret_envelope: TotpEnvelope } | undefined;
-    if (!app) throw exomemErrors.ceremonyExpired();
+    // The confirm is bound to the enrolment it names: a code against a newer enrolment's secret
+    // must not confirm the app another enrolment left open.
+    if (!app || app.id !== input.authenticatorId) throw exomemErrors.ceremonyExpired();
     await authorizeFactorChange(tx, { actor, account, session, change: "add_factor", factorsOn: settings.factorsOn });
     const secret = openTotpSecret(app.secret_envelope, { tenantId: account.tenantId, authenticatorId: app.id }, ring);
     const step = matchingTotpStep({ secret, code: input.code, afterStep: null });

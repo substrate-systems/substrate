@@ -19,14 +19,14 @@
 - [x] 3.1 Open the second step instead of a session from the code route when the account has a factor, and a recovery session when it is pending enrolment; carry the form nonce
 - [x] 3.2 Complete it with a passkey, with or without user verification, or an authenticator-app code; create the session, set the device cookie and resume the OAuth continuation there
 - [x] 3.3 In the invitation redeem route, open the second step for an existing owner with a factor before admission; admit the invitation in the transaction that completes the step
-- [ ] 3.4 Find every other path that creates an owner session and route it through the same check, as the backstop behind the trigger; list them in the PR
+- [x] 3.4 Find every other path that creates an owner session and route it through the same check, as the backstop behind the trigger; list them in the PR
 
 ## 4. Authenticator apps
 
 - [x] 4.1 Add `otpauth`; enrol with a server-made 160-bit secret, a QR code and a confirming code; encrypt the secret under the seed key ring with the tenant and authenticator IDs as additional data
 - [x] 4.2 Accept steps T-1 to T+1 above the last accepted step with one conditional update; count tries before comparing
 - [x] 4.3 Draw the code-miss budgets at the second step and the session's budget of 10 under an owner session; lock the app after 100 consecutive misses, keep it counted as a factor and email the owner
-- [ ] 4.4 Let the operator's unlock clear second-step budgets that authenticator-app misses spent, and nothing more
+- [x] 4.4 Let the operator's unlock clear second-step budgets that authenticator-app misses spent, and nothing more
 
 ## 5. Email check, recovery and code keys
 
@@ -36,12 +36,12 @@
 - [x] 5.4 Add the code-key add, revoke and replace routes; revoke a replaced key in the same transaction; refuse to revoke the last recovery code key while a factor exists; refuse every code-key route without a proof while the lock is on, and without a mailbox proof (5.1) on an account without a factor
 - [x] 5.5 Add the recovery challenge and recovery routes; return each active code key's ID and version; in one transaction that locks the tenant row first, revoke passkeys, the authenticator app, owner sessions and assistant grants, keep service credentials, set pending enrolment, create the recovery session and set the device cookie
 - [x] 5.6 Add `exomem_recovery_sessions` with its own cookie; serve only Home's recovery view, factor enrolment and sign-out; require a mailbox proof, and a code-key signature when a code key is active; end pending enrolment at the first new factor, clearing it before inserting an owner session whose methods name the factor
-- [ ] 5.7 Make the shared tenant predicate refuse a tenant pending enrolment, and show "Sign in on Home to finish recovery" on the consent page meanwhile; prove the token and service-credential lookups with a PostgreSQL test that runs them as `exomem_gateway` with the grant from 1.1
+- [x] 5.7 Make the shared tenant predicate refuse a tenant pending enrolment, and show "Sign in on Home to finish recovery" on the consent page meanwhile; prove the token and service-credential lookups with a PostgreSQL test that runs them as `exomem_gateway` with the grant from 1.1
 - [x] 5.8 Gate an email change on an account without a factor behind a passed email check; the session's own sign-in never replaces it, and without it the address does not change
 
 ## 6. Interface for the tenant lock
 
-- [ ] 6.1 Add `src/lib/exomem-hosted/sign-in-factors.ts` with `findPasskey`, `listPasskeys`, `revokePasskey`, `completeRekey`, the code-key operations, `checkTotp`, the email check and `sessionAuthentication`, each under an owner session
+- [x] 6.1 Add `src/lib/exomem-hosted/sign-in-factors.ts` with `findPasskey`, `listPasskeys`, `revokePasskey`, `completeRekey`, the code-key operations, `checkTotp`, the email check and `sessionAuthentication`, each under an owner session
 - [ ] 6.2 Verify ceremony proofs as decision 10 lays out: rebuild the message from the call, the calling session, the cell that `exomem_cloud_cells` maps to the account (for `completeRekey`, the new cell that the keys side's re-key record names) and the proof's challenge and times; check the times, verify only against that cell's ceremony public key and record the challenge until `exp`; pick the RFC 8785 serializer; test with decision 10's proof vector and its `keep` vector
 - [x] 6.3 Record `authenticated_at` and `auth_methods` at every sign-in, an invitation's included; set `factor_checked_at` and add the factor to `auth_methods` at every factor check, verified passkey registration and confirmed authenticator-app enrolment; copy `authenticated_at`, `auth_methods`, `sign_in_check_used_at`, `factor_checked_at` and `factor_check_misses` on a session rotation
 - [x] 6.4 Require a factor check within 15 minutes for later factor changes and for an email change when the account has a factor
@@ -61,11 +61,11 @@
 
 ## 9. Proof
 
-- [ ] 9.1 PostgreSQL integration: no path gives an account with a factor, or pending enrolment, an owner session from the emailed code alone, with the switch on and off; a direct insert without a factor method is refused by the trigger, also when the only factor is a locked authenticator app
-- [ ] 9.2 PostgreSQL integration: after a recovery, every grant is revoked, service credentials stay but are refused until a new factor, a token issued in a race is refused, an emailed code gives only a recovery session, and enrolment without a mailbox proof or a code-key signature is refused, with the switch on and off
+- [x] 9.1 PostgreSQL integration: no path gives an account with a factor, or pending enrolment, an owner session from the emailed code alone, with the switch on and off; a direct insert without a factor method is refused by the trigger, also when the only factor is a locked authenticator app
+- [x] 9.2 PostgreSQL integration: after a recovery, every grant is revoked, service credentials stay but are refused until a new factor, a token issued in a race is refused, an emailed code gives only a recovery session, and enrolment without a mailbox proof or a code-key signature is refused, with the switch on and off
 - [x] 9.3 PostgreSQL integration: on an account without a factor, a session older than 10 minutes cannot add a factor or change a code key without the email check; a fresh emailed-code or invitation sign-in authorises one such operation and no email change; an email change needs a passed check; a passed check authorises one operation only; after a passkey registration, the authenticator app needs no second check
 - [ ] 9.4 PostgreSQL integration: a used challenge or proof, an expired proof, a replayed or older authenticator-app code and a backwards counter are refused under concurrency
-- [ ] 9.5 PostgreSQL integration: the trigger refuses every owner session while the account is pending enrolment, and the completing enrolment inserts its session after clearing it; a sign-in racing a recovery leaves no owner session from before the recovery; a rotated session keeps its sign-in time, used proof and spent budget; no request or stored row holds a code
+- [x] 9.5 PostgreSQL integration: the trigger refuses every owner session while the account is pending enrolment, and the completing enrolment inserts its session after clearing it; a sign-in racing a recovery leaves no owner session from before the recovery; a rotated session keeps its sign-in time, used proof and spent budget; no request or stored row holds a code
 - [x] 9.6 PostgreSQL integration: an invitation redeemed by an owner with a factor stays unused until the second step completes
 - [x] 9.7 Unit: the authenticator-app check against the RFC 6238 test vectors, the session's budget sparing the account's, and the argument hash giving one value for reordered `keep` lists and decision 10's code-unit `keep` vector
 - [ ] 9.8 On real hosts, record a platform passkey, a security key, a phone's QR code and an authenticator app signing in from each named app's window (decision 11)

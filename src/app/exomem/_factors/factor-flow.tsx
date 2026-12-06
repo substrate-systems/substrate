@@ -473,8 +473,8 @@ export function FactorFlow({
             try {
               const codeKey = latest.current.settled.codeKey;
               const done = codeKey
-                ? await withFreeVersion((key) => confirmApp(code, key), codeKey)
-                : await confirmApp(code, null);
+                ? await withFreeVersion((key) => confirmApp(step.enrolment.authenticatorId, code, key), codeKey)
+                : await confirmApp(step.enrolment.authenticatorId, code, null);
               if (done.recovered) {
                 onRecovered();
                 return "done";

@@ -15,7 +15,7 @@ import {
 import type { SecondStepCompleted, AdmitWithFactorCheck } from "./second-step";
 import { openInvitationSecondStep } from "./second-step";
 import { generateExternalToken, tokenDigest } from "./security";
-import { applySessionCookies, clearMagicLinkChallengeCookie, type SessionMaterial } from "./sessions";
+import { applySessionCookies, clearMagicLinkChallengeCookie, clearSessionCookies, type SessionMaterial } from "./sessions";
 import { applySignInDeviceCookie } from "./sign-in-device";
 import {
   applyPendingCookie,
@@ -69,6 +69,9 @@ export function recoveryOpened(
     { status: 200, headers: NO_STORE }
   );
   applyRecoveryCookies(response, material);
+  // The recovery revoked every owner session, so a stale owner cookie that still sits in the
+  // browser goes with it: left in place it would shadow this recovery session for its seven days.
+  clearSessionCookies(response, request);
   clearPendingCookie(response);
   clearMagicLinkChallengeCookie(response, request);
   applySignInDeviceCookie(response, tenantId);

@@ -39,7 +39,7 @@ type Screen =
   | { kind: "recover"; view: SecondStepView };
 
 /** Why the passkey did not finish, which decides the fallbacks shown under it (decision 11). */
-type PasskeyTrouble = "stopped" | "refused" | "unknown" | "failed" | null;
+type PasskeyTrouble = "stopped" | "refused" | "unknown" | "limited" | "failed" | null;
 
 type Capabilities = { passkeysHere: boolean; runs: boolean; hybrid: boolean };
 
@@ -195,7 +195,13 @@ function usePasskeyStep(onExpired: () => void) {
         );
       } else
         setTrouble(
-          code === "PASSKEY_UNKNOWN" ? "unknown" : code === "FACTOR_REFUSED" ? "refused" : "failed"
+          code === "PASSKEY_UNKNOWN"
+            ? "unknown"
+            : code === "FACTOR_REFUSED"
+              ? "refused"
+              : code === "RATE_LIMITED"
+                ? "limited"
+                : "failed"
         );
     }
     setWorking(null);
@@ -207,6 +213,7 @@ function troubleText(trouble: PasskeyTrouble): string | null {
   if (trouble === "stopped") return secondStepCopy.stopped;
   if (trouble === "refused") return secondStepCopy.refused;
   if (trouble === "unknown") return secondStepCopy.unknown;
+  if (trouble === "limited") return secondStepCopy.limited;
   if (trouble === "failed") return secondStepCopy.failed;
   return null;
 }
@@ -249,7 +256,13 @@ function MainStep({
         setAppLine(secondStepCopy.appLocked);
       } else {
         setAppState("refused");
-        setAppLine(code === "FACTOR_REFUSED" ? secondStepCopy.appWrong : secondStepCopy.failed);
+        setAppLine(
+          code === "FACTOR_REFUSED"
+            ? secondStepCopy.appWrong
+            : code === "RATE_LIMITED"
+              ? secondStepCopy.limited
+              : secondStepCopy.failed
+        );
       }
     }
   }
@@ -451,7 +464,9 @@ function RecoverWithCode({
           ? recoveryCopy.none
           : code === "FACTOR_REFUSED"
             ? recoveryCopy.wrong
-            : secondStepCopy.failed
+            : code === "RATE_LIMITED"
+              ? secondStepCopy.limited
+              : secondStepCopy.failed
       );
     } finally {
       setWorking(false);

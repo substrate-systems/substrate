@@ -21,7 +21,7 @@ import type { ExomemEmailScheme } from "@/lib/email-templates/exomem-email";
 import { randomBytes } from "node:crypto";
 import type { CodeKeyInput } from "./ceremony-proof";
 import { insertCodeKey } from "./code-keys";
-import { withExomemTransaction, type ExomemSql } from "./db";
+import { executeExomemSql, withExomemTransaction, type ExomemSql } from "./db";
 import { exomemErrors, ExomemHostedError } from "./errors";
 import { emitAccessEvent } from "./http";
 import { mintSessionMaterial, type SessionMaterial } from "./sessions";
@@ -325,14 +325,19 @@ type StoredPasskey = {
   transports: string[];
   name: string;
   counter_refusal_notified_at: Date | null;
+  webauthn_user_handle: Buffer | null;
   email: string;
   time_zone: string | null;
   email_scheme: ExomemEmailScheme | null;
   theme_choice: ExomemThemeChoice | null;
 };
 
-/** Thrown inside a transaction after a backwards counter's notice is queued; the caller commits. */
-class CounterRefused extends Error {}
+/** Thrown out of a verify on a backwards counter; the refusal records itself once it commits. */
+class CounterRefused extends Error {
+  constructor(readonly passkey: StoredPasskey) {
+    super("passkey counter went backwards");
+  }
+}
 
 /**
  * Finds the credential and locks its tenant row with `FOR UPDATE OF` in one statement (decision 15),
@@ -349,7 +354,7 @@ async function verifyStoredAssertion(
     rpID: string;
     expectedOrigins: string[];
   }
-): Promise<{ passkey: StoredPasskey; userVerified: boolean } | { counterRefused: true; tenantId: string }> {
+): Promise<{ passkey: StoredPasskey; userVerified: boolean } | { counterRefused: true; passkey: StoredPasskey }> {
   let credentialId: Buffer;
   try {
     credentialId = Buffer.from(String(input.response.id), "base64url");
@@ -359,7 +364,7 @@ async function verifyStoredAssertion(
   const { rows } = await tx`
     /* exomem:find-passkey-lock-tenant */
     SELECT passkey.id, passkey.tenant_id, passkey.credential_id, passkey.public_key, passkey.sign_count,
-           passkey.transports, passkey.name, passkey.counter_refusal_notified_at,
+           passkey.transports, passkey.name, passkey.counter_refusal_notified_at, tenant.webauthn_user_handle,
            tenant.owner_user_id, owner.email::text AS email, tenant.time_zone, tenant.email_scheme, tenant.theme_choice
     FROM exomem_passkeys AS passkey
     JOIN exomem_tenants AS tenant
@@ -393,21 +398,20 @@ async function verifyStoredAssertion(
     throw exomemErrors.factorRefused();
   }
   if (!verified.verified) throw exomemErrors.factorRefused();
+  // A response that names a user handle must name this account's: another account's credential
+  // could verify here only if the handle check were skipped.
+  const userHandle = input.response.response?.userHandle;
+  if (
+    passkey.webauthn_user_handle &&
+    typeof userHandle === "string" &&
+    Buffer.from(passkey.webauthn_user_handle).toString("base64url") !== userHandle
+  ) {
+    throw exomemErrors.factorRefused();
+  }
   const stored = Number(passkey.sign_count);
   const next = verified.authenticationInfo.newCounter;
   if ((stored > 0 || next > 0) && next <= stored) {
-    if (!passkey.counter_refusal_notified_at) {
-      await tx`
-        /* exomem:passkey-counter-refusal-notified */
-        UPDATE exomem_passkeys SET counter_refusal_notified_at = now() WHERE id = ${passkey.id}::uuid
-      `;
-      await queueFactorNotice(
-        tx,
-        { tenantId: passkey.tenant_id, email: passkey.email, timeZone: passkey.time_zone, emailScheme: passkey.email_scheme, themeChoice: passkey.theme_choice },
-        { change: "counter_refused", factorName: passkey.name, dedupeKey: `counter_refused:${passkey.id}` }
-      );
-    }
-    return { counterRefused: true, tenantId: passkey.tenant_id };
+    return { counterRefused: true, passkey };
   }
   await tx`
     /* exomem:passkey-used */
@@ -419,8 +423,37 @@ async function verifyStoredAssertion(
 }
 
 /**
- * Runs one assertion in its transaction. A backwards counter commits its notice and its refusal
- * marker, then refuses; any other refusal rolls back, the used challenge included.
+ * Sets the refusal marker and queues the owner's notice of a backwards counter, in their own
+ * committed transaction — the refusing transaction rolls back, and a caller's transaction (the
+ * second step's completing one) would take them down with it. The guarded update and the dedupe
+ * key keep the notice to the first refusal that commits.
+ */
+export async function commitCounterRefusal(error: unknown): Promise<boolean> {
+  if (!(error instanceof CounterRefused)) return false;
+  const passkey = error.passkey;
+  await withExomemTransaction(async (tx) => {
+    const { rows } = await tx`
+      /* exomem:passkey-counter-refusal-notified */
+      UPDATE exomem_passkeys SET counter_refusal_notified_at = now()
+      WHERE id = ${passkey.id}::uuid AND counter_refusal_notified_at IS NULL
+      RETURNING id
+    `;
+    if (rows.length !== 1) return;
+    await queueFactorNotice(
+      tx,
+      { tenantId: passkey.tenant_id, email: passkey.email, timeZone: passkey.time_zone, emailScheme: passkey.email_scheme, themeChoice: passkey.theme_choice },
+      { change: "counter_refused", factorName: passkey.name, dedupeKey: `counter_refused:${passkey.id}` }
+    );
+  });
+  emitAccessEvent({ event: "access.passkey.counter_refused", outcome: "denied", tenantId: passkey.tenant_id });
+  return true;
+}
+
+/**
+ * Runs one assertion in its transaction. The challenge is consumed in a committed statement
+ * before it: a challenge buys exactly one verification, so a refused assertion — whose
+ * transaction rolls back — can never be retried on the same challenge. A backwards counter
+ * refuses after recording itself through `commitCounterRefusal`.
  */
 export async function withPasskeyAssertion<T>(
   input: {
@@ -437,9 +470,8 @@ export async function withPasskeyAssertion<T>(
   const rpID = requirePasskeys(input.settings);
   const challenge = responseChallenge(input.response?.response?.clientDataJSON);
   const checked = checkCeremonyChallenge(challenge, input.purpose, input.binding);
-  let refusedTenant: string | null = null;
+  await consumeChallengeDigest(executeExomemSql, checked.digest, checked.expiresAt);
   const run = async (tx: ExomemSql) => {
-    await consumeChallengeDigest(tx, checked.digest, checked.expiresAt);
     const result = await verifyStoredAssertion(tx, {
       response: input.response,
       challenge,
@@ -448,29 +480,33 @@ export async function withPasskeyAssertion<T>(
       rpID,
       expectedOrigins: input.settings.expectedOrigins,
     });
-    if ("counterRefused" in result) {
-      refusedTenant = result.tenantId;
-      throw new CounterRefused();
-    }
+    if ("counterRefused" in result) throw new CounterRefused(result.passkey);
     return then(tx, result.passkey);
   };
   try {
+    // Inside a caller's transaction the refusal must propagate first — the marker and notice can
+    // only commit after that transaction rolls back, through `commitCounterRefusal`.
     if (options.inTransaction) return await run(options.inTransaction);
-    // A counter refusal must keep its marker and notice, so it commits a transaction of its own.
     return await withExomemTransaction(async (tx) => {
       try {
         return { value: await run(tx) };
       } catch (error) {
-        if (error instanceof CounterRefused) return { refused: true as const };
+        if (error instanceof CounterRefused) return { refused: error };
         throw error;
       }
-    }).then((result) => {
-      if ("refused" in result) throw new CounterRefused();
+    }).then(async (result) => {
+      if ("refused" in result) {
+        // The verify's transaction committed before the refusal was known: record it, then refuse.
+        await commitCounterRefusal(result.refused);
+        throw result.refused;
+      }
       return result.value;
     });
   } catch (error) {
     if (error instanceof CounterRefused) {
-      emitAccessEvent({ event: "access.passkey.counter_refused", outcome: "denied", tenantId: refusedTenant ?? undefined });
+      // Its marker and notice were committed above, or the caller commits them after its own
+      // transaction rolls back; either way the refusal answers as a refused factor.
+      if (options.inTransaction) throw error;
       throw exomemErrors.factorRefused();
     }
     if (!(error instanceof ExomemHostedError) || error.code === "FACTOR_REFUSED" || error.code === "PASSKEY_UNKNOWN") {

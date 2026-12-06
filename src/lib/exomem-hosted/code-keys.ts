@@ -52,14 +52,16 @@ export async function insertCodeKey(tx: ExomemSql, tenantId: string, key: CodeKe
   return rows[0]!.id as string;
 }
 
-/** Revokes the active keys of the given kinds, or every active key when `kinds` is null. */
-async function revokeActiveCodeKeys(tx: ExomemSql, tenantId: string, kinds: CodeKeyKind[] | null): Promise<void> {
-  await tx`
+/** Revokes the active keys of the given kinds, or every active key when `kinds` is null. Returns their IDs. */
+export async function revokeActiveCodeKeys(tx: ExomemSql, tenantId: string, kinds: CodeKeyKind[] | null): Promise<string[]> {
+  const { rows } = await tx`
     /* exomem:revoke-active-code-keys */
     UPDATE exomem_code_keys SET revoked_at = now()
     WHERE tenant_id = ${tenantId}::uuid AND revoked_at IS NULL
       AND (${kinds}::text[] IS NULL OR kind = ANY (${kinds}::text[]))
+    RETURNING id
   `;
+  return (rows as { id: string }[]).map((row) => row.id);
 }
 
 export async function applyAddCodeKey(tx: ExomemSql, account: FactorAccount, key: CodeKeyInput): Promise<string> {

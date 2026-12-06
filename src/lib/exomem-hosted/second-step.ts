@@ -14,7 +14,7 @@ import { emitAccessEvent } from "./http";
 import { EXOMEM_RATE_LIMITS, giveBackExomemRateLimit, takeExomemRateLimit } from "./rate-limit";
 import { mintSessionMaterial, type SessionMaterial } from "./sessions";
 import { knownSignInDevice } from "./sign-in-device";
-import { withPasskeyAssertion } from "./passkeys";
+import { commitCounterRefusal, withPasskeyAssertion } from "./passkeys";
 import type { FactorMethod, OwnerFactorCheck } from "./sign-in-factor-state";
 import type { SignInFactorSettings, TotpSeedKeyRing } from "./sign-in-factor-settings";
 
@@ -156,7 +156,10 @@ async function complete<Admitted extends { tenantId: string }>(
     const admitted = await admit({
       inviteDigest: pending.invite_digest,
       formNonce: pending.form_nonce,
-      ownerFactorCheck: async (tx) => {
+      ownerFactorCheck: async (tx, tenantId) => {
+        // The factor proves the pending sign-in's own account; an admission for another tenant
+        // must not let this step's check stand in for it.
+        if (tenantId !== pending.tenant_id) throw exomemErrors.secondStepInvalid();
         await check(tx);
         await consumePending(tx, pending);
         return method;
@@ -201,8 +204,11 @@ export async function completeSecondStepWithPasskey<Admitted extends { tenantId:
     emitAccessEvent({ event: "access.second_step.passed", outcome: "succeeded", tenantId: completed.tenantId, reason: "passkey" });
     return completed;
   } catch (error) {
+    // A backwards counter's marker and notice could not live inside the completing transaction:
+    // they commit now that it has rolled back.
+    const refusal = (await commitCounterRefusal(error)) ? exomemErrors.factorRefused() : error;
     emitAccessEvent({ event: "access.second_step.refused", outcome: "denied", tenantId: pending.tenant_id, reason: "passkey" });
-    throw error;
+    throw refusal;
   }
 }
 
@@ -255,8 +261,9 @@ export async function completeSecondStepWithApp<Admitted extends { tenantId: str
   const pending = await countPendingTry(pendingDigest);
   const giveBack = await takeOwnerCodeBudgets({ tenantId: pending.tenant_id, deviceCookie: input.deviceCookie, network: input.network });
   if (!giveBack) {
+    // The pending sign-in still has tries left; the spent budget is a wait, not a new sign-in.
     emitAccessEvent({ event: "access.second_step.refused", outcome: "denied", tenantId: pending.tenant_id, stage: "budget" });
-    throw exomemErrors.secondStepInvalid();
+    throw exomemErrors.rateLimited();
   }
   let completed: SecondStepCompleted<Admitted> | null = null;
   const matched = await tryAppCode(pending.tenant_id, async () => {

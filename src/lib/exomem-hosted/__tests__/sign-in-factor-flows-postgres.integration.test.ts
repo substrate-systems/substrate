@@ -37,7 +37,9 @@ import { recoverWithCode, recoveryChallenge } from "../recovery";
 import { acknowledgeRecovery, dismissFactorRecommendation, readSecurityCard } from "../security-card";
 import { drainExomemEmailOutbox } from "../email-outbox";
 import { completeSecondStepWithApp, completeSecondStepWithPasskey, findPendingSignIn, openInvitationSecondStep } from "../second-step";
+import { RECOVERY_SESSION_COOKIE, SESSION_COOKIE } from "../renamed-cookies";
 import { generateExternalToken, signInCodeForTokenDigest, tokenDigest } from "../security";
+import { resolveFactorActor } from "../sign-in-factor-cookies";
 import type { SignInFactorSettings } from "../sign-in-factor-settings";
 import { totpSeedKeyRing } from "../sign-in-factor-settings";
 import { SecondStepRequired, type FactorActor } from "../sign-in-factor-state";
@@ -228,7 +230,12 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
   /** Enrols and confirms the app; returns its secret text for later codes. */
   async function addApp(actor: FactorActor, recoveryCodeKey: CodeKeyInput | null, settings = SETTINGS_ON) {
     const enrolled = await enrolAuthenticatorApp(actor, settings, RING);
-    const confirmed = await confirmAuthenticatorApp(actor, { code: appCode(enrolled.secretText), recoveryCodeKey }, settings, RING);
+    const confirmed = await confirmAuthenticatorApp(
+      actor,
+      { code: appCode(enrolled.secretText), authenticatorId: enrolled.authenticatorId, recoveryCodeKey },
+      settings,
+      RING
+    );
     return { secretText: enrolled.secretText, ownerSession: confirmed.ownerSession };
   }
 
@@ -444,6 +451,46 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
       );
     });
 
+    it("keeps a backwards counter's marker and notice when the second step's completing transaction rolls back", async () => {
+      const fresh = await ownerSession(["email_code"]);
+      const passkey = new SoftwarePasskey();
+      const { passkeyId } = await registerPasskey(
+        fresh,
+        { response: passkey.register(await passkeyRegistrationOptions(fresh, "passkey", SETTINGS_ON)), name: "Laptop", kind: "passkey", recoveryCodeKey: codeKeyPair("recovery").input },
+        SETTINGS_ON
+      );
+      passkey.counter = 5;
+      const pendingDigest = await openPending();
+      const { pendingId } = await findPendingSignIn(pendingDigest);
+      const completed = await completeSecondStepWithPasskey(
+        pendingDigest,
+        passkey.assert(await passkeyAuthenticationOptions({ purpose: "second_step", pendingId, tenantId: TENANT }, SETTINGS_ON)),
+        SETTINGS_ON,
+        async () => null
+      );
+      assert.equal(completed.kind, "session");
+
+      passkey.counter = 3;
+      const backwardsDigest = await openPending();
+      const { pendingId: backwardsPendingId } = await findPendingSignIn(backwardsDigest);
+      const backwards = passkey.assert(
+        await passkeyAuthenticationOptions({ purpose: "second_step", pendingId: backwardsPendingId, tenantId: TENANT }, SETTINGS_ON)
+      );
+      const challengesBefore = await count("SELECT count(*)::int AS n FROM exomem_sign_in_used_challenges");
+      await assert.rejects(
+        completeSecondStepWithPasskey(backwardsDigest, backwards, SETTINGS_ON, async () => null),
+        { code: "FACTOR_REFUSED" }
+      );
+      assert.equal(
+        await count("SELECT count(*)::int AS n FROM exomem_email_outbox WHERE kind = 'sign_in_factor_notice' AND dedupe_key LIKE '%:counter_refused:%'"),
+        1
+      );
+      const marker = await pool.query("SELECT counter_refusal_notified_at IS NOT NULL AS marked FROM exomem_passkeys WHERE id = $1", [passkeyId]);
+      assert.equal(marker.rows[0]!.marked, true);
+      // The refused attempt still consumed its challenge in a committed step: one try, one challenge.
+      assert.equal(await count("SELECT count(*)::int AS n FROM exomem_sign_in_used_challenges"), challengesBefore + 1);
+    });
+
     it("stores a key's verification and PRF answer, refuses it alone without verification, completes the second step with it, then renames and removes it softly", async () => {
       const fresh = await ownerSession(["email_code"]);
       const passkey = new SoftwarePasskey();
@@ -554,10 +601,11 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
           { code: "FACTOR_REFUSED" }
         );
       }
-      // The account's budget of 20 is spent: even the right code is refused before it is compared.
+      // The account's budget of 20 is spent: even the right code is refused before it is compared,
+      // with the rate-limit answer that tells the page to ask for a wait, not a fresh sign-in.
       await assert.rejects(
         completeSecondStepWithApp(await openPending(), { code: appCode(secretText, 1), deviceCookie: null, network }, RING, async () => null),
-        { code: "SECOND_STEP_INVALID" }
+        { code: "RATE_LIMITED" }
       );
       const appBefore = await pool.query("SELECT consecutive_misses, locked_at, last_accepted_step FROM exomem_totp_authenticators");
 
@@ -651,6 +699,23 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
         recovery_ended: true,
         tokens_allowed: true,
       });
+    });
+
+    it("answers a live recovery session past a dead owner cookie", async () => {
+      const { recovery } = await accountWithFactorAndGrant();
+      const recovered = await recover(recovery);
+      // The browser still carries cookies of the revoked owner session: the factor routes must
+      // reach the live recovery session behind them, not refuse on the dead owner path.
+      const request = new Request("https://example.test/api/evermatter/access/factors", {
+        headers: {
+          cookie: `${SESSION_COOKIE.name}=${generateExternalToken()}; ${RECOVERY_SESSION_COOKIE.name}=${recovered.recovery.sessionToken}`,
+        },
+      });
+      const actor = await resolveFactorActor(request, { mutation: false });
+      assert.deepEqual(
+        { kind: actor.kind, recoverySessionId: actor.kind === "recovery" ? actor.recoverySessionId : null },
+        { kind: "recovery", recoverySessionId: recovered.recovery.recoverySessionId }
+      );
     });
 
     it("takes one signature per active code key as one try, verifies each against its own key, and returns no public key", async () => {
@@ -818,7 +883,7 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
       const passkey = new SoftwarePasskey();
       const registration = passkey.register(await passkeyRegistrationOptions(passkeyActor, "passkey", SETTINGS_ON));
       const outcomes = await Promise.allSettled([
-        confirmAuthenticatorApp(appActor, { code: appCode(enrolled.secretText), recoveryCodeKey: null }, SETTINGS_ON, RING),
+        confirmAuthenticatorApp(appActor, { code: appCode(enrolled.secretText), authenticatorId: enrolled.authenticatorId, recoveryCodeKey: null }, SETTINGS_ON, RING),
         registerPasskey(passkeyActor, { response: registration, name: "Laptop", kind: "passkey", recoveryCodeKey: null }, SETTINGS_ON),
       ]);
       // Each takes the tenant row first, so the second waits, then finds enrolment no longer pending
@@ -1023,7 +1088,7 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
       await passEmailCheck(owner, checkCode);
       const enrolled = await enrolAuthenticatorApp(owner, SETTINGS_ON, RING);
       const confirmCode = appCode(enrolled.secretText);
-      await confirmAuthenticatorApp(owner, { code: confirmCode, recoveryCodeKey: recovery.input }, SETTINGS_ON, RING);
+      await confirmAuthenticatorApp(owner, { code: confirmCode, authenticatorId: enrolled.authenticatorId, recoveryCodeKey: recovery.input }, SETTINGS_ON, RING);
       const { code: signInCode, outcome } = await redeemEmailedCode();
       assert.ok(outcome.ok && outcome.kind === "second_step");
       const stepCode = appCode(enrolled.secretText, 1);
@@ -1032,7 +1097,7 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
       const actor: FactorActor = { kind: "recovery", recoverySessionId: recovered.recovery.recoverySessionId, tenantId: TENANT };
       const again = await enrolAuthenticatorApp(actor, SETTINGS_OFF, RING);
       const againCode = appCode(again.secretText);
-      await confirmAuthenticatorApp(actor, { code: againCode, recoveryCodeKey: null }, SETTINGS_OFF, RING);
+      await confirmAuthenticatorApp(actor, { code: againCode, authenticatorId: again.authenticatorId, recoveryCodeKey: null }, SETTINGS_OFF, RING);
 
       const plaintexts = [checkCode, confirmCode, signInCode, stepCode, againCode, enrolled.secretText, again.secretText];
       // Timestamps are left out: their microseconds could spell a six-digit code by chance.

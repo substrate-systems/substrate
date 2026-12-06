@@ -193,10 +193,8 @@ export async function resolveExomemSession(
   return session;
 }
 
-export function validateMutationRequest(
-  request: Request,
-  session: Pick<ExomemSessionRow, "csrfDigest">
-): void {
+/** The same-origin half of the mutation guard: an Origin header that names this host. */
+export function validateSameOrigin(request: Request): void {
   const origin = request.headers.get("origin");
   const host = request.headers.get("host");
   if (!origin || !host) throw exomemErrors.csrfRejected();
@@ -212,6 +210,13 @@ export function validateMutationRequest(
   ) {
     throw exomemErrors.csrfRejected();
   }
+}
+
+export function validateMutationRequest(
+  request: Request,
+  session: Pick<ExomemSessionRow, "csrfDigest">
+): void {
+  validateSameOrigin(request);
   // Double submit: the header must carry the value of the cookie read here, the current name first.
   const csrfCookie = renamedValue(CSRF_COOKIE, (name) => cookieValue(request, name));
   const csrfHeader = renamedValue(CSRF_HEADER, (name) => request.headers.get(name));

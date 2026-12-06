@@ -132,8 +132,9 @@ export async function recoverWithCode(
   const pending = await countPendingTry(pendingDigest);
   const giveBack = await takeOwnerCodeBudgets({ tenantId: pending.tenant_id, deviceCookie: input.deviceCookie, network: input.network });
   if (!giveBack) {
+    // The pending sign-in still has tries left; the spent budget is a wait, not a new sign-in.
     emitAccessEvent({ event: "access.recovery.refused", outcome: "denied", tenantId: pending.tenant_id, stage: "budget" });
-    throw exomemErrors.secondStepInvalid();
+    throw exomemErrors.rateLimited();
   }
   const material = mintSessionMaterial();
   material.expiresAt = new Date(Date.now() + RECOVERY_SESSION_TTL_MS);

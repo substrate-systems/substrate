@@ -6,7 +6,7 @@
 
 import type { NextResponse } from "next/server";
 import { executeExomemSql } from "./db";
-import { exomemErrors } from "./errors";
+import { exomemErrors, ExomemHostedError } from "./errors";
 import { constantTimeSecretEqual, digestSecret, tokenDigest } from "./security";
 import {
   CSRF_HEADER,
@@ -118,15 +118,28 @@ export async function resolveFactorActor(
   options: { mutation: boolean; ownerOnly?: boolean }
 ): Promise<FactorActor> {
   if (renamedValue(SESSION_COOKIE, (name) => cookieValue(request, name)) || options.ownerOnly) {
-    const session = await resolveExomemSession(request);
-    if (options.mutation) validateMutationRequest(request, session);
-    return {
-      kind: "owner",
-      sessionId: session.id,
-      tenantId: session.tenantId,
-      userId: session.userId,
-      reviewer: Boolean(session.reviewerCredentialId),
-    };
+    try {
+      const session = await resolveExomemSession(request);
+      if (options.mutation) validateMutationRequest(request, session);
+      return {
+        kind: "owner",
+        sessionId: session.id,
+        tenantId: session.tenantId,
+        userId: session.userId,
+        reviewer: Boolean(session.reviewerCredentialId),
+      };
+    } catch (error) {
+      // A dead owner cookie — a recovery revoked its session — must not hide a live recovery
+      // session behind a 401. Only the session's own resolution falls back; a live session that
+      // fails its CSRF proof still refuses, and owner-only routes never take the recovery path.
+      if (
+        options.ownerOnly ||
+        !(error instanceof ExomemHostedError) ||
+        error.code !== "EXOMEM_SESSION_INVALID"
+      ) {
+        throw error;
+      }
+    }
   }
   return resolveRecoveryActor(request, options);
 }

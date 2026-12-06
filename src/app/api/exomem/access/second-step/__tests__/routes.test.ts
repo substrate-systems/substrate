@@ -196,7 +196,10 @@ describe("second-step and recovery routes", () => {
     assert.equal(cookies.get("evermatter_recovery_csrf")?.value, SESSION.csrfToken);
     assert.ok(cookies.get("evermatter_sign_in_device")?.value);
     assert.equal(cookies.get("evermatter_sign_in_pending")?.cleared, true);
-    assert.equal(cookies.has("evermatter_session"), false);
+    // The recovery revoked every owner session: any owner cookies the browser still holds are
+    // cleared too, so a dead owner cookie cannot shadow the recovery session it was left beside.
+    assert.equal(cookies.get("evermatter_session")?.cleared, true);
+    assert.equal(cookies.get("evermatter_csrf")?.cleared, true);
     assert.equal(recoveryCalls[0]!.deviceCookie, "known-browser");
   });
   it("answers the recovery challenge with the account's tenant ID, which the page binds each code key to", async () => {

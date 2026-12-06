@@ -1491,22 +1491,21 @@ const EXOMEM_EMAILS = {
   }),
   /**
    * A change to how the account signs in (decision 12 of `add-sign-in-passkeys`), queued in the
-   * change's transaction. It goes to the account's address as it is at send time, and only while
-   * the account lives.
+   * change's transaction. It goes to the address the account held when the change queued — a later
+   * email change cannot move the warning — and only while the account lives.
    */
   sign_in_factor_notice: defineEmail({
     readPayload: readSignInFactorNoticePayload,
     stillHolds: async (
       tx,
       payload
-    ): Promise<{ owner: ExomemEmailAddressee; disconnected: DisconnectedApps | null } | null> => {
+    ): Promise<{ disconnected: DisconnectedApps | null } | null> => {
       const owner = await liveOwnerOf(tx, payload.tenantId);
       if (!owner) return null;
       // Read at send time: the recovery committed with the notice, so its grants are revoked by now.
       const disconnected = payload.change === "recovered" ? await appsDisconnectedByRecovery(tx, payload.tenantId) : null;
-      return { owner, disconnected };
+      return { disconnected };
     },
-    addressee: (context) => context.owner,
     render: ({ payload, context, emailScheme, themeChoice, timeZone, publicBaseUrl }) =>
       renderExomemSignInFactorNoticeEmail({
         change: payload.change,

@@ -9,7 +9,7 @@
  * default refuses every proof.
  */
 
-import { applyAddCodeKey, applyReplaceCodeKeys, applyRevokeCodeKey } from "./code-keys";
+import { applyAddCodeKey, applyReplaceCodeKeys, applyRevokeCodeKey, revokeActiveCodeKeys } from "./code-keys";
 import {
   NO_KEYS_SIDE_RECORDS,
   verifyCeremonyProof,
@@ -48,11 +48,16 @@ function ownerActor(session: OwnerSession): Extract<FactorActor, { kind: "owner"
   };
 }
 
+/**
+ * The account's one live cell: the mapping's unique index allows at most one non-deleted row per
+ * tenant, so more than one means the mapping broke — refuse rather than pick an arbitrary one.
+ */
 async function accountCell(tx: ExomemSql, tenantId: string): Promise<string | null> {
   const { rows } = await tx`
     /* exomem:sign-in-factors-account-cell */
-    SELECT cell_id FROM exomem_cloud_cells WHERE tenant_id = ${tenantId}::uuid AND desired_state <> 'deleted'
+    SELECT cell_id FROM exomem_cloud_cells WHERE tenant_id = ${tenantId}::uuid AND desired_state <> 'deleted' LIMIT 2
   `;
+  if (rows.length > 1) throw exomemErrors.cellMappingAmbiguous();
   return (rows[0] as { cell_id: string } | undefined)?.cell_id ?? null;
 }
 
@@ -150,7 +155,13 @@ export async function completeRekey(
       WHERE tenant_id = ${account.tenantId}::uuid AND revoked_at IS NULL
         AND NOT (credential_id = ANY (${keep}::bytea[]))
     `;
-    return args.codeKeys.length > 0 ? applyReplaceCodeKeys(tx, account, args.codeKeys, { revokeKinds: "all" }) : [];
+    if (args.codeKeys.length > 0) return applyReplaceCodeKeys(tx, account, args.codeKeys, { revokeKinds: "all" });
+    // Decision 10: a re-key minting no code keys still revokes every active one the account held.
+    const revoked = await revokeActiveCodeKeys(tx, account.tenantId, null);
+    if (revoked.length > 0) {
+      await queueFactorNotice(tx, account, { change: "code_key_revoked", dedupeKey: `code_key_revoked:rekey:${revoked.join(",")}` });
+    }
+    return [];
   });
   emitAccessEvent({ event: "access.code_key.changed", outcome: "succeeded", tenantId: session.tenantId, reason: "rekey" });
   return { codeKeyIds: ids };
