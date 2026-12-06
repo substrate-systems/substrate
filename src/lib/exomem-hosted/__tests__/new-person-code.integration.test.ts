@@ -44,12 +44,8 @@ const DATABASE_URL = process.env.EXOMEM_TEST_DATABASE_URL;
 const PUBLIC_BASE_URL = CLOUD_ENV.EXOMEM_PUBLIC_BASE_URL;
 
 /** A code try from a network address of its own, so one test's misses never fill another's budget. */
-type CodeTry = Omit<Parameters<typeof redeemSignInCode>[0], "network" | "networkBlock"> & {
-  network?: string;
-  networkBlock?: string;
-};
-const redeem = (input: CodeTry) =>
-  redeemSignInCode({ network: randomUUID(), networkBlock: randomUUID(), ...input });
+type CodeTry = Omit<Parameters<typeof redeemSignInCode>[0], "network"> & { network?: string };
+const redeem = (input: CodeTry) => redeemSignInCode({ network: randomUUID(), ...input });
 
 function taggedSql(client: Pool | PoolClient): ExomemSql {
   return async (strings, ...values) => {
@@ -299,19 +295,6 @@ describe("a new person's code against real PostgreSQL", { skip: !DATABASE_URL },
     assert.ok(await admit(linkDigest), "the link in the invitation email still opens it");
   });
 
-  it("cancels a start email whose code can no longer be used, instead of sending a dead code", async () => {
-    const email = newAddress();
-    await askToStart(email, browser());
-    // The browser's challenge ends in 30 seconds: too late for the person to read and type it.
-    await pool.query(
-      `UPDATE exomem_invite_codes SET expires_at = now() + interval '30 seconds'
-       WHERE invite_id IN (SELECT id FROM exomem_invites WHERE email_normalized = $1)`,
-      [email]
-    );
-
-    assert.deepEqual(await sentTo(email), []);
-  });
-
   it("caps 20 parallel wrong codes at five tries, then refuses even the right code", async () => {
     const email = newAddress();
     const challenge = browser();
@@ -357,7 +340,7 @@ describe("a new person's code against real PostgreSQL", { skip: !DATABASE_URL },
     assert.ok((await redeem({ code: other.code, browserChallenge: otherChallenge })).ok);
   });
 
-  it("compares a code's first try behind a spent network address, then refuses the rest, and leaves the token unspent", async () => {
+  it("refuses the right code once the network address's hourly failure budget is spent, and leaves the token unspent", async () => {
     const email = newAddress();
     const challenge = browser();
     const mail = await startEmail(email, challenge);
@@ -367,17 +350,11 @@ describe("a new person's code against real PostgreSQL", { skip: !DATABASE_URL },
       assert.equal(await takeExomemRateLimit(rule, network), true);
     }
 
-    // A person behind an address that a guesser spent still gets their first try compared.
-    const [typo] = wrongCodes(mail.code, 1);
-    assert.deepEqual(await redeem({ code: typo!, browserChallenge: challenge, network }), {
-      ok: false,
-      stage: "mismatch",
-    });
     assert.deepEqual(await redeem({ code: mail.code, browserChallenge: challenge, network }), {
       ok: false,
       stage: "budget",
     });
-    assert.equal(await codeAttempts(email), 1, "a refused budget counts no try");
+    assert.equal(await codeAttempts(email), 0, "a refused budget counts no try");
     assert.ok(await admit(mail.digest), "a refused budget leaves the token unspent");
 
     // The budget is the network address's own: the same code from another one is accepted.
@@ -413,7 +390,7 @@ describe("a new person's code against real PostgreSQL", { skip: !DATABASE_URL },
     );
   });
 
-  it("moves the code to the browser of a repeat request without giving back spent tries", async () => {
+  it("moves the code to the browser of a repeat request, and to its deadline, without giving back spent tries", async () => {
     const email = newAddress();
     const first = browser();
     const second = browser();
@@ -422,6 +399,12 @@ describe("a new person's code against real PostgreSQL", { skip: !DATABASE_URL },
     for (const code of wrongCodes(mail.code, 2)) {
       await redeem({ code, browserChallenge: first });
     }
+    // The first request was ten minutes ago: its code had five minutes left.
+    await pool.query(
+      `UPDATE exomem_invite_codes SET expires_at = now() + interval '5 minutes'
+       WHERE invite_id IN (SELECT id FROM exomem_invites WHERE email_normalized = $1)`,
+      [email]
+    );
 
     await askToStart(email, second);
 
@@ -431,6 +414,14 @@ describe("a new person's code against real PostgreSQL", { skip: !DATABASE_URL },
       stage: "no_live_link",
     });
     assert.equal(await codeAttempts(email), 2, "the tries already spent stay spent");
+    // The page of the repeat request counts 15 minutes from its answer; the code now ends then too.
+    const { rows } = await pool.query<{ left: number }>(
+      `SELECT extract(epoch FROM code.expires_at - now())::int AS left
+       FROM exomem_invite_codes AS code JOIN exomem_invites AS invite ON invite.id = code.invite_id
+       WHERE invite.email_normalized = $1`,
+      [email]
+    );
+    assert.ok(rows[0]!.left > 14 * 60, "the code ends with the new browser's challenge");
     assert.ok((await redeem({ code: mail.code, browserChallenge: second })).ok);
   });
 

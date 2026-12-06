@@ -17,6 +17,7 @@ import {
 } from "../db";
 import { EXOMEM_RATE_LIMITS, exomemRateLimitHasRoom, takeExomemRateLimit } from "../rate-limit";
 import { generateExternalToken, signInCodeForTokenDigest, tokenDigest } from "../security";
+import { mintSignInDeviceCookie } from "../sign-in-device";
 import { unlockSignInCodes } from "../sign-in-unlock";
 import { ensureExomemPostgresTestExtensions } from "./postgres-test-extensions";
 
@@ -31,12 +32,8 @@ const TENANT = "22222222-2222-4222-8222-222222222222";
 const EMAIL = "owner@example.com";
 
 /** A code try from a network address of its own, so one test's misses never fill another's budget. */
-type CodeTry = Omit<Parameters<typeof redeemSignInCode>[0], "network" | "networkBlock"> & {
-  network?: string;
-  networkBlock?: string;
-};
-const redeem = (input: CodeTry) =>
-  redeemSignInCode({ network: randomUUID(), networkBlock: randomUUID(), ...input });
+type CodeTry = Omit<Parameters<typeof redeemSignInCode>[0], "network"> & { network?: string };
+const redeem = (input: CodeTry) => redeemSignInCode({ network: randomUUID(), ...input });
 
 function taggedSql(client: Pool | PoolClient): ExomemSql {
   return async (strings, ...values) => {
@@ -246,54 +243,103 @@ describe("sign-in code against real PostgreSQL", { skip: !DATABASE_URL }, () => 
     assert.ok(await redeemLink(link), "a refused budget leaves the token unspent");
   });
 
-  it("lets a stranger's misses spend only their own network block's share, and the operator's unlock lifts a spent account", async () => {
+  it("signs in a browser that signed in before while strangers hold the account and its network address shut, and its misses spend only its own budget", async () => {
     const challenge = generateExternalToken();
     const link = await sendLink({ digestByte: 0x1b, challenge });
-    const strangers = "203.0.113.0/24";
-    const share = EXOMEM_RATE_LIMITS.signInCodeFailureAccountNetwork;
-    for (let taken = 0; taken < share.limit; taken += 1) {
-      assert.equal(await takeExomemRateLimit(share, `${TENANT} ${strangers}`), true);
-    }
-    assert.deepEqual(
-      await redeem({ code: link.code, browserChallenge: challenge, networkBlock: strangers }),
-      { ok: false, stage: "budget" }
-    );
-    // Strangers on five blocks spend the account's budget across every network.
+    const network = "198.51.100.77";
     const ceiling = EXOMEM_RATE_LIMITS.signInCodeFailureAccount;
-    for (let taken = 0; taken < ceiling.limit; taken += 1) {
-      assert.equal(await takeExomemRateLimit(ceiling, TENANT), true);
+    const networkRule = EXOMEM_RATE_LIMITS.signInCodeFailureNetwork;
+    for (let taken = 0; taken < ceiling.limit; taken += 1)
+      await takeExomemRateLimit(ceiling, TENANT);
+    for (let taken = 0; taken < networkRule.limit; taken += 1) {
+      await takeExomemRateLimit(networkRule, network);
     }
-    const owners = "192.0.2.0/24";
-    assert.deepEqual(
-      await redeem({ code: link.code, browserChallenge: challenge, networkBlock: owners }),
-      { ok: false, stage: "budget" }
-    );
+    // No cookie, another account's cookie and a forged one are all an unknown browser.
+    const deviceCookie = mintSignInDeviceCookie(TENANT);
+    const forged = `${deviceCookie.slice(0, -1)}${deviceCookie.endsWith("A") ? "B" : "A"}`;
+    for (const cookie of [null, mintSignInDeviceCookie(USER), forged]) {
+      assert.deepEqual(
+        await redeem({
+          code: link.code,
+          browserChallenge: challenge,
+          network,
+          deviceCookie: cookie,
+        }),
+        { ok: false, stage: "budget" }
+      );
+    }
 
-    assert.deepEqual(await unlockSignInCodes({ email: EMAIL }), { cleared: 1, account: true });
+    const [typo] = wrongCodes(link.code, 1);
+    assert.deepEqual(
+      await redeem({ code: typo!, browserChallenge: challenge, network, deviceCookie }),
+      { ok: false, stage: "mismatch" }
+    );
+    const { rows } = await pool.query<{ scope: string; admitted_count: number }>(
+      "SELECT scope, admitted_count FROM exomem_rate_limit_buckets ORDER BY scope"
+    );
+    assert.deepEqual(
+      rows.map((row) => [row.scope, row.admitted_count]),
+      [
+        [ceiling.scope, ceiling.limit],
+        [EXOMEM_RATE_LIMITS.signInCodeFailureDevice.scope, 1],
+        [networkRule.scope, networkRule.limit],
+      ],
+      "the miss took one unit of the browser's own budget and nothing from the others"
+    );
     assert.equal(
-      (await redeem({ code: link.code, browserChallenge: challenge, networkBlock: owners })).ok,
+      (await redeem({ code: link.code, browserChallenge: challenge, network, deviceCookie })).ok,
       true
     );
   });
 
-  it("compares a code's first try behind a spent network address, then refuses the rest", async () => {
+  it("counts a known browser that spent its own budget as unknown, and the operator's unlock clears every budget that holds its sign-in shut", async () => {
     const challenge = generateExternalToken();
     const link = await sendLink({ digestByte: 0x18, challenge });
-    const network = "198.51.100.77";
-    const rule = EXOMEM_RATE_LIMITS.signInCodeFailureNetwork;
-    for (let taken = 0; taken < rule.limit; taken += 1) {
-      assert.equal(await takeExomemRateLimit(rule, network), true);
-    }
+    const network = "198.51.100.78";
+    const deviceCookie = mintSignInDeviceCookie(TENANT);
     const [typo] = wrongCodes(link.code, 1);
-    assert.deepEqual(await redeem({ code: typo!, browserChallenge: challenge, network }), {
-      ok: false,
-      stage: "mismatch",
+    const deviceRule = EXOMEM_RATE_LIMITS.signInCodeFailureDevice;
+    const deviceKey = `${TENANT} ${deviceCookie.split(".")[2]}`;
+    for (let taken = 0; taken < deviceRule.limit; taken += 1) {
+      await takeExomemRateLimit(deviceRule, deviceKey);
+    }
+    // Its next miss spends the account's and the network address's budgets instead.
+    assert.deepEqual(
+      await redeem({ code: typo!, browserChallenge: challenge, network, deviceCookie }),
+      { ok: false, stage: "mismatch" }
+    );
+    for (const [rule, key] of [
+      [EXOMEM_RATE_LIMITS.signInCodeFailureAccount, TENANT],
+      [EXOMEM_RATE_LIMITS.signInCodeFailureNetwork, network],
+    ] as const) {
+      while (await exomemRateLimitHasRoom(rule, key)) await takeExomemRateLimit(rule, key);
+    }
+    assert.deepEqual(
+      await redeem({ code: link.code, browserChallenge: challenge, network, deviceCookie }),
+      { ok: false, stage: "budget" }
+    );
+
+    assert.deepEqual(await unlockSignInCodes({ email: EMAIL, networkAddress: network }), {
+      cleared: 2,
+      account: true,
     });
+    assert.equal(
+      (await redeem({ code: link.code, browserChallenge: challenge, network, deviceCookie })).ok,
+      true
+    );
+  });
+
+  it("refuses the right code once the network address's budget is spent, and counts no try", async () => {
+    const challenge = generateExternalToken();
+    const link = await sendLink({ digestByte: 0x1c, challenge });
+    const network = "198.51.100.79";
+    const rule = EXOMEM_RATE_LIMITS.signInCodeFailureNetwork;
+    for (let taken = 0; taken < rule.limit; taken += 1) await takeExomemRateLimit(rule, network);
     assert.deepEqual(await redeem({ code: link.code, browserChallenge: challenge, network }), {
       ok: false,
       stage: "budget",
     });
-    assert.equal(await codeAttempts(link.linkDigest), 1, "a refused budget counts no try");
+    assert.equal(await codeAttempts(link.linkDigest), null, "a refused budget counts no try");
     // Another network address is not held back.
     assert.equal((await redeem({ code: link.code, browserChallenge: challenge })).ok, true);
   });

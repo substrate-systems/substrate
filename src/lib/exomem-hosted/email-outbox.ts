@@ -17,6 +17,7 @@
  * `exomem_email_outbox_kind_check` constraint.
  */
 
+import { CODE_EMAIL_MIN_LIFE_MS } from "@/lib/exomem/access-limits";
 import type { ExomemThemeChoice } from "@/lib/exomem/theme";
 
 import { randomUUID } from "node:crypto";
@@ -140,6 +141,15 @@ class NotYet {
   constructor(readonly until: Date) {}
 }
 
+/**
+ * The fact still holds, but this email can no longer do its job, such as a start email whose code
+ * is dead while its start link still holds a place. The row fails with `errorCode` and runs
+ * `afterFailed`, which gives the place back, where `null` would only cancel the row.
+ */
+class Unusable {
+  constructor(readonly errorCode: string) {}
+}
+
 /** A rendered email, with the custom headers that the kind sends along (`List-Unsubscribe`). */
 type RenderedOutboxEmail = RenderedExomemAccessEmail & {
   headers?: Readonly<Record<string, string>>;
@@ -150,10 +160,10 @@ type EmailDefinition<P, C> = {
   readPayload: (value: Record<string, unknown>) => P | null;
   /**
    * Re-checks, inside the claim's transaction, that the fact this email
-   * announces still holds. `null` cancels the row, and `NotYet` puts it back
-   * until then. Any other value is passed to `render`.
+   * announces still holds. `null` cancels the row, `NotYet` puts it back
+   * until then, and `Unusable` fails it. Any other value is passed to `render`.
    */
-  stillHolds: (tx: ExomemSql, payload: P) => Promise<C | NotYet | null>;
+  stillHolds: (tx: ExomemSql, payload: P) => Promise<C | NotYet | Unusable | null>;
   /**
    * For an email to an account's owner: where it goes, read by `stillHolds`,
    * so it reaches the owner's address, zone and scheme at send time. Without it the
@@ -297,41 +307,49 @@ async function startLinkStillUsable(
   return rows.length === 1 ? true : null;
 }
 
-// A code email that would reach the inbox with less than this left is not sent: the person
-// could not type it in time.
-const CODE_EMAIL_MIN_LIFE_SECONDS = 60;
-
 /**
  * The code a start or invitation email carries, with its deadline, while the code can still be
- * used: its invitation is live, its deadline (the end of the asking browser's challenge) is more
- * than a minute away, and no newer code was issued to the same browser, which only accepts its
- * newest. Otherwise null, and the email is cancelled instead of sent with a dead code.
+ * used: its deadline (the end of the asking browser's challenge) is more than a minute away, and
+ * no newer code was issued to the same browser, which only accepts its newest. Null when the
+ * invitation is gone (used, revoked or expired). `Unusable` when the invitation is live but the
+ * code is not: the email is never sent with a dead code.
  */
 async function liveInviteCode(
   tx: ExomemSql,
   payload: InviteCodePayload
-): Promise<(InviteCodePayload & { code: string; codeExpiresAt: string }) | null> {
+): Promise<(InviteCodePayload & { code: string; codeExpiresAt: string }) | Unusable | null> {
   const { rows } = await tx`
     /* exomem:email-invite-code-live */
-    SELECT code.token_digest, code.expires_at, invite.self_serve
+    SELECT code.token_digest, code.expires_at, invite.self_serve,
+           code.expires_at > now() + ${CODE_EMAIL_MIN_LIFE_MS / 1000} * interval '1 second'
+             AS in_time,
+           EXISTS (
+             SELECT 1 FROM exomem_invite_codes AS newer
+             WHERE newer.browser_challenge_digest = code.browser_challenge_digest
+               AND newer.created_at > code.created_at
+           ) AS replaced
     FROM exomem_invite_codes AS code
     JOIN exomem_invites AS invite ON invite.id = code.invite_id
     WHERE code.id = ${payload.codeId}::uuid
       AND invite.id = ${payload.inviteId}::uuid
-      AND code.expires_at > now() + ${CODE_EMAIL_MIN_LIFE_SECONDS} * interval '1 second'
       AND invite.consumed_at IS NULL
       AND invite.revoked_at IS NULL
       AND invite.expires_at > now()
-      AND NOT EXISTS (
-        SELECT 1 FROM exomem_invite_codes AS newer
-        WHERE newer.browser_challenge_digest = code.browser_challenge_digest
-          AND newer.created_at > code.created_at
-      )
   `;
   const row = rows[0] as
-    | { token_digest: Buffer; expires_at: Date | string; self_serve: boolean }
+    | {
+        token_digest: Buffer;
+        expires_at: Date | string;
+        self_serve: boolean;
+        in_time: boolean;
+        replaced: boolean;
+      }
     | undefined;
   if (!row) return null;
+  // A replaced code is the person asking again before this email went out, not a stall, so it
+  // has its own code, which the email health proof does not count.
+  if (row.replaced) return new Unusable("EMAIL_CODE_REPLACED");
+  if (!row.in_time) return new Unusable("EMAIL_CODE_DEAD");
   return {
     ...payload,
     code: signInCodeForTokenDigest(
@@ -756,14 +774,17 @@ const EXOMEM_EMAILS = {
   }),
   /**
    * Email 01w: the code for a start link from "Start with your email", for the browser that
-   * asked. It holds only while its code can still be used (`liveInviteCode`), so a row still
-   * queued when the browser's challenge ends is cancelled instead of sent with a dead code. A
-   * row queued before codes had their own credential holds a token: it is cancelled, as a
-   * rejected payload would count as a failed email in the health proof.
+   * asked. It is sent only while its code can still be used (`liveInviteCode`). A row whose code
+   * is dead while its start link is live fails and revokes the link, so its Cloud place returns:
+   * nobody can use a start link whose only code is dead. A row queued before codes had their own
+   * credential holds a token that no page can redeem any more, so it fails the same way.
    */
   start: defineEmail({
     readPayload: (value) => readInviteCodePayload(value) ?? readStartLinkPayload(value),
-    stillHolds: async (tx, payload) => ("codeId" in payload ? liveInviteCode(tx, payload) : null),
+    stillHolds: async (tx, payload) =>
+      "codeId" in payload
+        ? liveInviteCode(tx, payload)
+        : (await startLinkStillUsable(tx, payload)) && new Unusable("EMAIL_CODE_DEAD"),
     render: ({ context, now, timeZone, emailScheme, themeChoice }) =>
       renderExomemWelcomeEmail({
         signInCode: context.code,
@@ -829,7 +850,11 @@ const EXOMEM_EMAILS = {
       readInviteCodePayload(value) ??
       readStartLinkPayload(value) ??
       readInvitationNoticePayload(value),
-    stillHolds: async (tx, payload) => ("codeId" in payload ? liveInviteCode(tx, payload) : null),
+    // A dead code cancels the row: the operator's invitation and its own link stay as they are.
+    stillHolds: async (tx, payload) => {
+      const live = "codeId" in payload ? await liveInviteCode(tx, payload) : null;
+      return live instanceof Unusable ? null : live;
+    },
     render: ({ context, now, timeZone, emailScheme, themeChoice }) =>
       renderExomemInvitationWaitingEmail({
         signInCode: context.code,
@@ -1679,6 +1704,11 @@ async function claimEmail(
     if (context === null) {
       await settleWithoutSending(tx, row.id, "cancelled", "EMAIL_PRECONDITION_GONE");
       return { outcome: "cancelled", kind: row.kind, errorCode: "EMAIL_PRECONDITION_GONE" };
+    }
+    if (context instanceof Unusable) {
+      await settleWithoutSending(tx, row.id, "failed", context.errorCode);
+      await definition.afterFailed?.(tx, payload, context.errorCode);
+      return { outcome: "failed", kind: row.kind, errorCode: context.errorCode };
     }
     if (row.expired) {
       await settleWithoutSending(tx, row.id, "failed", "EMAIL_EXPIRED");

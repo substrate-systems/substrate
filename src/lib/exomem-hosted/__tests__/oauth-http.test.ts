@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { clientNetworkBlockKey, clientNetworkKey, clientNetworkPrefixKey } from "../oauth-http";
+import { clientNetworkKey, clientNetworkPrefixKey } from "../oauth-http";
 
 describe("clientNetworkKey", () => {
   it("keys an IPv6 caller by its /64, so one host cannot rotate through its own addresses", () => {
@@ -34,14 +34,5 @@ describe("clientNetworkPrefixKey", () => {
     assert.equal(clientNetworkPrefixKey("192.0.2.7"), null);
     assert.equal(clientNetworkPrefixKey("::ffff:192.0.2.7"), null);
     assert.equal(clientNetworkPrefixKey("unavailable"), null);
-  });
-});
-
-describe("clientNetworkBlockKey", () => {
-  it("groups a stranger's addresses by the block one network owns, so rotating them buys no budget", () => {
-    assert.equal(clientNetworkBlockKey("198.51.100.7"), "198.51.100.0/24");
-    assert.equal(clientNetworkBlockKey("::ffff:198.51.100.200"), "198.51.100.0/24");
-    assert.equal(clientNetworkBlockKey("2001:db8:1:2::1"), "2001:db8:1::/48");
-    assert.equal(clientNetworkBlockKey("unavailable"), "unavailable");
   });
 });

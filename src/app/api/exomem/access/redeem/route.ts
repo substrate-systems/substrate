@@ -19,6 +19,7 @@ import {
 } from "@/lib/exomem-hosted/rate-limit";
 import { tokenDigest } from "@/lib/exomem-hosted/security";
 import { applySessionCookies, validatePublicAccessRequest } from "@/lib/exomem-hosted/sessions";
+import { applySignInDeviceCookie } from "@/lib/exomem-hosted/sign-in-device";
 import { normalizeTimeZone } from "@/lib/exomem-hosted/time-zone";
 
 export const runtime = "nodejs";
@@ -101,6 +102,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       { status: 200, headers: { "cache-control": "no-store", "referrer-policy": "no-referrer" } }
     );
     await applySessionCookies(response, admitted.session, request);
+    applySignInDeviceCookie(response, admitted.tenantId);
     if (admitted.connected) clearOAuthContinuationCookie(response);
     if (!admitted.viaOAuth) {
       emitAccessEvent({

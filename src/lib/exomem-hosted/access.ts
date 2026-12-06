@@ -34,6 +34,7 @@ import {
   type StartResult,
 } from "./self-serve-admission";
 import { mintSessionMaterial, type SessionMaterial } from "./sessions";
+import { knownSignInDevice } from "./sign-in-device";
 import {
   constantTimeSecretEqual,
   encryptSecret,
@@ -367,12 +368,12 @@ export type SignInCodeOutcome =
  * to redeem. Only the browser that holds the challenge of the request that sent the email can use
  * the code.
  *
- * The failure budgets are read first: the owner's account or a new person's email address, across
- * every network and for the caller's network block, and the caller's network address except on a
- * code's first try. Then the try is counted against the token in one statement, and only then is
- * the code compared. A miss takes one unit from each budget. While a budget is spent, every code
- * it covers is refused, and a new email does not reset it. `code` is already normalised to six
- * digits.
+ * The failure budgets are read first. A browser that signed in to the owner's account before
+ * (`sign-in-device.ts`) reads only its own budget while it has room. Every other browser, and a
+ * new person's, reads the account's or the email address's budget and the caller's network
+ * address's. Then the try is counted against the token in one statement, and only then is the code
+ * compared. A miss takes one unit from each budget read. While a budget is spent, every code it
+ * covers is refused, and a new email does not reset it. `code` is already normalised to six
  */
 export async function redeemSignInCode(
   input: {
@@ -380,8 +381,8 @@ export async function redeemSignInCode(
     browserChallenge: string;
     /** The caller's network address as a rate-limit key (`clientNetworkKey`). */
     network: string;
-    /** The caller's network block (`clientNetworkBlockKey`), for the per-network failure budgets. */
-    networkBlock: string;
+    /** The browser's device cookie (`sign-in-device.ts`), when it sent one. */
+    deviceCookie?: string | null;
     /** What the redeem records for the account, from the window that redeems. */
     timeZone?: string | null;
     emailScheme?: ExomemEmailScheme | null;
@@ -406,27 +407,28 @@ export async function redeemSignInCode(
   const account = await deps.findSignInCodeAccount(browserChallengeDigest);
   const person = account ? null : await deps.findInviteCodeEmail(browserChallengeDigest);
   if (!account && !person) return { ok: false, stage: "no_live_link" };
-  // Each budget pairs a rule with its key. The person's own budgets come first: one across every
-  // network (the guessing bound) and one for this network block, so a stranger's misses elsewhere
-  // spend only their own blocks' share.
-  const owner = account ? account.tenantId : normalizedEmailRateLimitKey(person!.emailNormalized);
-  const budgets: [CodeFailureRule, string][] = account
-    ? [
-        [EXOMEM_RATE_LIMITS.signInCodeFailureAccount, owner],
-        [EXOMEM_RATE_LIMITS.signInCodeFailureAccountNetwork, `${owner} ${input.networkBlock}`],
-      ]
+  // Each budget pairs a rule with its key. A known browser with room spends only its own budget,
+  // so a stranger's misses cannot lock it out; once it is spent, it counts as unknown.
+  const device = account ? knownSignInDevice(input.deviceCookie ?? null, account.tenantId) : null;
+  const deviceBudget: [CodeFailureRule, string] | null = device
+    ? [EXOMEM_RATE_LIMITS.signInCodeFailureDevice, device]
+    : null;
+  const known = deviceBudget !== null && (await deps.rateLimitHasRoom(...deviceBudget));
+  const budgets: [CodeFailureRule, string][] = known
+    ? [deviceBudget]
     : [
-        [EXOMEM_RATE_LIMITS.signInCodeFailureEmail, owner],
-        [EXOMEM_RATE_LIMITS.signInCodeFailureEmailNetwork, `${owner} ${input.networkBlock}`],
+        account
+          ? [EXOMEM_RATE_LIMITS.signInCodeFailureAccount, account.tenantId]
+          : [
+              EXOMEM_RATE_LIMITS.signInCodeFailureEmail,
+              normalizedEmailRateLimitKey(person!.emailNormalized),
+            ],
+        [EXOMEM_RATE_LIMITS.signInCodeFailureNetwork, input.network],
       ];
-  const networkBudget: [CodeFailureRule, string] = [
-    EXOMEM_RATE_LIMITS.signInCodeFailureNetwork,
-    input.network,
-  ];
-  // The network address's budget never refuses a code's first try (rate-limit.ts).
-  const firstTry = (account ?? person!).attempts === 0;
-  for (const [rule, key] of firstTry ? budgets : [...budgets, networkBudget]) {
-    if (!(await deps.rateLimitHasRoom(rule, key))) return { ok: false, stage: "budget" };
+  if (!known) {
+    for (const [rule, key] of budgets) {
+      if (!(await deps.rateLimitHasRoom(rule, key))) return { ok: false, stage: "budget" };
+    }
   }
 
   let counted: { tokenDigest: Buffer; inviteDigest?: Buffer; purpose: EmailedCodePurpose } | null;
@@ -456,7 +458,7 @@ export async function redeemSignInCode(
       input.code
     )
   ) {
-    for (const [rule, key] of [...budgets, networkBudget]) await deps.takeRateLimit(rule, key);
+    for (const [rule, key] of budgets) await deps.takeRateLimit(rule, key);
     return { ok: false, stage: "mismatch" };
   }
   if (!account) return { ok: true, kind: "invite", inviteDigest: counted.inviteDigest! };

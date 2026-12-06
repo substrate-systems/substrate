@@ -1,5 +1,6 @@
 import { exomemThemeChoice, type ExomemThemeChoice } from "@/lib/exomem/theme";
 import { normalizeTimeZone } from "./time-zone";
+import { CODE_EMAIL_MIN_LIFE_MS } from "@/lib/exomem/access-limits";
 import { randomUUID, timingSafeEqual } from "node:crypto";
 import { sendTransactionalEmail } from "@/lib/brevo";
 import { EXOMEM_SENDER } from "@/lib/exomem-hosted/mail-sender";
@@ -70,8 +71,7 @@ function defaults(): MagicLinkDeliveryDependencies {
 
 function parseDeliveryPayload(
   record: ClaimedMagicLinkDelivery,
-  decrypt: MagicLinkDeliveryDependencies["decrypt"],
-  now: Date
+  decrypt: MagicLinkDeliveryDependencies["decrypt"]
 ): {
   tokenDigest: Buffer;
   expiresAt: Date;
@@ -113,7 +113,7 @@ function parseDeliveryPayload(
       if (!timingSafeEqual(digest, record.tokenDigest)) return null;
     }
     const expiresAt = new Date(record.expiresAt);
-    if (!Number.isFinite(expiresAt.getTime()) || expiresAt <= now) return null;
+    if (!Number.isFinite(expiresAt.getTime())) return null;
     return {
       tokenDigest: record.tokenDigest,
       expiresAt,
@@ -180,7 +180,7 @@ async function deliverClaimedMagicLink(
     });
     return state;
   };
-  const payload = parseDeliveryPayload(record, deps.decrypt, deps.now());
+  const payload = parseDeliveryPayload(record, deps.decrypt);
   if (!payload) {
     return settled(
       await deps.release({
@@ -190,6 +190,19 @@ async function deliverClaimedMagicLink(
         terminal: true,
       }),
       "DELIVERY_PAYLOAD_INVALID"
+    );
+  }
+  // Like a start code email, an owner's code email is not sent once its code has under a minute
+  // left: the person could not type it in time.
+  if (payload.expiresAt.getTime() - deps.now().getTime() <= CODE_EMAIL_MIN_LIFE_MS) {
+    return settled(
+      await deps.release({
+        deliveryId: record.deliveryId,
+        leaseOwner,
+        errorCode: "DELIVERY_CODE_DEAD",
+        terminal: true,
+      }),
+      "DELIVERY_CODE_DEAD"
     );
   }
 

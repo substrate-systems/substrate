@@ -1,0 +1,94 @@
+import { createHmac, randomBytes as nodeRandomBytes } from "node:crypto";
+import type { NextResponse } from "next/server";
+import {
+  constantTimeSecretEqual,
+  controlPlaneKeyFromEnv,
+  type RandomBytesSource,
+} from "./security";
+import { cookieValue } from "./sessions";
+
+/**
+ * The browser a person signed in from before, for the sign-in code failure budgets (OWASP's
+ * "device cookie"). A wrong code from a browser that holds a valid device cookie for the account
+ * spends only that browser's own budget, so a stranger's wrong codes cannot lock out a browser
+ * that has signed in before. The cookie is not a credential: it signs nobody in and opens nothing.
+ *
+ * - Binding: the MAC covers the account's tenant id, so the cookie counts only for the account it
+ *   was set for. The tenant id is not in the cookie; the server checks the MAC against the
+ *   account that the code belongs to.
+ * - Signing: HMAC-SHA256 under the control-plane key with its own label. A rotated key turns every
+ *   cookie into an unknown one, which behaves exactly as no cookie.
+ * - Lifetime: 400 days from the sign-in that set it, the longest that Chromium keeps a cookie.
+ * - Rotation: every sign-in by code sets a new cookie with a new nonce and a new issue time, so a
+ *   browser that signs in at least once in 400 days stays known. A browser holds one device
+ *   cookie: a sign-in to another account replaces it.
+ */
+export const EXOMEM_SIGN_IN_DEVICE_COOKIE = "exomem_sign_in_device";
+export const SIGN_IN_DEVICE_TTL_SECONDS = 400 * 24 * 60 * 60;
+// The cookie goes only to the code route, the one route that reads it.
+const COOKIE_PATH = "/api/exomem/access/magic-link";
+const LABEL = "exomem-sign-in-device:v1\0";
+const NONCE_BYTES = 16;
+// An issue time this far ahead of the server clock still counts, for clock skew between instances.
+const CLOCK_SKEW_SECONDS = 5 * 60;
+// `v1.<issued at, Unix seconds>.<nonce>.<MAC>`: a format check on the cookie's own closed shape.
+const COOKIE_SHAPE = /^v1\.([0-9]{1,12})\.([A-Za-z0-9_-]{22})\.([A-Za-z0-9_-]{43})$/;
+
+function mac(tenantId: string, issuedAt: number, nonce: string, key: Buffer): string {
+  return createHmac("sha256", key)
+    .update(LABEL, "utf8")
+    .update(tenantId, "utf8")
+    .update("\0", "utf8")
+    .update(String(issuedAt), "utf8")
+    .update("\0", "utf8")
+    .update(nonce, "utf8")
+    .digest("base64url");
+}
+
+export function mintSignInDeviceCookie(
+  tenantId: string,
+  input: { now?: Date; randomBytes?: RandomBytesSource; key?: Buffer } = {}
+): string {
+  const issuedAt = Math.floor((input.now ?? new Date()).getTime() / 1000);
+  const nonce = (input.randomBytes ?? nodeRandomBytes)(NONCE_BYTES).toString("base64url");
+  const key = input.key ?? controlPlaneKeyFromEnv();
+  return `v1.${issuedAt}.${nonce}.${mac(tenantId, issuedAt, nonce, key)}`;
+}
+
+/**
+ * The browser's own budget key when `cookie` is a live device cookie for `tenantId`, else null. A
+ * missing, malformed, forged, expired or other account's cookie all answer null, the same as no
+ * cookie, so the cookie changes no answer the code route gives.
+ */
+export function knownSignInDevice(
+  cookie: string | null,
+  tenantId: string,
+  input: { now?: Date; key?: Buffer } = {}
+): string | null {
+  const match = cookie ? COOKIE_SHAPE.exec(cookie) : null;
+  if (!match) return null;
+  const issuedAt = Number(match[1]);
+  const nonce = match[2]!;
+  const now = Math.floor((input.now ?? new Date()).getTime() / 1000);
+  if (issuedAt > now + CLOCK_SKEW_SECONDS || now - issuedAt >= SIGN_IN_DEVICE_TTL_SECONDS) {
+    return null;
+  }
+  const expected = mac(tenantId, issuedAt, nonce, input.key ?? controlPlaneKeyFromEnv());
+  if (!constantTimeSecretEqual(expected, match[3]!)) return null;
+  return `${tenantId} ${nonce}`;
+}
+
+export function signInDeviceCookieFromRequest(request: Request): string | null {
+  return cookieValue(request, EXOMEM_SIGN_IN_DEVICE_COOKIE);
+}
+
+/** Sets a new device cookie for the account this browser just signed in to. */
+export function applySignInDeviceCookie(response: NextResponse, tenantId: string): void {
+  response.cookies.set(EXOMEM_SIGN_IN_DEVICE_COOKIE, mintSignInDeviceCookie(tenantId), {
+    secure: process.env.NODE_ENV === "production",
+    sameSite: "lax",
+    path: COOKIE_PATH,
+    maxAge: SIGN_IN_DEVICE_TTL_SECONDS,
+    httpOnly: true,
+  });
+}

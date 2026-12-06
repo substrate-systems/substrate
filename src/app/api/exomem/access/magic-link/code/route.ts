@@ -15,7 +15,7 @@ import {
   readBoundedJsonRequest,
 } from "@/lib/exomem-hosted/http";
 import { admitInviteForBrowser, type AdmittedInvite } from "@/lib/exomem-hosted/invite-redemption";
-import { clientNetworkBlockKey, clientNetworkKey } from "@/lib/exomem-hosted/oauth-http";
+import { clientNetworkKey } from "@/lib/exomem-hosted/oauth-http";
 import {
   clearOAuthContinuationCookie,
   liveOAuthContinuationForNonce,
@@ -28,6 +28,10 @@ import {
   validatePublicAccessRequest,
 } from "@/lib/exomem-hosted/sessions";
 import { clientAddressKey } from "@/lib/exomem-hosted/rate-limit";
+import {
+  applySignInDeviceCookie,
+  signInDeviceCookieFromRequest,
+} from "@/lib/exomem-hosted/sign-in-device";
 import { normalizeTimeZone } from "@/lib/exomem-hosted/time-zone";
 
 export const runtime = "nodejs";
@@ -102,7 +106,7 @@ async function answer(request: NextRequest, requestId: string): Promise<NextResp
       code,
       browserChallenge,
       network: clientNetworkKey(address),
-      networkBlock: clientNetworkBlockKey(address),
+      deviceCookie: signInDeviceCookieFromRequest(request),
       timeZone,
       emailScheme,
       themeChoice,
@@ -146,6 +150,8 @@ async function answer(request: NextRequest, requestId: string): Promise<NextResp
     await applySessionCookies(response, session, request);
     // The challenge belongs to a link that is now used. A refusal keeps it, so the person can try again.
     clearMagicLinkChallengeCookie(response);
+    // This browser is now known to the account: its later wrong codes spend only its own budget.
+    applySignInDeviceCookie(response, tenantId);
     if (connected) clearOAuthContinuationCookie(response);
     emitAccessEvent({
       event: "access.sign_in_code.redeemed",

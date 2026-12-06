@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { after, before, beforeEach, describe, it, mock } from "node:test";
 import { ExomemHostedError } from "@/lib/exomem-hosted/errors";
 
+// The device cookie that an invitation sign-in sets is signed with the control-plane key.
+process.env.EXOMEM_CONTROL_PLANE_KEY = Buffer.alloc(32, 7).toString("base64url");
 const SESSION_TOKEN = Buffer.alloc(32, 0x21).toString("base64url");
 const CSRF_TOKEN = Buffer.alloc(32, 0x22).toString("base64url");
 const SENTINEL = "route-email-token-credential-path-query-sentinel";
@@ -111,6 +113,8 @@ describe("Exomem access routes", () => {
     assert.match(cookies, /exomem_csrf=/);
     assert.match(cookies, /HttpOnly/);
     assert.match(cookies, /SameSite=lax/i);
+    // The browser that redeemed is known to the new account for its sign-in code budget.
+    assert.match(cookies, /exomem_sign_in_device=v1\./);
     const body = await response.text();
     assert.equal(body.includes(SESSION_TOKEN), false);
     assert.equal(body.includes(CSRF_TOKEN), false);

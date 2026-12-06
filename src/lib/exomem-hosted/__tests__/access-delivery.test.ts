@@ -226,6 +226,29 @@ describe("durable Exomem magic-link delivery", () => {
     });
   });
 
+  it("fails an owner's code email with under a minute left instead of sending a dead code", async () => {
+    let sends = 0;
+    let release: Record<string, unknown> | undefined;
+    const result = await drainMagicLinkDeliveries(
+      { maxMessages: 1 },
+      dependencies({
+        now: () => new Date(Date.parse(EXPIRES) - 30_000),
+        sendEmail: async () => {
+          sends += 1;
+          return { success: true };
+        },
+        release: async (input) => {
+          release = input;
+          return "failed";
+        },
+      })
+    );
+
+    assert.equal(sends, 0);
+    assert.equal(result.failed, 1);
+    assert.equal(release?.errorCode, "DELIVERY_CODE_DEAD");
+  });
+
   it("releases a provider failure for bounded retry without exposing its detail", async () => {
     let released: Record<string, unknown> | undefined;
     const result = await drainMagicLinkDeliveries(

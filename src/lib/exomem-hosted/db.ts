@@ -824,10 +824,10 @@ export type RedeemMagicAccessTokenInput = {
  */
 export async function findSignInCodeAccount(
   browserChallengeDigest: Buffer
-): Promise<{ tenantId: string; attempts: number } | null> {
+): Promise<{ tenantId: string } | null> {
   const { rows } = await sql`
     /* exomem:find-sign-in-code-account */
-    SELECT token.tenant_id, COALESCE(token.code_attempts, 0) AS attempts
+    SELECT token.tenant_id
     FROM exomem_access_tokens AS token
     JOIN exomem_tenants AS tenant
       ON tenant.id = token.tenant_id
@@ -842,8 +842,8 @@ export async function findSignInCodeAccount(
     ORDER BY token.created_at DESC
     LIMIT 1
   `;
-  const row = rows[0] as { tenant_id: string; attempts: number } | undefined;
-  return row ? { tenantId: row.tenant_id, attempts: Number(row.attempts) } : null;
+  const row = rows[0] as { tenant_id: string } | undefined;
+  return row ? { tenantId: row.tenant_id } : null;
 }
 
 /**
@@ -887,17 +887,16 @@ export async function countSignInCodeAttempt(input: {
 }
 
 /**
- * The email address behind the newest live code that this browser's challenge holds, with the
- * tries that code has spent, or null. The code route reads that email address's failure budgets
+ * The email address behind the newest live code that this browser's challenge holds, or null. The code route reads that email address's failure budgets
  * with it before it counts a try. A code works only once its email was sent, until its deadline,
  * and while its invitation is live.
  */
 export async function findInviteCodeEmail(
   browserChallengeDigest: Buffer
-): Promise<{ emailNormalized: string; attempts: number } | null> {
+): Promise<{ emailNormalized: string } | null> {
   const { rows } = await sql`
     /* exomem:find-invite-code-email */
-    SELECT invite.email_normalized::text AS email_normalized, code.code_attempts AS attempts
+    SELECT invite.email_normalized::text AS email_normalized
     FROM exomem_invite_codes AS code
     JOIN exomem_invites AS invite ON invite.id = code.invite_id
     WHERE code.browser_challenge_digest = ${browserChallengeDigest}
@@ -909,8 +908,8 @@ export async function findInviteCodeEmail(
     ORDER BY code.created_at DESC
     LIMIT 1
   `;
-  const row = rows[0] as { email_normalized: string; attempts: number } | undefined;
-  return row ? { emailNormalized: row.email_normalized, attempts: Number(row.attempts) } : null;
+  const row = rows[0] as { email_normalized: string } | undefined;
+  return row ? { emailNormalized: row.email_normalized } : null;
 }
 
 /**

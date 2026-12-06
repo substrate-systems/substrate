@@ -29,6 +29,7 @@ import {
   mintSessionMaterial,
   validatePublicAccessRequest,
 } from "@/lib/exomem-hosted/sessions";
+import { applySignInDeviceCookie } from "@/lib/exomem-hosted/sign-in-device";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -121,6 +122,7 @@ export async function POST(request: Request): Promise<NextResponse> {
     for (const [name, value] of Object.entries(oauthNoStoreHeaders()))
       response.headers.set(name, value);
     await applySessionCookies(response, session, request);
+    applySignInDeviceCookie(response, admitted.tenantId);
     if (connected) clearOAuthContinuationCookie(response);
     return response;
   } catch (error) {

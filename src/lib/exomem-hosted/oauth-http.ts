@@ -139,21 +139,3 @@ export function clientNetworkPrefixKey(address: string): string | null {
   const pieces = ipv6Pieces(address);
   return pieces ? `${pieces.slice(0, 3).join(":")}::/48` : null;
 }
-
-/**
- * The network block for a failure budget that is kept per account or email address and network:
- * an IPv4 address by its /24, an IPv4-mapped IPv6 address written with its dotted IPv4 part by
- * that /24, and an IPv6 address by
- * its /48 (`clientNetworkPrefixKey`). Such a key only ever groups a stranger with the person whose
- * budget it is, so a wide block costs that person nothing unless the stranger shares their
- * network, and it raises the number of separate networks a stranger needs. A /24 and a /48 are
- * the common smallest blocks one network owns. Anything that is not an address keeps its own key.
- */
-export function clientNetworkBlockKey(address: string): string {
-  const prefix = clientNetworkPrefixKey(address);
-  if (prefix) return prefix;
-  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(address)?.[1];
-  const ipv4 = mapped ?? (isIP(address) === 4 ? address : null);
-  if (!ipv4 || isIP(ipv4) !== 4) return address;
-  return `${ipv4.split(".").slice(0, 3).join(".")}.0/24`;
-}

@@ -3,6 +3,8 @@ import { after, before, beforeEach, describe, it, mock } from "node:test";
 import type { NextRequest } from "next/server";
 import { setOperationalEventSinkForTests } from "@/lib/exomem-hosted/observability";
 
+// The device cookie that a sign-in sets is signed with the control-plane key.
+process.env.EXOMEM_CONTROL_PLANE_KEY = Buffer.alloc(32, 7).toString("base64url");
 const CHALLENGE = Buffer.alloc(32, 0x23).toString("base64url");
 const RIGHT_CODE = "482913";
 // A new person's code: the redeem step reports an invitation, not an owner's session.
@@ -16,6 +18,7 @@ let redeemCalls: {
   code: string;
   browserChallenge: string;
   network: string;
+  deviceCookie?: string | null;
   timeZone?: string | null;
   emailScheme?: string | null;
   themeChoice?: string | null;
@@ -110,7 +113,7 @@ beforeEach(() => {
 
 async function submit(
   body: unknown,
-  options: { challenge?: boolean; origin?: string; forwardedFor?: string } = {}
+  options: { challenge?: boolean; origin?: string; forwardedFor?: string; device?: string } = {}
 ): Promise<Response> {
   const { POST } = await import("../route");
   return POST(
@@ -121,7 +124,10 @@ async function submit(
         host: "example.test",
         origin: options.origin ?? "https://example.test",
         "x-forwarded-for": options.forwardedFor ?? "203.0.113.9",
-        ...(options.challenge === false ? {} : { cookie: `exomem_magic_challenge=${CHALLENGE}` }),
+        cookie: [
+          ...(options.challenge === false ? [] : [`exomem_magic_challenge=${CHALLENGE}`]),
+          ...(options.device ? [`exomem_sign_in_device=${options.device}`] : []),
+        ].join("; "),
       },
       body: JSON.stringify(body),
     }) as unknown as NextRequest
@@ -161,6 +167,14 @@ describe("sign-in code route", () => {
     assert.equal(events.filter((event) => event.event === "access.invite.redeemed").length, 0);
   });
 
+  it("hands the browser's device cookie to the budget check, and sets none on a refusal", async () => {
+    const refused = await submit({ code: "000000" }, { device: "v1.1.device.mac" });
+    assert.equal(redeemCalls[0]!.deviceCookie, "v1.1.device.mac");
+    assert.equal(refused.status, 401);
+    assert.deepEqual(await refused.json(), REFUSAL);
+    assert.doesNotMatch(refused.headers.getSetCookie().join("\n"), /exomem_sign_in_device/);
+  });
+
   it("signs in on the right code, with spaces, and clears the challenge cookie", async () => {
     const response = await submit({ code: "482 913" });
     assert.equal(response.status, 200);
@@ -169,8 +183,7 @@ describe("sign-in code route", () => {
         code: RIGHT_CODE,
         browserChallenge: CHALLENGE,
         network: "203.0.113.9",
-        // The per-network failure budgets group an IPv4 address by its /24.
-        networkBlock: "203.0.113.0/24",
+        deviceCookie: null,
         timeZone: null,
         emailScheme: null,
         themeChoice: null,
@@ -179,6 +192,14 @@ describe("sign-in code route", () => {
     const cookies = response.headers.getSetCookie().join("\n");
     assert.match(cookies, /exomem_session=/);
     assert.match(cookies, /exomem_magic_challenge=.*Max-Age=0/i);
+    // The browser is now known to the account, for 400 days, and only the code route reads it.
+    const device = response.headers
+      .getSetCookie()
+      .find((cookie) => cookie.startsWith("exomem_sign_in_device="));
+    assert.match(device ?? "", /Path=\/api\/exomem\/access\/magic-link/);
+    assert.match(device ?? "", /Max-Age=34560000/);
+    assert.match(device ?? "", /HttpOnly/i);
+    assert.match(device ?? "", /SameSite=lax/i);
     const body = await response.json();
     assert.equal(body.destination, "/exomem/home");
     assert.equal(JSON.stringify(body).includes(RIGHT_CODE), false, "the code is not echoed");

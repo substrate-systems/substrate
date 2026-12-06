@@ -1327,7 +1327,7 @@ describe("Exomem start admission PostgreSQL integration", { skip: !databaseUrl }
     );
   });
 
-  it("keeps retrying a start email through a provider outage until its code's deadline, then gives the place back", async () => {
+  it("keeps retrying a start email through a provider outage while its code lives, then gives the place back", async () => {
     await configureCapacity(1);
     const email = newAddress("outage");
     await startSelfServeAtomic({
@@ -1349,18 +1349,29 @@ describe("Exomem start admission PostgreSQL integration", { skip: !databaseUrl }
       1
     );
 
-    // Once the code's deadline comes before the next retry, the email fails and
-    // the place returns. The last answer was a refusal, and the link records the
-    // same cause as its email.
+    // The code comes within a minute of its deadline before the next retry. Only the code row
+    // moves: the email fails without a send, and the start link, which nobody can use without
+    // its code, is revoked with the same cause, so its place returns.
     await pool!.query(
-      "UPDATE exomem_email_outbox SET not_before = now(), expires_at = now() + interval '30 seconds' WHERE recipient = $1",
+      `UPDATE exomem_invite_codes SET expires_at = now() + interval '30 seconds'
+       WHERE invite_id IN (SELECT id FROM exomem_invites WHERE email_normalized = $1)`,
       [email]
     );
+    await pool!.query("UPDATE exomem_email_outbox SET not_before = now() WHERE recipient = $1", [
+      email,
+    ]);
+    let sends = 0;
     const atDeadline = await drainExomemEmailOutbox(
       {},
-      { sendEmail: async () => ({ success: false, status: 400 }) }
+      {
+        sendEmail: async () => {
+          sends += 1;
+          return { success: true, messageId: "never" };
+        },
+      }
     );
     assert.equal(atDeadline.failed, 1);
+    assert.equal(sends, 0, "a dead code is never sent");
     const settled = await pool!.query<{ email_code: string; link_code: string }>(
       `SELECT outbox.last_error_code AS email_code, link.delivery_error_code AS link_code
        FROM exomem_email_outbox AS outbox
@@ -1368,7 +1379,14 @@ describe("Exomem start admission PostgreSQL integration", { skip: !databaseUrl }
        WHERE outbox.recipient = $1 AND link.revoked_at IS NOT NULL`,
       [email]
     );
-    assert.deepEqual(settled.rows, [{ email_code: "EMAIL_REFUSED", link_code: "EMAIL_REFUSED" }]);
+    assert.deepEqual(settled.rows, [
+      { email_code: "EMAIL_CODE_DEAD", link_code: "EMAIL_CODE_DEAD" },
+    ]);
+    assert.equal(
+      (await getCloudCapacityStatus(executeExomemSql)).outstandingInvitations,
+      0,
+      "the place returned"
+    );
   });
 
   // A refused waitlist email costs nobody their place, so it fails at once. A

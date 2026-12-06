@@ -177,7 +177,12 @@ async function discardInviteCode(tx: ExomemSql, codeId: string): Promise<void> {
  * Moves the invitation's newest live code to the browser of the latest request, when this request
  * queued no email because the window's email already went out or is queued. Each start request
  * replaces the cookie of its browser, so without this the earlier email's code would fit a cookie
- * the browser no longer holds. The code's deadline and spent tries are unchanged.
+ * the browser no longer holds. The code's spent tries are unchanged. Its deadline moves to this
+ * request's, the end of the new browser's challenge, which is the deadline the page counts down:
+ * the start answer cannot carry the older deadline, as it is the same for every address. The
+ * email's printed time is then earlier than the true one, by less than the 15-minute window, so a
+ * person who goes by the email asks for a new code no later than needed. A code lives at most two
+ * windows: the next window's request issues a new code.
  */
 async function rebindInviteCode(
   tx: ExomemSql,
@@ -187,7 +192,8 @@ async function rebindInviteCode(
   await tx`
     /* exomem:rebind-invite-code */
     UPDATE exomem_invite_codes
-    SET browser_challenge_digest = ${browserChallengeDigest}
+    SET browser_challenge_digest = ${browserChallengeDigest},
+        expires_at = now() + ${OWNER_SIGN_IN_TTL_MS / 1000} * interval '1 second'
     WHERE id = (
       SELECT id FROM exomem_invite_codes
       WHERE invite_id = ${inviteId}::uuid AND expires_at > now()
