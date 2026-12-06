@@ -35,14 +35,15 @@ CREATE TABLE exomem_cloud_export_attempts (
   -- Phase columns. Each moves from NULL to a value once, in the guard below.
   pause_pod_uid uuid,
   captured_at timestamptz,
-  -- The chain behind the staging mount, as the executor read it from the Kubernetes API. Its shape
-  -- mirrors exomem_cloud_storage_bindings, which records the same chain for the data mount.
+  -- The chain behind the staging mount, as the executor read it from the Kubernetes API. The executor
+  -- compares that chain's evidence, so this row records the identity without re-deciding which
+  -- providers exist. Lengths only bound what the executor may write.
   staging_namespace_uid uuid,
   staging_claim_uid uuid,
   staging_volume_uid uuid,
-  staging_provider text CHECK (staging_provider IN ('topolvm', 'hetzner')),
+  staging_provider text CHECK (length(staging_provider) BETWEEN 1 AND 64),
   staging_csi_volume_handle text CHECK (length(staging_csi_volume_handle) BETWEEN 1 AND 256),
-  staging_physical_uuid text,
+  staging_physical_uuid text CHECK (length(staging_physical_uuid) BETWEEN 1 AND 256),
   upload_pod_uid uuid,
   upload_id text CHECK (length(upload_id) BETWEEN 1 AND 1024),
   pack_pod_uid uuid,
@@ -68,8 +69,7 @@ CREATE TABLE exomem_cloud_export_attempts (
     (staging_namespace_uid IS NULL) = (staging_volume_uid IS NULL) AND
     (staging_namespace_uid IS NULL) = (staging_provider IS NULL) AND
     (staging_namespace_uid IS NULL) = (staging_csi_volume_handle IS NULL) AND
-    (staging_provider IS NOT NULL OR staging_physical_uuid IS NULL) AND
-    (staging_provider IS NULL OR (staging_provider = 'topolvm') = (staging_physical_uuid IS NOT NULL))
+    (staging_namespace_uid IS NOT NULL OR staging_physical_uuid IS NULL)
   ),
   CONSTRAINT exomem_export_attempt_seal_complete CHECK (
     (sealed_bytes IS NULL) = (sealed_sha256 IS NULL) AND
@@ -79,15 +79,23 @@ CREATE TABLE exomem_cloud_export_attempts (
     (version_id IS NULL) = (completed_at IS NULL) AND
     (version_id IS NULL OR sealed_bytes IS NOT NULL)
   ),
-  -- Publication: the link is recorded with the verification, and only a completed, sealed attempt that
-  -- the pause and the pack Pod both took part in can carry one.
+  -- Publication: the link is recorded with the verification, and only an attempt that went through
+  -- every phase can carry one: the pause Pod captured, the staging mount's identity was recorded, the
+  -- upload began and the pack Pod sealed a completed version. The upload Pod's own UID is not required:
+  -- the upload id is the evidence that the upload phase ran.
   CONSTRAINT exomem_export_attempt_publication_complete CHECK (
     (verified_at IS NULL) = (link_url IS NULL) AND
     (verified_at IS NULL) = (link_expires_at IS NULL) AND
     (verified_at IS NULL OR (
       version_id IS NOT NULL AND captured_at IS NOT NULL AND pack_pod_uid IS NOT NULL
+      AND pause_pod_uid IS NOT NULL AND staging_namespace_uid IS NOT NULL AND upload_id IS NOT NULL
       AND link_expires_at > verified_at
     ))
+  ),
+  -- Seven days is the longest a presigned link can live, and the staging object expires then too, so a
+  -- longer window could outlive the object it names.
+  CONSTRAINT exomem_export_attempt_link_within_staging CHECK (
+    link_expires_at IS NULL OR link_expires_at <= verified_at + interval '7 days'
   ),
   CONSTRAINT exomem_export_attempt_removal_follows_end CHECK (
     remote_removed_at IS NULL OR ended_at IS NOT NULL
@@ -121,18 +129,20 @@ BEGIN
     REVOKE ALL ON exomem_cloud_export_attempts FROM substrate_app;
   END IF;
 
-  -- SECURITY DEFINER because the publication check locks the export row FOR SHARE, which needs UPDATE
-  -- on it, and the executor holds only SELECT there. The path is pinned to pg_catalog and every
+  -- SECURITY DEFINER because the checks below lock the cell and export rows FOR SHARE, which needs UPDATE
+  -- on them, and the executor holds only SELECT there. The path is pinned to pg_catalog and every
   -- relation below is schema-qualified, so a caller cannot redirect any name to a table of its own.
   EXECUTE format($definition$
     CREATE FUNCTION %1$I.exomem_cloud_export_attempt_guard() RETURNS trigger
     LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $body$
     DECLARE
+      cell_state text;
       export_cell text;
       export_recipient text;
       export_state text;
       binding_current boolean;
       publishing boolean := false;
+      phase_written boolean := false;
     BEGIN
       IF TG_OP = 'UPDATE' THEN
         -- A recorded value never changes: a column moves from NULL to a value once.
@@ -148,6 +158,10 @@ BEGIN
            AND to_jsonb(NEW) - 'remote_removed_at' IS DISTINCT FROM to_jsonb(OLD) - 'remote_removed_at' THEN
           RAISE EXCEPTION 'an ended export attempt records nothing but its remote removal' USING ERRCODE = '23514';
         END IF;
+        -- Past the check above, any change outside the outcome columns is a phase column that left NULL.
+        -- The outcome columns stay writable after the window, which is when the executor ends and cleans up.
+        phase_written := to_jsonb(NEW) - ARRAY['verified_at', 'link_url', 'link_expires_at', 'ended_at', 'remote_removed_at']
+          IS DISTINCT FROM to_jsonb(OLD) - ARRAY['verified_at', 'link_url', 'link_expires_at', 'ended_at', 'remote_removed_at'];
       END IF;
 
       -- OLD exists only on UPDATE, so it is never named in the same expression as the INSERT test.
@@ -160,7 +174,16 @@ BEGIN
       END IF;
 
       IF TG_OP = 'INSERT' OR publishing THEN
-        -- The share lock makes a concurrent supersede wait for this write, or this write see the supersede.
+        -- Locks run cell, export, binding: the order that Substrate's own export paths take them in. The
+        -- share locks make a concurrent supersede or deletion wait for this write, or this write see it.
+        SELECT cell.desired_state INTO cell_state
+        FROM %1$I.exomem_cloud_cells AS cell
+        WHERE cell.cell_id = NEW.cell_id
+        FOR SHARE;
+        -- A version published after a deleted cell's purge would outlive the purge stamp.
+        IF cell_state = 'deleted' THEN
+          RAISE EXCEPTION 'a deleted cell takes no export attempt or publication' USING ERRCODE = '23514';
+        END IF;
         SELECT export.cell_id, export.recipient, export.requested_state
         INTO export_cell, export_recipient, export_state
         FROM %1$I.exomem_cloud_exports AS export
@@ -183,10 +206,12 @@ BEGIN
         IF binding_current IS NOT TRUE THEN
           RAISE EXCEPTION 'the export source binding is no longer current' USING ERRCODE = '23514';
         END IF;
-        -- Time is read after the locks, so a request that arrived before the window closed still fails.
-        IF clock_timestamp() >= NEW.authority_until THEN
-          RAISE EXCEPTION 'the export authority window has closed' USING ERRCODE = '23514';
-        END IF;
+      END IF;
+
+      -- No phase begins, and nothing publishes, at or after the grant's expiry. Time is read after the
+      -- locks, so a request that arrived before the window closed still fails.
+      IF (TG_OP = 'INSERT' OR phase_written OR publishing) AND clock_timestamp() >= NEW.authority_until THEN
+        RAISE EXCEPTION 'the export authority window has closed' USING ERRCODE = '23514';
       END IF;
       RETURN NEW;
     END;

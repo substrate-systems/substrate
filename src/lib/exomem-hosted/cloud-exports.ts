@@ -111,6 +111,13 @@ export function cloudExportsEnabled(env: EnvironmentSource = process.env): boole
   return env.EXOMEM_CLOUD_EXPORTS_ENABLED?.trim().toLowerCase() === "true";
 }
 
+// A controller code reaches the owner only in this shape, so a value that is not a code never shows.
+// This checks a field's format, not what a person or model meant.
+const EXPORT_ERROR_CODE_FORMAT = /^[A-Z][A-Z0-9_]{2,63}$/;
+const EXPORT_FAILED_CODE = "EXPORT_FAILED";
+// The executor ended the attempt before it published, so no version can follow.
+const EXPORT_ATTEMPT_ENDED_CODE = "EXPORT_ATTEMPT_ENDED";
+
 /** The one display rule for an export row. */
 function cloudExportDisplay(row: CloudExportRow | null, now: Date): CloudExportDisplay {
   if (!row) return { state: "none" };
@@ -170,12 +177,20 @@ function protectedExportDisplay(
       archive_sha256: row.sealed_sha256 as string,
     };
   }
+  // An ended attempt that never published cannot publish later, whatever the controller still observes.
+  if (row.ended_at) {
+    return { state: "failed", ...base, error_code: EXPORT_ATTEMPT_ENDED_CODE };
+  }
   if (row.observed_state === "expired") {
     return { state: "expired", ...base, expires_at: row.expires_at?.toISOString() ?? null };
   }
   if (row.observed_state === "failed") {
-    // C6 requires an error code on a failed row.
-    return { state: "failed", ...base, error_code: row.error_code as string };
+    const code = row.error_code ?? "";
+    return {
+      state: "failed",
+      ...base,
+      error_code: EXPORT_ERROR_CODE_FORMAT.test(code) ? code : EXPORT_FAILED_CODE,
+    };
   }
   return { state: "packing", ...base };
 }

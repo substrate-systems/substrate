@@ -307,16 +307,8 @@ async function startProtectedExport(who: Owner): Promise<string> {
   return exportId;
 }
 
-/**
- * What the protected executor records when it publishes an export: the cell's source binding and the
- * attempt through completion, verification and the link it presigned. The default link names the
- * published version, as the executor's presign does.
- */
-async function publishProtectedExport(
-  who: Owner,
-  exportId: string,
-  link = "https://objects.example.test/exports/object.age?versionId=version-1"
-): Promise<void> {
+/** The storage binding that the executor reads an export from. */
+async function recordSourceBinding(who: Owner): Promise<string> {
   const binding = randomUUID();
   await pool.query(
     `INSERT INTO exomem_cloud_storage_bindings
@@ -324,13 +316,39 @@ async function publishProtectedExport(
      VALUES ($1, $2, 'hetzner', $3, $4, $5, $6)`,
     [binding, who.cellId, randomUUID(), randomUUID(), randomUUID(), randomUUID()]
   );
+  return binding;
+}
+
+/**
+ * What the protected executor records when it publishes an export: the cell's source binding and the
+ * attempt through every phase, verification and the link it presigned. The default link names the
+ * published version, as the executor's presign does.
+ */
+async function publishProtectedExport(
+  who: Owner,
+  exportId: string,
+  link = "https://objects.example.test/exports/object.age?versionId=version-1"
+): Promise<void> {
   await pool.query(
     `INSERT INTO exomem_cloud_export_attempts
-       (export_id, cell_id, source_binding_id, authority_until, pause_pod_uid, captured_at, pack_pod_uid,
-        sealed_bytes, sealed_sha256, sealed_parts, version_id, completed_at, verified_at, link_url, link_expires_at)
-     VALUES ($1, $2, $3, now() + interval '72 hours', $4, now(), $5, 12582912, $6, 3, 'version-1', now(),
-             now(), $7, now() + interval '24 hours')`,
-    [exportId, who.cellId, binding, randomUUID(), randomUUID(), "c".repeat(64), link]
+       (export_id, cell_id, source_binding_id, authority_until, pause_pod_uid, captured_at,
+        staging_namespace_uid, staging_claim_uid, staging_volume_uid, staging_provider, staging_csi_volume_handle,
+        upload_id, pack_pod_uid, sealed_bytes, sealed_sha256, sealed_parts, version_id, completed_at,
+        verified_at, link_url, link_expires_at)
+     VALUES ($1, $2, $3, now() + interval '72 hours', $4, now(), $5, $6, $7, 'hetzner', 'staging-volume',
+             'upload-1', $8, 12582912, $9, 3, 'version-1', now(), now(), $10, now() + interval '24 hours')`,
+    [
+      exportId,
+      who.cellId,
+      await recordSourceBinding(who),
+      randomUUID(),
+      randomUUID(),
+      randomUUID(),
+      randomUUID(),
+      randomUUID(),
+      "c".repeat(64),
+      link,
+    ]
   );
 }
 
@@ -2185,6 +2203,49 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
         new Date(Date.now() + 25 * 60 * 60 * 1000)
       );
       assert.equal(later.state, "expired");
+    });
+
+    // An attempt the executor ended before it published has no version coming, so the controller's
+    // "still packing" must not hold the owner waiting. A controller failure shows its code only when it
+    // is one: free text in that field never reaches the owner.
+    it("shows an unpublished encrypted export as failed once its attempt ended, and a controller failure only with a well-formed code", async () => {
+      const ended = await owner();
+      const endedId = await startProtectedExport(ended);
+      await pool.query(
+        `INSERT INTO exomem_cloud_export_attempts
+           (export_id, cell_id, source_binding_id, authority_until, pause_pod_uid, ended_at)
+         VALUES ($1, $2, $3, now() + interval '1 hour', $4, now())`,
+        [endedId, ended.cellId, await recordSourceBinding(ended), randomUUID()]
+      );
+      for (const controller of [
+        "observed_state = 'ready', ready_at = now(), expires_at = now() + interval '1 day', archive_bytes = 1, archive_sha256 = '" +
+          "b".repeat(64) +
+          "'",
+        "observed_state = 'expired', expires_at = now() - interval '1 day'",
+      ]) {
+        await pool.query(`UPDATE exomem_cloud_exports SET ${controller} WHERE export_id = $1`, [
+          endedId,
+        ]);
+        const shown = await showExport(ended);
+        assert.equal(shown.state, "failed", controller);
+        assert.equal(shown.error_code, "EXPORT_ATTEMPT_ENDED");
+      }
+      assert.equal((await requestProtectedLink(ended, endedId)).status, 409);
+
+      const failing = await owner();
+      const failingId = await startProtectedExport(failing);
+      for (const [written, shown] of [
+        ["PACK_FAILED", "PACK_FAILED"],
+        ["pod/export-1 exited 137: out of memory", "EXPORT_FAILED"],
+      ]) {
+        await pool.query(
+          "UPDATE exomem_cloud_exports SET observed_state = 'failed', error_code = $2 WHERE export_id = $1",
+          [failingId, written]
+        );
+        const view = await showExport(failing);
+        assert.equal(view.state, "failed");
+        assert.equal(view.error_code, shown);
+      }
     });
 
     // The link is served as the executor stored it. A stored URL that pins another version than the one

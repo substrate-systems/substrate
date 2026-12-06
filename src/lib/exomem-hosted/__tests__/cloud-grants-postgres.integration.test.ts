@@ -221,36 +221,54 @@ async function newProtectedExport(): Promise<{ cell: string; exportId: string; b
 /** The executor opens the attempt, as it does at the pause Pod's first call. */
 function openExportAttempt(
   fixture: { cell: string; exportId: string; binding: string },
-  window = "1 hour"
+  window = "1 hour",
+  pausePodUid: string | null = randomUUID()
 ) {
   return executorPool!.query(
     `INSERT INTO exomem_cloud_export_attempts (export_id, cell_id, source_binding_id, authority_until, pause_pod_uid)
      VALUES ($1, $2, $3, now() + $4::interval, $5)`,
-    [fixture.exportId, fixture.cell, fixture.binding, window, randomUUID()]
+    [fixture.exportId, fixture.cell, fixture.binding, window, pausePodUid]
   );
 }
 
-/** The executor records capture, upload, seal and the completed version: everything short of publication. */
-async function completeExportAttempt(exportId: string): Promise<void> {
+/**
+ * The executor records capture, staging identity, upload, seal and the completed version: everything
+ * short of publication. `omit` leaves a column out, to build the attempt that skipped a phase.
+ */
+async function completeExportAttempt(exportId: string, omit: string[] = []): Promise<void> {
+  const phase: Record<string, unknown> = {
+    staging_namespace_uid: randomUUID(),
+    staging_claim_uid: randomUUID(),
+    staging_volume_uid: randomUUID(),
+    staging_provider: "hetzner",
+    staging_csi_volume_handle: "staging-volume",
+    captured_at: new Date(),
+    upload_pod_uid: randomUUID(),
+    upload_id: "upload-1",
+    pack_pod_uid: randomUUID(),
+    sealed_bytes: 12582912,
+    sealed_sha256: "c".repeat(64),
+    sealed_parts: 3,
+    version_id: "version-1",
+    completed_at: new Date(),
+  };
+  const written = Object.entries(phase).filter(([column]) => !omit.includes(column));
   await executorPool!.query(
     `UPDATE exomem_cloud_export_attempts
-     SET staging_namespace_uid = $2, staging_claim_uid = $3, staging_volume_uid = $4, staging_provider = 'hetzner',
-         staging_csi_volume_handle = 'staging-volume', captured_at = clock_timestamp(),
-         upload_pod_uid = $5, upload_id = 'upload-1', pack_pod_uid = $6,
-         sealed_bytes = 12582912, sealed_sha256 = $7, sealed_parts = 3,
-         version_id = 'version-1', completed_at = clock_timestamp()
+     SET ${written.map(([column], index) => `${column} = $${index + 2}`).join(", ")}
      WHERE export_id = $1`,
-    [exportId, randomUUID(), randomUUID(), randomUUID(), randomUUID(), randomUUID(), "c".repeat(64)]
+    [exportId, ...written.map(([, value]) => value)]
   );
 }
 
-function publishExportAttempt(exportId: string) {
+// Both times come from now(), so a lifetime of exactly seven days sits on the constraint's boundary.
+function publishExportAttempt(exportId: string, linkLifetime = "24 hours") {
   return executorPool!.query(
     `UPDATE exomem_cloud_export_attempts
-     SET verified_at = clock_timestamp(), link_url = 'https://objects.example.test/exports?versionId=version-1',
-         link_expires_at = clock_timestamp() + interval '24 hours'
+     SET verified_at = now(), link_url = 'https://objects.example.test/exports?versionId=version-1',
+         link_expires_at = now() + $2::interval
      WHERE export_id = $1`,
-    [exportId]
+    [exportId, linkLifetime]
   );
 }
 
@@ -728,8 +746,50 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
     const lapsed = await newProtectedExport();
     await openExportAttempt(lapsed, "1 second");
     await completeExportAttempt(lapsed.exportId);
+    // The same window also stops a phase that has not begun, while ending and cleaning up stay possible.
+    const closing = await newProtectedExport();
+    await openExportAttempt(closing, "1 second");
     await new Promise((resolve) => setTimeout(resolve, 1_200));
     await assert.rejects(publishExportAttempt(lapsed.exportId), /authority window has closed/);
+    await assert.rejects(
+      executorPool!.query(
+        "UPDATE exomem_cloud_export_attempts SET upload_id = 'upload-1' WHERE export_id = $1",
+        [closing.exportId]
+      ),
+      /authority window has closed/
+    );
+    await executorPool!.query(
+      "UPDATE exomem_cloud_export_attempts SET ended_at = now() WHERE export_id = $1",
+      [closing.exportId]
+    );
+    assert.equal(
+      (
+        await executorPool!.query(
+          "UPDATE exomem_cloud_export_attempts SET remote_removed_at = now() WHERE export_id = $1",
+          [closing.exportId]
+        )
+      ).rowCount,
+      1
+    );
+
+    // A deleted cell takes no attempt and no publication: its purge stamp must stay true.
+    const deletedBefore = await newProtectedExport();
+    await ownerPool!.query(
+      "UPDATE exomem_cloud_cells SET desired_state = 'deleted' WHERE cell_id = $1",
+      [deletedBefore.cell]
+    );
+    await assert.rejects(openExportAttempt(deletedBefore), /deleted cell takes no export attempt/);
+    const deletedDuring = await newProtectedExport();
+    await openExportAttempt(deletedDuring);
+    await completeExportAttempt(deletedDuring.exportId);
+    await ownerPool!.query(
+      "UPDATE exomem_cloud_cells SET desired_state = 'deleted' WHERE cell_id = $1",
+      [deletedDuring.cell]
+    );
+    await assert.rejects(
+      publishExportAttempt(deletedDuring.exportId),
+      /deleted cell takes no export attempt/
+    );
 
     // An attempt belongs to a protected export of its own cell, and to no legacy export.
     const other = await newProtectedExport();
@@ -764,6 +824,47 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
     const unsealed = await newProtectedExport();
     await openExportAttempt(unsealed);
     await assert.rejects(publishExportAttempt(unsealed.exportId), { code: "23514" });
+
+    // Each earlier phase must also have left its record: capture's Pod, the staging mount's identity and
+    // the upload. The constraint, not the guard, refuses these, and it refuses each one alone.
+    const skipped: [string, string[], string | null][] = [
+      ["pause Pod", [], null],
+      [
+        "staging identity",
+        [
+          "staging_namespace_uid",
+          "staging_claim_uid",
+          "staging_volume_uid",
+          "staging_provider",
+          "staging_csi_volume_handle",
+        ],
+        randomUUID(),
+      ],
+      ["upload", ["upload_id"], randomUUID()],
+    ];
+    for (const [phase, omit, pausePodUid] of skipped) {
+      const attempt = await newProtectedExport();
+      await openExportAttempt(attempt, "1 hour", pausePodUid);
+      await completeExportAttempt(attempt.exportId, omit);
+      await assert.rejects(
+        publishExportAttempt(attempt.exportId),
+        {
+          code: "23514",
+          constraint: "exomem_export_attempt_publication_complete",
+        },
+        `a ${phase} that never ran`
+      );
+    }
+
+    // The link cannot outlive the staging object, which expires with the provider's presign maximum.
+    const longLink = await newProtectedExport();
+    await openExportAttempt(longLink);
+    await completeExportAttempt(longLink.exportId);
+    await assert.rejects(publishExportAttempt(longLink.exportId, "8 days"), {
+      code: "23514",
+      constraint: "exomem_export_attempt_link_within_staging",
+    });
+    assert.equal((await publishExportAttempt(longLink.exportId, "7 days")).rowCount, 1);
   });
 
   // P-j: a deleted cell's protected exports are removed by the executor, which stamps the cell.
