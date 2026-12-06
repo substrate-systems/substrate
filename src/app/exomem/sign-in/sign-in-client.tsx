@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { TextField } from "@/components/exomem/TextField";
+import { isFollowableSignInDestination } from "@/lib/exomem/oauth-redirect";
 import {
   HostedBrowserError,
   EXOMEM_SIGN_IN_EVENT_KEY,
@@ -101,7 +102,10 @@ export default function SignInClient({
           /* Polling still wakes the waiting tab when storage is blocked. */
         }
         window.location.replace(
-          typeof result.destination === "string" ? result.destination : "/exomem/home"
+          typeof result.destination === "string" &&
+            isFollowableSignInDestination(result.destination)
+            ? result.destination
+            : "/exomem/home"
         );
       })
       .catch((error) => {

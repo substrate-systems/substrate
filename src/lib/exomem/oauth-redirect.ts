@@ -64,3 +64,12 @@ export function isFollowableAppRedirect(destination: string): boolean {
     return false;
   }
 }
+
+/**
+ * Whether a sign-in page may follow a destination that a server response named: a path on this
+ * site, or the app's own redirect. A page never leaves the site on a response alone; the server
+ * builds the app redirect from the registered URL for the request this window started.
+ */
+export function isFollowableSignInDestination(destination: string): boolean {
+  return destination.startsWith("/exomem/") || isFollowableAppRedirect(destination);
+}
