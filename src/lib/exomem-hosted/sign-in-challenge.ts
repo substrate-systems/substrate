@@ -13,11 +13,11 @@ import { controlPlaneKeyFromEnv, digestSecret } from "./security";
 const FORMAT_VERSION = 1;
 const HEADER_BYTES = 1 + 1 + 8 + 16;
 const TAG_BYTES = 32;
-export const CEREMONY_CHALLENGE_BYTES = HEADER_BYTES + TAG_BYTES;
+const CEREMONY_CHALLENGE_BYTES = HEADER_BYTES + TAG_BYTES;
 const KEY_LABEL = "evermatter/signin/v1/challenge-key";
 
 /** Each purpose's wire byte and lifetime: a sign-in binds nothing and waits for autofill. */
-export const CEREMONY_PURPOSES = {
+const CEREMONY_PURPOSES = {
   sign_in: { byte: 1, lifetimeSeconds: 60 * 60 },
   second_step: { byte: 2, lifetimeSeconds: 5 * 60 },
   registration: { byte: 3, lifetimeSeconds: 5 * 60 },

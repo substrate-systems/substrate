@@ -18,9 +18,9 @@ export type AuthMethod = "email_code" | "passkey" | "totp" | "code_key" | "invit
 /** The two factors that the session rule counts. */
 export type FactorMethod = Extract<AuthMethod, "passkey" | "totp">;
 
-export const FACTOR_CHECK_WINDOW_MS = 15 * 60 * 1000;
-export const MAILBOX_PROOF_WINDOW_MS = 10 * 60 * 1000;
-export const SESSION_CHECK_BUDGET = 10;
+const FACTOR_CHECK_WINDOW_MS = 15 * 60 * 1000;
+const MAILBOX_PROOF_WINDOW_MS = 10 * 60 * 1000;
+const SESSION_CHECK_BUDGET = 10;
 export const AUTHENTICATOR_LOCK_AFTER_MISSES = 100;
 export const MAX_ACTIVE_PASSKEYS = 10;
 

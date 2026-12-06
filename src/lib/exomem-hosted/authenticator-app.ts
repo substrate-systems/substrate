@@ -34,7 +34,7 @@ import {
   type TotpEnvelope,
 } from "./totp";
 
-export const UNCONFIRMED_APP_TTL_MS = 10 * 60 * 1000;
+const UNCONFIRMED_APP_TTL_MS = 10 * 60 * 1000;
 const APP_NAME = "Authenticator app";
 
 export type AuthenticatorAppView = {

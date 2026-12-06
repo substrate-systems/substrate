@@ -27,7 +27,7 @@ import { NO_STORE } from "./sign-in-factor-routes";
 
 // The consent page of no live request: it shows the expired request and asks the person to start again from their app.
 export const EXPIRED_REQUEST_PATH = "/exomem/authorize";
-export const RECOVERY_VIEW_PATH = "/exomem/home";
+const RECOVERY_VIEW_PATH = "/exomem/home";
 
 /**
  * Where a window goes after signing in. An app's sign-in page names its own request with its form

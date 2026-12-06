@@ -15,7 +15,7 @@ const PROOF_LABEL = "evermatter/signin/v1/ceremony-proof";
 const MAX_LIFETIME_SECONDS = 300;
 const MAX_FUTURE_SKEW_SECONDS = 60;
 
-export const CEREMONY_OPERATIONS = {
+const CEREMONY_OPERATIONS = {
   revokePasskey: "signin/v1/revokePasskey",
   completeRekey: "signin/v1/completeRekey",
   addCodeKey: "signin/v1/addCodeKey",
@@ -115,6 +115,7 @@ export type KeysSideRecords = {
   rekeyNewCell(tx: ExomemSql, tenantId: string): Promise<string | null>;
 };
 
+// Fail-closed until the keys side ships its records: do not answer with a copy kept here.
 export const NO_KEYS_SIDE_RECORDS: KeysSideRecords = {
   lockOn: async () => false,
   ceremonyPublicKey: async () => null,

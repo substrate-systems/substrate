@@ -10,9 +10,9 @@ import { Secret, TOTP } from "otpauth";
 import { exomemErrors } from "./errors";
 import { totpSeedKeyRing, type TotpSeedKeyRing } from "./sign-in-factor-settings";
 
-export const TOTP_SECRET_BYTES = 20;
-export const TOTP_DIGITS = 6;
-export const TOTP_PERIOD_SECONDS = 30;
+const TOTP_SECRET_BYTES = 20;
+const TOTP_DIGITS = 6;
+const TOTP_PERIOD_SECONDS = 30;
 const TOTP_ISSUER = "Evermatter";
 const AAD_LABEL = "evermatter/signin/v1/totp-secret";
 
