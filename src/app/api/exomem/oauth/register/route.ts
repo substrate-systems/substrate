@@ -17,7 +17,6 @@ import {
   takeExomemRateLimit,
   type ExomemRateLimitRule,
 } from "@/lib/exomem-hosted/rate-limit";
-import { recordLegacyOAuthPathUse } from "@/lib/exomem-hosted/oauth-path-use";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -74,12 +73,6 @@ function rateLimited(rule: ExomemRateLimitRule, networkKey: string): Promise<Nex
 
 /** RFC 7591 dynamic client registration for generic MCP clients. */
 export async function POST(request: Request): Promise<NextResponse> {
-  const response = await register(request);
-  if (response.ok) await recordLegacyOAuthPathUse(request, "register");
-  return response;
-}
-
-async function register(request: Request): Promise<NextResponse> {
   try {
     const address = clientAddressKey(request) ?? "unavailable";
     const networkKey = clientNetworkKey(address);

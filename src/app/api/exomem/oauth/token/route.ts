@@ -34,7 +34,7 @@ import {
 import { tokenDigest } from "@/lib/exomem-hosted/security";
 import { publicScope } from "@/lib/exomem/oauth-scopes";
 import type { OAuthPath } from "@/lib/exomem/oauth-paths";
-import { oauthPathOf, recordLegacyOAuthPathUse } from "@/lib/exomem-hosted/oauth-path-use";
+import { oauthPathOf, recordLegacyTokenUse } from "@/lib/exomem-hosted/oauth-path-use";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -275,7 +275,7 @@ export async function POST(request: Request): Promise<NextResponse> {
   ).catch(() => true);
   if (!withinCeiling) return rateLimited(EXOMEM_RATE_LIMITS.oauthTokenIp);
   const response = await exchange(request);
-  if (response.ok) await recordLegacyOAuthPathUse(request, "token");
+  if (response.ok) await recordLegacyTokenUse(request);
   return response;
 }
 

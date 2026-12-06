@@ -12,7 +12,7 @@
 
 ## 2. Before merge
 
-- [ ] 2.1 Count the live token families on resource `https://mcp.evermatter.ai/mcp` by client kind (pinned, client metadata document, dynamic registration) and client name, read-only; the operator decides from that count whether those people get a notice
+- [x] 2.1 Count the live token families on resource `https://mcp.evermatter.ai/mcp` by client kind (pinned, client metadata document, dynamic registration), read-only; the operator decides from that count whether those people get a notice. Counted 2026-12-06 by client mode; the operator decided on no service notice
 
 ## 3. Production
 
@@ -24,5 +24,6 @@
 
 ## 4. Retirement and archive
 
-- [ ] 4.1 Once `exomem_oauth_legacy_path_use` shows no call on `evermatter.ai` for one full maximum refresh idle window after the gateway roll, remove the legacy path from that origin; the company origin's legacy path retires with the company MCP host (move-cloud-to-evermatter-hosts D2)
+- [ ] 4.1 Once `exomem_oauth_legacy_token_use` shows no legacy token call on `evermatter.ai` for the larger of the largest refresh idle window and the largest reuse interval after the gateway roll, gate the legacy path and its metadata off on that origin with a host check; keep the route files, because the company origin serves them until the company MCP host retires (move-cloud-to-evermatter-hosts D2, not before 2027-11-23)
 - [ ] 4.2 At archive, remove this change's `too-long change/serve-oauth-under-evermatter-path/...` keys from `openspec/strict-baseline.json`, and run the strict gate before and after
+- [ ] 4.3 Operator decision: dated cutover of `/api/exomem/oauth` on `evermatter.ai`. Option: two weeks after the gateway roll, behind a host gate and one setting that reverses it; it costs each connection that still holds the legacy path there one sign-in, with an optional notice. Alternative: the disuse rule in 4.1 alone. The token-use record is the evidence for either

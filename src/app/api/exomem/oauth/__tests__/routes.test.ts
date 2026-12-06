@@ -2192,7 +2192,7 @@ describe("Evermatter OAuth path", () => {
     const newRevoke = (await import("../../../evermatter/oauth/revoke/route")).POST;
     const legacyUse: unknown[][] = [];
     __setExomemSqlForTests(async (strings, ...values) => {
-      if (strings.join("").includes("record-legacy-oauth-path-use")) legacyUse.push(values);
+      if (strings.join("").includes("record-legacy-token-use")) legacyUse.push(values);
       return { rows: [] };
     });
     t.after(() => __setExomemSqlForTests(null));
@@ -2226,7 +2226,6 @@ describe("Evermatter OAuth path", () => {
     const second = (await refreshed.json()) as { refresh_token: string; scope: string };
     assert.equal(second.scope, "exomem.read");
     assert.equal(legacyUse.length, 1);
-    assert.ok(legacyUse[0]!.includes("token"));
     const familyId = refreshCredentials.get(tokenKey(second.refresh_token))?.familyId;
     assert.ok(familyId);
 

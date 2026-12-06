@@ -27,7 +27,7 @@ import {
 import { redirectUriApproved } from "@/lib/exomem-hosted/oauth-client-admission";
 import { isPrivateUseSchemeRedirect } from "@/lib/exomem/oauth-redirect";
 import { scopeRequiredMessage } from "@/lib/exomem/oauth-scopes";
-import { oauthPathOf, recordLegacyOAuthPathUse } from "@/lib/exomem-hosted/oauth-path-use";
+import { oauthPathOf } from "@/lib/exomem-hosted/oauth-path-use";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -366,7 +366,6 @@ export async function GET(request: Request): Promise<NextResponse> {
     if (!transaction)
       return authorizationError(callback.redirectUri, callback.state, "temporarily_unavailable");
     emitAuthorizeEvent({ reason: null, client, query });
-    await recordLegacyOAuthPathUse(request, "authorize");
     const response = NextResponse.redirect(
       exomemPublicPageUrl(oauthConsentPath(transaction.transaction)),
       303

@@ -29,7 +29,7 @@ The Exomem Cloud MCP resource SHALL be a Streamable HTTP endpoint at the configu
 
 ### Requirement: OAuth Authorization Is Client-Bound And Exomem-Owned
 
-The authorization server SHALL implement the authorization code grant with PKCE S256, exact redirect URI binding apart from the RFC 8252 loopback port rule, short-lived single-use codes, CSRF-safe browser state, resource-indicator binding to an accepted Cloud MCP resource, and explicit read and write scopes. A Cloud grant SHALL carry both the read and the write scope. The server SHALL advertise them as `evermatter.read` and `evermatter.write`, and SHALL accept and store them as `exomem.read` and `exomem.write`. A request that omits the scope receives both, and a request for only one is refused with `invalid_scope`. Clients SHALL be admitted only through an operator registration or a validated Client ID Metadata Document from an operator-allowlisted host. While the operator enables the generic client lane, the server SHALL also admit dynamic registration and a validated Client ID Metadata Document from any HTTPS host; otherwise it SHALL refuse both. Admission SHALL confer no authority over a tenant: an admitted client reaches one only where an unspent invite or an existing ownership entitles the signed-in identity. Client resolution, authorization, consent, owner attachment, invite admission, code exchange, access lookup and refresh SHALL all apply one admission rule, so that no stage admits a client that another stage refuses. The server MUST NOT accept or pass through another provider's access token as an Exomem credential.
+The authorization server SHALL implement the authorization code grant with PKCE S256, exact redirect URI binding apart from the RFC 8252 loopback port rule, short-lived single-use codes, CSRF-safe browser state, resource-indicator binding to an accepted Cloud MCP resource, and explicit read and write scopes. A Cloud grant SHALL carry both the read and the write scope. Each issuer SHALL advertise them in its own spelling, as "Scopes Carry The Evermatter Names" states, and SHALL accept both spellings and store `exomem.read` and `exomem.write`. A request that omits the scope receives both, and a request for only one is refused with `invalid_scope`. Clients SHALL be admitted only through an operator registration or a validated Client ID Metadata Document from an operator-allowlisted host. While the operator enables the generic client lane, the server SHALL also admit dynamic registration and a validated Client ID Metadata Document from any HTTPS host; otherwise it SHALL refuse both. Admission SHALL confer no authority over a tenant: an admitted client reaches one only where an unspent invite or an existing ownership entitles the signed-in identity. Client resolution, authorization, consent, owner attachment, invite admission, code exchange, access lookup and refresh SHALL all apply one admission rule, so that no stage admits a client that another stage refuses. The server MUST NOT accept or pass through another provider's access token as an Exomem credential.
 
 #### Scenario: Approved public client authorizes correctly
 
@@ -160,11 +160,16 @@ Each issuer SHALL name the scopes in its own spelling: `evermatter.read` and `ev
 - **WHEN** a client requests only the read or only the write scope, under either name
 - **THEN** the server refuses with `invalid_scope`, naming the read and the write scope in the spelling of the issuer it called
 
-### Requirement: The Legacy OAuth Issuer Retires On Recorded Disuse
+### Requirement: The Legacy Token Endpoint Records Its Use
 
-The application SHALL record, per app origin, the last time each legacy authorize, token, register and revoke endpoint answered a call successfully. The legacy issuer SHALL be removed from an app origin only after the record shows no call on that origin for one full maximum refresh idle window, counted after the gateway names the Evermatter issuer.
+The application SHALL record, per app origin, the last time the legacy token endpoint issued tokens, after the response. Only a successful code exchange or refresh SHALL count. The record SHALL add no latency to the token response, and a failed write SHALL NOT fail it. When the legacy issuer stops serving on an app origin, a host check SHALL stop it there, and the route files SHALL stay while another app origin serves it.
 
-#### Scenario: The legacy issuer retires once no connection holds it
+#### Scenario: A live legacy connection refreshes
 
-- **WHEN** the record shows no legacy call on an app origin for one full maximum refresh idle window after the gateway roll
-- **THEN** the operator may remove the legacy issuer from that origin, because every connection that still held it would have refreshed inside that window
+- **WHEN** a client exchanges a code or refreshes at the legacy token endpoint of an app origin
+- **THEN** the record shows a call on that origin within the last hour
+
+#### Scenario: Calls any visitor can make are not evidence
+
+- **WHEN** a legacy authorize, register or revoke call succeeds, or a call arrives on the Evermatter path
+- **THEN** the record does not change

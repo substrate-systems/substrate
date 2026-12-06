@@ -175,22 +175,32 @@ without the value.
 
 ### Legacy OAuth path retirement
 
-The web app records the last successful call to each legacy endpoint
-(authorize, token, register, revoke) per app origin in
-`exomem_oauth_legacy_path_use`. It moves `last_seen_at` at most once an hour.
-A connection must refresh within the idle window
-(`EXOMEM_OAUTH_REFRESH_IDLE_DAYS`) or sign in again. So when no legacy call
-arrives for one full idle window, no live connection holds the legacy issuer.
+The web app records, per app origin, the last time the legacy token endpoint
+issued tokens, in `exomem_oauth_legacy_token_use`. Only a successful code
+exchange or refresh counts: revoke answers anyone, and any visitor can drive
+authorize or register. The write runs after the response and moves
+`last_seen_at` at most once an hour. A connection must refresh within the idle
+window (`EXOMEM_OAUTH_REFRESH_IDLE_DAYS`), and a spent refresh token counts for
+the reuse interval (`EXOMEM_OAUTH_REFRESH_REUSE_SECONDS`). So when the legacy
+token endpoint issues nothing for the larger of the two, no live connection
+holds the legacy issuer.
+
+These steps apply the disuse rule. The operator may instead choose a dated
+cutover, which uses the same host check on a set date.
 
 1. Note the time of the gateway roll that names the Evermatter issuer.
-2. Take the largest idle window configured since that roll.
+2. Take the larger of the largest idle window and the largest reuse interval configured since that roll.
 3. Read the record, read-only:
-   `SELECT app_origin, route, last_seen_at FROM exomem_oauth_legacy_path_use ORDER BY app_origin, route;`
-4. If every `https://evermatter.ai` row's `last_seen_at` is older than that window, and the window has fully passed since the roll, remove the legacy path from that origin.
+   `SELECT app_origin, first_seen_at, last_seen_at FROM exomem_oauth_legacy_token_use ORDER BY app_origin;`
+4. If the `https://evermatter.ai` row's `last_seen_at` is older than that window, and the window has passed since the roll, gate the legacy path off on that origin.
 
-The legacy path on `https://substratesystems.io` retires with the company MCP
-host, not by this rule. The expected result: the legacy path goes only when no
-live connection still holds it.
+Gating off means a host check in the legacy handlers and the legacy metadata
+route that stops serving `/api/exomem/oauth` on `evermatter.ai`. Do not delete
+the route files under `src/app/api/exomem/oauth/`: the company origin serves
+them to the connections made on the company MCP host. The legacy path on `https://substratesystems.io`
+retires with the company MCP host (move-cloud-to-evermatter-hosts D2, not
+before 2027-11-23), not by this rule. The expected result: the legacy path
+stops on an origin only when no live connection still holds it there.
 
 ### Connected-app sessions
 

@@ -12,6 +12,8 @@ The Evermatter path gets its own route files, which re-export the legacy route h
 
 The path stays under `/api/`, because the product site's page mapping never rewrites or redirects an API route.
 
+The legacy metadata keeps its own endpoints rather than listing the `/api/evermatter/oauth` endpoints under the legacy issuer: a client that moved that way would get the Evermatter scope names back from a token endpoint whose metadata advertises the legacy names.
+
 ### D2. Which MCP host names which path
 
 The gateway names the Evermatter path for every issuer except the company origin's. Connections on the company MCP host hold the legacy issuer and retire with that host (move-cloud-to-evermatter-hosts D2), so moving them would add an issuer change for no gain.
@@ -38,16 +40,27 @@ The gateway roll is the rollback trigger, because it is the first moment any Eve
 - After the gateway roll, a web build without the Evermatter path removes the endpoints that every new connection holds, so those connections must sign in again. The runbook lists it as never allowed.
 - After the gateway roll, a gateway rollback only re-advertises the legacy issuer. Every token stays valid on both paths, so only issuer-keyed clients that discover again are affected, as at the roll. It stays allowed.
 
-### D5. The legacy path retires on recorded disuse
+### D5. The legacy token-use record and the legacy path's end
 
-A connection that holds the legacy issuer refreshes at its stored legacy token endpoint. Every connection must refresh within the idle window (`EXOMEM_OAUTH_REFRESH_IDLE_DAYS`, 30 days by default) and within its family ceiling, or it must sign in again. So a full idle window without a legacy call proves that no live connection still holds the legacy issuer.
+A connection that holds the legacy issuer exchanges and refreshes at its stored legacy token endpoint. Every connection must refresh within the idle window (`EXOMEM_OAUTH_REFRESH_IDLE_DAYS`, 1 to 90 days, 30 by default) and within its family ceiling, or sign in again. A spent refresh token still counts for the reuse interval (`EXOMEM_OAUTH_REFRESH_REUSE_SECONDS`, up to 30 days). So when the legacy token endpoint issues nothing for the larger of the two windows, no live connection still holds the legacy issuer.
 
-The web app records that call. Table `exomem_oauth_legacy_path_use` keeps one row per app origin and legacy endpoint (authorize, token, register, revoke) with its first and last successful call. A call moves `last_seen_at` at most once an hour, so most calls run one primary-key read and write nothing. A failed write logs a warning and never fails the OAuth call. The Evermatter path records nothing. Operational events go to logs that are not kept long enough to cover an idle window, so they cannot serve as the evidence.
+Only a successful token call is evidence. Revoke answers `200` to anyone (RFC 7009), and any visitor can drive authorize or register with a public client-metadata-document client, so those calls are not recorded.
 
-On `evermatter.ai`, the legacy path retires once `last_seen_at` for every legacy endpoint on that origin is older than one full maximum idle window, counted from the gateway roll. The maximum is the largest idle window configured since the roll. The legacy path on the company origin follows move-cloud-to-evermatter-hosts D2 and retires with the company MCP host.
+The web app records the call in table `exomem_oauth_legacy_token_use`: one row per app origin with its first and last successful legacy token call. Operational events go to logs that are not kept long enough to cover the window, so they cannot serve as the evidence. The Evermatter path records nothing.
+
+Load and latency: the product's load target is 10,000 tenants with about five connectors each (runbook, client capacity). The record adds no latency to the token response: it runs after the response through `after()`, so a slow or failing database never delays tokens whose refresh already rotated, and a failed write only logs a warning. Each legacy token call runs one background statement of two index probes on a one-row-per-origin table. `last_seen_at` moves at most once an hour per origin, so the table takes at most one write an hour per origin, whatever the traffic.
+
+Under the disuse rule, the legacy path on an app origin stops once `last_seen_at` is older than the larger of the largest idle window and the largest reuse interval configured since the gateway roll, and that window has passed since the roll. Retiring means a host gate in the legacy handlers and the legacy metadata route that stops serving the legacy path on that origin. The route files stay, because the company origin still serves them. The company origin serves the legacy path to connections made on the company MCP host and keeps it until that host retires (move-cloud-to-evermatter-hosts D2, not before 2027-11-23).
+
+The rule has no end date. A client that never discovers again keeps the legacy path for as long as it stays active, so the rule may never fire on `evermatter.ai`. Only connections made on `mcp.evermatter.ai` before the gateway roll can hold it there. The operator chooses between two endings (task 4.3):
+
+- **Disuse rule alone.** No connection signs in again; the legacy path may serve indefinitely.
+- **Dated cutover.** Two weeks after the gateway roll, a host gate stops the legacy path on `evermatter.ai`, behind one setting that reverses it. It costs at most those connections one sign-in, with an optional notice.
+
+The record is the evidence for either ending. This change does not build the host gate.
 
 ## Risks / Trade-offs
 
 - **An issuer-keyed client signs in once.** D2 names the case. The legacy endpoints stay, so its old refresh token and its old registration keep working if it does not discard them. The coordinator counts the live families on the Evermatter MCP host before merge, and the operator decides on a notice.
 - **A scope comparison on a mixed client.** D3 names the case: a client with the new resource metadata and the old endpoints sees the legacy scope names in the token response.
-- **Two paths and two scope spellings to operate.** The second path is route files only, and the scope spelling is one map per path. The legacy-use record is one small table that the retirement reads once.
+- **Two paths and two scope spellings to operate.** The second path is route files only, and the scope spelling is one map per path. The legacy-use record is one small table, written after the response, that the retirement reads once.
