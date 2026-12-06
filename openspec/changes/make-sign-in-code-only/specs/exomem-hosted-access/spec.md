@@ -40,7 +40,7 @@ Every request with a well-formed address that passes the bot check and the rate 
 - **WHEN** an address with a live, unused, non-self-serve invitation and no tenant submits the request
 - **THEN** the system queues an invitation-waiting email that carries a code of the request's own for the browser that asked, names when the invitation expires and prints when the code stops working
 - **AND** the invitation's own token, expiry, kind, entitlement and place in capacity do not change, so the link in the invitation email keeps working
-- **AND** a repeat inside the same window queues nothing new and moves that window's code to the repeating browser, with its spent tries and its deadline unchanged
+- **AND** a repeat inside the same window queues nothing new and lets the repeating browser use that window's code too, with its spent tries shared, until the new browser's deadline
 - **AND** the address does not join the waitlist
 
 #### Scenario: Waiting person asks again
@@ -203,7 +203,7 @@ Each sign-in SHALL set a signed, HTTP-only, same-site device cookie bound to the
 
 ### Requirement: A start request spares other browsers
 
-A new sign-in code SHALL replace only the earlier codes of the same browser challenge or the same known browser. A start request from a browser that holds a valid device cookie for the address's account SHALL draw that browser's own start budget (5 an hour) in place of the address's.
+A new sign-in code SHALL replace only the earlier codes of the same browser, named by its browser key or as the same known browser. A start request from a browser that holds a valid device cookie for the address's account SHALL draw that browser's own start budget (5 an hour) in place of the address's.
 
 #### Scenario: A stranger asks for the owner's address
 
@@ -305,8 +305,9 @@ The system SHALL count each try of a new person's code before comparing it, and 
 
 #### Scenario: A repeat request keeps the spent tries
 
-- **WHEN** a repeat request for the same email address moves the window's code to a new browser
+- **WHEN** a repeat request for the same email address lets a new browser use the window's code
 - **THEN** the new browser's tries start at the count the code already spent
+- **AND** the browser that asked first can still use the code
 
 #### Scenario: A later window's request gets a new code
 

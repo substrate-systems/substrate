@@ -17,7 +17,7 @@
 ## 3. New-person codes have their own credentials
 
 - [x] 3.1 Add `exomem_invite_codes` (migration 0110) and issue one code per start request that an email answers, bound to the asking browser and ending with its challenge
-- [x] 3.2 Stop replacing an invitation's token on a start request; move the window's code, with the new browser's deadline, to a repeating browser
+- [x] 3.2 Stop replacing an invitation's token on a start request; let a repeating browser use the window's code too, with the new browser's deadline
 - [x] 3.3 Count and compare new-person codes against the code table, and prune expired codes in the delivery job
 - [x] 3.4 Delete the tests that only protected the token rotation; prove that a stranger's request leaves the invitation link working
 
