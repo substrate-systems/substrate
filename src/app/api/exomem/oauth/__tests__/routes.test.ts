@@ -2090,3 +2090,116 @@ describe("Exomem OAuth routes", () => {
     );
   });
 });
+
+// Discovery names the Evermatter path, and a connection made before keeps the legacy path it
+// discovered. Both serve one store, so a connection may move between them mid-life.
+describe("Evermatter OAuth path", () => {
+  const onNewPath = (request: Request, init: RequestInit = {}) =>
+    new Request(request.url.replace("/api/exomem/oauth/", "/api/evermatter/oauth/"), {
+      method: request.method,
+      headers: request.headers,
+      body: request.body,
+      duplex: "half",
+      ...init,
+    } as RequestInit);
+  const tokenForm = (path: string, body: Record<string, string>) =>
+    new Request(`${BASE_URL}${path}`, {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams(body),
+    });
+
+  it("authorizes and completes consent under the Evermatter path", async () => {
+    const { GET } = await import("../../../evermatter/oauth/authorize/route");
+    const { POST } = await import("../../../evermatter/oauth/authorize/complete/route");
+    const started = await GET(onNewPath(authorizeRequest("new-path-state")));
+    assert.equal(started.status, 303);
+    const complete = await POST(
+      onNewPath(
+        completionRequest({
+          transaction: cookie(started, "exomem_oauth_tx"),
+          nonce: cookie(started, "exomem_oauth_form_nonce"),
+          confirmation: confirmation(started),
+        })
+      )
+    );
+    assert.equal(complete.status, 303);
+    const redirect = new URL(complete.headers.get("location")!);
+    assert.equal(redirect.origin + redirect.pathname, REDIRECT_URI);
+    assert.equal(redirect.searchParams.get("state"), "new-path-state");
+    assert.ok(redirect.searchParams.get("code"));
+  });
+
+  it("sends an authorize request on another host to the base origin on the same path", async () => {
+    const { GET } = await import("../../../evermatter/oauth/authorize/route");
+    const original = new URL(onNewPath(authorizeRequest()).url);
+    const response = await GET(
+      new Request(original, {
+        headers: { "x-forwarded-for": "203.0.113.10", host: "old-host.example.test" },
+      })
+    );
+    assert.equal(response.status, 307);
+    assert.equal(
+      response.headers.get("location"),
+      `${BASE_URL}/api/evermatter/oauth/authorize${original.search}`
+    );
+  });
+
+  it("issues on one path, refreshes on the other and revokes the family on either", async () => {
+    const newToken = (await import("../../../evermatter/oauth/token/route")).POST;
+    const legacyToken = (await import("../token/route")).POST;
+    const newRevoke = (await import("../../../evermatter/oauth/revoke/route")).POST;
+    const code = Buffer.alloc(32, 0x5a).toString("base64url");
+    seedCode(code);
+    const issued = await newToken(
+      tokenForm("/api/evermatter/oauth/token", {
+        grant_type: "authorization_code",
+        code,
+        client_id: CLIENT_ID,
+        redirect_uri: REDIRECT_URI,
+        code_verifier: VERIFIER,
+        resource: RESOURCE,
+      })
+    );
+    assert.equal(issued.status, 200);
+    const first = (await issued.json()) as { refresh_token: string };
+
+    // A legacy connection refreshes on the legacy path; its family is the same either way.
+    const refreshed = await legacyToken(
+      tokenForm("/api/exomem/oauth/token", {
+        grant_type: "refresh_token",
+        refresh_token: first.refresh_token,
+        client_id: CLIENT_ID,
+        resource: RESOURCE,
+      })
+    );
+    assert.equal(refreshed.status, 200);
+    const second = (await refreshed.json()) as { refresh_token: string };
+    const familyId = refreshCredentials.get(tokenKey(second.refresh_token))?.familyId;
+    assert.ok(familyId);
+
+    const revoked = await newRevoke(
+      tokenForm("/api/evermatter/oauth/revoke", {
+        client_id: CLIENT_ID,
+        token: second.refresh_token,
+      })
+    );
+    assert.equal(revoked.status, 200);
+    assert.equal(families.get(familyId)?.revoked, true);
+  });
+
+  it("exports only supported Next.js fields from each Evermatter route", async () => {
+    const routes = {
+      authorize: await import("../../../evermatter/oauth/authorize/route"),
+      complete: await import("../../../evermatter/oauth/authorize/complete/route"),
+      decline: await import("../../../evermatter/oauth/authorize/decline/route"),
+      register: await import("../../../evermatter/oauth/register/route"),
+      revoke: await import("../../../evermatter/oauth/revoke/route"),
+      token: await import("../../../evermatter/oauth/token/route"),
+    };
+    for (const [name, route] of Object.entries(routes)) {
+      const method = name === "authorize" ? "GET" : "POST";
+      assert.deepEqual(Object.keys(route).sort(), [method, "dynamic", "runtime"], name);
+    }
+  });
+});

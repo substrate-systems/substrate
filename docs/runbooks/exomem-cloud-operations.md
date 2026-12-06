@@ -91,8 +91,12 @@ buckets older than the longest window plus one hour, in bounded batches.
 ## OAuth and client admission
 
 The authorization server metadata is at
-`/.well-known/oauth-authorization-server/api/exomem/oauth`. The endpoints are
-`/api/exomem/oauth/authorize`, `/token` and `/revoke`. Each token is bound to one
+`/.well-known/oauth-authorization-server/api/evermatter/oauth`. The endpoints are
+`/api/evermatter/oauth/authorize`, `/token`, `/register` and `/revoke`. The legacy
+path `/api/exomem/oauth` serves the same endpoints and its own metadata, for
+connections that discovered it. Both paths use one store, so a token or client
+registration from either path works on both. Never remove the legacy path while a
+connection may still hold its issuer. Each token is bound to one
 resource by exact equality, and the Cloud accepts a token for any resource in
 `EXOMEM_CLOUD_MCP_URLS` (`EXOMEM_CLOUD_MCP_URL` alone while that is unset). A grant always carries both
 `exomem.read` and `exomem.write`. Token issuance requires a non-deleted cell
@@ -113,9 +117,16 @@ The gateway's protected-resource metadata names, for each MCP host, the issuer
 of the app origin that the host sits under:
 `https://exomem.substratesystems.io/mcp` names
 `https://substratesystems.io/api/exomem/oauth`, and
-`https://mcp.evermatter.ai/mcp` names `https://evermatter.ai/api/exomem/oauth`.
+`https://mcp.evermatter.ai/mcp` names `https://evermatter.ai/api/evermatter/oauth`.
+The company host keeps the legacy path, because its connections hold that issuer.
 The web app's authorization-server metadata names the issuer of the app origin
-it serves on, and the base's issuer on any other host. A client discards
+it serves on, and the base's issuer on any other host. Each metadata path names
+its own path's issuer.
+
+The gateway names an issuer that only a web build with the Evermatter path
+serves. So deploy the web app before you roll a gateway image that names it.
+Before a web rollback to a build without the Evermatter path, roll the gateway
+back to an image that names the legacy path. A client discards
 metadata whose issuer differs from the one the gateway named. So
 `EVERMATTER_SITE_ORIGIN` must be equal on the web app and the gateway, where the
 platform chart sets it from `cloudGateway.siteOrigin`. The gateway's startup
@@ -358,7 +369,7 @@ checks the family and grant, and a refresh token fails at its next use.
    authorizing again. No route lifts that block, so use it only when every app
    of that account must lose access for good. The response gives
    `revokedFamilies`.
-4. An app can revoke its own token through `/api/exomem/oauth/revoke` (RFC 7009),
+4. An app can revoke its own token through `/api/evermatter/oauth/revoke` (RFC 7009),
    with the form fields `token` and `client_id`. Substrate answers `200` for a
    well-formed request, whether or not the token existed.
 

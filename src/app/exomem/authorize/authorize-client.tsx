@@ -5,6 +5,7 @@ import type { FieldKind } from "@/components/exomem/FlowField";
 import { CheckoutInline } from "@/components/exomem/CheckoutInline";
 import { appPagePathHere } from "@/lib/exomem-hosted/hosted-browser";
 import type { Known } from "@/lib/exomem-hosted/known";
+import { OAUTH_PATH } from "@/lib/exomem/oauth-paths";
 import { openBillingPortal, signOut } from "../_journey/account-actions";
 import {
   breakCopy,
@@ -256,7 +257,7 @@ function Consent({
     setPhase("connecting");
     let answer: { status: number; body: unknown };
     try {
-      answer = await postJson("/api/exomem/oauth/authorize/complete", { confirmation, nonce });
+      answer = await postJson(`${OAUTH_PATH}/authorize/complete`, { confirmation, nonce });
     } catch {
       // The request may have reached the server and connected the app; only the
       // answer was lost.
@@ -288,7 +289,7 @@ function Consent({
     setFailure(null);
     let answer: { status: number; body: unknown } | null = null;
     try {
-      answer = await postJson("/api/exomem/oauth/authorize/decline", {
+      answer = await postJson(`${OAUTH_PATH}/authorize/decline`, {
         confirmation,
         nonce,
         outcome: kind,
@@ -421,7 +422,7 @@ function Consent({
           </StepNotice>
           <form
             className={styles.form}
-            action="/api/exomem/oauth/authorize/complete"
+            action={`${OAUTH_PATH}/authorize/complete`}
             method="post"
             onSubmit={(event) => void connect(event)}
           >
