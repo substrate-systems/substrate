@@ -23,7 +23,9 @@ const GRANT_AUDIENCE = "exomem-artifact-broker";
 export const CLOUD_ACQUIRE_OPERATION = "acquire";
 export const CLOUD_ACQUIRE_MAX_BYTES = 200 * 1024 * 1024;
 const CLOUD_ACQUIRE_WINDOW_SECONDS = 15 * 60;
-const CLOUD_ACQUIRE_URL_MAX_CHARS = 8192;
+// The grant carries the raw url in a forwarded header (file grants carry hashes), so the bound
+// keeps that header well under the cell's 16 KiB header limit; it is not the download_url bound.
+const CLOUD_ACQUIRE_URL_MAX_CHARS = 2048;
 const OPERATIONS: ReadonlySet<string> = new Set(CLOUD_ARTIFACT_TOOLS);
 
 /** Whether the gateway signs artifact grants for this cell. */

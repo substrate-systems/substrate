@@ -1763,14 +1763,18 @@ describe("Cloud acquire grant", () => {
     assert.ok((claims.exp as number) * 1000 - (claims.issued_ms as number) <= 60000);
   });
 
-  it("signs no acquire grant for a url that is not a string, is empty or is too long", async () => {
-    for (const url of [42, ["https://example.test"], {}, "", "a".repeat(8193)]) {
+  it("signs no acquire grant for a url that is not a string or is empty", async () => {
+    for (const url of [42, ["https://example.test"], {}, ""]) {
       const grant = await forwardedGrant("save_source", { title: "A", url });
-      assert.equal(grant, null, JSON.stringify(url).slice(0, 40));
+      assert.equal(grant, null, JSON.stringify(url));
     }
-    const atBound = `https://example.test/${"a".repeat(8192 - "https://example.test/".length)}`;
-    const grant = await forwardedGrant("save_source", { title: "A", url: atBound });
-    assert.equal(claimsOf(grant!).url, atBound, "the bound itself is allowed");
+  });
+
+  it("signs a url of 2048 characters and no url of 2049", async () => {
+    const urlOf = (chars: number) => `https://example.test/${"a".repeat(chars - 21)}`;
+    const atBound = await forwardedGrant("save_source", { title: "A", url: urlOf(2048) });
+    assert.equal(claimsOf(atBound!).url, urlOf(2048));
+    assert.equal(await forwardedGrant("save_source", { title: "A", url: urlOf(2049) }), null);
   });
 
   it("signs no acquire grant for another tool or for no url", async () => {
