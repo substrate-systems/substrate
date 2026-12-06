@@ -31,9 +31,10 @@ export type RenderedExomemAccessEmail = RenderedExomemEmail;
 
 /**
  * The subject of every email that carries a sign-in code. The code leads it, so a notification
- * shows the code and the mail apps' own code detection finds it.
+ * shows the code and the mail apps' own code detection finds it. The production sign-in proof
+ * (e2e/production-sign-in) reads codes by this shape.
  */
-function signInCodeSubject(code: string): string {
+export function signInCodeSubject(code: string): string {
   return `${code} is your Evermatter code`;
 }
 

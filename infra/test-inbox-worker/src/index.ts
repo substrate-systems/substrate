@@ -18,7 +18,7 @@ interface Env {
 }
 
 type Summary = { from: string; subject: string; date: string | null; receivedAt: string };
-type Stored = Summary & { to: string; text: string };
+type Stored = Summary & { envelopeFrom: string; to: string; text: string };
 
 const TTL_SECONDS = 24 * 60 * 60;
 // Sign-in mail is a few kilobytes; anything far larger is not a message under test.
@@ -61,12 +61,19 @@ async function handleEmail(message: ForwardableEmailMessage, env: Env): Promise<
   const parsed = await PostalMime.parse(message.raw, { attachmentEncoding: "arraybuffer" });
   const receivedAt = new Date();
   const summary: Summary = {
-    from: cut(message.from, MAX_FIELD_CHARS),
+    // The From header's address names the site's sender; the envelope sender is the mail
+    // provider's bounce address, kept with the message only (not in the size-capped metadata).
+    from: cut(parsed.from?.address ?? "", MAX_FIELD_CHARS),
     subject: cut(parsed.subject, MAX_FIELD_CHARS),
     date: parsed.date ?? null,
     receivedAt: receivedAt.toISOString(),
   };
-  const stored: Stored = { ...summary, to: recipient, text: cut(parsed.text, MAX_TEXT_CHARS) };
+  const stored: Stored = {
+    ...summary,
+    envelopeFrom: cut(message.from, MAX_FIELD_CHARS),
+    to: recipient,
+    text: cut(parsed.text, MAX_TEXT_CHARS),
+  };
   const order = String(KEY_CLOCK_END - receivedAt.getTime()).padStart(13, "0");
   await env.INBOX.put(`${recipient}/${order}-${crypto.randomUUID()}`, JSON.stringify(stored), {
     expirationTtl: TTL_SECONDS,

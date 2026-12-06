@@ -2,9 +2,12 @@ name: production sign-in
 
 # Signs the test address in at the live site once a day, reading its codes from the test inbox
 # (infra/test-inbox-worker): the right code reaches Home, a wrong or used code is refused, and an
-# old sign-in link shows that links no longer work. A failure opens one issue, or comments on the
-# open one; it pages nobody. Until both secrets exist in the repository, the run skips with a
-# notice and opens no issue.
+# old sign-in link shows that links no longer work. The coded sign-in skips the start form's bot
+# check: the site exempts the configured test address when the request carries
+# SIGN_IN_PROOF_SECRET (src/lib/exomem-hosted/sign-in-proof.ts). A separate case loads the real
+# bot check without submitting. A failure opens one issue, or comments on the open one; it pages
+# nobody. Until both secrets exist in the repository, the run skips with a notice and opens no
+# issue.
 
 on:
   schedule:
@@ -22,12 +25,13 @@ jobs:
   proof:
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    env:
-      TEST_INBOX_TOKEN: ${{ secrets.TEST_INBOX_TOKEN }}
-      SIGN_IN_PROOF_SECRET: ${{ secrets.SIGN_IN_PROOF_SECRET }}
+    # Each secret goes only to the steps that read it, never to npm ci or the browser install.
     steps:
       - name: Check the proof's secrets
         id: secrets
+        env:
+          TEST_INBOX_TOKEN: ${{ secrets.TEST_INBOX_TOKEN }}
+          SIGN_IN_PROOF_SECRET: ${{ secrets.SIGN_IN_PROOF_SECRET }}
         run: |
           if [ -z "$TEST_INBOX_TOKEN" ] || [ -z "$SIGN_IN_PROOF_SECRET" ]; then
             echo "::notice::Skipped: set TEST_INBOX_TOKEN and SIGN_IN_PROOF_SECRET in the repository's Actions secrets."
@@ -49,6 +53,9 @@ jobs:
         run: timeout 300 npx playwright install --with-deps chromium || npx playwright install chromium
       - name: Sign in at the live site
         if: steps.secrets.outputs.ready == 'true'
+        env:
+          TEST_INBOX_TOKEN: ${{ secrets.TEST_INBOX_TOKEN }}
+          SIGN_IN_PROOF_SECRET: ${{ secrets.SIGN_IN_PROOF_SECRET }}
         run: npx playwright test -c e2e/production-sign-in/playwright.config.ts
 
   report:

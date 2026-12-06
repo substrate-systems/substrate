@@ -1,7 +1,7 @@
 import { expect, test, type BrowserContext, type Cookie, type Page } from "@playwright/test";
 import { codeCopy, failureCopy, sentCopy, startCopy } from "../../src/app/exomem/_journey/copy";
 import { exemptFromBotCheck } from "./bot-check";
-import { inboxSettings, waitForMessage } from "./inbox";
+import { inboxSettings, waitForCode } from "./inbox";
 
 // Sign-in at the live site, as a person does it: ask for a code, read it from the email, type it.
 // One run sends one email and spends two refused tries, far inside the address's limits.
@@ -12,6 +12,29 @@ test("an old sign-in link shows that links no longer work", async ({ page }) => 
   await expect(page.getByText(failureCopy.linkRetired)).toBeVisible();
   await expect(page.getByLabel(startCopy.emailLabel)).toBeVisible();
   await expect(page).not.toHaveURL(/#/);
+});
+
+test("the start form loads the real bot check for everyone else", async ({ page }) => {
+  // The coded sign-in below skips the bot check; this keeps the check itself under the daily proof.
+  // It renders the real widget and submits nothing.
+  await page.goto("/sign-in/");
+  // Cloudflare's script defines window.turnstile; nothing in this test stubs it.
+  await expect
+    .poll(() =>
+      page.evaluate(() => typeof (window as { turnstile?: { render?: unknown } }).turnstile?.render)
+    )
+    .toBe("function");
+  await page.getByLabel(startCopy.emailLabel).fill("someone@example.com");
+  // The widget's frame sits in a closed shadow root, so the page's frames are the place to look.
+  await expect
+    .poll(
+      () =>
+        page.frames().some((frame) => frame.url().startsWith("https://challenges.cloudflare.com/")),
+      {
+        timeout: 30_000,
+      }
+    )
+    .toBe(true);
 });
 
 test.describe.serial("sign-in with an emailed code", () => {
@@ -25,7 +48,9 @@ test.describe.serial("sign-in with an emailed code", () => {
     const { address } = inboxSettings();
     context = await browser.newContext();
     page = await context.newPage();
-    await exemptFromBotCheck(page);
+    const baseURL = test.info().project.use.baseURL;
+    if (!baseURL) throw new Error("The proof's Playwright config sets no baseURL.");
+    await exemptFromBotCheck(page, baseURL);
     // A second of slack for the clocks of the inbox and this runner.
     const since = new Date(Date.now() - 1_000);
     await page.goto("/sign-in/");
@@ -35,17 +60,7 @@ test.describe.serial("sign-in with an emailed code", () => {
       page.getByRole("heading", { name: sentCopy.title }),
       "The start form sent nothing: check the site's sign-in proof settings and this run's secret."
     ).toBeVisible({ timeout: 30_000 });
-    const message = await waitForMessage(since);
-    // Every email that carries a code leads its subject with the six digits
-    // (signInCodeSubject in src/lib/email-templates/exomem-access.ts); this checks that shape.
-    const first = message.subject.split(" ")[0];
-    if (!/^\d{6}$/.test(first)) {
-      throw new Error(
-        `The test address got an email without a code ("${message.subject}"): ` +
-          "it owns no Evermatter account, so it cannot sign in."
-      );
-    }
-    code = first;
+    code = await waitForCode(since);
   });
 
   test.afterAll(async () => {

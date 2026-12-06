@@ -36,15 +36,19 @@ export function proofSecret(): string {
   return secret;
 }
 
-/** Stubs the widget in this page and adds the secret to the start request only. */
-export async function exemptFromBotCheck(page: Page): Promise<void> {
+/**
+ * Stubs the widget in this page and adds the secret to the site's start request only: the
+ * request's origin and path must both match `baseURL`, the site under proof.
+ */
+export async function exemptFromBotCheck(page: Page, baseURL: string): Promise<void> {
   const secret = proofSecret();
+  const site = new URL(baseURL);
+  const startPath = new URL("/api/exomem/access/start", site).pathname;
   await page.route(TURNSTILE_SCRIPT, (route) =>
     route.fulfill({ contentType: "text/javascript", body: STUB })
   );
-  // Only the site's start route sees the secret; Cloudflare's script is never fetched.
   await page.route(
-    (url) => url.pathname === "/api/exomem/access/start",
+    (url) => url.origin === site.origin && url.pathname === startPath,
     (route) => route.continue({ headers: { ...route.request().headers(), [PROOF_HEADER]: secret } })
   );
 }

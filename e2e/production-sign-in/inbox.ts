@@ -2,6 +2,9 @@
 // address, and one message by id. Its bearer token is one of the proof's two secrets; the other
 // is the site's sign-in proof secret (bot-check.ts).
 
+import { signInCodeSubject } from "../../src/lib/email-templates/exomem-access";
+import { EXOMEM_SENDER } from "../../src/lib/exomem-hosted/mail-sender";
+
 export type InboxMessage = {
   id: string;
   from: string;
@@ -20,6 +23,7 @@ export function inboxSettings() {
     url:
       process.env.TEST_INBOX_URL ?? "https://evermatter-test-inbox.substrate-systems.workers.dev",
     address: process.env.PRODUCTION_SIGN_IN_ADDRESS ?? "signin-test@evermatter.ai",
+    sender: (process.env.PRODUCTION_SIGN_IN_SENDER ?? EXOMEM_SENDER.senderEmail).toLowerCase(),
   };
 }
 
@@ -33,14 +37,28 @@ async function listMessages(): Promise<InboxMessage[]> {
   return ((await response.json()) as { messages: InboxMessage[] }).messages;
 }
 
-/** The first message that arrived at or after `since`, waiting up to `timeoutMs` for it. */
-export async function waitForMessage(since: Date, timeoutMs = 120_000): Promise<InboxMessage> {
+/**
+ * The code in the first email that the site's sender sent at or after `since`, waiting up to
+ * `timeoutMs`. Mail from any other sender is ignored; a site email without a code fails at once.
+ */
+export async function waitForCode(since: Date, timeoutMs = 120_000): Promise<string> {
+  const { sender } = inboxSettings();
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    const fresh = (await listMessages()).filter((message) => new Date(message.receivedAt) >= since);
+    const fresh = (await listMessages()).filter(
+      (message) => message.from.toLowerCase() === sender && new Date(message.receivedAt) >= since
+    );
     // The list is newest first; the oldest fresh message answers this request.
-    if (fresh.length > 0) return fresh[fresh.length - 1];
+    const message = fresh.at(-1);
+    if (message) {
+      const code = message.subject.split(" ")[0];
+      if (/^\d{6}$/.test(code) && message.subject === signInCodeSubject(code)) return code;
+      throw new Error(
+        `The test address got an email without a code ("${message.subject}"): ` +
+          "it owns no Evermatter account, so it cannot sign in."
+      );
+    }
     await new Promise((resolve) => setTimeout(resolve, POLL_MS));
   }
-  throw new Error(`No email reached the test inbox within ${timeoutMs / 1000} s.`);
+  throw new Error(`No email from ${sender} reached the test inbox within ${timeoutMs / 1000} s.`);
 }
