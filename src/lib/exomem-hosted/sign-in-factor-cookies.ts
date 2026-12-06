@@ -1,7 +1,7 @@
 /**
  * The cookies of the second step and of a recovery session (decisions 2 and 7), and the actor a
  * factor route acts for. A recovery session has its own cookie pair, so the owner-session code,
- * which reads only `exomem_session`, never sees one.
+ * which reads only the session cookie, never sees one.
  */
 
 import type { NextResponse } from "next/server";
@@ -9,18 +9,15 @@ import { executeExomemSql } from "./db";
 import { exomemErrors } from "./errors";
 import { constantTimeSecretEqual, digestSecret, tokenDigest } from "./security";
 import {
-  cookieValue,
-  EXOMEM_CSRF_HEADER,
-  EXOMEM_SESSION_COOKIE,
-  resolveExomemSession,
-  validateMutationRequest,
-  type SessionMaterial,
-} from "./sessions";
+  CSRF_HEADER,
+  RECOVERY_CSRF_COOKIE,
+  RECOVERY_SESSION_COOKIE,
+  renamedValue,
+  SESSION_COOKIE,
+  SIGN_IN_PENDING_COOKIE,
+} from "./renamed-cookies";
+import { cookieValue, resolveExomemSession, validateMutationRequest, type SessionMaterial } from "./sessions";
 import type { FactorActor } from "./sign-in-factor-state";
-
-const EXOMEM_SIGN_IN_PENDING_COOKIE = "exomem_sign_in_pending";
-const EXOMEM_RECOVERY_SESSION_COOKIE = "exomem_recovery_session";
-const EXOMEM_RECOVERY_CSRF_COOKIE = "exomem_recovery_csrf";
 
 const PENDING_MAX_AGE_SECONDS = 10 * 60;
 
@@ -29,16 +26,16 @@ function common(maxAge: number) {
 }
 
 export function applyPendingCookie(response: NextResponse, secret: string): void {
-  response.cookies.set(EXOMEM_SIGN_IN_PENDING_COOKIE, secret, { ...common(PENDING_MAX_AGE_SECONDS), httpOnly: true });
+  response.cookies.set(SIGN_IN_PENDING_COOKIE.name, secret, { ...common(PENDING_MAX_AGE_SECONDS), httpOnly: true });
 }
 
 export function clearPendingCookie(response: NextResponse): void {
-  response.cookies.set(EXOMEM_SIGN_IN_PENDING_COOKIE, "", { ...common(0), httpOnly: true });
+  response.cookies.set(SIGN_IN_PENDING_COOKIE.name, "", { ...common(0), httpOnly: true });
 }
 
 /** The pending sign-in's digest from its cookie, or null. */
 export function pendingDigestFromRequest(request: Request): Buffer | null {
-  const secret = cookieValue(request, EXOMEM_SIGN_IN_PENDING_COOKIE);
+  const secret = cookieValue(request, SIGN_IN_PENDING_COOKIE.name);
   return secret ? tokenDigest(secret) : null;
 }
 
@@ -48,14 +45,14 @@ export function applyRecoveryCookies(
   now: Date = new Date()
 ): void {
   const maxAge = Math.max(0, Math.floor((material.expiresAt.getTime() - now.getTime()) / 1000));
-  response.cookies.set(EXOMEM_RECOVERY_SESSION_COOKIE, material.sessionToken, { ...common(maxAge), httpOnly: true });
+  response.cookies.set(RECOVERY_SESSION_COOKIE.name, material.sessionToken, { ...common(maxAge), httpOnly: true });
   // Readable by Home's script, which echoes it in the CSRF header, as the owner session's is.
-  response.cookies.set(EXOMEM_RECOVERY_CSRF_COOKIE, material.csrfToken, { ...common(maxAge), httpOnly: false });
+  response.cookies.set(RECOVERY_CSRF_COOKIE.name, material.csrfToken, { ...common(maxAge), httpOnly: false });
 }
 
 export function clearRecoveryCookies(response: NextResponse): void {
-  response.cookies.set(EXOMEM_RECOVERY_SESSION_COOKIE, "", { ...common(0), httpOnly: true });
-  response.cookies.set(EXOMEM_RECOVERY_CSRF_COOKIE, "", { ...common(0), httpOnly: false });
+  response.cookies.set(RECOVERY_SESSION_COOKIE.name, "", { ...common(0), httpOnly: true });
+  response.cookies.set(RECOVERY_CSRF_COOKIE.name, "", { ...common(0), httpOnly: false });
 }
 
 function requireSameOrigin(request: Request): void {
@@ -94,12 +91,12 @@ export async function resolveRecoveryActor(
   request: Request,
   options: { mutation: boolean }
 ): Promise<Extract<FactorActor, { kind: "recovery" }>> {
-  const row = await findLiveRecoverySession(cookieValue(request, EXOMEM_RECOVERY_SESSION_COOKIE));
+  const row = await findLiveRecoverySession(cookieValue(request, RECOVERY_SESSION_COOKIE.name));
   if (!row) throw exomemErrors.recoverySessionInvalid();
   if (options.mutation) {
     requireSameOrigin(request);
-    const cookie = cookieValue(request, EXOMEM_RECOVERY_CSRF_COOKIE);
-    const header = request.headers.get(EXOMEM_CSRF_HEADER);
+    const cookie = cookieValue(request, RECOVERY_CSRF_COOKIE.name);
+    const header = renamedValue(CSRF_HEADER, (name) => request.headers.get(name));
     if (
       !cookie ||
       !header ||
@@ -120,7 +117,7 @@ export async function resolveFactorActor(
   request: Request,
   options: { mutation: boolean; ownerOnly?: boolean }
 ): Promise<FactorActor> {
-  if (cookieValue(request, EXOMEM_SESSION_COOKIE) || options.ownerOnly) {
+  if (renamedValue(SESSION_COOKIE, (name) => cookieValue(request, name)) || options.ownerOnly) {
     const session = await resolveExomemSession(request);
     if (options.mutation) validateMutationRequest(request, session);
     return {

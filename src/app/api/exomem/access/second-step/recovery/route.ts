@@ -28,6 +28,6 @@ export async function POST(request: Request): Promise<NextResponse> {
       deviceCookie: signInDeviceCookieFromRequest(request),
       network: clientNetworkKey(clientAddressKey(request) ?? "unavailable"),
     });
-    return recoveryOpened(requestId, recovered.tenantId, recovered.recovery);
+    return recoveryOpened(request, requestId, recovered.tenantId, recovered.recovery);
   });
 }

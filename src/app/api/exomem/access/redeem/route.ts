@@ -97,7 +97,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     } catch (error) {
       // An existing owner with a factor: the invitation waits, unused, for the second step.
       if (!(error instanceof SecondStepRequired)) throw error;
-      return await openInvitationStep(requestId, { tenantId: error.tenantId, inviteDigest, formNonce: formNonce ?? null });
+      return await openInvitationStep(request, requestId, { tenantId: error.tenantId, inviteDigest, formNonce: formNonce ?? null });
     }
     if (!admitted) throw exomemErrors.accessTokenInvalid();
     const response = NextResponse.json(

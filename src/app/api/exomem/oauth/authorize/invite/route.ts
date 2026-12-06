@@ -120,7 +120,7 @@ export async function POST(request: Request): Promise<NextResponse> {
       // loses them), redeems another invitation here. The invitation waits, unused, for the second
       // step, which completes through this window's app request (the form nonce), as on redeem.
       if (!(caught instanceof SecondStepRequired)) throw caught;
-      return await openInvitationStep(requestId, { tenantId: caught.tenantId, inviteDigest, formNonce });
+      return await openInvitationStep(request, requestId, { tenantId: caught.tenantId, inviteDigest, formNonce });
     }
     if (!admitted) return accessDenied();
     // A paid invite is admitted without a code; the consent page continues at checkout.

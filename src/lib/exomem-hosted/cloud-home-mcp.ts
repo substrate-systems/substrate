@@ -341,7 +341,7 @@ async function openHomeLogin(
   `;
   const homeClientId = (homeClient.rows[0] as { id: string } | undefined)?.id;
   if (!homeClientId) return { refused: "HOME_CLIENT_DISABLED" };
-  // The tenant row before any grant row: the grant trigger of migration 0113 takes it FOR SHARE,
+  // The tenant row before any grant row: the grant trigger of migration 0114 takes it FOR SHARE,
   // and a recovery takes it before revoking grants, so the retiring update below must not hold a
   // grant row while it waits. An account pending enrolment after a recovery gets no Home login.
   const tenantRows = await tx`

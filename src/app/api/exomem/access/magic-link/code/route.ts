@@ -107,8 +107,8 @@ async function answer(request: NextRequest, requestId: string): Promise<NextResp
     });
     if (!outcome.ok) return refuse(outcome.stage);
     // An account with a factor goes on to its second step; one pending enrolment to Home's recovery view.
-    if (outcome.kind === "second_step") return secondStepOpened(requestId, outcome.pendingSecret);
-    if (outcome.kind === "recovery") return recoveryOpened(requestId, outcome.tenantId, outcome.recovery);
+    if (outcome.kind === "second_step") return secondStepOpened(request, requestId, outcome.pendingSecret);
+    if (outcome.kind === "recovery") return recoveryOpened(request, requestId, outcome.tenantId, outcome.recovery);
 
     let destination: string;
     let session: AdmittedInvite["session"];
@@ -137,7 +137,7 @@ async function answer(request: NextRequest, requestId: string): Promise<NextResp
       } catch (error) {
         // An existing owner with a factor: the invitation waits, unused, for the second step.
         if (!(error instanceof SecondStepRequired)) throw error;
-        return openInvitationStep(requestId, {
+        return openInvitationStep(request, requestId, {
           tenantId: error.tenantId,
           inviteDigest: outcome.inviteDigest,
           formNonce: formNonce ?? null,

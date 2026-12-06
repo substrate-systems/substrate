@@ -1481,26 +1481,26 @@ describe("Exomem OAuth routes", () => {
         scope: "exomem.read exomem.write",
       })
     );
-    const transaction = cookie(started, "exomem_oauth_tx");
-    const nonce = cookie(started, "exomem_oauth_form_nonce");
+    const transaction = cookie(started, "evermatter_oauth_tx");
+    const nonce = cookie(started, "evermatter_oauth_form_nonce");
     const token = Buffer.alloc(32, 0x4a).toString("base64url");
     cloudAdmissionError = new SecondStepRequired("cloud-tenant-1");
 
     const response = await POST(
       new Request(`${BASE_URL}/api/exomem/oauth/authorize/invite`, {
         method: "POST",
-        headers: { "content-type": "application/json", origin: BASE_URL, cookie: `exomem_oauth_tx=${transaction}` },
+        headers: { "content-type": "application/json", origin: BASE_URL, cookie: `evermatter_oauth_tx=${transaction}` },
         body: JSON.stringify({ token, nonce }),
       })
     );
 
     assert.equal(response.status, 200);
     assert.equal((await response.json()).status, "second_step");
-    assert.ok(cookie(response, "exomem_sign_in_pending"));
+    assert.ok(cookie(response, "evermatter_sign_in_pending"));
     // No owner session yet, and the app request stays open for the step to resume.
     const set = response.headers.getSetCookie().join("\n");
-    assert.doesNotMatch(set, /exomem_session=/);
-    assert.doesNotMatch(set, /exomem_oauth_tx=;/);
+    assert.doesNotMatch(set, /(evermatter|exomem)_session=/);
+    assert.doesNotMatch(set, /(evermatter|exomem)_oauth_tx=;/);
     assert.equal(secondStepOpens.length, 1);
     assert.equal(secondStepOpens[0].tenantId, "cloud-tenant-1");
     assert.equal(secondStepOpens[0].formNonce, nonce);

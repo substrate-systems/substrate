@@ -39,25 +39,27 @@ export async function destinationFor(request: Request, formNonce: string | null 
 }
 
 /** The answer that opens the second step: the page shows it; the cookie holds the step's secret. */
-export function secondStepOpened(requestId: string, pendingSecret: string): NextResponse {
+export function secondStepOpened(request: Request, requestId: string, pendingSecret: string): NextResponse {
   const response = NextResponse.json({ success: true, status: "second_step", requestId }, { status: 200, headers: NO_STORE });
   applyPendingCookie(response, pendingSecret);
-  clearMagicLinkChallengeCookie(response);
+  clearMagicLinkChallengeCookie(response, request);
   return response;
 }
 
 /** Opens the second step for an invitation that an owner with a factor redeems; the invitation stays unused. */
 export async function openInvitationStep(
+  request: Request,
   requestId: string,
   input: { tenantId: string; inviteDigest: Buffer; formNonce: string | null }
 ): Promise<NextResponse> {
   const pendingSecret = generateExternalToken();
   await openInvitationSecondStep({ ...input, pendingDigest: tokenDigest(pendingSecret)! });
-  return secondStepOpened(requestId, pendingSecret);
+  return secondStepOpened(request, requestId, pendingSecret);
 }
 
 /** The answer that starts a recovery session: Home's recovery view, its own cookies, this browser known. */
 export function recoveryOpened(
+  request: Request,
   requestId: string,
   tenantId: string,
   material: Pick<SessionMaterial, "sessionToken" | "csrfToken" | "expiresAt">
@@ -68,7 +70,7 @@ export function recoveryOpened(
   );
   applyRecoveryCookies(response, material);
   clearPendingCookie(response);
-  clearMagicLinkChallengeCookie(response);
+  clearMagicLinkChallengeCookie(response, request);
   applySignInDeviceCookie(response, tenantId);
   return response;
 }

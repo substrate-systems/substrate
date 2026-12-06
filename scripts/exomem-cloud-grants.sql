@@ -670,7 +670,7 @@ BEGIN
       GRANT EXECUTE ON FUNCTION exomem_cloud_tenant_access_allowed(uuid,uuid)
         TO exomem_gateway;
     END IF;
-    -- Migration 0112's column, which migration 0113's shared tenant
+    -- Migration 0112's column, which migration 0114's shared tenant
     -- predicate reads: a tenant pending enrolment after a recovery is
     -- refused every token and service credential.
     IF EXISTS (

@@ -25,7 +25,7 @@ export async function POST(request: Request): Promise<NextResponse> {
     const session = await signInWithPasskey(credentialField<AuthenticationResponseJSON>(body), settings);
     const response = json({ status: "accepted", destination: await destinationFor(request, formNonce) }, requestId);
     await applySessionCookies(response, session, request);
-    clearMagicLinkChallengeCookie(response);
+    clearMagicLinkChallengeCookie(response, request);
     applySignInDeviceCookie(response, session.tenantId);
     return response;
   });

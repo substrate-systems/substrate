@@ -261,7 +261,7 @@ One additive migration (0112), shipped in the preparatory release (decision 14):
 - **Lock order.** Recovery, factor enrolment and every path that inserts an owner session lock the tenant row `FOR UPDATE` before they read factors or insert the session, so a recovery and a session insert never interleave. The enrolment that ends pending enrolment clears `factors_pending_since` before it inserts the owner session.
 - **Rotation.** A session rotation copies `authenticated_at`, `auth_methods`, `sign_in_check_used_at`, `factor_checked_at` and `factor_check_misses`. A session from before the account's first factor therefore cannot rotate into a new owner session, and a rotated session regains no mailbox proof, no factor check and no spent budget.
 
-The feature release adds migration 0113 and leaves 0112 as shipped. An authenticator-app enrolment that the owner has not confirmed is a row with `confirmed_at` unset and an expiry 10 minutes ahead; only a confirmed app counts as a factor, and the maintenance job prunes expired unconfirmed rows.
+The feature release adds migration 0114 and leaves 0112 as shipped. An authenticator-app enrolment that the owner has not confirmed is a row with `confirmed_at` unset and an expiry 10 minutes ahead; only a confirmed app counts as a factor, and the maintenance job prunes expired unconfirmed rows.
 
 `scripts/exomem-cloud-grants.sql` grants the gateway `SELECT (factors_pending_since)` on `exomem_tenants`, which the `SECURITY INVOKER` predicate reads.
 

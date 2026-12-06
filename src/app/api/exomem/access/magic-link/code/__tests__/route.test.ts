@@ -385,8 +385,8 @@ describe("sign-in code route", () => {
       assert.equal(response.status, 200);
       assert.equal((await response.json()).status, "second_step");
       const cookies = response.headers.getSetCookie().join("\n");
-      assert.match(cookies, /exomem_sign_in_pending=pending-secret;.*HttpOnly/i);
-      assert.doesNotMatch(cookies, /exomem_session=/);
+      assert.match(cookies, /evermatter_sign_in_pending=pending-secret;.*HttpOnly/i);
+      assert.doesNotMatch(cookies, /(evermatter|exomem)_session=/);
       assert.equal(redeemCalls[0]!.formNonce, "original-form-nonce");
       assert.equal(paddedAnswers, 1);
     });
@@ -398,9 +398,9 @@ describe("sign-in code route", () => {
       assert.equal(body.status, "recovery");
       assert.equal(body.destination, "/exomem/home");
       const cookies = response.headers.getSetCookie().join("\n");
-      assert.match(cookies, /exomem_recovery_session=recovery-token/);
-      assert.match(cookies, /exomem_recovery_csrf=recovery-csrf/);
-      assert.doesNotMatch(cookies, /exomem_session=/);
+      assert.match(cookies, /evermatter_recovery_session=recovery-token/);
+      assert.match(cookies, /evermatter_recovery_csrf=recovery-csrf/);
+      assert.doesNotMatch(cookies, /(evermatter|exomem)_session=/);
     });
 
     it("keeps an invitation unused and opens the second step when its owner holds a factor", async () => {
@@ -413,8 +413,8 @@ describe("sign-in code route", () => {
       assert.deepEqual(openedSteps[0]!.inviteDigest, Buffer.alloc(32, 0x31));
       assert.equal(openedSteps[0]!.formNonce, "original-form-nonce");
       const cookies = response.headers.getSetCookie().join("\n");
-      assert.match(cookies, /exomem_sign_in_pending=/);
-      assert.doesNotMatch(cookies, /exomem_session=/);
+      assert.match(cookies, /evermatter_sign_in_pending=/);
+      assert.doesNotMatch(cookies, /(evermatter|exomem)_session=/);
     });
   });
 

@@ -1,5 +1,5 @@
 /**
- * The authenticator app (decision 5, migration 0113): enrolment, confirmation, the code check in a
+ * The authenticator app (decision 5, migration 0114): enrolment, confirmation, the code check in a
  * session and at the second step, the lock after 100 consecutive misses, and removal. The secret
  * is sealed with the key ring and opened only to compare a code.
  */

@@ -72,7 +72,7 @@ before(() => {
       liveOAuthContinuationForNonce: async (_request: Request, formNonce: string) =>
         formNonce === LIVE_NONCE ? { transaction: "tx", transactionDigest: Buffer.alloc(32), continuation: {} } : null,
       clearOAuthContinuationCookie: (response: { cookies: { set: (name: string, value: string, options: object) => void } }) =>
-        response.cookies.set("exomem_oauth_tx", "", { maxAge: 0 }),
+        response.cookies.set("evermatter_oauth_tx", "", { maxAge: 0 }),
     },
   });
   mock.module("@/lib/exomem-hosted/invite-redemption", {
@@ -119,7 +119,7 @@ function setCookies(response: Response): Map<string, { value: string; cleared: b
   return cookies;
 }
 
-const PENDING = `exomem_sign_in_pending=${Buffer.alloc(32, 0x71).toString("base64url")}; exomem_sign_in_device=known-browser`;
+const PENDING = `evermatter_sign_in_pending=${Buffer.alloc(32, 0x71).toString("base64url")}; evermatter_sign_in_device=known-browser`;
 
 describe("second-step and recovery routes", () => {
   for (const route of ["app", "passkey"] as const) {
@@ -136,12 +136,12 @@ describe("second-step and recovery routes", () => {
       assert.equal(answer.status, "accepted");
       assert.equal(answer.destination, CONSENT_PATH);
       const cookies = setCookies(response);
-      assert.equal(cookies.get("exomem_session")?.value, SESSION.sessionToken);
-      assert.ok(cookies.get("exomem_sign_in_device")?.value, "a new device cookie for the account");
-      assert.equal(cookies.get("exomem_sign_in_device")?.cleared, false);
-      assert.equal(cookies.get("exomem_sign_in_pending")?.cleared, true);
+      assert.equal(cookies.get("evermatter_session")?.value, SESSION.sessionToken);
+      assert.ok(cookies.get("evermatter_sign_in_device")?.value, "a new device cookie for the account");
+      assert.equal(cookies.get("evermatter_sign_in_device")?.cleared, false);
+      assert.equal(cookies.get("evermatter_sign_in_pending")?.cleared, true);
       // The app's request stays open: the consent page that the window returns to answers it.
-      assert.equal(cookies.has("exomem_oauth_tx"), false);
+      assert.equal(cookies.has("evermatter_oauth_tx"), false);
       if (route === "app") assert.equal(stepCalls[0]!.deviceCookie, "known-browser");
     });
 
@@ -154,9 +154,9 @@ describe("second-step and recovery routes", () => {
       assert.equal((await response.json()).destination, APP_REDIRECT);
       assert.notEqual(admissions[0]!.oauth, null);
       const cookies = setCookies(response);
-      assert.equal(cookies.get("exomem_session")?.value, SESSION.sessionToken);
-      assert.equal(cookies.get("exomem_oauth_tx")?.cleared, true);
-      assert.ok(cookies.get("exomem_sign_in_device")?.value);
+      assert.equal(cookies.get("evermatter_session")?.value, SESSION.sessionToken);
+      assert.equal(cookies.get("evermatter_oauth_tx")?.cleared, true);
+      assert.ok(cookies.get("evermatter_sign_in_device")?.value);
     });
   }
 
@@ -174,7 +174,7 @@ describe("second-step and recovery routes", () => {
     assert.equal(response.status, 401);
     assert.equal((await response.json()).error.code, "SECOND_STEP_INVALID");
     assert.equal(stepCalls.length, 0);
-    assert.equal(setCookies(response).has("exomem_session"), false);
+    assert.equal(setCookies(response).has("evermatter_session"), false);
   });
 
   it("starts recovery with the recovery cookies and the device cookie, and no owner session", async () => {
@@ -192,11 +192,11 @@ describe("second-step and recovery routes", () => {
     assert.equal(answer.status, "recovery");
     assert.equal(answer.destination, "/exomem/home");
     const cookies = setCookies(response);
-    assert.equal(cookies.get("exomem_recovery_session")?.value, SESSION.sessionToken);
-    assert.equal(cookies.get("exomem_recovery_csrf")?.value, SESSION.csrfToken);
-    assert.ok(cookies.get("exomem_sign_in_device")?.value);
-    assert.equal(cookies.get("exomem_sign_in_pending")?.cleared, true);
-    assert.equal(cookies.has("exomem_session"), false);
+    assert.equal(cookies.get("evermatter_recovery_session")?.value, SESSION.sessionToken);
+    assert.equal(cookies.get("evermatter_recovery_csrf")?.value, SESSION.csrfToken);
+    assert.ok(cookies.get("evermatter_sign_in_device")?.value);
+    assert.equal(cookies.get("evermatter_sign_in_pending")?.cleared, true);
+    assert.equal(cookies.has("evermatter_session"), false);
     assert.equal(recoveryCalls[0]!.deviceCookie, "known-browser");
   });
   it("answers the recovery challenge with the account's tenant ID, which the page binds each code key to", async () => {
