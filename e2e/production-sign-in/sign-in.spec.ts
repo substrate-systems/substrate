@@ -107,7 +107,7 @@ test.describe.serial("sign-in with an emailed code", () => {
     // The same window, back as it was before the code was typed: same challenge, no session.
     // Named here rather than imported: sessions.ts would load the database and Next.js modules into
     // the proof. A renamed cookie fails this check loudly.
-    expect(askingWindow.map((cookie) => cookie.name)).toContain("exomem_magic_challenge");
+    expect(askingWindow.map((cookie) => cookie.name)).toContain("evermatter_magic_challenge");
     const replay = await browser.newContext();
     try {
       await replay.addCookies(askingWindow);

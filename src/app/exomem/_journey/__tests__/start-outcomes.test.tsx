@@ -6,7 +6,7 @@ import { EXOMEM_SIGN_IN_EVENT_KEY } from "@/lib/exomem-hosted/hosted-browser";
 import { OWNER_SIGN_IN_TTL_MS, SIGN_IN_CODE_MAX_ATTEMPTS } from "@/lib/exomem/access-limits";
 import { codeCopy, failureCopy, limitedCopy, sentCopy } from "../copy";
 
-// The start flow runs for real against a stubbed /api/exomem/access/start. Stylesheets, the drawn
+// The start flow runs for real against a stubbed /api/evermatter/access/start. Stylesheets, the drawn
 // field, tiles, wordmark and theme control are stood in for, since this runner loads no CSS.
 // Cloudflare's widget is stood in for too: it is not ours, and its token is not the question.
 before(() => {
@@ -65,10 +65,10 @@ async function submitAddress(answer: { status: number; body: Record<string, unkn
     MutationObserver: dom.window.MutationObserver,
     IS_REACT_ACT_ENVIRONMENT: true,
     fetch: async (url: string, init?: RequestInit) => {
-      if (String(url).endsWith("/api/exomem/access/start"))
+      if (String(url).endsWith("/api/evermatter/access/start"))
         return new Response(JSON.stringify(answer.body), { status: answer.status });
-      if (String(url).endsWith("/api/exomem/access/session")) sessionChecks += 1;
-      if (String(url).endsWith("/api/exomem/access/magic-link/code")) {
+      if (String(url).endsWith("/api/evermatter/access/session")) sessionChecks += 1;
+      if (String(url).endsWith("/api/evermatter/access/magic-link/code")) {
         codesTried.push(JSON.parse(String(init?.body)).code);
         return new Response(JSON.stringify({ status: "code_refused" }), { status: 401 });
       }

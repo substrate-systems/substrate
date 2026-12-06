@@ -1,3 +1,4 @@
+import { productHref } from "@/lib/exomem/product-href";
 import type { ReactNode } from "react";
 import Link from "next/link";
 import { breadcrumbJsonLd, siteConfig } from "@/lib/seo";
@@ -23,11 +24,11 @@ import styles from "./landing/landing.module.css";
 import { productPageUrl } from "@/lib/exomem/product-site";
 
 const HERO_TEXT =
-  "Evermatter (formerly Exomem) is the knowledge base all your assistants share. Claude, ChatGPT, Claude Code, Codex and every session you connect read from it and add to it. When something changes, it keeps what was true, why it changed and what replaced it, as plain Markdown you own.";
+  "Evermatter is the knowledge base all your assistants share. Claude, ChatGPT, Claude Code, Codex and every session you connect read from it and add to it. When something changes, it keeps what was true, why it changed and what replaced it, as plain Markdown you own.";
 
 // The phone lede; its first two sentences are also the page's search description.
 const PHONE_LEDE_START =
-  "The knowledge base all your assistants share, in every session. When something changes, Evermatter (formerly Exomem) keeps what was true, why it changed and what replaced it";
+  "The knowledge base all your assistants share, in every session. When something changes, Evermatter keeps what was true, why it changed and what replaced it";
 const proof = proofFigures(recallBenchmarks);
 
 export const metadata = buildExomemMetadata({
@@ -90,7 +91,7 @@ const softwareJsonLd = {
 
 const breadcrumb = breadcrumbJsonLd([
   { name: "Home", path: "/" },
-  { name: "Evermatter", path: "/exomem" },
+  { name: "Evermatter", url: productPageUrl("/exomem") },
 ]);
 
 const external = { target: "_blank", rel: "noopener noreferrer" } as const;
@@ -227,15 +228,15 @@ export default function ExomemPage() {
     { label: "How it works", href: `#${HOW_IT_WORKS_ID}` },
     { label: "Benchmarks", href: "#lp-proof" },
     { label: "Pricing", href: "#lp-doors" },
-    { label: "Docs", href: "/exomem/docs" },
-    { label: "Privacy", href: "/exomem/privacy" },
-    { label: "Terms", href: "/exomem/terms" },
-    { label: "Support", href: "/exomem/support" },
+    { label: "Docs", href: productHref("/exomem/docs") },
+    { label: "Privacy", href: productHref("/exomem/privacy") },
+    { label: "Terms", href: productHref("/exomem/terms") },
+    { label: "Support", href: productHref("/exomem/support") },
     { label: "GitHub", href: GITHUB, external: true },
   ];
 
   return (
-    <LandingSession className={`brand-exomem ${styles.page}`}>
+    <LandingSession className={`brand-evermatter ${styles.page}`}>
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(softwareJsonLd) }}
@@ -281,7 +282,7 @@ export default function ExomemPage() {
               Cloud
             </a>
             <Link
-              href="/exomem/docs"
+              href={productHref("/exomem/docs")}
               className={`exo-link-ts ${styles.sectionLink} ${responsive.deskOnly}`}
             >
               Docs
@@ -496,7 +497,7 @@ export default function ExomemPage() {
           </section>
 
           <section className={styles.developers} data-sec="stays">
-            <Link href="/exomem/benchmarks" className={styles.developersLink}>
+            <Link href={productHref("/exomem/benchmarks")} className={styles.developersLink}>
               <span className={styles.developersCopy}>
                 <span className={styles.developersTitle}>For developers</span>
                 <span className={styles.developersText}>

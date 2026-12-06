@@ -1,5 +1,6 @@
 "use client";
 
+import { productHref } from "@/lib/exomem/product-href";
 import { Button } from "@/components/exomem/Button";
 import { Modal } from "@/components/exomem/Modal";
 import styles from "./home.module.css";
@@ -84,7 +85,7 @@ export function DeleteDialog({
               "Export first if you want a copy."
             ) : (
               <>
-                <a className={styles.inlineButton} href="/exomem/support">
+                <a className={styles.inlineButton} href={productHref("/exomem/support")}>
                   Write to support
                 </a>{" "}
                 first if you want a copy.
@@ -94,7 +95,7 @@ export function DeleteDialog({
           {accessLogOffered && (
             <p className={styles.dialogText}>
               To read your access log after deletion,{" "}
-              <a className={styles.inlineButton} href="/exomem/access-log">
+              <a className={styles.inlineButton} href={productHref("/exomem/access-log")}>
                 save its recovery code
               </a>{" "}
               first. You can still delete without it.

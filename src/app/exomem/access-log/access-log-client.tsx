@@ -1,11 +1,13 @@
 "use client";
+
+import { productHref } from "@/lib/exomem/product-href";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Button } from "@/components/exomem/Button";
 import { Notice } from "@/components/exomem/Notice";
 import { TextField } from "@/components/exomem/TextField";
 import { ThemeToggle } from "@/components/exomem/ThemeToggle";
 import { Wordmark } from "@/components/exomem/Wordmark";
-import { csrfCookie } from "@/lib/exomem-hosted/hosted-browser";
+import { csrfHeaders } from "@/lib/exomem-hosted/hosted-browser";
 import type { readAccessLog } from "@/lib/exomem-hosted/cloud-access-log";
 import { Section } from "../home/home-chrome";
 import home from "../home/home.module.css";
@@ -13,7 +15,7 @@ import styles from "./access-log.module.css";
 import { SourceOffer } from "@/components/exomem/SourceOffer";
 
 type View = Awaited<ReturnType<typeof readAccessLog>>;
-const api = "/api/exomem/cloud/access-log";
+const api = "/api/evermatter/cloud/access-log";
 async function readView(before?: string): Promise<View | null> {
   const response = await fetch(`${api}${before ? `?before=${encodeURIComponent(before)}` : ""}`, {
     credentials: "same-origin",
@@ -31,7 +33,7 @@ function time(value: unknown): string {
 async function send(path: string, body: Record<string, unknown>) {
   const response = await fetch(path, {
     method: "POST",
-    headers: { "content-type": "application/json", "x-exomem-csrf": csrfCookie() },
+    headers: { "content-type": "application/json", ...csrfHeaders() },
     credentials: "same-origin",
     cache: "no-store",
     body: JSON.stringify(body),
@@ -115,7 +117,7 @@ export default function AccessLogClient() {
     <>
       <header className={home.header}>
         <span className={home.headerStart}>
-          <a href="/exomem/home" aria-label="Evermatter home">
+          <a href={productHref("/exomem/home")} aria-label="Evermatter home">
             <Wordmark />
           </a>
           <span className={home.nav}>Access log</span>
@@ -157,7 +159,8 @@ export default function AccessLogClient() {
               </Button>
               <p className={styles.muted}>
                 If you lost the code, this log cannot be recovered.{" "}
-                <a href="/exomem/start">Sign in</a> to read an active Evermatter’s log.
+                <a href={productHref("/exomem/sign-in")}>Sign in</a> to read an active Evermatter’s
+                log.
               </p>
             </form>
           </Section>

@@ -3,7 +3,8 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { after, before, describe, it } from "node:test";
 import { Pool, type PoolClient } from "pg";
 import { applyMigrations } from "../../../../scripts/migrate";
-import { ACCESS_LOG_COOKIE, handleAccessLogRequest, issueLogRecovery } from "../cloud-access-log";
+import { handleAccessLogRequest, issueLogRecovery } from "../cloud-access-log";
+import { ACCESS_LOG_SESSION_COOKIE } from "../renamed-cookies";
 import {
   __setExomemSqlForTests,
   __setExomemTransactionForTests,
@@ -154,7 +155,7 @@ describe("retained access log PostgreSQL workflow", { skip: !databaseUrl }, () =
     );
     assert.equal(recovered.status, 200);
     const cookie = recovered.headers.get("set-cookie")!.split(";", 1)[0];
-    assert.ok(cookie.startsWith(`${ACCESS_LOG_COOKIE}=`));
+    assert.ok(cookie.startsWith(`${ACCESS_LOG_SESSION_COOKIE.name}=`));
     const crossTenant = new Request(
       `http://app.example.test/api/exomem/cloud/access-log?cellId=${b.cell}`,
       { headers: { cookie } }

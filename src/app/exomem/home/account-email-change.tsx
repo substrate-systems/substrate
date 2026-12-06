@@ -1,5 +1,6 @@
 "use client";
 
+import { productHref } from "@/lib/exomem/product-href";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Button } from "@/components/exomem/Button";
 import { Modal } from "@/components/exomem/Modal";
@@ -223,7 +224,7 @@ export function AccountEmailChange({
             {receiptTrouble && (
               <p className={styles.status}>
                 Choose another address, or{" "}
-                <a className={home.inlineButton} href="/exomem/support">
+                <a className={home.inlineButton} href={productHref("/exomem/support")}>
                   write to support
                 </a>{" "}
                 and quote <span className={styles.identifier}>{account.supportReference}</span>.
@@ -385,7 +386,7 @@ function EmailChangeDialog({
           </p>
           <p className={styles.help}>
             Can’t open that inbox any more?{" "}
-            <a className={home.inlineButton} href="/exomem/support">
+            <a className={home.inlineButton} href={productHref("/exomem/support")}>
               Write to support
             </a>{" "}
             and quote <span className={styles.identifier}>{supportReference}</span>. We check it’s

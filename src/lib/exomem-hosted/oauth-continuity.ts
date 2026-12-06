@@ -17,9 +17,14 @@ import {
   tokenDigest,
 } from "./security";
 import { redirectUriApproved } from "./oauth-client-admission";
+import {
+  clearRenamedCookie,
+  OAUTH_CONTINUITY_COOKIE,
+  OAUTH_FORM_NONCE_COOKIE,
+  renamedValue,
+  setRenamedCookie,
+} from "./renamed-cookies";
 
-export const EXOMEM_OAUTH_CONTINUITY_COOKIE = "exomem_oauth_tx";
-export const EXOMEM_OAUTH_FORM_NONCE_COOKIE = "exomem_oauth_form_nonce";
 /** How long an authorization request lives; the consent page states it to the reader. */
 export const OAUTH_TRANSACTION_TTL_MS = 10 * 60 * 1000;
 
@@ -116,41 +121,28 @@ export async function createOAuthContinuation(input: {
   return created ? { transaction, formNonce } : null;
 }
 
+const CONTINUATION_COOKIE_OPTIONS = {
+  httpOnly: true,
+  secure: true,
+  sameSite: "lax",
+  path: "/",
+} as const;
+
 export function setOAuthContinuationCookie(
   response: NextResponse,
   continuation: { transaction: string; formNonce: string }
 ): void {
-  response.cookies.set(EXOMEM_OAUTH_CONTINUITY_COOKIE, continuation.transaction, {
-    httpOnly: true,
-    secure: true,
-    sameSite: "lax",
-    path: "/",
+  const options = {
+    ...CONTINUATION_COOKIE_OPTIONS,
     maxAge: Math.floor(OAUTH_TRANSACTION_TTL_MS / 1000),
-  });
-  response.cookies.set(EXOMEM_OAUTH_FORM_NONCE_COOKIE, continuation.formNonce, {
-    httpOnly: true,
-    secure: true,
-    sameSite: "lax",
-    path: "/",
-    maxAge: Math.floor(OAUTH_TRANSACTION_TTL_MS / 1000),
-  });
+  };
+  setRenamedCookie(response, OAUTH_CONTINUITY_COOKIE, continuation.transaction, options);
+  setRenamedCookie(response, OAUTH_FORM_NONCE_COOKIE, continuation.formNonce, options);
 }
 
 export function clearOAuthContinuationCookie(response: NextResponse): void {
-  response.cookies.set(EXOMEM_OAUTH_CONTINUITY_COOKIE, "", {
-    httpOnly: true,
-    secure: true,
-    sameSite: "lax",
-    path: "/",
-    maxAge: 0,
-  });
-  response.cookies.set(EXOMEM_OAUTH_FORM_NONCE_COOKIE, "", {
-    httpOnly: true,
-    secure: true,
-    sameSite: "lax",
-    path: "/",
-    maxAge: 0,
-  });
+  clearRenamedCookie(response, OAUTH_CONTINUITY_COOKIE, CONTINUATION_COOKIE_OPTIONS);
+  clearRenamedCookie(response, OAUTH_FORM_NONCE_COOKIE, CONTINUATION_COOKIE_OPTIONS);
 }
 
 export function oauthFormNonceFromCookie(value: string | undefined): string | null {
@@ -159,17 +151,17 @@ export function oauthFormNonceFromCookie(value: string | undefined): string | nu
 
 export function oauthFormNonceFromRequest(request: Request): string | null {
   return oauthFormNonceFromCookie(
-    cookieValue(request, EXOMEM_OAUTH_FORM_NONCE_COOKIE) ?? undefined
+    renamedValue(OAUTH_FORM_NONCE_COOKIE, (name) => cookieValue(request, name)) ?? undefined
   );
 }
 
 export function oauthContinuationDigest(request: Request): Buffer | null {
-  const transaction = cookieValue(request, EXOMEM_OAUTH_CONTINUITY_COOKIE);
+  const transaction = oauthContinuationToken(request);
   return transaction ? tokenDigest(transaction) : null;
 }
 
 export function oauthContinuationToken(request: Request): string | null {
-  return cookieValue(request, EXOMEM_OAUTH_CONTINUITY_COOKIE);
+  return renamedValue(OAUTH_CONTINUITY_COOKIE, (name) => cookieValue(request, name));
 }
 
 function oauthConfirmationHandle(transaction: string): string {

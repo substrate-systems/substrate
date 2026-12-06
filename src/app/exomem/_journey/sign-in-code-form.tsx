@@ -1,8 +1,12 @@
 "use client";
 
+import { productHref } from "@/lib/exomem/product-href";
 import { useEffect, useId, useState } from "react";
 import { CodeSlots } from "@/components/exomem/CodeSlots";
-import { EXOMEM_SIGN_IN_EVENT_KEY } from "@/lib/exomem-hosted/hosted-browser";
+import {
+  EXOMEM_SIGN_IN_EVENT_KEY,
+  LEGACY_SIGN_IN_EVENT_KEY,
+} from "@/lib/exomem-hosted/hosted-browser";
 import { OWNER_SIGN_IN_TTL_MS, SIGN_IN_CODE_MAX_ATTEMPTS } from "@/lib/exomem/access-limits";
 import { isFollowableSignInDestination } from "@/lib/exomem/oauth-redirect";
 import { currentExomemTheme, currentExomemThemeChoice } from "@/lib/exomem/theme";
@@ -29,7 +33,7 @@ type Phase =
 
 /**
  * The code from the email, typed in the window that asked for it. The code is the only way in:
- * POST /api/exomem/access/magic-link/code signs this window in, and the form nonce, when the page
+ * POST /api/evermatter/access/magic-link/code signs this window in, and the form nonce, when the page
  * has one, ties the destination to this window's own app request. The code of a new person's start
  * or invitation email works the same way.
  *
@@ -96,7 +100,7 @@ export function SignInCode({
     // Null: the answer never came, which says nothing about the code.
     let refusal: string | null = null;
     try {
-      const response = await fetch("/api/exomem/access/magic-link/code", {
+      const response = await fetch("/api/evermatter/access/magic-link/code", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
@@ -123,6 +127,7 @@ export function SignInCode({
       try {
         // Wakes this browser's other Evermatter tabs, which then read the new session.
         window.localStorage.setItem(EXOMEM_SIGN_IN_EVENT_KEY, String(Date.now()));
+        window.localStorage.removeItem(LEGACY_SIGN_IN_EVENT_KEY);
       } catch {
         /* A blocked storage only means the other tabs notice later. */
       }
@@ -188,7 +193,7 @@ export function SignInCode({
         <p id={helpId} className={styles.codeLine}>
           {codeCopy.stuck}{" "}
           <span className={styles.nowrap}>
-            <StepLink href="/exomem/support" newTab>
+            <StepLink href={productHref("/exomem/support")} newTab>
               {codeCopy.support}
             </StepLink>
           </span>

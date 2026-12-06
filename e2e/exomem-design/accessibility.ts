@@ -5,7 +5,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 import { exomemTokens } from "../../src/lib/exomem/design-tokens";
 
-const THEME_KEY = "exomem-theme";
+const THEME_KEY = "evermatter-theme-choice";
 
 /** The theme the page starts in, the way a returning visitor's browser stores it. */
 export async function storeTheme(page: Page, theme: "light" | "dark") {

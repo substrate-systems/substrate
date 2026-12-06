@@ -1,4 +1,4 @@
-// What the invitation page shows from POST /api/exomem/access/inspect: who invited the
+// What the invitation page shows from POST /api/evermatter/access/inspect: who invited the
 // person, their note, and the price panel (Journey board, "invite" and "inviteexisting").
 // Every price comes from Paddle's preview in the answer; an unknown price says so in words.
 

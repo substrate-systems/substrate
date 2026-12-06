@@ -70,7 +70,7 @@ test("an interrupted part upload resumes the same ciphertext and receipts, then 
     (value) => progress.push(value)
   );
 
-  const creates = api.requests.filter(({ path }) => path === "/api/exomem/cloud/imports");
+  const creates = api.requests.filter(({ path }) => path === "/api/evermatter/cloud/imports");
   assert.equal(creates.length, 2);
   assert.equal(creates[0].body?.import_id, creates[1].body?.import_id);
   const firstPart = api.parts.filter(({ url }) => url.endsWith("/1"));

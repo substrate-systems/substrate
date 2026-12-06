@@ -1,6 +1,6 @@
 import type { NextConfig } from "next";
 import { assertCloudResourceList } from "./src/lib/exomem-hosted/cloud-resource-list";
-import { productSiteRoutes } from "./src/lib/exomem/product-site";
+import { productPagesAtRoot, productSiteRoutes } from "./src/lib/exomem/product-site";
 
 // A bad accepted-resource list fails the build rather than narrowing what the Cloud accepts.
 assertCloudResourceList(process.env);
@@ -28,16 +28,29 @@ const nextConfig: NextConfig = {
   // PostHog's ingest endpoints are trailing-slash sensitive; Next's default
   // redirect would break the proxied requests.
   skipTrailingSlashRedirect: true,
+  // Inlined into every bundle, so product links name the root form where the site serves it
+  // (src/lib/exomem/product-href.ts).
+  env: { EVERMATTER_PAGES_AT_ROOT: productPagesAtRoot() ? "1" : "" },
   // Exomem routes can read the tokens stylesheet at runtime (src/lib/exomem/design-tokens.ts),
   // which the bundler cannot see through an fs read. The globs cover any route that starts to:
   // the pages, and the API and cron routes that render Exomem emails.
   outputFileTracingIncludes: {
     "/exomem/**": ["./src/app/exomem/exomem-tokens.css"],
+    "/evermatter/**": ["./src/app/exomem/exomem-tokens.css"],
     "/api/exomem/**": ["./src/app/exomem/exomem-tokens.css"],
+    "/api/evermatter/**": ["./src/app/exomem/exomem-tokens.css"],
     "/api/cron/**": ["./src/app/exomem/exomem-tokens.css"],
   },
   async redirects() {
-    return productSite.redirects;
+    return [
+      ...productSite.redirects,
+      // The app-directory review videos moved; links already sent to reviewers keep working.
+      {
+        source: "/exomem/:file(directory-review-[^/]+\\.mp4)",
+        destination: "/evermatter/:file",
+        permanent: true,
+      },
+    ];
   },
   async rewrites() {
     return {

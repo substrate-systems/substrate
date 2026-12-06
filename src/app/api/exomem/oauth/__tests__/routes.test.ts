@@ -883,8 +883,8 @@ describe("Exomem OAuth routes", () => {
     const response = await GET(authorizeRequest());
     assert.equal(response.status, 303);
     assert.equal(response.headers.get("cache-control"), "no-store");
-    const transaction = cookie(response, "exomem_oauth_tx");
-    const nonce = cookie(response, "exomem_oauth_form_nonce");
+    const transaction = cookie(response, "evermatter_oauth_tx");
+    const nonce = cookie(response, "evermatter_oauth_form_nonce");
     const handle = confirmation(response);
     assert.notEqual(handle, transaction);
     assert.equal(response.headers.get("location")?.includes(transaction), false);
@@ -938,7 +938,7 @@ describe("Exomem OAuth routes", () => {
       assert.equal(response.status, 303);
       assert.equal(new URL(response.headers.get("location")!).pathname, "/exomem/authorize");
       const stored = continuations.get(
-        digestKey(digestSecret(cookie(response, "exomem_oauth_tx")))
+        digestKey(digestSecret(cookie(response, "evermatter_oauth_tx")))
       );
       assert.equal(stored?.redirectUri, LOOPBACK_REDIRECT);
     });
@@ -1011,7 +1011,7 @@ describe("Exomem OAuth routes", () => {
       const accepted = await GET(authorizeRequest("app-state", { redirect_uri: APP_REDIRECT }));
       assert.equal(accepted.status, 303);
       const stored = continuations.get(
-        digestKey(digestSecret(cookie(accepted, "exomem_oauth_tx")))
+        digestKey(digestSecret(cookie(accepted, "evermatter_oauth_tx")))
       );
       assert.equal(stored?.redirectUri, APP_REDIRECT);
 
@@ -1054,7 +1054,7 @@ describe("Exomem OAuth routes", () => {
       })
     );
     assert.equal(response.status, 303);
-    const transaction = cookie(response, "exomem_oauth_tx");
+    const transaction = cookie(response, "evermatter_oauth_tx");
     const stored = continuations.get(digestKey(digestSecret(transaction)));
     assert.ok(stored);
     assert.deepEqual(
@@ -1080,7 +1080,7 @@ describe("Exomem OAuth routes", () => {
         })
       );
       assert.equal(response.status, 303);
-      const transaction = cookie(response, "exomem_oauth_tx");
+      const transaction = cookie(response, "evermatter_oauth_tx");
       const stored = continuations.get(digestKey(digestSecret(transaction)));
       assert.equal(stored?.resource, RESOURCE);
     } finally {
@@ -1130,7 +1130,7 @@ describe("Exomem OAuth routes", () => {
       })
     );
     assert.equal(omitted.status, 303);
-    const transaction = cookie(omitted, "exomem_oauth_tx");
+    const transaction = cookie(omitted, "evermatter_oauth_tx");
     const stored = continuations.get(digestKey(digestSecret(transaction)));
     assert.ok(stored);
     assert.deepEqual(new Set(stored.scopes), new Set(["exomem.read", "exomem.write"]));
@@ -1147,8 +1147,8 @@ describe("Exomem OAuth routes", () => {
     const { GET } = await import("../authorize/route");
     const first = await GET(authorizeRequest("first-state"));
     assert.equal(first.status, 303);
-    const staleTransaction = cookie(first, "exomem_oauth_tx");
-    const staleNonce = cookie(first, "exomem_oauth_form_nonce");
+    const staleTransaction = cookie(first, "evermatter_oauth_tx");
+    const staleNonce = cookie(first, "evermatter_oauth_form_nonce");
 
     const retry = await GET(
       new Request(authorizeRequest("second-state").url, {
@@ -1160,8 +1160,8 @@ describe("Exomem OAuth routes", () => {
     );
 
     assert.equal(retry.status, 303, "a leftover continuation must not dead-end the retry");
-    const freshTransaction = cookie(retry, "exomem_oauth_tx");
-    const freshNonce = cookie(retry, "exomem_oauth_form_nonce");
+    const freshTransaction = cookie(retry, "evermatter_oauth_tx");
+    const freshNonce = cookie(retry, "evermatter_oauth_form_nonce");
     assert.notEqual(freshTransaction, staleTransaction, "the retry must mint its own transaction");
     assert.notEqual(freshNonce, staleNonce, "the retry must mint its own form nonce");
 
@@ -1182,14 +1182,14 @@ describe("Exomem OAuth routes", () => {
       GET(authorizeRequest("one")),
       GET(authorizeRequest("two")),
     ]);
-    const firstTransaction = cookie(first, "exomem_oauth_tx");
-    const secondTransaction = cookie(second, "exomem_oauth_tx");
+    const firstTransaction = cookie(first, "evermatter_oauth_tx");
+    const secondTransaction = cookie(second, "evermatter_oauth_tx");
     assert.notEqual(firstTransaction, secondTransaction);
     assert.notEqual(confirmation(first), confirmation(second));
     const stale = await POST(
       completionRequest({
         transaction: secondTransaction,
-        nonce: cookie(second, "exomem_oauth_form_nonce"),
+        nonce: cookie(second, "evermatter_oauth_form_nonce"),
         confirmation: confirmation(first),
       })
     );
@@ -1211,11 +1211,11 @@ describe("Exomem OAuth routes", () => {
     const { GET } = await import("../authorize/route");
     const { POST } = await import("../authorize/complete/route");
     const started = await GET(authorizeRequest("bound-state"));
-    const transaction = cookie(started, "exomem_oauth_tx");
+    const transaction = cookie(started, "evermatter_oauth_tx");
     const complete = await POST(
       completionRequest({
         transaction,
-        nonce: cookie(started, "exomem_oauth_form_nonce"),
+        nonce: cookie(started, "evermatter_oauth_form_nonce"),
         confirmation: confirmation(started),
       })
     );
@@ -1235,8 +1235,8 @@ describe("Exomem OAuth routes", () => {
     const { POST } = await import("../../access/redeem/route");
     const inviteToken = Buffer.alloc(32, 0x41).toString("base64url");
     const started = await GET(authorizeRequest("invite-state"));
-    const transaction = cookie(started, "exomem_oauth_tx");
-    const nonce = cookie(started, "exomem_oauth_form_nonce");
+    const transaction = cookie(started, "evermatter_oauth_tx");
+    const nonce = cookie(started, "evermatter_oauth_form_nonce");
     const redeemed = await POST(
       new Request(`${BASE_URL}/api/exomem/access/redeem`, {
         method: "POST",
@@ -1293,8 +1293,8 @@ describe("Exomem OAuth routes", () => {
       );
       assert.equal(started.status, 303);
       assert.equal(oauthClientResolutions > 0, true);
-      const transaction = cookie(started, "exomem_oauth_tx");
-      const nonce = cookie(started, "exomem_oauth_form_nonce");
+      const transaction = cookie(started, "evermatter_oauth_tx");
+      const nonce = cookie(started, "evermatter_oauth_form_nonce");
       // Revoked between minting and re-validation.
       revokedCloudClientStillCloudAdmitted = false;
       return { started, transaction, nonce };
@@ -1352,8 +1352,8 @@ describe("Exomem OAuth routes", () => {
       })
     );
     assert.equal(started.status, 303);
-    const transaction = cookie(started, "exomem_oauth_tx");
-    const nonce = cookie(started, "exomem_oauth_form_nonce");
+    const transaction = cookie(started, "evermatter_oauth_tx");
+    const nonce = cookie(started, "evermatter_oauth_form_nonce");
     const response = await POST(
       new Request(`${BASE_URL}/api/exomem/oauth/authorize/invite`, {
         method: "POST",
@@ -1390,8 +1390,8 @@ describe("Exomem OAuth routes", () => {
         })
       );
       assert.equal(started.status, 303);
-      const transaction = cookie(started, "exomem_oauth_tx");
-      const nonce = cookie(started, "exomem_oauth_form_nonce");
+      const transaction = cookie(started, "evermatter_oauth_tx");
+      const nonce = cookie(started, "evermatter_oauth_form_nonce");
       return POST(
         new Request(`${BASE_URL}/api/exomem/oauth/authorize/invite`, {
           method: "POST",
@@ -1451,11 +1451,11 @@ describe("Exomem OAuth routes", () => {
         headers: {
           "content-type": "application/json",
           origin: BASE_URL,
-          cookie: `exomem_oauth_tx=${cookie(started, "exomem_oauth_tx")}`,
+          cookie: `exomem_oauth_tx=${cookie(started, "evermatter_oauth_tx")}`,
         },
         body: JSON.stringify({
           token: Buffer.alloc(32, 0x49).toString("base64url"),
-          nonce: cookie(started, "exomem_oauth_form_nonce"),
+          nonce: cookie(started, "evermatter_oauth_form_nonce"),
         }),
       })
     );
@@ -1477,8 +1477,8 @@ describe("Exomem OAuth routes", () => {
     const { GET } = await import("../authorize/route");
     const { POST } = await import("../../access/redeem/route");
     const started = await GET(authorizeRequest("capacity-ui-state"));
-    const transaction = cookie(started, "exomem_oauth_tx");
-    const nonce = cookie(started, "exomem_oauth_form_nonce");
+    const transaction = cookie(started, "evermatter_oauth_tx");
+    const nonce = cookie(started, "evermatter_oauth_form_nonce");
     const response = await POST(
       new Request(`${BASE_URL}/api/exomem/access/redeem`, {
         method: "POST",
@@ -2121,8 +2121,8 @@ describe("Evermatter OAuth path", () => {
     const complete = await POST(
       onNewPath(
         completionRequest({
-          transaction: cookie(started, "exomem_oauth_tx"),
-          nonce: cookie(started, "exomem_oauth_form_nonce"),
+          transaction: cookie(started, "evermatter_oauth_tx"),
+          nonce: cookie(started, "evermatter_oauth_form_nonce"),
           confirmation: confirmation(started),
         })
       )
@@ -2145,7 +2145,9 @@ describe("Evermatter OAuth path", () => {
     ]) {
       const started = await GET(onNewPath(authorizeRequest(`scope-${scope}`, { scope })));
       assert.equal(started.status, 303, scope);
-      const stored = continuations.get(digestKey(digestSecret(cookie(started, "exomem_oauth_tx"))));
+      const stored = continuations.get(
+        digestKey(digestSecret(cookie(started, "evermatter_oauth_tx")))
+      );
       assert.ok(stored, scope);
       assert.deepEqual(
         new Set(stored.scopes),

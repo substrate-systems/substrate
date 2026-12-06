@@ -1,3 +1,4 @@
+import { productHref } from "@/lib/exomem/product-href";
 import type { ReactNode } from "react";
 import Link from "next/link";
 import { ThemeToggle } from "@/components/exomem/ThemeToggle";
@@ -13,7 +14,7 @@ export function ExomemPublicPage({
 }) {
   return (
     <main
-      className="brand-exomem"
+      className="brand-evermatter"
       style={{ minHeight: "100vh", padding: "48px clamp(20px, 5vw, 48px) 80px" }}
     >
       <article style={{ maxWidth: "46rem", margin: "0 auto" }}>
@@ -21,7 +22,7 @@ export function ExomemPublicPage({
           <ThemeToggle align="end" />
         </span>
         <Link
-          href="/exomem"
+          href={productHref("/exomem")}
           className="exo-link-ts"
           style={{ fontFamily: "var(--font-mono-exo)", fontSize: "12px" }}
         >
@@ -73,22 +74,22 @@ export function ExomemPublicPage({
             fontSize: "12px",
           }}
         >
-          <Link href="/exomem/setup" className="exo-link-ts">
+          <Link href={productHref("/exomem/setup")} className="exo-link-ts">
             Setup
           </Link>
-          <Link href="/exomem/docs" className="exo-link-ts">
+          <Link href={productHref("/exomem/docs")} className="exo-link-ts">
             Docs
           </Link>
-          <Link href="/exomem/benchmarks" className="exo-link-ts">
+          <Link href={productHref("/exomem/benchmarks")} className="exo-link-ts">
             Benchmarks
           </Link>
-          <Link href="/exomem/privacy" className="exo-link-ts">
+          <Link href={productHref("/exomem/privacy")} className="exo-link-ts">
             Privacy
           </Link>
-          <Link href="/exomem/terms" className="exo-link-ts">
+          <Link href={productHref("/exomem/terms")} className="exo-link-ts">
             Terms
           </Link>
-          <Link href="/exomem/support" className="exo-link-ts">
+          <Link href={productHref("/exomem/support")} className="exo-link-ts">
             Support
           </Link>
         </nav>

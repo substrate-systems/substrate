@@ -149,9 +149,9 @@ async function answer(request: NextRequest, requestId: string): Promise<NextResp
     );
     await applySessionCookies(response, session, request);
     // The challenge belongs to a link that is now used. A refusal keeps it, so the person can try again.
-    clearMagicLinkChallengeCookie(response);
+    clearMagicLinkChallengeCookie(response, request);
     // This browser is now known to the account: its later wrong codes spend only its own budget.
-    applySignInDeviceCookie(response, tenantId);
+    applySignInDeviceCookie(response, tenantId, request);
     if (connected) clearOAuthContinuationCookie(response);
     emitAccessEvent({
       event: "access.sign_in_code.redeemed",

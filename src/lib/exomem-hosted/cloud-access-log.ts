@@ -11,10 +11,19 @@ import {
   mintSessionMaterial,
   validatePublicAccessRequest,
 } from "./sessions";
+import {
+  ACCESS_LOG_CHALLENGE_COOKIE,
+  ACCESS_LOG_SESSION_COOKIE,
+  API_PREFIX,
+  apiPrefixOf,
+  clearRenamedCookie,
+  renamedValue,
+  setRenamedCookie,
+} from "./renamed-cookies";
 
-export const ACCESS_LOG_COOKIE = "exomem_access_log_session";
-const CHALLENGE_COOKIE = "exomem_access_log_challenge";
-const LOG_API = "/api/exomem/cloud/access-log";
+// The log's cookies go only to its own routes, under the API prefix the request came in on.
+const LOG_PATH = "/cloud/access-log";
+const LEGACY_LOG_PATH = `${API_PREFIX.legacy}${LOG_PATH}`;
 
 export function accessLogEnabled(): boolean {
   return process.env.EXOMEM_CLOUD_ACCESS_LOG_ENABLED === "true";
@@ -90,7 +99,7 @@ async function exchangeLogRecovery(code: string, challenge: string) {
 async function logScope(
   request: Request
 ): Promise<{ cellId: string; tenantId: string; restricted: boolean }> {
-  const restricted = cookieValue(request, ACCESS_LOG_COOKIE);
+  const restricted = renamedValue(ACCESS_LOG_SESSION_COOKIE, (name) => cookieValue(request, name));
   if (restricted && !request.headers.has("authorization")) {
     const digest = tokenDigest(restricted);
     if (!digest) throw exomemErrors.sessionInvalid();
@@ -268,13 +277,19 @@ export async function handleAccessLogRequest(
         { challenge: challenge.challengeToken },
         { headers: { "cache-control": "no-store" } }
       );
-      response.cookies.set(CHALLENGE_COOKIE, challenge.challengeToken, {
-        httpOnly: true,
-        secure: process.env.NODE_ENV === "production",
-        sameSite: "strict",
-        path: LOG_API,
-        expires: challenge.expiresAt,
-      });
+      setRenamedCookie(
+        response,
+        ACCESS_LOG_CHALLENGE_COOKIE,
+        challenge.challengeToken,
+        {
+          httpOnly: true,
+          secure: process.env.NODE_ENV === "production",
+          sameSite: "strict",
+          path: `${apiPrefixOf(request)}${LOG_PATH}`,
+          expires: challenge.expiresAt,
+        },
+        LEGACY_LOG_PATH
+      );
       return response;
     }
     validatePublicAccessRequest(request);
@@ -282,7 +297,9 @@ export async function handleAccessLogRequest(
       code?: unknown;
       challenge?: unknown;
     };
-    const challenge = cookieValue(request, CHALLENGE_COOKIE);
+    const challenge = renamedValue(ACCESS_LOG_CHALLENGE_COOKIE, (name) =>
+      cookieValue(request, name)
+    );
     if (
       !challenge ||
       typeof body?.challenge !== "string" ||
@@ -295,14 +312,26 @@ export async function handleAccessLogRequest(
       { success: true },
       { headers: { "cache-control": "no-store" } }
     );
-    response.cookies.set(ACCESS_LOG_COOKIE, session.sessionToken, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
-      sameSite: "strict",
-      path: LOG_API,
-      expires: session.expiresAt,
-    });
-    response.cookies.set(CHALLENGE_COOKIE, "", { httpOnly: true, path: LOG_API, maxAge: 0 });
+    const path = `${apiPrefixOf(request)}${LOG_PATH}`;
+    setRenamedCookie(
+      response,
+      ACCESS_LOG_SESSION_COOKIE,
+      session.sessionToken,
+      {
+        httpOnly: true,
+        secure: process.env.NODE_ENV === "production",
+        sameSite: "strict",
+        path,
+        expires: session.expiresAt,
+      },
+      LEGACY_LOG_PATH
+    );
+    clearRenamedCookie(
+      response,
+      ACCESS_LOG_CHALLENGE_COOKIE,
+      { httpOnly: true, path },
+      LEGACY_LOG_PATH
+    );
     return response;
   } catch (error) {
     return accessErrorResponse({

@@ -102,7 +102,7 @@ function hasPlugin(app: ListedApp): boolean {
   return PLUGIN_APPS.some((platform) => platform === app.platform);
 }
 
-/** An app on the list from GET /api/exomem/apps, as far as this page reads it. */
+/** An app on the list from GET /api/evermatter/apps, as far as this page reads it. */
 function listedApps(body: Record<string, unknown>): ListedApp[] {
   const apps = Array.isArray(body.apps) ? body.apps : [];
   return apps.flatMap((item: unknown) => {
@@ -189,7 +189,7 @@ export default function SetupClient({
     let active = true;
     const check = async () => {
       try {
-        const body = await getPrivateJson("/api/exomem/status");
+        const body = await getPrivateJson("/api/evermatter/status");
         const state = (body.status as { state?: unknown } | undefined)?.state;
         if (!active) return;
         if (state === "ready") {
@@ -217,7 +217,7 @@ export default function SetupClient({
   useEffect(() => {
     if (current !== "choose" && current !== "joined") return;
     let active = true;
-    getPrivateJson("/api/exomem/apps")
+    getPrivateJson("/api/evermatter/apps")
       .then((body) => {
         if (active) setConnected(connectedPlatforms(listedApps(body)));
       })
@@ -238,7 +238,7 @@ export default function SetupClient({
     const started = Date.now();
     const poll = async () => {
       try {
-        const body = await getPrivateJson("/api/exomem/apps");
+        const body = await getPrivateJson("/api/evermatter/apps");
         if (!active) return;
         if (baseline === null) {
           baseline = typeof body.serverTime === "string" ? body.serverTime : null;

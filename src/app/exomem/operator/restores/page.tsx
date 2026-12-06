@@ -12,7 +12,7 @@ export const metadata: Metadata = {
 
 export default function OperatorRestoresPage() {
   return (
-    <main className={`${home.page} brand-exomem`}>
+    <main className={`${home.page} brand-evermatter`}>
       <RestoreClient />
     </main>
   );

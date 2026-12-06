@@ -16,7 +16,7 @@ function runBeforePaint(
   site: { hostname: string; productHost?: string } = { hostname: "company.example.test" }
 ) {
   const attributes = new Map<string, string>();
-  if (site.productHost) attributes.set("data-exomem-product-host", site.productHost);
+  if (site.productHost) attributes.set("data-evermatter-product-host", site.productHost);
   const documentElement = {
     getAttribute: (name: string) => attributes.get(name) ?? null,
     setAttribute: (name: string, value: string) => attributes.set(name, value),
@@ -41,7 +41,7 @@ describe("the theme is applied before first paint", () => {
     );
 
     assert.equal(attributes.get("data-theme"), "light");
-    assert.equal(attributes.has("data-exomem"), true);
+    assert.equal(attributes.has("data-evermatter"), true);
   });
 
   it("follows the device until the person picks a theme", () => {
@@ -101,7 +101,7 @@ describe("account-scoped theme before paint", () => {
       "/exomem/home",
       () => "light",
       "light",
-      `exomem_csrf=session-a; ${exomemThemeCookieName(themeBindingFromCsrfToken("session-a"))}=${snapshot}`
+      `exomem_csrf=session-a; ${exomemThemeCookieName(themeBindingFromCsrfToken("session-a")).name}=${snapshot}`
     );
     assert.equal(attributes.get("data-theme"), "dark");
     assert.equal(attributes.get("data-theme-choice"), "dark");
@@ -120,7 +120,7 @@ describe("account-scoped theme before paint", () => {
       "/exomem/home",
       () => "dark",
       "light",
-      `exomem_csrf=session-b; ${exomemThemeCookieName(themeBindingFromCsrfToken("session-b"))}=${snapshot}`
+      `exomem_csrf=session-b; ${exomemThemeCookieName(themeBindingFromCsrfToken("session-b")).name}=${snapshot}`
     );
     assert.equal(attributes.get("data-theme"), "light");
     assert.equal(attributes.get("data-theme-choice"), "auto");
@@ -153,7 +153,7 @@ function themeBrowser() {
 
 function accountCookie(scope: string, choice: "auto" | "light" | "dark") {
   document.cookie = `exomem_csrf=${scope}; Path=/`;
-  document.cookie = `${exomemThemeCookieName(themeBindingFromCsrfToken(scope))}=${encodeURIComponent(JSON.stringify({ scope, binding: themeBindingFromCsrfToken(scope), choice, effective: choice === "auto" ? "dark" : choice, expiresAt: "2030-01-01T00:00:00Z" }))}; Path=/`;
+  document.cookie = `${exomemThemeCookieName(themeBindingFromCsrfToken(scope)).name}=${encodeURIComponent(JSON.stringify({ scope, binding: themeBindingFromCsrfToken(scope), choice, effective: choice === "auto" ? "dark" : choice, expiresAt: "2030-01-01T00:00:00Z" }))}; Path=/`;
 }
 
 describe("theme saves follow the current account and latest intent", () => {
@@ -240,7 +240,7 @@ describe("theme saves follow the current account and latest intent", () => {
       applyExomemTheme(browser.root);
       const before = {
         cookie: document.cookie,
-        cache: window.localStorage.getItem("exomem-theme-account"),
+        cache: window.localStorage.getItem("evermatter-theme-account"),
       };
       finish!(
         Response.json({
@@ -257,7 +257,7 @@ describe("theme saves follow the current account and latest intent", () => {
       );
       assert.equal(await save, false);
       assert.equal(document.cookie, before.cookie);
-      assert.equal(window.localStorage.getItem("exomem-theme-account"), before.cache);
+      assert.equal(window.localStorage.getItem("evermatter-theme-account"), before.cache);
       assert.equal(browser.root.getAttribute("data-theme"), "dark");
       assert.equal(exomemThemeSaveState().status, "idle");
     } finally {

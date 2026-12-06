@@ -19,14 +19,14 @@ const ROUTES: { path: string; method: "GET" | "POST" }[] = [
   { path: "/api/exomem/oauth/authorize", method: "GET" },
   { path: "/api/evermatter/oauth/authorize/complete", method: "POST" },
   { path: "/api/evermatter/oauth/authorize/decline", method: "POST" },
-  { path: "/api/exomem/access/start", method: "POST" },
-  { path: "/api/exomem/access/inbox?domain=example.test", method: "GET" },
-  { path: "/api/exomem/access/inspect", method: "POST" },
-  { path: "/api/exomem/access/redeem", method: "POST" },
-  { path: "/api/exomem/access/reviewer", method: "POST" },
-  { path: "/api/exomem/access/logout", method: "POST" },
-  { path: "/api/exomem/apps", method: "GET" },
-  { path: "/api/exomem/status", method: "GET" },
+  { path: "/api/evermatter/access/start", method: "POST" },
+  { path: "/api/evermatter/access/inbox?domain=example.test", method: "GET" },
+  { path: "/api/evermatter/access/inspect", method: "POST" },
+  { path: "/api/evermatter/access/redeem", method: "POST" },
+  { path: "/api/evermatter/access/reviewer", method: "POST" },
+  { path: "/api/evermatter/access/logout", method: "POST" },
+  { path: "/api/evermatter/apps", method: "GET" },
+  { path: "/api/evermatter/status", method: "GET" },
 ];
 
 export default async function warmUp(config: FullConfig) {

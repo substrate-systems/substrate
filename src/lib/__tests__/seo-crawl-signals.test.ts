@@ -221,9 +221,7 @@ describe("SEO crawl signals", () => {
       );
       assert.ok(candidates.length > 0, `${path} is in the sitemap but has no page or layout`);
 
-      const declaresOwnPath = candidates.some((file) =>
-        source(file).includes(`path: "${path}"`)
-      );
+      const declaresOwnPath = candidates.some((file) => source(file).includes(`path: "${path}"`));
       assert.ok(
         declaresOwnPath,
         `${path} is in the sitemap but no page/layout passes path: "${path}" to buildMetadata — ` +
@@ -281,8 +279,14 @@ describe("SEO crawl signals", () => {
 
     // Inbound links from the product page and the shared sub-page nav — the pillar
     // shipped orphaned once already, so reachability is asserted rather than assumed.
-    assert.match(source("src/app/exomem/page.tsx"), /href="\/exomem\/benchmarks"/);
-    assert.match(source("src/app/exomem/public-page.tsx"), /href="\/exomem\/benchmarks"/);
+    assert.match(
+      source("src/app/exomem/page.tsx"),
+      /href=\{productHref\("\/exomem\/benchmarks"\)\}/
+    );
+    assert.match(
+      source("src/app/exomem/public-page.tsx"),
+      /href=\{productHref\("\/exomem\/benchmarks"\)\}/
+    );
     assert.match(source("public/llms.txt"), /evermatter\.ai\/benchmarks\)/);
 
     // The page's whole value is that it precedes results and admits the withdrawal.

@@ -53,7 +53,7 @@ const LEVELS = [
   },
 ] as const;
 type Level = (typeof LEVELS)[number]["value"];
-const MCP_ADDRESS = "https://substratesystems.io/api/exomem/mcp/v1";
+const MCP_ADDRESS = "https://mcp.evermatter.ai/mcp";
 const CLAUDE = { name: "Claude", glyph: "C", glyphSize: 20 };
 const FIELD_KINDS: readonly FieldKind[] = ["quiet", "live", "hold", "go", "done", "stop"];
 const MODAL_STEPS = {
@@ -93,7 +93,7 @@ function ThemePair({
   return (
     <div className={stacked ? styles.stack : styles.pair}>
       {(["dark", "light"] as const).map((theme) => (
-        <div key={theme} className={`brand-exomem ${styles.panel}`} data-theme={theme}>
+        <div key={theme} className={`brand-evermatter ${styles.panel}`} data-theme={theme}>
           <span className={styles.panelLabel}>{theme}</span>
           {render(theme)}
         </div>

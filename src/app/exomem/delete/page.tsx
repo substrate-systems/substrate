@@ -13,7 +13,7 @@ export const metadata: Metadata = {
 
 export default function DeleteExomemPage() {
   return (
-    <main className={`${home.page} brand-exomem`}>
+    <main className={`${home.page} brand-evermatter`}>
       <DeleteClient />
     </main>
   );

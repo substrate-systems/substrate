@@ -1,3 +1,4 @@
+import { productHref } from "@/lib/exomem/product-href";
 import Link from "next/link";
 import { buildExomemMetadata } from "@/lib/exomem/metadata";
 import { ExomemPublicPage } from "../public-page";
@@ -14,9 +15,9 @@ export default function ExomemTermsPage() {
     <ExomemPublicPage title="Evermatter Cloud terms" eyebrow="Revised 25 November 2026">
       <p>
         These terms are an agreement between you and Substrate Systems OÜ (Estonian registry code
-        17394552), Siidisaba tn 13/2-14, 11311 Tallinn, Estonia, for Evermatter Cloud (formerly
-        Exomem Cloud). They apply when you receive an invitation or use the Cloud service. The
-        Evermatter software remains governed by the licence in its repository.
+        17394552), Siidisaba tn 13/2-14, 11311 Tallinn, Estonia, for Evermatter Cloud. They apply
+        when you receive an invitation or use the Cloud service. The Evermatter software remains
+        governed by the licence in its repository.
       </p>
 
       <h2>Eligibility and availability</h2>
@@ -118,8 +119,9 @@ export default function ExomemTermsPage() {
         We will update the revision date and provide appropriate notice before a material change
         takes effect. Questions or legal notices go to{" "}
         <a href="mailto:founder@substratesystems.io">founder@substratesystems.io</a>. See the{" "}
-        <Link href="/exomem/privacy">privacy policy</Link> and{" "}
-        <Link href="/exomem/support">support page</Link> for the related service details.
+        <Link href={productHref("/exomem/privacy")}>privacy policy</Link> and{" "}
+        <Link href={productHref("/exomem/support")}>support page</Link> for the related service
+        details.
       </p>
     </ExomemPublicPage>
   );

@@ -76,7 +76,7 @@ async function app(where: "web" | "computer") {
  * friend price that the decision route then applies; the decision itself stays real.
  */
 async function withPaddlePrices(context: BrowserContext) {
-  await context.route("**/api/exomem/access/inspect", async (route) => {
+  await context.route("**/api/evermatter/access/inspect", async (route) => {
     const response = await route.fetch();
     const body = await response.json();
     if (body.price?.reason === "price_unavailable") {

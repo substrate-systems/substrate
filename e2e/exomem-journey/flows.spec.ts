@@ -132,7 +132,7 @@ test("a sign-in link from an older email redeems nothing and asks for the email"
   await expect(page.getByText(failureCopy.linkRetired)).toBeVisible();
   expect(new URL(page.url()).hash).toBe("");
   await expect(page.getByLabel(startCopy.emailLabel)).toBeVisible();
-  expect((await page.request.get("/api/exomem/account")).status()).toBe(401);
+  expect((await page.request.get("/api/evermatter/account")).status()).toBe(401);
 });
 
 test("an existing session opens Home without requesting another sign-in email", async ({
@@ -143,13 +143,14 @@ test("an existing session opens Home without requesting another sign-in email", 
   await context.addCookies(owner.cookies);
   const starts: string[] = [];
   page.on("request", (request) => {
-    if (new URL(request.url()).pathname === "/api/exomem/access/start") starts.push(request.url());
+    if (new URL(request.url()).pathname === "/api/evermatter/access/start")
+      starts.push(request.url());
   });
 
   await page.goto("/exomem/sign-in");
   await expect(page).toHaveURL(/\/exomem\/home$/);
   expect(starts).toEqual([]);
-  const account = await (await page.request.get("/api/exomem/account")).json();
+  const account = await (await page.request.get("/api/evermatter/account")).json();
   expect(account.account.email).toBe(owner.email);
 });
 
@@ -172,7 +173,7 @@ test("a signed-in landing sends every account entry straight to Home", async ({
   await expect(page.getByRole("link", { name: "Start with your email →" })).toHaveCount(0);
   await actions.first().click();
   await expect(page).toHaveURL(/\/exomem\/home$/);
-  expect((await page.request.get("/api/exomem/account")).status()).toBe(200);
+  expect((await page.request.get("/api/evermatter/account")).status()).toBe(200);
 });
 
 test("a returning landing tab rechecks an expired session and a later sign-in", async ({
@@ -192,7 +193,7 @@ test("a returning landing tab rechecks an expired session and a later sign-in", 
   const signedIn = await seedOwner("ready");
   await context.addCookies(signedIn.cookies);
   await page.evaluate(() =>
-    window.dispatchEvent(new StorageEvent("storage", { key: "exomem-access-session" }))
+    window.dispatchEvent(new StorageEvent("storage", { key: "evermatter-access-session" }))
   );
   await expect(page.getByRole("link", { name: "Home", exact: true })).toBeVisible();
   await expect(page.getByRole("link", { name: "Go to Home →" }).first()).toBeVisible();
@@ -206,7 +207,7 @@ test("an expired server session keeps the email sign-in form usable", async ({ p
   await page.goto("/exomem/sign-in");
   await expect(page.getByLabel(startCopy.emailLabel)).toBeVisible();
   await expect(page.getByRole("button", { name: startCopy.web.primary })).toBeEnabled();
-  expect((await page.request.get("/api/exomem/account")).status()).toBe(401);
+  expect((await page.request.get("/api/evermatter/account")).status()).toBe(401);
 });
 
 test("Change returns to the submitted address and focuses its field", async ({ page }) => {
@@ -228,13 +229,13 @@ test("a forged tab notification cannot advance a different signed-in account", a
   // Observe a new request: the sent view's unauthenticated poll can still be in flight.
   const checked = page.waitForRequest(
     (request) =>
-      new URL(request.url()).pathname === "/api/exomem/access/session" &&
+      new URL(request.url()).pathname === "/api/evermatter/access/session" &&
       request.method() === "POST"
   );
   await page.evaluate(() =>
     window.dispatchEvent(
       new StorageEvent("storage", {
-        key: "exomem-access-session",
+        key: "evermatter-access-session",
         newValue: JSON.stringify({ email: "invented@example.test", destination: "/exomem/home" }),
       })
     )
@@ -265,11 +266,11 @@ test("a replaced app request cannot advance the original waiting tab", async ({
   // Read the post-cookie exchange rather than an older unauthenticated poll.
   const checked = page.waitForRequest(
     (request) =>
-      new URL(request.url()).pathname === "/api/exomem/access/session" &&
+      new URL(request.url()).pathname === "/api/evermatter/access/session" &&
       request.method() === "POST"
   );
   await page.evaluate(() =>
-    window.dispatchEvent(new StorageEvent("storage", { key: "exomem-access-session" }))
+    window.dispatchEvent(new StorageEvent("storage", { key: "evermatter-access-session" }))
   );
   const response = await (await checked).response();
   expect(response?.status()).toBe(200);
@@ -299,7 +300,7 @@ test("the emailed code finishes an app's sign-in in its own window", async ({ pa
   await typeCode(page, `${code.slice(0, 3)} ${code.slice(3)}`);
   await expect(page.getByRole("heading", { name: consentCopy.title(client.name) })).toBeVisible();
   await expect(page.getByRole("button", { name: consentCopy.connect, exact: true })).toBeVisible();
-  expect((await page.context().cookies()).some((c) => c.name === "exomem_session")).toBe(true);
+  expect((await page.context().cookies()).some((c) => c.name === "evermatter_session")).toBe(true);
 });
 
 // A new person starts from an app's request. The invitation's code, typed in the app's own window,
@@ -401,12 +402,12 @@ test("a self-registered assistant's code sign-in ends in a token that opens its 
     expect(token.token_type.toLowerCase()).toBe("bearer");
     expect(token.scope).toBe("evermatter.read evermatter.write");
 
-    const opened = await assistant.get("/api/exomem/cloud/imports", {
+    const opened = await assistant.get("/api/evermatter/cloud/imports", {
       headers: { authorization: `Bearer ${token.access_token}` },
     });
     expect(opened.status()).toBe(200);
     // The same call with a token the server never issued is refused, so the 200 is the token's.
-    const forged = await assistant.get("/api/exomem/cloud/imports", {
+    const forged = await assistant.get("/api/evermatter/cloud/imports", {
       headers: { authorization: `Bearer ${"A".repeat(token.access_token.length)}` },
     });
     expect(forged.status()).toBe(401);
@@ -422,7 +423,7 @@ test("a denied theme save stays visible and does not claim an account preference
   const owner = await seedOwner("ready");
   await context.addCookies(owner.cookies);
   await page.goto("/exomem/home", { waitUntil: "networkidle" });
-  await page.route("**/api/exomem/account/preferences", (route) =>
+  await page.route("**/api/evermatter/account/preferences", (route) =>
     route.fulfill({
       status: 403,
       json: { error: { code: "FORBIDDEN", message: "The theme was not saved." } },
@@ -434,7 +435,7 @@ test("a denied theme save stays visible and does not claim an account preference
   await expect(
     page.getByRole("alert").filter({ hasText: "The theme was not saved." })
   ).toBeVisible();
-  await page.unroute("**/api/exomem/account/preferences");
+  await page.unroute("**/api/evermatter/account/preferences");
   await page.reload();
   await expect(page.locator("html")).toHaveAttribute("data-theme-choice", "auto");
 });
@@ -448,7 +449,7 @@ test("a session answer from before Change cannot advance the corrected form", as
   const reached = new Promise<void>((resolve) => {
     requested = resolve;
   });
-  await page.route("**/api/exomem/access/session", async (route) => {
+  await page.route("**/api/evermatter/access/session", async (route) => {
     requested?.();
     await held;
     await route
@@ -744,7 +745,7 @@ test("a level save whose answer is lost reports what the cell holds", async ({ p
   };
   let revision = 1;
   let writeLands = true;
-  await page.route("**/api/exomem/cloud/home/levels", async (route) => {
+  await page.route("**/api/evermatter/cloud/home/levels", async (route) => {
     if (route.request().method() === "PUT") {
       const { context: levelContext, level } = route.request().postDataJSON();
       if (writeLands) {
