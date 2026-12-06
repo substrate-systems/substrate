@@ -27,6 +27,7 @@ import {
   expireOwnerSession,
   grantCount,
   invitationConsumed,
+  openSelfRegistration,
   seedCapacity,
   seedClient,
   seedInvitation,
@@ -345,6 +346,84 @@ test("the code of an invitation's email connects the app that asked, in its own 
   expect(reached[0]!.searchParams.get("code")).toBeTruthy();
   expect(await invitationConsumed(invitation.id)).toBe(true);
   expect(await grantCount(client)).toBe(1);
+});
+
+// The whole connection an assistant makes, through the real server and its database: it
+// registers itself, opens the authorization with PKCE, its person signs in there with the
+// emailed code and presses Connect, and the assistant exchanges the code for a token. The
+// token then opens the owner's Cloud API, whose bearer check is the lookup the MCP gateway
+// runs. Each step is tested on its own elsewhere; this catches a break between two of them,
+// such as a resource, client or tenant that one step writes and the next does not accept.
+test("a self-registered assistant's code sign-in ends in a token that opens its person's Cloud", async ({
+  page,
+  playwright,
+}) => {
+  const owner = await seedOwner("ready");
+  await openSelfRegistration();
+  const redirectUri = "https://assistant.example.test/callback";
+  const registered = await page.request.post("/api/exomem/oauth/register", {
+    data: {
+      client_name: "Journey Assistant",
+      redirect_uris: [redirectUri],
+      grant_types: ["authorization_code", "refresh_token"],
+      response_types: ["code"],
+      token_endpoint_auth_method: "none",
+    },
+  });
+  expect(registered.status()).toBe(201);
+  const client = {
+    clientId: ((await registered.json()) as { client_id: string }).client_id,
+    redirectUri,
+    name: "Journey Assistant",
+  };
+  const reached = await appCallback(page, "https://assistant.example.test");
+  const request = authorizeRequest(client);
+
+  await page.goto(request.url);
+  await page.getByLabel(startCopy.emailLabel).fill(owner.email);
+  await page.getByRole("button", { name: startCopy.app(client.name).primary }).click();
+  await expect(page.getByRole("heading", { name: sentCopy.title })).toBeVisible();
+  await page.getByLabel(codeCopy.label).fill(signInCodeFor(await signInLinkFor(owner.email)));
+  await page.getByRole("button", { name: codeCopy.submit, exact: true }).click();
+  await page.getByRole("button", { name: consentCopy.connect, exact: true }).click();
+  await page.waitForURL("https://assistant.example.test/**", { timeout: 2 * AFTER_CONNECT_MS });
+  expect(reached).toHaveLength(1);
+  expect(reached[0]!.searchParams.get("state")).toBe(request.state);
+  const code = reached[0]!.searchParams.get("code");
+  expect(code).toBeTruthy();
+
+  // The assistant's own calls carry no browser cookie.
+  const assistant = await playwright.request.newContext({
+    baseURL: process.env.EXOMEM_E2E_BASE_URL,
+    extraHTTPHeaders: { "x-forwarded-for": "198.18.255.1" },
+  });
+  try {
+    const exchanged = await assistant.post("/api/exomem/oauth/token", {
+      form: {
+        grant_type: "authorization_code",
+        code: code!,
+        client_id: client.clientId,
+        redirect_uri: redirectUri,
+        code_verifier: request.verifier,
+        resource: process.env.EXOMEM_CLOUD_MCP_URL!,
+      },
+    });
+    expect(exchanged.status()).toBe(200);
+    const token = (await exchanged.json()) as { access_token: string; token_type: string };
+    expect(token.token_type.toLowerCase()).toBe("bearer");
+
+    const opened = await assistant.get("/api/exomem/cloud/imports", {
+      headers: { authorization: `Bearer ${token.access_token}` },
+    });
+    expect(opened.status()).toBe(200);
+    // The same call with a token the server never issued is refused, so the 200 is the token's.
+    const forged = await assistant.get("/api/exomem/cloud/imports", {
+      headers: { authorization: `Bearer ${"A".repeat(token.access_token.length)}` },
+    });
+    expect(forged.status()).toBe(401);
+  } finally {
+    await assistant.dispose();
+  }
 });
 
 test("a denied theme save stays visible and does not claim an account preference", async ({
