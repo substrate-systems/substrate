@@ -1,34 +1,15 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import {
-  normalizeAccessEmail,
-  redeemMagicLink,
-  requestStart,
-  type AccessDependencies,
-} from "../access";
-import { tokenDigest } from "../security";
+import { normalizeAccessEmail, requestStart, type AccessDependencies } from "../access";
 import { selfServeAdmissionMode } from "../self-serve-admission";
 
 const SENTINEL = "access-email-token-sentinel@example.com";
-const TOKEN = Buffer.alloc(32, 0x61).toString("base64url");
-const CHALLENGE = Buffer.alloc(32, 0x62).toString("base64url");
 
 function dependencies(overrides: Partial<AccessDependencies> = {}): AccessDependencies {
   return {
     now: () => new Date("2026-07-12T12:00:00.000Z"),
     randomBytes: (size) => Buffer.alloc(size, 0x61),
-    redeemMagicAccessTokenAtomic: async (input) =>
-      input.expectedEmailNormalized === "person@example.com" ||
-      (!input.expectedEmailNormalized &&
-        input.browserChallengeDigest?.equals(tokenDigest(CHALLENGE)!))
-        ? {
-            userId: "user-1",
-            tenantId: "tenant-1",
-            sessionId: "session-1",
-            browserChallengeMatched:
-              input.browserChallengeDigest?.equals(tokenDigest(CHALLENGE)!) ?? false,
-          }
-        : null,
+    redeemMagicAccessTokenAtomic: async () => null,
     admissionMode: () => "waitlist",
     startSelfServe: async () => ({ outcome: "admitted", emailId: null }),
     dispatchQueuedEmails: async () => undefined,
@@ -58,55 +39,6 @@ describe("Exomem hosted access", () => {
   it("normalizes and validates bound email addresses", () => {
     assert.equal(normalizeAccessEmail("  PERSON@Example.COM "), "person@example.com");
     assert.throws(() => normalizeAccessEmail("bad\n@example.com"));
-  });
-
-  it("keeps the matching browser challenge fast path", async () => {
-    const deps = dependencies();
-    const redeemed = await redeemMagicLink({ token: TOKEN, browserChallenge: CHALLENGE }, deps);
-    assert.equal(redeemed.tenantId, "tenant-1");
-    assert.equal(redeemed.browserChallengeMatched, true);
-
-    await assert.rejects(
-      () =>
-        redeemMagicLink(
-          { token: TOKEN, browserChallenge: Buffer.alloc(32, 0x64).toString("base64url") },
-          deps
-        ),
-      (error: unknown) =>
-        error instanceof Error && "code" in error && error.code === "EMAIL_CONFIRMATION_REQUIRED"
-    );
-  });
-
-  it("asks for email without revealing whether a well-formed link is usable", async () => {
-    const deps = dependencies({
-      redeemMagicAccessTokenAtomic: async () => null,
-    });
-    await assert.rejects(
-      () => redeemMagicLink({ token: TOKEN, browserChallenge: CHALLENGE }, deps),
-      (error: unknown) =>
-        error instanceof Error && "code" in error && error.code === "EMAIL_CONFIRMATION_REQUIRED"
-    );
-  });
-
-  it("normalizes expected email and authenticates without the requesting browser", async () => {
-    const redeemed = await redeemMagicLink(
-      { token: TOKEN, expectedEmail: "  PERSON@EXAMPLE.COM " },
-      dependencies()
-    );
-    assert.equal(redeemed.tenantId, "tenant-1");
-    assert.equal(redeemed.browserChallengeMatched, false);
-  });
-
-  it("checks a supplied email even when the challenge matches", async () => {
-    await assert.rejects(
-      () =>
-        redeemMagicLink(
-          { token: TOKEN, browserChallenge: CHALLENGE, expectedEmail: "other@example.com" },
-          dependencies()
-        ),
-      (error: unknown) =>
-        error instanceof Error && "code" in error && error.code === "ACCESS_TOKEN_INVALID"
-    );
   });
 
   it("queues an owner's encrypted sign-in link without consulting admission or sending mail", async () => {

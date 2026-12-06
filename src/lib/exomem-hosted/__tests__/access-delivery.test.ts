@@ -46,7 +46,6 @@ function dependencies(
   return {
     now: () => new Date("2026-07-12T12:01:00.000Z"),
     newLeaseOwner: () => "11111111-1111-4111-8111-111111111111",
-    publicBaseUrl: "https://substratesystems.io",
     pruneRateLimits: async () => 2,
     expireInvalid: async () => 0,
     claim: async () => {
@@ -134,8 +133,10 @@ describe("durable Exomem magic-link delivery", () => {
       lost: 0,
     });
     assert.equal(email?.to, EMAIL);
-    assert.match(String(email?.textContent), /\/exomem\/sign-in#[A-Za-z0-9_-]+/);
-    assert.doesNotMatch(String(email?.textContent), /[?&]token=/);
+    // The email carries no sign-in link: the token never leaves the server.
+    assert.ok(!String(email?.textContent).includes(TOKEN), "the text part has no token");
+    assert.ok(!String(email?.htmlContent).includes(TOKEN), "the HTML part has no token");
+    assert.doesNotMatch(String(email?.textContent), /\/sign-in/);
     // The email carries the code the code route derives from the stored digest, never a stored one.
     const code = signInCodeForTokenDigest(tokenDigest(TOKEN)!, "sign_in", KEY);
     assert.ok(String(email?.textContent).includes(code), "the text part carries the code");
@@ -146,26 +147,6 @@ describe("durable Exomem magic-link delivery", () => {
       leaseOwner: "11111111-1111-4111-8111-111111111111",
       providerMessageId: "message-1",
     });
-  });
-
-  it("sends the link on the configured public address and the code in the subject", async () => {
-    let email: { subject: string; textContent: string; htmlContent: string } | undefined;
-    await drainMagicLinkDeliveries(
-      { maxMessages: 1 },
-      dependencies({
-        // Not the production origin, so a link built from a fixed or default origin fails here.
-        publicBaseUrl: "https://cloud.example.test",
-        sendEmail: async (input) => {
-          email = input;
-          return { success: true };
-        },
-      })
-    );
-    const link = `https://cloud.example.test/exomem/sign-in#${TOKEN}`;
-    assert.ok(email?.textContent.includes(link), "the text part links to the public address");
-    assert.ok(email?.htmlContent.includes(link), "the HTML part links to the public address");
-    const code = signInCodeForTokenDigest(tokenDigest(TOKEN)!, "sign_in", KEY);
-    assert.ok(email?.subject.includes(code), "the subject carries the code");
   });
 
   for (const storedZone of [null, "Europe/Paris"]) {
@@ -211,25 +192,6 @@ describe("durable Exomem magic-link delivery", () => {
     );
     assert.match(calls[0] ?? "", /^prune:\d+:1000$/);
     assert.equal(calls[1], "expire");
-  });
-
-  it("rejects an unsafe public origin before sending a magic link", async () => {
-    let sends = 0;
-    await assert.rejects(
-      drainMagicLinkDeliveries(
-        { maxMessages: 1 },
-        dependencies({
-          publicBaseUrl: "http://attacker.example",
-          sendEmail: async () => {
-            sends += 1;
-            return { success: true };
-          },
-        })
-      ),
-      (error: unknown) =>
-        error instanceof Error && "code" in error && error.code === "PUBLIC_BASE_URL_INVALID"
-    );
-    assert.equal(sends, 0);
   });
 
   it("fails a swapped or corrupt encrypted payload without sending", async () => {

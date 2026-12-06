@@ -804,12 +804,10 @@ export async function releaseMagicLinkDelivery(input: {
   return "lost";
 }
 
-export type RedeemedMagicAccess = RedeemedAccess & { browserChallengeMatched: boolean };
-
+/** A sign-in code's redeem: only the browser that holds the email's challenge can consume it. */
 export type RedeemMagicAccessTokenInput = {
   tokenDigest: Buffer;
-  browserChallengeDigest: Buffer | null;
-  expectedEmailNormalized?: string | null;
+  browserChallengeDigest: Buffer;
   sessionDigest: Buffer;
   csrfDigest: Buffer;
   sessionExpiresAt: Date;
@@ -821,7 +819,7 @@ export type RedeemMagicAccessTokenInput = {
 };
 
 /**
- * The account behind the newest live sign-in link that this browser's challenge holds, or null.
+ * The account behind the newest live sign-in token that this browser's challenge holds, or null.
  * The code route reads that account's failure budget with it before it counts a try.
  */
 export async function findSignInCodeAccount(
@@ -849,7 +847,7 @@ export async function findSignInCodeAccount(
 }
 
 /**
- * Counts one code try against the newest live sign-in link of this browser's challenge and returns
+ * Counts one code try against the newest live sign-in token of this browser's challenge and returns
  * that link's token digest, or null when no live link has a try left. One statement, so concurrent
  * tries each take their own unit and the cap holds however many arrive together. The caller counts
  * before it compares.
@@ -951,14 +949,13 @@ export async function countInviteCodeAttempt(input: {
 
 export async function redeemMagicAccessTokenAtomic(
   input: RedeemMagicAccessTokenInput
-): Promise<RedeemedMagicAccess | null> {
+): Promise<RedeemedAccess | null> {
   return withExomemTransaction(async (tx) => {
     await tx`SELECT pg_advisory_xact_lock_shared(hashtext('exomem-hosted-alpha-cohort'))`;
     const { rows } = await tx`
     /* exomem:redeem-magic-access-token */
     WITH locked_token AS (
-      SELECT token.id, token.user_id, token.tenant_id,
-             COALESCE(token.browser_challenge_digest = ${input.browserChallengeDigest}, false) AS browser_challenge_matched
+      SELECT token.id, token.user_id, token.tenant_id
       FROM exomem_access_tokens AS token
       JOIN exomem_users ON exomem_users.id = token.user_id AND exomem_users.deleted_at IS NULL
       JOIN exomem_tenants AS tenant
@@ -968,10 +965,7 @@ export async function redeemMagicAccessTokenAtomic(
        AND tenant.deleted_at IS NULL
        AND token.magic_link_generation = tenant.magic_link_generation
       WHERE token.token_digest = ${input.tokenDigest}
-        AND CASE WHEN ${input.expectedEmailNormalized ?? null}::text IS NOT NULL
-          THEN exomem_users.email = ${input.expectedEmailNormalized ?? null}
-          ELSE token.browser_challenge_digest = ${input.browserChallengeDigest}
-        END
+        AND token.browser_challenge_digest = ${input.browserChallengeDigest}
         AND token.purpose = 'magic_link'
         AND token.delivery_state = 'sent'
         AND token.consumed_at IS NULL
@@ -998,8 +992,7 @@ export async function redeemMagicAccessTokenAtomic(
       WHERE token.id = locked_token.id
       RETURNING product_session.user_id,
                 product_session.tenant_id,
-                product_session.id AS session_id,
-                locked_token.browser_challenge_matched
+                product_session.id AS session_id
     ),
     browser_recorded AS (
       UPDATE exomem_tenants AS tenant
@@ -1010,14 +1003,13 @@ export async function redeemMagicAccessTokenAtomic(
           OR ${input.emailScheme ?? null}::text IS NOT NULL)
       RETURNING tenant.id
     )
-    SELECT user_id, tenant_id, session_id, browser_challenge_matched FROM consumed
+    SELECT user_id, tenant_id, session_id FROM consumed
   `;
     const row = rows[0] as
       | {
           user_id: string;
           tenant_id: string;
           session_id: string;
-          browser_challenge_matched: boolean;
         }
       | undefined;
     if (!row) return null;
@@ -1031,7 +1023,6 @@ export async function redeemMagicAccessTokenAtomic(
       userId: row.user_id,
       tenantId: row.tenant_id,
       sessionId: row.session_id,
-      browserChallengeMatched: row.browser_challenge_matched,
     };
   });
 }

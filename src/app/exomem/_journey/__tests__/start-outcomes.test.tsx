@@ -3,7 +3,8 @@ import { after, before, it, mock } from "node:test";
 import { JSDOM } from "jsdom";
 import { act, createElement, type ReactNode } from "react";
 import { EXOMEM_SIGN_IN_EVENT_KEY } from "@/lib/exomem-hosted/hosted-browser";
-import { codeCopy, failureCopy, limitedCopy } from "../copy";
+import { OWNER_SIGN_IN_TTL_MS, SIGN_IN_CODE_MAX_ATTEMPTS } from "@/lib/exomem/access-limits";
+import { codeCopy, failureCopy, limitedCopy, sentCopy } from "../copy";
 
 // The start flow runs for real against a stubbed /api/exomem/access/start. Stylesheets, the drawn
 // field, tiles, wordmark and theme control are stood in for, since this runner loads no CSS.
@@ -18,6 +19,7 @@ before(() => {
     "../../../../components/exomem/SourceOffer.module.css",
     "../../../../components/exomem/Transitions.module.css",
     "../../../../components/exomem/SegmentedSwitch.module.css",
+    "../../../../components/exomem/CodeSlots.module.css",
   ])
     mock.module(path, { defaultExport: {} });
   for (const [path, name] of [
@@ -25,6 +27,7 @@ before(() => {
     ["../../../../components/exomem/PairedTiles", "PairedTiles"],
     ["../../../../components/exomem/Wordmark", "Wordmark"],
     ["../../../../components/exomem/ThemeToggle", "ThemeToggle"],
+    ["../../../../components/exomem/Mark", "Mark"],
   ])
     mock.module(path, { namedExports: { [name]: () => null } });
   mock.module("next/link", {
@@ -55,15 +58,20 @@ async function submitAddress(answer: { status: number; body: Record<string, unkn
   });
   const originals = new Map<string, PropertyDescriptor | undefined>();
   let sessionChecks = 0;
+  const codesTried: string[] = [];
   for (const [key, value] of Object.entries({
     window: dom.window,
     document: dom.window.document,
     MutationObserver: dom.window.MutationObserver,
     IS_REACT_ACT_ENVIRONMENT: true,
-    fetch: async (url: string) => {
+    fetch: async (url: string, init?: RequestInit) => {
       if (String(url).endsWith("/api/exomem/access/start"))
         return new Response(JSON.stringify(answer.body), { status: answer.status });
       if (String(url).endsWith("/api/exomem/access/session")) sessionChecks += 1;
+      if (String(url).endsWith("/api/exomem/access/magic-link/code")) {
+        codesTried.push(JSON.parse(String(init?.body)).code);
+        return new Response(JSON.stringify({ status: "code_refused" }), { status: 401 });
+      }
       return new Response("{}", { status: 404 });
     },
   })) {
@@ -102,6 +110,20 @@ async function submitAddress(answer: { status: number; body: Record<string, unkn
     codeInput: () => document.querySelector<HTMLInputElement>('input[name="code"]'),
     focused: () => document.activeElement,
     sessionChecks: () => sessionChecks,
+    codesTried: () => codesTried,
+    /** Types into the code slots' one field, as a keyboard, a paste or autofill does. */
+    async typeCode(value: string) {
+      const field = document.querySelector<HTMLInputElement>('input[name="code"]')!;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!.call(
+          field,
+          value
+        );
+        field.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+        await new Promise((resolve) => setImmediate(resolve));
+      });
+      await act(async () => new Promise((resolve) => setImmediate(resolve)));
+    },
     async close() {
       await act(async () => root.unmount());
       dom.window.close();
@@ -137,8 +159,8 @@ for (const limit of ["browser", "ip"] as const) {
   });
 }
 
-// An app's own browser window cannot open the emailed link, so the person types the email's code
-// there. Both steps that wait for the email carry the field, and a phone fills it from the message.
+// The code is the only way in, so both steps that wait for the email carry the field, and a phone
+// fills it from the message.
 for (const [step, body] of [
   ["sent", { success: true, status: "if_eligible_email_sent", retryAfterSeconds: 59 }],
   [
@@ -155,7 +177,7 @@ for (const [step, body] of [
   it(`offers the emailed code on the ${step} step`, async () => {
     const start = await submitAddress({ status: 202, body });
     try {
-      assert.ok(start.page().includes(codeCopy.label), start.page());
+      assert.equal(start.codeInput()?.getAttribute("aria-label"), codeCopy.label);
       assert.equal(start.codeInput()?.getAttribute("autocomplete"), "one-time-code");
       assert.equal(start.codeInput()?.getAttribute("inputmode"), "numeric");
     } finally {
@@ -199,6 +221,52 @@ it("asks whether the person signed in only on those events, never on a timer", a
     await settle();
     assert.equal(start.sessionChecks(), 3, "returning to the tab checks");
   } finally {
+    await start.close();
+  }
+});
+
+// Catches a code step that waits for a button that is no longer there, a refusal that leaves the
+// wrong digits in the slots, and a page that lets a sixth try run when no code can work.
+it("sends the code on the sixth digit, clears a refused one, and stops after the last try", async () => {
+  const start = await submitAddress({
+    status: 202,
+    body: { success: true, status: "if_eligible_email_sent", retryAfterSeconds: 0 },
+  });
+  try {
+    await start.typeCode("41829");
+    assert.deepEqual(start.codesTried(), [], "five digits send nothing");
+    await start.typeCode("418 290");
+    assert.deepEqual(start.codesTried(), ["418290"]);
+    assert.ok(start.page().includes(codeCopy.wrong), start.page());
+    assert.equal(start.codeInput()?.value, "");
+    for (let tries = 1; tries < SIGN_IN_CODE_MAX_ATTEMPTS; tries += 1)
+      await start.typeCode("418290");
+    assert.equal(start.codesTried().length, SIGN_IN_CODE_MAX_ATTEMPTS);
+    assert.ok(start.page().includes(codeCopy.spent.tries), start.page());
+    assert.equal(start.codeInput()?.disabled, true);
+    assert.ok(start.page().includes(sentCopy.resend), "a new email is the way on");
+  } finally {
+    await start.close();
+  }
+});
+
+// Catches a code that the page still sends after the window's browser proof has lapsed, where
+// every answer would be a refusal that says nothing about why.
+it("says the code has expired once its time from the send has passed, and sends nothing", async () => {
+  const start = await submitAddress({
+    status: 202,
+    body: { success: true, status: "if_eligible_email_sent", retryAfterSeconds: 0 },
+  });
+  const realNow = Date.now;
+  try {
+    const later = realNow() + OWNER_SIGN_IN_TTL_MS + 1_000;
+    Date.now = () => later;
+    await start.typeCode("418290");
+    assert.deepEqual(start.codesTried(), []);
+    assert.ok(start.page().includes(codeCopy.spent.expired), start.page());
+    assert.equal(start.codeInput()?.disabled, true);
+  } finally {
+    Date.now = realNow;
     await start.close();
   }
 });

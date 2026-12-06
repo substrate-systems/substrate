@@ -234,7 +234,7 @@
   justify-content: center;
 }
 
-/* A step's one panel: the sent card, the scopes. */
+/* A step's one panel: the scopes, the code step's email. */
 .panel {
   width: 100%;
   box-sizing: border-box;
@@ -323,49 +323,11 @@
   color: var(--fg-secondary);
 }
 
-/* "Check your email" (the Journey board's round 49 card): "Sent to" on the left, the address
-   and Change together on the right, then the notes under a hairline, each after a dash. */
-.sent {
-  gap: 10px;
-  border-radius: var(--r-pop);
-}
-
-.sentTo {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  font: 400 12.5px var(--font-mono-exo);
-}
-
-.sentWhere {
-  display: flex;
-  align-items: baseline;
-  gap: 12px;
-  min-width: 0;
-}
-
 .sentAddress {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--fg-primary);
-}
-
-.sentNoteLine {
-  display: flex;
-  gap: 10px;
-}
-
-.sentNote {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding-top: 10px;
-  border-top: 1px solid var(--exo-border-card);
-  font-size: 13.5px;
-  line-height: 1.5;
-  color: var(--fg-secondary);
 }
 
 .sentLabel {
@@ -870,4 +832,77 @@
   flex-direction: column;
   align-items: center;
   gap: 20px;
+}
+
+/* The code step: the slots, and one line under them that says what happened. */
+.code {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.codeLine {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--fg-secondary);
+  text-align: center;
+}
+
+.codeLineAlert {
+  color: var(--fg-primary);
+}
+
+/* Where the code went, in one line under the slots. */
+.sentLine {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 10px;
+  max-width: 100%;
+  font: 400 12.5px var(--font-mono-exo);
+}
+
+/* The code step's picture of the email, as an inbox lists it. */
+.mailRow {
+  flex-direction: row;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: var(--r-pop);
+}
+
+.mailMark {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  border: 1px solid var(--exo-border-card);
+  background: var(--bg-base);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.mailText {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.mailSender {
+  color: var(--fg-primary);
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.mailSubject {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13.5px;
+  color: var(--fg-secondary);
 }

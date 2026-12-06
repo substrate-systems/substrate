@@ -154,9 +154,11 @@ export function JourneyPage({
   }, [announceKey]);
   useLayoutEffect(() => {
     if (focusHeading && previousStep.current !== stepKey) {
-      content.current
-        ?.querySelector<HTMLElement>("[data-step-focus], h1")
-        ?.focus({ preventScroll: true });
+      // A step's own field comes first (a selector list would pick the h1, which precedes it).
+      const target =
+        content.current?.querySelector<HTMLElement>("[data-step-focus]") ??
+        content.current?.querySelector<HTMLElement>("h1");
+      target?.focus({ preventScroll: true });
     }
     previousStep.current = stepKey;
   }, [stepKey, focusHeading]);

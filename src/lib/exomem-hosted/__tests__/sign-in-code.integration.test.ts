@@ -20,7 +20,7 @@ import { generateExternalToken, signInCodeForTokenDigest, tokenDigest } from "..
 import { ensureExomemPostgresTestExtensions } from "./postgres-test-extensions";
 
 // The sign-in code against real PostgreSQL: the route tests mock the access module, so the
-// guarantees that live in SQL (one credential with the link, the attempt cap under a burst, the
+// guarantees that live in SQL (one token behind the code, the attempt cap under a burst, the
 // account budget) are proved here. The key is fixed so every code is the same on every run.
 process.env.EXOMEM_CONTROL_PLANE_KEY = Buffer.alloc(32, 7).toString("base64url");
 
@@ -93,7 +93,7 @@ describe("sign-in code against real PostgreSQL", { skip: !DATABASE_URL }, () => 
     await pool.end();
   });
 
-  /** An emailed link as the sender leaves it: queued, then marked sent. Returns what the email carries. */
+  /** An emailed code as the sender leaves it: queued, then marked sent. Returns the token and its code. */
   async function sendLink(options: { digestByte: number; challenge: string }) {
     const linkDigest = Buffer.alloc(32, options.digestByte);
     const challengeDigest = tokenDigest(options.challenge)!;
@@ -151,7 +151,7 @@ describe("sign-in code against real PostgreSQL", { skip: !DATABASE_URL }, () => 
     return wrong;
   }
 
-  it("signs in the window that holds the challenge, consumes the token, and the link then refuses", async () => {
+  it("signs in the window that holds the challenge, consumes the token, and the token then redeems nothing", async () => {
     const challenge = generateExternalToken();
     const link = await sendLink({ digestByte: 0x11, challenge });
     const outcome = await redeem({ code: link.code, browserChallenge: challenge });
@@ -165,10 +165,10 @@ describe("sign-in code against real PostgreSQL", { skip: !DATABASE_URL }, () => 
       [link.linkDigest]
     );
     assert.equal(row.rows[0]?.consumed, true);
-    assert.equal(await redeemLink(link), null, "the link is spent with the code");
+    assert.equal(await redeemLink(link), null, "the token is spent with the code");
   });
 
-  it("records the window's time zone, email scheme and theme on the account, as the link does", async () => {
+  it("records the window's time zone, email scheme and theme on the account", async () => {
     const challenge = generateExternalToken();
     const link = await sendLink({ digestByte: 0x1a, challenge });
     const outcome = await redeem({
@@ -201,9 +201,9 @@ describe("sign-in code against real PostgreSQL", { skip: !DATABASE_URL }, () => 
     assert.equal(
       await codeAttempts(link.linkDigest),
       null,
-      "a stranger's try is not counted on the link"
+      "a stranger's try is not counted on the token"
     );
-    assert.ok(await redeemLink(link), "the owner's link still works");
+    assert.ok(await redeemLink(link), "the owner's token stays unspent");
   });
 
   it("caps 20 parallel wrong codes at five tries, then refuses even the right code", async () => {
@@ -222,10 +222,10 @@ describe("sign-in code against real PostgreSQL", { skip: !DATABASE_URL }, () => 
       ok: false,
       stage: "no_live_link",
     });
-    assert.ok(await redeemLink(link), "the link is not limited by the code's tries");
+    assert.ok(await redeemLink(link), "the capped tries leave the token unspent");
   });
 
-  it("refuses the right code once the account's failure budget is spent, and the link still redeems", async () => {
+  it("refuses the right code once the account's failure budget is spent, and leaves the token unspent", async () => {
     const challenge = generateExternalToken();
     const link = await sendLink({ digestByte: 0x14, challenge });
     const rule = EXOMEM_RATE_LIMITS.signInCodeFailureAccount;
@@ -238,10 +238,10 @@ describe("sign-in code against real PostgreSQL", { skip: !DATABASE_URL }, () => 
       stage: "budget",
     });
     assert.equal(await codeAttempts(link.linkDigest), null, "a refused budget counts no try");
-    assert.ok(await redeemLink(link), "the budget never limits the link");
+    assert.ok(await redeemLink(link), "a refused budget leaves the token unspent");
   });
 
-  it("refuses the right code once the network address's hourly failure budget is spent, and the link still redeems", async () => {
+  it("refuses the right code once the network address's hourly failure budget is spent, and leaves the token unspent", async () => {
     const challenge = generateExternalToken();
     const link = await sendLink({ digestByte: 0x18, challenge });
     const network = "198.51.100.77";
@@ -254,14 +254,14 @@ describe("sign-in code against real PostgreSQL", { skip: !DATABASE_URL }, () => 
       stage: "budget",
     });
     assert.equal(await codeAttempts(link.linkDigest), null, "a refused budget counts no try");
-    // Another network address is not held back, and the link was never limited.
+    // Another network address is not held back.
     assert.equal((await redeem({ code: link.code, browserChallenge: challenge })).ok, true);
   });
 
-  it("refuses the right code once its link has expired, and counts no try", async () => {
+  it("refuses the right code once its token has expired, and counts no try", async () => {
     const challenge = generateExternalToken();
     const link = await sendLink({ digestByte: 0x19, challenge });
-    // The link was sent 20 minutes ago and lived for 15, as a person who comes back late finds it.
+    // The code was sent 20 minutes ago and lived for 15, as a person who comes back late finds it.
     await pool.query(
       `UPDATE exomem_access_tokens
        SET created_at = now() - interval '20 minutes', expires_at = now() - interval '5 minutes'
@@ -275,7 +275,7 @@ describe("sign-in code against real PostgreSQL", { skip: !DATABASE_URL }, () => 
     assert.equal(await codeAttempts(link.linkDigest), null);
   });
 
-  it("refuses the code of a link that was already used", async () => {
+  it("refuses the code of a token that was already used", async () => {
     const challenge = generateExternalToken();
     const link = await sendLink({ digestByte: 0x15, challenge });
     assert.ok(await redeemLink(link));
@@ -285,7 +285,7 @@ describe("sign-in code against real PostgreSQL", { skip: !DATABASE_URL }, () => 
     });
   });
 
-  it("refuses the code of a superseded link after a new link is sent", async () => {
+  it("refuses the code of a superseded token after a new code is sent", async () => {
     const oldChallenge = generateExternalToken();
     const newChallenge = generateExternalToken();
     const oldLink = await sendLink({ digestByte: 0x16, challenge: oldChallenge });

@@ -36,14 +36,6 @@ describe("private Exomem Home contract", () => {
     }
   });
 
-  it("requires an explicit user action before redeeming a returning-user link", () => {
-    const signIn = source("src/app/exomem/sign-in/sign-in-client.tsx");
-    const startupEffect = signIn.match(/useEffect\(\(\) => \{[\s\S]*?\}, \[\]\);/)?.[0] ?? "";
-    assert.doesNotMatch(startupEffect, /magic-link\/redeem/);
-    assert.match(signIn, /Continue sign-in/);
-    assert.match(signIn, /mode === "confirm"/);
-  });
-
   it("does not mount analytics providers on private Exomem routes", () => {
     const postHog = source("src/app/providers.tsx");
     assert.match(postHog, /usePathname/);

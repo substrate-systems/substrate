@@ -16,7 +16,7 @@ import {
   redeemMagicAccessTokenAtomic,
   type CreateMagicAccessTokenInput,
   type RedeemMagicAccessTokenInput,
-  type RedeemedMagicAccess,
+  type RedeemedAccess,
 } from "./db";
 import { dispatchQueuedEmailsSoon } from "./email-outbox";
 import { exomemErrors } from "./errors";
@@ -78,7 +78,7 @@ export type AccessDependencies = {
   encryptDeliverySecret: (value: string) => SecretEnvelope;
   redeemMagicAccessTokenAtomic: (
     input: RedeemMagicAccessTokenInput
-  ) => Promise<RedeemedMagicAccess | null>;
+  ) => Promise<RedeemedAccess | null>;
   takeRateLimit: (
     rule: (typeof EXOMEM_RATE_LIMITS)[keyof typeof EXOMEM_RATE_LIMITS],
     value: string
@@ -179,7 +179,8 @@ export function normalizeAccessEmail(value: string): string {
 }
 
 /**
- * Queues a sign-in link (email 01) for the owner of an Exomem. Returns
+ * Queues a sign-in email (01) for the owner of an Exomem: its code, derived from a token that
+ * never leaves the server. Returns
  * the private delivery ID, or `null` when the address owns none.
  */
 async function queueOwnerSignInLink(
@@ -223,7 +224,7 @@ async function queueOwnerSignInLink(
  * new and returning people. The caller always answers the same way, and the
  * email carries the outcome:
  *
- * - an owner of an Exomem gets a sign-in link (email 01);
+ * - an owner of an Exomem gets a sign-in code (email 01);
  * - anybody else gets what `startSelfServeAtomic` decides: a start link, a
  *   waitlist place or a note that they still wait, or a note that an
  *   invitation to the address is waiting.
@@ -328,50 +329,7 @@ export async function requestStart(
   }
 }
 
-export async function redeemMagicLink(
-  input: {
-    token: string;
-    browserChallenge?: string | null;
-    expectedEmail?: string;
-    timeZone?: string | null;
-    emailScheme?: ExomemEmailScheme | null;
-    themeChoice?: ExomemThemeChoice | null;
-  },
-  dependencies?: Partial<AccessDependencies>
-): Promise<RedeemedMagicAccess & SessionMaterial> {
-  const deps = withDefaults(dependencies);
-  const digest = tokenDigest(input.token);
-  if (!digest) throw exomemErrors.accessTokenInvalid();
-  const browserChallengeDigest = input.browserChallenge
-    ? tokenDigest(input.browserChallenge)
-    : null;
-  const expectedEmailNormalized =
-    input.expectedEmail === undefined ? null : normalizeAccessEmail(input.expectedEmail);
-  if (!browserChallengeDigest && expectedEmailNormalized === null)
-    throw exomemErrors.emailConfirmationRequired();
-  const session = mintSessionMaterial({
-    now: deps.now(),
-    randomBytes: deps.randomBytes,
-  });
-  const row = await deps.redeemMagicAccessTokenAtomic({
-    tokenDigest: digest,
-    browserChallengeDigest,
-    expectedEmailNormalized,
-    sessionDigest: session.sessionDigest,
-    csrfDigest: session.csrfDigest,
-    sessionExpiresAt: session.expiresAt,
-    timeZone: input.timeZone ?? null,
-    emailScheme: input.emailScheme ?? null,
-    themeChoice: input.themeChoice ?? null,
-  });
-  if (!row)
-    throw expectedEmailNormalized === null
-      ? exomemErrors.emailConfirmationRequired()
-      : exomemErrors.accessTokenInvalid();
-  return { ...row, ...session };
-}
-
-/** What the sign-in code needs beyond the link's own redeem path. */
+/** What the sign-in code needs. */
 export type SignInCodeDependencies = Pick<
   AccessDependencies,
   "now" | "randomBytes" | "redeemMagicAccessTokenAtomic" | "takeRateLimit"
@@ -394,25 +352,24 @@ export type SignInCodeRefusalStage = "budget" | "no_live_link" | "mismatch" | "l
 export type SignInCodeRouteRefusalStage = SignInCodeRefusalStage | "no_challenge" | "bad_format";
 
 export type SignInCodeOutcome =
-  /** An owner's code: this is the session of the link it consumed. */
-  | { ok: true; kind: "sign_in"; session: RedeemedMagicAccess & SessionMaterial }
-  /** A new person's code was right. The route redeems the invitation, as opening its link does. */
+  /** An owner's code: this is the session of the sign-in token it consumed. */
+  | { ok: true; kind: "sign_in"; session: RedeemedAccess & SessionMaterial }
+  /** A new person's code was right. The route redeems the invitation. */
   | { ok: true; kind: "invite"; inviteDigest: Buffer }
   | { ok: false; stage: SignInCodeRefusalStage };
 
 /**
- * Checks the six-digit code of an emailed link typed in the browser that asked for the email, in
- * place of opening the link. The code and the link are one credential: an owner's code consumes
- * the same row through `redeemMagicAccessTokenAtomic`, so each refuses once the other has been
- * used. A new person's code, from a start or an invitation email, returns the invitation's
- * digest for the route to redeem the way the link does. Only the browser that holds the
- * challenge of the request that sent the email can use the code.
+ * Checks the six-digit code from an email, typed in the browser that asked for the email. The
+ * code is derived from the email's token, which never leaves the server: an owner's code consumes
+ * that token's row through `redeemMagicAccessTokenAtomic`. A new person's code, from a start or an
+ * invitation email, returns the invitation's digest for the route to redeem. Only the browser that
+ * holds the challenge of the request that sent the email can use the code.
  *
  * Two failure budgets are read first: the owner's account or a new person's email address, and
- * the caller's network address. Then the try is counted against the link in one statement, and
- * only then is the code compared. A miss takes one unit from each budget. A budget that is spent
- * refuses the code and never the link. `code` is already normalised to six digits, and `network`
- * is the caller's rate-limit key for its network address.
+ * the caller's network address. Then the try is counted against the token in one statement, and
+ * only then is the code compared. A miss takes one unit from each budget. While a budget is
+ * spent, every code it covers is refused, and a new email does not reset it. `code` is already
+ * normalised to six digits, and `network` is the caller's rate-limit key for its network address.
  */
 export async function redeemSignInCode(
   input: {
@@ -420,7 +377,7 @@ export async function redeemSignInCode(
     browserChallenge: string;
     /** The caller's network address as a rate-limit key (`clientNetworkKey`). */
     network: string;
-    /** What the link's redeem records for the account, from the window that redeems. */
+    /** What the redeem records for the account, from the window that redeems. */
     timeZone?: string | null;
     emailScheme?: ExomemEmailScheme | null;
     themeChoice?: ExomemThemeChoice | null;
@@ -439,7 +396,7 @@ export async function redeemSignInCode(
   const browserChallengeDigest = tokenDigest(input.browserChallenge);
   if (!browserChallengeDigest) return { ok: false, stage: "no_live_link" };
 
-  // An owner's link comes first; a browser that asked for an email holds one challenge, so at
+  // An owner's token comes first; a browser that asked for an email holds one challenge, so at
   // most one of the two matches.
   const account = await deps.findSignInCodeAccount(browserChallengeDigest);
   const person = account ? null : await deps.findInviteCodeEmail(browserChallengeDigest);
@@ -494,7 +451,6 @@ export async function redeemSignInCode(
   const row = await deps.redeemMagicAccessTokenAtomic({
     tokenDigest: counted.tokenDigest,
     browserChallengeDigest,
-    expectedEmailNormalized: null,
     sessionDigest: session.sessionDigest,
     csrfDigest: session.csrfDigest,
     sessionExpiresAt: session.expiresAt,
@@ -502,7 +458,7 @@ export async function redeemSignInCode(
     emailScheme: input.emailScheme ?? null,
     themeChoice: input.themeChoice ?? null,
   });
-  // The link was used, replaced or expired between the count and the redeem.
+  // The token was used, replaced or expired between the count and the redeem.
   if (!row) return { ok: false, stage: "link_gone" };
   return { ok: true, kind: "sign_in", session: { ...row, ...session } };
 }

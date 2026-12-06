@@ -387,12 +387,6 @@ before(() => {
       redeemInvite: async () => {
         throw new Error("the OAuth continuation path must use atomic admission");
       },
-      redeemMagicLink: async () => ({
-        browserChallengeMatched: true,
-        sessionToken: SESSION_TOKEN,
-        csrfToken: Buffer.alloc(32, 0x32).toString("base64url"),
-        expiresAt: new Date("2026-08-01T00:00:00.000Z"),
-      }),
     },
   });
 });
@@ -1209,50 +1203,6 @@ describe("Exomem OAuth routes", () => {
     assert.equal(attached.length, 1);
     assert.equal(attached[0].sessionId, "session-1");
     assert.deepEqual(attached[0].transactionDigest, digestSecret(transaction));
-  });
-
-  it("continues an authenticated browser and a magic-link browser through the same transaction", async () => {
-    const { GET } = await import("../authorize/route");
-    const { POST: complete } = await import("../authorize/complete/route");
-    const { POST: magic } = await import("../../access/magic-link/redeem/route");
-    const started = await GET(authorizeRequest());
-    const transaction = cookie(started, "exomem_oauth_tx");
-    const nonce = cookie(started, "exomem_oauth_form_nonce");
-    const existing = await complete(
-      completionRequest({ transaction, nonce, confirmation: confirmation(started) })
-    );
-    assert.equal(existing.status, 303);
-    const magicStarted = await GET(authorizeRequest("magic-state"));
-    const magicTransaction = cookie(magicStarted, "exomem_oauth_tx");
-    const magicResult = await magic(
-      new Request(`${BASE_URL}/api/exomem/access/magic-link/redeem`, {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          origin: BASE_URL,
-          host: "hosted.example.test",
-          cookie: `exomem_oauth_tx=${magicTransaction}`,
-        },
-        body: JSON.stringify({ token: Buffer.alloc(32, 0x42).toString("base64url") }),
-      }) as never
-    );
-    const magicDestination = ((await magicResult.json()) as { destination: string }).destination;
-    const magicConfirmation = new URL(magicDestination, BASE_URL).searchParams.get("confirmation");
-    assert.equal(new URL(magicDestination, BASE_URL).pathname, "/exomem/authorize");
-    assert.ok(magicConfirmation);
-    assert.equal(magicDestination.includes(magicTransaction), false);
-    const magicComplete = await complete(
-      completionRequest({
-        transaction: magicTransaction,
-        nonce: cookie(magicStarted, "exomem_oauth_form_nonce"),
-        confirmation: magicConfirmation,
-      })
-    );
-    assert.equal(magicComplete.status, 303);
-    assert.equal(
-      new URL(magicComplete.headers.get("location")!).searchParams.get("state"),
-      "magic-state"
-    );
   });
 
   it("redeems a first invite through the access route into the bound continuation", async () => {

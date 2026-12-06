@@ -185,7 +185,7 @@ describe("sign-in code route", () => {
 
   // The link's redeem route records these for the account; a person who signs in with the code
   // must not be left on the defaults. A value the route cannot read is dropped, as for the link.
-  it("passes the window's time zone, email scheme and theme to the redeem, as the link does", async () => {
+  it("passes the window's time zone, email scheme and theme to the redeem", async () => {
     await submit({
       code: RIGHT_CODE,
       timeZone: "Europe/Helsinki",

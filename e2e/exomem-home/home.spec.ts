@@ -5,7 +5,11 @@
 import { reviewerCopy, startCopy } from "../../src/app/exomem/_journey/copy";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page } from "@playwright/test";
-import { digestSecret, generateExternalToken } from "../../src/lib/exomem-hosted/security";
+import {
+  digestSecret,
+  generateExternalToken,
+  signInCodeForTokenDigest,
+} from "../../src/lib/exomem-hosted/security";
 import { HOME_YOUR_DATA_ANCHOR } from "../../src/lib/exomem/home-anchors";
 import { EXOMEM_THEME_COOKIE_PREFIX } from "../../src/lib/exomem/theme-binding";
 import {
@@ -67,7 +71,10 @@ test("late HTML from the old account cannot replace the new account's first them
     newOwner.tenantId,
     "light",
   ]);
-  const token = generateExternalToken();
+  // A sign-in email for the new owner, requested from this browser: its challenge cookie is
+  // this browser's, and the code is derived from the token as the sender derives it.
+  const tokenDigestValue = digestSecret(generateExternalToken());
+  const challenge = generateExternalToken();
   await pool.query(
     `INSERT INTO exomem_access_tokens (
        purpose, token_digest, browser_challenge_digest, magic_link_generation,
@@ -75,7 +82,12 @@ test("late HTML from the old account cannot replace the new account's first them
      ) SELECT 'magic_link', $1, $2, magic_link_generation,
               owner_user_id, id, now() + interval '15 minutes', 'sent', now()
        FROM exomem_tenants WHERE id = $3`,
-    [digestSecret(token), digestSecret(generateExternalToken()), newOwner.tenantId]
+    [tokenDigestValue, digestSecret(challenge), newOwner.tenantId]
+  );
+  const code = signInCodeForTokenDigest(
+    tokenDigestValue,
+    "sign_in",
+    Buffer.from(homeE2eEnvironment().serverEnv.EXOMEM_CONTROL_PLANE_KEY, "base64url")
   );
   await page.addInitScript(() => {
     new MutationObserver((_, observer) => {
@@ -125,16 +137,24 @@ test("late HTML from the old account cannot replace the new account's first them
   const navigation = page.goto(`/exomem/privacy?held-theme=${oldOwner.tenantId}`);
   try {
     await oldResponseReady;
+    await context.addCookies([
+      {
+        name: "exomem_magic_challenge",
+        value: challenge,
+        domain: new URL(homeE2eEnvironment().baseUrl).hostname,
+        path: "/api/exomem/access/magic-link",
+      },
+    ]);
     const redeemed = await authPage.evaluate(
       async (input) => {
-        const response = await fetch("/api/exomem/access/magic-link/redeem", {
+        const response = await fetch("/api/exomem/access/magic-link/code", {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify(input),
         });
         return response.status;
       },
-      { token, expectedEmail: newOwner.email }
+      { code }
     );
     expect(redeemed).toBe(200);
     await authPage.reload();

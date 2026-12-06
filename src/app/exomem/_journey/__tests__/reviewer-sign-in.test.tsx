@@ -16,6 +16,7 @@ before(() => {
     "../../../../components/exomem/SourceOffer.module.css",
     "../../../../components/exomem/Transitions.module.css",
     "../../../../components/exomem/SegmentedSwitch.module.css",
+    "../../../../components/exomem/CodeSlots.module.css",
   ])
     mock.module(path, { defaultExport: {} });
   for (const [path, name] of [
@@ -23,6 +24,7 @@ before(() => {
     ["../../../../components/exomem/PairedTiles", "PairedTiles"],
     ["../../../../components/exomem/Wordmark", "Wordmark"],
     ["../../../../components/exomem/ThemeToggle", "ThemeToggle"],
+    ["../../../../components/exomem/Mark", "Mark"],
   ])
     mock.module(path, { namedExports: { [name]: () => null } });
   mock.module("next/link", {

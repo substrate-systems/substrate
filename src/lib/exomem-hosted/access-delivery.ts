@@ -13,11 +13,6 @@ import {
   pruneStaleRateLimitBuckets,
   type ClaimedMagicLinkDelivery,
 } from "./db";
-import {
-  exomemPublicBaseUrlFromEnv,
-  exomemPublicFragmentUrl,
-  parseExomemPublicBaseUrl,
-} from "./public-origin";
 import { normalizeProviderMessageId } from "./email-provider-events";
 import { buildOperationalEvent, emitOperationalEvent } from "./observability";
 import { EXOMEM_RATE_LIMIT_RETENTION_SECONDS } from "./rate-limit";
@@ -34,7 +29,6 @@ type SendEmail = typeof sendTransactionalEmail;
 export type MagicLinkDeliveryDependencies = {
   now: () => Date;
   newLeaseOwner: () => string;
-  publicBaseUrl: string;
   pruneRateLimits: (retentionSeconds: number, limit: number) => Promise<number>;
   expireInvalid: (limit?: number) => Promise<number>;
   claim: (input: {
@@ -61,7 +55,6 @@ function defaults(): MagicLinkDeliveryDependencies {
   return {
     now: () => new Date(),
     newLeaseOwner: randomUUID,
-    publicBaseUrl: exomemPublicBaseUrlFromEnv(),
     pruneRateLimits: pruneStaleRateLimitBuckets,
     expireInvalid: expireInvalidMagicLinkDeliveries,
     claim: claimMagicLinkDelivery,
@@ -77,7 +70,6 @@ function parseDeliveryPayload(
   decrypt: MagicLinkDeliveryDependencies["decrypt"],
   now: Date
 ): {
-  token: string;
   tokenDigest: Buffer;
   expiresAt: Date;
   timeZone: string | null;
@@ -117,7 +109,6 @@ function parseDeliveryPayload(
     const expiresAt = new Date(record.expiresAt);
     if (!Number.isFinite(expiresAt.getTime()) || expiresAt <= now) return null;
     return {
-      token: value.token,
       tokenDigest: digest,
       expiresAt,
       timeZone: normalizeTimeZone(value.timeZone),
@@ -129,7 +120,7 @@ function parseDeliveryPayload(
   }
 }
 
-/** What became of one claimed sign-in link. "lost": this worker no longer holds the row. */
+/** What became of one claimed sign-in email. "lost": this worker no longer holds the row. */
 export type MagicLinkDeliveryState = "sent" | "retry" | "failed" | "lost";
 
 /**
@@ -168,7 +159,6 @@ function reportMagicLinkSettled(
 async function deliverClaimedMagicLink(
   record: ClaimedMagicLinkDelivery,
   leaseOwner: string,
-  publicBaseUrl: ReturnType<typeof parseExomemPublicBaseUrl>,
   deps: MagicLinkDeliveryDependencies,
   requestId?: string
 ): Promise<MagicLinkDeliveryState> {
@@ -198,7 +188,6 @@ async function deliverClaimedMagicLink(
   }
 
   const rendered = renderExomemMagicLinkEmail({
-    accessUrl: exomemPublicFragmentUrl(publicBaseUrl, "/exomem/sign-in", payload.token),
     // Derived from the token's digest, which `parseDeliveryPayload` checked against the row's:
     // the code route derives the same code from the stored digest, so the code is never stored.
     signInCode: signInCodeForTokenDigest(payload.tokenDigest),
@@ -247,11 +236,8 @@ export async function dispatchMagicLinkDelivery(
 ): Promise<MagicLinkDeliveryState | null> {
   const deps = { ...defaults(), ...dependencies };
   const leaseOwner = deps.newLeaseOwner();
-  const publicBaseUrl = parseExomemPublicBaseUrl(deps.publicBaseUrl);
   const record = await deps.claim({ deliveryId, leaseOwner, leaseSeconds: 60 });
-  return record
-    ? deliverClaimedMagicLink(record, leaseOwner, publicBaseUrl, deps, requestId)
-    : null;
+  return record ? deliverClaimedMagicLink(record, leaseOwner, deps, requestId) : null;
 }
 
 export async function drainMagicLinkDeliveries(
@@ -271,7 +257,6 @@ export async function drainMagicLinkDeliveries(
   const timeBudgetMs = Math.max(250, options.timeBudgetMs ?? 8_000);
   const started = Date.now();
   const leaseOwner = deps.newLeaseOwner();
-  const publicBaseUrl = parseExomemPublicBaseUrl(deps.publicBaseUrl);
   const result = {
     prunedRateLimits: await deps.pruneRateLimits(EXOMEM_RATE_LIMIT_RETENTION_SECONDS, 1_000),
     expired: await deps.expireInvalid(100),
@@ -286,7 +271,7 @@ export async function drainMagicLinkDeliveries(
     const record = await deps.claim({ leaseOwner, leaseSeconds: 60 });
     if (!record) break;
     result.claimed += 1;
-    const state = await deliverClaimedMagicLink(record, leaseOwner, publicBaseUrl, deps);
+    const state = await deliverClaimedMagicLink(record, leaseOwner, deps);
     if (state === "retry") result.retryScheduled += 1;
     else result[state] += 1;
   }

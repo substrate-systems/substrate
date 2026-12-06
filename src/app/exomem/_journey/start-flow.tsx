@@ -19,8 +19,8 @@ import {
   waitInWords,
 } from "./copy";
 import { JourneyPage, type AppTile } from "./JourneyPage";
-import { openElsewhere, SentCard, StepActions, StepHeading, StepNotice } from "./parts";
-import { SignInCodeForm } from "./sign-in-code-form";
+import { CodeEmail, openElsewhere, SentLine, StepActions, StepHeading, StepNotice } from "./parts";
+import { SignInCode, type SpentCode } from "./sign-in-code-form";
 import { ChallengeError, useTurnstile } from "./turnstile";
 import phone from "@/components/exomem/phone.module.css";
 import styles from "./journey.module.css";
@@ -134,6 +134,12 @@ export function StartFlow({
   const [failure, setFailure] = useState<string | null>(null);
   const [shownNotice, setShownNotice] = useState(notice ?? null);
   const [retryAt, setRetryAt] = useState(0);
+  // When this window's latest email was asked for: the code it carries works for a fixed time from then.
+  const [sentAt, setSentAt] = useState<number | null>(null);
+  const [spent, setSpent] = useState<SpentCode | null>(null);
+  // A minute after the send, the step adds the spam hint: the send whose minute has passed.
+  const [lateFor, setLateFor] = useState<number | null>(null);
+  const late = sentAt !== null && lateFor === sentAt;
   // The limit that refused the last request; read only on the limited step.
   const [limitedBy, setLimitedBy] = useState<StartLimit>("address");
   const [now, setNow] = useState(0);
@@ -313,6 +319,14 @@ export function StartFlow({
     };
   }, [step, retryAttempt]);
   useEffect(() => {
+    if (sentAt === null) return;
+    const timer = window.setTimeout(
+      () => setLateFor(sentAt),
+      Math.max(0, sentAt + 60_000 - Date.now())
+    );
+    return () => window.clearTimeout(timer);
+  }, [sentAt]);
+  useEffect(() => {
     if ((step !== "sent" && step !== "limited") || waitLeft <= 0) return;
     const timer = window.setTimeout(() => setNow(Date.now()), Math.min(1000, waitLeft));
     return () => window.clearTimeout(timer);
@@ -342,6 +356,7 @@ export function StartFlow({
       const at = Date.now();
       setRetryAt(at + outcome.retryAfterSeconds * 1000);
       setNow(at);
+      if (!outcome.limitedBy) setSentAt(at);
       setShownNotice(null);
       setFocusStep(true);
       if (outcome.limitedBy) setLimitedBy(outcome.limitedBy);
@@ -445,7 +460,7 @@ export function StartFlow({
                   : limitedCopy.nowAllowed)}
             </StepNotice>
           </div>
-          <SignInCodeForm formNonce={formNonce} />
+          <SignInCode key={sentVersion} formNonce={formNonce} sentAt={null} />
           <StepActions
             primary={{
               label: resendLabel,
@@ -459,24 +474,24 @@ export function StartFlow({
         </>
       ) : step === "sent" ? (
         <>
-          <StepHeading title={sentCopy.title} lede={sentCopy.lede(sentEmail)} />
+          <StepHeading
+            title={context.kind === "app" ? sentCopy.titleForApp(context.app) : sentCopy.title}
+          />
+          <CodeEmail />
+          <SignInCode key={sentVersion} formNonce={formNonce} sentAt={sentAt} onSpent={setSpent} />
           <div className={styles.group}>
-            <SentCard
-              email={sentEmail}
-              app={context.kind === "app" ? context.app : undefined}
-              onChange={changeAddress}
-            />
+            <SentLine email={sentEmail} onChange={changeAddress} />
             {challenge}
           </div>
-          <SignInCodeForm formNonce={formNonce} />
+          <StepNotice visible={late && spent === null}>{sentCopy.spam}</StepNotice>
           <StepNotice alert visible={!!failure}>
             {failure ?? failureCopy.generic}
           </StepNotice>
           <div className={styles.actions}>
-            {inboxAction && (
+            {inboxAction && spent === null ? (
               <div className={styles.primary}>
                 {/* A web inbox opens in a new tab. The phone's mail app opens from this tab,
-                    which stays and still moves on by itself. */}
+                    which keeps the code step open behind it. */}
                 <ButtonLink
                   variant="primary"
                   size="page"
@@ -486,10 +501,11 @@ export function StartFlow({
                   {inboxAction.label}
                 </ButtonLink>
               </div>
-            )}
-            <div className={inboxAction ? undefined : styles.primary}>
+            ) : null}
+            {/* Once no code can work here, a new email is the step's main action. */}
+            <div className={inboxAction && spent === null ? undefined : styles.primary}>
               <Button
-                variant={inboxAction ? "ghost" : "primary"}
+                variant={inboxAction && spent === null ? "ghost" : "primary"}
                 size="page"
                 disabled={waitLeft > 0}
                 countdown

@@ -71,7 +71,7 @@ export function inviteCodePurpose(selfServe: boolean): EmailedCodePurpose {
 }
 
 /**
- * The six-digit code that an emailed link carries next to it, derived from the link's token
+ * The six-digit code that an access email carries, derived from its token
  * digest and the control-plane key, so nothing is stored and no delivery field carries it. The
  * sender digests the raw token; the code route reads the stored digest.
  */

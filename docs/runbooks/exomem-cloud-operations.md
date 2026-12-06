@@ -993,11 +993,12 @@ the person to check it. That answer depends on the address's shape only, so it
 reveals nothing about any account. Every request that passes the rate limits
 ends with one outcome email: it queues one, unless a waiting or invited address
 repeats a request in the same fixed 15-minute window, when the email queued
-earlier in that window stands. An owner gets a sign-in link. An address
+earlier in that window stands. An owner gets a sign-in code. An address
 with an open operator invitation and no account gets an invitation-waiting
-email. It carries a fresh link to that invitation and the date it expires, and
-the address does not join the waitlist. The fresh link replaces every earlier
-link for the invitation, so a person who lost the invitation email can start.
+email. It carries a fresh code for that invitation and the date it expires, and
+the address does not join the waitlist. The fresh code replaces every earlier
+code and link for the invitation, so a person who lost the invitation email can start.
+Every code works only in the browser window that asked for it, for 15 minutes.
 The invitation keeps its expiry, kind and place in capacity. The system
 replaces the link at most once in each fixed 15-minute window, so a repeat
 request, or a stranger who submits the address, cannot invalidate the link in
@@ -1100,14 +1101,14 @@ token, so the sign-in form of an older web app stops working.
    `turnstile-site-key` bindings in `contracts/bws-exomem-production-v1.json`
    select that widget's values.
 4. Deploy with `EXOMEM_SELF_SERVE_ADMISSION=waitlist`; new addresses receive a waitlist place.
-5. Request a sign-in link for an owner account from the start form. The
+5. Request a sign-in code for an owner account from the start form. The
    owner receives one sign-in email.
 6. Verify that an invited subscriber reaches production Home with working memory and the correct offer; keep admission on `waitlist`.
 7. Before opening, publish the subscription Terms and announce the admission change; users can read the purchase conditions.
 8. Set `EXOMEM_SELF_SERVE_ADMISSION=open` and redeploy; Cloud admits people when capacity and queue order permit.
 
 To pause admission, set `EXOMEM_SELF_SERVE_ADMISSION=waitlist` and redeploy.
-Existing owners can still request sign-in links. Waiting people keep their places.
+Existing owners can still request sign-in codes. Waiting people keep their places.
 
 ### Historical invitation cutover
 
@@ -1384,7 +1385,7 @@ acceptance to `delivered`; it is absent while that is unknown. On failure,
 
 - `CANARY_NOT_CONFIGURED`: the address is unset or not an email address.
 - `CANARY_ADDRESS_HAS_ACCOUNT`: the address owns an account, and the start
-  queued a real sign-in link. Change the address.
+  queued a real sign-in email. Change the address.
 - `CANARY_ADDRESS_HAS_INVITATION`: the address holds an open operator
   invitation. Revoke it or change the address.
 - `CANARY_NOT_QUEUED`: a rate limit refused the start, so it queued nothing.
@@ -1398,7 +1399,7 @@ acceptance to `delivered`; it is absent while that is unknown. On failure,
 - `INTERNAL_ERROR`: another failure.
 
 The canary address must have no Exomem account, because an address that has one
-gets a real sign-in link every 30 minutes. It must also be an address that the
+gets a real sign-in email every 30 minutes. It must also be an address that the
 mail host accepts and drops: an unlisted address on our own domain, such as a
 catch-all rule that discards. An address that bounces never reports `delivered`
 and fails the proof. The canary takes a waitlist place for that one address and
@@ -1419,8 +1420,8 @@ email is ready but unsent more than `EXOMEM_HEALTH_EMAIL_OVERDUE_SECONDS`
 (default 300) after its due time, or when an email failed in the last hour for
 a reason other than the provider refusing it. A cancelled email never fails the
 proof, and neither does a refusal, which is a bad request and not an outage.
-A sign-in link that was replaced by a newer one, or that could no longer be
-used, does not fail the proof either; any other sign-in link failure does.
+A sign-in email whose code was replaced by a newer one, or could no longer be
+used, does not fail the proof either; any other sign-in email failure does.
 The monthly What's new digest waits behind all other mail for hours by design,
 and past its month it expires unsent. So a digest fails the proof only after it
 has been ready for 24 hours, an expired digest never does, and any other digest

@@ -2,6 +2,9 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "@/components/exomem/Button";
+import { Mark } from "@/components/exomem/Mark";
+import { EXOMEM_SENDER } from "@/lib/exomem-hosted/mail-sender";
+import { signInCodeSubject } from "@/lib/exomem/sign-in-email";
 import { Notice } from "@/components/exomem/Notice";
 import { FadeIn, Swap } from "@/components/exomem/Transitions";
 import { SegmentedSwitch } from "@/components/exomem/SegmentedSwitch";
@@ -331,35 +334,37 @@ export function WorkingBar({ label }: { label: string }) {
   );
 }
 
-export function SentCard({
-  email,
-  app,
-  onChange,
-}: {
-  email: string;
-  app?: string;
-  onChange: () => void;
-}) {
-  const notes = [sentCopy.spam, app ? sentCopy.openHereForApp(app) : sentCopy.openHere];
+/**
+ * The email that carries the code, drawn as an inbox lists it: the sender, and the subject with
+ * the digits hidden. It shows the person which email to look for. A picture, not a control, so a
+ * screen reader skips it; the code field carries the step.
+ */
+export function CodeEmail() {
   return (
-    <div className={`${styles.panel} ${styles.sent}`}>
-      <div className={styles.sentTo}>
-        <span className={styles.sentLabel}>{sentCopy.sentTo}</span>
-        <span className={styles.sentWhere}>
-          <span className={styles.sentAddress}>{email}</span>
-          <button type="button" className={styles.sentChange} onClick={onChange}>
-            Change
-          </button>
-        </span>
-      </div>
-      <div className={styles.sentNote}>
-        {notes.map((note) => (
-          <span key={note} className={styles.sentNoteLine}>
-            <span aria-hidden="true">–</span>
-            <span>{note}</span>
-          </span>
-        ))}
-      </div>
+    <div className={`${styles.panel} ${styles.mailRow}`} aria-hidden="true">
+      <span className={styles.mailMark}>
+        <Mark size={18} />
+      </span>
+      <span className={styles.mailText}>
+        <span className={styles.mailSender}>{EXOMEM_SENDER.senderName}</span>
+        <span className={styles.mailSubject}>{signInCodeSubject(HIDDEN_CODE)}</span>
+      </span>
+    </div>
+  );
+}
+
+/** The hidden digits in the drawn subject, grouped as the email prints the code. */
+const HIDDEN_CODE = "••• •••";
+
+/** Where the email went, with Change beside it. */
+export function SentLine({ email, onChange }: { email: string; onChange: () => void }) {
+  return (
+    <div className={styles.sentLine}>
+      <span className={styles.sentLabel}>{sentCopy.sentTo}</span>
+      <span className={styles.sentAddress}>{email}</span>
+      <button type="button" className={styles.sentChange} onClick={onChange}>
+        {sentCopy.change}
+      </button>
     </div>
   );
 }

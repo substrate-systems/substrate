@@ -802,7 +802,7 @@ describe("real PostgreSQL hosted contracts", { skip: !DATABASE_URL }, () => {
     );
   });
 
-  it("checks the authoritative email before consumption and admits only one completing browser", async () => {
+  it("signs in only the browser that holds the challenge, and only once", async () => {
     await pool.query("INSERT INTO exomem_users (id, email) VALUES ($1, $2)", [USER, "owner@example.com"]);
     await pool.query(
       `INSERT INTO exomem_tenants (id, owner_user_id, status, desired_state)
@@ -817,58 +817,27 @@ describe("real PostgreSQL hosted contracts", { skip: !DATABASE_URL }, () => {
        VALUES ('magic_link', $1, $2, 0, $3, $4, now() + interval '15 minutes', 'sent')`,
       [tokenDigest, challenge, USER, TENANT]
     );
-    const attempt = (expectedEmailNormalized: string, browserChallengeDigest: Buffer | null) =>
+    const attempt = (browserChallengeDigest: Buffer) =>
       redeemMagicAccessTokenAtomic({
         tokenDigest,
-        expectedEmailNormalized,
         browserChallengeDigest,
         sessionDigest: randomBytes(32),
         csrfDigest: randomBytes(32),
         sessionExpiresAt: new Date(Date.now() + 60_000),
       });
-    // A matching cookie cannot override an explicitly supplied wrong account.
-    assert.equal(await attempt("other@example.com", challenge), null);
-    assert.equal(await attempt("other@example.com", null), null);
-    assert.equal(
-      (await pool.query("SELECT count(*)::int AS count FROM exomem_sessions")).rows[0].count,
-      0
-    );
+    assert.equal(await attempt(randomBytes(32)), null, "another browser is refused");
     assert.equal(
       (await pool.query("SELECT consumed_at FROM exomem_access_tokens")).rows[0].consumed_at,
-      null
+      null,
+      "a refused browser consumes nothing"
     );
-    const results = await Promise.all([
-      attempt("owner@example.com", null),
-      attempt("owner@example.com", randomBytes(32)),
-    ]);
+    const results = await Promise.all([attempt(challenge), attempt(challenge)]);
     assert.equal(results.filter(Boolean).length, 1);
-    assert.equal(results.find(Boolean)?.browserChallengeMatched, false);
+    assert.equal(results.find(Boolean)?.tenantId, TENANT);
     assert.equal(
       (await pool.query("SELECT count(*)::int AS count FROM exomem_sessions")).rows[0].count,
       1
     );
-    assert.ok(
-      (await pool.query("SELECT consumed_at FROM exomem_access_tokens")).rows[0].consumed_at
-    );
-    assert.equal(await attempt("owner@example.com", null), null);
-    const anotherDigest = randomBytes(32);
-    await pool.query(
-      `INSERT INTO exomem_access_tokens
-       (purpose, token_digest, browser_challenge_digest, magic_link_generation, user_id, tenant_id, expires_at, delivery_state)
-       SELECT purpose, $1, browser_challenge_digest, magic_link_generation, user_id, tenant_id, expires_at, delivery_state
-       FROM exomem_access_tokens WHERE token_digest = $2`,
-      [anotherDigest, tokenDigest]
-    );
-    const mismatched = await redeemMagicAccessTokenAtomic({
-      tokenDigest: anotherDigest,
-      expectedEmailNormalized: "owner@example.com",
-      browserChallengeDigest: randomBytes(32),
-      sessionDigest: randomBytes(32),
-      csrfDigest: randomBytes(32),
-      sessionExpiresAt: new Date(Date.now() + 60_000),
-    });
-    assert.equal(mismatched?.tenantId, TENANT);
-    assert.equal(mismatched?.browserChallengeMatched, false);
   });
 
   it("uses the canonical address for magic-link request, delivery and redemption while preserving an existing session", async () => {
@@ -962,17 +931,7 @@ describe("real PostgreSQL hosted contracts", { skip: !DATABASE_URL }, () => {
       csrfDigest: randomBytes(32),
       sessionExpiresAt: new Date(Date.now() + 60_000),
     };
-    assert.equal(
-      await redeemMagicAccessTokenAtomic({
-        ...redemption,
-        expectedEmailNormalized: "old@example.test",
-      }),
-      null
-    );
-    const redeemed = await redeemMagicAccessTokenAtomic({
-      ...redemption,
-      expectedEmailNormalized: "canonical@example.test",
-    });
+    const redeemed = await redeemMagicAccessTokenAtomic(redemption);
     assert.equal(redeemed?.userId, USER);
     assert.equal(redeemed?.tenantId, TENANT);
     const session = await findExomemSessionByDigest(existingDigest);
@@ -1036,7 +995,7 @@ describe("real PostgreSQL hosted contracts", { skip: !DATABASE_URL }, () => {
   });
 
   for (const unavailable of ["expired", "revoked", "generation", "tenant", "pending"] as const) {
-    it(`email confirmation cannot redeem a link with ${unavailable} authority`, async () => {
+    it(`the right browser cannot redeem a sign-in token with ${unavailable} authority`, async () => {
       await pool.query("INSERT INTO exomem_users (id, email) VALUES ($1, $2)", [
         USER,
         "owner@example.com",
@@ -1047,11 +1006,12 @@ describe("real PostgreSQL hosted contracts", { skip: !DATABASE_URL }, () => {
         [TENANT, USER]
       );
       const tokenDigest = randomBytes(32);
+      const challenge = randomBytes(32);
       await pool.query(
         `INSERT INTO exomem_access_tokens
          (purpose, token_digest, browser_challenge_digest, magic_link_generation, user_id, tenant_id, created_at, expires_at, delivery_state)
          VALUES ('magic_link', $1, $2, 0, $3, $4, now() - interval '16 minutes', now() + interval '15 minutes', 'sent')`,
-        [tokenDigest, randomBytes(32), USER, TENANT]
+        [tokenDigest, challenge, USER, TENANT]
       );
       if (unavailable === "expired")
         await pool.query(
@@ -1074,8 +1034,7 @@ describe("real PostgreSQL hosted contracts", { skip: !DATABASE_URL }, () => {
       assert.equal(
         await redeemMagicAccessTokenAtomic({
           tokenDigest,
-          browserChallengeDigest: null,
-          expectedEmailNormalized: "owner@example.com",
+          browserChallengeDigest: challenge,
           sessionDigest: randomBytes(32),
           csrfDigest: randomBytes(32),
           sessionExpiresAt: new Date(Date.now() + 60_000),

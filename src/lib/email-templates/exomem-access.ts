@@ -2,13 +2,18 @@
  * The Exomem access emails, on the one template (exomem-email.ts): sign-in
  * (01), start (01w), invitation (02), invitation waiting, waitlist, still on the
  * waitlist, place opened, the unpaid-hold reminder (18) and the deletion
- * confirmation. Copy is verbatim from the
+ * confirmation. An email that a browser asked for carries a code for that
+ * browser's window and no link; an email nobody asked for (an invitation, a
+ * place opened) keeps its link, because a code works only in the window that
+ * asked. Copy is verbatim from the
  * boards (R12-Lifecycle for 01 and 02, the landing board's inbox for 01w,
  * R28-Emails for 18) and the product owner's approved copy (2026-10-12) for
  * the waitlist and place-opened emails. Every time limit is computed here, at
  * send, in the reader's zone.
  */
 
+import { OWNER_SIGN_IN_TTL_MS } from "@/lib/exomem/access-limits";
+import { signInCodeSubject } from "@/lib/exomem/sign-in-email";
 import type { ExomemThemeChoice } from "@/lib/exomem/theme";
 
 import {
@@ -34,11 +39,17 @@ function linkLimit(expiresAt: Date, now: Date, until: string): string {
 }
 
 /**
- * Email 01: a sign-in code and link for the owner of an Exomem. The code comes first: a person in
- * an app's own browser window cannot open the link there, so they type the code in that window.
+ * How long a code from a start request works: the browser proof that the request set lasts
+ * `OWNER_SIGN_IN_TTL_MS`, and the code works only in the browser that holds it.
+ */
+const CODE_LIFE = emailDuration(new Date(0), new Date(OWNER_SIGN_IN_TTL_MS)) ?? "";
+
+/**
+ * Email 01: the sign-in code for the owner of an Exomem, and no link. A link opens in the mail
+ * app's own browser, away from the window (often an app's sign-in window) that asked, and a mail
+ * scanner can open it first; the code is typed in the window that asked.
  */
 export function renderExomemMagicLinkEmail(input: {
-  accessUrl: string;
   /** The six-digit code that signs in the window that asked for this email. */
   signInCode: string;
   expiresAt: Date;
@@ -51,30 +62,27 @@ export function renderExomemMagicLinkEmail(input: {
     // The reader's mail client decides the scheme, not the page that asked for the email.
     base: null,
     followReader: true,
-    // The code leads the subject, so a notification shows it and the clients' own code detection finds it.
-    subject: `${input.signInCode} is your Evermatter code`,
+    subject: signInCodeSubject(input.signInCode),
     preheader: left
-      ? `Sign in to Evermatter. The code and link work once, for ${left}.`
-      : "Sign in to Evermatter. The code and link work once.",
+      ? `Sign in to Evermatter. The code works once, for ${left}.`
+      : "Sign in to Evermatter. The code works once.",
     band: "arrive",
     headline: "Sign in to Evermatter",
     code: { label: "Your sign-in code", value: input.signInCode },
-    body: [
-      "Type it in the window where you started signing in, or open the link below. Never share this code.",
-    ],
-    action: { label: "Sign in to Evermatter", url: input.accessUrl },
-    smallPrint: `The code and the link work once, until ${linkLimit(input.expiresAt, now, emailClock(input.expiresAt, input.timeZone))}. The link opens in any browser and may ask you to confirm your email. If you didn’t ask for this, ignore it.`,
+    body: ["Type it in the window where you started signing in. Never share this code."],
+    smallPrint: `The code works once, until ${linkLimit(input.expiresAt, now, emailClock(input.expiresAt, input.timeZone))}. If you didn’t ask for this, ignore it.`,
   });
 }
 
 /**
- * Email 01w: a start link from "Start with your email". The board's inbox
- * shows a 15-minute link; a start link lasts 48 hours (owner decision 8), so
- * its end carries a date.
+ * Email 01w: the start email from "Start with your email". A request from a browser gets the
+ * code for that browser's window and no link. A start link that no browser asked for (a row
+ * without browser proof) cannot carry a code, so it keeps its link; it lasts 48 hours (owner
+ * decision 8), so its end carries a date.
  */
 export function renderExomemWelcomeEmail(input: {
   accessUrl: string;
-  /** The six-digit code that continues the window that asked for this email, when it has one. */
+  /** The six-digit code for the window that asked for this email, when a browser asked. */
   signInCode?: string | null;
   expiresAt: Date;
   now?: Date;
@@ -83,27 +91,22 @@ export function renderExomemWelcomeEmail(input: {
   themeChoice?: ExomemThemeChoice | null;
 }): RenderedExomemAccessEmail {
   const now = input.now ?? new Date();
-  const left = emailDuration(now, input.expiresAt);
-  const limit = linkLimit(input.expiresAt, now, emailDateTime(input.expiresAt, input.timeZone));
   const next = "Next: choose your plan, then add Evermatter to your assistant.";
   if (input.signInCode) {
     return renderExomemEmail({
       base: input.scheme ?? null,
       themeChoice: input.themeChoice,
-      subject: "Start your Evermatter",
-      preheader: left
-        ? `Your code and link work once, for ${left}.`
-        : "Your code and link work once.",
+      subject: signInCodeSubject(input.signInCode),
+      preheader: `Start your Evermatter. The code works once, for ${CODE_LIFE}.`,
       band: "arrive",
-      headline: `Your sign-in code is ${input.signInCode}`,
-      body: [
-        "Type it in the window where you asked to start, or tap the link below. Never share this code.",
-        next,
-      ],
-      action: { label: "Start Evermatter", url: input.accessUrl },
-      smallPrint: `The code and the link work once, until ${limit}. If you didn’t ask for it, ignore this email.`,
+      headline: "Start your Evermatter",
+      code: { label: "Your code", value: input.signInCode },
+      body: ["Type it in the window where you asked to start. Never share this code.", next],
+      smallPrint: `The code works once, for ${CODE_LIFE} after you asked. If you didn’t ask for it, ignore this email.`,
     });
   }
+  const left = emailDuration(now, input.expiresAt);
+  const limit = linkLimit(input.expiresAt, now, emailDateTime(input.expiresAt, input.timeZone));
   return renderExomemEmail({
     base: input.scheme ?? null,
     themeChoice: input.themeChoice,
@@ -222,10 +225,11 @@ export function renderExomemWaitlistStillWaitingEmail(
 
 /**
  * A person with no account asked to start while an invitation to their
- * address is open. The request gave the invitation a new link, which this
- * email carries; any link sent earlier no longer works, and the small print
- * says so. All three invitation subjects name Exomem, so that is what the
- * reader searches for.
+ * address is open. The request gave the invitation a new token, and any code
+ * or link sent earlier no longer works; the small print says so. A request
+ * from a browser gets the code for that window and no link, under the subject
+ * every code email shares. A row without browser proof cannot carry a code,
+ * so it keeps its link.
  */
 export function renderExomemInvitationWaitingEmail(input: {
   accessUrl: string;
@@ -241,16 +245,15 @@ export function renderExomemInvitationWaitingEmail(input: {
     return renderExomemEmail({
       base: input.scheme ?? null,
       themeChoice: input.themeChoice,
-      subject: "Your Evermatter invitation is waiting",
-      preheader: `Your invitation stays open until ${until}.`,
+      subject: signInCodeSubject(input.signInCode),
+      preheader: `Your Evermatter invitation stays open until ${until}.`,
       band: "arrive",
-      headline: `Your sign-in code is ${input.signInCode}`,
+      headline: "Your invitation is waiting",
+      code: { label: "Your code", value: input.signInCode },
       body: [
-        `Type it in the window where you asked to start, or open the invitation below. The invitation stays open until ${until}. Never share this code.`,
+        `Type it in the window where you asked to start. The invitation stays open until ${until}. Never share this code.`,
       ],
-      action: { label: "Open invitation", url: input.accessUrl },
-      smallPrint:
-        "This code and link replace any earlier ones we sent you. If you didn’t ask for this, ignore this email.",
+      smallPrint: `This code replaces any earlier one we sent you. It works once, for ${CODE_LIFE} after you asked. If you didn’t ask for this, ignore this email.`,
     });
   }
   return renderExomemEmail({

@@ -19,35 +19,15 @@ const NOW = new Date("2026-10-12T09:00:00.000Z");
 const DAY = 86_400_000;
 
 describe("Exomem emails", () => {
-  it("keeps a sign-in token in the URL fragment, out of server logs and referrers", () => {
-    const token = Buffer.alloc(32, 0x61).toString("base64url");
-    const accessUrl = `https://substratesystems.io/exomem/sign-in#${token}`;
+  it("gives the sign-in code with its leading zero and no sign-in link, in the text and the HTML", () => {
     const rendered = renderExomemMagicLinkEmail({
-      accessUrl,
-      signInCode: "482913",
-      expiresAt: new Date(NOW.getTime() + 15 * 60_000),
-      now: NOW,
-    });
-    assert.ok(rendered.htmlContent.includes(`href="${accessUrl}"`));
-    assert.ok(rendered.textContent.includes(accessUrl));
-    assert.equal(rendered.htmlContent.includes(`?token=${token}`), false);
-  });
-
-  it("shows the sign-in code first, unspaced so phones offer it as a one-time code, in the text and the HTML", () => {
-    const accessUrl = "https://substratesystems.io/exomem/sign-in#token";
-    const rendered = renderExomemMagicLinkEmail({
-      accessUrl,
       signInCode: "048913",
       expiresAt: new Date(NOW.getTime() + 15 * 60_000),
       now: NOW,
     });
     for (const part of [rendered.textContent, rendered.htmlContent]) {
       assert.ok(part.includes("048913"), "the code keeps its leading zero");
-      // The HTML header image also links to the address, so the action is its last occurrence.
-      assert.ok(
-        part.indexOf("048913") < part.lastIndexOf(accessUrl),
-        "the code comes before the link"
-      );
+      assert.equal(part.includes("/sign-in"), false, "no link to the sign-in page");
     }
     assert.ok(rendered.textContent.includes("Never share this code."));
   });
@@ -87,7 +67,6 @@ describe("Exomem emails", () => {
     // applies only where the client reads the block, and its images switch with the card.
     const { dark, light } = exomemTokens();
     const html = renderExomemMagicLinkEmail({
-      accessUrl: "https://substratesystems.io/exomem/sign-in#token",
       signInCode: "482913",
       expiresAt: new Date(NOW.getTime() + 15 * 60_000),
       now: NOW,
@@ -112,7 +91,6 @@ describe("Exomem emails", () => {
     // Mail clients find a one-time code only as plain digits next to the word "code";
     // a space, a split cell or an image between the digits hides it from them.
     const email = renderExomemMagicLinkEmail({
-      accessUrl: "https://substratesystems.io/exomem/sign-in#token",
       signInCode: "482913",
       expiresAt: new Date(NOW.getTime() + 15 * 60_000),
       now: NOW,

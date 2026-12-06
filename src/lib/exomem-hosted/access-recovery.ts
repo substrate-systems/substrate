@@ -38,7 +38,7 @@ const Receipt = z
     challengeDigest: z.string().regex(/^[a-f0-9]{64}$/),
   })
   .strict();
-// Recovery is a resend capability; its configured lifetime cannot exceed one day.
+// The receipt's configured lifetime cannot exceed one day.
 const MAX_RECOVERY_TTL_SECONDS = 24 * 60 * 60;
 export type AccessRecoveryReceipt = z.infer<typeof Receipt>;
 
@@ -62,7 +62,10 @@ export function readAccessRecoveryReceipt(
   }
 }
 
-/** The opaque receipt survives authentication expiry and authorizes only resend to the submitted address. */
+/**
+ * The opaque receipt names this browser for the start route's browser limit and holds the
+ * challenge of its newest email, which a limited request keeps. It authenticates nothing.
+ */
 export function mintAccessRecoveryReceipt(
   input: {
     email: string;
@@ -71,8 +74,6 @@ export function mintAccessRecoveryReceipt(
     themeChoice?: ExomemThemeChoice | null;
     challengeDigest: Buffer;
     prior: AccessRecoveryReceipt | null;
-    /** A resend passed no bot check, so it keeps the prior expiry: one check never buys resends forever. */
-    resend?: boolean;
   },
   now = new Date()
 ) {
@@ -91,10 +92,7 @@ export function mintAccessRecoveryReceipt(
     themeChoice: input.themeChoice,
     browserKey: input.prior?.browserKey ?? generateExternalToken(),
     challengeDigest: input.challengeDigest.toString("hex"),
-    expiresAt:
-      input.resend && input.prior
-        ? input.prior.expiresAt
-        : new Date(now.getTime() + ttl * 1000).toISOString(),
+    expiresAt: new Date(now.getTime() + ttl * 1000).toISOString(),
   };
   return {
     receipt,
@@ -118,26 +116,6 @@ function applyAccessRecoveryCookie(
     expires: new Date(material.receipt.expiresAt),
     maxAge: material.ttl,
   });
-}
-
-/** A link can name its failure only after its original browser receipt proves the binding. */
-export async function recoveryLinkState(
-  receipt: AccessRecoveryReceipt,
-  token: string
-): Promise<"expired" | "used" | null> {
-  const digest = tokenDigest(token);
-  if (!digest) return null;
-  const { rows } = await executeExomemSql`
-    SELECT CASE WHEN consumed_at IS NOT NULL THEN 'used'
-                WHEN expires_at <= now() OR revoked_at IS NOT NULL THEN 'expired'
-                ELSE NULL END AS state
-    FROM exomem_access_tokens
-    WHERE token_digest = ${digest}
-      AND browser_challenge_digest = ${Buffer.from(receipt.challengeDigest, "hex")}
-      AND purpose = 'magic_link'
-  `;
-  const state = rows[0]?.state;
-  return state === "expired" || state === "used" ? state : null;
 }
 
 /**
@@ -186,12 +164,11 @@ async function addressStartRetryAfterSeconds(email: string): Promise<number> {
 }
 
 /**
- * Start and recovery share one public answer. Its status, body keys and time
- * floor are the same for every address; only a limit changes what it says,
- * and every limit is taken before any branch that reads account state:
- * the network, browser and per-address limits. A refused request says which
- * limit refused it (`limitedBy`) and the wait, and sent nothing. `resend` is the recovery route's resend, which passed no bot
- * check of its own.
+ * The start route's public answer. Its status, body keys and time floor are the
+ * same for every address; only a limit changes what it says, and every limit is
+ * taken before any branch that reads account state: the network, browser and
+ * per-address limits. A refused request says which limit refused it
+ * (`limitedBy`) and the wait, and sent nothing.
  */
 export async function uniformAccessStartResponse(
   request: Request,
@@ -201,7 +178,6 @@ export async function uniformAccessStartResponse(
     emailScheme: ExomemEmailScheme | null;
     themeChoice?: ExomemThemeChoice | null;
     requestId: string;
-    resend: boolean;
   }
 ) {
   const prior = readAccessRecoveryReceipt(request);
@@ -213,7 +189,6 @@ export async function uniformAccessStartResponse(
     themeChoice: input.themeChoice,
     challengeDigest: challenge.challengeDigest,
     prior,
-    resend: input.resend,
   });
   const networkKey = clientAddressKey(request) ?? "unavailable";
   // A limited request must not invalidate the newest link that is already in
@@ -226,7 +201,6 @@ export async function uniformAccessStartResponse(
       themeChoice: earlier.themeChoice ?? null,
       challengeDigest: Buffer.from(earlier.challengeDigest, "hex"),
       prior: earlier,
-      resend: input.resend,
     });
     const existing = magicLinkChallengeFromRequest(request);
     const digest = existing ? tokenDigest(existing) : null;

@@ -29,7 +29,7 @@ export const EXOMEM_RATE_LIMITS = {
     limit: 60,
     windowSeconds: 60,
   },
-  // "Start with your email" (sign-in links, start links and waitlist places
+  // "Start with your email" (sign-in codes, start codes and waitlist places
   // alike). Both are taken before the request learns anything about the
   // address, so a limited request looks the same whoever it names.
   startEmail: {
@@ -196,17 +196,19 @@ export const EXOMEM_RATE_LIMITS = {
     limit: 300,
     windowSeconds: 60,
   },
-  // Wrong sign-in codes, counted per account across every emailed link. A failure takes one unit
-  // (read before the try, taken after a miss), so a right code never fills it. The link itself
-  // is never limited by it. Twenty a day leaves a person room for typos and a guesser about
-  // twenty tries in a million per day.
+  // Wrong sign-in codes, counted per account across every sign-in email. A failure takes one unit
+  // (read before the try, taken after a miss), so a right code never fills it. While it is spent,
+  // the account's codes are refused and the code is the only way in, so a stranger who requests
+  // four emails for the address and misses every try can hold off new sign-ins for up to a day;
+  // signed-in browsers and connected apps keep working. Twenty a day leaves a person room for
+  // typos and a guesser about twenty tries in a million per day.
   signInCodeFailureAccount: {
     scope: "exomem:sign-in-code-failure:account",
     limit: 20,
     windowSeconds: 24 * 60 * 60,
   },
   // Wrong codes from a new person's start or invitation email, counted per email address across
-  // every emailed link, because that person has no account yet to count them on. Read before the
+  // every such email, because that person has no account yet to count them on. Read before the
   // try and taken after a miss, as for the account above, so a right code never fills it. Twenty a
   // day leaves room for typos and a guesser about twenty tries in a million per day. At 10,000
   // tenants arriving once each, a row exists only for an email address that missed, so at most
