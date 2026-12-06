@@ -20,12 +20,12 @@ const GRANT_AUDIENCE = "exomem-artifact-broker";
  * name, so a call to a tool called "acquire" never earns it. A fetch may queue in the cell's
  * lane, so the window is 15 minutes, against 60 seconds for a file grant.
  */
-export const CLOUD_ACQUIRE_OPERATION = "acquire";
-export const CLOUD_ACQUIRE_MAX_BYTES = 200 * 1024 * 1024;
+const CLOUD_ACQUIRE_OPERATION = "acquire";
+const CLOUD_ACQUIRE_MAX_BYTES = 200 * 1024 * 1024;
 const CLOUD_ACQUIRE_WINDOW_SECONDS = 15 * 60;
-// The grant carries the raw url in a forwarded header (file grants carry hashes), so the bound
-// keeps that header well under the cell's 16 KiB header limit; it is not the download_url bound.
-const CLOUD_ACQUIRE_URL_MAX_CHARS = 2048;
+// One bound for every URL the gateway reads from a call: a file's download_url and the acquire
+// url. The acquire grant carries only the url's hash, so this bound is not a header-size limit.
+const URL_MAX_CHARS = 8192;
 const OPERATIONS: ReadonlySet<string> = new Set(CLOUD_ARTIFACT_TOOLS);
 
 /** Whether the gateway signs artifact grants for this cell. */
@@ -156,7 +156,7 @@ function descriptorDigest(file: unknown): string | null {
   // Unknown descriptor keys are discarded by that schema; authorize only consumed fields.
   const fileId = typeof file.file_id === "string" ? stripLikeCell(file.file_id) : null;
   if (!validString(fileId, 256) || !fileId) return null;
-  if (!validString(file.download_url, 8192) || !file.download_url) return null;
+  if (!validString(file.download_url, URL_MAX_CHARS) || !file.download_url) return null;
   if (file.mime_type != null && !validString(file.mime_type, 255)) return null;
   if (
     file.file_name != null &&
@@ -176,8 +176,9 @@ function signGrant(claims: Record<string, unknown>, key: KeyObject): string {
 
 /**
  * Whether the arguments are `save_source(title, url)` and nothing that stores bytes: `url`
- * present, `content` absent or blank (the cell's own "content is empty"), `files` absent and
- * `options` absent or empty. A null counts as absent, as it does once the cell reads it.
+ * present, `content` absent or blank (the cell's own "content is empty"), `files` absent or an
+ * empty list, and `options` absent or empty. A null counts as absent, as it does once the cell
+ * reads it.
  */
 function asksToFetchLink(args: Record<string, unknown>): boolean {
   const absent = (value: unknown) => value === undefined || value === null;
@@ -186,7 +187,8 @@ function asksToFetchLink(args: Record<string, unknown>): boolean {
     (typeof args.content === "string" && stripLikeCell(args.content) === "");
   const emptyOptions =
     absent(args.options) || (object(args.options) && Object.keys(args.options).length === 0);
-  return !absent(args.url) && blankContent && absent(args.files) && emptyOptions;
+  const noFiles = absent(args.files) || (Array.isArray(args.files) && args.files.length === 0);
+  return !absent(args.url) && blankContent && noFiles && emptyOptions;
 }
 
 /** OAuth cell identity, not MCP headers or caller-selected routing, owns this grant. */
@@ -202,9 +204,9 @@ export function cloudArtifactGrant(body: Uint8Array, cell: string, key: KeyObjec
   const args = call.params.arguments;
   if (typeof operation !== "string" || !OPERATIONS.has(operation) || !object(args)) return null;
   if (operation === "save_source" && asksToFetchLink(args)) {
-    // The broker takes this exact string and no other URL, so a value the broker cannot
-    // take whole is refused here rather than trimmed or rewritten.
-    if (!validString(args.url, CLOUD_ACQUIRE_URL_MAX_CHARS) || !args.url) return null;
+    // The grant binds the exact string, never a trimmed or rewritten one, so a value that is
+    // not a plain string within the bound signs nothing.
+    if (!validString(args.url, URL_MAX_CHARS) || !args.url) return null;
     const issued = Date.now();
     return signGrant(
       {
@@ -215,7 +217,7 @@ export function cloudArtifactGrant(body: Uint8Array, cell: string, key: KeyObjec
         jti: randomUUID(),
         issued_ms: issued,
         exp: Math.floor(issued / 1000) + CLOUD_ACQUIRE_WINDOW_SECONDS,
-        url: args.url,
+        url_sha256: createHash("sha256").update(args.url, "utf8").digest("hex"),
         max_bytes: CLOUD_ACQUIRE_MAX_BYTES,
       },
       key
