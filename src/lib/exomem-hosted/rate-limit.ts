@@ -1,6 +1,11 @@
 import { createHmac } from "node:crypto";
 import { isIP } from "node:net";
-import { rateLimitHasRoom, rateLimitResetSeconds, takeRateLimit as takeRateLimitQuery } from "./db";
+import {
+  giveBackRateLimit,
+  rateLimitHasRoom,
+  rateLimitResetSeconds,
+  takeRateLimit as takeRateLimitQuery,
+} from "./db";
 import { controlPlaneKeyFromEnv } from "./security";
 
 export type ExomemRateLimitRule = {
@@ -218,8 +223,9 @@ export const EXOMEM_RATE_LIMITS = {
     windowSeconds: 24 * 60 * 60,
   },
   // Wrong sign-in codes for one account from every browser that is not known to it, across every
-  // sign-in email: the bound on guessing. A failure takes one unit (read before the try, taken
-  // after a miss), so a right code never fills it. Twenty a day is 7,300 tries a year against
+  // sign-in email: the bound on guessing. Each try takes one unit in one conditional statement
+  // before its code is compared, and a right code gives it back, so parallel tries across every
+  // live code never pass it and a right code never fills it. Twenty a day is 7,300 tries a year against
   // codes of a million values: about 0.7 % a year for a stranger who spends it every day. A
   // stranger who spends it locks out only browsers without a valid device cookie for it; the
   // operator clears it with the sign-in unlock (runbook, "Unlock sign-in codes").
@@ -239,7 +245,7 @@ export const EXOMEM_RATE_LIMITS = {
   },
   // Wrong codes from one network address (IPv6 by its /64) from unknown browsers, for an owner's
   // and a new person's code alike, so a guesser cannot spread tries over many email addresses
-  // from one place. Read before the try and taken after a miss, so a right code takes nothing and
+  // from one place. Taken before the try and given back on a right code, so a right code takes nothing and
   // a shared egress that signs people in draws no row. Fifty an hour lets about ten people behind
   // one office network address each miss five times. A row exists only for a network address
   // that missed, so 10,000 tenants arriving once each cost at most 10,000 rows.
@@ -299,6 +305,15 @@ export async function takeExomemRateLimit(
     limit: rule.limit,
     windowSeconds: rule.windowSeconds,
   });
+}
+
+// For a limit that counts only failures, when parallel attempts must not pass it: take a unit
+// before the attempt, and give it back when the attempt succeeds or is never made.
+export async function giveBackExomemRateLimit(
+  rule: ExomemRateLimitRule,
+  value: string
+): Promise<void> {
+  await giveBackRateLimit({ scope: rule.scope, keyDigest: hashRateLimitKey(rule, value) });
 }
 
 // For a limit that counts only failures: read this before the attempt, and

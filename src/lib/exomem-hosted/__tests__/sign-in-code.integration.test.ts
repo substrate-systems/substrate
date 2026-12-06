@@ -101,13 +101,19 @@ describe("sign-in code against real PostgreSQL", { skip: !DATABASE_URL }, () => 
   });
 
   /** An emailed code as the sender leaves it: queued, then marked sent. Returns the token and its code. */
-  async function sendLink(options: { digestByte: number; challenge: string; device?: Buffer }) {
+  async function sendLink(options: {
+    digestByte: number;
+    challenge: string;
+    browser?: Buffer;
+    device?: Buffer;
+  }) {
     const linkDigest = Buffer.alloc(32, options.digestByte);
     const challengeDigest = tokenDigest(options.challenge)!;
     const created = await createMagicAccessToken({
       emailNormalized: EMAIL,
       tokenDigest: linkDigest,
       browserChallengeDigest: challengeDigest,
+      startBrowserDigest: options.browser ?? null,
       signInDeviceDigest: options.device ?? null,
       expiresAt: new Date(Date.now() + 15 * 60_000),
       deliverySecretCiphertext: {
@@ -231,6 +237,37 @@ describe("sign-in code against real PostgreSQL", { skip: !DATABASE_URL }, () => 
       stage: "no_live_link",
     });
     assert.ok(await redeemLink(link), "the capped tries leave the token unspent");
+  });
+
+  // Catches a budget read in one statement and taken in another: a stranger with several live
+  // codes and one parallel burst would compare far more wrong codes than the account allows.
+  it("never compares more wrong codes than the account's budget, across ten live codes tried at once", async () => {
+    const challenges = Array.from({ length: 10 }, () => generateExternalToken());
+    const links: Awaited<ReturnType<typeof sendLink>>[] = [];
+    for (const [index, challenge] of challenges.entries()) {
+      links.push(await sendLink({ digestByte: 0x50 + index, challenge }));
+    }
+    const tries = challenges.flatMap((challenge, index) =>
+      wrongCodes(links[index]!.code, SIGN_IN_CODE_MAX_ATTEMPTS).map((code) => ({
+        code,
+        browserChallenge: challenge,
+      }))
+    );
+    const outcomes = await Promise.all(tries.map((attempt) => redeem(attempt)));
+    const limit = EXOMEM_RATE_LIMITS.signInCodeFailureAccount.limit;
+    assert.equal(
+      outcomes.filter((outcome) => !outcome.ok && outcome.stage === "mismatch").length,
+      limit
+    );
+    assert.equal(
+      outcomes.filter((outcome) => !outcome.ok && outcome.stage === "budget").length,
+      tries.length - limit
+    );
+    // A right code from any of them is refused now, and gives back nothing it did not take.
+    assert.deepEqual(await redeem({ code: links[9]!.code, browserChallenge: challenges[9]! }), {
+      ok: false,
+      stage: "budget",
+    });
   });
 
   it("refuses the right code once the account's failure budget is spent, and leaves the token unspent", async () => {
@@ -409,15 +446,18 @@ describe("sign-in code against real PostgreSQL", { skip: !DATABASE_URL }, () => 
     });
   });
 
-  it("replaces only the earlier code of the same browser when a code is sent", async () => {
-    const challenge = generateExternalToken();
-    const earlier = await sendLink({ digestByte: 0x16, challenge });
-    const later = await sendLink({ digestByte: 0x17, challenge });
-    assert.deepEqual(await redeem({ code: earlier.code, browserChallenge: challenge }), {
+  // Catches a same-browser test keyed on the challenge, which every request mints anew.
+  it("replaces the earlier code of the same browser when it asks again with a new challenge", async () => {
+    const browser = Buffer.alloc(32, 0xb1);
+    const earlierChallenge = generateExternalToken();
+    const earlier = await sendLink({ digestByte: 0x16, challenge: earlierChallenge, browser });
+    const laterChallenge = generateExternalToken();
+    const later = await sendLink({ digestByte: 0x17, challenge: laterChallenge, browser });
+    assert.deepEqual(await redeem({ code: earlier.code, browserChallenge: earlierChallenge }), {
       ok: false,
-      stage: "mismatch",
+      stage: "no_live_link",
     });
-    assert.equal((await redeem({ code: later.code, browserChallenge: challenge })).ok, true);
+    assert.equal((await redeem({ code: later.code, browserChallenge: laterChallenge })).ok, true);
   });
 
   // Catches the start path's lockout: a stranger's request for the address used to void the

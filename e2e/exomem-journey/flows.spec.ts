@@ -17,6 +17,7 @@ import {
   handbackCopy,
   inviteCopy,
   joinedCopy,
+  limitedCopy,
   otherAppCopy,
   sentCopy,
   startCopy,
@@ -98,6 +99,26 @@ test("a returning owner signs in with the emailed code after one wrong try", asy
   await expect(page.getByLabel(codeCopy.label)).toHaveAccessibleDescription(codeCopy.wrong);
   await expect(page.getByLabel(codeCopy.label)).toHaveValue("");
   await expect(page.getByLabel(codeCopy.label)).toBeFocused();
+
+  await typeCode(page, code);
+  await expect(page).toHaveURL(/\/exomem\/home$/);
+});
+
+// Catches a limited request that set a new challenge cookie: the browser never sends the challenge
+// to the start route, so the answer that sent nothing killed the code in the latest email. Also
+// catches a code step that a reload does not open again.
+test("the emailed code still signs in after a reload and a request that the limit refused", async ({
+  page,
+}) => {
+  const owner = await seedOwner("ready");
+
+  await startWithEmail(page, owner.email);
+  const code = await signInCodeFor(owner.email);
+  await page.reload();
+  await expect(page.getByLabel(codeCopy.label)).toBeVisible();
+  await page.getByRole("button", { name: sentCopy.change, exact: true }).click();
+  await page.getByRole("button", { name: startCopy.web.primary }).click();
+  await expect(page.getByRole("heading", { name: limitedCopy.title.browser })).toBeVisible();
 
   await typeCode(page, code);
   await expect(page).toHaveURL(/\/exomem\/home$/);

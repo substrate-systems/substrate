@@ -11,7 +11,6 @@ import {
   cookieValue,
   EXOMEM_ACCESS_RECOVERY_COOKIE,
   applyMagicLinkChallengeCookie,
-  magicLinkChallengeFromRequest,
   mintMagicLinkChallenge,
 } from "./sessions";
 import { canonicalNetworkAddress, clientAddressKey } from "./rate-limit";
@@ -181,7 +180,7 @@ export async function uniformAccessStartResponse(
   }
 ) {
   const prior = readAccessRecoveryReceipt(request);
-  let challenge = mintMagicLinkChallenge();
+  const challenge = mintMagicLinkChallenge();
   let recovery = mintAccessRecoveryReceipt({
     email: input.email,
     timeZone: input.timeZone,
@@ -192,9 +191,9 @@ export async function uniformAccessStartResponse(
   });
   const address = clientAddressKey(request);
   const networkKey = address ? canonicalNetworkAddress(address) : "unavailable";
-  // A limited request must not invalidate the newest link that is already in
-  // the browser's email: it keeps the earlier challenge and receipt.
-  const keepPriorLink = (earlier: AccessRecoveryReceipt) => {
+  // A limited request must not invalidate the code that is already in the browser's email: it
+  // keeps the earlier receipt, and the response sets no challenge cookie (below).
+  const keepPriorReceipt = (earlier: AccessRecoveryReceipt) => {
     recovery = mintAccessRecoveryReceipt({
       email: earlier.email,
       timeZone: earlier.timeZone,
@@ -203,10 +202,6 @@ export async function uniformAccessStartResponse(
       challengeDigest: Buffer.from(earlier.challengeDigest, "hex"),
       prior: earlier,
     });
-    const existing = magicLinkChallengeFromRequest(request);
-    const digest = existing ? tokenDigest(existing) : null;
-    if (existing && digest?.toString("hex") === earlier.challengeDigest)
-      challenge = { ...challenge, challengeToken: existing, challengeDigest: digest };
   };
   const requestedEmail = recovery.receipt.email;
   const started = await requestStart({
@@ -223,7 +218,7 @@ export async function uniformAccessStartResponse(
   if (started.deliveryId) scheduleMagicLinkDelivery(started.deliveryId, input.requestId);
   const limitedBy = started.limitedBy ?? null;
   // Only now is the refusing limit known; no email carries this request's challenge.
-  if (limitedBy && prior) keepPriorLink(prior);
+  if (limitedBy && prior) keepPriorReceipt(prior);
   const commonRetryAfterSeconds = await accessStartRetryAfterSeconds(
     recovery.receipt.browserKey,
     networkKey
@@ -248,7 +243,10 @@ export async function uniformAccessStartResponse(
     },
     { status: 202, headers: { "cache-control": "no-store" } }
   );
-  applyMagicLinkChallengeCookie(response, challenge);
+  // The challenge cookie's path is the code route's, so this route never receives it: a limited
+  // request, which sent no email, leaves the browser's cookie, and the code it answers, alone.
+  // The body already names the limit, so the missing cookie tells nothing more.
+  if (!limitedBy) applyMagicLinkChallengeCookie(response, challenge);
   applyAccessRecoveryCookie(response, recovery);
   return response;
 }

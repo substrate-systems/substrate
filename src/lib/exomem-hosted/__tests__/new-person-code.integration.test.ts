@@ -116,12 +116,13 @@ describe("a new person's code against real PostgreSQL", { skip: !DATABASE_URL },
   const browser = () => generateExternalToken();
 
   /** A person asks to start from a browser, as the start route does after its answer. */
-  function askToStart(email: string, challenge: string) {
+  function askToStart(email: string, challenge: string, browserKey?: Buffer) {
     return startSelfServeAtomic({
       emailNormalized: email,
       timeZone: null,
       mode: "open",
       browserChallengeDigest: tokenDigest(challenge)!,
+      startBrowserDigest: browserKey ?? null,
     });
   }
 
@@ -390,7 +391,8 @@ describe("a new person's code against real PostgreSQL", { skip: !DATABASE_URL },
     );
   });
 
-  it("moves the code to the browser of a repeat request, and to its deadline, without giving back spent tries", async () => {
+  // Catches a stranger's repeat request taking the invitee's code from the invitee's own browser.
+  it("lets a repeat request's browser use the code too, to its deadline, keeps it in the first browser, and shares the tries", async () => {
     const email = newAddress();
     const first = browser();
     const second = browser();
@@ -409,11 +411,9 @@ describe("a new person's code against real PostgreSQL", { skip: !DATABASE_URL },
     await askToStart(email, second);
 
     assert.equal((await sentTo(email)).length, 0, "a repeat inside the window sends no new email");
-    assert.deepEqual(await redeem({ code: mail.code, browserChallenge: first }), {
-      ok: false,
-      stage: "no_live_link",
-    });
-    assert.equal(await codeAttempts(email), 2, "the tries already spent stay spent");
+    const [miss] = wrongCodes(mail.code, 1);
+    await redeem({ code: miss!, browserChallenge: second });
+    assert.equal(await codeAttempts(email), 3, "the second browser's try counts on the same code");
     // The page of the repeat request counts 15 minutes from its answer; the code now ends then too.
     const { rows } = await pool.query<{ left: number }>(
       `SELECT extract(epoch FROM code.expires_at - now())::int AS left
@@ -422,7 +422,7 @@ describe("a new person's code against real PostgreSQL", { skip: !DATABASE_URL },
       [email]
     );
     assert.ok(rows[0]!.left > 14 * 60, "the code ends with the new browser's challenge");
-    assert.ok((await redeem({ code: mail.code, browserChallenge: second })).ok);
+    assert.ok((await redeem({ code: mail.code, browserChallenge: first })).ok);
   });
 
   it("gives a later request a new code with all its tries, and leaves the invitation's token alone", async () => {
@@ -450,6 +450,33 @@ describe("a new person's code against real PostgreSQL", { skip: !DATABASE_URL },
       stage: "no_live_link",
     });
     assert.ok((await redeem({ code: later.code, browserChallenge: second })).ok);
+  });
+
+  // Catches a replaced-email check keyed on the challenge, which each request mints anew: the
+  // same browser asking again got two emails, the first with a code it can no longer use.
+  it("sends only the newest code's start email when the same browser asks again before the first went out", async () => {
+    const email = newAddress();
+    const browserKey = randomBytes(32);
+    await askToStart(email, browser(), browserKey);
+    // The reply window has passed, and the first email is still queued.
+    await pool.query(
+      "UPDATE exomem_email_outbox SET dedupe_key = dedupe_key || ':window-passed' WHERE recipient = $1",
+      [email]
+    );
+    const second = browser();
+    await askToStart(email, second, browserKey);
+
+    const sent = await sentTo(email);
+    assert.equal(sent.length, 1);
+    const { rows } = await pool.query<{ last_error_code: string | null }>(
+      "SELECT last_error_code FROM exomem_email_outbox WHERE recipient = $1 AND state <> 'sent'",
+      [email]
+    );
+    assert.deepEqual(
+      rows.map((row) => row.last_error_code),
+      ["EMAIL_CODE_REPLACED"]
+    );
+    assert.ok((await redeem({ code: readCode(sent[0]!.text), browserChallenge: second })).ok);
   });
 
   describe("inside an app's request", () => {

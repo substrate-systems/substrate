@@ -62,22 +62,44 @@ export function mintSignInDeviceCookie(
  * missing, malformed, forged, expired or other account's cookie all answer null, the same as no
  * cookie, so the cookie changes no answer the code route gives.
  */
+/** The cookie's parts when it has the cookie's shape and is in date, before any account check. */
+function readSignInDeviceCookie(
+  cookie: string | null,
+  now: Date = new Date()
+): { issuedAt: number; nonce: string; tag: string } | null {
+  const match = cookie ? COOKIE_SHAPE.exec(cookie) : null;
+  if (!match) return null;
+  const issuedAt = Number(match[1]);
+  const seconds = Math.floor(now.getTime() / 1000);
+  if (issuedAt > seconds + CLOCK_SKEW_SECONDS || seconds - issuedAt >= SIGN_IN_DEVICE_TTL_SECONDS) {
+    return null;
+  }
+  return { issuedAt, nonce: match[2]!, tag: match[3]! };
+}
+
+/**
+ * Whether a cookie could be valid for some account: its shape and dates. The start route checks
+ * this before it looks up the typed address's account, so junk cookies cost no database read.
+ */
+export function signInDeviceCookieWellFormed(cookie: string | null): boolean {
+  return readSignInDeviceCookie(cookie) !== null;
+}
+
 export function knownSignInDevice(
   cookie: string | null,
   tenantId: string,
   input: { now?: Date; key?: Buffer } = {}
 ): string | null {
-  const match = cookie ? COOKIE_SHAPE.exec(cookie) : null;
-  if (!match) return null;
-  const issuedAt = Number(match[1]);
-  const nonce = match[2]!;
-  const now = Math.floor((input.now ?? new Date()).getTime() / 1000);
-  if (issuedAt > now + CLOCK_SKEW_SECONDS || now - issuedAt >= SIGN_IN_DEVICE_TTL_SECONDS) {
-    return null;
-  }
-  const expected = mac(tenantId, issuedAt, nonce, input.key ?? controlPlaneKeyFromEnv());
-  if (!constantTimeSecretEqual(expected, match[3]!)) return null;
-  return `${tenantId} ${nonce}`;
+  const parts = readSignInDeviceCookie(cookie, input.now);
+  if (!parts) return null;
+  const expected = mac(
+    tenantId,
+    parts.issuedAt,
+    parts.nonce,
+    input.key ?? controlPlaneKeyFromEnv()
+  );
+  if (!constantTimeSecretEqual(expected, parts.tag)) return null;
+  return `${tenantId} ${parts.nonce}`;
 }
 
 export function signInDeviceCookieFromRequest(request: Request): string | null {

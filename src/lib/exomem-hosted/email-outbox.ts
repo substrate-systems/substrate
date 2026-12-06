@@ -325,7 +325,9 @@ async function liveInviteCode(
              AS in_time,
            EXISTS (
              SELECT 1 FROM exomem_invite_codes AS newer
-             WHERE newer.browser_challenge_digest = code.browser_challenge_digest
+             JOIN exomem_invites AS newer_invite ON newer_invite.id = newer.invite_id
+             WHERE newer.start_browser_digest = code.start_browser_digest
+               AND newer_invite.email_normalized = invite.email_normalized
                AND newer.created_at > code.created_at
            ) AS replaced
     FROM exomem_invite_codes AS code

@@ -24,7 +24,7 @@ import { exomemErrors } from "./errors";
 import { buildOperationalEvent, emitOperationalEvent } from "./observability";
 import {
   EXOMEM_RATE_LIMITS,
-  exomemRateLimitHasRoom,
+  giveBackExomemRateLimit,
   normalizedEmailRateLimitKey,
   takeExomemRateLimit,
 } from "./rate-limit";
@@ -35,7 +35,7 @@ import {
   type StartResult,
 } from "./self-serve-admission";
 import { mintSessionMaterial, type SessionMaterial } from "./sessions";
-import { knownSignInDevice } from "./sign-in-device";
+import { knownSignInDevice, signInDeviceCookieWellFormed } from "./sign-in-device";
 import {
   constantTimeSecretEqual,
   digestSecret,
@@ -68,6 +68,7 @@ export type AccessDependencies = {
     emailScheme: ExomemEmailScheme | null;
     themeChoice?: ExomemThemeChoice | null;
     browserChallengeDigest: Buffer;
+    startBrowserDigest?: Buffer | null;
     mode: "waitlist" | "open";
   }) => Promise<StartResult>;
   /** Sends the outbox rows the request queued, once their transaction has committed. */
@@ -193,6 +194,7 @@ async function queueOwnerSignInLink(
   deps: AccessDependencies,
   emailNormalized: string,
   browserChallengeDigest: Buffer,
+  startBrowserDigest: Buffer | null,
   signInDevice: string | null,
   timeZone: string | null,
   emailScheme: ExomemEmailScheme | null,
@@ -219,6 +221,7 @@ async function queueOwnerSignInLink(
     emailNormalized,
     tokenDigest: digest,
     browserChallengeDigest,
+    startBrowserDigest,
     signInDeviceDigest: signInDevice === null ? null : digestSecret(signInDevice),
     expiresAt,
     deliverySecretCiphertext,
@@ -309,12 +312,16 @@ export async function requestStart(
     } catch {
       return { accepted: true };
     }
+    // Names the browser across its requests, as each request mints a new challenge: a new code
+    // replaces only the earlier codes, and queued emails, of the same browser.
+    const startBrowserDigest = input.browserKey ? digestSecret(input.browserKey) : null;
 
     try {
       const deliveryId = await queueOwnerSignInLink(
         deps,
         emailNormalized,
         input.browserChallengeDigest,
+        startBrowserDigest,
         signInDevice,
         input.timeZone,
         input.emailScheme,
@@ -332,6 +339,7 @@ export async function requestStart(
             emailScheme: input.emailScheme,
             themeChoice: input.themeChoice,
             browserChallengeDigest: input.browserChallengeDigest,
+            startBrowserDigest,
             mode,
           });
           // The row is committed: send it now rather than at the next job run.
@@ -360,7 +368,7 @@ async function knownStartDevice(
   email: string,
   deviceCookie: string | null
 ): Promise<string | null> {
-  if (!deviceCookie) return null;
+  if (!signInDeviceCookieWellFormed(deviceCookie)) return null;
   let emailNormalized: string;
   try {
     emailNormalized = normalizeAccessEmail(email);
@@ -376,11 +384,11 @@ export type SignInCodeDependencies = Pick<
   AccessDependencies,
   "now" | "randomBytes" | "redeemMagicAccessTokenAtomic" | "takeRateLimit"
 > & {
-  /** Whether a failures-only limit would admit one more, without taking a unit. */
-  rateLimitHasRoom: (
+  /** Gives back a failures-only unit that a right code, or a try that compared nothing, took. */
+  giveBackRateLimit: (
     rule: (typeof EXOMEM_RATE_LIMITS)[keyof typeof EXOMEM_RATE_LIMITS],
     value: string
-  ) => Promise<boolean>;
+  ) => Promise<void>;
   findSignInCodeAccount: typeof findSignInCodeAccount;
   countSignInCodeAttempt: typeof countSignInCodeAttempt;
   findInviteCodeEmail: typeof findInviteCodeEmail;
@@ -408,12 +416,15 @@ export type SignInCodeOutcome =
  * to redeem. Only the browser that holds the challenge of the request that sent the email can use
  * the code.
  *
- * The failure budgets are read first. A browser that signed in to the owner's account before
- * (`sign-in-device.ts`) reads only its own budget while it has room. Every other browser, and a
- * new person's, reads the account's or the email address's budget and the caller's network
+ * Each try takes one unit from its failure budgets before anything else, each in one conditional
+ * statement, so parallel tries across every live code of the account never compare more wrong
+ * codes than the budgets allow. A browser with a valid device cookie for the owner's account
+ * (`sign-in-device.ts`) takes from its own budget while it has room. Every other browser, and a
+ * new person's, takes from the account's or the email address's budget and the caller's network
  * address's. Then the try is counted against the token in one statement, and only then is the code
- * compared. A miss takes one unit from each budget read. While a budget is spent, every code it
- * covers is refused, and a new email does not reset it. `code` is already normalised to six
+ * compared. A miss keeps the units; a right code, or a try that compares nothing, gives them back.
+ * While a budget is spent, every code it covers is refused, and a new email does not reset it.
+ * `code` is already normalised to six
  */
 export async function redeemSignInCode(
   input: {
@@ -432,7 +443,7 @@ export async function redeemSignInCode(
 ): Promise<SignInCodeOutcome> {
   const deps: SignInCodeDependencies = {
     ...defaults(),
-    rateLimitHasRoom: exomemRateLimitHasRoom,
+    giveBackRateLimit: giveBackExomemRateLimit,
     findSignInCodeAccount,
     countSignInCodeAttempt,
     findInviteCodeEmail,
@@ -453,21 +464,28 @@ export async function redeemSignInCode(
   const deviceBudget: [CodeFailureRule, string] | null = device
     ? [EXOMEM_RATE_LIMITS.signInCodeFailureDevice, device]
     : null;
-  const known = deviceBudget !== null && (await deps.rateLimitHasRoom(...deviceBudget));
-  const budgets: [CodeFailureRule, string][] = known
-    ? [deviceBudget]
-    : [
-        account
-          ? [EXOMEM_RATE_LIMITS.signInCodeFailureAccount, account.tenantId]
-          : [
-              EXOMEM_RATE_LIMITS.signInCodeFailureEmail,
-              normalizedEmailRateLimitKey(person!.emailNormalized),
-            ],
-        [EXOMEM_RATE_LIMITS.signInCodeFailureNetwork, input.network],
-      ];
-  if (!known) {
-    for (const [rule, key] of budgets) {
-      if (!(await deps.rateLimitHasRoom(rule, key))) return { ok: false, stage: "budget" };
+  let taken: [CodeFailureRule, string][] = [];
+  const giveBack = async () => {
+    for (const [rule, key] of taken) await deps.giveBackRateLimit(rule, key);
+  };
+  if (deviceBudget && (await deps.takeRateLimit(...deviceBudget))) {
+    taken = [deviceBudget];
+  } else {
+    const budgets: [CodeFailureRule, string][] = [
+      account
+        ? [EXOMEM_RATE_LIMITS.signInCodeFailureAccount, account.tenantId]
+        : [
+            EXOMEM_RATE_LIMITS.signInCodeFailureEmail,
+            normalizedEmailRateLimitKey(person!.emailNormalized),
+          ],
+      [EXOMEM_RATE_LIMITS.signInCodeFailureNetwork, input.network],
+    ];
+    for (const budget of budgets) {
+      if (!(await deps.takeRateLimit(...budget))) {
+        await giveBack();
+        return { ok: false, stage: "budget" };
+      }
+      taken.push(budget);
     }
   }
 
@@ -491,16 +509,20 @@ export async function redeemSignInCode(
       purpose: inviteCodePurpose(invite.selfServe),
     };
   }
-  if (!counted) return { ok: false, stage: "no_live_link" };
+  if (!counted) {
+    await giveBack();
+    return { ok: false, stage: "no_live_link" };
+  }
   if (
     !constantTimeSecretEqual(
       signInCodeForTokenDigest(counted.tokenDigest, counted.purpose),
       input.code
     )
   ) {
-    for (const [rule, key] of budgets) await deps.takeRateLimit(rule, key);
     return { ok: false, stage: "mismatch" };
   }
+  // A right code costs nothing: its units go back before the redeem.
+  await giveBack();
   if (!account) return { ok: true, kind: "invite", inviteDigest: counted.inviteDigest! };
 
   const session = mintSessionMaterial({ now: deps.now(), randomBytes: deps.randomBytes });

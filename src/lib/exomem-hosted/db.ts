@@ -420,6 +420,8 @@ export type CreateMagicAccessTokenInput = {
   emailNormalized: string;
   tokenDigest: Buffer;
   browserChallengeDigest: Buffer;
+  /** The SHA-256 of the start receipt's browser key, which outlives each challenge, or null. */
+  startBrowserDigest?: Buffer | null;
   /** The SHA-256 of a known browser's device budget key (`sign-in-device.ts`), or null. */
   signInDeviceDigest?: Buffer | null;
   expiresAt: Date;
@@ -460,8 +462,8 @@ export async function createMagicAccessToken(
       FROM exomem_tenants AS tenant
       JOIN owner ON owner.tenant_id = tenant.id AND owner.user_id = tenant.owner_user_id
     ), prior_tokens AS (
-      -- A new code replaces the earlier codes of the same browser only: the same challenge, or the
-      -- same known browser. Every try is compared with one code and the failure budgets bound the
+      -- A new code replaces the earlier codes of the same browser only: the same browser key, or
+      -- the same known browser. Every try is compared with one code and the failure budgets bound the
       -- tries, so voiding other browsers' codes would protect nothing and let a stranger's request
       -- void the owner's code.
       UPDATE exomem_access_tokens AS prior
@@ -474,8 +476,10 @@ export async function createMagicAccessToken(
         AND prior.purpose = 'magic_link'
         AND prior.consumed_at IS NULL
         AND prior.revoked_at IS NULL
+        -- An expired code needs nothing; without this the read grows with every unused code.
+        AND prior.expires_at > now()
         AND (
-          prior.browser_challenge_digest = ${input.browserChallengeDigest}
+          prior.start_browser_digest = ${input.startBrowserDigest ?? null}::bytea
           OR prior.sign_in_device_digest = ${input.signInDeviceDigest ?? null}::bytea
         )
       RETURNING prior.id
@@ -492,12 +496,13 @@ export async function createMagicAccessToken(
       RETURNING outbox.id
     ), token AS (
       INSERT INTO exomem_access_tokens (
-        purpose, token_digest, browser_challenge_digest, sign_in_device_digest,
-        magic_link_generation, user_id, tenant_id, expires_at
+        purpose, token_digest, browser_challenge_digest, start_browser_digest,
+        sign_in_device_digest, magic_link_generation, user_id, tenant_id, expires_at
       )
       SELECT 'magic_link',
              ${input.tokenDigest},
              ${input.browserChallengeDigest},
+             ${input.startBrowserDigest ?? null}::bytea,
              ${input.signInDeviceDigest ?? null}::bytea,
              generation.magic_link_generation,
              generation.user_id,
@@ -832,7 +837,11 @@ export async function findOwnerTenantId(emailNormalized: string): Promise<string
     SELECT tenant.id::text AS tenant_id
     FROM exomem_tenants AS tenant
     JOIN exomem_users AS owner ON owner.id = tenant.owner_user_id
-    WHERE owner.email = ${emailNormalized} AND owner.deleted_at IS NULL AND tenant.deleted_at IS NULL
+    WHERE owner.email = ${emailNormalized}
+      AND owner.deleted_at IS NULL
+      AND tenant.deleted_at IS NULL
+      -- The same live states as createMagicAccessToken, which issues the codes.
+      AND tenant.status IN ('provisioning', 'active', 'suspended')
   `;
   return (rows[0] as { tenant_id: string } | undefined)?.tenant_id ?? null;
 }
@@ -916,15 +925,16 @@ export async function findInviteCodeEmail(
   const { rows } = await sql`
     /* exomem:find-invite-code-email */
     SELECT invite.email_normalized::text AS email_normalized
-    FROM exomem_invite_codes AS code
+    FROM exomem_invite_code_browsers AS bound
+    JOIN exomem_invite_codes AS code ON code.id = bound.code_id
     JOIN exomem_invites AS invite ON invite.id = code.invite_id
-    WHERE code.browser_challenge_digest = ${browserChallengeDigest}
+    WHERE bound.browser_challenge_digest = ${browserChallengeDigest}
       AND code.sent_at IS NOT NULL
       AND code.expires_at > now()
       AND invite.consumed_at IS NULL
       AND invite.revoked_at IS NULL
       AND invite.expires_at > now()
-    ORDER BY code.created_at DESC
+    ORDER BY bound.created_at DESC
     LIMIT 1
   `;
   const row = rows[0] as { email_normalized: string } | undefined;
@@ -950,8 +960,8 @@ export async function countInviteCodeAttempt(input: {
     SET code_attempts = code.code_attempts + 1
     FROM exomem_invites AS invite
     WHERE code.id = (
-        SELECT newest.id
-        FROM exomem_invite_codes AS newest
+        SELECT newest.code_id
+        FROM exomem_invite_code_browsers AS newest
         WHERE newest.browser_challenge_digest = ${input.browserChallengeDigest}
         ORDER BY newest.created_at DESC
         LIMIT 1
@@ -1619,6 +1629,31 @@ export async function rateLimitHasRoom(input: {
     ) AS has_room
   `;
   return Boolean((rows[0] as { has_room?: boolean } | undefined)?.has_room);
+}
+
+/**
+ * Gives back one unit that `takeRateLimit` took, for a limit that counts only failures: the unit
+ * is taken before the attempt, so parallel attempts cannot pass the limit, and given back when the
+ * attempt succeeds or was never made. A bucket at one unit is deleted, as a count is never 0. A
+ * window that ended between the take and the give-back loses a unit of the new window instead,
+ * which only ever gives one more attempt in that window.
+ */
+export async function giveBackRateLimit(input: {
+  scope: string;
+  keyDigest: string;
+}): Promise<void> {
+  await sql`
+    /* exomem:rate-limit-give-back */
+    WITH lowered AS (
+      UPDATE exomem_rate_limit_buckets
+      SET admitted_count = admitted_count - 1, updated_at = now()
+      WHERE scope = ${input.scope} AND key_digest = ${input.keyDigest} AND admitted_count > 1
+      RETURNING 1
+    )
+    DELETE FROM exomem_rate_limit_buckets
+    WHERE scope = ${input.scope} AND key_digest = ${input.keyDigest} AND admitted_count = 1
+      AND NOT EXISTS (SELECT 1 FROM lowered)
+  `;
 }
 
 // Seconds until a bucket's window ends and it admits again, at least 1 and at most the window. A

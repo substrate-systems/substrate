@@ -148,21 +148,30 @@ function mintStartLink(randomBytes?: RandomBytesSource): StartLinkMaterial {
 async function issueInviteCode(
   tx: ExomemSql,
   inviteId: string,
-  browserChallengeDigest: Buffer,
+  browser: { challengeDigest: Buffer; startBrowserDigest: Buffer | null },
   randomBytes?: RandomBytesSource
 ): Promise<{ codeId: string; expiresAt: Date }> {
   const digest = tokenDigest(generateExternalToken(randomBytes));
   if (!digest) throw new Error("invite code token has no digest");
   const { rows } = await tx`
     /* exomem:issue-invite-code */
-    INSERT INTO exomem_invite_codes (invite_id, token_digest, browser_challenge_digest, expires_at)
-    VALUES (
-      ${inviteId}::uuid,
-      ${digest},
-      ${browserChallengeDigest},
-      now() + ${OWNER_SIGN_IN_TTL_MS / 1000} * interval '1 second'
+    WITH code AS (
+      INSERT INTO exomem_invite_codes (
+        invite_id, token_digest, browser_challenge_digest, start_browser_digest, expires_at
+      )
+      VALUES (
+        ${inviteId}::uuid,
+        ${digest},
+        ${browser.challengeDigest},
+        ${browser.startBrowserDigest}::bytea,
+        now() + ${OWNER_SIGN_IN_TTL_MS / 1000} * interval '1 second'
+      )
+      RETURNING id, expires_at
+    ), bound AS (
+      INSERT INTO exomem_invite_code_browsers (code_id, browser_challenge_digest)
+      SELECT id, ${browser.challengeDigest} FROM code
     )
-    RETURNING id, expires_at
+    SELECT id, expires_at FROM code
   `;
   const row = rows[0] as { id: string; expires_at: Date | string };
   return { codeId: row.id, expiresAt: new Date(row.expires_at) };
@@ -174,15 +183,16 @@ async function discardInviteCode(tx: ExomemSql, codeId: string): Promise<void> {
 }
 
 /**
- * Moves the invitation's newest live code to the browser of the latest request, when this request
- * queued no email because the window's email already went out or is queued. Each start request
- * replaces the cookie of its browser, so without this the earlier email's code would fit a cookie
- * the browser no longer holds. The code's spent tries are unchanged. Its deadline moves to this
- * request's, the end of the new browser's challenge, which is the deadline the page counts down:
- * the start answer cannot carry the older deadline, as it is the same for every address. The
- * email's printed time is then earlier than the true one, by less than the 15-minute window, so a
- * person who goes by the email asks for a new code no later than needed. A code lives at most two
- * windows: the next window's request issues a new code.
+ * Lets the browser of the latest request use the invitation's newest live code too, when this
+ * request queued no email because the window's email already went out or is queued. Each start
+ * request replaces the cookie of its browser, so without this the earlier email's code would fit a
+ * cookie the browser no longer holds. The code is added to this browser, not moved: a stranger's
+ * repeat request never takes it from the person's own browser, and the stranger never sees the
+ * code, which only the invited address receives. The tries stay shared on the code row. Its
+ * deadline moves to this request's, the end of the new browser's challenge, which is the deadline
+ * the page counts down: the start answer cannot carry the older deadline, as it is the same for
+ * every address. The email's printed time is then earlier than the true one, by less than the
+ * 15-minute window. A code lives at most two windows: the next window's request issues a new code.
  */
 async function rebindInviteCode(
   tx: ExomemSql,
@@ -191,15 +201,20 @@ async function rebindInviteCode(
 ): Promise<void> {
   await tx`
     /* exomem:rebind-invite-code */
-    UPDATE exomem_invite_codes
-    SET browser_challenge_digest = ${browserChallengeDigest},
-        expires_at = now() + ${OWNER_SIGN_IN_TTL_MS / 1000} * interval '1 second'
-    WHERE id = (
-      SELECT id FROM exomem_invite_codes
-      WHERE invite_id = ${inviteId}::uuid AND expires_at > now()
-      ORDER BY created_at DESC
-      LIMIT 1
+    WITH newest AS (
+      UPDATE exomem_invite_codes
+      SET expires_at = now() + ${OWNER_SIGN_IN_TTL_MS / 1000} * interval '1 second'
+      WHERE id = (
+        SELECT id FROM exomem_invite_codes
+        WHERE invite_id = ${inviteId}::uuid AND expires_at > now()
+        ORDER BY created_at DESC
+        LIMIT 1
+      )
+      RETURNING id
     )
+    INSERT INTO exomem_invite_code_browsers (code_id, browser_challenge_digest)
+    SELECT id, ${browserChallengeDigest} FROM newest
+    ON CONFLICT (code_id, browser_challenge_digest) DO UPDATE SET created_at = now()
   `;
 }
 
@@ -283,16 +298,11 @@ async function enqueueStartCodeEmail(
     emailScheme: ExomemEmailScheme | null;
     themeChoice?: ExomemThemeChoice | null;
     invite: { inviteId: string; expiresAt: string };
-    browserChallengeDigest: Buffer;
+    browser: { challengeDigest: Buffer; startBrowserDigest: Buffer | null };
     randomBytes?: RandomBytesSource;
   }
 ): Promise<string | null> {
-  const code = await issueInviteCode(
-    tx,
-    input.invite.inviteId,
-    input.browserChallengeDigest,
-    input.randomBytes
-  );
+  const code = await issueInviteCode(tx, input.invite.inviteId, input.browser, input.randomBytes);
   const payload: InviteCodePayload = {
     version: 1,
     inviteId: input.invite.inviteId,
@@ -380,11 +390,17 @@ export async function startSelfServeAtomic(input: {
   themeChoice?: ExomemThemeChoice | null;
   /** The browser that asked for the email. The start and invitation emails carry a code for it. */
   browserChallengeDigest: Buffer;
+  /** The SHA-256 of that browser's key, which outlives its challenges, or null. */
+  startBrowserDigest?: Buffer | null;
   mode: "waitlist" | "open";
   randomBytes?: RandomBytesSource;
 }): Promise<StartResult> {
   const link = mintStartLink(input.randomBytes);
   const browserChallengeDigest = input.browserChallengeDigest;
+  const browser = {
+    challengeDigest: browserChallengeDigest,
+    startBrowserDigest: input.startBrowserDigest ?? null,
+  };
   const emailScheme = input.emailScheme ?? null;
   const themeChoice = input.themeChoice ?? "auto";
   // The health canary never holds a Cloud place, whatever the mode and however it asks: it is
@@ -393,7 +409,7 @@ export async function startSelfServeAtomic(input: {
   return withExomemTransaction(async (tx) => {
     const open = await openInvitation(tx, input.emailNormalized);
     if (open) {
-      const code = await issueInviteCode(tx, open.id, browserChallengeDigest, input.randomBytes);
+      const code = await issueInviteCode(tx, open.id, browser, input.randomBytes);
       const payload: InviteCodePayload = {
         version: 1,
         inviteId: open.id,
@@ -411,7 +427,7 @@ export async function startSelfServeAtomic(input: {
         expiresAt: code.expiresAt,
       });
       // A repeat inside the window queued nothing: the window's email and its code stand, and
-      // only the browser that code answers moves to this request's.
+      // this request's browser may use that code too.
       if (!emailId) {
         await discardInviteCode(tx, code.codeId);
         await rebindInviteCode(tx, open.id, browserChallengeDigest);
@@ -457,7 +473,7 @@ export async function startSelfServeAtomic(input: {
           emailScheme,
           themeChoice,
           invite,
-          browserChallengeDigest,
+          browser,
           randomBytes: input.randomBytes,
         }),
       };
@@ -491,7 +507,7 @@ export async function startSelfServeAtomic(input: {
             emailScheme,
             themeChoice,
             invite,
-            browserChallengeDigest,
+            browser,
             randomBytes: input.randomBytes,
           }),
         };

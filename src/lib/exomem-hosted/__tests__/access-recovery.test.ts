@@ -290,29 +290,63 @@ describe("start answers through real access routes and PostgreSQL", { skip: !dat
     });
   }
 
+  /**
+   * A browser's cookies across responses: it stores each Set-Cookie with its path and sends a
+   * cookie only to a request path that the cookie's path matches (RFC 6265 section 5.1.4).
+   */
+  function browserJar() {
+    const cookies = new Map<string, { value: string; path: string }>();
+    return {
+      store(response: Response) {
+        for (const line of response.headers.getSetCookie()) {
+          const [pair, ...attributes] = line.split(";").map((part) => part.trim());
+          const [name, ...value] = pair!.split("=");
+          const path = attributes.find((part) => part.toLowerCase().startsWith("path="));
+          cookies.set(name!, { value: value.join("="), path: path ? path.slice(5) : "/" });
+        }
+      },
+      header(requestPath: string): string {
+        return [...cookies]
+          .filter(
+            ([, cookie]) =>
+              requestPath === cookie.path ||
+              (requestPath.startsWith(cookie.path) &&
+                (cookie.path.endsWith("/") || requestPath[cookie.path.length] === "/"))
+          )
+          .map(([name, cookie]) => `${name}=${cookie.value}`)
+          .join("; ");
+      },
+      value: (name: string) => cookies.get(name)?.value,
+    };
+  }
+
+  // Catches a limited answer that sets a new challenge cookie: the start route never receives the
+  // challenge cookie, whose path is the code route's, so the code in the latest email died.
   it("tells an address the limit refused when to retry, in the shared answer shape, and keeps its emailed code usable", async () => {
     const email = "suppressed@example.test";
     const rule = EXOMEM_RATE_LIMITS.startEmail;
+    const jar = browserJar();
+    const first = await start(
+      request("/api/exomem/access/start", { email }, jar.header("/api/exomem/access/start"))
+    );
+    jar.store(first);
+    const emailedChallenge = jar.value("exomem_magic_challenge");
+    assert.ok(emailedChallenge, "the request that sent an email sets its challenge");
+    // A minute later, the address's budget is spent.
+    await pool.query("DELETE FROM exomem_rate_limit_buckets WHERE scope = $1", [
+      EXOMEM_RATE_LIMITS.startBrowser.scope,
+    ]);
     await pool.query(
-      "INSERT INTO exomem_rate_limit_buckets (scope,key_digest,window_started_at,admitted_count,updated_at) VALUES ($1,$2,now(),$3,now())",
+      `INSERT INTO exomem_rate_limit_buckets (scope,key_digest,window_started_at,admitted_count,updated_at)
+       VALUES ($1,$2,now(),$3,now())
+       ON CONFLICT (scope, key_digest) DO UPDATE SET admitted_count = EXCLUDED.admitted_count`,
       [rule.scope, hashRateLimitKey(rule, email), rule.limit]
     );
-    const emailedChallenge = randomBytes(32).toString("base64url");
-    const receipt = recovery.mintAccessRecoveryReceipt({
-      email,
-      timeZone: null,
-      emailScheme: null,
-      challengeDigest: tokenDigest(emailedChallenge)!,
-      prior: null,
-    });
     const started = performance.now();
     const limited = await start(
-      request(
-        "/api/exomem/access/start",
-        { email },
-        `exomem_magic_challenge=${emailedChallenge}; ${EXOMEM_ACCESS_RECOVERY_COOKIE}=${receipt.token}`
-      )
+      request("/api/exomem/access/start", { email }, jar.header("/api/exomem/access/start"))
     );
+    jar.store(limited);
     assert.ok(performance.now() - started >= 600);
     assert.equal(limited.status, 202);
     const limitedBody = await limited.json();
@@ -333,22 +367,21 @@ describe("start answers through real access routes and PostgreSQL", { skip: !dat
       `retryAfterSeconds ${limitedBody.retryAfterSeconds}`
     );
     assert.equal(JSON.stringify(limitedBody).includes(email), false);
-    for (const name of ["exomem_magic_challenge", EXOMEM_ACCESS_RECOVERY_COOKIE]) {
-      const a = limited.cookies.get(name)!,
-        b = anonymous.cookies.get(name)!;
-      assert.equal(a.httpOnly, b.httpOnly);
-      assert.equal(a.sameSite, b.sameSite);
-      assert.equal(a.maxAge, b.maxAge);
-      assert.equal(a.path, b.path);
-    }
-    // No email carries this request's challenge, so the code already sent must still work here.
-    assert.equal(limited.cookies.get("exomem_magic_challenge")!.value, emailedChallenge);
+    const a = limited.cookies.get(EXOMEM_ACCESS_RECOVERY_COOKIE)!,
+      b = anonymous.cookies.get(EXOMEM_ACCESS_RECOVERY_COOKIE)!;
+    assert.equal(a.httpOnly, b.httpOnly);
+    assert.equal(a.sameSite, b.sameSite);
+    assert.equal(a.maxAge, b.maxAge);
+    assert.equal(a.path, b.path);
+    // No email carries this request's challenge, so the code already sent must still work: the
+    // code route still receives the emailed challenge.
+    assert.equal(limited.cookies.get("exomem_magic_challenge"), undefined);
+    assert.match(
+      jar.header("/api/exomem/access/magic-link/code"),
+      new RegExp(`exomem_magic_challenge=${emailedChallenge}`)
+    );
     const held = recovery.readAccessRecoveryReceipt(
-      request(
-        "/api/exomem/access/start",
-        {},
-        `${EXOMEM_ACCESS_RECOVERY_COOKIE}=${limited.cookies.get(EXOMEM_ACCESS_RECOVERY_COOKIE)!.value}`
-      )
+      request("/api/exomem/access/start", {}, jar.header("/api/exomem/access/start"))
     );
     assert.equal(held?.challengeDigest, tokenDigest(emailedChallenge)!.toString("hex"));
     const outbox = await pool.query(

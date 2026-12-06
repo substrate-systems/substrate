@@ -1178,9 +1178,10 @@ cheaper, because a link bypassed the account's failure budget.
 
 #### Before you deploy migration 0111
 
-Migration 0111 adds a column to `exomem_access_tokens` and builds one index on
-it, inside the migration's transaction. Writes to the table, which every
-sign-in request makes, wait while the index builds. Before you deploy the
+Migration 0111 adds two columns to `exomem_access_tokens` and builds one partial
+index on the table (account and expiry, unused and unrevoked rows only), inside
+the migration's transaction. The build reads every row. Writes to the table,
+which every sign-in request makes, wait while the index builds. Before you deploy the
 release that contains it:
 
 1. Run this read-only query against the production database:

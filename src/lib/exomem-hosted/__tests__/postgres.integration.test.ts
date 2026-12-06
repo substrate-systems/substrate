@@ -1073,14 +1073,17 @@ describe("real PostgreSQL hosted contracts", { skip: !DATABASE_URL }, () => {
       emailNormalized: "owner@example.com",
       tokenDigest: Buffer.alloc(32, 0x61),
       browserChallengeDigest: Buffer.alloc(32, 0x62),
+      startBrowserDigest: Buffer.alloc(32, 0x5e),
       expiresAt: new Date(Date.now() + 15 * 60_000),
       deliverySecretCiphertext: secret,
     });
     const second = await createMagicAccessToken({
       emailNormalized: "owner@example.com",
       tokenDigest: Buffer.alloc(32, 0x63),
-      // The same browser asks again: its earlier code ends. Another browser's would not.
-      browserChallengeDigest: Buffer.alloc(32, 0x62),
+      // The same browser asks again, with the new challenge each request mints: its earlier code
+      // ends. Another browser's would not.
+      browserChallengeDigest: Buffer.alloc(32, 0x64),
+      startBrowserDigest: Buffer.alloc(32, 0x5e),
       expiresAt: new Date(Date.now() + 15 * 60_000),
       deliverySecretCiphertext: secret,
     });
@@ -1126,16 +1129,19 @@ describe("real PostgreSQL hosted contracts", { skip: !DATABASE_URL }, () => {
     };
     const sameBrowser = Buffer.alloc(32, 0x66);
     const otherBrowser = Buffer.alloc(32, 0x70);
+    // Each request mints its own challenge; the browser key names the browser.
     const candidates = [
-      { tokenDigest: Buffer.alloc(32, 0x65), browserChallengeDigest: sameBrowser },
-      { tokenDigest: Buffer.alloc(32, 0x67), browserChallengeDigest: sameBrowser },
-      { tokenDigest: Buffer.alloc(32, 0x71), browserChallengeDigest: otherBrowser },
+      { tokenDigest: Buffer.alloc(32, 0x65), browserChallengeDigest: Buffer.alloc(32, 0x5a) },
+      { tokenDigest: Buffer.alloc(32, 0x67), browserChallengeDigest: Buffer.alloc(32, 0x5b) },
+      { tokenDigest: Buffer.alloc(32, 0x71), browserChallengeDigest: Buffer.alloc(32, 0x5c) },
     ];
+    const browsers = [sameBrowser, sameBrowser, otherBrowser];
     const created = await Promise.all(
-      candidates.map((candidate) =>
+      candidates.map((candidate, index) =>
         createMagicAccessToken({
           emailNormalized: "owner@example.com",
           ...candidate,
+          startBrowserDigest: browsers[index],
           expiresAt: new Date(Date.now() + 15 * 60_000),
           deliverySecretCiphertext: secret,
         })
@@ -1143,14 +1149,14 @@ describe("real PostgreSQL hosted contracts", { skip: !DATABASE_URL }, () => {
     );
     assert.equal(created.filter(Boolean).length, 3);
 
-    const live = await pool.query<{ browser_challenge_digest: Buffer; n: number }>(
-      `SELECT browser_challenge_digest, count(*)::int AS n FROM exomem_access_tokens
+    const live = await pool.query<{ start_browser_digest: Buffer; n: number }>(
+      `SELECT start_browser_digest, count(*)::int AS n FROM exomem_access_tokens
        WHERE purpose = 'magic_link' AND revoked_at IS NULL
-       GROUP BY browser_challenge_digest`
+       GROUP BY start_browser_digest`
     );
     assert.deepEqual(
       live.rows
-        .map((row) => [Buffer.from(row.browser_challenge_digest).equals(sameBrowser), row.n])
+        .map((row) => [Buffer.from(row.start_browser_digest).equals(sameBrowser), row.n])
         .sort(),
       [
         [false, 1],
