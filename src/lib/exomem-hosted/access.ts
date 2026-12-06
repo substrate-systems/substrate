@@ -14,10 +14,12 @@ import {
   findInviteCodeEmail,
   findOwnerTenantId,
   findSignInCodeAccount,
+  RECOVERY_SESSION_TTL_MS,
   redeemMagicAccessTokenAtomic,
   type CreateMagicAccessTokenInput,
   type RedeemMagicAccessTokenInput,
   type RedeemedAccess,
+  type RedeemedSignIn,
 } from "./db";
 import { dispatchQueuedEmailsSoon } from "./email-outbox";
 import { exomemErrors } from "./errors";
@@ -84,7 +86,7 @@ export type AccessDependencies = {
   encryptDeliverySecret: (value: string) => SecretEnvelope;
   redeemMagicAccessTokenAtomic: (
     input: RedeemMagicAccessTokenInput
-  ) => Promise<RedeemedAccess | null>;
+  ) => Promise<RedeemedSignIn | null>;
   takeRateLimit: (
     rule: (typeof EXOMEM_RATE_LIMITS)[keyof typeof EXOMEM_RATE_LIMITS],
     value: string
@@ -404,6 +406,10 @@ export type SignInCodeRouteRefusalStage = SignInCodeRefusalStage | "no_challenge
 export type SignInCodeOutcome =
   /** An owner's code: this is the session of the sign-in token it consumed. */
   | { ok: true; kind: "sign_in"; session: RedeemedAccess & SessionMaterial }
+  /** An owner's code for an account with a factor: the second step, by its cookie's secret. */
+  | { ok: true; kind: "second_step"; tenantId: string; pendingSecret: string }
+  /** An owner's code for an account pending enrolment: a recovery session, never an owner session. */
+  | { ok: true; kind: "recovery"; tenantId: string; recovery: SessionMaterial }
   /** A new person's code was right. The route redeems the invitation. */
   | { ok: true; kind: "invite"; inviteDigest: Buffer }
   | { ok: false; stage: SignInCodeRefusalStage };
@@ -434,6 +440,8 @@ export async function redeemSignInCode(
     network: string;
     /** The browser's device cookie (`sign-in-device.ts`), when it sent one. */
     deviceCookie?: string | null;
+    /** The app request's form nonce, which a second step carries. */
+    formNonce?: string | null;
     /** What the redeem records for the account, from the window that redeems. */
     timeZone?: string | null;
     emailScheme?: ExomemEmailScheme | null;
@@ -528,6 +536,10 @@ export async function redeemSignInCode(
   if (!account) return { ok: true, kind: "invite", inviteDigest: counted.inviteDigest! };
 
   const session = mintSessionMaterial({ now: deps.now(), randomBytes: deps.randomBytes });
+  // Minted up front, so the redeem opens whichever the account needs in its one transaction.
+  const pendingSecret = generateExternalToken(deps.randomBytes);
+  const recovery = mintSessionMaterial({ now: deps.now(), randomBytes: deps.randomBytes });
+  recovery.expiresAt = new Date(deps.now().getTime() + RECOVERY_SESSION_TTL_MS);
   const row = await deps.redeemMagicAccessTokenAtomic({
     tokenDigest: counted.tokenDigest,
     browserChallengeDigest,
@@ -537,8 +549,14 @@ export async function redeemSignInCode(
     timeZone: input.timeZone ?? null,
     emailScheme: input.emailScheme ?? null,
     themeChoice: input.themeChoice ?? null,
+    pendingDigest: digestSecret(pendingSecret),
+    formNonce: input.formNonce ?? null,
+    recoverySessionDigest: recovery.sessionDigest,
+    recoveryCsrfDigest: recovery.csrfDigest,
   });
   // The token was used, replaced or expired between the count and the redeem.
   if (!row) return { ok: false, stage: "link_gone" };
+  if (row.kind === "second_step") return { ok: true, kind: "second_step", tenantId: row.tenantId, pendingSecret };
+  if (row.kind === "recovery") return { ok: true, kind: "recovery", tenantId: row.tenantId, recovery };
   return { ok: true, kind: "sign_in", session: { ...row, ...session } };
 }

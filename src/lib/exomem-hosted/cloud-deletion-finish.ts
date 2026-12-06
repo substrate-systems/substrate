@@ -144,6 +144,9 @@ async function scrubCloudTenant(proof: BillingDeletionTarget): Promise<boolean> 
           -- Its passkeys go below, so a re-admitted account starts with a new handle and no recovery.
           webauthn_user_handle = NULL,
           factors_pending_since = NULL,
+          factor_recommendation_dismissed_at = NULL,
+          recovered_at = NULL,
+          recovery_acknowledged_at = NULL,
           updated_at = now()
       WHERE id = ${tenantId}::uuid
       RETURNING deleted_at::text AS deleted_at

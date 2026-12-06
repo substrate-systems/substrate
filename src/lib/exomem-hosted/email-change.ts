@@ -1,15 +1,11 @@
 import { normalizeAccessEmail } from "./access";
-import {
-  executeExomemSql,
-  refuseAccountNeedingFactor,
-  withExomemTransaction,
-  type ExomemSql,
-} from "./db";
+import { executeExomemSql, withExomemTransaction, type ExomemSql } from "./db";
 import { dispatchQueuedEmailsSoon, enqueueExomemEmail } from "./email-outbox";
 import { exomemErrors } from "./errors";
 import { recordPaddleReceiptContactIntent } from "./paddle-receipt-contact";
 import { EXTERNAL_TOKEN_BYTES, generateExternalToken, tokenDigest } from "./security";
 import type { ExomemSessionRow } from "./db";
+import { authorizeFactorChange, lockFactorAccount } from "./sign-in-factor-state";
 import type { ExomemThemeChoice } from "@/lib/exomem/theme";
 import type { ExomemEmailScheme } from "@/lib/email-templates/exomem-email";
 
@@ -62,7 +58,7 @@ type EmailChangeRequested = {
 };
 
 export async function requestExomemEmailChange(
-  session: Pick<ExomemSessionRow, "tenantId" | "userId" | "reviewerCredentialId">,
+  session: Pick<ExomemSessionRow, "id" | "tenantId" | "userId" | "reviewerCredentialId">,
   proposedEmail: string,
   dependencies: { dispatchQueuedEmails?: typeof dispatchQueuedEmailsSoon } = {}
 ): Promise<EmailChangeRequested> {
@@ -75,10 +71,12 @@ export async function requestExomemEmailChange(
   const requested = await withExomemTransaction<EmailChangeRequested>(async (tx) => {
     const owner = await lockChangeOwner(tx, session.tenantId);
     if (!owner || owner.owner_user_id !== session.userId) throw exomemErrors.sessionInvalid();
-    // Until an email change can ask for a passkey or the authenticator app, an account that holds
-    // one, or is pending enrolment, keeps its address: the session alone never moves it.
-    await refuseAccountNeedingFactor(tx, session.tenantId);
     if (owner.email.toLowerCase() === proposed) throw exomemErrors.invalidRequest();
+    // The session alone never moves the address (decisions 8 and 12): an account with a factor
+    // needs a factor check within 15 minutes, one without a passed email check, which this uses.
+    const actor = { kind: "owner" as const, sessionId: session.id, tenantId: session.tenantId, userId: session.userId, reviewer: false };
+    const { account, session: actorSession } = await lockFactorAccount(tx, actor);
+    await authorizeFactorChange(tx, { actor, account, session: actorSession, change: "email_change", factorsOn: true });
     const { rows } = await tx`
       INSERT INTO exomem_email_changes (
         tenant_id, original_email, proposed_email, confirmation_digest, cancellation_digest, expires_at

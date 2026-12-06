@@ -9,6 +9,10 @@ const CHALLENGE = Buffer.alloc(32, 0x23).toString("base64url");
 const RIGHT_CODE = "482913";
 // A new person's code: the redeem step reports an invitation, not an owner's session.
 const INVITE_CODE = "135790";
+// An owner whose account holds a factor, and one whose account is pending enrolment after a recovery.
+const SECOND_STEP_CODE = "246802";
+const RECOVERY_CODE = "975310";
+const FACTOR_TENANT = "018f2d91-7c42-7000-8000-000000000052";
 const REFUSAL = {
   status: "code_refused",
   message: "That code did not work. Check the newest email, or request a new one.",
@@ -19,6 +23,7 @@ let redeemCalls: {
   browserChallenge: string;
   network: string;
   deviceCookie?: string | null;
+  formNonce?: string | null;
   timeZone?: string | null;
   emailScheme?: string | null;
   themeChoice?: string | null;
@@ -33,6 +38,9 @@ let admissions: {
 // What the invitation admission answers: the destination and whether it used up the app request.
 let admission: { destination: string; connected: boolean } | null = null;
 let events: { event: string; tenantId?: string }[] = [];
+// The owner's account the invitation names holds a factor, so admission asks for the second step.
+let inviteNeedsSecondStep = false;
+let openedSteps: { tenantId: string; inviteDigest: Buffer; formNonce: string | null }[] = [];
 
 before(async () => {
   mock.module("@/lib/exomem-hosted/access", {
@@ -44,6 +52,21 @@ before(async () => {
         redeemCalls.push(input);
         if (input.code === INVITE_CODE) {
           return { ok: true, kind: "invite", inviteDigest: Buffer.alloc(32, 0x31) };
+        }
+        if (input.code === SECOND_STEP_CODE) {
+          return { ok: true, kind: "second_step", tenantId: FACTOR_TENANT, pendingSecret: "pending-secret" };
+        }
+        if (input.code === RECOVERY_CODE) {
+          return {
+            ok: true,
+            kind: "recovery",
+            tenantId: FACTOR_TENANT,
+            recovery: {
+              sessionToken: "recovery-token",
+              csrfToken: "recovery-csrf",
+              expiresAt: new Date(Date.now() + 60 * 60_000),
+            },
+          };
         }
         if (input.code !== RIGHT_CODE) return { ok: false, stage: refusalStage };
         return {
@@ -81,6 +104,10 @@ before(async () => {
     namedExports: {
       admitInviteForBrowser: async (input: (typeof admissions)[number]) => {
         admissions.push(input);
+        if (inviteNeedsSecondStep) {
+          const { SecondStepRequired } = await import("@/lib/exomem-hosted/sign-in-factor-state");
+          throw new SecondStepRequired(FACTOR_TENANT);
+        }
         if (!admission) return null;
         return {
           tenantId: "018f2d91-7c42-7000-8000-000000000042",
@@ -92,6 +119,13 @@ before(async () => {
           viaOAuth: input.oauth !== null,
           ...admission,
         };
+      },
+    },
+  });
+  mock.module("@/lib/exomem-hosted/second-step", {
+    namedExports: {
+      openInvitationSecondStep: async (input: (typeof openedSteps)[number]) => {
+        openedSteps.push(input);
       },
     },
   });
@@ -109,6 +143,8 @@ beforeEach(() => {
   paddedAnswers = 0;
   continuationLive = true;
   refusalStage = "mismatch";
+  inviteNeedsSecondStep = false;
+  openedSteps = [];
 });
 
 async function submit(
@@ -193,6 +229,7 @@ describe("sign-in code route", () => {
         browserChallenge: CHALLENGE,
         network: "203.0.113.9",
         deviceCookie: null,
+        formNonce: null,
         timeZone: null,
         emailScheme: null,
         themeChoice: null,
@@ -339,6 +376,47 @@ describe("sign-in code route", () => {
         /(evermatter|exomem)_session=/
       );
       assert.equal(paddedAnswers, 1);
+    });
+  });
+
+  describe("an account with a factor or pending enrolment", () => {
+    it("opens the second step with its own cookie and no session, carrying the window's form nonce", async () => {
+      const response = await submit({ code: SECOND_STEP_CODE, formNonce: "original-form-nonce" });
+      assert.equal(response.status, 200);
+      assert.equal((await response.json()).status, "second_step");
+      const cookies = response.headers.getSetCookie().join("\n");
+      assert.match(cookies, /evermatter_sign_in_pending=pending-secret;.*HttpOnly/i);
+      assert.doesNotMatch(cookies, /(evermatter|exomem)_session=/);
+      assert.equal(redeemCalls[0]!.formNonce, "original-form-nonce");
+      assert.equal(paddedAnswers, 1);
+    });
+
+    it("opens a recovery session with its own cookies on Home's recovery view, and no owner session", async () => {
+      const response = await submit({ code: RECOVERY_CODE });
+      assert.equal(response.status, 200);
+      const body = await response.json();
+      assert.equal(body.status, "recovery");
+      assert.equal(body.destination, "/exomem/home");
+      const cookies = response.headers.getSetCookie().join("\n");
+      assert.match(cookies, /evermatter_recovery_session=recovery-token/);
+      assert.match(cookies, /evermatter_recovery_csrf=recovery-csrf/);
+      // Recovery clears the revoked owner cookie and sets no owner session in its place.
+      assert.doesNotMatch(cookies, /(evermatter|exomem)_session=[^;\s]/);
+      assert.match(cookies, /evermatter_session=;[^,]*Max-Age=0/i);
+    });
+
+    it("keeps an invitation unused and opens the second step when its owner holds a factor", async () => {
+      inviteNeedsSecondStep = true;
+      const response = await submit({ code: INVITE_CODE, formNonce: "original-form-nonce" });
+      assert.equal(response.status, 200);
+      assert.equal((await response.json()).status, "second_step");
+      assert.equal(openedSteps.length, 1);
+      assert.equal(openedSteps[0]!.tenantId, FACTOR_TENANT);
+      assert.deepEqual(openedSteps[0]!.inviteDigest, Buffer.alloc(32, 0x31));
+      assert.equal(openedSteps[0]!.formNonce, "original-form-nonce");
+      const cookies = response.headers.getSetCookie().join("\n");
+      assert.match(cookies, /evermatter_sign_in_pending=/);
+      assert.doesNotMatch(cookies, /(evermatter|exomem)_session=/);
     });
   });
 

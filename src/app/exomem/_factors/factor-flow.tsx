@@ -1,0 +1,1286 @@
+"use client";
+
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { Button } from "@/components/exomem/Button";
+import { CodeSlots } from "@/components/exomem/CodeSlots";
+import { Modal } from "@/components/exomem/Modal";
+import { TextField } from "@/components/exomem/TextField";
+import type { PasskeyView } from "@/lib/exomem-hosted/passkeys";
+import home from "../home/home.module.css";
+import {
+  authenticate,
+  CeremonyError,
+  register,
+  signalUnknownCredential,
+  useWebAuthnRuns,
+} from "./ceremony";
+import { codeKeyFor, mintCode, sameCode, signSessionChallenge } from "./codes";
+import { cardCopy, flowCopy, recoveryCopy, recoveryHomeCopy } from "./copy";
+import {
+  addCodeKey,
+  checkApp,
+  checkOptions,
+  checkPasskey,
+  confirmApp,
+  passEmailCheck,
+  readFactors,
+  proveCodeInRecovery,
+  recoverySessionChallenge,
+  refusalCode,
+  registrationOptions,
+  removeApp,
+  removePasskey,
+  renamePasskey,
+  replaceCodeKeys,
+  revokeCodeKey,
+  savePasskey,
+  sendEmailCheck,
+  startApp,
+  type AppEnrolment,
+  type CodeKeySignature,
+  type CodeKeyInput,
+  type PasskeyKind,
+  type SecurityCard,
+} from "./factor-api";
+import {
+  codeProofNeeded,
+  isLastFactor,
+  nextCodeKeyVersion,
+  proofNeeded,
+  recoveryCodeNeeded,
+} from "./factor-logic";
+import { QrCode } from "./qr-code";
+import styles from "./factors.module.css";
+
+export type FactorTask =
+  | { op: "add_passkey"; kind: PasskeyKind }
+  | { op: "add_app" }
+  | { op: "rename_passkey"; passkey: PasskeyView }
+  | { op: "remove_passkey"; passkey: PasskeyView }
+  | { op: "remove_app" }
+  | { op: "replace_recovery" }
+  | { op: "add_contact" }
+  | { op: "remove_contact"; codeKeyId: string };
+
+/** What the flow has already settled with the person; the next step follows from it. */
+type Settled = {
+  confirmed: boolean;
+  codeProved: boolean;
+  checked: boolean;
+  mailboxed: boolean;
+  /** The server asked for a proof the card did not show (a used sign-in proof, say). */
+  needCheck: boolean;
+  needMailbox: boolean;
+  needCode: boolean;
+  minted: string | null;
+  codeKey: CodeKeyInput | null;
+};
+
+type Step =
+  | { kind: "confirm" }
+  | { kind: "code_proof" }
+  | { kind: "check" }
+  | { kind: "mailbox" }
+  | { kind: "show_code"; code: string }
+  | { kind: "type_code"; code: string }
+  | { kind: "working" }
+  | { kind: "app"; enrolment: AppEnrolment }
+  | { kind: "named"; passkeyId: string; passkeyKind: PasskeyKind }
+  | { kind: "rename" }
+  | { kind: "app_added" }
+  | { kind: "failed"; message: string; retry: boolean };
+
+const NOTHING_SETTLED: Settled = {
+  confirmed: false,
+  codeProved: false,
+  checked: false,
+  mailboxed: false,
+  needCheck: false,
+  needMailbox: false,
+  needCode: false,
+  minted: null,
+  codeKey: null,
+};
+
+function adds(task: FactorTask): boolean {
+  return task.op === "add_passkey" || task.op === "add_app";
+}
+
+function codeKind(task: FactorTask): CodeKeyInput["kind"] {
+  return task.op === "add_contact" ? "contact" : "recovery";
+}
+
+/** The step that comes next, from the card and what the person has done so far. */
+function nextStep(task: FactorTask, card: SecurityCard, settled: Settled): Step {
+  const asksFirst =
+    task.op === "remove_passkey" ||
+    task.op === "remove_app" ||
+    task.op === "replace_recovery" ||
+    task.op === "remove_contact";
+  if (asksFirst && !settled.confirmed) return { kind: "confirm" };
+  if (task.op === "rename_passkey") return { kind: "rename" };
+  if (adds(task) && codeProofNeeded(card) && !settled.codeProved) return { kind: "code_proof" };
+  const proof = proofNeeded(card, Date.now());
+  if ((proof === "factor_check" || settled.needCheck) && !settled.checked) return { kind: "check" };
+  if ((proof === "mailbox" || settled.needMailbox) && !settled.mailboxed)
+    return { kind: "mailbox" };
+  const needsCode =
+    (adds(task) && (recoveryCodeNeeded(card) || settled.needCode)) ||
+    task.op === "replace_recovery" ||
+    task.op === "add_contact";
+  if (needsCode && !settled.codeKey)
+    return { kind: "show_code", code: settled.minted ?? mintCode() };
+  return { kind: "working" };
+}
+
+function taskTitle(task: FactorTask): string {
+  switch (task.op) {
+    case "add_passkey":
+      return task.kind === "security_key" ? flowCopy.securityKeyTitle : flowCopy.passkeyTitle;
+    case "add_app":
+      return flowCopy.appTitle;
+    case "rename_passkey":
+      return flowCopy.renameTitle;
+    case "remove_passkey":
+      return flowCopy.removeTitle(task.passkey.name);
+    case "remove_app":
+      return flowCopy.removeAppTitle;
+    case "replace_recovery":
+      return flowCopy.replaceCodeTitle;
+    case "add_contact":
+      return flowCopy.contactTitle;
+    case "remove_contact":
+      return flowCopy.removeContactTitle;
+  }
+}
+
+/**
+ * One factor change on Home, as a dialog: the person confirms what it removes, proves what the
+ * server will ask for (a recovery session's code, a factor check or the emailed check code),
+ * saves a new code when one is due, then runs the ceremony. A refusal that names a missing proof
+ * asks for it and runs the change again.
+ */
+export function FactorFlow({
+  task,
+  card,
+  tenantId,
+  email,
+  passkeysOffered,
+  onChanged,
+  onRecovered,
+  onClose,
+  onSignedOut,
+}: {
+  task: FactorTask;
+  card: SecurityCard;
+  /** The account the codes derive for; null when the page could not read it. */
+  tenantId: string | null;
+  email: string | null;
+  passkeysOffered: boolean;
+  /** Reads the card again after a change; resolves with the new card, or null when the read failed. */
+  onChanged: () => Promise<SecurityCard | null>;
+  /** A recovery session's first factor created an owner session. */
+  onRecovered: () => void;
+  onClose: () => void;
+  /** The session ended: the page goes to sign-in. */
+  onSignedOut: () => void;
+}) {
+  const [step, setStep] = useState<Step>(() => nextStep(task, card, NOTHING_SETTLED));
+  const ran = useRef(false);
+  // What the person settled lives in a ref: each change of it also sets the step, which renders.
+  const latest = useRef({ settled: NOTHING_SETTLED, card });
+  useEffect(() => {
+    latest.current.card = card;
+  }, [card]);
+
+  function settle(change: Partial<Settled>) {
+    const next = { ...latest.current.settled, ...change };
+    latest.current.settled = next;
+    setStep(nextStep(task, latest.current.card, next));
+  }
+
+  function fail(error: unknown) {
+    const code = refusalCode(error);
+    if (code === "EXOMEM_SESSION_INVALID" || code === "RECOVERY_SESSION_INVALID")
+      return onSignedOut();
+    if (error instanceof CeremonyError) {
+      if (error.failure === "aborted") return onClose();
+      return setStep({
+        kind: "failed",
+        message:
+          error.failure === "duplicate"
+            ? flowCopy.duplicate
+            : error.failure === "unavailable"
+              ? cardCopy.passkeysUnavailable
+              : flowCopy.passkeyStopped,
+        retry: error.failure !== "duplicate" && error.failure !== "unavailable",
+      });
+    }
+    if (code === "SESSION_CHECKS_SPENT")
+      return setStep({ kind: "failed", message: flowCopy.checksSpent, retry: false });
+    if (code === "CODE_KEY_CHANGE_REFUSED")
+      return setStep({ kind: "failed", message: flowCopy.codeChangeRefused, retry: false });
+    if (
+      code === "FACTOR_LIMIT_REACHED" ||
+      code === "PASSKEYS_UNAVAILABLE" ||
+      code === "AUTHENTICATOR_LOCKED"
+    ) {
+      return setStep({ kind: "failed", message: (error as Error).message, retry: false });
+    }
+    setStep({ kind: "failed", message: flowCopy.failed, retry: true });
+  }
+
+  /** The server named a proof the card did not show: ask for it, then run the change again. */
+  function askForMissingProof(error: unknown): boolean {
+    const code = refusalCode(error);
+    if (code === "MAILBOX_PROOF_REQUIRED") {
+      settle({ needMailbox: true, mailboxed: false });
+      return true;
+    }
+    if (code === "FACTOR_CHECK_REQUIRED") {
+      // A recovery session answers this when the code is still to be proved.
+      settle(
+        card.session === "recovery" ? { codeProved: false } : { needCheck: true, checked: false }
+      );
+      return true;
+    }
+    if (code === "RECOVERY_CODE_REQUIRED") {
+      settle({ needCode: true, codeKey: null });
+      return true;
+    }
+    return false;
+  }
+
+  /** A code key for the minted code at the next free version, above `after`. */
+  async function keyFor(after: number): Promise<CodeKeyInput | null> {
+    const code = latest.current.settled.minted;
+    if (!code || !tenantId) return null;
+    return codeKeyFor(
+      code,
+      tenantId,
+      codeKind(task),
+      nextCodeKeyVersion(latest.current.card, after)
+    );
+  }
+
+  /**
+   * Runs a code-key change; a version the server refuses as taken (a revoked key keeps its
+   * version, and the card lists only active keys) is retried at the next one. The code the
+   * person saved does not depend on the version.
+   */
+  async function withFreeVersion<T>(
+    run: (key: CodeKeyInput) => Promise<T>,
+    first: CodeKeyInput
+  ): Promise<T> {
+    let key = first;
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        return await run(key);
+      } catch (error) {
+        if (refusalCode(error) !== "CODE_KEY_CHANGE_REFUSED" || attempt >= 3) throw error;
+        const next = await keyFor(key.version);
+        if (!next) throw error;
+        key = next;
+      }
+    }
+  }
+
+  async function finish(recovered: boolean) {
+    if (recovered) return onRecovered();
+    await onChanged();
+  }
+
+  async function run() {
+    const { settled: now } = latest.current;
+    try {
+      switch (task.op) {
+        case "add_passkey": {
+          const options = await registrationOptions(task.kind);
+          const response = await register(options);
+          try {
+            const save = (key: CodeKeyInput | null) =>
+              savePasskey({ response, kind: task.kind, recoveryCodeKey: key });
+            const done = now.codeKey ? await withFreeVersion(save, now.codeKey) : await save(null);
+            if (done.recovered) return onRecovered();
+            await onChanged();
+            setStep({ kind: "named", passkeyId: done.passkeyId, passkeyKind: task.kind });
+          } catch (error) {
+            // The authenticator now holds a passkey the server never saved: tell its provider.
+            if (options.rp.id) signalUnknownCredential(options.rp.id, response.id);
+            throw error;
+          }
+          return;
+        }
+        case "add_app":
+          setStep({ kind: "app", enrolment: await startApp() });
+          return;
+        case "remove_passkey":
+          await removePasskey(task.passkey.id);
+          await finish(false);
+          return onClose();
+        case "remove_app":
+          await removeApp();
+          await finish(false);
+          return onClose();
+        case "replace_recovery":
+          await withFreeVersion((key) => replaceCodeKeys([key]), now.codeKey!);
+          await finish(false);
+          return onClose();
+        case "add_contact":
+          await withFreeVersion((key) => addCodeKey(key), now.codeKey!);
+          await finish(false);
+          return onClose();
+        case "remove_contact":
+          await revokeCodeKey(task.codeKeyId);
+          await finish(false);
+          return onClose();
+        case "rename_passkey":
+          return;
+      }
+    } catch (error) {
+      if (askForMissingProof(error)) return;
+      if (refusalCode(error) === "CEREMONY_EXPIRED") {
+        // The ceremony's five minutes ran out: new options, and the person tries again.
+        setStep({ kind: "failed", message: flowCopy.failed, retry: true });
+        return;
+      }
+      fail(error);
+    }
+  }
+
+  useEffect(() => {
+    if (step.kind !== "working") {
+      ran.current = false;
+      return;
+    }
+    if (ran.current) return;
+    ran.current = true;
+    void run();
+    // `run` reads the latest state through refs; it runs once per working step.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [step]);
+
+  const title =
+    step.kind === "check"
+      ? flowCopy.checkTitle
+      : step.kind === "mailbox"
+        ? flowCopy.emailTitle
+        : step.kind === "code_proof"
+          ? recoveryHomeCopy.codeTitle
+          : step.kind === "show_code"
+            ? task.op === "add_contact"
+              ? flowCopy.contactTitle
+              : task.op === "replace_recovery"
+                ? flowCopy.replaceTitle
+                : flowCopy.saveTitle
+            : step.kind === "type_code"
+              ? flowCopy.typeBackTitle
+              : step.kind === "named"
+                ? step.passkeyKind === "security_key"
+                  ? flowCopy.securityKeyAddedTitle
+                  : flowCopy.addedTitle
+                : step.kind === "app_added"
+                  ? flowCopy.appAddedTitle
+                  : taskTitle(task);
+
+  let body: ReactNode;
+  switch (step.kind) {
+    case "confirm":
+      body = (
+        <ConfirmStep
+          task={task}
+          card={card}
+          onConfirm={() => settle({ confirmed: true })}
+          onCancel={onClose}
+        />
+      );
+      break;
+    case "code_proof":
+      body = (
+        <CodeProofStep
+          card={card}
+          tenantId={tenantId}
+          onProved={() => settle({ codeProved: true })}
+          onCancel={onClose}
+          onSignedOut={onSignedOut}
+        />
+      );
+      break;
+    case "check":
+      body = (
+        <CheckStep
+          card={card}
+          passkeysOffered={passkeysOffered}
+          onChecked={() => settle({ checked: true, needCheck: false })}
+          onCancel={onClose}
+          onSignedOut={onSignedOut}
+        />
+      );
+      break;
+    case "mailbox":
+      body = (
+        <MailboxStep
+          email={email}
+          onPassed={() => settle({ mailboxed: true, needMailbox: false })}
+          onCancel={onClose}
+          onSignedOut={onSignedOut}
+        />
+      );
+      break;
+    case "show_code":
+      body = (
+        <ShowCodeStep
+          code={step.code}
+          kind={codeKind(task)}
+          warn={adds(task) || task.op === "replace_recovery"}
+          onSaved={() => {
+            latest.current.settled = { ...latest.current.settled, minted: step.code };
+            setStep({ kind: "type_code", code: step.code });
+          }}
+          onCancel={onClose}
+        />
+      );
+      break;
+    case "type_code":
+      body = (
+        <TypeCodeStep
+          code={step.code}
+          kind={codeKind(task)}
+          derive={() => keyFor(0)}
+          onConfirmed={(codeKey) => settle({ codeKey, needCode: false })}
+          onBack={() => setStep({ kind: "show_code", code: step.code })}
+        />
+      );
+      break;
+    case "working":
+      body = (
+        <p className={styles.status} role="status">
+          {task.op === "add_passkey"
+            ? task.kind === "security_key"
+              ? flowCopy.securityKeyWorking
+              : flowCopy.passkeyWorking
+            : task.op.startsWith("remove")
+              ? flowCopy.removing
+              : flowCopy.checking}
+        </p>
+      );
+      break;
+    case "app":
+      body = (
+        <AppStep
+          enrolment={step.enrolment}
+          onConfirm={async (code) => {
+            try {
+              const codeKey = latest.current.settled.codeKey;
+              const done = codeKey
+                ? await withFreeVersion((key) => confirmApp(step.enrolment.authenticatorId, code, key), codeKey)
+                : await confirmApp(step.enrolment.authenticatorId, code, null);
+              if (done.recovered) {
+                onRecovered();
+                return "done";
+              }
+              await onChanged();
+              setStep({ kind: "app_added" });
+              return "done";
+            } catch (error) {
+              const refused = refusalCode(error);
+              if (refused === "FACTOR_REFUSED") return "wrong";
+              if (refused === "CEREMONY_EXPIRED") return "expired";
+              if (askForMissingProof(error)) return "done";
+              fail(error);
+              return "done";
+            }
+          }}
+          onRestart={() => setStep({ kind: "working" })}
+          onCancel={onClose}
+        />
+      );
+      break;
+    case "named":
+    case "rename":
+      body = (
+        <NameStep
+          initial={step.kind === "rename" && task.op === "rename_passkey" ? task.passkey.name : ""}
+          passkeyId={
+            step.kind === "named"
+              ? step.passkeyId
+              : task.op === "rename_passkey"
+                ? task.passkey.id
+                : ""
+          }
+          fresh={step.kind === "named"}
+          onChanged={onChanged}
+          onDone={onClose}
+          onSignedOut={onSignedOut}
+        />
+      );
+      break;
+    case "app_added":
+      body = (
+        <div className={styles.dialogActions}>
+          <Button variant="primary" size="dialog" onClick={onClose}>
+            {flowCopy.done}
+          </Button>
+        </div>
+      );
+      break;
+    case "failed":
+      body = (
+        <>
+          <p className={`${styles.status} ${styles.statusAlert}`} role="alert">
+            {step.message}
+          </p>
+          <div className={styles.dialogActions}>
+            {step.retry ? (
+              <Button
+                variant="primary"
+                size="dialog"
+                onClick={() => setStep(nextStep(task, latest.current.card, latest.current.settled))}
+              >
+                {flowCopy.tryAgain}
+              </Button>
+            ) : null}
+            <Button variant="ghost" size="dialog" onClick={onClose}>
+              {step.retry ? flowCopy.cancel : flowCopy.done}
+            </Button>
+          </div>
+        </>
+      );
+      break;
+  }
+
+  return (
+    <Modal open onClose={onClose} title={title} width={420} placement="top" phoneFullWidth>
+      <div className={styles.dialogBody}>{body}</div>
+    </Modal>
+  );
+}
+
+function ConfirmStep({
+  task,
+  card,
+  onConfirm,
+  onCancel,
+}: {
+  task: FactorTask;
+  card: SecurityCard;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  const line =
+    task.op === "remove_passkey"
+      ? isLastFactor(card, "passkey")
+        ? flowCopy.removeLast
+        : flowCopy.removeLine
+      : task.op === "remove_app"
+        ? isLastFactor(card, "app")
+          ? flowCopy.removeLast
+          : flowCopy.removeLine
+        : task.op === "replace_recovery"
+          ? flowCopy.replaceCodeLine
+          : task.op === "remove_contact"
+            ? flowCopy.removeContactLine
+            : null;
+  return (
+    <>
+      {line ? <p className={home.dialogText}>{line}</p> : null}
+      <div className={styles.dialogActions}>
+        <Button
+          variant={task.op === "replace_recovery" ? "primary" : "quiet"}
+          size="dialog"
+          onClick={onConfirm}
+        >
+          {task.op === "replace_recovery" ? cardCopy.replace : flowCopy.removePrimary}
+        </Button>
+        <Button variant="ghost" size="dialog" onClick={onCancel}>
+          {flowCopy.cancel}
+        </Button>
+      </div>
+    </>
+  );
+}
+
+/** A base32 key in groups of four, as authenticator apps print it; copying takes it whole. */
+function inGroups(secret: string): string {
+  const plain = secret.replaceAll(" ", "");
+  const groups: string[] = [];
+  for (let at = 0; at < plain.length; at += 4) groups.push(plain.slice(at, at + 4));
+  return groups.join(" ");
+}
+
+/** A factor check: the account's passkey, or the authenticator app's code (decision 12). */
+function CheckStep({
+  card,
+  passkeysOffered,
+  onChecked,
+  onCancel,
+  onSignedOut,
+}: {
+  card: SecurityCard;
+  passkeysOffered: boolean;
+  onChecked: () => void;
+  onCancel: () => void;
+  onSignedOut: () => void;
+}) {
+  const runs = useWebAuthnRuns();
+  const [working, setWorking] = useState(false);
+  const [code, setCode] = useState("");
+  const [state, setState] = useState<"idle" | "checking" | "refused" | "spent">("idle");
+  const [line, setLine] = useState<string | null>(null);
+  const lineId = useId();
+  const passkey = card.passkeys.length > 0 && passkeysOffered && runs;
+  const app = card.authenticatorApp?.state === "active";
+
+  function refused(error: unknown) {
+    const code = refusalCode(error);
+    if (code === "EXOMEM_SESSION_INVALID") return onSignedOut();
+    if (code === "SESSION_CHECKS_SPENT") {
+      setState("spent");
+      return setLine(flowCopy.checksSpent);
+    }
+    if (code === "AUTHENTICATOR_LOCKED") {
+      setState("spent");
+      return setLine((error as Error).message);
+    }
+    setState("refused");
+    setLine(
+      error instanceof CeremonyError
+        ? flowCopy.passkeyStopped
+        : code === "FACTOR_REFUSED"
+          ? flowCopy.codeWrong
+          : flowCopy.failed
+    );
+  }
+
+  async function withPasskey() {
+    if (working) return;
+    setWorking(true);
+    setLine(null);
+    try {
+      await checkPasskey(await authenticate(await checkOptions()));
+      onChecked();
+    } catch (error) {
+      if (!(error instanceof CeremonyError && error.failure === "aborted")) refused(error);
+    } finally {
+      setWorking(false);
+    }
+  }
+
+  async function withApp(digits: string) {
+    if (state === "checking" || state === "spent") return;
+    setState("checking");
+    setLine(flowCopy.checking);
+    try {
+      await checkApp(digits);
+      onChecked();
+    } catch (error) {
+      setCode("");
+      refused(error);
+    }
+  }
+
+  return (
+    <>
+      <p className={home.dialogText}>{flowCopy.checkLine(passkey, app)}</p>
+      {passkey ? (
+        <div className={styles.dialogActions}>
+          <Button
+            variant="primary"
+            size="dialog"
+            working={working}
+            onClick={() => void withPasskey()}
+          >
+            {working ? flowCopy.passkeyWorking : flowCopy.usePasskey}
+          </Button>
+        </div>
+      ) : null}
+      {app ? (
+        <div className={styles.slots}>
+          <CodeSlots
+            label={flowCopy.appLabel}
+            value={code}
+            onChange={(digits) => {
+              setCode(digits);
+              if (state === "refused") setState("idle");
+            }}
+            onComplete={(digits) => void withApp(digits)}
+            state={state}
+            describedBy={lineId}
+            name="authenticator-code"
+          />
+        </div>
+      ) : null}
+      <p
+        id={lineId}
+        className={
+          state === "refused" || state === "spent"
+            ? `${styles.status} ${styles.statusAlert}`
+            : styles.status
+        }
+        role="status"
+      >
+        {line ?? (app ? flowCopy.appHint : "")}
+      </p>
+      {!passkey && !app ? (
+        <p className={`${styles.status} ${styles.statusAlert}`}>{cardCopy.passkeysUnavailable}</p>
+      ) : null}
+      <div className={styles.dialogActions}>
+        <Button variant="ghost" size="dialog" onClick={onCancel}>
+          {flowCopy.cancel}
+        </Button>
+      </div>
+    </>
+  );
+}
+
+/** Decision 8's emailed check code, for an account without a factor. */
+function MailboxStep({
+  email,
+  onPassed,
+  onCancel,
+  onSignedOut,
+}: {
+  email: string | null;
+  onPassed: () => void;
+  onCancel: () => void;
+  onSignedOut: () => void;
+}) {
+  const [sent, setSent] = useState<"sending" | "sent" | "failed">("sending");
+  const [code, setCode] = useState("");
+  const [state, setState] = useState<"idle" | "checking" | "refused" | "spent">("idle");
+  const [line, setLine] = useState<string | null>(null);
+  const lineId = useId();
+  const sending = useRef(false);
+
+  async function send() {
+    if (sending.current) return;
+    sending.current = true;
+    setSent("sending");
+    setLine(null);
+    try {
+      await sendEmailCheck();
+      setSent("sent");
+      setState("idle");
+    } catch (error) {
+      if (
+        refusalCode(error) === "EXOMEM_SESSION_INVALID" ||
+        refusalCode(error) === "RECOVERY_SESSION_INVALID"
+      )
+        return onSignedOut();
+      setSent("failed");
+      setLine(refusalCode(error) === "RATE_LIMITED" ? (error as Error).message : flowCopy.failed);
+    } finally {
+      sending.current = false;
+    }
+  }
+  useEffect(() => {
+    // Sends once when the step opens; "Send a new code" sends again.
+    queueMicrotask(() => void send());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  async function pass(digits: string) {
+    if (state === "checking" || state === "spent") return;
+    setState("checking");
+    setLine(flowCopy.checking);
+    try {
+      await passEmailCheck(digits);
+      onPassed();
+    } catch (error) {
+      setCode("");
+      const refused = refusalCode(error);
+      if (refused === "SESSION_CHECKS_SPENT") {
+        setState("spent");
+        setLine(flowCopy.checksSpent);
+      } else {
+        setState("refused");
+        setLine(refused === "FACTOR_REFUSED" ? flowCopy.emailWrong : flowCopy.failed);
+      }
+    }
+  }
+
+  return (
+    <>
+      <p className={styles.status} role="status">
+        {sent === "sending"
+          ? flowCopy.emailSending
+          : sent === "sent"
+            ? email
+              ? flowCopy.emailSentTo(email)
+              : flowCopy.emailSent
+            : ""}
+      </p>
+      {sent !== "failed" ? (
+        <div className={styles.slots}>
+          <CodeSlots
+            label={flowCopy.emailLabel}
+            value={code}
+            onChange={(digits) => {
+              setCode(digits);
+              if (state === "refused") setState("idle");
+            }}
+            onComplete={(digits) => void pass(digits)}
+            state={sent === "sending" ? "checking" : state}
+            describedBy={lineId}
+            name="email-check-code"
+          />
+        </div>
+      ) : null}
+      <p
+        id={lineId}
+        className={
+          state === "refused" || state === "spent" || sent === "failed"
+            ? `${styles.status} ${styles.statusAlert}`
+            : styles.status
+        }
+      >
+        {line ?? ""}
+      </p>
+      <div className={styles.dialogActions}>
+        <Button
+          variant="secondary"
+          size="dialog"
+          working={sent === "sending"}
+          onClick={() => void send()}
+        >
+          {flowCopy.emailResend}
+        </Button>
+        <Button variant="ghost" size="dialog" onClick={onCancel}>
+          {flowCopy.cancel}
+        </Button>
+      </div>
+    </>
+  );
+}
+
+/** A recovery session proves its recovery or contact code before it enrols (decision 7). */
+function CodeProofStep({
+  card,
+  tenantId,
+  onProved,
+  onCancel,
+  onSignedOut,
+}: {
+  card: SecurityCard;
+  tenantId: string | null;
+  onProved: () => void;
+  onCancel: () => void;
+  onSignedOut: () => void;
+}) {
+  const [typed, setTyped] = useState("");
+  const [working, setWorking] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (working) return;
+    if (!tenantId) return setError(recoveryCopy.unavailable);
+    setWorking(true);
+    setError(null);
+    try {
+      // The page cannot tell which code key the typed code belongs to, so it signs one
+      // challenge with each key's derivation and the server checks them in one call.
+      const challenge = await recoverySessionChallenge();
+      const signatures: CodeKeySignature[] = [];
+      for (const key of card.codeKeys) {
+        const signature = await signSessionChallenge(typed, tenantId, key.version, challenge);
+        if (!signature) return setError(recoveryCopy.malformed);
+        signatures.push({ codeKeyId: key.id, signature });
+      }
+      await proveCodeInRecovery({ challenge, signatures });
+      onProved();
+    } catch (refused) {
+      const code = refusalCode(refused);
+      if (code === "RECOVERY_SESSION_INVALID") return onSignedOut();
+      setError(
+        code === "FACTOR_REFUSED"
+          ? recoveryCopy.wrong
+          : code === "SESSION_CHECKS_SPENT"
+            ? flowCopy.checksSpent
+            : flowCopy.failed
+      );
+    } finally {
+      setWorking(false);
+    }
+  }
+
+  return (
+    <form className={styles.dialogBody} onSubmit={(event) => void submit(event)} noValidate>
+      <TextField
+        label={recoveryHomeCopy.codeLabel}
+        hint={recoveryCopy.hint}
+        autoComplete="off"
+        autoCapitalize="characters"
+        spellCheck={false}
+        code
+        value={typed}
+        error={error ?? undefined}
+        onChange={(event) => {
+          setTyped(event.target.value);
+          setError(null);
+        }}
+        autoFocus
+      />
+      <div className={styles.dialogActions}>
+        <Button type="submit" variant="primary" size="dialog" working={working}>
+          {flowCopy.continue}
+        </Button>
+        <Button variant="ghost" size="dialog" onClick={onCancel}>
+          {flowCopy.cancel}
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+/** A new code, shown once, with copy and download; the next step asks for it back. */
+function ShowCodeStep({
+  code,
+  kind,
+  warn,
+  onSaved,
+  onCancel,
+}: {
+  code: string;
+  kind: CodeKeyInput["kind"];
+  warn: boolean;
+  onSaved: () => void;
+  onCancel: () => void;
+}) {
+  const [copied, setCopied] = useState(false);
+  const download = () => {
+    const url = URL.createObjectURL(
+      new Blob([flowCopy.codeFileText(kind, code)], { type: "text/plain" })
+    );
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = flowCopy.codeFileName(kind);
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+  return (
+    <>
+      {warn && kind === "recovery" ? (
+        <p className={home.dialogText}>{cardCopy.lossWarning}</p>
+      ) : null}
+      <div className={styles.codeBox}>
+        <p className={styles.code} aria-label={flowCopy.typeBackLabel(kind)}>
+          {code}
+        </p>
+        <div className={styles.codeTools}>
+          <Button
+            size="detail"
+            onClick={() =>
+              void navigator.clipboard.writeText(code).then(
+                () => setCopied(true),
+                () => setCopied(false)
+              )
+            }
+            aria-live="polite"
+          >
+            {copied ? flowCopy.copied : flowCopy.copy}
+          </Button>
+          <Button size="detail" onClick={download}>
+            {flowCopy.download}
+          </Button>
+        </div>
+      </div>
+      <div className={styles.dialogActions}>
+        <Button variant="primary" size="dialog" onClick={onSaved}>
+          {flowCopy.saved}
+        </Button>
+        <Button variant="ghost" size="dialog" onClick={onCancel}>
+          {flowCopy.cancel}
+        </Button>
+      </div>
+    </>
+  );
+}
+
+function TypeCodeStep({
+  code,
+  kind,
+  derive,
+  onConfirmed,
+  onBack,
+}: {
+  code: string;
+  kind: CodeKeyInput["kind"];
+  derive: () => Promise<CodeKeyInput | null>;
+  onConfirmed: (key: CodeKeyInput) => void;
+  onBack: () => void;
+}) {
+  const [typed, setTyped] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [working, setWorking] = useState(false);
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (!sameCode(typed, code)) return setError(flowCopy.typeBackWrong);
+    setWorking(true);
+    const key = await derive();
+    setWorking(false);
+    if (!key) return setError(flowCopy.failed);
+    onConfirmed(key);
+  }
+  return (
+    <form className={styles.dialogBody} onSubmit={(event) => void submit(event)} noValidate>
+      <TextField
+        label={flowCopy.typeBackLabel(kind)}
+        autoComplete="off"
+        autoCapitalize="characters"
+        spellCheck={false}
+        code
+        value={typed}
+        error={error ?? undefined}
+        onChange={(event) => {
+          setTyped(event.target.value);
+          setError(null);
+        }}
+        autoFocus
+      />
+      <div className={styles.dialogActions}>
+        <Button type="submit" variant="primary" size="dialog" working={working}>
+          {flowCopy.continue}
+        </Button>
+        <Button variant="ghost" size="dialog" onClick={onBack}>
+          {recoveryCopy.back}
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+/** The authenticator app's QR code and typed key, then its first code (decision 5). */
+function AppStep({
+  enrolment,
+  onConfirm,
+  onRestart,
+  onCancel,
+}: {
+  enrolment: AppEnrolment;
+  onConfirm: (code: string) => Promise<"done" | "wrong" | "expired">;
+  onRestart: () => void;
+  onCancel: () => void;
+}) {
+  const [code, setCode] = useState("");
+  const [state, setState] = useState<"idle" | "checking" | "refused" | "spent">("idle");
+  const [line, setLine] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+  const lineId = useId();
+  async function confirm(digits: string) {
+    if (state === "checking" || state === "spent") return;
+    setState("checking");
+    setLine(flowCopy.checking);
+    const outcome = await onConfirm(digits);
+    if (outcome === "done") return;
+    setCode("");
+    setState(outcome === "expired" ? "spent" : "refused");
+    setLine(outcome === "expired" ? flowCopy.appExpired : flowCopy.codeWrong);
+  }
+  return (
+    <>
+      <p className={home.dialogText}>{flowCopy.appLine}</p>
+      <div className={styles.qrWrap}>
+        <QrCode value={enrolment.uri} label={flowCopy.qrLabel} />
+      </div>
+      <div>
+        <span className={styles.secretLabel}>{flowCopy.secretLabel}</span>
+        <div className={styles.secretRow}>
+          <span className={styles.secret}>{inGroups(enrolment.secretText)}</span>
+          <Button
+            size="detail"
+            onClick={() =>
+              void navigator.clipboard.writeText(enrolment.secretText.replaceAll(" ", "")).then(
+                () => setCopied(true),
+                () => setCopied(false)
+              )
+            }
+            aria-live="polite"
+          >
+            {copied ? flowCopy.copied : flowCopy.copy}
+          </Button>
+        </div>
+      </div>
+      <div className={styles.slots}>
+        <CodeSlots
+          label={flowCopy.appConfirmLabel}
+          value={code}
+          onChange={(digits) => {
+            setCode(digits);
+            if (state === "refused") setState("idle");
+          }}
+          onComplete={(digits) => void confirm(digits)}
+          state={state}
+          describedBy={lineId}
+          name="authenticator-code"
+        />
+        <p
+          id={lineId}
+          className={
+            state === "refused" || state === "spent"
+              ? `${styles.status} ${styles.statusAlert}`
+              : styles.status
+          }
+        >
+          {line ?? flowCopy.appConfirmLabel}
+        </p>
+      </div>
+      <div className={styles.dialogActions}>
+        {state === "spent" ? (
+          <Button variant="primary" size="dialog" onClick={onRestart}>
+            {flowCopy.tryAgain}
+          </Button>
+        ) : null}
+        <Button variant="ghost" size="dialog" onClick={onCancel}>
+          {flowCopy.cancel}
+        </Button>
+      </div>
+    </>
+  );
+}
+
+/** Names a passkey just added (from the card's default), or renames one. */
+function NameStep({
+  initial,
+  passkeyId,
+  fresh,
+  onChanged,
+  onDone,
+  onSignedOut,
+}: {
+  initial: string;
+  passkeyId: string;
+  /** Just added: the name field starts from the card's default name. */
+  fresh: boolean;
+  onChanged: () => Promise<SecurityCard | null>;
+  onDone: () => void;
+  onSignedOut: () => void;
+}) {
+  const [name, setName] = useState(initial);
+  const [working, setWorking] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const loaded = useRef(!fresh);
+  useEffect(() => {
+    if (loaded.current) return;
+    loaded.current = true;
+    // The server names a new passkey by its kind; the card that the save refreshed holds it.
+    void onChanged().then((card) => {
+      const saved = card?.passkeys.find((passkey) => passkey.id === passkeyId);
+      if (saved) setName((current) => current || saved.name);
+    });
+  }, [fresh, onChanged, passkeyId]);
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    const trimmed = name.trim();
+    if (!trimmed) return setError(`Enter a ${flowCopy.nameLabel.toLowerCase()}.`);
+    setWorking(true);
+    try {
+      await renamePasskey(passkeyId, trimmed);
+      await onChanged();
+      onDone();
+    } catch (refused) {
+      if (refusalCode(refused) === "EXOMEM_SESSION_INVALID") return onSignedOut();
+      setError(flowCopy.failed);
+    } finally {
+      setWorking(false);
+    }
+  }
+  return (
+    <form className={styles.dialogBody} onSubmit={(event) => void submit(event)} noValidate>
+      <TextField
+        label={flowCopy.nameLabel}
+        maxLength={64}
+        value={name}
+        error={error ?? undefined}
+        onChange={(event) => {
+          setName(event.target.value);
+          setError(null);
+        }}
+        autoFocus
+      />
+      <div className={styles.dialogActions}>
+        <Button type="submit" variant="primary" size="dialog" working={working}>
+          {flowCopy.saveName}
+        </Button>
+        <Button variant="ghost" size="dialog" onClick={onDone}>
+          {fresh ? flowCopy.done : flowCopy.cancel}
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+/**
+ * A proof on its own, for a change that is not a factor change: Home's email change asks for a
+ * factor check on an account with a factor, and for a fresh emailed check code on one without
+ * (decisions 8 and 12). The caller sends its change again once the proof passed.
+ */
+export function ProofDialog({
+  need,
+  email,
+  onProved,
+  onClose,
+  onSignedOut,
+}: {
+  need: "factor_check" | "mailbox";
+  email: string | null;
+  onProved: () => void;
+  onClose: () => void;
+  onSignedOut: () => void;
+}) {
+  const [card, setCard] = useState<
+    { card: SecurityCard; passkeysOffered: boolean } | "failed" | null
+  >(null);
+  useEffect(() => {
+    if (need !== "factor_check") return;
+    void readFactors().then(
+      (factors) => setCard({ card: factors.card, passkeysOffered: factors.passkeysOffered }),
+      (error) =>
+        refusalCode(error) === "EXOMEM_SESSION_INVALID" ? onSignedOut() : setCard("failed")
+    );
+  }, [need, onSignedOut]);
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title={need === "factor_check" ? flowCopy.checkTitle : flowCopy.emailTitle}
+      width={420}
+      placement="top"
+      phoneFullWidth
+    >
+      <div className={styles.dialogBody}>
+        {need === "mailbox" ? (
+          <MailboxStep
+            email={email}
+            onPassed={onProved}
+            onCancel={onClose}
+            onSignedOut={onSignedOut}
+          />
+        ) : card === "failed" ? (
+          <>
+            <p className={`${styles.status} ${styles.statusAlert}`} role="alert">
+              {flowCopy.failed}
+            </p>
+            <div className={styles.dialogActions}>
+              <Button variant="ghost" size="dialog" onClick={onClose}>
+                {flowCopy.cancel}
+              </Button>
+            </div>
+          </>
+        ) : card ? (
+          <CheckStep
+            card={card.card}
+            passkeysOffered={card.passkeysOffered}
+            onChecked={onProved}
+            onCancel={onClose}
+            onSignedOut={onSignedOut}
+          />
+        ) : (
+          <p className={styles.status} role="status">
+            {flowCopy.checking}
+          </p>
+        )}
+      </div>
+    </Modal>
+  );
+}

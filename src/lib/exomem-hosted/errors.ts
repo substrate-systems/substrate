@@ -171,6 +171,131 @@ export const exomemErrors = {
       status: 413,
       message: "the request is too large",
     }),
+  signInFactorConfigurationInvalid: () =>
+    new ExomemHostedError({
+      code: "SIGN_IN_FACTOR_CONFIGURATION_INVALID",
+      status: 500,
+      message: "sign-in factor configuration is missing or malformed",
+    }),
+  /** A passkey ceremony cannot run here: no RP ID, or the page serves outside it. */
+  passkeysUnavailable: () =>
+    new ExomemHostedError({
+      code: "PASSKEYS_UNAVAILABLE",
+      status: 409,
+      message: "Passkeys are unavailable here for now.",
+    }),
+  /** The ceremony's challenge expired: the page asks for new options and starts again. */
+  ceremonyExpired: () =>
+    new ExomemHostedError({
+      code: "CEREMONY_EXPIRED",
+      status: 409,
+      message: "This request expired. Try again.",
+      retryable: true,
+      remediation: "request_new_options",
+    }),
+  /** A passkey response, an authenticator-app code or a code-key signature did not verify. */
+  factorRefused: () =>
+    new ExomemHostedError({
+      code: "FACTOR_REFUSED",
+      status: 401,
+      message: "That didn't work. Try again.",
+    }),
+  /**
+   * No active passkey of this sign-in has the credential the browser offered: unknown, removed or
+   * revoked by a recovery. The page tells the browser's passkey provider to forget it.
+   */
+  passkeyUnknown: () =>
+    new ExomemHostedError({
+      code: "PASSKEY_UNKNOWN",
+      status: 401,
+      message: "This passkey no longer signs in to your Evermatter. Use another passkey or your email.",
+    }),
+  /** The authenticator app took 100 misses in a row and accepts no code. */
+  authenticatorLocked: () =>
+    new ExomemHostedError({
+      code: "AUTHENTICATOR_LOCKED",
+      status: 423,
+      message: "Your authenticator app is locked. Use a passkey or recover with a recovery code.",
+    }),
+  /** The pending second step is missing, expired or out of tries. */
+  secondStepInvalid: () =>
+    new ExomemHostedError({
+      code: "SECOND_STEP_INVALID",
+      status: 401,
+      message: "This sign-in expired. Enter your email again.",
+    }),
+  /** A factor change on an account with a factor needs a passkey or app check within 15 minutes. */
+  factorCheckRequired: () =>
+    new ExomemHostedError({
+      code: "FACTOR_CHECK_REQUIRED",
+      status: 403,
+      message: "Confirm with your passkey or authenticator app first.",
+      remediation: "check_factor",
+    }),
+  /** An operation on an account without a factor needs a fresh proof of the mailbox. */
+  mailboxProofRequired: () =>
+    new ExomemHostedError({
+      code: "MAILBOX_PROOF_REQUIRED",
+      status: 403,
+      message: "Enter the code we email you first.",
+      remediation: "check_email",
+    }),
+  /** The session's own budget of factor and email-check misses is spent. */
+  sessionChecksSpent: () =>
+    new ExomemHostedError({
+      code: "SESSION_CHECKS_SPENT",
+      status: 429,
+      message: "Too many tries. Sign in again to continue.",
+    }),
+  /** Ten active passkeys already, or an authenticator app is already active. */
+  factorLimitReached: () =>
+    new ExomemHostedError({
+      code: "FACTOR_LIMIT_REACHED",
+      status: 409,
+      message: "This account already holds the most factors of this kind.",
+    }),
+  /** A code-key change the rules refuse: the last recovery code key while a factor exists, a
+   * taken version, a second active key of a kind, or any change while the tenant lock is on. */
+  codeKeyChangeRefused: () =>
+    new ExomemHostedError({
+      code: "CODE_KEY_CHANGE_REFUSED",
+      status: 409,
+      message: "This code can't be changed here.",
+    }),
+  /** A keys-side call whose ceremony proof is missing, expired, used or not signed by the cell. */
+  ceremonyProofRefused: () =>
+    new ExomemHostedError({
+      code: "CEREMONY_PROOF_REFUSED",
+      status: 403,
+      message: "the ceremony proof was refused",
+    }),
+  recoverySessionInvalid: () =>
+    new ExomemHostedError({
+      code: "RECOVERY_SESSION_INVALID",
+      status: 401,
+      message: "This recovery expired. Sign in again.",
+    }),
+  /** The first factor of an account without a recovery code key is saved with a new recovery code. */
+  recoveryCodeRequired: () =>
+    new ExomemHostedError({
+      code: "RECOVERY_CODE_REQUIRED",
+      status: 409,
+      message: "Save your recovery code with your first passkey or authenticator app.",
+      remediation: "mint_recovery_code",
+    }),
+  /** The account is pending enrolment after a recovery: nothing signs in until a new factor. */
+  recoveryUnfinished: () =>
+    new ExomemHostedError({
+      code: "RECOVERY_UNFINISHED",
+      status: 403,
+      message: "Sign in on Home to finish recovery: add a passkey or an authenticator app first.",
+    }),
+  notFound: () =>
+    new ExomemHostedError({
+      code: "NOT_FOUND",
+      status: 404,
+      message: "not found",
+    }),
   serviceCredentialLimit: () =>
     new ExomemHostedError({
       code: "SERVICE_CREDENTIAL_LIMIT",

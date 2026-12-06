@@ -32,6 +32,7 @@ import type { PaddleTransport } from "../paddle-billing";
 import type { ExomemPaddleConfig } from "../paddle-config";
 import { generateExternalToken, tokenDigest } from "../security";
 import { ensureExomemPostgresTestExtensions } from "./postgres-test-extensions";
+import { mailboxProvenSession } from "./sign-in-factor-fixtures";
 
 // The lifecycle emails this suite's facts enqueue carry an encrypted payload.
 process.env.EXOMEM_CONTROL_PLANE_KEY ??= randomBytes(32).toString("base64url");
@@ -735,7 +736,7 @@ describe("Exomem Cloud deletion finish PostgreSQL integration", { skip: !databas
     const tenant = await admitCloudTenant({ source: "paddle", offlineAccess: true });
     const subscription = await activateSubscription(tenant);
     await requestExomemEmailChange(
-      { ...tenant, reviewerCredentialId: null },
+      await mailboxProvenSession(pool!, tenant),
       `pending-${randomUUID()}@example.test`
     );
     await pool!.query(
@@ -1526,10 +1527,11 @@ describe("Exomem Cloud deletion finish PostgreSQL integration", { skip: !databas
     await resetFleet();
     const tenant = await admitCloudTenant({ source: "complimentary" });
     const id = tenant.tenantId;
-    await pool!.query("UPDATE exomem_tenants SET webauthn_user_handle = $2 WHERE id = $1", [
-      id,
-      randomBytes(32),
-    ]);
+    await pool!.query(
+      `UPDATE exomem_tenants SET webauthn_user_handle = $2, factor_recommendation_dismissed_at = now(),
+         recovered_at = now(), recovery_acknowledged_at = now() WHERE id = $1`,
+      [id, randomBytes(32)]
+    );
     await pool!.query(
       `INSERT INTO exomem_passkeys (
          tenant_id, credential_id, public_key, algorithm, aaguid,
@@ -1540,8 +1542,8 @@ describe("Exomem Cloud deletion finish PostgreSQL integration", { skip: !databas
       [id, randomBytes(16), randomBytes(77), randomBytes(16)]
     );
     await pool!.query(
-      `INSERT INTO exomem_totp_authenticators (tenant_id, secret_envelope)
-       VALUES ($1, '{"sealed":"opaque"}'::jsonb)`,
+      `INSERT INTO exomem_totp_authenticators (tenant_id, secret_envelope, confirmed_at)
+       VALUES ($1, '{"sealed":"opaque"}'::jsonb, now())`,
       [id]
     );
     await pool!.query(
@@ -1575,10 +1577,18 @@ describe("Exomem Cloud deletion finish PostgreSQL integration", { skip: !databas
     // The footprint walk finds every row keyed by the tenant, so any factor row left fails here.
     await assertFinishedReceipt(tenant, { sourceState: "complimentary_active" });
     const handle = await pool!.query(
-      "SELECT webauthn_user_handle, factors_pending_since FROM exomem_tenants WHERE id = $1",
+      `SELECT webauthn_user_handle, factors_pending_since, factor_recommendation_dismissed_at, recovered_at,
+              recovery_acknowledged_at
+       FROM exomem_tenants WHERE id = $1`,
       [id]
     );
-    assert.deepEqual(handle.rows[0], { webauthn_user_handle: null, factors_pending_since: null });
+    assert.deepEqual(handle.rows[0], {
+      webauthn_user_handle: null,
+      factors_pending_since: null,
+      factor_recommendation_dismissed_at: null,
+      recovered_at: null,
+      recovery_acknowledged_at: null,
+    });
   });
 
   it("finishes a never-paid awaiting_checkout tenant, with no references, without any Paddle call", async () => {

@@ -56,13 +56,14 @@ export function tokenDigest(value: string): Buffer | null {
  * not the code of another kind of link that shares a token digest. `sign_in` keeps the label that
  * its emails already carry, so no sign-in code changes.
  */
-export type EmailedCodePurpose = "sign_in" | "start" | "invitation";
+export type EmailedCodePurpose = "sign_in" | "start" | "invitation" | "email_check";
 
 // The domain-separation label of each purpose: closed by this type, not a customer vocabulary.
 const CODE_LABELS: Record<EmailedCodePurpose, string> = {
   sign_in: "sign-in-code\0",
   start: "start-code\0",
   invitation: "invitation-code\0",
+  email_check: "email-check-code\0",
 };
 
 /** A start link, which the person's own request made, and an operator's invitation have separate codes. */

@@ -18,6 +18,7 @@ import { currentExomemTheme, currentExomemThemeChoice } from "@/lib/exomem/theme
 import { signOut } from "../_journey/account-actions";
 import { failureCopy, inviteCopy, TRY_AGAIN } from "../_journey/copy";
 import { JourneyPage } from "../_journey/JourneyPage";
+import { SecondStep } from "../_factors/second-step";
 import {
   DoneLine,
   InviteNote,
@@ -47,7 +48,9 @@ type Mode =
   | { kind: "decided"; decision: InvitationDecision["status"]; by: string | null }
   | { kind: "unusable" }
   /** Inspecting failed on our side: the same link may work in a moment. */
-  | { kind: "failed" };
+  | { kind: "failed" }
+  /** An existing owner with a passkey or an authenticator app: the invitation waits, unused, for it. */
+  | { kind: "second"; inspection: InvitationInspection };
 
 // kindOf() in the board: nothing is connected yet, so the field is quiet; a friend price
 // added is a settled change.
@@ -60,6 +63,7 @@ const KIND: Record<Mode["kind"], FieldKind> = {
   decided: "quiet",
   unusable: "quiet",
   failed: "quiet",
+  second: "quiet",
 };
 
 // A refused token (expired, used, revoked, malformed) is final: one identical answer
@@ -111,7 +115,7 @@ async function ownerEmail(): Promise<string | null> {
  * decides). An address that already has an Exomem answers it instead: take the friend
  * price on the plan it has, or keep the plan.
  */
-export default function InviteClient() {
+export default function InviteClient({ passkeysHere }: { passkeysHere: boolean }) {
   const token = useRef<string | null>(null);
   const started = useRef(false);
   const [mode, setMode] = useState<Mode>({ kind: "checking" });
@@ -170,16 +174,22 @@ export default function InviteClient() {
         themeChoice: currentExomemThemeChoice(document.documentElement),
         monthlyUpdateEmail,
       });
+      if (result.status === "second_step") {
+        setMode({ kind: "second", inspection });
+        return;
+      }
       token.current = null;
       window.location.replace(
-        typeof result.destination === "string" &&
-          isFollowableSignInDestination(result.destination)
+        typeof result.destination === "string" && isFollowableSignInDestination(result.destination)
           ? result.destination
           : appPagePathHere("/exomem/home")
       );
     } catch (error) {
       // The invitation is fine, but its account needs more than the link: the server's own words.
-      if (error instanceof HostedBrowserError && error.code === "SIGN_IN_UNAVAILABLE")
+      if (
+        error instanceof HostedBrowserError &&
+        (error.code === "SIGN_IN_UNAVAILABLE" || error.code === "RECOVERY_UNFINISHED")
+      )
         setMode({ kind: "invite", inspection, failure: error.message });
       else if (refused(error)) setMode({ kind: "unusable" });
       else setMode({ kind: "invite", inspection, failure: failureCopy.invitationNotReady });
@@ -398,6 +408,20 @@ export default function InviteClient() {
       );
       break;
     }
+  }
+
+  if (mode.kind === "second") {
+    const inspection = mode.inspection;
+    // A refused or expired step leaves the invitation unused, so the person can accept again.
+    return (
+      <SecondStep
+        passkeysHere={passkeysHere}
+        onRestart={() => {
+          setFocusHeading(true);
+          setMode({ kind: "invite", inspection, failure: null });
+        }}
+      />
+    );
   }
 
   const kind: FieldKind =

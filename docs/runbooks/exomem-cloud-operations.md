@@ -1258,6 +1258,80 @@ release that contains it:
 If the table lock is not free within five seconds, the migration fails and
 rolls back, and you can deploy again.
 
+### Passkeys and authenticator apps
+
+An owner can add passkeys, security keys and one authenticator app. An
+account that holds one of them signs in with its emailed code and then a
+second step. The OpenSpec change `add-sign-in-passkeys` holds the design.
+
+Settings, read in `sign-in-factor-settings.ts`:
+
+- `EXOMEM_SIGN_IN_FACTORS`: `on` offers passkey sign-in, the recommendation
+  on Home and the first factor. Any other value is `off`. An account that
+  already holds a factor, or waits for one after a recovery, keeps every rule
+  whatever the switch says.
+- `EXOMEM_PASSKEY_RP_ID`: `evermatter.ai` in production. Never change it: a
+  new value orphans every passkey. Passkeys are offered only while the public
+  base origin sits under it.
+- `EXOMEM_PASSKEY_ORIGINS`: the origins a passkey response may name,
+  comma-separated. Unset, it is the public base origin alone.
+- `EXOMEM_TOTP_SEED_KEYS`: the authenticator-app key ring, `id:key` pairs
+  separated by commas, each key 32 random bytes in unpadded base64url. The
+  first key seals new secrets. Every key opens the secrets it sealed.
+
+The database enforces the core rule. Migration 0112 adds a trigger on
+`exomem_sessions`: for an account with an active passkey or an authenticator
+app, it refuses an owner session whose methods name no factor that the
+account holds. While an account waits for a new factor after a recovery, the
+trigger refuses every owner session. Marketplace reviewer accounts are exempt
+and cannot hold a factor.
+
+There is no reset. An owner who loses every passkey, the authenticator app
+and every recovery code loses the account, and no operator action restores
+it. The unlock in "Unlock sign-in codes" clears the budgets that wrong
+authenticator-app codes spent at the second step, and nothing more: it removes
+no factor and signs nobody in.
+
+#### Turn the factors on
+
+1. Make a seed key: `node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"`.
+2. Store it in BWS as `k1:<key>` under the production binding for `EXOMEM_TOTP_SEED_KEYS`.
+3. Set `EXOMEM_PASSKEY_RP_ID=evermatter.ai` and `EXOMEM_TOTP_SEED_KEYS` on the web app.
+4. Set `EXOMEM_SIGN_IN_FACTORS=on` only after sign-in serves from `evermatter.ai` and the real-device checks of the change pass.
+5. Redeploy, then add a passkey and an authenticator app to the test account. Home lists both.
+
+To stop new enrolments, set `EXOMEM_SIGN_IN_FACTORS=off` and redeploy.
+Accounts that hold a factor keep their second step.
+
+#### Rotate the authenticator-app seed key
+
+1. Make a new key as in step 1 above.
+2. Put the new pair first in `EXOMEM_TOTP_SEED_KEYS` and keep every old pair after it.
+3. Redeploy. New secrets are sealed with the new key, and old ones still open.
+4. Count the secrets each key still seals:
+   ```sql
+   SELECT secret_envelope->>'kid' AS key_id, count(*)
+   FROM exomem_totp_authenticators
+   WHERE removed_at IS NULL
+   GROUP BY 1;
+   ```
+5. Remove an old pair only when its count is zero. A removed key leaves its apps unable to sign in.
+
+#### Roll back
+
+Never roll the web app back below the release of #414, which added the
+refusal. A build before it signs in an account that holds a passkey with the
+emailed code alone, and changes any account's email with the session alone.
+
+A rollback from a later build to that release locks out every account that
+holds a factor: the release refuses their emailed code and cannot run the
+second step. They can sign in again after the next roll forward. Browsers
+already signed in keep working.
+
+The #414 release changes the email of an account without a factor with the
+session alone. Later builds ask such an account for a code from its current
+address first.
+
 ### Historical invitation cutover
 
 The retired self-serve route returns `410`. The one-time revocation of its

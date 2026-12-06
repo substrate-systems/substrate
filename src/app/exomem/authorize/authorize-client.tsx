@@ -30,6 +30,7 @@ import {
 } from "../_journey/parts";
 import { useReaderDate } from "../_journey/reader-date";
 import { StartFlow } from "../_journey/start-flow";
+import type { PasskeyAvailability } from "../_factors/availability";
 import styles from "../_journey/journey.module.css";
 import { offerInviter, type FriendOffer } from "../home/home-view";
 import { offersConnect, type ConsentScreen } from "./consent-screen";
@@ -69,6 +70,8 @@ type ConsentRequest = {
   confirmation: string;
   nonce: string;
   reviewerEnabled: boolean;
+  /** What passkeys the sign-in step may offer (`passkeyAvailability()`). */
+  passkeys: PasskeyAvailability;
   /** The app's own connector settings, for "Connect after all"; null when not known. */
   connectorSettingsUrl: string | null;
   account: AccountFacts;
@@ -336,6 +339,7 @@ function Consent({
         reviewerEnabled={request.reviewerEnabled}
         statusPageUrl={statusPageUrl}
         frame={{ app: tile, footer }}
+        passkeys={request.passkeys}
         notice={
           current === "switched" && request.email
             ? { text: startCopy.switched(request.email), attention: false }

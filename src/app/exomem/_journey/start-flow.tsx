@@ -33,6 +33,10 @@ import {
 } from "./code-step-store";
 import { SignInCode, type SpentCode } from "./sign-in-code-form";
 import { ChallengeError, useTurnstile } from "./turnstile";
+import type { PasskeyAvailability } from "../_factors/availability";
+import { passkeySignInCopy } from "../_factors/copy";
+import { usePasskeySignIn } from "../_factors/passkey-sign-in";
+import { SecondStep } from "../_factors/second-step";
 import phone from "@/components/exomem/phone.module.css";
 import styles from "./journey.module.css";
 
@@ -51,6 +55,8 @@ type StartFlowProps = {
   statusPageUrl: string;
   /** The frame the page draws around the steps. */
   frame: { app?: AppTile; footer?: string | null };
+  /** What passkeys this page may offer (`passkeyAvailability()` on the server). */
+  passkeys: PasskeyAvailability;
   /** A notice to show over the form when it first appears (signed out, a spent link). */
   notice?: { text: string; attention: boolean } | null;
   focusHeading?: boolean;
@@ -147,13 +153,14 @@ function StartSteps({
   reviewerEnabled,
   statusPageUrl,
   frame,
+  passkeys,
   notice,
   focusHeading = false,
   restored,
 }: StartFlowProps & { restored: StoredCodeStep | null }) {
-  const [step, setStep] = useState<"form" | "sent" | "limited" | "reviewer" | "unreachable">(
-    restored ? "sent" : "form"
-  );
+  const [step, setStep] = useState<
+    "form" | "sent" | "limited" | "reviewer" | "unreachable" | "second"
+  >(restored ? "sent" : "form");
   const [retryIn, setRetryIn] = useState(8);
   const [retryAttempt, setRetryAttempt] = useState(0);
   // A restored code step takes the focus as a fresh one does, so typing goes straight to the field.
@@ -455,6 +462,21 @@ function StartSteps({
   }
 
   const heading = context.kind === "web" ? startCopy.web : startCopy.app(context.app);
+  const passkey = usePasskeySignIn({
+    enabled: passkeys.signIn && step === "form",
+    formNonce: formNonce ?? null,
+  });
+
+  if (step === "second") {
+    return (
+      <SecondStep
+        passkeysHere={passkeys.here}
+        app={frame.app}
+        footer={frame.footer}
+        onRestart={changeAddress}
+      />
+    );
+  }
 
   if (step === "reviewer") {
     return (
@@ -516,7 +538,12 @@ function StartSteps({
                   : limitedCopy.nowAllowed)}
             </StepNotice>
           </div>
-          <SignInCode key={sentVersion} formNonce={formNonce} sentAt={null} />
+          <SignInCode
+            key={sentVersion}
+            formNonce={formNonce}
+            sentAt={null}
+            onSecondStep={() => setStep("second")}
+          />
           <StepActions
             primary={{
               label: resendLabel,
@@ -534,7 +561,13 @@ function StartSteps({
             title={context.kind === "app" ? sentCopy.titleForApp(context.app) : sentCopy.title}
           />
           <CodeEmail />
-          <SignInCode key={sentVersion} formNonce={formNonce} sentAt={sentAt} onSpent={setSpent} />
+          <SignInCode
+            key={sentVersion}
+            formNonce={formNonce}
+            sentAt={sentAt}
+            onSpent={setSpent}
+            onSecondStep={() => setStep("second")}
+          />
           <div className={styles.group}>
             <SentLine email={sentEmail} onChange={changeAddress} />
             {challenge}
@@ -592,7 +625,8 @@ function StartSteps({
                 label={startCopy.emailLabel}
                 type="email"
                 name="email"
-                autoComplete="email"
+                // With passkeys on, the field's autofill also lists saved passkeys (decision 2).
+                autoComplete={passkey.offered ? "username webauthn" : "email"}
                 inputMode="email"
                 required
                 value={email}
@@ -612,7 +646,19 @@ function StartSteps({
                 working: sending,
                 onClick: () => {},
               }}
+              secondary={
+                passkey.offered
+                  ? {
+                      label: passkey.working ? passkeySignInCopy.working : passkeySignInCopy.button,
+                      working: passkey.working,
+                      onClick: () => void passkey.signInWithButton(),
+                    }
+                  : null
+              }
             />
+            <StepNotice alert visible={passkey.message !== null}>
+              {passkey.message}
+            </StepNotice>
           </form>
           {reviewerEnabled ? (
             <button

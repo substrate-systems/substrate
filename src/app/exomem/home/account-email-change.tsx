@@ -17,6 +17,7 @@ import {
   type HomeAccount,
   type HomeEmailChange,
 } from "./home-api";
+import { ProofDialog } from "../_factors/factor-flow";
 import { dayMonthTime } from "./home-format";
 import home from "./home.module.css";
 import styles from "./account-email-change.module.css";
@@ -275,6 +276,8 @@ function EmailChangeDialog({
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  // The change needs a factor check, or a fresh emailed code on an account without a factor.
+  const [proof, setProof] = useState<"factor_check" | "mailbox" | null>(null);
   const [queued, setQueued] = useState<{
     requestId: string;
     email: string;
@@ -297,8 +300,8 @@ function EmailChangeDialog({
     }
   }, [queued]);
 
-  async function submit(event: FormEvent) {
-    event.preventDefault();
+  async function submit(event?: FormEvent) {
+    event?.preventDefault();
     if (busy) return;
     if (!binding.csrfToken || binding.csrfToken !== csrfCookie()) {
       onAccountChanged();
@@ -324,6 +327,10 @@ function EmailChangeDialog({
         onAccountChanged();
         return;
       }
+      if (error instanceof HostedBrowserError && error.code === "FACTOR_CHECK_REQUIRED")
+        return setProof("factor_check");
+      if (error instanceof HostedBrowserError && error.code === "MAILBOX_PROOF_REQUIRED")
+        return setProof("mailbox");
       setMessage(friendlyHostedError(error));
     } finally {
       if (alive.current) setBusy(false);
@@ -337,86 +344,102 @@ function EmailChangeDialog({
   const noticeFailed = pending?.delivery?.email_change_cancellation === "failed";
   const sentEmail = pending?.proposedEmail ?? queued?.email;
   return (
-    <Modal
-      open
-      onClose={onClose}
-      title={queued ? "Check both inboxes" : "Change your email"}
-      width={420}
-      placement="top"
-      phoneFullWidth
-    >
-      {queued ? (
-        <>
-          <p ref={receipt} className={home.dialogText}>
-            {confirmationSent ? (
-              <>Open the link we sent to {sentEmail}</>
-            ) : confirmationFailed ? (
-              <>The confirmation to {sentEmail} wasn’t delivered</>
-            ) : (
-              <>A confirmation link is queued for {sentEmail}</>
-            )}
-            . It expires {dayMonthTime(queued.expiresAt)}. Nothing changes until you confirm.{" "}
-            {noticeSent ? (
-              <>We also told {binding.email}, in case it wasn’t you.</>
-            ) : noticeFailed ? (
-              <>The notice to {binding.email} wasn’t delivered.</>
-            ) : (
-              <>The notice to {binding.email} is queued too.</>
-            )}
-          </p>
-          {readFailed && (
-            <p className={home.dialogText} role="status">
-              Delivery status couldn’t be refreshed. Showing the last check.
+    <>
+      {proof ? (
+        <ProofDialog
+          need={proof}
+          email={binding.email}
+          onProved={() => {
+            setProof(null);
+            void submit();
+          }}
+          onClose={() => setProof(null)}
+          onSignedOut={onAccountChanged}
+        />
+      ) : null}
+      {/* Hidden, not unmounted, while the check runs: two stacked dialogs read as one broken one,
+          and the typed address must survive for the retry. */}
+      <Modal
+        open={proof === null}
+        onClose={onClose}
+        title={queued ? "Check both inboxes" : "Change your email"}
+        width={420}
+        placement="top"
+        phoneFullWidth
+      >
+        {queued ? (
+          <>
+            <p ref={receipt} className={home.dialogText}>
+              {confirmationSent ? (
+                <>Open the link we sent to {sentEmail}</>
+              ) : confirmationFailed ? (
+                <>The confirmation to {sentEmail} wasn’t delivered</>
+              ) : (
+                <>A confirmation link is queued for {sentEmail}</>
+              )}
+              . It expires {dayMonthTime(queued.expiresAt)}. Nothing changes until you confirm.{" "}
+              {noticeSent ? (
+                <>We also told {binding.email}, in case it wasn’t you.</>
+              ) : noticeFailed ? (
+                <>The notice to {binding.email} wasn’t delivered.</>
+              ) : (
+                <>The notice to {binding.email} is queued too.</>
+              )}
             </p>
-          )}
-          {(confirmationFailed || noticeFailed) && (
-            <p className={home.dialogText}>Close this and choose Change to request new links.</p>
-          )}
-          <div className={styles.done}>
-            <Button variant="primary" size="dialog" onClick={onClose}>
-              Done
-            </Button>
-          </div>
-        </>
-      ) : (
-        <form className={styles.form} onSubmit={(event) => void submit(event)}>
-          <p className={home.dialogText}>
-            This is where sign-in codes and receipts go. It doesn’t change your notes or your
-            connected apps.
-          </p>
-          <p className={styles.help}>
-            Can’t open that inbox any more?{" "}
-            <a className={home.inlineButton} href={productHref("/exomem/support")}>
-              Write to support
-            </a>{" "}
-            and quote <span className={styles.identifier}>{supportReference}</span>. We check it’s
-            you another way.
-          </p>
-          <TextField
-            label="New email"
-            type="email"
-            autoComplete="email"
-            required
-            maxLength={254}
-            value={draft}
-            disabled={busy}
-            onChange={(event) => setDraft(event.target.value)}
-          />
-          {message && (
-            <p className={home.dialogText} role="alert">
-              {message}
+            {readFailed && (
+              <p className={home.dialogText} role="status">
+                Delivery status couldn’t be refreshed. Showing the last check.
+              </p>
+            )}
+            {(confirmationFailed || noticeFailed) && (
+              <p className={home.dialogText}>Close this and choose Change to request new links.</p>
+            )}
+            <div className={styles.done}>
+              <Button variant="primary" size="dialog" onClick={onClose}>
+                Done
+              </Button>
+            </div>
+          </>
+        ) : (
+          <form className={styles.form} onSubmit={(event) => void submit(event)}>
+            <p className={home.dialogText}>
+              This is where sign-in codes and receipts go. It doesn’t change your notes or your
+              connected apps.
             </p>
-          )}
-          <div className={styles.actions}>
-            <Button type="submit" variant="primary" size="dialog" working={busy}>
-              {busy ? "Queuing the links…" : "Send the links"}
-            </Button>
-            <Button variant="ghost" size="dialog" onClick={onClose}>
-              Cancel
-            </Button>
-          </div>
-        </form>
-      )}
-    </Modal>
+            <p className={styles.help}>
+              Can’t open that inbox any more?{" "}
+              <a className={home.inlineButton} href={productHref("/exomem/support")}>
+                Write to support
+              </a>{" "}
+              and quote <span className={styles.identifier}>{supportReference}</span>. We check it’s
+              you another way.
+            </p>
+            <TextField
+              label="New email"
+              type="email"
+              autoComplete="email"
+              required
+              maxLength={254}
+              value={draft}
+              disabled={busy}
+              onChange={(event) => setDraft(event.target.value)}
+            />
+            {message && (
+              <p className={home.dialogText} role="alert">
+                {message}
+              </p>
+            )}
+            <div className={styles.actions}>
+              <Button type="submit" variant="primary" size="dialog" working={busy}>
+                {busy ? "Queuing the links…" : "Send the links"}
+              </Button>
+              <Button variant="ghost" size="dialog" onClick={onClose}>
+                Cancel
+              </Button>
+            </div>
+          </form>
+        )}
+      </Modal>
+    </>
   );
 }

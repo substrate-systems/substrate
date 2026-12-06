@@ -15,6 +15,7 @@ import { marketplaceReviewerAccessEnabled } from "@/lib/exomem-hosted/reviewer-a
 import { tokenDigest } from "@/lib/exomem-hosted/security";
 import { renamedValue, SESSION_COOKIE } from "@/lib/exomem-hosted/renamed-cookies";
 import { statusPageUrl } from "@/lib/exomem-hosted/status-page-url";
+import { passkeyAvailability } from "../_factors/availability";
 import { CHECKOUT_RETURN_PARAM } from "@/lib/paddle-transaction-id";
 import SetupClient, { type SetupFacts } from "./setup-client";
 import { setupScreen } from "./setup-screen";
@@ -55,6 +56,7 @@ async function setupFacts(sessionCookie: string | undefined): Promise<SetupFacts
     },
     listings: { openai: CLIENT_PLATFORM_LISTING_URLS.openai },
     reviewerEnabled: marketplaceReviewerAccessEnabled(),
+    passkeys: passkeyAvailability(),
     priceId: exomemCheckoutPriceId(),
     friendOffer: account.plan.friendPrice,
     exportOffered: cloudExportsEnabled(),

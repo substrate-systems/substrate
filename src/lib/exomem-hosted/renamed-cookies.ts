@@ -46,6 +46,13 @@ export const ACCESS_LOG_CHALLENGE_COOKIE = {
   name: "evermatter_access_log_challenge",
   legacy: "exomem_access_log_challenge",
 } as const;
+/**
+ * The second step's and the recovery session's cookies, new since the rename: no browser holds a
+ * former name, so each has only its current one.
+ */
+export const SIGN_IN_PENDING_COOKIE = { name: "evermatter_sign_in_pending" } as const;
+export const RECOVERY_SESSION_COOKIE = { name: "evermatter_recovery_session" } as const;
+export const RECOVERY_CSRF_COOKIE = { name: "evermatter_recovery_csrf" } as const;
 /** The theme snapshot cookie's name is this prefix and the session's theme binding. */
 export const THEME_COOKIE_PREFIX = {
   name: "evermatter_theme_v2_",

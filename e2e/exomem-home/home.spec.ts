@@ -243,6 +243,7 @@ test("Home shows the account's own values and calls only routes a Cloud account 
   await expect(page.getByText("1.2 of 10 GB")).toBeVisible();
   // Every route Home called reaches the account through Cloud, never a retired Hosted path.
   expect([...new Set(routes)].sort()).toEqual([
+    "/api/evermatter/access/factors",
     "/api/evermatter/account",
     "/api/evermatter/account/email-change",
     "/api/evermatter/account/preferences",
