@@ -855,6 +855,11 @@
   color: var(--fg-primary);
 }
 
+/* The support link breaks before itself, never inside, so it reads as one phrase on a phone. */
+.nowrap {
+  white-space: nowrap;
+}
+
 /* Where the code went, in one line under the slots. */
 .sentLine {
   display: flex;

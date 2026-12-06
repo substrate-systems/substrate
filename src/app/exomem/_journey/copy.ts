@@ -74,6 +74,9 @@ export const codeCopy = {
     expired: "This code has expired. Send a new one.",
     tries: "Too many tries. Send a new code.",
   },
+  /** After codes from two emails were refused: support can lift a lock that the page cannot see. */
+  stuck: "Codes from your emails keep failing?",
+  support: "Ask support to unlock sign-in",
 };
 
 /**

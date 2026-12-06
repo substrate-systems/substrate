@@ -253,6 +253,40 @@ it("sends the code on the sixth digit, clears a refused one, and stops after the
   }
 });
 
+// Catches a person whose every code is refused because a failure budget is spent, which the server
+// never says, left with no way to the unlock; and a first typo that already sends them to support.
+it("names support once codes from two emails were refused, and not after one", async () => {
+  const start = await submitAddress({
+    status: 202,
+    body: { success: true, status: "if_eligible_email_sent", retryAfterSeconds: 0 },
+  });
+  try {
+    await start.typeCode("418290");
+    assert.ok(start.page().includes(codeCopy.wrong), start.page());
+    assert.equal(start.page().includes(codeCopy.support), false, "one email's refusal is a typo");
+    // A later send: a new email, so a new send time.
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    const resend = [...document.querySelectorAll("button")].find(
+      (button) => button.textContent === sentCopy.resend
+    )!;
+    await act(async () => {
+      resend.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    await start.typeCode("418290");
+    const support = [...document.querySelectorAll("a")].find(
+      (link) => link.textContent === codeCopy.support
+    );
+    assert.equal(support?.getAttribute("href"), "/exomem/support");
+    assert.ok(
+      start.codeInput()?.getAttribute("aria-describedby")?.includes(support!.parentElement!.id),
+      "the field's description includes the support line"
+    );
+  } finally {
+    await start.close();
+  }
+});
+
 // Catches a reload, or a return to the tab, that drops the person back on the empty form while the
 // emailed code still works, and a reload that gives back the tries the server already counted.
 it("opens the code step again after a reload, with the address and the tries already spent", async () => {

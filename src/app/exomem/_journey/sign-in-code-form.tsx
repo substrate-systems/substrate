@@ -6,9 +6,17 @@ import { EXOMEM_SIGN_IN_EVENT_KEY } from "@/lib/exomem-hosted/hosted-browser";
 import { OWNER_SIGN_IN_TTL_MS, SIGN_IN_CODE_MAX_ATTEMPTS } from "@/lib/exomem/access-limits";
 import { isFollowableSignInDestination } from "@/lib/exomem/oauth-redirect";
 import { currentExomemTheme, currentExomemThemeChoice } from "@/lib/exomem/theme";
-import { clearCodeStep, saveCodeTries, storedCodeTries } from "./code-step-store";
+import {
+  clearCodeStep,
+  clearRefusedSends,
+  recordRefusedSend,
+  saveCodeTries,
+  storedCodeTries,
+  storedRefusedSends,
+} from "./code-step-store";
 import { codeCopy, failureCopy } from "./copy";
 import styles from "./journey.module.css";
+import { StepLink } from "./parts";
 
 /** Why no code can work in this window any more. */
 export type SpentCode = "expired" | "tries";
@@ -29,6 +37,10 @@ type Phase =
  * page knows two causes on its own, from facts it already holds: the browser proof the request set
  * lasts `OWNER_SIGN_IN_TTL_MS` from the send, so after that no code can work here; and the server
  * compares at most `SIGN_IN_CODE_MAX_ATTEMPTS` tries of one email's code.
+ *
+ * A spent failure budget refuses every code, even a right one, and the server never says so. Once
+ * codes from two of this tab's emails were refused, the step names support, who can lift it. Every
+ * address gets the line under the same condition, so it says nothing about the account.
  */
 export function SignInCode({
   formNonce,
@@ -48,7 +60,9 @@ export function SignInCode({
   const [phase, setPhase] = useState<Phase>(() =>
     tries >= SIGN_IN_CODE_MAX_ATTEMPTS ? { kind: "spent", why: "tries" } : { kind: "idle" }
   );
+  const [stuck, setStuck] = useState(() => storedRefusedSends() >= 2);
   const lineId = useId();
+  const helpId = useId();
 
   const spent = phase.kind === "spent" ? phase.why : null;
   useEffect(() => onSpent?.(spent), [spent, onSpent]);
@@ -113,6 +127,7 @@ export function SignInCode({
         /* A blocked storage only means the other tabs notice later. */
       }
       clearCodeStep();
+      clearRefusedSends();
       window.location.replace(destination);
       return;
     }
@@ -123,7 +138,10 @@ export function SignInCode({
     }
     const count = tries + 1;
     setTries(count);
-    if (sentAt !== null) saveCodeTries(sentAt, count);
+    if (sentAt !== null) {
+      saveCodeTries(sentAt, count);
+      setStuck(recordRefusedSend(sentAt) >= 2);
+    }
     setPhase(
       count >= SIGN_IN_CODE_MAX_ATTEMPTS
         ? { kind: "spent", why: "tries" }
@@ -152,7 +170,7 @@ export function SignInCode({
         }}
         onComplete={(digits) => void submit(digits)}
         state={phase.kind}
-        describedBy={lineId}
+        describedBy={stuck ? `${lineId} ${helpId}` : lineId}
         stepFocus
       />
       <p
@@ -166,6 +184,16 @@ export function SignInCode({
       >
         {line}
       </p>
+      {stuck ? (
+        <p id={helpId} className={styles.codeLine}>
+          {codeCopy.stuck}{" "}
+          <span className={styles.nowrap}>
+            <StepLink href="/exomem/support" newTab>
+              {codeCopy.support}
+            </StepLink>
+          </span>
+        </p>
+      ) : null}
     </div>
   );
 }

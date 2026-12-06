@@ -87,3 +87,48 @@ export function clearCodeStep(): void {
     /* Nothing to clear. */
   }
 }
+
+const REFUSED_SENDS_KEY = "exomem-code-refused-sends";
+// The sends kept: enough to count two, and a bound on what one tab stores.
+const REFUSED_SENDS_KEPT = 4;
+
+function refusedSends(): number[] {
+  try {
+    const value = JSON.parse(window.sessionStorage.getItem(REFUSED_SENDS_KEY) ?? "[]") as unknown;
+    return Array.isArray(value) ? value.filter((item) => typeof item === "number") : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Records that the server refused a six-digit code from the email sent at `sentAt`, and returns how
+ * many of this tab's emails had a code refused. Two such emails is the page's sign that a spent
+ * failure budget, which the server never names, may be what refuses the codes.
+ */
+export function recordRefusedSend(sentAt: number): number {
+  const sends = refusedSends();
+  if (!sends.includes(sentAt)) sends.push(sentAt);
+  try {
+    window.sessionStorage.setItem(
+      REFUSED_SENDS_KEY,
+      JSON.stringify(sends.slice(-REFUSED_SENDS_KEPT))
+    );
+  } catch {
+    /* A blocked storage only means the count starts again on reload. */
+  }
+  return sends.length;
+}
+
+/** How many of this tab's emails had a code refused. */
+export function storedRefusedSends(): number {
+  return refusedSends().length;
+}
+
+export function clearRefusedSends(): void {
+  try {
+    window.sessionStorage.removeItem(REFUSED_SENDS_KEY);
+  } catch {
+    /* Nothing to clear. */
+  }
+}
