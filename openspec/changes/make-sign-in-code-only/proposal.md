@@ -8,34 +8,48 @@ Evermatter Cloud has two ways in from one email: a six-digit code and a link. Bo
 
 The code alone covers every case that the link covers in the browser that asked. A person in another browser asks again there.
 
+The link also covered three things that the code did not, and this change gives each a replacement: a way in while the code's failure budget was spent, an operator invitation that a stranger's start request could not strand, and a step that a reload did not lose.
+
 ## What Changes
 
-- Sign-in is by emailed code only. The owner sign-in email (01), the start email (01w) and the invitation-waiting email carry the code and no link. Each puts the code first in its subject, as `482913 is your Evermatter code`, so a notification shows it and phone keyboards can offer it.
-- An email that no browser asked for keeps its link: an operator, friend or covered invitation, a place-opened email, and a start or invitation row without browser proof. A code works only in the window that asked for it, so these emails cannot carry one. Their link opens the invitation page, which redeems only after the person presses its button.
-- The link-redeem route `POST /api/exomem/access/magic-link/redeem`, its "confirm your email in another browser" path, the recovery page for an expired or used link and its resend route `POST /api/exomem/access/magic-link/recover` are removed. The sign-in page takes a link token from an older email out of the address bar, redeems nothing, and asks for the email with one line that says sign-in links no longer work.
-- The code's safeguards stay: five tries per email, the daily failure budget per account and per new person's address, the hourly budget per network address, single use, expiry, superseding by a newer email, and acceptance only in the browser that asked.
+- Sign-in is by emailed code only. The owner sign-in email (01), the start email (01w) and the invitation-waiting email carry the code and no link. Each puts the code first in its subject, as `482913 is your Evermatter code`, and the start and invitation-waiting emails print the time the code stops working.
+- An email that no browser asked for keeps its link: an operator, friend or covered invitation, a place-opened email, and their reminders. A code works only in the window that asked for it, so these emails cannot carry one. Their link opens the invitation page, which redeems only after the person presses its button.
+- A start request never replaces an invitation's token. Each start request that a start or invitation-waiting email answers gets a code from a credential of its own (`exomem_invite_codes`, migration 0110), bound to the browser that asked and ending with that browser's challenge. A stranger who submits an invited address gets a code only their browser can use, sent only to the invited address, and the link in the invitation email keeps working.
+- A code email still queued when its code has less than a minute left is cancelled, not sent with a dead code.
+- The owner sign-in email's queue holds no token: the code is derived at send from the stored digest.
+- The link-redeem route `POST /api/exomem/access/magic-link/redeem`, its "confirm your email in another browser" path, the recovery page for an expired or used link and its resend route `POST /api/exomem/access/magic-link/recover` are removed. The sign-in page takes a link token from an older email out of the address bar, redeems nothing, and points to the code in that same email.
+- The code's safeguards stay: five tries per code, single use, expiry, superseding by a newer email, and acceptance only in the browser that asked. The failure budgets change so that a stranger cannot lock a person out from their own network:
+  - a miss spends the account's (or a new person's email address's) budget for the caller's network block, 20 a day; a block is an IPv4 /24 or an IPv6 /48;
+  - and its budget across every network, 100 a day, the bound on guessing;
+  - the network address's budget, 50 an hour, never refuses a code's first try;
+  - the operator can clear spent budgets for one address (`POST /api/exomem/admin/sign-in-unlock`, runbook "Unlock sign-in codes").
 - The code step is redrawn, code first:
   - six slots over one native text input (`autocomplete="one-time-code"`, `inputmode="numeric"`), so typing, paste, phone autofill and screen readers meet one field;
   - the step sends the code when the sixth digit lands, with no button;
-  - above the slots, the email as an inbox lists it: the sender and the subject with the digits hidden;
-  - under the slots, one line for the outcome, then the address with Change;
-  - for an assistant's sign-in, the heading names the assistant: "Enter the code to connect Claude";
-  - a minute after the send, a quiet line says to look in spam;
-  - a wrong code clears the slots and says so; an expired code and the fifth refusal each say that a new email is needed, and "Send again" becomes the main action.
+  - the heading is "Check your email", or "Check your email to connect Claude" for an assistant's sign-in, and above the slots the sender as an inbox lists it; both are true whatever the email says;
+  - under the slots, one line: what the field takes while it is empty, then the outcome; it is the field's description for screen readers;
+  - the address with Change, and a minute after the send, a quiet line that says to look in spam;
+  - a wrong code clears the slots and offers a new one; an expired code and the fifth refusal each lock the field, and "Send again" becomes the main action and takes the focus;
+  - a reload opens the step again while the code works, with the address and the tries already spent (sessionStorage).
 - The page derives "expired" and "too many tries" from facts it already holds: when it sent the request, and how many of its own tries were refused. The server keeps one refusal for every cause.
 
 ## Capabilities
 
 ### Modified Capabilities
 
-- `exomem-hosted-access`: sign-in emails carry a code and no link; the link-redeem path is removed; the code step's behaviour is specified.
+- `exomem-hosted-access`: sign-in emails carry a code and no link; the link-redeem path and the recovery page are removed; new-person codes have their own credentials; the failure budgets are kept per network block with an operator unlock; the code step's behaviour is specified. The requirements that changes `launch-exomem-cloud-web`, `end-silent-sign-in` and `ready-every-assistant` add or modify about sign-in links, start links and their emails are removed or modified here.
+- `exomem-hosted-mcp-oauth`: "Login Reuses Invite And Magic-Link Identity Without Setup" resumes through the sign-in code.
+- `exomem-account-email`: a confirmed new address receives future sign-in codes.
+- Wording in two unarchived deltas is corrected in place: the consent page's sign-in returns "after the emailed code" (`route-connector-consent-by-account-state`), and the scenario "A sign-in link" is dropped from `evermatter-public-hosts` (`move-cloud-to-evermatter-hosts`), because no sign-in email carries a link to a host.
 
 ## Impact
 
-- `src/lib/email-templates/exomem-access.ts`, `src/lib/exomem-hosted/access-delivery.ts`, `src/lib/exomem/sign-in-email.ts` (the shared subject)
-- `src/lib/exomem-hosted/access.ts`, `db.ts` (the redeem takes only the browser proof), `access-recovery.ts`, `errors.ts`
+- `migrations/0110_exomem_invite_codes.sql` (new table; the 0108 columns on `exomem_invites` are no longer used)
+- `src/lib/email-templates/exomem-access.ts`, `src/lib/exomem-hosted/access-delivery.ts`, `email-outbox.ts`, `self-serve-admission.ts`
+- `src/lib/exomem-hosted/access.ts`, `db.ts`, `access-recovery.ts`, `errors.ts`, `rate-limit.ts`, `oauth-http.ts` (`clientNetworkBlockKey`)
+- New: `src/lib/exomem-hosted/sign-in-unlock.ts`, `src/app/api/exomem/admin/sign-in-unlock/route.ts`
 - Removed: `src/app/api/exomem/access/magic-link/redeem/route.ts`, `src/app/api/exomem/access/magic-link/recover/route.ts`, `src/app/exomem/sign-in/recovery.tsx`
-- `src/components/exomem/CodeSlots.tsx` (new shared component), `src/app/exomem/_journey/` (code step, copy), `src/app/exomem/sign-in/sign-in-client.tsx`
+- `src/components/exomem/CodeSlots.tsx` (new shared component), `src/app/exomem/_journey/` (code step, copy, `code-step-store.ts`), `src/app/exomem/sign-in/sign-in-client.tsx`
 - Owner-facing copy that said "sign-in links": the email-change page, the Home account card and the email-change confirmation email
 - `docs/runbooks/exomem-cloud-operations.md`
-- No migration. No new configuration.
+- No new configuration.

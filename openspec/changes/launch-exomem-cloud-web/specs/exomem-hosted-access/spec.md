@@ -122,7 +122,7 @@ The public landing SHALL remain cacheable without account data. Its account link
 ### Requirement: Sign-in inbox actions reveal no account state
 
 The sign-in card SHALL permit address correction and provider inbox navigation using only the submitted address domain and DNS mail-exchange records.
-Provider lookup MUST NOT inspect account or admission state. Lookup failure MUST NOT prevent requesting or retrying a sign-in link.
+Provider lookup MUST NOT inspect account or admission state. Lookup failure MUST NOT prevent requesting or retrying a sign-in email.
 The card MUST retain a truthful non-enumerating acknowledgement and MUST NOT use a compose-mail link as an inbox action.
 
 #### Scenario: Domain identifies a supported inbox
@@ -437,9 +437,9 @@ The Exomem pages SHALL show the device's colour scheme until the person picks a 
 - **THEN** the page turns light without a reload if the person has picked no theme
 - **AND** the page keeps the picked theme if the person has picked one
 
-#### Scenario: A light page asks for a sign-in link
+#### Scenario: A light page asks for a sign-in code
 
-- **WHEN** an owner asks for a sign-in link from a page in the light theme
+- **WHEN** an owner asks for a sign-in code from a page in the light theme
 - **THEN** the sign-in email uses the dark colours in its inline styles
 - **AND** it uses the light colours, band and wordmark only in its `prefers-color-scheme: light` block
 

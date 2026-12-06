@@ -4,12 +4,15 @@ The facts this change rests on, with where each lives in the repository:
 
 - An owner sign-in email (01) is queued by `queueOwnerSignInLink` in `src/lib/exomem-hosted/access.ts`. It stores a random token's digest with the requesting browser's challenge digest. The six-digit code is `signInCodeForTokenDigest(digest, purpose)` in `security.ts`: an HMAC of the digest under the control-plane key, so no code is stored.
 - The token expires `OWNER_SIGN_IN_TTL_MS` (15 minutes) after the request (`src/lib/exomem/access-limits.ts`).
-- The browser's challenge is the `exomem_magic_challenge` cookie. It is HTTP-only, scoped to `/api/exomem/access/magic-link` and lives `OWNER_SIGN_IN_TTL_MS` (`applyMagicLinkChallengeCookie` in `sessions.ts`). The code route refuses a request without it, so any code works only in the browser that asked, and only for 15 minutes after the request, even when the token lives longer.
-- A start link lasts 48 hours (`START_LINK_TTL_MS` in `self-serve-admission.ts`). A start or invitation row stores a browser-proof digest only when a browser's start request created or rotated it (`browser_challenge_digest`, migration 0108). The outbox puts a code in the email only for such a row (`startLinkWithCode` in `email-outbox.ts`).
+- The browser's challenge is the `exomem_magic_challenge` cookie. It is HTTP-only, scoped to `/api/exomem/access/magic-link` and lives `OWNER_SIGN_IN_TTL_MS` (`applyMagicLinkChallengeCookie` in `sessions.ts`). The code route refuses a request without it, so any code works only in the browser that asked, and only for 15 minutes after the request.
+- A start link lasts 48 hours (`START_LINK_TTL_MS` in `self-serve-admission.ts`) and holds a Cloud place while it lives. An operator invitation lasts up to 30 days.
+- Before this change, a start request for an address with an open operator invitation replaced the invitation's token (`rotateInvitationLink`), so the link in the operator's invitation email stopped working, and bound the invitation to the requesting browser (columns `browser_challenge_digest` and `code_attempts`, migration 0108).
 - The code route `POST /api/exomem/access/magic-link/code` answers one refusal (`401`, `code_refused`) for every cause and pads every answer to the start route's time floor.
-- Code tries: `SIGN_IN_CODE_MAX_ATTEMPTS` is 5 per emailed token, counted before the compare. A miss takes one unit from a daily budget of 20 per account (`signInCodeFailureAccount`) or per new person's address (`signInCodeFailureEmail`), and from an hourly budget of 50 per network address (`signInCodeFailureNetwork`). A right code takes nothing (`rate-limit.ts`).
+- Code tries: `SIGN_IN_CODE_MAX_ATTEMPTS` is 5 per code, counted before the compare. Before this change a miss took one unit from a fixed 24-hour budget of 20 per account (`signInCodeFailureAccount`) or per new person's address (`signInCodeFailureEmail`), and from an hourly budget of 50 per network address (`signInCodeFailureNetwork`). A right code takes nothing (`rate-limit.ts`).
 - Start requests: 5 an hour per address, 20 an hour per network address, 1 a minute per browser (`startEmail`, `startIp`, `startBrowser`), each behind a Turnstile check.
-- A newer sign-in email supersedes the earlier one, and a used or superseded token refuses its code (the canonical requirement "A sign-in code finishes sign-in in the requesting window").
+- `clientNetworkKey` (`oauth-http.ts`) keys a network address as the IPv4 address or the IPv6 /64; `clientNetworkPrefixKey` gives an IPv6 /48.
+- The outbox expires a row at its own `expires_at`, cancels a row whose `stillHolds` check returns nothing at claim, and retries a refused send until the row expires (`email-outbox.ts`).
+- Operator routes under `/api/exomem/admin/` take `EXOMEM_ADMIN_TOKEN` through `requireRateLimitedExomemOperator` (`operator-admin.ts`).
 - Before this change, the link path had its own route (`magic-link/redeem`) with an email-confirmation branch for another browser, a recovery receipt that could name an expired or used link, and a resend route for that page (`magic-link/recover`).
 - The start page's waiting step checks `/api/exomem/access/session` when it opens, when another tab announces a sign-in (`storage` event) and when the tab regains focus. It never polls on a timer.
 
@@ -17,55 +20,85 @@ The facts this change rests on, with where each lives in the repository:
 
 ### 1. The code is the only way in from a sign-in email
 
-Every email that a browser's start request sends, and that can sign a person in, carries the code and no link: 01, 01w and the invitation-waiting email. The token stays as the stored credential, because the code is derived from its digest, but it never leaves the server. A test asserts that the sign-in email holds neither the token nor a sign-in path.
+Every email that a browser's start request sends, and that can sign a person in, carries the code and no link: 01, 01w and the invitation-waiting email. The token stays as the stored credential, because the code is derived from its digest, but it never leaves the server: the owner email's queued payload holds no token, and the delivery derives the code from the stored digest. A test asserts that the sign-in email holds neither the token nor a sign-in path.
 
 The alternative was to keep the link beside the code. It keeps two ways in, the second-browser branch, and the mail-scanner exposure, and it gives the assistant case a path that ends in the wrong browser.
 
 ### 2. An email that no browser asked for keeps its link
 
-An operator, friend or covered invitation, a place-opened email, and a start or invitation row without browser proof are sent when no window is waiting. A code works only in the window that asked, so these emails cannot carry one. They keep their link to the invitation page, which inspects the invitation and redeems it only after the person presses its button, so a scanner that opens the link spends nothing. That page and its redeem route are unchanged.
+An operator, friend or covered invitation, a place-opened email, and their reminders are sent when no window is waiting. A code works only in the window that asked, so these emails cannot carry one. They keep their link to the invitation page, which inspects the invitation and redeems it only after the person presses its button, so a scanner that opens the link spends nothing. That page and its redeem route are unchanged.
 
 The alternative was to make the invitation link open the start form, so that accepting sends a code to the invited address. It would add an email round trip to every invitation and drop the invitation page's own content (the inviter, the friend price) from the first view. That is a separate design question, deferred.
 
-### 3. Remove the link-redeem path; keep no route for mail already sent
+### 3. Each start request gets a code credential of its own
 
-The redeem route, its email-confirmation branch, the recovery page and its resend route are removed together, with `redeemMagicLink` and the email branch of `redeemMagicAccessTokenAtomic`. No route stays for sign-in emails already sent: their link and code expire 15 minutes after the request, so at most 15 minutes of sign-in mail is stranded, and its code still works in the browser that asked.
+A start request no longer replaces an invitation's token. It inserts a row in `exomem_invite_codes` (migration 0110): the invitation, the digest of a random value that never leaves the server, the asking browser's challenge digest, a try count, a deadline 15 minutes away (the challenge's lifetime) and the time its email was sent. The code is derived from that row's digest under the start or invitation label. The code route counts and compares against the newest code row of the browser's challenge, and a correct code redeems the invitation by the invitation's own token digest.
+
+So a stranger who submits an invited address gets a code that only their browser can use, emailed only to the invited address, and the link in the operator's invitation email keeps working. The start email of a self-serve start link uses the same table, so there is one code path for new people.
+
+A repeat request inside the same 15-minute window queues no email and moves the window's code to the repeating browser, with its tries and deadline unchanged, as the earlier binding did. A code works only after its email was sent, as the invitation's `delivery_state` used to ensure.
+
+The alternative was to keep replacing the invitation's token, which is what stranded an invitation whenever a stranger asked to start for the address. The 0108 columns on `exomem_invites` stay unused until a later migration drops them; dropping them now would break a running build during the deploy.
+
+### 4. A code email ends when its code does
+
+The outbox row of a start or invitation-waiting email expires with its code. At claim, a row whose code has less than a minute left, or whose code a newer code for the same browser replaced, is cancelled instead of sent. A refused send is retried only until the code ends; for a start email the row then fails and the start link is revoked, so its Cloud place returns. The email prints the code's deadline as a clock time, in the reader's zone or labelled UTC, instead of "for 15 minutes after you asked".
+
+### 5. Remove the link-redeem path; keep no route for mail already sent
+
+The redeem route, its email-confirmation branch, the recovery page and its resend route are removed together, with `redeemMagicLink` and the email branch of `redeemMagicAccessTokenAtomic`. No route stays for sign-in emails already sent: their link and code expired 15 minutes after the request, so at most 15 minutes of sign-in mail is stranded, and its code still works in the browser that asked.
 
 Start and invitation-waiting emails sent before the change keep working through the invitation page's redeem route, which stays for decision 2.
 
-A sign-in page opened with a link token from an older email takes the token out of the address bar, redeems nothing, and shows one line: "Sign-in links no longer work. Enter your email for a code." A signed-in browser goes to Home as before.
+A sign-in page opened with a link token from an older email takes the token out of the address bar, redeems nothing, and says: "Sign-in links no longer work. Type the code from that email in the window where you asked for it, or enter your email for a new one." A signed-in browser goes to Home as before.
 
-### 4. The page derives two refusal causes from facts it holds
+### 6. The page derives two refusal causes from facts it holds
 
 The server keeps one refusal, so it never says whether an account exists or what state its token is in. The page still shows three different errors, from facts that only describe its own request:
 
 - **Expired.** The browser's challenge lives 15 minutes from the send, so after that no code can work in this window. The page sets a timer from the send, and it also checks the time before it sends a code, because a phone can hold a background tab's timer past its due time.
-- **Too many tries.** The server compares at most five tries of one email's code. After five refusals of its own, the page stops sending and says so.
-- **Wrong code.** Any other refusal: "That code didn't work. Check the newest email."
+- **Too many tries.** The server compares at most five tries of one code. After five refusals of its own, the page stops sending and says so.
+- **Wrong code.** Any other refusal: "That code didn't work. Check it, or send a new one." The page cannot know when the server's cap was reached by tries it did not count, so the line always offers a new code.
 
-In the first two cases the slots lock and "Send again" becomes the step's main action. A refusal whose answer never arrived says "That didn't work. Try again in a minute." and does not count as a try.
+In the first two cases the slots lock, "Send again" becomes the step's main action and takes the focus. While its countdown runs the button stays focusable (`aria-disabled`) and does nothing. A refusal whose answer never arrived says "That didn't work. Try again in a minute." and does not count as a try.
 
-The page cannot tell a spent daily budget from a wrong code, by design.
+### 7. Failure budgets are kept per network block, with an operator unlock
 
-### 5. The failure budgets stay as they are
+Before this change a stranger who knew an owner's address could request four sign-in emails, miss every try, and spend the account's 20 misses for the day. The link no longer covers that case, and the fixed window could be spent again each day, so it would be a lockout from new browsers and new assistants for as long as the stranger kept it up.
 
-The daily budget per account (20) and per new person's address (20) and the hourly budget per network address (50) are unchanged. Before this change, a spent budget refused codes but left the link working. Now nothing is left: while a budget is spent, the code cannot sign in that account or address.
+A miss now takes one unit from three budgets:
 
-So a stranger who knows an owner's address can request four sign-in emails (under the limit of five an hour per address, each behind Turnstile) and miss five tries on each, and hold off new sign-ins for that account for up to a day. Browsers that are signed in and assistants that are connected keep working, and each request the stranger makes sends the owner an email they did not ask for. The guessing bound stays at 20 tries a day per account, about 20 in a million.
+| Budget                                 | Key                                                    | Limit      |
+| -------------------------------------- | ------------------------------------------------------ | ---------- |
+| account or email, per network block    | account (or email address) and `clientNetworkBlockKey` | 20 a day   |
+| account or email, across every network | account (or email address)                             | 100 a day  |
+| network address                        | `clientNetworkKey`                                     | 50 an hour |
 
-The alternative was to scope the account budget per network address, with a higher ceiling across networks. It makes the lockout cost more networks, and it raises the daily guessing bound. This change keeps the budgets as they are; the trade is listed under Open questions.
+`clientNetworkBlockKey` is an IPv4 /24 or an IPv6 /48; an IPv4-mapped address in dotted form takes its IPv4 /24. The /48 is the existing `clientNetworkPrefixKey` grouping. A /24 and a /48 are the common smallest blocks that one network owns. The block key only ever groups a stranger with the person whose budget it is, so a wide block costs that person nothing unless the stranger shares their network, and it raises the number of separate networks a stranger needs. The IPv4 address or IPv6 /64 grouping of `clientNetworkKey` would let one IPv6 host rotate through 65,536 keys.
 
-### 6. The code step shows the email it waits for
+The network address's budget never refuses a code's first try. People behind an address that a guesser spent still sign in with a code typed right, and a guesser gains one try per email, which `startIp` bounds to 20 an hour.
 
-The step had a lede that hedged ("It says what happens next"), a card with two notes, a free-text field and a Continue button. It now leads with the code:
+What remains:
 
-1. The heading: "Enter the code", or "Enter the code to connect {app}" for an assistant's sign-in. The paired tiles above it already draw the assistant's glyph.
-2. The email as an inbox lists it: the Evermatter mark, the sender name from `EXOMEM_SENDER`, and the subject from `signInCodeSubject` with the digits drawn as `••• •••`. The email template and the page read the same function, so the picture cannot drift from the real subject. It is a picture, hidden from screen readers.
+- **Lockout.** A stranger with five network blocks can spend the account's 100 for the day; with fewer they spend only their own blocks' share. Each of their requests emails the owner a code the owner did not ask for. The operator clears it with `POST /api/exomem/admin/sign-in-unlock` (runbook "Unlock sign-in codes"), which deletes the spent budgets for one email address, and for one network address when named. It signs nobody in.
+- **Guessing.** The bound per account rises from 20 to 100 tries a day: about one chance in ten thousand a day of guessing one code, against one in fifty thousand before. Every try needs an email the owner receives.
+- **Shared network address.** A guesser behind a shared address can spend its hourly 50; people behind it keep their first try of each code.
+
+### 8. The code step tells the truth for every outcome and keeps itself
+
+The step had a lede that hedged ("It says what happens next"), a card with two notes, a free-text field and a Continue button. It now leads with the field:
+
+1. The heading: "Check your email", or "Check your email to connect {app}" for an assistant's sign-in. The paired tiles above it already draw the assistant's glyph.
+2. The sender as an inbox lists it: the Evermatter mark, the sender name and address from `EXOMEM_SENDER`. Screen readers hear it as "Email from Evermatter". The subject differs by outcome (a code, or a waitlist place), so the drawing shows only what every email shares.
 3. Six slots in two groups of three, over one native input. The input carries the accessible name "Sign-in code", `autocomplete="one-time-code"`, `inputmode="numeric"` and takes the focus when the step opens. It keeps digits only, so a pasted "418 290" fills all six. The step sends the code when the sixth digit lands.
-4. One line under the slots: "Checking…", or the error from decision 4. It is announced through the page's live region.
+4. One line under the slots, which is also the field's description: "If your email has a code, type its six digits. The page goes on by itself." while the field waits; then "Checking…", or the error from decision 6. It is announced through the page's live region.
 5. "Sent to {address}" with Change.
 6. A minute after the send, "Nothing after a minute? Look in spam."
 7. The inbox shortcut ("Open Gmail ↗", "Open your email app ↗") as the main action when the page knows the inbox, and "Send again" with its countdown.
+
+Every address gets the same step, so the page reveals nothing about accounts, and no line claims a code that a waitlist email does not carry.
+
+The step keeps itself in the tab's sessionStorage: the address, the send time, the countdown's end, the app request's nonce and the refused tries. A reload or a return to the tab opens the step again while the send time is less than 15 minutes old, which is exactly the challenge cookie's lifetime, and only for the same app request. The page reads the stored step after hydration (`useSyncExternalStore`), so the server and the first client render agree. A sign-in and Change clear it.
 
 Two other directions were drawn and rejected:
 
@@ -76,17 +109,14 @@ The shared component is `CodeSlots` in `src/components/exomem/`, added to the de
 
 Under reduced motion the caret does not blink, the slots do not pulse while checking, and a refused code does not shake.
 
-### 7. The page claims a code for every address
-
-Every address gets the same step, so the page reveals nothing about accounts. With open admission every accepted start sends a code. While admission is on the waitlist, a new address gets a waitlist email without a code; that email says what happens next, and the step's slots wait unused. This replaces the hedged lede of deviation (j).
-
 ## Risks
 
-- **Lockout by a stranger** (decision 5). Bounded to a day, visible to the owner as unrequested emails, and blind to the stranger, who cannot tell a spent budget from a wrong code.
+- **Lockout and guessing** (decision 7). A lockout now needs five network blocks and is lifted by the operator; the daily guessing bound per account is five times higher than before.
 - **A person who opens the email in another browser** must ask again there. The code never works in a browser that did not ask, so this is the same rule the code had before; only the link's exception is gone.
-- **Archive order.** Changes `launch-exomem-cloud-web`, `end-silent-sign-in` and `ready-every-assistant` modify or add requirements that this change modifies. This change archives after them, so its text is the last one applied.
+- **A repeat request inside a window** moves the window's code to the newest browser, so a stranger's repeat can take the binding from the person's own browser until the next window. This was already so before this change.
+- **Archive order.** Changes `launch-exomem-cloud-web`, `end-silent-sign-in` and `ready-every-assistant` add or modify requirements that this change removes or modifies, and two of them modify the same requirement. This change archives after all three, so its text is the last one applied; archived before them, it would be overwritten.
 
 ## Open questions
 
-1. Should the account budget be scoped per network address, with a higher ceiling across networks, so that a stranger's lockout costs more? It trades a higher daily guessing bound for it (decision 5).
-2. Should accepting an operator or friend invitation also go through a code, so that the invitation link becomes a view only? Deferred (decision 2).
+1. Should accepting an operator or friend invitation also go through a code, so that the invitation link becomes a view only? Deferred (decision 2).
+2. Should a later migration drop the unused 0108 columns once this change has shipped? Deferred (decision 3).
