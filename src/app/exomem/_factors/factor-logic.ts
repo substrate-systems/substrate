@@ -8,7 +8,7 @@
 import type { SecurityCard } from "@/lib/exomem-hosted/security-card";
 
 /** Decision 12: a factor check opens 15 minutes of factor changes in its session. */
-export const FACTOR_CHECK_WINDOW_MS = 15 * 60 * 1000;
+const FACTOR_CHECK_WINDOW_MS = 15 * 60 * 1000;
 /** Decision 3: ten active passkeys per account. */
 export const MAX_PASSKEYS = 10;
 

@@ -8,7 +8,7 @@ import type { PasskeyView } from "@/lib/exomem-hosted/passkeys";
 import { Section } from "../home/home-chrome";
 import { dayMonth } from "../home/home-format";
 import home from "../home/home.module.css";
-import { signalAcceptedCredentials } from "./ceremony";
+import { signalAcceptedCredentials, signalUserDetails } from "./ceremony";
 import { cardCopy, flowCopy, recommendationCopy } from "./copy";
 import {
   acknowledgeRecovery,
@@ -80,6 +80,16 @@ export function useHomeFactors({
       live = false;
     };
   }, [enabled, refresh]);
+
+  // The provider hears the account's current name once per address: after an email change, and
+  // on the first read, which heals a change another browser made.
+  const signaledEmail = useRef<string | null>(null);
+  useEffect(() => {
+    const webauthn = read.state === "ready" ? read.factors.webauthn : null;
+    if (!enabled || !email || !webauthn || signaledEmail.current === email) return;
+    signaledEmail.current = email;
+    signalUserDetails(webauthn.rpId, webauthn.userHandle, email);
+  }, [enabled, email, read]);
 
   if (!enabled) return { recommendation: null, section: null, dialog: null };
 
@@ -230,7 +240,7 @@ function passkeyDates(passkey: PasskeyView): string {
 }
 
 /** Home's "Sign-in" section (decision 12): passkeys, the authenticator app and the codes. */
-export function SignInSection({
+function SignInSection({
   card,
   passkeysOffered,
   onOpen,

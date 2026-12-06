@@ -43,7 +43,7 @@ function errorBody(body: unknown): HostedErrorBody {
 }
 
 /** One factor route. A refusal throws `HostedBrowserError` with the route's code; no answer throws `TypeError`. */
-export async function factorCall<T extends Record<string, unknown>>(
+async function factorCall<T extends Record<string, unknown>>(
   path: string,
   method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE" = "POST",
   body?: Record<string, unknown>

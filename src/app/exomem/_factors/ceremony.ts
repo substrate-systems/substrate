@@ -60,7 +60,7 @@ function failureOf(error: unknown): CeremonyFailure {
 }
 
 /** Whether this window can run a passkey ceremony at all (an in-app web view often cannot). */
-export function webAuthnRuns(): boolean {
+function webAuthnRuns(): boolean {
   return browserSupportsWebAuthn();
 }
 
