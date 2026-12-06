@@ -40,12 +40,12 @@ Public copy on this site must match the canonical product facts. The source of t
 
 ### Endstate
 
-- **Scope.** Endstate sets up and restores machines. The Go engine runs on **Windows, Linux and macOS**: Windows through `winget`, Linux and macOS through Nix. The desktop app runs on **Windows** only. Moving a machine's state from one operating system to another, such as Windows to Linux, is forward work: never describe it as shipped.
+- **Scope.** Endstate sets up and restores machines. The Go engine runs on **Windows, Linux and macOS**; Endstate's `docs/COMPATIBILITY.md` names the package backends on each. The desktop app runs on **Windows** only. Moving a machine's state from one operating system to another, such as Windows to Linux, is forward work: never describe it as shipped.
 - **Stack.** Go end-to-end engine (CLI). The desktop GUI is **shipped** — Tauri shell in Rust + TypeScript with shadcn/ui (`github.com/substrate-systems/endstate-gui`). Don't describe the GUI as planned or coming.
 - **Endstate Cloud.** The managed backup service is called **Endstate Cloud** in all current public copy. "Hosted Backup" survives only as internal identifiers — env vars, route paths, module names, TypeScript symbols, the `hostedBackup` capabilities key, and DB columns — plus narrowly qualified instructions for older desktop versions. Those retentions are deliberate and enumerated in [`docs/naming.md`](./docs/naming.md); do not rename them, and do not write "Hosted Backup" in new public copy. The Endstate _product_ is not renamed — only the managed service.
 - **Hosted Backup API.** The API is part of this Next.js codebase — see the "Hosted Backup" section below. There is no separate "Substrate backend" service and no Elixir backend anywhere. If copy implies a separate service, fix it.
 - **Support Endstate.** Voluntary one-time contributions, never "Supporter License". Supporting unlocks nothing: no licence key, no entitlement, no feature flag, no recurring obligation. If copy implies otherwise, fix it.
-- **Roadmap framing.** Linux and macOS support comes from Nix via the Go engine, not from "additional platform drivers" or "winget/apt/brew expansion". `winget` is the current Windows install mechanism, not a roadmap item. Moving state between operating systems is the forward work.
+- **Roadmap framing.** Linux and macOS support comes from the Go engine's Nix realizer, with an opt-in Homebrew lane on macOS; never call it "additional platform drivers". Moving state between operating systems is the forward work.
 
 ### Q
 
