@@ -1634,26 +1634,34 @@ export async function rateLimitHasRoom(input: {
 /**
  * Gives back one unit that `takeRateLimit` took, for a limit that counts only failures: the unit
  * is taken before the attempt, so parallel attempts cannot pass the limit, and given back when the
- * attempt succeeds or was never made. A bucket at one unit is deleted, as a count is never 0. A
+ * attempt succeeds or was never made. A bucket at one unit is deleted, as its count is never 0. A
  * window that ended between the take and the give-back loses a unit of the new window instead,
  * which only ever gives one more attempt in that window.
+ *
+ * Two statements, not one: a single statement reads one snapshot, so two concurrent give-backs on
+ * a bucket at 2 would lower it to 1 and then miss the row they expect at 1. Each statement here
+ * rereads the row. A take between them can make both miss, so the pair is retried; a give-back
+ * still lost after that keeps the unit, which costs the owner one try and never helps a guesser.
  */
 export async function giveBackRateLimit(input: {
   scope: string;
   keyDigest: string;
 }): Promise<void> {
-  await sql`
-    /* exomem:rate-limit-give-back */
-    WITH lowered AS (
+  for (let round = 0; round < 3; round += 1) {
+    const lowered = await sql`
+      /* exomem:rate-limit-give-back */
       UPDATE exomem_rate_limit_buckets
       SET admitted_count = admitted_count - 1, updated_at = now()
       WHERE scope = ${input.scope} AND key_digest = ${input.keyDigest} AND admitted_count > 1
-      RETURNING 1
-    )
-    DELETE FROM exomem_rate_limit_buckets
-    WHERE scope = ${input.scope} AND key_digest = ${input.keyDigest} AND admitted_count = 1
-      AND NOT EXISTS (SELECT 1 FROM lowered)
-  `;
+    `;
+    if ((lowered.rowCount ?? 0) > 0) return;
+    const removed = await sql`
+      /* exomem:rate-limit-give-back-last */
+      DELETE FROM exomem_rate_limit_buckets
+      WHERE scope = ${input.scope} AND key_digest = ${input.keyDigest} AND admitted_count = 1
+    `;
+    if ((removed.rowCount ?? 0) > 0) return;
+  }
 }
 
 // Seconds until a bucket's window ends and it admits again, at least 1 and at most the window. A

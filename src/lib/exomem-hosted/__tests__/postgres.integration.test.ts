@@ -13,6 +13,7 @@ import {
   createDeletionConfirmationToken,
   createMagicAccessToken,
   findExomemSessionByDigest,
+  giveBackRateLimit,
   markMagicLinkDeliverySent,
   pruneStaleRateLimitBuckets,
   rateLimitHasRoom,
@@ -200,6 +201,24 @@ describe("real PostgreSQL hosted contracts", { skip: !DATABASE_URL }, () => {
     );
     assert.equal(await rateLimitHasRoom(bucket), true, "a lapsed window has room again");
     assert.equal(await takeRateLimit(bucket), true);
+  });
+
+  // Catches a give-back that reads one snapshot: people behind one network address who sign in at
+  // once each give back a unit, only some landed, and their right codes filled the failure budget.
+  it("gives back every unit when the give-backs arrive at once", async () => {
+    const bucket = {
+      scope: "exomem:postgres-integration-give-back",
+      keyDigest: "d".repeat(64),
+      limit: 20,
+      windowSeconds: 60,
+    };
+    for (let take = 0; take < 6; take += 1) assert.equal(await takeRateLimit(bucket), true);
+    await Promise.all(Array.from({ length: 6 }, () => giveBackRateLimit(bucket)));
+    const { rows } = await pool.query(
+      "SELECT admitted_count FROM exomem_rate_limit_buckets WHERE scope = $1",
+      [bucket.scope]
+    );
+    assert.deepEqual(rows, [], "the bucket is gone, as no unit is left");
   });
 
   // A refused registration tells the assistant how long to wait. A wrong wait either sends it back

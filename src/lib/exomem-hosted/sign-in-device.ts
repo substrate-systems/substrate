@@ -25,7 +25,7 @@ import { cookieValue } from "./sessions";
  *   browser that signs in at least once in 400 days stays known. A browser holds one device
  *   cookie: a sign-in to another account replaces it.
  */
-export const EXOMEM_SIGN_IN_DEVICE_COOKIE = "exomem_sign_in_device";
+const EXOMEM_SIGN_IN_DEVICE_COOKIE = "exomem_sign_in_device";
 export const SIGN_IN_DEVICE_TTL_SECONDS = 400 * 24 * 60 * 60;
 // The cookie goes only to the access routes: the code and start routes read it, sign-out clears it.
 const COOKIE_PATH = "/api/exomem/access";
@@ -57,11 +57,6 @@ export function mintSignInDeviceCookie(
   return `v1.${issuedAt}.${nonce}.${mac(tenantId, issuedAt, nonce, key)}`;
 }
 
-/**
- * The browser's own budget key when `cookie` is a live device cookie for `tenantId`, else null. A
- * missing, malformed, forged, expired or other account's cookie all answer null, the same as no
- * cookie, so the cookie changes no answer the code route gives.
- */
 /** The cookie's parts when it has the cookie's shape and is in date, before any account check. */
 function readSignInDeviceCookie(
   cookie: string | null,
@@ -85,6 +80,11 @@ export function signInDeviceCookieWellFormed(cookie: string | null): boolean {
   return readSignInDeviceCookie(cookie) !== null;
 }
 
+/**
+ * The browser's own budget key when `cookie` is a live device cookie for `tenantId`, else null. A
+ * missing, malformed, forged, expired or other account's cookie all answer null, the same as no
+ * cookie, so the cookie changes no answer the code route gives.
+ */
 export function knownSignInDevice(
   cookie: string | null,
   tenantId: string,

@@ -30,10 +30,6 @@ CREATE TABLE exomem_invite_codes (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 
--- The code route finds the newest code of one browser's challenge.
-CREATE INDEX exomem_invite_codes_challenge_idx
-  ON exomem_invite_codes (browser_challenge_digest, created_at DESC);
-
 -- A start request finds the newest code of one invitation, and the delivery job prunes by expiry.
 CREATE INDEX exomem_invite_codes_invite_idx ON exomem_invite_codes (invite_id, created_at DESC);
 CREATE INDEX exomem_invite_codes_expires_idx ON exomem_invite_codes (expires_at);

@@ -424,7 +424,7 @@ export type SignInCodeOutcome =
  * address's. Then the try is counted against the token in one statement, and only then is the code
  * compared. A miss keeps the units; a right code, or a try that compares nothing, gives them back.
  * While a budget is spent, every code it covers is refused, and a new email does not reset it.
- * `code` is already normalised to six
+ * `code` arrives already normalised to six digits by the route.
  */
 export async function redeemSignInCode(
   input: {
@@ -489,6 +489,8 @@ export async function redeemSignInCode(
     }
   }
 
+  // A database error from here to the compare throws and keeps the units taken: a guesser cannot
+  // use errors to try codes past the budgets, and a person loses at most one try per error.
   let counted: { tokenDigest: Buffer; inviteDigest?: Buffer; purpose: EmailedCodePurpose } | null;
   if (account) {
     const owner = await deps.countSignInCodeAttempt({
