@@ -203,6 +203,57 @@ async function newTenant(reviewerPurpose = false): Promise<string> {
   return tenant.rows[0]!.id;
 }
 
+/** A protected export with its live cell and that cell's current storage binding, as the owner role records them. */
+async function newProtectedExport(): Promise<{ cell: string; exportId: string; binding: string }> {
+  const cell = randomCloudCellId();
+  await ownerPool!.query(
+    "INSERT INTO exomem_cloud_cells (cell_id, tenant_id, desired_state) VALUES ($1, $2, 'running')",
+    [cell, await newTenant()]
+  );
+  const exportId = randomUUID();
+  await ownerPool!.query(
+    "INSERT INTO exomem_cloud_exports (export_id, cell_id, operation_grant, recipient) VALUES ($1, $2, 'signed-by-substrate', 'age1recipient')",
+    [exportId, cell]
+  );
+  return { cell, exportId, binding: await bindingOf(cell) };
+}
+
+/** The executor opens the attempt, as it does at the pause Pod's first call. */
+function openExportAttempt(
+  fixture: { cell: string; exportId: string; binding: string },
+  window = "1 hour"
+) {
+  return executorPool!.query(
+    `INSERT INTO exomem_cloud_export_attempts (export_id, cell_id, source_binding_id, authority_until, pause_pod_uid)
+     VALUES ($1, $2, $3, now() + $4::interval, $5)`,
+    [fixture.exportId, fixture.cell, fixture.binding, window, randomUUID()]
+  );
+}
+
+/** The executor records capture, upload, seal and the completed version: everything short of publication. */
+async function completeExportAttempt(exportId: string): Promise<void> {
+  await executorPool!.query(
+    `UPDATE exomem_cloud_export_attempts
+     SET staging_namespace_uid = $2, staging_claim_uid = $3, staging_volume_uid = $4, staging_provider = 'hetzner',
+         staging_csi_volume_handle = 'staging-volume', captured_at = clock_timestamp(),
+         upload_pod_uid = $5, upload_id = 'upload-1', pack_pod_uid = $6,
+         sealed_bytes = 12582912, sealed_sha256 = $7, sealed_parts = 3,
+         version_id = 'version-1', completed_at = clock_timestamp()
+     WHERE export_id = $1`,
+    [exportId, randomUUID(), randomUUID(), randomUUID(), randomUUID(), randomUUID(), "c".repeat(64)]
+  );
+}
+
+function publishExportAttempt(exportId: string) {
+  return executorPool!.query(
+    `UPDATE exomem_cloud_export_attempts
+     SET verified_at = clock_timestamp(), link_url = 'https://objects.example.test/exports?versionId=version-1',
+         link_expires_at = clock_timestamp() + interval '24 hours'
+     WHERE export_id = $1`,
+    [exportId]
+  );
+}
+
 describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, () => {
   before(async () => {
     schema = `cloud_grants_it_${randomUUID().replaceAll("-", "")}`;
@@ -268,7 +319,8 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
         name !== "exomem_cloud_writer_fences" &&
         name !== "exomem_cloud_storage_bindings" &&
         name !== "exomem_cloud_imports" &&
-        name !== "exomem_cloud_exports"
+        name !== "exomem_cloud_exports" &&
+        name !== "exomem_cloud_export_attempts"
     );
     assert.ok(nonCloudTables.length > 10, "sanity: the schema of record has plenty of non-Cloud tables");
     const privileges = await tablePrivileges("substrate_app", nonCloudTables);
@@ -493,6 +545,264 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
     await assert.rejects(
       executorPool!.query("UPDATE exomem_cloud_cells SET desired_state = 'stopped' WHERE cell_id = $1", [cell]),
       { code: "42501" }
+    );
+  });
+
+  // Migration 0114. Containment rests on the executor being the only writer of the publication record, so
+  // this proves each role against real grants after a blanket grant and a rerun, which is what a table
+  // created later inherits.
+  it("lets only the executor write an export attempt, and Substrate only read it", async () => {
+    await ownerPool!.query(
+      "GRANT ALL ON exomem_cloud_export_attempts TO substrate_app, exomem_cellctl, exomem_gateway, PUBLIC"
+    );
+    await applyMigrations({ databaseUrl: roleUrl(databaseUrl!, "substrate_owner") });
+    const fixture = await newProtectedExport();
+    await openExportAttempt(fixture);
+
+    assert.equal(
+      (
+        await appPool!.query("SELECT 1 FROM exomem_cloud_export_attempts WHERE export_id = $1", [
+          fixture.exportId,
+        ])
+      ).rowCount,
+      1
+    );
+    for (const runtime of [cellctlPool!, gatewayPool!]) {
+      await assert.rejects(runtime.query("SELECT export_id FROM exomem_cloud_export_attempts"), {
+        code: "42501",
+      });
+    }
+    for (const runtime of [appPool!, cellctlPool!, gatewayPool!]) {
+      await assert.rejects(
+        runtime.query(
+          "UPDATE exomem_cloud_export_attempts SET ended_at = now() WHERE export_id = $1",
+          [fixture.exportId]
+        ),
+        { code: "42501" }
+      );
+      await assert.rejects(runtime.query("DELETE FROM exomem_cloud_export_attempts"), {
+        code: "42501",
+      });
+      await assert.rejects(
+        runtime.query(
+          `INSERT INTO exomem_cloud_export_attempts (export_id, cell_id, source_binding_id, authority_until)
+           VALUES ($1, $2, $3, now() + interval '1 hour')`,
+          [randomUUID(), fixture.cell, fixture.binding]
+        ),
+        { code: "42501" }
+      );
+    }
+
+    // The executor writes every phase and outcome column and none of the identity columns.
+    const columns = await ownerPool!.query<{ column_name: string; can_update: boolean }>(
+      `SELECT column_name,
+              has_column_privilege('exomem_executor', 'exomem_cloud_export_attempts', column_name, 'UPDATE') AS can_update
+       FROM information_schema.columns
+       WHERE table_schema = current_schema() AND table_name = 'exomem_cloud_export_attempts'`
+    );
+    assert.deepEqual(
+      columns.rows
+        .filter((column) => !column.can_update)
+        .map((column) => column.column_name)
+        .sort(),
+      ["authority_until", "cell_id", "created_at", "export_id", "source_binding_id"]
+    );
+    await assert.rejects(executorPool!.query("DELETE FROM exomem_cloud_export_attempts"), {
+      code: "42501",
+    });
+
+    // The executor reads six export columns and writes none: the guard locks the export row itself.
+    const exportColumns = await ownerPool!.query<{ column_name: string }>(
+      `SELECT column_name FROM information_schema.columns
+       WHERE table_schema = current_schema() AND table_name = 'exomem_cloud_exports'
+         AND has_column_privilege('exomem_executor', 'exomem_cloud_exports', column_name, 'SELECT')
+       ORDER BY column_name`
+    );
+    assert.deepEqual(
+      exportColumns.rows.map((column) => column.column_name),
+      ["cell_id", "export_id", "observed_state", "operation_grant", "recipient", "requested_state"]
+    );
+    await assert.rejects(
+      executorPool!.query(
+        "UPDATE exomem_cloud_exports SET requested_state = 'superseded' WHERE export_id = $1",
+        [fixture.exportId]
+      ),
+      { code: "42501" }
+    );
+    await assert.rejects(executorPool!.query("SELECT download_url FROM exomem_cloud_exports"), {
+      code: "42501",
+    });
+  });
+
+  it("publishes an export attempt only for a requested export of its own cell, from its current binding and inside its window", async () => {
+    // A complete attempt of a requested export publishes, and keeps what it recorded.
+    const published = await newProtectedExport();
+    await openExportAttempt(published);
+    await completeExportAttempt(published.exportId);
+    assert.equal((await publishExportAttempt(published.exportId)).rowCount, 1);
+    await assert.rejects(
+      executorPool!.query(
+        "UPDATE exomem_cloud_export_attempts SET version_id = 'version-2' WHERE export_id = $1",
+        [published.exportId]
+      ),
+      { code: "23514" }
+    );
+    await assert.rejects(
+      executorPool!.query(
+        "UPDATE exomem_cloud_export_attempts SET pack_pod_uid = $2 WHERE export_id = $1",
+        [published.exportId, randomUUID()]
+      ),
+      { code: "23514" }
+    );
+    // An ended attempt records nothing but its remote removal, once.
+    await executorPool!.query(
+      "UPDATE exomem_cloud_export_attempts SET ended_at = now() WHERE export_id = $1",
+      [published.exportId]
+    );
+    await assert.rejects(
+      executorPool!.query(
+        "UPDATE exomem_cloud_export_attempts SET upload_id = 'upload-2' WHERE export_id = $1",
+        [published.exportId]
+      ),
+      { code: "23514" }
+    );
+    assert.equal(
+      (
+        await executorPool!.query(
+          "UPDATE exomem_cloud_export_attempts SET remote_removed_at = now() WHERE export_id = $1",
+          [published.exportId]
+        )
+      ).rowCount,
+      1
+    );
+
+    // A supersede that committed first leaves nothing to publish.
+    const superseded = await newProtectedExport();
+    await openExportAttempt(superseded);
+    await completeExportAttempt(superseded.exportId);
+    await ownerPool!.query(
+      "UPDATE exomem_cloud_exports SET requested_state = 'superseded' WHERE export_id = $1",
+      [superseded.exportId]
+    );
+    await assert.rejects(
+      publishExportAttempt(superseded.exportId),
+      /only a requested export can be published/
+    );
+
+    // A replaced source binding means the pack read a volume the cell no longer owns.
+    const replaced = await newProtectedExport();
+    await openExportAttempt(replaced);
+    await completeExportAttempt(replaced.exportId);
+    const successor = randomUUID();
+    const client = await executorPool!.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query(
+        "UPDATE exomem_cloud_storage_bindings SET replacement_binding_id = $2 WHERE storage_binding_id = $1",
+        [replaced.binding, successor]
+      );
+      await client.query(
+        `INSERT INTO exomem_cloud_storage_bindings
+           (storage_binding_id, cell_id, previous_binding_id, provider, csi_volume_handle, namespace_uid, claim_uid, volume_uid)
+         VALUES ($1, $2, $3, 'hetzner', $4, $5, $6, $7)`,
+        [
+          successor,
+          replaced.cell,
+          replaced.binding,
+          randomUUID(),
+          randomUUID(),
+          randomUUID(),
+          randomUUID(),
+        ]
+      );
+      await client.query("COMMIT");
+    } finally {
+      client.release();
+    }
+    await assert.rejects(
+      publishExportAttempt(replaced.exportId),
+      /source binding is no longer current/
+    );
+
+    // The grant's window closes at its expiry, even for a request already holding the row.
+    const lapsed = await newProtectedExport();
+    await openExportAttempt(lapsed, "1 second");
+    await completeExportAttempt(lapsed.exportId);
+    await new Promise((resolve) => setTimeout(resolve, 1_200));
+    await assert.rejects(publishExportAttempt(lapsed.exportId), /authority window has closed/);
+
+    // An attempt belongs to a protected export of its own cell, and to no legacy export.
+    const other = await newProtectedExport();
+    await assert.rejects(
+      executorPool!.query(
+        `INSERT INTO exomem_cloud_export_attempts (export_id, cell_id, source_binding_id, authority_until)
+         VALUES ($1, $2, $3, now() + interval '1 hour')`,
+        [other.exportId, published.cell, published.binding]
+      ),
+      /protected export of its own cell/
+    );
+    const legacyCell = randomCloudCellId();
+    await ownerPool!.query(
+      "INSERT INTO exomem_cloud_cells (cell_id, tenant_id, desired_state) VALUES ($1, $2, 'running')",
+      [legacyCell, await newTenant()]
+    );
+    const legacyExport = randomUUID();
+    await ownerPool!.query(
+      "INSERT INTO exomem_cloud_exports (export_id, cell_id) VALUES ($1, $2)",
+      [legacyExport, legacyCell]
+    );
+    await assert.rejects(
+      openExportAttempt({
+        cell: legacyCell,
+        exportId: legacyExport,
+        binding: await bindingOf(legacyCell),
+      }),
+      /protected export of its own cell/
+    );
+
+    // Publication names a version and a seal, so a half-built attempt cannot carry a link.
+    const unsealed = await newProtectedExport();
+    await openExportAttempt(unsealed);
+    await assert.rejects(publishExportAttempt(unsealed.exportId), { code: "23514" });
+  });
+
+  // P-j: a deleted cell's protected exports are removed by the executor, which stamps the cell.
+  it("lets only the executor stamp a deleted cell's protected exports as purged, and never a live cell", async () => {
+    const live = randomCloudCellId();
+    const deleted = randomCloudCellId();
+    for (const [id, state] of [
+      [live, "running"],
+      [deleted, "deleted"],
+    ]) {
+      await ownerPool!.query(
+        "INSERT INTO exomem_cloud_cells (cell_id, tenant_id, desired_state, encrypted_exports_enrolled_at) VALUES ($1, $2, $3, now())",
+        [id, await newTenant(), state]
+      );
+    }
+    const stamp = (runtime: Pool, id: string) =>
+      runtime.query(
+        "UPDATE exomem_cloud_cells SET protected_exports_purged_at = now() WHERE cell_id = $1",
+        [id]
+      );
+    for (const runtime of [appPool!, cellctlPool!, gatewayPool!]) {
+      await assert.rejects(stamp(runtime, deleted), { code: "42501" });
+    }
+    await assert.rejects(stamp(executorPool!, live), { code: "23514" });
+    assert.equal((await stamp(executorPool!, deleted)).rowCount, 1);
+    const read = await executorPool!.query(
+      "SELECT desired_state, encrypted_exports_enrolled_at IS NOT NULL AS enrolled, protected_exports_purged_at IS NOT NULL AS purged FROM exomem_cloud_cells WHERE cell_id = $1",
+      [deleted]
+    );
+    assert.deepEqual(read.rows[0], { desired_state: "deleted", enrolled: true, purged: true });
+    // Reading is cellctl's table-level SELECT, which the deletion wait relies on.
+    assert.equal(
+      (
+        await cellctlPool!.query(
+          "SELECT protected_exports_purged_at FROM exomem_cloud_cells WHERE cell_id = $1",
+          [deleted]
+        )
+      ).rows[0].protected_exports_purged_at instanceof Date,
+      true
     );
   });
 

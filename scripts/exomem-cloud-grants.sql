@@ -441,6 +441,17 @@ BEGIN
     GRANT SELECT (cell_id, recipient, import_storage_binding_id, observed_state, requested_state)
       ON exomem_cloud_imports TO exomem_executor;
     GRANT EXECUTE ON FUNCTION exomem_clear_retired_import_recipients(text) TO exomem_executor;
+    -- Migration 0114: after the executor removes every protected export object of a deleted cell it stamps
+    -- the cell. Like the enrolment grants above, these live here because the REVOKE on cells runs later.
+    IF EXISTS (
+      SELECT 1 FROM information_schema.columns
+      WHERE table_schema = target_schema AND table_name = 'exomem_cloud_cells'
+        AND column_name = 'protected_exports_purged_at'
+    ) THEN
+      GRANT SELECT (desired_state, encrypted_exports_enrolled_at, protected_exports_purged_at)
+        ON exomem_cloud_cells TO exomem_executor;
+      GRANT UPDATE (protected_exports_purged_at) ON exomem_cloud_cells TO exomem_executor;
+    END IF;
   END IF;
 
   -- C6 exists only after migration 0066. Like C5: revoke inherited table
@@ -485,6 +496,33 @@ BEGIN
           AND column_name = 'packing_report'
       ) THEN
         GRANT UPDATE (packing_report) ON exomem_cloud_exports TO exomem_cellctl;
+      END IF;
+    END IF;
+
+    -- Migration 0114: only the executor writes an export attempt, so no controller grant exists on it. Home
+    -- reads it as substrate_app. The executor reads the export columns below and never writes the export row:
+    -- the attempt guard locks that row itself.
+    IF to_regclass(format('%I.exomem_cloud_export_attempts', target_schema)) IS NOT NULL THEN
+      REVOKE ALL ON exomem_cloud_export_attempts FROM PUBLIC;
+      FOREACH cloud_role IN ARRAY ARRAY['substrate_app', 'exomem_cellctl', 'exomem_gateway', 'exomem_executor'] LOOP
+        IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = cloud_role) THEN
+          EXECUTE format('REVOKE ALL ON exomem_cloud_export_attempts FROM %I', cloud_role);
+        END IF;
+      END LOOP;
+      IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'substrate_app') THEN
+        GRANT SELECT ON exomem_cloud_export_attempts TO substrate_app;
+      END IF;
+      IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'exomem_executor') THEN
+        REVOKE ALL ON exomem_cloud_exports FROM exomem_executor;
+        GRANT SELECT (export_id, cell_id, recipient, requested_state, observed_state, operation_grant)
+          ON exomem_cloud_exports TO exomem_executor;
+        GRANT SELECT, INSERT ON exomem_cloud_export_attempts TO exomem_executor;
+        -- Every phase and outcome column; the identity columns (export, cell, binding, window) stay as inserted.
+        GRANT UPDATE (pause_pod_uid, captured_at, staging_namespace_uid, staging_claim_uid, staging_volume_uid,
+          staging_provider, staging_csi_volume_handle, staging_physical_uuid, upload_pod_uid, upload_id,
+          pack_pod_uid, sealed_bytes, sealed_sha256, sealed_parts, version_id, completed_at,
+          verified_at, link_url, link_expires_at, ended_at, remote_removed_at)
+          ON exomem_cloud_export_attempts TO exomem_executor;
       END IF;
     END IF;
   END IF;

@@ -4,8 +4,10 @@
  * Substrate writes only the request columns of `exomem_cloud_exports`:
  * `export_id`, `cell_id`, `requested_state`, `link_requested_at` and the signed
  * `operation_grant` and `recipient` that it stores once, at creation. The cell
- * controller packs legacy ZIPs and presigns their links. Encrypted requests
- * require a separate verifier before a link can be issued.
+ * controller packs legacy ZIPs and presigns their links. An encrypted export
+ * is published by the protected executor in `exomem_cloud_export_attempts`,
+ * which this module only reads: its link is the one the executor presigned at
+ * publication.
  * Every read and write here joins the export to the caller's own tenant, so
  * an export id from another tenant is simply not found. The caller is the
  * owner's browser session or the owner's Cloud OAuth bearer
@@ -13,14 +15,18 @@
  *
  * A download link is returned to the authenticated owner's HTTP response and
  * nowhere else: this module never logs it, sends it or stores it outside the
- * export row.
+ * export row or the executor's attempt row.
  */
 
 import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { validate as validUuid } from "uuid";
 import { z } from "zod";
-import { CLOUD_ENCRYPTED_EXPORT_FORMAT } from "../exomem/cloud-export-contract";
+import {
+  CLOUD_ENCRYPTED_EXPORT_FORMAT,
+  cloudProtectedExportLink,
+  type CloudProtectedExportLink,
+} from "../exomem/cloud-export-contract";
 import { executeExomemSql, withExomemTransaction, type ExomemSql } from "./db";
 import { loadExomemCloudResource, type EnvironmentSource } from "./cloud-config";
 import { cloudBearerChallenge } from "./cloud-oauth";
@@ -53,6 +59,13 @@ export type CloudExportRow = {
   ready_at: Date | null;
   expires_at: Date | null;
   created_at: Date;
+  // The executor's attempt for a protected export; every field is null for a legacy export and
+  // for a protected one that has no attempt yet. `verified_at` is publication.
+  verified_at: Date | null;
+  link_expires_at: Date | null;
+  ended_at: Date | null;
+  sealed_bytes: string | null;
+  sealed_sha256: string | null;
 };
 
 type CellDesiredState = "running" | "read_only" | "stopped" | "deleted";
@@ -103,9 +116,7 @@ function cloudExportDisplay(row: CloudExportRow | null, now: Date): CloudExportD
   if (!row) return { state: "none" };
   const base = { export_id: row.export_id, requested_at: row.created_at.toISOString() };
   if (row.requested_state === "superseded") return { state: "expired", ...base, expires_at: null };
-  // The controller can still write legacy observations. An encrypted link
-  // requires the independent verifier's receipt instead of those observations.
-  if (row.recipient) return { state: "packing", ...base };
+  if (row.recipient) return protectedExportDisplay(row, base, now);
   if (row.observed_state === "expired") {
     return { state: "expired", ...base, expires_at: row.expires_at?.toISOString() ?? null };
   }
@@ -127,6 +138,44 @@ function cloudExportDisplay(row: CloudExportRow | null, now: Date): CloudExportD
       archive_bytes: bytes !== null && Number.isSafeInteger(bytes) ? bytes : null,
       archive_sha256: row.archive_sha256 as string,
     };
+  }
+  return { state: "packing", ...base };
+}
+
+/**
+ * An encrypted export's display. Once the executor publishes it (`verified_at`),
+ * only `requested_state` and the attempt row decide: the controller's
+ * observations, which can include a late `failed` or a past `expires_at`, cannot
+ * take away a version that was verified and linked. Before publication the
+ * controller's own observation is all there is to show.
+ */
+function protectedExportDisplay(
+  row: CloudExportRow,
+  base: { export_id: string; requested_at: string },
+  now: Date
+): CloudExportDisplay {
+  if (row.verified_at) {
+    // The executor records the link expiry with the verification; migration 0114 requires it.
+    const linkExpiresAt = row.link_expires_at as Date;
+    if (row.ended_at || now >= linkExpiresAt) {
+      return { state: "expired", ...base, expires_at: linkExpiresAt.toISOString() };
+    }
+    const bytes = Number(row.sealed_bytes);
+    return {
+      state: "ready",
+      ...base,
+      ready_at: row.verified_at.toISOString(),
+      expires_at: linkExpiresAt.toISOString(),
+      archive_bytes: Number.isSafeInteger(bytes) ? bytes : null,
+      archive_sha256: row.sealed_sha256 as string,
+    };
+  }
+  if (row.observed_state === "expired") {
+    return { state: "expired", ...base, expires_at: row.expires_at?.toISOString() ?? null };
+  }
+  if (row.observed_state === "failed") {
+    // C6 requires an error code on a failed row.
+    return { state: "failed", ...base, error_code: row.error_code as string };
   }
   return { state: "packing", ...base };
 }
@@ -209,11 +258,14 @@ export async function readCloudExport(
     FROM exomem_cloud_cells AS cell
     JOIN exomem_tenants AS tenant ON tenant.id = cell.tenant_id
     LEFT JOIN LATERAL (
-      SELECT export_id, recipient, requested_state, observed_state, error_code, archive_bytes,
-             archive_sha256, ready_at, expires_at, created_at
-      FROM exomem_cloud_exports
-      WHERE cell_id = cell.cell_id
-      ORDER BY created_at DESC, export_id DESC
+      SELECT export.export_id, export.recipient, export.requested_state, export.observed_state,
+             export.error_code, export.archive_bytes, export.archive_sha256, export.ready_at,
+             export.expires_at, export.created_at, attempt.verified_at, attempt.link_expires_at,
+             attempt.ended_at, attempt.sealed_bytes, attempt.sealed_sha256
+      FROM exomem_cloud_exports AS export
+      LEFT JOIN exomem_cloud_export_attempts AS attempt ON attempt.export_id = export.export_id
+      WHERE export.cell_id = cell.cell_id
+      ORDER BY export.created_at DESC, export.export_id DESC
       LIMIT 1
     ) AS newest ON true
     WHERE cell.tenant_id = ${principal.tenantId}::uuid
@@ -342,9 +394,13 @@ async function exportRow(
   exportId: string
 ): Promise<CloudExportRow | null> {
   const { rows } = await tx`
-    SELECT export_id, recipient, requested_state, observed_state, error_code, archive_bytes,
-           archive_sha256, ready_at, expires_at, created_at
-    FROM exomem_cloud_exports WHERE export_id = ${exportId}::uuid AND cell_id = ${cellId}
+    SELECT export.export_id, export.recipient, export.requested_state, export.observed_state,
+           export.error_code, export.archive_bytes, export.archive_sha256, export.ready_at,
+           export.expires_at, export.created_at, attempt.verified_at, attempt.link_expires_at,
+           attempt.ended_at, attempt.sealed_bytes, attempt.sealed_sha256
+    FROM exomem_cloud_exports AS export
+    LEFT JOIN exomem_cloud_export_attempts AS attempt ON attempt.export_id = export.export_id
+    WHERE export.export_id = ${exportId}::uuid AND export.cell_id = ${cellId}
   `;
   return (rows[0] as CloudExportRow | undefined) ?? null;
 }
@@ -353,6 +409,9 @@ type LinkRow = CloudExportRow & {
   encrypted_exports_enrolled_at: Date | null;
   download_url: string | null;
   download_url_expires_at: Date | null;
+  // The protected export's published version and the link the executor presigned for it.
+  version_id: string | null;
+  link_url: string | null;
   // Compared in SQL: the driver's Date drops the microseconds both times carry.
   link_answered: boolean;
 };
@@ -367,8 +426,11 @@ async function readLinkRow(
            export.archive_bytes, export.archive_sha256, export.ready_at, export.expires_at,
            export.created_at, cell.encrypted_exports_enrolled_at,
            export.download_url, export.download_url_expires_at,
+           attempt.verified_at, attempt.link_expires_at, attempt.ended_at, attempt.sealed_bytes,
+           attempt.sealed_sha256, attempt.version_id, attempt.link_url,
            COALESCE(export.link_issued_at >= export.link_requested_at, false) AS link_answered
     FROM exomem_cloud_exports AS export
+    LEFT JOIN exomem_cloud_export_attempts AS attempt ON attempt.export_id = export.export_id
     JOIN exomem_cloud_cells AS cell ON cell.cell_id = export.cell_id
     JOIN exomem_tenants AS tenant ON tenant.id = cell.tenant_id
     WHERE export.export_id = ${exportId}::uuid
@@ -414,8 +476,35 @@ function cappedLinkExpiry(expiresAt: Date, now: Date): string {
   throw linkInvalid();
 }
 
+/**
+ * The link of a published encrypted export, as the executor presigned it for the one version it
+ * verified. It is served while the display says ready, so the link and Home never disagree, and it
+ * is refused unless it names exactly the attempt's version.
+ */
+function protectedExportLink(row: LinkRow, now: Date): CloudProtectedExportLink {
+  if (row.requested_state === "superseded") throw expired();
+  if (!row.recipient) throw notReady();
+  const { state } = cloudExportDisplay(row, now);
+  if (state === "expired") throw expired();
+  if (state !== "ready") throw notReady();
+  const link = cloudProtectedExportLink.safeParse({
+    format: CLOUD_ENCRYPTED_EXPORT_FORMAT,
+    export_id: row.export_id,
+    version_id: row.version_id,
+    ciphertext_bytes: Number(row.sealed_bytes),
+    ciphertext_sha256: row.sealed_sha256,
+    url: row.link_url,
+  });
+  if (!link.success) {
+    console.warn({ event: "exomem_cloud_export_link_invalid", reason: "protected_link_shape" });
+    throw linkInvalid();
+  }
+  return link.data;
+}
+
 export type CloudExportLink =
   | { state: "issued"; url: string; url_expires_at: string }
+  | { state: "protected"; link: CloudProtectedExportLink }
   | { state: "pending" };
 
 /**
@@ -434,8 +523,7 @@ async function requestCloudExportLink(
   if (protectedLink) {
     const row = await readLinkRow(principal, exportId);
     if (!row) throw notFound();
-    if (row.requested_state === "superseded") throw expired();
-    throw notReady();
+    return { state: "protected", link: protectedExportLink(row, new Date()) };
   }
   const { rows } = await executeExomemSql`
     /* exomem-cloud:export-link-request */
@@ -563,6 +651,7 @@ export async function handleCloudExportLinkRequest(
       body.data.format === CLOUD_ENCRYPTED_EXPORT_FORMAT,
       dependencies
     );
+    if (link.state === "protected") return respond(link.link);
     return link.state === "issued"
       ? respond({ url: link.url, url_expires_at: link.url_expires_at })
       : respond({ state: "pending" }, 202);
