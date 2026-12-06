@@ -13,6 +13,17 @@ const BODY_READ_MS = 5000;
 export const CLOUD_ARTIFACT_TOOLS = ["save_source", "save_evidence"] as const;
 export const CLOUD_ARTIFACT_MAX_FILES = 8;
 export const CLOUD_ARTIFACT_MAX_BYTES = 100 * 1024 * 1024;
+/** The broker's audience claim, shared by every grant the gateway signs. */
+const GRANT_AUDIENCE = "exomem-artifact-broker";
+/**
+ * `acquire` asks the broker to fetch one link for `save_source(title, url)`. It is not a tool
+ * name, so a call to a tool called "acquire" never earns it. A fetch may queue in the cell's
+ * lane, so the window is 15 minutes, against 60 seconds for a file grant.
+ */
+export const CLOUD_ACQUIRE_OPERATION = "acquire";
+export const CLOUD_ACQUIRE_MAX_BYTES = 200 * 1024 * 1024;
+const CLOUD_ACQUIRE_WINDOW_SECONDS = 15 * 60;
+const CLOUD_ACQUIRE_URL_MAX_CHARS = 8192;
 const OPERATIONS: ReadonlySet<string> = new Set(CLOUD_ARTIFACT_TOOLS);
 
 /** Whether the gateway signs artifact grants for this cell. */
@@ -132,17 +143,16 @@ function validString(value: unknown, maxChars: number): value is string {
   );
 }
 
+/** Strip what Python's `str.strip()` strips, as the cell's own schema does. */
+function stripLikeCell(value: string): string {
+  return value.replace(/^[\p{White_Space}\u001c-\u001f]+|[\p{White_Space}\u001c-\u001f]+$/gu, "");
+}
+
 function descriptorDigest(file: unknown): string | null {
   if (!object(file)) return null;
   // Existing cell schema/custody strips Python Unicode whitespace from file IDs.
   // Unknown descriptor keys are discarded by that schema; authorize only consumed fields.
-  const fileId =
-    typeof file.file_id === "string"
-      ? file.file_id.replace(
-          /^[\p{White_Space}\u001c-\u001f]+|[\p{White_Space}\u001c-\u001f]+$/gu,
-          ""
-        )
-      : null;
+  const fileId = typeof file.file_id === "string" ? stripLikeCell(file.file_id) : null;
   if (!validString(fileId, 256) || !fileId) return null;
   if (!validString(file.download_url, 8192) || !file.download_url) return null;
   if (file.mime_type != null && !validString(file.mime_type, 255)) return null;
@@ -153,6 +163,28 @@ function descriptorDigest(file: unknown): string | null {
     return null;
   const descriptor = [fileId, file.download_url, file.mime_type ?? null, file.file_name ?? null];
   return createHash("sha256").update(JSON.stringify(descriptor), "utf8").digest("hex");
+}
+
+function signGrant(claims: Record<string, unknown>, key: KeyObject): string {
+  const header = Buffer.from(JSON.stringify({ alg: "EdDSA", typ: "JWT" })).toString("base64url");
+  const payload = Buffer.from(JSON.stringify(claims)).toString("base64url");
+  const unsigned = `${header}.${payload}`;
+  return `${unsigned}.${sign(null, Buffer.from(unsigned), key).toString("base64url")}`;
+}
+
+/**
+ * Whether the arguments are `save_source(title, url)` and nothing that stores bytes: `url`
+ * present, `content` absent or blank (the cell's own "content is empty"), `files` absent and
+ * `options` absent or empty. A null counts as absent, as it does once the cell reads it.
+ */
+function asksToFetchLink(args: Record<string, unknown>): boolean {
+  const absent = (value: unknown) => value === undefined || value === null;
+  const blankContent =
+    absent(args.content) ||
+    (typeof args.content === "string" && stripLikeCell(args.content) === "");
+  const emptyOptions =
+    absent(args.options) || (object(args.options) && Object.keys(args.options).length === 0);
+  return !absent(args.url) && blankContent && absent(args.files) && emptyOptions;
 }
 
 /** OAuth cell identity, not MCP headers or caller-selected routing, owns this grant. */
@@ -167,6 +199,26 @@ export function cloudArtifactGrant(body: Uint8Array, cell: string, key: KeyObjec
   const operation = call.params.name;
   const args = call.params.arguments;
   if (typeof operation !== "string" || !OPERATIONS.has(operation) || !object(args)) return null;
+  if (operation === "save_source" && asksToFetchLink(args)) {
+    // The broker takes this exact string and no other URL, so a value the broker cannot
+    // take whole is refused here rather than trimmed or rewritten.
+    if (!validString(args.url, CLOUD_ACQUIRE_URL_MAX_CHARS) || !args.url) return null;
+    const issued = Date.now();
+    return signGrant(
+      {
+        v: 1,
+        aud: GRANT_AUDIENCE,
+        sub: cell,
+        op: CLOUD_ACQUIRE_OPERATION,
+        jti: randomUUID(),
+        issued_ms: issued,
+        exp: Math.floor(issued / 1000) + CLOUD_ACQUIRE_WINDOW_SECONDS,
+        url: args.url,
+        max_bytes: CLOUD_ACQUIRE_MAX_BYTES,
+      },
+      key
+    );
+  }
   if (
     !Array.isArray(args.files) ||
     args.files.length < 1 ||
@@ -176,11 +228,10 @@ export function cloudArtifactGrant(body: Uint8Array, cell: string, key: KeyObjec
   const handles = args.files.map(descriptorDigest);
   if (handles.some((handle) => handle === null)) return null;
   const issued = Date.now();
-  const header = Buffer.from(JSON.stringify({ alg: "EdDSA", typ: "JWT" })).toString("base64url");
-  const payload = Buffer.from(
-    JSON.stringify({
+  return signGrant(
+    {
       v: 1,
-      aud: "exomem-artifact-broker",
+      aud: GRANT_AUDIENCE,
       sub: cell,
       op: operation,
       jti: randomUUID(),
@@ -189,8 +240,7 @@ export function cloudArtifactGrant(body: Uint8Array, cell: string, key: KeyObjec
       handles,
       max_files: CLOUD_ARTIFACT_MAX_FILES,
       max_bytes: CLOUD_ARTIFACT_MAX_BYTES,
-    })
-  ).toString("base64url");
-  const unsigned = `${header}.${payload}`;
-  return `${unsigned}.${sign(null, Buffer.from(unsigned), key).toString("base64url")}`;
+    },
+    key
+  );
 }
