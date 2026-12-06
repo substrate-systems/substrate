@@ -339,7 +339,7 @@ For each recovery or contact code, the system SHALL store only its derived publi
 
 ### Requirement: A recovery code recovers the sign-in account
 
-From the second step, the system SHALL let a person recover with a recovery or contact code. It SHALL return the tenant ID, each active code key's ID and version and a challenge, and accept one signature per active code key over it. Recovery SHALL revoke every passkey, the authenticator app, every owner session and every assistant grant but no service credential, set pending enrolment, create a recovery session and set the device cookie. It needs no lost factor and nothing the operator holds.
+From the second step, the system SHALL let a person recover with a recovery or contact code. It SHALL return the tenant ID, each active code key's ID and version and a challenge, and recover on any valid signature, at most one per key. Recovery SHALL revoke every passkey, the authenticator app, every owner session and every assistant grant but no service credential, set pending enrolment, create a recovery session and set the device cookie. It needs no lost factor and nothing the operator holds.
 
 #### Scenario: An owner who lost every passkey recovers
 
