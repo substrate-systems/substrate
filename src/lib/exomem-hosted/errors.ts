@@ -200,6 +200,16 @@ export const exomemErrors = {
       status: 401,
       message: "That didn't work. Try again.",
     }),
+  /**
+   * No active passkey of this sign-in has the credential the browser offered: unknown, removed or
+   * revoked by a recovery. The page tells the browser's passkey provider to forget it.
+   */
+  passkeyUnknown: () =>
+    new ExomemHostedError({
+      code: "PASSKEY_UNKNOWN",
+      status: 401,
+      message: "This passkey no longer signs in to your Evermatter. Use another passkey or your email.",
+    }),
   /** The authenticator app took 100 misses in a row and accepts no code. */
   authenticatorLocked: () =>
     new ExomemHostedError({

@@ -371,7 +371,9 @@ async function verifyStoredAssertion(
     FOR UPDATE OF tenant, passkey
   `;
   const passkey = rows[0] as StoredPasskey | undefined;
-  if (!passkey) throw exomemErrors.factorRefused();
+  // Its own code, so the page can signal the provider; it says only that this credential does not
+  // sign in here, which the provider's own list already shows the person holding it.
+  if (!passkey) throw exomemErrors.passkeyUnknown();
   let verified;
   try {
     verified = await verifyAuthenticationResponse({
@@ -471,7 +473,7 @@ export async function withPasskeyAssertion<T>(
       emitAccessEvent({ event: "access.passkey.counter_refused", outcome: "denied", tenantId: refusedTenant ?? undefined });
       throw exomemErrors.factorRefused();
     }
-    if (!(error instanceof ExomemHostedError) || error.code === "FACTOR_REFUSED") {
+    if (!(error instanceof ExomemHostedError) || error.code === "FACTOR_REFUSED" || error.code === "PASSKEY_UNKNOWN") {
       emitAccessEvent({ event: "access.passkey.refused", outcome: "denied", errorCode: error instanceof ExomemHostedError ? error.code : "INTERNAL_ERROR" });
     }
     throw error;

@@ -9,7 +9,9 @@
 -- 3. The shared tenant predicate refuses every token and service credential of an account
 --    pending enrolment.
 -- 4. A new assistant grant is refused while the account is pending enrolment.
--- 5. The outbox learns the factor notice and the session email check.
+-- 5. The account keeps Home's "Not now", its last recovery and when the owner saw that recovery's
+--    list of disconnected apps.
+-- 6. The outbox learns the factor notice and the session email check.
 -- It only adds or replaces, so the preparatory build keeps running on it.
 SET LOCAL lock_timeout = '5s';
 
@@ -116,6 +118,18 @@ $$;
 CREATE TRIGGER exomem_oauth_grants_not_pending_enrolment
   BEFORE INSERT ON exomem_oauth_grants
   FOR EACH ROW EXECUTE FUNCTION exomem_oauth_grants_refuse_pending_enrolment();
+
+-- Home's recommendation is dismissed per account, not per browser. recovered_at is the recovery
+-- transaction's now(), which is also every grant's revoked_at that the recovery wrote: Home and the
+-- recovery email list those apps until the owner acknowledges the list.
+ALTER TABLE exomem_tenants
+  ADD COLUMN factor_recommendation_dismissed_at timestamptz,
+  ADD COLUMN recovered_at timestamptz,
+  ADD COLUMN recovery_acknowledged_at timestamptz;
+
+-- The recovery revokes, and Home lists, an account's grants by tenant and revocation time. The table
+-- holds one row per app connection at the product's 10,000-account target, so a plain build is brief.
+CREATE INDEX exomem_oauth_grants_tenant_revoked_idx ON exomem_oauth_grants (tenant_id, revoked_at);
 
 -- The list repeats migration 0098's, plus the two kinds. NOT VALID: the new list is a superset, so
 -- existing rows hold and the outbox needs no scan under the lock.

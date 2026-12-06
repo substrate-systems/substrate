@@ -127,21 +127,31 @@ export async function changeCodeKeysFromHome(
   });
 }
 
+export type CodeKeySignature = { codeKeyId: string; signature: Buffer };
+
 /**
- * Checks a code's signature over a 32-byte challenge with the named active code key of the
- * account (decision 6 step 5), in Node's `crypto`. Returns the key, or null when it fails.
+ * Checks a code's signatures over a 32-byte challenge, each with the named active code key of the
+ * account (decision 6 step 5), in Node's `crypto`. The page cannot tell which key a typed code
+ * belongs to, so it signs with the key it derives for each active version. Returns the first key
+ * that verifies, or null. One query for every key.
  */
-export async function verifyCodeKeySignature(
+export async function verifyCodeKeySignatures(
   tx: ExomemSql,
-  input: { tenantId: string; codeKeyId: string; challenge: Buffer; signature: Buffer }
+  input: { tenantId: string; challenge: Buffer; signatures: readonly CodeKeySignature[] }
 ): Promise<{ id: string; kind: CodeKeyKind; version: number } | null> {
+  if (input.challenge.length !== 32 || input.signatures.length === 0) return null;
   const { rows } = await tx`
-    /* exomem:find-active-code-key */
+    /* exomem:find-active-code-keys */
     SELECT id, kind, version, public_key FROM exomem_code_keys
-    WHERE id = ${input.codeKeyId}::uuid AND tenant_id = ${input.tenantId}::uuid AND revoked_at IS NULL
+    WHERE id = ANY(${input.signatures.map((entry) => entry.codeKeyId)}::uuid[])
+      AND tenant_id = ${input.tenantId}::uuid AND revoked_at IS NULL
   `;
-  const key = rows[0] as { id: string; kind: CodeKeyKind; version: number; public_key: Buffer } | undefined;
-  if (!key || input.challenge.length !== 32) return null;
-  const message = codeChallengeMessage(input.tenantId, key.version, input.challenge);
-  return verifyEd25519(key.public_key, message, input.signature) ? { id: key.id, kind: key.kind, version: key.version } : null;
+  const keys = rows as { id: string; kind: CodeKeyKind; version: number; public_key: Buffer }[];
+  for (const entry of input.signatures) {
+    const key = keys.find((candidate) => candidate.id === entry.codeKeyId);
+    if (!key) continue;
+    const message = codeChallengeMessage(input.tenantId, key.version, input.challenge);
+    if (verifyEd25519(key.public_key, message, entry.signature)) return { id: key.id, kind: key.kind, version: key.version };
+  }
+  return null;
 }

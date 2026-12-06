@@ -6,7 +6,7 @@
  */
 
 import { randomBytes } from "node:crypto";
-import { verifyCodeKeySignature } from "./code-keys";
+import { verifyCodeKeySignatures, type CodeKeySignature } from "./code-keys";
 import { executeExomemSql, RECOVERY_SESSION_TTL_MS, withExomemTransaction, type ExomemSql } from "./db";
 import { exomemErrors } from "./errors";
 import { emitAccessEvent } from "./http";
@@ -114,19 +114,20 @@ async function applyRecovery(tx: ExomemSql, tenantId: string): Promise<void> {
   await revokeEveryGrant(tx, tenantId);
   await tx`
     /* exomem:recovery-set-pending-enrolment */
-    UPDATE exomem_tenants SET factors_pending_since = now() WHERE id = ${tenantId}::uuid
+    UPDATE exomem_tenants SET factors_pending_since = now(), recovered_at = now() WHERE id = ${tenantId}::uuid
   `;
 }
 
 export type RecoveryOutcome = { tenantId: string; recovery: SessionMaterial & { recoverySessionId: string } };
 
 /**
- * Recovers the account from the second step with a code-key signature over the pending sign-in's
- * challenge. A wrong signature draws the pending sign-in's tries and the code-miss budgets.
+ * Recovers the account from the second step with code-key signatures over the pending sign-in's
+ * challenge, one per active key. One call is one try: a refusal draws the pending sign-in's tries
+ * and the code-miss budgets once, however many signatures it carried.
  */
 export async function recoverWithCode(
   pendingDigest: Buffer,
-  input: { codeKeyId: string; signature: Buffer; deviceCookie: string | null; network: string }
+  input: { signatures: readonly CodeKeySignature[]; deviceCookie: string | null; network: string }
 ): Promise<RecoveryOutcome> {
   const pending = await countPendingTry(pendingDigest);
   const giveBack = await takeOwnerCodeBudgets({ tenantId: pending.tenant_id, deviceCookie: input.deviceCookie, network: input.network });
@@ -161,12 +162,7 @@ export async function recoverWithCode(
     `;
     const challenge = (challengeRows.rows[0] as { recovery_challenge: Buffer } | undefined)?.recovery_challenge;
     if (!challenge) return null;
-    const key = await verifyCodeKeySignature(tx, {
-      tenantId: tenant.id,
-      codeKeyId: input.codeKeyId,
-      challenge,
-      signature: input.signature,
-    });
+    const key = await verifyCodeKeySignatures(tx, { tenantId: tenant.id, challenge, signatures: input.signatures });
     if (!key) return null;
     await applyRecovery(tx, tenant.id);
     const inserted = await tx`
@@ -195,7 +191,7 @@ export async function recoverWithCode(
 /**
  * A code-key signature inside a recovery session that an emailed code opened (decision 7's
  * "a session that came from a recovery has one"): the challenge binds the recovery session, and
- * a valid signature adds `code_key` to its methods. Misses draw the session's own budget.
+ * a valid signature adds `code_key` to its methods. A refused call draws the session's own budget once.
  */
 export function recoverySessionCodeChallenge(actor: FactorActor): { challenge: string; expiresAt: string } {
   if (actor.kind !== "recovery") throw exomemErrors.recoverySessionInvalid();
@@ -205,7 +201,7 @@ export function recoverySessionCodeChallenge(actor: FactorActor): { challenge: s
 
 export async function proveCodeKeyInRecoverySession(
   actor: FactorActor,
-  input: { challenge: string; codeKeyId: string; signature: Buffer }
+  input: { challenge: string; signatures: readonly CodeKeySignature[] }
 ): Promise<void> {
   if (actor.kind !== "recovery") throw exomemErrors.recoverySessionInvalid();
   const checked = checkCeremonyChallenge(input.challenge, "factor_check", actorBinding(actor));
@@ -218,12 +214,7 @@ export async function proveCodeKeyInRecoverySession(
     `;
     await consumeChallengeDigest(tx, checked.digest, checked.expiresAt);
     // The 32-byte message is the challenge's digest, which this session's challenge binds.
-    const key = await verifyCodeKeySignature(tx, {
-      tenantId: actor.tenantId,
-      codeKeyId: input.codeKeyId,
-      challenge: checked.digest,
-      signature: input.signature,
-    });
+    const key = await verifyCodeKeySignatures(tx, { tenantId: actor.tenantId, challenge: checked.digest, signatures: input.signatures });
     if (!key) return false;
     const { rows } = await tx`
       /* exomem:recovery-session-code-key */
@@ -248,3 +239,4 @@ export async function endRecoverySession(actor: FactorActor): Promise<void> {
     WHERE id = ${actor.recoverySessionId}::uuid AND revoked_at IS NULL
   `;
 }
+

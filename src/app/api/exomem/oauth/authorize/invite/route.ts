@@ -144,11 +144,11 @@ export async function POST(request: Request): Promise<NextResponse> {
     if (error instanceof ExomemHostedError && error.code === "HOSTED_ADMISSION_CLOSED") {
       return temporarilyUnavailable(requestId);
     }
-    // The account is pending enrolment after a recovery: the page shows the readable answer rather
-    // than a denial of the invitation.
-    if (error instanceof ExomemHostedError && error.code === "SIGN_IN_UNAVAILABLE") {
+    // An account that needs its factor, or is pending enrolment after a recovery: the page shows the
+    // readable answer rather than a denial of the invitation.
+    if (error instanceof ExomemHostedError && (error.code === "SIGN_IN_UNAVAILABLE" || error.code === "RECOVERY_UNFINISHED")) {
       return NextResponse.json(
-        { error: "sign_in_unavailable", error_description: error.message },
+        { error: error.code === "RECOVERY_UNFINISHED" ? "recovery_unfinished" : "sign_in_unavailable", error_description: error.message },
         { status: error.status, headers: oauthNoStoreHeaders() }
       );
     }

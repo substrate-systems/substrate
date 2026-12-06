@@ -60,6 +60,7 @@ import {
   renderExomemSignInFactorNoticeEmail,
   type SignInFactorNoticeChange,
 } from "@/lib/email-templates/exomem-sign-in-factors";
+import { appsDisconnectedByRecovery, type DisconnectedApps } from "./recovery-disconnected-apps";
 import { exomemPaddleDunningDays, loadExomemAccountView } from "./account-view";
 import { cloudCancelledKeptUntil } from "./cloud-lifecycle";
 import { cloudExportsEnabled } from "./cloud-exports";
@@ -1495,16 +1496,25 @@ const EXOMEM_EMAILS = {
    */
   sign_in_factor_notice: defineEmail({
     readPayload: readSignInFactorNoticePayload,
-    stillHolds: async (tx, payload): Promise<{ owner: ExomemEmailAddressee } | null> => {
+    stillHolds: async (
+      tx,
+      payload
+    ): Promise<{ owner: ExomemEmailAddressee; disconnected: DisconnectedApps | null } | null> => {
       const owner = await liveOwnerOf(tx, payload.tenantId);
-      return owner && { owner };
+      if (!owner) return null;
+      // Read at send time: the recovery committed with the notice, so its grants are revoked by now.
+      const disconnected = payload.change === "recovered" ? await appsDisconnectedByRecovery(tx, payload.tenantId) : null;
+      return { owner, disconnected };
     },
     addressee: (context) => context.owner,
-    render: ({ payload, emailScheme, themeChoice, timeZone, publicBaseUrl }) =>
+    render: ({ payload, context, emailScheme, themeChoice, timeZone, publicBaseUrl }) =>
       renderExomemSignInFactorNoticeEmail({
         change: payload.change,
         factorName: payload.factorName,
         firstFactor: payload.firstFactor,
+        disconnectedApps: context.disconnected
+          ? { names: context.disconnected.apps.map((app) => app.name), more: context.disconnected.more }
+          : null,
         occurredAt: new Date(payload.occurredAt),
         homeUrl: exomemHomeUrl(publicBaseUrl),
         timeZone,

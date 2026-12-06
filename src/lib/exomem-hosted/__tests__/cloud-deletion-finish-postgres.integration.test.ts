@@ -1527,10 +1527,11 @@ describe("Exomem Cloud deletion finish PostgreSQL integration", { skip: !databas
     await resetFleet();
     const tenant = await admitCloudTenant({ source: "complimentary" });
     const id = tenant.tenantId;
-    await pool!.query("UPDATE exomem_tenants SET webauthn_user_handle = $2 WHERE id = $1", [
-      id,
-      randomBytes(32),
-    ]);
+    await pool!.query(
+      `UPDATE exomem_tenants SET webauthn_user_handle = $2, factor_recommendation_dismissed_at = now(),
+         recovered_at = now(), recovery_acknowledged_at = now() WHERE id = $1`,
+      [id, randomBytes(32)]
+    );
     await pool!.query(
       `INSERT INTO exomem_passkeys (
          tenant_id, credential_id, public_key, algorithm, aaguid,
@@ -1576,10 +1577,18 @@ describe("Exomem Cloud deletion finish PostgreSQL integration", { skip: !databas
     // The footprint walk finds every row keyed by the tenant, so any factor row left fails here.
     await assertFinishedReceipt(tenant, { sourceState: "complimentary_active" });
     const handle = await pool!.query(
-      "SELECT webauthn_user_handle, factors_pending_since FROM exomem_tenants WHERE id = $1",
+      `SELECT webauthn_user_handle, factors_pending_since, factor_recommendation_dismissed_at, recovered_at,
+              recovery_acknowledged_at
+       FROM exomem_tenants WHERE id = $1`,
       [id]
     );
-    assert.deepEqual(handle.rows[0], { webauthn_user_handle: null, factors_pending_since: null });
+    assert.deepEqual(handle.rows[0], {
+      webauthn_user_handle: null,
+      factors_pending_since: null,
+      factor_recommendation_dismissed_at: null,
+      recovered_at: null,
+      recovery_acknowledged_at: null,
+    });
   });
 
   it("finishes a never-paid awaiting_checkout tenant, with no references, without any Paddle call", async () => {

@@ -6,6 +6,8 @@
 
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { CODE_KEY_KINDS } from "./ceremony-proof";
+import type { CodeKeySignature } from "./code-keys";
 import { exomemErrors } from "./errors";
 import { accessErrorResponse, emitAccessEvent, newRequestId, readBoundedJsonRequest } from "./http";
 import { validOrigin } from "./oauth-consent";
@@ -74,6 +76,29 @@ export function uuidValue(value: unknown): string {
   const parsed = UUID_FIELD.safeParse(value);
   if (!parsed.success) throw exomemErrors.invalidRequest();
   return parsed.data.toLowerCase();
+}
+
+// One signature per active code key, and an account holds at most one active key of each kind.
+const CODE_KEY_SIGNATURES = z
+  .array(
+    z.strictObject({
+      codeKeyId: z.uuid(),
+      // An Ed25519 signature: 64 bytes as unpadded base64url.
+      signature: z.string().regex(/^[A-Za-z0-9_-]{86}$/),
+    })
+  )
+  .min(1)
+  .max(CODE_KEY_KINDS.length)
+  .refine((entries) => new Set(entries.map((entry) => entry.codeKeyId.toLowerCase())).size === entries.length);
+
+/** `signatures`: `[{codeKeyId, signature}]`, the typed code's signature with each active code key. */
+export function codeKeySignaturesField(body: Record<string, unknown>): CodeKeySignature[] {
+  const parsed = CODE_KEY_SIGNATURES.safeParse(body.signatures);
+  if (!parsed.success) throw exomemErrors.invalidRequest();
+  return parsed.data.map((entry) => ({
+    codeKeyId: entry.codeKeyId.toLowerCase(),
+    signature: Buffer.from(entry.signature, "base64url"),
+  }));
 }
 
 /** A WebAuthn response object as the browser library sends it; the library checks its shape. */

@@ -9,6 +9,8 @@ process.env.EXOMEM_TOTP_SEED_KEYS = `k1:${Buffer.alloc(32, 5).toString("base64ur
 process.env.EXOMEM_PUBLIC_BASE_URL = "https://example.test";
 
 const TENANT = "018f2d91-7c42-7000-8000-000000000061";
+const KEY_A = "018f2d91-7c42-7000-8000-000000000064";
+const KEY_B = "018f2d91-7c42-7000-8000-000000000065";
 const LIVE_NONCE = "original-form-nonce";
 const CONSENT_PATH = "/exomem/authorize?confirmation=current-request";
 const APP_REDIRECT = "https://app.example.test/callback?code=issued&state=s";
@@ -27,7 +29,7 @@ let completion: { kind: "session"; formNonce: string | null } | { kind: "invitat
   formNonce: null,
 };
 let stepCalls: { route: "app" | "passkey"; deviceCookie?: string | null }[] = [];
-let recoveryCalls: { deviceCookie: string | null }[] = [];
+let recoveryCalls: { deviceCookie: string | null; signatures?: { codeKeyId: string; signature: Buffer }[] }[] = [];
 let admissions: { oauth: unknown }[] = [];
 
 before(() => {
@@ -54,8 +56,9 @@ before(() => {
   });
   mock.module("@/lib/exomem-hosted/recovery", {
     namedExports: {
-      recoverWithCode: async (_digest: Buffer, input: { deviceCookie: string | null }) => {
-        recoveryCalls.push({ deviceCookie: input.deviceCookie });
+      recoveryChallenge: async () => ({ tenantId: TENANT, challenge: "ab".repeat(32), codeKeys: [{ id: KEY_A, version: 1 }] }),
+      recoverWithCode: async (_digest: Buffer, input: { deviceCookie: string | null; signatures: { codeKeyId: string; signature: Buffer }[] }) => {
+        recoveryCalls.push({ deviceCookie: input.deviceCookie, signatures: input.signatures });
         return {
           tenantId: TENANT,
           recovery: { ...SESSION, recoverySessionId: "018f2d91-7c42-7000-8000-000000000063" },
@@ -179,7 +182,7 @@ describe("second-step and recovery routes", () => {
     const response: Response = await POST(
       post(
         "/api/exomem/access/second-step/recovery",
-        { codeKeyId: "018f2d91-7c42-7000-8000-000000000064", signature: Buffer.alloc(64, 1).toString("base64url") },
+        { signatures: [{ codeKeyId: KEY_A, signature: Buffer.alloc(64, 1).toString("base64url") }] },
         PENDING
       )
     );
@@ -195,5 +198,41 @@ describe("second-step and recovery routes", () => {
     assert.equal(cookies.get("exomem_sign_in_pending")?.cleared, true);
     assert.equal(cookies.has("exomem_session"), false);
     assert.equal(recoveryCalls[0]!.deviceCookie, "known-browser");
+  });
+  it("answers the recovery challenge with the account's tenant ID, which the page binds each code key to", async () => {
+    const { POST } = await import("../recovery/challenge/route");
+    const answer = await (await POST(post("/api/exomem/access/second-step/recovery/challenge", {}, PENDING))).json();
+    assert.equal(answer.tenantId, TENANT);
+    assert.deepEqual(answer.codeKeys, [{ id: KEY_A, version: 1 }]);
+  });
+
+  it("passes one signature per active code key to one recovery call, and refuses a malformed set before any try", async () => {
+    const { POST } = await import("../recovery/route");
+    const signature = (fill: number) => Buffer.alloc(64, fill).toString("base64url");
+    const accepted = await POST(
+      post(
+        "/api/exomem/access/second-step/recovery",
+        { signatures: [{ codeKeyId: KEY_A, signature: signature(1) }, { codeKeyId: KEY_B, signature: signature(2) }] },
+        PENDING
+      )
+    );
+    assert.equal(accepted.status, 200);
+    assert.deepEqual(
+      recoveryCalls[0]!.signatures!.map((entry) => [entry.codeKeyId, entry.signature[0]]),
+      [[KEY_A, 1], [KEY_B, 2]]
+    );
+
+    const KEY_C = "018f2d91-7c42-7000-8000-000000000066";
+    for (const signatures of [
+      [],
+      [{ codeKeyId: KEY_A, signature: signature(1) }, { codeKeyId: KEY_A, signature: signature(2) }],
+      [KEY_A, KEY_B, KEY_C].map((codeKeyId) => ({ codeKeyId, signature: signature(1) })),
+      [{ codeKeyId: KEY_A, signature: "short" }],
+    ]) {
+      const refused = await POST(post("/api/exomem/access/second-step/recovery", { signatures }, PENDING));
+      assert.equal(refused.status, 400);
+      assert.equal((await refused.json()).error.code, "INVALID_REQUEST");
+    }
+    assert.equal(recoveryCalls.length, 1, "a malformed set reaches no recovery and spends no try");
   });
 });

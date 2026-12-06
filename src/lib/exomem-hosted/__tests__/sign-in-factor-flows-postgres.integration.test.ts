@@ -34,6 +34,8 @@ import {
 } from "../passkeys";
 import { clientNetworkKey } from "../oauth-http";
 import { recoverWithCode, recoveryChallenge } from "../recovery";
+import { acknowledgeRecovery, dismissFactorRecommendation, readSecurityCard } from "../security-card";
+import { drainExomemEmailOutbox } from "../email-outbox";
 import { completeSecondStepWithApp, completeSecondStepWithPasskey, findPendingSignIn, openInvitationSecondStep } from "../second-step";
 import { generateExternalToken, signInCodeForTokenDigest, tokenDigest } from "../security";
 import type { SignInFactorSettings } from "../sign-in-factor-settings";
@@ -468,6 +470,14 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
       await removePasskey(fresh, passkeyId, SETTINGS_ON);
       const row = await pool.query("SELECT name, revoked_at IS NOT NULL AS revoked, revoked_cause FROM exomem_passkeys WHERE id = $1", [passkeyId]);
       assert.deepEqual(row.rows[0], { name: "Work laptop", revoked: true, revoked_cause: "owner" });
+      // A removed passkey gets its own code, so the page can tell the browser's provider to forget it.
+      const removedPending = await openPending();
+      const { pendingId: removedPendingId } = await findPendingSignIn(removedPending);
+      passkey.counter = 3;
+      const removed = passkey.assert(
+        await passkeyAuthenticationOptions({ purpose: "second_step", pendingId: removedPendingId, tenantId: TENANT }, SETTINGS_ON)
+      );
+      await assert.rejects(completeSecondStepWithPasskey(removedPending, removed, SETTINGS_ON, async () => null), { code: "PASSKEY_UNKNOWN" });
     });
 
     it("locks the app at 100 consecutive misses, keeps it a factor, and emails the owner once", async () => {
@@ -591,8 +601,7 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
       const pending = await openPending();
       const challenge = await recoveryChallenge(pending);
       return recoverWithCode(pending, {
-        codeKeyId: challenge.codeKeys[0]!.id,
-        signature: recovery.sign(TENANT, Buffer.from(challenge.challenge, "hex")),
+        signatures: [{ codeKeyId: challenge.codeKeys[0]!.id, signature: recovery.sign(TENANT, Buffer.from(challenge.challenge, "hex")) }],
         deviceCookie: null,
         network: "203.0.113.9",
       });
@@ -601,7 +610,11 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
     it("revokes every grant, session and factor, refuses owner sessions and the account's tokens until a new factor, and ends with an owner session", async () => {
       const { recovery } = await accountWithFactorAndGrant();
       await assert.rejects(
-        recoverWithCode(await openPending(), { codeKeyId: randomUUID(), signature: randomBytes(64), deviceCookie: null, network: "203.0.113.9" }),
+        recoverWithCode(await openPending(), {
+          signatures: [{ codeKeyId: randomUUID(), signature: randomBytes(64) }],
+          deviceCookie: null,
+          network: "203.0.113.9",
+        }),
         { code: "FACTOR_REFUSED" }
       );
       const recovered = await recover(recovery);
@@ -635,6 +648,107 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
         recovery_ended: true,
         tokens_allowed: true,
       });
+    });
+
+    it("takes one signature per active code key as one try, verifies each against its own key, and returns no public key", async () => {
+      const { recovery } = await accountWithFactorAndGrant();
+      const contact = codeKeyPair("contact", 2);
+      await pool.query("INSERT INTO exomem_code_keys (tenant_id, kind, version, public_key) VALUES ($1, 'contact', 2, $2)", [
+        TENANT,
+        Buffer.from(contact.input.publicKey, "hex"),
+      ]);
+      const pending = await openPending();
+      const challenge = await recoveryChallenge(pending);
+      assert.equal(challenge.tenantId, TENANT);
+      assert.deepEqual(challenge.codeKeys.map((key) => Object.keys(key).sort()), [["id", "version"], ["id", "version"]]);
+      const message = Buffer.from(challenge.challenge, "hex");
+      const byVersion = new Map(challenge.codeKeys.map((key) => [key.version, key.id]));
+      const tries = "SELECT tries FROM exomem_sign_in_pending WHERE secret_digest = $1";
+
+      // The typed code is the contact code: the page signs with the key it derives for each version,
+      // so the recovery key's signature is wrong and the contact key's is right.
+      const wrongForRecovery = contact.sign(TENANT, message);
+      await assert.rejects(
+        recoverWithCode(pending, {
+          signatures: [
+            { codeKeyId: byVersion.get(1)!, signature: wrongForRecovery },
+            { codeKeyId: byVersion.get(2)!, signature: recovery.sign(TENANT, message) },
+          ],
+          deviceCookie: null,
+          network: "203.0.113.9",
+        }),
+        { code: "FACTOR_REFUSED" }
+      );
+      assert.equal((await pool.query(tries, [pending])).rows[0]!.tries, 1, "a refused call with two signatures is one try");
+
+      await recoverWithCode(pending, {
+        signatures: [
+          { codeKeyId: byVersion.get(1)!, signature: wrongForRecovery },
+          { codeKeyId: byVersion.get(2)!, signature: contact.sign(TENANT, message) },
+        ],
+        deviceCookie: null,
+        network: "203.0.113.9",
+      });
+      assert.notEqual(
+        (await pool.query("SELECT factors_pending_since FROM exomem_tenants WHERE id = $1", [TENANT])).rows[0]!.factors_pending_since,
+        null
+      );
+    });
+
+    it("lists the apps a recovery disconnected in its email and on Home after the new factor, until the owner acknowledges them", async () => {
+      const { recovery } = await accountWithFactorAndGrant();
+      const recovered = await recover(recovery);
+      const actor: FactorActor = { kind: "recovery", recoverySessionId: recovered.recovery.recoverySessionId, tenantId: TENANT };
+      const during = (await readSecurityCard(actor)).card;
+      assert.equal(during.recovery, null, "the recovery view shows no list before the new factor");
+      assert.ok(during.mailboxProofUntil, "the recovery session's own sign-in still proves the mailbox");
+      await assert.rejects(dismissFactorRecommendation(actor), { code: "RECOVERY_SESSION_INVALID" });
+      await assert.rejects(acknowledgeRecovery(actor), { code: "RECOVERY_SESSION_INVALID" });
+
+      const sent: { to: string; textContent: string }[] = [];
+      await drainExomemEmailOutbox(
+        {},
+        { publicBaseUrl: ORIGIN, sendEmail: async (input) => (sent.push(input), { success: true }) }
+      );
+      const notice = sent.find((message) => message.to === EMAIL && message.textContent.includes("Apps to connect again"));
+      assert.ok(notice, "the recovery email names the apps to connect again");
+      assert.match(notice.textContent, /Apps to connect again: Exomem CLI\./);
+
+      const { ownerSession: finished } = await addApp(actor, null, SETTINGS_OFF);
+      const owner: FactorActor = { kind: "owner", sessionId: finished!.sessionId, tenantId: TENANT, userId: USER, reviewer: false };
+      const listed = (await readSecurityCard(owner)).card.recovery;
+      assert.equal(listed?.apps.length, 1);
+      assert.equal(listed.apps[0]!.name, "Exomem CLI");
+      assert.equal(listed.more, false);
+      await acknowledgeRecovery(owner);
+      assert.equal((await readSecurityCard(owner)).card.recovery, null, "an acknowledged list leaves Home in every browser");
+    });
+
+    it("keeps Not now for the account, reports the highest code-key version ever held, the unused mailbox proof and the WebAuthn user handle", async () => {
+      const fresh = await ownerSession(["email_code"]);
+      const before = await readSecurityCard(fresh);
+      assert.equal(before.card.highestCodeKeyVersion, 0);
+      assert.equal(before.card.recommendationDismissedAt, null);
+      assert.ok(before.card.mailboxProofUntil, "a fresh emailed-code sign-in proves the mailbox once");
+      assert.equal(before.webauthnUserHandle, null);
+
+      const dismissedAt = await dismissFactorRecommendation(fresh);
+      const elsewhere = await ownerSession(["email_code"]);
+      assert.equal((await readSecurityCard(elsewhere)).card.recommendationDismissedAt, dismissedAt, "another browser's session reads the same answer");
+
+      await addApp(fresh, codeKeyPair("recovery").input);
+      // A revoked key's version stays taken: the page must never derive a new key with it.
+      await pool.query(
+        "INSERT INTO exomem_code_keys (tenant_id, kind, version, public_key, revoked_at) VALUES ($1, 'contact', 4, $2, now())",
+        [TENANT, Buffer.from(codeKeyPair("contact", 4).input.publicKey, "hex")]
+      );
+      const handle = randomBytes(32);
+      await pool.query("UPDATE exomem_tenants SET webauthn_user_handle = $2 WHERE id = $1", [TENANT, handle]);
+      const after = await readSecurityCard(fresh);
+      assert.deepEqual(after.card.codeKeys.map((key) => key.version), [1]);
+      assert.equal(after.card.highestCodeKeyVersion, 4);
+      assert.equal(after.card.mailboxProofUntil, null, "the first factor used the mailbox proof");
+      assert.equal(after.webauthnUserHandle, handle.toString("base64url"));
     });
 
     it("leaves no owner session from a second step that races a recovery", async () => {
@@ -807,7 +921,11 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
            VALUES ($1, $2, $3, $4, $5, ARRAY['exomem.read', 'exomem.write'], now() + interval '1 hour')`,
           [accessDigest, grantId, family.rows[0]!.id, clientId, resource]
         );
-        const recovering = recoverWithCode(pending, { codeKeyId: challenge.codeKeys[0]!.id, signature, deviceCookie: null, network: "203.0.113.9" });
+        const recovering = recoverWithCode(pending, {
+          signatures: [{ codeKeyId: challenge.codeKeys[0]!.id, signature }],
+          deviceCookie: null,
+          network: "203.0.113.9",
+        });
         await someoneWaits();
         await granting.query("COMMIT");
         recovered = await recovering;
@@ -848,7 +966,7 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
           assert.ok(pending.ok && pending.kind === "recovery");
           await assert.rejects(
             admitInviteForBrowser({ inviteDigest: await ownerInvitation(), oauth: null, options: { monthlyUpdateEmail: false } }),
-            { code: "SIGN_IN_UNAVAILABLE" }
+            { code: "RECOVERY_UNFINISHED" }
           );
           assert.equal(await count(liveOwnerSessions), 0);
         } finally {

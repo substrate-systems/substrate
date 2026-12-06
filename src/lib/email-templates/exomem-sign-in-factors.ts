@@ -78,6 +78,8 @@ export function renderExomemSignInFactorNoticeEmail(input: {
   factorName: string | null;
   /** The first factor of an account without one: whoever added it now controls sign-in. */
   firstFactor: boolean;
+  /** For a recovery: the apps it disconnected, and whether there were more than the list names. */
+  disconnectedApps?: { names: (string | null)[]; more: boolean } | null;
   occurredAt: Date;
   homeUrl: string;
   timeZone: EmailTimeZone;
@@ -95,10 +97,24 @@ export function renderExomemSignInFactorNoticeEmail(input: {
     preheader: copy.sentence(input.factorName),
     band: "live",
     headline: copy.subject,
-    body: [copy.sentence(input.factorName), `When: ${emailDateTime(input.occurredAt, input.timeZone)}.`, notYou],
+    body: [
+      copy.sentence(input.factorName),
+      ...disconnectedAppsLines(input.disconnectedApps ?? null),
+      `When: ${emailDateTime(input.occurredAt, input.timeZone)}.`,
+      notYou,
+    ],
     action: { label: "Open Home", url: input.homeUrl },
     smallPrint: "We send this for every change to how your Evermatter signs in.",
   });
+}
+
+/** The apps a recovery disconnected, each to connect again from the app itself once a factor is added. */
+function disconnectedAppsLines(disconnected: { names: (string | null)[]; more: boolean } | null): string[] {
+  if (!disconnected || disconnected.names.length === 0) return [];
+  const names = disconnected.names.map((name) => name ?? "An app without a name");
+  return [
+    `Apps to connect again: ${names.join(", ")}${disconnected.more ? ", and more listed on Home" : ""}.`,
+  ];
 }
 
 /** Decision 8's email check: a six-digit code for the session that asked, valid 15 minutes. */

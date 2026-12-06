@@ -53,7 +53,7 @@ Home SHALL list each passkey with its name, "Synced" or "This device only", and 
 #### Scenario: After a recovery
 
 - **WHEN** an owner adds a factor after a recovery
-- **THEN** Home lists the apps that the recovery disconnected and how to connect each again
+- **THEN** Home lists the apps that the recovery disconnected and how to connect each again, until the owner acknowledges the list
 
 #### Scenario: A locked authenticator app
 

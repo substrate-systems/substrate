@@ -243,6 +243,19 @@ export async function authorizeFactorChange(
   await spendMailboxProof(tx, actor, session, now, { freshOnly: change === "email_change" });
 }
 
+/**
+ * Until when the session's own sign-in proves the mailbox (decision 8): an emailed-code, invitation
+ * or recovery sign-in, for 10 minutes, until a change uses it. Null when it never did or is used.
+ */
+export function signInMailboxProofUntil(
+  kind: FactorActor["kind"],
+  session: Pick<ActorSession, "authenticatedAt" | "authMethods" | "signInCheckUsedAt">
+): Date | null {
+  if (session.signInCheckUsedAt !== null || session.authenticatedAt === null) return null;
+  if (kind !== "recovery" && !session.authMethods.some((method) => method === "email_code" || method === "invitation")) return null;
+  return new Date(session.authenticatedAt.getTime() + MAILBOX_PROOF_WINDOW_MS);
+}
+
 async function spendMailboxProof(
   tx: ExomemSql,
   actor: FactorActor,
@@ -250,12 +263,8 @@ async function spendMailboxProof(
   now: Date,
   options: { freshOnly: boolean }
 ): Promise<void> {
-  const signInProof =
-    !options.freshOnly &&
-    session.signInCheckUsedAt === null &&
-    session.authenticatedAt !== null &&
-    now.getTime() - session.authenticatedAt.getTime() <= MAILBOX_PROOF_WINDOW_MS &&
-    (actor.kind === "recovery" || session.authMethods.some((method) => method === "email_code" || method === "invitation"));
+  const until = signInMailboxProofUntil(actor.kind, session);
+  const signInProof = !options.freshOnly && until !== null && now.getTime() <= until.getTime();
   if (signInProof) {
     const used =
       actor.kind === "owner"
@@ -425,7 +434,8 @@ export async function ownerSessionMethods(
 ): Promise<AuthMethod[]> {
   const state = await readOwnerFactorState(tx, tenantId);
   if (!state) return [base];
-  if (state.pending) throw exomemErrors.signInUnavailable();
+  // Only an invitation holder reaches this, and the spec asks the page to say what finishes recovery.
+  if (state.pending) throw exomemErrors.recoveryUnfinished();
   if (!state.hasFactor) return [base];
   if (!check) throw new SecondStepRequired(tenantId);
   return [base, await check(tx, tenantId)];

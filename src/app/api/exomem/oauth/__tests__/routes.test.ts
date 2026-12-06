@@ -1391,7 +1391,7 @@ describe("Exomem OAuth routes", () => {
   });
 
   // Security review finding 11: the invite route maps only Cloud's
-  // HOSTED_ADMISSION_CLOSED to temporarily_unavailable. SIGN_IN_UNAVAILABLE keeps its message.
+  // HOSTED_ADMISSION_CLOSED to temporarily_unavailable. SIGN_IN_UNAVAILABLE and RECOVERY_UNFINISHED keep their message.
   it("returns temporarily_unavailable for Cloud's HOSTED_ADMISSION_CLOSED, not for another 503 code, and passes sign-in unavailable through", async () => {
     const { ExomemHostedError } = await import("@/lib/exomem-hosted/errors");
     const { GET } = await import("../authorize/route");
@@ -1458,6 +1458,15 @@ describe("Exomem OAuth routes", () => {
       error_description: "Sign-in for this account is unavailable for now.",
     });
     assert.equal(cloudAdmitCalls.length, 3);
+
+    // An account pending enrolment after a recovery gets what finishes it.
+    cloudAdmissionError = (await import("@/lib/exomem-hosted/errors")).exomemErrors.recoveryUnfinished();
+    const unfinished = await inviteAttempt("cloud-recovery-state");
+    assert.equal(unfinished.status, 403);
+    assert.deepEqual(await unfinished.json(), {
+      error: "recovery_unfinished",
+      error_description: "Sign in on Home to finish recovery: add a passkey or an authenticator app first.",
+    });
   });
 
   it("opens the second step for an owner with a factor, keeping the invitation and the app request", async () => {

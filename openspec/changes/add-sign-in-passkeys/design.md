@@ -126,7 +126,7 @@ The account ID is the tenant ID: the tenant is the Exomem account, while the `us
 **Flow.** From the second step, after a correct emailed code:
 
 1. The browser asks for a recovery challenge. Sign-in returns the tenant ID, the ID and version of each active code key (one or two) and a 32-byte challenge stored on the pending sign-in.
-2. The person types a recovery or contact code. For each version, the client derives the key pair and signs (decision 6). One valid signature, sent with its code key's ID, is enough.
+2. The person types a recovery or contact code. The client cannot tell which code it holds, so for each version it derives the key pair and signs (decision 6). It sends every signature, each with its code key's ID, in one call; sign-in verifies each against its own key, and one valid signature is enough. The call counts as one try, and sign-in returns no public key.
 3. A valid signature recovers the account in one transaction. It revokes every passkey, removes the authenticator app, revokes every owner session and the pending sign-in, revokes every assistant grant, and sets the account pending enrolment. It creates a recovery session and sets the device cookie for this browser, so a code holder's browser draws its own budgets from then on. It queues the recovery notice and records the event.
 
 This is a saved code plus an issued one (the emailed code, §4.2.1.2), which SP 800-63B-4 §4.2.2.2 accepts for an AAL2 account. A wrong code draws the pending sign-in's tries and the code-miss budgets.
