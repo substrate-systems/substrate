@@ -18,10 +18,11 @@ The link also covered three things that the code did not, and this change gives 
 - A code email still queued when its code has less than a minute left is not sent. A start email in that state fails and revokes its start link, so its Cloud place returns.
 - The owner sign-in email's queue holds no token: the code is derived at send from the stored digest.
 - The link-redeem route `POST /api/exomem/access/magic-link/redeem`, its "confirm your email in another browser" path, the recovery page for an expired or used link and its resend route `POST /api/exomem/access/magic-link/recover` are removed. The sign-in page takes a link token from an older email out of the address bar, redeems nothing, and points to the code in that same email.
-- The code's safeguards stay: five tries per code, single use, expiry, superseding by a newer email, and acceptance only in the browser that asked. The failure budgets change so that a stranger cannot lock out a browser that signed in before:
-  - each sign-in sets a signed device cookie bound to the account, for 400 days, renewed at every sign-in;
-  - a miss from a browser with a valid device cookie for the account spends only that browser's own budget, 20 a day;
-  - a miss from any other browser spends the account's budget (a new person's: the email address's), 20 a day, and the network address's, 50 an hour; this bounds guessing at about 0.7 % a year per account;
+- The code's safeguards stay: five tries per code, single use, expiry, superseding by a newer email to the same browser, and acceptance only in the browser that asked. The budgets change so that a stranger on another network cannot lock out a browser that signed in before:
+  - each sign-in sets a signed device cookie bound to the account, for 400 days, renewed at every sign-in and cleared at sign-out;
+  - a start request from such a browser draws its own per-address budget, and its code is never replaced from another browser; codes from unknown browsers are kept to the newest three per account;
+  - a miss from such a browser spends only its own budget, 20 a day;
+  - a miss from any other browser spends the account's budget (a new person's: the email address's), 20 a day, and the network address's, 50 an hour; a stranger's guessing is bounded at about 0.7 % a year per account;
   - the operator can clear every budget that holds one person's sign-in shut (`POST /api/exomem/admin/sign-in-unlock`, runbook "Unlock sign-in codes"), and the code step names support once codes from two emails were refused.
 - The code step is redrawn, code first:
   - six slots over one native text input (`autocomplete="one-time-code"`, `inputmode="numeric"`), so typing, paste, phone autofill and screen readers meet one field;
@@ -47,8 +48,8 @@ The link also covered three things that the code did not, and this change gives 
 - `migrations/0110_exomem_invite_codes.sql` (new table; the 0108 columns on `exomem_invites` are no longer used)
 - `src/lib/email-templates/exomem-access.ts`, `src/lib/exomem-hosted/access-delivery.ts`, `email-outbox.ts`, `self-serve-admission.ts`
 - `src/lib/exomem-hosted/access.ts`, `db.ts`, `access-recovery.ts`, `errors.ts`, `rate-limit.ts`
-- The code route and the two invitation redeem routes set the device cookie
-- New: `src/lib/exomem-hosted/sign-in-device.ts`, `src/lib/exomem-hosted/sign-in-unlock.ts`, `src/app/api/exomem/admin/sign-in-unlock/route.ts`
+- The code route and the two invitation redeem routes set the device cookie; the start route reads it; sign-out clears it
+- New: `migrations/0111_exomem_sign_in_token_device.sql`, `src/lib/exomem-hosted/sign-in-device.ts`, `src/lib/exomem-hosted/sign-in-unlock.ts`, `src/app/api/exomem/admin/sign-in-unlock/route.ts`
 - Removed: `src/app/api/exomem/access/magic-link/redeem/route.ts`, `src/app/api/exomem/access/magic-link/recover/route.ts`, `src/app/exomem/sign-in/recovery.tsx`
 - `src/components/exomem/CodeSlots.tsx` (new shared component), `src/app/exomem/_journey/` (code step, copy, `code-step-store.ts`), `src/app/exomem/sign-in/sign-in-client.tsx`
 - Owner-facing copy that said "sign-in links": the email-change page, the Home account card and the email-change confirmation email

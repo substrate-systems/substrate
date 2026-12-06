@@ -131,7 +131,7 @@ The system SHALL accept an owner's code only from the browser that holds the ema
 
 #### Scenario: A used or superseded code is refused
 
-- **WHEN** the code was used, or a newer sign-in email superseded it
+- **WHEN** the code was used, or a newer sign-in email to the same browser superseded it
 - **THEN** its code is refused
 
 #### Scenario: Token safeguards remain in force
@@ -189,16 +189,40 @@ The system SHALL count each try before comparing it and MUST refuse a token's co
 
 ### Requirement: A browser that signed in is known to the account
 
-Each sign-in SHALL set a signed, HTTP-only, same-site device cookie bound to the account, renewed at every sign-in and valid for 400 days. The cookie SHALL sign nobody in. A missing, invalid, expired or other account's device cookie MUST behave exactly as no cookie, and the cookie MUST change no answer of the code route.
+Each sign-in SHALL set a signed, HTTP-only, same-site device cookie bound to the account, renewed at every sign-in and valid for 400 days, and sign-out SHALL clear it. The cookie SHALL sign nobody in. A missing, invalid, expired or other account's device cookie MUST behave exactly as no cookie, so the code and start routes answer a browser without a valid cookie exactly as before.
 
 #### Scenario: A forged cookie
 
 - **WHEN** a browser sends a device cookie whose signature does not match the account
-- **THEN** its tries count as an unknown browser's
+- **THEN** its tries and its start requests count as an unknown browser's
+
+#### Scenario: Sign-out forgets the browser
+
+- **WHEN** a person signs out
+- **THEN** the browser counts as unknown until its next sign-in
+
+### Requirement: A start request spares other browsers
+
+A new sign-in code SHALL replace only the earlier codes of the same browser challenge or the same known browser, and the codes of unknown browsers beyond the newest three of the account. A start request from a browser that signed in to the address's account before SHALL draw that browser's own start budget (5 an hour) in place of the address's.
+
+#### Scenario: A stranger asks for the owner's address
+
+- **WHEN** a stranger's browser asks for a sign-in code for an owner's address, any number of times
+- **THEN** the owner's live code in a browser that signed in before still works
+
+#### Scenario: A stranger spends the address's start budget
+
+- **WHEN** a stranger has spent the address's hourly start budget
+- **THEN** a browser that signed in to the account before still gets a new code
+
+#### Scenario: Unknown browsers' codes are bounded
+
+- **WHEN** a fourth unknown browser asks for a code while three unknown browsers' codes live
+- **THEN** the oldest of them stops working
 
 ### Requirement: The operator can lift spent sign-in budgets
 
-The system SHALL let the operator, and nobody else, clear every failure budget that can hold one person's sign-in shut: the account's and the email address's, and the network address's when the operator names it. Clearing SHALL sign nobody in and SHALL change no code, token or session, and its answer SHALL say how many budgets held misses. Once codes from two of a tab's emails were refused, the code step SHALL name support, for every address alike.
+The system SHALL let the operator, and nobody else, clear every budget that can hold one person's sign-in shut: the account's and the email address's failure budgets, the address's start budget, and the network address's failure and start budgets when the operator names it. Clearing SHALL sign nobody in, and its answer SHALL say how many budgets held misses. After refusals of codes from two emails, the code step SHALL name support, for every address alike.
 
 #### Scenario: An owner locked out by a stranger
 

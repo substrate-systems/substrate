@@ -41,7 +41,7 @@ A repeat request inside the same 15-minute window queues no email and moves the 
 
 The alternative was to keep replacing the invitation's token, which is what stranded an invitation whenever a stranger asked to start for the address. The 0108 columns on `exomem_invites` stay unused until a later migration drops them; dropping them now would break a running build during the deploy.
 
-Deploy and rollback. Migration 0110 only adds a table, so the old build runs on the new schema. Rows queued in the 15 minutes around a switch of build behave as follows, and no compatibility step is added, because each case costs at most one new request:
+Deploy and rollback. Migrations 0110 and 0111 only add a table, a nullable column and an index, so the old build runs on the new schema; after a rollback it again voids every other code of the account at each request. Rows queued in the 15 minutes around a switch of build behave as follows, and no compatibility step is added, because each case costs at most one new request:
 
 - **Forward.** The old build's owner rows carry a token; the new build still checks it and sends the code, which both builds derive alike. Its start rows carry a link token that no page can redeem any more: they fail with `EMAIL_CODE_DEAD` and revoke the start link, so its place returns; such a row fails the email health proof for an hour. Its invitation-waiting rows are cancelled, and the invitation's own link still works. A sign-in link already delivered gets the retired-link notice.
 - **Rollback.** The old build reads an owner row without a token as invalid and fails it, and it fails start and invitation-waiting rows that carry a `codeId`. A start link so failed keeps its place until it expires (48 hours), because the old build revokes only on a refused send. Codes that the new build already sent from `exomem_invite_codes` do not work on the old build; owner codes do. Each person affected asks again.
@@ -68,36 +68,42 @@ The server keeps one refusal, so it never says whether an account exists or what
 
 In the first two cases the slots lock, "Send again" becomes the step's main action and takes the focus. While its countdown runs the button stays focusable (`aria-disabled`) and does nothing. A refusal whose answer never arrived says "That didn't work. Try again in a minute." and does not count as a try.
 
-### 7. A browser that signed in before has a failure budget of its own
+### 7. A browser that signed in before has budgets of its own
 
-Before this change a stranger who knew an owner's address could request four sign-in emails, miss every try, and spend the account's 20 misses for the day. The link no longer covers that case, and the fixed window could be spent again each day, so it would be a lockout from every browser for as long as the stranger kept it up. Keying the budget by network does not raise that cost against a stranger with Tor, proxies or a few cloud regions.
+Before this change a stranger who knew an owner's address could request four sign-in emails, miss every try, and spend the account's 20 misses for the day. The link no longer covers that case, and the fixed window could be spent again each day, so it would be a lockout from every browser for as long as the stranger kept it up. The stranger had two more ways in through the start route: each start request voided every live code of the account, and five requests an hour spent the address's start budget. Keying any of these by network does not raise the cost against a stranger with Tor, proxies or a few cloud regions.
 
 Each successful sign-in now sets a device cookie (OWASP's "device cookie" control), `exomem_sign_in_device` in `sign-in-device.ts`:
 
-- **Binding.** An HMAC-SHA256 under the control-plane key, with its own label, over the account's tenant id, the issue time and a random 16-byte nonce. The cookie holds the issue time, the nonce and the MAC, not the tenant id. The code route checks the MAC against the account that the code belongs to, so the cookie counts only for that account.
-- **Lifetime and rotation.** 400 days from the sign-in that set it, the longest that Chromium keeps a cookie. Every sign-in by code or by invitation sets a new cookie with a new nonce, so a browser that signs in at least once in 400 days stays known. A browser holds one: a sign-in to another account replaces it. A rotated control-plane key makes every cookie unknown.
-- **Flags.** `HttpOnly`, `SameSite=Lax`, `Secure` in production, and `Path=/api/exomem/access/magic-link`, so only the code route receives it.
-- **Not a credential.** It signs nobody in and opens nothing. A missing, malformed, forged, expired or other account's cookie behaves exactly as no cookie, and the cookie changes no answer the route gives.
+- **Binding.** An HMAC-SHA256 under the control-plane key, with its own label, over the account's tenant id, the issue time and a random 16-byte nonce. The cookie holds the issue time, the nonce and the MAC, not the tenant id. The code route checks the MAC against the account that the code belongs to, and the start route against the account that the typed address owns, so the cookie counts only for that account.
+- **Lifetime and rotation.** 400 days from the sign-in that set it, the longest that Chromium keeps a cookie. Every sign-in by code or by invitation sets a new cookie with a new nonce, so a browser that signs in at least once in 400 days stays known. A browser holds one: a sign-in to another account replaces it. Sign-out clears it. A rotated control-plane key makes every cookie unknown.
+- **Flags.** `HttpOnly`, `SameSite=Lax`, `Secure` in production, and `Path=/api/exomem/access`, so only the access routes receive it.
+- **Not a credential.** It signs nobody in and opens nothing. A missing, malformed, forged, expired or other account's cookie behaves exactly as no cookie, and the cookie changes no answer either route gives to anyone without a valid one.
 
-A miss then takes one unit from these budgets:
+A browser with a valid cookie for the account draws its own budget at each step where a stranger could otherwise spend a shared one:
 
-| Who tries                                 | Budget                                         | Key                        | Limit                |
-| ----------------------------------------- | ---------------------------------------------- | -------------------------- | -------------------- |
-| a browser known to the account, with room | that browser's own                             | tenant and cookie nonce    | 20 a day             |
-| any other browser, for an owner's code    | the account's, and the network address's       | tenant; `clientNetworkKey` | 20 a day; 50 an hour |
-| any browser, for a new person's code      | the email address's, and the network address's | email; `clientNetworkKey`  | 20 a day; 50 an hour |
+| Step                      | A known browser                                      | Any other browser                                                                   |
+| ------------------------- | ---------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| start request             | its own per-address budget, `startDevice`, 5 an hour | the address's, `startEmail`, 5 an hour                                              |
+| the new code              | replaces only that browser's earlier codes           | replaces its own browser's earlier codes, and unknown browsers' beyond the newest 3 |
+| a wrong owner's code      | its own failure budget, 20 a day                     | the account's, 20 a day, and the network address's, 50 an hour                      |
+| a wrong new person's code | (no account yet)                                     | the email address's, 20 a day, and the network address's, 50 an hour                |
 
-A known browser with room reads and spends only its own budget, never the account's or the network address's. So a stranger cannot lock out a browser that signed in before, including the system browser that a desktop assistant opens. A known browser that spent its own 20 counts as an unknown one. Only someone at that browser can spend its budget, and the fallback lets the operator's unlock, which cannot know a browser's nonce, reach that browser too.
+Both kinds keep `startIp` (20 an hour per network address) and `startBrowser` (1 a minute per browser). A known browser whose own failure budget is spent counts as an unknown one: only someone at that browser can spend it, and the fallback lets the operator's unlock, which cannot know a browser's nonce, reach that browser too.
 
-The operator's unlock, `POST /api/exomem/admin/sign-in-unlock` (runbook "Unlock sign-in codes"), clears every budget that can hold one person's sign-in shut: the account's and the email address's, and the network address's when named. It signs nobody in. A person must ask for it, because automation cannot tell the owner from the stranger: both type codes from the same emails into browsers that the account does not know. A stranger who keeps at it needs one unlock per day per person they hold out.
+A new code no longer raises the account's sign-in generation, so it no longer voids other browsers' codes; an email change still does. A code replaces the earlier codes of the same browser challenge or the same known browser. Codes from unknown browsers are kept to the newest three per account (`UNKNOWN_BROWSER_LIVE_CODES`, migration 0111), so a stranger cannot pile them up, and they never push out a known browser's code. The bound does not change the odds of a guess: every try is compared with one code only, the newest of the trying browser's challenge, and the failure budgets bound the tries.
+
+So a stranger on another network address cannot lock out a browser that signed in before, including the system browser that a desktop assistant opens: they cannot spend its start budget, void its code or spend its failure budget. A stranger behind the same network address can still spend that address's `startIp`.
+
+The operator's unlock, `POST /api/exomem/admin/sign-in-unlock` (runbook "Unlock sign-in codes"), clears every budget that can hold one person's sign-in shut: the account's and the email address's failure budgets, the address's start budget, and the network address's failure and start budgets when named. It signs nobody in, and it gives any guesser 20 more tries. A person must ask for it, because automation cannot tell the owner from the stranger: both type codes from the same emails into browsers that the account does not know. The operator acts only on a request confirmed from the address itself. A stranger who keeps at it needs one unlock per day per person they hold out.
 
 The code step counts, in the tab's sessionStorage, the emails whose code the server refused. From the second, it adds "Codes from your emails keep failing? Ask support to unlock sign-in", linking to the support page. Every address gets the line under the same condition, so it says nothing about the account.
 
 What remains:
 
-- **Guessing.** A stranger gets 20 tries a day on one account: 7,300 a year, so about 0.7 % a year of guessing a code, against a million values. SP 800-63B §5.2.2 limits consecutive failed attempts on one account to 100; a daily window does not meet that rule as written, and a total cap would let a stranger lock out every unknown browser until an operator acts. Every try needs an email the owner receives.
-- **Lockout of new browsers.** A stranger who spends the account's 20 holds out, for the rest of the day, browsers that never signed in to the account, such as a new phone or the sign-in window of a newly added assistant. The operator lifts it.
-- **Shared network address.** A guesser behind a shared address can spend its hourly 50; people behind it who never signed in wait for the hour or ask the operator.
+- **Guessing.** Wrong codes are bounded at 20 a day per account plus 20 per browser that signed in to it. A stranger gets the 20 of the account: 7,300 a year, so about 0.7 % a year of guessing a code, against a million values. SP 800-63B §5.2.2 limits consecutive failed attempts on one account to 100; a daily window does not meet that rule as written, and a total cap would let a stranger lock out every unknown browser until an operator acts. Every try needs an email the owner receives.
+- **Lockout of new browsers.** A stranger who spends the account's 20, or the address's start budget, holds out, for the rest of the window, browsers that never signed in to the account, such as a new phone or the sign-in window of a newly added assistant. The operator lifts it.
+- **Shared network address.** A stranger behind the owner's network address can spend its hourly `startIp` 20 and, for unknown browsers, its failure 50.
+- **A stolen device cookie.** Someone who copies a browser's device cookie gets that browser's own budgets: 20 more wrong codes a day and 5 more start requests an hour for that account, still only with codes emailed to the owner. It is HTTP-only, so a page script cannot read it; it ends at sign-out, at the next sign-in from that browser, or after 400 days.
 
 ### 8. The code step tells the truth for every outcome and keeps itself
 
@@ -126,7 +132,7 @@ Under reduced motion the caret does not blink, the slots do not pulse while chec
 
 ## Risks
 
-- **Lockout and guessing** (decision 7). A stranger can hold out only browsers that never signed in to the account, and the operator lifts it; the guessing bound is unchanged at 20 a day, about 0.7 % a year per account.
+- **Lockout and guessing** (decision 7). A stranger on another network can hold out only browsers that never signed in to the account, and the operator lifts it; a stranger's guesses stay at 20 a day per account, about 0.7 % a year.
 - **A person who opens the email in another browser** must ask again there. The code never works in a browser that did not ask, so this is the same rule the code had before; only the link's exception is gone.
 - **A repeat request inside a window** moves the window's code to the newest browser, so a stranger's repeat can take the binding from the person's own browser until the next window. This was already so before this change. The move also extends the code to the new browser's deadline, so a code lives at most two windows.
 - **Archive order.** Changes `launch-exomem-cloud-web`, `end-silent-sign-in` and `ready-every-assistant` add or modify requirements that this change removes or modifies, and two of them modify the same requirement. This change archives after all three, so its text is the last one applied; archived before them, it would be overwritten.

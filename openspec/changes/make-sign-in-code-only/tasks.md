@@ -23,9 +23,10 @@
 
 ## 4. Failure budgets
 
-- [x] 4.1 Set a signed device cookie at each sign-in; let a known browser spend only its own budget; keep the account, email and network address budgets for every other browser
+- [x] 4.1 Set a signed device cookie at each sign-in and clear it at sign-out; let a known browser spend only its own failure and start budgets; keep the account, email and network address budgets for every other browser
 - [x] 4.2 Add the operator's sign-in unlock route, clearing every budget that holds a person's sign-in shut, and its runbook entry
 - [x] 4.3 Name support in the code step once codes from two of the tab's emails were refused
+- [x] 4.4 Replace only the same browser's earlier codes on a new code, and keep unknown browsers' codes to three per account (migration 0111)
 
 ## 5. The code step
 

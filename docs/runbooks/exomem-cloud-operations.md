@@ -1111,46 +1111,58 @@ Existing owners can still request sign-in codes. Waiting people keep their place
 
 ### Unlock sign-in codes
 
-Wrong sign-in codes spend failure budgets, and while one is spent the code
-route refuses every code it covers, the right one too. Codes are the only way
-to sign in, so a spent budget blocks new sign-ins; browsers already signed in
-and connected apps keep working. The budgets are in `rate-limit.ts`:
+Wrong sign-in codes and start requests spend budgets, and while one is spent
+the code route refuses every code it covers, the right one too, or the start
+route sends no new code. Codes are the only way to sign in, so a spent budget
+blocks new sign-ins; browsers already signed in and connected apps keep
+working. The budgets are in `rate-limit.ts`:
 
 - per browser that signed in to the account before (its device cookie,
-  `sign-in-device.ts`): 20 a day. Such a browser spends only this budget, so
-  a stranger cannot lock it out. Once it is spent, the browser counts as an
-  unknown one;
+  `sign-in-device.ts`): 20 wrong codes a day and 5 start requests an hour.
+  Such a browser spends only these, and its code is never replaced from
+  another browser, so a stranger on another network cannot lock it out. Once
+  its wrong-code budget is spent, it counts as an unknown browser;
 - per account, or per new person's email address, for every unknown browser:
-  20 a day;
-- per network address, for every unknown browser: 50 an hour.
+  20 wrong codes a day, and 5 start requests an hour for the address;
+- per network address: 50 wrong codes an hour from unknown browsers, and 20
+  start requests an hour.
 
-A stranger who knows an address can spend the account's 20 each day. That
-holds out browsers that never signed in to the account, such as a new phone or
-a newly added assistant's sign-in window, and each of the stranger's requests
-emails the owner a code the owner did not ask for. Nothing automatic can tell
-the owner from the stranger, so the person asks for the unlock. After codes
-from two of their emails were refused, the code step links them to support.
-When a person reports that every code they type is refused:
+So wrong codes are bounded at 20 a day per account plus 20 per browser that
+signed in to it. A stranger who knows an address can spend the account's 20
+and the address's start budget. That holds out browsers that never signed in
+to the account, such as a new phone or a newly added assistant's sign-in
+window, and each of the stranger's requests emails the owner a code the owner
+did not ask for. Nothing automatic can tell the owner from the stranger, so the
+person asks for the unlock. After codes from two of their emails were refused,
+the code step links them to support.
 
-1. Ask for the email address, and for their network address if they know it.
-2. Send the unlock. Leave out `networkAddress` when it is unknown.
+An unlock gives anyone guessing at the account 20 more tries, so it acts only
+on a request that the address itself confirms. When a person reports that
+every code they type is refused:
+
+1. If the request came from another address, reply to the account's email address and ask the person to confirm from it.
+2. Wait for a reply from that address, or act on a request that was sent from it. Do nothing on any other request.
+3. Ask for their network address if they know it.
+4. Send the unlock. Leave out `networkAddress` when it is unknown.
    ```bash
    curl -sS -X POST "$EXOMEM_PUBLIC_BASE_URL/api/exomem/admin/sign-in-unlock" \
      -H "Authorization: Bearer $EXOMEM_ADMIN_TOKEN" -H "Content-Type: application/json" \
      -d '{"email":"person@example.com","networkAddress":"203.0.113.7"}'
    ```
-3. Tell the person to ask for a new code and type it in the window that asked.
+5. Tell the person to ask for a new code and type it in the window that asked. Say nothing about whether the address has an account.
 
 The response is `{"success":true,"cleared":<n>,"account":<true|false>,...}`.
 The unlock clears every budget that can hold that person's sign-in shut: the
-account's, the email address's and, when given, the network address's. A
-browser that spent its own budget counts as unknown, so it signs in too.
-`cleared` counts the budgets that held misses, and `0` means none was spent, so
-the refusal has another cause: a code typed in another browser, an older email,
-or a code past the time its email prints. `account` says whether the address
-owns an account. The unlock signs nobody in and changes no code or session.
-A stranger who keeps at it needs one unlock a day for each person they hold
-out.
+account's and the email address's wrong-code budgets, the address's start
+budget and, when given, the network address's wrong-code and start budgets. A
+browser that spent its own wrong-code budget counts as unknown, so it signs in
+too. `cleared` counts the budgets that held misses, and `0` means none was
+spent, so the refusal has another cause: a code typed in another browser, an
+older email, or a code past the time its email prints. `account` says whether
+the address owns an account; it is for the operator only, and the reply to the
+person never repeats it. The unlock signs nobody in and changes no code or
+session. A stranger who keeps at it needs one unlock a day for each person they
+hold out.
 
 ### Historical invitation cutover
 
