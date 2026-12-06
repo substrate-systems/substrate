@@ -1,5 +1,6 @@
 import { expect, test, type BrowserContext, type Cookie, type Page } from "@playwright/test";
 import { codeCopy, failureCopy, sentCopy, startCopy } from "../../src/app/exomem/_journey/copy";
+import { exemptFromBotCheck } from "./bot-check";
 import { inboxSettings, waitForMessage } from "./inbox";
 
 // Sign-in at the live site, as a person does it: ask for a code, read it from the email, type it.
@@ -24,6 +25,7 @@ test.describe.serial("sign-in with an emailed code", () => {
     const { address } = inboxSettings();
     context = await browser.newContext();
     page = await context.newPage();
+    await exemptFromBotCheck(page);
     // A second of slack for the clocks of the inbox and this runner.
     const since = new Date(Date.now() - 1_000);
     await page.goto("/sign-in/");
@@ -31,7 +33,7 @@ test.describe.serial("sign-in with an emailed code", () => {
     await page.getByRole("button", { name: startCopy.web.primary }).click();
     await expect(
       page.getByRole("heading", { name: sentCopy.title }),
-      "The start form sent nothing: the bot check may be asking this browser for a click."
+      "The start form sent nothing: check the site's sign-in proof settings and this run's secret."
     ).toBeVisible({ timeout: 30_000 });
     const message = await waitForMessage(since);
     // Every email that carries a code leads its subject with the six digits

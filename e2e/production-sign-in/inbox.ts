@@ -1,5 +1,6 @@
 // The test inbox's read routes (infra/test-inbox-worker): the newest messages for one test
-// address, and one message by id. The token is the only secret the proof holds.
+// address, and one message by id. Its bearer token is one of the proof's two secrets; the other
+// is the site's sign-in proof secret (bot-check.ts).
 
 export type InboxMessage = {
   id: string;

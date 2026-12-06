@@ -45,8 +45,15 @@ before(async () => {
       },
     },
   });
+  // The start response reads the browser's and network's waits; no bucket is full here.
+  const actualDb = await import("@/lib/exomem-hosted/db");
+  mock.module("@/lib/exomem-hosted/db", {
+    namedExports: { ...actualDb, executeExomemSql: async () => ({ rows: [{ seconds: 0 }] }) },
+  });
+  const actualAccess = await import("@/lib/exomem-hosted/access");
   mock.module("@/lib/exomem-hosted/access", {
     namedExports: {
+      ...actualAccess,
       requestStart: async () => {
         startRequests += 1;
         return { accepted: true };
@@ -220,6 +227,72 @@ describe("Exomem access routes", () => {
     } finally {
       if (previous === undefined) delete process.env.EXOMEM_TURNSTILE_SECRET_KEY;
       else process.env.EXOMEM_TURNSTILE_SECRET_KEY = previous;
+    }
+  });
+
+  describe("the sign-in proof's exemption from the bot check", () => {
+    const PROOF_SECRET = "invented-proof-secret-of-some-length";
+    const TEST_ADDRESS = "proof-inbox@example.com";
+    const saved: Record<string, string | undefined> = {};
+    const names = [
+      "EXOMEM_TURNSTILE_SECRET_KEY",
+      "EXOMEM_SIGN_IN_PROOF_ADDRESSES",
+      "EXOMEM_SIGN_IN_PROOF_SECRET",
+    ];
+
+    beforeEach(() => {
+      for (const name of names) saved[name] = process.env[name];
+      // Cloudflare's always-pass test secret: a request without a token fails before any call.
+      process.env.EXOMEM_TURNSTILE_SECRET_KEY = "1x0000000000000000000000000000000AA";
+      process.env.EXOMEM_SIGN_IN_PROOF_ADDRESSES = `other-proof@example.com, ${TEST_ADDRESS}`;
+      process.env.EXOMEM_SIGN_IN_PROOF_SECRET = PROOF_SECRET;
+    });
+
+    after(() => {
+      for (const name of names) {
+        if (saved[name] === undefined) delete process.env[name];
+        else process.env[name] = saved[name];
+      }
+    });
+
+    function startWithoutToken(email: string, proofSecret: string | null) {
+      const request = post("/api/exomem/access/start", { email });
+      if (proofSecret !== null) request.headers.set("x-evermatter-sign-in-proof", proofSecret);
+      return request;
+    }
+
+    it("lets a configured test address with the secret start without a Turnstile token", async () => {
+      const { POST } = await import("../start/route");
+      const response = await POST(startWithoutToken(" Proof-Inbox@Example.com", PROOF_SECRET));
+      assert.equal(response.status, 202);
+      assert.equal(startRequests, 1);
+    });
+
+    for (const [name, email, secret, configure] of [
+      ["another address, right secret", "known@example.com", PROOF_SECRET, () => {}],
+      ["the test address, wrong secret", TEST_ADDRESS, `${PROOF_SECRET}x`, () => {}],
+      ["the test address, no secret", TEST_ADDRESS, null, () => {}],
+      [
+        "the test address, secret not configured",
+        TEST_ADDRESS,
+        PROOF_SECRET,
+        () => delete process.env.EXOMEM_SIGN_IN_PROOF_SECRET,
+      ],
+      [
+        "the test address, addresses not configured",
+        TEST_ADDRESS,
+        PROOF_SECRET,
+        () => delete process.env.EXOMEM_SIGN_IN_PROOF_ADDRESSES,
+      ],
+    ] as const) {
+      it(`keeps the bot check for ${name}`, async () => {
+        configure();
+        const { POST } = await import("../start/route");
+        const response = await POST(startWithoutToken(email, secret));
+        assert.equal(response.status, 400);
+        assert.deepEqual(await response.json(), { success: false, error: "challenge_failed" });
+        assert.equal(startRequests, 0);
+      });
     }
   });
 
