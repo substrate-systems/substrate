@@ -32,7 +32,7 @@ window.turnstile = (() => {
 })();
 `;
 
-export function proofSecret(): string {
+function proofSecret(): string {
   const secret = process.env.SIGN_IN_PROOF_SECRET;
   if (!secret) throw new Error("Set SIGN_IN_PROOF_SECRET to the site's sign-in proof secret.");
   return secret;

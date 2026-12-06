@@ -71,7 +71,7 @@ jobs:
   report:
     needs: proof
     # A failed run opens or updates the issue; a passing run that ran closes it. A skip does neither.
-    if: always() && (needs.proof.result == 'failure' || needs.proof.outputs.ran == 'true')
+    if: ${{ !cancelled() && (needs.proof.result == 'failure' || needs.proof.outputs.ran == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

@@ -74,6 +74,8 @@ javascript:
     entry:
       # `npm test` runs src/**/*.test.tsx too; the Node plugin only knows *.test.ts.
       - "src/**/*.test.tsx"
+      # The test inbox Worker's entry; knip does not read Wrangler's `main`.
+      - "infra/test-inbox-worker/src/index.ts"
       # Run by hand from the README; nothing else references it.
       - "scripts/generate-jwt-keypair.ts"
       # Run by hand from the runbook, at the Exomem rollout's backfill step.
