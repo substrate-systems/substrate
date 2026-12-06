@@ -1129,19 +1129,22 @@ working. The budgets are in `rate-limit.ts`:
 
 So wrong codes are bounded at 20 a day per account plus 20 per browser that
 signed in to it. A stranger who knows an address can spend the account's 20
-and the address's start budget. That holds out browsers that never signed in
-to the account, such as a new phone or a newly added assistant's sign-in
-window, and each of the stranger's requests emails the owner a code the owner
-did not ask for. Nothing automatic can tell the owner from the stranger, so the
+each day and the address's start budget each hour. That holds out every
+browser without a valid device cookie for the account: one that never signed
+in, such as a new phone or a newly added assistant's sign-in window, one that
+signed out or signed in to another account since, and one last signed in more
+than 400 days ago. Each of the stranger's requests emails the owner a code the
+owner did not ask for. Nothing automatic can tell the owner from the stranger, so the
 person asks for the unlock. After codes from two of their emails were refused,
 the code step links them to support.
 
 An unlock gives anyone guessing at the account 20 more tries, so it acts only
-on a request that the address itself confirms. When a person reports that
-every code they type is refused:
+on a reply to the operator's own message to the address. A message that only
+shows the address as its sender proves nothing: the sender can be forged. When
+a person reports that every code they type is refused:
 
-1. If the request came from another address, reply to the account's email address and ask the person to confirm from it.
-2. Wait for a reply from that address, or act on a request that was sent from it. Do nothing on any other request.
+1. Send a new message to the account's email address that asks the person to confirm the request.
+2. Wait for a reply to that message. Do nothing on any other message, whatever address it shows.
 3. Ask for their network address if they know it.
 4. Send the unlock. Leave out `networkAddress` when it is unknown.
    ```bash
@@ -1161,8 +1164,9 @@ spent, so the refusal has another cause: a code typed in another browser, an
 older email, or a code past the time its email prints. `account` says whether
 the address owns an account; it is for the operator only, and the reply to the
 person never repeats it. The unlock signs nobody in and changes no code or
-session. A stranger who keeps at it needs one unlock a day for each person they
-hold out.
+session. A stranger who keeps at it can spend the account's budget again each
+day and the address's start budget again each hour, so each sign-in attempt
+from a browser without a valid device cookie can need its own unlock.
 
 ### Historical invitation cutover
 

@@ -18,9 +18,9 @@ The link also covered three things that the code did not, and this change gives 
 - A code email still queued when its code has less than a minute left is not sent. A start email in that state fails and revokes its start link, so its Cloud place returns.
 - The owner sign-in email's queue holds no token: the code is derived at send from the stored digest.
 - The link-redeem route `POST /api/exomem/access/magic-link/redeem`, its "confirm your email in another browser" path, the recovery page for an expired or used link and its resend route `POST /api/exomem/access/magic-link/recover` are removed. The sign-in page takes a link token from an older email out of the address bar, redeems nothing, and points to the code in that same email.
-- The code's safeguards stay: five tries per code, single use, expiry, superseding by a newer email to the same browser, and acceptance only in the browser that asked. The budgets change so that a stranger on another network cannot lock out a browser that signed in before:
+- The code's safeguards stay: five tries per code, single use, expiry, superseding by a newer email to the same browser, and acceptance only in the browser that asked. The budgets change so that a stranger on another network cannot lock out a browser that holds a valid device cookie for the account:
   - each sign-in sets a signed device cookie bound to the account, for 400 days, renewed at every sign-in and cleared at sign-out;
-  - a start request from such a browser draws its own per-address budget, and its code is never replaced from another browser; codes from unknown browsers are kept to the newest three per account;
+  - a start request from such a browser draws its own per-address budget; a new code replaces only the earlier codes of the same browser, so a request from another browser voids no code;
   - a miss from such a browser spends only its own budget, 20 a day;
   - a miss from any other browser spends the account's budget (a new person's: the email address's), 20 a day, and the network address's, 50 an hour; a stranger's guessing is bounded at about 0.7 % a year per account;
   - the operator can clear every budget that holds one person's sign-in shut (`POST /api/exomem/admin/sign-in-unlock`, runbook "Unlock sign-in codes"), and the code step names support once codes from two emails were refused.

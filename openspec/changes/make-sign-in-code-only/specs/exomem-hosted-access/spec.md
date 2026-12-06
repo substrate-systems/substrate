@@ -152,7 +152,7 @@ The system SHALL accept an owner's code only from the browser that holds the ema
 
 ### Requirement: An owner's code tries and failures are bounded
 
-The system SHALL count each try before comparing it and MUST refuse a token's code after five tries. A miss from a browser that signed in to the account before SHALL take one unit only from that browser's own budget (20 a day) while it has room. A miss from any other browser SHALL take one unit from the account's budget (20 a day) and the network address's budget (50 an hour). While a budget is spent the system MUST refuse the codes it covers.
+The system SHALL count each try before comparing it and MUST refuse a token's code after five tries. A miss from a browser with a valid device cookie for the account SHALL take one unit only from that browser's own budget (20 a day) while it has room. A miss from any other browser SHALL take one unit from the account's budget (20 a day) and the network address's budget (50 an hour). While a budget is spent the system MUST refuse the codes it covers.
 
 #### Scenario: Parallel guesses are capped
 
@@ -160,10 +160,10 @@ The system SHALL count each try before comparing it and MUST refuse a token's co
 - **THEN** at most five are compared
 - **AND** the token's code is refused afterwards even when correct
 
-#### Scenario: A stranger cannot lock out a browser that signed in before
+#### Scenario: A stranger cannot lock out a known browser
 
 - **WHEN** strangers have spent the account's daily budget and the network address's hourly budget
-- **THEN** a correct code from a browser that signed in to the account before is accepted
+- **THEN** a correct code from a browser with a valid device cookie for the account is accepted
 - **AND** a wrong code from that browser takes nothing from the account's or the network address's budget
 
 #### Scenario: Spent account budget refuses unknown browsers
@@ -174,7 +174,7 @@ The system SHALL count each try before comparing it and MUST refuse a token's co
 
 #### Scenario: A known browser that spent its own budget
 
-- **WHEN** a browser that signed in before has spent its own daily budget
+- **WHEN** a browser with a valid device cookie has spent its own daily budget
 - **THEN** its tries count as an unknown browser's
 
 #### Scenario: A spent network address
@@ -203,22 +203,17 @@ Each sign-in SHALL set a signed, HTTP-only, same-site device cookie bound to the
 
 ### Requirement: A start request spares other browsers
 
-A new sign-in code SHALL replace only the earlier codes of the same browser challenge or the same known browser, and the codes of unknown browsers beyond the newest three of the account. A start request from a browser that signed in to the address's account before SHALL draw that browser's own start budget (5 an hour) in place of the address's.
+A new sign-in code SHALL replace only the earlier codes of the same browser challenge or the same known browser. A start request from a browser that signed in to the address's account before SHALL draw that browser's own start budget (5 an hour) in place of the address's.
 
 #### Scenario: A stranger asks for the owner's address
 
 - **WHEN** a stranger's browser asks for a sign-in code for an owner's address, any number of times
-- **THEN** the owner's live code in a browser that signed in before still works
+- **THEN** the owner's live code in any other browser still works
 
 #### Scenario: A stranger spends the address's start budget
 
 - **WHEN** a stranger has spent the address's hourly start budget
-- **THEN** a browser that signed in to the account before still gets a new code
-
-#### Scenario: Unknown browsers' codes are bounded
-
-- **WHEN** a fourth unknown browser asks for a code while three unknown browsers' codes live
-- **THEN** the oldest of them stops working
+- **THEN** a browser with a valid device cookie for the account still gets a new code
 
 ### Requirement: The operator can lift spent sign-in budgets
 
@@ -464,7 +459,7 @@ Every Exomem email SHALL go through the email outbox. The system MUST enqueue ea
 
 ### Requirement: Sign-in code tries are bounded
 
-**Reason**: A spent budget used to leave the link working. That fallback is gone. The requirement returns as "An owner's code tries and failures are bounded", where a browser that signed in before spends only its own budget, so a stranger cannot lock it out, and "The operator can lift spent sign-in budgets". This is a loss for a browser that never signed in to the account: while a stranger holds the account's budget spent, it needs the operator's unlock or the next day.
+**Reason**: A spent budget used to leave the link working. That fallback is gone. The requirement returns as "An owner's code tries and failures are bounded", where a browser with a valid device cookie spends only its own budget, so a stranger cannot lock it out, and "The operator can lift spent sign-in budgets". This is a loss for every browser without a valid device cookie for the account: while a stranger holds the account's budget spent, it needs the operator's unlock or the next day.
 
 **Migration**: None. The five-try cap, the daily account budget and the hourly network budget are unchanged. Browsers that signed in before this change get their device cookie at their next sign-in.
 
