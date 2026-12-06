@@ -1154,19 +1154,46 @@ a person reports that every code they type is refused:
    ```
 5. Tell the person to ask for a new code and type it in the window that asked. Say nothing about whether the address has an account.
 
-The response is `{"success":true,"cleared":<n>,"account":<true|false>,...}`.
+The response is `{"success":true,"spent":[...],"account":<true|false>,...}`.
 The unlock clears every budget that can hold that person's sign-in shut: the
 account's and the email address's wrong-code budgets, the address's start
 budget and, when given, the network address's wrong-code and start budgets. A
-browser that spent its own wrong-code budget counts as unknown, so it signs in
-too. `cleared` counts the budgets that held misses, and `0` means none was
-spent, so the refusal has another cause: a code typed in another browser, an
-older email, or a code past the time its email prints. `account` says whether
-the address owns an account; it is for the operator only, and the reply to the
-person never repeats it. The unlock signs nobody in and changes no code or
-session. A stranger who keeps at it can spend the account's budget again each
-day and the address's start budget again each hour, so each sign-in attempt
-from a browser without a valid device cookie can need its own unlock.
+browser that spent its own wrong-code budget counts as unknown, so the cleared
+account budget reaches it too. `spent` names the budgets that had reached their
+limit in their current window, the ones that were refusing. An empty `spent`
+means none was refusing, so the refusal has another cause: a code typed in
+another browser, an older email, or a code past the time its email prints.
+`account` says whether the address owns an account; it is for the operator
+only, and the reply to the person never repeats it. The unlock signs nobody in
+and changes no code or session.
+
+The unlock does not restore access. It deletes the budgets' rows, and a
+determined automated stranger, who solves the bot check, drops the receipt
+cookie and rotates full IPv6 addresses, can spend them again right after it.
+Against such a stranger, a browser without a valid device cookie may never get
+a working code, and no operator action guarantees one. The person's way in is
+a browser that still holds a valid device cookie for the account. This
+residual is not new: link sign-in draws the same per-address start budget.
+
+#### Before you deploy migration 0111
+
+Migration 0111 adds a column to `exomem_access_tokens` and builds one index on
+it, inside the migration's transaction. Writes to the table, which every
+sign-in request makes, wait while the index builds. Before you deploy the
+release that contains it:
+
+1. Run this read-only query against the production database:
+   ```sql
+   SELECT reltuples::bigint AS estimated_rows
+   FROM pg_class
+   WHERE relname = 'exomem_access_tokens';
+   ```
+2. If the table holds fewer than one million rows, deploy as usual.
+3. Otherwise, deploy in the quietest hour, and expect sign-in requests to wait
+   for the index build, which grows with the row count.
+
+If the table lock is not free within five seconds, the migration fails and
+rolls back, and you can deploy again.
 
 ### Historical invitation cutover
 

@@ -203,7 +203,7 @@ Each sign-in SHALL set a signed, HTTP-only, same-site device cookie bound to the
 
 ### Requirement: A start request spares other browsers
 
-A new sign-in code SHALL replace only the earlier codes of the same browser challenge or the same known browser. A start request from a browser that signed in to the address's account before SHALL draw that browser's own start budget (5 an hour) in place of the address's.
+A new sign-in code SHALL replace only the earlier codes of the same browser challenge or the same known browser. A start request from a browser that holds a valid device cookie for the address's account SHALL draw that browser's own start budget (5 an hour) in place of the address's.
 
 #### Scenario: A stranger asks for the owner's address
 
@@ -217,13 +217,18 @@ A new sign-in code SHALL replace only the earlier codes of the same browser chal
 
 ### Requirement: The operator can lift spent sign-in budgets
 
-The system SHALL let the operator, and nobody else, clear every budget that can hold one person's sign-in shut: the account's and the email address's failure budgets, the address's start budget, and the network address's failure and start budgets when the operator names it. Clearing SHALL sign nobody in, and its answer SHALL say how many budgets held misses. After refusals of codes from two emails, the code step SHALL name support, for every address alike.
+The system SHALL let the operator, and nobody else, clear every budget that can hold one person's sign-in shut: the account's and the email address's failure budgets, the address's start budget, and the network address's failure and start budgets when the operator names it. Clearing SHALL sign nobody in, and its answer SHALL name the budgets that had reached their limit. After refusals of codes from two emails, the code step SHALL name support, for every address alike.
 
 #### Scenario: An owner locked out by a stranger
 
 - **WHEN** the operator clears the budgets for an owner's email address and network address after the account's, the network address's and the owner's own browser's budgets were spent
 - **THEN** the owner's next correct code from that browser signs them in
-- **AND** the answer counts the budgets it cleared
+- **AND** the answer names the spent budgets
+
+#### Scenario: Nothing was spent
+
+- **WHEN** the operator clears the budgets after only the person's own request and one miss
+- **THEN** the answer names no budget
 
 #### Scenario: The code step names support
 

@@ -23,7 +23,8 @@ The link also covered three things that the code did not, and this change gives 
   - a start request from such a browser draws its own per-address budget; a new code replaces only the earlier codes of the same browser, so a request from another browser voids no code;
   - a miss from such a browser spends only its own budget, 20 a day;
   - a miss from any other browser spends the account's budget (a new person's: the email address's), 20 a day, and the network address's, 50 an hour; a stranger's guessing is bounded at about 0.7 % a year per account;
-  - the operator can clear every budget that holds one person's sign-in shut (`POST /api/exomem/admin/sign-in-unlock`, runbook "Unlock sign-in codes"), and the code step names support once codes from two emails were refused.
+  - the operator can clear every budget that holds one person's sign-in shut (`POST /api/exomem/admin/sign-in-unlock`, runbook "Unlock sign-in codes"), and the code step names support once codes from two emails were refused;
+  - the unlock does not restore access against a determined automated stranger, who can spend the budgets again right after it: a browser without a valid device cookie may then never get a working code, and the way in is a browser that holds one. Today's link sign-in shares the same per-address start budget, so this residual is not new.
 - The code step is redrawn, code first:
   - six slots over one native text input (`autocomplete="one-time-code"`, `inputmode="numeric"`), so typing, paste, phone autofill and screen readers meet one field;
   - the step sends the code when the sixth digit lands, with no button;
@@ -38,7 +39,7 @@ The link also covered three things that the code did not, and this change gives 
 
 ### Modified Capabilities
 
-- `exomem-hosted-access`: sign-in emails carry a code and no link; the link-redeem path and the recovery page are removed; new-person codes have their own credentials; a browser that signed in before has its own failure budget, with an operator unlock; the code step's behaviour is specified. The requirements that changes `launch-exomem-cloud-web`, `end-silent-sign-in` and `ready-every-assistant` add or modify about sign-in links, start links and their emails are removed or modified here.
+- `exomem-hosted-access`: sign-in emails carry a code and no link; the link-redeem path and the recovery page are removed; new-person codes have their own credentials; a browser that holds a valid device cookie has its own budgets, with an operator unlock; the code step's behaviour is specified. The requirements that changes `launch-exomem-cloud-web`, `end-silent-sign-in` and `ready-every-assistant` add or modify about sign-in links, start links and their emails are removed or modified here.
 - `exomem-hosted-mcp-oauth`: "Login Reuses Invite And Magic-Link Identity Without Setup" resumes through the sign-in code.
 - `exomem-account-email`: a confirmed new address receives future sign-in codes.
 - Wording in two unarchived deltas is corrected in place: the consent page's sign-in returns "after the emailed code" (`route-connector-consent-by-account-state`), and the scenario "A sign-in link" is dropped from `evermatter-public-hosts` (`move-cloud-to-evermatter-hosts`), because no sign-in email carries a link to a host.
