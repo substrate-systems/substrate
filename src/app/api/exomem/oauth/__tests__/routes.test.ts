@@ -1370,8 +1370,8 @@ describe("Exomem OAuth routes", () => {
   });
 
   // Security review finding 11: the invite route maps only Cloud's
-  // HOSTED_ADMISSION_CLOSED to temporarily_unavailable.
-  it("returns temporarily_unavailable for Cloud's HOSTED_ADMISSION_CLOSED, but not for another 503 code", async () => {
+  // HOSTED_ADMISSION_CLOSED to temporarily_unavailable. SIGN_IN_UNAVAILABLE keeps its message.
+  it("returns temporarily_unavailable for Cloud's HOSTED_ADMISSION_CLOSED, not for another 503 code, and passes sign-in unavailable through", async () => {
     const { ExomemHostedError } = await import("@/lib/exomem-hosted/errors");
     const { GET } = await import("../authorize/route");
     const { POST } = await import("../authorize/invite/route");
@@ -1425,6 +1425,18 @@ describe("Exomem OAuth routes", () => {
     assert.equal(mismatched.status, 403);
     assert.equal((await mismatched.json()).error, "access_denied");
     assert.equal(cloudAdmitCalls.length, 2);
+
+    // An existing account that needs its passkey or authenticator app gets the readable answer.
+    cloudAdmissionError = (
+      await import("@/lib/exomem-hosted/errors")
+    ).exomemErrors.signInUnavailable();
+    const unavailable = await inviteAttempt("cloud-factor-state");
+    assert.equal(unavailable.status, 403);
+    assert.deepEqual(await unavailable.json(), {
+      error: "sign_in_unavailable",
+      error_description: "Sign-in for this account is unavailable for now.",
+    });
+    assert.equal(cloudAdmitCalls.length, 3);
   });
 
   it("answers a network over its redemption limit with a retryable temporarily_unavailable, before admission", async () => {

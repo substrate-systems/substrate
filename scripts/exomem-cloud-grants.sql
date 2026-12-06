@@ -670,8 +670,9 @@ BEGIN
       GRANT EXECUTE ON FUNCTION exomem_cloud_tenant_access_allowed(uuid,uuid)
         TO exomem_gateway;
     END IF;
-    -- Migration 0112: the shared tenant predicate refuses a tenant pending
-    -- enrolment after a recovery, so the gateway reads that column too.
+    -- Migration 0112: granted ahead of task 5.7, which makes the shared
+    -- tenant predicate refuse a tenant pending enrolment after a recovery.
+    -- Until then the gateway does not read the column.
     IF EXISTS (
       SELECT 1 FROM information_schema.columns
       WHERE table_schema = target_schema AND table_name = 'exomem_tenants'

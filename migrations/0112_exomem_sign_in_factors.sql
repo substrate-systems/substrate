@@ -28,8 +28,9 @@ RETURNS boolean LANGUAGE sql IMMUTABLE AS $function$
 $function$;
 
 -- How and when a session authenticated. auth_methods names the methods of the sign-in that
--- created the session. A session from before this migration names none, so it holds no mailbox
--- proof and no factor check. factor_check_misses is the session's own authenticator-app budget.
+-- created the session. A session from before this migration names none, and so does every new
+-- session until task 6.3 records the methods at sign-in: such a session holds no mailbox proof
+-- and no factor check. factor_check_misses is the session's own authenticator-app budget.
 ALTER TABLE exomem_sessions
   ADD COLUMN authenticated_at timestamptz,
   ADD COLUMN auth_methods text[] NOT NULL DEFAULT '{}',
@@ -169,37 +170,45 @@ CREATE INDEX exomem_sign_in_used_challenges_expiry_idx
   ON exomem_sign_in_used_challenges (expires_at);
 
 -- True when an owner session with these methods must not be created for this tenant: the tenant
--- is pending enrolment, whatever the methods, or it holds an active passkey or an authenticator
--- app, locked or not, and the methods name neither. A marketplace reviewer's tenant is exempt.
--- STABLE, so it reads with its caller's snapshot: call it in a statement after the one that
--- locked the tenant row, never in the locking statement itself.
+-- is pending enrolment, whatever the methods, or it holds a factor and the methods name none that
+-- it holds. A passkey counts only while active; an authenticator app counts until removed, locked
+-- or not. A marketplace reviewer's tenant is exempt. An account without a factor needs none, so a
+-- session that names one passes there: refusing it would only sign out an owner who removed the
+-- last factor. STABLE, so it reads with its caller's snapshot: call it in a statement after the
+-- one that locked the tenant row, never in the locking statement itself.
 CREATE FUNCTION exomem_owner_session_refused(target_tenant uuid, methods text[])
 RETURNS boolean LANGUAGE sql STABLE AS $function$
   SELECT COALESCE((
     SELECT NOT tenant.marketplace_reviewer_purpose AND (
       tenant.factors_pending_since IS NOT NULL
       OR (
-        NOT (methods && ARRAY['passkey', 'totp']::text[])
-        AND (
-          EXISTS (
-            SELECT 1 FROM exomem_passkeys AS passkey
-            WHERE passkey.tenant_id = tenant.id AND passkey.revoked_at IS NULL
-          )
-          OR EXISTS (
-            SELECT 1 FROM exomem_totp_authenticators AS app
-            WHERE app.tenant_id = tenant.id AND app.removed_at IS NULL
-          )
+        (held.passkey OR held.app)
+        AND NOT (
+          ('passkey' = ANY (methods) AND held.passkey)
+          OR ('totp' = ANY (methods) AND held.app)
         )
       )
     )
     FROM exomem_tenants AS tenant
+    CROSS JOIN LATERAL (
+      SELECT
+        EXISTS (
+          SELECT 1 FROM exomem_passkeys AS passkey
+          WHERE passkey.tenant_id = tenant.id AND passkey.revoked_at IS NULL
+        ) AS passkey,
+        EXISTS (
+          SELECT 1 FROM exomem_totp_authenticators AS app
+          WHERE app.tenant_id = tenant.id AND app.removed_at IS NULL
+        ) AS app
+    ) AS held
     WHERE tenant.id = target_tenant
   ), false)
 $function$;
 
 -- The share lock is its own statement: the check that follows takes a new snapshot, so it sees a
--- factor or a recovery that committed while this insert waited for the lock. Recovery and
--- enrolment take the tenant row FOR UPDATE, so they and a session insert never interleave.
+-- factor or a recovery that committed while this insert waited for the lock. A factor insert
+-- (the trigger below) and a recovery's tenant update both conflict with this share lock, so
+-- neither interleaves with a session insert, whatever lock the application takes.
 CREATE FUNCTION exomem_sessions_require_second_factor() RETURNS trigger
 LANGUAGE plpgsql
 AS $$
@@ -216,3 +225,32 @@ $$;
 CREATE TRIGGER exomem_sessions_second_factor
   BEFORE INSERT ON exomem_sessions
   FOR EACH ROW EXECUTE FUNCTION exomem_sessions_require_second_factor();
+
+-- A new passkey or authenticator app locks its tenant row in a mode that conflicts with the
+-- session trigger's FOR SHARE, so a factor and an emailed-code-only session can never both commit
+-- unseen by each other, even on a path that forgets the application's tenant lock. NO KEY UPDATE,
+-- not UPDATE: other rows that reference the tenant take FOR KEY SHARE in their foreign-key checks,
+-- and need not wait for an enrolment.
+-- A marketplace reviewer's tenant holds no factor: the session rule exempts it.
+CREATE FUNCTION exomem_sign_in_factor_lock_tenant() RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+DECLARE
+  reviewer boolean;
+BEGIN
+  SELECT marketplace_reviewer_purpose INTO reviewer
+  FROM exomem_tenants WHERE id = NEW.tenant_id FOR NO KEY UPDATE;
+  IF reviewer THEN
+    RAISE EXCEPTION 'a marketplace reviewer''s account holds no sign-in factor'
+      USING ERRCODE = 'check_violation', CONSTRAINT = 'exomem_sign_in_factor_not_reviewer';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER exomem_passkeys_lock_tenant
+  BEFORE INSERT ON exomem_passkeys
+  FOR EACH ROW EXECUTE FUNCTION exomem_sign_in_factor_lock_tenant();
+CREATE TRIGGER exomem_totp_authenticators_lock_tenant
+  BEFORE INSERT ON exomem_totp_authenticators
+  FOR EACH ROW EXECUTE FUNCTION exomem_sign_in_factor_lock_tenant();

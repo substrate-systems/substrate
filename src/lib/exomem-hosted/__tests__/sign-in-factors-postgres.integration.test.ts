@@ -153,7 +153,23 @@ describe("sign-in factors against real PostgreSQL", { skip: !DATABASE_URL }, () 
     await assert.rejects(insertSession(pool, ["passkey"]), refusedByTrigger);
   });
 
-  it("spares a marketplace reviewer's tenant", async () => {
+  it("refuses a session that names a passkey when the account's only factor is the authenticator app", async () => {
+    await pool.query(
+      `INSERT INTO exomem_totp_authenticators (tenant_id, secret_envelope)
+       VALUES ($1, '{"sealed":"opaque"}'::jsonb)`,
+      [TENANT]
+    );
+    await assert.rejects(insertSession(pool, ["email_code", "passkey"]), refusedByTrigger);
+    assert.equal((await insertSession(pool, ["email_code", "totp"])).rowCount, 1);
+  });
+
+  it("refuses a session that names the authenticator app when the account's only factor is a passkey", async () => {
+    await addPasskey();
+    await assert.rejects(insertSession(pool, ["email_code", "totp"]), refusedByTrigger);
+    assert.equal((await insertSession(pool, ["email_code", "passkey"])).rowCount, 1);
+  });
+
+  it("spares a marketplace reviewer's tenant pending enrolment, and refuses it a factor", async () => {
     // The purpose is fixed at the tenant's creation, so the reviewer's tenant replaces the owner's.
     await pool.query("DELETE FROM exomem_tenants WHERE id = $1", [TENANT]);
     await pool.query(
@@ -161,15 +177,37 @@ describe("sign-in factors against real PostgreSQL", { skip: !DATABASE_URL }, () 
        VALUES ($1, $2, 'active', 'running', true, now())`,
       [TENANT, USER]
     );
-    await addPasskey();
     assert.equal((await insertSession(pool, [])).rowCount, 1);
+    const refusedFactor = { code: "23514", constraint: "exomem_sign_in_factor_not_reviewer" };
+    await assert.rejects(addPasskey(), refusedFactor);
+    await assert.rejects(
+      pool.query(
+        `INSERT INTO exomem_totp_authenticators (tenant_id, secret_envelope)
+         VALUES ($1, '{"sealed":"opaque"}'::jsonb)`,
+        [TENANT]
+      ),
+      refusedFactor
+    );
   });
 
-  it("refuses a session insert that waited on the tenant lock while a passkey was added", async () => {
+  /** Resolves once a statement that starts with `prefix` waits on a lock, asked from the pool. */
+  async function waitUntilBlocked(prefix: string): Promise<void> {
+    for (let waited = 0; ; waited += 1) {
+      const { rows } = await pool.query(
+        "SELECT count(*)::int AS n FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE $1",
+        [`${prefix}%`]
+      );
+      if (rows[0]!.n > 0) return;
+      assert.ok(waited < 200, `${prefix} waits on the tenant lock`);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+  }
+
+  // Neither race test takes the application's tenant lock: the factor trigger alone orders them.
+  it("refuses a session insert that waited while a passkey was added", async () => {
     const enrolment = await pool.connect();
     try {
       await enrolment.query("BEGIN");
-      await enrolment.query("SELECT 1 FROM exomem_tenants WHERE id = $1 FOR UPDATE", [TENANT]);
       await enrolment.query(
         `INSERT INTO exomem_passkeys (
            tenant_id, credential_id, public_key, algorithm, aaguid,
@@ -178,21 +216,29 @@ describe("sign-in factors against real PostgreSQL", { skip: !DATABASE_URL }, () 
         [TENANT, randomBytes(16), randomBytes(77), randomUUID()]
       );
       const session = insertSession(pool, ["email_code"]);
-      // The insert's trigger now waits for the enrolment's tenant lock. Asked from outside the
-      // enrolment, whose transaction would keep its first activity snapshot.
-      for (let waited = 0; ; waited += 1) {
-        const { rows } = await pool.query(
-          "SELECT count(*)::int AS n FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE 'INSERT INTO exomem_sessions%'"
-        );
-        if (rows[0]!.n > 0) break;
-        assert.ok(waited < 200, "the session insert waits on the tenant lock");
-        await new Promise((resolve) => setTimeout(resolve, 10));
-      }
+      await waitUntilBlocked("INSERT INTO exomem_sessions");
       await enrolment.query("COMMIT");
       await assert.rejects(session, refusedByTrigger);
     } finally {
       await enrolment.query("ROLLBACK").catch(() => {});
       enrolment.release();
+    }
+  });
+
+  it("holds a passkey insert until an emailed-code session that started first has committed", async () => {
+    const signIn = await pool.connect();
+    try {
+      await signIn.query("BEGIN");
+      await insertSession(signIn, ["email_code"]);
+      const passkey = addPasskey();
+      await waitUntilBlocked("INSERT INTO exomem_passkeys");
+      await signIn.query("COMMIT");
+      await passkey;
+      // The session is older than the passkey, so the next one needs it.
+      await assert.rejects(insertSession(pool, ["email_code"]), refusedByTrigger);
+    } finally {
+      await signIn.query("ROLLBACK").catch(() => {});
+      signIn.release();
     }
   });
 
