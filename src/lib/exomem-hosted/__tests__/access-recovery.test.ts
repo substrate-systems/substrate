@@ -15,7 +15,10 @@ import { ensureExomemPostgresTestExtensions } from "./postgres-test-extensions";
 import { setOperationalEventSinkForTests } from "../observability";
 import { EXOMEM_RATE_LIMITS, hashRateLimitKey } from "../rate-limit";
 import { encryptSecret, tokenDigest } from "../security";
-import { EXOMEM_ACCESS_RECOVERY_COOKIE, resolveExomemSession } from "../sessions";
+import { resolveExomemSession } from "../sessions";
+import { ACCESS_RECOVERY_COOKIE } from "../renamed-cookies";
+
+const EXOMEM_ACCESS_RECOVERY_COOKIE = ACCESS_RECOVERY_COOKIE.name;
 
 process.env.EXOMEM_CONTROL_PLANE_KEY ??= randomBytes(32).toString("base64url");
 const originalKey = process.env.EXOMEM_CONTROL_PLANE_KEY;
@@ -219,7 +222,7 @@ describe("start answers through real access routes and PostgreSQL", { skip: !dat
         "success",
       ]);
       assert.equal(body.status, "if_eligible_email_sent");
-      assert.equal(response.cookies.get("exomem_session"), undefined);
+      assert.equal(response.cookies.get("evermatter_session"), undefined);
       assert.equal(callbacks.length, 1);
       await callbacks[0]();
       assert.equal(sends, 1);
@@ -330,7 +333,7 @@ describe("start answers through real access routes and PostgreSQL", { skip: !dat
       request("/api/exomem/access/start", { email }, jar.header("/api/exomem/access/start"))
     );
     jar.store(first);
-    const emailedChallenge = jar.value("exomem_magic_challenge");
+    const emailedChallenge = jar.value("evermatter_magic_challenge");
     assert.ok(emailedChallenge, "the request that sent an email sets its challenge");
     // A minute later, the address's budget is spent.
     await pool.query("DELETE FROM exomem_rate_limit_buckets WHERE scope = $1", [
@@ -375,7 +378,7 @@ describe("start answers through real access routes and PostgreSQL", { skip: !dat
     assert.equal(a.path, b.path);
     // No email carries this request's challenge, so the code already sent must still work: the
     // code route still receives the emailed challenge.
-    assert.equal(limited.cookies.get("exomem_magic_challenge"), undefined);
+    assert.equal(limited.cookies.get("evermatter_magic_challenge"), undefined);
     assert.match(
       jar.header("/api/exomem/access/magic-link/code"),
       new RegExp(`exomem_magic_challenge=${emailedChallenge}`)

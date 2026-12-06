@@ -30,7 +30,7 @@ export default async function ExomemHomePage({
     redirect(appPagePathOn((await headers()).get("host"), setup));
   }
   return (
-    <main className={`${styles.page} brand-exomem`} data-alive-surface>
+    <main className={`${styles.page} brand-evermatter`} data-alive-surface>
       <HomeClient
         priceId={exomemCheckoutPriceId()}
         exportOffered={cloudExportsEnabled()}

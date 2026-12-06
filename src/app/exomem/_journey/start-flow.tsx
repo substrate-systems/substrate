@@ -57,14 +57,14 @@ type StartOutcome =
   | { kind: "challenge_failed" | "invalid_email" | "failed" };
 
 /**
- * POST /api/exomem/access/start. Every request that passes the challenge answers the
+ * POST /api/evermatter/access/start. Every request that passes the challenge answers the
  * same 202, so the page never learns, and never says, whether the address has an
  * account. Only the challenge and the address's own shape can fail visibly.
  */
 async function requestStart(email: string, turnstileToken: string): Promise<StartOutcome> {
   let response: Response;
   try {
-    response = await fetch("/api/exomem/access/start", {
+    response = await fetch("/api/evermatter/access/start", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
@@ -233,7 +233,7 @@ function StartSteps({
     discovery.current?.abort();
     const controller = new AbortController();
     discovery.current = controller;
-    fetch(`/api/exomem/access/inbox?domain=${encodeURIComponent(domain)}`, {
+    fetch(`/api/evermatter/access/inbox?domain=${encodeURIComponent(domain)}`, {
       cache: "no-store",
       signal: controller.signal,
     })
@@ -270,7 +270,7 @@ function StartSteps({
       }
       checking = true;
       try {
-        const response = await fetch("/api/exomem/access/session", {
+        const response = await fetch("/api/evermatter/access/session", {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ expectedEmail: sentEmail, ...(formNonce ? { formNonce } : {}) }),
@@ -658,7 +658,7 @@ function ReviewerSignIn({
     setSubmitting(true);
     let destination: string | null = null;
     try {
-      const response = await fetch("/api/exomem/access/reviewer", {
+      const response = await fetch("/api/evermatter/access/reviewer", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(

@@ -1,5 +1,6 @@
 "use client";
 
+import { productHref } from "@/lib/exomem/product-href";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button, ButtonLink } from "@/components/exomem/Button";
 import { Notice } from "@/components/exomem/Notice";
@@ -952,7 +953,11 @@ export default function HomeClient({
                             Add storage
                           </Button>
                         ) : action === "support" ? (
-                          <ButtonLink key={action} size="detail" href="/exomem/support">
+                          <ButtonLink
+                            key={action}
+                            size="detail"
+                            href={productHref("/exomem/support")}
+                          >
                             Contact support
                           </ButtonLink>
                         ) : null
@@ -1062,7 +1067,7 @@ export default function HomeClient({
           </div>
           <div className={styles.secondaryColumn}>
             {accessLogOffered && (
-              <a className={styles.inlineButton} href="/exomem/access-log">
+              <a className={styles.inlineButton} href={productHref("/exomem/access-log")}>
                 Access log
               </a>
             )}

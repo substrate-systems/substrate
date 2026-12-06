@@ -17,7 +17,9 @@ export type StoredCodeStep = {
   tries: number;
 };
 
-const KEY = "exomem-code-step";
+const KEY = "evermatter-code-step";
+// The key before the rename, read only while a tab opened before it still holds a step.
+const LEGACY_KEY = "exomem-code-step";
 
 function parse(raw: string | null): StoredCodeStep | null {
   if (!raw) return null;
@@ -40,7 +42,7 @@ function parse(raw: string | null): StoredCodeStep | null {
 
 function read(): string | null {
   try {
-    return window.sessionStorage.getItem(KEY);
+    return window.sessionStorage.getItem(KEY) ?? window.sessionStorage.getItem(LEGACY_KEY);
   } catch {
     return null;
   }
@@ -63,6 +65,7 @@ export function parseStoredCodeStep(raw: string | null): StoredCodeStep | null {
 export function saveCodeStep(step: StoredCodeStep): void {
   try {
     window.sessionStorage.setItem(KEY, JSON.stringify(step));
+    window.sessionStorage.removeItem(LEGACY_KEY);
   } catch {
     /* A blocked storage only means a reload opens the form. */
   }
@@ -83,18 +86,24 @@ export function storedCodeTries(sentAt: number | null): number {
 export function clearCodeStep(): void {
   try {
     window.sessionStorage.removeItem(KEY);
+    window.sessionStorage.removeItem(LEGACY_KEY);
   } catch {
     /* Nothing to clear. */
   }
 }
 
-const REFUSED_SENDS_KEY = "exomem-code-refused-sends";
+const REFUSED_SENDS_KEY = "evermatter-code-refused-sends";
+const LEGACY_REFUSED_SENDS_KEY = "exomem-code-refused-sends";
 // The sends kept: enough to count two, and a bound on what one tab stores.
 const REFUSED_SENDS_KEPT = 4;
 
 function refusedSends(): number[] {
   try {
-    const value = JSON.parse(window.sessionStorage.getItem(REFUSED_SENDS_KEY) ?? "[]") as unknown;
+    const value = JSON.parse(
+      window.sessionStorage.getItem(REFUSED_SENDS_KEY) ??
+        window.sessionStorage.getItem(LEGACY_REFUSED_SENDS_KEY) ??
+        "[]"
+    ) as unknown;
     return Array.isArray(value) ? value.filter((item) => typeof item === "number") : [];
   } catch {
     return [];
@@ -114,6 +123,7 @@ export function recordRefusedSend(sentAt: number): number {
       REFUSED_SENDS_KEY,
       JSON.stringify(sends.slice(-REFUSED_SENDS_KEPT))
     );
+    window.sessionStorage.removeItem(LEGACY_REFUSED_SENDS_KEY);
   } catch {
     /* A blocked storage only means the count starts again on reload. */
   }
@@ -128,6 +138,7 @@ export function storedRefusedSends(): number {
 export function clearRefusedSends(): void {
   try {
     window.sessionStorage.removeItem(REFUSED_SENDS_KEY);
+    window.sessionStorage.removeItem(LEGACY_REFUSED_SENDS_KEY);
   } catch {
     /* Nothing to clear. */
   }

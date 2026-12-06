@@ -11,8 +11,8 @@ import valueParser from "postcss-value-parser";
 const TOKENS_FILE = path.join(process.cwd(), "src/app/exomem/exomem-tokens.css");
 
 // The two rules that declare the tokens: dark is the default; light overrides part of it.
-const DARK_RULE = ".brand-exomem";
-const LIGHT_RULE = '.brand-exomem[data-theme="light"]';
+const DARK_RULE = ".brand-evermatter";
+const LIGHT_RULE = '.brand-evermatter[data-theme="light"]';
 
 export type ExomemTokenMap = Readonly<Record<string, string>>;
 

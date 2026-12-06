@@ -86,7 +86,7 @@ test("storage confirms its provider price once, survives reload and waits for th
     [fixture.owner.cellId]
   );
   const pending = await page.waitForResponse(
-    (response) => new URL(response.url()).pathname === "/api/exomem/storage"
+    (response) => new URL(response.url()).pathname === "/api/evermatter/storage"
   );
   expect((await pending.json()).operation.state).toBe("paid");
   await pool.query(
@@ -141,7 +141,7 @@ test("an account change refuses the old storage confirmation before billing", as
   ).toBeVisible();
   await signIn(page.context(), other.owner);
   const refused = page.waitForResponse(
-    (response) => new URL(response.url()).pathname === "/api/exomem/storage"
+    (response) => new URL(response.url()).pathname === "/api/evermatter/storage"
   );
   await page.getByRole("button", { name: "Add 10 GB · €1.98 now", exact: true }).click();
   expect((await refused).status()).toBe(403);

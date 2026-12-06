@@ -45,7 +45,7 @@ test("email sign-in stays centered through an unreachable service and recovery",
     .evaluate((form) => parseFloat(getComputedStyle(form).rowGap));
   expect(beforeButton.y - inputBounds.y - inputBounds.height).toBe(formGap);
   // A lost network connection is the failure this case exercises.
-  await page.route("**/api/exomem/access/start", (route) => route.abort("failed"));
+  await page.route("**/api/evermatter/access/start", (route) => route.abort("failed"));
   await send.click();
   const unreachable = page.getByRole("heading", { name: "We can’t reach Evermatter" });
   await expect(unreachable).toBeFocused();
@@ -59,7 +59,7 @@ test("email sign-in stays centered through an unreachable service and recovery",
   expect(await retry.boundingBox()).toEqual(failedButton);
   await expectJourneyCentered(page);
 
-  await page.unroute("**/api/exomem/access/start");
+  await page.unroute("**/api/evermatter/access/start");
   await retry.click();
   // The code step gives its field the focus, so typing goes straight to the code (design 8).
   await expect(page.getByRole("heading", { name: sentCopy.title })).toBeVisible();

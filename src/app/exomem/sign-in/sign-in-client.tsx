@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { takeFragmentToken } from "@/lib/exomem-hosted/hosted-browser";
+import { appPagePathHere, takeFragmentToken } from "@/lib/exomem-hosted/hosted-browser";
 import { failureCopy } from "../_journey/copy";
 import { JourneyPage } from "../_journey/JourneyPage";
 import { StartFlow } from "../_journey/start-flow";
@@ -37,7 +37,7 @@ export default function SignInClient({
       // A signed-in browser goes Home, old link or not: the link would redeem nothing either way.
       if (existingSessionDestination) {
         takeFragmentToken();
-        window.location.replace(existingSessionDestination);
+        window.location.replace(appPagePathHere(existingSessionDestination));
       } else if (!takeRetiredLink()) setMode("form");
     }
     window.addEventListener("hashchange", takeRetiredLink);

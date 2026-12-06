@@ -6,6 +6,14 @@ import {
   type RandomBytesSource,
 } from "./security";
 import { cookieValue } from "./sessions";
+import {
+  API_PREFIX,
+  apiPrefixOf,
+  clearRenamedCookie,
+  renamedValue,
+  setRenamedCookie,
+  SIGN_IN_DEVICE_COOKIE,
+} from "./renamed-cookies";
 
 /**
  * The browser a person signed in from before, for the sign-in code failure budgets (OWASP's
@@ -25,10 +33,10 @@ import { cookieValue } from "./sessions";
  *   browser that signs in at least once in 400 days stays known. A browser holds one device
  *   cookie: a sign-in to another account replaces it.
  */
-const EXOMEM_SIGN_IN_DEVICE_COOKIE = "exomem_sign_in_device";
 export const SIGN_IN_DEVICE_TTL_SECONDS = 400 * 24 * 60 * 60;
-// The cookie goes only to the access routes: the code and start routes read it, sign-out clears it.
-const COOKIE_PATH = "/api/exomem/access";
+// The cookie goes only to the access routes, under the API prefix the request came in on: the
+// code and start routes read it, sign-out clears it.
+const ACCESS_PATH = "/access";
 const LABEL = "exomem-sign-in-device:v1\0";
 const NONCE_BYTES = 16;
 // An issue time this far ahead of the server clock still counts, for clock skew between instances.
@@ -103,27 +111,41 @@ export function knownSignInDevice(
 }
 
 export function signInDeviceCookieFromRequest(request: Request): string | null {
-  return cookieValue(request, EXOMEM_SIGN_IN_DEVICE_COOKIE);
+  return renamedValue(SIGN_IN_DEVICE_COOKIE, (name) => cookieValue(request, name));
 }
 
 /** Sets a new device cookie for the account this browser just signed in to. */
-export function applySignInDeviceCookie(response: NextResponse, tenantId: string): void {
-  response.cookies.set(EXOMEM_SIGN_IN_DEVICE_COOKIE, mintSignInDeviceCookie(tenantId), {
-    secure: process.env.NODE_ENV === "production",
-    sameSite: "lax",
-    path: COOKIE_PATH,
-    maxAge: SIGN_IN_DEVICE_TTL_SECONDS,
-    httpOnly: true,
-  });
+export function applySignInDeviceCookie(
+  response: NextResponse,
+  tenantId: string,
+  request: Request
+): void {
+  setRenamedCookie(
+    response,
+    SIGN_IN_DEVICE_COOKIE,
+    mintSignInDeviceCookie(tenantId),
+    {
+      secure: process.env.NODE_ENV === "production",
+      sameSite: "lax",
+      path: `${apiPrefixOf(request)}${ACCESS_PATH}`,
+      maxAge: SIGN_IN_DEVICE_TTL_SECONDS,
+      httpOnly: true,
+    },
+    `${API_PREFIX.legacy}${ACCESS_PATH}`
+  );
 }
 
 /** Forgets this browser at sign-out: it counts as unknown until its next sign-in. */
-export function clearSignInDeviceCookie(response: NextResponse): void {
-  response.cookies.set(EXOMEM_SIGN_IN_DEVICE_COOKIE, "", {
-    secure: process.env.NODE_ENV === "production",
-    sameSite: "lax",
-    path: COOKIE_PATH,
-    maxAge: 0,
-    httpOnly: true,
-  });
+export function clearSignInDeviceCookie(response: NextResponse, request: Request): void {
+  clearRenamedCookie(
+    response,
+    SIGN_IN_DEVICE_COOKIE,
+    {
+      secure: process.env.NODE_ENV === "production",
+      sameSite: "lax",
+      path: `${apiPrefixOf(request)}${ACCESS_PATH}`,
+      httpOnly: true,
+    },
+    `${API_PREFIX.legacy}${ACCESS_PATH}`
+  );
 }

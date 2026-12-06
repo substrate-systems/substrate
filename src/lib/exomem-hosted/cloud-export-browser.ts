@@ -82,7 +82,7 @@ export async function saveBrowserExport(
     decrypter.addIdentity(identity);
     const plaintext = await decrypter.decrypt(verified.stream());
     try {
-      const file = await destination.getFileHandle(`exomem-export-${link.export_id}.zip`, {
+      const file = await destination.getFileHandle(`evermatter-export-${link.export_id}.zip`, {
         create: true,
       });
       await plaintext.pipeTo(await file.createWritable());

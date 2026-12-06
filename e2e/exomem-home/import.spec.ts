@@ -22,7 +22,7 @@ test("Home offers imports only while the cell permits starting one", async ({ pa
       [owner.cellId, state]
     );
     const status = page.waitForResponse(
-      (response) => new URL(response.url()).pathname === "/api/exomem/status"
+      (response) => new URL(response.url()).pathname === "/api/evermatter/status"
     );
     await page.reload();
     await status;
@@ -55,7 +55,7 @@ test("an open import remains cancellable when billing stops new uploads", async 
     await dialog.getByLabel("Folder to add").setInputFiles(folder);
     const created = page.waitForResponse(
       (response) =>
-        new URL(response.url()).pathname === "/api/exomem/cloud/imports" &&
+        new URL(response.url()).pathname === "/api/evermatter/cloud/imports" &&
         response.request().method() === "POST"
     );
     await dialog.getByRole("button", { name: "Encrypt and upload", exact: true }).click();
@@ -123,7 +123,7 @@ test("Home encrypts the selected folder, stages it and preserves observed status
       };
       if (route.request().method() === "PUT") {
         expect(route.request().headers().cookie).toBeUndefined();
-        expect(route.request().headers()["x-exomem-csrf"]).toBeUndefined();
+        expect(route.request().headers()["x-evermatter-csrf"]).toBeUndefined();
         ciphertext = route.request().postDataBuffer();
       }
       await route.fulfill({ status: 200, headers, body: "" });
@@ -139,7 +139,7 @@ test("Home encrypts the selected folder, stages it and preserves observed status
     await (await chooser).setFiles(folder);
     const created = page.waitForResponse(
       (response) =>
-        new URL(response.url()).pathname === "/api/exomem/cloud/imports" &&
+        new URL(response.url()).pathname === "/api/evermatter/cloud/imports" &&
         response.request().method() === "POST"
     );
     await dialog.getByRole("button", { name: "Encrypt and upload", exact: true }).click();
@@ -304,7 +304,7 @@ test("local ciphertext cleanup failure does not block cancellation or reuse a te
     await dialog.getByLabel("Folder to add").setInputFiles(folder);
     const created = page.waitForResponse(
       (response) =>
-        new URL(response.url()).pathname === "/api/exomem/cloud/imports" &&
+        new URL(response.url()).pathname === "/api/evermatter/cloud/imports" &&
         response.request().method() === "POST"
     );
     await dialog.getByRole("button", { name: "Encrypt and upload", exact: true }).click();
@@ -356,7 +356,7 @@ test("local ciphertext cleanup failure does not block cancellation or reuse a te
     await expect(dialog.getByRole("alert")).toContainText("Browser cleanup failed.");
     const fresh = page.waitForResponse(
       (response) =>
-        new URL(response.url()).pathname === "/api/exomem/cloud/imports" &&
+        new URL(response.url()).pathname === "/api/evermatter/cloud/imports" &&
         response.request().method() === "POST"
     );
     await dialog.getByRole("button", { name: "Encrypt and upload", exact: true }).click();

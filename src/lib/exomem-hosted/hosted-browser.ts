@@ -1,4 +1,5 @@
 import { isProductRootPath } from "../exomem/product-pages";
+import { CSRF_COOKIE, CSRF_HEADER, renamedValue } from "./renamed-cookies";
 
 export type HostedErrorBody = {
   code: string;
@@ -82,8 +83,14 @@ export function browserCookie(cookieName: string): string {
   return "";
 }
 
+/** The CSRF token, from the cookie the server reads first, so the double submit compares one value. */
 export function csrfCookie(): string {
-  return browserCookie("exomem_csrf");
+  return renamedValue(CSRF_COOKIE, browserCookie) ?? "";
+}
+
+/** The headers that carry the CSRF token on a mutation. */
+export function csrfHeaders(csrf: string = csrfCookie()): Record<string, string> {
+  return { [CSRF_HEADER.name]: csrf };
 }
 
 export async function postPrivateJson(
@@ -97,7 +104,7 @@ export async function postPrivateJson(
     method,
     headers: {
       "content-type": "application/json",
-      "x-exomem-csrf": csrf,
+      ...csrfHeaders(csrf),
     },
     body: JSON.stringify(body),
     credentials: "same-origin",
@@ -190,4 +197,6 @@ export function friendlyHostedError(error: unknown): string {
   return error.message;
 }
 /** Cross-tab notification carries no identity or destination; the server checks both. */
-export const EXOMEM_SIGN_IN_EVENT_KEY = "exomem-access-session";
+export const EXOMEM_SIGN_IN_EVENT_KEY = "evermatter-access-session";
+/** The key's name before the product rename; a sign-in removes it from the browser. */
+export const LEGACY_SIGN_IN_EVENT_KEY = "exomem-access-session";
