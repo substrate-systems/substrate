@@ -14,6 +14,8 @@ const PAGES = [
 ];
 
 const ROUTES: { path: string; method: "GET" | "POST" }[] = [
+  { path: "/api/evermatter/oauth/authorize", method: "GET" },
+  // One journey case still opens the legacy path.
   { path: "/api/exomem/oauth/authorize", method: "GET" },
   { path: "/api/evermatter/oauth/authorize/complete", method: "POST" },
   { path: "/api/evermatter/oauth/authorize/decline", method: "POST" },

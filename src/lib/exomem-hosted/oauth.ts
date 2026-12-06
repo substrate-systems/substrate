@@ -9,6 +9,13 @@ import {
 } from "./security";
 import { redirectUriApproved } from "./oauth-client-admission";
 import { OAUTH_PATH, type OAuthPath } from "../exomem/oauth-paths";
+import {
+  ADVERTISED_SCOPES,
+  STORED_READ,
+  STORED_WRITE,
+  storedScope,
+  type StoredScope,
+} from "../exomem/oauth-scopes";
 
 export { LEGACY_OAUTH_PATH, OAUTH_PATH, type OAuthPath } from "../exomem/oauth-paths";
 
@@ -25,11 +32,10 @@ const PKCE_S256_CHALLENGE = /^[A-Za-z0-9_-]{43}$/;
 // One list, three places. The authorization-server document, the
 // protected-resource document and the bearer challenge each tell a client what
 // it may ask for, and they drifted: the resource document listed only the two
-// exomem scopes while the authorization server listed `offline_access` too.
+// read and write scopes while the authorization server listed `offline_access` too.
 // `refresh_allowed` is derived from the scope the client actually requests, so
 // that omission decided, silently, which clients got a refresh token.
-export const ADVERTISED_SCOPES = ["exomem.read", "exomem.write", "offline_access"] as const;
-const SUPPORTED_SCOPES = new Set<string>(ADVERTISED_SCOPES);
+export { ADVERTISED_SCOPES } from "../exomem/oauth-scopes";
 
 export type OAuthClient = {
   clientId: string;
@@ -99,7 +105,7 @@ export type ValidAuthorizationRequest = {
   clientId: string;
   redirectUri: string;
   resource: string;
-  scopes: Array<"exomem.read" | "exomem.write">;
+  scopes: StoredScope[];
   offlineAccess: boolean;
   state: string;
   codeChallenge: string;
@@ -188,12 +194,11 @@ export function validateAuthorizationRequest(
   if (!input.state || input.state.length > 2048) return invalidRequest("state");
   if (input.codeChallengeMethod !== "S256") return invalidRequest("pkce_method");
   if (!PKCE_S256_CHALLENGE.test(input.codeChallenge)) return invalidRequest("challenge");
-  const scopes = [...new Set(input.scope.split(" ").filter(Boolean))];
-  if (
-    scopes.length === 0 ||
-    scopes.some((scope) => !SUPPORTED_SCOPES.has(scope)) ||
-    !scopes.some((scope) => scope === "exomem.read" || scope === "exomem.write")
-  ) {
+  // Either spelling of a scope maps to its stored form; an unknown scope refuses the request.
+  const requested = input.scope.split(" ").filter(Boolean).map(storedScope);
+  if (requested.some((scope) => scope === null)) return invalidRequest("scope");
+  const scopes = [...new Set(requested)];
+  if (!scopes.some((scope) => scope === STORED_READ || scope === STORED_WRITE)) {
     return invalidRequest("scope");
   }
   return {
@@ -201,8 +206,7 @@ export function validateAuthorizationRequest(
     redirectUri: input.redirectUri,
     resource: input.resource,
     scopes: scopes.filter(
-      (scope): scope is "exomem.read" | "exomem.write" =>
-        scope === "exomem.read" || scope === "exomem.write"
+      (scope): scope is StoredScope => scope === STORED_READ || scope === STORED_WRITE
     ),
     offlineAccess: scopes.includes("offline_access"),
     state: input.state,
@@ -247,7 +251,7 @@ export type AuthorizationCodeRecord = {
   clientId: string;
   redirectUri: string;
   resource: string;
-  scopes: Array<"exomem.read" | "exomem.write">;
+  scopes: StoredScope[];
   offlineAccess: boolean;
   codeChallenge: string;
   expiresAt: Date;
@@ -374,7 +378,7 @@ export async function rotateRefreshToken(
     }) => Promise<{
       clientId: string;
       resource: string;
-      scopes: Array<"exomem.read" | "exomem.write">;
+      scopes: StoredScope[];
     } | null>;
     now?: () => Date;
     randomBytes?: RandomBytesSource;
@@ -383,7 +387,7 @@ export async function rotateRefreshToken(
   OpaqueTokenMaterial & {
     clientId: string;
     resource: string;
-    scopes: Array<"exomem.read" | "exomem.write">;
+    scopes: StoredScope[];
   }
 > {
   const refreshDigest = tokenDigest(input.refreshToken);

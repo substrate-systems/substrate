@@ -95,11 +95,16 @@ The authorization server metadata is at
 `/api/evermatter/oauth/authorize`, `/token`, `/register` and `/revoke`. The legacy
 path `/api/exomem/oauth` serves the same endpoints and its own metadata, for
 connections that discovered it. Both paths use one store, so a token or client
-registration from either path works on both. Never remove the legacy path while a
-connection may still hold its issuer. Each token is bound to one
+registration from either path works on both. The legacy path stays as
+compatibility with no retirement date: no row records the issuer that a
+connection discovered, so no count can show that the last one is gone. No
+Evermatter host advertises it. Each token is bound to one
 resource by exact equality, and the Cloud accepts a token for any resource in
 `EXOMEM_CLOUD_MCP_URLS` (`EXOMEM_CLOUD_MCP_URL` alone while that is unset). A grant always carries both
-`exomem.read` and `exomem.write`. Token issuance requires a non-deleted cell
+the read and the write scope. Discovery, the bearer challenge and token
+responses name them `evermatter.read` and `evermatter.write`. The server also
+accepts the legacy `exomem.read` and `exomem.write`, and grants and tokens store
+the legacy names, so existing connections keep working without new consent. Token issuance requires a non-deleted cell
 row for the tenant.
 
 MCP bearer credentials belong only in the `Authorization` header. Never put
@@ -125,8 +130,12 @@ its own path's issuer.
 
 The gateway names an issuer that only a web build with the Evermatter path
 serves. So deploy the web app before you roll a gateway image that names it.
-Before a web rollback to a build without the Evermatter path, roll the gateway
-back to an image that names the legacy path. A client discards
+Every gateway image built after that change names the Evermatter issuer, so the
+next image that rolls, for any reason, carries the issuer change.
+
+Both rollbacks are free only until the first connection exists under the
+Evermatter issuer: until then, roll the gateway back first, then the web app.
+After that, both are on the never-roll-back list below. A client discards
 metadata whose issuer differs from the one the gateway named. So
 `EVERMATTER_SITE_ORIGIN` must be equal on the web app and the gateway, where the
 platform chart sets it from `cloudGateway.siteOrigin`. The gateway's startup
@@ -149,6 +158,8 @@ Never roll back to any of these:
 - a Vercel deployment built before the web deploy that carries the per-host
   authorization-server metadata, the checkout URLs of either app origin and the
   start tokens of either app host.
+- once any connection exists under the Evermatter issuer, a gateway image or
+  Vercel build without the Evermatter path.
 
 The operator holds these bans; nothing enforces them, which is a known gap.
 Neither Vercel Instant Rollback nor `helm rollback` can lock out one revision,

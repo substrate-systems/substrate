@@ -433,7 +433,7 @@ describe("Exomem Cloud gateway handler", () => {
   it("challenges a 401 with the Cloud resource metadata and scopes", async () => {
     const expected =
       'Bearer resource_metadata="https://cloud.example.test/.well-known/oauth-protected-resource/api/exomem/cloud/mcp/v1", ' +
-      'scope="exomem.read exomem.write offline_access"';
+      'scope="evermatter.read evermatter.write offline_access"';
     const noBearer = await handleCloudMcpRequest(postRequest({}), baseDeps());
     assert.equal(noBearer.headers.get("www-authenticate"), expected);
     const unknownToken = await handleCloudMcpRequest(
@@ -1834,8 +1834,8 @@ describe("Exomem Cloud protected-resource metadata", () => {
       // before the authorization server must still learn it needs both
       // scopes from this document.
       assert.deepEqual(metadata.scopes_supported, [
-        "exomem.read",
-        "exomem.write",
+        "evermatter.read",
+        "evermatter.write",
         "offline_access",
       ]);
     } finally {

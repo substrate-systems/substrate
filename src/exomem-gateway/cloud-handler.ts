@@ -406,7 +406,7 @@ export function buildCloudProtectedResourceMetadata(
     // Security review finding 2: the Cloud resource document must advertise
     // its scopes too, exactly like the hosted one already does — a client
     // that discovers the resource before the authorization server otherwise
-    // never learns it needs both exomem.read and exomem.write.
+    // never learns it needs both the read and the write scope.
     scopes_supported: [...ADVERTISED_SCOPES],
   };
 }

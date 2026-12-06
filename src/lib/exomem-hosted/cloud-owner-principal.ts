@@ -6,7 +6,7 @@
  */
 
 import { loadExomemCloudResource, type EnvironmentSource } from "./cloud-config";
-import { findCloudOAuthAccessToken } from "./cloud-oauth";
+import { findCloudOAuthAccessToken, REQUIRED_CLOUD_SCOPES } from "./cloud-oauth";
 import { exomemErrors } from "./errors";
 import { parseBearerAuthorization } from "./oauth";
 import { digestSecret } from "./security";
@@ -42,7 +42,7 @@ export async function resolveCloudOwnerPrincipal(
         )
       : null;
     if (!token) throw exomemErrors.accessTokenInvalid();
-    if (!token.scopes.includes("exomem.read") || !token.scopes.includes("exomem.write")) {
+    if (!REQUIRED_CLOUD_SCOPES.every((scope) => token.scopes.includes(scope))) {
       throw exomemErrors.entitlementDenied();
     }
     return {

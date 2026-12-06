@@ -1,5 +1,6 @@
 import type { ExomemCloudResource } from "./cloud-config";
 import { ADVERTISED_SCOPES } from "./oauth";
+import { STORED_READ, STORED_WRITE, storedScope } from "../exomem/oauth-scopes";
 import type { OAuthClientContext } from "./oauth-client-context";
 import type { OAuthClientIdentity } from "./oauth-client-identity";
 /**
@@ -29,12 +30,12 @@ import { cloudReviewerAccessEnabled } from "./cloud-reviewer-access-store";
  * gateway admits must carry both — and a service credential is stamped with
  * exactly this pair so it passes the identical check.
  */
-export const REQUIRED_CLOUD_SCOPES = ["exomem.read", "exomem.write"] as const;
+export const REQUIRED_CLOUD_SCOPES = [STORED_READ, STORED_WRITE] as const;
 
 /**
  * D2's scope rule: "A cell sees one fixed non-owner principal and cannot
  * enforce a read-only grant. A Cloud-resource grant therefore always
- * carries both exomem.read and exomem.write: an authorization request that
+ * carries both the read and the write scope: an authorization request that
  * omits scope receives both; a request naming only a subset is refused with
  * invalid_scope." Returns the effective scope string to validate against
  * the ordinary (resource-neutral) `validateAuthorizationRequest`, or `null`
@@ -44,9 +45,11 @@ export const REQUIRED_CLOUD_SCOPES = ["exomem.read", "exomem.write"] as const;
  */
 export function resolveCloudAuthorizationScope(requestedScope: string): string | null {
   const requested = requestedScope.trim();
-  if (!requested) return "exomem.read exomem.write";
-  const scopes = new Set(requested.split(" ").filter(Boolean));
-  if (!scopes.has("exomem.read") || !scopes.has("exomem.write")) return null;
+  if (!requested) return "evermatter.read evermatter.write";
+  // Either spelling counts: a connection authorized before the Evermatter names requests the
+  // legacy ones.
+  const scopes = new Set(requested.split(" ").filter(Boolean).map(storedScope));
+  if (!scopes.has(STORED_READ) || !scopes.has(STORED_WRITE)) return null;
   return requested;
 }
 

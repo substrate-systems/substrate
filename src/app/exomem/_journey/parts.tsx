@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "@/components/exomem/Button";
 import { Mark } from "@/components/exomem/Mark";
 import { EXOMEM_SENDER } from "@/lib/exomem-hosted/mail-sender";
+import { STORED_READ, STORED_WRITE, storedScope } from "@/lib/exomem/oauth-scopes";
 import { Notice } from "@/components/exomem/Notice";
 import { FadeIn, Swap } from "@/components/exomem/Transitions";
 import { SegmentedSwitch } from "@/components/exomem/SegmentedSwitch";
@@ -369,8 +370,8 @@ export function SentLine({ email, onChange }: { email: string; onChange: () => v
 }
 
 /**
- * What the app may do, from the scopes the request names (exomem.read and
- * exomem.write, the OAuth server's documented scope set). Read-only accounts keep
+ * What the app may do, from the scopes the request names (the read and the write
+ * scope, the OAuth server's documented scope set). Read-only accounts keep
  * the save line, struck, with "paused".
  */
 export function ScopesCard({
@@ -385,8 +386,10 @@ export function ScopesCard({
   /** A CIMD client's verified host: what Exomem actually vouched for. */
   vouchedHost?: string | null;
 }) {
-  const read = scopes.includes("exomem.read");
-  const write = scopes.includes("exomem.write");
+  // Either spelling of a scope names the same permission.
+  const named = new Set(scopes.map(storedScope));
+  const read = named.has(STORED_READ);
+  const write = named.has(STORED_WRITE);
   const { scopes: copy } = consentCopy;
   return (
     <ul className={`${styles.panel} ${styles.scopes}`}>

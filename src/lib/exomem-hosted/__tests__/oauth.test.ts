@@ -34,7 +34,7 @@ describe("Exomem Hosted OAuth protocol", () => {
       code_challenge_methods_supported: ["S256"],
       client_id_metadata_document_supported: true,
       token_endpoint_auth_methods_supported: ["none"],
-      scopes_supported: ["exomem.read", "exomem.write", "offline_access"],
+      scopes_supported: ["evermatter.read", "evermatter.write", "offline_access"],
     });
   });
 
