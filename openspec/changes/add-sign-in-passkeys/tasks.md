@@ -17,7 +17,7 @@
 ## 3. Second step
 
 - [x] 3.1 Open the second step instead of a session from the code route when the account has a factor, and a recovery session when it is pending enrolment; carry the form nonce
-- [ ] 3.2 Complete it with a passkey, with or without user verification, or an authenticator-app code; create the session, set the device cookie and resume the OAuth continuation there
+- [x] 3.2 Complete it with a passkey, with or without user verification, or an authenticator-app code; create the session, set the device cookie and resume the OAuth continuation there
 - [x] 3.3 In the invitation redeem route, open the second step for an existing owner with a factor before admission; admit the invitation in the transaction that completes the step
 - [ ] 3.4 Find every other path that creates an owner session and route it through the same check, as the backstop behind the trigger; list them in the PR
 
@@ -34,7 +34,7 @@
 - [x] 5.2 Implement decision 6's derivation in one client module and the signature check on the server with Node's `crypto`; test both against V1 to V3, the typed form and the four refusals
 - [x] 5.3 Mint and confirm a recovery code at the first factor only when no recovery code key is active, saved in the same request as the factor
 - [x] 5.4 Add the code-key add, revoke and replace routes; revoke a replaced key in the same transaction; refuse to revoke the last recovery code key while a factor exists; refuse every code-key route without a proof while the lock is on, and without a mailbox proof (5.1) on an account without a factor
-- [ ] 5.5 Add the recovery challenge and recovery routes; return each active code key's ID and version; in one transaction that locks the tenant row first, revoke passkeys, the authenticator app, owner sessions and assistant grants, keep service credentials, set pending enrolment, create the recovery session and set the device cookie
+- [x] 5.5 Add the recovery challenge and recovery routes; return each active code key's ID and version; in one transaction that locks the tenant row first, revoke passkeys, the authenticator app, owner sessions and assistant grants, keep service credentials, set pending enrolment, create the recovery session and set the device cookie
 - [x] 5.6 Add `exomem_recovery_sessions` with its own cookie; serve only Home's recovery view, factor enrolment and sign-out; require a mailbox proof, and a code-key signature when a code key is active; end pending enrolment at the first new factor, clearing it before inserting an owner session whose methods name the factor
 - [ ] 5.7 Make the shared tenant predicate refuse a tenant pending enrolment, and show "Sign in on Home to finish recovery" on the consent page meanwhile; prove the token and service-credential lookups with a PostgreSQL test that runs them as `exomem_gateway` with the grant from 1.1
 - [x] 5.8 Gate an email change on an account without a factor behind a passed email check; the session's own sign-in never replaces it, and without it the address does not change
