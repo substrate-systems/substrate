@@ -42,7 +42,7 @@ The gateway roll is the rollback trigger, because it is the first moment any Eve
 
 ### D5. The legacy token-use record and the legacy path's end
 
-A connection that holds the legacy issuer exchanges and refreshes at its stored legacy token endpoint. Every connection must refresh within the idle window (`EXOMEM_OAUTH_REFRESH_IDLE_DAYS`, 1 to 90 days, 30 by default) and within its family ceiling, or sign in again. A spent refresh token still counts for the reuse interval (`EXOMEM_OAUTH_REFRESH_REUSE_SECONDS`, up to 30 days). So when the legacy token endpoint issues nothing for the larger of the two windows, no live connection still holds the legacy issuer.
+A connection that holds the legacy issuer exchanges and refreshes at its stored legacy token endpoint. Every connection must refresh within the idle window (`EXOMEM_OAUTH_REFRESH_IDLE_DAYS`, 1 to 90 days, 30 by default) and within its family ceiling, or sign in again. A spent refresh token still counts for the reuse interval (`EXOMEM_OAUTH_REFRESH_REUSE_SECONDS`, up to 30 days). So when the legacy token endpoint issues nothing for the largest idle window or reuse interval in effect for any still-live legacy token, plus one hour for the record's hourly throttle, no live connection still holds the legacy issuer.
 
 Only a successful token call is evidence. Revoke answers `200` to anyone (RFC 7009), and any visitor can drive authorize or register with a public client-metadata-document client, so those calls are not recorded.
 
