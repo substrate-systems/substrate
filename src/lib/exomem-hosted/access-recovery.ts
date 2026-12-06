@@ -2,19 +2,19 @@ import { EXOMEM_THEME_CHOICES, type ExomemThemeChoice } from "@/lib/exomem/theme
 import { z } from "zod";
 import { after, NextResponse } from "next/server";
 import { EXOMEM_EMAIL_SCHEMES, type ExomemEmailScheme } from "@/lib/email-templates/exomem-email";
-import { requestStart } from "./access";
+import { requestStart, type StartAddressBudget } from "./access";
 import { dispatchMagicLinkDelivery } from "./access-delivery";
 import { executeExomemSql } from "./db";
 import { buildOperationalEvent, emitOperationalEvent } from "./observability";
-import { EXOMEM_RATE_LIMITS, hashRateLimitKey, normalizedEmailRateLimitKey } from "./rate-limit";
+import { EXOMEM_RATE_LIMITS, hashRateLimitKey } from "./rate-limit";
 import {
   cookieValue,
   EXOMEM_ACCESS_RECOVERY_COOKIE,
   applyMagicLinkChallengeCookie,
-  magicLinkChallengeFromRequest,
   mintMagicLinkChallenge,
 } from "./sessions";
-import { clientAddressKey } from "./rate-limit";
+import { canonicalNetworkAddress, clientAddressKey } from "./rate-limit";
+import { signInDeviceCookieFromRequest } from "./sign-in-device";
 import {
   decryptSecret,
   encryptSecret,
@@ -38,7 +38,7 @@ const Receipt = z
     challengeDigest: z.string().regex(/^[a-f0-9]{64}$/),
   })
   .strict();
-// Recovery is a resend capability; its configured lifetime cannot exceed one day.
+// The receipt's configured lifetime cannot exceed one day.
 const MAX_RECOVERY_TTL_SECONDS = 24 * 60 * 60;
 export type AccessRecoveryReceipt = z.infer<typeof Receipt>;
 
@@ -62,7 +62,10 @@ export function readAccessRecoveryReceipt(
   }
 }
 
-/** The opaque receipt survives authentication expiry and authorizes only resend to the submitted address. */
+/**
+ * The opaque receipt names this browser for the start route's browser limit and holds the
+ * challenge of its newest email, which a limited request keeps. It authenticates nothing.
+ */
 export function mintAccessRecoveryReceipt(
   input: {
     email: string;
@@ -71,8 +74,6 @@ export function mintAccessRecoveryReceipt(
     themeChoice?: ExomemThemeChoice | null;
     challengeDigest: Buffer;
     prior: AccessRecoveryReceipt | null;
-    /** A resend passed no bot check, so it keeps the prior expiry: one check never buys resends forever. */
-    resend?: boolean;
   },
   now = new Date()
 ) {
@@ -91,10 +92,7 @@ export function mintAccessRecoveryReceipt(
     themeChoice: input.themeChoice,
     browserKey: input.prior?.browserKey ?? generateExternalToken(),
     challengeDigest: input.challengeDigest.toString("hex"),
-    expiresAt:
-      input.resend && input.prior
-        ? input.prior.expiresAt
-        : new Date(now.getTime() + ttl * 1000).toISOString(),
+    expiresAt: new Date(now.getTime() + ttl * 1000).toISOString(),
   };
   return {
     receipt,
@@ -118,26 +116,6 @@ function applyAccessRecoveryCookie(
     expires: new Date(material.receipt.expiresAt),
     maxAge: material.ttl,
   });
-}
-
-/** A link can name its failure only after its original browser receipt proves the binding. */
-export async function recoveryLinkState(
-  receipt: AccessRecoveryReceipt,
-  token: string
-): Promise<"expired" | "used" | null> {
-  const digest = tokenDigest(token);
-  if (!digest) return null;
-  const { rows } = await executeExomemSql`
-    SELECT CASE WHEN consumed_at IS NOT NULL THEN 'used'
-                WHEN expires_at <= now() OR revoked_at IS NOT NULL THEN 'expired'
-                ELSE NULL END AS state
-    FROM exomem_access_tokens
-    WHERE token_digest = ${digest}
-      AND browser_challenge_digest = ${Buffer.from(receipt.challengeDigest, "hex")}
-      AND purpose = 'magic_link'
-  `;
-  const state = rows[0]?.state;
-  return state === "expired" || state === "used" ? state : null;
 }
 
 /**
@@ -168,30 +146,28 @@ export async function accessStartRetryAfterSeconds(
 }
 
 /**
- * Seconds until the per-address bucket admits another request for this
- * address. Read only for a request that this bucket refused, so the wait shows
- * what the person was told, and never for a request that succeeded.
+ * Seconds until the per-address bucket that refused the request (the address's, or a known
+ * browser's own) admits another. Read only for a request that this bucket refused, so the wait
+ * shows what the person was told, and never for a request that succeeded.
  */
-async function addressStartRetryAfterSeconds(email: string): Promise<number> {
-  const rule = EXOMEM_RATE_LIMITS.startEmail;
+async function addressStartRetryAfterSeconds([rule, key]: StartAddressBudget): Promise<number> {
   const { rows } = await executeExomemSql`
     SELECT COALESCE(MAX(GREATEST(0, CEIL(EXTRACT(EPOCH FROM
       (window_started_at + ${rule.windowSeconds}::int * interval '1 second' - now()))))), 0)::int AS seconds
     FROM exomem_rate_limit_buckets
     WHERE scope = ${rule.scope}
-      AND key_digest = ${hashRateLimitKey(rule, normalizedEmailRateLimitKey(email))}
+      AND key_digest = ${hashRateLimitKey(rule, key)}
       AND admitted_count >= ${rule.limit}
   `;
   return Number(rows[0].seconds);
 }
 
 /**
- * Start and recovery share one public answer. Its status, body keys and time
- * floor are the same for every address; only a limit changes what it says,
- * and every limit is taken before any branch that reads account state:
- * the network, browser and per-address limits. A refused request says which
- * limit refused it (`limitedBy`) and the wait, and sent nothing. `resend` is the recovery route's resend, which passed no bot
- * check of its own.
+ * The start route's public answer. Its status, body keys and time floor are the
+ * same for every address; only a limit changes what it says, and every limit is
+ * taken before any branch that reads account state: the network, browser and
+ * per-address limits. A refused request says which limit refused it
+ * (`limitedBy`) and the wait, and sent nothing.
  */
 export async function uniformAccessStartResponse(
   request: Request,
@@ -201,11 +177,10 @@ export async function uniformAccessStartResponse(
     emailScheme: ExomemEmailScheme | null;
     themeChoice?: ExomemThemeChoice | null;
     requestId: string;
-    resend: boolean;
   }
 ) {
   const prior = readAccessRecoveryReceipt(request);
-  let challenge = mintMagicLinkChallenge();
+  const challenge = mintMagicLinkChallenge();
   let recovery = mintAccessRecoveryReceipt({
     email: input.email,
     timeZone: input.timeZone,
@@ -213,12 +188,12 @@ export async function uniformAccessStartResponse(
     themeChoice: input.themeChoice,
     challengeDigest: challenge.challengeDigest,
     prior,
-    resend: input.resend,
   });
-  const networkKey = clientAddressKey(request) ?? "unavailable";
-  // A limited request must not invalidate the newest link that is already in
-  // the browser's email: it keeps the earlier challenge and receipt.
-  const keepPriorLink = (earlier: AccessRecoveryReceipt) => {
+  const address = clientAddressKey(request);
+  const networkKey = address ? canonicalNetworkAddress(address) : "unavailable";
+  // A limited request must not invalidate the code that is already in the browser's email: it
+  // keeps the earlier receipt, and the response sets no challenge cookie (below).
+  const keepPriorReceipt = (earlier: AccessRecoveryReceipt) => {
     recovery = mintAccessRecoveryReceipt({
       email: earlier.email,
       timeZone: earlier.timeZone,
@@ -226,12 +201,7 @@ export async function uniformAccessStartResponse(
       themeChoice: earlier.themeChoice ?? null,
       challengeDigest: Buffer.from(earlier.challengeDigest, "hex"),
       prior: earlier,
-      resend: input.resend,
     });
-    const existing = magicLinkChallengeFromRequest(request);
-    const digest = existing ? tokenDigest(existing) : null;
-    if (existing && digest?.toString("hex") === earlier.challengeDigest)
-      challenge = { ...challenge, challengeToken: existing, challengeDigest: digest };
   };
   const requestedEmail = recovery.receipt.email;
   const started = await requestStart({
@@ -241,21 +211,25 @@ export async function uniformAccessStartResponse(
     themeChoice: recovery.receipt.themeChoice ?? null,
     browserChallengeDigest: challenge.challengeDigest,
     browserKey: recovery.receipt.browserKey,
+    deviceCookie: signInDeviceCookieFromRequest(request),
     networkKey,
     requestId: input.requestId,
   });
   if (started.deliveryId) scheduleMagicLinkDelivery(started.deliveryId, input.requestId);
   const limitedBy = started.limitedBy ?? null;
   // Only now is the refusing limit known; no email carries this request's challenge.
-  if (limitedBy && prior) keepPriorLink(prior);
+  if (limitedBy && prior) keepPriorReceipt(prior);
   const commonRetryAfterSeconds = await accessStartRetryAfterSeconds(
     recovery.receipt.browserKey,
     networkKey
   );
   // The browser and network waits come from the common buckets; the address bucket adds its own.
   const retryAfterSeconds =
-    limitedBy === "address"
-      ? Math.max(commonRetryAfterSeconds, await addressStartRetryAfterSeconds(requestedEmail))
+    limitedBy === "address" && started.addressBudget
+      ? Math.max(
+          commonRetryAfterSeconds,
+          await addressStartRetryAfterSeconds(started.addressBudget)
+        )
       : commonRetryAfterSeconds;
   const response = NextResponse.json(
     {
@@ -269,7 +243,10 @@ export async function uniformAccessStartResponse(
     },
     { status: 202, headers: { "cache-control": "no-store" } }
   );
-  applyMagicLinkChallengeCookie(response, challenge);
+  // The challenge cookie's path is the code route's, so this route never receives it: a limited
+  // request, which sent no email, leaves the browser's cookie, and the code it answers, alone.
+  // The body already names the limit, so the missing cookie tells nothing more.
+  if (!limitedBy) applyMagicLinkChallengeCookie(response, challenge);
   applyAccessRecoveryCookie(response, recovery);
   return response;
 }

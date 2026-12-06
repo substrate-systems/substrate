@@ -25,7 +25,7 @@ export default async function SignInPage() {
     try {
       if (await findExomemSessionByDigest(digest)) existingSessionDestination = "/exomem/home";
     } catch {
-      // A failed optional lookup must not prevent explicit email-link confirmation.
+      // A failed optional lookup still shows the form: the person can sign in again.
     }
   }
   return (

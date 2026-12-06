@@ -107,11 +107,6 @@ Elsewhere they SHALL keep the `/exomem/` form. Every app address that leaves a p
 - **WHEN** a client calls `/api/exomem/oauth/token` or `/.well-known/oauth-authorization-server/api/exomem/oauth` on either host
 - **THEN** the route answers there, with no rewrite or redirect
 
-#### Scenario: A sign-in link
-
-- **WHEN** `EVERMATTER_SITE_ORIGIN` is `https://evermatter.ai` and a sign-in email is sent
-- **THEN** its link is `https://evermatter.ai/sign-in#<token>` once the public base origin is `https://evermatter.ai`, and `https://substratesystems.io/exomem/sign-in#<token>` before
-
 ### Requirement: Connections survive the sign-in move
 
 A connection made before the web app's public base origin moves SHALL keep refreshing and

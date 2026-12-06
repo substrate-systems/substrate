@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import { Button, ButtonLink } from "@/components/exomem/Button";
 import { TextField } from "@/components/exomem/TextField";
 import { EXOMEM_SIGN_IN_EVENT_KEY } from "@/lib/exomem-hosted/hosted-browser";
@@ -19,8 +19,15 @@ import {
   waitInWords,
 } from "./copy";
 import { JourneyPage, type AppTile } from "./JourneyPage";
-import { openElsewhere, SentCard, StepActions, StepHeading, StepNotice } from "./parts";
-import { SignInCodeForm } from "./sign-in-code-form";
+import { CodeEmail, openElsewhere, SentLine, StepActions, StepHeading, StepNotice } from "./parts";
+import {
+  clearCodeStep,
+  parseStoredCodeStep,
+  saveCodeStep,
+  storedCodeStepSnapshot,
+  type StoredCodeStep,
+} from "./code-step-store";
+import { SignInCode, type SpentCode } from "./sign-in-code-form";
 import { ChallengeError, useTurnstile } from "./turnstile";
 import phone from "@/components/exomem/phone.module.css";
 import styles from "./journey.module.css";
@@ -104,23 +111,50 @@ function emailDomain(address: string): string {
   return address.slice(address.lastIndexOf("@") + 1).toLowerCase();
 }
 
-/** Start with your email, check your email, and the reviewer sign-in beside them. */
-export function StartFlow({
+const noStoreEvents = () => () => {};
+const isClient = () => true;
+const isServer = () => false;
+
+/**
+ * Start with your email, check your email, and the reviewer sign-in beside them. A tab that
+ * already asked for an email whose code can still work opens on the code step again
+ * (`code-step-store.ts`). The stored step is read after hydration, so the server and the first
+ * client render agree, and the steps mount again once with what the tab kept.
+ */
+export function StartFlow(props: StartFlowProps) {
+  // The decision is made once per mount, after hydration: the stored step changes as the steps
+  // save it, and its expiry depends on the clock, so a fresh read on a later render would remount
+  // the steps. A state initialiser alone would read storage in the first client render, which
+  // must match the server's.
+  const hydrated = useSyncExternalStore(noStoreEvents, isClient, isServer);
+  const formNonce = props.context.kind === "app" ? props.context.nonce : null;
+  const [decision, setDecision] = useState<{ restored: StoredCodeStep | null } | null>(null);
+  if (hydrated && decision === null) {
+    const step = parseStoredCodeStep(storedCodeStepSnapshot());
+    setDecision({ restored: step && step.formNonce === formNonce ? step : null });
+  }
+  const restored = decision?.restored ?? null;
+  return <StartSteps key={restored ? "restored" : "fresh"} {...props} restored={restored} />;
+}
+
+function StartSteps({
   context,
   reviewerEnabled,
   statusPageUrl,
   frame,
   notice,
   focusHeading = false,
-}: StartFlowProps) {
+  restored,
+}: StartFlowProps & { restored: StoredCodeStep | null }) {
   const [step, setStep] = useState<"form" | "sent" | "limited" | "reviewer" | "unreachable">(
-    "form"
+    restored ? "sent" : "form"
   );
   const [retryIn, setRetryIn] = useState(8);
   const [retryAttempt, setRetryAttempt] = useState(0);
-  const [focusStep, setFocusStep] = useState(focusHeading);
-  const [email, setEmail] = useState("");
-  const [sentEmail, setSentEmail] = useState("");
+  // A restored code step takes the focus as a fresh one does, so typing goes straight to the field.
+  const [focusStep, setFocusStep] = useState(focusHeading || restored !== null);
+  const [email, setEmail] = useState(restored?.email ?? "");
+  const [sentEmail, setSentEmail] = useState(restored?.email ?? "");
   const [discoveredProvider, setDiscoveredProvider] = useState<{
     domain: string;
     id: string | null;
@@ -133,10 +167,18 @@ export function StartFlow({
   const [sending, setSending] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const [shownNotice, setShownNotice] = useState(notice ?? null);
-  const [retryAt, setRetryAt] = useState(0);
+  const [retryAt, setRetryAt] = useState(restored?.retryAt ?? 0);
+  // When this window's latest email was asked for: the code it carries works for a fixed time from then.
+  const [sentAt, setSentAt] = useState<number | null>(restored?.sentAt ?? null);
+  const [spent, setSpent] = useState<SpentCode | null>(null);
+  // A minute after the send, the step adds the spam hint: the send whose minute has passed.
+  const [lateFor, setLateFor] = useState<number | null>(null);
+  const late = sentAt !== null && lateFor === sentAt;
   // The limit that refused the last request; read only on the limited step.
   const [limitedBy, setLimitedBy] = useState<StartLimit>("address");
-  const [now, setNow] = useState(0);
+  // The countdown's clock; the timer below moves it to the present within a second.
+  const [now, setNow] = useState(restored?.sentAt ?? 0);
+  const resendButton = useRef<HTMLButtonElement>(null);
   const {
     mount: challengeHost,
     token: challengeToken,
@@ -244,6 +286,7 @@ export function StartFlow({
           typeof body.destination === "string" &&
           isFollowableSignInDestination(body.destination)
         ) {
+          clearCodeStep();
           window.location.replace(body.destination);
           return;
         }
@@ -313,6 +356,18 @@ export function StartFlow({
     };
   }, [step, retryAttempt]);
   useEffect(() => {
+    if (sentAt === null) return;
+    const timer = window.setTimeout(
+      () => setLateFor(sentAt),
+      Math.max(0, sentAt + 60_000 - Date.now())
+    );
+    return () => window.clearTimeout(timer);
+  }, [sentAt]);
+  // Once no code can work here, the field locks and the focus moves to the way on: a new email.
+  useEffect(() => {
+    if (spent !== null) resendButton.current?.focus();
+  }, [spent]);
+  useEffect(() => {
     if ((step !== "sent" && step !== "limited") || waitLeft <= 0) return;
     const timer = window.setTimeout(() => setNow(Date.now()), Math.min(1000, waitLeft));
     return () => window.clearTimeout(timer);
@@ -342,6 +397,16 @@ export function StartFlow({
       const at = Date.now();
       setRetryAt(at + outcome.retryAfterSeconds * 1000);
       setNow(at);
+      if (!outcome.limitedBy) {
+        setSentAt(at);
+        saveCodeStep({
+          email: address,
+          sentAt: at,
+          retryAt: at + outcome.retryAfterSeconds * 1000,
+          formNonce: formNonce ?? null,
+          tries: 0,
+        });
+      }
       setShownNotice(null);
       setFocusStep(true);
       if (outcome.limitedBy) setLimitedBy(outcome.limitedBy);
@@ -366,6 +431,7 @@ export function StartFlow({
   }
 
   function changeAddress() {
+    clearCodeStep();
     requestVersion.current += 1;
     focusEmail.current = true;
     setSending(false);
@@ -445,7 +511,7 @@ export function StartFlow({
                   : limitedCopy.nowAllowed)}
             </StepNotice>
           </div>
-          <SignInCodeForm formNonce={formNonce} />
+          <SignInCode key={sentVersion} formNonce={formNonce} sentAt={null} />
           <StepActions
             primary={{
               label: resendLabel,
@@ -459,24 +525,24 @@ export function StartFlow({
         </>
       ) : step === "sent" ? (
         <>
-          <StepHeading title={sentCopy.title} lede={sentCopy.lede(sentEmail)} />
+          <StepHeading
+            title={context.kind === "app" ? sentCopy.titleForApp(context.app) : sentCopy.title}
+          />
+          <CodeEmail />
+          <SignInCode key={sentVersion} formNonce={formNonce} sentAt={sentAt} onSpent={setSpent} />
           <div className={styles.group}>
-            <SentCard
-              email={sentEmail}
-              app={context.kind === "app" ? context.app : undefined}
-              onChange={changeAddress}
-            />
+            <SentLine email={sentEmail} onChange={changeAddress} />
             {challenge}
           </div>
-          <SignInCodeForm formNonce={formNonce} />
+          <StepNotice visible={late && spent === null}>{sentCopy.spam}</StepNotice>
           <StepNotice alert visible={!!failure}>
             {failure ?? failureCopy.generic}
           </StepNotice>
           <div className={styles.actions}>
-            {inboxAction && (
+            {inboxAction && spent === null ? (
               <div className={styles.primary}>
                 {/* A web inbox opens in a new tab. The phone's mail app opens from this tab,
-                    which stays and still moves on by itself. */}
+                    which keeps the code step open behind it. */}
                 <ButtonLink
                   variant="primary"
                   size="page"
@@ -486,15 +552,22 @@ export function StartFlow({
                   {inboxAction.label}
                 </ButtonLink>
               </div>
-            )}
-            <div className={inboxAction ? undefined : styles.primary}>
+            ) : null}
+            {/* Once no code can work here, a new email is the step's main action. */}
+            <div className={inboxAction && spent === null ? undefined : styles.primary}>
+              {/* After the field locks, the button takes the focus, so it stays focusable while
+                  its countdown runs and does nothing until it ends. */}
               <Button
-                variant={inboxAction ? "ghost" : "primary"}
+                ref={resendButton}
+                variant={inboxAction && spent === null ? "ghost" : "primary"}
                 size="page"
-                disabled={waitLeft > 0}
+                disabled={spent === null && waitLeft > 0}
+                aria-disabled={spent !== null && waitLeft > 0 ? true : undefined}
                 countdown
                 working={sending}
-                onClick={() => void send()}
+                onClick={() => {
+                  if (waitLeft <= 0) void send();
+                }}
               >
                 {resendLabel}
               </Button>

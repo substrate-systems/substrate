@@ -22,7 +22,7 @@
 ## 4. Docs and delivery
 
 - [x] 4.1 Update the runbook's "Start admission" section
-- [ ] 4.2 Production check: the invited address gets the invitation-waiting email with a link that opens the invitation, an owner gets a sign-in link, both measured request-to-delivered
+- [ ] 4.2 Production check: the invited address gets the invitation-waiting email with a code that admits the invitation in the window that asked, and an owner gets a sign-in email whose code signs in that window; both measured request-to-delivered
 
 ## 5. Email delivery is observable
 
@@ -32,7 +32,7 @@
 - [x] 5.4 Add `GET /api/exomem/admin/email-delivery` with per-kind counts, queue and delivery latency, and honest unknowns
 - [x] 5.5 Fail the email health proof for a stalled or recently failed queued email; read the overdue time from `EXOMEM_HEALTH_EMAIL_OVERDUE_SECONDS`
 - [x] 5.6 Runbook: webhook registration, the delivery report, the health proof and the measured delivery times
-- [ ] 5.7 Production: set `BREVO_WEBHOOK_TOKEN`, register the webhook, then read the report and record request-to-delivered for the invited address and an owner
+- [ ] 5.7 Production: set `BREVO_WEBHOOK_TOKEN`, register the webhook, then read the report and record request-to-delivered for the invited address's code email and an owner's sign-in email
 
 ## 6. Malformed address
 

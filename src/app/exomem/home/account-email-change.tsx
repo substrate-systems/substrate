@@ -380,7 +380,7 @@ function EmailChangeDialog({
       ) : (
         <form className={styles.form} onSubmit={(event) => void submit(event)}>
           <p className={home.dialogText}>
-            This is where sign-in links and receipts go. It doesn’t change your notes or your
+            This is where sign-in codes and receipts go. It doesn’t change your notes or your
             connected apps.
           </p>
           <p className={styles.help}>

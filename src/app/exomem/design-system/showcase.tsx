@@ -4,6 +4,7 @@ import { useState, type ReactNode } from "react";
 import { AddressField } from "@/components/exomem/AddressField";
 import { Button } from "@/components/exomem/Button";
 import { Card } from "@/components/exomem/Card";
+import { CodeSlots } from "@/components/exomem/CodeSlots";
 import { FilterChip } from "@/components/exomem/FilterChip";
 import { FlowField, type FieldKind } from "@/components/exomem/FlowField";
 import { LiveLine } from "@/components/exomem/LiveLine";
@@ -113,6 +114,7 @@ function Group({ label, children }: { label: string; children: ReactNode }) {
 function Controls() {
   const [level, setLevel] = useState<Level>("balanced");
   const [grow, setGrow] = useState(true);
+  const [code, setCode] = useState("41");
   const [shown, setShown] = useState({
     supports: true,
     refines: true,
@@ -130,7 +132,7 @@ function Controls() {
           <Button variant="amber">Why is this true?</Button>
           <Button variant="ghost">← back</Button>
           <Button variant="primary" disabled>
-            Send another link in 0:42
+            Send again in 0:42
           </Button>
           <Button variant="primary" working>
             Connecting…
@@ -138,7 +140,7 @@ function Controls() {
         </div>
         <div className={styles.column}>
           <Button variant="primary" size="page">
-            Email me a link
+            Email me a code
           </Button>
         </div>
       </Group>
@@ -224,6 +226,23 @@ function Controls() {
             type="password"
             defaultValue="wrong-password"
             error="That didn’t work. Check the username and password."
+          />
+        </div>
+      </Group>
+      <Group label="CODE SLOTS · ONE FIELD, SIX SLOTS">
+        <div className={styles.column}>
+          <CodeSlots
+            label="Sign-in code"
+            value={code}
+            onChange={setCode}
+            onComplete={() => setCode("")}
+          />
+          <CodeSlots
+            label="Sign-in code, refused"
+            value=""
+            onChange={() => {}}
+            onComplete={() => {}}
+            state="refused"
           />
         </div>
       </Group>

@@ -1411,13 +1411,14 @@ describe("Exomem friend invitations PostgreSQL integration", { skip: !databaseUr
     assert.equal(await friendOffer(owner.tenantId), null);
   });
 
-  // The invitee lost the invitation email and asks to start: the request gives the
-  // invitation a new link. The reminder still queued for it must not die with the old one.
-  it("sends a friend invitation's queued reminder with the new link after the invitee asks to start again", async () => {
+  // The invitee lost the invitation email and asks to start: the request emails them a code and
+  // leaves the invitation's link alone, so every email that carries the link still opens it.
+  it("keeps a friend invitation's link and its queued reminder working after the invitee asks to start", async () => {
     const { POST } = await import("../../../app/api/exomem/access/inspect/route");
     const email = newAddress("lost-it");
     const { token: issuedToken } = await issueFriendInvitation({ email });
     await startSelfServeAtomic({
+      browserChallengeDigest: randomBytes(32),
       emailNormalized: email,
       timeZone: "Europe/Paris",
       mode: "waitlist",
@@ -1430,27 +1431,16 @@ describe("Exomem friend invitations PostgreSQL integration", { skip: !databaseUr
 
     const sent = (await drainedEmails()).filter((message) => message.to === email);
 
-    // The invitation email that was still queued is superseded; the waiting email and the reminder go out.
-    const waiting = sent.find(
-      (message) => message.subject === "Your Evermatter invitation is waiting"
-    );
+    const waiting = sent.find((message) => message.subject.endsWith("is your Evermatter code"));
     const reminder = sent.find((message) => message.subject.includes("invitation ends on"));
-    assert.equal(sent.length, 2);
     assert.ok(waiting && reminder);
-    const linkIn = (message: { text: string }) =>
-      /\/exomem\/invite#([A-Za-z0-9_-]+)/.exec(message.text)?.[1];
-    const link = linkIn(waiting);
-    assert.ok(link);
-    assert.equal(linkIn(reminder), link);
-    assert.notEqual(link, issuedToken);
-    const inspect = async (token: string) =>
-      (await POST(inspectRequest(token, { ip: "203.0.113.46" }))).status;
-    assert.equal(await inspect(link), 200);
-    assert.equal(await inspect(issuedToken), 404);
+    assert.doesNotMatch(waiting.text, /\/exomem\/invite#/);
+    assert.equal(/\/exomem\/invite#([A-Za-z0-9_-]+)/.exec(reminder.text)?.[1], issuedToken);
+    assert.equal((await POST(inspectRequest(issuedToken, { ip: "203.0.113.46" }))).status, 200);
   });
 
-  // A reminder under lease holds the link the invitee is about to get. If its send fails it is
-  // retried with the same payload, so a request that replaced the link meanwhile would cancel it.
+  // A reminder under lease holds the invitation's link. If its send fails it is retried with the
+  // same payload, so the link must outlive a start request that the invitee makes meanwhile.
   it("keeps a friend reminder's link working when its send fails while the invitee asks to start", async () => {
     const { POST } = await import("../../../app/api/exomem/access/inspect/route");
     const email = newAddress("retry");
@@ -1472,6 +1462,7 @@ describe("Exomem friend invitations PostgreSQL integration", { skip: !databaseUr
     while (!leased) await new Promise((resolve) => setTimeout(resolve, 5));
 
     const asked = await startSelfServeAtomic({
+      browserChallengeDigest: randomBytes(32),
       emailNormalized: email,
       timeZone: null,
       mode: "waitlist",
@@ -1487,7 +1478,7 @@ describe("Exomem friend invitations PostgreSQL integration", { skip: !databaseUr
       (message) => message.to === email && message.subject.includes("invitation ends on")
     );
 
-    assert.equal(asked.emailId, null);
+    assert.ok(asked.emailId, "the request emails its own code");
     assert.ok(reminder?.text.includes(`/exomem/invite#${token}`));
     assert.equal((await POST(inspectRequest(token, { ip: "203.0.113.47" }))).status, 200);
   });

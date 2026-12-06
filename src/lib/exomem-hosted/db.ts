@@ -420,6 +420,10 @@ export type CreateMagicAccessTokenInput = {
   emailNormalized: string;
   tokenDigest: Buffer;
   browserChallengeDigest: Buffer;
+  /** The SHA-256 of the start receipt's browser key, which outlives each challenge, or null. */
+  startBrowserDigest?: Buffer | null;
+  /** The SHA-256 of a known browser's device budget key (`sign-in-device.ts`), or null. */
+  signInDeviceDigest?: Buffer | null;
   expiresAt: Date;
   deliverySecretCiphertext: SecretEnvelope;
 };
@@ -452,16 +456,16 @@ export async function createMagicAccessToken(
         AND tenant.status IN ('provisioning', 'active', 'suspended')
         AND tenant.deleted_at IS NULL
     ), generation AS (
-      UPDATE exomem_tenants AS tenant
-      SET magic_link_generation = tenant.magic_link_generation + 1,
-          updated_at = now()
-      FROM owner
-      WHERE tenant.id = owner.tenant_id
-        AND tenant.owner_user_id = owner.user_id
-      RETURNING tenant.owner_user_id AS user_id,
-                tenant.id AS tenant_id,
-                tenant.magic_link_generation
+      -- The token takes the account's current generation; a new request no longer raises it, so
+      -- it no longer voids the codes of other browsers. An email change still raises it.
+      SELECT tenant.owner_user_id AS user_id, tenant.id AS tenant_id, tenant.magic_link_generation
+      FROM exomem_tenants AS tenant
+      JOIN owner ON owner.tenant_id = tenant.id AND owner.user_id = tenant.owner_user_id
     ), prior_tokens AS (
+      -- A new code replaces the earlier codes of the same browser only: the same browser key, or
+      -- the same known browser. Every try is compared with one code and the failure budgets bound the
+      -- tries, so voiding other browsers' codes would protect nothing and let a stranger's request
+      -- void the owner's code.
       UPDATE exomem_access_tokens AS prior
       SET revoked_at = COALESCE(prior.revoked_at, now()),
           delivery_state = 'failed',
@@ -472,6 +476,12 @@ export async function createMagicAccessToken(
         AND prior.purpose = 'magic_link'
         AND prior.consumed_at IS NULL
         AND prior.revoked_at IS NULL
+        -- An expired code needs nothing; without this the read grows with every unused code.
+        AND prior.expires_at > now()
+        AND (
+          prior.start_browser_digest = ${input.startBrowserDigest ?? null}::bytea
+          OR prior.sign_in_device_digest = ${input.signInDeviceDigest ?? null}::bytea
+        )
       RETURNING prior.id
     ), prior_outbox AS (
       UPDATE exomem_access_delivery_outbox AS outbox
@@ -486,12 +496,14 @@ export async function createMagicAccessToken(
       RETURNING outbox.id
     ), token AS (
       INSERT INTO exomem_access_tokens (
-        purpose, token_digest, browser_challenge_digest, magic_link_generation,
-        user_id, tenant_id, expires_at
+        purpose, token_digest, browser_challenge_digest, start_browser_digest,
+        sign_in_device_digest, magic_link_generation, user_id, tenant_id, expires_at
       )
       SELECT 'magic_link',
              ${input.tokenDigest},
              ${input.browserChallengeDigest},
+             ${input.startBrowserDigest ?? null}::bytea,
+             ${input.signInDeviceDigest ?? null}::bytea,
              generation.magic_link_generation,
              generation.user_id,
              generation.tenant_id,
@@ -804,12 +816,10 @@ export async function releaseMagicLinkDelivery(input: {
   return "lost";
 }
 
-export type RedeemedMagicAccess = RedeemedAccess & { browserChallengeMatched: boolean };
-
+/** A sign-in code's redeem: only the browser that holds the email's challenge can consume it. */
 export type RedeemMagicAccessTokenInput = {
   tokenDigest: Buffer;
-  browserChallengeDigest: Buffer | null;
-  expectedEmailNormalized?: string | null;
+  browserChallengeDigest: Buffer;
   sessionDigest: Buffer;
   csrfDigest: Buffer;
   sessionExpiresAt: Date;
@@ -820,8 +830,24 @@ export type RedeemMagicAccessTokenInput = {
   themeChoice?: ExomemThemeChoice | null;
 };
 
+/** The live account that an email address owns, or null. One indexed read. */
+export async function findOwnerTenantId(emailNormalized: string): Promise<string | null> {
+  const { rows } = await sql`
+    /* exomem:find-owner-tenant */
+    SELECT tenant.id::text AS tenant_id
+    FROM exomem_tenants AS tenant
+    JOIN exomem_users AS owner ON owner.id = tenant.owner_user_id
+    WHERE owner.email = ${emailNormalized}
+      AND owner.deleted_at IS NULL
+      AND tenant.deleted_at IS NULL
+      -- The same live states as createMagicAccessToken, which issues the codes.
+      AND tenant.status IN ('provisioning', 'active', 'suspended')
+  `;
+  return (rows[0] as { tenant_id: string } | undefined)?.tenant_id ?? null;
+}
+
 /**
- * The account behind the newest live sign-in link that this browser's challenge holds, or null.
+ * The account behind the newest live sign-in token that this browser's challenge holds, or null.
  * The code route reads that account's failure budget with it before it counts a try.
  */
 export async function findSignInCodeAccount(
@@ -849,7 +875,7 @@ export async function findSignInCodeAccount(
 }
 
 /**
- * Counts one code try against the newest live sign-in link of this browser's challenge and returns
+ * Counts one code try against the newest live sign-in token of this browser's challenge and returns
  * that link's token digest, or null when no live link has a try left. One statement, so concurrent
  * tries each take their own unit and the cap holds however many arrive together. The caller counts
  * before it compares.
@@ -889,9 +915,9 @@ export async function countSignInCodeAttempt(input: {
 }
 
 /**
- * The email address behind the newest live invitation or start link that this browser's challenge
- * holds, or null. The code route reads that email address's failure budget with it before it
- * counts a try. Only an invitation that a start request bound to a browser has a challenge.
+ * The email address behind the newest live code that this browser's challenge holds, or null. The code route reads that email address's failure budgets
+ * with it before it counts a try. A code works only once its email was sent, until its deadline,
+ * and while its invitation is live.
  */
 export async function findInviteCodeEmail(
   browserChallengeDigest: Buffer
@@ -899,13 +925,16 @@ export async function findInviteCodeEmail(
   const { rows } = await sql`
     /* exomem:find-invite-code-email */
     SELECT invite.email_normalized::text AS email_normalized
-    FROM exomem_invites AS invite
-    WHERE invite.browser_challenge_digest = ${browserChallengeDigest}
-      AND invite.delivery_state = 'sent'
+    FROM exomem_invite_code_browsers AS bound
+    JOIN exomem_invite_codes AS code ON code.id = bound.code_id
+    JOIN exomem_invites AS invite ON invite.id = code.invite_id
+    WHERE bound.browser_challenge_digest = ${browserChallengeDigest}
+      AND code.sent_at IS NOT NULL
+      AND code.expires_at > now()
       AND invite.consumed_at IS NULL
       AND invite.revoked_at IS NULL
       AND invite.expires_at > now()
-    ORDER BY invite.created_at DESC
+    ORDER BY bound.created_at DESC
     LIMIT 1
   `;
   const row = rows[0] as { email_normalized: string } | undefined;
@@ -913,52 +942,80 @@ export async function findInviteCodeEmail(
 }
 
 /**
- * Counts one code try against the newest live invitation of this browser's challenge and returns
- * its current link's token digest, or null when no live invitation has a try left. One statement,
- * so concurrent tries each take their own unit and the cap holds however many arrive together.
- * The caller counts before it compares. `selfServe` tells a start link from an operator's
- * invitation, which have their own code labels.
+ * Counts one try against the newest code of this browser's challenge and returns the code's own
+ * digest, which the code is derived from, and the invitation's token digest, which redeems the
+ * invitation; null when no live code has a try left. One statement, so concurrent tries each take
+ * their own unit and the cap holds however many arrive together. The caller counts before it
+ * compares. `selfServe` tells a start code from an operator invitation's, which have their own
+ * code labels.
  */
 export async function countInviteCodeAttempt(input: {
   browserChallengeDigest: Buffer;
   emailNormalized: string;
   maxAttempts: number;
-}): Promise<{ tokenDigest: Buffer; selfServe: boolean } | null> {
+}): Promise<{ codeDigest: Buffer; inviteDigest: Buffer; selfServe: boolean } | null> {
   const { rows } = await sql`
     /* exomem:count-invite-code-attempt */
-    UPDATE exomem_invites AS invite
-    SET code_attempts = COALESCE(invite.code_attempts, 0) + 1
-    WHERE invite.id = (
-        SELECT newest.id
-        FROM exomem_invites AS newest
+    UPDATE exomem_invite_codes AS code
+    SET code_attempts = code.code_attempts + 1
+    FROM exomem_invites AS invite
+    WHERE code.id = (
+        SELECT newest.code_id
+        FROM exomem_invite_code_browsers AS newest
         WHERE newest.browser_challenge_digest = ${input.browserChallengeDigest}
-          AND newest.email_normalized = ${input.emailNormalized}
-          AND newest.consumed_at IS NULL
-          AND newest.revoked_at IS NULL
         ORDER BY newest.created_at DESC
         LIMIT 1
       )
+      AND invite.id = code.invite_id
+      AND invite.email_normalized = ${input.emailNormalized}
       AND invite.consumed_at IS NULL
       AND invite.revoked_at IS NULL
       AND invite.expires_at > now()
-      AND invite.delivery_state = 'sent'
-      AND COALESCE(invite.code_attempts, 0) < ${input.maxAttempts}
-    RETURNING invite.token_digest, invite.self_serve
+      AND code.sent_at IS NOT NULL
+      AND code.expires_at > now()
+      AND code.code_attempts < ${input.maxAttempts}
+    RETURNING code.token_digest AS code_digest, invite.token_digest AS invite_digest, invite.self_serve
   `;
-  const row = rows[0] as { token_digest: Buffer; self_serve: boolean } | undefined;
-  return row ? { tokenDigest: Buffer.from(row.token_digest), selfServe: row.self_serve } : null;
+  const row = rows[0] as
+    | { code_digest: Buffer; invite_digest: Buffer; self_serve: boolean }
+    | undefined;
+  return row
+    ? {
+        codeDigest: Buffer.from(row.code_digest),
+        inviteDigest: Buffer.from(row.invite_digest),
+        selfServe: row.self_serve,
+      }
+    : null;
+}
+
+/** Deletes codes whose deadline passed a day ago; the delivery job runs it with its other prunes. */
+export async function pruneExpiredInviteCodes(limit = 1_000): Promise<number> {
+  const boundedLimit = Math.max(1, Math.min(Math.floor(limit), 10_000));
+  const { rows } = await sql`
+    /* exomem:prune-expired-invite-codes */
+    WITH stale AS (
+      SELECT id FROM exomem_invite_codes
+      WHERE expires_at <= now() - interval '1 day'
+      ORDER BY expires_at
+      LIMIT ${boundedLimit}
+    )
+    DELETE FROM exomem_invite_codes AS code
+    USING stale
+    WHERE code.id = stale.id
+    RETURNING code.id
+  `;
+  return rows.length;
 }
 
 export async function redeemMagicAccessTokenAtomic(
   input: RedeemMagicAccessTokenInput
-): Promise<RedeemedMagicAccess | null> {
+): Promise<RedeemedAccess | null> {
   return withExomemTransaction(async (tx) => {
     await tx`SELECT pg_advisory_xact_lock_shared(hashtext('exomem-hosted-alpha-cohort'))`;
     const { rows } = await tx`
     /* exomem:redeem-magic-access-token */
     WITH locked_token AS (
-      SELECT token.id, token.user_id, token.tenant_id,
-             COALESCE(token.browser_challenge_digest = ${input.browserChallengeDigest}, false) AS browser_challenge_matched
+      SELECT token.id, token.user_id, token.tenant_id
       FROM exomem_access_tokens AS token
       JOIN exomem_users ON exomem_users.id = token.user_id AND exomem_users.deleted_at IS NULL
       JOIN exomem_tenants AS tenant
@@ -968,10 +1025,7 @@ export async function redeemMagicAccessTokenAtomic(
        AND tenant.deleted_at IS NULL
        AND token.magic_link_generation = tenant.magic_link_generation
       WHERE token.token_digest = ${input.tokenDigest}
-        AND CASE WHEN ${input.expectedEmailNormalized ?? null}::text IS NOT NULL
-          THEN exomem_users.email = ${input.expectedEmailNormalized ?? null}
-          ELSE token.browser_challenge_digest = ${input.browserChallengeDigest}
-        END
+        AND token.browser_challenge_digest = ${input.browserChallengeDigest}
         AND token.purpose = 'magic_link'
         AND token.delivery_state = 'sent'
         AND token.consumed_at IS NULL
@@ -998,8 +1052,7 @@ export async function redeemMagicAccessTokenAtomic(
       WHERE token.id = locked_token.id
       RETURNING product_session.user_id,
                 product_session.tenant_id,
-                product_session.id AS session_id,
-                locked_token.browser_challenge_matched
+                product_session.id AS session_id
     ),
     browser_recorded AS (
       UPDATE exomem_tenants AS tenant
@@ -1010,14 +1063,13 @@ export async function redeemMagicAccessTokenAtomic(
           OR ${input.emailScheme ?? null}::text IS NOT NULL)
       RETURNING tenant.id
     )
-    SELECT user_id, tenant_id, session_id, browser_challenge_matched FROM consumed
+    SELECT user_id, tenant_id, session_id FROM consumed
   `;
     const row = rows[0] as
       | {
           user_id: string;
           tenant_id: string;
           session_id: string;
-          browser_challenge_matched: boolean;
         }
       | undefined;
     if (!row) return null;
@@ -1031,7 +1083,6 @@ export async function redeemMagicAccessTokenAtomic(
       userId: row.user_id,
       tenantId: row.tenant_id,
       sessionId: row.session_id,
-      browserChallengeMatched: row.browser_challenge_matched,
     };
   });
 }
@@ -1578,6 +1629,39 @@ export async function rateLimitHasRoom(input: {
     ) AS has_room
   `;
   return Boolean((rows[0] as { has_room?: boolean } | undefined)?.has_room);
+}
+
+/**
+ * Gives back one unit that `takeRateLimit` took, for a limit that counts only failures: the unit
+ * is taken before the attempt, so parallel attempts cannot pass the limit, and given back when the
+ * attempt succeeds or was never made. A bucket at one unit is deleted, as its count is never 0. A
+ * window that ended between the take and the give-back loses a unit of the new window instead,
+ * which only ever gives one more attempt in that window.
+ *
+ * Two statements, not one: a single statement reads one snapshot, so two concurrent give-backs on
+ * a bucket at 2 would lower it to 1 and then miss the row they expect at 1. Each statement here
+ * rereads the row. A take between them can make both miss, so the pair is retried; a give-back
+ * still lost after that keeps the unit, which costs the owner one try and never helps a guesser.
+ */
+export async function giveBackRateLimit(input: {
+  scope: string;
+  keyDigest: string;
+}): Promise<void> {
+  for (let round = 0; round < 3; round += 1) {
+    const lowered = await sql`
+      /* exomem:rate-limit-give-back */
+      UPDATE exomem_rate_limit_buckets
+      SET admitted_count = admitted_count - 1, updated_at = now()
+      WHERE scope = ${input.scope} AND key_digest = ${input.keyDigest} AND admitted_count > 1
+    `;
+    if ((lowered.rowCount ?? 0) > 0) return;
+    const removed = await sql`
+      /* exomem:rate-limit-give-back-last */
+      DELETE FROM exomem_rate_limit_buckets
+      WHERE scope = ${input.scope} AND key_digest = ${input.keyDigest} AND admitted_count = 1
+    `;
+    if ((removed.rowCount ?? 0) > 0) return;
+  }
 }
 
 // Seconds until a bucket's window ends and it admits again, at least 1 and at most the window. A

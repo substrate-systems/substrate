@@ -28,6 +28,10 @@ import {
   validatePublicAccessRequest,
 } from "@/lib/exomem-hosted/sessions";
 import { clientAddressKey } from "@/lib/exomem-hosted/rate-limit";
+import {
+  applySignInDeviceCookie,
+  signInDeviceCookieFromRequest,
+} from "@/lib/exomem-hosted/sign-in-device";
 import { normalizeTimeZone } from "@/lib/exomem-hosted/time-zone";
 
 export const runtime = "nodejs";
@@ -97,10 +101,12 @@ async function answer(request: NextRequest, requestId: string): Promise<NextResp
     const emailScheme = exomemEmailScheme(body.emailScheme);
     const themeChoice = exomemThemeChoice(body.themeChoice);
     const formNonce = body.formNonce as string | undefined;
+    const address = clientAddressKey(request) ?? "unavailable";
     const outcome = await redeemSignInCode({
       code,
       browserChallenge,
-      network: clientNetworkKey(clientAddressKey(request) ?? "unavailable"),
+      network: clientNetworkKey(address),
+      deviceCookie: signInDeviceCookieFromRequest(request),
       timeZone,
       emailScheme,
       themeChoice,
@@ -144,6 +150,8 @@ async function answer(request: NextRequest, requestId: string): Promise<NextResp
     await applySessionCookies(response, session, request);
     // The challenge belongs to a link that is now used. A refusal keeps it, so the person can try again.
     clearMagicLinkChallengeCookie(response);
+    // This browser is now known to the account: its later wrong codes spend only its own budget.
+    applySignInDeviceCookie(response, tenantId);
     if (connected) clearOAuthContinuationCookie(response);
     emitAccessEvent({
       event: "access.sign_in_code.redeemed",

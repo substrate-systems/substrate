@@ -993,19 +993,19 @@ the person to check it. That answer depends on the address's shape only, so it
 reveals nothing about any account. Every request that passes the rate limits
 ends with one outcome email: it queues one, unless a waiting or invited address
 repeats a request in the same fixed 15-minute window, when the email queued
-earlier in that window stands. An owner gets a sign-in link. An address
+earlier in that window stands. An owner gets a sign-in code. An address
 with an open operator invitation and no account gets an invitation-waiting
-email. It carries a fresh link to that invitation and the date it expires, and
-the address does not join the waitlist. The fresh link replaces every earlier
-link for the invitation, so a person who lost the invitation email can start.
-The invitation keeps its expiry, kind and place in capacity. The system
-replaces the link at most once in each fixed 15-minute window, so a repeat
-request, or a stranger who submits the address, cannot invalidate the link in
-that window's email. While an email that carries the invitation's current link
-is being sent, a request replaces nothing and queues nothing. An invitation
-email that was queued with an earlier link is cancelled, not sent. If an
-invitee reports that their link no longer opens the invitation, tell them to ask
-to start again with that address and use the newest email. Anybody else follows `EXOMEM_SELF_SERVE_ADMISSION`:
+email. It carries a code of its own for that browser and the date the
+invitation expires, and the address does not join the waitlist. The request
+never replaces the invitation's own link, so the operator's invitation email
+keeps working whoever submits the address. Every code works only in the browser
+window that asked for it, until the time the email prints, 15 minutes after the
+request. A code email still queued at that time is cancelled, not sent. The
+invitation keeps its expiry, kind and place in capacity. A repeat request inside
+the same fixed 15-minute window queues nothing new, and the code of that window's
+email moves to the browser of the repeat request. If an invitee reports that
+their invitation link no longer opens the invitation, check that the invitation
+is live with `GET /api/exomem/admin/invites`. Anybody else follows `EXOMEM_SELF_SERVE_ADMISSION`:
 
 - `waitlist`: a waitlist place. This is the default, including an unset or
   unrecognized value. The retired `closed` value also reads as `waitlist`.
@@ -1100,14 +1100,102 @@ token, so the sign-in form of an older web app stops working.
    `turnstile-site-key` bindings in `contracts/bws-exomem-production-v1.json`
    select that widget's values.
 4. Deploy with `EXOMEM_SELF_SERVE_ADMISSION=waitlist`; new addresses receive a waitlist place.
-5. Request a sign-in link for an owner account from the start form. The
+5. Request a sign-in code for an owner account from the start form. The
    owner receives one sign-in email.
 6. Verify that an invited subscriber reaches production Home with working memory and the correct offer; keep admission on `waitlist`.
 7. Before opening, publish the subscription Terms and announce the admission change; users can read the purchase conditions.
 8. Set `EXOMEM_SELF_SERVE_ADMISSION=open` and redeploy; Cloud admits people when capacity and queue order permit.
 
 To pause admission, set `EXOMEM_SELF_SERVE_ADMISSION=waitlist` and redeploy.
-Existing owners can still request sign-in links. Waiting people keep their places.
+Existing owners can still request sign-in codes. Waiting people keep their places.
+
+### Unlock sign-in codes
+
+Wrong sign-in codes and start requests spend budgets, and while one is spent
+the code route refuses every code it covers, the right one too, or the start
+route sends no new code. Codes are the only way to sign in, so a spent budget
+blocks new sign-ins; browsers already signed in and connected apps keep
+working. The budgets are in `rate-limit.ts`:
+
+- per browser that signed in to the account before (its device cookie,
+  `sign-in-device.ts`): 20 wrong codes a day and 5 start requests an hour.
+  Such a browser spends only these, and its code is never replaced from
+  another browser, so a stranger on another network cannot lock it out. Once
+  its wrong-code budget is spent, it counts as an unknown browser;
+- per account, or per new person's email address, for every unknown browser:
+  20 wrong codes a day, and 5 start requests an hour for the address;
+- per network address: 50 wrong codes an hour from unknown browsers, and 20
+  start requests an hour.
+
+So wrong codes are bounded at 20 a day per account plus 20 per browser that
+signed in to it. A stranger who knows an address can spend the account's 20
+each day and the address's start budget each hour. That holds out every
+browser without a valid device cookie for the account: one that never signed
+in, such as a new phone or a newly added assistant's sign-in window, one that
+signed out or signed in to another account since, and one last signed in more
+than 400 days ago. Each of the stranger's requests emails the owner a code the
+owner did not ask for. Nothing automatic can tell the owner from the stranger, so the
+person asks for the unlock. After codes from two of their emails were refused,
+the code step links them to support.
+
+An unlock gives anyone guessing at the account 20 more tries, so it acts only
+on a reply to the operator's own message to the address. A message that only
+shows the address as its sender proves nothing: the sender can be forged. When
+a person reports that every code they type is refused:
+
+1. Send a new message to the account's email address that asks the person to confirm the request.
+2. Wait for a reply to that message. Do nothing on any other message, whatever address it shows.
+3. Ask for their network address if they know it.
+4. Send the unlock. Leave out `networkAddress` when it is unknown.
+   ```bash
+   curl -sS -X POST "$EXOMEM_PUBLIC_BASE_URL/api/exomem/admin/sign-in-unlock" \
+     -H "Authorization: Bearer $EXOMEM_ADMIN_TOKEN" -H "Content-Type: application/json" \
+     -d '{"email":"person@example.com","networkAddress":"203.0.113.7"}'
+   ```
+5. Tell the person to ask for a new code and type it in the window that asked. Say nothing about whether the address has an account.
+
+The response is `{"success":true,"spent":[...],"account":<true|false>,...}`.
+The unlock clears every budget that can hold that person's sign-in shut: the
+account's and the email address's wrong-code budgets, the address's start
+budget and, when given, the network address's wrong-code and start budgets. A
+browser that spent its own wrong-code budget counts as unknown, so the cleared
+account budget reaches it too. `spent` names the budgets that had reached their
+limit in their current window, the ones that were refusing. An empty `spent`
+means none was refusing, so the refusal has another cause: a code typed in
+another browser, an older email, or a code past the time its email prints.
+`account` says whether the address owns an account; it is for the operator
+only, and the reply to the person never repeats it. The unlock signs nobody in
+and changes no code or session.
+
+The unlock does not restore access. It deletes the budgets' rows, and a
+determined automated stranger, who solves the bot check, drops the receipt
+cookie and rotates full IPv6 addresses, can spend them again right after it.
+Against such a stranger, a browser without a valid device cookie may never get
+a working code, and no operator action guarantees one. The person's way in is
+a browser that still holds a valid device cookie for the account. Link
+sign-in shared the address's start budget, but holding new browsers out is now
+cheaper, because a link bypassed the account's failure budget.
+
+#### Before you deploy migration 0111
+
+Migration 0111 adds two columns to `exomem_access_tokens` and builds one partial
+index on the table (account and expiry, unused and unrevoked rows only), inside
+the migration's transaction. The build reads every row. Writes to the table,
+which every sign-in request makes, wait while the index builds. Before you deploy the
+release that contains it:
+
+1. Run this read-only query against the production database:
+   ```sql
+   SELECT reltuples::bigint AS estimated_rows
+   FROM pg_class
+   WHERE relname = 'exomem_access_tokens';
+   ```
+2. If the table holds fewer than one million rows, deploy as usual.
+3. Otherwise, deploy in the quietest hour, and expect sign-in requests to wait
+   for the index build, which grows with the row count.
+
+If the table lock is not free within five seconds, the migration fails and
+rolls back, and you can deploy again.
 
 ### Historical invitation cutover
 
@@ -1384,7 +1472,7 @@ acceptance to `delivered`; it is absent while that is unknown. On failure,
 
 - `CANARY_NOT_CONFIGURED`: the address is unset or not an email address.
 - `CANARY_ADDRESS_HAS_ACCOUNT`: the address owns an account, and the start
-  queued a real sign-in link. Change the address.
+  queued a real sign-in email. Change the address.
 - `CANARY_ADDRESS_HAS_INVITATION`: the address holds an open operator
   invitation. Revoke it or change the address.
 - `CANARY_NOT_QUEUED`: a rate limit refused the start, so it queued nothing.
@@ -1398,7 +1486,7 @@ acceptance to `delivered`; it is absent while that is unknown. On failure,
 - `INTERNAL_ERROR`: another failure.
 
 The canary address must have no Exomem account, because an address that has one
-gets a real sign-in link every 30 minutes. It must also be an address that the
+gets a real sign-in email every 30 minutes. It must also be an address that the
 mail host accepts and drops: an unlisted address on our own domain, such as a
 catch-all rule that discards. An address that bounces never reports `delivered`
 and fails the proof. The canary takes a waitlist place for that one address and
@@ -1419,8 +1507,8 @@ email is ready but unsent more than `EXOMEM_HEALTH_EMAIL_OVERDUE_SECONDS`
 (default 300) after its due time, or when an email failed in the last hour for
 a reason other than the provider refusing it. A cancelled email never fails the
 proof, and neither does a refusal, which is a bad request and not an outage.
-A sign-in link that was replaced by a newer one, or that could no longer be
-used, does not fail the proof either; any other sign-in link failure does.
+A sign-in email whose code was replaced by a newer one, or could no longer be
+used, does not fail the proof either; any other sign-in email failure does.
 The monthly What's new digest waits behind all other mail for hours by design,
 and past its month it expires unsent. So a digest fails the proof only after it
 has been ready for 24 hours, an expired digest never does, and any other digest

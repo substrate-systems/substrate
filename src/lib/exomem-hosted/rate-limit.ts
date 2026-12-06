@@ -1,5 +1,11 @@
 import { createHmac } from "node:crypto";
-import { rateLimitHasRoom, rateLimitResetSeconds, takeRateLimit as takeRateLimitQuery } from "./db";
+import { isIP } from "node:net";
+import {
+  giveBackRateLimit,
+  rateLimitHasRoom,
+  rateLimitResetSeconds,
+  takeRateLimit as takeRateLimitQuery,
+} from "./db";
 import { controlPlaneKeyFromEnv } from "./security";
 
 export type ExomemRateLimitRule = {
@@ -29,11 +35,20 @@ export const EXOMEM_RATE_LIMITS = {
     limit: 60,
     windowSeconds: 60,
   },
-  // "Start with your email" (sign-in links, start links and waitlist places
+  // "Start with your email" (sign-in codes, start codes and waitlist places
   // alike). Both are taken before the request learns anything about the
   // address, so a limited request looks the same whoever it names.
   startEmail: {
     scope: "exomem:start:email",
+    limit: 5,
+    windowSeconds: 60 * 60,
+  },
+  // The same limit for a browser with a valid device cookie for the address's account
+  // (`sign-in-device.ts`), in place of `startEmail`, so a stranger who spends the
+  // address's budget cannot stop that browser from getting a code. Only a browser
+  // that already signed in to the account can draw it, so it tells nobody more.
+  startDevice: {
+    scope: "exomem:start:device",
     limit: 5,
     windowSeconds: 60 * 60,
   },
@@ -196,33 +211,46 @@ export const EXOMEM_RATE_LIMITS = {
     limit: 300,
     windowSeconds: 60,
   },
-  // Wrong sign-in codes, counted per account across every emailed link. A failure takes one unit
-  // (read before the try, taken after a miss), so a right code never fills it. The link itself
-  // is never limited by it. Twenty a day leaves a person room for typos and a guesser about
-  // twenty tries in a million per day.
+  // Wrong sign-in codes from a browser with a valid device cookie for the account (`sign-in-device.ts`),
+  // per browser. Such a browser spends only this budget, never the account's or the network
+  // address's, so a stranger's wrong codes cannot lock it out. Only someone at that browser can
+  // spend it. Once it is spent, the browser's tries count as an unknown browser's, so the
+  // operator's unlock, which clears the account's budget, lets that browser sign in again.
+  // Twenty a day leaves a person room for typos. A row outlives its tries only for a browser
+  // that missed.
+  signInCodeFailureDevice: {
+    scope: "exomem:sign-in-code-failure:device",
+    limit: 20,
+    windowSeconds: 24 * 60 * 60,
+  },
+  // Wrong sign-in codes for one account from every browser that is not known to it, across every
+  // sign-in email: the bound on guessing. Each try takes one unit in one conditional statement
+  // before its code is compared, and a right code gives it back, so parallel tries across every
+  // live code never pass it and a right code never fills it. Twenty a day is 7,300 tries a year
+  // against codes of a million values: about 0.7 % a year for a stranger who spends it every
+  // day. A stranger who spends it locks out only browsers without a valid device cookie for it;
+  // the operator clears it with the sign-in unlock (runbook, "Unlock sign-in codes").
   signInCodeFailureAccount: {
     scope: "exomem:sign-in-code-failure:account",
     limit: 20,
     windowSeconds: 24 * 60 * 60,
   },
-  // Wrong codes from a new person's start or invitation email, counted per email address across
-  // every emailed link, because that person has no account yet to count them on. Read before the
-  // try and taken after a miss, as for the account above, so a right code never fills it. Twenty a
-  // day leaves room for typos and a guesser about twenty tries in a million per day. At 10,000
-  // tenants arriving once each, a row exists only for an email address that missed, so at most
-  // 10,000 rows a day, each purged with the other buckets after the longest window.
+  // The same bound for a new person's start or invitation code, per email address, because that
+  // person has no account yet and so no known browser. At 10,000 tenants arriving once each, a
+  // row exists only for an email address that missed, so at most 10,000 rows a day, each purged
+  // with the other buckets after the longest window.
   signInCodeFailureEmail: {
     scope: "exomem:sign-in-code-failure:email",
     limit: 20,
     windowSeconds: 24 * 60 * 60,
   },
-  // Wrong codes from one network address, for an owner's and a new person's code alike, so a
-  // guesser cannot spread tries over many email addresses (twenty each) from one place. Read
-  // before the try and taken after a miss, so a right code takes nothing and a shared egress that
-  // signs people in draws no row. Fifty an hour lets about ten people behind one office network address
-  // each miss five times; a guesser behind one network address gets 1,200 tries a day, 0.12 % of one
-  // link's million codes, spread over every link it can reach. A row exists only for a network
-  // network address that missed, so 10,000 tenants arriving once each cost at most 10,000 rows.
+  // Wrong codes from one network address (IPv6 by its /64) from unknown browsers, for an owner's
+  // and a new person's code alike, so a guesser cannot spread tries over many email addresses
+  // from one place. Taken before the try and given back on a right code, so a right code costs
+  // nothing; a shared egress that signs people in holds a row only while their tries are in
+  // flight. Fifty an hour lets about ten people behind one office network address each miss five
+  // times. A row outlives its tries only for a network address that missed, so 10,000 tenants
+  // arriving once each cost at most 10,000 rows.
   signInCodeFailureNetwork: {
     scope: "exomem:sign-in-code-failure:network",
     limit: 50,
@@ -281,6 +309,15 @@ export async function takeExomemRateLimit(
   });
 }
 
+// For a limit that counts only failures, when parallel attempts must not pass it: take a unit
+// before the attempt, and give it back when the attempt succeeds or is never made.
+export async function giveBackExomemRateLimit(
+  rule: ExomemRateLimitRule,
+  value: string
+): Promise<void> {
+  await giveBackRateLimit({ scope: rule.scope, keyDigest: hashRateLimitKey(rule, value) });
+}
+
 // For a limit that counts only failures: read this before the attempt, and
 // take the rule only when the attempt fails.
 export async function exomemRateLimitHasRoom(
@@ -311,6 +348,16 @@ export function clientAddressKey(request: Request): string | null {
   const forwarded = request.headers.get("x-forwarded-for");
   const first = forwarded?.split(",")[0]?.trim();
   return first || null;
+}
+
+/**
+ * One text form for a network address, so two spellings of one address share a budget: an IPv6
+ * address in its compressed lower-case form (the WHATWG URL serializer's), anything else as
+ * given. The start route keys `startIp` by it, and the operator's unlock clears that key.
+ */
+export function canonicalNetworkAddress(address: string): string {
+  if (isIP(address) !== 6) return address;
+  return new URL(`http://[${address}]/`).hostname.slice(1, -1);
 }
 
 export function normalizedEmailRateLimitKey(value: string): string {

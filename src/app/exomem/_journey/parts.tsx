@@ -2,6 +2,8 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "@/components/exomem/Button";
+import { Mark } from "@/components/exomem/Mark";
+import { EXOMEM_SENDER } from "@/lib/exomem-hosted/mail-sender";
 import { Notice } from "@/components/exomem/Notice";
 import { FadeIn, Swap } from "@/components/exomem/Transitions";
 import { SegmentedSwitch } from "@/components/exomem/SegmentedSwitch";
@@ -331,35 +333,37 @@ export function WorkingBar({ label }: { label: string }) {
   );
 }
 
-export function SentCard({
-  email,
-  app,
-  onChange,
-}: {
-  email: string;
-  app?: string;
-  onChange: () => void;
-}) {
-  const notes = [sentCopy.spam, app ? sentCopy.openHereForApp(app) : sentCopy.openHere];
+/**
+ * The email to look for, drawn as an inbox lists its sender: the Evermatter mark, the sender's
+ * name and address. No subject, as it differs by outcome. Screen readers hear it as "Email from"
+ * the sender; the code field carries the step.
+ */
+export function CodeEmail() {
+  // The sender as an inbox lists it, from the sender the mail goes out as. The subject differs by
+  // outcome (a code, or a waitlist place), so the drawing shows only what every email shares.
   return (
-    <div className={`${styles.panel} ${styles.sent}`}>
-      <div className={styles.sentTo}>
-        <span className={styles.sentLabel}>{sentCopy.sentTo}</span>
-        <span className={styles.sentWhere}>
-          <span className={styles.sentAddress}>{email}</span>
-          <button type="button" className={styles.sentChange} onClick={onChange}>
-            Change
-          </button>
-        </span>
-      </div>
-      <div className={styles.sentNote}>
-        {notes.map((note) => (
-          <span key={note} className={styles.sentNoteLine}>
-            <span aria-hidden="true">–</span>
-            <span>{note}</span>
-          </span>
-        ))}
-      </div>
+    <div className={`${styles.panel} ${styles.mailRow}`}>
+      <span className={styles.mailMark} aria-hidden="true">
+        <Mark size={18} />
+      </span>
+      <span className={styles.mailText}>
+        <span className={styles.srOnly}>{sentCopy.from} </span>
+        <span className={styles.mailSender}>{EXOMEM_SENDER.senderName}</span>
+        <span className={styles.mailAddress}>{EXOMEM_SENDER.senderEmail}</span>
+      </span>
+    </div>
+  );
+}
+
+/** Where the email went, with Change beside it. */
+export function SentLine({ email, onChange }: { email: string; onChange: () => void }) {
+  return (
+    <div className={styles.sentLine}>
+      <span className={styles.sentLabel}>{sentCopy.sentTo}</span>
+      <span className={styles.sentAddress}>{email}</span>
+      <button type="button" className={styles.sentChange} onClick={onChange}>
+        {sentCopy.change}
+      </button>
     </div>
   );
 }

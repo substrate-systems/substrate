@@ -1,38 +1,100 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
-import { Button } from "@/components/exomem/Button";
-import { TextField } from "@/components/exomem/TextField";
-import { normalizeSignInCode } from "@/lib/exomem/access-limits";
+import { useEffect, useId, useState } from "react";
+import { CodeSlots } from "@/components/exomem/CodeSlots";
+import { EXOMEM_SIGN_IN_EVENT_KEY } from "@/lib/exomem-hosted/hosted-browser";
+import { OWNER_SIGN_IN_TTL_MS, SIGN_IN_CODE_MAX_ATTEMPTS } from "@/lib/exomem/access-limits";
 import { isFollowableSignInDestination } from "@/lib/exomem/oauth-redirect";
 import { currentExomemTheme, currentExomemThemeChoice } from "@/lib/exomem/theme";
+import {
+  clearCodeStep,
+  clearRefusedSends,
+  recordRefusedSend,
+  saveCodeTries,
+  storedCodeTries,
+  storedRefusedSends,
+} from "./code-step-store";
 import { codeCopy, failureCopy } from "./copy";
 import styles from "./journey.module.css";
+import { StepLink } from "./parts";
+
+/** Why no code can work in this window any more. */
+export type SpentCode = "expired" | "tries";
+
+type Phase =
+  | { kind: "idle" }
+  | { kind: "checking" }
+  | { kind: "refused"; message: string }
+  | { kind: "spent"; why: SpentCode };
 
 /**
- * Signs this window in with the code from the sign-in email: an app's own browser window cannot
- * open the emailed link, so the code is how that window finishes. POST
- * /api/exomem/access/magic-link/code answers one refusal for every cause, and the page shows its
- * words. The form nonce, when the page has one, ties the destination to this window's own app request.
- * The code of a new person's start or invitation email works the same way.
+ * The code from the email, typed in the window that asked for it. The code is the only way in:
+ * POST /api/exomem/access/magic-link/code signs this window in, and the form nonce, when the page
+ * has one, ties the destination to this window's own app request. The code of a new person's start
+ * or invitation email works the same way.
+ *
+ * The server answers one refusal for every cause, so it never says whether an account exists. The
+ * page knows two causes on its own, from facts it already holds: the browser proof the request set
+ * lasts `OWNER_SIGN_IN_TTL_MS` from the send, so after that no code can work here; and the server
+ * compares at most `SIGN_IN_CODE_MAX_ATTEMPTS` tries of one email's code.
+ *
+ * A spent failure budget refuses every code, even a right one, and the server never says so. Once
+ * codes from two of this tab's emails were refused, the step names support, who can lift it. Every
+ * address gets the line under the same condition, so it says nothing about the account.
  */
-export function SignInCodeForm({ formNonce }: { formNonce?: string }) {
+export function SignInCode({
+  formNonce,
+  sentAt,
+  onSpent,
+}: {
+  formNonce?: string;
+  /** When this window's request was sent (ms), or null when the page does not know it. */
+  sentAt: number | null;
+  /** Tells the step that the person needs a new email to go on. */
+  onSpent?: (why: SpentCode | null) => void;
+}) {
   const [code, setCode] = useState("");
-  const [checking, setChecking] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  // A reload keeps the refused tries of this email (`code-step-store.ts`); the step mounts only
+  // in the browser, after a send or a restored step, so the stored count is readable here.
+  const [tries, setTries] = useState(() => storedCodeTries(sentAt));
+  const [phase, setPhase] = useState<Phase>(() =>
+    tries >= SIGN_IN_CODE_MAX_ATTEMPTS ? { kind: "spent", why: "tries" } : { kind: "idle" }
+  );
+  const [stuck, setStuck] = useState(() => storedRefusedSends() >= 2);
+  const lineId = useId();
+  const helpId = useId();
 
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (checking) return;
-    const digits = normalizeSignInCode(code);
-    if (!digits) {
-      setError(codeCopy.invalid);
+  const spent = phase.kind === "spent" ? phase.why : null;
+  useEffect(() => onSpent?.(spent), [spent, onSpent]);
+  const expired = () => sentAt !== null && Date.now() >= sentAt + OWNER_SIGN_IN_TTL_MS;
+  const spendExpired = () => {
+    setCode("");
+    setPhase({ kind: "spent", why: "expired" });
+  };
+  useEffect(() => {
+    if (sentAt === null) return;
+    const left = sentAt + OWNER_SIGN_IN_TTL_MS - Date.now();
+    const timer = window.setTimeout(
+      () => {
+        setCode("");
+        setPhase({ kind: "spent", why: "expired" });
+      },
+      Math.max(0, left)
+    );
+    return () => window.clearTimeout(timer);
+  }, [sentAt]);
+
+  async function submit(digits: string) {
+    if (phase.kind === "checking" || phase.kind === "spent") return;
+    // A tab that slept in the background can wake after its timer was due: check before sending.
+    if (expired()) {
+      spendExpired();
       return;
     }
-    setChecking(true);
-    setError(null);
+    setPhase({ kind: "checking" });
     let destination: string | null = null;
-    let refusal = failureCopy.generic;
+    // Null: the answer never came, which says nothing about the code.
+    let refusal: string | null = null;
     try {
       const response = await fetch("/api/exomem/access/magic-link/code", {
         method: "POST",
@@ -51,45 +113,87 @@ export function SignInCodeForm({ formNonce }: { formNonce?: string }) {
       const body = (await response.json().catch(() => null)) as {
         destination?: unknown;
         status?: unknown;
-        message?: unknown;
       } | null;
       if (response.ok && typeof body?.destination === "string") destination = body.destination;
-      else if (body?.status === "code_refused" && typeof body.message === "string")
-        refusal = body.message;
+      else if (body?.status === "code_refused") refusal = codeCopy.wrong;
     } catch {
-      /* The generic failure stands: a network error says nothing about the code. */
+      /* The answer never came. */
     }
     if (destination && isFollowableSignInDestination(destination)) {
+      try {
+        // Wakes this browser's other Evermatter tabs, which then read the new session.
+        window.localStorage.setItem(EXOMEM_SIGN_IN_EVENT_KEY, String(Date.now()));
+      } catch {
+        /* A blocked storage only means the other tabs notice later. */
+      }
+      clearCodeStep();
+      clearRefusedSends();
       window.location.replace(destination);
       return;
     }
-    setError(refusal);
-    setChecking(false);
+    setCode("");
+    if (refusal === null) {
+      setPhase({ kind: "refused", message: failureCopy.generic });
+      return;
+    }
+    const count = tries + 1;
+    setTries(count);
+    if (sentAt !== null) {
+      saveCodeTries(sentAt, count);
+      setStuck(recordRefusedSend(sentAt) >= 2);
+    }
+    setPhase(
+      count >= SIGN_IN_CODE_MAX_ATTEMPTS
+        ? { kind: "spent", why: "tries" }
+        : { kind: "refused", message: refusal }
+    );
   }
 
+  // Idle, the line says what the field takes; it is the field's description too, so a screen
+  // reader hears it with the field.
+  const line =
+    phase.kind === "refused"
+      ? phase.message
+      : phase.kind === "spent"
+        ? codeCopy.spent[phase.why]
+        : phase.kind === "checking"
+          ? codeCopy.working
+          : codeCopy.hint;
   return (
-    <form className={styles.form} onSubmit={submit} noValidate>
-      <TextField
-        surface="page"
+    <div className={styles.code}>
+      <CodeSlots
         label={codeCopy.label}
-        name="code"
-        autoComplete="one-time-code"
-        inputMode="numeric"
-        spellCheck={false}
-        maxLength={16}
-        code
         value={code}
-        onChange={(event) => {
-          setCode(event.target.value);
-          setError(null);
+        onChange={(digits) => {
+          setCode(digits);
+          if (phase.kind === "refused") setPhase({ kind: "idle" });
         }}
-        error={error ?? undefined}
+        onComplete={(digits) => void submit(digits)}
+        state={phase.kind}
+        describedBy={stuck ? `${lineId} ${helpId}` : lineId}
+        stepFocus
       />
-      <div className={styles.actions}>
-        <Button variant="ghost" size="page" type="submit" working={checking}>
-          {checking ? codeCopy.working : codeCopy.submit}
-        </Button>
-      </div>
-    </form>
+      <p
+        id={lineId}
+        className={
+          phase.kind === "refused" || phase.kind === "spent"
+            ? `${styles.codeLine} ${styles.codeLineAlert}`
+            : styles.codeLine
+        }
+        data-step-status
+      >
+        {line}
+      </p>
+      {stuck ? (
+        <p id={helpId} className={styles.codeLine}>
+          {codeCopy.stuck}{" "}
+          <span className={styles.nowrap}>
+            <StepLink href="/exomem/support" newTab>
+              {codeCopy.support}
+            </StepLink>
+          </span>
+        </p>
+      ) : null}
+    </div>
   );
 }

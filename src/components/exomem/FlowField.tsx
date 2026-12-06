@@ -181,12 +181,16 @@ export function FlowField({
     const finite = element
       .getAnimations({ subtree: true })
       .filter((animation) => animation.effect?.getTiming().iterations !== Infinity);
-    const floor = new Promise((resolve) => window.setTimeout(resolve, end * 1000));
+    let timer = 0;
+    const floor = new Promise((resolve) => {
+      timer = window.setTimeout(resolve, end * 1000);
+    });
     void Promise.allSettled([floor, ...finite.map((animation) => animation.finished)]).then(() => {
       if (active) onLit();
     });
     return () => {
       active = false;
+      window.clearTimeout(timer);
     };
   }, [kind, layout, onLit, svg]);
 
