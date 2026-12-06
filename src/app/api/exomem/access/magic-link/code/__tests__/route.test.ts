@@ -400,7 +400,9 @@ describe("sign-in code route", () => {
       const cookies = response.headers.getSetCookie().join("\n");
       assert.match(cookies, /evermatter_recovery_session=recovery-token/);
       assert.match(cookies, /evermatter_recovery_csrf=recovery-csrf/);
-      assert.doesNotMatch(cookies, /(evermatter|exomem)_session=/);
+      // Recovery clears the revoked owner cookie and sets no owner session in its place.
+      assert.doesNotMatch(cookies, /(evermatter|exomem)_session=[^;\s]/);
+      assert.match(cookies, /evermatter_session=;[^,]*Max-Age=0/i);
     });
 
     it("keeps an invitation unused and opens the second step when its owner holds a factor", async () => {
