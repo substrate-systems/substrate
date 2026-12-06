@@ -24,7 +24,8 @@ the start form and checks that the widget renders, without submitting.
   limits, and the code-failure limits per device and per account.
 - The proof stubs the Turnstile script in its browser and sends the header only
   on a request whose origin and path match the site under proof. It takes a
-  code only from an email that the site's sender sent with the code subject.
+  code only from an email whose From header is the site's sender and whose
+  subject is the code subject. A forged From can only make the proof fail.
 - This change modifies the requirement "The start form is protected by a
   Turnstile challenge", which `launch-exomem-cloud-web` adds. The requirement
   keeps one SHALL that names the exception. Archive this change after

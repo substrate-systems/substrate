@@ -12,8 +12,8 @@
 
 - [x] 2.1 Stub the Turnstile script in the proof's browser and send the header
       only to the site's start route, matched by origin and path.
-- [x] 2.2 Take a code only from an email that the site's sender sent with the
-      code subject.
+- [x] 2.2 Take a code only from an email whose From header is the site's sender
+      and whose subject is the code subject.
 - [x] 2.3 Add a case that loads the real Turnstile script and renders the
       widget without submitting.
 - [x] 2.4 Give each secret only to the workflow steps that read it; skip with a

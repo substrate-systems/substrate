@@ -6,8 +6,8 @@ The start form SHALL check every request with a Cloudflare Turnstile challenge, 
 
 #### Scenario: Challenge token is missing, invalid or reused
 
-- **WHEN** the request carries a missing, invalid or already used challenge token
-- **THEN** the system answers 400 `challenge_failed` before it reads the email
+- **WHEN** the request is not exempt as the sign-in proof and carries a missing, invalid or already used challenge token
+- **THEN** the system answers 400 `challenge_failed` before it reads the email for anything but the proof exemption check
 
 #### Scenario: Hostname differs
 
