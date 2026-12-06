@@ -1338,7 +1338,8 @@ export async function issueOAuthTokensFromCodeAtomic(input: {
   codeDigest: Buffer;
   clientId: string;
   redirectUri: string;
-  resource: string;
+  /** Null when the exchange omitted `resource`: the token keeps the code's own. */
+  resource: string | null;
   pkceChallenge: string;
   refreshDigest: Buffer;
   accessDigest: Buffer;
@@ -1392,7 +1393,8 @@ export async function issueOAuthTokensFromCodeAtomic(input: {
             AND exomem_cloud_reviewer_authorized(reviewer_credential.id, oauth_grant.tenant_id, oauth_grant.user_id, client.client_platform)
         ))
         AND code.redirect_uri = ${input.redirectUri}
-        AND code.resource = ${input.resource}
+        AND code.resource = ANY(${[...acceptedResources]}::text[])
+        AND (${input.resource}::text IS NULL OR code.resource = ${input.resource})
         AND code.pkce_challenge = ${input.pkceChallenge}
         AND code.consumed_at IS NULL
         AND code.expires_at > now()

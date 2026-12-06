@@ -72,6 +72,21 @@ describe("Exomem Hosted OAuth protocol", () => {
     assert.equal(parseBearerAuthorization(null), null);
   });
 
+  // An MCP client may name no `resource`; RFC 8707 section 2 allows that.
+  it("binds a request that names no resource to the resource the caller resolved", () => {
+    const request = validateAuthorizationRequest({
+      client,
+      resource,
+      requestedResource: undefined,
+      redirectUri: client.redirectUris[0],
+      scope: "exomem.read exomem.write",
+      state: "opaque-client-state",
+      codeChallenge: pkceS256("a".repeat(43)),
+      codeChallengeMethod: "S256",
+    });
+    assert.equal(request.resource, resource);
+  });
+
   it("requires exact client redirect, resource, scopes, and S256 PKCE", () => {
     const verifier = "a".repeat(43);
     const request = validateAuthorizationRequest({
