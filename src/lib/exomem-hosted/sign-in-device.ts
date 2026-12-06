@@ -5,10 +5,10 @@ import {
   controlPlaneKeyFromEnv,
   type RandomBytesSource,
 } from "./security";
+import type { CookieMove } from "./cookie-path-move";
 import { cookieValue } from "./sessions";
 import {
   API_PREFIX,
-  apiPrefixOf,
   clearRenamedCookie,
   renamedValue,
   setRenamedCookie,
@@ -34,9 +34,12 @@ import {
  *   cookie: a sign-in to another account replaces it.
  */
 export const SIGN_IN_DEVICE_TTL_SECONDS = 400 * 24 * 60 * 60;
-// The cookie goes only to the access routes, under the API prefix the request came in on: the
-// code and start routes read it, sign-out clears it.
+// The cookie goes only to the access routes, always under the current API prefix, whichever
+// prefix set or clears it: the code and start routes read it, sign-out clears it. So sign-out
+// reaches the one cookie a later move could not bring back. A page loaded before the rename reads
+// only its former cookie, until that page reloads.
 const ACCESS_PATH = "/access";
+const CURRENT_ACCESS_PATH = `${API_PREFIX.name}${ACCESS_PATH}`;
 const LABEL = "exomem-sign-in-device:v1\0";
 const NONCE_BYTES = 16;
 // An issue time this far ahead of the server clock still counts, for clock skew between instances.
@@ -115,11 +118,7 @@ export function signInDeviceCookieFromRequest(request: Request): string | null {
 }
 
 /** Sets a new device cookie for the account this browser just signed in to. */
-export function applySignInDeviceCookie(
-  response: NextResponse,
-  tenantId: string,
-  request: Request
-): void {
+export function applySignInDeviceCookie(response: NextResponse, tenantId: string): void {
   setRenamedCookie(
     response,
     SIGN_IN_DEVICE_COOKIE,
@@ -127,7 +126,7 @@ export function applySignInDeviceCookie(
     {
       secure: process.env.NODE_ENV === "production",
       sameSite: "lax",
-      path: `${apiPrefixOf(request)}${ACCESS_PATH}`,
+      path: CURRENT_ACCESS_PATH,
       maxAge: SIGN_IN_DEVICE_TTL_SECONDS,
       httpOnly: true,
     },
@@ -136,16 +135,34 @@ export function applySignInDeviceCookie(
 }
 
 /** Forgets this browser at sign-out: it counts as unknown until its next sign-in. */
-export function clearSignInDeviceCookie(response: NextResponse, request: Request): void {
+export function clearSignInDeviceCookie(response: NextResponse): void {
   clearRenamedCookie(
     response,
     SIGN_IN_DEVICE_COOKIE,
     {
       secure: process.env.NODE_ENV === "production",
       sameSite: "lax",
-      path: `${apiPrefixOf(request)}${ACCESS_PATH}`,
+      path: CURRENT_ACCESS_PATH,
       httpOnly: true,
     },
     `${API_PREFIX.legacy}${ACCESS_PATH}`
   );
 }
+
+/** Moves a device cookie set under the former prefix; it keeps the 400 days its sign-in gave it. */
+export const SIGN_IN_DEVICE_COOKIE_MOVE: CookieMove = {
+  renamed: SIGN_IN_DEVICE_COOKIE,
+  legacyPath: `${API_PREFIX.legacy}${ACCESS_PATH}`,
+  next(value) {
+    const parts = readSignInDeviceCookie(value);
+    if (!parts) return null;
+    const age = Math.max(0, Math.floor(Date.now() / 1000) - parts.issuedAt);
+    return {
+      secure: process.env.NODE_ENV === "production",
+      sameSite: "lax",
+      path: CURRENT_ACCESS_PATH,
+      maxAge: SIGN_IN_DEVICE_TTL_SECONDS - age,
+      httpOnly: true,
+    };
+  },
+};

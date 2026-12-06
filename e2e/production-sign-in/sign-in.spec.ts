@@ -52,7 +52,7 @@ test("the server refuses a start request without the bot check's token", async (
   // The test address, as the coded sign-in below uses it, but without a Turnstile token or the
   // proof secret: the server answers before it reads the address, so no email is sent.
   const { address } = inboxSettings();
-  const response = await request.post(new URL("/api/exomem/access/start", baseURL).toString(), {
+  const response = await request.post(new URL("/api/evermatter/access/start", baseURL).toString(), {
     data: { email: address },
     headers: { origin: new URL(baseURL!).origin },
   });
@@ -66,6 +66,8 @@ test.describe.serial("sign-in with an emailed code", () => {
   let code: string;
   /** The browser's cookies just before the right code was typed: the window that asked. */
   let askingWindow: Cookie[];
+  /** The origin of the page that signed in, which the browser's cookies belong to. */
+  let signInOrigin: string;
 
   test.beforeAll(async ({ browser }) => {
     const { address } = inboxSettings();
@@ -98,12 +100,13 @@ test.describe.serial("sign-in with an emailed code", () => {
 
   test("the right code signs in and reaches Home", async () => {
     askingWindow = await context.cookies();
+    signInOrigin = new URL(page.url()).origin;
     await page.getByLabel(codeCopy.label).fill(code);
     await expect(page).toHaveURL(/\/home$/, { timeout: 30_000 });
     await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
   });
 
-  test("a code that signed in once is refused", async ({ browser, baseURL }) => {
+  test("a code that signed in once is refused", async ({ browser }) => {
     // The same window, back as it was before the code was typed: same challenge, no session.
     // Named here rather than imported: sessions.ts would load the database and Next.js modules into
     // the proof. A renamed cookie fails this check loudly.
@@ -111,11 +114,17 @@ test.describe.serial("sign-in with an emailed code", () => {
     const replay = await browser.newContext();
     try {
       await replay.addCookies(askingWindow);
-      // The route takes only a same-origin JSON request, as the page's own form sends it.
-      const response = await replay.request.post(
-        new URL("/api/exomem/access/magic-link/code", baseURL).toString(),
-        { data: { code }, headers: { origin: new URL(baseURL!).origin } }
+      const codeUrl = new URL("/api/evermatter/access/magic-link/code", signInOrigin).toString();
+      // Without the challenge cookie the route refuses any code, so the refusal below would prove
+      // nothing about reuse.
+      expect((await replay.cookies(codeUrl)).map((cookie) => cookie.name)).toContain(
+        "evermatter_magic_challenge"
       );
+      // The route takes only a same-origin JSON request, as the page's own form sends it.
+      const response = await replay.request.post(codeUrl, {
+        data: { code },
+        headers: { origin: signInOrigin },
+      });
       // Every refusal (wrong, used, expired or limited) shares this one answer, so this shows the
       // code was refused, not why.
       expect(response.status()).toBe(401);

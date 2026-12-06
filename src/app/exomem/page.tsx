@@ -89,10 +89,8 @@ const softwareJsonLd = {
   },
 };
 
-const breadcrumb = breadcrumbJsonLd([
-  { name: "Home", path: "/" },
-  { name: "Evermatter", url: productPageUrl("/exomem") },
-]);
+// One item: the landing page is the product site's root, and the parent site is another site.
+const breadcrumb = breadcrumbJsonLd([{ name: "Evermatter", url: productPageUrl("/exomem") }]);
 
 const external = { target: "_blank", rel: "noopener noreferrer" } as const;
 

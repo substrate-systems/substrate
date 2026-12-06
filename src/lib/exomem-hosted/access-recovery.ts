@@ -4,6 +4,7 @@ import { after, NextResponse } from "next/server";
 import { EXOMEM_EMAIL_SCHEMES, type ExomemEmailScheme } from "@/lib/email-templates/exomem-email";
 import { requestStart, type StartAddressBudget } from "./access";
 import { dispatchMagicLinkDelivery } from "./access-delivery";
+import type { CookieMove } from "./cookie-path-move";
 import { executeExomemSql } from "./db";
 import { buildOperationalEvent, emitOperationalEvent } from "./observability";
 import { EXOMEM_RATE_LIMITS, hashRateLimitKey } from "./rate-limit";
@@ -48,7 +49,13 @@ export function readAccessRecoveryReceipt(
   request: Request,
   now = new Date()
 ): AccessRecoveryReceipt | null {
-  const raw = renamedValue(ACCESS_RECOVERY_COOKIE, (name) => cookieValue(request, name));
+  return accessRecoveryReceiptFrom(
+    renamedValue(ACCESS_RECOVERY_COOKIE, (name) => cookieValue(request, name)),
+    now
+  );
+}
+
+function accessRecoveryReceiptFrom(raw: string | null, now: Date): AccessRecoveryReceipt | null {
   if (!raw || raw.length > 2048) return null;
   try {
     const envelope = JSON.parse(Buffer.from(raw, "base64url").toString("utf8")) as SecretEnvelope;
@@ -126,6 +133,25 @@ function applyAccessRecoveryCookie(
     `${API_PREFIX.legacy}/access`
   );
 }
+
+/** Moves a receipt cookie set under the former prefix; it lasts as long as its receipt. */
+export const ACCESS_RECOVERY_COOKIE_MOVE: CookieMove = {
+  renamed: ACCESS_RECOVERY_COOKIE,
+  legacyPath: `${API_PREFIX.legacy}/access`,
+  next(value) {
+    const now = new Date();
+    const receipt = accessRecoveryReceiptFrom(value, now);
+    if (!receipt) return null;
+    return {
+      secure: process.env.NODE_ENV === "production",
+      httpOnly: true,
+      sameSite: "lax",
+      path: `${API_PREFIX.name}/access`,
+      expires: new Date(receipt.expiresAt),
+      maxAge: Math.max(1, Math.ceil((Date.parse(receipt.expiresAt) - now.getTime()) / 1000)),
+    };
+  },
+};
 
 /**
  * The wait that the browser and network buckets impose, which every request

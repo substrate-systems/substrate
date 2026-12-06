@@ -13,7 +13,7 @@
    The marker keeps the scrollbar and the page ground off the rest of substratesystems.io.
    Without a theme the tokens are dark. Light is equally canonical, switched by
    `data-theme="light"` on <html>, which follows the device until the person picks a theme
-   (remembered in localStorage "exomem-theme"). A `.brand-evermatter` element can pin
+   (remembered in localStorage "evermatter-theme-choice"). A `.brand-evermatter` element can pin
    its own theme with `data-theme="light"` or `data-theme="dark"`.
 
    THE ONE HARD RULE (unchanged): amber lights only live, retrieved or current

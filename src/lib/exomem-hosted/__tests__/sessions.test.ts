@@ -301,17 +301,29 @@ describe("cookies renamed to Evermatter", () => {
     );
   });
 
-  it("writes the session under the new names and expires the former ones", async () => {
+  it("writes the session under the new names and expires the former ones the browser holds", async () => {
+    const material = {
+      sessionToken: newToken,
+      csrfToken: legacyToken,
+      expiresAt: new Date(Date.now() + 60_000),
+    };
+    const url = "https://evermatter.example/api/evermatter/access/magic-link/code";
     const response = NextResponse.json({});
     await applySessionCookies(
       response,
-      { sessionToken: newToken, csrfToken: legacyToken, expiresAt: new Date(Date.now() + 60_000) },
-      new Request("https://evermatter.example/api/evermatter/access/magic-link/code")
+      material,
+      new Request(url, { headers: { cookie: "exomem_session=old; exomem_csrf=old" } })
     );
     assert.equal(response.cookies.get("evermatter_session")?.value, newToken);
     assert.equal(response.cookies.get("evermatter_csrf")?.value, legacyToken);
     assert.equal(response.cookies.get("exomem_session")?.maxAge, 0);
     assert.equal(response.cookies.get("exomem_csrf")?.maxAge, 0);
+
+    // A browser that never held them gets no Set-Cookie under the former names.
+    const fresh = NextResponse.json({});
+    await applySessionCookies(fresh, material, new Request(url));
+    assert.equal(fresh.cookies.get("exomem_session"), undefined);
+    assert.equal(fresh.cookies.get("exomem_csrf"), undefined);
 
     const cleared = NextResponse.json({});
     clearSessionCookies(cleared);

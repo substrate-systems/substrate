@@ -5,7 +5,9 @@ import { useEffect, useId, useState } from "react";
 import { CodeSlots } from "@/components/exomem/CodeSlots";
 import {
   EXOMEM_SIGN_IN_EVENT_KEY,
+  FORMER_COOKIE_PATHS,
   LEGACY_SIGN_IN_EVENT_KEY,
+  moveFormerCookies,
 } from "@/lib/exomem-hosted/hosted-browser";
 import { OWNER_SIGN_IN_TTL_MS, SIGN_IN_CODE_MAX_ATTEMPTS } from "@/lib/exomem/access-limits";
 import { isFollowableSignInDestination } from "@/lib/exomem/oauth-redirect";
@@ -102,6 +104,7 @@ export function SignInCode({
     // The code was right but the account needs its passkey or app: show the server's words, not a miss.
     let unavailable: string | null = null;
     try {
+      await moveFormerCookies(FORMER_COOKIE_PATHS.signIn);
       const response = await fetch("/api/evermatter/access/magic-link/code", {
         method: "POST",
         headers: { "content-type": "application/json" },

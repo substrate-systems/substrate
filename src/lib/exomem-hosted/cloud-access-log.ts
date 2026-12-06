@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { resolveCloudOwnerPrincipal } from "./cloud-owner-principal";
+import { moveCookies } from "./cookie-path-move";
 import { executeExomemSql as sql, withExomemTransaction } from "./db";
 import { exomemErrors } from "./errors";
 import { accessErrorResponse, newRequestId, readBoundedJsonRequest } from "./http";
@@ -246,6 +247,45 @@ export async function readAccessLog(request: Request) {
       .map((row): Record<string, unknown> & { reason: null } => ({ ...row, reason: null })),
     next: rows.length > 50 ? String(rows[49].id) : null,
   };
+}
+
+/**
+ * Moves a log session cookie set under the former prefix, with its session's expiry. The challenge
+ * cookie stays: the page spends it in the same click that set it, so none is in flight across a
+ * page load.
+ */
+export async function moveAccessLogCookies(request: Request): Promise<Response> {
+  if (!accessLogEnabled()) return new Response(null, { status: 404 });
+  try {
+    validatePublicAccessRequest(request);
+    return await moveCookies(request, [
+      {
+        renamed: ACCESS_LOG_SESSION_COOKIE,
+        legacyPath: LEGACY_LOG_PATH,
+        async next(value) {
+          const digest = tokenDigest(value);
+          if (!digest) return null;
+          const { rows } = await sql`
+            SELECT expires_at FROM exomem_cloud_access_sessions
+            WHERE session_digest=${digest} AND revoked_at IS NULL AND expires_at>now()`;
+          if (!rows.length) return null;
+          return {
+            httpOnly: true,
+            secure: process.env.NODE_ENV === "production",
+            sameSite: "strict",
+            path: `${API_PREFIX.name}${LOG_PATH}`,
+            expires: new Date(String(rows[0].expires_at)),
+          };
+        },
+      },
+    ]);
+  } catch (error) {
+    return accessErrorResponse({
+      error,
+      event: "access.request.denied",
+      requestId: newRequestId(),
+    });
+  }
 }
 
 export async function handleAccessLogRequest(

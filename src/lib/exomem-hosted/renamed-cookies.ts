@@ -2,11 +2,15 @@ import type { NextResponse } from "next/server";
 
 /**
  * The browser cookies, under the product's current name. Each cookie is written under `name` and
- * read under `name` first, then under `legacy`, the name it had before the rename. So a browser
- * that holds only a former cookie stays signed in, finishes a sign-in or consent it started, and
- * keeps its theme. Every write of a cookie expires its former name. A `legacy` name can go once
- * its cookie's longest life has passed since the rename shipped: 400 days for the sign-in device
- * cookie, 7 days for the session, a day or less for the rest.
+ * read under `name` first, then under `legacy`, the name it had before the rename. Every write of a
+ * cookie expires its former name. A browser sends a cookie only to URLs under the cookie's path:
+ * - A cookie at the root path (the session, the CSRF token, the OAuth cookies, the theme) reaches
+ *   every route, so a browser that holds only its former name stays signed in and keeps its theme.
+ * - A cookie scoped to an API path (the sign-in and access-log cookies) never reaches a route under
+ *   the current prefix when it was set under the former one. The pages move those cookies once,
+ *   through `cookie-path-move.ts`, before their first call that reads one.
+ * A `legacy` name can go once its cookie's longest life has passed since the rename shipped: 400
+ * days for the sign-in device cookie, 7 days for the session, a day or less for the rest.
  *
  * This file has no runtime imports: the browser bundle and the theme's inline script read it.
  */
@@ -78,27 +82,36 @@ export function apiPrefixOf(request: Request): string {
     : API_PREFIX.legacy;
 }
 
-type CookieOptions = NonNullable<Parameters<NextResponse["cookies"]["set"]>[2]>;
+export type CookieOptions = NonNullable<Parameters<NextResponse["cookies"]["set"]>[2]>;
 
-function expired(options: CookieOptions, path: string | undefined): CookieOptions {
+export function expired(options: CookieOptions, path: string | undefined): CookieOptions {
   const rest = { ...options };
   delete rest.expires;
   return { ...rest, ...(path === undefined ? {} : { path }), maxAge: 0 };
 }
 
 /**
- * Writes the cookie under its current name and expires its former name. `legacyPath` is where
- * the former cookie lived, when that differs from the new cookie's path.
+ * Writes the cookie under its current name and expires its former name where a browser may hold it:
+ * - `former` is a path: the former cookie lived at that path. A path-scoped cookie never reaches
+ *   the route that reads it under the current prefix, so its former name always expires.
+ * - `former` is a boolean: the cookie and its former name live at the same path, and `former`
+ *   says whether the request carried the former name. Only then does it expire, so a browser that
+ *   never held it gets no Set-Cookie under the former name.
  */
 export function setRenamedCookie(
   response: NextResponse,
   renamed: RenamedCookie,
   value: string,
   options: CookieOptions,
-  legacyPath: string | undefined = options.path
+  former: string | boolean
 ): void {
   response.cookies.set(renamed.name, value, options);
-  response.cookies.set(renamed.legacy, "", expired(options, legacyPath));
+  if (former === false) return;
+  response.cookies.set(
+    renamed.legacy,
+    "",
+    expired(options, typeof former === "string" ? former : options.path)
+  );
 }
 
 /** Expires the cookie under both names. */

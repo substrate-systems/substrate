@@ -86,11 +86,8 @@ describe("theme snapshots cannot cross an authentication response", () => {
     await oldRead;
     assert.deepEqual(
       oldHtml.cookies.getAll().map((cookie) => cookie.name),
-      // The held response writes and retires only the old binding's names, never the new one's.
-      [
-        exomemThemeCookieName(themeBindingFromCsrfToken("csrf-a")).name,
-        exomemThemeCookieName(themeBindingFromCsrfToken("csrf-a")).legacy,
-      ]
+      // The held response writes only the old binding's name, never the new one's.
+      [exomemThemeCookieName(themeBindingFromCsrfToken("csrf-a")).name]
     );
     applyResponse(jar, oldHtml);
     assert.equal(firstTheme(jar), "light");
@@ -140,8 +137,8 @@ describe("theme snapshots cannot cross an authentication response", () => {
         response.cookies.get(exomemThemeCookieName(themeBindingFromCsrfToken("csrf-a")).name)!.value
       );
       assert.equal(value.choice, csrf === "csrf-a" ? "light" : "auto");
-      // The snapshot under its current name, and its former name expired.
-      assert.equal(response.cookies.getAll().length, 2);
+      // Only the snapshot under its current name: the request carried no former name to expire.
+      assert.equal(response.cookies.getAll().length, 1);
     }
   });
 });

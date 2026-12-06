@@ -18,7 +18,8 @@ export type StoredCodeStep = {
 };
 
 const KEY = "evermatter-code-step";
-// The key before the rename, read only while a tab opened before it still holds a step.
+// The key before the rename, read only while a tab opened before it still holds a step. Its
+// challenge cookie reaches the current code route through the move that precedes the code call.
 const LEGACY_KEY = "exomem-code-step";
 
 function parse(raw: string | null): StoredCodeStep | null {

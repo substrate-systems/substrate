@@ -8,6 +8,7 @@ import {
   rotateExomemSessionAtomic,
   type ExomemSessionRow,
 } from "./db";
+import type { CookieMove } from "./cookie-path-move";
 import { exomemErrors } from "./errors";
 import {
   apiPrefixOf,
@@ -129,6 +130,25 @@ export function clearMagicLinkChallengeCookie(response: NextResponse, request: R
   );
 }
 
+/**
+ * Moves a challenge cookie set under the former prefix. The cookie does not carry its expiry, so it
+ * gets the full sign-in lifetime again; the code it answers still expires on the server's clock.
+ */
+export const MAGIC_CHALLENGE_COOKIE_MOVE: CookieMove = {
+  renamed: MAGIC_CHALLENGE_COOKIE,
+  legacyPath: `${API_PREFIX.legacy}${MAGIC_LINK_PATH}`,
+  next: (value) =>
+    tokenDigest(value)
+      ? {
+          secure: process.env.NODE_ENV === "production",
+          sameSite: "lax",
+          path: `${API_PREFIX.name}${MAGIC_LINK_PATH}`,
+          maxAge: Math.floor(OWNER_SIGN_IN_TTL_MS / 1000),
+          httpOnly: true,
+        }
+      : null,
+};
+
 export type ExomemSessionContext = ExomemSessionRow;
 
 /**
@@ -223,8 +243,21 @@ export async function applySessionCookies(
     // including a session capped earlier than the usual seven days.
     maxAge: Math.max(0, Math.floor((material.expiresAt.getTime() - now.getTime()) / 1000)),
   };
-  setRenamedCookie(response, SESSION_COOKIE, material.sessionToken, { ...common, httpOnly: true });
-  setRenamedCookie(response, CSRF_COOKIE, material.csrfToken, { ...common, httpOnly: false });
+  const carried = (name: string) => (request ? cookieValue(request, name) !== null : false);
+  setRenamedCookie(
+    response,
+    SESSION_COOKIE,
+    material.sessionToken,
+    { ...common, httpOnly: true },
+    carried(SESSION_COOKIE.legacy)
+  );
+  setRenamedCookie(
+    response,
+    CSRF_COOKIE,
+    material.csrfToken,
+    { ...common, httpOnly: false },
+    carried(CSRF_COOKIE.legacy)
+  );
   pruneExomemThemeSnapshots(response, request, themeBindingFromCsrfToken(material.csrfToken));
   await refreshExomemThemeSnapshot(response, material.sessionToken, material.csrfToken);
 }

@@ -420,11 +420,11 @@ export function DesignSystemShowcase({
   return (
     <main className={styles.page}>
       <div className={styles.intro}>
-        <span className={styles.eyebrow}>Rendered from src/app/exomem/exomem-tokens.css</span>
+        <span className={styles.eyebrow}>Rendered from the design tokens</span>
         <h1 className={styles.title}>The Evermatter design system</h1>
         <p className={styles.lede}>
-          Every component in each of its states, dark and light side by side. Compare it with
-          docs/exomem-design/reference/boards/R40-Design-System.dc.html.
+          Every component in each of its states, dark and light side by side. Compare it with the
+          design system reference board.
         </p>
         <div className={styles.row}>
           <ThemeToggle />

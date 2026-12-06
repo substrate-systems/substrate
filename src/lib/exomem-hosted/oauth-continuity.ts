@@ -137,8 +137,10 @@ export function setOAuthContinuationCookie(
     ...CONTINUATION_COOKIE_OPTIONS,
     maxAge: Math.floor(OAUTH_TRANSACTION_TTL_MS / 1000),
   };
-  setRenamedCookie(response, OAUTH_CONTINUITY_COOKIE, continuation.transaction, options);
-  setRenamedCookie(response, OAUTH_FORM_NONCE_COOKIE, continuation.formNonce, options);
+  // The former names stay untouched: reads take the current name first, and a former cookie
+  // expires with its own transaction or when this one completes and clears both names.
+  setRenamedCookie(response, OAUTH_CONTINUITY_COOKIE, continuation.transaction, options, false);
+  setRenamedCookie(response, OAUTH_FORM_NONCE_COOKIE, continuation.formNonce, options, false);
 }
 
 export function clearOAuthContinuationCookie(response: NextResponse): void {

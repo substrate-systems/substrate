@@ -893,8 +893,13 @@ describe("Exomem OAuth routes", () => {
     assert.equal(response.headers.getSetCookie().join("\n").includes("Secure"), true);
     const continuityCookies = response.headers
       .getSetCookie()
-      .filter((value) => value.startsWith("exomem_oauth_"));
+      .filter((value) => value.startsWith("evermatter_oauth_"));
     assert.equal(continuityCookies.length, 2);
+    // A browser that holds no former cookie gets no Set-Cookie under a former name.
+    assert.equal(
+      response.headers.getSetCookie().some((value) => value.startsWith("exomem_")),
+      false
+    );
     assert.equal(
       continuityCookies.every((value) => /Path=\//i.test(value)),
       true

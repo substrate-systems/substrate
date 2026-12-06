@@ -62,7 +62,12 @@ describe("POST /api/exomem/access/logout", () => {
     assert.match(cookies, /exomem_csrf=/);
     assert.match(cookies, /Max-Age=0/i);
     // Signed out, the browser counts as unknown for sign-in budgets until it signs in again.
+    // Both names go, at their own paths, whichever prefix the sign-out came through.
     assert.match(cookies, /exomem_sign_in_device=;.*Path=\/api\/exomem\/access;.*Max-Age=0/i);
+    assert.match(
+      cookies,
+      /evermatter_sign_in_device=;.*Path=\/api\/evermatter\/access;.*Max-Age=0/i
+    );
   });
 
   it("rejects CSRF failure before revocation", async () => {

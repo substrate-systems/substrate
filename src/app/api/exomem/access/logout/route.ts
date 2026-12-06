@@ -22,7 +22,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       { status: 200 }
     );
     clearSessionCookies(response, request);
-    clearSignInDeviceCookie(response, request);
+    clearSignInDeviceCookie(response);
     emitAccessEvent({
       event: "access.logout.succeeded",
       outcome: "succeeded",

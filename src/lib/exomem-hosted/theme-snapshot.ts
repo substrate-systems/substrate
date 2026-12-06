@@ -53,7 +53,9 @@ export async function refreshExomemThemeSnapshot(
   response: NextResponse,
   sessionToken: string | null,
   csrfToken: string | null,
-  cachedValue?: string | null
+  cachedValue?: string | null,
+  // Whether the request carried this snapshot under its former name, which then expires.
+  formerCarried = false
 ): Promise<void> {
   if (!sessionToken || !csrfToken) return;
   const binding = themeBindingFromCsrfToken(csrfToken);
@@ -87,6 +89,7 @@ export async function refreshExomemThemeSnapshot(
       secure: process.env.NODE_ENV === "production",
       httpOnly: false,
       ...(snapshot?.expiresAt ? { expires: new Date(snapshot.expiresAt) } : {}),
-    }
+    },
+    formerCarried
   );
 }

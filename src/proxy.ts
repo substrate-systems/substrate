@@ -31,11 +31,13 @@ export async function proxy(req: NextRequest): Promise<NextResponse> {
   ) {
     const read = (name: string) => req.cookies.get(name)?.value;
     const csrf = renamedValue(CSRF_COOKIE, read);
+    const theme = exomemThemeCookieName(themeBindingFromCsrfToken(csrf ?? ""));
     await refreshExomemThemeSnapshot(
       response,
       renamedValue(SESSION_COOKIE, read),
       csrf,
-      renamedValue(exomemThemeCookieName(themeBindingFromCsrfToken(csrf ?? "")), read)
+      renamedValue(theme, read),
+      read(theme.legacy) !== undefined
     );
   }
   return response;

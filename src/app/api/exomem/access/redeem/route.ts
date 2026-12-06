@@ -102,7 +102,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       { status: 200, headers: { "cache-control": "no-store", "referrer-policy": "no-referrer" } }
     );
     await applySessionCookies(response, admitted.session, request);
-    applySignInDeviceCookie(response, admitted.tenantId, request);
+    applySignInDeviceCookie(response, admitted.tenantId);
     if (admitted.connected) clearOAuthContinuationCookie(response);
     if (!admitted.viaOAuth) {
       emitAccessEvent({

@@ -52,6 +52,35 @@ describe("the theme is applied before first paint", () => {
     assert.equal(runBeforePaint("/exomem", storedDark, "light").get("data-theme"), "dark");
   });
 
+  // A visitor who picked a theme before the rename must keep it, and the pick must move to the
+  // current key so the former keys can go.
+  it("moves a returning visitor's pick from the former key and keeps it", () => {
+    const stored = new Map([["exomem-theme-choice", "light"]]);
+    const attributes = new Map<string, string>();
+    runInNewContext(exomemThemeScript, {
+      TextEncoder,
+      location: { pathname: "/exomem", hostname: "company.example.test" },
+      window: {
+        localStorage: {
+          getItem: (key: string) => stored.get(key) ?? null,
+          setItem: (key: string, value: string) => stored.set(key, value),
+          removeItem: (key: string) => stored.delete(key),
+        },
+        matchMedia: (query: string) => ({ matches: query === "(prefers-color-scheme: dark)" }),
+      },
+      document: {
+        documentElement: {
+          getAttribute: (name: string) => attributes.get(name) ?? null,
+          setAttribute: (name: string, value: string) => attributes.set(name, value),
+        },
+        cookie: "",
+      },
+    });
+
+    assert.equal(attributes.get("data-theme"), "light");
+    assert.deepEqual([...stored], [["evermatter-theme-choice", "light"]]);
+  });
+
   it("falls back to dark when storage is blocked, rather than breaking the page", () => {
     // Private windows and locked-down browsers throw on any storage access.
     const attributes = runBeforePaint("/exomem", () => {

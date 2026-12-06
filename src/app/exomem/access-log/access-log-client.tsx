@@ -7,7 +7,11 @@ import { Notice } from "@/components/exomem/Notice";
 import { TextField } from "@/components/exomem/TextField";
 import { ThemeToggle } from "@/components/exomem/ThemeToggle";
 import { Wordmark } from "@/components/exomem/Wordmark";
-import { csrfHeaders } from "@/lib/exomem-hosted/hosted-browser";
+import {
+  csrfHeaders,
+  FORMER_COOKIE_PATHS,
+  moveFormerCookies,
+} from "@/lib/exomem-hosted/hosted-browser";
 import type { readAccessLog } from "@/lib/exomem-hosted/cloud-access-log";
 import { Section } from "../home/home-chrome";
 import home from "../home/home.module.css";
@@ -17,6 +21,7 @@ import { SourceOffer } from "@/components/exomem/SourceOffer";
 type View = Awaited<ReturnType<typeof readAccessLog>>;
 const api = "/api/evermatter/cloud/access-log";
 async function readView(before?: string): Promise<View | null> {
+  await moveFormerCookies(FORMER_COOKIE_PATHS.accessLog);
   const response = await fetch(`${api}${before ? `?before=${encodeURIComponent(before)}` : ""}`, {
     credentials: "same-origin",
     cache: "no-store",

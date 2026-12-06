@@ -381,7 +381,7 @@ describe("start answers through real access routes and PostgreSQL", { skip: !dat
     assert.equal(limited.cookies.get("evermatter_magic_challenge"), undefined);
     assert.match(
       jar.header("/api/exomem/access/magic-link/code"),
-      new RegExp(`exomem_magic_challenge=${emailedChallenge}`)
+      new RegExp(`evermatter_magic_challenge=${emailedChallenge}`)
     );
     const held = recovery.readAccessRecoveryReceipt(
       request("/api/exomem/access/start", {}, jar.header("/api/exomem/access/start"))
