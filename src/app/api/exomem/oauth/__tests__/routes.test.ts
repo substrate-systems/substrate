@@ -1275,10 +1275,12 @@ describe("Exomem OAuth routes", () => {
   });
 
   // A continuation minted for REVOKED_CLOUD_CLIENT_ID while it was admitted,
-  // whose client then loses admission before re-validation, must be refused at
-  // /authorize/complete, which calls resolveOAuthContinuation.
-  it("refuses re-validation at authorize/complete for a continuation whose client has since lost Cloud admission", async () => {
+  // whose client then loses admission before re-validation, must be refused --
+  // both at the invite POST and at /authorize/complete, which also calls
+  // resolveOAuthContinuation.
+  it("refuses re-validation for a continuation whose client has since lost Cloud admission, at both the invite POST and authorize/complete", async () => {
     const { GET } = await import("../authorize/route");
+    const { POST: invitePost } = await import("../authorize/invite/route");
     const { POST: completePost } = await import("../authorize/complete/route");
 
     async function mintThenRevoke(state: string) {
@@ -1299,6 +1301,25 @@ describe("Exomem OAuth routes", () => {
       revokedCloudClientStillCloudAdmitted = false;
       return { started, transaction, nonce };
     }
+
+    const invite = await mintThenRevoke("revoked-cloud-invite-state");
+    const inviteResponse = await invitePost(
+      new Request(`${BASE_URL}/api/exomem/oauth/authorize/invite`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          origin: BASE_URL,
+          cookie: `exomem_oauth_tx=${invite.transaction}`,
+        },
+        body: JSON.stringify({
+          token: Buffer.alloc(32, 0x47).toString("base64url"),
+          nonce: invite.nonce,
+        }),
+      })
+    );
+    assert.equal(inviteResponse.status, 400);
+    assert.deepEqual(await inviteResponse.json(), { error: "invalid_request" });
+    assert.equal(cloudAdmitCalls.length, 0);
 
     const complete = await mintThenRevoke("revoked-cloud-complete-state");
     const completeResponse = await completePost(
