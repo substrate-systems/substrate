@@ -18,9 +18,9 @@ import {
 } from "./sessions";
 import type { FactorActor } from "./sign-in-factor-state";
 
-export const EXOMEM_SIGN_IN_PENDING_COOKIE = "exomem_sign_in_pending";
-export const EXOMEM_RECOVERY_SESSION_COOKIE = "exomem_recovery_session";
-export const EXOMEM_RECOVERY_CSRF_COOKIE = "exomem_recovery_csrf";
+const EXOMEM_SIGN_IN_PENDING_COOKIE = "exomem_sign_in_pending";
+const EXOMEM_RECOVERY_SESSION_COOKIE = "exomem_recovery_session";
+const EXOMEM_RECOVERY_CSRF_COOKIE = "exomem_recovery_csrf";
 
 const PENDING_MAX_AGE_SECONDS = 10 * 60;
 
@@ -73,14 +73,12 @@ function requireSameOrigin(request: Request): void {
   }
 }
 
-/** The live recovery session of the request's cookie, with its CSRF check on a mutation. */
-export async function resolveRecoveryActor(
-  request: Request,
-  options: { mutation: boolean }
-): Promise<Extract<FactorActor, { kind: "recovery" }>> {
-  const token = cookieValue(request, EXOMEM_RECOVERY_SESSION_COOKIE);
+/** The live recovery session of a cookie value, on an account still pending enrolment, or null. */
+export async function findLiveRecoverySession(
+  token: string | null | undefined
+): Promise<{ id: string; tenant_id: string; csrf_digest: Buffer } | null> {
   const digest = token ? tokenDigest(token) : null;
-  if (!digest) throw exomemErrors.recoverySessionInvalid();
+  if (!digest) return null;
   const { rows } = await executeExomemSql`
     /* exomem:find-recovery-session */
     SELECT recovery.id, recovery.tenant_id, recovery.csrf_digest
@@ -88,7 +86,15 @@ export async function resolveRecoveryActor(
     JOIN exomem_tenants AS tenant ON tenant.id = recovery.tenant_id AND tenant.factors_pending_since IS NOT NULL
     WHERE recovery.session_digest = ${digest} AND recovery.revoked_at IS NULL AND recovery.expires_at > now()
   `;
-  const row = rows[0] as { id: string; tenant_id: string; csrf_digest: Buffer } | undefined;
+  return (rows[0] as { id: string; tenant_id: string; csrf_digest: Buffer } | undefined) ?? null;
+}
+
+/** The live recovery session of the request's cookie, with its CSRF check on a mutation. */
+export async function resolveRecoveryActor(
+  request: Request,
+  options: { mutation: boolean }
+): Promise<Extract<FactorActor, { kind: "recovery" }>> {
+  const row = await findLiveRecoverySession(cookieValue(request, EXOMEM_RECOVERY_SESSION_COOKIE));
   if (!row) throw exomemErrors.recoverySessionInvalid();
   if (options.mutation) {
     requireSameOrigin(request);

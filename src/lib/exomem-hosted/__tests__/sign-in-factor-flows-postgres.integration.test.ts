@@ -5,12 +5,23 @@ import { Pool, type PoolClient } from "pg";
 import { isoCBOR } from "@simplewebauthn/server/helpers";
 import { Secret, TOTP } from "otpauth";
 import { applyMigrations } from "../../../../scripts/migrate";
+import { redeemSignInCode } from "../access";
 import { checkAppInSession, confirmAuthenticatorApp, enrolAuthenticatorApp } from "../authenticator-app";
 import { NO_KEYS_SIDE_RECORDS, type CodeKeyInput, type KeysSideRecords } from "../ceremony-proof";
+import { findCloudOAuthAccessToken } from "../cloud-oauth";
+import { findCloudServiceCredential } from "../cloud-service-credentials";
 import { changeCodeKeysFromHome } from "../code-keys";
+import { finishRecoveryFirst } from "../consent-view";
 import { codeChallengeMessage } from "../code-key-derivation";
 import { admitInviteForBrowser } from "../invite-redemption";
-import { __setExomemSqlForTests, __setExomemTransactionForTests, type ExomemSql } from "../db";
+import {
+  __setExomemSqlForTests,
+  __setExomemTransactionForTests,
+  claimMagicLinkDelivery,
+  createMagicAccessToken,
+  markMagicLinkDeliverySent,
+  type ExomemSql,
+} from "../db";
 import { passEmailCheck, sendEmailCheck } from "../email-check";
 import { requestExomemEmailChange } from "../email-change";
 import {
@@ -21,12 +32,15 @@ import {
   renamePasskey,
   signInWithPasskey,
 } from "../passkeys";
+import { clientNetworkKey } from "../oauth-http";
 import { recoverWithCode, recoveryChallenge } from "../recovery";
 import { completeSecondStepWithApp, completeSecondStepWithPasskey, findPendingSignIn, openInvitationSecondStep } from "../second-step";
-import { signInCodeForTokenDigest } from "../security";
+import { generateExternalToken, signInCodeForTokenDigest, tokenDigest } from "../security";
 import type { SignInFactorSettings } from "../sign-in-factor-settings";
 import { totpSeedKeyRing } from "../sign-in-factor-settings";
 import { SecondStepRequired, type FactorActor } from "../sign-in-factor-state";
+import * as keysSide from "../sign-in-factors";
+import { unlockSignInCodes } from "../sign-in-unlock";
 import { mailboxProvenSession } from "./sign-in-factor-fixtures";
 import { ensureExomemPostgresTestExtensions } from "./postgres-test-extensions";
 
@@ -236,6 +250,49 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
     const { rows } = await pool.query<{ n: number }>(sql, values);
     return rows[0]!.n;
   }
+
+  /** A delivered sign-in email for the owner, redeemed with its code in the window that asked. */
+  async function redeemEmailedCode(): Promise<{ code: string; outcome: Awaited<ReturnType<typeof redeemSignInCode>> }> {
+    const challenge = generateExternalToken();
+    const digest = randomBytes(32);
+    const created = await createMagicAccessToken({
+      emailNormalized: EMAIL,
+      tokenDigest: digest,
+      browserChallengeDigest: tokenDigest(challenge)!,
+      startBrowserDigest: null,
+      signInDeviceDigest: null,
+      expiresAt: new Date(Date.now() + 15 * 60_000),
+      deliverySecretCiphertext: { version: 1, algorithm: "A256GCM", iv: "opaque-iv", ciphertext: "opaque-ciphertext", tag: "opaque-tag" },
+    });
+    assert.ok(created);
+    const leaseOwner = randomUUID();
+    assert.ok(await claimMagicLinkDelivery({ leaseOwner, deliveryId: created.deliveryId }));
+    assert.ok(await markMagicLinkDeliverySent({ deliveryId: created.deliveryId, leaseOwner }));
+    const code = signInCodeForTokenDigest(digest);
+    return { code, outcome: await redeemSignInCode({ code, browserChallenge: challenge, network: randomUUID() }) };
+  }
+
+  /** A live invitation for the owner on an account that has not finished checkout, which an invitation may reach. */
+  async function ownerInvitation(): Promise<Buffer> {
+    await pool.query(
+      `INSERT INTO exomem_entitlements (tenant_id, source, source_state, effective_state, capabilities, resource_limits)
+       VALUES ($1, 'paddle', 'awaiting_checkout', 'provisioning', '[]', '{}') ON CONFLICT (tenant_id) DO NOTHING`,
+      [TENANT]
+    );
+    await pool.query("DELETE FROM exomem_cloud_capacity");
+    await pool.query("INSERT INTO exomem_cloud_capacity (node, cell_slots, observed_at) VALUES ('flows-node', 10, now())");
+    const inviteDigest = randomBytes(32);
+    await pool.query(
+      `INSERT INTO exomem_invites (
+         token_digest, email_normalized, entitlement_source, entitlement_capabilities,
+         entitlement_limits, created_by_principal_digest, expires_at
+       ) VALUES ($1, $2, 'complimentary', '["capture","recall"]'::jsonb, '{}'::jsonb, $3, now() + interval '1 day')`,
+      [inviteDigest, EMAIL, randomBytes(32)]
+    );
+    return inviteDigest;
+  }
+
+  const liveOwnerSessions = "SELECT count(*)::int AS n FROM exomem_sessions WHERE revoked_at IS NULL";
 
   describe("mailbox proof on an account without a factor (decision 8)", () => {
     it("refuses a first factor from a session older than 10 minutes until a passed email check, which authorises one change", async () => {
@@ -474,6 +531,43 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
     });
   });
 
+  describe("the operator's unlock (task 4.4)", () => {
+    it("clears the second-step budgets that authenticator-app misses spent, and leaves the app's miss count and lock alone", async () => {
+      const { secretText } = await addApp(await ownerSession(["email_code"]), codeKeyPair("recovery").input);
+      const network = clientNetworkKey("198.51.100.77");
+      for (let miss = 0; miss < 20; miss += 1) {
+        await assert.rejects(
+          completeSecondStepWithApp(await openPending(), { code: "000000", deviceCookie: null, network }, RING, async () => null),
+          { code: "FACTOR_REFUSED" }
+        );
+      }
+      // The account's budget of 20 is spent: even the right code is refused before it is compared.
+      await assert.rejects(
+        completeSecondStepWithApp(await openPending(), { code: appCode(secretText, 1), deviceCookie: null, network }, RING, async () => null),
+        { code: "SECOND_STEP_INVALID" }
+      );
+      const appBefore = await pool.query("SELECT consecutive_misses, locked_at, last_accepted_step FROM exomem_totp_authenticators");
+
+      assert.deepEqual(await unlockSignInCodes({ email: EMAIL, networkAddress: "198.51.100.77" }), {
+        spent: ["signInCodeFailureAccount"],
+        account: true,
+      });
+      assert.deepEqual(
+        (await pool.query("SELECT consecutive_misses, locked_at, last_accepted_step FROM exomem_totp_authenticators")).rows,
+        appBefore.rows
+      );
+      assert.equal(appBefore.rows[0]!.consecutive_misses, 20);
+
+      const completed = await completeSecondStepWithApp(
+        await openPending(),
+        { code: appCode(secretText, 1), deviceCookie: null, network },
+        RING,
+        async () => null
+      );
+      assert.equal(completed.tenantId, TENANT);
+    });
+  });
+
   describe("recovery (decision 7)", () => {
     let appSecret = "";
     async function accountWithFactorAndGrant() {
@@ -618,6 +712,151 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
       );
       assert.equal(await count("SELECT count(*)::int AS n FROM exomem_sessions WHERE revoked_at IS NULL"), 1);
       assert.equal(await count("SELECT count(*)::int AS n FROM exomem_tenants WHERE factors_pending_since IS NOT NULL"), 0);
+    });
+
+    it("keeps service credentials but refuses them, and a token issued in a race, until a new factor, and sends the app's window to Home", async () => {
+      const { recovery } = await accountWithFactorAndGrant();
+      const resource = "https://example.test/mcp";
+      await pool.query("INSERT INTO exomem_cloud_cells (cell_id, tenant_id, desired_state) VALUES ('flowscellaaaaaaa', $1, 'running')", [TENANT]);
+      const credentialDigest = randomBytes(32);
+      await pool.query(
+        `INSERT INTO exomem_cloud_service_credentials (tenant_id, principal, secret_digest, created_by_principal_digest)
+         VALUES ($1, 'service:flows-probe', $2, $3)`,
+        [TENANT, credentialDigest, randomBytes(32)]
+      );
+      assert.ok(await findCloudServiceCredential(credentialDigest, resource));
+
+      const recovered = await recover(recovery);
+      assert.equal(await count("SELECT count(*)::int AS n FROM exomem_cloud_service_credentials WHERE revoked_at IS NULL"), 1);
+      assert.equal(await findCloudServiceCredential(credentialDigest, resource), null);
+      // A grant and token that a token exchange committed just after the recovery's revocation.
+      const client = await pool.query<{ id: string }>("SELECT id FROM exomem_oauth_clients WHERE client_id = 'exomem-cloud-cli'");
+      const grant = await pool.query<{ id: string }>(
+        `INSERT INTO exomem_oauth_grants (user_id, tenant_id, client_id, resource, scopes)
+         VALUES ($1, $2, $3, $4, ARRAY['exomem.read', 'exomem.write']) RETURNING id`,
+        [USER, TENANT, client.rows[0]!.id, resource]
+      );
+      const family = await pool.query<{ id: string }>(
+        "INSERT INTO exomem_oauth_token_families (grant_id, client_id, expires_at) VALUES ($1, $2, now() + interval '1 day') RETURNING id",
+        [grant.rows[0]!.id, client.rows[0]!.id]
+      );
+      const accessDigest = randomBytes(32);
+      await pool.query(
+        `INSERT INTO exomem_oauth_access_tokens (access_digest, grant_id, family_id, client_id, resource, scopes, expires_at)
+         VALUES ($1, $2, $3, $4, $5, ARRAY['exomem.read', 'exomem.write'], now() + interval '1 hour')`,
+        [accessDigest, grant.rows[0]!.id, family.rows[0]!.id, client.rows[0]!.id, resource]
+      );
+      assert.equal(await findCloudOAuthAccessToken(accessDigest, [resource]), null);
+      assert.equal(await finishRecoveryFirst(recovered.recovery.sessionToken), true);
+
+      await addApp({ kind: "recovery", recoverySessionId: recovered.recovery.recoverySessionId, tenantId: TENANT }, null, SETTINGS_OFF);
+      assert.ok(await findCloudServiceCredential(credentialDigest, resource));
+      assert.equal(await finishRecoveryFirst(recovered.recovery.sessionToken), false);
+    });
+
+    for (const factorsSwitch of ["on", "off"]) {
+      it(`gives no owner session from the emailed code or an invitation alone, to an account with a factor or pending enrolment, with the switch ${factorsSwitch}`, async () => {
+        const previous = process.env.EXOMEM_SIGN_IN_FACTORS;
+        process.env.EXOMEM_SIGN_IN_FACTORS = factorsSwitch;
+        try {
+          const { recovery } = await accountWithFactorAndGrant();
+          const sessionsWithFactor = await count(liveOwnerSessions);
+          const withFactor = (await redeemEmailedCode()).outcome;
+          assert.ok(withFactor.ok && withFactor.kind === "second_step");
+          await assert.rejects(
+            admitInviteForBrowser({ inviteDigest: await ownerInvitation(), oauth: null, options: { monthlyUpdateEmail: false } }),
+            (error) => error instanceof SecondStepRequired
+          );
+          assert.equal(await count(liveOwnerSessions), sessionsWithFactor);
+
+          await recover(recovery);
+          const pending = (await redeemEmailedCode()).outcome;
+          assert.ok(pending.ok && pending.kind === "recovery");
+          await assert.rejects(
+            admitInviteForBrowser({ inviteDigest: await ownerInvitation(), oauth: null, options: { monthlyUpdateEmail: false } }),
+            { code: "SIGN_IN_UNAVAILABLE" }
+          );
+          assert.equal(await count(liveOwnerSessions), 0);
+        } finally {
+          if (previous === undefined) delete process.env.EXOMEM_SIGN_IN_FACTORS;
+          else process.env.EXOMEM_SIGN_IN_FACTORS = previous;
+        }
+      });
+    }
+
+    it("refuses a recovery session at every operation of the keys side's interface", async () => {
+      const { recovery } = await accountWithFactorAndGrant();
+      const owner = await ownerSession(["email_code", "totp"]);
+      const credentialId = randomBytes(16);
+      await pool.query(
+        `INSERT INTO exomem_passkeys (tenant_id, credential_id, public_key, algorithm, aaguid, backup_eligible, backup_state, user_verified, name)
+         VALUES ($1, $2, $3, -7, '00000000-0000-0000-0000-000000000000', false, false, true, 'Laptop')`,
+        [TENANT, credentialId, randomBytes(65)]
+      );
+      const asOwner = { id: owner.sessionId, tenantId: TENANT, userId: USER };
+      // The same lookups find the key through an owner session, so the refusals below are the session's.
+      assert.ok(await keysSide.findPasskey(asOwner, b64url(credentialId)));
+      assert.equal((await keysSide.listPasskeys(asOwner)).length, 1);
+
+      const recovered = await recover(recovery);
+      const asRecovery = { id: recovered.recovery.recoverySessionId, tenantId: TENANT, userId: USER };
+      const key = codeKeyPair("recovery", 2).input;
+      const invalid = { code: "EXOMEM_SESSION_INVALID" };
+      assert.equal(await keysSide.findPasskey(asRecovery, b64url(credentialId)), null);
+      assert.deepEqual(await keysSide.listPasskeys(asRecovery), []);
+      await assert.rejects(keysSide.revokePasskey(asRecovery, b64url(credentialId), null), invalid);
+      await assert.rejects(keysSide.completeRekey(asRecovery, { keep: [], codeKeys: [key] }, null), invalid);
+      await assert.rejects(keysSide.addCodeKey(asRecovery, key, null), invalid);
+      await assert.rejects(keysSide.revokeCodeKey(asRecovery, randomUUID(), null), invalid);
+      await assert.rejects(keysSide.replaceCodeKeys(asRecovery, [key], null), invalid);
+      await assert.rejects(keysSide.checkTotp(asRecovery, appCode(appSecret)), invalid);
+      await assert.rejects(keysSide.sendEmailCheck(asRecovery), invalid);
+      await assert.rejects(keysSide.passEmailCheck(asRecovery, "123456"), invalid);
+      assert.equal(await keysSide.takeFreshEmailCheck(asRecovery), false);
+      await assert.rejects(keysSide.sessionAuthentication(asRecovery), invalid);
+    });
+
+    it("stores no code: no row of the sign-in tables holds an emailed or app code or the app's seed after enrolment, a second step and a recovery", async () => {
+      const recovery = codeKeyPair("recovery");
+      const owner = await ownerSession(["email_code"], 30);
+      await sendEmailCheck(owner);
+      const checkCode = await emailedCheckCode();
+      await passEmailCheck(owner, checkCode);
+      const enrolled = await enrolAuthenticatorApp(owner, SETTINGS_ON, RING);
+      const confirmCode = appCode(enrolled.secretText);
+      await confirmAuthenticatorApp(owner, { code: confirmCode, recoveryCodeKey: recovery.input }, SETTINGS_ON, RING);
+      const { code: signInCode, outcome } = await redeemEmailedCode();
+      assert.ok(outcome.ok && outcome.kind === "second_step");
+      const stepCode = appCode(enrolled.secretText, 1);
+      await completeSecondStepWithApp(tokenDigest(outcome.pendingSecret)!, { code: stepCode, deviceCookie: null, network: "203.0.113.9" }, RING, async () => null);
+      const recovered = await recover(recovery);
+      const actor: FactorActor = { kind: "recovery", recoverySessionId: recovered.recovery.recoverySessionId, tenantId: TENANT };
+      const again = await enrolAuthenticatorApp(actor, SETTINGS_OFF, RING);
+      const againCode = appCode(again.secretText);
+      await confirmAuthenticatorApp(actor, { code: againCode, recoveryCodeKey: null }, SETTINGS_OFF, RING);
+
+      const plaintexts = [checkCode, confirmCode, signInCode, stepCode, againCode, enrolled.secretText, again.secretText];
+      // Timestamps are left out: their microseconds could spell a six-digit code by chance.
+      const columns = await pool.query<{ table_name: string; column_name: string }>(
+        `SELECT table_name, column_name FROM information_schema.columns
+         WHERE table_schema = current_schema() AND data_type NOT LIKE 'timestamp%'
+           AND table_name = ANY($1::text[])`,
+        [[
+          "exomem_passkeys", "exomem_totp_authenticators", "exomem_code_keys", "exomem_sign_in_pending",
+          "exomem_recovery_sessions", "exomem_session_email_checks", "exomem_sign_in_used_challenges",
+          "exomem_sessions", "exomem_access_tokens", "exomem_email_outbox", "exomem_tenants",
+        ]]
+      );
+      assert.ok(columns.rows.length > 50);
+      const holders: string[] = [];
+      for (const { table_name, column_name } of columns.rows) {
+        const found = await pool.query<{ n: number }>(
+          `SELECT count(*)::int AS n FROM "${table_name}" WHERE "${column_name}"::text LIKE ANY ($1::text[])`,
+          [plaintexts.map((text) => `%${text}%`)]
+        );
+        if (found.rows[0]!.n > 0) holders.push(`${table_name}.${column_name}`);
+      }
+      assert.deepEqual(holders, []);
     });
   });
 });
