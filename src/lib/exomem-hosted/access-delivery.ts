@@ -10,6 +10,7 @@ import {
   expireInvalidMagicLinkDeliveries,
   markMagicLinkDeliverySent,
   releaseMagicLinkDelivery,
+  pruneExpiredInviteCodes,
   pruneStaleRateLimitBuckets,
   type ClaimedMagicLinkDelivery,
 } from "./db";
@@ -30,6 +31,7 @@ export type MagicLinkDeliveryDependencies = {
   now: () => Date;
   newLeaseOwner: () => string;
   pruneRateLimits: (retentionSeconds: number, limit: number) => Promise<number>;
+  pruneInviteCodes: (limit: number) => Promise<number>;
   expireInvalid: (limit?: number) => Promise<number>;
   claim: (input: {
     leaseOwner: string;
@@ -56,6 +58,7 @@ function defaults(): MagicLinkDeliveryDependencies {
     now: () => new Date(),
     newLeaseOwner: randomUUID,
     pruneRateLimits: pruneStaleRateLimitBuckets,
+    pruneInviteCodes: pruneExpiredInviteCodes,
     expireInvalid: expireInvalidMagicLinkDeliveries,
     claim: claimMagicLinkDelivery,
     markSent: markMagicLinkDeliverySent,
@@ -98,18 +101,21 @@ function parseDeliveryPayload(
       value.version !== 1 ||
       value.purpose !== "magic_link" ||
       value.emailNormalized !== record.emailNormalized ||
-      value.expiresAt !== record.expiresAt ||
-      typeof value.token !== "string"
+      value.expiresAt !== record.expiresAt
     ) {
       return null;
     }
-    const digest = tokenDigest(value.token);
-    if (!digest || digest.length !== record.tokenDigest.length) return null;
-    if (!timingSafeEqual(digest, record.tokenDigest)) return null;
+    // A row queued before the payload dropped the token still carries one; it must name this row.
+    // Rows live 15 minutes, so the branch only serves the deploy that drops the token.
+    if (value.token !== undefined) {
+      const digest = typeof value.token === "string" ? tokenDigest(value.token) : null;
+      if (!digest || digest.length !== record.tokenDigest.length) return null;
+      if (!timingSafeEqual(digest, record.tokenDigest)) return null;
+    }
     const expiresAt = new Date(record.expiresAt);
     if (!Number.isFinite(expiresAt.getTime()) || expiresAt <= now) return null;
     return {
-      tokenDigest: digest,
+      tokenDigest: record.tokenDigest,
       expiresAt,
       timeZone: normalizeTimeZone(value.timeZone),
       emailScheme: exomemEmailScheme(value.emailScheme),
@@ -246,6 +252,7 @@ export async function drainMagicLinkDeliveries(
 ): Promise<{
   expired: number;
   prunedRateLimits: number;
+  prunedInviteCodes: number;
   claimed: number;
   sent: number;
   retryScheduled: number;
@@ -259,6 +266,7 @@ export async function drainMagicLinkDeliveries(
   const leaseOwner = deps.newLeaseOwner();
   const result = {
     prunedRateLimits: await deps.pruneRateLimits(EXOMEM_RATE_LIMIT_RETENTION_SECONDS, 1_000),
+    prunedInviteCodes: await deps.pruneInviteCodes(1_000),
     expired: await deps.expireInvalid(100),
     claimed: 0,
     sent: 0,

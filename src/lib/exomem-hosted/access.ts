@@ -191,8 +191,8 @@ async function queueOwnerSignInLink(
   emailScheme: ExomemEmailScheme | null,
   themeChoice: ExomemThemeChoice | null
 ): Promise<string | null> {
-  const token = generateExternalToken(deps.randomBytes);
-  const digest = tokenDigest(token);
+  // Only the digest is kept: the code is derived from it, and nothing redeems the token itself.
+  const digest = tokenDigest(generateExternalToken(deps.randomBytes));
   if (!digest) throw exomemErrors.accessTokenInvalid();
   const expiresAt = new Date(deps.now().getTime() + OWNER_SIGN_IN_TTL_MS);
   const deliverySecretCiphertext = deps.encryptDeliverySecret(
@@ -200,7 +200,6 @@ async function queueOwnerSignInLink(
       version: 1,
       purpose: "magic_link",
       emailNormalized,
-      token,
       expiresAt: expiresAt.toISOString(),
       // Delivery-only fallback; this never changes the account time zone.
       timeZone,
@@ -329,6 +328,8 @@ export async function requestStart(
   }
 }
 
+type CodeFailureRule = (typeof EXOMEM_RATE_LIMITS)[keyof typeof EXOMEM_RATE_LIMITS];
+
 /** What the sign-in code needs. */
 export type SignInCodeDependencies = Pick<
   AccessDependencies,
@@ -362,14 +363,16 @@ export type SignInCodeOutcome =
  * Checks the six-digit code from an email, typed in the browser that asked for the email. The
  * code is derived from the email's token, which never leaves the server: an owner's code consumes
  * that token's row through `redeemMagicAccessTokenAtomic`. A new person's code, from a start or an
- * invitation email, returns the invitation's digest for the route to redeem. Only the browser that
- * holds the challenge of the request that sent the email can use the code.
+ * invitation email, has a credential of its own and returns the invitation's digest for the route
+ * to redeem. Only the browser that holds the challenge of the request that sent the email can use
+ * the code.
  *
- * Two failure budgets are read first: the owner's account or a new person's email address, and
- * the caller's network address. Then the try is counted against the token in one statement, and
- * only then is the code compared. A miss takes one unit from each budget. While a budget is
- * spent, every code it covers is refused, and a new email does not reset it. `code` is already
- * normalised to six digits, and `network` is the caller's rate-limit key for its network address.
+ * The failure budgets are read first: the owner's account or a new person's email address, across
+ * every network and for the caller's network block, and the caller's network address except on a
+ * code's first try. Then the try is counted against the token in one statement, and only then is
+ * the code compared. A miss takes one unit from each budget. While a budget is spent, every code
+ * it covers is refused, and a new email does not reset it. `code` is already normalised to six
+ * digits.
  */
 export async function redeemSignInCode(
   input: {
@@ -377,6 +380,8 @@ export async function redeemSignInCode(
     browserChallenge: string;
     /** The caller's network address as a rate-limit key (`clientNetworkKey`). */
     network: string;
+    /** The caller's network block (`clientNetworkBlockKey`), for the per-network failure budgets. */
+    networkBlock: string;
     /** What the redeem records for the account, from the window that redeems. */
     timeZone?: string | null;
     emailScheme?: ExomemEmailScheme | null;
@@ -401,21 +406,30 @@ export async function redeemSignInCode(
   const account = await deps.findSignInCodeAccount(browserChallengeDigest);
   const person = account ? null : await deps.findInviteCodeEmail(browserChallengeDigest);
   if (!account && !person) return { ok: false, stage: "no_live_link" };
-  const rule = account
-    ? EXOMEM_RATE_LIMITS.signInCodeFailureAccount
-    : EXOMEM_RATE_LIMITS.signInCodeFailureEmail;
-  const budgetKey = account
-    ? account.tenantId
-    : normalizedEmailRateLimitKey(person!.emailNormalized);
-  const networkRule = EXOMEM_RATE_LIMITS.signInCodeFailureNetwork;
-  if (
-    !(await deps.rateLimitHasRoom(rule, budgetKey)) ||
-    !(await deps.rateLimitHasRoom(networkRule, input.network))
-  ) {
-    return { ok: false, stage: "budget" };
+  // Each budget pairs a rule with its key. The person's own budgets come first: one across every
+  // network (the guessing bound) and one for this network block, so a stranger's misses elsewhere
+  // spend only their own blocks' share.
+  const owner = account ? account.tenantId : normalizedEmailRateLimitKey(person!.emailNormalized);
+  const budgets: [CodeFailureRule, string][] = account
+    ? [
+        [EXOMEM_RATE_LIMITS.signInCodeFailureAccount, owner],
+        [EXOMEM_RATE_LIMITS.signInCodeFailureAccountNetwork, `${owner} ${input.networkBlock}`],
+      ]
+    : [
+        [EXOMEM_RATE_LIMITS.signInCodeFailureEmail, owner],
+        [EXOMEM_RATE_LIMITS.signInCodeFailureEmailNetwork, `${owner} ${input.networkBlock}`],
+      ];
+  const networkBudget: [CodeFailureRule, string] = [
+    EXOMEM_RATE_LIMITS.signInCodeFailureNetwork,
+    input.network,
+  ];
+  // The network address's budget never refuses a code's first try (rate-limit.ts).
+  const firstTry = (account ?? person!).attempts === 0;
+  for (const [rule, key] of firstTry ? budgets : [...budgets, networkBudget]) {
+    if (!(await deps.rateLimitHasRoom(rule, key))) return { ok: false, stage: "budget" };
   }
 
-  let counted: { tokenDigest: Buffer; purpose: EmailedCodePurpose } | null;
+  let counted: { tokenDigest: Buffer; inviteDigest?: Buffer; purpose: EmailedCodePurpose } | null;
   if (account) {
     const owner = await deps.countSignInCodeAttempt({
       browserChallengeDigest,
@@ -430,7 +444,8 @@ export async function redeemSignInCode(
       maxAttempts: SIGN_IN_CODE_MAX_ATTEMPTS,
     });
     counted = invite && {
-      tokenDigest: invite.tokenDigest,
+      tokenDigest: invite.codeDigest,
+      inviteDigest: invite.inviteDigest,
       purpose: inviteCodePurpose(invite.selfServe),
     };
   }
@@ -441,11 +456,10 @@ export async function redeemSignInCode(
       input.code
     )
   ) {
-    await deps.takeRateLimit(rule, budgetKey);
-    await deps.takeRateLimit(networkRule, input.network);
+    for (const [rule, key] of [...budgets, networkBudget]) await deps.takeRateLimit(rule, key);
     return { ok: false, stage: "mismatch" };
   }
-  if (!account) return { ok: true, kind: "invite", inviteDigest: counted.tokenDigest };
+  if (!account) return { ok: true, kind: "invite", inviteDigest: counted.inviteDigest! };
 
   const session = mintSessionMaterial({ now: deps.now(), randomBytes: deps.randomBytes });
   const row = await deps.redeemMagicAccessTokenAtomic({

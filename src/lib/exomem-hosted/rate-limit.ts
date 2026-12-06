@@ -196,32 +196,49 @@ export const EXOMEM_RATE_LIMITS = {
     limit: 300,
     windowSeconds: 60,
   },
-  // Wrong sign-in codes, counted per account across every sign-in email. A failure takes one unit
-  // (read before the try, taken after a miss), so a right code never fills it. While it is spent,
-  // the account's codes are refused and the code is the only way in, so a stranger who requests
-  // four emails for the address and misses every try can hold off new sign-ins for up to a day;
-  // signed-in browsers and connected apps keep working. Twenty a day leaves a person room for
-  // typos and a guesser about twenty tries in a million per day.
-  signInCodeFailureAccount: {
-    scope: "exomem:sign-in-code-failure:account",
+  // Wrong sign-in codes for one account from one network block (`clientNetworkBlockKey`: an IPv4
+  // /24, an IPv6 /48), across every sign-in email. A failure takes one unit (read before the try,
+  // taken after a miss), so a right code never fills it. A stranger's misses spend only the share
+  // of the blocks they send from, so the owner, on their own network, keeps signing in. Twenty a
+  // day leaves a person room for typos.
+  signInCodeFailureAccountNetwork: {
+    scope: "exomem:sign-in-code-failure:account-network",
     limit: 20,
     windowSeconds: 24 * 60 * 60,
   },
-  // Wrong codes from a new person's start or invitation email, counted per email address across
-  // every such email, because that person has no account yet to count them on. Read before the
-  // try and taken after a miss, as for the account above, so a right code never fills it. Twenty a
-  // day leaves room for typos and a guesser about twenty tries in a million per day. At 10,000
-  // tenants arriving once each, a row exists only for an email address that missed, so at most
-  // 10,000 rows a day, each purged with the other buckets after the longest window.
+  // The same misses for one account from every network together: the bound on guessing. A
+  // hundred a day is about one chance in ten thousand a day of guessing a code, and it takes a
+  // stranger five network blocks, each spent to its twenty, to lock the account out of new
+  // sign-ins for the rest of the day. The operator clears it with the sign-in unlock (runbook,
+  // "Unlock sign-in codes"); signed-in browsers and connected apps keep working meanwhile.
+  signInCodeFailureAccount: {
+    scope: "exomem:sign-in-code-failure:account",
+    limit: 100,
+    windowSeconds: 24 * 60 * 60,
+  },
+  // Wrong codes from a new person's start or invitation email, per email address and network
+  // block, because that person has no account yet to count them on. As for the account above:
+  // a stranger spends only their own blocks' share, twenty a day each.
+  signInCodeFailureEmailNetwork: {
+    scope: "exomem:sign-in-code-failure:email-network",
+    limit: 20,
+    windowSeconds: 24 * 60 * 60,
+  },
+  // The same misses for one email address from every network together, the guessing bound for a
+  // new person's code, sized as the account's. At 10,000 tenants arriving once each, a row exists
+  // only for an email address that missed, so at most 10,000 rows a day, each purged with the
+  // other buckets after the longest window.
   signInCodeFailureEmail: {
     scope: "exomem:sign-in-code-failure:email",
-    limit: 20,
+    limit: 100,
     windowSeconds: 24 * 60 * 60,
   },
   // Wrong codes from one network address, for an owner's and a new person's code alike, so a
-  // guesser cannot spread tries over many email addresses (twenty each) from one place. Read
-  // before the try and taken after a miss, so a right code takes nothing and a shared egress that
-  // signs people in draws no row. Fifty an hour lets about ten people behind one office network address
+  // guesser cannot spread tries over many email addresses from one place. Read before the try
+  // and taken after a miss, so a right code takes nothing and a shared egress that signs people in
+  // draws no row. It never refuses the first try of a code: people behind an address that a
+  // guesser spent still sign in with a code typed right, and a guesser gains one try per email,
+  // which `startIp` bounds to twenty an hour. Fifty an hour lets about ten people behind one office network address
   // each miss five times; a guesser behind one network address gets 1,200 tries a day, 0.12 % of one
   // link's million codes, spread over every link it can reach. A row exists only for a network
   // network address that missed, so 10,000 tenants arriving once each cost at most 10,000 rows.

@@ -17,6 +17,7 @@ import {
 } from "../db";
 import { EXOMEM_RATE_LIMITS, exomemRateLimitHasRoom, takeExomemRateLimit } from "../rate-limit";
 import { generateExternalToken, signInCodeForTokenDigest, tokenDigest } from "../security";
+import { unlockSignInCodes } from "../sign-in-unlock";
 import { ensureExomemPostgresTestExtensions } from "./postgres-test-extensions";
 
 // The sign-in code against real PostgreSQL: the route tests mock the access module, so the
@@ -30,8 +31,12 @@ const TENANT = "22222222-2222-4222-8222-222222222222";
 const EMAIL = "owner@example.com";
 
 /** A code try from a network address of its own, so one test's misses never fill another's budget. */
-type CodeTry = Omit<Parameters<typeof redeemSignInCode>[0], "network"> & { network?: string };
-const redeem = (input: CodeTry) => redeemSignInCode({ network: randomUUID(), ...input });
+type CodeTry = Omit<Parameters<typeof redeemSignInCode>[0], "network" | "networkBlock"> & {
+  network?: string;
+  networkBlock?: string;
+};
+const redeem = (input: CodeTry) =>
+  redeemSignInCode({ network: randomUUID(), networkBlock: randomUUID(), ...input });
 
 function taggedSql(client: Pool | PoolClient): ExomemSql {
   return async (strings, ...values) => {
@@ -241,7 +246,37 @@ describe("sign-in code against real PostgreSQL", { skip: !DATABASE_URL }, () => 
     assert.ok(await redeemLink(link), "a refused budget leaves the token unspent");
   });
 
-  it("refuses the right code once the network address's hourly failure budget is spent, and leaves the token unspent", async () => {
+  it("lets a stranger's misses spend only their own network block's share, and the operator's unlock lifts a spent account", async () => {
+    const challenge = generateExternalToken();
+    const link = await sendLink({ digestByte: 0x1b, challenge });
+    const strangers = "203.0.113.0/24";
+    const share = EXOMEM_RATE_LIMITS.signInCodeFailureAccountNetwork;
+    for (let taken = 0; taken < share.limit; taken += 1) {
+      assert.equal(await takeExomemRateLimit(share, `${TENANT} ${strangers}`), true);
+    }
+    assert.deepEqual(
+      await redeem({ code: link.code, browserChallenge: challenge, networkBlock: strangers }),
+      { ok: false, stage: "budget" }
+    );
+    // Strangers on five blocks spend the account's budget across every network.
+    const ceiling = EXOMEM_RATE_LIMITS.signInCodeFailureAccount;
+    for (let taken = 0; taken < ceiling.limit; taken += 1) {
+      assert.equal(await takeExomemRateLimit(ceiling, TENANT), true);
+    }
+    const owners = "192.0.2.0/24";
+    assert.deepEqual(
+      await redeem({ code: link.code, browserChallenge: challenge, networkBlock: owners }),
+      { ok: false, stage: "budget" }
+    );
+
+    assert.deepEqual(await unlockSignInCodes({ email: EMAIL }), { cleared: 1, account: true });
+    assert.equal(
+      (await redeem({ code: link.code, browserChallenge: challenge, networkBlock: owners })).ok,
+      true
+    );
+  });
+
+  it("compares a code's first try behind a spent network address, then refuses the rest", async () => {
     const challenge = generateExternalToken();
     const link = await sendLink({ digestByte: 0x18, challenge });
     const network = "198.51.100.77";
@@ -249,11 +284,16 @@ describe("sign-in code against real PostgreSQL", { skip: !DATABASE_URL }, () => 
     for (let taken = 0; taken < rule.limit; taken += 1) {
       assert.equal(await takeExomemRateLimit(rule, network), true);
     }
+    const [typo] = wrongCodes(link.code, 1);
+    assert.deepEqual(await redeem({ code: typo!, browserChallenge: challenge, network }), {
+      ok: false,
+      stage: "mismatch",
+    });
     assert.deepEqual(await redeem({ code: link.code, browserChallenge: challenge, network }), {
       ok: false,
       stage: "budget",
     });
-    assert.equal(await codeAttempts(link.linkDigest), null, "a refused budget counts no try");
+    assert.equal(await codeAttempts(link.linkDigest), 1, "a refused budget counts no try");
     // Another network address is not held back.
     assert.equal((await redeem({ code: link.code, browserChallenge: challenge })).ok, true);
   });

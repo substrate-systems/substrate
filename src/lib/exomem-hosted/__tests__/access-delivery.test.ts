@@ -47,6 +47,7 @@ function dependencies(
     now: () => new Date("2026-07-12T12:01:00.000Z"),
     newLeaseOwner: () => "11111111-1111-4111-8111-111111111111",
     pruneRateLimits: async () => 2,
+    pruneInviteCodes: async () => 0,
     expireInvalid: async () => 0,
     claim: async () => {
       const claimed = next;
@@ -126,6 +127,7 @@ describe("durable Exomem magic-link delivery", () => {
     assert.deepEqual(result, {
       expired: 0,
       prunedRateLimits: 2,
+      prunedInviteCodes: 0,
       claimed: 1,
       sent: 1,
       retryScheduled: 0,

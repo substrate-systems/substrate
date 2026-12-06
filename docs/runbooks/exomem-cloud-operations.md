@@ -995,18 +995,17 @@ ends with one outcome email: it queues one, unless a waiting or invited address
 repeats a request in the same fixed 15-minute window, when the email queued
 earlier in that window stands. An owner gets a sign-in code. An address
 with an open operator invitation and no account gets an invitation-waiting
-email. It carries a fresh code for that invitation and the date it expires, and
-the address does not join the waitlist. The fresh code replaces every earlier
-code and link for the invitation, so a person who lost the invitation email can start.
-Every code works only in the browser window that asked for it, for 15 minutes.
-The invitation keeps its expiry, kind and place in capacity. The system
-replaces the link at most once in each fixed 15-minute window, so a repeat
-request, or a stranger who submits the address, cannot invalidate the link in
-that window's email. While an email that carries the invitation's current link
-is being sent, a request replaces nothing and queues nothing. An invitation
-email that was queued with an earlier link is cancelled, not sent. If an
-invitee reports that their link no longer opens the invitation, tell them to ask
-to start again with that address and use the newest email. Anybody else follows `EXOMEM_SELF_SERVE_ADMISSION`:
+email. It carries a code of its own for that browser and the date the
+invitation expires, and the address does not join the waitlist. The request
+never replaces the invitation's own link, so the operator's invitation email
+keeps working whoever submits the address. Every code works only in the browser
+window that asked for it, until the time the email prints, 15 minutes after the
+request. A code email still queued at that time is cancelled, not sent. The
+invitation keeps its expiry, kind and place in capacity. A repeat request inside
+the same fixed 15-minute window queues nothing new, and the code of that window's
+email moves to the browser of the repeat request. If an invitee reports that
+their invitation link no longer opens the invitation, check that the invitation
+is live with `GET /api/exomem/admin/invites`. Anybody else follows `EXOMEM_SELF_SERVE_ADMISSION`:
 
 - `waitlist`: a waitlist place. This is the default, including an unset or
   unrecognized value. The retired `closed` value also reads as `waitlist`.
@@ -1109,6 +1108,38 @@ token, so the sign-in form of an older web app stops working.
 
 To pause admission, set `EXOMEM_SELF_SERVE_ADMISSION=waitlist` and redeploy.
 Existing owners can still request sign-in codes. Waiting people keep their places.
+
+### Unlock sign-in codes
+
+Wrong sign-in codes spend failure budgets, and while one is spent the code
+route refuses every code it covers, the right one too. Codes are the only way
+to sign in, so a spent budget blocks new sign-ins; browsers already signed in
+and connected apps keep working. The budgets are in `rate-limit.ts`:
+
+- per account, or per new person's email address, from one network block (an
+  IPv4 /24, an IPv6 /48): 20 a day;
+- per account, or per email address, from every network together: 100 a day;
+- per network address: 50 an hour, never applied to a code's first try.
+
+A stranger who knows an address spends only the share of the network blocks
+they send from. To lock an account out for the rest of the day they need five
+blocks, and each of their requests emails the owner a code the owner did not
+ask for. When a person reports that every code they type is refused:
+
+1. Ask for the email address, and for their network address if they know it.
+2. Send the unlock. Leave out `networkAddress` when it is unknown.
+   ```bash
+   curl -sS -X POST "$EXOMEM_PUBLIC_BASE_URL/api/exomem/admin/sign-in-unlock" \
+     -H "Authorization: Bearer $EXOMEM_ADMIN_TOKEN" -H "Content-Type: application/json" \
+     -d '{"email":"person@example.com","networkAddress":"203.0.113.7"}'
+   ```
+3. Tell the person to ask for a new code and type it in the window that asked.
+
+The response is `{"success":true,"cleared":<n>,"account":<true|false>,...}`.
+`cleared` counts the budgets that held misses, and `0` means none was spent, so
+the refusal has another cause: a code typed in another browser, an older email,
+or a code past the time its email prints. `account` says whether the address
+owns an account. The unlock signs nobody in and changes no code or session.
 
 ### Historical invitation cutover
 

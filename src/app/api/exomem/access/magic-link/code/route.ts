@@ -15,7 +15,7 @@ import {
   readBoundedJsonRequest,
 } from "@/lib/exomem-hosted/http";
 import { admitInviteForBrowser, type AdmittedInvite } from "@/lib/exomem-hosted/invite-redemption";
-import { clientNetworkKey } from "@/lib/exomem-hosted/oauth-http";
+import { clientNetworkBlockKey, clientNetworkKey } from "@/lib/exomem-hosted/oauth-http";
 import {
   clearOAuthContinuationCookie,
   liveOAuthContinuationForNonce,
@@ -97,10 +97,12 @@ async function answer(request: NextRequest, requestId: string): Promise<NextResp
     const emailScheme = exomemEmailScheme(body.emailScheme);
     const themeChoice = exomemThemeChoice(body.themeChoice);
     const formNonce = body.formNonce as string | undefined;
+    const address = clientAddressKey(request) ?? "unavailable";
     const outcome = await redeemSignInCode({
       code,
       browserChallenge,
-      network: clientNetworkKey(clientAddressKey(request) ?? "unavailable"),
+      network: clientNetworkKey(address),
+      networkBlock: clientNetworkBlockKey(address),
       timeZone,
       emailScheme,
       themeChoice,

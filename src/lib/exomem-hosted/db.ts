@@ -824,10 +824,10 @@ export type RedeemMagicAccessTokenInput = {
  */
 export async function findSignInCodeAccount(
   browserChallengeDigest: Buffer
-): Promise<{ tenantId: string } | null> {
+): Promise<{ tenantId: string; attempts: number } | null> {
   const { rows } = await sql`
     /* exomem:find-sign-in-code-account */
-    SELECT token.tenant_id
+    SELECT token.tenant_id, COALESCE(token.code_attempts, 0) AS attempts
     FROM exomem_access_tokens AS token
     JOIN exomem_tenants AS tenant
       ON tenant.id = token.tenant_id
@@ -842,8 +842,8 @@ export async function findSignInCodeAccount(
     ORDER BY token.created_at DESC
     LIMIT 1
   `;
-  const row = rows[0] as { tenant_id: string } | undefined;
-  return row ? { tenantId: row.tenant_id } : null;
+  const row = rows[0] as { tenant_id: string; attempts: number } | undefined;
+  return row ? { tenantId: row.tenant_id, attempts: Number(row.attempts) } : null;
 }
 
 /**
@@ -887,64 +887,96 @@ export async function countSignInCodeAttempt(input: {
 }
 
 /**
- * The email address behind the newest live invitation or start link that this browser's challenge
- * holds, or null. The code route reads that email address's failure budget with it before it
- * counts a try. Only an invitation that a start request bound to a browser has a challenge.
+ * The email address behind the newest live code that this browser's challenge holds, with the
+ * tries that code has spent, or null. The code route reads that email address's failure budgets
+ * with it before it counts a try. A code works only once its email was sent, until its deadline,
+ * and while its invitation is live.
  */
 export async function findInviteCodeEmail(
   browserChallengeDigest: Buffer
-): Promise<{ emailNormalized: string } | null> {
+): Promise<{ emailNormalized: string; attempts: number } | null> {
   const { rows } = await sql`
     /* exomem:find-invite-code-email */
-    SELECT invite.email_normalized::text AS email_normalized
-    FROM exomem_invites AS invite
-    WHERE invite.browser_challenge_digest = ${browserChallengeDigest}
-      AND invite.delivery_state = 'sent'
+    SELECT invite.email_normalized::text AS email_normalized, code.code_attempts AS attempts
+    FROM exomem_invite_codes AS code
+    JOIN exomem_invites AS invite ON invite.id = code.invite_id
+    WHERE code.browser_challenge_digest = ${browserChallengeDigest}
+      AND code.sent_at IS NOT NULL
+      AND code.expires_at > now()
       AND invite.consumed_at IS NULL
       AND invite.revoked_at IS NULL
       AND invite.expires_at > now()
-    ORDER BY invite.created_at DESC
+    ORDER BY code.created_at DESC
     LIMIT 1
   `;
-  const row = rows[0] as { email_normalized: string } | undefined;
-  return row ? { emailNormalized: row.email_normalized } : null;
+  const row = rows[0] as { email_normalized: string; attempts: number } | undefined;
+  return row ? { emailNormalized: row.email_normalized, attempts: Number(row.attempts) } : null;
 }
 
 /**
- * Counts one code try against the newest live invitation of this browser's challenge and returns
- * its current link's token digest, or null when no live invitation has a try left. One statement,
- * so concurrent tries each take their own unit and the cap holds however many arrive together.
- * The caller counts before it compares. `selfServe` tells a start link from an operator's
- * invitation, which have their own code labels.
+ * Counts one try against the newest code of this browser's challenge and returns the code's own
+ * digest, which the code is derived from, and the invitation's token digest, which redeems the
+ * invitation; null when no live code has a try left. One statement, so concurrent tries each take
+ * their own unit and the cap holds however many arrive together. The caller counts before it
+ * compares. `selfServe` tells a start code from an operator invitation's, which have their own
+ * code labels.
  */
 export async function countInviteCodeAttempt(input: {
   browserChallengeDigest: Buffer;
   emailNormalized: string;
   maxAttempts: number;
-}): Promise<{ tokenDigest: Buffer; selfServe: boolean } | null> {
+}): Promise<{ codeDigest: Buffer; inviteDigest: Buffer; selfServe: boolean } | null> {
   const { rows } = await sql`
     /* exomem:count-invite-code-attempt */
-    UPDATE exomem_invites AS invite
-    SET code_attempts = COALESCE(invite.code_attempts, 0) + 1
-    WHERE invite.id = (
+    UPDATE exomem_invite_codes AS code
+    SET code_attempts = code.code_attempts + 1
+    FROM exomem_invites AS invite
+    WHERE code.id = (
         SELECT newest.id
-        FROM exomem_invites AS newest
+        FROM exomem_invite_codes AS newest
         WHERE newest.browser_challenge_digest = ${input.browserChallengeDigest}
-          AND newest.email_normalized = ${input.emailNormalized}
-          AND newest.consumed_at IS NULL
-          AND newest.revoked_at IS NULL
         ORDER BY newest.created_at DESC
         LIMIT 1
       )
+      AND invite.id = code.invite_id
+      AND invite.email_normalized = ${input.emailNormalized}
       AND invite.consumed_at IS NULL
       AND invite.revoked_at IS NULL
       AND invite.expires_at > now()
-      AND invite.delivery_state = 'sent'
-      AND COALESCE(invite.code_attempts, 0) < ${input.maxAttempts}
-    RETURNING invite.token_digest, invite.self_serve
+      AND code.sent_at IS NOT NULL
+      AND code.expires_at > now()
+      AND code.code_attempts < ${input.maxAttempts}
+    RETURNING code.token_digest AS code_digest, invite.token_digest AS invite_digest, invite.self_serve
   `;
-  const row = rows[0] as { token_digest: Buffer; self_serve: boolean } | undefined;
-  return row ? { tokenDigest: Buffer.from(row.token_digest), selfServe: row.self_serve } : null;
+  const row = rows[0] as
+    | { code_digest: Buffer; invite_digest: Buffer; self_serve: boolean }
+    | undefined;
+  return row
+    ? {
+        codeDigest: Buffer.from(row.code_digest),
+        inviteDigest: Buffer.from(row.invite_digest),
+        selfServe: row.self_serve,
+      }
+    : null;
+}
+
+/** Deletes codes whose deadline passed a day ago; the delivery job runs it with its other prunes. */
+export async function pruneExpiredInviteCodes(limit = 1_000): Promise<number> {
+  const boundedLimit = Math.max(1, Math.min(Math.floor(limit), 10_000));
+  const { rows } = await sql`
+    /* exomem:prune-expired-invite-codes */
+    WITH stale AS (
+      SELECT id FROM exomem_invite_codes
+      WHERE expires_at <= now() - interval '1 day'
+      ORDER BY expires_at
+      LIMIT ${boundedLimit}
+    )
+    DELETE FROM exomem_invite_codes AS code
+    USING stale
+    WHERE code.id = stale.id
+    RETURNING code.id
+  `;
+  return rows.length;
 }
 
 export async function redeemMagicAccessTokenAtomic(

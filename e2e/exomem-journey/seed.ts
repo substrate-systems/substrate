@@ -14,7 +14,6 @@ import {
   generateExternalToken,
   signInCodeForTokenDigest,
   tokenDigest,
-  type EmailedCodePurpose,
 } from "../../src/lib/exomem-hosted/security";
 import {
   generateMarketplaceReviewerCredential,
@@ -337,9 +336,9 @@ export async function grantCount(client: SeededClient): Promise<number> {
  * code works only after its email went out.
  */
 export async function signInCodeFor(email: string): Promise<string> {
-  const { rows } = await pool.query<{ secret: unknown }>(
+  const { rows } = await pool.query<{ token_digest: Buffer }>(
     `WITH queued AS (
-       SELECT outbox.id, outbox.token_id, outbox.secret_ciphertext
+       SELECT outbox.id, outbox.token_id
        FROM exomem_access_delivery_outbox AS outbox
        JOIN exomem_access_tokens AS token ON token.id = outbox.token_id
        JOIN exomem_users ON exomem_users.id = token.user_id
@@ -351,25 +350,15 @@ export async function signInCodeFor(email: string): Promise<string> {
            lease_owner = NULL, lease_expires_at = NULL, last_error_code = NULL,
            sent_at = now(), updated_at = now()
        FROM queued WHERE outbox.id = queued.id
-     ), delivered AS (
-       UPDATE exomem_access_tokens AS token
-       SET delivery_state = 'sent', delivered_at = now()
-       FROM queued WHERE token.id = queued.token_id
      )
-     SELECT secret_ciphertext AS secret FROM queued`,
+     UPDATE exomem_access_tokens AS token
+     SET delivery_state = 'sent', delivered_at = now()
+     FROM queued WHERE token.id = queued.token_id
+     RETURNING token.token_digest`,
     [email]
   );
   if (!rows[0]) throw new Error(`no sign-in email queued for ${email}`);
-  const payload = JSON.parse(
-    decryptSecret(rows[0].secret as Parameters<typeof decryptSecret>[0]).reveal()
-  ) as { token: string };
-  return codeOf(payload.token, "sign_in");
-}
-
-function codeOf(token: string, purpose: EmailedCodePurpose): string {
-  const digest = tokenDigest(token);
-  if (!digest) throw new Error("the queued email carries no token");
-  return signInCodeForTokenDigest(digest, purpose);
+  return signInCodeForTokenDigest(Buffer.from(rows[0].token_digest), "sign_in");
 }
 
 /**
@@ -393,14 +382,21 @@ export async function startCodeFor(
     if (rows[0]) {
       const payload = JSON.parse(
         decryptSecret(rows[0].payload as Parameters<typeof decryptSecret>[0]).reveal()
-      ) as { token: string; inviteId: string };
+      ) as { codeId: string; inviteId: string };
       // This stands in for Brevo, as signInCodeFor does: the code of an email works only once the
       // email went out, which the delivery worker records when Brevo accepts it.
+      const sent = await pool.query<{ token_digest: Buffer }>(
+        "UPDATE exomem_invite_codes SET sent_at = now() WHERE id = $1 RETURNING token_digest",
+        [payload.codeId]
+      );
       await pool.query(
         "UPDATE exomem_invites SET delivery_state = 'sent', delivered_at = now() WHERE id = $1",
         [payload.inviteId]
       );
-      return codeOf(payload.token, kind === "start" ? "start" : "invitation");
+      return signInCodeForTokenDigest(
+        Buffer.from(sent.rows[0]!.token_digest),
+        kind === "start" ? "start" : "invitation"
+      );
     }
     if (Date.now() > deadline) throw new Error(`no ${kind} email queued for ${email}`);
     await new Promise((resolve) => setTimeout(resolve, 100));

@@ -15,6 +15,7 @@ before(() => {
         return {
           expired: 0,
           prunedRateLimits: 0,
+          prunedInviteCodes: 0,
           claimed: sentThisPass,
           sent: sentThisPass,
           retryScheduled: 0,

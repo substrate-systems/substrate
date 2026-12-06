@@ -44,8 +44,12 @@ const DATABASE_URL = process.env.EXOMEM_TEST_DATABASE_URL;
 const PUBLIC_BASE_URL = CLOUD_ENV.EXOMEM_PUBLIC_BASE_URL;
 
 /** A code try from a network address of its own, so one test's misses never fill another's budget. */
-type CodeTry = Omit<Parameters<typeof redeemSignInCode>[0], "network"> & { network?: string };
-const redeem = (input: CodeTry) => redeemSignInCode({ network: randomUUID(), ...input });
+type CodeTry = Omit<Parameters<typeof redeemSignInCode>[0], "network" | "networkBlock"> & {
+  network?: string;
+  networkBlock?: string;
+};
+const redeem = (input: CodeTry) =>
+  redeemSignInCode({ network: randomUUID(), networkBlock: randomUUID(), ...input });
 
 function taggedSql(client: Pool | PoolClient): ExomemSql {
   return async (strings, ...values) => {
@@ -116,12 +120,12 @@ describe("a new person's code against real PostgreSQL", { skip: !DATABASE_URL },
   const browser = () => generateExternalToken();
 
   /** A person asks to start from a browser, as the start route does after its answer. */
-  function askToStart(email: string, challenge: string | null) {
+  function askToStart(email: string, challenge: string) {
     return startSelfServeAtomic({
       emailNormalized: email,
       timeZone: null,
       mode: "open",
-      browserChallengeDigest: challenge ? tokenDigest(challenge)! : null,
+      browserChallengeDigest: tokenDigest(challenge)!,
     });
   }
 
@@ -193,11 +197,13 @@ describe("a new person's code against real PostgreSQL", { skip: !DATABASE_URL },
     return digest;
   }
 
-  async function codeAttempts(email: string): Promise<number | null> {
-    const { rows } = await pool.query<{ code_attempts: number | null }>(
-      `SELECT code_attempts FROM exomem_invites
-       WHERE email_normalized = $1 AND consumed_at IS NULL AND revoked_at IS NULL
-       ORDER BY created_at DESC LIMIT 1`,
+  /** The tries spent on the newest code issued for an address. */
+  async function codeAttempts(email: string): Promise<number> {
+    const { rows } = await pool.query<{ code_attempts: number }>(
+      `SELECT code.code_attempts FROM exomem_invite_codes AS code
+       JOIN exomem_invites AS invite ON invite.id = code.invite_id
+       WHERE invite.email_normalized = $1
+       ORDER BY code.created_at DESC LIMIT 1`,
       [email]
     );
     return rows[0]!.code_attempts;
@@ -244,7 +250,7 @@ describe("a new person's code against real PostgreSQL", { skip: !DATABASE_URL },
     const outcome = await redeem({ code: mail.code, browserChallenge: browser() });
 
     assert.deepEqual(outcome, { ok: false, stage: "no_live_link" });
-    assert.equal(await codeAttempts(email), null, "a stranger's try is not counted");
+    assert.equal(await codeAttempts(email), 0, "a stranger's try is not counted");
     assert.ok(await admit(mail.digest), "the token stays unspent");
   });
 
@@ -281,14 +287,29 @@ describe("a new person's code against real PostgreSQL", { skip: !DATABASE_URL },
     assert.ok(outcome.ok, "the invitation's own code still works");
   });
 
-  it("sends no code in an email that no browser asked for", async () => {
+  it("keeps the invitation email's link working after a stranger asks to start for the address", async () => {
     const email = newAddress();
-    await askToStart(email, null);
-    const [message] = await sentTo(email);
+    const linkDigest = await operatorInvitation(email);
 
-    assert.ok(message);
-    assert.doesNotMatch(message.text, /Your code/i);
-    assert.match(message.text, /\/exomem\/invite#/, "the link is all it carries");
+    // A stranger's browser asks to start: the invited address gets a code only that browser can use.
+    await askToStart(email, browser());
+    await sentTo(email);
+
+    assert.deepEqual(await liveInviteDigest(email), linkDigest, "the invitation keeps its token");
+    assert.ok(await admit(linkDigest), "the link in the invitation email still opens it");
+  });
+
+  it("cancels a start email whose code can no longer be used, instead of sending a dead code", async () => {
+    const email = newAddress();
+    await askToStart(email, browser());
+    // The browser's challenge ends in 30 seconds: too late for the person to read and type it.
+    await pool.query(
+      `UPDATE exomem_invite_codes SET expires_at = now() + interval '30 seconds'
+       WHERE invite_id IN (SELECT id FROM exomem_invites WHERE email_normalized = $1)`,
+      [email]
+    );
+
+    assert.deepEqual(await sentTo(email), []);
   });
 
   it("caps 20 parallel wrong codes at five tries, then refuses even the right code", async () => {
@@ -327,7 +348,7 @@ describe("a new person's code against real PostgreSQL", { skip: !DATABASE_URL },
       ok: false,
       stage: "budget",
     });
-    assert.equal(await codeAttempts(email), null, "a refused budget counts no try");
+    assert.equal(await codeAttempts(email), 0, "a refused budget counts no try");
     assert.ok(await admit(mail.digest), "a refused budget leaves the token unspent");
 
     // The budget is the email address's own: another person is not held back.
@@ -336,7 +357,7 @@ describe("a new person's code against real PostgreSQL", { skip: !DATABASE_URL },
     assert.ok((await redeem({ code: other.code, browserChallenge: otherChallenge })).ok);
   });
 
-  it("refuses the right code once the network address's hourly failure budget is spent, and leaves the token unspent", async () => {
+  it("compares a code's first try behind a spent network address, then refuses the rest, and leaves the token unspent", async () => {
     const email = newAddress();
     const challenge = browser();
     const mail = await startEmail(email, challenge);
@@ -346,11 +367,17 @@ describe("a new person's code against real PostgreSQL", { skip: !DATABASE_URL },
       assert.equal(await takeExomemRateLimit(rule, network), true);
     }
 
+    // A person behind an address that a guesser spent still gets their first try compared.
+    const [typo] = wrongCodes(mail.code, 1);
+    assert.deepEqual(await redeem({ code: typo!, browserChallenge: challenge, network }), {
+      ok: false,
+      stage: "mismatch",
+    });
     assert.deepEqual(await redeem({ code: mail.code, browserChallenge: challenge, network }), {
       ok: false,
       stage: "budget",
     });
-    assert.equal(await codeAttempts(email), null, "a refused budget counts no try");
+    assert.equal(await codeAttempts(email), 1, "a refused budget counts no try");
     assert.ok(await admit(mail.digest), "a refused budget leaves the token unspent");
 
     // The budget is the network address's own: the same code from another one is accepted.
@@ -407,7 +434,7 @@ describe("a new person's code against real PostgreSQL", { skip: !DATABASE_URL },
     assert.ok((await redeem({ code: mail.code, browserChallenge: second })).ok);
   });
 
-  it("starts the tries again for a new token, and the earlier token's code is dead", async () => {
+  it("gives a later request a new code with all its tries, and leaves the invitation's token alone", async () => {
     const email = newAddress();
     const first = browser();
     await operatorInvitation(email);
@@ -416,7 +443,7 @@ describe("a new person's code against real PostgreSQL", { skip: !DATABASE_URL },
       await redeem({ code, browserChallenge: first });
     }
     assert.equal(await codeAttempts(email), SIGN_IN_CODE_MAX_ATTEMPTS);
-    // The reply window has passed: the next request is answered with a new token.
+    // The reply window has passed: the next request is answered with a new code.
     await pool.query(
       "UPDATE exomem_email_outbox SET dedupe_key = dedupe_key || ':window-passed' WHERE recipient = $1",
       [email]
@@ -425,8 +452,8 @@ describe("a new person's code against real PostgreSQL", { skip: !DATABASE_URL },
     const second = browser();
     const later = await startEmail(email, second);
 
-    assert.notDeepEqual(later.digest, earlier.digest);
-    assert.equal(await codeAttempts(email), null, "the new token has all its tries");
+    assert.deepEqual(later.digest, earlier.digest, "the invitation keeps its own token");
+    assert.equal(await codeAttempts(email), 0, "the new code has all its tries");
     assert.deepEqual(await redeem({ code: earlier.code, browserChallenge: first }), {
       ok: false,
       stage: "no_live_link",

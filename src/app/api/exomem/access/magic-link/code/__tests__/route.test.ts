@@ -169,6 +169,8 @@ describe("sign-in code route", () => {
         code: RIGHT_CODE,
         browserChallenge: CHALLENGE,
         network: "203.0.113.9",
+        // The per-network failure budgets group an IPv4 address by its /24.
+        networkBlock: "203.0.113.0/24",
         timeZone: null,
         emailScheme: null,
         themeChoice: null,
