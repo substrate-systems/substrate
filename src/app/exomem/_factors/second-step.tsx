@@ -1,0 +1,489 @@
+"use client";
+
+import { useCallback, useEffect, useId, useState, type FormEvent } from "react";
+import { Button } from "@/components/exomem/Button";
+import { CodeSlots } from "@/components/exomem/CodeSlots";
+import { TextField } from "@/components/exomem/TextField";
+import { JourneyPage, type AppTile } from "../_journey/JourneyPage";
+import { StepActions, StepHeading, StepNotice } from "../_journey/parts";
+import journey from "../_journey/journey.module.css";
+import { authenticate, CeremonyError, hybridMayWork, useWebAuthnRuns } from "./ceremony";
+import { codeShapeValid, signHexChallenge } from "./codes";
+import { recoveryCopy, secondStepCopy } from "./copy";
+import { followSignIn } from "./follow";
+import {
+  readSecondStep,
+  recover,
+  refusalCode,
+  secondStepApp,
+  secondStepOptions,
+  secondStepPasskey,
+  secondStepRecoveryChallenge,
+  type SecondStepView,
+} from "./factor-api";
+import styles from "./factors.module.css";
+
+type Screen =
+  | { kind: "reading" }
+  | { kind: "unread" }
+  | { kind: "expired" }
+  | { kind: "main"; view: SecondStepView }
+  | { kind: "ways"; view: SecondStepView }
+  | { kind: "recover"; view: SecondStepView };
+
+/** Why the passkey did not finish, which decides the fallbacks shown under it (decision 11). */
+type PasskeyTrouble = "stopped" | "refused" | "failed" | null;
+
+type Capabilities = { passkeysHere: boolean; runs: boolean; hybrid: boolean };
+
+/**
+ * The second step after a correct emailed code: a passkey of the account, the authenticator
+ * app's code, and the fallbacks of design decision 11 ending in recovery. The step lives 10
+ * minutes in an HTTP-only cookie (`GET /api/exomem/access/second-step` says what it offers).
+ */
+export function SecondStep({
+  passkeysHere,
+  app,
+  footer,
+  onRestart,
+}: {
+  /** The page serves under the passkeys' relying party (`passkeysOffered`). */
+  passkeysHere: boolean;
+  app?: AppTile;
+  footer?: string | null;
+  /** Back to the email step: the step expired or ran out of tries. */
+  onRestart: () => void;
+}) {
+  const [screen, setScreen] = useState<Screen>({ kind: "reading" });
+  const runs = useWebAuthnRuns();
+  const [hybrid, setHybrid] = useState(false);
+  const [announce, setAnnounce] = useState(0);
+
+  const load = useCallback(async () => {
+    setScreen({ kind: "reading" });
+    try {
+      setScreen({ kind: "main", view: await readSecondStep() });
+    } catch (error) {
+      setScreen(
+        refusalCode(error) === "SECOND_STEP_INVALID" ? { kind: "expired" } : { kind: "unread" }
+      );
+    }
+  }, []);
+  useEffect(() => {
+    let live = true;
+    void hybridMayWork().then((may) => live && setHybrid(may));
+    // The first read starts after the effect, as Home's reads do.
+    queueMicrotask(() => {
+      if (live) void load();
+    });
+    return () => {
+      live = false;
+    };
+  }, [load]);
+
+  const view = "view" in screen ? screen.view : null;
+  const expiresAt = view?.expiresAt ?? null;
+  useEffect(() => {
+    if (!expiresAt) return;
+    const timer = window.setTimeout(
+      () => setScreen({ kind: "expired" }),
+      Math.max(0, Date.parse(expiresAt) - Date.now())
+    );
+    return () => window.clearTimeout(timer);
+  }, [expiresAt]);
+
+  const expire = () => setScreen({ kind: "expired" });
+  const capabilities = { passkeysHere, runs, hybrid };
+  const stopped = screen.kind === "unread" || screen.kind === "expired";
+
+  return (
+    <JourneyPage
+      kind={screen.kind === "reading" ? "hold" : stopped ? "stop" : "quiet"}
+      stepKey={`second-${screen.kind}`}
+      app={app}
+      footer={footer}
+      focusHeading={screen.kind !== "reading"}
+      announceKey={announce}
+    >
+      {screen.kind === "reading" ? null : stopped ? (
+        <>
+          <StepHeading
+            title={screen.kind === "expired" ? secondStepCopy.expired : secondStepCopy.unreadTitle}
+          />
+          <StepActions
+            primary={
+              screen.kind === "expired"
+                ? { label: secondStepCopy.startAgain, onClick: onRestart }
+                : { label: secondStepCopy.tryAgain, onClick: () => void load() }
+            }
+          />
+        </>
+      ) : screen.kind === "ways" ? (
+        <OtherWays
+          view={screen.view}
+          capabilities={capabilities}
+          onBack={() => setScreen({ kind: "main", view: screen.view })}
+          onRecover={() => setScreen({ kind: "recover", view: screen.view })}
+          onExpired={expire}
+        />
+      ) : screen.kind === "recover" ? (
+        <RecoverWithCode
+          view={screen.view}
+          onBack={() => setScreen({ kind: "ways", view: screen.view })}
+          onExpired={expire}
+          onRefused={() => setAnnounce((count) => count + 1)}
+        />
+      ) : (
+        <MainStep
+          view={screen.view}
+          capabilities={capabilities}
+          onLost={() => setScreen({ kind: "ways", view: screen.view })}
+          onExpired={expire}
+        />
+      )}
+    </JourneyPage>
+  );
+}
+
+/** Runs the second step's passkey ceremony; `hybrid` asks the browser for another device's QR code. */
+function usePasskeyStep(onExpired: () => void) {
+  const [working, setWorking] = useState<"here" | "hybrid" | null>(null);
+  const [trouble, setTrouble] = useState<PasskeyTrouble>(null);
+  const run = async (hybrid: boolean) => {
+    if (working) return;
+    setWorking(hybrid ? "hybrid" : "here");
+    setTrouble(null);
+    try {
+      // A refusal as expired asks for new options and starts again (decision 4).
+      for (let attempt = 0; ; attempt += 1) {
+        const response = await authenticate(
+          await secondStepOptions(),
+          hybrid ? { hints: ["hybrid"] } : {}
+        );
+        try {
+          const { destination } = await secondStepPasskey(response);
+          if (followSignIn(destination)) return;
+          setTrouble("failed");
+          break;
+        } catch (error) {
+          if (refusalCode(error) === "CEREMONY_EXPIRED" && attempt === 0) continue;
+          throw error;
+        }
+      }
+    } catch (error) {
+      const code = refusalCode(error);
+      if (code === "SECOND_STEP_INVALID") return onExpired();
+      if (error instanceof CeremonyError) {
+        setTrouble(
+          error.failure === "aborted" ? null : error.failure === "stopped" ? "stopped" : "failed"
+        );
+      } else setTrouble(code === "FACTOR_REFUSED" ? "refused" : "failed");
+    }
+    setWorking(null);
+  };
+  return { working, trouble, run };
+}
+
+function troubleText(trouble: PasskeyTrouble): string | null {
+  if (trouble === "stopped") return secondStepCopy.stopped;
+  if (trouble === "refused") return secondStepCopy.refused;
+  if (trouble === "failed") return secondStepCopy.failed;
+  return null;
+}
+
+function MainStep({
+  view,
+  capabilities,
+  onLost,
+  onExpired,
+}: {
+  view: SecondStepView;
+  capabilities: Capabilities;
+  onLost: () => void;
+  onExpired: () => void;
+}) {
+  const passkey = usePasskeyStep(onExpired);
+  const [code, setCode] = useState("");
+  const [appState, setAppState] = useState<"idle" | "checking" | "refused" | "spent">(
+    view.authenticatorApp === "locked" ? "spent" : "idle"
+  );
+  const [appLine, setAppLine] = useState<string>(secondStepCopy.appHint);
+  const appLineId = useId();
+  const passkeyUsable = view.passkey && capabilities.passkeysHere && capabilities.runs;
+
+  async function submitApp(digits: string) {
+    if (appState === "checking" || appState === "spent") return;
+    setAppState("checking");
+    setAppLine(secondStepCopy.appWorking);
+    try {
+      const { destination } = await secondStepApp(digits);
+      if (followSignIn(destination)) return;
+      setAppState("refused");
+      setAppLine(secondStepCopy.failed);
+    } catch (error) {
+      const code = refusalCode(error);
+      if (code === "SECOND_STEP_INVALID") return onExpired();
+      setCode("");
+      if (code === "AUTHENTICATOR_LOCKED") {
+        setAppState("spent");
+        setAppLine(secondStepCopy.appLocked);
+      } else {
+        setAppState("refused");
+        setAppLine(code === "FACTOR_REFUSED" ? secondStepCopy.appWrong : secondStepCopy.failed);
+      }
+    }
+  }
+
+  const trouble = troubleText(passkey.trouble);
+  return (
+    <>
+      <StepHeading title={secondStepCopy.title} />
+      {view.passkey && !capabilities.passkeysHere ? (
+        <StepNotice>{secondStepCopy.unavailableHere}</StepNotice>
+      ) : null}
+      {view.passkey && capabilities.passkeysHere && !capabilities.runs ? (
+        <StepNotice>{`${secondStepCopy.cantRun} ${secondStepCopy.otherBrowser}`}</StepNotice>
+      ) : null}
+      {passkeyUsable ? (
+        <div className={journey.actions}>
+          <div className={journey.primary}>
+            <Button
+              variant="primary"
+              size="page"
+              working={passkey.working === "here"}
+              onClick={() => void passkey.run(false)}
+              data-step-focus
+            >
+              {passkey.working === "here" ? secondStepCopy.working : secondStepCopy.usePasskey}
+            </Button>
+          </div>
+          {/* After a failed passkey the other ways come first (decision 11): another device,
+              then another browser; the app and recovery stay below. */}
+          {trouble ? (
+            <p className={`${journey.codeLine} ${journey.codeLineAlert}`} data-step-status>
+              {`${trouble} ${secondStepCopy.otherBrowser}`}
+            </p>
+          ) : null}
+          {trouble && capabilities.hybrid ? (
+            <Button
+              variant="ghost"
+              size="page"
+              working={passkey.working === "hybrid"}
+              onClick={() => void passkey.run(true)}
+            >
+              {passkey.working === "hybrid" ? secondStepCopy.working : secondStepCopy.otherDevice}
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+      {view.authenticatorApp !== null ? (
+        <div className={journey.code}>
+          <CodeSlots
+            label={secondStepCopy.appLabel}
+            value={code}
+            onChange={(digits) => {
+              setCode(digits);
+              if (appState === "refused") {
+                setAppState("idle");
+                setAppLine(secondStepCopy.appHint);
+              }
+            }}
+            onComplete={(digits) => void submitApp(digits)}
+            state={view.authenticatorApp === "locked" ? "spent" : appState}
+            describedBy={appLineId}
+            name="authenticator-code"
+            stepFocus={!passkeyUsable && view.authenticatorApp === "active"}
+          />
+          <p
+            id={appLineId}
+            className={
+              appState === "refused" || appState === "spent"
+                ? `${journey.codeLine} ${journey.codeLineAlert}`
+                : journey.codeLine
+            }
+            data-step-status
+          >
+            {view.authenticatorApp === "locked" ? secondStepCopy.appLocked : appLine}
+          </p>
+        </div>
+      ) : null}
+      <button type="button" className={styles.stepLinkButton} onClick={onLost}>
+        {secondStepCopy.lost}
+      </button>
+    </>
+  );
+}
+
+/** "Lost your passkey or authenticator app?": another device, another browser, and recovery last. */
+function OtherWays({
+  view,
+  capabilities,
+  onBack,
+  onRecover,
+  onExpired,
+}: {
+  view: SecondStepView;
+  capabilities: Capabilities;
+  onBack: () => void;
+  onRecover: () => void;
+  onExpired: () => void;
+}) {
+  const passkey = usePasskeyStep(onExpired);
+  const removesId = useId();
+  const otherDevice =
+    view.passkey && capabilities.passkeysHere && capabilities.runs && capabilities.hybrid;
+  const trouble = troubleText(passkey.trouble);
+  return (
+    <>
+      <StepHeading title={secondStepCopy.lost} />
+      <div className={styles.ways}>
+        {otherDevice ? (
+          <div className={styles.way}>
+            <Button
+              variant="secondary"
+              size="page"
+              working={passkey.working !== null}
+              onClick={() => void passkey.run(true)}
+            >
+              {passkey.working ? secondStepCopy.working : secondStepCopy.otherDevice}
+            </Button>
+            {trouble ? (
+              <p className={`${journey.codeLine} ${journey.codeLineAlert}`} data-step-status>
+                {trouble}
+              </p>
+            ) : null}
+          </div>
+        ) : null}
+        {view.passkey ? (
+          <p className={journey.codeLine}>{secondStepCopy.otherBrowserAlone}</p>
+        ) : null}
+        <div className={`${styles.way} ${styles.wayLast}`}>
+          <Button
+            variant="quiet"
+            size="page"
+            onClick={onRecover}
+            disabled={!view.recoveryCode}
+            aria-describedby={removesId}
+          >
+            {recoveryCopy.title}
+          </Button>
+          <p id={removesId} className={journey.codeLine}>
+            {view.recoveryCode ? recoveryCopy.removes : recoveryCopy.none}
+          </p>
+        </div>
+      </div>
+      <StepActions secondary={{ label: recoveryCopy.back, onClick: onBack }} />
+    </>
+  );
+}
+
+/** Recovery with a recovery or contact code (decision 7); the code never leaves this page. */
+function RecoverWithCode({
+  view,
+  onBack,
+  onExpired,
+  onRefused,
+}: {
+  view: SecondStepView;
+  onBack: () => void;
+  onExpired: () => void;
+  onRefused: () => void;
+}) {
+  const [typed, setTyped] = useState("");
+  const [working, setWorking] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  function refuse(message: string) {
+    setError(message);
+    onRefused();
+    document.querySelector<HTMLInputElement>('input[name="recovery-code"]')?.focus();
+  }
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (working) return;
+    if (!codeShapeValid(typed)) return refuse(recoveryCopy.malformed);
+    setWorking(true);
+    setError(null);
+    try {
+      let challenge = await secondStepRecoveryChallenge();
+      const tenantId = challenge.tenantId;
+      if (!tenantId) return refuse(recoveryCopy.unavailable);
+      // The page cannot tell which code key a typed code belongs to, so it tries each in turn,
+      // each over a fresh challenge. A key it guessed wrong costs one of the step's tries.
+      const keys = challenge.codeKeys;
+      for (let index = 0; index < keys.length; index += 1) {
+        const signature = await signHexChallenge(
+          typed,
+          tenantId,
+          keys[index]!.version,
+          challenge.challenge
+        );
+        if (!signature) return refuse(recoveryCopy.malformed);
+        try {
+          const { destination } = await recover(keys[index]!.id, signature);
+          if (!followSignIn(destination)) refuse(secondStepCopy.failed);
+          return;
+        } catch (refused) {
+          if (refusalCode(refused) !== "FACTOR_REFUSED" || index === keys.length - 1) throw refused;
+          challenge = await secondStepRecoveryChallenge();
+        }
+      }
+      refuse(recoveryCopy.none);
+    } catch (refused) {
+      const code = refusalCode(refused);
+      if (code === "SECOND_STEP_INVALID") return onExpired();
+      refuse(
+        code === "NOT_FOUND"
+          ? recoveryCopy.none
+          : code === "FACTOR_REFUSED"
+            ? recoveryCopy.wrong
+            : secondStepCopy.failed
+      );
+    } finally {
+      setWorking(false);
+    }
+  }
+
+  return (
+    <>
+      <StepHeading title={recoveryCopy.title} />
+      <StepNotice attention>{recoveryCopy.removes}</StepNotice>
+      {view.recoveryCode ? (
+        <form className={journey.form} onSubmit={(event) => void submit(event)} noValidate>
+          <TextField
+            surface="page"
+            label={recoveryCopy.label}
+            hint={recoveryCopy.hint}
+            name="recovery-code"
+            autoComplete="off"
+            autoCapitalize="characters"
+            spellCheck={false}
+            code
+            value={typed}
+            error={error ?? undefined}
+            onChange={(event) => {
+              setTyped(event.target.value);
+              setError(null);
+            }}
+            data-step-focus
+          />
+          <StepActions
+            primaryType="submit"
+            primary={{
+              label: working ? recoveryCopy.working : recoveryCopy.primary,
+              working,
+              onClick: () => {},
+            }}
+            secondary={{ label: recoveryCopy.back, onClick: onBack }}
+          />
+        </form>
+      ) : (
+        <>
+          <StepNotice>{recoveryCopy.none}</StepNotice>
+          <StepActions secondary={{ label: recoveryCopy.back, onClick: onBack }} />
+        </>
+      )}
+    </>
+  );
+}

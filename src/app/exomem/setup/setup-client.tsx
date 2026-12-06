@@ -39,6 +39,7 @@ import {
 } from "../_journey/parts";
 import { useReaderDate } from "../_journey/reader-date";
 import { StartFlow } from "../_journey/start-flow";
+import type { PasskeyAvailability } from "../_factors/availability";
 import { levelContextTitle, offerInviter, type FriendOffer } from "../home/home-view";
 import { joinedSince, pollDelay, type ListedApp } from "./join-rule";
 import { useLevelSave } from "./level-save";
@@ -59,6 +60,8 @@ export type SetupFacts = {
   listings: Partial<Record<PluginApp, string>>;
   /** Whether sign-in offers the app reviewer's entry, as the sign-in page does. */
   reviewerEnabled: boolean;
+  /** What passkeys the sign-in step may offer (`passkeyAvailability()`). */
+  passkeys: PasskeyAvailability;
   /** The price checkout charges, previewed in the browser; null shows no amount. */
   priceId: string | null;
   /** The account's friend offer, which checkout applies. */
@@ -291,6 +294,7 @@ export default function SetupClient({
         reviewerEnabled={facts.reviewerEnabled}
         statusPageUrl={statusPageUrl}
         frame={{}}
+        passkeys={facts.passkeys}
         notice={{ text: startCopy.switched(facts.email), attention: false }}
       />
     );

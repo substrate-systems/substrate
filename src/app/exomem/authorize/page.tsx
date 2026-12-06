@@ -17,6 +17,7 @@ import {
   SESSION_COOKIE,
 } from "@/lib/exomem-hosted/renamed-cookies";
 import { statusPageUrl } from "@/lib/exomem-hosted/status-page-url";
+import { passkeyAvailability } from "../_factors/availability";
 import AuthorizeClient, { type AccountFacts, type RequestApp } from "./authorize-client";
 import { consentScreen } from "./consent-screen";
 
@@ -124,6 +125,7 @@ export default async function ExomemAuthorizePage({
         confirmation: view.confirmation,
         nonce: view.nonce,
         reviewerEnabled: view.reviewerEnabled,
+        passkeys: passkeyAvailability(),
         connectorSettingsUrl: view.connectorSettingsUrl.value,
         account: view.signedInEmail ? await accountFacts(sessionCookie) : NOT_SIGNED_IN,
         priceId: exomemCheckoutPriceId(),

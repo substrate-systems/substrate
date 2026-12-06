@@ -12,6 +12,7 @@ import { codeCopy, failureCopy, limitedCopy, sentCopy } from "../copy";
 before(() => {
   for (const path of [
     "../journey.module.css",
+    "../../_factors/factors.module.css",
     "../../../../components/exomem/phone.module.css",
     "../../../../components/exomem/Button.module.css",
     "../../../../components/exomem/TextField.module.css",
@@ -86,6 +87,7 @@ async function submitAddress(answer: { status: number; body: Record<string, unkn
     reviewerEnabled: false,
     statusPageUrl: "https://status.example.test/",
     frame: {},
+    passkeys: { signIn: false, here: false },
   });
   let root = createRoot(document.getElementById("mount")!);
   await act(async () => root.render(flow));

@@ -52,12 +52,15 @@ export function SignInCode({
   formNonce,
   sentAt,
   onSpent,
+  onSecondStep,
 }: {
   formNonce?: string;
   /** When this window's request was sent (ms), or null when the page does not know it. */
   sentAt: number | null;
   /** Tells the step that the person needs a new email to go on. */
   onSpent?: (why: SpentCode | null) => void;
+  /** The code was right and the account holds a passkey or an authenticator app: its second step opened. */
+  onSecondStep: () => void;
 }) {
   const [code, setCode] = useState("");
   // A reload keeps the refused tries of this email (`code-step-store.ts`); the step mounts only
@@ -99,6 +102,7 @@ export function SignInCode({
     }
     setPhase({ kind: "checking" });
     let destination: string | null = null;
+    let secondStep = false;
     // Null: the answer never came, which says nothing about the code.
     let refusal: string | null = null;
     // The code was right but the account needs its passkey or app: show the server's words, not a miss.
@@ -124,7 +128,8 @@ export function SignInCode({
         status?: unknown;
         error?: { code?: unknown; message?: unknown };
       } | null;
-      if (response.ok && typeof body?.destination === "string") destination = body.destination;
+      if (response.ok && body?.status === "second_step") secondStep = true;
+      else if (response.ok && typeof body?.destination === "string") destination = body.destination;
       else if (body?.status === "code_refused") refusal = codeCopy.wrong;
       else if (
         body?.error?.code === "SIGN_IN_UNAVAILABLE" &&
@@ -133,6 +138,12 @@ export function SignInCode({
         unavailable = body.error.message;
     } catch {
       /* The answer never came. */
+    }
+    if (secondStep) {
+      // The code is used: this tab's stored code step ends with it.
+      clearCodeStep();
+      onSecondStep();
+      return;
     }
     if (destination && isFollowableSignInDestination(destination)) {
       try {

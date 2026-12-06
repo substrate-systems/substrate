@@ -5,6 +5,7 @@ import { tokenDigest } from "@/lib/exomem-hosted/security";
 import { renamedValue, SESSION_COOKIE } from "@/lib/exomem-hosted/renamed-cookies";
 import { marketplaceReviewerAccessEnabled } from "@/lib/exomem-hosted/reviewer-access";
 import { statusPageUrl } from "@/lib/exomem-hosted/status-page-url";
+import { passkeyAvailability } from "../_factors/availability";
 import SignInClient from "./sign-in-client";
 
 export const dynamic = "force-dynamic";
@@ -33,6 +34,7 @@ export default async function SignInPage() {
       existingSessionDestination={existingSessionDestination}
       reviewerEnabled={marketplaceReviewerAccessEnabled()}
       statusPageUrl={statusPageUrl()}
+      passkeys={passkeyAvailability()}
     />
   );
 }

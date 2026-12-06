@@ -7,6 +7,8 @@ import { cloudViewerEnabled } from "@/lib/exomem-hosted/cloud-viewer";
 import { exomemCheckoutPriceId } from "@/lib/exomem-hosted/paddle-config";
 import { appPagePathOn } from "@/lib/exomem-hosted/public-origin";
 import { statusPageUrl } from "@/lib/exomem-hosted/status-page-url";
+import { homeSession } from "../_factors/home-session";
+import { RecoveryHome } from "../_factors/recovery-home";
 import HomeClient from "./home-client";
 import styles from "./home.module.css";
 
@@ -29,9 +31,19 @@ export default async function ExomemHomePage({
     const setup = `/exomem/setup?_ptxn=${encodeURIComponent(returned)}`;
     redirect(appPagePathOn((await headers()).get("host"), setup));
   }
+  const session = await homeSession();
+  if (session.kind === "recovery") {
+    // A recovery session sees only its way back in: a new factor, or sign-out (decision 7).
+    return (
+      <main className={`${styles.page} brand-exomem`} data-alive-surface>
+        <RecoveryHome tenantId={session.tenantId} />
+      </main>
+    );
+  }
   return (
     <main className={`${styles.page} brand-evermatter`} data-alive-surface>
       <HomeClient
+        tenantId={session.kind === "owner" ? session.tenantId : null}
         priceId={exomemCheckoutPriceId()}
         exportOffered={cloudExportsEnabled()}
         accessLogOffered={process.env.EXOMEM_CLOUD_ACCESS_LOG_ENABLED === "true"}
