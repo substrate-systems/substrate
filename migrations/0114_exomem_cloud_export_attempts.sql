@@ -142,7 +142,7 @@ BEGIN
       export_state text;
       binding_current boolean;
       publishing boolean := false;
-      phase_written boolean := false;
+      phase_started boolean := false;
     BEGIN
       IF TG_OP = 'UPDATE' THEN
         -- A recorded value never changes: a column moves from NULL to a value once.
@@ -158,10 +158,18 @@ BEGIN
            AND to_jsonb(NEW) - 'remote_removed_at' IS DISTINCT FROM to_jsonb(OLD) - 'remote_removed_at' THEN
           RAISE EXCEPTION 'an ended export attempt records nothing but its remote removal' USING ERRCODE = '23514';
         END IF;
-        -- Past the check above, any change outside the outcome columns is a phase column that left NULL.
+        -- Past the check above, a changed column outside this exempt set is a phase start: a Pod
+        -- UID, the capture or the staging identity leaving NULL. The exempt evidence columns
+        -- record an action the storage provider already took (the upload id, the seal, the
+        -- completed version), so they stay recordable until ended_at is set: refusing one would
+        -- leave a stored object this row never names, which cleanup could then only find by key.
         -- The outcome columns stay writable after the window, which is when the executor ends and cleans up.
-        phase_written := to_jsonb(NEW) - ARRAY['verified_at', 'link_url', 'link_expires_at', 'ended_at', 'remote_removed_at']
-          IS DISTINCT FROM to_jsonb(OLD) - ARRAY['verified_at', 'link_url', 'link_expires_at', 'ended_at', 'remote_removed_at'];
+        phase_started := to_jsonb(NEW) - ARRAY[
+            'upload_id', 'sealed_bytes', 'sealed_sha256', 'sealed_parts', 'version_id', 'completed_at',
+            'verified_at', 'link_url', 'link_expires_at', 'ended_at', 'remote_removed_at']
+          IS DISTINCT FROM to_jsonb(OLD) - ARRAY[
+            'upload_id', 'sealed_bytes', 'sealed_sha256', 'sealed_parts', 'version_id', 'completed_at',
+            'verified_at', 'link_url', 'link_expires_at', 'ended_at', 'remote_removed_at'];
       END IF;
 
       -- OLD exists only on UPDATE, so it is never named in the same expression as the INSERT test.
@@ -180,6 +188,7 @@ BEGIN
         FROM %1$I.exomem_cloud_cells AS cell
         WHERE cell.cell_id = NEW.cell_id
         FOR SHARE;
+        -- Executor transactions that insert or publish an attempt stay one short statement: this share lock makes the controller's writes to the cell row wait.
         -- A version published after a deleted cell's purge would outlive the purge stamp.
         IF cell_state = 'deleted' THEN
           RAISE EXCEPTION 'a deleted cell takes no export attempt or publication' USING ERRCODE = '23514';
@@ -208,9 +217,10 @@ BEGIN
         END IF;
       END IF;
 
-      -- No phase begins, and nothing publishes, at or after the grant's expiry. Time is read after the
+      -- No new phase begins, and nothing publishes, at or after the grant's expiry; late evidence
+      -- of an action the store already took stays recordable until ended_at. Time is read after the
       -- locks, so a request that arrived before the window closed still fails.
-      IF (TG_OP = 'INSERT' OR phase_written OR publishing) AND clock_timestamp() >= NEW.authority_until THEN
+      IF (TG_OP = 'INSERT' OR phase_started OR publishing) AND clock_timestamp() >= NEW.authority_until THEN
         RAISE EXCEPTION 'the export authority window has closed' USING ERRCODE = '23514';
       END IF;
       RETURN NEW;

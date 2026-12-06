@@ -746,18 +746,32 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
     const lapsed = await newProtectedExport();
     await openExportAttempt(lapsed, "1 second");
     await completeExportAttempt(lapsed.exportId);
-    // The same window also stops a phase that has not begun, while ending and cleaning up stay possible.
+    // The same window stops a phase that has not begun and still stops publication, while the late
+    // record of an object the store already holds stays writable until the attempt ends.
     const closing = await newProtectedExport();
     await openExportAttempt(closing, "1 second");
     await new Promise((resolve) => setTimeout(resolve, 1_200));
     await assert.rejects(publishExportAttempt(lapsed.exportId), /authority window has closed/);
+    assert.equal(
+      (
+        await executorPool!.query(
+          `UPDATE exomem_cloud_export_attempts
+           SET upload_id = 'upload-1', sealed_bytes = 12582912, sealed_sha256 = $2, sealed_parts = 3,
+               version_id = 'version-1', completed_at = now()
+           WHERE export_id = $1`,
+          [closing.exportId, "c".repeat(64)]
+        )
+      ).rowCount,
+      1
+    );
     await assert.rejects(
       executorPool!.query(
-        "UPDATE exomem_cloud_export_attempts SET upload_id = 'upload-1' WHERE export_id = $1",
-        [closing.exportId]
+        "UPDATE exomem_cloud_export_attempts SET upload_pod_uid = $2 WHERE export_id = $1",
+        [closing.exportId, randomUUID()]
       ),
       /authority window has closed/
     );
+    await assert.rejects(publishExportAttempt(closing.exportId), /authority window has closed/);
     await executorPool!.query(
       "UPDATE exomem_cloud_export_attempts SET ended_at = now() WHERE export_id = $1",
       [closing.exportId]

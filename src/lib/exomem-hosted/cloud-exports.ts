@@ -29,6 +29,7 @@ import {
 } from "../exomem/cloud-export-contract";
 import { executeExomemSql, withExomemTransaction, type ExomemSql } from "./db";
 import { loadExomemCloudResource, type EnvironmentSource } from "./cloud-config";
+import { ERROR_CODE_FORMAT } from "./error-code-format";
 import { cloudBearerChallenge } from "./cloud-oauth";
 import { cloudX25519Recipient } from "../exomem/cloud-age-recipient";
 import { signCloudOperationGrant } from "./cloud-operation-grants";
@@ -111,9 +112,6 @@ export function cloudExportsEnabled(env: EnvironmentSource = process.env): boole
   return env.EXOMEM_CLOUD_EXPORTS_ENABLED?.trim().toLowerCase() === "true";
 }
 
-// A controller code reaches the owner only in this shape, so a value that is not a code never shows.
-// This checks a field's format, not what a person or model meant.
-const EXPORT_ERROR_CODE_FORMAT = /^[A-Z][A-Z0-9_]{2,63}$/;
 const EXPORT_FAILED_CODE = "EXPORT_FAILED";
 // The executor ended the attempt before it published, so no version can follow.
 const EXPORT_ATTEMPT_ENDED_CODE = "EXPORT_ATTEMPT_ENDED";
@@ -185,11 +183,12 @@ function protectedExportDisplay(
     return { state: "expired", ...base, expires_at: row.expires_at?.toISOString() ?? null };
   }
   if (row.observed_state === "failed") {
+    // A controller code reaches the owner only in this shape, so a value that is not a code never shows.
     const code = row.error_code ?? "";
     return {
       state: "failed",
       ...base,
-      error_code: EXPORT_ERROR_CODE_FORMAT.test(code) ? code : EXPORT_FAILED_CODE,
+      error_code: ERROR_CODE_FORMAT.test(code) ? code : EXPORT_FAILED_CODE,
     };
   }
   return { state: "packing", ...base };
