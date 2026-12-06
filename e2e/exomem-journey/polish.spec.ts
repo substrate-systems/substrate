@@ -1,6 +1,12 @@
 import { expect, test } from "./fixtures";
 import type { Page } from "@playwright/test";
-import { chooseCopy, otherAppCopy, sentCopy, startCopy } from "../../src/app/exomem/_journey/copy";
+import {
+  chooseCopy,
+  codeCopy,
+  otherAppCopy,
+  sentCopy,
+  startCopy,
+} from "../../src/app/exomem/_journey/copy";
 import { seedOwner, uniqueEmail } from "./seed";
 
 async function expectJourneyCentered(page: Page) {
@@ -55,8 +61,9 @@ test("email sign-in stays centered through an unreachable service and recovery",
 
   await page.unroute("**/api/exomem/access/start");
   await retry.click();
-  const sent = page.getByRole("heading", { name: sentCopy.title });
-  await expect(sent).toBeFocused();
+  // The code step gives its field the focus, so typing goes straight to the code (design 8).
+  await expect(page.getByRole("heading", { name: sentCopy.title })).toBeVisible();
+  await expect(page.getByLabel(codeCopy.label)).toBeFocused();
   await expect(unreachable).toHaveCount(0);
   await expectJourneyCentered(page);
   await page.getByRole("button", { name: "Change", exact: true }).click();
