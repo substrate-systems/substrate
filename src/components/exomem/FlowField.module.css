@@ -58,7 +58,8 @@
 /* A link outside the resting web waits for the web to grow it, or for a connection to draw it. */
 .edge[data-new] .link {
   stroke-opacity: 0;
-  transform: scaleX(0);
+  /* Not 0: a zero scale on a non-scaling stroke exhausts Chrome's tile memory and stalls the main thread. */
+  transform: scaleX(0.001);
 }
 
 .edge[data-grown] .link {
@@ -178,7 +179,8 @@
 
 @keyframes draw {
   0% {
-    transform: scaleX(0);
+    /* Not 0: a zero scale on a non-scaling stroke exhausts Chrome's tile memory and stalls the main thread. */
+    transform: scaleX(0.001);
     stroke: var(--exo-amber);
     stroke-opacity: 0.95;
   }
@@ -252,7 +254,8 @@
 
 @keyframes grow {
   0% {
-    transform: scaleX(0);
+    /* Not 0: a zero scale on a non-scaling stroke exhausts Chrome's tile memory and stalls the main thread. */
+    transform: scaleX(0.001);
     stroke: var(--exo-amber);
     stroke-opacity: 0.9;
   }
