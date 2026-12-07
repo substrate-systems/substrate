@@ -41,6 +41,7 @@ import { RECOVERY_SESSION_COOKIE, SESSION_COOKIE } from "../renamed-cookies";
 import { generateExternalToken, signInCodeForTokenDigest, tokenDigest } from "../security";
 import { resolveFactorActor } from "../sign-in-factor-cookies";
 import type { SignInFactorSettings } from "../sign-in-factor-settings";
+import { finishSignInReset, startSignInReset, sweepSignInResets } from "../sign-in-reset";
 import { totpSeedKeyRing } from "../sign-in-factor-settings";
 import { SecondStepRequired, type FactorActor } from "../sign-in-factor-state";
 import * as keysSide from "../sign-in-factors";
@@ -62,6 +63,7 @@ const EMAIL = "flows-owner@example.com";
 const ORIGIN = "https://example.test";
 const SETTINGS_ON: SignInFactorSettings = {
   factorsOn: true,
+  resetOn: false,
   rpId: "example.test",
   expectedOrigins: [ORIGIN],
   passkeysOffered: true,
@@ -1121,6 +1123,178 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
         if (found.rows[0]!.n > 0) holders.push(`${table_name}.${column_name}`);
       }
       assert.deepEqual(holders, []);
+    });
+  });
+
+  describe("the sign-in reset end to end (add-sign-in-reset)", () => {
+    const RESET_ON: SignInFactorSettings = { ...SETTINGS_ON, resetOn: true };
+    // The keys side's records as they will read once its cell wires them: wired, lock off.
+    const WIRED: KeysSideRecords = { ...NO_KEYS_SIDE_RECORDS, wired: true };
+
+    /** The reset row's times shifted `shift` into the past, keeping every CHECK true. */
+    async function ageReset(resetId: string, shift: string) {
+      await pool.query(
+        `UPDATE exomem_sign_in_resets
+         SET requested_at = requested_at - $2::interval, due_at = due_at - $2::interval,
+             closes_at = closes_at - $2::interval
+         WHERE id = $1`,
+        [resetId, shift]
+      );
+    }
+
+    async function resetRow(resetId: string) {
+      const { rows } = await pool.query("SELECT * FROM exomem_sign_in_resets WHERE id = $1", [resetId]);
+      return rows[0]!;
+    }
+
+    function outboxKinds(): Promise<string[]> {
+      return pool
+        .query<{ kind: string }>("SELECT kind FROM exomem_email_outbox WHERE kind LIKE 'sign_in_reset%'")
+        .then(({ rows }) => rows.map((row) => row.kind).sort());
+    }
+
+    it("starts on a pending sign-in, cancels when the owner signs in with a passkey, and sends both notices", async () => {
+      const fresh = await ownerSession(["email_code"]);
+      const passkey = new SoftwarePasskey();
+      await registerPasskey(
+        fresh,
+        {
+          response: passkey.register(await passkeyRegistrationOptions(fresh, "passkey", RESET_ON)),
+          name: "Laptop",
+          kind: "passkey",
+          recoveryCodeKey: codeKeyPair("recovery").input,
+        },
+        RESET_ON
+      );
+      const pending = await openPending();
+      const started = await startSignInReset({
+        pendingDigest: pending,
+        deviceCookie: null,
+        settings: RESET_ON,
+        records: WIRED,
+      });
+      assert.deepEqual(await outboxKinds(), ["sign_in_reset_started"]);
+
+      // The owner signs in with the passkey on another browser: the session trigger cancels.
+      await signInWithPasskey(
+        passkey.assert(await passkeyAuthenticationOptions({ purpose: "sign_in" }, RESET_ON)),
+        RESET_ON
+      );
+      const cancelled = await resetRow(started.resetId);
+      assert.equal(cancelled.state, "cancelled");
+      assert.equal(cancelled.cancel_reason, "factor_sign_in");
+      assert.equal(cancelled.owner_proved, true);
+      assert.equal(cancelled.notified_at, null);
+
+      const result = await sweepSignInResets();
+      assert.equal(result.endedNotified, 1);
+      assert.deepEqual(await outboxKinds(), ["sign_in_reset_cancelled", "sign_in_reset_started"]);
+      assert.notEqual((await resetRow(started.resetId)).notified_at, null);
+      // The sweep is idempotent: a second run sends nothing again.
+      await sweepSignInResets();
+      assert.equal(await count("SELECT count(*)::int AS n FROM exomem_email_outbox WHERE kind LIKE 'sign_in_reset%'"), 2);
+    });
+
+    it("finishes a due reset, ends the factor estate and the sessions, and lets the factorless account add a passkey", async () => {
+      const fresh = await ownerSession(["email_code"]);
+      const passkey = new SoftwarePasskey();
+      await registerPasskey(
+        fresh,
+        {
+          response: passkey.register(await passkeyRegistrationOptions(fresh, "passkey", RESET_ON)),
+          name: "Laptop",
+          kind: "passkey",
+          recoveryCodeKey: codeKeyPair("recovery").input,
+        },
+        RESET_ON
+      );
+      await addApp(fresh, null);
+      const pending = await openPending();
+      const started = await startSignInReset({
+        pendingDigest: pending,
+        deviceCookie: null,
+        settings: RESET_ON,
+        records: WIRED,
+      });
+      await ageReset(started.resetId, "8 days");
+
+      const finished = await finishSignInReset({ pendingDigest: pending, settings: RESET_ON, records: WIRED });
+      assert.equal(finished.tenantId, TENANT);
+      const reset = await resetRow(started.resetId);
+      assert.equal(reset.state, "finished");
+      assert.ok(reset.ended_at);
+      // Every passkey revoked with the reset's cause; the app, code keys and sessions ended.
+      assert.equal(
+        await count("SELECT count(*)::int AS n FROM exomem_passkeys WHERE revoked_at IS NOT NULL AND revoked_cause = 'reset'"),
+        1
+      );
+      assert.equal(await count("SELECT count(*)::int AS n FROM exomem_passkeys WHERE revoked_at IS NULL"), 0);
+      assert.equal(await count("SELECT count(*)::int AS n FROM exomem_totp_authenticators WHERE removed_at IS NULL"), 0);
+      assert.equal(await count("SELECT count(*)::int AS n FROM exomem_code_keys WHERE revoked_at IS NULL"), 0);
+      assert.equal(await count("SELECT count(*)::int AS n FROM exomem_sign_in_pending"), 0);
+      // Exactly one live session: the finish's own, signed in on the emailed code.
+      const sessions = await pool.query<{ id: string; auth_methods: string[] }>(
+        "SELECT id, auth_methods FROM exomem_sessions WHERE revoked_at IS NULL"
+      );
+      assert.deepEqual(sessions.rows, [{ id: finished.sessionId, auth_methods: ["email_code"] }]);
+
+      // The account without a factor enrols one straight away on the finish's session.
+      const actor: FactorActor = {
+        kind: "owner",
+        sessionId: finished.sessionId,
+        tenantId: TENANT,
+        userId: USER,
+        reviewer: false,
+      };
+      const next = new SoftwarePasskey();
+      await registerPasskey(
+        actor,
+        {
+          response: next.register(await passkeyRegistrationOptions(actor, "passkey", RESET_ON)),
+          name: "Replacement",
+          kind: "passkey",
+          // The reset's revoked key took version 1; the next key numbers up.
+          recoveryCodeKey: codeKeyPair("recovery", 2).input,
+        },
+        RESET_ON
+      );
+      assert.equal(await count("SELECT count(*)::int AS n FROM exomem_passkeys WHERE revoked_at IS NULL"), 1);
+
+      await sweepSignInResets();
+      assert.deepEqual(await outboxKinds(), ["sign_in_reset_finished", "sign_in_reset_started"]);
+    });
+
+    it("expires a reset whose window closed and tells the owner once", async () => {
+      // A reset needs a factor to reset: an account without one cannot start.
+      const fresh = await ownerSession(["email_code"]);
+      await addApp(fresh, codeKeyPair("recovery").input);
+      const pending = await openPending();
+      const started = await startSignInReset({
+        pendingDigest: pending,
+        deviceCookie: null,
+        settings: RESET_ON,
+        records: WIRED,
+      });
+      await ageReset(started.resetId, "15 days");
+
+      const result = await sweepSignInResets();
+      assert.equal(result.expired, 1);
+      assert.equal(result.endedNotified, 1);
+      const reset = await resetRow(started.resetId);
+      assert.equal(reset.state, "expired");
+      assert.ok(reset.ended_at);
+      assert.ok(reset.notified_at);
+      assert.deepEqual(await outboxKinds(), ["sign_in_reset_expired", "sign_in_reset_started"]);
+      // An expired reset frees the slot for a new wait, and the sweep sends nothing again.
+      await sweepSignInResets();
+      assert.equal(await count("SELECT count(*)::int AS n FROM exomem_email_outbox WHERE kind LIKE 'sign_in_reset%'"), 2);
+      const again = await startSignInReset({
+        pendingDigest: await openPending(),
+        deviceCookie: null,
+        settings: RESET_ON,
+        records: WIRED,
+      });
+      assert.equal((await resetRow(again.resetId)).state, "waiting");
     });
   });
 });

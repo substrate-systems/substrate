@@ -110,6 +110,8 @@ export function ceremonyProofMessage(input: {
  * ceremony key, no re-key", and every call that needs a proof refuses.
  */
 export type KeysSideRecords = {
+  /** True when the records come from the keys side itself; false for the fail-closed default. */
+  wired: boolean;
   lockOn(tx: ExomemSql, tenantId: string): Promise<boolean>;
   ceremonyPublicKey(tx: ExomemSql, cellId: string): Promise<Uint8Array | null>;
   rekeyNewCell(tx: ExomemSql, tenantId: string): Promise<string | null>;
@@ -117,6 +119,7 @@ export type KeysSideRecords = {
 
 // Fail-closed until the keys side ships its records: do not answer with a copy kept here.
 export const NO_KEYS_SIDE_RECORDS: KeysSideRecords = {
+  wired: false,
   lockOn: async () => false,
   ceremonyPublicKey: async () => null,
   rekeyNewCell: async () => null,

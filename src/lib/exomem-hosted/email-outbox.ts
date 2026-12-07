@@ -60,6 +60,14 @@ import {
   renderExomemSignInFactorNoticeEmail,
   type SignInFactorNoticeChange,
 } from "@/lib/email-templates/exomem-sign-in-factors";
+import {
+  renderExomemSignInResetCancelledEmail,
+  renderExomemSignInResetDueEmail,
+  renderExomemSignInResetExpiredEmail,
+  renderExomemSignInResetFinishedEmail,
+  renderExomemSignInResetReminderEmail,
+  renderExomemSignInResetStartedEmail,
+} from "@/lib/email-templates/exomem-sign-in-reset";
 import { appsDisconnectedByRecovery, type DisconnectedApps } from "./recovery-disconnected-apps";
 import { exomemPaddleDunningDays, loadExomemAccountView } from "./account-view";
 import { cloudCancelledKeptUntil } from "./cloud-lifecycle";
@@ -785,6 +793,54 @@ async function liveOwnerOf(tx: ExomemSql, tenantId: string): Promise<ExomemEmail
   `;
   const row = rows[0] as OwnerRow | undefined;
   return row ? ownerOf(row) : null;
+}
+
+/** The reset row's state for an email's send-time recheck, with the owner addressee. */
+type ResetEmailContext = {
+  owner: ExomemEmailAddressee;
+  reset: {
+    state: string;
+    requested_at: Date;
+    due_at: Date;
+    closes_at: Date;
+    ended_at: Date | null;
+    cancel_reason: string | null;
+    owner_proved: boolean;
+  };
+};
+
+async function resetForEmail(tx: ExomemSql, resetId: string, tenantId: string): Promise<ResetEmailContext | null> {
+  const { rows } = await tx`
+    /* exomem:email-reset-row */
+    SELECT state, requested_at, due_at, closes_at, ended_at, cancel_reason, owner_proved
+    FROM exomem_sign_in_resets WHERE id = ${resetId}::uuid AND tenant_id = ${tenantId}::uuid
+  `;
+  const reset = rows[0] as ResetEmailContext["reset"] | undefined;
+  if (!reset) return null;
+  const owner = await liveOwnerOf(tx, tenantId);
+  return owner ? { owner, reset } : null;
+}
+
+/** The start email's payload is the only one carrying the cancel token (decision 2). */
+function readSignInResetStartedPayload(value: Record<string, unknown>) {
+  const keys = ["dueAt", "requestedAt", "resetId", "tenantId", "token", "version"];
+  if (value.version !== 1 || Object.keys(value).sort().join(",") !== keys.join(",")) return null;
+  const { tenantId, resetId, token, requestedAt, dueAt } = value;
+  if (
+    typeof tenantId !== "string" || !UUID.test(tenantId) ||
+    typeof resetId !== "string" || !UUID.test(resetId) ||
+    typeof token !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(token) ||
+    typeof requestedAt !== "string" || Number.isNaN(Date.parse(requestedAt)) ||
+    typeof dueAt !== "string" || Number.isNaN(Date.parse(dueAt))
+  ) {
+    return null;
+  }
+  return { version: 1 as const, tenantId, resetId, token, requestedAt, dueAt };
+}
+
+/** The cancellation's payload names the row; the reason is re-read at send time anyway. */
+function readSignInResetPayload(value: Record<string, unknown>) {
+  return readShape(value, { resetId: "uuid", tenantId: "uuid" });
 }
 
 const EXOMEM_EMAILS = {
@@ -1563,6 +1619,98 @@ const EXOMEM_EMAILS = {
         code: context.code,
         expiresAt: context.expiresAt,
         now,
+        timeZone,
+        scheme: emailScheme,
+        themeChoice,
+      }),
+  }),
+  /**
+   * The sign-in reset's start warning (add-sign-in-reset decision 2): the only email carrying the
+   * cancel page's link, sent while its reset still waits.
+   */
+  sign_in_reset_started: defineEmail({
+    readPayload: readSignInResetStartedPayload,
+    stillHolds: async (tx, payload): Promise<ResetEmailContext | null> => {
+      const context = await resetForEmail(tx, payload.resetId, payload.tenantId);
+      return context?.reset.state === "waiting" ? context : null;
+    },
+    addressee: (context) => context.owner,
+    render: ({ payload, context, timeZone, emailScheme, themeChoice, publicBaseUrl }) =>
+      renderExomemSignInResetStartedEmail({
+        requestedAt: new Date(payload.requestedAt),
+        dueAt: new Date(payload.dueAt),
+        cancelUrl: exomemPublicFragmentUrl(publicBaseUrl, "/exomem/reset", payload.token),
+        timeZone,
+        scheme: emailScheme,
+        themeChoice,
+      }),
+  }),
+  /** A day before the reset is due, while it still waits. */
+  sign_in_reset_reminder: defineEmail({
+    readPayload: readSignInResetPayload,
+    stillHolds: async (tx, payload): Promise<ResetEmailContext | null> => {
+      const context = await resetForEmail(tx, payload.resetId, payload.tenantId);
+      return context?.reset.state === "waiting" ? context : null;
+    },
+    addressee: (context) => context.owner,
+    render: ({ context, timeZone, emailScheme, themeChoice }) =>
+      renderExomemSignInResetReminderEmail({ dueAt: context.reset.due_at, timeZone, scheme: emailScheme, themeChoice }),
+  }),
+  /** At the due time, while it still waits. */
+  sign_in_reset_due: defineEmail({
+    readPayload: readSignInResetPayload,
+    stillHolds: async (tx, payload): Promise<ResetEmailContext | null> => {
+      const context = await resetForEmail(tx, payload.resetId, payload.tenantId);
+      return context?.reset.state === "waiting" ? context : null;
+    },
+    addressee: (context) => context.owner,
+    render: ({ context, timeZone, emailScheme, themeChoice }) =>
+      renderExomemSignInResetDueEmail({ closesAt: context.reset.closes_at, timeZone, scheme: emailScheme, themeChoice }),
+  }),
+  /** A reset cancelled — whichever path took it there. */
+  sign_in_reset_cancelled: defineEmail({
+    readPayload: readSignInResetPayload,
+    stillHolds: async (tx, payload): Promise<ResetEmailContext | null> => {
+      const context = await resetForEmail(tx, payload.resetId, payload.tenantId);
+      return context?.reset.state === "cancelled" ? context : null;
+    },
+    addressee: (context) => context.owner,
+    render: ({ context, timeZone, emailScheme, themeChoice }) =>
+      renderExomemSignInResetCancelledEmail({
+        ownerProved: context.reset.owner_proved,
+        requestedAt: context.reset.requested_at,
+        timeZone,
+        scheme: emailScheme,
+        themeChoice,
+      }),
+  }),
+  /** A reset whose finish window closed unfinished. */
+  sign_in_reset_expired: defineEmail({
+    readPayload: readSignInResetPayload,
+    stillHolds: async (tx, payload): Promise<ResetEmailContext | null> => {
+      const context = await resetForEmail(tx, payload.resetId, payload.tenantId);
+      return context?.reset.state === "expired" ? context : null;
+    },
+    addressee: (context) => context.owner,
+    render: ({ context, timeZone, emailScheme, themeChoice }) =>
+      renderExomemSignInResetExpiredEmail({ requestedAt: context.reset.requested_at, timeZone, scheme: emailScheme, themeChoice }),
+  }),
+  /** A reset that finished: what it removed, and the apps to connect again. */
+  sign_in_reset_finished: defineEmail({
+    readPayload: readSignInResetPayload,
+    stillHolds: async (tx, payload): Promise<{ owner: ExomemEmailAddressee; reset: ResetEmailContext["reset"]; disconnected: DisconnectedApps | null } | null> => {
+      const context = await resetForEmail(tx, payload.resetId, payload.tenantId);
+      if (context?.reset.state !== "finished") return null;
+      const disconnected = await appsDisconnectedByRecovery(tx, payload.tenantId);
+      return { ...context, disconnected };
+    },
+    addressee: (context) => context.owner,
+    render: ({ context, timeZone, emailScheme, themeChoice, publicBaseUrl }) =>
+      renderExomemSignInResetFinishedEmail({
+        disconnectedApps: context.disconnected
+          ? { names: context.disconnected.apps.map((app) => app.name), more: context.disconnected.more }
+          : null,
+        homeUrl: exomemHomeUrl(publicBaseUrl),
         timeZone,
         scheme: emailScheme,
         themeChoice,

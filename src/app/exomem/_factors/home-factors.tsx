@@ -9,9 +9,10 @@ import { Section } from "../home/home-chrome";
 import { dayMonth } from "../home/home-format";
 import home from "../home/home.module.css";
 import { signalAcceptedCredentials, signalUserDetails } from "./ceremony";
-import { cardCopy, flowCopy, recommendationCopy } from "./copy";
+import { cardCopy, flowCopy, recommendationCopy, resetCardCopy } from "./copy";
 import {
   acknowledgeRecovery,
+  cancelResetFromHome,
   dismissRecommendation,
   readFactors,
   refusalCode,
@@ -19,6 +20,7 @@ import {
   type SecurityCard,
 } from "./factor-api";
 import { FactorFlow, type FactorTask } from "./factor-flow";
+import { focusAfterRender } from "./focus";
 import {
   everyPasskeyOnOneDevice,
   hasFactor,
@@ -51,6 +53,7 @@ export function useHomeFactors({
   const [task, setTask] = useState<FactorTask | null>(null);
   // Hidden at once on a click; the server's answer, read again after it, keeps it hidden.
   const [hidden, setHidden] = useState<"recommendation" | "recovery" | null>(null);
+  const [cancellingReset, setCancellingReset] = useState(false);
   const reading = useRef<Promise<SecurityCard | null> | null>(null);
 
   const refresh = useCallback(async (): Promise<SecurityCard | null> => {
@@ -140,8 +143,41 @@ export function useHomeFactors({
         })
       : null;
   const recovery = card && hidden !== "recovery" ? card.recovery : null;
+  // The reset's notices outrank the recovery and recommendation ones: a thief's wait is
+  // running, or a cancel the owner did not make says the mailbox is shared.
+  const cancelReset = async () => {
+    if (cancellingReset) return;
+    setCancellingReset(true);
+    try {
+      await cancelResetFromHome();
+      await refresh();
+    } catch {
+      // A refused cancel keeps the notice; the next read still says waiting.
+    } finally {
+      setCancellingReset(false);
+    }
+  };
+  const resetNotice =
+    card?.reset?.state === "waiting" ? (
+      <Notice
+        layout="row"
+        attention
+        action={
+          <div className={home.noticeActions}>
+            <Button size="detail" variant="primary" working={cancellingReset} onClick={() => void cancelReset()}>
+              {cancellingReset ? resetCardCopy.cancelling : resetCardCopy.cancel}
+            </Button>
+          </div>
+        }
+      >
+        {resetCardCopy.waiting(dayMonth(card.reset.dueAt))}
+      </Notice>
+    ) : card?.reset?.state === "cancelled" ? (
+      <Notice layout="row" attention>{resetCardCopy.cancelled(dayMonth(card.reset.endedAt))}</Notice>
+    ) : null;
   const recommendation =
-    recovery && card?.session === "owner" ? (
+    resetNotice ??
+    (recovery && card?.session === "owner" ? (
       <Notice
         layout="row"
         attention
@@ -201,7 +237,7 @@ export function useHomeFactors({
             ? recommendationCopy.appToo
             : recommendationCopy.mailbox}
       </Notice>
-    ) : null;
+    ) : null);
 
   const section =
     read.state === "loading" ? null : read.state === "failed" ? (
@@ -224,7 +260,7 @@ export function useHomeFactors({
         </div>
       </Section>
     ) : card && factors && (factors.factorsOn || hasFactor(card) || card.codeKeys.length > 0) ? (
-      <SignInSection card={card} passkeysOffered={factors.passkeysOffered} onOpen={open} />
+      <SignInSection card={card} passkeysOffered={factors.passkeysOffered} resetAvailable={factors.resetAvailable} onOpen={open} />
     ) : null;
 
   const dialog =
@@ -247,15 +283,7 @@ export function useHomeFactors({
 }
 
 /** After a render that removed the focused control, focuses `target` instead of <body>. */
-function keepFocus(target: () => Element | null) {
-  requestAnimationFrame(() => {
-    if (document.activeElement && document.activeElement !== document.body) return;
-    const element = target();
-    if (!(element instanceof HTMLElement)) return;
-    element.tabIndex = -1;
-    element.focus({ preventScroll: true });
-  });
-}
+const keepFocus = focusAfterRender;
 
 function passkeyFacts(passkey: PasskeyView): string {
   const parts = [passkey.backedUp ? cardCopy.synced : cardCopy.deviceOnly];
@@ -273,10 +301,12 @@ function passkeyDates(passkey: PasskeyView): string {
 function SignInSection({
   card,
   passkeysOffered,
+  resetAvailable,
   onOpen,
 }: {
   card: SecurityCard;
   passkeysOffered: boolean;
+  resetAvailable: boolean;
   onOpen: (task: FactorTask) => void;
 }) {
   const factor = hasFactor(card);
@@ -286,7 +316,11 @@ function SignInSection({
   const roomForPasskey = card.passkeys.length < MAX_PASSKEYS;
   return (
     <Section id={SECTION_ID} title={cardCopy.title}>
-      {!factor ? <p className={styles.warning}>{cardCopy.lossWarning}</p> : null}
+      {!factor ? (
+        <p className={styles.warning}>
+          {resetAvailable ? resetCardCopy.lossWarningReset : cardCopy.lossWarning}
+        </p>
+      ) : null}
       <div className={home.row}>
         <div className={home.rowText}>
           <span className={home.rowTitle}>{cardCopy.passkeys}</span>

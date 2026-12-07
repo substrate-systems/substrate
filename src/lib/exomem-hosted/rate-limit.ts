@@ -272,6 +272,19 @@ export const EXOMEM_RATE_LIMITS = {
     limit: 10,
     windowSeconds: 60 * 60,
   },
+  // The sign-in reset's two bounded proofs, per network address only (add-sign-in-reset decision
+  // 4): a passkey draws none, a code-key signature and an app code draw these. The app's own
+  // consecutive-miss counter, which still runs, is the tighter bound against guessing.
+  signInResetAppNetwork: {
+    scope: "exomem:sign-in-reset-app:network",
+    limit: 30,
+    windowSeconds: 60 * 60,
+  },
+  signInResetCodeNetwork: {
+    scope: "exomem:sign-in-reset-code:network",
+    limit: 30,
+    windowSeconds: 60 * 60,
+  },
   // Email-check sends per account: as many as start emails per address, so the check cannot be
   // used to flood the owner's mailbox.
   sessionEmailCheckSend: {

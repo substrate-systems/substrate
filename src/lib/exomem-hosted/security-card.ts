@@ -10,6 +10,7 @@ import { readAuthenticatorApp, type AuthenticatorAppView } from "./authenticator
 import type { CodeKeyKind } from "./ceremony-proof";
 import { listActivePasskeys, type PasskeyView } from "./passkeys";
 import { appsDisconnectedByRecovery, type DisconnectedApps } from "./recovery-disconnected-apps";
+import { OWNER_PROVED_COOLDOWN_MS } from "./sign-in-reset";
 import { signInMailboxProofUntil, type AuthMethod, type FactorActor } from "./sign-in-factor-state";
 
 export type SecurityCard = {
@@ -33,6 +34,15 @@ export type SecurityCard = {
    * finished and until the owner acknowledges the list; null otherwise.
    */
   recovery: DisconnectedApps | null;
+  /**
+   * The account's sign-in reset for an owner session (add-sign-in-reset decision 2): the waiting
+   * one with its due time for "Cancel the reset", or the owner-proved one a proof cancelled within
+   * the cool-down, which the card warns about. `null` otherwise and for a recovery session.
+   */
+  reset:
+    | { state: "waiting"; requestedAt: string; dueAt: string }
+    | { state: "cancelled"; requestedAt: string; endedAt: string }
+    | null;
 };
 
 export type SecurityCardRead = {
@@ -64,7 +74,15 @@ export async function readSecurityCard(actor: FactorActor): Promise<SecurityCard
         FROM exomem_code_keys AS code_key
         WHERE code_key.tenant_id = tenant.id AND code_key.revoked_at IS NULL), '[]'::jsonb) AS code_keys,
       COALESCE((SELECT max(code_key.version) FROM exomem_code_keys AS code_key WHERE code_key.tenant_id = tenant.id), 0)
-        AS highest_code_key_version
+        AS highest_code_key_version,
+      (SELECT jsonb_build_object('requestedAt', reset.requested_at, 'dueAt', reset.due_at)
+        FROM exomem_sign_in_resets AS reset
+        WHERE reset.tenant_id = tenant.id AND reset.state = 'waiting') AS waiting_reset,
+      (SELECT jsonb_build_object('requestedAt', reset.requested_at, 'endedAt', reset.ended_at)
+        FROM exomem_sign_in_resets AS reset
+        WHERE reset.tenant_id = tenant.id AND reset.state = 'cancelled' AND reset.owner_proved
+          AND reset.ended_at > now() - ${OWNER_PROVED_COOLDOWN_MS} * interval '1 millisecond'
+        ORDER BY reset.ended_at DESC LIMIT 1) AS cancelled_reset
     FROM proof
     JOIN exomem_tenants AS tenant ON tenant.id = ${actor.tenantId}::uuid AND tenant.deleted_at IS NULL
   `;
@@ -80,6 +98,8 @@ export async function readSecurityCard(actor: FactorActor): Promise<SecurityCard
         recovery_unacknowledged: boolean;
         code_keys: { id: string; kind: CodeKeyKind; version: number; createdAt: string }[];
         highest_code_key_version: number;
+        waiting_reset: { requestedAt: Date; dueAt: Date } | null;
+        cancelled_reset: { requestedAt: Date; endedAt: Date } | null;
       }
     | undefined;
   if (!row) throw actor.kind === "owner" ? exomemErrors.sessionInvalid() : exomemErrors.recoverySessionInvalid();
@@ -108,6 +128,22 @@ export async function readSecurityCard(actor: FactorActor): Promise<SecurityCard
       mailboxProofUntil: mailboxProofUntil?.toISOString() ?? null,
       recommendationDismissedAt: row.factor_recommendation_dismissed_at?.toISOString() ?? null,
       recovery,
+      reset:
+        actor.kind !== "owner"
+          ? null
+          : row.waiting_reset
+            ? {
+                state: "waiting" as const,
+                requestedAt: row.waiting_reset.requestedAt.toISOString(),
+                dueAt: row.waiting_reset.dueAt.toISOString(),
+              }
+            : row.cancelled_reset
+              ? {
+                  state: "cancelled" as const,
+                  requestedAt: row.cancelled_reset.requestedAt.toISOString(),
+                  endedAt: row.cancelled_reset.endedAt.toISOString(),
+                }
+              : null,
     },
     webauthnUserHandle: row.webauthn_user_handle?.toString("base64url") ?? null,
   };

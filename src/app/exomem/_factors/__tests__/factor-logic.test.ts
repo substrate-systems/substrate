@@ -38,6 +38,7 @@ const fresh: SecurityCard = {
   factorCheckedAt: null,
   recommendationDismissedAt: null,
   recovery: null,
+  reset: null,
 };
 
 const on = { factorsOn: true, passkeysOffered: true, dismissed: false };

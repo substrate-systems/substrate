@@ -262,6 +262,37 @@ export const exomemErrors = {
       status: 409,
       message: "This code can't be changed here.",
     }),
+  /** A sign-in reset the step refuses: no factor to reset, a finish not yet due, or a spent window. */
+  signInResetRefused: () =>
+    new ExomemHostedError({
+      code: "SIGN_IN_RESET_REFUSED",
+      status: 409,
+      message: "This sign-in reset can't start or finish now.",
+    }),
+  /** A start while a reset already waits: the waiting reset keeps its times. */
+  signInResetWaiting: () =>
+    new ExomemHostedError({
+      code: "SIGN_IN_RESET_WAITING",
+      status: 409,
+      message: "A sign-in reset already waits on this account.",
+    }),
+  /** A start inside the 30 days an owner-proved cancel sets: the account email should change first. */
+  signInResetCoolingDown: () =>
+    new ExomemHostedError({
+      code: "SIGN_IN_RESET_COOLING_DOWN",
+      status: 409,
+      message: "A sign-in reset was cancelled recently. Wait before starting another.",
+    }),
+  /**
+   * A start or a finish while the account lock is on: the lock's own recovery code is the only
+   * way back, and a finish under it cancels the reset instead.
+   */
+  signInResetLocked: () =>
+    new ExomemHostedError({
+      code: "SIGN_IN_RESET_LOCKED",
+      status: 423,
+      message: "Only the lock's own recovery code can help while the lock is on.",
+    }),
   /** A keys-side call whose ceremony proof is missing, expired, used or not signed by the cell. */
   ceremonyProofRefused: () =>
     new ExomemHostedError({

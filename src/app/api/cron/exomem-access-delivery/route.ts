@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { verifyHostedSchedulerAuth } from "@/lib/exomem-hosted/scheduler-auth";
 import { drainMagicLinkDeliveries } from "@/lib/exomem-hosted/access-delivery";
 import { drainExomemEmailOutbox } from "@/lib/exomem-hosted/email-outbox";
+import { sweepSignInResets } from "@/lib/exomem-hosted/sign-in-reset";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -14,11 +15,13 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     );
   }
   try {
-    // Sign-in links and the email outbox drain side by side: a provider or
-    // database failure in one must not hold back the other's mail.
-    const [magicLinks, outbox] = await Promise.allSettled([
+    // Sign-in links, the email outbox and the sign-in reset sweep drain side by side: a
+    // provider or database failure in one must not hold back the others' mail. The sweep
+    // queues a waiting reset's reminder, due and end notices within this interval (decision 2).
+    const [magicLinks, outbox, signInResets] = await Promise.allSettled([
       drainMagicLinkDeliveries({ maxMessages: 5, timeBudgetMs: 8_000 }),
       drainExomemEmailOutbox({ maxMessages: 20, timeBudgetMs: 8_000 }),
+      sweepSignInResets(),
     ]);
     // The only record of what a pass sent, retried, gave up on or let expire:
     // counts, no content, for each lane that did any of it, logged before a
@@ -31,17 +34,22 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       ...(outbox.status === "fulfilled" && outbox.value.claimed > 0
         ? { outbox: outbox.value }
         : {}),
+      ...(signInResets.status === "fulfilled" &&
+      signInResets.value.reminded + signInResets.value.dueNotified + signInResets.value.expired + signInResets.value.endedNotified > 0
+        ? { signInResets: signInResets.value }
+        : {}),
     };
     if (Object.keys(worked).length > 0) {
       console.info(JSON.stringify({ event: "exomem.access_delivery.drained", ...worked }));
     }
     if (magicLinks.status === "rejected") console.error("exomem: sign-in link lane failed");
     if (outbox.status === "rejected") console.error("exomem: email outbox lane failed");
-    if (magicLinks.status === "rejected" || outbox.status === "rejected") {
+    if (signInResets.status === "rejected") console.error("exomem: sign-in reset lane failed");
+    if (magicLinks.status === "rejected" || outbox.status === "rejected" || signInResets.status === "rejected") {
       throw new Error("EXOMEM_ACCESS_DELIVERY_LANE_FAILED");
     }
     return NextResponse.json(
-      { success: true, result: magicLinks.value, outbox: outbox.value },
+      { success: true, result: magicLinks.value, outbox: outbox.value, signInResets: signInResets.value },
       { headers: { "cache-control": "no-store" } }
     );
   } catch {

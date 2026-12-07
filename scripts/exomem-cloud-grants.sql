@@ -720,9 +720,9 @@ BEGIN
     END IF;
     -- Migration 0116: the bearer-token lookup probes the waiting-reset
     -- partial index for the account notice (`scheduled` before due_at,
-    -- `active` until closes_at). The gateway reads only those four columns.
+    -- `active` until closes_at). The gateway reads only those five columns.
     IF to_regclass('exomem_sign_in_resets') IS NOT NULL THEN
-      GRANT SELECT (tenant_id, requested_at, due_at, closes_at)
+      GRANT SELECT (tenant_id, state, requested_at, due_at, closes_at)
         ON exomem_sign_in_resets TO exomem_gateway;
     END IF;
   END IF;

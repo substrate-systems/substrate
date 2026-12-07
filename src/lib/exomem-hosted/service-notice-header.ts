@@ -84,6 +84,60 @@ function isoSeconds(at: Date): string {
   return `${at.toISOString().slice(0, 19)}Z`;
 }
 
+/** The account's waiting sign-in reset, as the token lookup carries it (add-sign-in-reset D2). */
+export type AccountNoticeReset = { requestedAt: Date; dueAt: Date; closesAt: Date };
+
+/**
+ * The `say` of the `account` notice (add-sign-in-reset D2): `scheduled` before the due time and
+ * `active` after, each telling the assistant that a factor or a code on Home cancels it. Times
+ * are UTC because the assistant does not know the person's time zone.
+ */
+export function composeAccountNoticeSay(
+  reset: AccountNoticeReset,
+  at: Date
+): { state: "scheduled" | "active"; say: string } {
+  const tail =
+    "with a passkey, or with their authenticator app or a recovery code in a browser they used before; that cancels it.";
+  if (at.getTime() < reset.dueAt.getTime()) {
+    return {
+      state: "scheduled",
+      say:
+        SAY_INSTRUCTION +
+        `someone asked on ${emailDateTime(reset.requestedAt, null)} to reset how this Evermatter account signs in. ` +
+        `If that was not them, they should sign in on Home before ${emailDateTime(reset.dueAt, null)} ` +
+        tail,
+    };
+  }
+  return {
+    state: "active",
+    say:
+      SAY_INSTRUCTION +
+      `someone asked on ${emailDateTime(reset.requestedAt, null)} to reset how this Evermatter account signs in, ` +
+      "and it can now be finished at any moment. If that was not them, they should sign in on Home at once " +
+      tail,
+  };
+}
+
+/**
+ * The header value for a waiting sign-in reset: kind `account`, `starts_at` the request and
+ * `ends_at` the due time while scheduled or the finish window's close once due. Composed per
+ * request — the reset belongs to one account, so the operator notices' shared cache cannot hold
+ * it — and bounded the same way. `null` once the window closed.
+ */
+export function encodeAccountNoticeHeader(reset: AccountNoticeReset, at: Date): string | null {
+  if (at.getTime() >= reset.closesAt.getTime()) return null;
+  const { state, say } = composeAccountNoticeSay(reset, at);
+  const json = JSON.stringify({
+    v: 1,
+    kind: "account",
+    state,
+    starts_at: isoSeconds(reset.requestedAt),
+    ends_at: isoSeconds(state === "scheduled" ? reset.dueAt : reset.closesAt),
+    say: clip(say, SAY_MAX_CHARS),
+  });
+  return Buffer.from(json, "utf8").toString("base64url");
+}
+
 /** Base64url of UTF-8 JSON, the header's one shape (D3). Carries no tenant data. */
 function encodeNoticeHeader(
   notice: ServiceNotice,

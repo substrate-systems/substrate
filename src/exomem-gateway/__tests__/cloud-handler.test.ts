@@ -62,6 +62,7 @@ const VALID_ACCESS: ActiveCloudOAuthAccessToken = {
     redirectUris: ["https://chat.example.test/oauth/callback"],
   },
   firstParty: false,
+  reset: null,
 };
 
 describe("Cloud import recipient at the gateway", () => {

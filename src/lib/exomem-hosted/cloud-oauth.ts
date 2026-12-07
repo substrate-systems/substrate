@@ -129,6 +129,8 @@ export type ActiveCloudOAuthLogin = {
   client: OAuthClientIdentity;
   /** The token belongs to the first-party Home client, by its stored admission mode. */
   firstParty: boolean;
+  /** The account's waiting sign-in reset, when one exists (add-sign-in-reset D2). */
+  reset: { requestedAt: Date; dueAt: Date; closesAt: Date } | null;
 };
 
 export type ActiveCloudOAuthAccessToken = ActiveCloudOAuthLogin & { scopes: string[] };
@@ -192,6 +194,10 @@ type CloudOAuthAuthorityRow = {
   cell_desired_state: "running" | "read_only" | "stopped" | "deleted";
   client_name: string | null;
   admission_mode: string;
+  /** The account's waiting sign-in reset, for the `account` notice (add-sign-in-reset D2). */
+  reset_requested_at: Date | null;
+  reset_due_at: Date | null;
+  reset_closes_at: Date | null;
   client_platform: string | null;
   cimd_host: string | null;
   client_context: OAuthClientContext;
@@ -241,7 +247,10 @@ async function findCloudOAuthAuthority(
            -- The owner's choice sits on this grant; the client row holds the
            -- registration-derived default it falls back to.
            COALESCE(oauth_grant.client_context_override, client.client_context) AS client_context,
-           client.redirect_uris
+           client.redirect_uris,
+           reset_probe.requested_at AS reset_requested_at,
+           reset_probe.due_at AS reset_due_at,
+           reset_probe.closes_at AS reset_closes_at
     FROM token
     JOIN exomem_oauth_token_families AS family
       ON family.id = token.family_id
@@ -269,6 +278,15 @@ async function findCloudOAuthAuthority(
     JOIN exomem_cloud_cells AS cell
       ON cell.tenant_id = oauth_grant.tenant_id
      AND cell.desired_state <> 'deleted'
+    -- The sign-in reset's account notice rides this one statement (add-sign-in-reset D2): a
+    -- partial-index probe for the tenant's waiting reset, which an account without one pays once.
+    LEFT JOIN LATERAL (
+      SELECT reset_row.requested_at, reset_row.due_at, reset_row.closes_at
+      FROM exomem_sign_in_resets AS reset_row
+      WHERE reset_row.tenant_id = oauth_grant.tenant_id AND reset_row.state = 'waiting'
+        AND reset_row.closes_at > now()
+      LIMIT 1
+    ) AS reset_probe ON true
     WHERE token.resource = ANY(${[...acceptedResources]}::text[])
       AND token.reviewer_credential_id IS NOT DISTINCT FROM family.reviewer_credential_id
       AND token.reviewer_credential_id IS NOT DISTINCT FROM oauth_grant.reviewer_credential_id
@@ -305,6 +323,14 @@ function cloudOAuthLogin(row: CloudOAuthAuthorityRow): ActiveCloudOAuthLogin {
       redirectUris: row.redirect_uris,
     },
     firstParty: row.admission_mode === "first_party",
+    reset:
+      row.reset_requested_at !== null
+        ? {
+            requestedAt: row.reset_requested_at,
+            dueAt: row.reset_due_at!,
+            closesAt: row.reset_closes_at!,
+          }
+        : null,
   };
 }
 

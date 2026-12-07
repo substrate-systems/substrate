@@ -54,6 +54,7 @@ const LOGIN: ActiveCloudOAuthLogin = {
     redirectUris: ["https://client.example.test/callback"],
   },
   firstParty: false,
+  reset: null,
 };
 
 async function handoffToken(login = LOGIN, key = privateKey): Promise<string> {

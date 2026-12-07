@@ -15,6 +15,7 @@ import { EXOMEM_RATE_LIMITS, giveBackExomemRateLimit, takeExomemRateLimit } from
 import { mintSessionMaterial, type SessionMaterial } from "./sessions";
 import { knownSignInDevice } from "./sign-in-device";
 import { commitCounterRefusal, withPasskeyAssertion } from "./passkeys";
+import { readStepReset, type StepResetView } from "./sign-in-reset";
 import type { FactorMethod, OwnerFactorCheck } from "./sign-in-factor-state";
 import type { SignInFactorSettings, TotpSeedKeyRing } from "./sign-in-factor-settings";
 
@@ -30,12 +31,14 @@ export type SecondStepView = {
   recoveryCode: boolean;
   invitation: boolean;
   expiresAt: string;
+  /** The sign-in reset's state on this step (add-sign-in-reset decision 1). */
+  reset: StepResetView;
 };
 
-export async function readSecondStep(pendingDigest: Buffer): Promise<SecondStepView> {
+export async function readSecondStep(pendingDigest: Buffer, resetOn = false): Promise<SecondStepView> {
   const { rows } = await executeExomemSql`
     /* exomem:read-second-step */
-    SELECT pending.expires_at, pending.invite_digest IS NOT NULL AS invitation,
+    SELECT pending.tenant_id, pending.expires_at, pending.invite_digest IS NOT NULL AS invitation,
       EXISTS (SELECT 1 FROM exomem_passkeys AS passkey
         WHERE passkey.tenant_id = pending.tenant_id AND passkey.revoked_at IS NULL) AS passkey,
       (SELECT CASE WHEN app.locked_at IS NULL THEN 'active' ELSE 'locked' END FROM exomem_totp_authenticators AS app
@@ -47,7 +50,7 @@ export async function readSecondStep(pendingDigest: Buffer): Promise<SecondStepV
       AND pending.tries < ${SIGN_IN_PENDING_MAX_TRIES}
   `;
   const row = rows[0] as
-    | { expires_at: Date; invitation: boolean; passkey: boolean; app: "active" | "locked" | null; recovery_code: boolean }
+    | { tenant_id: string; expires_at: Date; invitation: boolean; passkey: boolean; app: "active" | "locked" | null; recovery_code: boolean }
     | undefined;
   if (!row) throw exomemErrors.secondStepInvalid();
   return {
@@ -56,6 +59,7 @@ export async function readSecondStep(pendingDigest: Buffer): Promise<SecondStepV
     recoveryCode: row.recovery_code,
     invitation: row.invitation,
     expiresAt: row.expires_at.toISOString(),
+    reset: await readStepReset(executeExomemSql, row.tenant_id, resetOn),
   };
 }
 

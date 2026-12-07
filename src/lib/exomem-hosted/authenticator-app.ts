@@ -203,13 +203,13 @@ async function lockAfterMisses(tenantId: string): Promise<void> {
  */
 export async function acceptAppCode(
   tx: ExomemSql,
-  input: { tenantId: string; code: string; ring: TotpSeedKeyRing }
+  input: { tenantId: string; code: string; ring: TotpSeedKeyRing; whenLocked?: boolean }
 ): Promise<boolean> {
   const { rows } = await tx`
     /* exomem:read-authenticator-app-for-check */
     SELECT id, secret_envelope, last_accepted_step FROM exomem_totp_authenticators
     WHERE tenant_id = ${input.tenantId}::uuid AND removed_at IS NULL AND confirmed_at IS NOT NULL
-      AND locked_at IS NULL
+      AND (${input.whenLocked === true}::boolean OR locked_at IS NULL)
     FOR UPDATE
   `;
   const app = rows[0] as { id: string; secret_envelope: TotpEnvelope; last_accepted_step: string | null } | undefined;
@@ -233,6 +233,24 @@ export async function acceptAppCode(
  */
 export async function tryAppCode(tenantId: string, compare: () => Promise<boolean>): Promise<boolean> {
   await countAppTry(tenantId);
+  const matched = await compare();
+  if (!matched) await lockAfterMisses(tenantId);
+  return matched;
+}
+
+/**
+ * The sign-in reset's app-code try (add-sign-in-reset decision 3): the miss counts even on a
+ * locked app — `countAppTry`'s lock refusal would hide the compare a reset cancel needs — and
+ * the lock check still runs after it. `compare` pairs `acceptAppCode` with `whenLocked`.
+ */
+export async function tryAppCodeForReset(tenantId: string, compare: () => Promise<boolean>): Promise<boolean> {
+  const { rows } = await executeExomemSql`
+    /* exomem:count-authenticator-app-reset-try */
+    UPDATE exomem_totp_authenticators SET consecutive_misses = consecutive_misses + 1
+    WHERE tenant_id = ${tenantId}::uuid AND removed_at IS NULL AND confirmed_at IS NOT NULL
+    RETURNING id
+  `;
+  if (rows.length !== 1) return false;
   const matched = await compare();
   if (!matched) await lockAfterMisses(tenantId);
   return matched;

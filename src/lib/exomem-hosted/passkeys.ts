@@ -62,7 +62,10 @@ export type PasskeyView = {
   prfEnabled: "yes" | "no" | "unknown";
   createdAt: string;
   lastUsedAt: string | null;
-  status: { state: "active" } | { state: "revoked"; at: string; cause: "owner" | "recovery" | "keys_side" };
+  status:
+    | { state: "active" }
+    // The `revoked_cause` column's closed set, as `exomem_passkeys_revoked_cause_check` declares it.
+    | { state: "revoked"; at: string; cause: "owner" | "recovery" | "keys_side" | "reset" };
 };
 
 type PasskeyRow = {
@@ -79,7 +82,8 @@ type PasskeyRow = {
   created_at: Date;
   last_used_at: Date | null;
   revoked_at: Date | null;
-  revoked_cause: "owner" | "recovery" | "keys_side" | null;
+  // The `revoked_cause` column's closed set, as `exomem_passkeys_revoked_cause_check` declares it.
+  revoked_cause: "owner" | "recovery" | "keys_side" | "reset" | null;
 };
 
 export function passkeyView(row: PasskeyRow): PasskeyView {
@@ -199,13 +203,28 @@ export async function passkeyAuthenticationOptions(
   input:
     | { purpose: "sign_in" }
     | { purpose: "second_step"; pendingId: string; tenantId: string }
-    | { purpose: "factor_check"; actor: FactorActor },
+    | { purpose: "factor_check"; actor: FactorActor }
+    /** The cancel page's check (add-sign-in-reset decision 4): a raw binding, no session actor. */
+    | { purpose: "factor_check"; binding: string; tenantId: string },
   settings: SignInFactorSettings
 ): Promise<PublicKeyCredentialRequestOptionsJSON> {
   const rpID = requirePasskeys(settings);
   const binding =
-    input.purpose === "sign_in" ? null : input.purpose === "second_step" ? `pending:${input.pendingId}` : actorBinding(input.actor);
-  const tenantId = input.purpose === "sign_in" ? null : input.purpose === "second_step" ? input.tenantId : input.actor.tenantId;
+    input.purpose === "sign_in"
+      ? null
+      : input.purpose === "second_step"
+        ? `pending:${input.pendingId}`
+        : "actor" in input
+          ? actorBinding(input.actor)
+          : input.binding;
+  const tenantId =
+    input.purpose === "sign_in"
+      ? null
+      : input.purpose === "second_step"
+        ? input.tenantId
+        : "actor" in input
+          ? input.actor.tenantId
+          : input.tenantId;
   const allowCredentials = tenantId ? await withExomemTransaction((tx) => activeCredentials(tx, tenantId)) : [];
   if (tenantId && allowCredentials.length === 0) throw exomemErrors.notFound();
   const { challenge } = mintCeremonyChallenge(input.purpose, binding);

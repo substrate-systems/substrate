@@ -47,6 +47,7 @@ function access(tenantId: string, cellId: string): ActiveCloudOAuthAccessToken {
       redirectUris: ["https://chat.example.test/oauth/callback"],
     },
     firstParty: false,
+  reset: null,
   };
 }
 

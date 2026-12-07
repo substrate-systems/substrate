@@ -78,6 +78,8 @@ export type FactorsRead = {
   tenantId: string | null;
   card: SecurityCard;
   factorsOn: boolean;
+  /** The reset setting on, the keys side's records wired and its lock off (the loss warning). */
+  resetAvailable: boolean;
   passkeysOffered: boolean;
   /**
    * The relying party and the account's WebAuthn user handle, which the signal calls need.
@@ -93,6 +95,7 @@ export async function readFactors(): Promise<FactorsRead> {
     tenantId: typeof body.tenantId === "string" ? body.tenantId : null,
     card: body.card as SecurityCard,
     factorsOn: body.factorsOn === true,
+    resetAvailable: body.resetAvailable === true,
     passkeysOffered: body.passkeysOffered === true,
     webauthn:
       typeof webauthn?.rpId === "string" && typeof webauthn.userHandle === "string"
@@ -307,14 +310,141 @@ export async function secondStepPasskey(response: AuthenticationResponseJSON): P
   };
 }
 
-export async function secondStepApp(code: string): Promise<SignedIn> {
+/**
+ * A locked app's correct code can cancel a waiting reset instead of signing in — the route then
+ * answers `reset: "cancelled"` with no session (`add-sign-in-reset` decision 3).
+ */
+export type SecondStepAppAnswer =
+  | { signedIn: SignedIn; resetCancelled: false }
+  | { signedIn: null; resetCancelled: true };
+
+export async function secondStepApp(code: string): Promise<SecondStepAppAnswer> {
+  const body = await factorCall<{ destination?: string; reset?: string }>(
+    "/api/evermatter/access/second-step/app",
+    "POST",
+    { code }
+  );
+  return body.reset === "cancelled"
+    ? { signedIn: null, resetCancelled: true }
+    : { signedIn: { destination: body.destination! }, resetCancelled: false };
+}
+
+// --- Sign-in reset ---
+
+/** The reset the second step may start or finish, after its emailed code (add-sign-in-reset). */
+export async function startSignInReset(): Promise<{ requestedAt: string; dueAt: string }> {
+  return (
+    await factorCall<{ reset: { requestedAt: string; dueAt: string } }>(
+      "/api/evermatter/access/reset"
+    )
+  ).reset;
+}
+
+export async function finishSignInReset(): Promise<SignedIn> {
   return {
     destination: (
-      await factorCall<{ destination: string }>("/api/evermatter/access/second-step/app", "POST", {
-        code,
-      })
+      await factorCall<{ destination: string }>("/api/evermatter/access/reset/finish")
     ).destination,
   };
+}
+
+/** What the emailed link's cancel page shows: the reset's times and the proofs the account holds. */
+export type ResetCancelView = {
+  state: "waiting" | "cancelled" | "expired" | "finished";
+  requestedAt: string;
+  dueAt: string;
+  closesAt: string;
+  endedAt: string | null;
+  proofs: { passkey: boolean; app: boolean; codeKeys: { id: string; version: number }[] };
+};
+
+export async function readResetCancel(token: string): Promise<ResetCancelView> {
+  return (
+    await factorCall<{ reset: ResetCancelView }>(
+      `/api/evermatter/access/reset/cancel?token=${encodeURIComponent(token)}`,
+      "GET"
+    )
+  ).reset;
+}
+
+/** "cancelled" when a waiting reset ended; "ended" when the token named a reset already over. */
+export type ResetCancelOutcome = "cancelled" | "ended";
+
+export async function cancelReset(token: string): Promise<ResetCancelOutcome> {
+  return (
+    await factorCall<{ reset: ResetCancelOutcome }>(
+      "/api/evermatter/access/reset/cancel",
+      "POST",
+      { token }
+    )
+  ).reset;
+}
+
+export async function resetCancelPasskeyOptions(
+  token: string
+): Promise<PublicKeyCredentialRequestOptionsJSON> {
+  return (
+    await factorCall<{ options: PublicKeyCredentialRequestOptionsJSON }>(
+      "/api/evermatter/access/reset/cancel/passkey/options",
+      "POST",
+      { token }
+    )
+  ).options;
+}
+
+export async function cancelResetWithPasskey(
+  token: string,
+  response: AuthenticationResponseJSON
+): Promise<ResetCancelOutcome> {
+  return (
+    await factorCall<{ reset: ResetCancelOutcome }>(
+      "/api/evermatter/access/reset/cancel/passkey",
+      "POST",
+      { token, response }
+    )
+  ).reset;
+}
+
+export async function cancelResetWithApp(token: string, code: string): Promise<ResetCancelOutcome> {
+  return (
+    await factorCall<{ reset: ResetCancelOutcome }>(
+      "/api/evermatter/access/reset/cancel/app",
+      "POST",
+      { token, code }
+    )
+  ).reset;
+}
+
+export async function resetCancelCodeChallenge(token: string): Promise<RecoveryChallenge> {
+  const body = await factorCall<{
+    tenantId?: unknown;
+    challenge: string;
+    codeKeys: { id: string; version: number }[];
+  }>("/api/evermatter/access/reset/cancel/code-key/challenge", "POST", { token });
+  return {
+    tenantId: typeof body.tenantId === "string" ? body.tenantId : null,
+    challenge: body.challenge,
+    codeKeys: body.codeKeys,
+  };
+}
+
+export async function cancelResetWithCode(
+  token: string,
+  challenge: string,
+  signatures: CodeKeySignature[]
+): Promise<ResetCancelOutcome> {
+  return (
+    await factorCall<{ reset: ResetCancelOutcome }>(
+      "/api/evermatter/access/reset/cancel/code-key",
+      "POST",
+      { token, challenge, signatures }
+    )
+  ).reset;
+}
+
+/** The owner's "Cancel the reset" on Home (add-sign-in-reset decision 3). */
+export async function cancelResetFromHome(): Promise<void> {
+  await factorCall("/api/evermatter/access/factors/reset/cancel");
 }
 
 export type RecoveryChallenge = {

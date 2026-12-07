@@ -61,6 +61,73 @@ export const recoveryCopy = {
   back: "Back",
 };
 
+/** The seven-day sign-in reset (add-sign-in-reset): the second step's entry and screen. */
+export const resetStepCopy = {
+  lost: "Lost everything?",
+  title: "Reset how you sign in",
+  lede: "If nothing you have can sign you in, a reset clears every passkey, the authenticator app and every code after seven days. You can then sign in with an emailed code alone.",
+  warn: "We email the account now, again a day before, and when the reset opens. Signing in with anything you still have cancels it.",
+  start: "Start the reset",
+  starting: "Starting…",
+  startedTitle: "Reset started",
+  started: (due: string) => `It can finish after ${due}. Check your email — the message has a link that cancels the reset.`,
+  waiting: (due: string) => `A reset is already waiting. It can finish after ${due}.`,
+  dueTitle: "Finish the reset",
+  dueLede: "The reset is open. Finishing clears every passkey, the authenticator app and every code, ends every other sign-in and disconnects every app.",
+  finish: "Finish the reset",
+  finishing: "Finishing…",
+  locked: "This account is locked. Only its own recovery code can help.",
+  cooldown: (until: string) => `A reset was cancelled recently. A new one can start after ${until}.`,
+  rateLimited: "Too many tries. Wait a while, then try again.",
+  cancelled: "The reset is cancelled. Your sign-in works as it did.",
+  appLockedCancels: "Your authenticator app is locked, but its right code still cancels the reset.",
+  back: "Back",
+};
+
+/** The emailed link's cancel page (add-sign-in-reset decision 4). */
+export const resetCancelCopy = {
+  title: "Cancel the sign-in reset",
+  reading: "Reading the reset…",
+  lede: (requested: string, due: string) =>
+    `A reset started ${requested} clears every passkey, the authenticator app and every code after ${due}. If this wasn’t you, cancel it — or if it was, prove something you still have.`,
+  cancel: "Cancel the reset",
+  cancelling: "Cancelling…",
+  cancelLine: "Cancels the reset without proving anything — the email reached you, which is enough. A cancelled reset can’t start again for a while only if a proof cancelled it.",
+  proofsTitle: "Or prove it’s you",
+  passkey: "Use my passkey",
+  passkeyWorking: "Waiting for your passkey…",
+  appLabel: "Authenticator app code",
+  appHint: "6 digits from your authenticator app",
+  appWorking: "Checking…",
+  codeLabel: "Recovery or contact code",
+  codeHint: "26 letters and digits",
+  codePrimary: "Use my code",
+  wrong: "That didn’t work. Check it and try again.",
+  limited: "Too many tries. Wait a while, then try again.",
+  cancelledTitle: "Reset cancelled",
+  cancelled: "The reset is cancelled. Your passkey, authenticator app and codes work as they did.",
+  endedTitle: "Already over",
+  ended: "This reset already ended. Sign in as usual.",
+  finishedTitle: "Reset finished",
+  finished: "The reset already finished. Sign in with an emailed code and set up a new passkey.",
+  signIn: "Sign in",
+  failed: "That didn’t finish. Try again.",
+  invalidTitle: "That link doesn’t work",
+  invalid: "This link is wrong or too old. Open the link from the email again.",
+};
+
+/** Home's sign-in reset (add-sign-in-reset decision 2). */
+export const resetCardCopy = {
+  waiting: (due: string) =>
+    `A sign-in reset waits. After ${due} it can finish and clear your passkeys, authenticator app and codes.`,
+  cancel: "Cancel the reset",
+  cancelling: "Cancelling…",
+  cancelled: (ended: string) =>
+    `A sign-in reset was cancelled on ${ended} by a sign-in or a factor. If that wasn’t you, someone who can reach your email did it — change your account email.`,
+  lossWarningReset:
+    "If you lose every passkey, the authenticator app and your codes, a reset can clear them after seven days of warning.",
+};
+
 /** Home's recommendation (decision 12). */
 export const recommendationCopy = {
   mailbox: "Anyone who can open your email can sign in to your Evermatter.",
@@ -142,6 +209,7 @@ export const flowCopy = {
   checksSpent: "Too many tries. Sign in again to continue.",
   passkeyStopped: "Your passkey didn’t finish. Try again.",
   passkeyUnknown: "That passkey no longer signs in to this account. Use another one.",
+  passkeyUnknownLast: "That passkey no longer signs in to this account.",
   // The mailbox proof on an account without a factor (decision 8).
   emailTitle: "Check your email",
   emailSentTo: (email: string) => `To confirm it’s you, we sent a code to ${email}.`,

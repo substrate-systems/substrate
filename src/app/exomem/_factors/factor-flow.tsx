@@ -25,6 +25,7 @@ import {
 } from "./ceremony";
 import { codeKeyFor, mintCode, sameCode, signSessionChallenge } from "./codes";
 import { cardCopy, flowCopy, recoveryCopy, recoveryHomeCopy } from "./copy";
+import { focusElement, useFocusWhenFree } from "./focus";
 import {
   addCodeKey,
   checkApp,
@@ -127,26 +128,11 @@ function codeKind(task: FactorTask): CodeKeyInput["kind"] {
 function focusStep(root: HTMLElement | null) {
   if (!root || root.contains(document.activeElement)) return;
   const target =
+    root.querySelector<HTMLElement>("[data-step-focus]") ??
     root.querySelector<HTMLElement>("input") ??
     root.querySelector<HTMLElement>("button:not(:disabled)") ??
     root.closest("dialog")?.querySelector<HTMLElement>("h2");
-  if (target?.tagName === "H2") target.tabIndex = -1;
-  target?.focus({ preventScroll: true });
-}
-
-/**
- * A spent or locked code field is disabled, which drops the focus to <body>: it moves to the
- * step's next way on.
- */
-function useFocusWhenSpent(spent: boolean, target: () => HTMLElement | null) {
-  useEffect(() => {
-    if (!spent) return;
-    const active = document.activeElement;
-    if (active && active !== document.body && !(active as HTMLInputElement).disabled) return;
-    target()?.focus({ preventScroll: true });
-    // `target` reads refs at the time the field is spent; a new function each render changes nothing.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [spent]);
+  focusElement(target ?? null);
 }
 
 /** The step that comes next, from the card and what the person has done so far. */
@@ -688,7 +674,7 @@ function CheckStep({
   const app = card.authenticatorApp?.state === "active";
   const passkeyButton = useRef<HTMLButtonElement>(null);
   const cancelButton = useRef<HTMLButtonElement>(null);
-  useFocusWhenSpent(state === "spent", () => passkeyButton.current ?? cancelButton.current);
+  useFocusWhenFree(state === "spent", () => passkeyButton.current ?? cancelButton.current);
 
   function refused(error: unknown) {
     const code = refusalCode(error);
@@ -699,14 +685,16 @@ function CheckStep({
     }
     if (code === "AUTHENTICATOR_LOCKED") {
       setState("spent");
-      return setLine((error as Error).message);
+      return setLine(cardCopy.appLocked);
     }
     setState("refused");
     setLine(
       error instanceof CeremonyError
         ? flowCopy.passkeyStopped
         : code === "PASSKEY_UNKNOWN"
-          ? flowCopy.passkeyUnknown
+          ? card.passkeys.length === 1
+            ? flowCopy.passkeyUnknownLast
+            : flowCopy.passkeyUnknown
           : code === "FACTOR_REFUSED"
             ? flowCopy.codeWrong
             : flowCopy.failed
@@ -750,6 +738,7 @@ function CheckStep({
         <div className={styles.dialogActions}>
           <Button
             ref={passkeyButton}
+            data-step-focus
             variant="primary"
             size="dialog"
             working={working}
@@ -817,7 +806,11 @@ function MailboxStep({
   const lineId = useId();
   const sending = useRef(false);
   const resendButton = useRef<HTMLButtonElement>(null);
-  useFocusWhenSpent(state === "spent", () => resendButton.current);
+  const cancelButton = useRef<HTMLButtonElement>(null);
+  // A spent check session offers nothing to send again to: Cancel is the next way on.
+  useFocusWhenFree(state === "spent", () => cancelButton.current);
+  // A failed send hides the code field; the focus lands on "Send a new code", not <body>.
+  useFocusWhenFree(sent === "failed", () => resendButton.current);
 
   async function send() {
     if (sending.current) return;
@@ -907,16 +900,18 @@ function MailboxStep({
         {line ?? ""}
       </p>
       <div className={styles.dialogActions}>
-        <Button
-          ref={resendButton}
-          variant="secondary"
-          size="dialog"
-          working={sent === "sending"}
-          onClick={() => void send()}
-        >
-          {flowCopy.emailResend}
-        </Button>
-        <Button variant="ghost" size="dialog" onClick={onCancel}>
+        {state !== "spent" ? (
+          <Button
+            ref={resendButton}
+            variant="secondary"
+            size="dialog"
+            working={sent === "sending"}
+            onClick={() => void send()}
+          >
+            {flowCopy.emailResend}
+          </Button>
+        ) : null}
+        <Button ref={cancelButton} variant="ghost" size="dialog" onClick={onCancel}>
           {flowCopy.cancel}
         </Button>
       </div>
@@ -1138,7 +1133,7 @@ function AppStep({
   const [copied, setCopied] = useState(false);
   const lineId = useId();
   const restartButton = useRef<HTMLButtonElement>(null);
-  useFocusWhenSpent(state === "spent", () => restartButton.current);
+  useFocusWhenFree(state === "spent", () => restartButton.current);
   async function confirm(digits: string) {
     if (state === "checking" || state === "spent") return;
     setState("checking");
@@ -1193,6 +1188,7 @@ function AppStep({
               ? `${styles.status} ${styles.statusAlert}`
               : styles.status
           }
+          role="status"
         >
           {line ?? flowCopy.appConfirmLabel}
         </p>
