@@ -15,7 +15,7 @@ import { openHomeLoginForTicket, servingCell } from "./cloud-home-mcp";
 import { ExomemHostedError, exomemErrors } from "./errors";
 import { PRIVATE_NO_STORE_HEADERS } from "./http";
 import { safeErrorResponse } from "./next-error-response";
-import { exomemPageUrl, parseExomemPublicBaseUrl, personFacingAppOrigin } from "./public-origin";
+import { exomemPageUrl, signInAppOrigin } from "./public-origin";
 import { EXOMEM_RATE_LIMITS, takeExomemRateLimit } from "./rate-limit";
 import { resolveExomemSession, type ExomemSessionContext } from "./sessions";
 
@@ -83,22 +83,18 @@ export async function handleCloudMediaDownloadRequest(
 ): Promise<Response> {
   try {
     const env = dependencies.env ?? process.env;
-    const appOrigin = personFacingAppOrigin(
-      parseExomemPublicBaseUrl(
-        env.EXOMEM_PUBLIC_BASE_URL,
-        env.NODE_ENV as NodeJS.ProcessEnv["NODE_ENV"]
-      ),
-      env
-    );
+    // The session cookie is host-only where sign-in serves, so that host — never the
+    // product site's own while the two differ — takes every move and the sign-in below.
+    const signInOrigin = signInAppOrigin(env);
     const url = new URL(request.url);
     const host = request.headers.get("host") ?? url.host;
     // The session cookie is host-only and a link in a chat history outlives a host move.
-    if (host.toLowerCase() !== new URL(appOrigin).host) {
+    if (host.toLowerCase() !== new URL(signInOrigin).host) {
       return new Response(null, {
         status: 307,
         headers: {
           ...PRIVATE_NO_STORE_HEADERS,
-          location: `${appOrigin}${url.pathname}${url.search}`,
+          location: `${signInOrigin}${url.pathname}${url.search}`,
         },
       });
     }
@@ -121,7 +117,7 @@ export async function handleCloudMediaDownloadRequest(
         status: 302,
         headers: {
           ...PRIVATE_NO_STORE_HEADERS,
-          location: exomemPageUrl(appOrigin, "/exomem/sign-in", env).toString(),
+          location: exomemPageUrl(signInOrigin, "/exomem/sign-in", env).toString(),
         },
       });
     }

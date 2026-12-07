@@ -61,7 +61,7 @@ export function parseExomemPublicBaseUrl(
 }
 
 export function exomemPublicBaseUrlFromEnv(): string {
-  return parseExomemPublicBaseUrl(process.env.EXOMEM_PUBLIC_BASE_URL);
+  return signInAppOrigin();
 }
 
 /**
@@ -81,10 +81,26 @@ export function productSiteOrigin(env: Env = process.env): string | null {
 }
 
 /**
- * The origin a link a person follows names: the product site's while it serves (its
- * redirects land app pages on the right host), the web-API base otherwise. Sign-in,
- * Home and stored-file links all take it, so a link saved in a chat history keeps
- * landing where the session cookie lives across a host move.
+ * The origin where sign-in and the rest of the app pages serve: the configured public
+ * base origin, even while the product site serves on its own host. The session cookie
+ * is host-only there, so a route whose answer needs the session — the download route's
+ * host move and sign-in redirect, the authorize route's move — names this origin, never
+ * `personFacingAppOrigin`.
+ */
+export function signInAppOrigin(env: Env = process.env): string {
+  return parseExomemPublicBaseUrl(
+    env.EXOMEM_PUBLIC_BASE_URL,
+    env.NODE_ENV as NodeJS.ProcessEnv["NODE_ENV"]
+  );
+}
+
+/**
+ * The origin a link a person follows names when the product site may serve or redirect
+ * it: the product site's while it serves (its redirects land app pages on the host
+ * where sign-in serves), the web-API base otherwise. The cell takes it for the
+ * person-facing links its replies carry, and Home links take it. A route whose own
+ * answer needs the session — a move between hosts or a redirect to sign-in — names
+ * `signInAppOrigin` instead, because the session cookie is host-only there.
  */
 export function personFacingAppOrigin(publicBaseUrl: string, env: Env = process.env): string {
   return productSiteOrigin(env) ?? publicBaseUrl;

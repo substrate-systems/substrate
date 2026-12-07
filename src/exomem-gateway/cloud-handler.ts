@@ -105,8 +105,9 @@ const MCP_PARAMETER_HEADER_PREFIX = "mcp-param-";
 const CELL_CLIENT_NAME_HEADER = "x-exomem-oauth-client";
 const CELL_CLIENT_CONTEXT_HEADER = "x-exomem-client-context";
 const CELL_APP_ID_HEADER = "x-exomem-app-id";
-// The origin where people sign in, so the cell can name it in the person-facing links
-// its replies carry. Trusted like the headers above: set here, refused from callers.
+// The origin a link a person follows names — the product site's while it serves — so the
+// cell can name it in the person-facing links its replies carry. Trusted like the headers
+// above: set here, refused from callers.
 const CELL_APP_ORIGIN_HEADER = "x-exomem-app-origin";
 // The operator's service notice (add-exomem-service-notices D3) travels the same way:
 // the gateway sets NOTICE_HEADER from its own lookup, and a caller's copy never gets here.

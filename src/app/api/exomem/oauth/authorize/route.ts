@@ -18,7 +18,7 @@ import { isAcceptedCloudResource, loadExomemCloudResource } from "@/lib/exomem-h
 import { resolveCloudAuthorizationScope } from "@/lib/exomem-hosted/cloud-oauth";
 import { clientNetworkKey } from "@/lib/exomem-hosted/oauth-http";
 import { registerAdmittedCimdClient } from "@/lib/exomem-hosted/oauth-store";
-import { exomemPublicBaseUrlFromEnv, exomemPublicPageUrl } from "@/lib/exomem-hosted/public-origin";
+import { exomemPublicPageUrl, signInAppOrigin } from "@/lib/exomem-hosted/public-origin";
 import {
   clientAddressKey,
   EXOMEM_RATE_LIMITS,
@@ -229,13 +229,14 @@ function rateLimited(): NextResponse {
 }
 
 /**
- * The continuation cookies are host-only and the consent page serves on the public base
- * origin, so an authorize request that arrives on another host (a client holding metadata
- * from before sign-in moved) goes to the base origin first. Authorize is a browser
- * navigation, so the redirect is safe here, unlike on the token endpoint.
+ * The continuation cookies and the session cookie are host-only, and consent and sign-in
+ * serve on the public base origin (`signInAppOrigin`), so an authorize request that
+ * arrives on another host (a client holding metadata from before sign-in moved) goes to
+ * that origin first. Authorize is a browser navigation, so the redirect is safe here,
+ * unlike on the token endpoint.
  */
 function onAnotherHost(request: Request, url: URL): NextResponse | null {
-  const base = exomemPublicBaseUrlFromEnv();
+  const base = signInAppOrigin();
   const host = request.headers.get("host")?.toLowerCase();
   if (!host || host === new URL(base).host) return null;
   return NextResponse.redirect(new URL(`${url.pathname}${url.search}`, base), 307);

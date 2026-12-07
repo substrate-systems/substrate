@@ -373,6 +373,7 @@ before(() => {
     namedExports: {
       exomemPublicBaseUrlFromEnv: () => BASE_URL,
       exomemPublicPageUrl: (path: string) => new URL(path, BASE_URL),
+      signInAppOrigin: () => BASE_URL,
     },
   });
   mock.module("@/lib/exomem-hosted/sessions", {

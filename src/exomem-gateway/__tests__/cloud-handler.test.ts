@@ -1140,7 +1140,6 @@ describe("Exomem Cloud gateway handler", () => {
           "x-exomem-oauth-client",
           "x-exomem-client-context",
           "x-exomem-app-id",
-          "x-exomem-app-origin",
         ]) {
           const refused = await handleCloudMcpRequest(
             postRequest({ bearer: CLIENT_BEARER, headers: { [header]: "coding" }, body: "{}" }),

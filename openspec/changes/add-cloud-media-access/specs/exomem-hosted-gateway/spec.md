@@ -87,20 +87,20 @@ The gateway SHALL send `x-content-type-options: nosniff`, `referrer-policy: no-r
 - **WHEN** the cell serves an HTML original to a ticket request
 - **THEN** the gateway answers with `content-disposition: attachment` and the sandbox policy
 
-### Requirement: The download route answers on the app origin
+### Requirement: The download route answers where sign-in serves
 
-The app SHALL answer 307 to the same path and query on the app origin — the product site's while it serves, the configured public base origin otherwise — when a request to the download route arrives on any other host, before any other check. The session cookie is host-only, and a link in a chat history outlives a host move.
+The app SHALL answer 307 to the same path and query on the origin where sign-in serves — the configured public base origin, never the product site's own while the two differ — when a request to the download route arrives on any other host, before any other check. The session cookie is host-only there, and a link in a chat history outlives a host move.
 
 #### Scenario: A stored link opens on another host
 
-- **WHEN** a request reaches the download route on a host that is not the app origin's host
-- **THEN** the app answers 307 to the same path and query on the app origin
+- **WHEN** a request reaches the download route on a host that is not the sign-in origin's host
+- **THEN** the app answers 307 to the same path and query on the origin where sign-in serves
 
 ### Requirement: The cell learns the app origin from the gateway
 
-The gateway SHALL set `x-exomem-app-origin` to the app origin on every request it forwards to a cell, so the cell can name it in the person-facing links its replies carry. A header the caller sent under that name SHALL never reach the cell.
+The gateway SHALL set `x-exomem-app-origin` to the app origin on every MCP request it forwards to a cell, so the cell can name it in the person-facing links its replies carry. A header the caller sent under that name SHALL never reach the cell.
 
 #### Scenario: The gateway signs the app origin to the cell
 
-- **WHEN** the gateway forwards a request to a cell
+- **WHEN** the gateway forwards an MCP request to a cell
 - **THEN** it sets `x-exomem-app-origin` to the configured app origin and drops any copy the caller sent
