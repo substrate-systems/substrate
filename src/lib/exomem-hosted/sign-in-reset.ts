@@ -39,7 +39,7 @@ const ENDED_ROW_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 /** The `state` column's closed set, as `exomem_sign_in_resets_state_check` declares it. */
 type SignInResetState = "waiting" | "cancelled" | "expired" | "finished";
 /** The `cancel_reason` column's closed set, as `exomem_sign_in_resets_cancel_reason_check` declares it. */
-type SignInResetCancelReason =
+export type SignInResetCancelReason =
   | "factor_sign_in"
   | "factor_check"
   | "recovery"
@@ -721,15 +721,16 @@ export async function sweepSignInResets(limit = SWEEP_LIMIT): Promise<SignInRese
     ORDER BY due_at LIMIT ${bounded}
   `;
   const remindableRows = await sweepRows(remindable.rows.map((row) => String(row.id)));
+  let reminded = 0;
   for (const row of remindableRows) {
-    await withExomemTransaction(async (tx) => {
+    const marked = await withExomemTransaction(async (tx) => {
       const marked = await tx`
         /* exomem:sign-in-reset-sweep-remind */
         UPDATE exomem_sign_in_resets SET reminded_at = now()
         WHERE id = ${row.id}::uuid AND state = 'waiting' AND reminded_at IS NULL
         RETURNING id
       `;
-      if (marked.rows.length !== 1) return;
+      if (marked.rows.length !== 1) return false;
       await enqueueExomemEmail(tx, {
         kind: "sign_in_reset_reminder",
         dedupeKey: `sign_in_reset_reminder:${row.id}`,
@@ -738,7 +739,9 @@ export async function sweepSignInResets(limit = SWEEP_LIMIT): Promise<SignInRese
         expiresAt: row.closes_at,
         payload: { version: 1, tenantId: row.tenant_id, resetId: row.id },
       });
+      return true;
     });
+    if (marked) reminded += 1;
   }
 
   const dueMark = await executeExomemSql`
@@ -748,15 +751,16 @@ export async function sweepSignInResets(limit = SWEEP_LIMIT): Promise<SignInRese
     ORDER BY due_at LIMIT ${bounded}
   `;
   const dueRows = await sweepRows(dueMark.rows.map((row) => String(row.id)));
+  let dueNotified = 0;
   for (const row of dueRows) {
-    await withExomemTransaction(async (tx) => {
+    const marked = await withExomemTransaction(async (tx) => {
       const marked = await tx`
         /* exomem:sign-in-reset-sweep-due */
         UPDATE exomem_sign_in_resets SET due_notified_at = now()
         WHERE id = ${row.id}::uuid AND state = 'waiting' AND due_notified_at IS NULL
         RETURNING id
       `;
-      if (marked.rows.length !== 1) return;
+      if (marked.rows.length !== 1) return false;
       await enqueueExomemEmail(tx, {
         kind: "sign_in_reset_due",
         dedupeKey: `sign_in_reset_due:${row.id}`,
@@ -765,7 +769,9 @@ export async function sweepSignInResets(limit = SWEEP_LIMIT): Promise<SignInRese
         expiresAt: row.closes_at,
         payload: { version: 1, tenantId: row.tenant_id, resetId: row.id },
       });
+      return true;
     });
+    if (marked) dueNotified += 1;
   }
 
   // Every ended reset whose owner was not told yet: the trigger-driven cancels land here, and
@@ -785,14 +791,14 @@ export async function sweepSignInResets(limit = SWEEP_LIMIT): Promise<SignInRese
         : row.state === "expired"
           ? ("sign_in_reset_expired" as const)
           : ("sign_in_reset_finished" as const);
-    await withExomemTransaction(async (tx) => {
+    const marked = await withExomemTransaction(async (tx) => {
       const marked = await tx`
         /* exomem:sign-in-reset-sweep-notified */
         UPDATE exomem_sign_in_resets SET notified_at = now()
         WHERE id = ${row.id}::uuid AND notified_at IS NULL AND state = ${row.state}
         RETURNING id
       `;
-      if (marked.rows.length !== 1) return;
+      if (marked.rows.length !== 1) return false;
       await enqueueExomemEmail(tx, {
         kind,
         dedupeKey: `${kind}:${row.id}`,
@@ -806,8 +812,9 @@ export async function sweepSignInResets(limit = SWEEP_LIMIT): Promise<SignInRese
         tenantId: row.tenant_id,
         reason: row.cancel_reason ?? undefined,
       });
+      return true;
     });
-    endedNotified += 1;
+    if (marked) endedNotified += 1;
   }
 
   // The prune (decision 4): `cancelled` and `expired` rows keep their record only while it may
@@ -831,8 +838,8 @@ export async function sweepSignInResets(limit = SWEEP_LIMIT): Promise<SignInRese
     RETURNING id
   `;
   return {
-    reminded: remindableRows.length,
-    dueNotified: dueRows.length,
+    reminded,
+    dueNotified,
     expired: expired.rows.length,
     endedNotified,
     pruned: pruned.rows.length,

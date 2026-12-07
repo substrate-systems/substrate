@@ -1866,5 +1866,73 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
       );
       assert.equal(waiting.kind, "waiting");
     });
+
+    it("leaves a finished reset finished when the expiry lane meets the finish's row lock", async () => {
+      // The expiry picks its candidates FOR UPDATE SKIP LOCKED: a row a finish holds mid-commit
+      // is skipped, never overwritten after the finish lands.
+      const fresh = await ownerSession(["email_code"]);
+      await addApp(fresh, codeKeyPair("recovery").input);
+      const started = await startSignInReset({
+        pendingDigest: await openPending(),
+        deviceCookie: null,
+        settings: RESET_ON,
+        records: WIRED,
+      });
+      await ageReset(started.resetId, "15 days");
+
+      const finisher = await pool.connect();
+      try {
+        await finisher.query("BEGIN");
+        await finisher.query("SELECT id FROM exomem_sign_in_resets WHERE id = $1 FOR UPDATE", [started.resetId]);
+        const result = await sweepSignInResets();
+        assert.equal(result.expired, 0, "the lane skips the row the finish holds");
+        await finisher.query(
+          "UPDATE exomem_sign_in_resets SET state = 'finished', ended_at = now() WHERE id = $1",
+          [started.resetId]
+        );
+        await finisher.query("COMMIT");
+      } finally {
+        await finisher.query("ROLLBACK").catch(() => {});
+        finisher.release();
+      }
+      const reset = await resetRow(started.resetId);
+      assert.equal(reset.state, "finished");
+    });
+
+    it("sends no reminder for a reset cancelled between selection and mark", async () => {
+      // The mark rechecks the state it was selected under before its email enqueues, so a reset
+      // that ended in between gets its real ended notice and no reminder.
+      const fresh = await ownerSession(["email_code"]);
+      await addApp(fresh, codeKeyPair("recovery").input);
+      const started = await startSignInReset({
+        pendingDigest: await openPending(),
+        deviceCookie: null,
+        settings: RESET_ON,
+        records: WIRED,
+      });
+      await ageReset(started.resetId, "6.5 days"); // due in twelve hours: remindable
+
+      const holder = await pool.connect();
+      try {
+        await holder.query("BEGIN");
+        await holder.query("SELECT id FROM exomem_sign_in_resets WHERE id = $1 FOR UPDATE", [started.resetId]);
+        const sweep = sweepSignInResets();
+        await waitUntilBlocked("exomem:sign-in-reset-sweep-remind ");
+        await holder.query(
+          `UPDATE exomem_sign_in_resets
+           SET state = 'cancelled', cancel_reason = 'factor_check', ended_at = now() WHERE id = $1`,
+          [started.resetId]
+        );
+        await holder.query("COMMIT");
+        const result = await sweep;
+        assert.equal(result.reminded, 0, "the mark recheck failed on the cancelled row");
+        assert.equal(result.endedNotified, 1, "the cancel still gets its notice");
+      } finally {
+        await holder.query("ROLLBACK").catch(() => {});
+        holder.release();
+      }
+      assert.deepEqual(await outboxKinds(), ["sign_in_reset_cancelled", "sign_in_reset_started"]);
+      assert.equal((await resetRow(started.resetId)).reminded_at, null);
+    });
   });
 });

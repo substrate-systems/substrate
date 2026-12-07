@@ -3,6 +3,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { after, before, beforeEach, describe, it } from "node:test";
 import { Pool, type PoolClient } from "pg";
 import { applyMigrations } from "../../../../scripts/migrate";
+import type { SignInResetCancelReason } from "../sign-in-reset";
 import { ensureExomemPostgresTestExtensions } from "./postgres-test-extensions";
 
 // Migration 0116's guarantees against real PostgreSQL: at most one waiting reset per tenant, the
@@ -190,15 +191,29 @@ describe("sign-in reset against real PostgreSQL", { skip: !DATABASE_URL }, () =>
   });
 
   it("derives owner_proved from the reason: the proofs count, a lock does not", async () => {
+    // The generated column's copy of the reason set meets the TypeScript union here: the object
+    // fails to compile if the union gains a reason this test does not cover, and the column's
+    // CHECK, read back from the schema, must name the same set.
+    const allReasons = {
+      factor_sign_in: true,
+      factor_check: true,
+      recovery: true,
+      code_key: true,
+      app_code: true,
+      lock: false,
+    } satisfies Record<SignInResetCancelReason, boolean>;
+    const { rows: checkDef } = await pool.query<{ def: string }>(
+      `SELECT pg_get_constraintdef(oid) AS def FROM pg_constraint
+       WHERE conrelid = 'exomem_sign_in_resets'::regclass AND conname = 'exomem_sign_in_resets_cancel_reason_check'`
+    );
+    const declared = [...checkDef[0]!.def.matchAll(/'([a-z_]+)'/g)].map((match) => match[1]);
+    assert.deepEqual(
+      [...declared].sort(),
+      Object.keys(allReasons).sort(),
+      "the CHECK's reasons are the union's reasons"
+    );
     await insertReset(pool, { state: "cancelled" }); // reason 'factor_check' in the helper
-    for (const [reason, expected] of [
-      ["factor_sign_in", true],
-      ["factor_check", true],
-      ["recovery", true],
-      ["code_key", true],
-      ["app_code", true],
-      ["lock", false],
-    ] as const) {
+    for (const [reason, expected] of Object.entries(allReasons)) {
       await pool.query(
         `INSERT INTO exomem_sign_in_resets
            (tenant_id, state, requested_at, due_at, closes_at, ended_at, cancel_reason)
