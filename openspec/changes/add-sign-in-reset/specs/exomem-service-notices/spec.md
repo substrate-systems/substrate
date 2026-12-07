@@ -46,7 +46,7 @@ For each MCP request it forwards to a cell, the gateway SHALL set the `x-exomem-
 
 ### Requirement: The notice header has one bounded shape
 
-The header value SHALL be base64url-encoded UTF-8 JSON of at most 1,024 bytes. It SHALL carry `v` (1), `kind`, `state` (`scheduled` or `active`), `starts_at`, `ends_at` (null for an active incident) and `say`, text of at most 400 characters that begins "Tell the user once in this conversation: " and then gives the notice for the assistant to relay. The header MUST NOT carry memory content or account identifiers; an `account` notice carries only its reset's times.
+The header value SHALL be base64url-encoded UTF-8 JSON of at most 1,024 bytes. It SHALL carry `v` (1), `kind`, `state` (`scheduled` or `active`), `starts_at`, `ends_at` (null for an active incident) and `say`, text of at most 400 characters that begins "Tell the user once in this conversation: " and then gives the notice. An operator notice's header MUST NOT carry tenant data; an `account` notice's carries only its reset's times and the public cancel-page URL.
 
 #### Scenario: Long operator summary
 
@@ -57,3 +57,31 @@ The header value SHALL be base64url-encoded UTF-8 JSON of at most 1,024 bytes. I
 
 - **WHEN** the gateway composes a notice for a waiting reset
 - **THEN** its kind is `account`, and its `say` names the cancel page's public address and says that cancelling there with the authenticator app or a recovery code, or signing in on Home with a passkey, cancels it — before the due time or, once due, at once
+
+#### Scenario: Due while resets are switched off
+
+- **WHEN** the account's reset is due while `EXOMEM_SIGN_IN_RESET` is off
+- **THEN** the `account` notice's `say` says the reset waits but cannot be finished while resets are switched off, and still names the cancel page
+
+### Requirement: The operator declares every service notice
+
+The system SHALL record an operator-declared service notice only when the operator creates one through the authenticated admin route. An operator-declared notice SHALL be `maintenance` or `incident`, carry an operator summary of at most 280 characters, and cover either the whole fleet or a named set of existing cells. No alert, health proof or release step SHALL create an operator notice. The `account` kind is declared by this change's other requirements, not this one.
+
+#### Scenario: Operator schedules fleet-wide maintenance
+
+- **WHEN** the operator creates maintenance with a future start, a later end, a summary and no cells
+- **THEN** the notice covers every cell
+
+#### Scenario: Request without the operator token
+
+- **WHEN** a request without a valid operator token calls the admin route
+- **THEN** the system refuses it and records nothing
+
+### Requirement: Notice changes reach the gateway quickly
+
+A new, cancelled, ended or resolved operator notice SHALL reach every gateway instance within 30 seconds. The gateway MUST NOT query the database for operator notices on every request. The `account` notice rides the token lookup's existing single statement and adds no query.
+
+#### Scenario: Notice ends
+
+- **WHEN** maintenance ends or the operator resolves an incident
+- **THEN** forwarded requests stop carrying that notice within 30 seconds

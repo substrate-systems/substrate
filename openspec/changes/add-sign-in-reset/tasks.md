@@ -14,7 +14,7 @@
 - [x] 2.5 `EXOMEM_SIGN_IN_RESET` (off): refuses start and finish, never cancel
 - [x] 2.6 The lifecycle sweep, in bounded statements with unique dedupe keys: reminder 24 h before due, due notice, expiry, and the email and event for every ended reset whose `notified_at` is unset
 - [x] 2.7 The six emails; the owner-proved cancel's notice says to change the account email; content-free events
-- [ ] 2.8 Announce the passkey revoke cause `reset` to the keys side (as `add-sign-in-passkeys` task 10.2 did)
+- [ ] 2.8 Announce the passkey revoke cause `reset` to the keys side (as `add-sign-in-passkeys` task 10.2 did), and ask the keys side to confirm that its lock-on write takes the tenant row `FOR UPDATE` — the finish's lock read is atomic against a lock turning on only under that precondition (design decision 1)
 
 ## 3. Gateway and cell
 

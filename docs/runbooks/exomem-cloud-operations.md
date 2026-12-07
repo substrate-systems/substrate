@@ -1330,20 +1330,22 @@ FROM exomem_sign_in_resets WHERE tenant_id = $1;
 ```
 
 `waiting` is the only live state. `cancel_reason` is one of `factor_sign_in`,
-`factor_check`, `recovery`, `app_code`, `home`, `email_link`, `lock`;
+`factor_check`, `recovery`, `app_code`, `code_key`, `home`, `email_link`,
+`lock`;
 `owner_proved` is generated from the reason — every reason but `email_link`
 and `lock` is owner-proved — and gates the restart cool-down.
 `request_device_id` names the sign-in device that asked, when known.
 
 The cancel page (`/exomem/reset`) takes the tokened link or the account's
-typed email with an authenticator-app code or a recovery code — bounded per
-network address only, so its tries never touch the account's budgets or the
-app lock. The operator cannot finish or cancel a reset for the owner. The
-finish path runs only on a pending sign-in and a fresh emailed code — there
-is no operator route, and the table's CHECKs and triggers keep a reset's own
-state machine honest. If an owner asks, the answers are the cancel link in
-their email, the cancel page with the account email and an app or recovery
-code, "Cancel the reset" on Home, or waiting for the window to expire.
+typed email with two consecutive authenticator-app codes or a recovery code —
+bounded per network address only, so its tries never touch the account's
+budgets or the app lock. The operator cannot finish or cancel a reset for the
+owner. The finish path runs only on a pending sign-in and a fresh emailed
+code — there is no operator route, and the table's CHECKs and triggers keep a
+reset's own state machine honest. If an owner asks, the answers are the
+cancel link in their email, the cancel page with the account email and two
+app codes or a recovery code, "Cancel the reset" on Home, or waiting for the
+window to expire.
 
 #### Turn the factors on
 

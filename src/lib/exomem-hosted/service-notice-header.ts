@@ -91,9 +91,9 @@ export type AccountNoticeReset = { requestedAt: Date; dueAt: Date; closesAt: Dat
 /**
  * The `say` of the `account` notice (add-sign-in-reset D2): `scheduled` before the due time and
  * `active` after. The tail names the cancel page by its public URL — never an account
- * identifier — and is true for every owner: cancel there with the authenticator app or a
- * recovery code, or sign in on Home with a passkey. Times are UTC because the assistant does
- * not know the person's time zone.
+ * identifier — and is true for every owner: cancel there with two consecutive codes of the
+ * authenticator app or a recovery code, or sign in on Home with a passkey. Times are UTC
+ * because the assistant does not know the person's time zone.
  */
 function composeAccountNoticeSay(
   reset: AccountNoticeReset,
@@ -102,7 +102,7 @@ function composeAccountNoticeSay(
 ): { state: "scheduled" | "active"; say: string } {
   const cancelUrl = exomemPublicPageUrl("/exomem/reset").toString();
   const tail =
-    `they can cancel at ${cancelUrl} with their authenticator app or a recovery code, or sign in on Home with a passkey.`;
+    `they can cancel at ${cancelUrl} with two consecutive codes of their authenticator app or a recovery code, or sign in on Home with a passkey.`;
   if (at.getTime() < reset.dueAt.getTime()) {
     return {
       state: "scheduled",

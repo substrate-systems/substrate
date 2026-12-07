@@ -28,5 +28,5 @@ None.
 
 - New migration `0116_exomem_sign_in_resets.sql`: the resets table with one waiting reset per account, the cancel triggers, and the new passkey revoke cause and outbox kinds.
 - New: `src/lib/exomem-hosted/sign-in-reset.ts`, the reset routes under `/api/evermatter/access/reset/**`, the reset step on the sign-in page, the cancel page, Home's reset notice, six emails and their events.
-- Changed: `KeysSideRecords` (a `wired` flag), the second step (app misses during a reset do not lock the app), the token lookup (one more index probe in its statement), the gateway's notice header, the lifecycle sweep (reset emails and events), `docs/runbooks/exomem-cloud-operations.md`. The new passkey revoke cause `reset` is announced to the keys side.
+- Changed: `KeysSideRecords` (a `wired` flag), the token lookup (one more index probe in its statement), the gateway's notice header, the lifecycle sweep (reset emails and events), `docs/runbooks/exomem-cloud-operations.md`. The new passkey revoke cause `reset` is announced to the keys side.
 - Evermatter repository: the cell accepts the `account` notice kind and relays it as it relays maintenance and incidents. Every running cell must accept it before the setting is turned on.

@@ -2,12 +2,17 @@
 
 ### Requirement: Home shows a waiting or cancelled reset
 
-Home SHALL show an owner a waiting reset with its due time and "Cancel the reset", and a reset that the owner's own sign-in cancelled with the time it was requested and the advice to change the account email.
+Home SHALL show an owner a waiting reset with its due time and "Cancel the reset", and an owner-proved cancelled reset with the time it was requested, the way it was cancelled — a sign-in, a factor check, Home, the cancel page or a recovery — and the advice to change the account email.
 
 #### Scenario: The owner signs in during a waiting reset
 
 - **WHEN** a reset waits and the owner signs in with a passkey
 - **THEN** Home says that a reset was requested and was cancelled when the owner signed in, and advises changing the account email
+
+#### Scenario: A proof cancelled it elsewhere
+
+- **WHEN** an owner-proved reset was cancelled on the cancel page or by a factor check
+- **THEN** Home says the reset was cancelled, names the way it was cancelled, and advises changing the account email
 
 #### Scenario: The owner cancels from Home
 

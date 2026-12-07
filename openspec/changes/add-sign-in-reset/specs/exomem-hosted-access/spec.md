@@ -102,7 +102,7 @@ When a reset is cancelled, expires or finishes, the system SHALL email the owner
 
 ### Requirement: A mailbox holder cannot take the owner's means to cancel
 
-The cancel page SHALL accept a cancel-only proof — an app code or a code-key signature — with the emailed token or the account's typed email, and SHALL cancel while granting nothing else. Without the token a wrong proof, an unknown address and a resetless account SHALL get the same answer. A try SHALL be bounded per network address only — never the code-miss budget, never the app lock; a right code still uses up its step.
+The cancel page SHALL accept a cancel-only proof — two consecutive app codes checked in one request, or a code-key signature — with the emailed token or the account's typed email, and SHALL cancel while granting nothing else. Without the token a wrong proof, an unknown address and a resetless account SHALL get the same answer in the same time, on same-origin routes. A try SHALL be bounded per network address only — never the code-miss budget or the app lock; a right pair uses up both steps.
 
 #### Scenario: A mailbox holder spends tries on the cancel page
 
@@ -112,16 +112,21 @@ The cancel page SHALL accept a cancel-only proof — an app code or a code-key s
 #### Scenario: The account's budget is spent
 
 - **WHEN** the account's daily code-miss budget is spent and the owner, on a new browser, types the recovery code on the cancel page
-- **THEN** the reset is cancelled with the reason `recovery`
+- **THEN** the reset is cancelled with the reason `code_key`
+
+#### Scenario: A guesser of app codes gains nothing real
+
+- **WHEN** someone who knows the account email guesses app-code pairs on the cancel page from many network addresses
+- **THEN** a hit needs two consecutive codes right in one request — the square of one code's chance — and the worst a hit does is cancel a reset that is owner-proved, which starts the thirty-day cool-down and grants nothing else
 
 #### Scenario: Tokenless answers never leak the account
 
-- **WHEN** a person without the link types an unknown address, a real address whose account has no waiting reset, or a wrong code
-- **THEN** all three get the same refusal, and every address gets a code-key challenge of the same shape: the same fixed set of key versions, never the account's own keys or versions
+- **WHEN** a person without the link types an unknown address, the same address in a different case, a real address whose account has no waiting reset, or a wrong code
+- **THEN** all four get the same refusal, and every address gets a code-key challenge of the same shape: the same fixed set of key versions, never the account's own keys or versions
 
 #### Scenario: The owner cancels without the mailbox
 
-- **WHEN** the owner lost the mailbox, holds the authenticator app, and types the account email and a correct app code on the cancel page
+- **WHEN** the owner lost the mailbox, holds the authenticator app, and types the account email and two consecutive correct app codes on the cancel page
 - **THEN** the reset is cancelled with the reason `app_code`, owner-proved
 
 #### Scenario: A mailbox holder cannot lock the app through the cancel page
@@ -129,18 +134,28 @@ The cancel page SHALL accept a cancel-only proof — an app code or a code-key s
 - **WHEN** someone spends wrong app codes on the cancel page across many network addresses
 - **THEN** the app's miss counter and the account's budgets never move, and the worst they can do is cancel the reset — which is owner-proved and sets the cool-down
 
+#### Scenario: A cross-site POST is refused
+
+- **WHEN** a request whose origin is not the service's own calls a cancel route
+- **THEN** the route refuses it before any work, as every route that verifies a code or a signature does
+
+#### Scenario: An active code key above version 64
+
+- **WHEN** the owner's active code key numbers above the fixed window of versions 1–64
+- **THEN** the tokenless code-key proof cannot name it, and the owner cancels with the app, a passkey sign-in, Home or the emailed link
+
 ### Requirement: A locked app's correct code still cancels a waiting reset
 
-While a reset waits, a correct code from a locked authenticator app SHALL cancel it on the cancel page and SHALL grant nothing else: no session and no sign-in. The second step and the recovery view SHALL show a link to the cancel page while a reset waits and SHALL NOT offer an app-code cancel themselves.
+While a reset waits, two consecutive correct codes from a locked authenticator app SHALL cancel it on the cancel page and SHALL grant nothing else: no session and no sign-in. The second step and the recovery view SHALL show a link to the cancel page while a reset waits and SHALL NOT offer an app-code cancel themselves.
 
 #### Scenario: A mailbox holder locks the app during the wait
 
 - **WHEN** a reset waits and someone at the second step misses the app's code until the app locks
-- **THEN** the app stays locked for sign-in, and the owner's correct app code on the cancel page still cancels the reset
+- **THEN** the app stays locked for sign-in, and the owner's two consecutive correct app codes on the cancel page still cancel the reset
 
 #### Scenario: The owner has no link and a locked app
 
-- **WHEN** a reset waits, the app was locked by someone else's misses, and the owner types the account email and the app's correct code on the cancel page
+- **WHEN** a reset waits, the app was locked by someone else's misses, and the owner types the account email and the app's two consecutive correct codes on the cancel page
 - **THEN** the reset is cancelled, and the browser receives no session
 
 #### Scenario: The second step while a reset waits
@@ -203,6 +218,11 @@ While a reset is due and unexpired, the system SHALL let a person who passed a f
 - **WHEN** a reset is due and the account's tenant lock is now on
 - **THEN** the reset is cancelled with the reason `lock` — committed — and finishing is refused
 
+#### Scenario: A lock-on races the finish
+
+- **WHEN** the keys side turns the tenant lock on while a finish is in flight
+- **THEN** its lock-on write holds the tenant row `FOR UPDATE`, so the finish's in-transaction lock read cannot miss it: the finish either sees the lock and cancels the reset, or commits before the lock-on waits on the row
+
 #### Scenario: The keys side's records are not wired at finish
 
 - **WHEN** a reset is due and the keys side's records are not wired
@@ -215,7 +235,7 @@ While a reset is due and unexpired, the system SHALL let a person who passed a f
 
 ### Requirement: Ended resets are pruned after their notices
 
-The lifecycle sweep SHALL delete a reset row whose notices were sent and whose `ended_at` is older than thirty days, whatever its end state, in bounded batches per run.
+The lifecycle sweep SHALL delete a `cancelled` or `expired` reset row whose notices were sent and whose `ended_at` is older than thirty days, in bounded batches per run. A `finished` row SHALL stay: rare, and it is the record of a takeover.
 
 #### Scenario: An old ended reset is pruned
 
@@ -227,14 +247,24 @@ The lifecycle sweep SHALL delete a reset row whose notices were sent and whose `
 - **WHEN** a reset ended a week ago
 - **THEN** the sweep leaves the row
 
+#### Scenario: A finished reset is never pruned
+
+- **WHEN** a finished reset's notice was sent and it ended more than thirty days ago
+- **THEN** the sweep leaves the row
+
 ### Requirement: The reset ships switched off
 
-`EXOMEM_SIGN_IN_RESET` SHALL default to off. While it is off, the system SHALL refuse every start and finish, and SHALL still cancel a waiting reset.
+`EXOMEM_SIGN_IN_RESET` SHALL default to off. While it is off, the system SHALL refuse every start and finish, SHALL still cancel a waiting reset, and the sweep SHALL hold the reminder and due emails — sending them when it is on again, if the reset still waits.
 
 #### Scenario: The setting is off
 
 - **WHEN** the setting is off and a person asks to start or finish a reset
 - **THEN** the system refuses it
+
+#### Scenario: Emails held while off
+
+- **WHEN** the setting is off while a reset waits and its reminder or due time passes
+- **THEN** the sweep sends neither email, and sends each when the setting is on again and the reset still waits
 
 #### Scenario: Turned off during a wait
 
