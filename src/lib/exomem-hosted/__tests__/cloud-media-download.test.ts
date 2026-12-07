@@ -64,16 +64,6 @@ describe("media download where sign-in serves", () => {
     assert.equal(signedOut.headers.get("location"), `${APP}/exomem/sign-in`);
   });
 
-  it("sends a signed-out navigation to sign-in on the sign-in host", async () => {
-    const response = await on(APP, "path=a", {
-      "sec-fetch-site": "cross-site",
-      "sec-fetch-mode": "navigate",
-      "sec-fetch-dest": "document",
-    });
-    assert.equal(response.status, 302);
-    assert.equal(response.headers.get("location"), `${APP}/exomem/sign-in`);
-  });
-
   it("keeps the JSON 401 for a signed-out request that is not a navigation", async () => {
     const response = await on(APP, "path=a", { "sec-fetch-site": "same-origin" });
     assert.equal(response.status, 401);

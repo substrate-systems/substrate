@@ -18,7 +18,10 @@ import { isAcceptedCloudResource, loadExomemCloudResource } from "@/lib/exomem-h
 import { resolveCloudAuthorizationScope } from "@/lib/exomem-hosted/cloud-oauth";
 import { clientNetworkKey } from "@/lib/exomem-hosted/oauth-http";
 import { registerAdmittedCimdClient } from "@/lib/exomem-hosted/oauth-store";
-import { exomemPublicPageUrl, signInAppOrigin } from "@/lib/exomem-hosted/public-origin";
+import {
+  exomemPublicPageUrl,
+  signInHostMoveTarget,
+} from "@/lib/exomem-hosted/public-origin";
 import {
   clientAddressKey,
   EXOMEM_RATE_LIMITS,
@@ -236,10 +239,8 @@ function rateLimited(): NextResponse {
  * unlike on the token endpoint.
  */
 function onAnotherHost(request: Request, url: URL): NextResponse | null {
-  const base = signInAppOrigin();
-  const host = request.headers.get("host")?.toLowerCase();
-  if (!host || host === new URL(base).host) return null;
-  return NextResponse.redirect(new URL(`${url.pathname}${url.search}`, base), 307);
+  const target = signInHostMoveTarget(request, url);
+  return target ? NextResponse.redirect(target, 307) : null;
 }
 
 export async function GET(request: Request): Promise<NextResponse> {

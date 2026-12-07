@@ -374,6 +374,12 @@ before(() => {
       exomemPublicBaseUrlFromEnv: () => BASE_URL,
       exomemPublicPageUrl: (path: string) => new URL(path, BASE_URL),
       signInAppOrigin: () => BASE_URL,
+      // This module is mocked whole, so the move rule is a copy here.
+      signInHostMoveTarget: (request: Request, url: URL) => {
+        const host = request.headers.get("host")?.toLowerCase();
+        if (!host || host === new URL(BASE_URL).host) return null;
+        return new URL(`${url.pathname}${url.search}`, BASE_URL);
+      },
     },
   });
   mock.module("@/lib/exomem-hosted/sessions", {

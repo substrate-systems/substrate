@@ -97,6 +97,24 @@ export function signInAppOrigin(env: Env = process.env): string {
 }
 
 /**
+ * The address a request moves to when it arrives on a host other than the one where
+ * sign-in serves: the same path and query on `signInAppOrigin`, because the session
+ * cookie is host-only there. Null when the request already names that host, or names
+ * none — a missing Host is left where it is rather than moved on a guess. Each route
+ * turns the target into its own redirect response.
+ */
+export function signInHostMoveTarget(
+  request: Request,
+  url: URL,
+  env: Env = process.env
+): URL | null {
+  const host = request.headers.get("host")?.toLowerCase();
+  const base = signInAppOrigin(env);
+  if (!host || host === new URL(base).host) return null;
+  return new URL(`${url.pathname}${url.search}`, base);
+}
+
+/**
  * The origin a link a person follows names when the product site may serve or redirect
  * it: the product site's while it serves (its redirects land app pages on the host
  * where sign-in serves), the web-API base otherwise. The cell takes it for the

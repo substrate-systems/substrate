@@ -15,7 +15,7 @@ import { openHomeLoginForTicket, servingCell } from "./cloud-home-mcp";
 import { ExomemHostedError, exomemErrors } from "./errors";
 import { PRIVATE_NO_STORE_HEADERS } from "./http";
 import { safeErrorResponse } from "./next-error-response";
-import { exomemPageUrl, signInAppOrigin } from "./public-origin";
+import { exomemPageUrl, signInAppOrigin, signInHostMoveTarget } from "./public-origin";
 import { EXOMEM_RATE_LIMITS, takeExomemRateLimit } from "./rate-limit";
 import { resolveExomemSession, type ExomemSessionContext } from "./sessions";
 
@@ -87,14 +87,14 @@ export async function handleCloudMediaDownloadRequest(
     // product site's own while the two differ — takes every move and the sign-in below.
     const signInOrigin = signInAppOrigin(env);
     const url = new URL(request.url);
-    const host = request.headers.get("host") ?? url.host;
     // The session cookie is host-only and a link in a chat history outlives a host move.
-    if (host.toLowerCase() !== new URL(signInOrigin).host) {
+    const move = signInHostMoveTarget(request, url, env);
+    if (move) {
       return new Response(null, {
         status: 307,
         headers: {
           ...PRIVATE_NO_STORE_HEADERS,
-          location: `${signInOrigin}${url.pathname}${url.search}`,
+          location: move.toString(),
         },
       });
     }
