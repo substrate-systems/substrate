@@ -33,6 +33,7 @@ import {
   signInWithPasskey,
 } from "../passkeys";
 import { clientNetworkKey } from "../oauth-http";
+import { SIGN_IN_RESET_BLOCK_MS } from "../../exomem/access-limits";
 import { recoverWithCode, recoveryChallenge } from "../recovery";
 import { acknowledgeRecovery, dismissFactorRecommendation, readSecurityCard } from "../security-card";
 import { drainExomemEmailOutbox } from "../email-outbox";
@@ -1387,6 +1388,11 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
         assert.equal(card.reset.cancelReason, "home");
         assert.equal(new Date(card.reset.requestedAt).getTime(), reset.requested_at.getTime());
         assert.equal(new Date(card.reset.endedAt).getTime(), reset.ended_at.getTime());
+        assert.equal(
+          new Date(card.reset.blockedUntil).getTime(),
+          reset.ended_at.getTime() + SIGN_IN_RESET_BLOCK_MS,
+          "the card names when the block ends"
+        );
       }
       // The cancel's notice goes out with the setting off as well.
       await sweepSignInResets();
@@ -1653,6 +1659,11 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
 
       const view = await interactiveTransaction((tx) => readStepReset(tx, TENANT, true));
       assert.equal(view.kind, "blocked");
+      if (view.kind === "blocked") {
+        const until = new Date(view.until).getTime();
+        assert.ok(until > Date.now() + 179 * 24 * 60 * 60 * 1000, "the block's end is named ~180 days out");
+        assert.ok(until < Date.now() + 181 * 24 * 60 * 60 * 1000, "the block's end is ~180 days out");
+      }
       const blockedStart = await openPending();
       await assert.rejects(
         startSignInReset({ pendingDigest: blockedStart, deviceCookie: null, settings: RESET_ON, records: WIRED }),
@@ -1679,6 +1690,29 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
         [TENANT]
       );
       assert.equal(rows[0]!.blocked, null, "the confirmed email change lifted the block");
+    });
+
+    it("lets a start through once the block is older than its span", async () => {
+      const fresh = await ownerSession(["email_code"]);
+      await addApp(fresh, codeKeyPair("recovery").input);
+      await pool.query(
+        "UPDATE exomem_tenants SET sign_in_reset_blocked_at = now() - interval '181 days' WHERE id = $1",
+        [TENANT]
+      );
+
+      const view = await interactiveTransaction((tx) => readStepReset(tx, TENANT, true, WIRED));
+      assert.equal(view.kind, "startable", "an aged-out block no longer shows");
+      const card = await readSecurityCard(fresh);
+      assert.equal(card.card.reset, null, "Home stops showing the blocked card once the block ages out");
+
+      const pending = await openPending();
+      const started = await startSignInReset({
+        pendingDigest: pending,
+        deviceCookie: null,
+        settings: RESET_ON,
+        records: WIRED,
+      });
+      assert.ok(started.resetId, "a start passes an aged-out block");
     });
 
     it("hides the start offer while the records are not wired, but still shows the wait", async () => {
