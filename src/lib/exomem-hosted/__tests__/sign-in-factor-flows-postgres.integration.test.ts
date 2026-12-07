@@ -1332,6 +1332,14 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
       const reset = await resetRow(started.resetId);
       assert.equal(reset.state, "cancelled");
       assert.equal(reset.cancel_reason, "home");
+      // Home's card shows the owner-proved cancel with when it was asked, when it ended and how.
+      const card = (await readSecurityCard(fresh)).card;
+      assert.equal(card.reset?.state, "cancelled");
+      if (card.reset?.state === "cancelled") {
+        assert.equal(card.reset.cancelReason, "home");
+        assert.equal(new Date(card.reset.requestedAt).getTime(), reset.requested_at.getTime());
+        assert.equal(new Date(card.reset.endedAt).getTime(), reset.ended_at.getTime());
+      }
       // The cancel's notice goes out with the setting off as well.
       await sweepSignInResets();
       assert.deepEqual(await outboxKinds(), ["sign_in_reset_cancelled", "sign_in_reset_started"]);

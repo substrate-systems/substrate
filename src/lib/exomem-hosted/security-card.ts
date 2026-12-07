@@ -75,10 +75,14 @@ export async function readSecurityCard(actor: FactorActor): Promise<SecurityCard
         WHERE code_key.tenant_id = tenant.id AND code_key.revoked_at IS NULL), '[]'::jsonb) AS code_keys,
       COALESCE((SELECT max(code_key.version) FROM exomem_code_keys AS code_key WHERE code_key.tenant_id = tenant.id), 0)
         AS highest_code_key_version,
-      (SELECT jsonb_build_object('requestedAt', reset.requested_at, 'dueAt', reset.due_at)
+      (SELECT jsonb_build_object(
+          'requestedAt', extract(epoch from reset.requested_at) * 1000,
+          'dueAt', extract(epoch from reset.due_at) * 1000)
         FROM exomem_sign_in_resets AS reset
         WHERE reset.tenant_id = tenant.id AND reset.state = 'waiting') AS waiting_reset,
-      (SELECT jsonb_build_object('requestedAt', reset.requested_at, 'endedAt', reset.ended_at,
+      (SELECT jsonb_build_object(
+          'requestedAt', extract(epoch from reset.requested_at) * 1000,
+          'endedAt', extract(epoch from reset.ended_at) * 1000,
           'cancelReason', reset.cancel_reason)
         FROM exomem_sign_in_resets AS reset
         WHERE reset.tenant_id = tenant.id AND reset.state = 'cancelled' AND reset.owner_proved
@@ -99,8 +103,8 @@ export async function readSecurityCard(actor: FactorActor): Promise<SecurityCard
         recovery_unacknowledged: boolean;
         code_keys: { id: string; kind: CodeKeyKind; version: number; createdAt: string }[];
         highest_code_key_version: number;
-        waiting_reset: { requestedAt: Date; dueAt: Date } | null;
-        cancelled_reset: { requestedAt: Date; endedAt: Date; cancelReason: string } | null;
+        waiting_reset: { requestedAt: number; dueAt: number } | null;
+        cancelled_reset: { requestedAt: number; endedAt: number; cancelReason: string } | null;
       }
     | undefined;
   if (!row) throw actor.kind === "owner" ? exomemErrors.sessionInvalid() : exomemErrors.recoverySessionInvalid();
@@ -135,14 +139,14 @@ export async function readSecurityCard(actor: FactorActor): Promise<SecurityCard
           : row.waiting_reset
             ? {
                 state: "waiting" as const,
-                requestedAt: row.waiting_reset.requestedAt.toISOString(),
-                dueAt: row.waiting_reset.dueAt.toISOString(),
+                requestedAt: new Date(row.waiting_reset.requestedAt).toISOString(),
+                dueAt: new Date(row.waiting_reset.dueAt).toISOString(),
               }
             : row.cancelled_reset
               ? {
                   state: "cancelled" as const,
-                  requestedAt: row.cancelled_reset.requestedAt.toISOString(),
-                  endedAt: row.cancelled_reset.endedAt.toISOString(),
+                  requestedAt: new Date(row.cancelled_reset.requestedAt).toISOString(),
+                  endedAt: new Date(row.cancelled_reset.endedAt).toISOString(),
                   cancelReason: row.cancelled_reset.cancelReason,
                 }
               : null,
