@@ -91,4 +91,36 @@ describe("Exomem marketplace public surface", () => {
     assert.doesNotMatch(privacy, /Draft|Owner review required/i);
     assert.match(support, /founder@substratesystems\.io/);
   });
+
+  // The terms carry the DSA points of contact: the Article 11 contact with its accepted
+  // languages, and the human Article 12 contact.
+  it("carries the Digital Services Act points of contact", () => {
+    const terms = source("src/app/exomem/terms/page.tsx").replace(/\s+/g, " ");
+
+    assert.match(terms, /Article 11[\s\S]*Estonian and English/);
+    assert.match(terms, /not only an automated system/);
+  });
+
+  // The privacy policy keeps the GDPR Article 14(5)(b) section for people named in saved content
+  // and the notice-record retention period.
+  it("keeps the Article 14(5)(b) section and the notice-record period", () => {
+    const privacy = source("src/app/exomem/privacy/page.tsx").replace(/\s+/g, " ");
+
+    assert.match(privacy, /Article 14\(5\)\(b\)/i);
+    assert.match(privacy, /notice record.*for 3 years/);
+  });
+
+  // The support page publishes the Article 16 notice route: its four fields, the statement of
+  // reasons and the urgent police path.
+  it("publishes the notice route, its fields and the police path", () => {
+    const support = source("src/app/exomem/support/page.tsx").replace(/\s+/g, " ");
+
+    assert.match(support, /Article 16/);
+    assert.match(support, /why you believe the content is illegal/i);
+    assert.match(support, /exact location \(URL\)/i);
+    assert.match(support, /name and email address/i);
+    assert.match(support, /good faith/i);
+    assert.match(support, /statement of\s*reasons/i);
+    assert.match(support, /Estonian Police and Border Guard Board/);
+  });
 });
