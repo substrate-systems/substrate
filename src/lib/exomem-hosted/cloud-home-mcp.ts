@@ -40,6 +40,7 @@ import {
   REQUIRED_CLOUD_SCOPES,
 } from "./cloud-oauth";
 import { executeExomemSql, withExomemTransaction, type ExomemSql } from "./db";
+import { ERROR_CODE_FORMAT } from "./error-code-format";
 import { ExomemHostedError, exomemErrors, safeErrorResponse } from "./errors";
 import { readBoundedBytes, readBoundedJsonRequest } from "./http";
 import { digestSecret, generateExternalToken, SensitiveSecret } from "./security";
@@ -158,8 +159,6 @@ const CellRefusal = z.object({
   success: z.literal(false).optional(),
   error: z.object({ code: z.string() }),
 });
-// Only a code of this shape reaches a log line.
-const ERROR_CODE_FORMAT = /^[A-Z][A-Z0-9_]{0,63}$/;
 
 export type CloudHomeLevel = z.infer<typeof Level>;
 export type CloudHomeContext = z.infer<typeof Context>;
