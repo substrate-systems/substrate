@@ -13,7 +13,7 @@ export const dynamic = "force-dynamic";
 
 /**
  * POST /api/exomem/access/reset/cancel/app: cancels a waiting reset with two consecutive
- * authenticator-app codes — an owner proof, so it starts the thirty-day cool-down. Body
+ * authenticator-app codes — an owner proof, so it sets the restart block. Body
  * `{email, code, nextCode}`: the account's typed email. Answers `{success, reset: "cancelled",
  * requestId}`. A wrong pair, an unknown address and an account with no waiting reset all get
  * the same 401 FACTOR_REFUSED; a miss counts under signInResetAppNetwork only — never the

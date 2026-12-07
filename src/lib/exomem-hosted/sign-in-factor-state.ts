@@ -15,6 +15,14 @@ import type { SignInFactorNoticeChange } from "@/lib/email-templates/exomem-sign
 
 /** The values of `exomem_sessions.auth_methods`, as `exomem_auth_methods_known` (0112) declares them. */
 export type AuthMethod = "email_code" | "passkey" | "totp" | "code_key" | "invitation";
+
+/**
+ * The `auth_methods` that prove a factor for the sign-in reset's owner-proved rules
+ * (add-sign-in-reset): the same set as migration 0116's `owner_proved` generated column and its
+ * `exomem_sessions_cancels_reset` trigger's WHEN array, and as `sign-in-reset.ts`'s Home cancel
+ * and lift checks — keep all four in step.
+ */
+export const RESET_PROOF_FACTOR_METHODS: readonly AuthMethod[] = ["passkey", "totp", "code_key"];
 /** The two factors that the session rule counts. */
 export type FactorMethod = Extract<AuthMethod, "passkey" | "totp">;
 

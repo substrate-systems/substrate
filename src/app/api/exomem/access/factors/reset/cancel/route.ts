@@ -8,7 +8,7 @@ export const dynamic = "force-dynamic";
 
 /**
  * POST /api/exomem/access/factors/reset/cancel: the signed-in owner's cancel from Home — an
- * owner proof, so it starts the thirty-day cool-down. Answers `{success, reset:
+ * owner proof, so it sets the restart block. Answers `{success, reset:
  * "cancelled"|"ended", requestId}`; 404 with no waiting reset.
  */
 export async function POST(request: Request): Promise<NextResponse> {

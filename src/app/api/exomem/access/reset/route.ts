@@ -16,7 +16,7 @@ const records = NO_KEYS_SIDE_RECORDS;
 /**
  * POST /api/exomem/access/reset: starts the seven-day sign-in reset of the pending sign-in's
  * account. Answers `{success, reset: {requestedAt, dueAt}, requestId}`; 404 with the setting
- * off, 409 with nothing to reset, a wait already running or a cool-down, 423 while the
+ * off, 409 with nothing to reset, a wait already running or a block standing, 423 while the
  * account's lock is on or its records are unwired.
  */
 export async function POST(request: Request): Promise<NextResponse> {

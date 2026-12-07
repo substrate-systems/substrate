@@ -10,8 +10,8 @@ export const dynamic = "force-dynamic";
 
 /**
  * POST /api/exomem/access/reset/cancel/code-key: cancels a waiting reset with the typed
- * recovery code's signatures over its challenge — an owner proof, so it starts the thirty-day
- * cool-down. Body `{email, challenge, signatures}`: the account's typed email. Answers
+ * recovery code's signatures over its challenge — an owner proof, so it sets the restart
+ * block. Body `{email, challenge, signatures}`: the account's typed email. Answers
  * `{success, reset: "cancelled", requestId}`. A wrong proof, an unknown address and an account
  * with no waiting reset all get the same 401 FACTOR_REFUSED; a miss counts under
  * signInResetCodeNetwork only, keyed by the /48 prefix.

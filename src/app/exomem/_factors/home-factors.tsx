@@ -200,7 +200,12 @@ export function useHomeFactors({
           ) : undefined
         }
       >
-        {resetCardCopy.cancelled(dayMonth(card.reset.requestedAt), dayMonth(card.reset.endedAt), card.reset.cancelReason)}
+        {resetCardCopy.cancelled(
+          dayMonth(card.reset.requestedAt),
+          dayMonth(card.reset.endedAt),
+          card.reset.cancelReason,
+          dayMonth(card.reset.blockedUntil)
+        )}
       </Notice>
     ) : null;
   const recommendation =

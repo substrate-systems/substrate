@@ -563,7 +563,7 @@ function RecoverWithCode({
 
 /**
  * "Lost everything?": the seven-day reset of add-sign-in-reset. `view.reset` names the state the
- * step read — startable, waiting, due or in cool-down — and a start or finish refreshes it.
+ * step read — startable, waiting, due or blocked — and a start or finish refreshes it.
  */
 function ResetScreen({
   view,
@@ -654,7 +654,7 @@ function ResetScreen({
   return (
     <>
       <StepHeading title={resetStepCopy.title} lede={resetStepCopy.lede} />
-      {reset.kind === "blocked" ? <StepNotice attention>{resetStepCopy.blocked}</StepNotice> : null}
+      {reset.kind === "blocked" ? <StepNotice attention>{resetStepCopy.blocked(reset.until)}</StepNotice> : null}
       {reset.kind === "waiting" ? <StepNotice>{resetStepCopy.waiting(reset.dueAt)}</StepNotice> : null}
       {reset.kind === "waiting" ? <CancelResetLink /> : null}
       {reset.kind === "startable" ? <StepNotice>{resetStepCopy.warn}</StepNotice> : null}

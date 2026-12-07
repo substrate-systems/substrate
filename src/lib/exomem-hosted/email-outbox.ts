@@ -80,6 +80,7 @@ import { oauthClientDisplayName } from "./oauth-client-identity";
 import type { OAuthClientDisplayNameSource } from "./client-platforms";
 import { incidentStillResolved, maintenanceStillScheduled } from "./service-notice-emails";
 import { fanOutServiceNoticeEmails } from "./service-notice-fanout";
+import { SIGN_IN_RESET_BLOCK_MS } from "../exomem/access-limits";
 import {
   readWhatsNewDigestPayload,
   renderWhatsNewDigest,
@@ -1692,6 +1693,11 @@ const EXOMEM_EMAILS = {
         ownerProved: context.reset.owner_proved,
         recoveryCancelled: context.reset.cancel_reason === "recovery",
         requestedAt: context.reset.requested_at,
+        // The block's trigger set `sign_in_reset_blocked_at` to this cancel's `ended_at`.
+        blockedUntil:
+          context.reset.owner_proved && context.reset.ended_at
+            ? new Date(context.reset.ended_at.getTime() + SIGN_IN_RESET_BLOCK_MS)
+            : undefined,
         timeZone,
         scheme: emailScheme,
         themeChoice,

@@ -78,8 +78,8 @@ export const resetStepCopy = {
   finishing: "Finishing…",
   locked: "This account is locked. Only its own recovery code can help.",
   unwired: "The sign-in reset isn’t wired to the keys side yet, so it can’t start or finish.",
-  blocked:
-    "A reset was cancelled. A new one can start after the account email changes, or after an owner allows it on Home.",
+  blocked: (until: string) =>
+    `A reset was cancelled. A new one can start after ${until} — sooner if the account email changes or an owner allows it on Home. Securing the mailbox alone does not lift it sooner.`,
   rateLimited: "Too many tries. Wait a while, then try again.",
   cancelled: "The reset is cancelled. Your sign-in works as it did.",
   cancelLink: "Cancel the reset →",
@@ -120,7 +120,7 @@ export const resetCardCopy = {
     `A sign-in reset waits. After ${due} it can finish and clear your passkeys, authenticator app and codes.`,
   cancel: "Cancel the reset",
   cancelling: "Cancelling…",
-  cancelled: (requested: string, ended: string, reason: string) =>
+  cancelled: (requested: string, ended: string, reason: string, blockedUntil: string) =>
     `A sign-in reset asked for on ${requested} was cancelled on ${ended} ${
       reason === "factor_sign_in"
         ? "when you signed in"
@@ -135,7 +135,7 @@ export const resetCardCopy = {
                 : reason === "recovery"
                   ? "during your recovery"
                   : "by something you hold"
-    }. Whoever asked for it can read this account’s email — change the account email. A new reset cannot start until then.`,
+    }. Whoever asked for it can read this account’s email — change the account email. A new reset cannot start before ${blockedUntil} — sooner only when the account email changes or you allow it below; securing the mailbox alone does not lift it.`,
   allow: "Allow a reset again",
   allowing: "Allowing…",
   lossWarningReset:

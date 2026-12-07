@@ -25,8 +25,9 @@ CREATE TABLE exomem_sign_in_resets (
   cancel_reason text
     CHECK (cancel_reason IN ('factor_sign_in', 'factor_check', 'recovery', 'code_key', 'app_code', 'home', 'lock')),
   owner_proved boolean NOT NULL GENERATED ALWAYS AS
-    -- The reasons that prove a factor or a code, the same set as the sign-in trigger's method
-    -- array below and the `cancelResetFromHome` check in sign-in-reset.ts.
+    -- The reasons that prove a factor or a code. The factor half is the same method set as the
+    -- sign-in trigger's WHEN array below and `RESET_PROOF_FACTOR_METHODS` in
+    -- sign-in-factor-state.ts (which the Home cancel and lift checks read): keep all in step.
     (cancel_reason IS NOT NULL AND cancel_reason IN ('factor_sign_in', 'factor_check', 'recovery', 'code_key', 'app_code', 'home')) STORED,
   notified_at timestamptz,
   request_device_id text CHECK (char_length(request_device_id) <= 512),
@@ -83,7 +84,8 @@ END;
 $$;
 
 -- The method set is the session-auth_methods form of the owner-proved set above and the
--- `cancelResetFromHome` check in sign-in-reset.ts: keep all three in step.
+-- `RESET_PROOF_FACTOR_METHODS` in sign-in-factor-state.ts (which the Home cancel and lift checks
+-- read): keep all in step.
 CREATE TRIGGER exomem_sessions_cancel_reset
   AFTER INSERT ON exomem_sessions
   FOR EACH ROW
@@ -144,11 +146,13 @@ CREATE TRIGGER exomem_recovery_sessions_cancel_reset_update
   WHEN (NEW.auth_methods IS DISTINCT FROM OLD.auth_methods)
   EXECUTE FUNCTION exomem_sign_in_reset_cancel_on_recovery();
 
--- The restart block: an owner-proved cancel stops new starts until the account email changes or
--- a factor-proved owner session lifts it on Home — a thief who holds the mailbox can also cancel
--- the email-change link sent to it, so no fixed wait would let the owner escape the restarts.
--- The trigger sets the block on every owner-proved cancel, wherever the cancel came from;
--- the email-change completion and the Home lift clear it.
+-- The restart block: an owner-proved cancel stops new starts until the account email changes, a
+-- factor-proved owner session lifts it on Home, or it ages out — the block stands for
+-- SIGN_IN_RESET_BLOCK_MS in access-limits.ts (180 days) after the cancel that set it, computed
+-- at read. A thief who
+-- holds the mailbox can also cancel the email-change link sent to it, so no short wait would
+-- let the owner escape the restarts. The trigger sets the block on every owner-proved cancel,
+-- wherever the cancel came from; the email-change completion and the Home lift clear it.
 ALTER TABLE exomem_tenants ADD COLUMN sign_in_reset_blocked_at timestamptz;
 
 CREATE FUNCTION exomem_sign_in_reset_block_on_cancel() RETURNS trigger

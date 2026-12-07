@@ -286,6 +286,13 @@ export const EXOMEM_RATE_LIMITS = {
     limit: 30,
     windowSeconds: 60 * 60,
   },
+  // The code-key challenge's own per-address bound (decision 4): asking for a challenge spends
+  // nothing of the cancel's tries.
+  signInResetCodeChallenge: {
+    scope: "exomem:sign-in-reset-code-challenge:network",
+    limit: 30,
+    windowSeconds: 60 * 60,
+  },
   // Email-check sends per account: as many as start emails per address, so the check cannot be
   // used to flood the owner's mailbox.
   sessionEmailCheckSend: {

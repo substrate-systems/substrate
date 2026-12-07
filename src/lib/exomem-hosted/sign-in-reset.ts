@@ -9,6 +9,7 @@
  */
 
 import { createHmac, randomUUID } from "node:crypto";
+import { SIGN_IN_RESET_BLOCK_MS } from "../exomem/access-limits";
 import type { ExomemThemeChoice } from "@/lib/exomem/theme";
 import type { ExomemEmailScheme } from "@/lib/email-templates/exomem-email";
 import { acceptConsecutiveAppCodes } from "./authenticator-app";
@@ -24,7 +25,7 @@ import { mintSessionMaterial, type SessionMaterial } from "./sessions";
 import { checkCeremonyChallenge, consumeChallengeDigest, mintCeremonyChallenge } from "./sign-in-challenge";
 import { knownSignInDevice } from "./sign-in-device";
 import { controlPlaneKeyFromEnv } from "./security";
-import type { FactorActor } from "./sign-in-factor-state";
+import { RESET_PROOF_FACTOR_METHODS, type AuthMethod, type FactorActor } from "./sign-in-factor-state";
 import type { SignInFactorSettings, TotpSeedKeyRing } from "./sign-in-factor-settings";
 import { consecutiveTotpCodeMatches, matchingTotpStep, mintTotpSecret } from "./totp";
 
@@ -75,13 +76,16 @@ async function pendingForReset(
 
 /** What the second step may offer about a reset: a start, the waiting times, or a finish. */
 export type StepResetView =
-  /** The account could start one now: a factor held, no wait, no cool-down. */
+  /** The account could start one now: a factor held, no wait, no block. */
   | { kind: "startable" }
   | { kind: "waiting"; requestedAt: string; dueAt: string }
   /** Due and inside the finish window: the step offers "Finish the reset". */
   | { kind: "due"; requestedAt: string; dueAt: string; closesAt: string }
-  /** An owner-proved cancel blocks new starts until the email changes or an owner lifts it. */
-  | { kind: "blocked" }
+  /**
+   * An owner-proved cancel blocks new starts until the email changes, an owner lifts it, or
+   * `until` passes — `sign_in_reset_blocked_at` plus the block's span.
+   */
+  | { kind: "blocked"; until: string }
   /** Nothing to show: the setting is off, or the account holds no factor. */
   | { kind: "none" };
 
@@ -137,7 +141,15 @@ export async function readStepReset(
     return { kind: "waiting", requestedAt, dueAt };
   }
   if (!resetOn || row.resettable !== true) return { kind: "none" };
-  if (row.sign_in_reset_blocked_at) return { kind: "blocked" };
+  if (
+    row.sign_in_reset_blocked_at &&
+    row.sign_in_reset_blocked_at.getTime() + SIGN_IN_RESET_BLOCK_MS > Date.now()
+  ) {
+    return {
+      kind: "blocked",
+      until: new Date(row.sign_in_reset_blocked_at.getTime() + SIGN_IN_RESET_BLOCK_MS).toISOString(),
+    };
+  }
   // A start needs what Home's `resetAvailable` needs on top: the keys side's records wired
   // (which carries their lock-on serialisation contract) and the lock off.
   if (!records.wired || (await records.lockOn(tx, tenantId))) return { kind: "none" };
@@ -182,8 +194,9 @@ async function lockResetTenant(tx: ExomemSql, tenantId: string): Promise<ResetTe
  * Starts the waiting reset after the pending sign-in's emailed code. The start counts no try of
  * the step's five: it is not a factor compare. Refuses when the setting is off, the account has
  * nothing to reset, the keys side's records are unwired or its lock on, a reset already waits,
- * or an owner-proved cancel is inside 30 days. The start email, which carries the cancel link,
- * draws the account's email-send budget and goes out through the outbox with the reset.
+ * or an owner-proved cancel's block still stands. The start email, which names the cancel
+ * page's address as text, draws the account's email-send budget and goes out through the
+ * outbox with the reset.
  */
 export async function startSignInReset(input: {
   pendingDigest: Buffer;
@@ -225,7 +238,7 @@ export async function startSignInReset(input: {
         AND NOT EXISTS (
           SELECT 1 FROM exomem_tenants AS blocked
           WHERE blocked.id = ${pending.tenantId}::uuid
-            AND blocked.sign_in_reset_blocked_at IS NOT NULL
+            AND blocked.sign_in_reset_blocked_at > now() - ${SIGN_IN_RESET_BLOCK_MS} * interval '1 millisecond'
         )
         RETURNING id, requested_at, due_at
       `;
@@ -297,10 +310,10 @@ async function markResetCancelled(
 
 /**
  * "Cancel the reset" on Home (decision 3): an owner session's click. The session must have
- * proved a factor — the method set is the `auth_methods` form of the owner-proved reasons in
- * 0116's generated column and of its sign-in trigger's WHEN array; keep all three in step. A
- * session that proved only the emailed code is the mailbox's word alone and is refused: the
- * owner signs in with a factor, which cancels by trigger anyway.
+ * proved a factor — the `auth_methods` form of the owner-proved reasons in 0116's generated
+ * column and its sign-in trigger's WHEN array, declared once as `RESET_PROOF_FACTOR_METHODS`;
+ * keep all four in step. A session that proved only the emailed code is the mailbox's word
+ * alone and is refused: the owner signs in with a factor, which cancels by trigger anyway.
  */
 export async function cancelResetFromHome(actor: FactorActor): Promise<void> {
   if (actor.kind !== "owner") throw exomemErrors.notFound();
@@ -311,7 +324,7 @@ export async function cancelResetFromHome(actor: FactorActor): Promise<void> {
       SELECT auth_methods FROM exomem_sessions WHERE id = ${actor.sessionId}::uuid
     `;
     const methods = (rows[0] as { auth_methods: string[] } | undefined)?.auth_methods ?? [];
-    if (!methods.some((method) => method === "passkey" || method === "totp" || method === "code_key")) {
+    if (!methods.some((method) => RESET_PROOF_FACTOR_METHODS.includes(method as AuthMethod))) {
       return null;
     }
     return markResetCancelled(tx, actor.tenantId, "home");
@@ -332,13 +345,14 @@ export async function allowSignInReset(actor: FactorActor): Promise<void> {
       SELECT auth_methods FROM exomem_sessions WHERE id = ${actor.sessionId}::uuid
     `;
     const methods = (rows[0] as { auth_methods: string[] } | undefined)?.auth_methods ?? [];
-    if (!methods.some((method) => method === "passkey" || method === "totp" || method === "code_key")) {
+    if (!methods.some((method) => RESET_PROOF_FACTOR_METHODS.includes(method as AuthMethod))) {
       return false;
     }
     const cleared = await tx`
       /* exomem:sign-in-reset-allow */
       UPDATE exomem_tenants SET sign_in_reset_blocked_at = NULL
-      WHERE id = ${actor.tenantId}::uuid AND sign_in_reset_blocked_at IS NOT NULL
+      WHERE id = ${actor.tenantId}::uuid
+        AND sign_in_reset_blocked_at > now() - ${SIGN_IN_RESET_BLOCK_MS} * interval '1 millisecond'
       RETURNING id
     `;
     return cleared.rows.length === 1;
@@ -445,6 +459,7 @@ export async function cancelResetByCodeKey(
   const resetId = target?.resetId ?? absentUuid("reset", email);
   const checked = checkCeremonyChallenge(input.challenge, "reset_cancel", resetCancelBinding(resetId));
   const proved = await withExomemTransaction(async (tx) => {
+    if (target) await lockResetTenant(tx, target.tenantId);
     await consumeChallengeDigest(tx, checked.digest, checked.expiresAt);
     const key = await verifyCancelCodeSignatures(tx, {
       tenantId: target?.tenantId ?? absentUuid("tenant", email),
@@ -491,6 +506,7 @@ export async function cancelResetByAppCode(
     throw exomemErrors.factorRefused();
   }
   const matched = await withExomemTransaction(async (tx) => {
+    await lockResetTenant(tx, target.tenantId);
     if (
       !(await acceptConsecutiveAppCodes(tx, {
         tenantId: target.tenantId,
@@ -795,7 +811,8 @@ export async function sweepSignInResets(limit = SWEEP_LIMIT): Promise<SignInRese
         AND reset.ended_at < now() - ${ENDED_ROW_RETENTION_MS} * interval '1 millisecond'
         AND NOT (reset.owner_proved AND EXISTS (
           SELECT 1 FROM exomem_tenants AS tenant
-          WHERE tenant.id = reset.tenant_id AND tenant.sign_in_reset_blocked_at IS NOT NULL))
+          WHERE tenant.id = reset.tenant_id
+            AND tenant.sign_in_reset_blocked_at > now() - ${SIGN_IN_RESET_BLOCK_MS} * interval '1 millisecond'))
       ORDER BY reset.ended_at LIMIT ${bounded}
     )
     RETURNING id

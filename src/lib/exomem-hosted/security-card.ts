@@ -10,7 +10,13 @@ import { readAuthenticatorApp, type AuthenticatorAppView } from "./authenticator
 import type { CodeKeyKind } from "./ceremony-proof";
 import { listActivePasskeys, type PasskeyView } from "./passkeys";
 import { appsDisconnectedByRecovery, type DisconnectedApps } from "./recovery-disconnected-apps";
-import { signInMailboxProofUntil, type AuthMethod, type FactorActor } from "./sign-in-factor-state";
+import {
+  RESET_PROOF_FACTOR_METHODS,
+  signInMailboxProofUntil,
+  type AuthMethod,
+  type FactorActor,
+} from "./sign-in-factor-state";
+import { SIGN_IN_RESET_BLOCK_MS } from "../exomem/access-limits";
 
 export type SecurityCard = {
   session: "owner" | "recovery";
@@ -41,7 +47,7 @@ export type SecurityCard = {
    */
   reset:
     | { state: "waiting"; requestedAt: string; dueAt: string }
-    | { state: "cancelled"; requestedAt: string; endedAt: string; cancelReason: string; liftable: boolean }
+    | { state: "cancelled"; requestedAt: string; endedAt: string; cancelReason: string; blockedUntil: string; liftable: boolean }
     | null;
 };
 
@@ -83,10 +89,11 @@ export async function readSecurityCard(actor: FactorActor): Promise<SecurityCard
       (SELECT jsonb_build_object(
           'requestedAt', extract(epoch from reset.requested_at) * 1000,
           'endedAt', extract(epoch from reset.ended_at) * 1000,
-          'cancelReason', reset.cancel_reason)
+          'cancelReason', reset.cancel_reason,
+          'blockedUntil', extract(epoch from tenant.sign_in_reset_blocked_at + ${SIGN_IN_RESET_BLOCK_MS} * interval '1 millisecond') * 1000)
         FROM exomem_sign_in_resets AS reset
         WHERE reset.tenant_id = tenant.id AND reset.state = 'cancelled' AND reset.owner_proved
-          AND tenant.sign_in_reset_blocked_at IS NOT NULL
+          AND tenant.sign_in_reset_blocked_at > now() - ${SIGN_IN_RESET_BLOCK_MS} * interval '1 millisecond'
         ORDER BY reset.ended_at DESC LIMIT 1) AS cancelled_reset
     FROM proof
     JOIN exomem_tenants AS tenant ON tenant.id = ${actor.tenantId}::uuid AND tenant.deleted_at IS NULL
@@ -104,7 +111,7 @@ export async function readSecurityCard(actor: FactorActor): Promise<SecurityCard
         code_keys: { id: string; kind: CodeKeyKind; version: number; createdAt: string }[];
         highest_code_key_version: number;
         waiting_reset: { requestedAt: number; dueAt: number } | null;
-        cancelled_reset: { requestedAt: number; endedAt: number; cancelReason: string } | null;
+        cancelled_reset: { requestedAt: number; endedAt: number; cancelReason: string; blockedUntil: number } | null;
       }
     | undefined;
   if (!row) throw actor.kind === "owner" ? exomemErrors.sessionInvalid() : exomemErrors.recoverySessionInvalid();
@@ -148,9 +155,8 @@ export async function readSecurityCard(actor: FactorActor): Promise<SecurityCard
                   requestedAt: new Date(row.cancelled_reset.requestedAt).toISOString(),
                   endedAt: new Date(row.cancelled_reset.endedAt).toISOString(),
                   cancelReason: row.cancelled_reset.cancelReason,
-                  liftable: row.auth_methods.some(
-                    (method) => method === "passkey" || method === "totp" || method === "code_key"
-                  ),
+                  blockedUntil: new Date(row.cancelled_reset.blockedUntil).toISOString(),
+                  liftable: row.auth_methods.some((method) => RESET_PROOF_FACTOR_METHODS.includes(method)),
                 }
               : null,
     },

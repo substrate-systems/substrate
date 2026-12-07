@@ -91,7 +91,7 @@ export function renderExomemSignInResetDueEmail(
  * the codes themselves were spent, so the "work as before" line stays out for it.
  */
 export function renderExomemSignInResetCancelledEmail(
-  input: ResetEmailBase & { ownerProved: boolean; requestedAt: Date; recoveryCancelled: boolean }
+  input: ResetEmailBase & { ownerProved: boolean; requestedAt: Date; recoveryCancelled: boolean; blockedUntil?: Date }
 ): RenderedExomemEmail {
   return renderExomemEmail({
     base: input.scheme ?? null,
@@ -106,7 +106,9 @@ export function renderExomemSignInResetCancelledEmail(
           ? " It ended during your recovery, which had already replaced how you sign in."
           : " Your passkeys, authenticator app and codes work as before."),
       ...(input.ownerProved
-        ? ["Someone who can read your email asked for it. Until the account email changes or an owner allows it on Home, a new reset cannot start — change your account email."]
+        ? [
+            `Someone who can read your email asked for it. A new reset cannot start before ${emailDateTime(input.blockedUntil!, input.timeZone)} — sooner only if the account email changes or an owner allows it on Home; securing the mailbox alone does not lift it. Change your account email.`,
+          ]
         : []),
     ],
     smallPrint: "We send this when a sign-in reset is cancelled.",
