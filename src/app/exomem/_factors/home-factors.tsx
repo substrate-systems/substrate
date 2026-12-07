@@ -205,12 +205,20 @@ export function useHomeFactors({
 
   const section =
     read.state === "loading" ? null : read.state === "failed" ? (
-      <Section title={cardCopy.title}>
+      <Section id={SECTION_ID} title={cardCopy.title}>
         <div className={home.row}>
           <div className={home.rowText}>
             <span className={home.rowMeta}>{cardCopy.readFailed}</span>
           </div>
-          <Button size="detail" onClick={() => void refresh()}>
+          <Button
+            size="detail"
+            onClick={() =>
+              // A good read replaces this button: the focus goes to the section's title.
+              void refresh().then(() =>
+                keepFocus(() => document.getElementById(SECTION_ID)?.querySelector("h2") ?? null)
+              )
+            }
+          >
             {cardCopy.retry}
           </Button>
         </div>
