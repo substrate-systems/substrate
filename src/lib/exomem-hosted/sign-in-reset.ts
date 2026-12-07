@@ -284,7 +284,7 @@ export async function startSignInReset(input: {
 
 /**
  * Cancels the tenant's waiting reset in the caller's transaction and returns whether it did.
- * `owner_proved` is generated from the reason: the proof and Home reasons count, `email_link`
+ * `owner_proved` is generated from the reason: the proof and Home reasons count, `home_mailbox`
  * and `lock` do not.
  */
 async function markResetCancelled(

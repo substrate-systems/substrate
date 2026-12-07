@@ -56,12 +56,7 @@ The header value SHALL be base64url-encoded UTF-8 JSON of at most 1,024 bytes. I
 #### Scenario: The account notice
 
 - **WHEN** the gateway composes a notice for a waiting reset
-- **THEN** its kind is `account`, and its `say` names the cancel page's public address and says that cancelling there with the authenticator app or a recovery code, or signing in on Home with a passkey, cancels it — before the due time or, once due, at once
-
-#### Scenario: Due while resets are switched off
-
-- **WHEN** the account's reset is due while `EXOMEM_SIGN_IN_RESET` is off
-- **THEN** the `account` notice's `say` says the reset waits but cannot be finished while resets are switched off, and still names the cancel page
+- **THEN** its kind is `account`, and its `say` leads with the cancel instruction — cancel at the public cancel-page address with two consecutive codes of the authenticator app or a recovery code, or sign in on Home with a passkey — before the dates a clip could lose, and once due says it can be finished at any moment
 
 ### Requirement: The operator declares every service notice
 

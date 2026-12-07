@@ -1303,23 +1303,27 @@ on the emailed code — the same landing state as a recovery. The OpenSpec
 change `add-sign-in-reset` holds the design.
 
 Preconditions, all enforced in `sign-in-reset.ts`: the account must hold a
-factor, `records.wired` must be true and the keys side's lock off — the
-lock's own recovery outranks a reset, and a finish under it cancels the
-reset with reason `lock`, which commits before the refusal answers; a
-finish with the records unwired refuses and leaves the reset waiting. One
-waiting reset per account; a cancelled one blocks a restart for thirty days
-when an owner proof cancelled it.
+factor, `records.wired` must be true and the keys side's lock off —
+`wired` is a contract, meaning the records are real AND the keys side's
+lock-on write takes the tenant row `FOR UPDATE`, which is what makes the
+finish's lock read atomic; the lock's own recovery outranks a reset, and
+a finish under it cancels the reset with reason `lock`, which commits
+before the refusal answers; a finish with the records unwired refuses
+with its own error, not the lock's, and leaves the reset waiting. One
+waiting reset per account; a cancelled one blocks a restart for thirty
+days when an owner proof cancelled it.
 
 Notices. The owner's email hears of every phase: `sign_in_reset_started`,
 `sign_in_reset_reminder` 24 hours before due, `sign_in_reset_due` when the
 wait ends, and one ended notice — `sign_in_reset_cancelled`,
 `sign_in_reset_expired` or `sign_in_reset_finished` — sent by the minute
 sweep, which also marks `notified_at` so a repeated sweep sends nothing
-twice. The started, reminder and due emails carry the cancel page's link,
-whose token the fragment holds and the row stores only as its digest; the
-cancelled email carries none. A connected cell hears a `scheduled` account
-notice before due and an `active` one after it, unless an incident is
-active — an incident goes first and hides it only while it is active.
+twice. The started, reminder and due emails link the bare `/exomem/reset`
+page — no token and no address in the URL, so the mailbox alone cancels
+nothing; the cancelled email carries none. A connected cell hears a
+`scheduled` account notice before due and an `active` one after it, unless
+an incident is active — an incident goes first and hides it only while it
+is active.
 
 Read a waiting reset:
 
@@ -1330,22 +1334,24 @@ FROM exomem_sign_in_resets WHERE tenant_id = $1;
 ```
 
 `waiting` is the only live state. `cancel_reason` is one of `factor_sign_in`,
-`factor_check`, `recovery`, `app_code`, `code_key`, `home`, `email_link`,
+`factor_check`, `recovery`, `app_code`, `code_key`, `home`, `home_mailbox`,
 `lock`;
-`owner_proved` is generated from the reason — every reason but `email_link`
-and `lock` is owner-proved — and gates the restart cool-down.
-`request_device_id` names the sign-in device that asked, when known.
+`owner_proved` is generated from the reason — every reason but
+`home_mailbox` and `lock` is owner-proved — and gates the restart
+cool-down. `home_mailbox` is a Home cancel from a session that proved only
+the emailed code. `request_device_id` names the sign-in device that asked,
+when known.
 
-The cancel page (`/exomem/reset`) takes the tokened link or the account's
-typed email with two consecutive authenticator-app codes or a recovery code —
-bounded per network address only, so its tries never touch the account's
-budgets or the app lock. The operator cannot finish or cancel a reset for the
+The cancel page (`/exomem/reset`) takes the account's typed email with two
+consecutive authenticator-app codes or a recovery-code signature — bounded
+per /48 network only, so its tries never touch the account's budgets or
+the app lock, and a mailbox holder on the owner's own network shares that
+network's tries. The operator cannot finish or cancel a reset for the
 owner. The finish path runs only on a pending sign-in and a fresh emailed
-code — there is no operator route, and the table's CHECKs and triggers keep a
-reset's own state machine honest. If an owner asks, the answers are the
-cancel link in their email, the cancel page with the account email and two
-app codes or a recovery code, "Cancel the reset" on Home, or waiting for the
-window to expire.
+code — there is no operator route, and the table's CHECKs and triggers
+keep a reset's own state machine honest. If an owner asks, the answers are
+the cancel page with the account email and two app codes or a recovery
+code, "Cancel the reset" on Home, or waiting for the window to expire.
 
 #### Turn the factors on
 

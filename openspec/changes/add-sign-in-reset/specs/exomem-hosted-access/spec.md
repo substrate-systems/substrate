@@ -2,7 +2,7 @@
 
 ### Requirement: A reset starts only after the emailed code, without the tenant lock
 
-The system SHALL let a person start a reset only after a correct emailed code in the same flow, on the second step or the recovery view, for an account with a factor. It SHALL refuse unless the keys side's records are wired and report the tenant lock off, reading them inside the same transaction.
+The system SHALL let a person start a reset only after a correct emailed code in the same flow, on the second step or the recovery view, for an account with a factor. It SHALL refuse unless the keys side's records are wired and report the tenant lock off, reading them inside the same transaction. `wired` SHALL mean the records are real AND the keys side's lock-on write takes the tenant row `FOR UPDATE` — a stated precondition of turning the setting on, so a lock-on can never slip between a finish's lock read and its commit.
 
 #### Scenario: An owner who lost everything starts a reset
 
@@ -40,7 +40,7 @@ A reset SHALL be due 168 hours after it starts and SHALL expire, unfinished, 168
 
 ### Requirement: An account holds one waiting reset, with a cool-down after an owner's cancel
 
-The system SHALL hold at most one waiting reset per account. After a cancel that proved a factor or a code, it SHALL refuse a new start for 30 days. After a cancel that proved only the mailbox, or an expiry, it SHALL allow a new start. Each start SHALL draw the per-account email limits.
+The system SHALL hold at most one waiting reset per account. A cancel is owner-proved when it proved a factor or a code — a passkey sign-in, a factor check, a recovery, the app's consecutive pair, a code-key signature, or a Home cancel from a session whose `auth_methods` include a factor; an owner-proved cancel SHALL refuse a new start for 30 days. A Home cancel from a session that proved only the emailed code records `home_mailbox` and is not owner-proved; after it, or an expiry, a new start SHALL be allowed. Each start SHALL draw the per-account email limits.
 
 #### Scenario: A second start while one waits
 
@@ -52,10 +52,15 @@ The system SHALL hold at most one waiting reset per account. After a cancel that
 - **WHEN** a person starts a reset 20 days after the owner cancelled the last one with a passkey
 - **THEN** the system refuses it
 
-#### Scenario: A restart after a mailbox-only cancel
+#### Scenario: A restart after a mailbox-only Home cancel
 
-- **WHEN** a person starts a reset the day after the last one was cancelled from the cancel page without a proof
+- **WHEN** a person starts a reset the day after the last one was cancelled on Home by a session that proved only the emailed code
 - **THEN** a new reset waits
+
+#### Scenario: A Home cancel names the session's proof
+
+- **WHEN** the owner cancels on Home from a session whose `auth_methods` hold a factor
+- **THEN** the reason is `home`, owner-proved — and from a session that proved only the emailed code it is `home_mailbox`
 
 ### Requirement: Anything the owner holds cancels a waiting reset
 
@@ -102,12 +107,12 @@ When a reset is cancelled, expires or finishes, the system SHALL email the owner
 
 ### Requirement: A mailbox holder cannot take the owner's means to cancel
 
-The cancel page SHALL accept a cancel-only proof — two consecutive app codes checked in one request, or a code-key signature — with the emailed token or the account's typed email, and SHALL cancel while granting nothing else. Without the token a wrong proof, an unknown address and a resetless account SHALL get the same answer in the same time, on same-origin routes. A try SHALL be bounded per network address only — never the code-miss budget or the app lock; a right pair uses up both steps.
+The cancel page SHALL accept a cancel-only proof — two consecutive app codes checked in one request, or a code-key signature — against the account's typed email, and SHALL cancel while granting nothing else. A wrong proof, an unknown address and a resetless account SHALL get the same answer in the same time, on same-origin routes. A try SHALL be bounded per /48 network only — never the code-miss budget or the app lock; a right pair uses up both steps.
 
 #### Scenario: A mailbox holder spends tries on the cancel page
 
-- **WHEN** someone with the link spends every try from one network address with wrong codes
-- **THEN** the owner, from another address, can still cancel with the recovery code
+- **WHEN** someone spends every try from one /48 network with wrong codes
+- **THEN** the owner, from another /48 network, can still cancel with the recovery code — while a mailbox holder on the owner's own network can spend that network's tries
 
 #### Scenario: The account's budget is spent
 
@@ -119,10 +124,10 @@ The cancel page SHALL accept a cancel-only proof — two consecutive app codes c
 - **WHEN** someone who knows the account email guesses app-code pairs on the cancel page from many network addresses
 - **THEN** a hit needs two consecutive codes right in one request — the square of one code's chance — and the worst a hit does is cancel a reset that is owner-proved, which starts the thirty-day cool-down and grants nothing else
 
-#### Scenario: Tokenless answers never leak the account
+#### Scenario: Answers never leak the account
 
-- **WHEN** a person without the link types an unknown address, the same address in a different case, a real address whose account has no waiting reset, or a wrong code
-- **THEN** all four get the same refusal, and every address gets a code-key challenge of the same shape: the same fixed set of key versions, never the account's own keys or versions
+- **WHEN** a person types an unknown address, the same address in a different case, a real address whose account has no waiting reset, or a wrong code
+- **THEN** all four get the same 401 FACTOR_REFUSED body after the same padded floor, and every address gets a code-key challenge of the same shape: the same fixed set of key versions, never the account's own keys or versions
 
 #### Scenario: The owner cancels without the mailbox
 
@@ -142,7 +147,7 @@ The cancel page SHALL accept a cancel-only proof — two consecutive app codes c
 #### Scenario: An active code key above version 64
 
 - **WHEN** the owner's active code key numbers above the fixed window of versions 1–64
-- **THEN** the tokenless code-key proof cannot name it, and the owner cancels with the app, a passkey sign-in, Home or the emailed link
+- **THEN** the code-key proof cannot name it, and the owner cancels with the app, a passkey sign-in or Home
 
 ### Requirement: A locked app's correct code still cancels a waiting reset
 
@@ -165,17 +170,12 @@ While a reset waits, two consecutive correct codes from a locked authenticator a
 
 ### Requirement: The cancel page changes nothing until the owner acts
 
-The start, reminder and due emails SHALL each link to a cancel page whose token is stored only as its HMAC and valid until the reset ends. Opening the page SHALL change nothing. A POST with a proof SHALL cancel the reset as the proof cancels do; a tokened POST without a proof SHALL cancel it with the reason `email_link` and start no cool-down. The cancelled email SHALL NOT carry the link.
+The start, reminder and due emails SHALL each link to the bare `/exomem/reset` page — no token and no address in the URL, so the mailbox alone cancels nothing. Opening the page SHALL change nothing; the page asks for the account email and a proof, and a POST with a proof SHALL cancel the reset as the proof cancels do. The cancelled email SHALL NOT carry the link.
 
 #### Scenario: A mail scanner opens the link
 
 - **WHEN** a mail scanner fetches the cancel link on delivery
-- **THEN** the reset keeps waiting
-
-#### Scenario: The owner cancels without a proof
-
-- **WHEN** a person on the cancel page chooses "Cancel the reset"
-- **THEN** the reset is cancelled with the reason `email_link`, and a second use of the token changes nothing
+- **THEN** the reset keeps waiting — the page asks for the email and a proof
 
 #### Scenario: The reminder carries the link
 
@@ -218,15 +218,10 @@ While a reset is due and unexpired, the system SHALL let a person who passed a f
 - **WHEN** a reset is due and the account's tenant lock is now on
 - **THEN** the reset is cancelled with the reason `lock` — committed — and finishing is refused
 
-#### Scenario: A lock-on races the finish
-
-- **WHEN** the keys side turns the tenant lock on while a finish is in flight
-- **THEN** its lock-on write holds the tenant row `FOR UPDATE`, so the finish's in-transaction lock read cannot miss it: the finish either sees the lock and cancels the reset, or commits before the lock-on waits on the row
-
 #### Scenario: The keys side's records are not wired at finish
 
 - **WHEN** a reset is due and the keys side's records are not wired
-- **THEN** finishing is refused and the reset keeps waiting
+- **THEN** finishing is refused with the unwired refusal, not the lock's, and the reset keeps waiting
 
 #### Scenario: A service credential after a reset
 
@@ -254,17 +249,12 @@ The lifecycle sweep SHALL delete a `cancelled` or `expired` reset row whose noti
 
 ### Requirement: The reset ships switched off
 
-`EXOMEM_SIGN_IN_RESET` SHALL default to off. While it is off, the system SHALL refuse every start and finish, SHALL still cancel a waiting reset, and the sweep SHALL hold the reminder and due emails — sending them when it is on again, if the reset still waits.
+`EXOMEM_SIGN_IN_RESET` SHALL default to off. While it is off, the system SHALL refuse every start and finish and SHALL still cancel a waiting reset.
 
 #### Scenario: The setting is off
 
 - **WHEN** the setting is off and a person asks to start or finish a reset
 - **THEN** the system refuses it
-
-#### Scenario: Emails held while off
-
-- **WHEN** the setting is off while a reset waits and its reminder or due time passes
-- **THEN** the sweep sends neither email, and sends each when the setting is on again and the reset still waits
 
 #### Scenario: Turned off during a wait
 

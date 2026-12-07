@@ -2,22 +2,22 @@
 
 ### Requirement: Home shows a waiting or cancelled reset
 
-Home SHALL show an owner a waiting reset with its due time and "Cancel the reset", and an owner-proved cancelled reset with the time it was requested, the way it was cancelled — a sign-in, a factor check, Home, the cancel page or a recovery — and the advice to change the account email.
+Home SHALL show an owner a waiting reset with its due time and "Cancel the reset", and an owner-proved cancelled reset with the time it was requested, the time and the way it was cancelled — a sign-in, a factor check, Home, the cancel page or a recovery — and the advice that whoever asked for it can read the account email, so the owner changes it.
 
 #### Scenario: The owner signs in during a waiting reset
 
 - **WHEN** a reset waits and the owner signs in with a passkey
-- **THEN** Home says that a reset was requested and was cancelled when the owner signed in, and advises changing the account email
+- **THEN** Home says when the reset was requested, that it was cancelled when the owner signed in, and advises changing the account email because whoever asked can read it
 
 #### Scenario: A proof cancelled it elsewhere
 
 - **WHEN** an owner-proved reset was cancelled on the cancel page or by a factor check
-- **THEN** Home says the reset was cancelled, names the way it was cancelled, and advises changing the account email
+- **THEN** Home says when the reset was requested and the way it was cancelled, and advises changing the account email because whoever asked can read it
 
 #### Scenario: The owner cancels from Home
 
 - **WHEN** an owner session sees a waiting reset and chooses "Cancel the reset"
-- **THEN** the reset is cancelled with the reason `home`, owner-proved — a new start is refused for thirty days — and Home stops showing it as waiting
+- **THEN** the reset is cancelled with the reason `home` when the session's `auth_methods` hold a factor — owner-proved, a new start refused for thirty days — or `home_mailbox` when the session proved only the emailed code, and Home stops showing it as waiting
 
 ## MODIFIED Requirements
 

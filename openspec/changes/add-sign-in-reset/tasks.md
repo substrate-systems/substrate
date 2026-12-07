@@ -39,5 +39,5 @@
 
 - [x] 6.1 Runbook: the reset, its setting and preconditions, its notices, how to read a waiting reset, and why the operator cannot finish or cancel one for the owner
 - [ ] 6.2 User note
-- [ ] 6.3 The owner turns the setting on after the keys side wires its records and every running cell reports a version that accepts the `account` kind
+- [ ] 6.3 The owner turns the setting on only after all four of decision 8's preconditions hold: the keys side's records are wired, the keys side confirms its lock-on write serialises on the tenant row `FOR UPDATE`, every running cell reports a version that accepts the `account` kind, and the owner has read design Risks
 - [ ] 6.4 Archive after `add-sign-in-passkeys`
