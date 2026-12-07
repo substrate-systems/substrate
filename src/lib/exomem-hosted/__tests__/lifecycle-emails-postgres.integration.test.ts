@@ -27,6 +27,7 @@ import { createSqlExomemPaddleEventStore } from "../paddle-event-store";
 import type { ExomemPaddleEventApplication } from "../paddle-webhook";
 import { generateExternalToken, tokenDigest } from "../security";
 import { ensureExomemPostgresTestExtensions } from "./postgres-test-extensions";
+import { mailboxProvenSession } from "./sign-in-factor-fixtures";
 
 // The account lifecycle emails against real PostgreSQL: each is queued once with
 // the fact it announces, and cancelled at send when that fact no longer holds.
@@ -824,7 +825,7 @@ describe("Exomem lifecycle emails on PostgreSQL", { skip: !databaseUrl }, () => 
       "UPDATE exomem_tenants SET theme_choice = 'light', email_scheme = 'dark' WHERE id = $1",
       [owner.tenantId]
     );
-    const session = { ...owner, reviewerCredentialId: null };
+    const session = await mailboxProvenSession(pool, owner, 2);
     const superseded = `superseded-${randomUUID()}@example.test`;
     const proposed = `proposed-${randomUUID()}@example.test`;
     // This test drains the outbox itself, so it turns off the request-time dispatch.

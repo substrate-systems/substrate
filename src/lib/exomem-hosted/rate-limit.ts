@@ -256,6 +256,29 @@ export const EXOMEM_RATE_LIMITS = {
     limit: 50,
     windowSeconds: 60 * 60,
   },
+  // Passkey and authenticator-app options, per network address (decision 4): the sign-in options
+  // route reads no account, so this write is its only database work. A page asks again only
+  // after an expired challenge, so 120 in 10 minutes leaves room for an office behind one address.
+  signInFactorOptionsNetwork: {
+    scope: "exomem:sign-in-factor-options:network",
+    limit: 120,
+    windowSeconds: 10 * 60,
+  },
+  // A recovery session's misses at its email check (decision 8). An owner session keeps this
+  // budget on its row (`factor_check_misses`); a recovery session has no such column and lasts
+  // an hour, so the same ten misses live here, keyed by the recovery session.
+  recoverySessionCheckFailure: {
+    scope: "exomem:recovery-session-check-failure",
+    limit: 10,
+    windowSeconds: 60 * 60,
+  },
+  // Email-check sends per account: as many as start emails per address, so the check cannot be
+  // used to flood the owner's mailbox.
+  sessionEmailCheckSend: {
+    scope: "exomem:session-email-check-send",
+    limit: 5,
+    windowSeconds: 60 * 60,
+  },
   deletionConfirmation: {
     scope: "exomem:deletion-confirmation",
     limit: 3,

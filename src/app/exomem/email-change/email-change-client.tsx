@@ -31,7 +31,7 @@ export default function EmailChangeClient({ action }: { action: "confirm" | "can
     setError(null);
     setState("submitting");
     try {
-      const response = await postPublicJson(`/api/exomem/account/email-change/${action}`, {
+      const response = await postPublicJson(`/api/evermatter/account/email-change/${action}`, {
         token: token.current,
       });
       if (

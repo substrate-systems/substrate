@@ -1,3 +1,4 @@
+import { productHref } from "@/lib/exomem/product-href";
 import Link from "next/link";
 import { loadExportTtlHours } from "@/lib/exomem-hosted/cloud-config";
 import { cloudExportsEnabled } from "@/lib/exomem-hosted/cloud-exports";
@@ -28,10 +29,10 @@ export default function ExomemPrivacyPage() {
   return (
     <ExomemPublicPage title="Evermatter Cloud privacy" eyebrow="Revised 2 December 2026">
       <p>
-        This policy covers the Evermatter Cloud service (formerly Exomem Cloud) and its public
-        product, account, OAuth, and support pages. The data controller is Substrate Systems OÜ
-        (Estonian registry code 17394552), Siidisaba tn 13/2-14, 11311 Tallinn, Estonia. Privacy
-        questions and rights requests can be sent to{" "}
+        This policy covers the Evermatter Cloud service and its public product, account, OAuth, and
+        support pages. The data controller is Substrate Systems OÜ (Estonian registry code
+        17394552), Siidisaba tn 13/2-14, 11311 Tallinn, Estonia. Privacy questions and rights
+        requests can be sent to{" "}
         <a href="mailto:founder@substratesystems.io">founder@substratesystems.io</a>.
       </p>
 
@@ -48,14 +49,14 @@ export default function ExomemPrivacyPage() {
           <strong>Your knowledge store:</strong> Markdown, media, links, metadata, searches, and
           changes you send through an authorized Evermatter client. Search indexes and caches are
           derived from this content. Stored originals, such as recordings, videos, and large files,
-          may sit in a separate encrypted object store instead of on your cell&apos;s disk (see
-          the security boundary below).
+          may sit in a separate encrypted object store instead of on your cell&apos;s disk (see the
+          security boundary below).
         </li>
         <li>
-          <strong>Operations and security data:</strong> timestamps, coarse counts and sizes,
-          a per-tenant quiet hour derived from those counts to schedule maintenance,
-          client/protocol version, opaque request and resource identifiers, rate-limit records,
-          service health, and security events.
+          <strong>Operations and security data:</strong> timestamps, coarse counts and sizes, a
+          per-tenant quiet hour derived from those counts to schedule maintenance, client/protocol
+          version, opaque request and resource identifiers, rate-limit records, service health, and
+          security events.
           {loggingText === null ? null : ` ${loggingText}`}
         </li>
         <li>
@@ -100,13 +101,13 @@ export default function ExomemPrivacyPage() {
         ask your memory there; Hetzner for the servers in Germany that run your cell, hold its
         encrypted storage, and host the account database; Backblaze for encrypted backups, held in
         its EU region, and separately for stored originals where your cell uses the media store and
-        for imports and exports until they expire; Cloudflare for DNS and Turnstile bot
-        protection; Brevo for transactional email; and Paddle as merchant of record. Until 10
-        October 2026, Neon also held a frozen copy of the account database from before it moved to
-        our own servers; that copy is now deleted. The public site may use privacy-filtered
-        Vercel/PostHog analytics; Evermatter account identifiers, email, knowledge content, tokens,
-        and private routes are filtered from those events. Providers may process data outside the
-        EEA under the safeguards required by applicable data-protection law.
+        for imports and exports until they expire; Cloudflare for DNS and Turnstile bot protection;
+        Brevo for transactional email; and Paddle as merchant of record. Until 10 October 2026, Neon
+        also held a frozen copy of the account database from before it moved to our own servers;
+        that copy is now deleted. The public site may use privacy-filtered Vercel/PostHog analytics;
+        Evermatter account identifiers, email, knowledge content, tokens, and private routes are
+        filtered from those events. Providers may process data outside the EEA under the safeguards
+        required by applicable data-protection law.
       </p>
       <p>
         Turnstile checks technical signals such as your IP address, browser information and
@@ -131,8 +132,8 @@ export default function ExomemPrivacyPage() {
         <p>
           Your canonical knowledge content remains yours and is kept while your Cloud account is
           active. For an export, use the address on the{" "}
-          <Link href="/exomem/support">support page</Link>, which takes privacy, export, and
-          deletion requests.
+          <Link href={productHref("/exomem/support")}>support page</Link>, which takes privacy,
+          export, and deletion requests.
         </p>
       )}
       <Claims slot="deletion" facts={facts} />
@@ -169,7 +170,8 @@ export default function ExomemPrivacyPage() {
         We will update the revision date when this policy changes and give appropriate notice of a
         material change. Contact{" "}
         <a href="mailto:founder@substratesystems.io">founder@substratesystems.io</a> or see the{" "}
-        <Link href="/exomem/support">support page</Link> for help with privacy, export, or deletion.
+        <Link href={productHref("/exomem/support")}>support page</Link> for help with privacy,
+        export, or deletion.
       </p>
     </ExomemPublicPage>
   );

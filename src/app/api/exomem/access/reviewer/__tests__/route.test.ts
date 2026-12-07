@@ -89,7 +89,7 @@ function sessionCookie(response: Response) {
   const cookie = response.headers
     .getSetCookie()
     .map(parseSetCookie)
-    .find((parsed) => parsed?.name === "exomem_session");
+    .find((parsed) => parsed?.name === "evermatter_session");
   assert.ok(cookie, "the response sets the session cookie");
   return cookie;
 }

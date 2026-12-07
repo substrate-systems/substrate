@@ -88,7 +88,8 @@ export function buildMetadata(input: BuildMetadataInput): Metadata {
   };
 }
 
-type BreadcrumbItem = { name: string; path: string };
+/** A page on this site by `path`, or one on another origin by its absolute `url`. */
+type BreadcrumbItem = { name: string; path: string } | { name: string; url: string };
 
 /** Returns a schema.org BreadcrumbList object for injection as JSON-LD. */
 export function breadcrumbJsonLd(items: BreadcrumbItem[]) {
@@ -99,7 +100,7 @@ export function breadcrumbJsonLd(items: BreadcrumbItem[]) {
       "@type": "ListItem",
       position: index + 1,
       name: item.name,
-      item: `${siteConfig.url}${item.path}`,
+      item: "url" in item ? item.url : `${siteConfig.url}${item.path}`,
     })),
   };
 }

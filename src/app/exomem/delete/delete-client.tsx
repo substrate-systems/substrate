@@ -1,5 +1,6 @@
 "use client";
 
+import { productHref } from "@/lib/exomem/product-href";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/exomem/Button";
 import { ThemeToggle } from "@/components/exomem/ThemeToggle";
@@ -45,7 +46,7 @@ export default function DeleteClient() {
     if (!tokenRef.current || state !== "ready") return;
     setState("deleting");
     try {
-      await postPrivateJson("/api/exomem/deletion/confirm", { token: tokenRef.current });
+      await postPrivateJson("/api/evermatter/deletion/confirm", { token: tokenRef.current });
       tokenRef.current = null;
       setState("pending");
     } catch (error) {
@@ -112,7 +113,7 @@ export default function DeleteClient() {
               >
                 {state === "deleting" ? "Starting deletion…" : "Permanently delete my Evermatter"}
               </Button>
-              <a className={styles.keep} href="/exomem/home">
+              <a className={styles.keep} href={productHref("/exomem/home")}>
                 Keep my Evermatter
               </a>
             </div>

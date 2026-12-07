@@ -1,10 +1,11 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { takeFragmentToken } from "@/lib/exomem-hosted/hosted-browser";
+import { appPagePathHere, takeFragmentToken } from "@/lib/exomem-hosted/hosted-browser";
 import { failureCopy } from "../_journey/copy";
 import { JourneyPage } from "../_journey/JourneyPage";
 import { StartFlow } from "../_journey/start-flow";
+import type { PasskeyAvailability } from "../_factors/availability";
 
 /**
  * "Start with your email". Sign-in emails carry a code and no link, so this page only asks for
@@ -15,10 +16,12 @@ export default function SignInClient({
   existingSessionDestination,
   reviewerEnabled,
   statusPageUrl,
+  passkeys,
 }: {
   existingSessionDestination: "/exomem/home" | null;
   reviewerEnabled: boolean;
   statusPageUrl: string;
+  passkeys: PasskeyAvailability;
 }) {
   const started = useRef(false);
   const [mode, setMode] = useState<"checking" | "form" | "retired">("checking");
@@ -37,7 +40,7 @@ export default function SignInClient({
       // A signed-in browser goes Home, old link or not: the link would redeem nothing either way.
       if (existingSessionDestination) {
         takeFragmentToken();
-        window.location.replace(existingSessionDestination);
+        window.location.replace(appPagePathHere(existingSessionDestination));
       } else if (!takeRetiredLink()) setMode("form");
     }
     window.addEventListener("hashchange", takeRetiredLink);
@@ -53,6 +56,7 @@ export default function SignInClient({
       reviewerEnabled={reviewerEnabled}
       statusPageUrl={statusPageUrl}
       frame={{}}
+      passkeys={passkeys}
       notice={mode === "retired" ? { text: failureCopy.linkRetired, attention: true } : null}
     />
   );

@@ -74,7 +74,7 @@ The system SHALL let a person sign in with a passkey and no email, through autof
 #### Scenario: An unknown or revoked credential
 
 - **WHEN** a passkey response names a credential that no account holds, or a revoked passkey
-- **THEN** the system refuses it and the page tells the browser's passkey provider that the credential is unknown
+- **THEN** the system refuses it with an answer distinct from a failed check, and the page tells the browser's passkey provider that the credential is unknown
 
 #### Scenario: A counter that goes backwards
 
@@ -339,13 +339,19 @@ For each recovery or contact code, the system SHALL store only its derived publi
 
 ### Requirement: A recovery code recovers the sign-in account
 
-From the second step, the system SHALL let a person recover with a recovery or contact code. It SHALL return the tenant ID, each active code key's ID and version and a challenge, and accept an active code key's signature over it. Recovery SHALL revoke every passkey, the authenticator app, every owner session and every assistant grant but no service credential, set pending enrolment, create a recovery session and set the device cookie. It needs no lost factor and nothing the operator holds.
+From the second step, the system SHALL let a person recover with a recovery or contact code. It SHALL return the tenant ID, each active code key's ID and version and a challenge, and recover on any valid signature, at most one per key. Recovery SHALL revoke every passkey, the authenticator app, every owner session and every assistant grant but no service credential, set pending enrolment, create a recovery session and set the device cookie. It needs no lost factor and nothing the operator holds.
 
 #### Scenario: An owner who lost every passkey recovers
 
 - **WHEN** an owner types the correct emailed code, chooses recovery and types the recovery code
 - **THEN** every passkey is revoked, the authenticator app is removed, every owner session ends, and the browser receives a recovery session
 - **AND** the owner is emailed that the account was recovered, with the disconnected apps listed
+
+#### Scenario: The page cannot tell which code it holds
+
+- **WHEN** a person types a code for an account with a recovery code key and a contact code key
+- **THEN** the page sends a signature with each active code key in one call, and the system checks each against its own key
+- **AND** the call counts as one try, and the challenge returns no public key
 
 #### Scenario: A thief's app connection
 

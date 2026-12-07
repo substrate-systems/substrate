@@ -24,7 +24,7 @@ test("every way in leads to the start page", async ({ page }) => {
 });
 
 test("an unavailable session read keeps a neutral entry link usable", async ({ page }) => {
-  await page.route("**/api/exomem/access/session", (route) =>
+  await page.route("**/api/evermatter/access/session", (route) =>
     route.fulfill({ status: 503, contentType: "application/json", body: "{}" })
   );
   await page.goto("/exomem");

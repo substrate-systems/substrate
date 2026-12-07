@@ -45,7 +45,7 @@ function proofSecret(): string {
 export async function exemptFromBotCheck(page: Page, baseURL: string): Promise<void> {
   const secret = proofSecret();
   const site = new URL(baseURL);
-  const startPath = new URL("/api/exomem/access/start", site).pathname;
+  const startPath = new URL("/api/evermatter/access/start", site).pathname;
   await page.route(TURNSTILE_SCRIPT, (route) =>
     route.fulfill({ contentType: "text/javascript", body: STUB })
   );

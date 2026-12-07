@@ -61,6 +61,39 @@ async function deliveredActions(owner: Owner, label: string): Promise<string[]> 
   });
 }
 
+/**
+ * Decision 8's mailbox proof, walked as Home shows it: the dialog mails a check code to the
+ * current address, the cron delivery puts it in the fake sender, and the typed code passes so
+ * the dialog can send its change again. The session's own sign-in never counts.
+ */
+async function passMailboxProof(page: Page, owner: Owner): Promise<void> {
+  const proof = page.getByRole("dialog", { name: "Check your email" });
+  await expect(proof).toBeVisible();
+  await expect(
+    proof.getByText(`sent a code to ${owner.email}`, { exact: false })
+  ).toBeVisible();
+  const delivered = await page.request.get("/api/cron/exomem-access-delivery", {
+    headers: { authorization: `Bearer ${homeE2eEnvironment().schedulerSecret}` },
+  });
+  expect(delivered.ok()).toBe(true);
+  // Newest first: a resent check closes the ones before it, so only the last code can work.
+  const checkCode = async (): Promise<string | null> => {
+    for (const email of [...(await emailsTo(owner))].reverse()) {
+      const code = /^(\d{6}) is your Evermatter check code$/.exec(email.subject)?.[1];
+      if (code) return code;
+    }
+    return null;
+  };
+  await expect.poll(async () => (await checkCode()) !== null).toBe(true);
+  const passed = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname === "/api/evermatter/access/factors/email-check/pass" &&
+      response.request().method() === "POST"
+  );
+  await proof.getByLabel("Check code", { exact: true }).fill((await checkCode())!);
+  expect((await passed).ok()).toBe(true);
+}
+
 test("email confirmation changes the canonical address only after an explicit action", async ({
   page,
 }) => {
@@ -79,12 +112,12 @@ test("email confirmation changes the canonical address only after an explicit ac
   await signIn(page.context(), owner);
   const levels = page.waitForResponse(
     (response) =>
-      new URL(response.url()).pathname === "/api/exomem/cloud/home/levels" &&
+      new URL(response.url()).pathname === "/api/evermatter/cloud/home/levels" &&
       response.request().method() === "GET"
   );
   const activity = page.waitForResponse(
     (response) =>
-      new URL(response.url()).pathname === "/api/exomem/cloud/home/live" &&
+      new URL(response.url()).pathname === "/api/evermatter/cloud/home/live" &&
       response.request().method() === "GET"
   );
   await page.goto("/exomem/home");
@@ -116,14 +149,25 @@ test("email confirmation changes the canonical address only after an explicit ac
   await page.getByRole("dialog").getByLabel("New email", { exact: true }).fill(proposed);
   const requested = page.waitForResponse(
     (response) =>
-      new URL(response.url()).pathname === "/api/exomem/account/email-change" &&
+      new URL(response.url()).pathname === "/api/evermatter/account/email-change" &&
       response.request().method() === "POST"
   );
   await page
     .getByRole("dialog")
     .getByRole("button", { name: "Send the links", exact: true })
     .click();
-  const response = await requested;
+  const refused = await requested;
+  // Decision 8: an account without a factor proves its mailbox first, so the request is
+  // refused until the emailed check code passes; the dialog then sends the change again.
+  expect(refused.status()).toBe(403);
+  expect((await refused.json()).error.code).toBe("MAILBOX_PROOF_REQUIRED");
+  const retried = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname === "/api/evermatter/account/email-change" &&
+      response.request().method() === "POST"
+  );
+  await passMailboxProof(page, owner);
+  const response = await retried;
   expect(response.status()).toBe(202);
   const request = await response.json();
   expect(request).toMatchObject({ success: true, state: "pending", delivery: "queued" });
@@ -196,14 +240,15 @@ test("email confirmation changes the canonical address only after an explicit ac
     ).rows
   ).toEqual(grantsBefore);
   expect(await grantRevoked(grant)).toBe(false);
-  const account = await page.request.get("/api/exomem/account");
+  const account = await page.request.get("/api/evermatter/account");
   expect(account.ok()).toBe(true);
   expect((await account.json()).account.email).toBe(proposed);
   await page.goto("/exomem/home");
   await expect(accountPanel(page).getByText(proposed, { exact: true })).toBeVisible();
   await page.goto(confirmation);
   const replay = page.waitForResponse(
-    (response) => new URL(response.url()).pathname === "/api/exomem/account/email-change/confirm"
+    (response) =>
+      new URL(response.url()).pathname === "/api/evermatter/account/email-change/confirm"
   );
   await page.getByRole("button", { name: "Confirm this address", exact: true }).click();
   expect((await replay).status()).toBe(401);
@@ -227,14 +272,25 @@ test("the old inbox stops a pending change, closes its Home dialog and reveals n
   await page.getByRole("dialog").getByLabel("New email", { exact: true }).fill(proposed);
   const requested = page.waitForResponse(
     (response) =>
-      new URL(response.url()).pathname === "/api/exomem/account/email-change" &&
+      new URL(response.url()).pathname === "/api/evermatter/account/email-change" &&
       response.request().method() === "POST"
   );
   await page
     .getByRole("dialog")
     .getByRole("button", { name: "Send the links", exact: true })
     .click();
-  const response = await requested;
+  const refused = await requested;
+  // Decision 8: an account without a factor proves its mailbox first, so the request is
+  // refused until the emailed check code passes; the dialog then sends the change again.
+  expect(refused.status()).toBe(403);
+  expect((await refused.json()).error.code).toBe("MAILBOX_PROOF_REQUIRED");
+  const retried = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname === "/api/evermatter/account/email-change" &&
+      response.request().method() === "POST"
+  );
+  await passMailboxProof(page, owner);
+  const response = await retried;
   expect(response.status()).toBe(202);
   const request = await response.json();
   expect(request).toMatchObject({ success: true, state: "pending", delivery: "queued" });
@@ -271,12 +327,12 @@ test("the old inbox stops a pending change, closes its Home dialog and reveals n
   await expect(queued).toHaveCount(0, { timeout: 15_000 });
   await expect(accountPanel(page).getByText(owner.email, { exact: true })).toBeVisible();
   await cancellationPage.close();
-  const account = await page.request.get("/api/exomem/account");
+  const account = await page.request.get("/api/evermatter/account");
   expect(account.ok()).toBe(true);
   expect((await account.json()).account.email).toBe(owner.email);
   await page.goto(cancellation);
   const replay = page.waitForResponse(
-    (response) => new URL(response.url()).pathname === "/api/exomem/account/email-change/cancel"
+    (response) => new URL(response.url()).pathname === "/api/evermatter/account/email-change/cancel"
   );
   await page.getByRole("button", { name: "Stop the change", exact: true }).click();
   expect((await replay).status()).toBe(401);
@@ -343,7 +399,7 @@ test("a held account A response cannot replace an accepted account B view", asyn
       const method = init?.method ?? (input instanceof Request ? input.method : "GET");
       if (
         url.origin === location.origin &&
-        url.pathname === "/api/exomem/account" &&
+        url.pathname === "/api/evermatter/account" &&
         method === "GET" &&
         first
       ) {
@@ -373,7 +429,7 @@ test("a held account A response cannot replace an accepted account B view", asyn
   });
   await expect(accountPanel(page).getByText(other.email, { exact: true })).toBeVisible();
   await expect(accountPanel(page).getByText(original.email, { exact: true })).toHaveCount(0);
-  const account = await page.request.get("/api/exomem/account");
+  const account = await page.request.get("/api/evermatter/account");
   expect(account.ok()).toBe(true);
   expect((await account.json()).account.email).toBe(other.email);
   expect(await changeCounts(other)).toEqual({ pending: 0, emails: 0 });
@@ -415,8 +471,8 @@ test("the server rejects A's frozen nonce when B's cookies reach native fetch", 
       document.cookie
         .split(";")
         .map((part) => part.trim())
-        .find((part) => part.startsWith("exomem_csrf="))
-        ?.slice("exomem_csrf=".length);
+        .find((part) => part.startsWith("evermatter_csrf="))
+        ?.slice("evermatter_csrf=".length);
     const originalCsrf = csrf();
     let first = true;
     window.fetch = async (input, init) => {
@@ -424,7 +480,7 @@ test("the server rejects A's frozen nonce when B's cookies reach native fetch", 
       const method = init?.method ?? (input instanceof Request ? input.method : "GET");
       if (
         url.origin === location.origin &&
-        url.pathname === "/api/exomem/account/email-change" &&
+        url.pathname === "/api/evermatter/account/email-change" &&
         method === "POST" &&
         first
       ) {
@@ -433,7 +489,7 @@ test("the server rejects A's frozen nonce when B's cookies reach native fetch", 
           init?.headers ?? (input instanceof Request ? input.headers : undefined)
         );
         const originalHeader =
-          Boolean(originalCsrf) && headers.get("x-exomem-csrf") === originalCsrf;
+          Boolean(originalCsrf) && headers.get("x-evermatter-csrf") === originalCsrf;
         await new Promise<void>((resolve) => {
           browser.__releaseEmailChange = resolve;
           void browser.__emailChangePaused();
@@ -452,7 +508,7 @@ test("the server rejects A's frozen nonce when B's cookies reach native fetch", 
   await signIn(page.context(), other);
   const rejected = page.waitForResponse(
     (response) =>
-      new URL(response.url()).pathname === "/api/exomem/account/email-change" &&
+      new URL(response.url()).pathname === "/api/evermatter/account/email-change" &&
       response.request().method() === "POST"
   );
   await page.evaluate(() =>

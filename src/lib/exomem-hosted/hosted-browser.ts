@@ -1,4 +1,5 @@
 import { isProductRootPath } from "../exomem/product-pages";
+import { CSRF_COOKIE, CSRF_HEADER, renamedValue } from "./renamed-cookies";
 
 export type HostedErrorBody = {
   code: string;
@@ -74,6 +75,36 @@ export async function postPublicJson(
   return decodeResponse(response);
 }
 
+/** The routes that move a browser's cookies from their paths under the former API prefix. */
+export const FORMER_COOKIE_PATHS = {
+  signIn: "/api/exomem/access/magic-link/cookies",
+  accessLog: "/api/exomem/cloud/access-log/cookies",
+} as const;
+const formerCookieMoves = new Map<string, Promise<void>>();
+
+/**
+ * Moves this browser's cookies from their former paths, once per page load, before the page's first
+ * call that reads one. It never fails: without the move, a former cookie only goes unread.
+ */
+export function moveFormerCookies(path: string): Promise<void> {
+  let move = formerCookieMoves.get(path);
+  if (!move) {
+    move = fetch(path, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: "{}",
+      credentials: "same-origin",
+      cache: "no-store",
+      signal: AbortSignal.timeout(5_000),
+    }).then(
+      () => undefined,
+      () => undefined
+    );
+    formerCookieMoves.set(path, move);
+  }
+  return move;
+}
+
 export function browserCookie(cookieName: string): string {
   for (const part of (document.cookie ?? "").split(";")) {
     const [name, ...rest] = part.trim().split("=");
@@ -82,8 +113,14 @@ export function browserCookie(cookieName: string): string {
   return "";
 }
 
+/** The CSRF token, from the cookie the server reads first, so the double submit compares one value. */
 export function csrfCookie(): string {
-  return browserCookie("exomem_csrf");
+  return renamedValue(CSRF_COOKIE, browserCookie) ?? "";
+}
+
+/** The headers that carry the CSRF token on a mutation. */
+export function csrfHeaders(csrf: string = csrfCookie()): Record<string, string> {
+  return { [CSRF_HEADER.name]: csrf };
 }
 
 export async function postPrivateJson(
@@ -97,7 +134,7 @@ export async function postPrivateJson(
     method,
     headers: {
       "content-type": "application/json",
-      "x-exomem-csrf": csrf,
+      ...csrfHeaders(csrf),
     },
     body: JSON.stringify(body),
     credentials: "same-origin",
@@ -190,4 +227,6 @@ export function friendlyHostedError(error: unknown): string {
   return error.message;
 }
 /** Cross-tab notification carries no identity or destination; the server checks both. */
-export const EXOMEM_SIGN_IN_EVENT_KEY = "exomem-access-session";
+export const EXOMEM_SIGN_IN_EVENT_KEY = "evermatter-access-session";
+/** The key's name before the product rename; a sign-in removes it from the browser. */
+export const LEGACY_SIGN_IN_EVENT_KEY = "exomem-access-session";

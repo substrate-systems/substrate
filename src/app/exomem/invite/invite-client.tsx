@@ -1,5 +1,6 @@
 "use client";
 
+import { productHref } from "@/lib/exomem/product-href";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FieldKind } from "@/components/exomem/FlowField";
 import { Switch } from "@/components/exomem/Switch";
@@ -17,6 +18,7 @@ import { currentExomemTheme, currentExomemThemeChoice } from "@/lib/exomem/theme
 import { signOut } from "../_journey/account-actions";
 import { failureCopy, inviteCopy, TRY_AGAIN } from "../_journey/copy";
 import { JourneyPage } from "../_journey/JourneyPage";
+import { SecondStep } from "../_factors/second-step";
 import {
   DoneLine,
   InviteNote,
@@ -46,7 +48,9 @@ type Mode =
   | { kind: "decided"; decision: InvitationDecision["status"]; by: string | null }
   | { kind: "unusable" }
   /** Inspecting failed on our side: the same link may work in a moment. */
-  | { kind: "failed" };
+  | { kind: "failed" }
+  /** An existing owner with a passkey or an authenticator app: the invitation waits, unused, for it. */
+  | { kind: "second"; inspection: InvitationInspection };
 
 // kindOf() in the board: nothing is connected yet, so the field is quiet; a friend price
 // added is a settled change.
@@ -59,6 +63,7 @@ const KIND: Record<Mode["kind"], FieldKind> = {
   decided: "quiet",
   unusable: "quiet",
   failed: "quiet",
+  second: "quiet",
 };
 
 // A refused token (expired, used, revoked, malformed) is final: one identical answer
@@ -67,7 +72,7 @@ function refused(error: unknown): boolean {
   return error instanceof HostedBrowserError && !error.retryable;
 }
 
-/** The answer of POST /api/exomem/access/inspect, as far as this page reads it. */
+/** The answer of POST /api/evermatter/access/inspect, as far as this page reads it. */
 function inspectionOf(body: Record<string, unknown>): InvitationInspection | null {
   const price = body.price as { value?: unknown; reason?: unknown } | undefined;
   const kindOk = body.kind === "standard" || body.kind === "friend" || body.kind === "covered";
@@ -94,7 +99,7 @@ function decisionOf(body: Record<string, unknown>): InvitationDecision["status"]
 /** The signed-in owner's email, for "Signed in as …"; null when it cannot be read. */
 async function ownerEmail(): Promise<string | null> {
   try {
-    const body = await getPrivateJson("/api/exomem/account");
+    const body = await getPrivateJson("/api/evermatter/account");
     const email = (body.account as { email?: unknown } | undefined)?.email;
     return typeof email === "string" ? email : null;
   } catch {
@@ -110,7 +115,7 @@ async function ownerEmail(): Promise<string | null> {
  * decides). An address that already has an Exomem answers it instead: take the friend
  * price on the plan it has, or keep the plan.
  */
-export default function InviteClient() {
+export default function InviteClient({ passkeysHere }: { passkeysHere: boolean }) {
   const token = useRef<string | null>(null);
   const started = useRef(false);
   const [mode, setMode] = useState<Mode>({ kind: "checking" });
@@ -126,7 +131,7 @@ export default function InviteClient() {
     setInspecting(true);
     try {
       const inspection = inspectionOf(
-        await postPublicJson("/api/exomem/access/inspect", { token: token.current })
+        await postPublicJson("/api/evermatter/access/inspect", { token: token.current })
       );
       if (!inspection) {
         setMode({ kind: "failed" });
@@ -162,23 +167,29 @@ export default function InviteClient() {
       failure: mode.kind === "invite" ? mode.failure : null,
     });
     try {
-      const result = await postPublicJson("/api/exomem/access/redeem", {
+      const result = await postPublicJson("/api/evermatter/access/redeem", {
         token: token.current,
         timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         emailScheme: currentExomemTheme(document.documentElement),
         themeChoice: currentExomemThemeChoice(document.documentElement),
         monthlyUpdateEmail,
       });
+      if (result.status === "second_step") {
+        setMode({ kind: "second", inspection });
+        return;
+      }
       token.current = null;
       window.location.replace(
-        typeof result.destination === "string" &&
-          isFollowableSignInDestination(result.destination)
+        typeof result.destination === "string" && isFollowableSignInDestination(result.destination)
           ? result.destination
-          : "/exomem/home"
+          : appPagePathHere("/exomem/home")
       );
     } catch (error) {
       // The invitation is fine, but its account needs more than the link: the server's own words.
-      if (error instanceof HostedBrowserError && error.code === "SIGN_IN_UNAVAILABLE")
+      if (
+        error instanceof HostedBrowserError &&
+        (error.code === "SIGN_IN_UNAVAILABLE" || error.code === "RECOVERY_UNFINISHED")
+      )
         setMode({ kind: "invite", inspection, failure: error.message });
       else if (refused(error)) setMode({ kind: "unusable" });
       else setMode({ kind: "invite", inspection, failure: failureCopy.invitationNotReady });
@@ -193,7 +204,7 @@ export default function InviteClient() {
       setMode({ kind: "existing", inspection, failure, refusedFriendPrice });
     try {
       const decision = decisionOf(
-        await postPrivateJson("/api/exomem/invites/decision", { token: token.current, choice })
+        await postPrivateJson("/api/evermatter/invites/decision", { token: token.current, choice })
       );
       if (!decision) {
         back(inviteCopy.existing.notFinished);
@@ -283,7 +294,7 @@ export default function InviteClient() {
             checked={monthlyUpdateEmail}
             onChange={setMonthlyUpdateEmail}
           />
-          <StepLink href="/exomem/privacy#monthly-update-email" newTab>
+          <StepLink href={productHref("/exomem/privacy#monthly-update-email")} newTab>
             About this email
           </StepLink>
           <StepActions
@@ -397,6 +408,20 @@ export default function InviteClient() {
       );
       break;
     }
+  }
+
+  if (mode.kind === "second") {
+    const inspection = mode.inspection;
+    // A refused or expired step leaves the invitation unused, so the person can accept again.
+    return (
+      <SecondStep
+        passkeysHere={passkeysHere}
+        onRestart={() => {
+          setFocusHeading(true);
+          setMode({ kind: "invite", inspection, failure: null });
+        }}
+      />
+    );
   }
 
   const kind: FieldKind =

@@ -17,7 +17,7 @@ for (const firstState of ["open", "settled"] as const) {
         ? route.continue()
         : route.abort()
     );
-    await page.route("**/api/exomem/billing/checkout", (route) => {
+    await page.route("**/api/evermatter/billing/checkout", (route) => {
       expect(route.request().postDataJSON()).toEqual({ tenantId: owner.tenantId, transactionId });
       return route.fulfill({
         json: settled
@@ -30,7 +30,7 @@ for (const firstState of ["open", "settled"] as const) {
       });
     });
     await page.route(
-      (url) => url.pathname === "/api/exomem/status",
+      (url) => url.pathname === "/api/evermatter/status",
       (route) => route.fulfill({ json: { status: { state: "ready" } } })
     );
     await page.route(
@@ -65,10 +65,10 @@ test("a paid checkout cannot use another sign-in's ready cell after its cookie c
   );
   const rejection = page.waitForResponse(
     (response) =>
-      new URL(response.url()).pathname === "/api/exomem/status" && response.status() === 403
+      new URL(response.url()).pathname === "/api/evermatter/status" && response.status() === 403
   );
   await page.route(
-    (url) => url.pathname === "/api/exomem/status",
+    (url) => url.pathname === "/api/evermatter/status",
     async (route) => {
       expect(new URL(route.request().url()).searchParams.get("tenantId")).toBe(original.tenantId);
       await context.addCookies(switched.cookies);
@@ -107,17 +107,17 @@ test("a returned checkout stops on permanent ownership rejection without claimin
   );
   const rejection = page.waitForResponse(
     (response) =>
-      new URL(response.url()).pathname === "/api/exomem/billing/checkout" &&
+      new URL(response.url()).pathname === "/api/evermatter/billing/checkout" &&
       response.status() === 403
   );
-  await page.route("**/api/exomem/billing/checkout", async (route) => {
+  await page.route("**/api/evermatter/billing/checkout", async (route) => {
     expect(route.request().postDataJSON().tenantId).toBe(original.tenantId);
     await context.addCookies(switched.cookies);
     const response = await route.fetch({
       headers: {
         ...route.request().headers(),
         cookie: switched.cookies.map(({ name, value }) => `${name}=${value}`).join("; "),
-        "x-exomem-csrf": switched.cookies.find(({ name }) => name === "exomem_csrf")!.value,
+        "x-evermatter-csrf": switched.cookies.find(({ name }) => name === "evermatter_csrf")!.value,
       },
     });
     expect(response.status()).toBe(403);

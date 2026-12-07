@@ -16,7 +16,13 @@ import {
 } from "../../exomem-hosted/public-origin";
 import nextConfig from "../../../../next.config";
 import { PRODUCT_APP_PAGES, PRODUCT_PUBLIC_PAGES } from "../product-pages";
-import { appOriginOnHost, productPageUrl, productSiteRoutes } from "../product-site";
+import { productHref } from "../product-href";
+import {
+  appOriginOnHost,
+  productPageUrl,
+  productPagesAtRoot,
+  productSiteRoutes,
+} from "../product-site";
 
 const ON = { EVERMATTER_SITE_ORIGIN: "https://evermatter.ai" };
 // After the switch: sign-in and the OAuth issuer live on the product site.
@@ -287,6 +293,18 @@ describe("product site routing", () => {
     assert.equal(appPagePathOn(null, "/exomem/sign-in", SWITCHED), "/exomem/sign-in");
   });
 
+  // Review links already sent name the videos' former folder; the files now live under /evermatter.
+  it("sends the former app-directory video links to the files' new folder", async () => {
+    const redirects = (await nextConfig.redirects!()) as Rule[];
+    for (const host of ["evermatter.ai", "substratesystems.io"]) {
+      assert.equal(
+        resolve(redirects, host, "/exomem/directory-review-0.106.0.mp4"),
+        "/evermatter/directory-review-0.106.0.mp4"
+      );
+    }
+    assert.ok(existsSync(path.join(process.cwd(), "public/evermatter/directory-review-0.106.0.mp4")));
+  });
+
   it("keeps the operator pages out of caches and search in both their forms", async () => {
     const rules = await nextConfig.headers!();
     for (const path of ["/exomem/operator", "/operator", "/exomem/operator/whats-new", "/operator/whats-new"]) {
@@ -326,6 +344,30 @@ describe("product site routing", () => {
       productPageUrl("/exomem/sign-in", ON),
       "https://substratesystems.io/exomem/sign-in"
     );
+  });
+
+  // A link in the root form must serve on the product host with no redirect, and only where every
+  // product page serves there; elsewhere the root form would 404 or land on a company page.
+  it("names product links in the root form only where that form serves without a redirect", () => {
+    assert.equal(productPagesAtRoot({}), false);
+    assert.equal(productPagesAtRoot(ON), false);
+    assert.equal(productPagesAtRoot(SWITCHED), true);
+    const { rewrites, redirects } = productSiteRoutes(SWITCHED);
+    const pages = [
+      "/exomem",
+      ...PRODUCT_PUBLIC_PAGES.map((page) => `/exomem/${page}`),
+      ...PRODUCT_APP_PAGES.map((page) => `/exomem/${page}`),
+    ];
+    for (const route of pages) {
+      const href = productHref(route, true);
+      assert.ok(!href.startsWith("/exomem"), href);
+      assert.equal(resolve(redirects, "evermatter.ai", href), null, href);
+      assert.equal(resolve(rewrites, "evermatter.ai", href), route, href);
+      assert.equal(productHref(route, false), route);
+    }
+    assert.equal(productHref("/exomem/docs#import-exports", true), "/docs#import-exports");
+    assert.equal(productHref("/exomem/setup?_ptxn=t1", true), "/setup?_ptxn=t1");
+    assert.equal(productHref("/exomem/og", true), "/exomem/og");
   });
 
   // A page left off both lists keeps its /exomem address on the product site, or 404s there.

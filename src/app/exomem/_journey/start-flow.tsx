@@ -3,7 +3,11 @@
 import { useEffect, useId, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import { Button, ButtonLink } from "@/components/exomem/Button";
 import { TextField } from "@/components/exomem/TextField";
-import { EXOMEM_SIGN_IN_EVENT_KEY } from "@/lib/exomem-hosted/hosted-browser";
+import {
+  EXOMEM_SIGN_IN_EVENT_KEY,
+  FORMER_COOKIE_PATHS,
+  moveFormerCookies,
+} from "@/lib/exomem-hosted/hosted-browser";
 import { START_LIMITS, type StartLimit } from "@/lib/exomem/access-limits";
 import { inboxProvider, inboxProviderForDomain, inboxUrl, phoneMailApp } from "@/lib/exomem/inbox";
 import { isFollowableSignInDestination } from "@/lib/exomem/oauth-redirect";
@@ -29,6 +33,10 @@ import {
 } from "./code-step-store";
 import { SignInCode, type SpentCode } from "./sign-in-code-form";
 import { ChallengeError, useTurnstile } from "./turnstile";
+import type { PasskeyAvailability } from "../_factors/availability";
+import { passkeySignInCopy } from "../_factors/copy";
+import { usePasskeySignIn } from "../_factors/passkey-sign-in";
+import { SecondStep } from "../_factors/second-step";
 import phone from "@/components/exomem/phone.module.css";
 import styles from "./journey.module.css";
 
@@ -47,6 +55,8 @@ type StartFlowProps = {
   statusPageUrl: string;
   /** The frame the page draws around the steps. */
   frame: { app?: AppTile; footer?: string | null };
+  /** What passkeys this page may offer (`passkeyAvailability()` on the server). */
+  passkeys: PasskeyAvailability;
   /** A notice to show over the form when it first appears (signed out, a spent link). */
   notice?: { text: string; attention: boolean } | null;
   focusHeading?: boolean;
@@ -57,14 +67,15 @@ type StartOutcome =
   | { kind: "challenge_failed" | "invalid_email" | "failed" };
 
 /**
- * POST /api/exomem/access/start. Every request that passes the challenge answers the
+ * POST /api/evermatter/access/start. Every request that passes the challenge answers the
  * same 202, so the page never learns, and never says, whether the address has an
  * account. Only the challenge and the address's own shape can fail visibly.
  */
 async function requestStart(email: string, turnstileToken: string): Promise<StartOutcome> {
   let response: Response;
   try {
-    response = await fetch("/api/exomem/access/start", {
+    await moveFormerCookies(FORMER_COOKIE_PATHS.signIn);
+    response = await fetch("/api/evermatter/access/start", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
@@ -142,13 +153,14 @@ function StartSteps({
   reviewerEnabled,
   statusPageUrl,
   frame,
+  passkeys,
   notice,
   focusHeading = false,
   restored,
 }: StartFlowProps & { restored: StoredCodeStep | null }) {
-  const [step, setStep] = useState<"form" | "sent" | "limited" | "reviewer" | "unreachable">(
-    restored ? "sent" : "form"
-  );
+  const [step, setStep] = useState<
+    "form" | "sent" | "limited" | "reviewer" | "unreachable" | "second"
+  >(restored ? "sent" : "form");
   const [retryIn, setRetryIn] = useState(8);
   const [retryAttempt, setRetryAttempt] = useState(0);
   // A restored code step takes the focus as a fresh one does, so typing goes straight to the field.
@@ -233,7 +245,7 @@ function StartSteps({
     discovery.current?.abort();
     const controller = new AbortController();
     discovery.current = controller;
-    fetch(`/api/exomem/access/inbox?domain=${encodeURIComponent(domain)}`, {
+    fetch(`/api/evermatter/access/inbox?domain=${encodeURIComponent(domain)}`, {
       cache: "no-store",
       signal: controller.signal,
     })
@@ -270,7 +282,7 @@ function StartSteps({
       }
       checking = true;
       try {
-        const response = await fetch("/api/exomem/access/session", {
+        const response = await fetch("/api/evermatter/access/session", {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ expectedEmail: sentEmail, ...(formNonce ? { formNonce } : {}) }),
@@ -450,6 +462,21 @@ function StartSteps({
   }
 
   const heading = context.kind === "web" ? startCopy.web : startCopy.app(context.app);
+  const passkey = usePasskeySignIn({
+    enabled: passkeys.signIn && step === "form",
+    formNonce: formNonce ?? null,
+  });
+
+  if (step === "second") {
+    return (
+      <SecondStep
+        passkeysHere={passkeys.here}
+        app={frame.app}
+        footer={frame.footer}
+        onRestart={changeAddress}
+      />
+    );
+  }
 
   if (step === "reviewer") {
     return (
@@ -511,7 +538,12 @@ function StartSteps({
                   : limitedCopy.nowAllowed)}
             </StepNotice>
           </div>
-          <SignInCode key={sentVersion} formNonce={formNonce} sentAt={null} />
+          <SignInCode
+            key={sentVersion}
+            formNonce={formNonce}
+            sentAt={null}
+            onSecondStep={() => setStep("second")}
+          />
           <StepActions
             primary={{
               label: resendLabel,
@@ -529,7 +561,13 @@ function StartSteps({
             title={context.kind === "app" ? sentCopy.titleForApp(context.app) : sentCopy.title}
           />
           <CodeEmail />
-          <SignInCode key={sentVersion} formNonce={formNonce} sentAt={sentAt} onSpent={setSpent} />
+          <SignInCode
+            key={sentVersion}
+            formNonce={formNonce}
+            sentAt={sentAt}
+            onSpent={setSpent}
+            onSecondStep={() => setStep("second")}
+          />
           <div className={styles.group}>
             <SentLine email={sentEmail} onChange={changeAddress} />
             {challenge}
@@ -587,7 +625,8 @@ function StartSteps({
                 label={startCopy.emailLabel}
                 type="email"
                 name="email"
-                autoComplete="email"
+                // With passkeys on, the field's autofill also lists saved passkeys (decision 2).
+                autoComplete={passkey.offered ? "username webauthn" : "email"}
                 inputMode="email"
                 required
                 value={email}
@@ -607,7 +646,19 @@ function StartSteps({
                 working: sending,
                 onClick: () => {},
               }}
+              secondary={
+                passkey.offered
+                  ? {
+                      label: passkey.working ? passkeySignInCopy.working : passkeySignInCopy.button,
+                      working: passkey.working,
+                      onClick: () => void passkey.signInWithButton(),
+                    }
+                  : null
+              }
             />
+            <StepNotice alert visible={passkey.message !== null}>
+              {passkey.message}
+            </StepNotice>
           </form>
           {reviewerEnabled ? (
             <button
@@ -658,7 +709,7 @@ function ReviewerSignIn({
     setSubmitting(true);
     let destination: string | null = null;
     try {
-      const response = await fetch("/api/exomem/access/reviewer", {
+      const response = await fetch("/api/evermatter/access/reviewer", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(

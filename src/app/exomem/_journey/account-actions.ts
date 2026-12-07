@@ -22,7 +22,7 @@ async function settleCheckout(transactionId: string): Promise<string | null> {
     let settledElsewhere = false;
     try {
       const destination = settledCheckoutDestination(
-        await postPrivateJson("/api/exomem/billing/checkout", { transactionId })
+        await postPrivateJson("/api/evermatter/billing/checkout", { transactionId })
       );
       if (destination) return destination;
     } catch (error) {
@@ -56,7 +56,7 @@ export function useCheckout(
     setOpening(true);
     setFailed(false);
     try {
-      const response = await postPrivateJson("/api/exomem/billing/checkout", {});
+      const response = await postPrivateJson("/api/evermatter/billing/checkout", {});
       const checkoutUrl = typeof response.checkoutUrl === "string" ? response.checkoutUrl : "";
       const transaction = checkoutUrl ? new URL(checkoutUrl).searchParams.get("_ptxn") : null;
       if (!transaction) throw new Error("missing checkout transaction");
@@ -86,7 +86,7 @@ export function useCheckout(
 /** Paddle's billing portal: fix a failed payment, resume a paused subscription. */
 export async function openBillingPortal(): Promise<boolean> {
   try {
-    const response = await postPrivateJson("/api/exomem/billing/portal", {});
+    const response = await postPrivateJson("/api/evermatter/billing/portal", {});
     if (typeof response.portalUrl !== "string") return false;
     window.location.assign(response.portalUrl);
     return true;
@@ -98,7 +98,7 @@ export async function openBillingPortal(): Promise<boolean> {
 /** Ends this browser's session, for "Switch account". */
 export async function signOut(): Promise<boolean> {
   try {
-    await postPrivateJson("/api/exomem/access/logout", {});
+    await postPrivateJson("/api/evermatter/access/logout", {});
     return true;
   } catch {
     return false;

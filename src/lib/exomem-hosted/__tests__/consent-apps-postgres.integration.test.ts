@@ -356,7 +356,7 @@ describe(
           loopback: false,
         });
         assert.equal(accepted.headers.get("cache-control"), "no-store");
-        assert.match(accepted.headers.get("set-cookie") ?? "", /exomem_oauth_tx=;/);
+        assert.match(accepted.headers.get("set-cookie") ?? "", /evermatter_oauth_tx=;/);
         const refused = responses.find((response) => response.status === 410)!;
         assert.deepEqual(await refused.json(), { status: "expired" });
         assert.equal(await transactionConsumed(authorization), true);
@@ -532,7 +532,7 @@ describe(
         assert.equal(`${redirect.origin}${redirect.pathname}`, client.redirectUri);
         assert.equal(redirect.searchParams.get("state"), authorization.state);
         assert.equal(accepted.headers.get("cache-control"), "no-store");
-        assert.match(accepted.headers.get("set-cookie") ?? "", /exomem_oauth_tx=;/);
+        assert.match(accepted.headers.get("set-cookie") ?? "", /evermatter_oauth_tx=;/);
         assert.deepEqual(await grantsAndCodesFor(client), { grants: 1, codes: 1 });
 
         const issued = await issueOAuthTokensFromCodeAtomic({

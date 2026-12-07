@@ -5,4 +5,4 @@
  * mail client's one-click POST call.
  */
 export const UNSUBSCRIBE_PAGE_PATH = "/exomem/unsubscribe/monthly-update";
-export const UNSUBSCRIBE_POST_PATH = "/api/exomem/unsubscribe/monthly-update";
+export const UNSUBSCRIBE_POST_PATH = "/api/evermatter/unsubscribe/monthly-update";

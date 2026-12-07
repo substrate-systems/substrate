@@ -19,6 +19,7 @@ import { handleCloudHomeLevelsRequest } from "../cloud-home-mcp";
 import { reconcileCloudCellDesiredState } from "../cloud-lifecycle";
 import { applyCloudReleaseChanges, getCloudRolloutView } from "../cloud-release";
 import { findCloudOAuthAccessToken, findCloudOAuthLogin, recordCloudAppUse } from "../cloud-oauth";
+import { findCloudServiceCredential } from "../cloud-service-credentials";
 import { __setExomemSqlForTests, __setExomemTransactionForTests, type ExomemSql } from "../db";
 import { digestSecret, generateExternalToken } from "../security";
 import { loadOpenServiceNotices } from "../service-notice-header";
@@ -1745,6 +1746,55 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
       }
     });
   }
+
+  // Task 5.7: the shared tenant predicate reads factors_pending_since, so the gateway's own role
+  // must be able to run both lookups with it; a missing column grant would refuse every token.
+  it("lets exomem_gateway run the token and service-credential lookups, refused while the account is pending enrolment", async () => {
+    const tenantId = await newTenant();
+    const owner = await ownerPool!.query<{ owner_user_id: string }>("SELECT owner_user_id FROM exomem_tenants WHERE id = $1", [tenantId]);
+    const userId = owner.rows[0]!.owner_user_id;
+    await ownerPool!.query("INSERT INTO exomem_cloud_cells (cell_id, tenant_id, desired_state) VALUES ($1, $2, 'running')", [cellId("d"), tenantId]);
+    const client = await ownerPool!.query<{ id: string }>("SELECT id FROM exomem_oauth_clients WHERE client_id = 'exomem-cloud-cli'");
+    const clientDbId = client.rows[0]!.id;
+    const grant = await ownerPool!.query<{ id: string }>(
+      `INSERT INTO exomem_oauth_grants (user_id, tenant_id, client_id, resource, scopes)
+       VALUES ($1, $2, $3, $4, '{exomem.read,exomem.write}') RETURNING id`,
+      [userId, tenantId, clientDbId, CLOUD_RESOURCE]
+    );
+    const family = await ownerPool!.query<{ id: string }>(
+      "INSERT INTO exomem_oauth_token_families (grant_id, client_id, expires_at) VALUES ($1, $2, now() + interval '1 day') RETURNING id",
+      [grant.rows[0]!.id, clientDbId]
+    );
+    const accessDigest = randomBytes(32);
+    await ownerPool!.query(
+      `INSERT INTO exomem_oauth_access_tokens (access_digest, grant_id, family_id, client_id, resource, scopes, expires_at)
+       VALUES ($1, $2, $3, $4, $5, '{exomem.read,exomem.write}', now() + interval '1 hour')`,
+      [accessDigest, grant.rows[0]!.id, family.rows[0]!.id, clientDbId, CLOUD_RESOURCE]
+    );
+    const credentialDigest = randomBytes(32);
+    await ownerPool!.query(
+      `INSERT INTO exomem_cloud_service_credentials (tenant_id, principal, secret_digest, created_by_principal_digest)
+       VALUES ($1, 'service:gateway-probe', $2, $3)`,
+      [tenantId, credentialDigest, randomBytes(32)]
+    );
+
+    __setExomemSqlForTests(taggedSql(gatewayPool!));
+    try {
+      assert.equal((await findCloudOAuthAccessToken(accessDigest, [CLOUD_RESOURCE]))?.tenantId, tenantId);
+      assert.equal((await findCloudServiceCredential(credentialDigest, CLOUD_RESOURCE))?.tenantId, tenantId);
+
+      await ownerPool!.query("UPDATE exomem_tenants SET factors_pending_since = now() WHERE id = $1", [tenantId]);
+      assert.equal(await findCloudOAuthAccessToken(accessDigest, [CLOUD_RESOURCE]), null);
+      assert.equal(await findCloudServiceCredential(credentialDigest, CLOUD_RESOURCE), null);
+
+      // The first new factor clears pending enrolment (the flows suite proves that path).
+      await ownerPool!.query("UPDATE exomem_tenants SET factors_pending_since = NULL WHERE id = $1", [tenantId]);
+      assert.equal((await findCloudOAuthAccessToken(accessDigest, [CLOUD_RESOURCE]))?.tenantId, tenantId);
+      assert.equal((await findCloudServiceCredential(credentialDigest, CLOUD_RESOURCE))?.tenantId, tenantId);
+    } finally {
+      __setExomemSqlForTests(null);
+    }
+  });
 
   // D7 round item 1's last bullet, restated for evidence: no function or
   // procedure here needs an explicit EXECUTE grant. Every trigger/CHECK

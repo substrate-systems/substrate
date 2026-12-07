@@ -1,5 +1,6 @@
 "use client";
 
+import { productHref } from "@/lib/exomem/product-href";
 import { useState } from "react";
 import { Button, ButtonLink } from "@/components/exomem/Button";
 import { stagedImportFolder } from "@/lib/exomem/cloud-import-contract";
@@ -358,7 +359,7 @@ function ParkedNext({ filing, importId }: { filing: FilingRecord; importId: stri
       return (
         <>
           <p className={dialog.text}>Contact support with the import ID.</p>
-          <ButtonLink size="dialog" href="/exomem/support">
+          <ButtonLink size="dialog" href={productHref("/exomem/support")}>
             Contact support
           </ButtonLink>
           {filing.stop && <ImportReference importId={importId} code={filing.stop.code} />}

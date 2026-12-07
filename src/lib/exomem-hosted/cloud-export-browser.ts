@@ -3,6 +3,8 @@ import { bytesToHex } from "@noble/hashes/utils.js";
 import { Decrypter, generateX25519Identity, identityToRecipient } from "age-encryption";
 import type { CloudProtectedExportLink } from "../exomem/cloud-export-contract";
 
+// Keeps its name from before the rename: a new name would lose the keys of pending exports, which
+// could then never be decrypted, and only DevTools shows the folder.
 const ROOT = "exomem-export-identities";
 const STORAGE_IDLE_MS = 60_000;
 
@@ -72,6 +74,7 @@ export async function saveBrowserExport(
   link: CloudProtectedExportLink
 ): Promise<void> {
   const root = await navigator.storage.getDirectory();
+  // Keeps its name from before the rename, as ROOT does; only DevTools shows the folder.
   const staging = await root.getDirectoryHandle("exomem-export-downloads", { create: true });
   const name = crypto.randomUUID();
   try {
@@ -82,7 +85,7 @@ export async function saveBrowserExport(
     decrypter.addIdentity(identity);
     const plaintext = await decrypter.decrypt(verified.stream());
     try {
-      const file = await destination.getFileHandle(`exomem-export-${link.export_id}.zip`, {
+      const file = await destination.getFileHandle(`evermatter-export-${link.export_id}.zip`, {
         create: true,
       });
       await plaintext.pipeTo(await file.createWritable());

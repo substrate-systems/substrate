@@ -20,6 +20,8 @@ import {
 import { tokenDigest } from "@/lib/exomem-hosted/security";
 import { applySessionCookies, validatePublicAccessRequest } from "@/lib/exomem-hosted/sessions";
 import { applySignInDeviceCookie } from "@/lib/exomem-hosted/sign-in-device";
+import { openInvitationStep } from "@/lib/exomem-hosted/second-step-routes";
+import { SecondStepRequired } from "@/lib/exomem-hosted/sign-in-factor-state";
 import { normalizeTimeZone } from "@/lib/exomem-hosted/time-zone";
 
 export const runtime = "nodejs";
@@ -85,11 +87,18 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     }
     // A paid invite in an app's request is admitted without a code: the continuation stays open,
     // and the consent page continues at checkout with the new session.
-    const admitted = await admitInviteForBrowser({
-      inviteDigest,
-      oauth,
-      options: { timeZone, emailScheme, themeChoice, monthlyUpdateEmail },
-    });
+    let admitted: Awaited<ReturnType<typeof admitInviteForBrowser>>;
+    try {
+      admitted = await admitInviteForBrowser({
+        inviteDigest,
+        oauth,
+        options: { timeZone, emailScheme, themeChoice, monthlyUpdateEmail },
+      });
+    } catch (error) {
+      // An existing owner with a factor: the invitation waits, unused, for the second step.
+      if (!(error instanceof SecondStepRequired)) throw error;
+      return await openInvitationStep(request, requestId, { tenantId: error.tenantId, inviteDigest, formNonce: formNonce ?? null });
+    }
     if (!admitted) throw exomemErrors.accessTokenInvalid();
     const response = NextResponse.json(
       {

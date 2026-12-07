@@ -115,7 +115,7 @@ export function importApiDouble(recipient: string, partBytes = 128) {
   let filing: ((importId: string, call: "read" | "wake") => unknown) | null = null;
   const receive: typeof fetch = async (input, init) => {
     const path = String(input);
-    if (path.startsWith("/api/exomem/cloud/home/filing/")) {
+    if (path.startsWith("/api/evermatter/cloud/home/filing/")) {
       const id = decodeURIComponent(path.split("/").pop()!);
       const call = init?.method === "POST" ? "wake" : "read";
       requests.push({ path, body: { call } });
@@ -141,12 +141,12 @@ export function importApiDouble(recipient: string, partBytes = 128) {
     }
     const body = init?.body ? JSON.parse(String(init.body)) : undefined;
     requests.push({ path, body });
-    if (path === "/api/exomem/cloud/imports" && init?.method !== "POST") {
+    if (path === "/api/evermatter/cloud/imports" && init?.method !== "POST") {
       // Status without an ID prefers the open import, as the route does.
       const open = [...rows.values()].find((row) => row.requested_state === "requested");
       return Response.json({ import: open ?? [...rows.values()].at(-1) ?? null });
     }
-    if (path === "/api/exomem/cloud/imports" && init?.method === "POST") {
+    if (path === "/api/evermatter/cloud/imports" && init?.method === "POST") {
       const existing = rows.get(body.import_id);
       if (!existing)
         rows.set(body.import_id, {

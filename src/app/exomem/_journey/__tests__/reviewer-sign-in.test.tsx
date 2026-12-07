@@ -9,6 +9,7 @@ import { reviewerCopy, startCopy } from "../copy";
 before(() => {
   for (const path of [
     "../journey.module.css",
+    "../../_factors/factors.module.css",
     "../../../../components/exomem/phone.module.css",
     "../../../../components/exomem/Button.module.css",
     "../../../../components/exomem/TextField.module.css",
@@ -74,6 +75,7 @@ it("announces every failed reviewer sign-in, not only the first", async () => {
           reviewerEnabled: true,
           statusPageUrl: "https://status.example.test/",
           frame: {},
+          passkeys: { signIn: false, here: false },
         })
       )
     );

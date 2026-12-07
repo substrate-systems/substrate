@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { after, before, beforeEach, describe, it } from "node:test";
 import { Pool, type PoolClient } from "pg";
 import { applyMigrations } from "../../../../scripts/migrate";
@@ -49,6 +49,12 @@ function taggedSql(client: Pool | PoolClient): ExomemSql {
     const result = await client.query(text, values);
     return { rows: result.rows, rowCount: result.rowCount ?? 0 };
   };
+}
+
+
+/** Digests for the second step and the recovery session that a redeem opens for an account with a factor. */
+function secondStepDigests() {
+  return { pendingDigest: randomBytes(32), recoverySessionDigest: randomBytes(32), recoveryCsrfDigest: randomBytes(32) };
 }
 
 describe("sign-in code against real PostgreSQL", { skip: !DATABASE_URL }, () => {
@@ -140,6 +146,7 @@ describe("sign-in code against real PostgreSQL", { skip: !DATABASE_URL }, () => 
 
   function redeemLink(link: { linkDigest: Buffer; challengeDigest: Buffer }) {
     return redeemMagicAccessTokenAtomic({
+        ...secondStepDigests(),
       tokenDigest: link.linkDigest,
       browserChallengeDigest: link.challengeDigest,
       sessionDigest: Buffer.alloc(32, 0xa1),

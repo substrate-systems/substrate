@@ -4,6 +4,7 @@ import { normalizeTimeZone } from "@/lib/exomem-hosted/time-zone";
 import { NextResponse } from "next/server";
 import { admitFirstCloudOAuthInviteAtomic } from "@/lib/exomem-hosted/cloud-admission";
 import { ExomemHostedError } from "@/lib/exomem-hosted/errors";
+import { SecondStepRequired } from "@/lib/exomem-hosted/sign-in-factor-state";
 import { newRequestId } from "@/lib/exomem-hosted/http";
 import { readBoundedJsonRequest } from "@/lib/exomem-hosted/http";
 import {
@@ -30,6 +31,7 @@ import {
   validatePublicAccessRequest,
 } from "@/lib/exomem-hosted/sessions";
 import { applySignInDeviceCookie } from "@/lib/exomem-hosted/sign-in-device";
+import { openInvitationStep } from "@/lib/exomem-hosted/second-step-routes";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -96,20 +98,30 @@ export async function POST(request: Request): Promise<NextResponse> {
     }
     const inviteDigest = tokenDigest((body as { token: string }).token);
     if (!inviteDigest) return accessDenied();
+    const formNonce = (body as { nonce: string }).nonce;
     const session = mintSessionMaterial();
     const code = mintContinuationCode(continuation);
-    const admitted = await admitFirstCloudOAuthInviteAtomic({
-      inviteDigest,
-      transactionDigest,
-      sessionDigest: session.sessionDigest,
-      csrfDigest: session.csrfDigest,
-      sessionExpiresAt: session.expiresAt,
-      codeDigest: code.codeDigest,
-      codeExpiresAt: code.codeExpiresAt,
-      timeZone: normalizeTimeZone((body as Record<string, unknown>).timeZone),
-      emailScheme: exomemEmailScheme((body as Record<string, unknown>).emailScheme),
-      themeChoice: exomemThemeChoice((body as Record<string, unknown>).themeChoice),
-    });
+    let admitted: Awaited<ReturnType<typeof admitFirstCloudOAuthInviteAtomic>>;
+    try {
+      admitted = await admitFirstCloudOAuthInviteAtomic({
+        inviteDigest,
+        transactionDigest,
+        sessionDigest: session.sessionDigest,
+        csrfDigest: session.csrfDigest,
+        sessionExpiresAt: session.expiresAt,
+        codeDigest: code.codeDigest,
+        codeExpiresAt: code.codeExpiresAt,
+        timeZone: normalizeTimeZone((body as Record<string, unknown>).timeZone),
+        emailScheme: exomemEmailScheme((body as Record<string, unknown>).emailScheme),
+        themeChoice: exomemThemeChoice((body as Record<string, unknown>).themeChoice),
+      });
+    } catch (caught) {
+      // Reachable when the owner of a pre-payment account, which keeps its factors (a deleted one
+      // loses them), redeems another invitation here. The invitation waits, unused, for the second
+      // step, which completes through this window's app request (the form nonce), as on redeem.
+      if (!(caught instanceof SecondStepRequired)) throw caught;
+      return await openInvitationStep(request, requestId, { tenantId: caught.tenantId, inviteDigest, formNonce });
+    }
     if (!admitted) return accessDenied();
     // A paid invite is admitted without a code; the consent page continues at checkout.
     const connected = admitted.grantId !== null;
@@ -132,11 +144,11 @@ export async function POST(request: Request): Promise<NextResponse> {
     if (error instanceof ExomemHostedError && error.code === "HOSTED_ADMISSION_CLOSED") {
       return temporarilyUnavailable(requestId);
     }
-    // The invitation is fine, but its account needs a passkey or the authenticator app: the
-    // page shows the readable answer rather than a denial of the invitation.
-    if (error instanceof ExomemHostedError && error.code === "SIGN_IN_UNAVAILABLE") {
+    // An account that needs its factor, or is pending enrolment after a recovery: the page shows the
+    // readable answer rather than a denial of the invitation.
+    if (error instanceof ExomemHostedError && (error.code === "SIGN_IN_UNAVAILABLE" || error.code === "RECOVERY_UNFINISHED")) {
       return NextResponse.json(
-        { error: "sign_in_unavailable", error_description: error.message },
+        { error: error.code === "RECOVERY_UNFINISHED" ? "recovery_unfinished" : "sign_in_unavailable", error_description: error.message },
         { status: error.status, headers: oauthNoStoreHeaders() }
       );
     }

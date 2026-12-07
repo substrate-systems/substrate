@@ -53,7 +53,7 @@ const LEVELS = [
   },
 ] as const;
 type Level = (typeof LEVELS)[number]["value"];
-const MCP_ADDRESS = "https://substratesystems.io/api/exomem/mcp/v1";
+const MCP_ADDRESS = "https://mcp.evermatter.ai/mcp";
 const CLAUDE = { name: "Claude", glyph: "C", glyphSize: 20 };
 const FIELD_KINDS: readonly FieldKind[] = ["quiet", "live", "hold", "go", "done", "stop"];
 const MODAL_STEPS = {
@@ -93,7 +93,7 @@ function ThemePair({
   return (
     <div className={stacked ? styles.stack : styles.pair}>
       {(["dark", "light"] as const).map((theme) => (
-        <div key={theme} className={`brand-exomem ${styles.panel}`} data-theme={theme}>
+        <div key={theme} className={`brand-evermatter ${styles.panel}`} data-theme={theme}>
           <span className={styles.panelLabel}>{theme}</span>
           {render(theme)}
         </div>
@@ -420,11 +420,11 @@ export function DesignSystemShowcase({
   return (
     <main className={styles.page}>
       <div className={styles.intro}>
-        <span className={styles.eyebrow}>Rendered from src/app/exomem/exomem-tokens.css</span>
+        <span className={styles.eyebrow}>Rendered from the design tokens</span>
         <h1 className={styles.title}>The Evermatter design system</h1>
         <p className={styles.lede}>
-          Every component in each of its states, dark and light side by side. Compare it with
-          docs/exomem-design/reference/boards/R40-Design-System.dc.html.
+          Every component in each of its states, dark and light side by side. Compare it with the
+          design system reference board.
         </p>
         <div className={styles.row}>
           <ThemeToggle />

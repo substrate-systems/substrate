@@ -9,6 +9,10 @@ const CHALLENGE = Buffer.alloc(32, 0x23).toString("base64url");
 const RIGHT_CODE = "482913";
 // A new person's code: the redeem step reports an invitation, not an owner's session.
 const INVITE_CODE = "135790";
+// An owner whose account holds a factor, and one whose account is pending enrolment after a recovery.
+const SECOND_STEP_CODE = "246802";
+const RECOVERY_CODE = "975310";
+const FACTOR_TENANT = "018f2d91-7c42-7000-8000-000000000052";
 const REFUSAL = {
   status: "code_refused",
   message: "That code did not work. Check the newest email, or request a new one.",
@@ -19,6 +23,7 @@ let redeemCalls: {
   browserChallenge: string;
   network: string;
   deviceCookie?: string | null;
+  formNonce?: string | null;
   timeZone?: string | null;
   emailScheme?: string | null;
   themeChoice?: string | null;
@@ -33,6 +38,9 @@ let admissions: {
 // What the invitation admission answers: the destination and whether it used up the app request.
 let admission: { destination: string; connected: boolean } | null = null;
 let events: { event: string; tenantId?: string }[] = [];
+// The owner's account the invitation names holds a factor, so admission asks for the second step.
+let inviteNeedsSecondStep = false;
+let openedSteps: { tenantId: string; inviteDigest: Buffer; formNonce: string | null }[] = [];
 
 before(async () => {
   mock.module("@/lib/exomem-hosted/access", {
@@ -44,6 +52,21 @@ before(async () => {
         redeemCalls.push(input);
         if (input.code === INVITE_CODE) {
           return { ok: true, kind: "invite", inviteDigest: Buffer.alloc(32, 0x31) };
+        }
+        if (input.code === SECOND_STEP_CODE) {
+          return { ok: true, kind: "second_step", tenantId: FACTOR_TENANT, pendingSecret: "pending-secret" };
+        }
+        if (input.code === RECOVERY_CODE) {
+          return {
+            ok: true,
+            kind: "recovery",
+            tenantId: FACTOR_TENANT,
+            recovery: {
+              sessionToken: "recovery-token",
+              csrfToken: "recovery-csrf",
+              expiresAt: new Date(Date.now() + 60 * 60_000),
+            },
+          };
         }
         if (input.code !== RIGHT_CODE) return { ok: false, stage: refusalStage };
         return {
@@ -81,6 +104,10 @@ before(async () => {
     namedExports: {
       admitInviteForBrowser: async (input: (typeof admissions)[number]) => {
         admissions.push(input);
+        if (inviteNeedsSecondStep) {
+          const { SecondStepRequired } = await import("@/lib/exomem-hosted/sign-in-factor-state");
+          throw new SecondStepRequired(FACTOR_TENANT);
+        }
         if (!admission) return null;
         return {
           tenantId: "018f2d91-7c42-7000-8000-000000000042",
@@ -92,6 +119,13 @@ before(async () => {
           viaOAuth: input.oauth !== null,
           ...admission,
         };
+      },
+    },
+  });
+  mock.module("@/lib/exomem-hosted/second-step", {
+    namedExports: {
+      openInvitationSecondStep: async (input: (typeof openedSteps)[number]) => {
+        openedSteps.push(input);
       },
     },
   });
@@ -109,6 +143,8 @@ beforeEach(() => {
   paddedAnswers = 0;
   continuationLive = true;
   refusalStage = "mismatch";
+  inviteNeedsSecondStep = false;
+  openedSteps = [];
 });
 
 async function submit(
@@ -150,7 +186,10 @@ describe("sign-in code route", () => {
       assert.equal(response.status, 401);
       assert.equal(response.headers.get("cache-control"), "no-store");
       assert.deepEqual(await response.json(), REFUSAL);
-      assert.doesNotMatch(response.headers.getSetCookie().join("\n"), /exomem_session=/);
+      assert.doesNotMatch(
+        response.headers.getSetCookie().join("\n"),
+        /(evermatter|exomem)_session=/
+      );
     }
     // Only the well-formed tries with a challenge reach the redeem step.
     assert.equal(redeemCalls.length, 3);
@@ -159,7 +198,10 @@ describe("sign-in code route", () => {
 
   it("keeps the challenge cookie after a refusal so the person can try again", async () => {
     const refused = await submit({ code: "000000" });
-    assert.doesNotMatch(refused.headers.getSetCookie().join("\n"), /exomem_magic_challenge/);
+    assert.doesNotMatch(
+      refused.headers.getSetCookie().join("\n"),
+      /(evermatter|exomem)_magic_challenge/
+    );
   });
 
   it("counts no invitation when an owner signs in", async () => {
@@ -172,7 +214,10 @@ describe("sign-in code route", () => {
     assert.equal(redeemCalls[0]!.deviceCookie, "v1.1.device.mac");
     assert.equal(refused.status, 401);
     assert.deepEqual(await refused.json(), REFUSAL);
-    assert.doesNotMatch(refused.headers.getSetCookie().join("\n"), /exomem_sign_in_device/);
+    assert.doesNotMatch(
+      refused.headers.getSetCookie().join("\n"),
+      /(evermatter|exomem)_sign_in_device/
+    );
   });
 
   it("signs in on the right code, with spaces, and clears the challenge cookie", async () => {
@@ -184,19 +229,21 @@ describe("sign-in code route", () => {
         browserChallenge: CHALLENGE,
         network: "203.0.113.9",
         deviceCookie: null,
+        formNonce: null,
         timeZone: null,
         emailScheme: null,
         themeChoice: null,
       },
     ]);
     const cookies = response.headers.getSetCookie().join("\n");
-    assert.match(cookies, /exomem_session=/);
-    assert.match(cookies, /exomem_magic_challenge=.*Max-Age=0/i);
-    // The browser is now known to the account, for 400 days, and only the access routes receive it.
+    assert.match(cookies, /evermatter_session=/);
+    assert.match(cookies, /evermatter_magic_challenge=.*Max-Age=0/i);
+    // The browser is now known to the account, for 400 days, and only the current access routes
+    // receive it, whichever prefix the sign-in came through.
     const device = response.headers
       .getSetCookie()
-      .find((cookie) => cookie.startsWith("exomem_sign_in_device="));
-    assert.match(device ?? "", /Path=\/api\/exomem\/access(;|$)/);
+      .find((cookie) => cookie.startsWith("evermatter_sign_in_device="));
+    assert.match(device ?? "", /Path=\/api\/evermatter\/access(;|$)/);
     assert.match(device ?? "", /Max-Age=34560000/);
     assert.match(device ?? "", /HttpOnly/i);
     assert.match(device ?? "", /SameSite=lax/i);
@@ -279,8 +326,8 @@ describe("sign-in code route", () => {
       assert.equal(admissions[0]!.options.timeZone, "Europe/Helsinki");
       assert.equal(admissions[0]!.options.monthlyUpdateEmail, false);
       const cookies = response.headers.getSetCookie().join("\n");
-      assert.match(cookies, /exomem_session=/);
-      assert.match(cookies, /exomem_magic_challenge=.*Max-Age=0/i);
+      assert.match(cookies, /evermatter_session=/);
+      assert.match(cookies, /evermatter_magic_challenge=.*Max-Age=0/i);
     });
 
     // The link's route counts an invitation it admits without an app request; the code path counts
@@ -324,8 +371,52 @@ describe("sign-in code route", () => {
       const response = await submit({ code: INVITE_CODE });
       assert.equal(response.status, 401);
       assert.deepEqual(await response.json(), REFUSAL);
-      assert.doesNotMatch(response.headers.getSetCookie().join("\n"), /exomem_session=/);
+      assert.doesNotMatch(
+        response.headers.getSetCookie().join("\n"),
+        /(evermatter|exomem)_session=/
+      );
       assert.equal(paddedAnswers, 1);
+    });
+  });
+
+  describe("an account with a factor or pending enrolment", () => {
+    it("opens the second step with its own cookie and no session, carrying the window's form nonce", async () => {
+      const response = await submit({ code: SECOND_STEP_CODE, formNonce: "original-form-nonce" });
+      assert.equal(response.status, 200);
+      assert.equal((await response.json()).status, "second_step");
+      const cookies = response.headers.getSetCookie().join("\n");
+      assert.match(cookies, /evermatter_sign_in_pending=pending-secret;.*HttpOnly/i);
+      assert.doesNotMatch(cookies, /(evermatter|exomem)_session=/);
+      assert.equal(redeemCalls[0]!.formNonce, "original-form-nonce");
+      assert.equal(paddedAnswers, 1);
+    });
+
+    it("opens a recovery session with its own cookies on Home's recovery view, and no owner session", async () => {
+      const response = await submit({ code: RECOVERY_CODE });
+      assert.equal(response.status, 200);
+      const body = await response.json();
+      assert.equal(body.status, "recovery");
+      assert.equal(body.destination, "/exomem/home");
+      const cookies = response.headers.getSetCookie().join("\n");
+      assert.match(cookies, /evermatter_recovery_session=recovery-token/);
+      assert.match(cookies, /evermatter_recovery_csrf=recovery-csrf/);
+      // Recovery clears the revoked owner cookie and sets no owner session in its place.
+      assert.doesNotMatch(cookies, /(evermatter|exomem)_session=[^;\s]/);
+      assert.match(cookies, /evermatter_session=;[^,]*Max-Age=0/i);
+    });
+
+    it("keeps an invitation unused and opens the second step when its owner holds a factor", async () => {
+      inviteNeedsSecondStep = true;
+      const response = await submit({ code: INVITE_CODE, formNonce: "original-form-nonce" });
+      assert.equal(response.status, 200);
+      assert.equal((await response.json()).status, "second_step");
+      assert.equal(openedSteps.length, 1);
+      assert.equal(openedSteps[0]!.tenantId, FACTOR_TENANT);
+      assert.deepEqual(openedSteps[0]!.inviteDigest, Buffer.alloc(32, 0x31));
+      assert.equal(openedSteps[0]!.formNonce, "original-form-nonce");
+      const cookies = response.headers.getSetCookie().join("\n");
+      assert.match(cookies, /evermatter_sign_in_pending=/);
+      assert.doesNotMatch(cookies, /(evermatter|exomem)_session=/);
     });
   });
 

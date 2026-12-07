@@ -599,9 +599,9 @@ it("a hidden tab reads no filing until the person returns to it", async () => {
   api.answerFiling(() => ({ state: "live", filing: working }));
   const page = await home({ api, hidden: true });
   const filingReads = () =>
-    api.requests.filter(({ path }) => path.startsWith("/api/exomem/cloud/home/filing/")).length;
+    api.requests.filter(({ path }) => path.startsWith("/api/evermatter/cloud/home/filing/")).length;
   await page.until(
-    () => api.requests.some(({ path }) => path === "/api/exomem/cloud/imports"),
+    () => api.requests.some(({ path }) => path === "/api/evermatter/cloud/imports"),
     "the read that finds the staged import"
   );
   await act(() => new Promise((resolve) => setTimeout(resolve, 200)));
@@ -692,7 +692,7 @@ it("filing finishes without an assistant: the row and the dialog show the filed 
   assert.ok(!page.text().includes("Copy review instructions"));
   // Filing that has finished stops asking the cell, and a finished stage is not woken.
   const reads = api.requests.filter(({ path }) =>
-    path.startsWith("/api/exomem/cloud/home/filing/")
+    path.startsWith("/api/evermatter/cloud/home/filing/")
   );
   assert.ok(reads.length <= 2);
   assert.equal(wakes(api), 0);

@@ -7,15 +7,17 @@ import { cloudExportsEnabled } from "@/lib/exomem-hosted/cloud-exports";
 import { loadConsentView, type ConsentApp } from "@/lib/exomem-hosted/consent-view";
 import { findExomemSessionByDigest } from "@/lib/exomem-hosted/db";
 import { known, unknown } from "@/lib/exomem-hosted/known";
-import {
-  EXOMEM_OAUTH_CONTINUITY_COOKIE,
-  EXOMEM_OAUTH_FORM_NONCE_COOKIE,
-  OAUTH_TRANSACTION_TTL_MS,
-} from "@/lib/exomem-hosted/oauth-continuity";
+import { OAUTH_TRANSACTION_TTL_MS } from "@/lib/exomem-hosted/oauth-continuity";
 import { exomemCheckoutPriceId } from "@/lib/exomem-hosted/paddle-config";
 import { tokenDigest } from "@/lib/exomem-hosted/security";
-import { EXOMEM_SESSION_COOKIE } from "@/lib/exomem-hosted/sessions";
+import {
+  OAUTH_CONTINUITY_COOKIE,
+  OAUTH_FORM_NONCE_COOKIE,
+  renamedValue,
+  SESSION_COOKIE,
+} from "@/lib/exomem-hosted/renamed-cookies";
 import { statusPageUrl } from "@/lib/exomem-hosted/status-page-url";
+import { passkeyAvailability } from "../_factors/availability";
 import AuthorizeClient, { type AccountFacts, type RequestApp } from "./authorize-client";
 import { consentScreen } from "./consent-screen";
 
@@ -93,11 +95,12 @@ export default async function ExomemAuthorizePage({
 }) {
   const cookieStore = await cookies();
   const query = await searchParams;
-  const sessionCookie = cookieStore.get(EXOMEM_SESSION_COOKIE)?.value;
+  const read = (name: string) => cookieStore.get(name)?.value;
+  const sessionCookie = renamedValue(SESSION_COOKIE, read) ?? undefined;
   const view = await loadConsentView({
     confirmation: query.confirmation,
-    transactionCookie: cookieStore.get(EXOMEM_OAUTH_CONTINUITY_COOKIE)?.value,
-    formNonceCookie: cookieStore.get(EXOMEM_OAUTH_FORM_NONCE_COOKIE)?.value,
+    transactionCookie: renamedValue(OAUTH_CONTINUITY_COOKIE, read) ?? undefined,
+    formNonceCookie: renamedValue(OAUTH_FORM_NONCE_COOKIE, read) ?? undefined,
     sessionCookie,
   });
   const screen = consentScreen(view);
@@ -122,6 +125,7 @@ export default async function ExomemAuthorizePage({
         confirmation: view.confirmation,
         nonce: view.nonce,
         reviewerEnabled: view.reviewerEnabled,
+        passkeys: passkeyAvailability(),
         connectorSettingsUrl: view.connectorSettingsUrl.value,
         account: view.signedInEmail ? await accountFacts(sessionCookie) : NOT_SIGNED_IN,
         priceId: exomemCheckoutPriceId(),

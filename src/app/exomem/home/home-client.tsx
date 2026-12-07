@@ -1,5 +1,6 @@
 "use client";
 
+import { productHref } from "@/lib/exomem/product-href";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button, ButtonLink } from "@/components/exomem/Button";
 import { Notice } from "@/components/exomem/Notice";
@@ -95,6 +96,7 @@ import {
 import styles from "./home.module.css";
 import { activityEventKey, createActivityObserver, type ActivityEvent } from "./home-activity";
 import { SourceOffer } from "@/components/exomem/SourceOffer";
+import { useHomeFactors } from "../_factors/home-factors";
 
 /** Home reads activity, and the status poll, this often while the tab is visible. */
 const REFRESH_MS = 30_000;
@@ -703,6 +705,13 @@ export default function HomeClient({
     );
   }
 
+  // Sign-in protection: the recommendation, the "Sign-in" section and its dialog (task 7.3).
+  const factors = useHomeFactors({
+    enabled: account?.kind === "owner" && !signedOut && !signingOut,
+    email: account?.kind === "owner" ? account.email : null,
+    onSignedOut: goToSignIn,
+  });
+
   // --- Render ---
 
   const reviewer = account?.kind === "reviewer";
@@ -952,7 +961,11 @@ export default function HomeClient({
                             Add storage
                           </Button>
                         ) : action === "support" ? (
-                          <ButtonLink key={action} size="detail" href="/exomem/support">
+                          <ButtonLink
+                            key={action}
+                            size="detail"
+                            href={productHref("/exomem/support")}
+                          >
                             Contact support
                           </ButtonLink>
                         ) : null
@@ -964,6 +977,7 @@ export default function HomeClient({
                 {notice.text}
               </Notice>
             ))}
+            {factors.recommendation}
             {first && (
               <div className={styles.firstNote}>
                 <span
@@ -1062,7 +1076,7 @@ export default function HomeClient({
           </div>
           <div className={styles.secondaryColumn}>
             {accessLogOffered && (
-              <a className={styles.inlineButton} href="/exomem/access-log">
+              <a className={styles.inlineButton} href={productHref("/exomem/access-log")}>
                 Access log
               </a>
             )}
@@ -1094,12 +1108,14 @@ export default function HomeClient({
               billingMessage={billingError?.control === "plan" ? billingError.text : null}
               onStorage={canAddStorage ? openStorage : undefined}
             />
+            {factors.section}
           </div>
         </div>
         <div className={styles.footer}>Everything else happens in your assistant.</div>
         <SourceOffer release={status?.runningRelease} />
       </div>
       {dialogs}
+      {factors.dialog}
       {storageOpen && account?.kind === "owner" && (
         <StorageDialog
           key={account.email}
