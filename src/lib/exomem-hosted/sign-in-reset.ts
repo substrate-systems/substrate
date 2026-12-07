@@ -444,7 +444,15 @@ export async function cancelResetByCodeKey(
   const resetId = target?.resetId ?? (await absentUuid("reset", email));
   const checked = checkCeremonyChallenge(input.challenge, "reset_cancel", resetCancelBinding(resetId));
   const proved = await withExomemTransaction(async (tx) => {
-    if (target) await lockResetTenant(tx, target.tenantId);
+    if (target) {
+      await lockResetTenant(tx, target.tenantId);
+      // Same recheck the app path makes under the lock: an ended reset spends no challenge.
+      const waiting = await tx`
+        /* exomem:sign-in-reset-code-key-waiting */
+        SELECT 1 FROM exomem_sign_in_resets WHERE id = ${target.resetId}::uuid AND state = 'waiting'
+      `;
+      if (waiting.rows.length !== 1) return false;
+    }
     await consumeChallengeDigest(tx, checked.digest, checked.expiresAt);
     const key = await verifyCancelCodeSignatures(tx, {
       tenantId: target?.tenantId ?? (await absentUuid("tenant", email)),
@@ -496,7 +504,14 @@ export async function cancelResetByAppCode(
   }
   const matched = await withExomemTransaction(async (tx) => {
     await lockResetTenant(tx, target.tenantId);
+    // A reset that ended between the lookup and this lock leaves the codes' time steps
+    // unspent: recheck before the app's replay rule moves them.
+    const waiting = await tx`
+      /* exomem:sign-in-reset-app-waiting */
+      SELECT 1 FROM exomem_sign_in_resets WHERE id = ${target.resetId}::uuid AND state = 'waiting'
+    `;
     if (
+      waiting.rows.length !== 1 ||
       !(await acceptConsecutiveAppCodes(tx, {
         tenantId: target.tenantId,
         code: input.code,
@@ -679,19 +694,24 @@ export async function sweepSignInResets(limit = SWEEP_LIMIT): Promise<SignInRese
   const bounded = Math.max(1, Math.min(Math.floor(limit), 1_000));
 
   // Expiry first: a window that closed turns the wait into an ended reset, which the notice lane
-  // below then announces.
+  // below then announces. The candidates take their row locks in the subquery — SKIP LOCKED
+  // drops a row another transaction holds, so a finish mid-commit is never overwritten after
+  // it lands: `id IN` alone would recheck a stale snapshot under READ COMMITTED.
   const expired = await executeExomemSql`
     /* exomem:sign-in-reset-sweep-expire */
     UPDATE exomem_sign_in_resets SET state = 'expired', ended_at = now()
     WHERE id IN (
       SELECT id FROM exomem_sign_in_resets
       WHERE state = 'waiting' AND closes_at <= now() ORDER BY closes_at LIMIT ${bounded}
+      FOR UPDATE SKIP LOCKED
     )
     RETURNING id
   `;
 
-  // Each mark commits with its email in one transaction, so a failed enqueue never leaves a
-  // flag set over an unsent notice; two sweeps racing a row collide on the dedupe key.
+  // Each mark runs before its email inside one transaction and rechecks the state it was
+  // selected under, so a reset that ended between selection and mark gets no email; a failed
+  // enqueue never leaves a flag set over an unsent notice, and two sweeps racing a row see the
+  // loser's mark match nothing instead of colliding on the dedupe key.
   const remindable = await executeExomemSql`
     /* exomem:sign-in-reset-sweep-remind-candidates */
     SELECT id FROM exomem_sign_in_resets
@@ -703,6 +723,13 @@ export async function sweepSignInResets(limit = SWEEP_LIMIT): Promise<SignInRese
   const remindableRows = await sweepRows(remindable.rows.map((row) => String(row.id)));
   for (const row of remindableRows) {
     await withExomemTransaction(async (tx) => {
+      const marked = await tx`
+        /* exomem:sign-in-reset-sweep-remind */
+        UPDATE exomem_sign_in_resets SET reminded_at = now()
+        WHERE id = ${row.id}::uuid AND state = 'waiting' AND reminded_at IS NULL
+        RETURNING id
+      `;
+      if (marked.rows.length !== 1) return;
       await enqueueExomemEmail(tx, {
         kind: "sign_in_reset_reminder",
         dedupeKey: `sign_in_reset_reminder:${row.id}`,
@@ -711,11 +738,6 @@ export async function sweepSignInResets(limit = SWEEP_LIMIT): Promise<SignInRese
         expiresAt: row.closes_at,
         payload: { version: 1, tenantId: row.tenant_id, resetId: row.id },
       });
-      await tx`
-        /* exomem:sign-in-reset-sweep-remind */
-        UPDATE exomem_sign_in_resets SET reminded_at = now()
-        WHERE id = ${row.id}::uuid AND reminded_at IS NULL
-      `;
     });
   }
 
@@ -728,6 +750,13 @@ export async function sweepSignInResets(limit = SWEEP_LIMIT): Promise<SignInRese
   const dueRows = await sweepRows(dueMark.rows.map((row) => String(row.id)));
   for (const row of dueRows) {
     await withExomemTransaction(async (tx) => {
+      const marked = await tx`
+        /* exomem:sign-in-reset-sweep-due */
+        UPDATE exomem_sign_in_resets SET due_notified_at = now()
+        WHERE id = ${row.id}::uuid AND state = 'waiting' AND due_notified_at IS NULL
+        RETURNING id
+      `;
+      if (marked.rows.length !== 1) return;
       await enqueueExomemEmail(tx, {
         kind: "sign_in_reset_due",
         dedupeKey: `sign_in_reset_due:${row.id}`,
@@ -736,11 +765,6 @@ export async function sweepSignInResets(limit = SWEEP_LIMIT): Promise<SignInRese
         expiresAt: row.closes_at,
         payload: { version: 1, tenantId: row.tenant_id, resetId: row.id },
       });
-      await tx`
-        /* exomem:sign-in-reset-sweep-due */
-        UPDATE exomem_sign_in_resets SET due_notified_at = now()
-        WHERE id = ${row.id}::uuid AND due_notified_at IS NULL
-      `;
     });
   }
 
@@ -762,6 +786,13 @@ export async function sweepSignInResets(limit = SWEEP_LIMIT): Promise<SignInRese
           ? ("sign_in_reset_expired" as const)
           : ("sign_in_reset_finished" as const);
     await withExomemTransaction(async (tx) => {
+      const marked = await tx`
+        /* exomem:sign-in-reset-sweep-notified */
+        UPDATE exomem_sign_in_resets SET notified_at = now()
+        WHERE id = ${row.id}::uuid AND notified_at IS NULL AND state = ${row.state}
+        RETURNING id
+      `;
+      if (marked.rows.length !== 1) return;
       await enqueueExomemEmail(tx, {
         kind,
         dedupeKey: `${kind}:${row.id}`,
@@ -769,20 +800,12 @@ export async function sweepSignInResets(limit = SWEEP_LIMIT): Promise<SignInRese
         ...addresseeOf(row),
         payload: { version: 1, tenantId: row.tenant_id, resetId: row.id },
       });
-      const marked = await tx`
-        /* exomem:sign-in-reset-sweep-notified */
-        UPDATE exomem_sign_in_resets SET notified_at = now()
-        WHERE id = ${row.id}::uuid AND notified_at IS NULL
-        RETURNING id
-      `;
-      if (marked.rows.length === 1) {
-        emitAccessEvent({
-          event: `access.sign_in_reset.${row.state}`,
-          outcome: "succeeded",
-          tenantId: row.tenant_id,
-          reason: row.cancel_reason ?? undefined,
-        });
-      }
+      emitAccessEvent({
+        event: `access.sign_in_reset.${row.state}`,
+        outcome: "succeeded",
+        tenantId: row.tenant_id,
+        reason: row.cancel_reason ?? undefined,
+      });
     });
     endedNotified += 1;
   }
@@ -803,6 +826,7 @@ export async function sweepSignInResets(limit = SWEEP_LIMIT): Promise<SignInRese
           WHERE tenant.id = reset.tenant_id
             AND tenant.sign_in_reset_blocked_at > now() - ${SIGN_IN_RESET_BLOCK_MS} * interval '1 millisecond'))
       ORDER BY reset.ended_at LIMIT ${bounded}
+      FOR UPDATE OF reset SKIP LOCKED
     )
     RETURNING id
   `;

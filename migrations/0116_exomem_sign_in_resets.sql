@@ -112,7 +112,9 @@ BEGIN
     WHERE reset.id = (
       SELECT waiting.id FROM exomem_sign_in_resets AS waiting
       WHERE waiting.tenant_id = NEW.tenant_id AND waiting.state = 'waiting'
-        AND waiting.requested_at < NEW.factor_checked_at
+        -- as on the session insert below: a check whose transaction opened before a
+        -- concurrent start committed still cancels, a stale check timestamp does not.
+        AND (waiting.requested_at < NEW.factor_checked_at OR NEW.factor_checked_at = now())
       FOR UPDATE
     );
   RETURN NULL;
