@@ -400,6 +400,20 @@ export async function cancelResetByToken(token: string): Promise<"cancelled" | "
 type CancelProof = { token?: string | null; email?: string | null };
 type CancelTarget = { tenantId: string; resetId: string };
 
+/** The live account a typed email names, whether or not a reset waits: null for an unknown address. */
+async function tenantIdByEmail(email: string): Promise<string | null> {
+  const { rows } = await executeExomemSql`
+    /* exomem:sign-in-reset-tenant-by-email */
+    SELECT tenant.id
+    FROM exomem_tenants AS tenant
+    JOIN exomem_users AS owner ON owner.id = tenant.owner_user_id AND owner.deleted_at IS NULL
+    WHERE owner.email = ${email}::citext AND tenant.deleted_at IS NULL
+      AND tenant.status IN ('provisioning', 'active', 'suspended')
+  `;
+  const row = rows[0] as { id: string } | undefined;
+  return row ? row.id : null;
+}
+
 /**
  * The account a typed email names, with its waiting reset: null for an unknown address, an
  * account with no reset and an ended one alike.
@@ -480,9 +494,12 @@ export async function resetCancelCodeChallenge(proof: CancelProof): Promise<{
   }
   // Without the token every address gets the same answer: the challenge binds the reset if the
   // email names a waiting one, an absent one if not, and the key list is the fixed version set —
-  // never the account's own. The tenant id stays because the typed code's key derives under it;
-  // a real and an absent uuid are the same answer to look at.
-  const tenantId = target?.tenantId ?? absentUuid("tenant", proof.email!);
+  // never the account's own. The tenant id stays because the typed code's key derives under it.
+  // It is the account's id whether or not a reset waits, so asking again after a reset ends
+  // returns the same uuid and the answer never shows the reset's state; an unknown address gets
+  // a stable derived one.
+  const ownerTenantId = await tenantIdByEmail(proof.email!.trim());
+  const tenantId = ownerTenantId ?? absentUuid("tenant", proof.email!);
   const resetId = target?.resetId ?? absentUuid("reset", proof.email!);
   return {
     challenge: mintCeremonyChallenge("factor_check", resetCancelBinding(resetId)).challenge,

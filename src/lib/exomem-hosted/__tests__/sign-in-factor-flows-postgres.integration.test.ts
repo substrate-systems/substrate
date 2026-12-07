@@ -1500,6 +1500,9 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
       assert.equal(reset.state, "cancelled");
       assert.equal(reset.cancel_reason, "recovery");
       assert.equal(reset.owner_proved, true);
+      // With no reset waiting, the same address still gets the same tenant id, so asking again
+      // never shows whether a reset waits.
+      assert.equal((await resetCancelCodeChallenge({ email: EMAIL })).tenantId, tenantId);
     });
 
     it("prunes ended rows older than thirty days once their notice is sent", async () => {
