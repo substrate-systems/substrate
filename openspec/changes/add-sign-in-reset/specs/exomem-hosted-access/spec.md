@@ -37,7 +37,12 @@ The system SHALL let a person start a reset only after a correct emailed code in
 #### Scenario: The setting off gates the step's offers
 
 - **WHEN** the setting is off and a reset is due or could start
-- **THEN** the step shows a waiting reset's times but offers neither a start nor a finish — cancelling always works
+- **THEN** the step shows a waiting reset's times but offers neither a start nor a finish — once the records are wired, cancelling works whether the setting is on or off
+
+#### Scenario: The cancel surface before the records are wired
+
+- **WHEN** the keys side's records are not wired and a person opens the cancel page or posts to a cancel or challenge route
+- **THEN** every one answers 404 — no reset can exist before then, and the routes would only expose the enumeration oracles
 
 ### Requirement: A reset waits seven days, then can be finished for seven days
 
@@ -56,7 +61,7 @@ A reset SHALL be due 168 hours after it starts and SHALL expire, unfinished, 168
 #### Scenario: A finish after the window closed
 
 - **WHEN** a person asks to finish a reset whose 168-hour finish window has closed
-- **THEN** the system refuses it and the reset expires
+- **THEN** the finish is refused, and the sweep expires the reset at its next pass — the refusal changes nothing itself
 
 ### Requirement: An account holds one waiting reset, with a sticky block after an owner's cancel
 
@@ -148,7 +153,7 @@ The system SHALL cancel a waiting reset when, after it started, an owner session
 
 ### Requirement: Every end of a reset is announced
 
-When a reset is cancelled, expires or finishes, the system SHALL email the owner and record a content-free event within the lifecycle sweep's interval. A notice of a cancel or expiry SHALL advise, only if the owner did not ask for the reset, that someone who can read the account's email did and that the owner should change the account email.
+When a reset is cancelled, expires or finishes, the system SHALL email the owner and record a content-free event within the lifecycle sweep's interval. A notice of an owner-proved cancel or an expiry SHALL advise, only if the owner did not ask for the reset, that someone who can read the account's email did and that the owner should change the account email.
 
 #### Scenario: A trigger cancels a reset
 
@@ -157,7 +162,7 @@ When a reset is cancelled, expires or finishes, the system SHALL email the owner
 
 ### Requirement: A mailbox holder spends only their own tries, never the account's
 
-The cancel page SHALL cancel on a cancel-only proof — two consecutive app codes in one request, or a code-key signature — with the typed email, granting nothing else; a wrong proof, an unknown address and a resetless account SHALL get the same answer in the same time. The app pair and the challenge SHALL each be bounded per network plus the typed address; the code-key proof SHALL draw no lane at all, and no bound SHALL touch the account's budgets or the app lock.
+The cancel page SHALL cancel on a cancel-only proof — two consecutive app codes in one request, or a code-key signature — granting nothing else; a wrong proof, an unknown address and a resetless account SHALL get the same answer in the same time. A generous per-network lane SHALL draw on every cancel route, the app pair and the challenge one per network plus the typed address; the code-key proof SHALL draw none; no bound SHALL touch the account's budgets or the app lock.
 
 #### Scenario: A mailbox holder spends tries on the cancel page
 
@@ -173,11 +178,6 @@ The cancel page SHALL cancel on a cancel-only proof — two consecutive app code
 
 - **WHEN** wrong code-key signatures have run many times against an address and a correct signature arrives
 - **THEN** the reset is cancelled — the code-key proof draws no lane, so misses never bound it
-
-#### Scenario: A guesser of app codes gains nothing real
-
-- **WHEN** someone who knows the account email guesses app-code pairs on the cancel page from many network addresses
-- **THEN** a hit needs two consecutive codes right in one request — the square of one code's chance — and the worst a hit does is cancel a reset that is owner-proved, which blocks new starts and grants nothing else
 
 #### Scenario: Answers never leak the account
 

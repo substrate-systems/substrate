@@ -1302,11 +1302,18 @@ and pending sign-in, revokes every assistant grant, and signs the browser in
 on the emailed code — the same landing state as a recovery. The OpenSpec
 change `add-sign-in-reset` holds the design.
 
-Preconditions, all enforced in `sign-in-reset.ts`: the account must hold a
-factor, `records.wired` must be true and the keys side's lock off —
-`wired` is a contract, meaning the records are real AND the keys side's
-lock-on write takes the tenant row `FOR UPDATE` and re-checks its session
-and passkeys under it, which is what makes the finish's lock read atomic; the lock's own recovery outranks a reset, and
+Preconditions: the account must hold a factor, `records.wired` must be
+true and the keys side's lock off — the factor, `wired` and lock reads
+are enforced in `sign-in-reset.ts`, while `wired` is a contract the keys
+side holds, meaning the records are real AND the keys side's lock-on
+write takes the tenant row `FOR UPDATE` and re-checks its session and
+passkeys under it, which is what makes the finish's lock read atomic.
+"Lock on" means every lock state from the first wrap of memory under
+sign-in's passkeys or code keys onward — enrolment or conversion in
+progress counts; the state does not live in this database, so a lock
+coming on mid-wait is cancelled only when a finish meets it here, and
+the change that lands the state adds the cancel trigger in the same
+migration. The lock's own recovery outranks a reset, and
 a finish under it cancels the reset with reason `lock`, which commits
 before the refusal answers; a finish with the records unwired refuses
 with its own error, not the lock's, and leaves the reset waiting. One
@@ -1348,15 +1355,18 @@ mailbox alone proves no factor.
 when known.
 
 The cancel page (`/exomem/reset`) takes the account's typed email with two
-consecutive authenticator-app codes or a recovery-code signature. The
-app-code tries and the code-key challenge are each bounded per network
-plus the typed address (IPv6 per /48 prefix, IPv4 per address); the
-code-key proof itself draws no lane — a 128-bit secret needs no guessing
-bound, and a right signature is never refused. Neither touches the
-account's budgets or the app lock; a mailbox holder on the owner's own
-network can spend both of that network's cancel-page lanes for the
-owner's address, and the owner then cancels from another network or by a
-passkey sign-in on Home. The operator cannot finish or cancel a reset for the
+consecutive authenticator-app codes or a recovery-code signature — and the
+page and its routes answer 404 until the keys side's records are wired:
+no reset can exist before then, and the routes would only expose the
+enumeration oracles. The app-code tries and the code-key challenge are
+each bounded per network plus the typed address (IPv6 per /48 prefix,
+IPv4 per address), and a generous per-network lane (200 an hour) draws on
+all three routes whatever address is typed; the code-key proof itself
+draws no lane — a 128-bit secret needs no guessing bound, and a right
+signature is never refused. Neither touches the account's budgets or the
+app lock; a mailbox holder on the owner's own network can spend both of
+that network's cancel-page lanes for the owner's address, and the owner
+then cancels from another network or by a passkey sign-in on Home. The operator cannot finish or cancel a reset for the
 owner. The finish path runs only on an emailed-code pending sign-in and a
 fresh emailed code — an invitation's pending proves no emailed code — there is no operator route, and the table's CHECKs and triggers
 keep a reset's own state machine honest. If an owner asks, the answers are
