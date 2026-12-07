@@ -602,6 +602,12 @@ function ConfirmStep({
   onConfirm: () => void;
   onCancel: () => void;
 }) {
+  // The dialog would focus its first button, the destructive one; Enter must not remove.
+  // An effect, not autoFocus: showModal() runs after the children mount and moves the focus.
+  const cancel = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    cancel.current?.focus({ preventScroll: true });
+  }, []);
   const line =
     task.op === "remove_passkey"
       ? isLastFactor(card, "passkey")
@@ -627,7 +633,7 @@ function ConfirmStep({
         >
           {task.op === "replace_recovery" ? cardCopy.replace : flowCopy.removePrimary}
         </Button>
-        <Button variant="ghost" size="dialog" onClick={onCancel}>
+        <Button ref={cancel} variant="ghost" size="dialog" onClick={onCancel}>
           {flowCopy.cancel}
         </Button>
       </div>
@@ -1006,10 +1012,9 @@ function ShowCodeStep({
       {warn && kind === "recovery" ? (
         <p className={home.dialogText}>{cardCopy.lossWarning}</p>
       ) : null}
-      <div className={styles.codeBox}>
-        <p className={styles.code} aria-label={flowCopy.typeBackLabel(kind)}>
-          {code}
-        </p>
+      {/* A named group: a <p> cannot carry a name, and the group's is read before the code. */}
+      <div className={styles.codeBox} role="group" aria-label={flowCopy.typeBackLabel(kind)}>
+        <p className={styles.code}>{code}</p>
         <div className={styles.codeTools}>
           <Button
             size="detail"
