@@ -97,12 +97,17 @@ When a reset is cancelled, expires or finishes, the system SHALL email the owner
 
 ### Requirement: A mailbox holder cannot take the owner's means to cancel
 
-While a reset waits, misses at the second step SHALL NOT advance the authenticator app's lock counter, and SHALL still draw every budget. The cancel page SHALL accept a passkey, an authenticator-app code or a code-key signature, draw a cancel budget of its own per reset instead of the account's code-miss budget, and cancel without creating a session.
+The cancel page SHALL accept a passkey, an authenticator-app code or a code-key signature, and SHALL cancel without creating a session. It SHALL NOT draw the account's code-miss budget or any budget shared by everyone who holds the link; it SHALL bound code-key signatures and app codes per network address. App codes there SHALL follow the app's replay rule and count toward its lock counter, and a correct code from a locked app SHALL still cancel the reset.
 
-#### Scenario: A mailbox holder guesses app codes during the wait
+#### Scenario: A mailbox holder locks the app during the wait
 
-- **WHEN** a reset waits and someone at the second step misses the app's code 100 times over several days
-- **THEN** the app is not locked, and the owner's next correct app code on the cancel page cancels the reset
+- **WHEN** a reset waits and someone at the second step misses the app's code until the app locks
+- **THEN** the app stays locked for sign-in, and the owner's correct app code on the cancel page still cancels the reset
+
+#### Scenario: A mailbox holder spends tries on the cancel page
+
+- **WHEN** someone with the link spends every try from one network address with wrong codes
+- **THEN** the owner, from another address, can still cancel with the recovery code
 
 #### Scenario: The account's budget is spent
 

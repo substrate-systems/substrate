@@ -2,7 +2,7 @@
 
 ### Requirement: The gateway tells a covered cell about a current notice
 
-For each MCP request it forwards to a cell, the gateway SHALL set the `x-exomem-service-notice` header when a current notice covers that cell or the account's reset waits, and SHALL NOT set it otherwise. A notice is current while maintenance is scheduled or active, or while an incident is active. The gateway SHALL send a waiting reset first, then an active incident, then active maintenance, then the earliest scheduled maintenance.
+For each MCP request it forwards to a cell, the gateway SHALL set the `x-exomem-service-notice` header when a current notice covers that cell, or when the account's reset waits and an assistant's token made the request, and SHALL NOT set it otherwise. Maintenance is current while scheduled or active, an incident while active. The gateway SHALL send a waiting reset first, then an active incident, then active maintenance, then the earliest scheduled maintenance.
 
 #### Scenario: Scheduled maintenance covers the cell
 
@@ -19,6 +19,11 @@ For each MCP request it forwards to a cell, the gateway SHALL set the `x-exomem-
 - **WHEN** a reset of the account waits and maintenance also covers the cell
 - **THEN** the forwarded request carries the notice header with kind `account`, state `scheduled`, the reset's start as `starts_at` and its due time as `ends_at`
 
+#### Scenario: A service credential during a reset
+
+- **WHEN** a reset of the account waits and an operator-issued service credential makes the request
+- **THEN** the forwarded request carries no `account` notice
+
 #### Scenario: The reset was cancelled
 
 - **WHEN** the account's waiting reset is cancelled
@@ -32,7 +37,7 @@ For each MCP request it forwards to a cell, the gateway SHALL set the `x-exomem-
 #### Scenario: The reset is due
 
 - **WHEN** the account's reset is due and not finished
-- **THEN** the forwarded request carries the `account` notice with state `active`
+- **THEN** the forwarded request carries the `account` notice with state `active` and `ends_at` the time the finish window closes
 
 ### Requirement: The notice header has one bounded shape
 
