@@ -12,7 +12,7 @@ Home SHALL show an owner a waiting reset with its due time and "Cancel the reset
 #### Scenario: The owner cancels from Home
 
 - **WHEN** an owner session sees a waiting reset and chooses "Cancel the reset"
-- **THEN** the reset is cancelled with the reason `home` and Home stops showing it as waiting
+- **THEN** the reset is cancelled with the reason `home`, owner-proved — a new start is refused for thirty days — and Home stops showing it as waiting
 
 ## MODIFIED Requirements
 

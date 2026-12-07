@@ -2,7 +2,7 @@
 
 ### Requirement: The gateway tells a covered cell about a current notice
 
-For each MCP request it forwards to a cell, the gateway SHALL set the `x-exomem-service-notice` header when a current notice covers that cell, or when the account's reset waits and an assistant's token made the request, and SHALL NOT set it otherwise. Maintenance is current while scheduled or active, an incident while active. The gateway SHALL send a waiting reset first, then an active incident, then active maintenance, then the earliest scheduled maintenance.
+For each MCP request it forwards to a cell, the gateway SHALL set the `x-exomem-service-notice` header when a current notice covers that cell, or when the account's reset waits and an assistant's token made the request, and SHALL NOT set it otherwise. Maintenance is current while scheduled or active, an incident while active. The gateway SHALL send an active incident first, then a waiting reset, then active maintenance, then the earliest scheduled maintenance.
 
 #### Scenario: Scheduled maintenance covers the cell
 
@@ -18,6 +18,11 @@ For each MCP request it forwards to a cell, the gateway SHALL set the `x-exomem-
 
 - **WHEN** a reset of the account waits and maintenance also covers the cell
 - **THEN** the forwarded request carries the notice header with kind `account`, state `scheduled`, the reset's start as `starts_at` and its due time as `ends_at`
+
+#### Scenario: An incident hides the account notice while it is active
+
+- **WHEN** a reset of the account waits and an active incident covers the cell
+- **THEN** the forwarded request carries the incident notice, and the `account` notice returns once the incident resolves
 
 #### Scenario: A service credential during a reset
 
@@ -51,4 +56,4 @@ The header value SHALL be base64url-encoded UTF-8 JSON of at most 1,024 bytes. I
 #### Scenario: The account notice
 
 - **WHEN** the gateway composes a notice for a waiting reset
-- **THEN** its kind is `account`, and its `say` text says that signing in on Home with a passkey, or with the authenticator app or a recovery code in a browser used before, cancels it, before the due time or, once due, at once
+- **THEN** its kind is `account`, and its `say` names the cancel page's public address and says that cancelling there with the authenticator app or a recovery code, or signing in on Home with a passkey, cancels it — before the due time or, once due, at once
