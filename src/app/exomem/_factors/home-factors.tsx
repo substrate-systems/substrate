@@ -29,6 +29,8 @@ import styles from "./factors.module.css";
 
 type Read = { state: "loading" } | { state: "failed" } | { state: "ready"; factors: FactorsRead };
 
+const SECTION_ID = "sign-in-protection";
+
 /**
  * Home's sign-in protection: the recommendation over the page's notices, the "Sign-in" section
  * beside the plan, and the dialog of the change in progress. One read of the security card
@@ -110,9 +112,18 @@ export function useHomeFactors({
     return next;
   };
 
+  // The dialog hands the focus back to the button that opened it. A removal takes that button
+  // away, so the focus would fall to <body>: it goes to the section's title instead.
+  const closeTask = () => {
+    setTask(null);
+    keepFocus(() => document.getElementById(SECTION_ID)?.querySelector("h2") ?? null);
+  };
+
   // A refused or unanswered close shows the notice again, so its state stays the server's.
   const close = (which: "recommendation" | "recovery") => {
     setHidden(which);
+    // "Not now" and "Done" remove their own notice: the focus goes to the page's heading.
+    keepFocus(() => document.querySelector("main h1"));
     const call = which === "recommendation" ? dismissRecommendation() : acknowledgeRecovery();
     void call
       .then(() => refresh())
@@ -194,12 +205,20 @@ export function useHomeFactors({
 
   const section =
     read.state === "loading" ? null : read.state === "failed" ? (
-      <Section title={cardCopy.title}>
+      <Section id={SECTION_ID} title={cardCopy.title}>
         <div className={home.row}>
           <div className={home.rowText}>
             <span className={home.rowMeta}>{cardCopy.readFailed}</span>
           </div>
-          <Button size="detail" onClick={() => void refresh()}>
+          <Button
+            size="detail"
+            onClick={() =>
+              // A good read replaces this button: the focus goes to the section's title.
+              void refresh().then(() =>
+                keepFocus(() => document.getElementById(SECTION_ID)?.querySelector("h2") ?? null)
+              )
+            }
+          >
             {cardCopy.retry}
           </Button>
         </div>
@@ -219,12 +238,23 @@ export function useHomeFactors({
         passkeysOffered={factors.passkeysOffered}
         onChanged={afterChange}
         onRecovered={() => window.location.replace(appPagePathHere("/exomem/home"))}
-        onClose={() => setTask(null)}
+        onClose={closeTask}
         onSignedOut={onSignedOut}
       />
     ) : null;
 
   return { recommendation, section, dialog };
+}
+
+/** After a render that removed the focused control, focuses `target` instead of <body>. */
+function keepFocus(target: () => Element | null) {
+  requestAnimationFrame(() => {
+    if (document.activeElement && document.activeElement !== document.body) return;
+    const element = target();
+    if (!(element instanceof HTMLElement)) return;
+    element.tabIndex = -1;
+    element.focus({ preventScroll: true });
+  });
 }
 
 function passkeyFacts(passkey: PasskeyView): string {
@@ -255,7 +285,7 @@ function SignInSection({
   const app = card.authenticatorApp?.state === "unconfirmed" ? null : card.authenticatorApp;
   const roomForPasskey = card.passkeys.length < MAX_PASSKEYS;
   return (
-    <Section title={cardCopy.title}>
+    <Section id={SECTION_ID} title={cardCopy.title}>
       {!factor ? <p className={styles.warning}>{cardCopy.lossWarning}</p> : null}
       <div className={home.row}>
         <div className={home.rowText}>
