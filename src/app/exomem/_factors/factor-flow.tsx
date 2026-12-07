@@ -1,6 +1,14 @@
 "use client";
 
-import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from "react";
 import { Button } from "@/components/exomem/Button";
 import { CodeSlots } from "@/components/exomem/CodeSlots";
 import { Modal } from "@/components/exomem/Modal";
@@ -361,6 +369,23 @@ export function FactorFlow({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [step]);
 
+  // Each step replaces the last one's controls, so the focus would fall to <body>: it moves to
+  // the new step's field, else its first button, else the dialog's title.
+  const body = useRef<HTMLDivElement>(null);
+  const shownStep = useRef(step.kind);
+  useLayoutEffect(() => {
+    if (shownStep.current === step.kind) return;
+    shownStep.current = step.kind;
+    const root = body.current;
+    if (!root || root.contains(document.activeElement)) return;
+    const target =
+      root.querySelector<HTMLElement>("input") ??
+      root.querySelector<HTMLElement>("button:not(:disabled)") ??
+      root.closest("dialog")?.querySelector<HTMLElement>("h2");
+    if (target?.tagName === "H2") target.tabIndex = -1;
+    target?.focus({ preventScroll: true });
+  }, [step.kind]);
+
   const title =
     step.kind === "check"
       ? flowCopy.checkTitle
@@ -384,10 +409,10 @@ export function FactorFlow({
                   ? flowCopy.appAddedTitle
                   : taskTitle(task);
 
-  let body: ReactNode;
+  let content: ReactNode;
   switch (step.kind) {
     case "confirm":
-      body = (
+      content = (
         <ConfirmStep
           task={task}
           card={card}
@@ -397,7 +422,7 @@ export function FactorFlow({
       );
       break;
     case "code_proof":
-      body = (
+      content = (
         <CodeProofStep
           card={card}
           tenantId={tenantId}
@@ -408,7 +433,7 @@ export function FactorFlow({
       );
       break;
     case "check":
-      body = (
+      content = (
         <CheckStep
           card={card}
           passkeysOffered={passkeysOffered}
@@ -419,7 +444,7 @@ export function FactorFlow({
       );
       break;
     case "mailbox":
-      body = (
+      content = (
         <MailboxStep
           email={email}
           onPassed={() => settle({ mailboxed: true, needMailbox: false })}
@@ -429,7 +454,7 @@ export function FactorFlow({
       );
       break;
     case "show_code":
-      body = (
+      content = (
         <ShowCodeStep
           code={step.code}
           kind={codeKind(task)}
@@ -443,7 +468,7 @@ export function FactorFlow({
       );
       break;
     case "type_code":
-      body = (
+      content = (
         <TypeCodeStep
           code={step.code}
           kind={codeKind(task)}
@@ -454,7 +479,7 @@ export function FactorFlow({
       );
       break;
     case "working":
-      body = (
+      content = (
         <p className={styles.status} role="status">
           {task.op === "add_passkey"
             ? task.kind === "security_key"
@@ -467,7 +492,7 @@ export function FactorFlow({
       );
       break;
     case "app":
-      body = (
+      content = (
         <AppStep
           enrolment={step.enrolment}
           onConfirm={async (code) => {
@@ -499,7 +524,7 @@ export function FactorFlow({
       break;
     case "named":
     case "rename":
-      body = (
+      content = (
         <NameStep
           initial={step.kind === "rename" && task.op === "rename_passkey" ? task.passkey.name : ""}
           passkeyId={
@@ -517,7 +542,7 @@ export function FactorFlow({
       );
       break;
     case "app_added":
-      body = (
+      content = (
         <div className={styles.dialogActions}>
           <Button variant="primary" size="dialog" onClick={onClose}>
             {flowCopy.done}
@@ -526,7 +551,7 @@ export function FactorFlow({
       );
       break;
     case "failed":
-      body = (
+      content = (
         <>
           <p className={`${styles.status} ${styles.statusAlert}`} role="alert">
             {step.message}
@@ -552,7 +577,9 @@ export function FactorFlow({
 
   return (
     <Modal open onClose={onClose} title={title} width={420} placement="top" phoneFullWidth>
-      <div className={styles.dialogBody}>{body}</div>
+      <div ref={body} className={styles.dialogBody}>
+        {content}
+      </div>
     </Modal>
   );
 }
@@ -808,15 +835,15 @@ function MailboxStep({
 
   return (
     <>
-      <p className={styles.status} role="status">
-        {sent === "sending"
-          ? flowCopy.emailSending
-          : sent === "sent"
-            ? email
+      {sent !== "failed" ? (
+        <p className={styles.status} role="status">
+          {sent === "sending"
+            ? flowCopy.emailSending
+            : email
               ? flowCopy.emailSentTo(email)
-              : flowCopy.emailSent
-            : ""}
-      </p>
+              : flowCopy.emailSent}
+        </p>
+      ) : null}
       {sent !== "failed" ? (
         <div className={styles.slots}>
           <CodeSlots
@@ -833,6 +860,7 @@ function MailboxStep({
           />
         </div>
       ) : null}
+      {/* A live region: a refused code and a refused send are both read out. */}
       <p
         id={lineId}
         className={
@@ -840,6 +868,7 @@ function MailboxStep({
             ? `${styles.status} ${styles.statusAlert}`
             : styles.status
         }
+        role="status"
       >
         {line ?? ""}
       </p>
