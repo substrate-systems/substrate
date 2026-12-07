@@ -16,7 +16,7 @@ For each MCP request it forwards to a cell, the gateway SHALL set the `x-exomem-
 
 #### Scenario: A reset waits on the account
 
-- **WHEN** a reset of the account waits and maintenance also covers the cell
+- **WHEN** a reset of the account waits before its due time and maintenance also covers the cell
 - **THEN** the forwarded request carries the notice header with kind `account`, state `scheduled`, the reset's start as `starts_at` and its due time as `ends_at`
 
 #### Scenario: An incident hides the account notice while it is active

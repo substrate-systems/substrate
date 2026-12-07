@@ -1310,17 +1310,20 @@ finish's lock read atomic; the lock's own recovery outranks a reset, and
 a finish under it cancels the reset with reason `lock`, which commits
 before the refusal answers; a finish with the records unwired refuses
 with its own error, not the lock's, and leaves the reset waiting. One
-waiting reset per account; a cancelled one blocks a restart for thirty
-days when an owner proof cancelled it.
+waiting reset per account; an owner-proved cancel sets the account's
+`sign_in_reset_blocked_at`, which refuses every new start until the
+account email changes or an owner session that proved a factor lifts it
+on Home — there is no time expiry.
 
 Notices. The owner's email hears of every phase: `sign_in_reset_started`,
 `sign_in_reset_reminder` 24 hours before due, `sign_in_reset_due` when the
 wait ends, and one ended notice — `sign_in_reset_cancelled`,
 `sign_in_reset_expired` or `sign_in_reset_finished` — sent by the minute
 sweep, which also marks `notified_at` so a repeated sweep sends nothing
-twice. The started, reminder and due emails link the bare `/exomem/reset`
-page — no token and no address in the URL, so the mailbox alone cancels
-nothing; the cancelled email carries none. A connected cell hears a
+twice. The started, reminder and due emails name the bare `/exomem/reset`
+page as text for the owner to type — never a clickable link, so a
+lookalike "cancel your reset" email cannot imitate them and the mailbox
+alone cancels nothing; the cancelled email names no page. A connected cell hears a
 `scheduled` account notice before due and an `active` one after it, unless
 an incident is active — an incident goes first and hides it only while it
 is active.
@@ -1334,17 +1337,17 @@ FROM exomem_sign_in_resets WHERE tenant_id = $1;
 ```
 
 `waiting` is the only live state. `cancel_reason` is one of `factor_sign_in`,
-`factor_check`, `recovery`, `app_code`, `code_key`, `home`, `home_mailbox`,
-`lock`;
+`factor_check`, `recovery`, `app_code`, `code_key`, `home`, `lock`;
 `owner_proved` is generated from the reason — every reason but
-`home_mailbox` and `lock` is owner-proved — and gates the restart
-cool-down. `home_mailbox` is a Home cancel from a session that proved only
-the emailed code. `request_device_id` names the sign-in device that asked,
+`lock` is owner-proved — and gates the block trigger on
+`sign_in_reset_blocked_at`. A Home cancel needs a session that proved a
+factor; one that proved only the emailed code is refused.
+`request_device_id` names the sign-in device that asked,
 when known.
 
 The cancel page (`/exomem/reset`) takes the account's typed email with two
 consecutive authenticator-app codes or a recovery-code signature — bounded
-per /48 network only, so its tries never touch the account's budgets or
+per network only (IPv6 per /48 prefix, IPv4 per address), so its tries never touch the account's budgets or
 the app lock, and a mailbox holder on the owner's own network shares that
 network's tries. The operator cannot finish or cancel a reset for the
 owner. The finish path runs only on a pending sign-in and a fresh emailed
