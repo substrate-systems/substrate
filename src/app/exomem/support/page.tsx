@@ -63,20 +63,21 @@ export default function ExomemSupportPage() {
       </ol>
       <p>
         We confirm receipt to the sender. If the notice does not identify the account that holds the
-        item, we tell the sender that we cannot locate it; our operators do not search other
-        people&apos;s accounts.
+        item, we tell the sender that we cannot locate it, except for the reports below that we pass
+        to the police; our operators do not search other people&apos;s accounts.
       </p>
       <p>
         Reports of offences under Articles 3 to 7 of Directive 2011/93/EU, or of a threat to
         someone&apos;s life or safety, take a faster path. We disable access to the item at once,
-        keep it for the authorities, and report it to the Estonian Police and Border Guard Board. We
+        keep it for the authorities, and report it to the authorities of the Member State concerned,
+        or to the Estonian Police and Border Guard Board when that state is unclear. We
         do not contact the account holder first; if the report does not name the account, we pass
         the report to the police.
       </p>
       <p>
-        For every other notice, we ask the account holder to remove the item within 72 hours. If the
-        holder does not act within that time and the notice is substantiated, we delete that one
-        item and send the holder a statement of reasons. We then tell the sender our decision and
+        For every other notice, we first check that it is substantiated. If it is, we ask the
+        account holder to remove the item within 72 hours. If the holder does not act within that
+        time, we delete that one item and send the holder a statement of reasons. We then tell the sender our decision and
         how to contest it: reply to the contact address, or go to court.
       </p>
     </ExomemPublicPage>

@@ -84,8 +84,9 @@ export default function ExomemPrivacyPage() {
         Pages and documents that a person saves can contain information about other people. We store
         that information only in the saving person&apos;s private account and do not publish it. It
         reaches only the service providers listed on this page and the clients the account holder
-        connects. We keep it for as long as the account holder keeps the saved item, and we delete
-        it when they delete the item or their account. Our lawful basis is legitimate interest (GDPR
+        connects. We keep it for as long as the account holder keeps the saved item; after they
+        delete the item or their account, copies expire on the schedule under &ldquo;Retention,
+        export, and deletion&rdquo; below. Our lawful basis is legitimate interest (GDPR
         Article 6(1)(f)): the account holder&apos;s interest in keeping a private copy of what they
         read. A person named in saved content can ask for its erasure through the contact address
         above. They can also object to this processing under GDPR Article 21 through the same

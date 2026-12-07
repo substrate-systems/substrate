@@ -79,7 +79,8 @@ export default function ExomemTermsPage() {
         A person reviews each notice and decides; we use no automated tools to detect or remove
         content. For reports of offences under Articles 3 to 7 of Directive 2011/93/EU, or of a
         threat to someone&apos;s life or safety, we act at once. We disable access to the item,
-        keep it for the authorities, and report it to the Estonian Police and Border Guard Board.
+        keep it for the authorities, and report it to the authorities of the Member State
+        concerned, or to the Estonian Police and Border Guard Board when that state is unclear.
       </p>
       <p>
         For every other substantiated notice that content is illegal or breaches these terms, we
