@@ -40,6 +40,7 @@ import { drainExomemEmailOutbox } from "../email-outbox";
 import { completeSecondStepWithApp, completeSecondStepWithPasskey, findPendingSignIn, openInvitationSecondStep } from "../second-step";
 import { RECOVERY_SESSION_COOKIE, SESSION_COOKIE } from "../renamed-cookies";
 import { generateExternalToken, digestSecret, signInCodeForTokenDigest, tokenDigest } from "../security";
+import { EXOMEM_RATE_LIMITS, takeExomemRateLimit } from "../rate-limit";
 import { resolveFactorActor } from "../sign-in-factor-cookies";
 import type { SignInFactorSettings } from "../sign-in-factor-settings";
 import {
@@ -1459,6 +1460,15 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
         settings: RESET_ON,
         records: WIRED,
       });
+      // Home's card gates the cancel on what the session proved: the mailbox-only session
+      // gets a factor check instead of a dead button; the factor-holding one the cancel.
+      const freshCard = (await readSecurityCard(fresh)).card;
+      assert.equal(freshCard.reset?.state, "waiting");
+      if (freshCard.reset?.state === "waiting") assert.equal(freshCard.reset.cancellable, false);
+      const holderCard = (await readSecurityCard(factorHolder)).card;
+      assert.equal(holderCard.reset?.state, "waiting");
+      if (holderCard.reset?.state === "waiting") assert.equal(holderCard.reset.cancellable, true);
+
       await assert.rejects(cancelResetFromHome(fresh), { code: "NOT_FOUND" });
 
       const reset = await resetRow(started.resetId);
@@ -1592,6 +1602,129 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
       assert.equal(again.tenantId, tenantId);
       const wrongCase = await resetCancelCodeChallenge(EMAIL.toUpperCase());
       assert.equal(wrongCase.tenantId, tenantId);
+    });
+
+    it("refuses a reset on an invitation's pending sign-in — it proved no emailed code", async () => {
+      const fresh = await ownerSession(["email_code"]);
+      await addApp(fresh, codeKeyPair("recovery").input);
+      // An invitation's pending proves the invite, never the mailbox: `invite_digest` keeps it
+      // out of `pendingForReset`, so neither the start nor the finish rides on it.
+      const inviteDigest = randomBytes(32);
+      await pool.query(
+        `INSERT INTO exomem_invites (
+           token_digest, email_normalized, entitlement_source, entitlement_capabilities,
+           entitlement_limits, created_by_principal_digest, expires_at
+         ) VALUES ($1, $2, 'complimentary', '["capture","recall"]'::jsonb, '{}'::jsonb, $3, now() + interval '1 day')`,
+        [inviteDigest, EMAIL, randomBytes(32)]
+      );
+      await assert.rejects(
+        admitInviteForBrowser({ inviteDigest, oauth: null, options: { monthlyUpdateEmail: false } }),
+        (error) => error instanceof SecondStepRequired
+      );
+      const pendingDigest = randomBytes(32);
+      await openInvitationSecondStep({ tenantId: TENANT, inviteDigest, formNonce: null, pendingDigest });
+      const invitePending = await pool.query<{ invite: Buffer | null }>(
+        "SELECT invite_digest AS invite FROM exomem_sign_in_pending WHERE secret_digest = $1",
+        [pendingDigest]
+      );
+      assert.ok(invitePending.rows[0]!.invite, "the invitation's pending carries its marker");
+
+      await assert.rejects(
+        startSignInReset({ pendingDigest, deviceCookie: null, settings: RESET_ON, records: WIRED }),
+        { code: "SECOND_STEP_INVALID" }
+      );
+      await assert.rejects(
+        finishSignInReset({ pendingDigest, settings: RESET_ON, records: WIRED }),
+        { code: "SECOND_STEP_INVALID" }
+      );
+      assert.equal(await count("SELECT count(*)::int AS n FROM exomem_sign_in_resets"), 0);
+      // The emailed-code pending still works: the refusal came from the marker alone.
+      const pending = await openPending();
+      const started = await startSignInReset({
+        pendingDigest: pending,
+        deviceCookie: null,
+        settings: RESET_ON,
+        records: WIRED,
+      });
+      assert.equal((await resetRow(started.resetId)).state, "waiting");
+    });
+
+    it("still cancels a right code-key proof after the network's miss bucket is spent", async () => {
+      const recovery = codeKeyPair("recovery");
+      const fresh = await ownerSession(["email_code"]);
+      await addApp(fresh, recovery.input);
+      const pending = await openPending();
+      const started = await startSignInReset({
+        pendingDigest: pending,
+        deviceCookie: null,
+        settings: RESET_ON,
+        records: WIRED,
+      });
+      const network = "cancel-key-spent";
+
+      // The bucket bounds misses only: thirty of them spend it and a further wrong proof gets
+      // the limiter's answer — but a code key is a 128-bit secret, so the signature verifies
+      // first and a right proof is never refused on a spent bucket.
+      for (let taken = 0; taken < 30; taken += 1) {
+        assert.ok(await takeExomemRateLimit(EXOMEM_RATE_LIMITS.signInResetCodeNetwork, network));
+      }
+      await assert.rejects(
+        cancelResetByCodeKey(EMAIL, {
+          challenge: (await resetCancelCodeChallenge(EMAIL)).challenge,
+          signatures: [{ version: 1, signature: randomBytes(64) }],
+          network,
+        }),
+        { code: "RATE_LIMITED" }
+      );
+      const { challenge, tenantId } = await resetCancelCodeChallenge(EMAIL);
+      const digest = digestSecret(Buffer.from(challenge, "base64url"));
+      const outcome = await cancelResetByCodeKey(EMAIL, {
+        challenge,
+        signatures: [{ version: 1, signature: recovery.sign(tenantId, digest) }],
+        network,
+      });
+      assert.equal(outcome, "cancelled");
+      const reset = await resetRow(started.resetId);
+      assert.equal(reset.state, "cancelled");
+      assert.equal(reset.cancel_reason, "code_key");
+      assert.equal(reset.owner_proved, true);
+    });
+
+    it("bounds the app pair's tries by network plus the typed address, not the network alone", async () => {
+      const fresh = await ownerSession(["email_code"]);
+      const { secretText } = await addApp(fresh, codeKeyPair("recovery").input);
+      const pending = await openPending();
+      await startSignInReset({
+        pendingDigest: pending,
+        deviceCookie: null,
+        settings: RESET_ON,
+        records: WIRED,
+      });
+      const network = "198.51.100.23";
+      const rule = EXOMEM_RATE_LIMITS.signInResetAppNetwork;
+
+      // One typed address's bucket on this network spent: only that address hears the limiter —
+      // normalised, so the case it was typed in shares it — and the account's own address and a
+      // right pair are untouched.
+      for (let taken = 0; taken < 30; taken += 1) {
+        assert.ok(await takeExomemRateLimit(rule, `${network} ghost@example.com`));
+      }
+      await assert.rejects(
+        cancelResetByAppCode("Ghost@Example.COM", { code: "000000", nextCode: "000001", network }, RING),
+        { code: "RATE_LIMITED" }
+      );
+      await assert.rejects(
+        cancelResetByAppCode(EMAIL, { code: "000000", nextCode: "000001", network }, RING),
+        { code: "FACTOR_REFUSED" }
+      );
+      // The enrolment's own confirm spent this time step under the replay rule, so the pair
+      // starts at the next step's.
+      const outcome = await cancelResetByAppCode(
+        EMAIL,
+        { code: appCode(secretText, 1), nextCode: appCode(secretText, 2), network },
+        RING
+      );
+      assert.equal(outcome, "cancelled");
     });
 
     it("prunes ended rows older than thirty days once their notice is sent", async () => {
