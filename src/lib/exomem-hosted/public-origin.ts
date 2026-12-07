@@ -81,6 +81,16 @@ export function productSiteOrigin(env: Env = process.env): string | null {
 }
 
 /**
+ * The origin a link a person follows names: the product site's while it serves (its
+ * redirects land app pages on the right host), the web-API base otherwise. Sign-in,
+ * Home and stored-file links all take it, so a link saved in a chat history keeps
+ * landing where the session cookie lives across a host move.
+ */
+export function personFacingAppOrigin(publicBaseUrl: string, env: Env = process.env): string {
+  return productSiteOrigin(env) ?? publicBaseUrl;
+}
+
+/**
  * The address of a product page on `origin`, from its route path under /exomem (with any query
  * or fragment). The product site serves its pages at the root, so the prefix goes there; every
  * other origin (the company site, a development host) serves them under /exomem.

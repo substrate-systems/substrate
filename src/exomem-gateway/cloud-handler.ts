@@ -77,7 +77,10 @@ import {
   oauthClientDisplayName,
   type OAuthClientIdentity,
 } from "../lib/exomem-hosted/oauth-client-identity";
-import { exomemPublicBaseUrlFromEnv } from "../lib/exomem-hosted/public-origin";
+import {
+  exomemPublicBaseUrlFromEnv,
+  personFacingAppOrigin,
+} from "../lib/exomem-hosted/public-origin";
 import { currentNoticeHeader, NOTICE_HEADER } from "../lib/exomem-hosted/service-notice-header";
 import { EXOMEM_RATE_LIMITS, takeExomemRateLimit } from "../lib/exomem-hosted/rate-limit";
 import { controlPlaneKeyFromEnv, digestSecret } from "../lib/exomem-hosted/security";
@@ -102,6 +105,9 @@ const MCP_PARAMETER_HEADER_PREFIX = "mcp-param-";
 const CELL_CLIENT_NAME_HEADER = "x-exomem-oauth-client";
 const CELL_CLIENT_CONTEXT_HEADER = "x-exomem-client-context";
 const CELL_APP_ID_HEADER = "x-exomem-app-id";
+// The origin where people sign in, so the cell can name it in the person-facing links
+// its replies carry. Trusted like the headers above: set here, refused from callers.
+const CELL_APP_ORIGIN_HEADER = "x-exomem-app-origin";
 // The operator's service notice (add-exomem-service-notices D3) travels the same way:
 // the gateway sets NOTICE_HEADER from its own lookup, and a caller's copy never gets here.
 // RFC 9110 section 5.5: a field value this gateway sends is visible ASCII and spaces.
@@ -667,6 +673,7 @@ async function proxyToCell(
   else forwardHeaders.set(CELL_CLIENT_NAME_HEADER, clientName);
   forwardHeaders.set(CELL_CLIENT_CONTEXT_HEADER, access.client.clientContext);
   forwardHeaders.set(CELL_APP_ID_HEADER, access.grantId);
+  forwardHeaders.set(CELL_APP_ORIGIN_HEADER, personFacingAppOrigin(exomemPublicBaseUrlFromEnv()));
   // The notice is a courtesy to the person: a lookup that fails must not fail their request,
   // so any error sends the request on without the header. Set or deleted, never a caller's copy.
   let serviceNotice: string | null = null;
