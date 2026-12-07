@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { parseExomemPublicBaseUrl, signInAppOrigin } from "../public-origin";
+import { parseExomemPublicBaseUrl } from "../public-origin";
 
 test("public origin parsing accepts HTTPS origins and development loopback HTTP", () => {
   assert.equal(
@@ -30,24 +30,4 @@ test("public origin parsing fails closed for unsafe or incomplete production val
         error instanceof Error && "code" in error && error.code === "PUBLIC_BASE_URL_INVALID"
     );
   }
-});
-
-test("sign-in serves on the public base origin, never the product site's own host", () => {
-  assert.equal(
-    signInAppOrigin({ EXOMEM_PUBLIC_BASE_URL: "https://app.example.test" }),
-    "https://app.example.test"
-  );
-  // The session cookie is host-only on the base origin, so a route whose answer needs it
-  // ignores the product site even while the site serves on its own host.
-  assert.equal(
-    signInAppOrigin({
-      EXOMEM_PUBLIC_BASE_URL: "https://app.example.test",
-      EXOMEM_SITE_ORIGIN: "https://evermatter.example.test",
-    }),
-    "https://app.example.test"
-  );
-  assert.equal(
-    signInAppOrigin({ EXOMEM_PUBLIC_BASE_URL: "https://evermatter.ai" }),
-    "https://evermatter.ai"
-  );
 });

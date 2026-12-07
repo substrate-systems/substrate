@@ -36,6 +36,18 @@ describe("media download where sign-in serves", () => {
     assert.equal(response.headers.get("location"), `${APP}${ROUTE}?${query}`);
   });
 
+  it("keeps a move on the sign-in host when the path starts with two slashes", async () => {
+    // "//other.example/x" resolved as a string against the base would name another host.
+    const response = await handleCloudMediaDownloadRequest(
+      new Request("https://old.example.test//evil.example/x?path=a", {
+        headers: { host: "old.example.test" },
+      }),
+      { env: ENV }
+    );
+    assert.equal(response.status, 307);
+    assert.equal(new URL(response.headers.get("location")!).origin, APP);
+  });
+
   it("moves to the sign-in host while the product site serves on its own", async () => {
     // The product site holds no session cookie: the move ignores it.
     const response = await on("https://old.example.test", "path=a", {}, SITE_ENV);

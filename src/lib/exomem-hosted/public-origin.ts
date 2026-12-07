@@ -111,7 +111,12 @@ export function signInHostMoveTarget(
   const host = request.headers.get("host")?.toLowerCase();
   const base = signInAppOrigin(env);
   if (!host || host === new URL(base).host) return null;
-  return new URL(`${url.pathname}${url.search}`, base);
+  // Set the parts on the base, never resolve a string against it: a path such as
+  // "//other.example/x" would otherwise name another host.
+  const target = new URL(base);
+  target.pathname = url.pathname;
+  target.search = url.search;
+  return target;
 }
 
 /**
