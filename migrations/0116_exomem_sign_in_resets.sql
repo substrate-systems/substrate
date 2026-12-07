@@ -8,8 +8,9 @@
 -- a reset ends without finishing. A waiting reset has no `ended_at`; every ended state carries
 -- one. `cancel_reason` belongs to `cancelled` alone. `owner_proved` is generated from the reason:
 -- the reasons that prove the owner (a factor, a code, or a Home cancel from a session that
--- proved a factor) start the restart cool-down; `home_mailbox` — a Home cancel from a session
--- that proved only the emailed code — and `lock` do not.
+-- proved a factor) set the restart block; `lock` does not. The same proof set appears as session
+-- `auth_methods` in the sign-in trigger below and in `cancelResetFromHome` in sign-in-reset.ts —
+-- the three places name each other.
 CREATE TABLE exomem_sign_in_resets (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   tenant_id uuid NOT NULL REFERENCES exomem_tenants(id) ON DELETE CASCADE,
@@ -22,8 +23,10 @@ CREATE TABLE exomem_sign_in_resets (
   due_notified_at timestamptz,
   ended_at timestamptz,
   cancel_reason text
-    CHECK (cancel_reason IN ('factor_sign_in', 'factor_check', 'recovery', 'code_key', 'app_code', 'home', 'home_mailbox', 'lock')),
+    CHECK (cancel_reason IN ('factor_sign_in', 'factor_check', 'recovery', 'code_key', 'app_code', 'home', 'lock')),
   owner_proved boolean NOT NULL GENERATED ALWAYS AS
+    -- The reasons that prove a factor or a code, the same set as the sign-in trigger's method
+    -- array below and the `cancelResetFromHome` check in sign-in-reset.ts.
     (cancel_reason IS NOT NULL AND cancel_reason IN ('factor_sign_in', 'factor_check', 'recovery', 'code_key', 'app_code', 'home')) STORED,
   notified_at timestamptz,
   request_device_id text CHECK (char_length(request_device_id) <= 512),
@@ -46,7 +49,7 @@ CREATE INDEX exomem_sign_in_resets_due_idx
 CREATE INDEX exomem_sign_in_resets_unnotified_idx
   ON exomem_sign_in_resets (tenant_id) WHERE state <> 'waiting' AND notified_at IS NULL;
 
--- The restart cool-down and the Home card probe owner-proved cancels by their end time on every
+-- The restart block and the Home card probe owner-proved cancels by their end time on every
 -- start, second-step read and Home load.
 CREATE INDEX exomem_sign_in_resets_cooldown_idx
   ON exomem_sign_in_resets (tenant_id, ended_at) WHERE state = 'cancelled' AND owner_proved;
@@ -79,6 +82,8 @@ BEGIN
 END;
 $$;
 
+-- The method set is the session-auth_methods form of the owner-proved set above and the
+-- `cancelResetFromHome` check in sign-in-reset.ts: keep all three in step.
 CREATE TRIGGER exomem_sessions_cancel_reset
   AFTER INSERT ON exomem_sessions
   FOR EACH ROW
@@ -138,6 +143,30 @@ CREATE TRIGGER exomem_recovery_sessions_cancel_reset_update
   FOR EACH ROW
   WHEN (NEW.auth_methods IS DISTINCT FROM OLD.auth_methods)
   EXECUTE FUNCTION exomem_sign_in_reset_cancel_on_recovery();
+
+-- The restart block: an owner-proved cancel stops new starts until the account email changes or
+-- a factor-proved owner session lifts it on Home — a thief who holds the mailbox can also cancel
+-- the email-change link sent to it, so no fixed wait would let the owner escape the restarts.
+-- The trigger sets the block on every owner-proved cancel, wherever the cancel came from;
+-- the email-change completion and the Home lift clear it.
+ALTER TABLE exomem_tenants ADD COLUMN sign_in_reset_blocked_at timestamptz;
+
+CREATE FUNCTION exomem_sign_in_reset_block_on_cancel() RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+BEGIN
+  UPDATE exomem_tenants AS tenant
+    SET sign_in_reset_blocked_at = NEW.ended_at
+    WHERE tenant.id = NEW.tenant_id;
+  RETURN NULL;
+END;
+$$;
+
+CREATE TRIGGER exomem_sign_in_resets_block_on_cancel
+  AFTER UPDATE OF state ON exomem_sign_in_resets
+  FOR EACH ROW
+  WHEN (NEW.state = 'cancelled' AND NEW.owner_proved)
+  EXECUTE FUNCTION exomem_sign_in_reset_block_on_cancel();
 
 -- The reset's finish revokes passkeys with the cause `reset`; the list repeats 0112's, plus it.
 -- NOT VALID: the new list is a superset, so existing rows hold and the table needs no scan.

@@ -10,7 +10,6 @@ import { readAuthenticatorApp, type AuthenticatorAppView } from "./authenticator
 import type { CodeKeyKind } from "./ceremony-proof";
 import { listActivePasskeys, type PasskeyView } from "./passkeys";
 import { appsDisconnectedByRecovery, type DisconnectedApps } from "./recovery-disconnected-apps";
-import { OWNER_PROVED_COOLDOWN_MS } from "./sign-in-reset";
 import { signInMailboxProofUntil, type AuthMethod, type FactorActor } from "./sign-in-factor-state";
 
 export type SecurityCard = {
@@ -37,11 +36,12 @@ export type SecurityCard = {
   /**
    * The account's sign-in reset for an owner session (add-sign-in-reset decision 2): the waiting
    * one with its due time for "Cancel the reset", or the owner-proved one a proof cancelled within
-   * the cool-down, which the card warns about. `null` otherwise and for a recovery session.
+   * the restart block, which the card warns about with a lift for a factor-proved session.
+   * `null` otherwise and for a recovery session.
    */
   reset:
     | { state: "waiting"; requestedAt: string; dueAt: string }
-    | { state: "cancelled"; requestedAt: string; endedAt: string; cancelReason: string }
+    | { state: "cancelled"; requestedAt: string; endedAt: string; cancelReason: string; liftable: boolean }
     | null;
 };
 
@@ -86,7 +86,7 @@ export async function readSecurityCard(actor: FactorActor): Promise<SecurityCard
           'cancelReason', reset.cancel_reason)
         FROM exomem_sign_in_resets AS reset
         WHERE reset.tenant_id = tenant.id AND reset.state = 'cancelled' AND reset.owner_proved
-          AND reset.ended_at > now() - ${OWNER_PROVED_COOLDOWN_MS} * interval '1 millisecond'
+          AND tenant.sign_in_reset_blocked_at IS NOT NULL
         ORDER BY reset.ended_at DESC LIMIT 1) AS cancelled_reset
     FROM proof
     JOIN exomem_tenants AS tenant ON tenant.id = ${actor.tenantId}::uuid AND tenant.deleted_at IS NULL
@@ -148,6 +148,9 @@ export async function readSecurityCard(actor: FactorActor): Promise<SecurityCard
                   requestedAt: new Date(row.cancelled_reset.requestedAt).toISOString(),
                   endedAt: new Date(row.cancelled_reset.endedAt).toISOString(),
                   cancelReason: row.cancelled_reset.cancelReason,
+                  liftable: row.auth_methods.some(
+                    (method) => method === "passkey" || method === "totp" || method === "code_key"
+                  ),
                 }
               : null,
     },

@@ -30,8 +30,6 @@ import { consecutiveTotpCodeMatches, matchingTotpStep, mintTotpSecret } from "./
 
 const RESET_WAIT_MS = 168 * 60 * 60 * 1000;
 const RESET_FINISH_WINDOW_MS = 168 * 60 * 60 * 1000;
-/** The 30 days an owner-proved cancel sets before a new reset can start (decision 5). */
-export const OWNER_PROVED_COOLDOWN_MS = 30 * 24 * 60 * 60 * 1000;
 /** The start email's reminder goes a day before the reset is due (decision 2). */
 const REMINDER_LEAD_MS = 24 * 60 * 60 * 1000;
 const SWEEP_LIMIT = 100;
@@ -48,7 +46,6 @@ type SignInResetCancelReason =
   | "code_key"
   | "app_code"
   | "home"
-  | "home_mailbox"
   | "lock";
 
 /** The challenge a cancel-page proof carries: bound to the reset it cancels, nothing else. */
@@ -83,8 +80,8 @@ export type StepResetView =
   | { kind: "waiting"; requestedAt: string; dueAt: string }
   /** Due and inside the finish window: the step offers "Finish the reset". */
   | { kind: "due"; requestedAt: string; dueAt: string; closesAt: string }
-  /** An owner-proved cancel inside 30 days refuses a new start; the step says until when. */
-  | { kind: "cooldown"; until: string }
+  /** An owner-proved cancel blocks new starts until the email changes or an owner lifts it. */
+  | { kind: "blocked" }
   /** Nothing to show: the setting is off, or the account holds no factor. */
   | { kind: "none" };
 
@@ -107,12 +104,7 @@ export async function readStepReset(
           'closesAt', extract(epoch from reset.closes_at) * 1000)
         FROM exomem_sign_in_resets AS reset
         WHERE reset.tenant_id = ${tenantId}::uuid AND reset.state = 'waiting') AS waiting,
-      (SELECT max(reset.ended_at) + ${OWNER_PROVED_COOLDOWN_MS} * interval '1 millisecond'
-        FROM exomem_sign_in_resets AS reset
-        WHERE reset.tenant_id = ${tenantId}::uuid AND reset.owner_proved
-          AND reset.state = 'cancelled'
-          AND reset.ended_at > now() - ${OWNER_PROVED_COOLDOWN_MS} * interval '1 millisecond'
-      ) AS cooldown_until,
+      tenant.sign_in_reset_blocked_at,
       (EXISTS (SELECT 1 FROM exomem_passkeys AS passkey
           WHERE passkey.tenant_id = tenant.id AND passkey.revoked_at IS NULL)
         OR EXISTS (SELECT 1 FROM exomem_totp_authenticators AS app
@@ -123,7 +115,7 @@ export async function readStepReset(
   const row = rows[0] as
     | {
         waiting: { requestedAt: number; dueAt: number; closesAt: number } | null;
-        cooldown_until: Date | null;
+        sign_in_reset_blocked_at: Date | null;
         resettable: boolean;
       }
     | undefined;
@@ -145,7 +137,7 @@ export async function readStepReset(
     return { kind: "waiting", requestedAt, dueAt };
   }
   if (!resetOn || row.resettable !== true) return { kind: "none" };
-  if (row.cooldown_until) return { kind: "cooldown", until: row.cooldown_until.toISOString() };
+  if (row.sign_in_reset_blocked_at) return { kind: "blocked" };
   // A start needs what Home's `resetAvailable` needs on top: the keys side's records wired
   // (which carries their lock-on serialisation contract) and the lock off.
   if (!records.wired || (await records.lockOn(tx, tenantId))) return { kind: "none" };
@@ -231,10 +223,9 @@ export async function startSignInReset(input: {
           WHERE waiting.tenant_id = ${pending.tenantId}::uuid AND waiting.state = 'waiting'
         )
         AND NOT EXISTS (
-          SELECT 1 FROM exomem_sign_in_resets AS cooled
-          WHERE cooled.tenant_id = ${pending.tenantId}::uuid AND cooled.owner_proved
-            AND cooled.state = 'cancelled'
-            AND cooled.ended_at > now() - ${OWNER_PROVED_COOLDOWN_MS} * interval '1 millisecond'
+          SELECT 1 FROM exomem_tenants AS blocked
+          WHERE blocked.id = ${pending.tenantId}::uuid
+            AND blocked.sign_in_reset_blocked_at IS NOT NULL
         )
         RETURNING id, requested_at, due_at
       `;
@@ -247,7 +238,7 @@ export async function startSignInReset(input: {
         `;
         throw waiting.rows.length === 1
           ? exomemErrors.signInResetWaiting()
-          : exomemErrors.signInResetCoolingDown();
+          : exomemErrors.signInResetBlocked();
       }
       await enqueueExomemEmail(tx, {
         kind: "sign_in_reset_started",
@@ -285,8 +276,9 @@ export async function startSignInReset(input: {
 
 /**
  * Cancels the tenant's waiting reset in the caller's transaction and returns whether it did.
- * `owner_proved` is generated from the reason: the proof and Home reasons count, `home_mailbox`
- * and `lock` do not.
+ * `owner_proved` is generated from the reason: the proof and Home reasons count, `lock` does
+ * not. The same factor set appears in the trigger's WHEN and the migration's generated column —
+ * the three name each other.
  */
 async function markResetCancelled(
   tx: ExomemSql,
@@ -304,9 +296,11 @@ async function markResetCancelled(
 }
 
 /**
- * "Cancel the reset" on Home (decision 3): an owner session's click. `home` when the session
- * proved a factor — owner-proved, so the cool-down starts; `home_mailbox` when it proved only
- * the emailed code, which is no more than the mailbox.
+ * "Cancel the reset" on Home (decision 3): an owner session's click. The session must have
+ * proved a factor — the method set is the `auth_methods` form of the owner-proved reasons in
+ * 0116's generated column and of its sign-in trigger's WHEN array; keep all three in step. A
+ * session that proved only the emailed code is the mailbox's word alone and is refused: the
+ * owner signs in with a factor, which cancels by trigger anyway.
  */
 export async function cancelResetFromHome(actor: FactorActor): Promise<void> {
   if (actor.kind !== "owner") throw exomemErrors.notFound();
@@ -317,10 +311,39 @@ export async function cancelResetFromHome(actor: FactorActor): Promise<void> {
       SELECT auth_methods FROM exomem_sessions WHERE id = ${actor.sessionId}::uuid
     `;
     const methods = (rows[0] as { auth_methods: string[] } | undefined)?.auth_methods ?? [];
-    const proved = methods.some((method) => method === "passkey" || method === "totp" || method === "code_key");
-    return markResetCancelled(tx, actor.tenantId, proved ? "home" : "home_mailbox");
+    if (!methods.some((method) => method === "passkey" || method === "totp" || method === "code_key")) {
+      return null;
+    }
+    return markResetCancelled(tx, actor.tenantId, "home");
   });
   if (!cancelled) throw exomemErrors.notFound();
+}
+
+/**
+ * "Allow a reset again" on Home (decision 5): an owner session that proved a factor lifts the
+ * restart block an owner-proved cancel sets. Same proof set as the cancel above — a session
+ * that proved only the emailed code is refused.
+ */
+export async function allowSignInReset(actor: FactorActor): Promise<void> {
+  if (actor.kind !== "owner") throw exomemErrors.notFound();
+  const lifted = await withExomemTransaction(async (tx) => {
+    const { rows } = await tx`
+      /* exomem:sign-in-reset-allow-methods */
+      SELECT auth_methods FROM exomem_sessions WHERE id = ${actor.sessionId}::uuid
+    `;
+    const methods = (rows[0] as { auth_methods: string[] } | undefined)?.auth_methods ?? [];
+    if (!methods.some((method) => method === "passkey" || method === "totp" || method === "code_key")) {
+      return false;
+    }
+    const cleared = await tx`
+      /* exomem:sign-in-reset-allow */
+      UPDATE exomem_tenants SET sign_in_reset_blocked_at = NULL
+      WHERE id = ${actor.tenantId}::uuid AND sign_in_reset_blocked_at IS NOT NULL
+      RETURNING id
+    `;
+    return cleared.rows.length === 1;
+  });
+  if (!lifted) throw exomemErrors.notFound();
 }
 
 // --- The cancel page (decision 4) ---
@@ -397,7 +420,7 @@ export async function resetCancelCodeChallenge(email: string): Promise<{
   const tenantId = ownerTenantId ?? absentUuid("tenant", email);
   const resetId = target?.resetId ?? absentUuid("reset", email);
   return {
-    challenge: mintCeremonyChallenge("factor_check", resetCancelBinding(resetId)).challenge,
+    challenge: mintCeremonyChallenge("reset_cancel", resetCancelBinding(resetId)).challenge,
     codeKeys: CANCEL_CODE_KEY_VERSIONS.map((version) => ({
       id: `00000000-0000-4000-8000-${String(version).padStart(12, "0")}`,
       version,
@@ -420,7 +443,7 @@ export async function cancelResetByCodeKey(
   const rule = EXOMEM_RATE_LIMITS.signInResetCodeNetwork;
   if (!(await takeExomemRateLimit(rule, input.network))) throw exomemErrors.rateLimited();
   const resetId = target?.resetId ?? absentUuid("reset", email);
-  const checked = checkCeremonyChallenge(input.challenge, "factor_check", resetCancelBinding(resetId));
+  const checked = checkCeremonyChallenge(input.challenge, "reset_cancel", resetCancelBinding(resetId));
   const proved = await withExomemTransaction(async (tx) => {
     await consumeChallengeDigest(tx, checked.digest, checked.expiresAt);
     const key = await verifyCancelCodeSignatures(tx, {
@@ -761,14 +784,19 @@ export async function sweepSignInResets(limit = SWEEP_LIMIT): Promise<SignInRese
 
   // The prune (decision 4): `cancelled` and `expired` rows keep their record only while it may
   // still matter — the notice sent and `ended_at` older than thirty days — then go in one
-  // bounded delete. `finished` rows stay: rare, and they are the record of a takeover.
+  // bounded delete. An owner-proved cancel stays while the tenant's restart block stands: it is
+  // what Home's blocked card shows. `finished` rows stay: rare, and they are the record of a
+  // takeover.
   const pruned = await executeExomemSql`
     /* exomem:sign-in-reset-sweep-prune */
     DELETE FROM exomem_sign_in_resets WHERE id IN (
-      SELECT id FROM exomem_sign_in_resets
-      WHERE state IN ('cancelled', 'expired') AND notified_at IS NOT NULL
-        AND ended_at < now() - ${ENDED_ROW_RETENTION_MS} * interval '1 millisecond'
-      ORDER BY ended_at LIMIT ${bounded}
+      SELECT reset.id FROM exomem_sign_in_resets AS reset
+      WHERE reset.state IN ('cancelled', 'expired') AND reset.notified_at IS NOT NULL
+        AND reset.ended_at < now() - ${ENDED_ROW_RETENTION_MS} * interval '1 millisecond'
+        AND NOT (reset.owner_proved AND EXISTS (
+          SELECT 1 FROM exomem_tenants AS tenant
+          WHERE tenant.id = reset.tenant_id AND tenant.sign_in_reset_blocked_at IS NOT NULL))
+      ORDER BY reset.ended_at LIMIT ${bounded}
     )
     RETURNING id
   `;

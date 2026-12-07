@@ -15,10 +15,19 @@ type ResetEmailBase = {
   themeChoice?: ExomemThemeChoice | null;
 };
 
-const CANCEL_ADVICE =
-  "If this wasn’t you, someone who can read your email asked for it. Cancel the reset with the link below or sign in on Home with a passkey — and change your account email.";
+/**
+ * How a waiting email tells the owner to stop a reset: signing in on Home with a passkey cancels
+ * it outright; the cancel page's address appears as text the owner types into the browser —
+ * never a clickable link, so a lookalike "cancel your reset" email cannot ride on this one.
+ */
+function cancelAdvice(cancelPage: string): string {
+  return (
+    "If this wasn’t you, someone who can read your email asked for it. To stop the reset, sign in on Home with a passkey — " +
+    `or type ${cancelPage} into your browser yourself and cancel it there with two consecutive codes of the authenticator app or a recovery code — and change your account email.`
+  );
+}
 
-/** The start warning: the cancel link of the cancel page, which every waiting email carries. */
+/** The start warning: the cancel page's address as text, which every waiting email carries. */
 export function renderExomemSignInResetStartedEmail(
   input: ResetEmailBase & { requestedAt: Date; dueAt: Date; cancelUrl: string }
 ): RenderedExomemEmail {
@@ -31,15 +40,14 @@ export function renderExomemSignInResetStartedEmail(
     headline: "A sign-in reset was requested",
     body: [
       `On ${emailDateTime(input.requestedAt, input.timeZone)} someone asked to reset how your Evermatter signs in. If it finishes, every passkey, your authenticator app and every code are removed, and every app disconnects.`,
-      `Nothing changes before ${emailDateTime(input.dueAt, input.timeZone)}. Until then, signing in with a passkey cancels it — or open the link below and cancel it there with two consecutive codes of the authenticator app or a recovery code.`,
-      CANCEL_ADVICE,
+      `Nothing changes before ${emailDateTime(input.dueAt, input.timeZone)}. Until then, signing in with a passkey cancels it outright.`,
+      cancelAdvice(input.cancelUrl),
     ],
-    action: { label: "Cancel the reset", url: input.cancelUrl },
-    smallPrint: "We send this for every sign-in reset. The link opens the cancel page — a proof there cancels the reset; it never signs anyone in.",
+    smallPrint: "We send this for every sign-in reset. The cancel page's address is shown as text — type it into your browser yourself; a proof there cancels the reset and never signs anyone in.",
   });
 }
 
-/** A day before the reset is due: the same warning and the same cancel link. */
+/** A day before the reset is due: the same warning and the same typed cancel address. */
 export function renderExomemSignInResetReminderEmail(
   input: ResetEmailBase & { dueAt: Date; cancelUrl: string }
 ): RenderedExomemEmail {
@@ -52,10 +60,9 @@ export function renderExomemSignInResetReminderEmail(
     headline: "The reset is almost due",
     body: [
       `From ${emailDateTime(input.dueAt, input.timeZone)} the sign-in reset on your Evermatter can be finished. If it finishes, every passkey, your authenticator app and every code are removed, and every app disconnects.`,
-      CANCEL_ADVICE,
+      cancelAdvice(input.cancelUrl),
     ],
-    action: { label: "Cancel the reset", url: input.cancelUrl },
-    smallPrint: "We send this once, a day before the reset is due. The link opens the cancel page — a proof there cancels the reset; it never signs anyone in.",
+    smallPrint: "We send this once, a day before the reset is due. The cancel page's address is shown as text — type it into your browser yourself; a proof there cancels the reset and never signs anyone in.",
   });
 }
 
@@ -72,10 +79,9 @@ export function renderExomemSignInResetDueEmail(
     headline: "The reset can be finished now",
     body: [
       `The sign-in reset on your Evermatter is due. Until ${emailDateTime(input.closesAt, input.timeZone)}, whoever asked for it can finish it after a fresh emailed code — which removes every passkey, your authenticator app and every code, and disconnects every app.`,
-      CANCEL_ADVICE,
+      cancelAdvice(input.cancelUrl),
     ],
-    action: { label: "Cancel the reset", url: input.cancelUrl },
-    smallPrint: "We send this once, when the reset becomes due. The link opens the cancel page — a proof there cancels the reset; it never signs anyone in.",
+    smallPrint: "We send this once, when the reset becomes due. The cancel page's address is shown as text — type it into your browser yourself; a proof there cancels the reset and never signs anyone in.",
   });
 }
 
@@ -100,7 +106,7 @@ export function renderExomemSignInResetCancelledEmail(
           ? " It ended during your recovery, which had already replaced how you sign in."
           : " Your passkeys, authenticator app and codes work as before."),
       ...(input.ownerProved
-        ? ["Someone who can read your email asked for it. Change your account email on Home so they cannot ask again."]
+        ? ["Someone who can read your email asked for it. Until the account email changes or an owner allows it on Home, a new reset cannot start — change your account email."]
         : []),
     ],
     smallPrint: "We send this when a sign-in reset is cancelled.",

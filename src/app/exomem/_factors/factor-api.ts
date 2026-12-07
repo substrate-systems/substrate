@@ -389,6 +389,11 @@ export async function cancelResetFromHome(): Promise<void> {
   await factorCall("/api/evermatter/access/factors/reset/cancel");
 }
 
+/** The owner's "Allow a reset again" on Home (add-sign-in-reset decision 5). */
+export async function allowSignInReset(): Promise<void> {
+  await factorCall("/api/evermatter/access/factors/reset/allow");
+}
+
 export type RecoveryChallenge = {
   /** The account the codes are derived for; null only if the answer lacks it. */
   tenantId: string | null;

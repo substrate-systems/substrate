@@ -276,12 +276,12 @@ export const exomemErrors = {
       status: 409,
       message: "A sign-in reset already waits on this account.",
     }),
-  /** A start inside the 30 days an owner-proved cancel sets: the account email should change first. */
-  signInResetCoolingDown: () =>
+  /** A start while an owner-proved cancel's restart block stands: the email change or a lift lifts it. */
+  signInResetBlocked: () =>
     new ExomemHostedError({
-      code: "SIGN_IN_RESET_COOLING_DOWN",
+      code: "SIGN_IN_RESET_BLOCKED",
       status: 409,
-      message: "A sign-in reset was cancelled recently. Wait before starting another.",
+      message: "A sign-in reset was cancelled. Change the account email or allow a new one on Home first.",
     }),
   /**
    * A start or a finish while the account lock is on: the lock's own recovery code is the only

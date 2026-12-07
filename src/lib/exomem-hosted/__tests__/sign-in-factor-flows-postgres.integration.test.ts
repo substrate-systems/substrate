@@ -23,7 +23,7 @@ import {
   type ExomemSql,
 } from "../db";
 import { passEmailCheck, sendEmailCheck } from "../email-check";
-import { requestExomemEmailChange } from "../email-change";
+import { completeExomemEmailChange, requestExomemEmailChange } from "../email-change";
 import {
   passkeyAuthenticationOptions,
   passkeyRegistrationOptions,
@@ -42,6 +42,7 @@ import { generateExternalToken, digestSecret, signInCodeForTokenDigest, tokenDig
 import { resolveFactorActor } from "../sign-in-factor-cookies";
 import type { SignInFactorSettings } from "../sign-in-factor-settings";
 import {
+  allowSignInReset,
   cancelResetByAppCode,
   cancelResetByCodeKey,
   cancelResetFromHome,
@@ -210,6 +211,19 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
     __setExomemSqlForTests(taggedSql(pool));
     __setExomemTransactionForTests(interactiveTransaction);
   });
+
+  /** Resolves once a statement that starts with `prefix` waits on a lock, asked from the pool. */
+  async function waitUntilBlocked(prefix: string): Promise<void> {
+    for (let waited = 0; ; waited += 1) {
+      const { rows } = await pool.query(
+        "SELECT count(*)::int AS n FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE $1",
+        [`${prefix}%`]
+      );
+      if (rows[0]!.n > 0) return;
+      assert.ok(waited < 200, `${prefix} waits on a lock`);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+  }
 
   beforeEach(async () => {
     await pool.query("TRUNCATE TABLE exomem_users, users, exomem_sign_in_used_challenges, exomem_invites CASCADE");
@@ -1273,6 +1287,40 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
       assert.deepEqual(await outboxKinds(), ["sign_in_reset_finished", "sign_in_reset_started"]);
     });
 
+    it("refuses a passkey sign-in that waited on a finish's tenant lock — the locked lookup rechecks revocation", async () => {
+      const fresh = await ownerSession(["email_code"]);
+      const passkey = new SoftwarePasskey();
+      await registerPasskey(
+        fresh,
+        {
+          response: passkey.register(await passkeyRegistrationOptions(fresh, "passkey", RESET_ON)),
+          name: "Laptop",
+          kind: "passkey",
+          recoveryCodeKey: codeKeyPair("recovery").input,
+        },
+        RESET_ON
+      );
+      // The assertion is minted before the lock, so the sign-in races the finish: its locked
+      // lookup waits on the finish's tenant row, then finds the passkey revoked.
+      const response = passkey.assert(await passkeyAuthenticationOptions({ purpose: "sign_in" }, RESET_ON));
+      const finish = await pool.connect();
+      try {
+        await finish.query("BEGIN");
+        await finish.query("SELECT 1 FROM exomem_tenants WHERE id = $1 FOR UPDATE", [TENANT]);
+        await finish.query(
+          "UPDATE exomem_passkeys SET revoked_at = now(), revoked_cause = 'reset' WHERE tenant_id = $1 AND revoked_at IS NULL",
+          [TENANT]
+        );
+        const signIn = signInWithPasskey(response, RESET_ON);
+        await waitUntilBlocked("/* exomem:find-passkey-lock-tenant */");
+        await finish.query("COMMIT");
+        await assert.rejects(signIn, { code: "FACTOR_REFUSED" });
+      } finally {
+        await finish.query("ROLLBACK").catch(() => {});
+        finish.release();
+      }
+    });
+
     it("expires a reset whose window closed and tells the owner once", async () => {
       // A reset needs a factor to reset: an account without one cannot start.
       const fresh = await ownerSession(["email_code"]);
@@ -1390,11 +1438,11 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
       assert.equal(reset.ended_at, null);
     });
 
-    it("records a Home cancel from a mailbox-only session as home_mailbox, with no cool-down", async () => {
+    it("refuses a Home cancel from a mailbox-only session — the mailbox alone cancels nothing", async () => {
       // The session proved only the emailed code: its Home cancel is the mailbox's word alone,
-      // so it is not owner-proved and a new reset can start at once. Both sessions exist before
-      // the factor — the second-factor trigger refuses an email-only session once it does — and
-      // the app is enrolled under a separate session so `fresh` keeps `email_code` alone.
+      // so it is refused and the reset keeps waiting. Both sessions exist before the factor —
+      // the second-factor trigger refuses an email-only session once it does — and the app is
+      // enrolled under a separate session so `fresh` keeps `email_code` alone.
       const fresh = await ownerSession(["email_code"]);
       const factorHolder = await ownerSession(["email_code"]);
       await addApp(factorHolder, codeKeyPair("recovery").input);
@@ -1405,24 +1453,22 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
         settings: RESET_ON,
         records: WIRED,
       });
-      await cancelResetFromHome(fresh);
+      await assert.rejects(cancelResetFromHome(fresh), { code: "NOT_FOUND" });
 
       const reset = await resetRow(started.resetId);
-      assert.equal(reset.state, "cancelled");
-      assert.equal(reset.cancel_reason, "home_mailbox");
-      assert.equal(reset.owner_proved, false);
-      const pendingAgain = await openPending();
-      await startSignInReset({
-        pendingDigest: pendingAgain,
-        deviceCookie: null,
-        settings: RESET_ON,
-        records: WIRED,
-      });
-      assert.equal((await resetRow(started.resetId)).state, "cancelled");
-      const { rows } = await pool.query<{ n: number }>(
-        "SELECT count(*)::int AS n FROM exomem_sign_in_resets WHERE state = 'waiting'"
+      assert.equal(reset.state, "waiting");
+      assert.equal(reset.cancel_reason, null);
+      // The factor-holding owner's cancel does land — and the sticky block stands.
+      await cancelResetFromHome(factorHolder);
+      const cancelled = await resetRow(started.resetId);
+      assert.equal(cancelled.state, "cancelled");
+      assert.equal(cancelled.cancel_reason, "home");
+      assert.equal(cancelled.owner_proved, true);
+      const { rows } = await pool.query<{ blocked: Date | null }>(
+        "SELECT sign_in_reset_blocked_at AS blocked FROM exomem_tenants WHERE id = $1",
+        [TENANT]
       );
-      assert.equal(rows[0]!.n, 1, "the second reset waits");
+      assert.ok(rows[0]!.blocked, "the owner-proved cancel blocked new starts");
     });
 
     it("cancels by the typed email and two consecutive app codes, and never counts a miss toward the app lock", async () => {
@@ -1587,7 +1633,7 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
       assert.equal(await count("SELECT count(*)::int AS n FROM exomem_sign_in_resets"), 2);
     });
 
-    it("shows a cool-down until thirty days after an owner-proved cancel, not until the cancel itself", async () => {
+    it("blocks new starts after an owner-proved cancel until an owner lifts the block or the email changes", async () => {
       const fresh = await ownerSession(["email_code"]);
       await addApp(fresh, codeKeyPair("recovery").input);
       const pending = await openPending();
@@ -1600,10 +1646,33 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
       await cancelResetFromHome(fresh);
 
       const view = await interactiveTransaction((tx) => readStepReset(tx, TENANT, true));
-      const reset = await resetRow(started.resetId);
-      const expected = reset.ended_at.getTime() + 30 * 24 * 60 * 60 * 1000;
-      assert.equal(view.kind, "cooldown");
-      assert.ok(Math.abs(new Date(view.until).getTime() - expected) < 10_000);
+      assert.equal(view.kind, "blocked");
+      const blockedStart = await openPending();
+      await assert.rejects(
+        startSignInReset({ pendingDigest: blockedStart, deviceCookie: null, settings: RESET_ON, records: WIRED }),
+        { code: "SIGN_IN_RESET_BLOCKED" }
+      );
+
+      // An owner session that proved a factor lifts the block on Home; a start works again.
+      await allowSignInReset(fresh);
+      const lifted = await interactiveTransaction((tx) => readStepReset(tx, TENANT, true));
+      assert.equal(lifted.kind, "startable");
+
+      // And a confirmed account-email change lifts the block in its own transaction.
+      await pool.query("UPDATE exomem_tenants SET sign_in_reset_blocked_at = now() WHERE id = $1", [TENANT]);
+      const token = generateExternalToken();
+      await pool.query(
+        `INSERT INTO exomem_email_changes (tenant_id, original_email, proposed_email, confirmation_digest, cancellation_digest, expires_at)
+         VALUES ($1, $2, 'moved@example.com', $3, $4, now() + interval '1 hour')`,
+        [TENANT, EMAIL, tokenDigest(token)!, randomBytes(32)]
+      );
+      const outcome = await completeExomemEmailChange("confirm", token);
+      assert.equal(outcome.state, "confirmed");
+      const { rows } = await pool.query<{ blocked: Date | null }>(
+        "SELECT sign_in_reset_blocked_at AS blocked FROM exomem_tenants WHERE id = $1",
+        [TENANT]
+      );
+      assert.equal(rows[0]!.blocked, null, "the confirmed email change lifted the block");
     });
 
     it("hides the start offer while the records are not wired, but still shows the wait", async () => {

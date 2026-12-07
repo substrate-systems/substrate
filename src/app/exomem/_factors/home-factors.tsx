@@ -12,6 +12,7 @@ import { signalAcceptedCredentials, signalUserDetails } from "./ceremony";
 import { cardCopy, flowCopy, recommendationCopy, resetCardCopy } from "./copy";
 import {
   acknowledgeRecovery,
+  allowSignInReset,
   cancelResetFromHome,
   dismissRecommendation,
   readFactors,
@@ -54,6 +55,7 @@ export function useHomeFactors({
   // Hidden at once on a click; the server's answer, read again after it, keeps it hidden.
   const [hidden, setHidden] = useState<"recommendation" | "recovery" | null>(null);
   const [cancellingReset, setCancellingReset] = useState(false);
+  const [allowingReset, setAllowingReset] = useState(false);
   const reading = useRef<Promise<SecurityCard | null> | null>(null);
 
   const refresh = useCallback(async (): Promise<SecurityCard | null> => {
@@ -157,6 +159,18 @@ export function useHomeFactors({
       setCancellingReset(false);
     }
   };
+  const allowReset = async () => {
+    if (allowingReset) return;
+    setAllowingReset(true);
+    try {
+      await allowSignInReset();
+      await refresh();
+    } catch {
+      // A refused lift keeps the block; the next read still says blocked.
+    } finally {
+      setAllowingReset(false);
+    }
+  };
   const resetNotice =
     card?.reset?.state === "waiting" ? (
       <Notice
@@ -173,7 +187,21 @@ export function useHomeFactors({
         {resetCardCopy.waiting(dayMonth(card.reset.dueAt))}
       </Notice>
     ) : card?.reset?.state === "cancelled" ? (
-      <Notice layout="row" attention>{resetCardCopy.cancelled(dayMonth(card.reset.requestedAt), dayMonth(card.reset.endedAt), card.reset.cancelReason)}</Notice>
+      <Notice
+        layout="row"
+        attention
+        action={
+          card.reset.liftable ? (
+            <div className={home.noticeActions}>
+              <Button size="detail" variant="primary" working={allowingReset} onClick={() => void allowReset()}>
+                {allowingReset ? resetCardCopy.allowing : resetCardCopy.allow}
+              </Button>
+            </div>
+          ) : undefined
+        }
+      >
+        {resetCardCopy.cancelled(dayMonth(card.reset.requestedAt), dayMonth(card.reset.endedAt), card.reset.cancelReason)}
+      </Notice>
     ) : null;
   const recommendation =
     resetNotice ??

@@ -78,7 +78,8 @@ export const resetStepCopy = {
   finishing: "Finishing…",
   locked: "This account is locked. Only its own recovery code can help.",
   unwired: "The sign-in reset isn’t wired to the keys side yet, so it can’t start or finish.",
-  cooldown: (until: string) => `A reset was cancelled recently. A new one can start after ${until}.`,
+  blocked:
+    "A reset was cancelled. A new one can start after the account email changes, or after an owner allows it on Home.",
   rateLimited: "Too many tries. Wait a while, then try again.",
   cancelled: "The reset is cancelled. Your sign-in works as it did.",
   cancelLink: "Cancel the reset →",
@@ -134,7 +135,9 @@ export const resetCardCopy = {
                 : reason === "recovery"
                   ? "during your recovery"
                   : "by something you hold"
-    }. Whoever asked for it can read this account’s email — change the account email.`,
+    }. Whoever asked for it can read this account’s email — change the account email. A new reset cannot start until then.`,
+  allow: "Allow a reset again",
+  allowing: "Allowing…",
   lossWarningReset:
     "If you lose every passkey, the authenticator app and your codes, a reset can clear them after seven days of warning.",
 };

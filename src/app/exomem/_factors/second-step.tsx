@@ -595,13 +595,13 @@ function ResetScreen({
           ? resetStepCopy.locked
           : code === "SIGN_IN_RESET_UNWIRED"
             ? resetStepCopy.unwired
-            : code === "SIGN_IN_RESET_COOLING_DOWN" || code === "SIGN_IN_RESET_WAITING"
+            : code === "SIGN_IN_RESET_BLOCKED" || code === "SIGN_IN_RESET_WAITING"
               ? null
               : code === "RATE_LIMITED"
                 ? resetStepCopy.rateLimited
                 : secondStepCopy.failed
       );
-      if (code === "SIGN_IN_RESET_COOLING_DOWN" || code === "SIGN_IN_RESET_WAITING") {
+      if (code === "SIGN_IN_RESET_BLOCKED" || code === "SIGN_IN_RESET_WAITING") {
         // The account's state moved under the read; show the truth it just gave.
         void readSecondStep()
           .then((fresh) => onChanged(fresh))
@@ -654,7 +654,7 @@ function ResetScreen({
   return (
     <>
       <StepHeading title={resetStepCopy.title} lede={resetStepCopy.lede} />
-      {reset.kind === "cooldown" ? <StepNotice attention>{resetStepCopy.cooldown(reset.until)}</StepNotice> : null}
+      {reset.kind === "blocked" ? <StepNotice attention>{resetStepCopy.blocked}</StepNotice> : null}
       {reset.kind === "waiting" ? <StepNotice>{resetStepCopy.waiting(reset.dueAt)}</StepNotice> : null}
       {reset.kind === "waiting" ? <CancelResetLink /> : null}
       {reset.kind === "startable" ? <StepNotice>{resetStepCopy.warn}</StepNotice> : null}

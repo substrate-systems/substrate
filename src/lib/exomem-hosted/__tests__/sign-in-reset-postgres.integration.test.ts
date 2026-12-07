@@ -189,7 +189,7 @@ describe("sign-in reset against real PostgreSQL", { skip: !DATABASE_URL }, () =>
     );
   });
 
-  it("derives owner_proved from the reason: proofs and Home count, mailbox and lock do not", async () => {
+  it("derives owner_proved from the reason: proofs and Home count, a lock does not", async () => {
     await insertReset(pool, { state: "cancelled" }); // reason 'home' in the helper
     for (const [reason, expected] of [
       ["factor_sign_in", true],
@@ -198,7 +198,6 @@ describe("sign-in reset against real PostgreSQL", { skip: !DATABASE_URL }, () =>
       ["code_key", true],
       ["app_code", true],
       ["home", true],
-      ["home_mailbox", false],
       ["lock", false],
     ] as const) {
       await pool.query(
@@ -332,31 +331,43 @@ describe("sign-in reset against real PostgreSQL", { skip: !DATABASE_URL }, () =>
     }
   }
 
-  it("leaves a finished reset finished when a cancelling session waited on the finish's tenant lock", async () => {
+  // The real-path race lives in the flows suite: a passkey sign-in that waited on a finish's
+  // tenant lock is refused because the locked lookup rechecks revocation (decision 6).
+
+  it("sets the tenant's sign-in-reset block on an owner-proved cancel and not on a lock", async () => {
     await insertReset(pool, { requestedAgo: "1 hour" });
-    // A finish in progress holds the tenant row FOR UPDATE and marks the reset finished.
-    const finish = await pool.connect();
-    try {
-      await finish.query("BEGIN");
-      await finish.query("SELECT 1 FROM exomem_tenants WHERE id = $1 FOR UPDATE", [TENANT]);
-      await finish.query(
-        `UPDATE exomem_sign_in_resets
-         SET state = 'finished', ended_at = now() WHERE tenant_id = $1 AND state = 'waiting'`,
+    await insertSession(pool, ["email_code", "passkey"], "now()");
+    const { rows } = await pool.query<{ blocked: Date | null }>(
+      "SELECT sign_in_reset_blocked_at AS blocked FROM exomem_tenants WHERE id = $1",
+      [TENANT]
+    );
+    assert.ok(rows[0]!.blocked, "the owner-proved cancel blocks new starts");
+
+    // A lock-pressed cancel is not owner-proved: it must not set the block.
+    await pool.query("UPDATE exomem_tenants SET sign_in_reset_blocked_at = NULL WHERE id = $1", [TENANT]);
+    await pool.query(
+      `INSERT INTO exomem_sign_in_resets
+         (tenant_id, state, requested_at, due_at, closes_at, ended_at, cancel_reason)
+       VALUES ($1, 'cancelled', now(), now() + interval '168 hours', now() + interval '336 hours', now(), 'lock')`,
+      [TENANT]
+    );
+    const again = await pool.query<{ blocked: Date | null }>(
+      "SELECT sign_in_reset_blocked_at AS blocked FROM exomem_tenants WHERE id = $1",
+      [TENANT]
+    );
+    assert.equal(again.rows[0]!.blocked, null, "a lock cancel sets no block");
+  });
+
+  it("rejects the dropped home_mailbox reason", async () => {
+    await assert.rejects(
+      pool.query(
+        `INSERT INTO exomem_sign_in_resets
+           (tenant_id, state, requested_at, due_at, closes_at, ended_at, cancel_reason)
+         VALUES ($1, 'cancelled', now(), now() + interval '168 hours', now() + interval '336 hours', now(), 'home_mailbox')`,
         [TENANT]
-      );
-      // The session insert waits: its 0112 trigger takes the tenant FOR SHARE, which the
-      // finish's FOR UPDATE holds.
-      const signIn = insertSession(pool, ["email_code", "passkey"], "now()");
-      await waitUntilBlocked("INSERT INTO exomem_sessions");
-      await finish.query("COMMIT");
-      await signIn;
-      const reset = (await waitingReset()).rows[0]!;
-      assert.equal(reset.state, "finished");
-      assert.equal(reset.cancel_reason, null);
-    } finally {
-      await finish.query("ROLLBACK").catch(() => {});
-      finish.release();
-    }
+      ),
+      { code: "23514" }
+    );
   });
 
   it("cancels a waiting reset when the session insert held the tenant lock first", async () => {

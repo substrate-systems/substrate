@@ -392,6 +392,8 @@ async function verifyStoredAssertion(
     JOIN exomem_users AS owner ON owner.id = tenant.owner_user_id AND owner.deleted_at IS NULL
     WHERE passkey.credential_id = ${credentialId} AND passkey.revoked_at IS NULL
       AND (${input.tenantId}::uuid IS NULL OR passkey.tenant_id = ${input.tenantId}::uuid)
+    -- The factor row locks and revocation rechecks inside this transaction: a sign-in reset's
+    -- finish revoking this passkey under the tenant lock can never create a session after it.
     FOR UPDATE OF tenant, passkey
   `;
   const passkey = rows[0] as StoredPasskey | undefined;
