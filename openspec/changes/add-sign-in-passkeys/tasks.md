@@ -51,7 +51,7 @@
 - [x] 7.1 Sign-in: `autocomplete="username webauthn"` with conditional mediation on the email field, "Sign in with a passkey", and the second step with "Use your passkey", the authenticator-app field (`CodeSlots`) and "Lost your passkey or authenticator app?"
 - [x] 7.2 After `NotAllowedError` or where `getClientCapabilities` shows that WebAuthn cannot run, offer another device, another browser, the authenticator app and, last and marked destructive, recovery; off the RP, say passkeys are unavailable here for now
 - [x] 7.3 Home: the security card, the recommendation with "Not now", the first-factor email check, the warning that losing every factor and code loses the account, the recovery view, the apps to connect again after a recovery, and the signal calls after rename, removal, an unknown credential and an email change
-- [ ] 7.4 Check every new state at 1440 × 900 and 390 × 844, light and dark, in a real browser, with keyboard, screen-reader names and reduced motion
+- [x] 7.4 Check every new state at 1440 × 900 and 390 × 844, light and dark, in a real browser, with keyboard, screen-reader names and reduced motion
 
 ## 8. Notices, events and runbook
 
