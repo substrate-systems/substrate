@@ -4,7 +4,7 @@ import { exomemErrors } from "@/lib/exomem-hosted/errors";
 import { finishSignInReset } from "@/lib/exomem-hosted/sign-in-reset";
 import { destinationFor } from "@/lib/exomem-hosted/second-step-routes";
 import { applySessionCookies } from "@/lib/exomem-hosted/sessions";
-import { signInDeviceCookieFromRequest, applySignInDeviceCookie } from "@/lib/exomem-hosted/sign-in-device";
+import { applySignInDeviceCookie } from "@/lib/exomem-hosted/sign-in-device";
 import { clearPendingCookie, pendingDigestFromRequest } from "@/lib/exomem-hosted/sign-in-factor-cookies";
 import { factorRoute, NO_STORE } from "@/lib/exomem-hosted/sign-in-factor-routes";
 import { signInFactorSettings } from "@/lib/exomem-hosted/sign-in-factor-settings";

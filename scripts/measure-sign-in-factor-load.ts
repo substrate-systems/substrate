@@ -228,8 +228,8 @@ describe("sign-in factor route load", { skip: !DATABASE_URL }, () => {
   const passkeys = new Map<number, SoftwarePasskey>();
   const appSecrets = new Map<number, Buffer>();
   type Pending = { id: string; tenantN: number; tenantId: string; token: string };
-  let pendingPasskey: Pending[] = [];
-  let pendingApp: Pending[] = [];
+  const pendingPasskey: Pending[] = [];
+  const pendingApp: Pending[] = [];
   let standingPending: Pending;
 
   function request(

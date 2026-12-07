@@ -36,9 +36,9 @@ const REMINDER_LEAD_MS = 24 * 60 * 60 * 1000;
 const SWEEP_LIMIT = 100;
 
 /** The `state` column's closed set, as `exomem_sign_in_resets_state_check` declares it. */
-export type SignInResetState = "waiting" | "cancelled" | "expired" | "finished";
+type SignInResetState = "waiting" | "cancelled" | "expired" | "finished";
 /** The `cancel_reason` column's closed set, as `exomem_sign_in_resets_cancel_reason_check` declares it. */
-export type SignInResetCancelReason =
+type SignInResetCancelReason =
   | "factor_sign_in"
   | "factor_check"
   | "recovery"

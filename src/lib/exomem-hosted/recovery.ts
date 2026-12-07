@@ -53,8 +53,6 @@ export async function recoveryChallenge(pendingDigest: Buffer): Promise<Recovery
   return { tenantId: row.tenant_id, codeKeys: row.code_keys, challenge: challenge.toString("hex") };
 }
 
-export { revokeEveryGrant } from "./grant-revocation";
-
 /**
  * Everything a recovery ends, in the caller's transaction after the tenant lock: passkeys, the
  * authenticator app, owner sessions, pending sign-ins, recovery sessions, pending email changes and

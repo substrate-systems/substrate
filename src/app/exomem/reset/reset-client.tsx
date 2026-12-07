@@ -24,12 +24,11 @@ import {
   type CodeKeySignature,
   type ResetCancelView,
 } from "../_factors/factor-api";
-import styles from "../_factors/factors.module.css";
 
 type Screen =
   | { kind: "checking" }
   | { kind: "invalid" }
-  | { kind: "ready"; view: ResetCancelView }
+  | { kind: "ready"; view: ResetCancelView; token: string }
   | { kind: "cancelled" }
   | { kind: "ended"; view: ResetCancelView };
 
@@ -41,23 +40,22 @@ type Screen =
  */
 export default function ResetClient() {
   const started = useRef(false);
-  const token = useRef<string | null>(null);
   const [screen, setScreen] = useState<Screen>({ kind: "checking" });
   const runs = useWebAuthnRuns();
 
   useEffect(() => {
     if (started.current) return;
     started.current = true;
-    token.current = takeFragmentToken();
-    if (!token.current) {
+    const token = takeFragmentToken();
+    if (!token) {
       queueMicrotask(() => setScreen({ kind: "invalid" }));
       return;
     }
-    void readResetCancel(token.current)
+    void readResetCancel(token)
       .then((view) =>
         setScreen(
           view.state === "waiting"
-            ? { kind: "ready", view }
+            ? { kind: "ready", view, token }
             : view.state === "cancelled"
               ? { kind: "cancelled" }
               : { kind: "ended", view }
@@ -104,7 +102,7 @@ export default function ResetClient() {
       ) : (
         <CancelView
           view={screen.view}
-          token={token.current!}
+          token={screen.token}
           runs={runs}
           onOutcome={(outcome) => setScreen(outcome === "cancelled" ? { kind: "cancelled" } : { kind: "ended", view: screen.view })}
         />

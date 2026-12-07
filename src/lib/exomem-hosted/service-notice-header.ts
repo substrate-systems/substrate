@@ -92,7 +92,7 @@ export type AccountNoticeReset = { requestedAt: Date; dueAt: Date; closesAt: Dat
  * `active` after, each telling the assistant that a factor or a code on Home cancels it. Times
  * are UTC because the assistant does not know the person's time zone.
  */
-export function composeAccountNoticeSay(
+function composeAccountNoticeSay(
   reset: AccountNoticeReset,
   at: Date
 ): { state: "scheduled" | "active"; say: string } {

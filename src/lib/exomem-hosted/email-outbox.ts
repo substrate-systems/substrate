@@ -1635,7 +1635,7 @@ const EXOMEM_EMAILS = {
       return context?.reset.state === "waiting" ? context : null;
     },
     addressee: (context) => context.owner,
-    render: ({ payload, context, timeZone, emailScheme, themeChoice, publicBaseUrl }) =>
+    render: ({ payload, timeZone, emailScheme, themeChoice, publicBaseUrl }) =>
       renderExomemSignInResetStartedEmail({
         requestedAt: new Date(payload.requestedAt),
         dueAt: new Date(payload.dueAt),
