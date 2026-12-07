@@ -1384,9 +1384,12 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
 
     it("records a Home cancel from a mailbox-only session as home_mailbox, with no cool-down", async () => {
       // The session proved only the emailed code: its Home cancel is the mailbox's word alone,
-      // so it is not owner-proved and a new reset can start at once.
+      // so it is not owner-proved and a new reset can start at once. Both sessions exist before
+      // the factor — the second-factor trigger refuses an email-only session once it does — and
+      // the app is enrolled under a separate session so `fresh` keeps `email_code` alone.
       const fresh = await ownerSession(["email_code"]);
-      await addApp(fresh, codeKeyPair("recovery").input);
+      const factorHolder = await ownerSession(["email_code"]);
+      await addApp(factorHolder, codeKeyPair("recovery").input);
       const pending = await openPending();
       const started = await startSignInReset({
         pendingDigest: pending,

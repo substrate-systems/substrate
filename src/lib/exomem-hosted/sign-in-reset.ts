@@ -101,8 +101,10 @@ export async function readStepReset(
   const { rows } = await tx`
     /* exomem:step-reset-view */
     SELECT
-      (SELECT jsonb_build_object('requestedAt', reset.requested_at, 'dueAt', reset.due_at,
-          'closesAt', reset.closes_at)
+      (SELECT jsonb_build_object(
+          'requestedAt', extract(epoch from reset.requested_at) * 1000,
+          'dueAt', extract(epoch from reset.due_at) * 1000,
+          'closesAt', extract(epoch from reset.closes_at) * 1000)
         FROM exomem_sign_in_resets AS reset
         WHERE reset.tenant_id = ${tenantId}::uuid AND reset.state = 'waiting') AS waiting,
       (SELECT max(reset.ended_at) + ${OWNER_PROVED_COOLDOWN_MS} * interval '1 millisecond'
@@ -120,7 +122,7 @@ export async function readStepReset(
   `;
   const row = rows[0] as
     | {
-        waiting: { requestedAt: Date; dueAt: Date; closesAt: Date } | null;
+        waiting: { requestedAt: number; dueAt: number; closesAt: number } | null;
         cooldown_until: Date | null;
         resettable: boolean;
       }
@@ -128,20 +130,19 @@ export async function readStepReset(
   if (!row) throw exomemErrors.secondStepInvalid();
   const waiting = row.waiting;
   if (waiting) {
-    if (waiting.dueAt.getTime() <= Date.now() && waiting.closesAt.getTime() > Date.now()) {
+    const requestedAt = new Date(waiting.requestedAt).toISOString();
+    const dueAt = new Date(waiting.dueAt).toISOString();
+    if (waiting.dueAt <= Date.now() && waiting.closesAt > Date.now()) {
       return {
         kind: "due",
-        requestedAt: waiting.requestedAt.toISOString(),
-        dueAt: waiting.dueAt.toISOString(),
-        closesAt: waiting.closesAt.toISOString(),
+        requestedAt,
+        dueAt,
+        closesAt: new Date(waiting.closesAt).toISOString(),
       };
     }
-    if (waiting.dueAt.getTime() > Date.now()) {
-      return { kind: "waiting", requestedAt: waiting.requestedAt.toISOString(), dueAt: waiting.dueAt.toISOString() };
-    }
-    // Past the window but still waiting: the sweep's expire lane has not reached it; the step
-    // shows the waiting state and the sweep closes it.
-    return { kind: "waiting", requestedAt: waiting.requestedAt.toISOString(), dueAt: waiting.dueAt.toISOString() };
+    // Before the due time or past the window with the sweep still to close it: the step shows
+    // the waiting state; the sweep closes the window.
+    return { kind: "waiting", requestedAt, dueAt };
   }
   if (!resetOn || row.resettable !== true) return { kind: "none" };
   if (row.cooldown_until) return { kind: "cooldown", until: row.cooldown_until.toISOString() };
