@@ -1653,7 +1653,7 @@ const EXOMEM_EMAILS = {
       return context?.reset.state === "waiting" ? context : null;
     },
     addressee: (context) => context.owner,
-    render: ({ payload, context, timeZone, emailScheme, themeChoice, publicBaseUrl }) =>
+    render: ({ context, timeZone, emailScheme, themeChoice, publicBaseUrl }) =>
       renderExomemSignInResetReminderEmail({
         dueAt: context.reset.due_at,
         cancelUrl: exomemPageUrl(publicBaseUrl, "/exomem/reset").toString(),
@@ -1670,7 +1670,7 @@ const EXOMEM_EMAILS = {
       return context?.reset.state === "waiting" ? context : null;
     },
     addressee: (context) => context.owner,
-    render: ({ payload, context, timeZone, emailScheme, themeChoice, publicBaseUrl }) =>
+    render: ({ context, timeZone, emailScheme, themeChoice, publicBaseUrl }) =>
       renderExomemSignInResetDueEmail({
         closesAt: context.reset.closes_at,
         cancelUrl: exomemPageUrl(publicBaseUrl, "/exomem/reset").toString(),

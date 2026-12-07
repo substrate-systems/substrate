@@ -3,7 +3,6 @@ import { verifyHostedSchedulerAuth } from "@/lib/exomem-hosted/scheduler-auth";
 import { drainMagicLinkDeliveries } from "@/lib/exomem-hosted/access-delivery";
 import { drainExomemEmailOutbox } from "@/lib/exomem-hosted/email-outbox";
 import { sweepSignInResets } from "@/lib/exomem-hosted/sign-in-reset";
-import { signInFactorSettings } from "@/lib/exomem-hosted/sign-in-factor-settings";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
