@@ -91,4 +91,71 @@ describe("Exomem marketplace public surface", () => {
     assert.doesNotMatch(privacy, /Draft|Owner review required/i);
     assert.match(support, /founder@substratesystems\.io/);
   });
+
+  // The terms carry the DSA additions: content the holder asks Cloud to save, the notice and
+  // removal rule, and the Article 11 and Article 12 points of contact.
+  it("carries the saved-content terms and the Digital Services Act contacts", () => {
+    const terms = source("src/app/exomem/terms/page.tsx").replace(/\s+/g, " ");
+
+    assert.match(terms, /Revised 7 December 2026/);
+    assert.match(terms, /Content you ask Cloud to save/i);
+    assert.match(terms, /stores it in your account only/i);
+    assert.match(terms, /responsible for having the right to keep/i);
+    assert.match(terms, /sources you know to be unlawful/i);
+    assert.match(terms, /Notices and removal/i);
+    assert.match(terms, /substantiated notice/i);
+    assert.match(terms, /statement of\s*reasons/i);
+    assert.match(terms, /Points of contact under the Digital Services Act/i);
+    assert.match(terms, /Article 11/i);
+    assert.match(terms, /Article 12/i);
+    assert.match(terms, /Estonian and English/i);
+    assert.match(terms, /not automated only/i);
+    assert.match(terms, /threat to someone/i);
+  });
+
+  // The privacy policy discloses the saved-link fetch, names GDPR Article 14(5)(b) for people
+  // named in saved content with its Article 6(1)(f) basis, and gives the notice-record retention.
+  it("discloses saved links, people named in saved content, and notice retention", async () => {
+    const privacySource = source("src/app/exomem/privacy/page.tsx").replace(/\s+/g, " ");
+    const privacy = (await renderPrivacyBlocks(true)).join("\n").replace(/\s+/g, " ");
+
+    assert.match(privacySource, /Revised 7 December 2026/);
+    assert.match(privacy, /Saved links and fetched pages/i);
+    assert.match(privacy, /stores it in your account only/i);
+    assert.match(privacy, /robots\.txt/i);
+    assert.match(privacy, /User-Agent/i);
+    assert.match(privacy, /paywall/i);
+    assert.match(privacy, /reserves text and data mining/i);
+    assert.match(privacy, /captions/i);
+    assert.match(privacy, /never keeps the video or its audio/i);
+    assert.match(privacy, /People named in content you save/i);
+    assert.match(privacy, /legitimate interest/i);
+    assert.match(privacy, /Article 6\(1\)\(f\)/i);
+    assert.match(privacy, /erasure/i);
+    assert.match(privacy, /Article 14\(5\)\(b\)/i);
+    assert.match(privacy, /notice record/i);
+    assert.match(privacy, /3 years/i);
+  });
+
+  // The support page publishes the Article 16 notice route: its four fields and the steps a
+  // notice goes through.
+  it("publishes the report route for illegal content and its handling steps", () => {
+    const support = source("src/app/exomem/support/page.tsx").replace(/\s+/g, " ");
+
+    assert.match(support, /Report content/i);
+    assert.match(support, /hosting service/i);
+    assert.match(support, /Article 16/i);
+    assert.match(support, /Digital Services Act/i);
+    assert.match(support, /why you believe the content is illegal/i);
+    assert.match(support, /exact location \(URL\)/i);
+    assert.match(support, /account that holds it/i);
+    assert.match(support, /name and email address/i);
+    assert.match(support, /child sexual abuse material/i);
+    assert.match(support, /good faith/i);
+    assert.match(support, /accurate and complete/i);
+    assert.match(support, /confirm receipt/i);
+    assert.match(support, /cannot locate it/i);
+    assert.match(support, /statement of\s*reasons/i);
+    assert.match(support, /tell the sender our decision/i);
+  });
 });
