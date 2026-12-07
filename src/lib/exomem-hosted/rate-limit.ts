@@ -292,8 +292,8 @@ export const EXOMEM_RATE_LIMITS = {
   // One generous bound over every cancel-page route per network (decision 4), whatever address
   // is typed: it caps the routes' bounded work when many typed addresses share a network, the
   // way `signInCodeFailureNetwork` caps sign-in. Two hundred an hour leaves an office far more
-  // than its real cancels; someone on the owner's network who spends it costs that network's
-  // lane for an hour, never the owner's proofs.
+  // than its real cancels; a spent lane refuses even a right signature from that network — the
+  // owner cancels from another network or by a passkey sign-in on Home.
   signInResetCancelNetwork: {
     scope: "exomem:sign-in-reset-cancel:network",
     limit: 200,

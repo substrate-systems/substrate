@@ -12,8 +12,8 @@ import { createHmac, randomUUID } from "node:crypto";
 import { SIGN_IN_RESET_BLOCK_MS } from "../exomem/access-limits";
 import type { ExomemThemeChoice } from "@/lib/exomem/theme";
 import type { ExomemEmailScheme } from "@/lib/email-templates/exomem-email";
-import { acceptConsecutiveAppCodes } from "./authenticator-app";
-import { NO_KEYS_SIDE_RECORDS, type KeysSideRecords } from "./ceremony-proof";
+import { acceptConsecutiveAppCodes, compareConsecutiveAppCodes } from "./authenticator-app";
+import { keysSideRecords, type KeysSideRecords } from "./ceremony-proof";
 import { CANCEL_CODE_KEY_VERSIONS, verifyCancelCodeSignatures, type CancelCodeKeySignature } from "./code-keys";
 import { executeExomemSql, withExomemTransaction, type ExomemSql } from "./db";
 import { enqueueExomemEmail } from "./email-outbox";
@@ -96,7 +96,7 @@ export async function readStepReset(
   tx: ExomemSql,
   tenantId: string,
   resetOn: boolean,
-  records: KeysSideRecords = NO_KEYS_SIDE_RECORDS
+  records: KeysSideRecords = keysSideRecords
 ): Promise<StepResetView> {
   const { rows } = await tx`
     /* exomem:step-reset-view */
@@ -203,7 +203,7 @@ export async function startSignInReset(input: {
   settings: SignInFactorSettings;
   records?: KeysSideRecords;
 }): Promise<{ resetId: string; requestedAt: string; dueAt: string }> {
-  const records = input.records ?? NO_KEYS_SIDE_RECORDS;
+  const records = input.records ?? keysSideRecords;
   if (!input.settings.resetOn) throw exomemErrors.notFound();
   const pending = await pendingForReset(input.pendingDigest);
   // The device that asked, for the runbook's "which browser started this"; a browser it does
@@ -433,8 +433,11 @@ export async function resetCancelCodeChallenge(email: string): Promise<{
  * "I have my code" on the cancel page: a code-key signature over the reset's challenge. The
  * signature verifies first — a code key is a 128-bit secret, so a wrong one needs no guessing
  * bound and the proof draws no rate lane at all (decision 4) — and never draws the account's
- * code-miss budget, so a mailbox holder cannot drain the owner's way back. A wrong proof, an
- * unknown address and an account with no waiting reset all get the same refusal.
+ * code-miss budget, so a mailbox holder cannot drain the owner's way back. The proof compares
+ * unlocked against the account's active keys; only a match then takes the tenant row `FOR
+ * UPDATE` to recheck the reset's state and spend the challenge, so a wrong proof or an unknown
+ * address never takes a lock. A wrong proof, an unknown address and an account with no waiting
+ * reset all get the same refusal.
  */
 export async function cancelResetByCodeKey(
   email: string,
@@ -443,24 +446,23 @@ export async function cancelResetByCodeKey(
   const target = await resetTargetByEmail(email.trim());
   const resetId = target?.resetId ?? (await absentUuid("reset", email));
   const checked = checkCeremonyChallenge(input.challenge, "reset_cancel", resetCancelBinding(resetId));
+  // The compare runs first, without locks: unknown and real addresses do the same unlocked work.
+  const key = await verifyCancelCodeSignatures(executeExomemSql, {
+    tenantId: target?.tenantId ?? (await absentUuid("tenant", email)),
+    // The key signs the challenge's digest, as the recovery-session proof does.
+    challenge: checked.digest,
+    signatures: input.signatures,
+  });
+  if (!key || !target) throw exomemErrors.factorRefused();
   const proved = await withExomemTransaction(async (tx) => {
-    if (target) {
-      await lockResetTenant(tx, target.tenantId);
-      // Same recheck the app path makes under the lock: an ended reset spends no challenge.
-      const waiting = await tx`
-        /* exomem:sign-in-reset-code-key-waiting */
-        SELECT 1 FROM exomem_sign_in_resets WHERE id = ${target.resetId}::uuid AND state = 'waiting'
-      `;
-      if (waiting.rows.length !== 1) return false;
-    }
+    await lockResetTenant(tx, target.tenantId);
+    // Same recheck the app path makes under the lock: an ended reset spends no challenge.
+    const waiting = await tx`
+      /* exomem:sign-in-reset-code-key-waiting */
+      SELECT 1 FROM exomem_sign_in_resets WHERE id = ${target.resetId}::uuid AND state = 'waiting'
+    `;
+    if (waiting.rows.length !== 1) return false;
     await consumeChallengeDigest(tx, checked.digest, checked.expiresAt);
-    const key = await verifyCancelCodeSignatures(tx, {
-      tenantId: target?.tenantId ?? (await absentUuid("tenant", email)),
-      // The key signs the challenge's digest, as the recovery-session proof does.
-      challenge: checked.digest,
-      signatures: input.signatures,
-    });
-    if (!key || !target) return false;
     return markResetCancelled(tx, target.tenantId, "code_key");
   });
   if (proved) return "cancelled";
@@ -474,8 +476,11 @@ export async function cancelResetByCodeKey(
  * per network address plus the typed address: a miss draws neither the account's code-miss
  * budget nor the app's lock counter, so a mailbox holder cannot spend the owner's way back —
  * only his own network's tries against the address he typed; a right pair uses up both time
- * steps under the app's replay rule. A wrong pair, an unknown address and an account with no
- * waiting reset all get the same refusal.
+ * steps under the app's replay rule. The pair compares unlocked against the stored secret;
+ * only a match then takes the tenant row `FOR UPDATE` to recheck the reset's state and the
+ * app's replay step before committing, so a wrong pair or an unknown address never takes a
+ * lock. A wrong pair, an unknown address and an account with no waiting reset all get the same
+ * refusal.
  */
 export async function cancelResetByAppCode(
   email: string,
@@ -502,10 +507,15 @@ export async function cancelResetByAppCode(
     if (step !== null) consecutiveTotpCodeMatches(secret, input.nextCode, step + 1);
     throw exomemErrors.factorRefused();
   }
+  // The compare runs first, without locks: a wrong pair never takes the tenant row.
+  if (!(await compareConsecutiveAppCodes({ tenantId: target.tenantId, code: input.code, nextCode: input.nextCode, ring, whenLocked: true }))) {
+    throw exomemErrors.factorRefused();
+  }
   const matched = await withExomemTransaction(async (tx) => {
     await lockResetTenant(tx, target.tenantId);
     // A reset that ended between the lookup and this lock leaves the codes' time steps
-    // unspent: recheck before the app's replay rule moves them.
+    // unspent: recheck before the app's replay rule moves them — the second compare under
+    // the app's own FOR UPDATE is that recheck.
     const waiting = await tx`
       /* exomem:sign-in-reset-app-waiting */
       SELECT 1 FROM exomem_sign_in_resets WHERE id = ${target.resetId}::uuid AND state = 'waiting'
@@ -544,7 +554,7 @@ export async function finishSignInReset(input: {
   settings: SignInFactorSettings;
   records?: KeysSideRecords;
 }): Promise<SessionMaterial & { sessionId: string; tenantId: string; formNonce: string | null }> {
-  const records = input.records ?? NO_KEYS_SIDE_RECORDS;
+  const records = input.records ?? keysSideRecords;
   if (!input.settings.resetOn) throw exomemErrors.notFound();
   const pending = await pendingForReset(input.pendingDigest);
   const material = mintSessionMaterial();

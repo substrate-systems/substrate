@@ -1,7 +1,7 @@
 // Measures the sign-in factor routes and the bearer-token lookup on generated 10,000-tenant
 // data: statements issued per request and handler time (p50/p95), plus an optional
-// base-schema comparison of the token lookup, an owner-session insert and the reset's
-// cancel trigger.
+// base-schema comparison of the token lookup, an owner-session insert, the reset's session
+// and factor-check cancel triggers, and the restart-block trigger's tenant write.
 // Run under the test runner for the next/server `after` shim:
 //   FACTOR_LOAD_DATABASE_URL=postgres://... node --import tsx --experimental-test-module-mocks \
 //     --test scripts/measure-sign-in-factor-load.ts
@@ -794,24 +794,24 @@ describe("sign-in factor route load", { skip: !DATABASE_URL }, () => {
     // The reset's cancel triggers (0116): the same session insert on a tenant holding a
     // waiting reset must find and end the row. Measured on the main schema against the
     // insert that finds no reset, alternating so drift hits both sides alike.
+    const insertFactor = (tenant: Tenant) =>
+      pool.query(
+        `INSERT INTO exomem_sessions (user_id, tenant_id, session_digest, csrf_digest, expires_at, authenticated_at, auth_methods)
+         VALUES ($1, $2, $3, $4, now() + interval '7 days', now(), ARRAY['email_code','passkey'])`,
+        [tenant.userId, tenant.tenantId, randomBytes(32), randomBytes(32)]
+      );
+    const armReset = (tenant: Tenant) =>
+      pool.query(
+        `INSERT INTO exomem_sign_in_resets (tenant_id, due_at, closes_at)
+         VALUES ($1, now() + interval '168 hours', now() + interval '336 hours')`,
+        [tenant.tenantId]
+      );
+    const endReset = (tenant: Tenant) =>
+      pool.query(
+        `UPDATE exomem_sign_in_resets SET state = 'expired', ended_at = now() WHERE tenant_id = $1 AND state = 'waiting'`,
+        [tenant.tenantId]
+      );
     {
-      const insertFactor = (tenant: Tenant) =>
-        pool.query(
-          `INSERT INTO exomem_sessions (user_id, tenant_id, session_digest, csrf_digest, expires_at, authenticated_at, auth_methods)
-           VALUES ($1, $2, $3, $4, now() + interval '7 days', now(), ARRAY['email_code','passkey'])`,
-          [tenant.userId, tenant.tenantId, randomBytes(32), randomBytes(32)]
-        );
-      const armReset = (tenant: Tenant) =>
-        pool.query(
-          `INSERT INTO exomem_sign_in_resets (tenant_id, due_at, closes_at, cancel_token_digest)
-           VALUES ($1, now() + interval '168 hours', now() + interval '336 hours', $2)`,
-          [tenant.tenantId, randomBytes(32)]
-        );
-      const endReset = (tenant: Tenant) =>
-        pool.query(
-          `UPDATE exomem_sign_in_resets SET state = 'expired', ended_at = now() WHERE tenant_id = $1 AND state = 'waiting'`,
-          [tenant.tenantId]
-        );
 
       const cancelRuns: number[][] = [];
       const idleRuns: number[][] = [];
@@ -850,6 +850,100 @@ describe("sign-in factor route load", { skip: !DATABASE_URL }, () => {
         `COMPARE\tsession_insert_cancel_trigger\tno-reset median=${idle.median.toFixed(2)}ms spread=[${idle.spread[0].toFixed(2)}..${idle.spread[1].toFixed(2)}] p95=${idle.p95.toFixed(2)}` +
           `\twaiting-reset median=${cancel.median.toFixed(2)}ms spread=[${cancel.spread[0].toFixed(2)}..${cancel.spread[1].toFixed(2)}] p95=${cancel.p95.toFixed(2)}` +
           `\tdelta=${(cancel.median - idle.median).toFixed(2)}ms`
+      );
+    }
+
+    // The factor-check cancel trigger (0116): a session's `factor_checked_at` update on a
+    // tenant holding a waiting reset must find and end the row; on a tenant without one the
+    // trigger's probe misses. Measured like the session insert above.
+    {
+      const factorCheck = (tenant: Tenant) =>
+        pool.query(`UPDATE exomem_sessions SET factor_checked_at = now() WHERE id = $1`, [tenant.sessionId]);
+      const cancelRuns: number[][] = [];
+      const idleRuns: number[][] = [];
+      for (let run = 0; run < RUNS; run++) {
+        const timesC: number[] = [];
+        const timesI: number[] = [];
+        for (let i = 0; i < PER_RUN; i++) {
+          const tenant = factorTenants[(run * PER_RUN + i) % factorTenants.length]!;
+          let started = performance.now();
+          if (run % 2 === 1) {
+            await armReset(tenant);
+            await factorCheck(tenant);
+            timesC.push(performance.now() - started);
+            started = performance.now();
+            await factorCheck(tenant);
+            timesI.push(performance.now() - started);
+          } else {
+            await factorCheck(tenant);
+            timesI.push(performance.now() - started);
+            await armReset(tenant);
+            started = performance.now();
+            await factorCheck(tenant);
+            timesC.push(performance.now() - started);
+          }
+        }
+        timesI.sort((a, b) => a - b);
+        timesC.sort((a, b) => a - b);
+        idleRuns.push(timesI);
+        cancelRuns.push(timesC);
+      }
+      const idle = summarize(idleRuns);
+      const cancel = summarize(cancelRuns);
+      console.log(
+        `COMPARE\tfactor_check_update_trigger\tno-reset median=${idle.median.toFixed(2)}ms spread=[${idle.spread[0].toFixed(2)}..${idle.spread[1].toFixed(2)}] p95=${idle.p95.toFixed(2)}` +
+          `\twaiting-reset median=${cancel.median.toFixed(2)}ms spread=[${cancel.spread[0].toFixed(2)}..${cancel.spread[1].toFixed(2)}] p95=${cancel.p95.toFixed(2)}` +
+          `\tdelta=${(cancel.median - idle.median).toFixed(2)}ms`
+      );
+    }
+
+    // The restart-block trigger (0116): ending a reset with an owner-proved reason updates the
+    // tenant row through the block trigger; ending it with `lock` does not. The delta between
+    // the two UPDATEs is that tenant write.
+    {
+      const cancelWith = (tenant: Tenant, reason: string) =>
+        pool.query(
+          `UPDATE exomem_sign_in_resets SET state = 'cancelled', cancel_reason = $2, ended_at = now()
+           WHERE tenant_id = $1 AND state = 'waiting'`,
+          [tenant.tenantId, reason]
+        );
+      const provedRuns: number[][] = [];
+      const lockRuns: number[][] = [];
+      for (let run = 0; run < RUNS; run++) {
+        const timesP: number[] = [];
+        const timesL: number[] = [];
+        for (let i = 0; i < PER_RUN; i++) {
+          const tenant = factorTenants[(run * PER_RUN + i) % factorTenants.length]!;
+          let started = performance.now();
+          if (run % 2 === 1) {
+            await armReset(tenant);
+            await cancelWith(tenant, "app_code");
+            timesP.push(performance.now() - started);
+            await armReset(tenant);
+            started = performance.now();
+            await cancelWith(tenant, "lock");
+            timesL.push(performance.now() - started);
+          } else {
+            await armReset(tenant);
+            await cancelWith(tenant, "lock");
+            timesL.push(performance.now() - started);
+            await armReset(tenant);
+            started = performance.now();
+            await cancelWith(tenant, "app_code");
+            timesP.push(performance.now() - started);
+          }
+        }
+        timesP.sort((a, b) => a - b);
+        timesL.sort((a, b) => a - b);
+        provedRuns.push(timesP);
+        lockRuns.push(timesL);
+      }
+      const lock = summarize(lockRuns);
+      const proved = summarize(provedRuns);
+      console.log(
+        `COMPARE\tblock_trigger_tenant_update\tlock median=${lock.median.toFixed(2)}ms spread=[${lock.spread[0].toFixed(2)}..${lock.spread[1].toFixed(2)}] p95=${lock.p95.toFixed(2)}` +
+          `\towner-proved median=${proved.median.toFixed(2)}ms spread=[${proved.spread[0].toFixed(2)}..${proved.spread[1].toFixed(2)}] p95=${proved.p95.toFixed(2)}` +
+          `\tdelta=${(proved.median - lock.median).toFixed(2)}ms`
       );
     }
     await basePool.end();

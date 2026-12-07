@@ -156,7 +156,7 @@ export function renderExomemSignInResetFinishedEmail(
         ? [`Apps to connect again: ${names.join(", ")}${input.disconnectedApps?.more ? ", and more listed on Home" : ""}.`]
         : []),
       "Sign in on Home and add a passkey or an authenticator app again to finish setting up.",
-      "If this wasn’t you, someone holds your email. Change your account email as soon as you can, and add your factor again.",
+      "If someone else finished this reset, it cannot be undone — from the finish they can read, export and delete what this Evermatter stores, and connect assistants to it.",
     ],
     action: { label: "Open Home", url: input.homeUrl },
     smallPrint: "We send this when a sign-in reset finishes.",

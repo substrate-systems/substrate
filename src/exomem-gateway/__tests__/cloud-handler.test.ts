@@ -2245,6 +2245,38 @@ describe("Exomem Cloud gateway service notice header", () => {
     assert.equal(received?.["x-exomem-service-notice"], undefined);
   });
 
+  // add-sign-in-reset: the account notice rides the token's own probe, so an
+  // operator-lookup error cannot take it down with the lookup.
+  it("keeps the account notice when the operator-notice lookup fails", async () => {
+    const cell = await startStandInCell({ kind: "ok", chunks: ["{}"] });
+    try {
+      const response = await handleCloudMcpRequest(
+        postRequest({ bearer: CLIENT_BEARER, body: "{}" }),
+        baseDeps({
+          findAccessToken: async () => ({
+            ...VALID_ACCESS,
+            reset: {
+              requestedAt: new Date(Date.now() - 60_000),
+              dueAt: new Date(Date.now() + 60_000),
+              closesAt: new Date(Date.now() + 120_000),
+            },
+          }),
+          serviceNoticeHeader: async () => {
+            throw new Error("database unavailable");
+          },
+          fetchCell: fetchCellAt(cell.port),
+        })
+      );
+      assert.equal(response.status, 200);
+      const header = cell.requests[0]?.headers["x-exomem-service-notice"];
+      assert.ok(header);
+      const notice = JSON.parse(Buffer.from(header, "base64url").toString("utf8")) as { kind?: string };
+      assert.equal(notice.kind, "account");
+    } finally {
+      await cell.close();
+    }
+  });
+
   it("refuses a caller's own notice header before the cell is reached", async () => {
     const cell = await startStandInCell({ kind: "ok", chunks: ["{}"] });
     try {

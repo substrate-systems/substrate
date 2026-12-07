@@ -134,12 +134,14 @@ export type CodeKeySignature = { codeKeyId: string; signature: Buffer };
 /**
  * The code-key versions the reset's cancel page signs for: the same fixed set for every
  * address, so the challenge's key list never tells an account's real keys or their versions
- * apart (add-sign-in-reset decision 4). Versions are never reused, so the window runs to 64;
- * a key numbering above it cannot sign the challenge — that owner cancels on Home, by signing
- * in with a passkey, or with the app — and one holding only such a key without a mailbox has
- * no cancel path (add-sign-in-reset's Risks names it). The app proof has no version at all.
+ * apart (add-sign-in-reset decision 4). Versions are never reused, and the window is fixed
+ * because the cancel request's body cap and the browser's signing time grow with the list:
+ * 128 is the largest list whose signatures still fit the route's 16 KiB body cap. A key
+ * numbering above it cannot sign the challenge — that owner cancels on Home, by signing in
+ * with a passkey, or with the app — and one holding only such a key without a mailbox has no
+ * cancel path (add-sign-in-reset's Risks names it). The app proof has no version at all.
  */
-export const CANCEL_CODE_KEY_VERSIONS = Array.from({ length: 64 }, (_, index) => index + 1);
+export const CANCEL_CODE_KEY_VERSIONS = Array.from({ length: 128 }, (_, index) => index + 1);
 
 /** A signature on the reset cancel page: the version the typed code derived under, and the signature. */
 export type CancelCodeKeySignature = { version: number; signature: Buffer };

@@ -11,7 +11,7 @@
 
 import { applyAddCodeKey, applyReplaceCodeKeys, applyRevokeCodeKey, revokeActiveCodeKeys } from "./code-keys";
 import {
-  NO_KEYS_SIDE_RECORDS,
+  keysSideRecords,
   verifyCeremonyProof,
   type CeremonyArguments,
   type CeremonyOperation,
@@ -122,7 +122,7 @@ export async function revokePasskey(
   session: OwnerSession,
   credentialId: string,
   proof: CeremonyProof | null,
-  records: KeysSideRecords = NO_KEYS_SIDE_RECORDS
+  records: KeysSideRecords = keysSideRecords
 ): Promise<void> {
   await withExomemTransaction(async (tx) => {
     const account = await authorizeKeysSideChange(tx, { session, op: "revokePasskey", args: { credentialId }, proof, records });
@@ -144,7 +144,7 @@ export async function completeRekey(
   session: OwnerSession,
   args: { keep: string[]; codeKeys: CodeKeyInput[] },
   proof: CeremonyProof | null,
-  records: KeysSideRecords = NO_KEYS_SIDE_RECORDS
+  records: KeysSideRecords = keysSideRecords
 ): Promise<{ codeKeyIds: string[] }> {
   const ids = await withExomemTransaction(async (tx) => {
     const account = await authorizeKeysSideChange(tx, { session, op: "completeRekey", args, proof, records, cell: "rekey" });
@@ -171,7 +171,7 @@ export async function addCodeKey(
   session: OwnerSession,
   key: CodeKeyInput,
   proof: CeremonyProof | null,
-  records: KeysSideRecords = NO_KEYS_SIDE_RECORDS
+  records: KeysSideRecords = keysSideRecords
 ): Promise<{ codeKeyId: string }> {
   const codeKeyId = await withExomemTransaction(async (tx) => {
     const account = await authorizeKeysSideChange(tx, { session, op: "addCodeKey", args: key, proof, records });
@@ -185,7 +185,7 @@ export async function revokeCodeKey(
   session: OwnerSession,
   codeKeyId: string,
   proof: CeremonyProof | null,
-  records: KeysSideRecords = NO_KEYS_SIDE_RECORDS
+  records: KeysSideRecords = keysSideRecords
 ): Promise<void> {
   await withExomemTransaction(async (tx) => {
     const account = await authorizeKeysSideChange(tx, { session, op: "revokeCodeKey", args: { codeKeyId: codeKeyId.toLowerCase() }, proof, records });
@@ -198,7 +198,7 @@ export async function replaceCodeKeys(
   session: OwnerSession,
   codeKeys: CodeKeyInput[],
   proof: CeremonyProof | null,
-  records: KeysSideRecords = NO_KEYS_SIDE_RECORDS
+  records: KeysSideRecords = keysSideRecords
 ): Promise<{ codeKeyIds: string[] }> {
   const ids = await withExomemTransaction(async (tx) => {
     const account = await authorizeKeysSideChange(tx, { session, op: "replaceCodeKeys", args: { codeKeys }, proof, records });

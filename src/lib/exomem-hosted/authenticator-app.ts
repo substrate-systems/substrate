@@ -260,6 +260,30 @@ export async function acceptConsecutiveAppCodes(
 }
 
 /**
+ * The unlocked first pass of the reset's app-pair proof (add-sign-in-reset decision 4): the same
+ * compare `acceptConsecutiveAppCodes` makes, against the stored secret without taking the app's
+ * row or any other lock, so a wrong pair never touches them. A match then goes through
+ * `acceptConsecutiveAppCodes` inside the cancel's transaction, which rechecks the pair and the
+ * replay step under the app's own `FOR UPDATE` before it commits the spend.
+ */
+export async function compareConsecutiveAppCodes(
+  input: { tenantId: string; code: string; nextCode: string; ring: TotpSeedKeyRing; whenLocked?: boolean }
+): Promise<boolean> {
+  const { rows } = await executeExomemSql`
+    /* exomem:compare-authenticator-app-pair */
+    SELECT id, secret_envelope, last_accepted_step FROM exomem_totp_authenticators
+    WHERE tenant_id = ${input.tenantId}::uuid AND removed_at IS NULL AND confirmed_at IS NOT NULL
+      AND (${input.whenLocked === true}::boolean OR locked_at IS NULL)
+  `;
+  const app = rows[0] as { id: string; secret_envelope: TotpEnvelope; last_accepted_step: string | null } | undefined;
+  if (!app) return false;
+  const secret = openTotpSecret(app.secret_envelope, { tenantId: input.tenantId, authenticatorId: app.id }, input.ring);
+  const afterStep = app.last_accepted_step === null ? null : Number(app.last_accepted_step);
+  const step = matchingTotpStep({ secret, code: input.code, afterStep });
+  return step !== null && consecutiveTotpCodeMatches(secret, input.nextCode, step + 1);
+}
+
+/**
  * One app code try with its counts around it: the app's consecutive misses, counted before the
  * compare, and the caller's own budget. `compare` runs the compare and what a match grants in one
  * transaction; it returns false on a miss.

@@ -7,9 +7,9 @@
 -- `state` is the closed protocol set the lifecycle knows; `cancel_reason` the closed set of ways
 -- a reset ends without finishing. A waiting reset has no `ended_at`; every ended state carries
 -- one. `cancel_reason` belongs to `cancelled` alone. `owner_proved` is generated from the reason:
--- the reasons that prove the owner (a factor or a code — a Home cancel is the `factor_check`
--- trigger) set the restart block; `lock` does not. The same proof set appears as session
--- `auth_methods` in the sign-in trigger's WHEN array below — the two copies name each other.
+-- every reason but `lock` proves the owner (a factor or a code — a Home cancel is the
+-- `factor_check` trigger) and sets the restart block. The owner-proved methods also appear as
+-- session `auth_methods` in the sign-in trigger's WHEN array below — the two name each other.
 CREATE TABLE exomem_sign_in_resets (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   tenant_id uuid NOT NULL REFERENCES exomem_tenants(id) ON DELETE CASCADE,
@@ -24,9 +24,10 @@ CREATE TABLE exomem_sign_in_resets (
   cancel_reason text
     CHECK (cancel_reason IN ('factor_sign_in', 'factor_check', 'recovery', 'code_key', 'app_code', 'lock')),
   owner_proved boolean NOT NULL GENERATED ALWAYS AS
-    -- The reasons that prove a factor or a code. The factor half is the same method set as the
-    -- sign-in trigger's WHEN array below: keep the two in step.
-    (cancel_reason IS NOT NULL AND cancel_reason IN ('factor_sign_in', 'factor_check', 'recovery', 'code_key', 'app_code')) STORED,
+    -- Every reason but `lock` proves a factor or a code, so a new owner-proved reason needs no
+    -- edit here. The sign-in trigger's WHEN array below is the session-methods form of the
+    -- factor half, not a copy: the two name each other.
+    (cancel_reason IS NOT NULL AND cancel_reason <> 'lock') STORED,
   notified_at timestamptz,
   request_device_id text CHECK (char_length(request_device_id) <= 512),
   CHECK (due_at = requested_at + interval '168 hours'),
@@ -94,8 +95,8 @@ BEGIN
 END;
 $$;
 
--- The method set is the session-auth_methods form of the owner-proved set above: keep the
--- two in step.
+-- The method set is the session-auth_methods form of the owner-proved factor proofs named
+-- above (`owner_proved` itself is every reason but `lock`).
 CREATE TRIGGER exomem_sessions_cancel_reset
   AFTER INSERT ON exomem_sessions
   FOR EACH ROW

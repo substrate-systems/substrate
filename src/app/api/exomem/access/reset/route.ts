@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { NO_KEYS_SIDE_RECORDS } from "@/lib/exomem-hosted/ceremony-proof";
+import { keysSideRecords } from "@/lib/exomem-hosted/ceremony-proof";
 import { exomemErrors } from "@/lib/exomem-hosted/errors";
 import { startSignInReset } from "@/lib/exomem-hosted/sign-in-reset";
 import { signInDeviceCookieFromRequest } from "@/lib/exomem-hosted/sign-in-device";
@@ -11,7 +11,6 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 // The keys side's records (its lock state) do not exist in this repository yet: see sign-in-factors.ts.
-const records = NO_KEYS_SIDE_RECORDS;
 
 /**
  * POST /api/exomem/access/reset: starts the seven-day sign-in reset of the pending sign-in's
@@ -27,7 +26,7 @@ export async function POST(request: Request): Promise<NextResponse> {
       pendingDigest: digest,
       deviceCookie: signInDeviceCookieFromRequest(request),
       settings: signInFactorSettings(),
-      records,
+      records: keysSideRecords,
     });
     return json({ reset: { requestedAt: reset.requestedAt, dueAt: reset.dueAt } }, requestId);
   });

@@ -15,7 +15,7 @@ import { EXOMEM_RATE_LIMITS, giveBackExomemRateLimit, takeExomemRateLimit } from
 import { mintSessionMaterial, type SessionMaterial } from "./sessions";
 import { knownSignInDevice } from "./sign-in-device";
 import { commitCounterRefusal, withPasskeyAssertion } from "./passkeys";
-import { NO_KEYS_SIDE_RECORDS, type KeysSideRecords } from "./ceremony-proof";
+import { keysSideRecords, type KeysSideRecords } from "./ceremony-proof";
 import { readStepReset, type StepResetView } from "./sign-in-reset";
 import type { FactorMethod, OwnerFactorCheck } from "./sign-in-factor-state";
 import type { SignInFactorSettings, TotpSeedKeyRing } from "./sign-in-factor-settings";
@@ -39,7 +39,7 @@ export type SecondStepView = {
 export async function readSecondStep(
   pendingDigest: Buffer,
   resetOn = false,
-  records: KeysSideRecords = NO_KEYS_SIDE_RECORDS
+  records: KeysSideRecords = keysSideRecords
 ): Promise<SecondStepView> {
   const { rows } = await executeExomemSql`
     /* exomem:read-second-step */

@@ -130,6 +130,13 @@ export const NO_KEYS_SIDE_RECORDS: KeysSideRecords = {
   rekeyNewCell: async () => null,
 };
 
+/**
+ * The one records provider the sign-in surface runs on (add-sign-in-reset): start, finish and
+ * the cancel routes all read this object and never another, so no path can be wired while
+ * another is not. Fail-closed until the keys side ships its records; wiring is this one edit.
+ */
+export const keysSideRecords: KeysSideRecords = NO_KEYS_SIDE_RECORDS;
+
 const CHALLENGE_SHAPE = /^[A-Za-z0-9_-]{43}$/;
 const SIGNATURE_SHAPE = /^[A-Za-z0-9_-]{86}$/;
 

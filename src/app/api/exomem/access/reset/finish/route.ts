@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { NO_KEYS_SIDE_RECORDS } from "@/lib/exomem-hosted/ceremony-proof";
+import { keysSideRecords } from "@/lib/exomem-hosted/ceremony-proof";
 import { exomemErrors } from "@/lib/exomem-hosted/errors";
 import { finishSignInReset } from "@/lib/exomem-hosted/sign-in-reset";
 import { destinationFor } from "@/lib/exomem-hosted/second-step-routes";
@@ -12,7 +12,6 @@ import { signInFactorSettings } from "@/lib/exomem-hosted/sign-in-factor-setting
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const records = NO_KEYS_SIDE_RECORDS;
 
 /**
  * POST /api/exomem/access/reset/finish: finishes the pending sign-in's due reset — every factor
@@ -24,7 +23,7 @@ export async function POST(request: Request): Promise<NextResponse> {
   return factorRoute(request, "sign_in_reset.finish", { sameOrigin: true }, async (requestId) => {
     const digest = pendingDigestFromRequest(request);
     if (!digest) throw exomemErrors.secondStepInvalid();
-    const finished = await finishSignInReset({ pendingDigest: digest, settings: signInFactorSettings(), records });
+    const finished = await finishSignInReset({ pendingDigest: digest, settings: signInFactorSettings(), records: keysSideRecords });
     const destination = await destinationFor(request, finished.formNonce);
     const response = NextResponse.json(
       { success: true, status: "accepted", destination, requestId },

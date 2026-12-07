@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { NO_KEYS_SIDE_RECORDS } from "@/lib/exomem-hosted/ceremony-proof";
+import { keysSideRecords } from "@/lib/exomem-hosted/ceremony-proof";
 import { executeExomemSql } from "@/lib/exomem-hosted/db";
 import { readSecurityCard } from "@/lib/exomem-hosted/security-card";
 import { signInFactorSettings } from "@/lib/exomem-hosted/sign-in-factor-settings";
@@ -10,7 +10,6 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 // The keys side's records (its lock state) do not exist in this repository yet: see sign-in-factors.ts.
-const records = NO_KEYS_SIDE_RECORDS;
 
 /**
  * GET /api/exomem/access/factors: Home's security card, for an owner or a recovery session.
@@ -27,7 +26,7 @@ export async function GET(request: Request): Promise<NextResponse> {
     const webauthn =
       settings.passkeysOffered && settings.rpId && webauthnUserHandle ? { rpId: settings.rpId, userHandle: webauthnUserHandle } : null;
     const resetAvailable =
-      settings.resetOn && records.wired && !(await records.lockOn(executeExomemSql, actor.tenantId));
+      settings.resetOn && keysSideRecords.wired && !(await keysSideRecords.lockOn(executeExomemSql, actor.tenantId));
     return json(
       { tenantId: actor.tenantId, card, factorsOn: settings.factorsOn, resetAvailable, passkeysOffered: settings.passkeysOffered, webauthn },
       requestId
