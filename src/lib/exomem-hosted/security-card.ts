@@ -43,10 +43,12 @@ export type SecurityCard = {
    * The account's sign-in reset for an owner session (add-sign-in-reset decision 2): the waiting
    * one with its due time for "Cancel the reset", or the owner-proved one a proof cancelled within
    * the restart block, which the card warns about with a lift for a factor-proved session.
-   * `null` otherwise and for a recovery session.
+   * `null` otherwise and for a recovery session. `cancellable` tells the waiting card whether
+   * this session proved a factor — only then does the Home cancel button work, so the card
+   * offers a factor check instead when it did not.
    */
   reset:
-    | { state: "waiting"; requestedAt: string; dueAt: string }
+    | { state: "waiting"; requestedAt: string; dueAt: string; cancellable: boolean }
     | { state: "cancelled"; requestedAt: string; endedAt: string; cancelReason: string; blockedUntil: string; liftable: boolean }
     | null;
 };
@@ -148,6 +150,7 @@ export async function readSecurityCard(actor: FactorActor): Promise<SecurityCard
                 state: "waiting" as const,
                 requestedAt: new Date(row.waiting_reset.requestedAt).toISOString(),
                 dueAt: new Date(row.waiting_reset.dueAt).toISOString(),
+                cancellable: row.auth_methods.some((method) => RESET_PROOF_FACTOR_METHODS.includes(method)),
               }
             : row.cancelled_reset
               ? {

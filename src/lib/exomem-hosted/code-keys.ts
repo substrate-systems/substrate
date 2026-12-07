@@ -135,8 +135,9 @@ export type CodeKeySignature = { codeKeyId: string; signature: Buffer };
  * The code-key versions the reset's cancel page signs for: the same fixed set for every
  * address, so the challenge's key list never tells an account's real keys or their versions
  * apart (add-sign-in-reset decision 4). Versions are never reused, so the window runs to 64;
- * a key numbering above it still cancels with the emailed token, a passkey sign-in, the app
- * or Home, and the app proof has no version at all.
+ * a key numbering above it cannot sign the challenge — that owner cancels on Home, by signing
+ * in with a passkey, or with the app — and one holding only such a key without a mailbox has
+ * no cancel path (add-sign-in-reset's Risks names it). The app proof has no version at all.
  */
 export const CANCEL_CODE_KEY_VERSIONS = Array.from({ length: 64 }, (_, index) => index + 1);
 

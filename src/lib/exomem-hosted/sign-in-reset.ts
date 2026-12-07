@@ -24,7 +24,6 @@ import { revokeEveryGrant } from "./grant-revocation";
 import { mintSessionMaterial, type SessionMaterial } from "./sessions";
 import { checkCeremonyChallenge, consumeChallengeDigest, mintCeremonyChallenge } from "./sign-in-challenge";
 import { knownSignInDevice } from "./sign-in-device";
-import { controlPlaneKeyFromEnv } from "./security";
 import { RESET_PROOF_FACTOR_METHODS, type AuthMethod, type FactorActor } from "./sign-in-factor-state";
 import type { SignInFactorSettings, TotpSeedKeyRing } from "./sign-in-factor-settings";
 import { consecutiveTotpCodeMatches, matchingTotpStep, mintTotpSecret } from "./totp";
@@ -55,9 +54,10 @@ function resetCancelBinding(resetId: string): string {
 }
 
 /**
- * The pending sign-in a start or a finish rides on: the fresh emailed code's own row. The try
- * count does not filter it — a pending whose factor tries are spent is exactly who needs a
- * reset — so the row's own expiry bounds it.
+ * The pending sign-in a start or a finish rides on: the fresh emailed code's own row — an
+ * invitation's pending proves no emailed code, so `invite_digest` excludes it. The try count
+ * does not filter it — a pending whose factor tries are spent is exactly who needs a reset —
+ * so the row's own expiry bounds it.
  */
 async function pendingForReset(
   digest: Buffer
@@ -65,7 +65,7 @@ async function pendingForReset(
   const { rows } = await executeExomemSql`
     /* exomem:sign-in-reset-pending */
     SELECT id, tenant_id, form_nonce FROM exomem_sign_in_pending
-    WHERE secret_digest = ${digest} AND expires_at > now()
+    WHERE secret_digest = ${digest} AND invite_digest IS NULL AND expires_at > now()
   `;
   const row = rows[0] as { id: string; tenant_id: string; form_nonce: string | null } | undefined;
   if (!row) throw exomemErrors.secondStepInvalid();
@@ -396,15 +396,26 @@ async function resetTargetByEmail(email: string): Promise<CancelTarget | null> {
   return row ? { tenantId: row.tenant_id, resetId: row.reset_id } : null;
 }
 
+// The one salt the absent stand-ins derive under (0116), read once per process — it never
+// changes, so a control-plane key rotation moves nothing an observer could compare over time.
+let absentSalt: Promise<Buffer> | undefined;
+function absentSaltBytes(): Promise<Buffer> {
+  absentSalt ??= executeExomemSql`
+    /* exomem:sign-in-reset-absent-salt */
+    SELECT salt FROM exomem_sign_in_reset_absent_salt WHERE id = 1
+  `.then(({ rows }) => (rows[0] as { salt: Buffer }).salt);
+  return absentSalt;
+}
+
 /**
- * A uuid that never exists, derived from the typed email under the control-plane key. An
+ * A uuid that never exists, derived from the typed email under the migration's random salt. An
  * unknown address answers every ask the same way: the same challenge shape, the same verify
  * work, the same refusal — only a right proof against a waiting reset ever cancels.
  */
-function absentUuid(label: string, email: string): string {
+async function absentUuid(label: string, email: string): Promise<string> {
   // Normalised as the citext lookup compares it, so `Foo@x.com` and `foo@x.com` name the same
   // absent stand-in and a tokenless answer never differs by how the address was typed.
-  const bytes = createHmac("sha256", controlPlaneKeyFromEnv())
+  const bytes = createHmac("sha256", await absentSaltBytes())
     .update(`exomem:sign-in-reset-absent\0${label}\0`, "utf8")
     .update(email.trim().toLowerCase(), "utf8")
     .digest()
@@ -431,8 +442,8 @@ export async function resetCancelCodeChallenge(email: string): Promise<{
 }> {
   const target = await resetTargetByEmail(email.trim());
   const ownerTenantId = target?.tenantId ?? (await tenantIdByEmail(email.trim()));
-  const tenantId = ownerTenantId ?? absentUuid("tenant", email);
-  const resetId = target?.resetId ?? absentUuid("reset", email);
+  const tenantId = ownerTenantId ?? (await absentUuid("tenant", email));
+  const resetId = target?.resetId ?? (await absentUuid("reset", email));
   return {
     challenge: mintCeremonyChallenge("reset_cancel", resetCancelBinding(resetId)).challenge,
     codeKeys: CANCEL_CODE_KEY_VERSIONS.map((version) => ({
@@ -444,25 +455,25 @@ export async function resetCancelCodeChallenge(email: string): Promise<{
 }
 
 /**
- * "I have my code" on the cancel page: a code-key signature over the reset's challenge, bounded
- * per network address only (decision 4) — never the account's code-miss budget, so a mailbox
- * holder cannot drain the owner's way back. A wrong proof, an unknown address and an account
- * with no waiting reset all get the same refusal.
+ * "I have my code" on the cancel page: a code-key signature over the reset's challenge. The
+ * signature verifies first — a code key is a 128-bit secret, so a correct proof is never
+ * refused on a spent bucket; the per-network limit draws only on a miss, bounding guessing
+ * (decision 4) — and never draws the account's code-miss budget, so a mailbox holder cannot
+ * drain the owner's way back. A wrong proof, an unknown address and an account with no
+ * waiting reset all get the same refusal.
  */
 export async function cancelResetByCodeKey(
   email: string,
   input: { challenge: string; signatures: readonly CancelCodeKeySignature[]; network: string }
 ): Promise<"cancelled"> {
   const target = await resetTargetByEmail(email.trim());
-  const rule = EXOMEM_RATE_LIMITS.signInResetCodeNetwork;
-  if (!(await takeExomemRateLimit(rule, input.network))) throw exomemErrors.rateLimited();
-  const resetId = target?.resetId ?? absentUuid("reset", email);
+  const resetId = target?.resetId ?? (await absentUuid("reset", email));
   const checked = checkCeremonyChallenge(input.challenge, "reset_cancel", resetCancelBinding(resetId));
   const proved = await withExomemTransaction(async (tx) => {
     if (target) await lockResetTenant(tx, target.tenantId);
     await consumeChallengeDigest(tx, checked.digest, checked.expiresAt);
     const key = await verifyCancelCodeSignatures(tx, {
-      tenantId: target?.tenantId ?? absentUuid("tenant", email),
+      tenantId: target?.tenantId ?? (await absentUuid("tenant", email)),
       // The key signs the challenge's digest, as the recovery-session proof does.
       challenge: checked.digest,
       signatures: input.signatures,
@@ -470,19 +481,23 @@ export async function cancelResetByCodeKey(
     if (!key || !target) return false;
     return markResetCancelled(tx, target.tenantId, "code_key");
   });
-  if (!proved) throw exomemErrors.factorRefused();
-  await giveBackExomemRateLimit(rule, input.network);
-  return "cancelled";
+  if (proved) return "cancelled";
+  // Only a miss draws the network bucket — a spent one refuses a guesser, never a right proof.
+  if (!(await takeExomemRateLimit(EXOMEM_RATE_LIMITS.signInResetCodeNetwork, input.network))) {
+    throw exomemErrors.rateLimited();
+  }
+  throw exomemErrors.factorRefused();
 }
 
 /**
  * "I have my app" on the cancel page: two consecutive codes of the account's app — locked or
  * not — cancel and grant nothing (decision 4). The pair's hit chance is the square of one
  * code's, so a guesser spread over many addresses gains nothing real for his tries. Bounded
- * per network address only: a miss draws neither the account's code-miss budget nor the app's
- * lock counter, so a mailbox holder cannot spend the owner's way back; a right pair uses up
- * both time steps under the app's replay rule. A wrong pair, an unknown address and an account
- * with no waiting reset all get the same refusal.
+ * per network address plus the typed address: a miss draws neither the account's code-miss
+ * budget nor the app's lock counter, so a mailbox holder cannot spend the owner's way back —
+ * only his own network's tries against the address he typed; a right pair uses up both time
+ * steps under the app's replay rule. A wrong pair, an unknown address and an account with no
+ * waiting reset all get the same refusal.
  */
 export async function cancelResetByAppCode(
   email: string,
@@ -491,14 +506,18 @@ export async function cancelResetByAppCode(
 ): Promise<"cancelled"> {
   const target = await resetTargetByEmail(email.trim());
   const rule = EXOMEM_RATE_LIMITS.signInResetAppNetwork;
-  if (!(await takeExomemRateLimit(rule, input.network))) throw exomemErrors.rateLimited();
+  // The bucket names the network and the typed address (normalised as the lookup compares
+  // it), so one household network's tries against an account it does not own do not follow
+  // the owner to another address or cost other accounts on that network.
+  const bucket = `${input.network} ${email.trim().toLowerCase()}`;
+  if (!(await takeExomemRateLimit(rule, bucket))) throw exomemErrors.rateLimited();
   if (!target) {
     // The same work as a real compare — the row probe and the two TOTP checks that can only
     // miss — so the refusal of an unknown address costs and reads like a wrong code's.
     await executeExomemSql`
       /* exomem:sign-in-reset-app-absent-probe */
       SELECT id FROM exomem_totp_authenticators
-      WHERE tenant_id = ${absentUuid("tenant", email)}::uuid AND removed_at IS NULL AND confirmed_at IS NOT NULL
+      WHERE tenant_id = ${await absentUuid("tenant", email)}::uuid AND removed_at IS NULL AND confirmed_at IS NOT NULL
     `;
     const secret = mintTotpSecret();
     const step = matchingTotpStep({ secret, code: input.code, afterStep: null });
@@ -521,7 +540,7 @@ export async function cancelResetByAppCode(
     return markResetCancelled(tx, target.tenantId, "app_code");
   });
   if (!matched) throw exomemErrors.factorRefused();
-  await giveBackExomemRateLimit(rule, input.network);
+  await giveBackExomemRateLimit(rule, bucket);
   return "cancelled";
 }
 

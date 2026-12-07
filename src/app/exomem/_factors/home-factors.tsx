@@ -20,7 +20,7 @@ import {
   type FactorsRead,
   type SecurityCard,
 } from "./factor-api";
-import { FactorFlow, type FactorTask } from "./factor-flow";
+import { FactorFlow, ProofDialog, type FactorTask } from "./factor-flow";
 import { focusAfterRender } from "./focus";
 import {
   everyPasskeyOnOneDevice,
@@ -56,6 +56,8 @@ export function useHomeFactors({
   const [hidden, setHidden] = useState<"recommendation" | "recovery" | null>(null);
   const [cancellingReset, setCancellingReset] = useState(false);
   const [allowingReset, setAllowingReset] = useState(false);
+  const [resetCheckOpen, setResetCheckOpen] = useState(false);
+  const [resetRefused, setResetRefused] = useState(false);
   const reading = useRef<Promise<SecurityCard | null> | null>(null);
 
   const refresh = useCallback(async (): Promise<SecurityCard | null> => {
@@ -150,11 +152,13 @@ export function useHomeFactors({
   const cancelReset = async () => {
     if (cancellingReset) return;
     setCancellingReset(true);
+    setResetRefused(false);
     try {
       await cancelResetFromHome();
       await refresh();
     } catch {
-      // A refused cancel keeps the notice; the next read still says waiting.
+      // A refused cancel keeps the notice — and says so; the next read still says waiting.
+      setResetRefused(true);
     } finally {
       setCancellingReset(false);
     }
@@ -162,11 +166,13 @@ export function useHomeFactors({
   const allowReset = async () => {
     if (allowingReset) return;
     setAllowingReset(true);
+    setResetRefused(false);
     try {
       await allowSignInReset();
       await refresh();
     } catch {
-      // A refused lift keeps the block; the next read still says blocked.
+      // A refused lift keeps the block — and says so; the next read still says blocked.
+      setResetRefused(true);
     } finally {
       setAllowingReset(false);
     }
@@ -178,13 +184,20 @@ export function useHomeFactors({
         attention
         action={
           <div className={home.noticeActions}>
-            <Button size="detail" variant="primary" working={cancellingReset} onClick={() => void cancelReset()}>
-              {cancellingReset ? resetCardCopy.cancelling : resetCardCopy.cancel}
-            </Button>
+            {card.reset.cancellable ? (
+              <Button size="detail" variant="primary" working={cancellingReset} onClick={() => void cancelReset()}>
+                {cancellingReset ? resetCardCopy.cancelling : resetCardCopy.cancel}
+              </Button>
+            ) : (
+              <Button size="detail" variant="primary" onClick={() => setResetCheckOpen(true)}>
+                {resetCardCopy.check}
+              </Button>
+            )}
           </div>
         }
       >
         {resetCardCopy.waiting(dayMonth(card.reset.dueAt))}
+        {resetRefused ? ` ${resetCardCopy.refused}` : null}
       </Notice>
     ) : card?.reset?.state === "cancelled" ? (
       <Notice
@@ -206,6 +219,7 @@ export function useHomeFactors({
           card.reset.cancelReason,
           dayMonth(card.reset.blockedUntil)
         )}
+        {resetRefused ? ` ${resetCardCopy.refused}` : null}
       </Notice>
     ) : null;
   const recommendation =
@@ -297,7 +311,20 @@ export function useHomeFactors({
     ) : null;
 
   const dialog =
-    task && card && factors ? (
+    resetCheckOpen && card && factors ? (
+      // The check needs no task: a passed factor cancels the waiting reset in the database,
+      // and the refresh reads the cancelled card.
+      <ProofDialog
+        need="factor_check"
+        email={email}
+        onProved={() => {
+          setResetCheckOpen(false);
+          void refresh();
+        }}
+        onClose={() => setResetCheckOpen(false)}
+        onSignedOut={onSignedOut}
+      />
+    ) : task && card && factors ? (
       <FactorFlow
         key={JSON.stringify(task.op)}
         task={task}

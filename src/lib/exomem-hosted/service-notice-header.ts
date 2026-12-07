@@ -100,7 +100,7 @@ function composeAccountNoticeSay(reset: AccountNoticeReset, at: Date): { state: 
   // The cancel instruction comes first: the header clip takes from the tail, so the dates —
   // the part that can stand losing — sit last (add-sign-in-reset, third-correction low 7).
   const tail =
-    `they can cancel at ${cancelUrl} with two consecutive codes of their authenticator app or a recovery code, or sign in on Home with a passkey`;
+    `they can cancel at ${cancelUrl} with two consecutive codes of their authenticator app or a recovery code, or sign in on Home with a passkey that signs in on its own`;
   if (at.getTime() < reset.dueAt.getTime()) {
     return {
       state: "scheduled",

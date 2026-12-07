@@ -822,7 +822,7 @@ async function resetForEmail(tx: ExomemSql, resetId: string, tenantId: string): 
   return owner ? { owner, reset } : null;
 }
 
-/** The start email's payload carries the reset's times; the cancel token is derived at send. */
+/** The start email's payload carries the reset's times; the cancel page's address is public. */
 function readSignInResetStartedPayload(value: Record<string, unknown>) {
   const keys = ["dueAt", "requestedAt", "resetId", "tenantId", "version"];
   if (value.version !== 1 || Object.keys(value).sort().join(",") !== keys.join(",")) return null;

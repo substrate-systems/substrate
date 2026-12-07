@@ -1,8 +1,8 @@
 /**
- * The sign-in reset's six emails (add-sign-in-reset decision 2): the start warning with its
- * cancel link, the reminder a day before due, the due notice, and the cancelled, expired and
- * finished notices. Plain, short, in the sign-in copy's voice; the account email advice rides
- * every owner-proved cancellation.
+ * The sign-in reset's six emails (add-sign-in-reset decision 2): the start warning, the
+ * reminder a day before due, the due notice, and the cancelled, expired and finished notices.
+ * Each waiting email names the cancel page's address as text — never a link. Plain, short, in
+ * the sign-in copy's voice; the account email advice rides every owner-proved cancellation.
  */
 
 import type { ExomemThemeChoice } from "@/lib/exomem/theme";
@@ -16,13 +16,14 @@ type ResetEmailBase = {
 };
 
 /**
- * How a waiting email tells the owner to stop a reset: signing in on Home with a passkey cancels
- * it outright; the cancel page's address appears as text the owner types into the browser —
- * never a clickable link, so a lookalike "cancel your reset" email cannot ride on this one.
+ * How a waiting email tells the owner to stop a reset: signing in on Home with a passkey that
+ * signs in on its own cancels it outright; the cancel page's address appears as text the owner
+ * types into the browser — never a clickable link, so a lookalike "cancel your reset" email
+ * cannot ride on this one.
  */
 function cancelAdvice(cancelPage: string): string {
   return (
-    "If this wasn’t you, someone who can read your email asked for it. To stop the reset, sign in on Home with a passkey — " +
+    "If this wasn’t you, someone who can read your email asked for it. To stop the reset, sign in on Home with a passkey that signs in on its own — " +
     `or type ${cancelPage} into your browser yourself and cancel it there with two consecutive codes of the authenticator app or a recovery code — and change your account email.`
   );
 }
@@ -40,7 +41,7 @@ export function renderExomemSignInResetStartedEmail(
     headline: "A sign-in reset was requested",
     body: [
       `On ${emailDateTime(input.requestedAt, input.timeZone)} someone asked to reset how your Evermatter signs in. If it finishes, every passkey, your authenticator app and every code are removed, and every app disconnects.`,
-      `Nothing changes before ${emailDateTime(input.dueAt, input.timeZone)}. Until then, signing in with a passkey cancels it outright.`,
+      `Nothing changes before ${emailDateTime(input.dueAt, input.timeZone)}. Until then, signing in with a passkey that signs in on its own cancels it outright.`,
       cancelAdvice(input.cancelUrl),
     ],
     smallPrint: "We send this for every sign-in reset. The cancel page's address is shown as text — type it into your browser yourself; a proof there cancels the reset and never signs anyone in.",

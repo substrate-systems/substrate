@@ -69,8 +69,6 @@ export const resetStepCopy = {
   warn: "We email the account now, again a day before, and when the reset opens. Signing in with anything you still have cancels it.",
   start: "Start the reset",
   starting: "Starting…",
-  startedTitle: "Reset started",
-  started: (due: string) => `It can finish after ${due}. Check your email — the message has a link that cancels the reset.`,
   waiting: (due: string) => `A reset is already waiting. It can finish after ${due}.`,
   dueTitle: "Finish the reset",
   dueLede: "The reset is open. Finishing clears every passkey, the authenticator app and every code, ends every other sign-in and disconnects every app.",
@@ -120,6 +118,8 @@ export const resetCardCopy = {
     `A sign-in reset waits. After ${due} it can finish and clear your passkeys, authenticator app and codes.`,
   cancel: "Cancel the reset",
   cancelling: "Cancelling…",
+  check: "Check a factor",
+  refused: "That didn’t finish. Try again.",
   cancelled: (requested: string, ended: string, reason: string, blockedUntil: string) =>
     `A sign-in reset asked for on ${requested} was cancelled on ${ended} ${
       reason === "factor_sign_in"

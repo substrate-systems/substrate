@@ -58,6 +58,16 @@ CREATE INDEX exomem_sign_in_resets_block_idx
 -- The tenant key's own index: every reset read and the CASCADE delete find rows by tenant.
 CREATE INDEX exomem_sign_in_resets_tenant_idx ON exomem_sign_in_resets (tenant_id);
 
+-- The salt the cancel page's absent-uuid stand-ins derive under (sign-in-reset.ts). One random
+-- row made once here — not the control-plane key — so a key rotation changes nothing an
+-- observer of the page's answers could compare over time. No foreign keys, so data resets
+-- never touch it.
+CREATE TABLE exomem_sign_in_reset_absent_salt (
+  id smallint PRIMARY KEY CHECK (id = 1),
+  salt bytea NOT NULL CHECK (octet_length(salt) = 32)
+);
+INSERT INTO exomem_sign_in_reset_absent_salt (id, salt) VALUES (1, gen_random_bytes(32));
+
 -- Each trigger records only the cancellation — state, reason and ended_at — and locks
 -- only the waiting reset row, found through its partial index. A session insert already takes
 -- the tenant row FOR SHARE in 0112's trigger, which serializes it with a finish that holds the
