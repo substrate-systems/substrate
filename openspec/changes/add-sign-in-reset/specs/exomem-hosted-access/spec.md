@@ -97,12 +97,7 @@ When a reset is cancelled, expires or finishes, the system SHALL email the owner
 
 ### Requirement: A mailbox holder cannot take the owner's means to cancel
 
-The cancel page SHALL accept a passkey, an authenticator-app code or a code-key signature, and SHALL cancel without creating a session. It SHALL NOT draw the account's code-miss budget or any budget shared by everyone who holds the link; it SHALL bound code-key signatures and app codes per network address. App codes there SHALL follow the app's replay rule and count toward its lock counter, and a correct code from a locked app SHALL still cancel the reset.
-
-#### Scenario: A mailbox holder locks the app during the wait
-
-- **WHEN** a reset waits and someone at the second step misses the app's code until the app locks
-- **THEN** the app stays locked for sign-in, and the owner's correct app code on the cancel page still cancels the reset
+The cancel page SHALL accept a passkey, an authenticator-app code or a code-key signature, and SHALL cancel without creating a session. It SHALL NOT draw the account's code-miss budget or any budget shared by everyone who holds the link; it SHALL bound code-key signatures and app codes per network address. App codes there SHALL follow the app's replay rule and count toward its lock counter.
 
 #### Scenario: A mailbox holder spends tries on the cancel page
 
@@ -113,6 +108,20 @@ The cancel page SHALL accept a passkey, an authenticator-app code or a code-key 
 
 - **WHEN** the account's daily code-miss budget is spent and the owner, on a new browser, types the recovery code on the cancel page
 - **THEN** the reset is cancelled with the reason `recovery`
+
+### Requirement: A locked app's correct code still cancels a waiting reset
+
+While a reset waits, a correct code from a locked authenticator app SHALL cancel it on the cancel page, the second step or the recovery view, and SHALL grant nothing else: no session and no sign-in.
+
+#### Scenario: A mailbox holder locks the app during the wait
+
+- **WHEN** a reset waits and someone at the second step misses the app's code until the app locks
+- **THEN** the app stays locked for sign-in, and the owner's correct app code on the cancel page still cancels the reset
+
+#### Scenario: The owner has no link and a locked app
+
+- **WHEN** a reset waits, the app was locked by someone else's misses, and the owner types the app's correct code at the second step
+- **THEN** the reset is cancelled, and the browser receives no session
 
 ### Requirement: The cancel page changes nothing until the owner acts
 

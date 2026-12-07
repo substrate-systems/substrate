@@ -3,13 +3,13 @@
 - [ ] 1.1 Migration `0116_exomem_sign_in_resets.sql`: the resets table (design decision 7) with its one-waiting-per-tenant partial unique index and its `interval '168 hours'` CHECKs; replaced CHECKs for the passkey revoke cause (`reset`) and the six outbox kinds; the account-deletion scrub
 - [ ] 1.2 The three AFTER cancel triggers with decision 3's predicates and `WHEN` clauses: owner-session insert whose methods include `passkey`, `totp` or `code_key` and whose `authenticated_at` is later than `requested_at`; a `factor_checked_at` change to a time later than `requested_at`; a recovery-session insert or `auth_methods` update that adds `code_key`. Each locks only the waiting reset row
 - [ ] 1.3 Grants in `scripts/exomem-cloud-grants.sql`, including the gateway role's read of the resets index columns
-- [ ] 1.4 Postgres integration tests: one waiting reset per account; each trigger cancels on its proof; an emailed-code recovery session, a rotation and a proof made before the start do not cancel; a finish and a passkey sign-in in two connections commit exactly one outcome
+- [ ] 1.4 Postgres integration tests: one waiting reset per account; each trigger cancels on its proof; an emailed-code recovery session, a rotation and a proof made before the start do not cancel; a finish and a passkey sign-in, and a finish and a `factor_checked_at` update without the tenant lock, in two connections each commit exactly one outcome
 
 ## 2. Server
 
 - [ ] 2.1 `KeysSideRecords.wired` (false on `NO_KEYS_SIDE_RECORDS`); start and finish refuse unless wired and lock off
 - [ ] 2.2 `sign-in-reset.ts`: start, Home cancel, cancel-page cancel with and without a proof, finish (decision 6, every step), expiry, cool-downs
-- [ ] 2.3 The cancel page's proofs: per-network-address bounds in `rate-limit.ts`, no shared budget; app codes follow the replay rule and the lock counter, and a locked app's correct code still cancels
+- [ ] 2.3 The cancel page's proofs: per-network-address bounds in `rate-limit.ts`, no shared budget; app codes follow the replay rule and the lock counter, and, while a reset waits, a locked app's correct code cancels on the cancel page, the second step and the recovery view without a session
 - [ ] 2.4 Routes under `/api/evermatter/access/reset/**` (start, finish, cancel page GET and POST) and the Home cancel route; the cancel page GET changes nothing; owner routes keep the same-origin and CSRF rules
 - [ ] 2.5 `EXOMEM_SIGN_IN_RESET` (off): refuses start and finish, never cancel
 - [ ] 2.6 The lifecycle sweep, in bounded statements with unique dedupe keys: reminder 24 h before due, due notice, expiry, and the email and event for every ended reset whose `notified_at` is unset

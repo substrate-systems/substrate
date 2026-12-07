@@ -49,7 +49,7 @@ An emailed code alone never cancels a reset, because the requester holds the mai
 
 **The cancel path must survive a mailbox holder.** A mailbox holder reaches the second step at will. Two of its effects could take an owner's means to cancel away, so this change closes both:
 
-- *App lock.* Second-step misses count toward the authenticator app's 100-miss lock (passkeys decision 5), and a mailbox holder can lock the app inside the wait. The lock stays exactly as it is, because it is the only cap on guessing the app's code. Instead, on the cancel page a correct code from a locked app still cancels the reset. It grants no session and no sign-in, so a thief gains nothing by guessing there.
+- *App lock.* Second-step misses count toward the authenticator app's 100-miss lock (passkeys decision 5), and a mailbox holder can lock the app inside the wait. The lock stays exactly as it is, because it is the only cap on guessing the app's code. Instead, while a reset waits, a correct code from a locked app still cancels it, on the cancel page and on the second step or the recovery view, so an owner without the email link can cancel too. It cancels only: it grants no session and no sign-in, follows the replay rule and the per-address bounds below, and a miss still counts toward the lock, so a thief gains nothing by guessing there.
 - *Spent budgets.* A mailbox holder can keep the account's daily code-miss budget at zero, which gates app and recovery-code tries at the second step from any browser without the account's device cookie. The cancel page, which a mailbox holder can also reach, therefore draws neither that budget nor any budget the token's holder can drain. A passkey draws none. A code-key signature, over a 128-bit secret, is bounded per network address only. An app code is bounded per network address, applies the app's replay rule and counts toward its lock counter; once the app is locked, its correct code still cancels (above). A thief who spends his own address's tries leaves the owner's untouched.
 
 ### 4. The cancel page
@@ -70,13 +70,13 @@ This bounds a thief who restarts after each cancel: each restart after an owner'
 
 ### 6. Finishing
 
-While a reset is due and its window is open, a person who passes a fresh emailed code reaches "Finish the reset" on the second step or the recovery view. Finishing is one transaction that takes the tenant row lock first, re-reads the reset (still waiting, due, window open, records wired, lock off) and then:
+While a reset is due and its window is open, a person who passes a fresh emailed code reaches "Finish the reset" on the second step or the recovery view. Finishing is one transaction that takes the tenant row lock first, re-reads the reset row `FOR UPDATE` (still waiting, due, window open, records wired, lock off) and then:
 
 1. revokes every passkey with the new revoke cause `reset`, removes the authenticator app and revokes every code key;
 2. ends every owner session and every recovery session, and deletes every pending sign-in and pending email change of the account;
 3. revokes every assistant grant, and sets `recovered_at` to the transaction time with `recovery_acknowledged_at` cleared, so Home and the finish email list the disconnected apps exactly as after a recovery (`appsDisconnectedByRecovery`);
 4. clears pending enrolment;
-5. marks the reset finished, and creates an owner session for this browser with `auth_methods` `['email_code']`.
+5. marks the reset finished with `WHERE state = 'waiting'`, rolling the whole transaction back when no row matches, and creates an owner session for this browser with `auth_methods` `['email_code']`.
 
 The account is then an account without a factor. Its session's sign-in holds one mailbox proof for 10 minutes (passkeys decision 8), so the owner can add a passkey at once. Service credentials stay, as after a recovery: only operators issue them. If the lock is on at finish time, finishing refuses and cancels the reset with the reason `lock`. A finish that races a cancelling sign-in waits on the tenant row lock; whichever commits first wins, and the other re-reads the reset and refuses or does nothing.
 
