@@ -273,8 +273,9 @@ export const EXOMEM_RATE_LIMITS = {
     windowSeconds: 60 * 60,
   },
   // The sign-in reset's two bounded proofs, per network address only (add-sign-in-reset decision
-  // 4): a passkey draws none, a code-key signature and an app code draw these. The app's own
-  // consecutive-miss counter, which still runs, is the tighter bound against guessing.
+  // 4): a passkey draws none, a code-key signature and an app-code pair draw these. The app's
+  // miss counter never runs on this path; against guessing, the pair itself is the bound — its
+  // hit chance is the square of one code's.
   signInResetAppNetwork: {
     scope: "exomem:sign-in-reset-app:network",
     limit: 30,

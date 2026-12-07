@@ -11,7 +11,7 @@
 import { createHmac, randomUUID } from "node:crypto";
 import type { ExomemThemeChoice } from "@/lib/exomem/theme";
 import type { ExomemEmailScheme } from "@/lib/email-templates/exomem-email";
-import { acceptAppCode } from "./authenticator-app";
+import { acceptConsecutiveAppCodes } from "./authenticator-app";
 import { NO_KEYS_SIDE_RECORDS, type KeysSideRecords } from "./ceremony-proof";
 import { CANCEL_CODE_KEY_VERSIONS, verifyCancelCodeSignatures, type CancelCodeKeySignature } from "./code-keys";
 import { executeExomemSql, withExomemTransaction, type ExomemSql } from "./db";
@@ -26,7 +26,7 @@ import { knownSignInDevice } from "./sign-in-device";
 import { controlPlaneKeyFromEnv, resetCancelToken, tokenDigest } from "./security";
 import type { FactorActor } from "./sign-in-factor-state";
 import type { SignInFactorSettings, TotpSeedKeyRing } from "./sign-in-factor-settings";
-import { matchingTotpStep, mintTotpSecret } from "./totp";
+import { consecutiveTotpCodeMatches, matchingTotpStep, mintTotpSecret } from "./totp";
 
 const RESET_WAIT_MS = 168 * 60 * 60 * 1000;
 const RESET_FINISH_WINDOW_MS = 168 * 60 * 60 * 1000;
@@ -45,6 +45,7 @@ type SignInResetCancelReason =
   | "factor_sign_in"
   | "factor_check"
   | "recovery"
+  | "code_key"
   | "app_code"
   | "email_link"
   | "home"
@@ -115,7 +116,8 @@ export async function readStepReset(
           'closesAt', reset.closes_at)
         FROM exomem_sign_in_resets AS reset
         WHERE reset.tenant_id = ${tenantId}::uuid AND reset.state = 'waiting') AS waiting,
-      (SELECT max(reset.ended_at) FROM exomem_sign_in_resets AS reset
+      (SELECT max(reset.ended_at) + ${OWNER_PROVED_COOLDOWN_MS} * interval '1 millisecond'
+        FROM exomem_sign_in_resets AS reset
         WHERE reset.tenant_id = ${tenantId}::uuid AND reset.owner_proved
           AND reset.state = 'cancelled'
           AND reset.ended_at > now() - ${OWNER_PROVED_COOLDOWN_MS} * interval '1 millisecond'
@@ -438,9 +440,11 @@ async function resetTargetByEmail(email: string): Promise<CancelTarget | null> {
  * work, the same refusal — only a right proof against a waiting reset ever cancels.
  */
 function absentUuid(label: string, email: string): string {
+  // Normalised as the citext lookup compares it, so `Foo@x.com` and `foo@x.com` name the same
+  // absent stand-in and a tokenless answer never differs by how the address was typed.
   const bytes = createHmac("sha256", controlPlaneKeyFromEnv())
     .update(`exomem:sign-in-reset-absent\0${label}\0`, "utf8")
-    .update(email, "utf8")
+    .update(email.trim().toLowerCase(), "utf8")
     .digest()
     .subarray(0, 16);
   bytes[6] = (bytes[6]! & 0x0f) | 0x40;
@@ -536,7 +540,7 @@ export async function cancelResetByCodeKey(
       signatures: input.signatures,
     });
     if (!key || !target) return false;
-    return markResetCancelled(tx, target.tenantId, "recovery");
+    return markResetCancelled(tx, target.tenantId, "code_key");
   });
   if (!proved) throw exomemErrors.factorRefused();
   await giveBackExomemRateLimit(rule, input.network);
@@ -544,16 +548,17 @@ export async function cancelResetByCodeKey(
 }
 
 /**
- * "I have my app" on the cancel page: a correct code of the account's app — locked or not —
- * cancels and grants nothing (decision 4). Bounded per network address only: a miss draws
- * neither the account's code-miss budget nor the app's lock counter, so a mailbox holder
- * cannot spend the owner's way back; a right code still uses up its time step under the app's
- * replay rule. Without the token, a wrong code, an unknown address and an account with no
- * waiting reset all get the same refusal.
+ * "I have my app" on the cancel page: two consecutive codes of the account's app — locked or
+ * not — cancel and grant nothing (decision 4). The pair's hit chance is the square of one
+ * code's, so a guesser spread over many addresses gains nothing real for his tries. Bounded
+ * per network address only: a miss draws neither the account's code-miss budget nor the app's
+ * lock counter, so a mailbox holder cannot spend the owner's way back; a right pair uses up
+ * both time steps under the app's replay rule. Without the token, a wrong pair, an unknown
+ * address and an account with no waiting reset all get the same refusal.
  */
 export async function cancelResetByAppCode(
   proof: CancelProof,
-  input: { code: string; network: string },
+  input: { code: string; nextCode: string; network: string },
   ring: TotpSeedKeyRing
 ): Promise<"cancelled" | "ended"> {
   const { target, ended } = await cancelTarget(proof);
@@ -561,18 +566,28 @@ export async function cancelResetByAppCode(
   const rule = EXOMEM_RATE_LIMITS.signInResetAppNetwork;
   if (!(await takeExomemRateLimit(rule, input.network))) throw exomemErrors.rateLimited();
   if (!target) {
-    // The same work as a real compare — the row probe and a TOTP match that can only miss — so
-    // the refusal of an unknown address costs and reads like a wrong code's.
+    // The same work as a real compare — the row probe and the two TOTP checks that can only
+    // miss — so the refusal of an unknown address costs and reads like a wrong code's.
     await executeExomemSql`
       /* exomem:sign-in-reset-app-absent-probe */
       SELECT id FROM exomem_totp_authenticators
       WHERE tenant_id = ${absentUuid("tenant", proof.email!)}::uuid AND removed_at IS NULL AND confirmed_at IS NOT NULL
     `;
-    matchingTotpStep({ secret: mintTotpSecret(), code: input.code, afterStep: null });
+    const secret = mintTotpSecret();
+    const step = matchingTotpStep({ secret, code: input.code, afterStep: null });
+    if (step !== null) consecutiveTotpCodeMatches(secret, input.nextCode, step + 1);
     throw exomemErrors.factorRefused();
   }
   const matched = await withExomemTransaction(async (tx) => {
-    if (!(await acceptAppCode(tx, { tenantId: target.tenantId, code: input.code, ring, whenLocked: true }))) {
+    if (
+      !(await acceptConsecutiveAppCodes(tx, {
+        tenantId: target.tenantId,
+        code: input.code,
+        nextCode: input.nextCode,
+        ring,
+        whenLocked: true,
+      }))
+    ) {
       return false;
     }
     return markResetCancelled(tx, target.tenantId, "app_code");
@@ -744,7 +759,7 @@ async function sweepRows(ids: readonly string[]): Promise<SweepOwnerRow[]> {
  * window closed, and the email and content-free event of every ended reset still unnotified. An
  * owner whose account is gone or whose reset row vanished leaves nothing to send.
  */
-export async function sweepSignInResets(limit = SWEEP_LIMIT): Promise<SignInResetSweepResult> {
+export async function sweepSignInResets(limit = SWEEP_LIMIT, resetOn = true): Promise<SignInResetSweepResult> {
   const bounded = Math.max(1, Math.min(Math.floor(limit), 1_000));
 
   // Expiry first: a window that closed turns the wait into an ended reset, which the notice lane
@@ -760,15 +775,20 @@ export async function sweepSignInResets(limit = SWEEP_LIMIT): Promise<SignInRese
   `;
 
   // Each mark commits with its email in one transaction, so a failed enqueue never leaves a
-  // flag set over an unsent notice; two sweeps racing a row collide on the dedupe key.
-  const remindable = await executeExomemSql`
-    /* exomem:sign-in-reset-sweep-remind-candidates */
-    SELECT id FROM exomem_sign_in_resets
-    WHERE state = 'waiting' AND reminded_at IS NULL
-      AND due_at <= now() + ${REMINDER_LEAD_MS} * interval '1 millisecond'
-      AND due_at > now()
-    ORDER BY due_at LIMIT ${bounded}
-  `;
+  // flag set over an unsent notice; two sweeps racing a row collide on the dedupe key. While
+  // the setting is off, the reminder and due emails wait too — they are the "your reset is
+  // coming due" lane of a feature that is off — and go out when it is on again if the reset
+  // still waits.
+  const remindable = resetOn
+    ? await executeExomemSql`
+        /* exomem:sign-in-reset-sweep-remind-candidates */
+        SELECT id FROM exomem_sign_in_resets
+        WHERE state = 'waiting' AND reminded_at IS NULL
+          AND due_at <= now() + ${REMINDER_LEAD_MS} * interval '1 millisecond'
+          AND due_at > now()
+        ORDER BY due_at LIMIT ${bounded}
+      `
+    : { rows: [] };
   const remindableRows = await sweepRows(remindable.rows.map((row) => String(row.id)));
   for (const row of remindableRows) {
     await withExomemTransaction(async (tx) => {
@@ -788,12 +808,14 @@ export async function sweepSignInResets(limit = SWEEP_LIMIT): Promise<SignInRese
     });
   }
 
-  const dueMark = await executeExomemSql`
-    /* exomem:sign-in-reset-sweep-due-candidates */
-    SELECT id FROM exomem_sign_in_resets
-    WHERE state = 'waiting' AND due_notified_at IS NULL AND due_at <= now() AND closes_at > now()
-    ORDER BY due_at LIMIT ${bounded}
-  `;
+  const dueMark = resetOn
+    ? await executeExomemSql`
+        /* exomem:sign-in-reset-sweep-due-candidates */
+        SELECT id FROM exomem_sign_in_resets
+        WHERE state = 'waiting' AND due_notified_at IS NULL AND due_at <= now() AND closes_at > now()
+        ORDER BY due_at LIMIT ${bounded}
+      `
+    : { rows: [] };
   const dueRows = await sweepRows(dueMark.rows.map((row) => String(row.id)));
   for (const row of dueRows) {
     await withExomemTransaction(async (tx) => {
@@ -856,13 +878,14 @@ export async function sweepSignInResets(limit = SWEEP_LIMIT): Promise<SignInRese
     endedNotified += 1;
   }
 
-  // The prune (decision 4): an ended row keeps the record only while it may still matter — its
-  // notice sent and its `ended_at` older than thirty days — then it goes in one bounded delete.
+  // The prune (decision 4): `cancelled` and `expired` rows keep their record only while it may
+  // still matter — the notice sent and `ended_at` older than thirty days — then go in one
+  // bounded delete. `finished` rows stay: rare, and they are the record of a takeover.
   const pruned = await executeExomemSql`
     /* exomem:sign-in-reset-sweep-prune */
     DELETE FROM exomem_sign_in_resets WHERE id IN (
       SELECT id FROM exomem_sign_in_resets
-      WHERE state <> 'waiting' AND notified_at IS NOT NULL
+      WHERE state IN ('cancelled', 'expired') AND notified_at IS NOT NULL
         AND ended_at < now() - ${ENDED_ROW_RETENTION_MS} * interval '1 millisecond'
       ORDER BY ended_at LIMIT ${bounded}
     )

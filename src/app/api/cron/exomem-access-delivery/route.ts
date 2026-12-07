@@ -3,6 +3,7 @@ import { verifyHostedSchedulerAuth } from "@/lib/exomem-hosted/scheduler-auth";
 import { drainMagicLinkDeliveries } from "@/lib/exomem-hosted/access-delivery";
 import { drainExomemEmailOutbox } from "@/lib/exomem-hosted/email-outbox";
 import { sweepSignInResets } from "@/lib/exomem-hosted/sign-in-reset";
+import { signInFactorSettings } from "@/lib/exomem-hosted/sign-in-factor-settings";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -21,7 +22,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     const [magicLinks, outbox, signInResets] = await Promise.allSettled([
       drainMagicLinkDeliveries({ maxMessages: 5, timeBudgetMs: 8_000 }),
       drainExomemEmailOutbox({ maxMessages: 20, timeBudgetMs: 8_000 }),
-      sweepSignInResets(),
+      sweepSignInResets(undefined, signInFactorSettings().resetOn),
     ]);
     // The only record of what a pass sent, retried, gave up on or let expire:
     // counts, no content, for each lane that did any of it, logged before a

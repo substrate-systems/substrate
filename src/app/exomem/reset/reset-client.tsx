@@ -179,6 +179,7 @@ function ProofsView({
   const [working, setWorking] = useState<string | null>(null);
   const [line, setLine] = useState<string | null>(null);
   const [appCode, setAppCode] = useState("");
+  const [appNextCode, setAppNextCode] = useState("");
   const [appState, setAppState] = useState<"idle" | "checking" | "refused">("idle");
   const appLineId = useId();
   const [typedCode, setTypedCode] = useState("");
@@ -199,14 +200,15 @@ function ProofsView({
     }
   }
 
-  async function app(digits: string) {
+  async function app(digits: string, nextDigits: string) {
     if (working || appState === "checking") return;
     setAppState("checking");
     setLine(null);
     try {
-      onOutcome(await cancelResetWithApp(identity, digits));
+      onOutcome(await cancelResetWithApp(identity, digits, nextDigits));
     } catch (error) {
       setAppCode("");
+      setAppNextCode("");
       setAppState("refused");
       setLine(lineFor(error));
     }
@@ -273,12 +275,29 @@ function ProofsView({
               setAppCode(digits);
               if (appState === "refused") setAppState("idle");
             }}
-            onComplete={(digits) => void app(digits)}
+            onComplete={(digits) => {
+              setAppCode(digits);
+              setAppNextCode("");
+              if (appState === "refused") setAppState("idle");
+            }}
             state={appState === "refused" ? "refused" : appState === "checking" ? "checking" : "idle"}
             describedBy={appLineId}
             name="authenticator-code"
           />
           <p id={appLineId} className={journey.codeLine}>{resetCancelCopy.appHint}</p>
+          {appCode.length === 6 ? (
+            <>
+              <CodeSlots
+                label={resetCancelCopy.appNextLabel}
+                value={appNextCode}
+                onChange={setAppNextCode}
+                onComplete={(digits) => void app(appCode, digits)}
+                state={appState === "checking" ? "checking" : "idle"}
+                name="authenticator-code-next"
+              />
+              <p className={journey.codeLine}>{resetCancelCopy.appNextHint}</p>
+            </>
+          ) : null}
         </div>
       ) : null}
       {showCodeKey ? (

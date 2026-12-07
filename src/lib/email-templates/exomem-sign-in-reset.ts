@@ -31,7 +31,7 @@ export function renderExomemSignInResetStartedEmail(
     headline: "A sign-in reset was requested",
     body: [
       `On ${emailDateTime(input.requestedAt, input.timeZone)} someone asked to reset how your Evermatter signs in. If it finishes, every passkey, your authenticator app and every code are removed, and every app disconnects.`,
-      `Nothing changes before ${emailDateTime(input.dueAt, input.timeZone)}. Until then, signing in with a passkey, your authenticator app or a recovery code cancels it — or use the link below, which cancels it from any browser.`,
+      `Nothing changes before ${emailDateTime(input.dueAt, input.timeZone)}. Until then, signing in with a passkey cancels it — or use the link below, which cancels it from any browser with the authenticator app or a recovery code.`,
       CANCEL_ADVICE,
     ],
     action: { label: "Cancel the reset", url: input.cancelUrl },
@@ -81,10 +81,11 @@ export function renderExomemSignInResetDueEmail(
 
 /**
  * The end notice of a cancellation. `ownerProved` tells the mailbox cancel apart from the proof
- * cancels: only the proofs warn that someone holds the owner's email.
+ * cancels: only the proofs warn that someone holds the owner's email. A `recovery` cancel means
+ * the codes themselves were spent, so the "work as before" line stays out for it.
  */
 export function renderExomemSignInResetCancelledEmail(
-  input: ResetEmailBase & { ownerProved: boolean; requestedAt: Date }
+  input: ResetEmailBase & { ownerProved: boolean; requestedAt: Date; recoveryCancelled: boolean }
 ): RenderedExomemEmail {
   return renderExomemEmail({
     base: input.scheme ?? null,
@@ -94,7 +95,10 @@ export function renderExomemSignInResetCancelledEmail(
     band: "live",
     headline: "The reset was cancelled",
     body: [
-      `The sign-in reset requested on ${emailDateTime(input.requestedAt, input.timeZone)} was cancelled. Your passkeys, authenticator app and codes work as before.`,
+      `The sign-in reset requested on ${emailDateTime(input.requestedAt, input.timeZone)} was cancelled.` +
+        (input.recoveryCancelled
+          ? " It ended during your recovery, which had already replaced how you sign in."
+          : " Your passkeys, authenticator app and codes work as before."),
       ...(input.ownerProved
         ? ["Someone who can read your email asked for it. Change your account email on Home so they cannot ask again."]
         : []),

@@ -12,7 +12,7 @@ export const dynamic = "force-dynamic";
  * 401 ACCESS_TOKEN_INVALID for a token no reset carries.
  */
 export async function GET(request: Request): Promise<NextResponse> {
-  return factorRoute(request, "sign_in_reset.cancel_read", { sameOrigin: false }, async (requestId) => {
+  return factorRoute(request, "sign_in_reset.cancel_read", { sameOrigin: true }, async (requestId) => {
     const token = new URL(request.url).searchParams.get("token");
     if (!token) throw exomemErrors.accessTokenInvalid();
     return json({ reset: await readResetForCancelPage(token) }, requestId);
@@ -25,7 +25,7 @@ export async function GET(request: Request): Promise<NextResponse> {
  * requestId}`; a second use changes nothing.
  */
 export async function POST(request: Request): Promise<NextResponse> {
-  return factorRoute(request, "sign_in_reset.cancel", { sameOrigin: false }, async (requestId) => {
+  return factorRoute(request, "sign_in_reset.cancel", { sameOrigin: true }, async (requestId) => {
     const body = await readFactorBody(request, ["token"]);
     const outcome = await cancelResetByToken(stringField(body, "token")!);
     return json({ reset: outcome }, requestId);

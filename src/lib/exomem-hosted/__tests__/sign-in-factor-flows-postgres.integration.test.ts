@@ -47,6 +47,7 @@ import {
   cancelResetByToken,
   cancelResetFromHome,
   finishSignInReset,
+  readStepReset,
   resetCancelCodeChallenge,
   startSignInReset,
   sweepSignInResets,
@@ -1402,7 +1403,7 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
       assert.equal(await cancelResetByToken(resetCancelToken(started.resetId)), "ended");
     });
 
-    it("cancels by the typed email and an app code, and never counts a miss toward the app lock", async () => {
+    it("cancels by the typed email and two consecutive app codes, and never counts a miss toward the app lock", async () => {
       const fresh = await ownerSession(["email_code"]);
       const { secretText } = await addApp(fresh, codeKeyPair("recovery").input);
       const pending = await openPending();
@@ -1413,28 +1414,37 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
         records: WIRED,
       });
 
-      // A wrong code, an unknown address and a real address get the same refusal. The app's
+      // A wrong pair, an unknown address and a real address get the same refusal. The app's
       // consecutive-misses counter does not move: this path draws the address's limiter alone.
       for (const [email, network] of [
         [EMAIL, "cancel-app-wrong"],
         ["ghost@example.com", "cancel-app-ghost"],
       ]) {
         await assert.rejects(
-          cancelResetByAppCode({ email }, { code: "000000", network }, RING),
+          cancelResetByAppCode({ email }, { code: "000000", nextCode: "000001", network }, RING),
           { code: "FACTOR_REFUSED" }
         );
       }
+      // A right first code with a wrong second is the same refusal, and no step is spent.
+      await assert.rejects(
+        cancelResetByAppCode(
+          { email: EMAIL },
+          { code: appCode(secretText, 1), nextCode: "000000", network: "cancel-app-half" },
+          RING
+        ),
+        { code: "FACTOR_REFUSED" }
+      );
       const misses = await pool.query<{ consecutive_misses: number }>(
         "SELECT consecutive_misses FROM exomem_totp_authenticators WHERE tenant_id = $1",
         [TENANT]
       );
       assert.equal(misses.rows[0]!.consecutive_misses, 0);
 
-      // The right code cancels, and it is the owner's proof. The enrolment's own confirm spent
-      // this time step under the replay rule, so the cancel code is the next step's.
+      // The right pair cancels, and it is the owner's proof. The enrolment's own confirm spent
+      // this time step under the replay rule, so the pair starts at the next step's.
       const outcome = await cancelResetByAppCode(
         { email: EMAIL },
-        { code: appCode(secretText, 1), network: "cancel-app-right" },
+        { code: appCode(secretText, 1), nextCode: appCode(secretText, 2), network: "cancel-app-right" },
         RING
       );
       assert.equal(outcome, "cancelled");
@@ -1446,7 +1456,7 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
       await assert.rejects(
         cancelResetByAppCode(
           { email: EMAIL },
-          { code: appCode(secretText), network: "cancel-app-ended" },
+          { code: appCode(secretText, 3), nextCode: appCode(secretText, 4), network: "cancel-app-ended" },
           RING
         ),
         { code: "FACTOR_REFUSED" }
@@ -1470,7 +1480,9 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
       const fake = await resetCancelCodeChallenge({ email: "ghost@example.com" });
       const { challenge, codeKeys, tenantId } = await resetCancelCodeChallenge({ email: EMAIL });
       assert.deepEqual(fake.codeKeys, codeKeys);
-      assert.equal(codeKeys.length, 8);
+      // An unknown address answers identically however its case is typed.
+      assert.equal((await resetCancelCodeChallenge({ email: "Ghost@Example.COM" })).tenantId, fake.tenantId);
+      assert.equal(codeKeys.length, 64);
       assert.notEqual(fake.tenantId, TENANT);
       assert.equal(tenantId, TENANT);
       await assert.rejects(
@@ -1498,11 +1510,14 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
       assert.equal(outcome, "cancelled");
       const reset = await resetRow(started.resetId);
       assert.equal(reset.state, "cancelled");
-      assert.equal(reset.cancel_reason, "recovery");
+      assert.equal(reset.cancel_reason, "code_key");
       assert.equal(reset.owner_proved, true);
       // With no reset waiting, the same address still gets the same tenant id, so asking again
-      // never shows whether a reset waits.
-      assert.equal((await resetCancelCodeChallenge({ email: EMAIL })).tenantId, tenantId);
+      // never shows whether a reset waits. The case the address was typed in never changes it.
+      const again = await resetCancelCodeChallenge({ email: EMAIL });
+      assert.equal(again.tenantId, tenantId);
+      const wrongCase = await resetCancelCodeChallenge({ email: EMAIL.toUpperCase() });
+      assert.equal(wrongCase.tenantId, tenantId);
     });
 
     it("prunes ended rows older than thirty days once their notice is sent", async () => {
@@ -1536,10 +1551,70 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
                  now() + interval '136 hours', now(), 'home', $2)`,
         [TENANT, randomBytes(32)]
       );
+      // A finished row keeps its record for good, however old: it is the record of a takeover.
+      await pool.query(
+        `INSERT INTO exomem_sign_in_resets
+           (tenant_id, state, requested_at, due_at, closes_at, ended_at, notified_at, cancel_token_digest)
+         VALUES ($1, 'finished', now() - interval '40 days', now() - interval '40 days' + interval '168 hours',
+                 now() - interval '40 days' + interval '336 hours', now() - interval '40 days', now() - interval '40 days', $2)`,
+        [TENANT, randomBytes(32)]
+      );
       const result = await sweepSignInResets();
       assert.equal(result.pruned, 1);
       assert.equal((await resetRow(started.resetId)), undefined);
-      assert.equal(await count("SELECT count(*)::int AS n FROM exomem_sign_in_resets"), 1);
+      assert.equal(await count("SELECT count(*)::int AS n FROM exomem_sign_in_resets"), 2);
+    });
+
+    it("shows a cool-down until thirty days after an owner-proved cancel, not until the cancel itself", async () => {
+      const fresh = await ownerSession(["email_code"]);
+      await addApp(fresh, codeKeyPair("recovery").input);
+      const pending = await openPending();
+      const started = await startSignInReset({
+        pendingDigest: pending,
+        deviceCookie: null,
+        settings: RESET_ON,
+        records: WIRED,
+      });
+      await cancelResetFromHome(fresh);
+
+      const view = await interactiveTransaction((tx) => readStepReset(tx, TENANT, true));
+      const reset = await resetRow(started.resetId);
+      const expected = reset.ended_at.getTime() + 30 * 24 * 60 * 60 * 1000;
+      assert.equal(view.kind, "cooldown");
+      assert.ok(Math.abs(new Date(view.until).getTime() - expected) < 10_000);
+    });
+
+    it("holds the reminder and due emails while the setting is off, and sends them when it is on again", async () => {
+      const fresh = await ownerSession(["email_code"]);
+      await addApp(fresh, codeKeyPair("recovery").input);
+      const pending = await openPending();
+      const started = await startSignInReset({
+        pendingDigest: pending,
+        deviceCookie: null,
+        settings: RESET_ON,
+        records: WIRED,
+      });
+      // Due in twelve hours: inside the reminder's lead. While the setting is off the lane
+      // queues nothing and marks nothing; on again, with the reset still waiting, it sends.
+      await ageReset(started.resetId, "6 days 12 hours");
+      const heldReminder = await sweepSignInResets(undefined, false);
+      assert.equal(heldReminder.reminded, 0);
+      assert.equal((await resetRow(started.resetId)).reminded_at, null);
+      const sentReminder = await sweepSignInResets(undefined, true);
+      assert.equal(sentReminder.reminded, 1);
+
+      // Due twenty hours ago, window still open: the due lane holds too while off.
+      await ageReset(started.resetId, "1 day 8 hours");
+      const heldDue = await sweepSignInResets(undefined, false);
+      assert.equal(heldDue.dueNotified, 0);
+      assert.equal((await resetRow(started.resetId)).due_notified_at, null);
+      const sentDue = await sweepSignInResets(undefined, true);
+      assert.equal(sentDue.dueNotified, 1);
+      assert.deepEqual(await outboxKinds(), [
+        "sign_in_reset_due",
+        "sign_in_reset_reminder",
+        "sign_in_reset_started",
+      ]);
     });
   });
 });

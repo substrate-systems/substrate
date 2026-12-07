@@ -195,6 +195,7 @@ describe("sign-in reset against real PostgreSQL", { skip: !DATABASE_URL }, () =>
       ["factor_sign_in", true],
       ["factor_check", true],
       ["recovery", true],
+      ["code_key", true],
       ["app_code", true],
       ["home", true],
       ["email_link", false],

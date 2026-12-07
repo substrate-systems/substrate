@@ -21,9 +21,9 @@ CREATE TABLE exomem_sign_in_resets (
   due_notified_at timestamptz,
   ended_at timestamptz,
   cancel_reason text
-    CHECK (cancel_reason IN ('factor_sign_in', 'factor_check', 'recovery', 'app_code', 'email_link', 'home', 'lock')),
+    CHECK (cancel_reason IN ('factor_sign_in', 'factor_check', 'recovery', 'code_key', 'app_code', 'email_link', 'home', 'lock')),
   owner_proved boolean NOT NULL GENERATED ALWAYS AS
-    (cancel_reason IS NOT NULL AND cancel_reason IN ('factor_sign_in', 'factor_check', 'recovery', 'app_code', 'home')) STORED,
+    (cancel_reason IS NOT NULL AND cancel_reason IN ('factor_sign_in', 'factor_check', 'recovery', 'code_key', 'app_code', 'home')) STORED,
   notified_at timestamptz,
   cancel_token_digest bytea NOT NULL CHECK (octet_length(cancel_token_digest) = 32),
   request_device_id text CHECK (char_length(request_device_id) <= 512),

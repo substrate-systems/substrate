@@ -1691,6 +1691,7 @@ const EXOMEM_EMAILS = {
     render: ({ context, timeZone, emailScheme, themeChoice }) =>
       renderExomemSignInResetCancelledEmail({
         ownerProved: context.reset.owner_proved,
+        recoveryCancelled: context.reset.cancel_reason === "recovery",
         requestedAt: context.reset.requested_at,
         timeZone,
         scheme: emailScheme,

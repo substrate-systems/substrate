@@ -26,6 +26,7 @@ import {
 } from "./sign-in-factor-state";
 import type { SignInFactorSettings, TotpSeedKeyRing } from "./sign-in-factor-settings";
 import {
+  consecutiveTotpCodeMatches,
   matchingTotpStep,
   mintTotpSecret,
   openTotpSecret,
@@ -221,6 +222,38 @@ export async function acceptAppCode(
   await tx`
     /* exomem:accept-authenticator-app-code */
     UPDATE exomem_totp_authenticators SET last_accepted_step = ${step}, consecutive_misses = 0
+    WHERE id = ${app.id}::uuid
+  `;
+  return true;
+}
+
+/**
+ * Two consecutive app codes in one ask, for the reset's cancel page (add-sign-in-reset decision
+ * 4): the first matches a step as `acceptAppCode` does, and the second must be exactly the next
+ * step — no window — so a guesser's hit chance is the square of one code's. Both steps are used
+ * up under the replay rule: the accepted step commits as `step + 1`. The pair is checked inside
+ * the caller's transaction, so a miss on either commits nothing.
+ */
+export async function acceptConsecutiveAppCodes(
+  tx: ExomemSql,
+  input: { tenantId: string; code: string; nextCode: string; ring: TotpSeedKeyRing; whenLocked?: boolean }
+): Promise<boolean> {
+  const { rows } = await tx`
+    /* exomem:read-authenticator-app-for-pair-check */
+    SELECT id, secret_envelope, last_accepted_step FROM exomem_totp_authenticators
+    WHERE tenant_id = ${input.tenantId}::uuid AND removed_at IS NULL AND confirmed_at IS NOT NULL
+      AND (${input.whenLocked === true}::boolean OR locked_at IS NULL)
+    FOR UPDATE
+  `;
+  const app = rows[0] as { id: string; secret_envelope: TotpEnvelope; last_accepted_step: string | null } | undefined;
+  if (!app) return false;
+  const secret = openTotpSecret(app.secret_envelope, { tenantId: input.tenantId, authenticatorId: app.id }, input.ring);
+  const afterStep = app.last_accepted_step === null ? null : Number(app.last_accepted_step);
+  const step = matchingTotpStep({ secret, code: input.code, afterStep });
+  if (step === null || !consecutiveTotpCodeMatches(secret, input.nextCode, step + 1)) return false;
+  await tx`
+    /* exomem:accept-authenticator-app-code-pair */
+    UPDATE exomem_totp_authenticators SET last_accepted_step = ${step + 1}, consecutive_misses = 0
     WHERE id = ${app.id}::uuid
   `;
   return true;

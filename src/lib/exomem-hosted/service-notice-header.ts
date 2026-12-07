@@ -97,7 +97,8 @@ export type AccountNoticeReset = { requestedAt: Date; dueAt: Date; closesAt: Dat
  */
 function composeAccountNoticeSay(
   reset: AccountNoticeReset,
-  at: Date
+  at: Date,
+  resetOn: boolean
 ): { state: "scheduled" | "active"; say: string } {
   const cancelUrl = exomemPublicPageUrl("/exomem/reset").toString();
   const tail =
@@ -117,7 +118,9 @@ function composeAccountNoticeSay(
     say:
       SAY_INSTRUCTION +
       `someone asked on ${emailDateTime(reset.requestedAt, null)} to reset how this Evermatter account signs in, ` +
-      "and it can now be finished at any moment. If that was not them, at once " +
+      (resetOn
+        ? "and it can now be finished at any moment. If that was not them, at once "
+        : "and it is due, but finishing is switched off, so it cannot be finished now. If that was not them, ") +
       tail,
   };
 }
@@ -141,9 +144,9 @@ export function noticeHeaderIsIncident(header: string): boolean {
  * request — the reset belongs to one account, so the operator notices' shared cache cannot hold
  * it — and bounded the same way. `null` once the window closed.
  */
-export function encodeAccountNoticeHeader(reset: AccountNoticeReset, at: Date): string | null {
+export function encodeAccountNoticeHeader(reset: AccountNoticeReset, at: Date, resetOn = true): string | null {
   if (at.getTime() >= reset.closesAt.getTime()) return null;
-  const { state, say } = composeAccountNoticeSay(reset, at);
+  const { state, say } = composeAccountNoticeSay(reset, at, resetOn);
   const json = JSON.stringify({
     v: 1,
     kind: "account",

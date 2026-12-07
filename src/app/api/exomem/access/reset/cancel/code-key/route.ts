@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { padStartResponse } from "@/lib/exomem-hosted/access";
 import { clientNetworkKey } from "@/lib/exomem-hosted/oauth-http";
 import { clientAddressKey } from "@/lib/exomem-hosted/rate-limit";
 import { cancelResetByCodeKey } from "@/lib/exomem-hosted/sign-in-reset";
@@ -16,16 +17,25 @@ export const dynamic = "force-dynamic";
  * FACTOR_REFUSED; a miss counts under signInResetCodeNetwork only.
  */
 export async function POST(request: Request): Promise<NextResponse> {
-  return factorRoute(request, "sign_in_reset.cancel_code_key", { sameOrigin: false }, async (requestId) => {
-    const body = await readFactorBody(request, ["token", "email", "challenge", "signatures"]);
-    const outcome = await cancelResetByCodeKey(
-      { token: stringField(body, "token", { optional: true }), email: stringField(body, "email", { optional: true }) },
-      {
-        challenge: stringField(body, "challenge")!,
-        signatures: cancelCodeKeySignaturesField(body),
-        network: clientNetworkKey(clientAddressKey(request) ?? "unavailable"),
-      }
-    );
-    return json({ reset: outcome }, requestId);
+  return factorRoute(request, "sign_in_reset.cancel_code_key", { sameOrigin: true }, async (requestId) => {
+    // The tokenless path answers the same way in the same time whatever it found, so it pads
+    // to the sign-in start floor; the token already proves the mailbox, so it skips the pad.
+    const startedAtMs = performance.now();
+    let tokenless = true;
+    try {
+      const body = await readFactorBody(request, ["token", "email", "challenge", "signatures"]);
+      tokenless = stringField(body, "token", { optional: true }) === null;
+      const outcome = await cancelResetByCodeKey(
+        { token: stringField(body, "token", { optional: true }), email: stringField(body, "email", { optional: true }) },
+        {
+          challenge: stringField(body, "challenge")!,
+          signatures: cancelCodeKeySignaturesField(body),
+          network: clientNetworkKey(clientAddressKey(request) ?? "unavailable"),
+        }
+      );
+      return json({ reset: outcome }, requestId);
+    } finally {
+      if (tokenless) await padStartResponse(startedAtMs);
+    }
   });
 }

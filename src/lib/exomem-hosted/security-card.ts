@@ -41,7 +41,7 @@ export type SecurityCard = {
    */
   reset:
     | { state: "waiting"; requestedAt: string; dueAt: string }
-    | { state: "cancelled"; requestedAt: string; endedAt: string }
+    | { state: "cancelled"; requestedAt: string; endedAt: string; cancelReason: string }
     | null;
 };
 
@@ -78,7 +78,8 @@ export async function readSecurityCard(actor: FactorActor): Promise<SecurityCard
       (SELECT jsonb_build_object('requestedAt', reset.requested_at, 'dueAt', reset.due_at)
         FROM exomem_sign_in_resets AS reset
         WHERE reset.tenant_id = tenant.id AND reset.state = 'waiting') AS waiting_reset,
-      (SELECT jsonb_build_object('requestedAt', reset.requested_at, 'endedAt', reset.ended_at)
+      (SELECT jsonb_build_object('requestedAt', reset.requested_at, 'endedAt', reset.ended_at,
+          'cancelReason', reset.cancel_reason)
         FROM exomem_sign_in_resets AS reset
         WHERE reset.tenant_id = tenant.id AND reset.state = 'cancelled' AND reset.owner_proved
           AND reset.ended_at > now() - ${OWNER_PROVED_COOLDOWN_MS} * interval '1 millisecond'
@@ -99,7 +100,7 @@ export async function readSecurityCard(actor: FactorActor): Promise<SecurityCard
         code_keys: { id: string; kind: CodeKeyKind; version: number; createdAt: string }[];
         highest_code_key_version: number;
         waiting_reset: { requestedAt: Date; dueAt: Date } | null;
-        cancelled_reset: { requestedAt: Date; endedAt: Date } | null;
+        cancelled_reset: { requestedAt: Date; endedAt: Date; cancelReason: string } | null;
       }
     | undefined;
   if (!row) throw actor.kind === "owner" ? exomemErrors.sessionInvalid() : exomemErrors.recoverySessionInvalid();
@@ -142,6 +143,7 @@ export async function readSecurityCard(actor: FactorActor): Promise<SecurityCard
                   state: "cancelled" as const,
                   requestedAt: row.cancelled_reset.requestedAt.toISOString(),
                   endedAt: row.cancelled_reset.endedAt.toISOString(),
+                  cancelReason: row.cancelled_reset.cancelReason,
                 }
               : null,
     },

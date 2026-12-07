@@ -101,9 +101,11 @@ export const resetCancelCopy = {
   emailLabel: "Account email",
   emailNext: "Continue",
   proofsLede:
-    "Cancel the reset by proving something you still have — an authenticator-app code or a recovery code.",
+    "Cancel the reset by proving something you still have — two authenticator-app codes in a row or a recovery code.",
   appLabel: "Authenticator app code",
   appHint: "6 digits from your authenticator app",
+  appNextLabel: "The next code",
+  appNextHint: "the code the app shows after the first one",
   appWorking: "Checking…",
   codeLabel: "Recovery or contact code",
   codeHint: "26 letters and digits",
@@ -128,8 +130,22 @@ export const resetCardCopy = {
     `A sign-in reset waits. After ${due} it can finish and clear your passkeys, authenticator app and codes.`,
   cancel: "Cancel the reset",
   cancelling: "Cancelling…",
-  cancelled: (ended: string) =>
-    `A sign-in reset was cancelled on ${ended} by a sign-in or a factor. If that wasn’t you, someone who can reach your email did it — change your account email.`,
+  cancelled: (ended: string, reason: string) =>
+    `A sign-in reset was cancelled on ${ended} ${
+      reason === "factor_sign_in"
+        ? "when you signed in"
+        : reason === "factor_check"
+          ? "when a factor checked"
+          : reason === "home"
+            ? "when you cancelled it here"
+            : reason === "app_code"
+              ? "with the app on the cancel page"
+              : reason === "code_key"
+                ? "with a recovery code on the cancel page"
+                : reason === "recovery"
+                  ? "during your recovery"
+                  : "by something you hold"
+    }. If that wasn’t you, someone who can reach your email did it — change your account email.`,
   lossWarningReset:
     "If you lose every passkey, the authenticator app and your codes, a reset can clear them after seven days of warning.",
 };

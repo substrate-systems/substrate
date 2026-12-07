@@ -373,12 +373,12 @@ export async function cancelReset(token: string): Promise<ResetCancelOutcome> {
 /** What names the reset a cancel-only proof acts on: the emailed token, or the account's email. */
 export type ResetCancelIdentity = { token?: string; email?: string };
 
-export async function cancelResetWithApp(identity: ResetCancelIdentity, code: string): Promise<ResetCancelOutcome> {
+export async function cancelResetWithApp(identity: ResetCancelIdentity, code: string, nextCode: string): Promise<ResetCancelOutcome> {
   return (
     await factorCall<{ reset: ResetCancelOutcome }>(
       "/api/evermatter/access/reset/cancel/app",
       "POST",
-      { ...identity, code }
+      { ...identity, code, nextCode }
     )
   ).reset;
 }
