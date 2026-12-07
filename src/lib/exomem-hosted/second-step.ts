@@ -63,7 +63,11 @@ export async function readSecondStep(
     recoveryCode: row.recovery_code,
     invitation: row.invitation,
     expiresAt: row.expires_at.toISOString(),
-    reset: await readStepReset(executeExomemSql, row.tenant_id, resetOn, records),
+    // An invitation's pending proves no emailed code, so a reset can neither start nor finish
+    // on it — its step shows no reset offers at all.
+    reset: row.invitation
+      ? { kind: "none" }
+      : await readStepReset(executeExomemSql, row.tenant_id, resetOn, records),
   };
 }
 

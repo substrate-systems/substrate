@@ -272,22 +272,18 @@ export const EXOMEM_RATE_LIMITS = {
     limit: 10,
     windowSeconds: 60 * 60,
   },
-  // The sign-in reset's two bounded proofs, per network address only (add-sign-in-reset decision
-  // 4): a passkey draws none, a code-key signature and an app-code pair draw these. The app's
-  // miss counter never runs on this path; against guessing, the pair itself is the bound — its
-  // hit chance is the square of one code's.
+  // The sign-in reset's bounded proofs, per network address plus the typed address
+  // (add-sign-in-reset decision 4): a passkey draws none, an app-code pair draws this — the
+  // app's miss counter never runs on this path; against guessing, the pair itself is the
+  // bound, its hit chance the square of one code's. A code key is a 128-bit secret, so its
+  // signature proof draws no lane at all.
   signInResetAppNetwork: {
     scope: "exomem:sign-in-reset-app:network",
     limit: 30,
     windowSeconds: 60 * 60,
   },
-  signInResetCodeNetwork: {
-    scope: "exomem:sign-in-reset-code:network",
-    limit: 30,
-    windowSeconds: 60 * 60,
-  },
-  // The code-key challenge's own per-address bound (decision 4): asking for a challenge spends
-  // nothing of the cancel's tries.
+  // The code-key challenge's own bound, per network plus the typed address (decision 4):
+  // asking for a challenge spends nothing of the cancel's tries.
   signInResetCodeChallenge: {
     scope: "exomem:sign-in-reset-code-challenge:network",
     limit: 30,

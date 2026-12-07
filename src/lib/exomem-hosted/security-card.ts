@@ -11,7 +11,6 @@ import type { CodeKeyKind } from "./ceremony-proof";
 import { listActivePasskeys, type PasskeyView } from "./passkeys";
 import { appsDisconnectedByRecovery, type DisconnectedApps } from "./recovery-disconnected-apps";
 import {
-  RESET_PROOF_FACTOR_METHODS,
   signInMailboxProofUntil,
   type AuthMethod,
   type FactorActor,
@@ -41,15 +40,13 @@ export type SecurityCard = {
   recovery: DisconnectedApps | null;
   /**
    * The account's sign-in reset for an owner session (add-sign-in-reset decision 2): the waiting
-   * one with its due time for "Cancel the reset", or the owner-proved one a proof cancelled within
-   * the restart block, which the card warns about with a lift for a factor-proved session.
-   * `null` otherwise and for a recovery session. `cancellable` tells the waiting card whether
-   * this session proved a factor — only then does the Home cancel button work, so the card
-   * offers a factor check instead when it did not.
+   * one with its due time for a factor check, which cancels by trigger, or the owner-proved one
+   * a proof cancelled within the restart block, which the card warns about with a lift the
+   * owner unlocks with a fresh factor check. `null` otherwise and for a recovery session.
    */
   reset:
-    | { state: "waiting"; requestedAt: string; dueAt: string; cancellable: boolean }
-    | { state: "cancelled"; requestedAt: string; endedAt: string; cancelReason: string; blockedUntil: string; liftable: boolean }
+    | { state: "waiting"; requestedAt: string; dueAt: string }
+    | { state: "cancelled"; requestedAt: string; endedAt: string; cancelReason: string; blockedUntil: string }
     | null;
 };
 
@@ -150,7 +147,6 @@ export async function readSecurityCard(actor: FactorActor): Promise<SecurityCard
                 state: "waiting" as const,
                 requestedAt: new Date(row.waiting_reset.requestedAt).toISOString(),
                 dueAt: new Date(row.waiting_reset.dueAt).toISOString(),
-                cancellable: row.auth_methods.some((method) => RESET_PROOF_FACTOR_METHODS.includes(method)),
               }
             : row.cancelled_reset
               ? {
@@ -159,7 +155,6 @@ export async function readSecurityCard(actor: FactorActor): Promise<SecurityCard
                   endedAt: new Date(row.cancelled_reset.endedAt).toISOString(),
                   cancelReason: row.cancelled_reset.cancelReason,
                   blockedUntil: new Date(row.cancelled_reset.blockedUntil).toISOString(),
-                  liftable: row.auth_methods.some((method) => RESET_PROOF_FACTOR_METHODS.includes(method)),
                 }
               : null,
     },

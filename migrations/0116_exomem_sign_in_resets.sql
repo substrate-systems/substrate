@@ -23,12 +23,11 @@ CREATE TABLE exomem_sign_in_resets (
   due_notified_at timestamptz,
   ended_at timestamptz,
   cancel_reason text
-    CHECK (cancel_reason IN ('factor_sign_in', 'factor_check', 'recovery', 'code_key', 'app_code', 'home', 'lock')),
+    CHECK (cancel_reason IN ('factor_sign_in', 'factor_check', 'recovery', 'code_key', 'app_code', 'lock')),
   owner_proved boolean NOT NULL GENERATED ALWAYS AS
     -- The reasons that prove a factor or a code. The factor half is the same method set as the
-    -- sign-in trigger's WHEN array below and `RESET_PROOF_FACTOR_METHODS` in
-    -- sign-in-factor-state.ts (which the Home cancel and lift checks read): keep all in step.
-    (cancel_reason IS NOT NULL AND cancel_reason IN ('factor_sign_in', 'factor_check', 'recovery', 'code_key', 'app_code', 'home')) STORED,
+    -- sign-in trigger's WHEN array below: keep the two in step.
+    (cancel_reason IS NOT NULL AND cancel_reason IN ('factor_sign_in', 'factor_check', 'recovery', 'code_key', 'app_code')) STORED,
   notified_at timestamptz,
   request_device_id text CHECK (char_length(request_device_id) <= 512),
   CHECK (due_at = requested_at + interval '168 hours'),
@@ -68,15 +67,18 @@ CREATE TABLE exomem_sign_in_reset_absent_salt (
 );
 INSERT INTO exomem_sign_in_reset_absent_salt (id, salt) VALUES (1, gen_random_bytes(32));
 
--- Each trigger records only the cancellation — state, reason and ended_at — and locks
--- only the waiting reset row, found through its partial index. A session insert already takes
--- the tenant row FOR SHARE in 0112's trigger, which serializes it with a finish that holds the
--- tenant row FOR UPDATE. On a path that skips the application's tenant lock, a cancel and a
--- finish can still meet in opposite order; Postgres then detects the deadlock and aborts one.
+-- Each trigger records only the cancellation — state, reason and ended_at — and locks the
+-- waiting reset row, found through its partial index; an owner-proved cancel then takes the
+-- tenant row through the block trigger below. A session insert already takes the tenant row
+-- FOR SHARE in 0112's trigger, which serializes it with a finish that holds the tenant row
+-- FOR UPDATE. On a path that skips the application's tenant lock, a cancel and a finish can
+-- still meet in opposite order; Postgres then detects the deadlock and aborts one.
 
 -- An owner session created by a passkey, the app or a code key after the reset started. An
--- emailed-code session carries none of those methods; session rotation keeps the original
--- authenticated_at, so a rotated session cancels nothing.
+-- emailed-code session carries none of those methods. A fresh sign-in's authenticated_at is
+-- this transaction's own now(), so it cancels even when its transaction opened before a
+-- concurrent start committed; session rotation keeps the original authenticated_at, so a
+-- rotated session cancels nothing.
 CREATE FUNCTION exomem_sign_in_reset_cancel_on_session() RETURNS trigger
 LANGUAGE plpgsql
 AS $$
@@ -86,16 +88,15 @@ BEGIN
     WHERE reset.id = (
       SELECT waiting.id FROM exomem_sign_in_resets AS waiting
       WHERE waiting.tenant_id = NEW.tenant_id AND waiting.state = 'waiting'
-        AND waiting.requested_at < NEW.authenticated_at
+        AND (waiting.requested_at < NEW.authenticated_at OR NEW.authenticated_at = now())
       FOR UPDATE
     );
   RETURN NULL;
 END;
 $$;
 
--- The method set is the session-auth_methods form of the owner-proved set above and the
--- `RESET_PROOF_FACTOR_METHODS` in sign-in-factor-state.ts (which the Home cancel and lift checks
--- read): keep all in step.
+-- The method set is the session-auth_methods form of the owner-proved set above: keep the
+-- two in step.
 CREATE TRIGGER exomem_sessions_cancel_reset
   AFTER INSERT ON exomem_sessions
   FOR EACH ROW
@@ -156,8 +157,8 @@ CREATE TRIGGER exomem_recovery_sessions_cancel_reset_update
   WHEN (NEW.auth_methods IS DISTINCT FROM OLD.auth_methods)
   EXECUTE FUNCTION exomem_sign_in_reset_cancel_on_recovery();
 
--- The restart block: an owner-proved cancel stops new starts until the account email changes, a
--- factor-proved owner session lifts it on Home, or it ages out — the block stands for
+-- The restart block: an owner-proved cancel stops new starts until the account email changes,
+-- a fresh factor check lifts it on Home, or it ages out — the block stands for
 -- SIGN_IN_RESET_BLOCK_MS in access-limits.ts (180 days) after the cancel that set it, computed
 -- at read. A thief who
 -- holds the mailbox can also cancel the email-change link sent to it, so no short wait would

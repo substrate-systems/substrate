@@ -58,7 +58,7 @@ describe("sign-in reset against real PostgreSQL", { skip: !DATABASE_URL }, () =>
          ${requestedAt} + interval '168 hours',
          ${requestedAt} + interval '336 hours',
          ${state === "waiting" ? "NULL" : `${requestedAt} + interval '1 hour'`},
-         ${state === "cancelled" ? "'home'" : "NULL"}
+         ${state === "cancelled" ? "'factor_check'" : "NULL"}
        ) RETURNING id`,
       [TENANT, state]
     );
@@ -153,7 +153,7 @@ describe("sign-in reset against real PostgreSQL", { skip: !DATABASE_URL }, () =>
       pool.query(
         `INSERT INTO exomem_sign_in_resets
            (tenant_id, state, due_at, closes_at, ended_at, cancel_reason)
-         VALUES ($1, 'expired', now() + interval '168 hours', now() + interval '336 hours', now(), 'home')`,
+         VALUES ($1, 'expired', now() + interval '168 hours', now() + interval '336 hours', now(), 'factor_check')`,
         [TENANT]
       ),
       { code: "23514" }
@@ -172,7 +172,7 @@ describe("sign-in reset against real PostgreSQL", { skip: !DATABASE_URL }, () =>
       pool.query(
         `INSERT INTO exomem_sign_in_resets
            (tenant_id, state, due_at, closes_at, ended_at, cancel_reason, owner_proved)
-         VALUES ($1, 'cancelled', now() + interval '168 hours', now() + interval '336 hours', now(), 'home', false)`,
+         VALUES ($1, 'cancelled', now() + interval '168 hours', now() + interval '336 hours', now(), 'factor_check', false)`,
         [TENANT]
       ),
       { code: "428C9" }
@@ -189,15 +189,14 @@ describe("sign-in reset against real PostgreSQL", { skip: !DATABASE_URL }, () =>
     );
   });
 
-  it("derives owner_proved from the reason: proofs and Home count, a lock does not", async () => {
-    await insertReset(pool, { state: "cancelled" }); // reason 'home' in the helper
+  it("derives owner_proved from the reason: the proofs count, a lock does not", async () => {
+    await insertReset(pool, { state: "cancelled" }); // reason 'factor_check' in the helper
     for (const [reason, expected] of [
       ["factor_sign_in", true],
       ["factor_check", true],
       ["recovery", true],
       ["code_key", true],
       ["app_code", true],
-      ["home", true],
       ["lock", false],
     ] as const) {
       await pool.query(
@@ -249,6 +248,24 @@ describe("sign-in reset against real PostgreSQL", { skip: !DATABASE_URL }, () =>
     assert.equal(reset.owner_proved, true);
     assert.ok(reset.ended_at);
     assert.equal(reset.notified_at, null);
+  });
+
+  it("cancels on a sign-in whose transaction opened before a concurrent start committed", async () => {
+    // The sign-in's transaction began first, so its authenticated_at — its own now() — reads
+    // earlier than the reset's requested_at; a fresh sign-in cancels anyway, where a rotated
+    // session carrying an older authenticated_at would not.
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      await insertReset(pool);
+      await insertSession(client, ["email_code", "passkey"], "now()");
+      await client.query("COMMIT");
+    } finally {
+      client.release();
+    }
+    const reset = (await waitingReset()).rows[0]!;
+    assert.equal(reset.state, "cancelled");
+    assert.equal(reset.cancel_reason, "factor_sign_in");
   });
 
   it("cancels on totp and code_key session methods too, but not on the emailed code alone or a rotated session", async () => {

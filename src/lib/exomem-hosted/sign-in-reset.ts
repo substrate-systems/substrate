@@ -24,7 +24,7 @@ import { revokeEveryGrant } from "./grant-revocation";
 import { mintSessionMaterial, type SessionMaterial } from "./sessions";
 import { checkCeremonyChallenge, consumeChallengeDigest, mintCeremonyChallenge } from "./sign-in-challenge";
 import { knownSignInDevice } from "./sign-in-device";
-import { RESET_PROOF_FACTOR_METHODS, type AuthMethod, type FactorActor } from "./sign-in-factor-state";
+import { FACTOR_CHECK_WINDOW_MS, type FactorActor } from "./sign-in-factor-state";
 import type { SignInFactorSettings, TotpSeedKeyRing } from "./sign-in-factor-settings";
 import { consecutiveTotpCodeMatches, matchingTotpStep, mintTotpSecret } from "./totp";
 
@@ -45,7 +45,6 @@ type SignInResetCancelReason =
   | "recovery"
   | "code_key"
   | "app_code"
-  | "home"
   | "lock";
 
 /** The challenge a cancel-page proof carries: bound to the reset it cancels, nothing else. */
@@ -128,7 +127,7 @@ export async function readStepReset(
   if (waiting) {
     const requestedAt = new Date(waiting.requestedAt).toISOString();
     const dueAt = new Date(waiting.dueAt).toISOString();
-    if (waiting.dueAt <= Date.now() && waiting.closesAt > Date.now()) {
+    if (waiting.dueAt <= Date.now() && waiting.closesAt > Date.now() && resetOn) {
       return {
         kind: "due",
         requestedAt,
@@ -289,9 +288,9 @@ export async function startSignInReset(input: {
 
 /**
  * Cancels the tenant's waiting reset in the caller's transaction and returns whether it did.
- * `owner_proved` is generated from the reason: the proof and Home reasons count, `lock` does
- * not. The same factor set appears in the trigger's WHEN and the migration's generated column —
- * the three name each other.
+ * `owner_proved` is generated from the reason: the proof reasons count, `lock` does not.
+ * The same factor set appears in the session trigger's WHEN and the migration's generated
+ * column — they name each other.
  */
 async function markResetCancelled(
   tx: ExomemSql,
@@ -309,45 +308,21 @@ async function markResetCancelled(
 }
 
 /**
- * "Cancel the reset" on Home (decision 3): an owner session's click. The session must have
- * proved a factor — the `auth_methods` form of the owner-proved reasons in 0116's generated
- * column and its sign-in trigger's WHEN array, declared once as `RESET_PROOF_FACTOR_METHODS`;
- * keep all four in step. A session that proved only the emailed code is the mailbox's word
- * alone and is refused: the owner signs in with a factor, which cancels by trigger anyway.
- */
-export async function cancelResetFromHome(actor: FactorActor): Promise<void> {
-  if (actor.kind !== "owner") throw exomemErrors.notFound();
-  const cancelled = await withExomemTransaction(async (tx) => {
-    await lockResetTenant(tx, actor.tenantId);
-    const { rows } = await tx`
-      /* exomem:sign-in-reset-home-methods */
-      SELECT auth_methods FROM exomem_sessions WHERE id = ${actor.sessionId}::uuid
-    `;
-    const methods = (rows[0] as { auth_methods: string[] } | undefined)?.auth_methods ?? [];
-    if (!methods.some((method) => RESET_PROOF_FACTOR_METHODS.includes(method as AuthMethod))) {
-      return null;
-    }
-    return markResetCancelled(tx, actor.tenantId, "home");
-  });
-  if (!cancelled) throw exomemErrors.notFound();
-}
-
-/**
- * "Allow a reset again" on Home (decision 5): an owner session that proved a factor lifts the
- * restart block an owner-proved cancel sets. Same proof set as the cancel above — a session
- * that proved only the emailed code is refused.
+ * "Allow a reset again" on Home (decision 5): a fresh factor check in the owner session lifts
+ * the restart block an owner-proved cancel sets — the same freshness a sensitive Home change
+ * asks for (`FACTOR_CHECK_WINDOW_MS`), never any old factor session. Home runs the check
+ * dialog first, so a stale session is refused rather than silently allowed.
  */
 export async function allowSignInReset(actor: FactorActor): Promise<void> {
   if (actor.kind !== "owner") throw exomemErrors.notFound();
   const lifted = await withExomemTransaction(async (tx) => {
     const { rows } = await tx`
-      /* exomem:sign-in-reset-allow-methods */
-      SELECT auth_methods FROM exomem_sessions WHERE id = ${actor.sessionId}::uuid
+      /* exomem:sign-in-reset-allow-check */
+      SELECT 1 FROM exomem_sessions
+      WHERE id = ${actor.sessionId}::uuid
+        AND factor_checked_at > now() - ${FACTOR_CHECK_WINDOW_MS} * interval '1 millisecond'
     `;
-    const methods = (rows[0] as { auth_methods: string[] } | undefined)?.auth_methods ?? [];
-    if (!methods.some((method) => RESET_PROOF_FACTOR_METHODS.includes(method as AuthMethod))) {
-      return false;
-    }
+    if (rows.length !== 1) return false;
     const cleared = await tx`
       /* exomem:sign-in-reset-allow */
       UPDATE exomem_tenants SET sign_in_reset_blocked_at = NULL
@@ -456,11 +431,10 @@ export async function resetCancelCodeChallenge(email: string): Promise<{
 
 /**
  * "I have my code" on the cancel page: a code-key signature over the reset's challenge. The
- * signature verifies first — a code key is a 128-bit secret, so a correct proof is never
- * refused on a spent bucket; the per-network limit draws only on a miss, bounding guessing
- * (decision 4) — and never draws the account's code-miss budget, so a mailbox holder cannot
- * drain the owner's way back. A wrong proof, an unknown address and an account with no
- * waiting reset all get the same refusal.
+ * signature verifies first — a code key is a 128-bit secret, so a wrong one needs no guessing
+ * bound and the proof draws no rate lane at all (decision 4) — and never draws the account's
+ * code-miss budget, so a mailbox holder cannot drain the owner's way back. A wrong proof, an
+ * unknown address and an account with no waiting reset all get the same refusal.
  */
 export async function cancelResetByCodeKey(
   email: string,
@@ -482,10 +456,6 @@ export async function cancelResetByCodeKey(
     return markResetCancelled(tx, target.tenantId, "code_key");
   });
   if (proved) return "cancelled";
-  // Only a miss draws the network bucket — a spent one refuses a guesser, never a right proof.
-  if (!(await takeExomemRateLimit(EXOMEM_RATE_LIMITS.signInResetCodeNetwork, input.network))) {
-    throw exomemErrors.rateLimited();
-  }
   throw exomemErrors.factorRefused();
 }
 

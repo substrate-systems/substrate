@@ -13,7 +13,6 @@ import { cardCopy, flowCopy, recommendationCopy, resetCardCopy } from "./copy";
 import {
   acknowledgeRecovery,
   allowSignInReset,
-  cancelResetFromHome,
   dismissRecommendation,
   readFactors,
   refusalCode,
@@ -54,9 +53,10 @@ export function useHomeFactors({
   const [task, setTask] = useState<FactorTask | null>(null);
   // Hidden at once on a click; the server's answer, read again after it, keeps it hidden.
   const [hidden, setHidden] = useState<"recommendation" | "recovery" | null>(null);
-  const [cancellingReset, setCancellingReset] = useState(false);
   const [allowingReset, setAllowingReset] = useState(false);
-  const [resetCheckOpen, setResetCheckOpen] = useState(false);
+  // Which card's check dialog is open: the waiting card's check cancels by trigger, the
+  // cancelled card's check unlocks "Allow a reset again".
+  const [resetCheckOpen, setResetCheckOpen] = useState<"cancel" | "allow" | null>(null);
   const [resetRefused, setResetRefused] = useState(false);
   const reading = useRef<Promise<SecurityCard | null> | null>(null);
 
@@ -149,20 +149,6 @@ export function useHomeFactors({
   const recovery = card && hidden !== "recovery" ? card.recovery : null;
   // The reset's notices outrank the recovery and recommendation ones: a thief's wait is
   // running, or a cancel the owner did not make says the mailbox is shared.
-  const cancelReset = async () => {
-    if (cancellingReset) return;
-    setCancellingReset(true);
-    setResetRefused(false);
-    try {
-      await cancelResetFromHome();
-      await refresh();
-    } catch {
-      // A refused cancel keeps the notice — and says so; the next read still says waiting.
-      setResetRefused(true);
-    } finally {
-      setCancellingReset(false);
-    }
-  };
   const allowReset = async () => {
     if (allowingReset) return;
     setAllowingReset(true);
@@ -184,15 +170,9 @@ export function useHomeFactors({
         attention
         action={
           <div className={home.noticeActions}>
-            {card.reset.cancellable ? (
-              <Button size="detail" variant="primary" working={cancellingReset} onClick={() => void cancelReset()}>
-                {cancellingReset ? resetCardCopy.cancelling : resetCardCopy.cancel}
-              </Button>
-            ) : (
-              <Button size="detail" variant="primary" onClick={() => setResetCheckOpen(true)}>
-                {resetCardCopy.check}
-              </Button>
-            )}
+            <Button size="detail" variant="primary" onClick={() => setResetCheckOpen("cancel")}>
+              {resetCardCopy.check}
+            </Button>
           </div>
         }
       >
@@ -204,9 +184,9 @@ export function useHomeFactors({
         layout="row"
         attention
         action={
-          card.reset.liftable ? (
+          hasFactor(card) ? (
             <div className={home.noticeActions}>
-              <Button size="detail" variant="primary" working={allowingReset} onClick={() => void allowReset()}>
+              <Button size="detail" variant="primary" working={allowingReset} onClick={() => setResetCheckOpen("allow")}>
                 {allowingReset ? resetCardCopy.allowing : resetCardCopy.allow}
               </Button>
             </div>
@@ -312,16 +292,22 @@ export function useHomeFactors({
 
   const dialog =
     resetCheckOpen && card && factors ? (
-      // The check needs no task: a passed factor cancels the waiting reset in the database,
-      // and the refresh reads the cancelled card.
+      // The check needs no task: on the waiting card a passed factor cancels the reset in the
+      // database, and the refresh reads the cancelled card; on the cancelled card the fresh
+      // check is what "Allow a reset again" verifies.
       <ProofDialog
         need="factor_check"
         email={email}
         onProved={() => {
-          setResetCheckOpen(false);
-          void refresh();
+          const mode = resetCheckOpen;
+          setResetCheckOpen(null);
+          if (mode === "allow") {
+            void allowReset();
+          } else {
+            void refresh();
+          }
         }}
-        onClose={() => setResetCheckOpen(false)}
+        onClose={() => setResetCheckOpen(null)}
         onSignedOut={onSignedOut}
       />
     ) : task && card && factors ? (

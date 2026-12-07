@@ -47,7 +47,6 @@ import {
   allowSignInReset,
   cancelResetByAppCode,
   cancelResetByCodeKey,
-  cancelResetFromHome,
   finishSignInReset,
   readStepReset,
   resetCancelCodeChallenge,
@@ -1358,7 +1357,7 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
 
     it("refuses start and finish while the setting is off, and never refuses a cancel", async () => {
       const fresh = await ownerSession(["email_code"]);
-      await addApp(fresh, codeKeyPair("recovery").input);
+      const { secretText } = await addApp(fresh, codeKeyPair("recovery").input);
       const pending = await openPending();
 
       await assert.rejects(
@@ -1378,15 +1377,15 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
       );
 
       // A waiting reset cancels under the setting off too: the cancel paths never read it.
-      await cancelResetFromHome(fresh);
+      await checkAppInSession(fresh, appCode(secretText, 1), RING);
       const reset = await resetRow(started.resetId);
       assert.equal(reset.state, "cancelled");
-      assert.equal(reset.cancel_reason, "home");
+      assert.equal(reset.cancel_reason, "factor_check");
       // Home's card shows the owner-proved cancel with when it was asked, when it ended and how.
       const card = (await readSecurityCard(fresh)).card;
       assert.equal(card.reset?.state, "cancelled");
       if (card.reset?.state === "cancelled") {
-        assert.equal(card.reset.cancelReason, "home");
+        assert.equal(card.reset.cancelReason, "factor_check");
         assert.equal(new Date(card.reset.requestedAt).getTime(), reset.requested_at.getTime());
         assert.equal(new Date(card.reset.endedAt).getTime(), reset.ended_at.getTime());
         assert.equal(
@@ -1445,14 +1444,15 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
       assert.equal(reset.ended_at, null);
     });
 
-    it("refuses a Home cancel from a mailbox-only session — the mailbox alone cancels nothing", async () => {
-      // The session proved only the emailed code: its Home cancel is the mailbox's word alone,
-      // so it is refused and the reset keeps waiting. Both sessions exist before the factor —
-      // the second-factor trigger refuses an email-only session once it does — and the app is
-      // enrolled under a separate session so `fresh` keeps `email_code` alone.
+    it("cancels by a factor check in the session, and only that — the mailbox alone cancels nothing", async () => {
+      // Home's waiting card offers a factor check, which cancels by trigger. Both sessions
+      // exist before the factor — the second-factor trigger refuses an email-only session
+      // once it does — and the app is enrolled under a separate session so `fresh` keeps
+      // `email_code` alone: a session that proved only the mailbox holds nothing a check
+      // could prove.
       const fresh = await ownerSession(["email_code"]);
       const factorHolder = await ownerSession(["email_code"]);
-      await addApp(factorHolder, codeKeyPair("recovery").input);
+      const { secretText } = await addApp(factorHolder, codeKeyPair("recovery").input);
       const pending = await openPending();
       const started = await startSignInReset({
         pendingDigest: pending,
@@ -1460,25 +1460,18 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
         settings: RESET_ON,
         records: WIRED,
       });
-      // Home's card gates the cancel on what the session proved: the mailbox-only session
-      // gets a factor check instead of a dead button; the factor-holding one the cancel.
-      const freshCard = (await readSecurityCard(fresh)).card;
-      assert.equal(freshCard.reset?.state, "waiting");
-      if (freshCard.reset?.state === "waiting") assert.equal(freshCard.reset.cancellable, false);
-      const holderCard = (await readSecurityCard(factorHolder)).card;
-      assert.equal(holderCard.reset?.state, "waiting");
-      if (holderCard.reset?.state === "waiting") assert.equal(holderCard.reset.cancellable, true);
+      // Both sessions see the waiting reset; only the factor check stops it.
+      assert.equal((await readSecurityCard(fresh)).card.reset?.state, "waiting");
+      assert.equal((await readSecurityCard(factorHolder)).card.reset?.state, "waiting");
+      assert.deepEqual(
+        (await pool.query<{ methods: string[] }>("SELECT auth_methods AS methods FROM exomem_sessions WHERE id = $1", [fresh.sessionId])).rows[0]!.methods,
+        ["email_code"]
+      );
 
-      await assert.rejects(cancelResetFromHome(fresh), { code: "NOT_FOUND" });
-
-      const reset = await resetRow(started.resetId);
-      assert.equal(reset.state, "waiting");
-      assert.equal(reset.cancel_reason, null);
-      // The factor-holding owner's cancel does land — and the sticky block stands.
-      await cancelResetFromHome(factorHolder);
+      await checkAppInSession(factorHolder, appCode(secretText, 1), RING);
       const cancelled = await resetRow(started.resetId);
       assert.equal(cancelled.state, "cancelled");
-      assert.equal(cancelled.cancel_reason, "home");
+      assert.equal(cancelled.cancel_reason, "factor_check");
       assert.equal(cancelled.owner_proved, true);
       const { rows } = await pool.query<{ blocked: Date | null }>(
         "SELECT sign_in_reset_blocked_at AS blocked FROM exomem_tenants WHERE id = $1",
@@ -1655,20 +1648,18 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
       });
       const network = "cancel-key-spent";
 
-      // The bucket bounds misses only: thirty of them spend it and a further wrong proof gets
-      // the limiter's answer — but a code key is a 128-bit secret, so the signature verifies
-      // first and a right proof is never refused on a spent bucket.
-      for (let taken = 0; taken < 30; taken += 1) {
-        assert.ok(await takeExomemRateLimit(EXOMEM_RATE_LIMITS.signInResetCodeNetwork, network));
+      // A code key is a 128-bit secret, so its proof draws no lane at all: wrong proofs get
+      // the plain refusal however many run, and a right proof always cancels.
+      for (let miss = 0; miss < 3; miss += 1) {
+        await assert.rejects(
+          cancelResetByCodeKey(EMAIL, {
+            challenge: (await resetCancelCodeChallenge(EMAIL)).challenge,
+            signatures: [{ version: 1, signature: randomBytes(64) }],
+            network,
+          }),
+          { code: "FACTOR_REFUSED" }
+        );
       }
-      await assert.rejects(
-        cancelResetByCodeKey(EMAIL, {
-          challenge: (await resetCancelCodeChallenge(EMAIL)).challenge,
-          signatures: [{ version: 1, signature: randomBytes(64) }],
-          network,
-        }),
-        { code: "RATE_LIMITED" }
-      );
       const { challenge, tenantId } = await resetCancelCodeChallenge(EMAIL);
       const digest = digestSecret(Buffer.from(challenge, "base64url"));
       const outcome = await cancelResetByCodeKey(EMAIL, {
@@ -1722,7 +1713,7 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
 
     it("prunes ended rows older than thirty days once their notice is sent", async () => {
       const fresh = await ownerSession(["email_code"]);
-      await addApp(fresh, codeKeyPair("recovery").input);
+      const { secretText } = await addApp(fresh, codeKeyPair("recovery").input);
       const pending = await openPending();
       const started = await startSignInReset({
         pendingDigest: pending,
@@ -1730,7 +1721,7 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
         settings: RESET_ON,
         records: WIRED,
       });
-      await cancelResetFromHome(fresh);
+      await checkAppInSession(fresh, appCode(secretText, 1), RING);
 
       // Ended forty days ago with its notice sent: the prune lane deletes it.
       await pool.query(
@@ -1748,7 +1739,7 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
         `INSERT INTO exomem_sign_in_resets
            (tenant_id, state, requested_at, due_at, closes_at, ended_at, cancel_reason)
          VALUES ($1, 'cancelled', now() - interval '200 hours', now() - interval '32 hours',
-                 now() + interval '136 hours', now(), 'home')`,
+                 now() + interval '136 hours', now(), 'factor_check')`,
         [TENANT]
       );
       // A finished row keeps its record for good, however old: it is the record of a takeover.
@@ -1773,7 +1764,7 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
 
     it("blocks new starts after an owner-proved cancel until an owner lifts the block or the email changes", async () => {
       const fresh = await ownerSession(["email_code"]);
-      await addApp(fresh, codeKeyPair("recovery").input);
+      const { secretText } = await addApp(fresh, codeKeyPair("recovery").input);
       const pending = await openPending();
       await startSignInReset({
         pendingDigest: pending,
@@ -1781,7 +1772,7 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
         settings: RESET_ON,
         records: WIRED,
       });
-      await cancelResetFromHome(fresh);
+      await checkAppInSession(fresh, appCode(secretText, 1), RING);
 
       const view = await interactiveTransaction((tx) => readStepReset(tx, TENANT, true));
       assert.equal(view.kind, "blocked");
@@ -1796,10 +1787,21 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
         { code: "SIGN_IN_RESET_BLOCKED" }
       );
 
-      // An owner session that proved a factor lifts the block on Home; a start works again.
+      // The check that cancelled is still fresh, so the lift passes; a start works again.
       await allowSignInReset(fresh);
       const lifted = await interactiveTransaction((tx) => readStepReset(tx, TENANT, true, WIRED));
       assert.equal(lifted.kind, "startable");
+
+      // A session with no fresh check cannot lift: the mailbox's word alone lifts nothing.
+      await pool.query("UPDATE exomem_tenants SET sign_in_reset_blocked_at = now() WHERE id = $1", [TENANT]);
+      await pool.query("UPDATE exomem_sessions SET factor_checked_at = now() - interval '16 minutes' WHERE id = $1", [fresh.sessionId]);
+      await assert.rejects(allowSignInReset(fresh), { code: "NOT_FOUND" });
+      await pool.query("UPDATE exomem_sessions SET factor_checked_at = now() WHERE id = $1", [fresh.sessionId]);
+      await allowSignInReset(fresh);
+      assert.equal(
+        (await pool.query<{ blocked: Date | null }>("SELECT sign_in_reset_blocked_at AS blocked FROM exomem_tenants WHERE id = $1", [TENANT])).rows[0]!.blocked,
+        null
+      );
 
       // And a confirmed account-email change lifts the block in its own transaction.
       await pool.query("UPDATE exomem_tenants SET sign_in_reset_blocked_at = now() WHERE id = $1", [TENANT]);

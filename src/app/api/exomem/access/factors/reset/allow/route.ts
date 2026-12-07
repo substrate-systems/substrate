@@ -8,9 +8,9 @@ export const dynamic = "force-dynamic";
 
 /**
  * POST /api/exomem/access/factors/reset/allow: the signed-in owner's "Allow a reset again" on
- * Home — lifts the restart block an owner-proved cancel sets, from a session whose
- * `auth_methods` hold a factor. Answers `{success, reset: "allowed", requestId}`; 404 with no
- * block standing or no factor in the session.
+ * Home — lifts the restart block an owner-proved cancel sets, from a session with a fresh
+ * factor check. Answers `{success, reset: "allowed", requestId}`; 404 with no block standing
+ * or no fresh check in the session.
  */
 export async function POST(request: Request): Promise<NextResponse> {
   return factorRoute(request, "sign_in_reset.allow_home", { sameOrigin: true }, async (requestId) => {

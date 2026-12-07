@@ -108,7 +108,7 @@ export function renderExomemSignInResetCancelledEmail(
           : " Your passkeys, authenticator app and codes work as before."),
       ...(input.ownerProved
         ? [
-            `Someone who can read your email asked for it. A new reset cannot start before ${emailDateTime(input.blockedUntil!, input.timeZone)} — sooner only if the account email changes or an owner allows it on Home; securing the mailbox alone does not lift it. Change your account email.`,
+            `If you didn’t ask for this reset, someone who can read your email did — change your account email. A new reset cannot start before ${emailDateTime(input.blockedUntil!, input.timeZone)} — sooner only if the account email changes or an owner allows it on Home; securing the mailbox alone does not lift it.`,
           ]
         : []),
     ],
@@ -129,7 +129,7 @@ export function renderExomemSignInResetExpiredEmail(
     headline: "The reset expired",
     body: [
       `The sign-in reset requested on ${emailDateTime(input.requestedAt, input.timeZone)} was never finished and has expired. Your passkeys, authenticator app and codes work as before.`,
-      "Someone who can read your email asked for it. Change your account email on Home so they cannot ask again.",
+      "If you didn’t ask for this reset, someone who can read your email did — change your account email on Home so they cannot ask again.",
     ],
     smallPrint: "We send this when a sign-in reset expires.",
   });

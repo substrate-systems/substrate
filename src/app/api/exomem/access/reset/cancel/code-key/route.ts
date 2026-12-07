@@ -13,8 +13,8 @@ export const dynamic = "force-dynamic";
  * recovery code's signatures over its challenge — an owner proof, so it sets the restart
  * block. Body `{email, challenge, signatures}`: the account's typed email. Answers
  * `{success, reset: "cancelled", requestId}`. A wrong proof, an unknown address and an account
- * with no waiting reset all get the same 401 FACTOR_REFUSED; a miss counts under
- * signInResetCodeNetwork only, keyed by the /48 prefix.
+ * with no waiting reset all get the same 401 FACTOR_REFUSED; a code key is a 128-bit secret,
+ * so the proof draws no rate lane at all.
  */
 export async function POST(request: Request): Promise<NextResponse> {
   return factorRoute(request, "sign_in_reset.cancel_code_key", { sameOrigin: true }, async (requestId) => {

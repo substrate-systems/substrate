@@ -116,8 +116,6 @@ export const resetCancelCopy = {
 export const resetCardCopy = {
   waiting: (due: string) =>
     `A sign-in reset waits. After ${due} it can finish and clear your passkeys, authenticator app and codes.`,
-  cancel: "Cancel the reset",
-  cancelling: "Cancelling…",
   check: "Check a factor",
   refused: "That didn’t finish. Try again.",
   cancelled: (requested: string, ended: string, reason: string, blockedUntil: string) =>
@@ -126,15 +124,13 @@ export const resetCardCopy = {
         ? "when you signed in"
         : reason === "factor_check"
           ? "when a factor checked"
-          : reason === "home"
-            ? "when you cancelled it here"
-            : reason === "app_code"
-              ? "with the app on the cancel page"
-              : reason === "code_key"
-                ? "with a recovery code on the cancel page"
-                : reason === "recovery"
-                  ? "during your recovery"
-                  : "by something you hold"
+          : reason === "app_code"
+            ? "with the app on the cancel page"
+            : reason === "code_key"
+              ? "with a recovery code on the cancel page"
+              : reason === "recovery"
+                ? "during your recovery"
+                : "by something you hold"
     }. Whoever asked for it can read this account’s email — change the account email. A new reset cannot start before ${blockedUntil} — sooner only when the account email changes or you allow it below; securing the mailbox alone does not lift it.`,
   allow: "Allow a reset again",
   allowing: "Allowing…",

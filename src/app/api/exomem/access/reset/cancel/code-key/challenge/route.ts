@@ -14,8 +14,8 @@ export const dynamic = "force-dynamic";
  * page's code-key proof, bound to the typed email's waiting reset when one waits. Body
  * `{email}`. Answers `{success, tenantId, challenge, codeKeys: [{id, version}], requestId}`;
  * every address gets the same fixed version set — the account's own keys and their versions
- * never leave the server. The ask is bounded per /48 prefix on its own challenge lane — asking
- * for a challenge spends nothing of the code-key cancel's tries.
+ * never leave the server. The ask is bounded per /48 prefix plus the typed address on its own
+ * challenge lane — asking for a challenge spends nothing of the code-key cancel's tries.
  */
 export async function POST(request: Request): Promise<NextResponse> {
   return factorRoute(request, "sign_in_reset.cancel_code_key_challenge", { sameOrigin: true }, async (requestId) => {
@@ -25,7 +25,9 @@ export async function POST(request: Request): Promise<NextResponse> {
     try {
       const body = await readFactorBody(request, ["email"]);
       const address = clientAddressKey(request) ?? "unavailable";
-      if (!(await takeExomemRateLimit(EXOMEM_RATE_LIMITS.signInResetCodeChallenge, clientNetworkPrefixKey(address) ?? clientNetworkKey(address)))) {
+      const network = clientNetworkPrefixKey(address) ?? clientNetworkKey(address);
+      const email = stringField(body, "email")!;
+      if (!(await takeExomemRateLimit(EXOMEM_RATE_LIMITS.signInResetCodeChallenge, `${network} ${email.trim().toLowerCase()}`))) {
         throw exomemErrors.rateLimited();
       }
       const { tenantId, challenge, codeKeys } = await resetCancelCodeChallenge(stringField(body, "email")!);
