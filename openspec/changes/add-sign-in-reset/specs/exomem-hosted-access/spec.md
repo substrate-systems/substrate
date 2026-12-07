@@ -2,12 +2,12 @@
 
 ### Requirement: A reset starts only after the emailed code, without the tenant lock
 
-The system SHALL let a person start a reset only after a correct emailed code in the same flow, on the second step or the recovery view, for an account with a factor. It SHALL refuse unless the keys side's records are wired and report the tenant lock off, read inside the same transaction. `wired` SHALL mean the keys side's records are real.
+The system SHALL let a person start a reset only after a correct emailed code in the same flow, on the second step or the recovery view, for an account with a factor. It SHALL refuse unless the keys side's records are wired and report the tenant lock off, read inside the same transaction. `wired` SHALL mean real records whose lock-on write takes the tenant row FOR UPDATE and re-checks its session and passkeys under it.
 
 #### Scenario: An owner who lost everything starts a reset
 
 - **WHEN** a person passes the emailed code for an account with a passkey and chooses to reset from the second step
-- **THEN** a reset waits, and the owner is emailed with a link to the cancel page
+- **THEN** a reset waits, and the owner is emailed naming the cancel page's address as text
 
 #### Scenario: A start without the emailed code
 
@@ -40,7 +40,7 @@ A reset SHALL be due 168 hours after it starts and SHALL expire, unfinished, 168
 
 ### Requirement: An account holds one waiting reset, with a sticky block after an owner's cancel
 
-The system SHALL hold at most one waiting reset per account. An owner-proved cancel — a factor, a code, or Home with a factor in `auth_methods` — SHALL block new starts until the account email changes or a factor-proved owner session lifts the block on Home. A Home cancel without one SHALL be refused. After an expiry a new start SHALL be allowed. Starts SHALL draw the per-account email limits.
+The system SHALL hold at most one waiting reset per account. An owner-proved cancel — a factor, a code, or Home with a factor in `auth_methods` — SHALL block new starts until the account email changes, a factor-proved owner session lifts the block on Home, or 180 days pass after the cancel that set it. A Home cancel without one SHALL be refused. After an expiry a new start SHALL be allowed. Starts SHALL draw the per-account email limits.
 
 #### Scenario: A second start while one waits
 
@@ -61,6 +61,11 @@ The system SHALL hold at most one waiting reset per account. An owner-proved can
 
 - **WHEN** the account's email change is confirmed while a block stands
 - **THEN** the block lifts, because the thief who held the old address can no longer read the request mailbox
+
+#### Scenario: The block lifts after 180 days
+
+- **WHEN** 180 days have passed since the owner-proved cancel that set the block, and a person starts a reset
+- **THEN** the start is allowed — the block capped a repeat thief at about two attempts a year
 
 #### Scenario: A Home cancel needs a factor-proved session
 
@@ -180,7 +185,7 @@ While a reset waits, two consecutive correct codes from a locked authenticator a
 
 ### Requirement: The cancel page changes nothing until the owner acts
 
-The start, reminder and due emails SHALL name the bare `/exomem/reset` page — the address as text the owner types into the browser, never a clickable link, so a lookalike "cancel your reset" email cannot ride on a real one and the mailbox alone cancels nothing. Opening the page SHALL change nothing; the page asks for the account email and a proof, and a POST with a proof SHALL cancel the reset as the proof cancels do. The cancelled email SHALL NOT name the page.
+The start, reminder and due emails SHALL name the bare `/exomem/reset` page — the address as text to type, never a clickable link, so a lookalike "cancel your reset" email cannot ride on a real one. The trustworthy sources of that address SHALL be the assistant notice and Home — a mailbox holder could plant a forged email naming a lookalike. Opening the page SHALL change nothing; a POST with a proof SHALL cancel the reset as the proof cancels do. The cancelled email SHALL NOT name the page.
 
 #### Scenario: A mail scanner looks for a link
 
@@ -320,7 +325,7 @@ When an account holds a passkey or an authenticator app, a correct emailed code 
 
 ### Requirement: Every factor change is announced to the owner
 
-Each added, removed or locked factor, recovery, code-key change, counter refusal, and each start, reminder, due time, cancel, expiry and finish of a reset SHALL email the account address. A factor change, recovery, code-key change and counter refusal SHALL queue its email in the transaction of the change; a reset's emails SHALL be queued within the lifecycle sweep's interval. The email SHALL name the change, its time and the factor's name where one applies, say what to do if the owner did not make it and link Home. Each change SHALL record a content-free event.
+Each added, removed or locked factor, recovery, code-key change, counter refusal, and each start, reminder, due time, cancel, expiry and finish of a reset SHALL email the account address. A factor change, recovery, code-key change and counter refusal SHALL queue its email in the transaction of the change; a reset's emails SHALL be queued within the lifecycle sweep's interval. The email SHALL name the change, its time and the factor's name where one applies, say what to do if the owner did not make it and link Home — except the reset's start, reminder and due emails, which name the cancel page's address as text and carry no link. Each change SHALL record a content-free event.
 
 #### Scenario: An owner adds a passkey
 

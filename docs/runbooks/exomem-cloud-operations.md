@@ -1312,8 +1312,8 @@ before the refusal answers; a finish with the records unwired refuses
 with its own error, not the lock's, and leaves the reset waiting. One
 waiting reset per account; an owner-proved cancel sets the account's
 `sign_in_reset_blocked_at`, which refuses every new start until the
-account email changes or an owner session that proved a factor lifts it
-on Home — there is no time expiry.
+account email changes, an owner session that proved a factor lifts it
+on Home, or 180 days pass (`SIGN_IN_RESET_BLOCK_MS`).
 
 Notices. The owner's email hears of every phase: `sign_in_reset_started`,
 `sign_in_reset_reminder` 24 hours before due, `sign_in_reset_due` when the

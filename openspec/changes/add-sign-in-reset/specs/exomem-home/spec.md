@@ -22,7 +22,7 @@ Home SHALL show an owner a waiting reset with its due time and "Cancel the reset
 #### Scenario: Home shows the block and the lift
 
 - **WHEN** an owner-proved reset was cancelled and the account's block stands
-- **THEN** Home's cancelled-reset card says a new reset cannot start until the account email changes or an owner allows it — and, for a session whose `auth_methods` hold a factor, offers "Allow a reset again", which lifts the block
+- **THEN** Home's cancelled-reset card says a new reset cannot start before the block's end — sooner only when the account email changes or an owner allows it, and securing the mailbox alone does not lift it — and, for a session whose `auth_methods` hold a factor, offers "Allow a reset again", which lifts the block
 
 ## MODIFIED Requirements
 

@@ -52,7 +52,7 @@ CREATE INDEX exomem_sign_in_resets_unnotified_idx
 
 -- The restart block and the Home card probe owner-proved cancels by their end time on every
 -- start, second-step read and Home load.
-CREATE INDEX exomem_sign_in_resets_cooldown_idx
+CREATE INDEX exomem_sign_in_resets_block_idx
   ON exomem_sign_in_resets (tenant_id, ended_at) WHERE state = 'cancelled' AND owner_proved;
 
 -- The tenant key's own index: every reset read and the CASCADE delete find rows by tenant.
