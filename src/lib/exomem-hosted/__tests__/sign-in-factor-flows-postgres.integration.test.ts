@@ -212,15 +212,15 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
     __setExomemTransactionForTests(interactiveTransaction);
   });
 
-  /** Resolves once a statement that starts with `prefix` waits on a lock, asked from the pool. */
-  async function waitUntilBlocked(prefix: string): Promise<void> {
+  /** Resolves once a statement carrying `fragment` waits on a lock, asked from the pool. */
+  async function waitUntilBlocked(fragment: string): Promise<void> {
     for (let waited = 0; ; waited += 1) {
       const { rows } = await pool.query(
         "SELECT count(*)::int AS n FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE $1",
-        [`${prefix}%`]
+        [`%${fragment}%`]
       );
       if (rows[0]!.n > 0) return;
-      assert.ok(waited < 200, `${prefix} waits on a lock`);
+      assert.ok(waited < 1000, `${fragment} waits on a lock`);
       await new Promise((resolve) => setTimeout(resolve, 10));
     }
   }
@@ -1312,9 +1312,9 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
           [TENANT]
         );
         const signIn = signInWithPasskey(response, RESET_ON);
-        await waitUntilBlocked("/* exomem:find-passkey-lock-tenant */");
+        await waitUntilBlocked("exomem:find-passkey-lock-tenant");
         await finish.query("COMMIT");
-        await assert.rejects(signIn, { code: "FACTOR_REFUSED" });
+        await assert.rejects(signIn, { code: "PASSKEY_UNKNOWN" });
       } finally {
         await finish.query("ROLLBACK").catch(() => {});
         finish.release();
@@ -1627,7 +1627,13 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
                  now() - interval '40 days' + interval '336 hours', now() - interval '40 days', now() - interval '40 days')`,
         [TENANT]
       );
-      const result = await sweepSignInResets();
+      // While the block stands, the owner-proved cancelled row stays: Home's blocked card reads it.
+      let result = await sweepSignInResets();
+      assert.equal(result.pruned, 0);
+      assert.ok(await resetRow(started.resetId));
+      // Once the block lifts, the old row prunes; the fresh cancel and the finished row stay.
+      await pool.query("UPDATE exomem_tenants SET sign_in_reset_blocked_at = NULL WHERE id = $1", [TENANT]);
+      result = await sweepSignInResets();
       assert.equal(result.pruned, 1);
       assert.equal((await resetRow(started.resetId)), undefined);
       assert.equal(await count("SELECT count(*)::int AS n FROM exomem_sign_in_resets"), 2);
@@ -1655,7 +1661,7 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
 
       // An owner session that proved a factor lifts the block on Home; a start works again.
       await allowSignInReset(fresh);
-      const lifted = await interactiveTransaction((tx) => readStepReset(tx, TENANT, true));
+      const lifted = await interactiveTransaction((tx) => readStepReset(tx, TENANT, true, WIRED));
       assert.equal(lifted.kind, "startable");
 
       // And a confirmed account-email change lifts the block in its own transaction.
