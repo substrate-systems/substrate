@@ -1,6 +1,7 @@
 ## 1. Signed-in download
 
 - [x] 1.1 Add the download ticket, the gateway ticket branch and the app route. Verify: the gateway ticket tests and the route integration test against PostgreSQL pass, including no session, tenant isolation, revocation, a stopped cell, cross-site refusal and admission, Range playback, a ticket that outlives its family check, and a full media pool that leaves MCP free.
+- [x] 1.2 The download route answers where sign-in serves: a request on any other host answers 307 to the same path and query on the configured public base origin, never the product site's own, because the session cookie is host-only there. The route and the OAuth authorize route take that origin from one shared helper. Verify: the route's unit tests pass, including a move to the base origin while the product site serves on its own host, a signed-in request that ends on the base origin and a signed-out navigation that lands on sign-in there; the authorize route's tests keep their existing move.
 
 ## 2. Storage figures
 

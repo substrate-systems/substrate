@@ -8,6 +8,8 @@ import { readOAuthForm } from "@/lib/exomem-hosted/oauth-http";
 import { digestSecret } from "@/lib/exomem-hosted/security";
 import { storedScope } from "@/lib/exomem/oauth-scopes";
 import { __setExomemSqlForTests } from "@/lib/exomem-hosted/db";
+// Loaded before the module mock below, so the move rule here is the real one.
+import * as realPublicOrigin from "@/lib/exomem-hosted/public-origin";
 
 const BASE_URL = "https://hosted.example.test";
 const RESOURCE = "https://cloud.example.test/mcp/v1";
@@ -373,6 +375,10 @@ before(() => {
     namedExports: {
       exomemPublicBaseUrlFromEnv: () => BASE_URL,
       exomemPublicPageUrl: (path: string) => new URL(path, BASE_URL),
+      signInAppOrigin: () => BASE_URL,
+      // The real move rule, pinned to this file's base, so these tests exercise it.
+      signInHostMoveTarget: (request: Request, url: URL) =>
+        realPublicOrigin.signInHostMoveTarget(request, url, { EXOMEM_PUBLIC_BASE_URL: BASE_URL }),
     },
   });
   mock.module("@/lib/exomem-hosted/sessions", {

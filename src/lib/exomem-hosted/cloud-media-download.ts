@@ -15,8 +15,9 @@ import { openHomeLoginForTicket, servingCell } from "./cloud-home-mcp";
 import { ExomemHostedError, exomemErrors } from "./errors";
 import { PRIVATE_NO_STORE_HEADERS } from "./http";
 import { safeErrorResponse } from "./next-error-response";
+import { exomemPageUrl, signInAppOrigin, signInHostMoveTarget } from "./public-origin";
 import { EXOMEM_RATE_LIMITS, takeExomemRateLimit } from "./rate-limit";
-import { resolveExomemSession } from "./sessions";
+import { resolveExomemSession, type ExomemSessionContext } from "./sessions";
 
 // Longer than any vault path the cell accepts, short enough for a URL every proxy carries.
 const MAX_PATH_CHARS = 4096;
@@ -81,12 +82,49 @@ export async function handleCloudMediaDownloadRequest(
   dependencies: CloudMediaDownloadDependencies = {}
 ): Promise<Response> {
   try {
+    const env = dependencies.env ?? process.env;
+    // The session cookie is host-only where sign-in serves, so that host — never the
+    // product site's own while the two differ — takes every move and the sign-in below.
+    const signInOrigin = signInAppOrigin(env);
+    const url = new URL(request.url);
+    // The session cookie is host-only and a link in a chat history outlives a host move.
+    const move = signInHostMoveTarget(request, url, env);
+    if (move) {
+      return new Response(null, {
+        status: 307,
+        headers: {
+          ...PRIVATE_NO_STORE_HEADERS,
+          location: move.toString(),
+        },
+      });
+    }
+
     assertOwnBrowserRequest(request);
-    const session = await resolveExomemSession(request);
+    let session: ExomemSessionContext;
+    try {
+      session = await resolveExomemSession(request);
+    } catch (error) {
+      // A clicked link is a top-level navigation, so a signed-out person lands on
+      // sign-in instead of a JSON error; every other request keeps the bare 401.
+      if (
+        !(error instanceof ExomemHostedError) ||
+        error.code !== "EXOMEM_SESSION_INVALID" ||
+        request.headers.get("sec-fetch-mode") !== "navigate"
+      ) {
+        throw error;
+      }
+      return new Response(null, {
+        status: 302,
+        headers: {
+          ...PRIVATE_NO_STORE_HEADERS,
+          location: exomemPageUrl(signInOrigin, "/exomem/sign-in", env).toString(),
+        },
+      });
+    }
     // A reviewer's session is a provider's short window onto a sample account: no stored files leave through it.
     if (session.reviewerCredentialId) throw exomemErrors.entitlementDenied();
 
-    const paths = new URL(request.url).searchParams.getAll("path");
+    const paths = url.searchParams.getAll("path");
     if (paths.length !== 1 || paths[0] === "" || paths[0].length > MAX_PATH_CHARS) {
       throw exomemErrors.invalidRequest();
     }
