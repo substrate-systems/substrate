@@ -60,6 +60,8 @@ export function parseExomemPublicBaseUrl(
   return url.origin;
 }
 
+/** The public base origin. On the web app it is where sign-in serves; on the gateway the same
+ * setting is only the base for its web-service calls, so do not read it there as the sign-in host. */
 export function exomemPublicBaseUrlFromEnv(): string {
   return signInAppOrigin();
 }
