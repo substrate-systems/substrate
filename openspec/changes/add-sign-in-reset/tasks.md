@@ -14,7 +14,7 @@
 - [x] 2.5 `EXOMEM_SIGN_IN_RESET` (off): refuses start and finish, never cancel
 - [x] 2.6 The lifecycle sweep, in bounded statements with unique dedupe keys: reminder 24 h before due, due notice, expiry, and the email and event for every ended reset whose `notified_at` is unset
 - [x] 2.7 The six emails; the owner-proved cancel's notice says to change the account email; content-free events
-- [ ] 2.8 Announce the passkey revoke cause `reset` to the keys side (as `add-sign-in-passkeys` task 10.2 did), and ask the keys side to confirm that its lock-on write takes the tenant row `FOR UPDATE` — the finish's lock read is atomic against a lock turning on only under that precondition (design decision 1)
+- [ ] 2.8 Announce the passkey revoke cause `reset` to the keys side (as `add-sign-in-passkeys` task 10.2 did), and ask the keys side for both halves of the `wired` contract: records that are real, and a lock-on write that takes the tenant row `FOR UPDATE` and re-checks its session and passkeys under it — the finish's lock read is atomic against a lock turning on only under that precondition (design decision 1)
 
 ## 3. Gateway and cell
 
@@ -39,5 +39,5 @@
 
 - [x] 6.1 Runbook: the reset, its setting and preconditions, its notices, how to read a waiting reset, and why the operator cannot finish or cancel one for the owner
 - [ ] 6.2 User note
-- [ ] 6.3 The owner turns the setting on only after all six of decision 8's preconditions hold: the keys side's records are wired, the keys side confirms its lock-on write serialises on the tenant row `FOR UPDATE`, the `reset` passkey-revoke cause is announced to the keys side, every running cell reports a version that accepts the `account` kind, task 5.2 has passed, and the owner has read design Risks
+- [ ] 6.3 The owner turns the setting on only after all six of decision 8's preconditions hold — the same list as decision 8: the keys side's records are wired (real records, not the placeholder), the keys side confirms its lock-on write takes the tenant row `FOR UPDATE` and re-checks its session and passkeys under it, the `reset` passkey-revoke cause is announced to the keys side, every running cell reports a version that accepts the `account` kind, task 5.2 has passed, and the owner has read design Risks
 - [ ] 6.4 Archive after `add-sign-in-passkeys`

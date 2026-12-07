@@ -1305,8 +1305,8 @@ change `add-sign-in-reset` holds the design.
 Preconditions, all enforced in `sign-in-reset.ts`: the account must hold a
 factor, `records.wired` must be true and the keys side's lock off —
 `wired` is a contract, meaning the records are real AND the keys side's
-lock-on write takes the tenant row `FOR UPDATE`, which is what makes the
-finish's lock read atomic; the lock's own recovery outranks a reset, and
+lock-on write takes the tenant row `FOR UPDATE` and re-checks its session
+and passkeys under it, which is what makes the finish's lock read atomic; the lock's own recovery outranks a reset, and
 a finish under it cancels the reset with reason `lock`, which commits
 before the refusal answers; a finish with the records unwired refuses
 with its own error, not the lock's, and leaves the reset waiting. One
@@ -1346,12 +1346,16 @@ factor; one that proved only the emailed code is refused.
 when known.
 
 The cancel page (`/exomem/reset`) takes the account's typed email with two
-consecutive authenticator-app codes or a recovery-code signature — bounded
-per network only (IPv6 per /48 prefix, IPv4 per address), so its tries never touch the account's budgets or
-the app lock, and a mailbox holder on the owner's own network shares that
-network's tries. The operator cannot finish or cancel a reset for the
-owner. The finish path runs only on a pending sign-in and a fresh emailed
-code — there is no operator route, and the table's CHECKs and triggers
+consecutive authenticator-app codes or a recovery-code signature. The
+app-code tries are bounded per network plus the typed address (IPv6 per
+/48 prefix, IPv4 per address); the code-key proof verifies first and draws
+its per-network bound only on a miss, so a right signature is never
+refused on a spent bucket. Neither touches the account's budgets or the
+app lock; a mailbox holder on the owner's own network can spend that
+network's app-code tries for the owner's address, and the owner then uses
+a code key, another network or a passkey sign-in on Home. The operator cannot finish or cancel a reset for the
+owner. The finish path runs only on an emailed-code pending sign-in and a
+fresh emailed code — an invitation's pending proves no emailed code — there is no operator route, and the table's CHECKs and triggers
 keep a reset's own state machine honest. If an owner asks, the answers are
 the cancel page with the account email and two app codes or a recovery
 code, "Cancel the reset" on Home, or waiting for the window to expire.

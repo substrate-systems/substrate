@@ -2,7 +2,7 @@
 
 ### Requirement: A reset starts only after the emailed code, without the tenant lock
 
-The system SHALL let a person start a reset only after a correct emailed code in the same flow, on the second step or the recovery view, for an account with a factor. It SHALL refuse unless the keys side's records are wired and report the tenant lock off, read inside the same transaction. `wired` SHALL mean real records whose lock-on write takes the tenant row FOR UPDATE and re-checks its session and passkeys under it.
+The system SHALL let a person start a reset only after a correct emailed code in the same flow, on the second step or the recovery view, for an account with a factor. It SHALL refuse unless the keys side's records are wired and report the tenant lock off, read inside the same transaction.
 
 #### Scenario: An owner who lost everything starts a reset
 
@@ -24,6 +24,11 @@ The system SHALL let a person start a reset only after a correct emailed code in
 - **WHEN** the setting is on but sign-in still uses the placeholder keys-side records
 - **THEN** the system refuses every start and every finish
 
+#### Scenario: An invitation's pending sign-in
+
+- **WHEN** a pending sign-in opened by an invitation — which passed no emailed code — asks to start or finish a reset
+- **THEN** the system refuses it, because only an emailed-code pending sign-in proves the mailbox
+
 ### Requirement: A reset waits seven days, then can be finished for seven days
 
 A reset SHALL be due 168 hours after it starts and SHALL expire, unfinished, 168 hours after it is due. An expiry SHALL count as a cancellation. Until it finishes, the account's factors, codes, sessions and assistant apps SHALL keep working.
@@ -37,6 +42,11 @@ A reset SHALL be due 168 hours after it starts and SHALL expire, unfinished, 168
 
 - **WHEN** a due reset is not finished within 168 hours
 - **THEN** it expires, and the owner is told
+
+#### Scenario: A finish after the window closed
+
+- **WHEN** a person asks to finish a reset whose 168-hour finish window has closed
+- **THEN** the system refuses it and the reset expires
 
 ### Requirement: An account holds one waiting reset, with a sticky block after an owner's cancel
 
@@ -76,6 +86,11 @@ The system SHALL hold at most one waiting reset per account. An owner-proved can
 
 - **WHEN** the owner cancels on Home from a session whose `auth_methods` hold a factor
 - **THEN** the reason is `home`, owner-proved — and the block stands until it is lifted
+
+#### Scenario: A lock cancel sets no block
+
+- **WHEN** a waiting reset is cancelled with the reason `lock` because the tenant lock came on
+- **THEN** no block is set — the cancel proved no owner — and a new start is refused only by the lock
 
 ### Requirement: Anything the owner holds cancels a waiting reset
 
@@ -120,19 +135,24 @@ When a reset is cancelled, expires or finishes, the system SHALL email the owner
 - **WHEN** a passkey sign-in cancels a waiting reset
 - **THEN** within the sweep interval the owner is emailed once and one event is recorded
 
-### Requirement: A mailbox holder cannot take the owner's means to cancel
+### Requirement: A mailbox holder spends only their own tries, never the account's
 
-The cancel page SHALL accept a cancel-only proof — two consecutive app codes checked in one request, or a code-key signature — against the account's typed email, and SHALL cancel while granting nothing else. A wrong proof, an unknown address and a resetless account SHALL get the same answer in the same time, on same-origin routes. A try SHALL be bounded per network only — IPv6 per /48 prefix, IPv4 per address — never the code-miss budget or the app lock; a right pair uses up both steps.
+The cancel page SHALL cancel on a cancel-only proof — two consecutive app codes in one request, or a code-key signature — with the typed email, granting nothing else; a wrong proof, an unknown address and a resetless account SHALL get the same answer in the same time. A miss SHALL draw only the page's own bounds — the app per network plus the typed address, a code key per network — never the account's budgets or the app lock — and SHALL NOT refuse a right proof on a spent bucket.
 
 #### Scenario: A mailbox holder spends tries on the cancel page
 
-- **WHEN** someone spends every try from one network with wrong codes
-- **THEN** the owner, from another network, can still cancel with the recovery code — while a mailbox holder on the owner's own network can spend that network's tries
+- **WHEN** someone spends every app-code try for an address from one network with wrong codes
+- **THEN** the owner, from another network, can still cancel — while a mailbox holder on the owner's own network can spend that network's app-code tries for the owner's address, so the owner then uses a recovery code, another network or a passkey sign-in
 
 #### Scenario: The account's budget is spent
 
 - **WHEN** the account's daily code-miss budget is spent and the owner, on a new browser, types the recovery code on the cancel page
 - **THEN** the reset is cancelled with the reason `code_key`
+
+#### Scenario: A correct proof after the network's misses are spent
+
+- **WHEN** a network's code-key bound is spent on misses and a correct signature arrives from that network
+- **THEN** the reset is cancelled — the bound draws only on a miss and never refuses a right proof
 
 #### Scenario: A guesser of app codes gains nothing real
 
@@ -162,7 +182,7 @@ The cancel page SHALL accept a cancel-only proof — two consecutive app codes c
 #### Scenario: An active code key above version 64
 
 - **WHEN** the owner's active code key numbers above the fixed window of versions 1–64
-- **THEN** the code-key proof cannot name it, and the owner cancels with the app, a passkey sign-in or Home
+- **THEN** the code-key proof cannot name it, and the owner cancels with the app, a passkey sign-in or Home — and one holding only such a key who also lost the mailbox has no cancel path
 
 ### Requirement: A locked app's correct code still cancels a waiting reset
 
@@ -185,7 +205,7 @@ While a reset waits, two consecutive correct codes from a locked authenticator a
 
 ### Requirement: The cancel page changes nothing until the owner acts
 
-The start, reminder and due emails SHALL name the bare `/exomem/reset` page — the address as text to type, never a clickable link, so a lookalike "cancel your reset" email cannot ride on a real one. The trustworthy sources of that address SHALL be the assistant notice and Home — a mailbox holder could plant a forged email naming a lookalike. Opening the page SHALL change nothing; a POST with a proof SHALL cancel the reset as the proof cancels do. The cancelled email SHALL NOT name the page.
+The start, reminder and due emails SHALL name the bare `/exomem/reset` page — the address as text to type, never a clickable link, so a lookalike "cancel your reset" email cannot ride on a real one. Opening the page SHALL change nothing; a POST with a proof SHALL cancel the reset as the proof cancels do. The cancelled email SHALL NOT name the page.
 
 #### Scenario: A mail scanner looks for a link
 
@@ -344,7 +364,7 @@ Each added, removed or locked factor, recovery, code-key change, counter refusal
 
 ### Requirement: Authenticator-app tries are bounded
 
-The system SHALL count each authenticator-app try before comparing it. At the second step a miss SHALL take the code-miss budgets and one of the step's tries. Under an owner session a miss SHALL take only that session's budget of 10. After 100 consecutive misses the system SHALL lock the app, keep counting it as a factor and email the owner. An accepted code SHALL reset the count. The operator's unlock SHALL NOT unlock the app or skip the second step. On the sign-in-reset cancel page a try SHALL count under the per-network-address bound only: it SHALL NOT draw the code-miss budgets and SHALL NOT move the app's miss counter — a correct pair resets that counter as an accepted code does; a correct code SHALL still use up its time step under the replay rule.
+The system SHALL count each authenticator-app try before comparing it. At the second step a miss SHALL take the code-miss budgets and one of the step's tries. Under an owner session a miss SHALL take only that session's budget of 10. After 100 consecutive misses the system SHALL lock the app, keep counting it as a factor and email the owner. An accepted code SHALL reset the count. The operator's unlock SHALL NOT unlock the app or skip the second step. On the sign-in-reset cancel page a try SHALL count under the per-network-plus-typed-address bound only: it SHALL NOT draw the code-miss budgets, a miss SHALL NOT move the app's miss counter, and a correct pair SHALL reset it — and SHALL still use up its time steps under the replay rule.
 
 #### Scenario: A stranger cannot lock out a known browser at the second step
 
@@ -376,5 +396,5 @@ The system SHALL count each authenticator-app try before comparing it. At the se
 #### Scenario: Cancel-page tries stay off the app counter
 
 - **WHEN** someone misses the app's code on the sign-in-reset cancel page until the per-address bound refuses
-- **THEN** the app's consecutive-miss count, the account's budgets and the app lock are untouched
-- **AND** a correct code there still cancels a waiting reset
+- **THEN** a miss does not move the app's consecutive-miss count, the account's budgets or the app lock
+- **AND** a correct pair there still cancels a waiting reset and resets the app's miss counter

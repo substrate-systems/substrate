@@ -56,7 +56,7 @@ The header value SHALL be base64url-encoded UTF-8 JSON of at most 1,024 bytes. I
 #### Scenario: The account notice
 
 - **WHEN** the gateway composes a notice for a waiting reset
-- **THEN** its kind is `account`, and its `say` leads with the cancel instruction — cancel at the public cancel-page address with two consecutive codes of the authenticator app or a recovery code, or sign in on Home with a passkey — before the dates a clip could lose, and once due says it can be finished at any moment
+- **THEN** its kind is `account`, and its `say` leads with the cancel instruction — cancel at the public cancel-page address with two consecutive codes of the authenticator app or a recovery code, or sign in on Home with a passkey that signs in on its own — before the dates a clip could lose, and once due says it can be finished at any moment
 
 ### Requirement: The operator declares every service notice
 

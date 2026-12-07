@@ -2,7 +2,7 @@
 
 ### Requirement: Home shows a waiting or cancelled reset
 
-Home SHALL show an owner a waiting reset with its due time and "Cancel the reset", and an owner-proved cancelled reset with the time it was requested, the time and the way it was cancelled — a sign-in, a factor check, Home, the cancel page or a recovery — and the advice that whoever asked for it can read the account email, so the owner changes it.
+Home SHALL show an owner a waiting reset with its due time, and an owner-proved cancelled reset with when it was requested and when and how it ended, plus the advice that whoever asked can read the account email, so the owner changes it. The waiting card SHALL offer "Cancel the reset" only when the session's `auth_methods` hold a factor — else a factor check, which cancels by trigger — and SHALL show a refusal.
 
 #### Scenario: The owner signs in during a waiting reset
 
@@ -18,6 +18,11 @@ Home SHALL show an owner a waiting reset with its due time and "Cancel the reset
 
 - **WHEN** an owner session sees a waiting reset and chooses "Cancel the reset"
 - **THEN** with a factor in the session's `auth_methods` the reset is cancelled with the reason `home`, owner-proved, new starts blocked — and Home stops showing it as waiting; a session that proved only the emailed code is refused, because the mailbox alone cancels nothing
+
+#### Scenario: A mailbox-only session gets a factor check instead
+
+- **WHEN** a session that proved only the emailed code sees a waiting reset on Home
+- **THEN** the card offers a factor check, not "Cancel the reset" — and passing the check cancels the reset by trigger
 
 #### Scenario: Home shows the block and the lift
 
