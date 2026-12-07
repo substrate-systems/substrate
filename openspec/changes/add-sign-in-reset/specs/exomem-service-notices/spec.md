@@ -60,7 +60,7 @@ The header value SHALL be base64url-encoded UTF-8 JSON of at most 1,024 bytes. I
 
 ### Requirement: The operator declares every service notice
 
-The system SHALL record an operator-declared service notice only when the operator creates one through the authenticated admin route. An operator-declared notice SHALL be `maintenance` or `incident`, carry an operator summary of at most 280 characters, and cover either the whole fleet or a named set of existing cells. No alert, health proof or release step SHALL create an operator notice. The `account` kind is declared by this change's other requirements, not this one.
+The system SHALL record an operator-declared service notice only when the operator creates one through the authenticated admin route. An operator-declared notice SHALL be `maintenance` or `incident`, carry an operator summary of at most 280 characters, and cover either the whole fleet or a named set of existing cells. No alert, health proof or release step SHALL create an operator notice. The `account` kind is declared by "The gateway tells a covered cell about a current notice", not this one.
 
 #### Scenario: Operator schedules fleet-wide maintenance
 

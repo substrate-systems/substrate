@@ -7,10 +7,9 @@
 -- `state` is the closed protocol set the lifecycle knows; `cancel_reason` the closed set of ways
 -- a reset ends without finishing. A waiting reset has no `ended_at`; every ended state carries
 -- one. `cancel_reason` belongs to `cancelled` alone. `owner_proved` is generated from the reason:
--- the reasons that prove the owner (a factor, a code, or a Home cancel from a session that
--- proved a factor) set the restart block; `lock` does not. The same proof set appears as session
--- `auth_methods` in the sign-in trigger below and in `cancelResetFromHome` in sign-in-reset.ts —
--- the three places name each other.
+-- the reasons that prove the owner (a factor or a code — a Home cancel is the `factor_check`
+-- trigger) set the restart block; `lock` does not. The same proof set appears as session
+-- `auth_methods` in the sign-in trigger's WHEN array below — the two copies name each other.
 CREATE TABLE exomem_sign_in_resets (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   tenant_id uuid NOT NULL REFERENCES exomem_tenants(id) ON DELETE CASCADE,

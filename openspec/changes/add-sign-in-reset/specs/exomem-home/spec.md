@@ -2,7 +2,7 @@
 
 ### Requirement: Home shows a waiting or cancelled reset
 
-Home SHALL show an owner a waiting reset with its due time, and an owner-proved cancelled reset with when it was requested and when and how it ended, plus the advice that whoever asked can read the account email, so the owner changes it. The waiting card SHALL offer "Cancel the reset" only when the session's `auth_methods` hold a factor — else a factor check, which cancels by trigger — and SHALL show a refusal.
+Home SHALL show an owner a waiting reset with its due time, and an owner-proved cancelled reset with when it was requested and how it ended, plus the advice that whoever asked can read the account email, so the owner changes it. The waiting card SHALL offer a factor check, which cancels by trigger — the mailbox alone cancels nothing — and the cancelled card SHALL offer "Allow a reset again", lifting the block on a fresh check; a refusal SHALL be shown.
 
 #### Scenario: The owner signs in during a waiting reset
 
@@ -16,18 +16,13 @@ Home SHALL show an owner a waiting reset with its due time, and an owner-proved 
 
 #### Scenario: The owner cancels from Home
 
-- **WHEN** an owner session sees a waiting reset and chooses "Cancel the reset"
-- **THEN** with a factor in the session's `auth_methods` the reset is cancelled with the reason `home`, owner-proved, new starts blocked — and Home stops showing it as waiting; a session that proved only the emailed code is refused, because the mailbox alone cancels nothing
-
-#### Scenario: A mailbox-only session gets a factor check instead
-
-- **WHEN** a session that proved only the emailed code sees a waiting reset on Home
-- **THEN** the card offers a factor check, not "Cancel the reset" — and passing the check cancels the reset by trigger
+- **WHEN** an owner session sees a waiting reset and passes the offered factor check
+- **THEN** the reset is cancelled with the reason `factor_check`, owner-proved, new starts blocked — and Home stops showing it as waiting; a session that proved only the emailed code has no factor to check with, because the mailbox alone cancels nothing
 
 #### Scenario: Home shows the block and the lift
 
 - **WHEN** an owner-proved reset was cancelled and the account's block stands
-- **THEN** Home's cancelled-reset card says a new reset cannot start before the block's end — sooner only when the account email changes or an owner allows it, and securing the mailbox alone does not lift it — and, for a session whose `auth_methods` hold a factor, offers "Allow a reset again", which lifts the block
+- **THEN** Home's cancelled-reset card says a new reset cannot start before the block's end — sooner only when the account email changes or an owner allows it, and securing the mailbox alone does not lift it — and offers "Allow a reset again", which lifts the block after a fresh factor check
 
 ## MODIFIED Requirements
 

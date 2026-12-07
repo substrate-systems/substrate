@@ -1312,18 +1312,19 @@ before the refusal answers; a finish with the records unwired refuses
 with its own error, not the lock's, and leaves the reset waiting. One
 waiting reset per account; an owner-proved cancel sets the account's
 `sign_in_reset_blocked_at`, which refuses every new start until the
-account email changes, an owner session that proved a factor lifts it
-on Home, or 180 days pass (`SIGN_IN_RESET_BLOCK_MS`).
+account email changes, an owner lifts it on Home after a fresh factor
+check, or 180 days pass (`SIGN_IN_RESET_BLOCK_MS`).
 
 Notices. The owner's email hears of every phase: `sign_in_reset_started`,
 `sign_in_reset_reminder` 24 hours before due, `sign_in_reset_due` when the
 wait ends, and one ended notice — `sign_in_reset_cancelled`,
 `sign_in_reset_expired` or `sign_in_reset_finished` — sent by the minute
 sweep, which also marks `notified_at` so a repeated sweep sends nothing
-twice. The started, reminder and due emails name the bare `/exomem/reset`
-page as text for the owner to type — never a clickable link, so a
-lookalike "cancel your reset" email cannot imitate them and the mailbox
-alone cancels nothing; the cancelled email names no page. A connected cell hears a
+twice. The started, reminder and due emails carry no link to the
+`/exomem/reset` page and show its address as text for the owner to type —
+the wordmark still links Home and mail clients may auto-link the typed
+address, but a lookalike "cancel your reset" mail has no cancel link to
+imitate; the cancelled email names no page. A connected cell hears a
 `scheduled` account notice before due and an `active` one after it, unless
 an incident is active — an incident goes first and hides it only while it
 is active.
@@ -1337,28 +1338,30 @@ FROM exomem_sign_in_resets WHERE tenant_id = $1;
 ```
 
 `waiting` is the only live state. `cancel_reason` is one of `factor_sign_in`,
-`factor_check`, `recovery`, `app_code`, `code_key`, `home`, `lock`;
+`factor_check`, `recovery`, `app_code`, `code_key`, `lock`;
 `owner_proved` is generated from the reason — every reason but
 `lock` is owner-proved — and gates the block trigger on
-`sign_in_reset_blocked_at`. A Home cancel needs a session that proved a
-factor; one that proved only the emailed code is refused.
+`sign_in_reset_blocked_at`. Home offers no own cancel: a fresh factor
+check there cancels by trigger with reason `factor_check`, and the
+mailbox alone proves no factor.
 `request_device_id` names the sign-in device that asked,
 when known.
 
 The cancel page (`/exomem/reset`) takes the account's typed email with two
 consecutive authenticator-app codes or a recovery-code signature. The
-app-code tries are bounded per network plus the typed address (IPv6 per
-/48 prefix, IPv4 per address); the code-key proof verifies first and draws
-its per-network bound only on a miss, so a right signature is never
-refused on a spent bucket. Neither touches the account's budgets or the
-app lock; a mailbox holder on the owner's own network can spend that
-network's app-code tries for the owner's address, and the owner then uses
-a code key, another network or a passkey sign-in on Home. The operator cannot finish or cancel a reset for the
+app-code tries and the code-key challenge are each bounded per network
+plus the typed address (IPv6 per /48 prefix, IPv4 per address); the
+code-key proof itself draws no lane — a 128-bit secret needs no guessing
+bound, and a right signature is never refused. Neither touches the
+account's budgets or the app lock; a mailbox holder on the owner's own
+network can spend both of that network's cancel-page lanes for the
+owner's address, and the owner then cancels from another network or by a
+passkey sign-in on Home. The operator cannot finish or cancel a reset for the
 owner. The finish path runs only on an emailed-code pending sign-in and a
 fresh emailed code — an invitation's pending proves no emailed code — there is no operator route, and the table's CHECKs and triggers
 keep a reset's own state machine honest. If an owner asks, the answers are
 the cancel page with the account email and two app codes or a recovery
-code, "Cancel the reset" on Home, or waiting for the window to expire.
+code, a factor check on Home, or waiting for the window to expire.
 
 #### Turn the factors on
 
