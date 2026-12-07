@@ -35,7 +35,7 @@ export default async function ExomemHomePage({
   if (session.kind === "recovery") {
     // A recovery session sees only its way back in: a new factor, or sign-out (decision 7).
     return (
-      <main className={`${styles.page} brand-exomem`} data-alive-surface>
+      <main className={`${styles.page} brand-evermatter`} data-alive-surface>
         <RecoveryHome />
       </main>
     );
