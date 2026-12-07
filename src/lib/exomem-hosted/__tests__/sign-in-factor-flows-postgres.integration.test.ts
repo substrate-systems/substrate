@@ -41,7 +41,7 @@ import { RECOVERY_SESSION_COOKIE, SESSION_COOKIE } from "../renamed-cookies";
 import { generateExternalToken, signInCodeForTokenDigest, tokenDigest } from "../security";
 import { resolveFactorActor } from "../sign-in-factor-cookies";
 import type { SignInFactorSettings } from "../sign-in-factor-settings";
-import { finishSignInReset, startSignInReset, sweepSignInResets } from "../sign-in-reset";
+import { cancelResetFromHome, finishSignInReset, startSignInReset, sweepSignInResets } from "../sign-in-reset";
 import { totpSeedKeyRing } from "../sign-in-factor-settings";
 import { SecondStepRequired, type FactorActor } from "../sign-in-factor-state";
 import * as keysSide from "../sign-in-factors";
@@ -1295,6 +1295,37 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
         records: WIRED,
       });
       assert.equal((await resetRow(again.resetId)).state, "waiting");
+    });
+
+    it("refuses start and finish while the setting is off, and never refuses a cancel", async () => {
+      const fresh = await ownerSession(["email_code"]);
+      await addApp(fresh, codeKeyPair("recovery").input);
+      const pending = await openPending();
+
+      await assert.rejects(
+        startSignInReset({ pendingDigest: pending, deviceCookie: null, settings: SETTINGS_ON, records: WIRED }),
+        { code: "NOT_FOUND" }
+      );
+
+      const started = await startSignInReset({
+        pendingDigest: pending,
+        deviceCookie: null,
+        settings: RESET_ON,
+        records: WIRED,
+      });
+      await assert.rejects(
+        finishSignInReset({ pendingDigest: pending, settings: SETTINGS_ON, records: WIRED }),
+        { code: "NOT_FOUND" }
+      );
+
+      // A waiting reset cancels under the setting off too: the cancel paths never read it.
+      await cancelResetFromHome(fresh);
+      const reset = await resetRow(started.resetId);
+      assert.equal(reset.state, "cancelled");
+      assert.equal(reset.cancel_reason, "home");
+      // The cancel's notice goes out with the setting off as well.
+      await sweepSignInResets();
+      assert.deepEqual(await outboxKinds(), ["sign_in_reset_cancelled", "sign_in_reset_started"]);
     });
   });
 });

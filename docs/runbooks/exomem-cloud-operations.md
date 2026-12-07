@@ -1286,11 +1286,55 @@ account holds. While an account waits for a new factor after a recovery, the
 trigger refuses every owner session. Marketplace reviewer accounts are exempt
 and cannot hold a factor.
 
-There is no reset. An owner who loses every passkey, the authenticator app
-and every recovery code loses the account, and no operator action restores
-it. The unlock in "Unlock sign-in codes" clears the budgets that wrong
+The unlock in "Unlock sign-in codes" clears the budgets that wrong
 authenticator-app codes spent at the second step, and nothing more: it removes
 no factor and signs nobody in.
+
+#### The sign-in reset
+
+An owner who loses every factor is not locked out while
+`EXOMEM_SIGN_IN_RESET=on` and the account's keys-side lock is off. From "Lost
+everything?" on the sign-in's second step or the recovery view, they start a
+reset on a pending sign-in: it waits seven days, then they finish it from the
+same flow with a fresh emailed code. The finish revokes every passkey with the
+cause `reset`, removes the app and every code key, ends every earlier session
+and pending sign-in, revokes every assistant grant, and signs the browser in
+on the emailed code — the same landing state as a recovery. The OpenSpec
+change `add-sign-in-reset` holds the design.
+
+Preconditions, all enforced in `sign-in-reset.ts`: the account must hold a
+factor (or wait for one), `records.wired` must be true and the keys side's
+lock off — the lock's own recovery outranks a reset, and a reset started under
+it cancels with reason `lock`. One waiting reset per account; a cancelled one
+blocks a restart for thirty days when an owner proof cancelled it.
+
+Notices. The owner's email hears of every phase: `sign_in_reset_started`,
+`sign_in_reset_reminder` 24 hours before due, `sign_in_reset_due` when the
+wait ends, and one ended notice — `sign_in_reset_cancelled`,
+`sign_in_reset_expired` or `sign_in_reset_finished` — sent by the minute
+sweep, which also marks `notified_at` so a repeated sweep sends nothing
+twice. The started and cancelled emails carry a cancel link whose token the
+fragment holds. A connected cell hears a `scheduled` account notice before
+due and an `active` one after it.
+
+Read a waiting reset:
+
+```sql
+SELECT state, requested_at, due_at, closes_at, cancel_reason, owner_proved,
+       request_device_id, notified_at
+FROM exomem_sign_in_resets WHERE tenant_id = $1;
+```
+
+`waiting` is the only live state. `cancel_reason` is one of `factor_sign_in`,
+`factor_check`, `recovery`, `home`, `email_link`, `lock`; `owner_proved` says
+whether the owner themselves ended it, which gates the restart cool-down.
+`request_device_id` names the sign-in device that asked, when known.
+
+The operator cannot finish or cancel a reset for the owner. The finish path
+runs only on a pending sign-in and a fresh emailed code — there is no
+operator route, and the table's CHECKs and triggers keep a reset's own state
+machine honest. If an owner asks, the answers are the cancel link in their
+email, "Cancel the reset" on Home, or waiting for the window to expire.
 
 #### Turn the factors on
 
