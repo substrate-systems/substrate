@@ -27,7 +27,7 @@ export default function ExomemPrivacyPage() {
   // page is static, so it reads the flag at build, and a flag change takes a deploy.
   const exportOffered = cloudExportsEnabled();
   return (
-    <ExomemPublicPage title="Evermatter Cloud privacy" eyebrow="Revised 2 December 2026">
+    <ExomemPublicPage title="Evermatter Cloud privacy" eyebrow="Revised 7 December 2026">
       <p>
         This policy covers the Evermatter Cloud service and its public product, account, OAuth, and
         support pages. The data controller is Substrate Systems OÜ (Estonian registry code
@@ -53,6 +53,15 @@ export default function ExomemPrivacyPage() {
           security boundary below).
         </li>
         <li>
+          <strong>Saved links and fetched pages:</strong> when you, or an AI client acting for you,
+          ask Cloud to save a link, Cloud fetches that one public page, document or audio file and
+          stores it in your account only. The fetch respects the site&apos;s robots.txt, names
+          itself in its User-Agent, sends no login or cookies, and never gets past a paywall or a
+          bot check. Where a site reserves text and data mining, Cloud keeps only the link. For a
+          YouTube video, Cloud may keep the video&apos;s existing captions, obtained through a
+          transcript provider; it never keeps the video or its audio.
+        </li>
+        <li>
           <strong>Operations and security data:</strong> timestamps, coarse counts and sizes, a
           per-tenant quiet hour derived from those counts to schedule maintenance, client/protocol
           version, opaque request and resource identifiers, rate-limit records, service health, and
@@ -69,6 +78,16 @@ export default function ExomemPrivacyPage() {
           them.
         </li>
       </ul>
+
+      <h2>People named in content you save</h2>
+      <p>
+        Pages and documents that a person saves can contain information about other people. We store
+        that information only in the saving person&apos;s private account; we do not publish it or
+        share it. Our lawful basis is legitimate interest (GDPR Article 6(1)(f)): the account
+        holder&apos;s interest in keeping a private copy of what they read. A person named in saved
+        content can ask for its erasure through the contact address above. This section is the
+        information we provide under GDPR Article 14(5)(b).
+      </p>
 
       <h2>Purposes and legal bases</h2>
       <p>
@@ -143,6 +162,10 @@ export default function ExomemPrivacyPage() {
         last request or after your last start link expires, whichever is later. We keep the address
         and content of each email we send you for 30 days after we send it or stop trying, and then
         we remove them.
+      </p>
+      <p>
+        When we handle a notice of illegal content, we keep the notice record—who reported what, the
+        decision, and its dates—for 3 years, and then delete it.
       </p>
 
       <h2 id="monthly-update-email">Monthly update email</h2>
