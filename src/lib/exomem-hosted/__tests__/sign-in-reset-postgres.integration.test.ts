@@ -357,4 +357,72 @@ describe("sign-in reset against real PostgreSQL", { skip: !DATABASE_URL }, () =>
       signIn.release();
     }
   });
+
+  it("commits exactly one outcome when a finish and a factor check meet without the tenant lock", async () => {
+    // Design decision 3: a factor check on a path that skipped the application's tenant lock
+    // can meet a finish in opposite order. The check holds the session row and its trigger
+    // wants the reset row; the finish holds the reset row and wants the session rows. Postgres
+    // must detect the deadlock and abort one: never a half-done reset.
+    await insertReset(pool, { requestedAgo: "170 hours" });
+    const session = await insertSession(pool, ["email_code"], "now() - interval '200 hours'");
+    const finish = await pool.connect();
+    const check = await pool.connect();
+    try {
+      await finish.query("BEGIN");
+      await finish.query("SELECT 1 FROM exomem_tenants WHERE id = $1 FOR UPDATE", [TENANT]);
+      await finish.query(
+        `UPDATE exomem_sign_in_resets
+         SET state = 'finished', ended_at = now() WHERE tenant_id = $1 AND state = 'waiting'`,
+        [TENANT]
+      );
+      await check.query("BEGIN");
+      // The check's statement finishes, then its AFTER trigger blocks on the reset row.
+      const factorCheck = check
+        .query("UPDATE exomem_sessions SET factor_checked_at = now() WHERE id = $1", [
+          session.rows[0]!.id,
+        ])
+        .then(
+          () => "committed" as const,
+          (error) => error as { code?: string }
+        );
+      await waitUntilBlocked("UPDATE exomem_sessions SET factor_checked_at");
+      // The finish now wants the session row the check holds: deadlock.
+      const endSessions = finish
+        .query(
+          "UPDATE exomem_sessions SET revoked_at = now() WHERE tenant_id = $1 AND revoked_at IS NULL",
+          [TENANT]
+        )
+        .then(
+          () => "committed" as const,
+          (error) => error as { code?: string }
+        );
+      const [checkResult, endResult] = await Promise.all([factorCheck, endSessions]);
+      const loser = [checkResult, endResult].find((result) => result !== "committed");
+      assert.ok(loser && typeof loser === "object" && loser.code === "40P01", "deadlock kills one side");
+      const checkWon = checkResult === "committed";
+      if (checkWon) {
+        await check.query("COMMIT");
+        await finish.query("ROLLBACK");
+        const reset = (await waitingReset()).rows[0]!;
+        assert.equal(reset.state, "cancelled");
+        assert.equal(reset.cancel_reason, "factor_check");
+        const { rows } = await pool.query(
+          "SELECT count(*)::int AS n FROM exomem_sessions WHERE id = $1 AND factor_checked_at IS NOT NULL",
+          [session.rows[0]!.id]
+        );
+        assert.equal(rows[0]!.n, 1);
+      } else {
+        await finish.query("COMMIT");
+        await check.query("ROLLBACK");
+        const reset = (await waitingReset()).rows[0]!;
+        assert.equal(reset.state, "finished");
+        assert.equal(reset.cancel_reason, null);
+      }
+    } finally {
+      await finish.query("ROLLBACK").catch(() => {});
+      finish.release();
+      await check.query("ROLLBACK").catch(() => {});
+      check.release();
+    }
+  });
 });

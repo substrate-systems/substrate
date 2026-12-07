@@ -1,9 +1,9 @@
 ## 1. Data
 
-- [ ] 1.1 Migration `0116_exomem_sign_in_resets.sql`: the resets table (design decision 7) with its one-waiting-per-tenant partial unique index and its `interval '168 hours'` CHECKs; replaced CHECKs for the passkey revoke cause (`reset`) and the six outbox kinds; the account-deletion scrub
-- [ ] 1.2 The three AFTER cancel triggers with decision 3's predicates and `WHEN` clauses: owner-session insert whose methods include `passkey`, `totp` or `code_key` and whose `authenticated_at` is later than `requested_at`; a `factor_checked_at` change to a time later than `requested_at`; a recovery-session insert or `auth_methods` update that adds `code_key`. Each locks only the waiting reset row
-- [ ] 1.3 Grants in `scripts/exomem-cloud-grants.sql`, including the gateway role's read of the resets index columns
-- [ ] 1.4 Postgres integration tests: one waiting reset per account; each trigger cancels on its proof; an emailed-code recovery session, a rotation and a proof made before the start do not cancel; a finish and a passkey sign-in, and a finish and a `factor_checked_at` update without the tenant lock, in two connections each commit exactly one outcome
+- [x] 1.1 Migration `0116_exomem_sign_in_resets.sql`: the resets table (design decision 7) with its one-waiting-per-tenant partial unique index and its `interval '168 hours'` CHECKs; replaced CHECKs for the passkey revoke cause (`reset`) and the six outbox kinds; the account-deletion scrub
+- [x] 1.2 The three AFTER cancel triggers with decision 3's predicates and `WHEN` clauses: owner-session insert whose methods include `passkey`, `totp` or `code_key` and whose `authenticated_at` is later than `requested_at`; a `factor_checked_at` change to a time later than `requested_at`; a recovery-session insert or `auth_methods` update that adds `code_key`. Each locks only the waiting reset row
+- [x] 1.3 Grants in `scripts/exomem-cloud-grants.sql`, including the gateway role's read of the resets index columns
+- [x] 1.4 Postgres integration tests: one waiting reset per account; each trigger cancels on its proof; an emailed-code recovery session, a rotation and a proof made before the start do not cancel; a finish and a passkey sign-in, and a finish and a `factor_checked_at` update without the tenant lock, in two connections each commit exactly one outcome
 
 ## 2. Server
 
