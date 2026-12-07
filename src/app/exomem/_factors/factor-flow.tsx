@@ -11,6 +11,7 @@ import {
   authenticate,
   CeremonyError,
   register,
+  sendAssertion,
   signalUnknownCredential,
   useWebAuthnRuns,
 } from "./ceremony";
@@ -646,9 +647,11 @@ function CheckStep({
     setLine(
       error instanceof CeremonyError
         ? flowCopy.passkeyStopped
-        : code === "FACTOR_REFUSED"
-          ? flowCopy.codeWrong
-          : flowCopy.failed
+        : code === "PASSKEY_UNKNOWN"
+          ? flowCopy.passkeyUnknown
+          : code === "FACTOR_REFUSED"
+            ? flowCopy.codeWrong
+            : flowCopy.failed
     );
   }
 
@@ -657,7 +660,10 @@ function CheckStep({
     setWorking(true);
     setLine(null);
     try {
-      await checkPasskey(await authenticate(await checkOptions()));
+      const options = await checkOptions();
+      const response = await authenticate(options);
+      // A passkey removed in another tab since the options were read: the provider hears of it.
+      await sendAssertion(options, response, () => checkPasskey(response));
       onChecked();
     } catch (error) {
       if (!(error instanceof CeremonyError && error.failure === "aborted")) refused(error);
@@ -768,7 +774,8 @@ function MailboxStep({
       )
         return onSignedOut();
       setSent("failed");
-      setLine(refusalCode(error) === "RATE_LIMITED" ? (error as Error).message : flowCopy.failed);
+      // The server's RATE_LIMITED message is a protocol string, not a line for the page.
+      setLine(refusalCode(error) === "RATE_LIMITED" ? flowCopy.emailLimited : flowCopy.failed);
     } finally {
       sending.current = false;
     }

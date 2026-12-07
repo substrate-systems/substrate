@@ -141,6 +141,7 @@ export const flowCopy = {
   codeWrong: "That code didn’t work. Try the next one.",
   checksSpent: "Too many tries. Sign in again to continue.",
   passkeyStopped: "Your passkey didn’t finish. Try again.",
+  passkeyUnknown: "That passkey no longer signs in to this account. Use another one.",
   // The mailbox proof on an account without a factor (decision 8).
   emailTitle: "Check your email",
   emailSentTo: (email: string) => `To confirm it’s you, we sent a code to ${email}.`,
@@ -149,6 +150,7 @@ export const flowCopy = {
   emailLabel: "Check code",
   emailWrong: "That code didn’t work. Check it, or send a new one.",
   emailResend: "Send a new code",
+  emailLimited: "Too many codes sent. Wait a while, then send a new one.",
   // A new recovery or contact code.
   saveTitle: "Save your recovery code",
   contactTitle: "Contact code for someone you trust",
