@@ -116,18 +116,14 @@ export function useHomeFactors({
   // away, so the focus would fall to <body>: it goes to the section's title instead.
   const closeTask = () => {
     setTask(null);
-    requestAnimationFrame(() => {
-      if (document.activeElement && document.activeElement !== document.body) return;
-      const title = document.getElementById(SECTION_ID)?.querySelector<HTMLElement>("h2");
-      if (!title) return;
-      title.tabIndex = -1;
-      title.focus({ preventScroll: true });
-    });
+    keepFocus(() => document.getElementById(SECTION_ID)?.querySelector("h2") ?? null);
   };
 
   // A refused or unanswered close shows the notice again, so its state stays the server's.
   const close = (which: "recommendation" | "recovery") => {
     setHidden(which);
+    // "Not now" and "Done" remove their own notice: the focus goes to the page's heading.
+    keepFocus(() => document.querySelector("main h1"));
     const call = which === "recommendation" ? dismissRecommendation() : acknowledgeRecovery();
     void call
       .then(() => refresh())
@@ -240,6 +236,17 @@ export function useHomeFactors({
     ) : null;
 
   return { recommendation, section, dialog };
+}
+
+/** After a render that removed the focused control, focuses `target` instead of <body>. */
+function keepFocus(target: () => Element | null) {
+  requestAnimationFrame(() => {
+    if (document.activeElement && document.activeElement !== document.body) return;
+    const element = target();
+    if (!(element instanceof HTMLElement)) return;
+    element.tabIndex = -1;
+    element.focus({ preventScroll: true });
+  });
 }
 
 function passkeyFacts(passkey: PasskeyView): string {
