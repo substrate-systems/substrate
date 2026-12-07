@@ -39,5 +39,5 @@
 
 - [x] 6.1 Runbook: the reset, its setting and preconditions, its notices, how to read a waiting reset, and why the operator cannot finish or cancel one for the owner
 - [ ] 6.2 User note
-- [ ] 6.3 The owner turns the setting on only after all six of decision 8's preconditions hold — the same list as decision 8: the keys side's records are wired (real records, not the placeholder), the keys side confirms its lock-on write takes the tenant row `FOR UPDATE` and re-checks its session and passkeys under it, the `reset` passkey-revoke cause is announced to the keys side, every running cell reports a version that accepts the `account` kind, task 5.2 has passed, and the owner has read design Risks
+- [ ] 6.3 The owner turns the setting on only after all seven of decision 8's preconditions hold — the same list as decision 8: the keys side's records are wired (real records, not the placeholder), the keys side confirms its lock-on write takes the tenant row `FOR UPDATE` and re-checks its session and passkeys under it, the `reset` passkey-revoke cause is announced to the keys side, every running cell reports a version that accepts the `account` kind, task 5.2 has passed, the follow-up change that lets a security key without user verification cancel on the cancel page has shipped, and the owner has read design Risks
 - [ ] 6.4 Archive after `add-sign-in-passkeys`
