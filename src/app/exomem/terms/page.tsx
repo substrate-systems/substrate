@@ -57,9 +57,9 @@ export default function ExomemTermsPage() {
       <p>
         When you, or an AI client acting for you, ask Evermatter Cloud to save a link, Cloud fetches
         that one public page, document or audio file and stores it in your account only. You direct
-        each save and keep what it saves private: Cloud publishes nothing. You are responsible for
-        having the right to keep the content you ask Cloud to save. Do not use saving to collect
-        content from sources you know to be unlawful.
+        each save: Cloud keeps each saved item private to your account and publishes nothing. You
+        are responsible for having the right to keep the content you ask Cloud to save. Do not use
+        saving to collect content from sources you know to be unlawful.
       </p>
 
       <h2>Acceptable use and availability</h2>
@@ -69,14 +69,23 @@ export default function ExomemTermsPage() {
         tenant; bypass quotas, access, or security controls; interfere with the service; or use
         automated traffic that creates unreasonable load. We may apply reasonable storage, request,
         and rate limits. We may suspend access immediately where needed to protect users, data,
-        infrastructure, or third parties, and will give notice where lawful and practicable.
+        infrastructure, or third parties, and will give notice where lawful and practicable. Where
+        we suspend access because of the account&apos;s content, the holder receives a statement of
+        reasons under Article 17 of the Digital Services Act.
       </p>
 
       <h2>Notices and removal</h2>
       <p>
-        We may delete a single item after a substantiated notice that it is illegal, or that it
-        breaches these terms. When we do, the account holder receives a statement of reasons and can
-        reply or object through the contact address below. The{" "}
+        A person reviews each notice and decides; we use no automated tools to detect or remove
+        content. For reports of offences under Articles 3 to 7 of Directive 2011/93/EU, or of a
+        threat to someone&apos;s life or safety, we act at once. We disable access to the item,
+        keep it for the authorities, and report it to the Estonian Police and Border Guard Board.
+      </p>
+      <p>
+        For every other substantiated notice that content is illegal or breaches these terms, we
+        ask the account holder to remove the item within 72 hours. If the holder does not act in
+        that time, we delete the item. The account holder receives a statement of reasons and can
+        reply or object through the contact address below, or go to court. The{" "}
         <Link href={productHref("/exomem/support")}>support page</Link> explains how to report
         content and how we handle a notice.
       </p>
@@ -89,10 +98,10 @@ export default function ExomemTermsPage() {
         communications in Estonian and English.
       </p>
       <p>
-        Under Article 12, users can reach us at the same address. It is not automated only: a person
-        reads and replies to each message. We act on orders we receive from the competent
-        authorities, and we report information that suggests a threat to someone&apos;s life or
-        safety to the competent authorities.
+        Under Article 12, users can reach us at the same address. A person, not only an automated
+        system, reads and answers messages to this address. We act on orders we receive from the
+        competent authorities, and we report information that suggests a threat to someone&apos;s
+        life or safety to the competent authorities.
       </p>
 
       <h2>Subscription, export, and deletion</h2>
@@ -140,7 +149,9 @@ export default function ExomemTermsPage() {
       <p>
         You may terminate by cancelling your subscription or requesting deletion. We may end an
         account for material breach, security risk, legal requirement, or discontinuation of the
-        service. If we discontinue the service we will give reasonable notice, refund any prepaid
+        service. When we end an account because of its content, the account holder receives a
+        statement of reasons under Article 17 of the Digital Services Act. If we discontinue the
+        service we will give reasonable notice, refund any prepaid
         period not yet used, and keep export available through that notice period. Provisions that
         by their nature survive termination—including ownership, retained legal records, warranty,
         and liability terms—continue to apply. Estonian law governs these terms, without depriving

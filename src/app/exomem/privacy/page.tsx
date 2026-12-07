@@ -82,11 +82,14 @@ export default function ExomemPrivacyPage() {
       <h2>People named in content you save</h2>
       <p>
         Pages and documents that a person saves can contain information about other people. We store
-        that information only in the saving person&apos;s private account; we do not publish it or
-        share it. Our lawful basis is legitimate interest (GDPR Article 6(1)(f)): the account
-        holder&apos;s interest in keeping a private copy of what they read. A person named in saved
-        content can ask for its erasure through the contact address above. This section is the
-        information we provide under GDPR Article 14(5)(b).
+        that information only in the saving person&apos;s private account and do not publish it. It
+        reaches only the service providers listed on this page and the clients the account holder
+        connects. We keep it for as long as the account holder keeps the saved item, and we delete
+        it when they delete the item or their account. Our lawful basis is legitimate interest (GDPR
+        Article 6(1)(f)): the account holder&apos;s interest in keeping a private copy of what they
+        read. A person named in saved content can ask for its erasure through the contact address
+        above. They can also object to this processing under GDPR Article 21 through the same
+        address. This section is the information we provide under GDPR Article 14(5)(b).
       </p>
 
       <h2>Purposes and legal bases</h2>
@@ -165,7 +168,9 @@ export default function ExomemPrivacyPage() {
       </p>
       <p>
         When we handle a notice of illegal content, we keep the notice record—who reported what, the
-        decision, and its dates—for 3 years, and then delete it.
+        decision, and its dates—for 3 years, and then delete it. Our bases are our legal obligation
+        under the Digital Services Act (GDPR Article 6(1)(c)) and our legitimate interest in
+        defending claims (Article 6(1)(f)).
       </p>
 
       <h2 id="monthly-update-email">Monthly update email</h2>
