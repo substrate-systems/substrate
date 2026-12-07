@@ -38,10 +38,19 @@ import { acknowledgeRecovery, dismissFactorRecommendation, readSecurityCard } fr
 import { drainExomemEmailOutbox } from "../email-outbox";
 import { completeSecondStepWithApp, completeSecondStepWithPasskey, findPendingSignIn, openInvitationSecondStep } from "../second-step";
 import { RECOVERY_SESSION_COOKIE, SESSION_COOKIE } from "../renamed-cookies";
-import { generateExternalToken, signInCodeForTokenDigest, tokenDigest } from "../security";
+import { generateExternalToken, digestSecret, resetCancelToken, signInCodeForTokenDigest, tokenDigest } from "../security";
 import { resolveFactorActor } from "../sign-in-factor-cookies";
 import type { SignInFactorSettings } from "../sign-in-factor-settings";
-import { cancelResetFromHome, finishSignInReset, startSignInReset, sweepSignInResets } from "../sign-in-reset";
+import {
+  cancelResetByAppCode,
+  cancelResetByCodeKey,
+  cancelResetByToken,
+  cancelResetFromHome,
+  finishSignInReset,
+  resetCancelCodeChallenge,
+  startSignInReset,
+  sweepSignInResets,
+} from "../sign-in-reset";
 import { totpSeedKeyRing } from "../sign-in-factor-settings";
 import { SecondStepRequired, type FactorActor } from "../sign-in-factor-state";
 import * as keysSide from "../sign-in-factors";
@@ -1326,6 +1335,205 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
       // The cancel's notice goes out with the setting off as well.
       await sweepSignInResets();
       assert.deepEqual(await outboxKinds(), ["sign_in_reset_cancelled", "sign_in_reset_started"]);
+    });
+
+    it("commits the lock cancel, then refuses the finish", async () => {
+      const fresh = await ownerSession(["email_code"]);
+      await addApp(fresh, codeKeyPair("recovery").input);
+      const pending = await openPending();
+      const started = await startSignInReset({
+        pendingDigest: pending,
+        deviceCookie: null,
+        settings: RESET_ON,
+        records: WIRED,
+      });
+
+      const LOCKED: KeysSideRecords = { ...WIRED, lockOn: async () => true };
+      await assert.rejects(
+        finishSignInReset({ pendingDigest: pending, settings: RESET_ON, records: LOCKED }),
+        { code: "SIGN_IN_RESET_LOCKED" }
+      );
+      // The cancel committed before the refusal: the row ended with the lock's reason.
+      const reset = await resetRow(started.resetId);
+      assert.equal(reset.state, "cancelled");
+      assert.equal(reset.cancel_reason, "lock");
+      assert.equal(reset.owner_proved, false);
+      assert.ok(reset.ended_at);
+    });
+
+    it("refuses the finish without cancelling when the keys-side records are unwired", async () => {
+      const fresh = await ownerSession(["email_code"]);
+      await addApp(fresh, codeKeyPair("recovery").input);
+      const pending = await openPending();
+      const started = await startSignInReset({
+        pendingDigest: pending,
+        deviceCookie: null,
+        settings: RESET_ON,
+        records: WIRED,
+      });
+
+      await assert.rejects(
+        finishSignInReset({ pendingDigest: pending, settings: RESET_ON, records: NO_KEYS_SIDE_RECORDS }),
+        { code: "SIGN_IN_RESET_LOCKED" }
+      );
+      const reset = await resetRow(started.resetId);
+      assert.equal(reset.state, "waiting");
+      assert.equal(reset.cancel_reason, null);
+      assert.equal(reset.ended_at, null);
+    });
+
+    it("cancels by the emailed token, which the email render re-derives from the reset id", async () => {
+      const fresh = await ownerSession(["email_code"]);
+      await addApp(fresh, codeKeyPair("recovery").input);
+      const pending = await openPending();
+      const started = await startSignInReset({
+        pendingDigest: pending,
+        deviceCookie: null,
+        settings: RESET_ON,
+        records: WIRED,
+      });
+
+      assert.equal(await cancelResetByToken(resetCancelToken(started.resetId)), "cancelled");
+      const reset = await resetRow(started.resetId);
+      assert.equal(reset.state, "cancelled");
+      assert.equal(reset.cancel_reason, "email_link");
+      assert.equal(reset.owner_proved, false);
+      // A second answer says "ended", not "cancelled".
+      assert.equal(await cancelResetByToken(resetCancelToken(started.resetId)), "ended");
+    });
+
+    it("cancels by the typed email and an app code, and never counts a miss toward the app lock", async () => {
+      const fresh = await ownerSession(["email_code"]);
+      const { secretText } = await addApp(fresh, codeKeyPair("recovery").input);
+      const pending = await openPending();
+      const started = await startSignInReset({
+        pendingDigest: pending,
+        deviceCookie: null,
+        settings: RESET_ON,
+        records: WIRED,
+      });
+
+      // A wrong code, an unknown address and a real address get the same refusal. The app's
+      // consecutive-misses counter does not move: this path draws the address's limiter alone.
+      for (const [email, network] of [
+        [EMAIL, "cancel-app-wrong"],
+        ["ghost@example.com", "cancel-app-ghost"],
+      ]) {
+        await assert.rejects(
+          cancelResetByAppCode({ email }, { code: "000000", network }, RING),
+          { code: "FACTOR_REFUSED" }
+        );
+      }
+      const misses = await pool.query<{ consecutive_misses: number }>(
+        "SELECT consecutive_misses FROM exomem_totp_authenticators WHERE tenant_id = $1",
+        [TENANT]
+      );
+      assert.equal(misses.rows[0]!.consecutive_misses, 0);
+
+      // The right code cancels, and it is the owner's proof. The enrolment's own confirm spent
+      // this time step under the replay rule, so the cancel code is the next step's.
+      const outcome = await cancelResetByAppCode(
+        { email: EMAIL },
+        { code: appCode(secretText, 1), network: "cancel-app-right" },
+        RING
+      );
+      assert.equal(outcome, "cancelled");
+      const reset = await resetRow(started.resetId);
+      assert.equal(reset.state, "cancelled");
+      assert.equal(reset.cancel_reason, "app_code");
+      assert.equal(reset.owner_proved, true);
+      // The same refusal for a reset that is already over: nothing else is observable.
+      await assert.rejects(
+        cancelResetByAppCode(
+          { email: EMAIL },
+          { code: appCode(secretText), network: "cancel-app-ended" },
+          RING
+        ),
+        { code: "FACTOR_REFUSED" }
+      );
+    });
+
+    it("cancels by the typed email and a code-key signature, faking the challenge for unknown addresses", async () => {
+      const recovery = codeKeyPair("recovery");
+      const fresh = await ownerSession(["email_code"]);
+      await addApp(fresh, recovery.input);
+      const pending = await openPending();
+      const started = await startSignInReset({
+        pendingDigest: pending,
+        deviceCookie: null,
+        settings: RESET_ON,
+        records: WIRED,
+      });
+
+      // An unknown address gets a same-shape challenge whose key ids are derived fakes.
+      const fake = await resetCancelCodeChallenge({ email: "ghost@example.com" });
+      assert.equal(fake.codeKeys.length, 1);
+      await assert.rejects(
+        cancelResetByCodeKey(
+          { email: "ghost@example.com" },
+          {
+            challenge: fake.challenge,
+            signatures: [{ codeKeyId: fake.codeKeys[0]!.id, signature: randomBytes(64) }],
+            network: "cancel-key-ghost",
+          }
+        ),
+        { code: "FACTOR_REFUSED" }
+      );
+
+      const { challenge, codeKeys, tenantId } = await resetCancelCodeChallenge({ email: EMAIL });
+      assert.equal(tenantId, TENANT);
+      // The client signs the SHA-256 digest of the base64url challenge, as the recovery session does.
+      const digest = digestSecret(Buffer.from(challenge, "base64url"));
+      const outcome = await cancelResetByCodeKey(
+        { email: EMAIL },
+        {
+          challenge,
+          signatures: [{ codeKeyId: codeKeys[0]!.id, signature: recovery.sign(tenantId, digest) }],
+          network: "cancel-key-right",
+        }
+      );
+      assert.equal(outcome, "cancelled");
+      const reset = await resetRow(started.resetId);
+      assert.equal(reset.state, "cancelled");
+      assert.equal(reset.cancel_reason, "recovery");
+      assert.equal(reset.owner_proved, true);
+    });
+
+    it("prunes ended rows older than thirty days once their notice is sent", async () => {
+      const fresh = await ownerSession(["email_code"]);
+      await addApp(fresh, codeKeyPair("recovery").input);
+      const pending = await openPending();
+      const started = await startSignInReset({
+        pendingDigest: pending,
+        deviceCookie: null,
+        settings: RESET_ON,
+        records: WIRED,
+      });
+      await cancelResetFromHome(fresh);
+
+      // Ended forty days ago with its notice sent: the prune lane deletes it.
+      await pool.query(
+        `UPDATE exomem_sign_in_resets
+         SET requested_at = requested_at - interval '40 days',
+             due_at = due_at - interval '40 days',
+             closes_at = closes_at - interval '40 days',
+             ended_at = now() - interval '40 days',
+             notified_at = now() - interval '40 days'
+         WHERE id = $1`,
+        [started.resetId]
+      );
+      // A recently ended row with no notice sent stays.
+      await pool.query(
+        `INSERT INTO exomem_sign_in_resets
+           (tenant_id, state, requested_at, due_at, closes_at, ended_at, cancel_reason, cancel_token_digest)
+         VALUES ($1, 'cancelled', now() - interval '200 hours', now() - interval '32 hours',
+                 now() + interval '136 hours', now(), 'home', $2)`,
+        [TENANT, randomBytes(32)]
+      );
+      const result = await sweepSignInResets();
+      assert.equal(result.pruned, 1);
+      assert.equal((await resetRow(started.resetId)), undefined);
+      assert.equal(await count("SELECT count(*)::int AS n FROM exomem_sign_in_resets"), 1);
     });
   });
 });

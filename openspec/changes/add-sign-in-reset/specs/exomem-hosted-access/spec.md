@@ -102,7 +102,7 @@ When a reset is cancelled, expires or finishes, the system SHALL email the owner
 
 ### Requirement: A mailbox holder cannot take the owner's means to cancel
 
-The cancel page SHALL accept a cancel-only proof — an authenticator-app code or a code-key signature — and SHALL cancel without creating a session or granting anything else. Each proof SHALL work with the emailed token and without it: without the token the person SHALL type the account's email, and a wrong proof, an unknown address and an account with no waiting reset SHALL get the same answer, the code-key challenge for an address that names nothing being a random one of the same shape. A cancel-only try SHALL be bounded per network address only: it SHALL NOT draw the account's code-miss budget and SHALL NOT count toward the app lock. A correct app code SHALL still use up its time step under the app's replay rule.
+The cancel page SHALL accept a cancel-only proof — an app code or a code-key signature — with the emailed token or the account's typed email, and SHALL cancel while granting nothing else. Without the token a wrong proof, an unknown address and a resetless account SHALL get the same answer. A try SHALL be bounded per network address only — never the code-miss budget, never the app lock; a right code still uses up its step.
 
 #### Scenario: A mailbox holder spends tries on the cancel page
 

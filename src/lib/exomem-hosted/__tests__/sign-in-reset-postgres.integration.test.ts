@@ -161,11 +161,21 @@ describe("sign-in reset against real PostgreSQL", { skip: !DATABASE_URL }, () =>
     await assert.rejects(
       pool.query(
         `INSERT INTO exomem_sign_in_resets
-           (tenant_id, state, due_at, closes_at, ended_at, owner_proved, cancel_token_digest)
-         VALUES ($1, 'cancelled', now() + interval '168 hours', now() + interval '336 hours', now(), true, $2)`,
+           (tenant_id, state, due_at, closes_at, ended_at, cancel_token_digest)
+         VALUES ($1, 'cancelled', now() + interval '168 hours', now() + interval '336 hours', now(), $2)`,
         [TENANT, randomBytes(32)]
       ),
       { code: "23514" }
+    );
+    // owner_proved is generated: inserting it by hand is refused outright.
+    await assert.rejects(
+      pool.query(
+        `INSERT INTO exomem_sign_in_resets
+           (tenant_id, state, due_at, closes_at, ended_at, cancel_reason, owner_proved, cancel_token_digest)
+         VALUES ($1, 'cancelled', now() + interval '168 hours', now() + interval '336 hours', now(), 'home', false, $2)`,
+        [TENANT, randomBytes(32)]
+      ),
+      { code: "428C9" }
     );
     // The closed sets themselves.
     await assert.rejects(
@@ -177,6 +187,32 @@ describe("sign-in reset against real PostgreSQL", { skip: !DATABASE_URL }, () =>
       ),
       { code: "23514" }
     );
+  });
+
+  it("derives owner_proved from the reason: proofs and Home count, mailbox and lock do not", async () => {
+    await insertReset(pool, { state: "cancelled" }); // reason 'home' in the helper
+    for (const [reason, expected] of [
+      ["factor_sign_in", true],
+      ["factor_check", true],
+      ["recovery", true],
+      ["app_code", true],
+      ["home", true],
+      ["email_link", false],
+      ["lock", false],
+    ] as const) {
+      await pool.query(
+        `INSERT INTO exomem_sign_in_resets
+           (tenant_id, state, requested_at, due_at, closes_at, ended_at, cancel_reason, cancel_token_digest)
+         VALUES ($1, 'cancelled', now() - interval '2 hours', now() - interval '2 hours' + interval '168 hours',
+                 now() - interval '2 hours' + interval '336 hours', now() - interval '2 hours', $2, $3)`,
+        [TENANT, reason, randomBytes(32)]
+      );
+      const { rows } = await pool.query<{ owner_proved: boolean }>(
+        "SELECT owner_proved FROM exomem_sign_in_resets WHERE cancel_reason = $1 AND tenant_id = $2 ORDER BY requested_at DESC",
+        [reason, TENANT]
+      );
+      assert.equal(rows[0]!.owner_proved, expected, `reason ${reason}`);
+    }
   });
 
   it("accepts a passkey revoked by the reset's finish and the six reset email kinds", async () => {
