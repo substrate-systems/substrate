@@ -52,15 +52,15 @@ describe("sign-in reset against real PostgreSQL", { skip: !DATABASE_URL }, () =>
       : "now()";
     return client.query<{ id: string }>(
       `INSERT INTO exomem_sign_in_resets (
-         tenant_id, state, requested_at, due_at, closes_at, ended_at, cancel_reason, cancel_token_digest
+         tenant_id, state, requested_at, due_at, closes_at, ended_at, cancel_reason
        ) VALUES (
          $1, $2, ${requestedAt},
          ${requestedAt} + interval '168 hours',
          ${requestedAt} + interval '336 hours',
          ${state === "waiting" ? "NULL" : `${requestedAt} + interval '1 hour'`},
-         ${state === "cancelled" ? "'home'" : "NULL"}, $3
+         ${state === "cancelled" ? "'home'" : "NULL"}
        ) RETURNING id`,
-      [TENANT, state, randomBytes(32)]
+      [TENANT, state]
     );
   }
 
@@ -113,9 +113,9 @@ describe("sign-in reset against real PostgreSQL", { skip: !DATABASE_URL }, () =>
     await assert.rejects(
       pool.query(
         `INSERT INTO exomem_sign_in_resets
-           (tenant_id, due_at, closes_at, cancel_token_digest)
-         VALUES ($1, now() + interval '100 hours', now() + interval '268 hours', $2)`,
-        [TENANT, randomBytes(32)]
+           (tenant_id, due_at, closes_at)
+         VALUES ($1, now() + interval '100 hours', now() + interval '268 hours')`,
+        [TENANT]
       ),
       { code: "23514" }
     );
@@ -123,9 +123,9 @@ describe("sign-in reset against real PostgreSQL", { skip: !DATABASE_URL }, () =>
     await assert.rejects(
       pool.query(
         `INSERT INTO exomem_sign_in_resets
-           (tenant_id, due_at, closes_at, cancel_token_digest)
-         VALUES ($1, now() + interval '168 hours', now() + interval '335 hours', $2)`,
-        [TENANT, randomBytes(32)]
+           (tenant_id, due_at, closes_at)
+         VALUES ($1, now() + interval '168 hours', now() + interval '335 hours')`,
+        [TENANT]
       ),
       { code: "23514" }
     );
@@ -133,18 +133,18 @@ describe("sign-in reset against real PostgreSQL", { skip: !DATABASE_URL }, () =>
     await assert.rejects(
       pool.query(
         `INSERT INTO exomem_sign_in_resets
-           (tenant_id, due_at, closes_at, ended_at, cancel_token_digest)
-         VALUES ($1, now() + interval '168 hours', now() + interval '336 hours', now(), $2)`,
-        [TENANT, randomBytes(32)]
+           (tenant_id, due_at, closes_at, ended_at)
+         VALUES ($1, now() + interval '168 hours', now() + interval '336 hours', now())`,
+        [TENANT]
       ),
       { code: "23514" }
     );
     await assert.rejects(
       pool.query(
         `INSERT INTO exomem_sign_in_resets
-           (tenant_id, state, due_at, closes_at, cancel_token_digest)
-         VALUES ($1, 'expired', now() + interval '168 hours', now() + interval '336 hours', $2)`,
-        [TENANT, randomBytes(32)]
+           (tenant_id, state, due_at, closes_at)
+         VALUES ($1, 'expired', now() + interval '168 hours', now() + interval '336 hours')`,
+        [TENANT]
       ),
       { code: "23514" }
     );
@@ -152,18 +152,18 @@ describe("sign-in reset against real PostgreSQL", { skip: !DATABASE_URL }, () =>
     await assert.rejects(
       pool.query(
         `INSERT INTO exomem_sign_in_resets
-           (tenant_id, state, due_at, closes_at, ended_at, cancel_reason, cancel_token_digest)
-         VALUES ($1, 'expired', now() + interval '168 hours', now() + interval '336 hours', now(), 'home', $2)`,
-        [TENANT, randomBytes(32)]
+           (tenant_id, state, due_at, closes_at, ended_at, cancel_reason)
+         VALUES ($1, 'expired', now() + interval '168 hours', now() + interval '336 hours', now(), 'home')`,
+        [TENANT]
       ),
       { code: "23514" }
     );
     await assert.rejects(
       pool.query(
         `INSERT INTO exomem_sign_in_resets
-           (tenant_id, state, due_at, closes_at, ended_at, cancel_token_digest)
-         VALUES ($1, 'cancelled', now() + interval '168 hours', now() + interval '336 hours', now(), $2)`,
-        [TENANT, randomBytes(32)]
+           (tenant_id, state, due_at, closes_at, ended_at)
+         VALUES ($1, 'cancelled', now() + interval '168 hours', now() + interval '336 hours', now())`,
+        [TENANT]
       ),
       { code: "23514" }
     );
@@ -171,9 +171,9 @@ describe("sign-in reset against real PostgreSQL", { skip: !DATABASE_URL }, () =>
     await assert.rejects(
       pool.query(
         `INSERT INTO exomem_sign_in_resets
-           (tenant_id, state, due_at, closes_at, ended_at, cancel_reason, owner_proved, cancel_token_digest)
-         VALUES ($1, 'cancelled', now() + interval '168 hours', now() + interval '336 hours', now(), 'home', false, $2)`,
-        [TENANT, randomBytes(32)]
+           (tenant_id, state, due_at, closes_at, ended_at, cancel_reason, owner_proved)
+         VALUES ($1, 'cancelled', now() + interval '168 hours', now() + interval '336 hours', now(), 'home', false)`,
+        [TENANT]
       ),
       { code: "428C9" }
     );
@@ -181,9 +181,9 @@ describe("sign-in reset against real PostgreSQL", { skip: !DATABASE_URL }, () =>
     await assert.rejects(
       pool.query(
         `INSERT INTO exomem_sign_in_resets
-           (tenant_id, state, due_at, closes_at, ended_at, cancel_reason, cancel_token_digest)
-         VALUES ($1, 'cancelled', now() + interval '168 hours', now() + interval '336 hours', now(), 'guessed', $2)`,
-        [TENANT, randomBytes(32)]
+           (tenant_id, state, due_at, closes_at, ended_at, cancel_reason)
+         VALUES ($1, 'cancelled', now() + interval '168 hours', now() + interval '336 hours', now(), 'guessed')`,
+        [TENANT]
       ),
       { code: "23514" }
     );
@@ -198,15 +198,15 @@ describe("sign-in reset against real PostgreSQL", { skip: !DATABASE_URL }, () =>
       ["code_key", true],
       ["app_code", true],
       ["home", true],
-      ["email_link", false],
+      ["home_mailbox", false],
       ["lock", false],
     ] as const) {
       await pool.query(
         `INSERT INTO exomem_sign_in_resets
-           (tenant_id, state, requested_at, due_at, closes_at, ended_at, cancel_reason, cancel_token_digest)
+           (tenant_id, state, requested_at, due_at, closes_at, ended_at, cancel_reason)
          VALUES ($1, 'cancelled', now() - interval '2 hours', now() - interval '2 hours' + interval '168 hours',
-                 now() - interval '2 hours' + interval '336 hours', now() - interval '2 hours', $2, $3)`,
-        [TENANT, reason, randomBytes(32)]
+                 now() - interval '2 hours' + interval '336 hours', now() - interval '2 hours', $2)`,
+        [TENANT, reason]
       );
       const { rows } = await pool.query<{ owner_proved: boolean }>(
         "SELECT owner_proved FROM exomem_sign_in_resets WHERE cancel_reason = $1 AND tenant_id = $2 ORDER BY requested_at DESC",

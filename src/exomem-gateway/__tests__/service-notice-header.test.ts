@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { afterEach, describe, it, mock } from "node:test";
 import {
   createNoticeCache,
+  encodeAccountNoticeHeader,
   NOTICE_HEADER_MAX_BYTES,
   SAY_MAX_CHARS,
 } from "../../lib/exomem-hosted/service-notice-header";
@@ -352,6 +353,47 @@ describe("how fresh the gateway's notices are", () => {
       assert.ok(warnings.mock.callCount() >= 1);
     } finally {
       warnings.mock.restore();
+    }
+  });
+});
+
+describe("the account notice of a waiting sign-in reset", () => {
+  const reset = {
+    requestedAt: new Date(T0 - 5 * 24 * HOUR),
+    dueAt: new Date(T0 + 2 * 24 * HOUR),
+    closesAt: new Date(T0 + 9 * 24 * HOUR),
+  };
+
+  function decode(header: string): { kind: string; state: string; say: string } {
+    return JSON.parse(Buffer.from(header, "base64url").toString("utf8"));
+  }
+
+  it("always says the reset can be finished, never reads the sign-in-reset setting", () => {
+    // add-sign-in-reset F-2: once due, the notice says it can be finished at any moment —
+    // no EXOMEM_SIGN_IN_RESET branch exists to soften that.
+    const body = decode(encodeAccountNoticeHeader(reset, new Date(T0 + 3 * 24 * HOUR))!);
+    assert.equal(body.state, "active");
+    assert.match(body.say, /finished at any moment/);
+    assert.doesNotMatch(body.say, /switched off/);
+  });
+
+  it("fits the header cap with a long public origin, cancel instruction before the dates", () => {
+    // add-sign-in-reset F-7 L7: the say leads with the cancel instruction so a clip only
+    // loses the dates — checked against an origin long enough to push the say over the cap.
+    const longOrigin = "https://signin-reset-account-notice-long-origin.example.test";
+    const original = process.env.EXOMEM_PUBLIC_BASE_URL;
+    process.env.EXOMEM_PUBLIC_BASE_URL = longOrigin;
+    try {
+      for (const at of [new Date(T0), new Date(T0 + 3 * 24 * HOUR)]) {
+        const header = encodeAccountNoticeHeader(reset, at)!;
+        assert.ok(header.length <= NOTICE_HEADER_MAX_BYTES);
+        const body = decode(header);
+        assert.ok(body.say.length <= SAY_MAX_CHARS);
+        assert.ok(body.say.includes(`cancel at ${longOrigin}/exomem/reset`), body.say);
+      }
+    } finally {
+      if (original === undefined) delete process.env.EXOMEM_PUBLIC_BASE_URL;
+      else process.env.EXOMEM_PUBLIC_BASE_URL = original;
     }
   });
 });

@@ -143,13 +143,11 @@ export async function readStepReset(
     // shows the waiting state and the sweep closes it.
     return { kind: "waiting", requestedAt: waiting.requestedAt.toISOString(), dueAt: waiting.dueAt.toISOString() };
   }
-  // A start needs what Home's `resetAvailable` needs: the setting on, a factor to reset, the
-  // keys side's records wired (which carries their lock-on serialisation contract) and the
-  // lock off. An unwired or locked account cannot start, whatever the wait below shows.
-  if (!resetOn || row.resettable !== true || !records.wired || (await records.lockOn(tx, tenantId))) {
-    return { kind: "none" };
-  }
+  if (!resetOn || row.resettable !== true) return { kind: "none" };
   if (row.cooldown_until) return { kind: "cooldown", until: row.cooldown_until.toISOString() };
+  // A start needs what Home's `resetAvailable` needs on top: the keys side's records wired
+  // (which carries their lock-on serialisation contract) and the lock off.
+  if (!records.wired || (await records.lockOn(tx, tenantId))) return { kind: "none" };
   return { kind: "startable" };
 }
 

@@ -31,11 +31,11 @@ export function renderExomemSignInResetStartedEmail(
     headline: "A sign-in reset was requested",
     body: [
       `On ${emailDateTime(input.requestedAt, input.timeZone)} someone asked to reset how your Evermatter signs in. If it finishes, every passkey, your authenticator app and every code are removed, and every app disconnects.`,
-      `Nothing changes before ${emailDateTime(input.dueAt, input.timeZone)}. Until then, signing in with a passkey cancels it — or use the link below, which cancels it from any browser with the authenticator app or a recovery code.`,
+      `Nothing changes before ${emailDateTime(input.dueAt, input.timeZone)}. Until then, signing in with a passkey cancels it — or open the link below and cancel it there with two consecutive codes of the authenticator app or a recovery code.`,
       CANCEL_ADVICE,
     ],
     action: { label: "Cancel the reset", url: input.cancelUrl },
-    smallPrint: "We send this for every sign-in reset. The link cancels the reset once and never signs anyone in.",
+    smallPrint: "We send this for every sign-in reset. The link opens the cancel page — a proof there cancels the reset; it never signs anyone in.",
   });
 }
 
@@ -55,7 +55,7 @@ export function renderExomemSignInResetReminderEmail(
       CANCEL_ADVICE,
     ],
     action: { label: "Cancel the reset", url: input.cancelUrl },
-    smallPrint: "We send this once, a day before the reset is due. The link cancels the reset once and never signs anyone in.",
+    smallPrint: "We send this once, a day before the reset is due. The link opens the cancel page — a proof there cancels the reset; it never signs anyone in.",
   });
 }
 
@@ -75,7 +75,7 @@ export function renderExomemSignInResetDueEmail(
       CANCEL_ADVICE,
     ],
     action: { label: "Cancel the reset", url: input.cancelUrl },
-    smallPrint: "We send this once, when the reset becomes due. The link cancels the reset once and never signs anyone in.",
+    smallPrint: "We send this once, when the reset becomes due. The link opens the cancel page — a proof there cancels the reset; it never signs anyone in.",
   });
 }
 
