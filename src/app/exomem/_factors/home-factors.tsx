@@ -29,6 +29,8 @@ import styles from "./factors.module.css";
 
 type Read = { state: "loading" } | { state: "failed" } | { state: "ready"; factors: FactorsRead };
 
+const SECTION_ID = "sign-in-protection";
+
 /**
  * Home's sign-in protection: the recommendation over the page's notices, the "Sign-in" section
  * beside the plan, and the dialog of the change in progress. One read of the security card
@@ -108,6 +110,19 @@ export function useHomeFactors({
       );
     }
     return next;
+  };
+
+  // The dialog hands the focus back to the button that opened it. A removal takes that button
+  // away, so the focus would fall to <body>: it goes to the section's title instead.
+  const closeTask = () => {
+    setTask(null);
+    requestAnimationFrame(() => {
+      if (document.activeElement && document.activeElement !== document.body) return;
+      const title = document.getElementById(SECTION_ID)?.querySelector<HTMLElement>("h2");
+      if (!title) return;
+      title.tabIndex = -1;
+      title.focus({ preventScroll: true });
+    });
   };
 
   // A refused or unanswered close shows the notice again, so its state stays the server's.
@@ -219,7 +234,7 @@ export function useHomeFactors({
         passkeysOffered={factors.passkeysOffered}
         onChanged={afterChange}
         onRecovered={() => window.location.replace(appPagePathHere("/exomem/home"))}
-        onClose={() => setTask(null)}
+        onClose={closeTask}
         onSignedOut={onSignedOut}
       />
     ) : null;
@@ -255,7 +270,7 @@ function SignInSection({
   const app = card.authenticatorApp?.state === "unconfirmed" ? null : card.authenticatorApp;
   const roomForPasskey = card.passkeys.length < MAX_PASSKEYS;
   return (
-    <Section title={cardCopy.title}>
+    <Section id={SECTION_ID} title={cardCopy.title}>
       {!factor ? <p className={styles.warning}>{cardCopy.lossWarning}</p> : null}
       <div className={home.row}>
         <div className={home.rowText}>

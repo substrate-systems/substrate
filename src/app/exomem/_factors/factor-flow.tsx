@@ -119,6 +119,21 @@ function codeKind(task: FactorTask): CodeKeyInput["kind"] {
   return task.op === "add_contact" ? "contact" : "recovery";
 }
 
+/**
+ * Moves the focus into a dialog step that replaced the last one's controls: to its field, else
+ * its first button, else the dialog's title. Focus already inside the step (an autoFocus field)
+ * stays.
+ */
+function focusStep(root: HTMLElement | null) {
+  if (!root || root.contains(document.activeElement)) return;
+  const target =
+    root.querySelector<HTMLElement>("input") ??
+    root.querySelector<HTMLElement>("button:not(:disabled)") ??
+    root.closest("dialog")?.querySelector<HTMLElement>("h2");
+  if (target?.tagName === "H2") target.tabIndex = -1;
+  target?.focus({ preventScroll: true });
+}
+
 /** The step that comes next, from the card and what the person has done so far. */
 function nextStep(task: FactorTask, card: SecurityCard, settled: Settled): Step {
   const asksFirst =
@@ -369,21 +384,13 @@ export function FactorFlow({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [step]);
 
-  // Each step replaces the last one's controls, so the focus would fall to <body>: it moves to
-  // the new step's field, else its first button, else the dialog's title.
+  // Each step replaces the last one's controls, so the focus would fall to <body>.
   const body = useRef<HTMLDivElement>(null);
   const shownStep = useRef(step.kind);
   useLayoutEffect(() => {
     if (shownStep.current === step.kind) return;
     shownStep.current = step.kind;
-    const root = body.current;
-    if (!root || root.contains(document.activeElement)) return;
-    const target =
-      root.querySelector<HTMLElement>("input") ??
-      root.querySelector<HTMLElement>("button:not(:disabled)") ??
-      root.closest("dialog")?.querySelector<HTMLElement>("h2");
-    if (target?.tagName === "H2") target.tabIndex = -1;
-    target?.focus({ preventScroll: true });
+    focusStep(body.current);
   }, [step.kind]);
 
   const title =
@@ -1275,6 +1282,12 @@ export function ProofDialog({
         refusalCode(error) === "EXOMEM_SESSION_INVALID" ? onSignedOut() : setCard("failed")
     );
   }, [need, onSignedOut]);
+  // The dialog opens on "Checking…", so the check's controls arrive after the focus has landed.
+  const body = useRef<HTMLDivElement>(null);
+  const loaded = card !== null;
+  useLayoutEffect(() => {
+    if (loaded) focusStep(body.current);
+  }, [loaded]);
   return (
     <Modal
       open
@@ -1284,7 +1297,7 @@ export function ProofDialog({
       placement="top"
       phoneFullWidth
     >
-      <div className={styles.dialogBody}>
+      <div ref={body} className={styles.dialogBody}>
         {need === "mailbox" ? (
           <MailboxStep
             email={email}
