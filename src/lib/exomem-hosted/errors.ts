@@ -215,7 +215,7 @@ export const exomemErrors = {
     new ExomemHostedError({
       code: "AUTHENTICATOR_LOCKED",
       status: 423,
-      message: "Your authenticator app is locked. Use a passkey or recover with a recovery code.",
+      message: "Your authenticator app is locked. Use a passkey if you have one, or recover with a recovery code.",
     }),
   /** The pending second step is missing, expired or out of tries. */
   secondStepInvalid: () =>
