@@ -2,7 +2,7 @@
 
 ### Requirement: A reset starts only after the emailed code, without the tenant lock
 
-The system SHALL let a person start a reset only after a correct emailed code in the same flow, on the second step or the recovery view, for an account with a factor. It SHALL refuse unless the keys side's records are wired and report the tenant lock off, reading them inside the same transaction. `wired` SHALL mean the records are real AND the keys side's lock-on write takes the tenant row `FOR UPDATE` — a stated precondition of turning the setting on, so a lock-on can never slip between a finish's lock read and its commit.
+The system SHALL let a person start a reset only after a correct emailed code in the same flow, on the second step or the recovery view, for an account with a factor. It SHALL refuse unless the keys side's records are wired and report the tenant lock off, read inside the same transaction. `wired` SHALL mean the records are real AND the keys side's lock-on write takes the tenant row `FOR UPDATE` — a stated rollout precondition, so no lock-on slips between a finish's lock read and its commit.
 
 #### Scenario: An owner who lost everything starts a reset
 
@@ -40,7 +40,7 @@ A reset SHALL be due 168 hours after it starts and SHALL expire, unfinished, 168
 
 ### Requirement: An account holds one waiting reset, with a cool-down after an owner's cancel
 
-The system SHALL hold at most one waiting reset per account. A cancel is owner-proved when it proved a factor or a code — a passkey sign-in, a factor check, a recovery, the app's consecutive pair, a code-key signature, or a Home cancel from a session whose `auth_methods` include a factor; an owner-proved cancel SHALL refuse a new start for 30 days. A Home cancel from a session that proved only the emailed code records `home_mailbox` and is not owner-proved; after it, or an expiry, a new start SHALL be allowed. Each start SHALL draw the per-account email limits.
+The system SHALL hold at most one waiting reset per account. A cancel proved by a factor or a code, or by Home from a session whose `auth_methods` hold a factor, is owner-proved and SHALL refuse a new start for 30 days. A Home cancel whose session proved only the emailed code is `home_mailbox`, not owner-proved; after it, or an expiry, a new start SHALL be allowed. Starts SHALL draw the per-account email limits.
 
 #### Scenario: A second start while one waits
 
