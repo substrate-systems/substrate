@@ -86,7 +86,9 @@ const nextConfig: NextConfig = {
       // Its subpages, such as the monthly update's approval page. `:path+` needs a segment, so no path matches twice.
       { source: "/exomem/operator/:path+", headers: privateHeaders },
       { source: "/operator/:path+", headers: privateHeaders },
+      // The admin API serves under both prefixes; both get the private/noindex headers.
       { source: "/api/exomem/admin/:path*", headers: privateHeaders },
+      { source: "/api/evermatter/admin/:path*", headers: privateHeaders },
     ];
   },
 };
