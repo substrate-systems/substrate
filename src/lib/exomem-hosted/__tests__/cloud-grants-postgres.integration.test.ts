@@ -567,7 +567,7 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
     );
   });
 
-  // Migration 0114. Containment rests on the executor being the only writer of the publication record, so
+  // Migration 0115. Containment rests on the executor being the only writer of the publication record, so
   // this proves each role against real grants after a blanket grant and a rerun, which is what a table
   // created later inherits.
   it("lets only the executor write an export attempt, and Substrate only read it", async () => {

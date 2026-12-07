@@ -441,7 +441,7 @@ BEGIN
     GRANT SELECT (cell_id, recipient, import_storage_binding_id, observed_state, requested_state)
       ON exomem_cloud_imports TO exomem_executor;
     GRANT EXECUTE ON FUNCTION exomem_clear_retired_import_recipients(text) TO exomem_executor;
-    -- Migration 0114: after the executor removes every protected export object of a deleted cell it stamps
+    -- Migration 0115: after the executor removes every protected export object of a deleted cell it stamps
     -- the cell. Like the enrolment grants above, these live here because the REVOKE on cells runs later.
     IF EXISTS (
       SELECT 1 FROM information_schema.columns
@@ -499,7 +499,7 @@ BEGIN
       END IF;
     END IF;
 
-    -- Migration 0114: only the executor writes an export attempt, so no controller grant exists on it. Home
+    -- Migration 0115: only the executor writes an export attempt, so no controller grant exists on it. Home
     -- reads it as substrate_app. The executor reads the export columns below and never writes the export row:
     -- the attempt guard locks that row itself.
     IF to_regclass(format('%I.exomem_cloud_export_attempts', target_schema)) IS NOT NULL THEN

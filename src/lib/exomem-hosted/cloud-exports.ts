@@ -160,7 +160,7 @@ function protectedExportDisplay(
   now: Date
 ): CloudExportDisplay {
   if (row.verified_at) {
-    // The executor records the link expiry with the verification; migration 0114 requires it.
+    // The executor records the link expiry with the verification; migration 0115 requires it.
     const linkExpiresAt = row.link_expires_at as Date;
     if (row.ended_at || now >= linkExpiresAt) {
       return { state: "expired", ...base, expires_at: linkExpiresAt.toISOString() };
