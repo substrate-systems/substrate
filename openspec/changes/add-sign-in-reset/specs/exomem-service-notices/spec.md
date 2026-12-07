@@ -1,0 +1,49 @@
+## MODIFIED Requirements
+
+### Requirement: The gateway tells a covered cell about a current notice
+
+For each MCP request it forwards to a cell, the gateway SHALL set the `x-exomem-service-notice` header when a current notice covers that cell or the account's reset waits, and SHALL NOT set it otherwise. A notice is current while maintenance is scheduled or active, or while an incident is active. The gateway SHALL send a waiting reset first, then an active incident, then active maintenance, then the earliest scheduled maintenance.
+
+#### Scenario: Scheduled maintenance covers the cell
+
+- **WHEN** a person's assistant calls a tool on a cell that scheduled maintenance covers
+- **THEN** the forwarded request carries the notice header with state `scheduled` and the maintenance times
+
+#### Scenario: Incident covers another cell
+
+- **WHEN** an active incident names other cells only
+- **THEN** a request to this cell carries no notice header
+
+#### Scenario: A reset waits on the account
+
+- **WHEN** a reset of the account waits and maintenance also covers the cell
+- **THEN** the forwarded request carries the notice header with kind `account`, state `scheduled`, the reset's start as `starts_at` and its due time as `ends_at`
+
+#### Scenario: The reset was cancelled
+
+- **WHEN** the account's waiting reset is cancelled
+- **THEN** the next forwarded request carries no `account` notice
+
+#### Scenario: No added round trip
+
+- **WHEN** the gateway decides whether a reset waits
+- **THEN** the token lookup's one statement returns it, by the resets table's partial index
+
+#### Scenario: The reset is due
+
+- **WHEN** the account's reset is due and not finished
+- **THEN** the forwarded request carries the `account` notice with state `active`
+
+### Requirement: The notice header has one bounded shape
+
+The header value SHALL be base64url-encoded UTF-8 JSON of at most 1,024 bytes. It SHALL carry `v` (1), `kind`, `state` (`scheduled` or `active`), `starts_at`, `ends_at` (null for an active incident) and `say`, text of at most 400 characters that begins "Tell the user once in this conversation: " and then gives the notice for the assistant to relay. The header MUST NOT carry memory content or account identifiers; an `account` notice carries only its reset's times.
+
+#### Scenario: Long operator summary
+
+- **WHEN** the composed `say` text would exceed 400 characters
+- **THEN** the gateway shortens it to fit and the header stays within 1,024 bytes
+
+#### Scenario: The account notice
+
+- **WHEN** the gateway composes a notice for a waiting reset
+- **THEN** its kind is `account`, and its `say` text says that signing in on Home with a passkey, or with the authenticator app or a recovery code in a browser used before, cancels it, before the due time or, once due, at once
