@@ -132,6 +132,44 @@ export async function changeCodeKeysFromHome(
 export type CodeKeySignature = { codeKeyId: string; signature: Buffer };
 
 /**
+ * The code-key versions the reset's cancel page signs for: the same fixed set for every
+ * address, so the challenge's key list never tells an account's real keys or their versions
+ * apart (add-sign-in-reset decision 4). A key numbering above these still cancels with the
+ * emailed token, and the app proof has no version at all.
+ */
+export const CANCEL_CODE_KEY_VERSIONS = [1, 2, 3, 4, 5, 6, 7, 8] as const;
+
+/** A signature on the reset cancel page: the version the typed code derived under, and the signature. */
+export type CancelCodeKeySignature = { version: number; signature: Buffer };
+
+/**
+ * Checks the cancel page's signatures over a 32-byte challenge: the page never learns a key's
+ * id, so each signature names the version it derived under and is tried against the account's
+ * active key of that version. Returns the first key that verifies, or null.
+ */
+export async function verifyCancelCodeSignatures(
+  tx: ExomemSql,
+  input: { tenantId: string; challenge: Buffer; signatures: readonly CancelCodeKeySignature[] }
+): Promise<{ id: string; kind: CodeKeyKind; version: number } | null> {
+  if (input.challenge.length !== 32 || input.signatures.length === 0) return null;
+  const versions = [...new Set(input.signatures.map((entry) => entry.version))];
+  const { rows } = await tx`
+    /* exomem:find-active-code-keys-by-version */
+    SELECT id, kind, version, public_key FROM exomem_code_keys
+    WHERE tenant_id = ${input.tenantId}::uuid AND version = ANY(${versions}::int[]) AND revoked_at IS NULL
+  `;
+  const keys = rows as { id: string; kind: CodeKeyKind; version: number; public_key: Buffer }[];
+  for (const key of keys) {
+    const message = codeChallengeMessage(input.tenantId, key.version, input.challenge);
+    for (const entry of input.signatures) {
+      if (entry.version !== key.version) continue;
+      if (verifyEd25519(key.public_key, message, entry.signature)) return { id: key.id, kind: key.kind, version: key.version };
+    }
+  }
+  return null;
+}
+
+/**
  * Checks a code's signatures over a 32-byte challenge, each with the named active code key of the
  * account (decision 6 step 5), in Node's `crypto`. The page cannot tell which key a typed code
  * belongs to, so it signs with the key it derives for each active version. Returns the first key

@@ -1465,30 +1465,33 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
         records: WIRED,
       });
 
-      // An unknown address gets a same-shape challenge whose key ids are derived fakes.
+      // An unknown address gets the same answer as a real one: the fixed version set, a same-
+      // shape challenge and an opaque tenant id — never the account's own keys or versions.
       const fake = await resetCancelCodeChallenge({ email: "ghost@example.com" });
-      assert.equal(fake.codeKeys.length, 1);
+      const { challenge, codeKeys, tenantId } = await resetCancelCodeChallenge({ email: EMAIL });
+      assert.deepEqual(fake.codeKeys, codeKeys);
+      assert.equal(codeKeys.length, 8);
+      assert.notEqual(fake.tenantId, TENANT);
+      assert.equal(tenantId, TENANT);
       await assert.rejects(
         cancelResetByCodeKey(
           { email: "ghost@example.com" },
           {
             challenge: fake.challenge,
-            signatures: [{ codeKeyId: fake.codeKeys[0]!.id, signature: randomBytes(64) }],
+            signatures: [{ version: 1, signature: randomBytes(64) }],
             network: "cancel-key-ghost",
           }
         ),
         { code: "FACTOR_REFUSED" }
       );
 
-      const { challenge, codeKeys, tenantId } = await resetCancelCodeChallenge({ email: EMAIL });
-      assert.equal(tenantId, TENANT);
       // The client signs the SHA-256 digest of the base64url challenge, as the recovery session does.
       const digest = digestSecret(Buffer.from(challenge, "base64url"));
       const outcome = await cancelResetByCodeKey(
         { email: EMAIL },
         {
           challenge,
-          signatures: [{ codeKeyId: codeKeys[0]!.id, signature: recovery.sign(tenantId, digest) }],
+          signatures: [{ version: 1, signature: recovery.sign(tenantId, digest) }],
           network: "cancel-key-right",
         }
       );

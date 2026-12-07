@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { clientNetworkKey } from "@/lib/exomem-hosted/oauth-http";
 import { clientAddressKey } from "@/lib/exomem-hosted/rate-limit";
 import { cancelResetByCodeKey } from "@/lib/exomem-hosted/sign-in-reset";
-import { factorRoute, json, readFactorBody, stringField, codeKeySignaturesField } from "@/lib/exomem-hosted/sign-in-factor-routes";
+import { factorRoute, json, readFactorBody, stringField, cancelCodeKeySignaturesField } from "@/lib/exomem-hosted/sign-in-factor-routes";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -22,7 +22,7 @@ export async function POST(request: Request): Promise<NextResponse> {
       { token: stringField(body, "token", { optional: true }), email: stringField(body, "email", { optional: true }) },
       {
         challenge: stringField(body, "challenge")!,
-        signatures: codeKeySignaturesField(body),
+        signatures: cancelCodeKeySignaturesField(body),
         network: clientNetworkKey(clientAddressKey(request) ?? "unavailable"),
       }
     );

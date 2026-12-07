@@ -117,7 +117,7 @@ The cancel page SHALL accept a cancel-only proof — an app code or a code-key s
 #### Scenario: Tokenless answers never leak the account
 
 - **WHEN** a person without the link types an unknown address, a real address whose account has no waiting reset, or a wrong code
-- **THEN** all three get the same refusal, and the unknown address still gets a code-key challenge of the same shape
+- **THEN** all three get the same refusal, and every address gets a code-key challenge of the same shape: the same fixed set of key versions, never the account's own keys or versions
 
 #### Scenario: The owner cancels without the mailbox
 

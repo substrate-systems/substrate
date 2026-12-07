@@ -13,7 +13,7 @@ import type { ExomemThemeChoice } from "@/lib/exomem/theme";
 import type { ExomemEmailScheme } from "@/lib/email-templates/exomem-email";
 import { acceptAppCode } from "./authenticator-app";
 import { NO_KEYS_SIDE_RECORDS, type KeysSideRecords } from "./ceremony-proof";
-import { verifyCodeKeySignatures, type CodeKeySignature } from "./code-keys";
+import { CANCEL_CODE_KEY_VERSIONS, verifyCancelCodeSignatures, type CancelCodeKeySignature } from "./code-keys";
 import { executeExomemSql, withExomemTransaction, type ExomemSql } from "./db";
 import { enqueueExomemEmail } from "./email-outbox";
 import { exomemErrors } from "./errors";
@@ -463,25 +463,34 @@ export async function resetCancelCodeChallenge(proof: CancelProof): Promise<{
 }> {
   const { target, ended } = await cancelTarget(proof);
   if (ended) throw exomemErrors.accessTokenInvalid();
-  if (!target) {
-    const tenantId = absentUuid("tenant", proof.email!);
+  if (proof.token !== null && proof.token !== undefined && target) {
+    // With the emailed token the mailbox already proved the account, so its real keys come back.
+    const { rows } = await executeExomemSql`
+      /* exomem:sign-in-reset-code-keys */
+      SELECT code_key.id, code_key.version FROM exomem_code_keys AS code_key
+      WHERE code_key.tenant_id = ${target.tenantId}::uuid AND code_key.revoked_at IS NULL
+      ORDER BY code_key.version
+    `;
+    const minted = mintCeremonyChallenge("factor_check", resetCancelBinding(target.resetId));
     return {
-      challenge: mintCeremonyChallenge("factor_check", resetCancelBinding(absentUuid("reset", proof.email!))).challenge,
-      codeKeys: [{ id: absentUuid("key", proof.email!), version: 1 }],
-      tenantId,
+      challenge: minted.challenge,
+      codeKeys: rows.length > 0 ? (rows as { id: string; version: number }[]) : [{ id: absentUuid("key", target.resetId), version: 1 }],
+      tenantId: target.tenantId,
     };
   }
-  const { rows } = await executeExomemSql`
-    /* exomem:sign-in-reset-code-keys */
-    SELECT code_key.id, code_key.version FROM exomem_code_keys AS code_key
-    WHERE code_key.tenant_id = ${target.tenantId}::uuid AND code_key.revoked_at IS NULL
-    ORDER BY code_key.version
-  `;
-  const minted = mintCeremonyChallenge("factor_check", resetCancelBinding(target.resetId));
+  // Without the token every address gets the same answer: the challenge binds the reset if the
+  // email names a waiting one, an absent one if not, and the key list is the fixed version set —
+  // never the account's own. The tenant id stays because the typed code's key derives under it;
+  // a real and an absent uuid are the same answer to look at.
+  const tenantId = target?.tenantId ?? absentUuid("tenant", proof.email!);
+  const resetId = target?.resetId ?? absentUuid("reset", proof.email!);
   return {
-    challenge: minted.challenge,
-    codeKeys: rows.length > 0 ? (rows as { id: string; version: number }[]) : [{ id: absentUuid("key", proof.email ?? target.resetId), version: 1 }],
-    tenantId: target.tenantId,
+    challenge: mintCeremonyChallenge("factor_check", resetCancelBinding(resetId)).challenge,
+    codeKeys: CANCEL_CODE_KEY_VERSIONS.map((version) => ({
+      id: `00000000-0000-4000-8000-${String(version).padStart(12, "0")}`,
+      version,
+    })),
+    tenantId,
   };
 }
 
@@ -493,7 +502,7 @@ export async function resetCancelCodeChallenge(proof: CancelProof): Promise<{
  */
 export async function cancelResetByCodeKey(
   proof: CancelProof,
-  input: { challenge: string; signatures: readonly CodeKeySignature[]; network: string }
+  input: { challenge: string; signatures: readonly CancelCodeKeySignature[]; network: string }
 ): Promise<"cancelled" | "ended"> {
   const { target, ended } = await cancelTarget(proof);
   if (ended) return "ended";
@@ -503,7 +512,7 @@ export async function cancelResetByCodeKey(
   const checked = checkCeremonyChallenge(input.challenge, "factor_check", resetCancelBinding(resetId));
   const proved = await withExomemTransaction(async (tx) => {
     await consumeChallengeDigest(tx, checked.digest, checked.expiresAt);
-    const key = await verifyCodeKeySignatures(tx, {
+    const key = await verifyCancelCodeSignatures(tx, {
       tenantId: target?.tenantId ?? absentUuid("tenant", proof.email!),
       // The key signs the challenge's digest, as the recovery-session proof does.
       challenge: checked.digest,

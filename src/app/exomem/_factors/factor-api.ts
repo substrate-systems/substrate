@@ -396,10 +396,16 @@ export async function resetCancelCodeChallenge(identity: ResetCancelIdentity): P
   };
 }
 
+/**
+ * The cancel page's code-key signatures: one per version the challenge lists. Without the token
+ * the page never sees a key id — the signature names only the version the typed code derived under.
+ */
+export type CancelCodeKeySignature = { version: number; signature: string };
+
 export async function cancelResetWithCode(
   identity: ResetCancelIdentity,
   challenge: string,
-  signatures: CodeKeySignature[]
+  signatures: CancelCodeKeySignature[]
 ): Promise<ResetCancelOutcome> {
   return (
     await factorCall<{ reset: ResetCancelOutcome }>(

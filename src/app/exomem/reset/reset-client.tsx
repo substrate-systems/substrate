@@ -18,7 +18,7 @@ import {
   readResetCancel,
   refusalCode,
   resetCancelCodeChallenge,
-  type CodeKeySignature,
+  type CancelCodeKeySignature,
   type ResetCancelIdentity,
   type ResetCancelView,
 } from "../_factors/factor-api";
@@ -224,7 +224,7 @@ function ProofsView({
     try {
       const challenge = await resetCancelCodeChallenge(identity);
       if (!challenge.tenantId) throw new Error("no tenant");
-      const signatures: CodeKeySignature[] = [];
+      const signatures: CancelCodeKeySignature[] = [];
       for (const key of challenge.codeKeys) {
         const signature = await signSessionChallenge(typedCode, challenge.tenantId, key.version, challenge.challenge);
         if (!signature) {
@@ -232,7 +232,7 @@ function ProofsView({
           setWorking(null);
           return;
         }
-        signatures.push({ codeKeyId: key.id, signature });
+        signatures.push({ version: key.version, signature });
       }
       onOutcome(await cancelResetWithCode(identity, challenge.challenge, signatures));
     } catch (error) {
