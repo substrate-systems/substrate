@@ -77,6 +77,7 @@ export const resetStepCopy = {
   finish: "Finish the reset",
   finishing: "Finishing…",
   locked: "This account is locked. Only its own recovery code can help.",
+  unwired: "The sign-in reset isn’t wired to the keys side yet, so it can’t start or finish.",
   cooldown: (until: string) => `A reset was cancelled recently. A new one can start after ${until}.`,
   rateLimited: "Too many tries. Wait a while, then try again.",
   cancelled: "The reset is cancelled. Your sign-in works as it did.",
@@ -85,16 +86,9 @@ export const resetStepCopy = {
   back: "Back",
 };
 
-/** The emailed link's cancel page (add-sign-in-reset decision 4). */
+/** The cancel page (add-sign-in-reset decision 4): email, then a proof. */
 export const resetCancelCopy = {
   title: "Cancel the sign-in reset",
-  reading: "Reading the reset…",
-  lede: (requested: string, due: string) =>
-    `A reset started ${requested} clears every passkey, the authenticator app and every code after ${due}. If this wasn’t you, cancel it — or if it was, prove something you still have.`,
-  cancel: "Cancel the reset",
-  cancelling: "Cancelling…",
-  cancelLine: "Cancels the reset without proving anything — the email reached you, which is enough. A cancelled reset can’t start again for a while only if a proof cancelled it.",
-  proofsTitle: "Or prove it’s you",
   emailTitle: "Cancel a sign-in reset",
   emailLede:
     "A sign-in reset clears every passkey, the authenticator app and every code. To cancel yours, type the account’s email — then prove something you still have.",
@@ -102,6 +96,8 @@ export const resetCancelCopy = {
   emailNext: "Continue",
   proofsLede:
     "Cancel the reset by proving something you still have — two authenticator-app codes in a row or a recovery code.",
+  proofsNotice:
+    "Nothing here shows whether the address has an account or a reset: a wrong proof, an unknown address and an account with nothing waiting all get the same answer.",
   appLabel: "Authenticator app code",
   appHint: "6 digits from your authenticator app",
   appNextLabel: "The next code",
@@ -114,14 +110,7 @@ export const resetCancelCopy = {
   limited: "Too many tries. Wait a while, then try again.",
   cancelledTitle: "Reset cancelled",
   cancelled: "The reset is cancelled. Your passkey, authenticator app and codes work as they did.",
-  endedTitle: "Already over",
-  ended: "This reset already ended. Sign in as usual.",
-  finishedTitle: "Reset finished",
-  finished: "The reset already finished. Sign in with an emailed code and set up a new passkey.",
   signIn: "Sign in",
-  failed: "That didn’t finish. Try again.",
-  invalidTitle: "That link doesn’t work",
-  invalid: "This link is wrong or too old. Open the link from the email again.",
 };
 
 /** Home's sign-in reset (add-sign-in-reset decision 2). */
@@ -130,8 +119,8 @@ export const resetCardCopy = {
     `A sign-in reset waits. After ${due} it can finish and clear your passkeys, authenticator app and codes.`,
   cancel: "Cancel the reset",
   cancelling: "Cancelling…",
-  cancelled: (ended: string, reason: string) =>
-    `A sign-in reset was cancelled on ${ended} ${
+  cancelled: (requested: string, ended: string, reason: string) =>
+    `A sign-in reset asked for on ${requested} was cancelled on ${ended} ${
       reason === "factor_sign_in"
         ? "when you signed in"
         : reason === "factor_check"
@@ -145,7 +134,7 @@ export const resetCardCopy = {
                 : reason === "recovery"
                   ? "during your recovery"
                   : "by something you hold"
-    }. If that wasn’t you, someone who can reach your email did it — change your account email.`,
+    }. Whoever asked for it can read this account’s email — change the account email.`,
   lossWarningReset:
     "If you lose every passkey, the authenticator app and your codes, a reset can clear them after seven days of warning.",
 };

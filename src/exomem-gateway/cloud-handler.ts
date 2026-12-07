@@ -79,7 +79,6 @@ import {
 } from "../lib/exomem-hosted/oauth-client-identity";
 import { exomemPublicBaseUrlFromEnv } from "../lib/exomem-hosted/public-origin";
 import { currentNoticeHeader, encodeAccountNoticeHeader, NOTICE_HEADER, noticeHeaderIsIncident } from "../lib/exomem-hosted/service-notice-header";
-import { signInFactorSettings } from "../lib/exomem-hosted/sign-in-factor-settings";
 import { EXOMEM_RATE_LIMITS, takeExomemRateLimit } from "../lib/exomem-hosted/rate-limit";
 import { controlPlaneKeyFromEnv, digestSecret } from "../lib/exomem-hosted/security";
 
@@ -680,7 +679,7 @@ async function proxyToCell(
       operatorHeader !== null && noticeHeaderIsIncident(operatorHeader)
         ? operatorHeader
         : ((!isServiceCredentialAccess(access) && access.reset
-            ? encodeAccountNoticeHeader(access.reset, new Date(), signInFactorSettings().resetOn)
+            ? encodeAccountNoticeHeader(access.reset, new Date())
             : null) ?? operatorHeader);
   } catch {
     serviceNotice = null;

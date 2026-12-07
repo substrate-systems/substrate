@@ -593,11 +593,13 @@ function ResetScreen({
       setLine(
         code === "SIGN_IN_RESET_LOCKED"
           ? resetStepCopy.locked
-          : code === "SIGN_IN_RESET_COOLING_DOWN" || code === "SIGN_IN_RESET_WAITING"
-            ? null
-            : code === "RATE_LIMITED"
-              ? resetStepCopy.rateLimited
-              : secondStepCopy.failed
+          : code === "SIGN_IN_RESET_UNWIRED"
+            ? resetStepCopy.unwired
+            : code === "SIGN_IN_RESET_COOLING_DOWN" || code === "SIGN_IN_RESET_WAITING"
+              ? null
+              : code === "RATE_LIMITED"
+                ? resetStepCopy.rateLimited
+                : secondStepCopy.failed
       );
       if (code === "SIGN_IN_RESET_COOLING_DOWN" || code === "SIGN_IN_RESET_WAITING") {
         // The account's state moved under the read; show the truth it just gave.
@@ -626,9 +628,11 @@ function ResetScreen({
           ? resetStepCopy.waiting(reset.kind === "waiting" ? reset.dueAt : "")
           : code === "SIGN_IN_RESET_LOCKED"
             ? resetStepCopy.locked
-            : code === "RATE_LIMITED"
-              ? resetStepCopy.rateLimited
-              : secondStepCopy.failed
+            : code === "SIGN_IN_RESET_UNWIRED"
+              ? resetStepCopy.unwired
+              : code === "RATE_LIMITED"
+                ? resetStepCopy.rateLimited
+                : secondStepCopy.failed
       );
     } finally {
       setWorking(false);

@@ -338,57 +338,25 @@ export async function finishSignInReset(): Promise<SignedIn> {
   };
 }
 
-/** What the emailed link's cancel page shows: the reset's times and the proofs the account holds. */
-export type ResetCancelView = {
-  state: "waiting" | "cancelled" | "expired" | "finished";
-  requestedAt: string;
-  dueAt: string;
-  closesAt: string;
-  endedAt: string | null;
-  proofs: { app: boolean; codeKeys: { id: string; version: number }[] };
-};
+/** The cancel page's outcome: "cancelled" when a waiting reset ended. */
+export type ResetCancelOutcome = "cancelled";
 
-export async function readResetCancel(token: string): Promise<ResetCancelView> {
-  return (
-    await factorCall<{ reset: ResetCancelView }>(
-      `/api/evermatter/access/reset/cancel?token=${encodeURIComponent(token)}`,
-      "GET"
-    )
-  ).reset;
-}
-
-/** "cancelled" when a waiting reset ended; "ended" when the token named a reset already over. */
-export type ResetCancelOutcome = "cancelled" | "ended";
-
-export async function cancelReset(token: string): Promise<ResetCancelOutcome> {
-  return (
-    await factorCall<{ reset: ResetCancelOutcome }>(
-      "/api/evermatter/access/reset/cancel",
-      "POST",
-      { token }
-    )
-  ).reset;
-}
-
-/** What names the reset a cancel-only proof acts on: the emailed token, or the account's email. */
-export type ResetCancelIdentity = { token?: string; email?: string };
-
-export async function cancelResetWithApp(identity: ResetCancelIdentity, code: string, nextCode: string): Promise<ResetCancelOutcome> {
+export async function cancelResetWithApp(email: string, code: string, nextCode: string): Promise<ResetCancelOutcome> {
   return (
     await factorCall<{ reset: ResetCancelOutcome }>(
       "/api/evermatter/access/reset/cancel/app",
       "POST",
-      { ...identity, code, nextCode }
+      { email, code, nextCode }
     )
   ).reset;
 }
 
-export async function resetCancelCodeChallenge(identity: ResetCancelIdentity): Promise<RecoveryChallenge> {
+export async function resetCancelCodeChallenge(email: string): Promise<RecoveryChallenge> {
   const body = await factorCall<{
     tenantId?: unknown;
     challenge: string;
     codeKeys: { id: string; version: number }[];
-  }>("/api/evermatter/access/reset/cancel/code-key/challenge", "POST", { ...identity });
+  }>("/api/evermatter/access/reset/cancel/code-key/challenge", "POST", { email });
   return {
     tenantId: typeof body.tenantId === "string" ? body.tenantId : null,
     challenge: body.challenge,
@@ -397,13 +365,13 @@ export async function resetCancelCodeChallenge(identity: ResetCancelIdentity): P
 }
 
 /**
- * The cancel page's code-key signatures: one per version the challenge lists. Without the token
- * the page never sees a key id — the signature names only the version the typed code derived under.
+ * The cancel page's code-key signatures: one per version the challenge lists. The page never
+ * sees a key id — the signature names only the version the typed code derived under.
  */
 export type CancelCodeKeySignature = { version: number; signature: string };
 
 export async function cancelResetWithCode(
-  identity: ResetCancelIdentity,
+  email: string,
   challenge: string,
   signatures: CancelCodeKeySignature[]
 ): Promise<ResetCancelOutcome> {
@@ -411,7 +379,7 @@ export async function cancelResetWithCode(
     await factorCall<{ reset: ResetCancelOutcome }>(
       "/api/evermatter/access/reset/cancel/code-key",
       "POST",
-      { ...identity, challenge, signatures }
+      { email, challenge, signatures }
     )
   ).reset;
 }

@@ -293,6 +293,16 @@ export const exomemErrors = {
       status: 423,
       message: "Only the lock's own recovery code can help while the lock is on.",
     }),
+  /**
+   * A start or a finish while the keys side's records are not wired: the reset cannot run at
+   * all yet — a deployment state, not an account state.
+   */
+  signInResetUnwired: () =>
+    new ExomemHostedError({
+      code: "SIGN_IN_RESET_UNWIRED",
+      status: 503,
+      message: "The sign-in reset is not wired to the keys side yet.",
+    }),
   /** A keys-side call whose ceremony proof is missing, expired, used or not signed by the cell. */
   ceremonyProofRefused: () =>
     new ExomemHostedError({

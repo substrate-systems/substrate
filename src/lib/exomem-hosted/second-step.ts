@@ -15,6 +15,7 @@ import { EXOMEM_RATE_LIMITS, giveBackExomemRateLimit, takeExomemRateLimit } from
 import { mintSessionMaterial, type SessionMaterial } from "./sessions";
 import { knownSignInDevice } from "./sign-in-device";
 import { commitCounterRefusal, withPasskeyAssertion } from "./passkeys";
+import { NO_KEYS_SIDE_RECORDS, type KeysSideRecords } from "./ceremony-proof";
 import { readStepReset, type StepResetView } from "./sign-in-reset";
 import type { FactorMethod, OwnerFactorCheck } from "./sign-in-factor-state";
 import type { SignInFactorSettings, TotpSeedKeyRing } from "./sign-in-factor-settings";
@@ -35,7 +36,11 @@ export type SecondStepView = {
   reset: StepResetView;
 };
 
-export async function readSecondStep(pendingDigest: Buffer, resetOn = false): Promise<SecondStepView> {
+export async function readSecondStep(
+  pendingDigest: Buffer,
+  resetOn = false,
+  records: KeysSideRecords = NO_KEYS_SIDE_RECORDS
+): Promise<SecondStepView> {
   const { rows } = await executeExomemSql`
     /* exomem:read-second-step */
     SELECT pending.tenant_id, pending.expires_at, pending.invite_digest IS NOT NULL AS invitation,
@@ -47,7 +52,6 @@ export async function readSecondStep(pendingDigest: Buffer, resetOn = false): Pr
         WHERE code_key.tenant_id = pending.tenant_id AND code_key.revoked_at IS NULL) AS recovery_code
     FROM exomem_sign_in_pending AS pending
     WHERE pending.secret_digest = ${pendingDigest} AND pending.expires_at > now()
-      AND pending.tries < ${SIGN_IN_PENDING_MAX_TRIES}
   `;
   const row = rows[0] as
     | { tenant_id: string; expires_at: Date; invitation: boolean; passkey: boolean; app: "active" | "locked" | null; recovery_code: boolean }
@@ -59,7 +63,7 @@ export async function readSecondStep(pendingDigest: Buffer, resetOn = false): Pr
     recoveryCode: row.recovery_code,
     invitation: row.invitation,
     expiresAt: row.expires_at.toISOString(),
-    reset: await readStepReset(executeExomemSql, row.tenant_id, resetOn),
+    reset: await readStepReset(executeExomemSql, row.tenant_id, resetOn, records),
   };
 }
 

@@ -102,7 +102,6 @@ import {
   decryptSecret,
   encryptSecret,
   inviteCodePurpose,
-  resetCancelToken,
   signInCodeForTokenDigest,
   tokenDigest,
   type SecretEnvelope,
@@ -1640,7 +1639,7 @@ const EXOMEM_EMAILS = {
       renderExomemSignInResetStartedEmail({
         requestedAt: new Date(payload.requestedAt),
         dueAt: new Date(payload.dueAt),
-        cancelUrl: exomemPublicFragmentUrl(publicBaseUrl, "/exomem/reset", resetCancelToken(payload.resetId)),
+        cancelUrl: exomemPageUrl(publicBaseUrl, "/exomem/reset").toString(),
         timeZone,
         scheme: emailScheme,
         themeChoice,
@@ -1657,7 +1656,7 @@ const EXOMEM_EMAILS = {
     render: ({ payload, context, timeZone, emailScheme, themeChoice, publicBaseUrl }) =>
       renderExomemSignInResetReminderEmail({
         dueAt: context.reset.due_at,
-        cancelUrl: exomemPublicFragmentUrl(publicBaseUrl, "/exomem/reset", resetCancelToken(payload.resetId)),
+        cancelUrl: exomemPageUrl(publicBaseUrl, "/exomem/reset").toString(),
         timeZone,
         scheme: emailScheme,
         themeChoice,
@@ -1674,7 +1673,7 @@ const EXOMEM_EMAILS = {
     render: ({ payload, context, timeZone, emailScheme, themeChoice, publicBaseUrl }) =>
       renderExomemSignInResetDueEmail({
         closesAt: context.reset.closes_at,
-        cancelUrl: exomemPublicFragmentUrl(publicBaseUrl, "/exomem/reset", resetCancelToken(payload.resetId)),
+        cancelUrl: exomemPageUrl(publicBaseUrl, "/exomem/reset").toString(),
         timeZone,
         scheme: emailScheme,
         themeChoice,

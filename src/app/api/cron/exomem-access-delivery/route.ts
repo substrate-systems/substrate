@@ -22,7 +22,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     const [magicLinks, outbox, signInResets] = await Promise.allSettled([
       drainMagicLinkDeliveries({ maxMessages: 5, timeBudgetMs: 8_000 }),
       drainExomemEmailOutbox({ maxMessages: 20, timeBudgetMs: 8_000 }),
-      sweepSignInResets(undefined, signInFactorSettings().resetOn),
+      sweepSignInResets(),
     ]);
     // The only record of what a pass sent, retried, gave up on or let expire:
     // counts, no content, for each lane that did any of it, logged before a

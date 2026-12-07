@@ -95,33 +95,29 @@ export type AccountNoticeReset = { requestedAt: Date; dueAt: Date; closesAt: Dat
  * authenticator app or a recovery code, or sign in on Home with a passkey. Times are UTC
  * because the assistant does not know the person's time zone.
  */
-function composeAccountNoticeSay(
-  reset: AccountNoticeReset,
-  at: Date,
-  resetOn: boolean
-): { state: "scheduled" | "active"; say: string } {
+function composeAccountNoticeSay(reset: AccountNoticeReset, at: Date): { state: "scheduled" | "active"; say: string } {
   const cancelUrl = exomemPublicPageUrl("/exomem/reset").toString();
+  // The cancel instruction comes first: the header clip takes from the tail, so the dates —
+  // the part that can stand losing — sit last (add-sign-in-reset, third-correction low 7).
   const tail =
-    `they can cancel at ${cancelUrl} with two consecutive codes of their authenticator app or a recovery code, or sign in on Home with a passkey.`;
+    `they can cancel at ${cancelUrl} with two consecutive codes of their authenticator app or a recovery code, or sign in on Home with a passkey`;
   if (at.getTime() < reset.dueAt.getTime()) {
     return {
       state: "scheduled",
       say:
         SAY_INSTRUCTION +
-        `someone asked on ${emailDateTime(reset.requestedAt, null)} to reset how this Evermatter account signs in. ` +
-        `If that was not them, before ${emailDateTime(reset.dueAt, null)} ` +
-        tail,
+        `if someone asked to reset how this Evermatter account signs in and that was not them, ` +
+        tail +
+        `, before ${emailDateTime(reset.dueAt, null)} — the ask came on ${emailDateTime(reset.requestedAt, null)}.`,
     };
   }
   return {
     state: "active",
     say:
       SAY_INSTRUCTION +
-      `someone asked on ${emailDateTime(reset.requestedAt, null)} to reset how this Evermatter account signs in, ` +
-      (resetOn
-        ? "and it can now be finished at any moment. If that was not them, at once "
-        : "and it is due, but finishing is switched off, so it cannot be finished now. If that was not them, ") +
-      tail,
+      `if someone asked to reset how this Evermatter account signs in and that was not them, ` +
+      tail +
+      ` — it can be finished at any moment. The ask came on ${emailDateTime(reset.requestedAt, null)}.`,
   };
 }
 
@@ -144,9 +140,9 @@ export function noticeHeaderIsIncident(header: string): boolean {
  * request — the reset belongs to one account, so the operator notices' shared cache cannot hold
  * it — and bounded the same way. `null` once the window closed.
  */
-export function encodeAccountNoticeHeader(reset: AccountNoticeReset, at: Date, resetOn = true): string | null {
+export function encodeAccountNoticeHeader(reset: AccountNoticeReset, at: Date): string | null {
   if (at.getTime() >= reset.closesAt.getTime()) return null;
-  const { state, say } = composeAccountNoticeSay(reset, at, resetOn);
+  const { state, say } = composeAccountNoticeSay(reset, at);
   const json = JSON.stringify({
     v: 1,
     kind: "account",

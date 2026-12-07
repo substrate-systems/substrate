@@ -110,7 +110,12 @@ export function ceremonyProofMessage(input: {
  * ceremony key, no re-key", and every call that needs a proof refuses.
  */
 export type KeysSideRecords = {
-  /** True when the records come from the keys side itself; false for the fail-closed default. */
+  /**
+   * True when the records come from the keys side itself; false for the fail-closed default.
+   * `true` is a contract, not just a flag (add-sign-in-reset decision 1): it means the records
+   * are real AND the keys side's lock-on write takes the tenant row `FOR UPDATE`, so a lock-on
+   * can never slip between the reset's `lockOn` read and its finish.
+   */
   wired: boolean;
   lockOn(tx: ExomemSql, tenantId: string): Promise<boolean>;
   ceremonyPublicKey(tx: ExomemSql, cellId: string): Promise<Uint8Array | null>;

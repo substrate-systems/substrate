@@ -7,8 +7,9 @@
 -- `state` is the closed protocol set the lifecycle knows; `cancel_reason` the closed set of ways
 -- a reset ends without finishing. A waiting reset has no `ended_at`; every ended state carries
 -- one. `cancel_reason` belongs to `cancelled` alone. `owner_proved` is generated from the reason:
--- the reasons that prove the owner (a factor, a code, or the owner session's own click) start
--- the restart cool-down; `email_link` and `lock` do not.
+-- the reasons that prove the owner (a factor, a code, or a Home cancel from a session that
+-- proved a factor) start the restart cool-down; `home_mailbox` — a Home cancel from a session
+-- that proved only the emailed code — and `lock` do not.
 CREATE TABLE exomem_sign_in_resets (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   tenant_id uuid NOT NULL REFERENCES exomem_tenants(id) ON DELETE CASCADE,
@@ -21,11 +22,10 @@ CREATE TABLE exomem_sign_in_resets (
   due_notified_at timestamptz,
   ended_at timestamptz,
   cancel_reason text
-    CHECK (cancel_reason IN ('factor_sign_in', 'factor_check', 'recovery', 'code_key', 'app_code', 'email_link', 'home', 'lock')),
+    CHECK (cancel_reason IN ('factor_sign_in', 'factor_check', 'recovery', 'code_key', 'app_code', 'home', 'home_mailbox', 'lock')),
   owner_proved boolean NOT NULL GENERATED ALWAYS AS
     (cancel_reason IS NOT NULL AND cancel_reason IN ('factor_sign_in', 'factor_check', 'recovery', 'code_key', 'app_code', 'home')) STORED,
   notified_at timestamptz,
-  cancel_token_digest bytea NOT NULL CHECK (octet_length(cancel_token_digest) = 32),
   request_device_id text CHECK (char_length(request_device_id) <= 512),
   CHECK (due_at = requested_at + interval '168 hours'),
   CHECK (closes_at = due_at + interval '168 hours'),
@@ -37,9 +37,6 @@ CREATE TABLE exomem_sign_in_resets (
 -- triggers and the gateway's notice probe find the waiting row through it.
 CREATE UNIQUE INDEX exomem_sign_in_resets_waiting_idx
   ON exomem_sign_in_resets (tenant_id) WHERE state = 'waiting';
-
--- The emailed link's one-purpose token, by its HMAC. The cancel page looks the reset up by it.
-CREATE UNIQUE INDEX exomem_sign_in_resets_token_idx ON exomem_sign_in_resets (cancel_token_digest);
 
 -- The lifecycle sweep reads waiting rows by their due time (reminder, due notice, expiry).
 CREATE INDEX exomem_sign_in_resets_due_idx

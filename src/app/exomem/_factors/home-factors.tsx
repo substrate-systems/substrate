@@ -173,7 +173,7 @@ export function useHomeFactors({
         {resetCardCopy.waiting(dayMonth(card.reset.dueAt))}
       </Notice>
     ) : card?.reset?.state === "cancelled" ? (
-      <Notice layout="row" attention>{resetCardCopy.cancelled(dayMonth(card.reset.endedAt), card.reset.cancelReason)}</Notice>
+      <Notice layout="row" attention>{resetCardCopy.cancelled(dayMonth(card.reset.requestedAt), dayMonth(card.reset.endedAt), card.reset.cancelReason)}</Notice>
     ) : null;
   const recommendation =
     resetNotice ??
