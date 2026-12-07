@@ -12,7 +12,7 @@ export const metadata = buildExomemMetadata({
 
 export default function ExomemTermsPage() {
   return (
-    <ExomemPublicPage title="Evermatter Cloud terms" eyebrow="Revised 25 November 2026">
+    <ExomemPublicPage title="Evermatter Cloud terms" eyebrow="Revised 7 December 2026">
       <p>
         These terms are an agreement between you and Substrate Systems OÜ (Estonian registry code
         17394552), Siidisaba tn 13/2-14, 11311 Tallinn, Estonia, for Evermatter Cloud. They apply
@@ -53,6 +53,15 @@ export default function ExomemTermsPage() {
         providers handle data.
       </p>
 
+      <h2>Content you ask Cloud to save</h2>
+      <p>
+        When you, or an AI client acting for you, ask Evermatter Cloud to save a link, Cloud fetches
+        that one public page, document or audio file and stores it in your account only. You direct
+        each save and keep what it saves private: Cloud publishes nothing. You are responsible for
+        having the right to keep the content you ask Cloud to save. Do not use saving to collect
+        content from sources you know to be unlawful.
+      </p>
+
       <h2>Acceptable use and availability</h2>
       <p>
         Do not use Evermatter Cloud to break the law; infringe privacy, confidentiality, or
@@ -61,6 +70,29 @@ export default function ExomemTermsPage() {
         automated traffic that creates unreasonable load. We may apply reasonable storage, request,
         and rate limits. We may suspend access immediately where needed to protect users, data,
         infrastructure, or third parties, and will give notice where lawful and practicable.
+      </p>
+
+      <h2>Notices and removal</h2>
+      <p>
+        We may delete a single item after a substantiated notice that it is illegal, or that it
+        breaches these terms. When we do, the account holder receives a statement of reasons and can
+        reply or object through the contact address below. The{" "}
+        <Link href={productHref("/exomem/support")}>support page</Link> explains how to report
+        content and how we handle a notice.
+      </p>
+
+      <h2>Points of contact under the Digital Services Act</h2>
+      <p>
+        Under Article 11 of the Digital Services Act, our single point of contact for authorities of
+        the EU Member States, the European Commission and the European Board for Digital Services is{" "}
+        <a href="mailto:founder@substratesystems.io">founder@substratesystems.io</a>. We accept
+        communications in Estonian and English.
+      </p>
+      <p>
+        Under Article 12, users can reach us at the same address. It is not automated only: a person
+        reads and replies to each message. We act on orders we receive from the competent
+        authorities, and we report information that suggests a threat to someone&apos;s life or
+        safety to the competent authorities.
       </p>
 
       <h2>Subscription, export, and deletion</h2>
