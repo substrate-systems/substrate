@@ -310,23 +310,13 @@ export async function secondStepPasskey(response: AuthenticationResponseJSON): P
   };
 }
 
-/**
- * A locked app's correct code can cancel a waiting reset instead of signing in — the route then
- * answers `reset: "cancelled"` with no session (`add-sign-in-reset` decision 3).
- */
-export type SecondStepAppAnswer =
-  | { signedIn: SignedIn; resetCancelled: false }
-  | { signedIn: null; resetCancelled: true };
-
-export async function secondStepApp(code: string): Promise<SecondStepAppAnswer> {
-  const body = await factorCall<{ destination?: string; reset?: string }>(
+export async function secondStepApp(code: string): Promise<SignedIn> {
+  const body = await factorCall<{ destination?: string }>(
     "/api/evermatter/access/second-step/app",
     "POST",
     { code }
   );
-  return body.reset === "cancelled"
-    ? { signedIn: null, resetCancelled: true }
-    : { signedIn: { destination: body.destination! }, resetCancelled: false };
+  return { destination: body.destination! };
 }
 
 // --- Sign-in reset ---
@@ -355,7 +345,7 @@ export type ResetCancelView = {
   dueAt: string;
   closesAt: string;
   endedAt: string | null;
-  proofs: { passkey: boolean; app: boolean; codeKeys: { id: string; version: number }[] };
+  proofs: { app: boolean; codeKeys: { id: string; version: number }[] };
 };
 
 export async function readResetCancel(token: string): Promise<ResetCancelView> {
@@ -380,47 +370,25 @@ export async function cancelReset(token: string): Promise<ResetCancelOutcome> {
   ).reset;
 }
 
-export async function resetCancelPasskeyOptions(
-  token: string
-): Promise<PublicKeyCredentialRequestOptionsJSON> {
-  return (
-    await factorCall<{ options: PublicKeyCredentialRequestOptionsJSON }>(
-      "/api/evermatter/access/reset/cancel/passkey/options",
-      "POST",
-      { token }
-    )
-  ).options;
-}
+/** What names the reset a cancel-only proof acts on: the emailed token, or the account's email. */
+export type ResetCancelIdentity = { token?: string; email?: string };
 
-export async function cancelResetWithPasskey(
-  token: string,
-  response: AuthenticationResponseJSON
-): Promise<ResetCancelOutcome> {
-  return (
-    await factorCall<{ reset: ResetCancelOutcome }>(
-      "/api/evermatter/access/reset/cancel/passkey",
-      "POST",
-      { token, response }
-    )
-  ).reset;
-}
-
-export async function cancelResetWithApp(token: string, code: string): Promise<ResetCancelOutcome> {
+export async function cancelResetWithApp(identity: ResetCancelIdentity, code: string): Promise<ResetCancelOutcome> {
   return (
     await factorCall<{ reset: ResetCancelOutcome }>(
       "/api/evermatter/access/reset/cancel/app",
       "POST",
-      { token, code }
+      { ...identity, code }
     )
   ).reset;
 }
 
-export async function resetCancelCodeChallenge(token: string): Promise<RecoveryChallenge> {
+export async function resetCancelCodeChallenge(identity: ResetCancelIdentity): Promise<RecoveryChallenge> {
   const body = await factorCall<{
     tenantId?: unknown;
     challenge: string;
     codeKeys: { id: string; version: number }[];
-  }>("/api/evermatter/access/reset/cancel/code-key/challenge", "POST", { token });
+  }>("/api/evermatter/access/reset/cancel/code-key/challenge", "POST", { ...identity });
   return {
     tenantId: typeof body.tenantId === "string" ? body.tenantId : null,
     challenge: body.challenge,
@@ -429,7 +397,7 @@ export async function resetCancelCodeChallenge(token: string): Promise<RecoveryC
 }
 
 export async function cancelResetWithCode(
-  token: string,
+  identity: ResetCancelIdentity,
   challenge: string,
   signatures: CodeKeySignature[]
 ): Promise<ResetCancelOutcome> {
@@ -437,7 +405,7 @@ export async function cancelResetWithCode(
     await factorCall<{ reset: ResetCancelOutcome }>(
       "/api/evermatter/access/reset/cancel/code-key",
       "POST",
-      { token, challenge, signatures }
+      { ...identity, challenge, signatures }
     )
   ).reset;
 }

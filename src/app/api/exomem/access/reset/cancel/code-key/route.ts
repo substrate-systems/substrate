@@ -8,20 +8,24 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 /**
- * POST /api/exomem/access/reset/cancel/code-key: cancels the token's waiting reset with the
- * typed recovery code's signatures over its challenge, one per active code key — an owner
- * proof, so it starts the thirty-day cool-down. Body `{token, challenge, signatures}`.
- * Answers `{success, reset: "cancelled"|"ended", requestId}`; no verified signature is 401
- * FACTOR_REFUSED and counts under signInResetCodeNetwork.
+ * POST /api/exomem/access/reset/cancel/code-key: cancels a waiting reset with the typed recovery
+ * code's signatures over its challenge — an owner proof, so it starts the thirty-day cool-down.
+ * Body `{token?, email?, challenge, signatures}`: the emailed token, or the account's typed
+ * email. Answers `{success, reset: "cancelled"|"ended", requestId}`. Without the token, a wrong
+ * proof, an unknown address and an account with no waiting reset all get the same 401
+ * FACTOR_REFUSED; a miss counts under signInResetCodeNetwork only.
  */
 export async function POST(request: Request): Promise<NextResponse> {
   return factorRoute(request, "sign_in_reset.cancel_code_key", { sameOrigin: false }, async (requestId) => {
-    const body = await readFactorBody(request, ["token", "challenge", "signatures"]);
-    const outcome = await cancelResetByCodeKey(stringField(body, "token")!, {
-      challenge: stringField(body, "challenge")!,
-      signatures: codeKeySignaturesField(body),
-      network: clientNetworkKey(clientAddressKey(request) ?? "unavailable"),
-    });
+    const body = await readFactorBody(request, ["token", "email", "challenge", "signatures"]);
+    const outcome = await cancelResetByCodeKey(
+      { token: stringField(body, "token", { optional: true }), email: stringField(body, "email", { optional: true }) },
+      {
+        challenge: stringField(body, "challenge")!,
+        signatures: codeKeySignaturesField(body),
+        network: clientNetworkKey(clientAddressKey(request) ?? "unavailable"),
+      }
+    );
     return json({ reset: outcome }, requestId);
   });
 }

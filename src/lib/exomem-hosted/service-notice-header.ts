@@ -14,6 +14,7 @@ import {
   type ServiceNotice,
 } from "./service-notice-model";
 import { statusPageUrl } from "./status-page-url";
+import { exomemPublicPageUrl } from "./public-origin";
 import { emailDateTime, emailTimeSpan } from "../email-templates/exomem-email-time";
 
 export const SAY_MAX_CHARS = 400;
@@ -89,22 +90,25 @@ export type AccountNoticeReset = { requestedAt: Date; dueAt: Date; closesAt: Dat
 
 /**
  * The `say` of the `account` notice (add-sign-in-reset D2): `scheduled` before the due time and
- * `active` after, each telling the assistant that a factor or a code on Home cancels it. Times
- * are UTC because the assistant does not know the person's time zone.
+ * `active` after. The tail names the cancel page by its public URL — never an account
+ * identifier — and is true for every owner: cancel there with the authenticator app or a
+ * recovery code, or sign in on Home with a passkey. Times are UTC because the assistant does
+ * not know the person's time zone.
  */
 function composeAccountNoticeSay(
   reset: AccountNoticeReset,
   at: Date
 ): { state: "scheduled" | "active"; say: string } {
+  const cancelUrl = exomemPublicPageUrl("/exomem/reset").toString();
   const tail =
-    "with a passkey, or with their authenticator app or a recovery code in a browser they used before; that cancels it.";
+    `they can cancel at ${cancelUrl} with their authenticator app or a recovery code, or sign in on Home with a passkey.`;
   if (at.getTime() < reset.dueAt.getTime()) {
     return {
       state: "scheduled",
       say:
         SAY_INSTRUCTION +
         `someone asked on ${emailDateTime(reset.requestedAt, null)} to reset how this Evermatter account signs in. ` +
-        `If that was not them, they should sign in on Home before ${emailDateTime(reset.dueAt, null)} ` +
+        `If that was not them, before ${emailDateTime(reset.dueAt, null)} ` +
         tail,
     };
   }
@@ -113,9 +117,22 @@ function composeAccountNoticeSay(
     say:
       SAY_INSTRUCTION +
       `someone asked on ${emailDateTime(reset.requestedAt, null)} to reset how this Evermatter account signs in, ` +
-      "and it can now be finished at any moment. If that was not them, they should sign in on Home at once " +
+      "and it can now be finished at any moment. If that was not them, at once " +
       tail,
   };
+}
+
+/**
+ * Whether an encoded notice header names an incident: the gateway decodes it to let an active
+ * incident stay ahead of an account notice, while maintenance yields (add-sign-in-reset, D-F).
+ */
+export function noticeHeaderIsIncident(header: string): boolean {
+  try {
+    const parsed = JSON.parse(Buffer.from(header, "base64url").toString("utf8")) as { kind?: unknown };
+    return parsed.kind === "incident";
+  } catch {
+    return false;
+  }
 }
 
 /**

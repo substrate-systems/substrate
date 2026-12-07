@@ -8,47 +8,47 @@ import { appPagePathHere, takeFragmentToken } from "@/lib/exomem-hosted/hosted-b
 import { JourneyPage } from "../_journey/JourneyPage";
 import { StepActions, StepHeading, StepNotice } from "../_journey/parts";
 import journey from "../_journey/journey.module.css";
-import { authenticate, CeremonyError, sendAssertion, useWebAuthnRuns } from "../_factors/ceremony";
-import { codeShapeValid, signHexChallenge } from "../_factors/codes";
+import { codeShapeValid, signSessionChallenge } from "../_factors/codes";
 import { resetCancelCopy } from "../_factors/copy";
 import { dayMonthTime } from "../home/home-format";
 import {
   cancelReset,
   cancelResetWithApp,
   cancelResetWithCode,
-  cancelResetWithPasskey,
   readResetCancel,
   refusalCode,
   resetCancelCodeChallenge,
-  resetCancelPasskeyOptions,
   type CodeKeySignature,
+  type ResetCancelIdentity,
   type ResetCancelView,
 } from "../_factors/factor-api";
 
 type Screen =
   | { kind: "checking" }
+  | { kind: "email" }
+  | { kind: "proofs"; email: string }
   | { kind: "invalid" }
   | { kind: "ready"; view: ResetCancelView; token: string }
   | { kind: "cancelled" }
   | { kind: "ended"; view: ResetCancelView };
 
 /**
- * The start email's cancel page (add-sign-in-reset decision 4): the link's token lives in the
+ * The cancel page (add-sign-in-reset decision 4): the emailed link's token lives in the
  * fragment and leaves the browser only inside a POST. Opening the page reads and changes
  * nothing; "Cancel the reset" cancels on the mailbox's word alone, and each proof the account
- * still holds cancels with the cool-down.
+ * still holds cancels with the cool-down. With no token the person types the account's email,
+ * and the same proofs answer identically whether the address has a reset or not.
  */
 export default function ResetClient() {
   const started = useRef(false);
   const [screen, setScreen] = useState<Screen>({ kind: "checking" });
-  const runs = useWebAuthnRuns();
 
   useEffect(() => {
     if (started.current) return;
     started.current = true;
     const token = takeFragmentToken();
     if (!token) {
-      queueMicrotask(() => setScreen({ kind: "invalid" }));
+      queueMicrotask(() => setScreen({ kind: "email" }));
       return;
     }
     void readResetCancel(token)
@@ -76,6 +76,17 @@ export default function ResetClient() {
           <StepHeading title={resetCancelCopy.invalidTitle} />
           <StepNotice>{resetCancelCopy.invalid}</StepNotice>
         </>
+      ) : screen.kind === "email" ? (
+        <EmailScreen onEmail={(email) => setScreen({ kind: "proofs", email })} />
+      ) : screen.kind === "proofs" ? (
+        <ProofsView
+          identity={{ email: screen.email }}
+          times={null}
+          showPlain={false}
+          showApp
+          showCodeKey
+          onOutcome={() => setScreen({ kind: "cancelled" })}
+        />
       ) : screen.kind === "cancelled" ? (
         <>
           <StepHeading title={resetCancelCopy.cancelledTitle} lede={resetCancelCopy.cancelled} />
@@ -100,27 +111,69 @@ export default function ResetClient() {
           />
         </>
       ) : (
-        <CancelView
-          view={screen.view}
-          token={screen.token}
-          runs={runs}
-          onOutcome={(outcome) => setScreen(outcome === "cancelled" ? { kind: "cancelled" } : { kind: "ended", view: screen.view })}
+        <ProofsView
+          identity={{ token: screen.token }}
+          times={{ requestedAt: screen.view.requestedAt, dueAt: screen.view.dueAt }}
+          showPlain
+          showApp={screen.view.proofs.app}
+          showCodeKey={screen.view.proofs.codeKeys.length > 0}
+          onOutcome={(outcome) =>
+            setScreen(outcome === "cancelled" ? { kind: "cancelled" } : { kind: "ended", view: screen.view })
+          }
         />
       )}
     </JourneyPage>
   );
 }
 
-/** The waiting reset: the plain cancel, then the proofs the account still holds. */
-function CancelView({
-  view,
-  token,
-  runs,
+/**
+ * No token in the link: the person names the account by its email. The proofs that follow
+ * answer the same way for a wrong proof, an unknown address and an account with nothing waiting,
+ * so this screen carries no verdict at all.
+ */
+function EmailScreen({ onEmail }: { onEmail: (email: string) => void }) {
+  const [email, setEmail] = useState("");
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const trimmed = email.trim();
+    if (!trimmed) return;
+    onEmail(trimmed);
+  }
+  return (
+    <>
+      <StepHeading title={resetCancelCopy.emailTitle} lede={resetCancelCopy.emailLede} />
+      <form className={journey.form} onSubmit={submit} noValidate>
+        <TextField
+          surface="page"
+          label={resetCancelCopy.emailLabel}
+          name="account-email"
+          type="email"
+          autoComplete="email"
+          autoCapitalize="none"
+          spellCheck={false}
+          value={email}
+          onChange={(event) => setEmail(event.target.value)}
+        />
+        <StepActions primaryType="submit" primary={{ label: resetCancelCopy.emailNext, onClick: () => {} }} />
+      </form>
+    </>
+  );
+}
+
+/** The proofs, keyed by the emailed token or by the typed email — the same forms either way. */
+function ProofsView({
+  identity,
+  times,
+  showPlain,
+  showApp,
+  showCodeKey,
   onOutcome,
 }: {
-  view: ResetCancelView;
-  token: string;
-  runs: boolean;
+  identity: ResetCancelIdentity;
+  times: { requestedAt: string; dueAt: string } | null;
+  showPlain: boolean;
+  showApp: boolean;
+  showCodeKey: boolean;
   onOutcome: (outcome: "cancelled" | "ended") => void;
 }) {
   const [working, setWorking] = useState<string | null>(null);
@@ -135,40 +188,13 @@ function CancelView({
   }
 
   async function plain() {
-    if (working) return;
+    if (working || !identity.token) return;
     setWorking("plain");
     setLine(null);
     try {
-      onOutcome(await cancelReset(token));
+      onOutcome(await cancelReset(identity.token));
     } catch (error) {
       setLine(refusalCode(error) === "RATE_LIMITED" ? resetCancelCopy.limited : resetCancelCopy.failed);
-      setWorking(null);
-    }
-  }
-
-  async function passkey() {
-    if (working || !runs) return;
-    setWorking("passkey");
-    setLine(null);
-    try {
-      for (let attempt = 0; ; attempt += 1) {
-        const options = await resetCancelPasskeyOptions(token);
-        const response = await authenticate(options, {});
-        try {
-          const outcome = await sendAssertion(options, response, () =>
-            cancelResetWithPasskey(token, response)
-          );
-          onOutcome(outcome);
-          return;
-        } catch (error) {
-          if (refusalCode(error) === "CEREMONY_EXPIRED" && attempt === 0) continue;
-          throw error;
-        }
-      }
-    } catch (error) {
-      if (error instanceof CeremonyError) {
-        setLine(error.failure === "aborted" ? null : resetCancelCopy.failed);
-      } else setLine(lineFor(error));
       setWorking(null);
     }
   }
@@ -178,7 +204,7 @@ function CancelView({
     setAppState("checking");
     setLine(null);
     try {
-      onOutcome(await cancelResetWithApp(token, digits));
+      onOutcome(await cancelResetWithApp(identity, digits));
     } catch (error) {
       setAppCode("");
       setAppState("refused");
@@ -196,11 +222,11 @@ function CancelView({
     setWorking("code");
     setLine(null);
     try {
-      const challenge = await resetCancelCodeChallenge(token);
+      const challenge = await resetCancelCodeChallenge(identity);
       if (!challenge.tenantId) throw new Error("no tenant");
       const signatures: CodeKeySignature[] = [];
       for (const key of challenge.codeKeys) {
-        const signature = await signHexChallenge(typedCode, challenge.tenantId, key.version, challenge.challenge);
+        const signature = await signSessionChallenge(typedCode, challenge.tenantId, key.version, challenge.challenge);
         if (!signature) {
           setLine(resetCancelCopy.wrong);
           setWorking(null);
@@ -208,7 +234,7 @@ function CancelView({
         }
         signatures.push({ codeKeyId: key.id, signature });
       }
-      onOutcome(await cancelResetWithCode(token, challenge.challenge, signatures));
+      onOutcome(await cancelResetWithCode(identity, challenge.challenge, signatures));
     } catch (error) {
       setLine(lineFor(error));
       setWorking(null);
@@ -219,33 +245,26 @@ function CancelView({
     <>
       <StepHeading
         title={resetCancelCopy.title}
-        lede={resetCancelCopy.lede(dayMonthTime(view.requestedAt), dayMonthTime(view.dueAt))}
+        lede={
+          times
+            ? resetCancelCopy.lede(dayMonthTime(times.requestedAt), dayMonthTime(times.dueAt))
+            : resetCancelCopy.proofsLede
+        }
       />
-      <div className={journey.actions}>
-        <div className={journey.primary}>
-          <Button variant="primary" size="page" working={working === "plain"} onClick={() => void plain()} data-step-focus>
-            {working === "plain" ? resetCancelCopy.cancelling : resetCancelCopy.cancel}
-          </Button>
+      {showPlain ? (
+        <div className={journey.actions}>
+          <div className={journey.primary}>
+            <Button variant="primary" size="page" working={working === "plain"} onClick={() => void plain()} data-step-focus>
+              {working === "plain" ? resetCancelCopy.cancelling : resetCancelCopy.cancel}
+            </Button>
+          </div>
+          <p className={journey.codeLine}>{resetCancelCopy.cancelLine}</p>
         </div>
-        <p className={journey.codeLine}>{resetCancelCopy.cancelLine}</p>
-      </div>
-      {view.proofs.passkey || view.proofs.app || view.proofs.codeKeys.length > 0 ? (
+      ) : null}
+      {showPlain && (showApp || showCodeKey) ? (
         <p className={journey.codeLine}>{resetCancelCopy.proofsTitle}</p>
       ) : null}
-      {view.proofs.passkey ? (
-        <div className={journey.actions}>
-          <Button
-            variant="secondary"
-            size="page"
-            working={working === "passkey"}
-            disabled={!runs}
-            onClick={() => void passkey()}
-          >
-            {working === "passkey" ? resetCancelCopy.passkeyWorking : resetCancelCopy.passkey}
-          </Button>
-        </div>
-      ) : null}
-      {view.proofs.app ? (
+      {showApp ? (
         <div className={journey.code}>
           <CodeSlots
             label={resetCancelCopy.appLabel}
@@ -262,7 +281,7 @@ function CancelView({
           <p id={appLineId} className={journey.codeLine}>{resetCancelCopy.appHint}</p>
         </div>
       ) : null}
-      {view.proofs.codeKeys.length > 0 ? (
+      {showCodeKey ? (
         <form className={journey.form} onSubmit={(event) => void code(event)} noValidate>
           <TextField
             surface="page"

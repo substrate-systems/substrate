@@ -4,28 +4,29 @@
  * for 168 hours, then the reset opens for another 168 and its finish removes every passkey, the
  * authenticator app and every code key. Anything the owner holds cancels it — mostly in the
  * database's own triggers (migration 0116); the routes here cover the cancels the triggers
- * cannot see: Home, the emailed link's cancel page and a locked app's code.
+ * cannot see: Home and the cancel page's proofs, which work with the emailed token or with the
+ * account's typed email alone.
  */
 
-import type { AuthenticationResponseJSON, PublicKeyCredentialRequestOptionsJSON } from "@simplewebauthn/server";
+import { createHmac, randomUUID } from "node:crypto";
 import type { ExomemThemeChoice } from "@/lib/exomem/theme";
 import type { ExomemEmailScheme } from "@/lib/email-templates/exomem-email";
-import { acceptAppCode, tryAppCodeForReset } from "./authenticator-app";
+import { acceptAppCode } from "./authenticator-app";
 import { NO_KEYS_SIDE_RECORDS, type KeysSideRecords } from "./ceremony-proof";
 import { verifyCodeKeySignatures, type CodeKeySignature } from "./code-keys";
 import { executeExomemSql, withExomemTransaction, type ExomemSql } from "./db";
 import { enqueueExomemEmail } from "./email-outbox";
 import { exomemErrors } from "./errors";
 import { emitAccessEvent } from "./http";
-import { commitCounterRefusal, passkeyAuthenticationOptions, withPasskeyAssertion } from "./passkeys";
 import { EXOMEM_RATE_LIMITS, giveBackExomemRateLimit, takeExomemRateLimit } from "./rate-limit";
 import { revokeEveryGrant } from "./grant-revocation";
 import { mintSessionMaterial, type SessionMaterial } from "./sessions";
 import { checkCeremonyChallenge, consumeChallengeDigest, mintCeremonyChallenge } from "./sign-in-challenge";
 import { knownSignInDevice } from "./sign-in-device";
-import { generateExternalToken, tokenDigest } from "./security";
+import { controlPlaneKeyFromEnv, resetCancelToken, tokenDigest } from "./security";
 import type { FactorActor } from "./sign-in-factor-state";
 import type { SignInFactorSettings, TotpSeedKeyRing } from "./sign-in-factor-settings";
+import { matchingTotpStep, mintTotpSecret } from "./totp";
 
 const RESET_WAIT_MS = 168 * 60 * 60 * 1000;
 const RESET_FINISH_WINDOW_MS = 168 * 60 * 60 * 1000;
@@ -34,6 +35,8 @@ export const OWNER_PROVED_COOLDOWN_MS = 30 * 24 * 60 * 60 * 1000;
 /** The start email's reminder goes a day before the reset is due (decision 2). */
 const REMINDER_LEAD_MS = 24 * 60 * 60 * 1000;
 const SWEEP_LIMIT = 100;
+/** How long an ended row stays for the record once its notices went (decision 4). */
+const ENDED_ROW_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 
 /** The `state` column's closed set, as `exomem_sign_in_resets_state_check` declares it. */
 type SignInResetState = "waiting" | "cancelled" | "expired" | "finished";
@@ -42,6 +45,7 @@ type SignInResetCancelReason =
   | "factor_sign_in"
   | "factor_check"
   | "recovery"
+  | "app_code"
   | "email_link"
   | "home"
   | "lock";
@@ -68,7 +72,7 @@ function resetCancelBinding(resetId: string): string {
  * count does not filter it — a pending whose factor tries are spent is exactly who needs a
  * reset — so the row's own expiry bounds it.
  */
-export async function pendingForReset(
+async function pendingForReset(
   digest: Buffer
 ): Promise<{ id: string; tenantId: string; formNonce: string | null }> {
   const { rows } = await executeExomemSql`
@@ -85,14 +89,14 @@ export async function pendingForReset(
 
 /** What the second step may offer about a reset: a start, the waiting times, or a finish. */
 export type StepResetView =
-  /** The account could start one now: a factor or pending enrolment, no wait, no cool-down. */
+  /** The account could start one now: a factor held, no wait, no cool-down. */
   | { kind: "startable" }
   | { kind: "waiting"; requestedAt: string; dueAt: string }
   /** Due and inside the finish window: the step offers "Finish the reset". */
   | { kind: "due"; requestedAt: string; dueAt: string; closesAt: string }
   /** An owner-proved cancel inside 30 days refuses a new start; the step says until when. */
   | { kind: "cooldown"; until: string }
-  /** Nothing to show: the setting is off, or the account holds no factor and is not pending. */
+  /** Nothing to show: the setting is off, or the account holds no factor. */
   | { kind: "none" };
 
 /**
@@ -116,8 +120,7 @@ export async function readStepReset(
           AND reset.state = 'cancelled'
           AND reset.ended_at > now() - ${OWNER_PROVED_COOLDOWN_MS} * interval '1 millisecond'
       ) AS cooldown_until,
-      (tenant.factors_pending_since IS NOT NULL
-        OR EXISTS (SELECT 1 FROM exomem_passkeys AS passkey
+      (EXISTS (SELECT 1 FROM exomem_passkeys AS passkey
           WHERE passkey.tenant_id = tenant.id AND passkey.revoked_at IS NULL)
         OR EXISTS (SELECT 1 FROM exomem_totp_authenticators AS app
           WHERE app.tenant_id = tenant.id AND app.removed_at IS NULL AND app.confirmed_at IS NOT NULL)
@@ -172,8 +175,7 @@ async function lockResetTenant(tx: ExomemSql, tenantId: string): Promise<ResetTe
     /* exomem:sign-in-reset-lock-tenant */
     SELECT tenant.id, tenant.owner_user_id, owner.email::text AS email,
            tenant.time_zone, tenant.email_scheme, tenant.theme_choice,
-           (tenant.factors_pending_since IS NOT NULL
-             OR EXISTS (SELECT 1 FROM exomem_passkeys AS passkey
+           (EXISTS (SELECT 1 FROM exomem_passkeys AS passkey
                WHERE passkey.tenant_id = tenant.id AND passkey.revoked_at IS NULL)
              OR EXISTS (SELECT 1 FROM exomem_totp_authenticators AS app
                WHERE app.tenant_id = tenant.id AND app.removed_at IS NULL AND app.confirmed_at IS NOT NULL)
@@ -211,7 +213,8 @@ export async function startSignInReset(input: {
   if (!(await takeExomemRateLimit(EXOMEM_RATE_LIMITS.sessionEmailCheckSend, pending.tenantId))) {
     throw exomemErrors.rateLimited();
   }
-  const token = generateExternalToken();
+  const resetId = randomUUID();
+  const token = resetCancelToken(resetId);
   try {
     const started = await withExomemTransaction(async (tx) => {
       const tenant = await lockResetTenant(tx, pending.tenantId);
@@ -224,9 +227,9 @@ export async function startSignInReset(input: {
       const inserted = await tx`
         /* exomem:sign-in-reset-start */
         INSERT INTO exomem_sign_in_resets (
-          tenant_id, requested_at, due_at, closes_at, cancel_token_digest, request_device_id
+          id, tenant_id, requested_at, due_at, closes_at, cancel_token_digest, request_device_id
         )
-        SELECT ${pending.tenantId}::uuid, now(), now() + ${RESET_WAIT_MS} * interval '1 millisecond',
+        SELECT ${resetId}::uuid, ${pending.tenantId}::uuid, now(), now() + ${RESET_WAIT_MS} * interval '1 millisecond',
                now() + ${RESET_WAIT_MS + RESET_FINISH_WINDOW_MS} * interval '1 millisecond',
                ${tokenDigest(token)}, ${requestDeviceId}
         WHERE NOT EXISTS (
@@ -265,7 +268,6 @@ export async function startSignInReset(input: {
           version: 1,
           tenantId: pending.tenantId,
           resetId: reset.id,
-          token,
           requestedAt: reset.requested_at.toISOString(),
           dueAt: reset.due_at.toISOString(),
         },
@@ -289,7 +291,8 @@ export async function startSignInReset(input: {
 
 /**
  * Cancels the tenant's waiting reset in the caller's transaction and returns whether it did.
- * `owner_proved` mirrors the CHECK's pairing of reason and proof.
+ * `owner_proved` is generated from the reason: the proof and Home reasons count, `email_link`
+ * and `lock` do not.
  */
 async function markResetCancelled(
   tx: ExomemSql,
@@ -299,9 +302,7 @@ async function markResetCancelled(
   const { rows } = await tx`
     /* exomem:sign-in-reset-cancel */
     UPDATE exomem_sign_in_resets
-    SET state = 'cancelled', cancel_reason = ${reason},
-        owner_proved = ${reason === "factor_sign_in" || reason === "factor_check" || reason === "recovery"},
-        ended_at = now()
+    SET state = 'cancelled', cancel_reason = ${reason}, ended_at = now()
     WHERE tenant_id = ${tenantId}::uuid AND state = 'waiting'
     RETURNING id
   `;
@@ -327,7 +328,7 @@ export type ResetCancelView = {
   dueAt: string;
   closesAt: string;
   endedAt: string | null;
-  proofs: { passkey: boolean; app: boolean; codeKeys: { id: string; version: number }[] };
+  proofs: { app: boolean; codeKeys: { id: string; version: number }[] };
 };
 
 async function resetByTokenDigest(execute: ExomemSql, digest: Buffer): Promise<ResetRow | null> {
@@ -352,8 +353,6 @@ export async function readResetForCancelPage(token: string): Promise<ResetCancel
   const { rows } = await executeExomemSql`
     /* exomem:sign-in-reset-cancel-proofs */
     SELECT
-      EXISTS (SELECT 1 FROM exomem_passkeys AS passkey
-        WHERE passkey.tenant_id = ${reset.tenant_id}::uuid AND passkey.revoked_at IS NULL) AS passkey,
       EXISTS (SELECT 1 FROM exomem_totp_authenticators AS app
         WHERE app.tenant_id = ${reset.tenant_id}::uuid AND app.removed_at IS NULL
           AND app.confirmed_at IS NOT NULL) AS app,
@@ -362,14 +361,14 @@ export async function readResetForCancelPage(token: string): Promise<ResetCancel
         FROM exomem_code_keys AS code_key
         WHERE code_key.tenant_id = ${reset.tenant_id}::uuid AND code_key.revoked_at IS NULL), '[]'::jsonb) AS code_keys
   `;
-  const proofs = rows[0] as { passkey: boolean; app: boolean; code_keys: { id: string; version: number }[] };
+  const proofs = rows[0] as { app: boolean; code_keys: { id: string; version: number }[] };
   return {
     state: reset.state,
     requestedAt: reset.requested_at.toISOString(),
     dueAt: reset.due_at.toISOString(),
     closesAt: reset.closes_at.toISOString(),
     endedAt: reset.ended_at?.toISOString() ?? null,
-    proofs: { passkey: proofs!.passkey, app: proofs!.app, codeKeys: proofs!.code_keys },
+    proofs: { app: proofs!.app, codeKeys: proofs!.code_keys },
   };
 }
 
@@ -393,96 +392,125 @@ export async function cancelResetByToken(token: string): Promise<"cancelled" | "
   return "cancelled";
 }
 
-/** The passkey options of the cancel page's "I have my passkey": the account's own credentials. */
-export async function resetCancelPasskeyOptions(
-  token: string,
-  settings: SignInFactorSettings
-): Promise<PublicKeyCredentialRequestOptionsJSON> {
-  const reset = await resetByTokenDigest(executeExomemSql, requireResetDigest(token));
-  if (!reset || reset.state !== "waiting") throw exomemErrors.accessTokenInvalid();
-  return passkeyAuthenticationOptions(
-    { purpose: "factor_check", binding: resetCancelBinding(reset.id), tenantId: reset.tenant_id },
-    settings
-  );
+/**
+ * Which waiting reset a cancel-only proof acts on: the emailed token's, or the account the
+ * person typed the email of. With the token, a miss of the digest or an ended reset keeps the
+ * old answers; with the email, everything but a right proof refuses the same way.
+ */
+type CancelProof = { token?: string | null; email?: string | null };
+type CancelTarget = { tenantId: string; resetId: string };
+
+/**
+ * The account a typed email names, with its waiting reset: null for an unknown address, an
+ * account with no reset and an ended one alike.
+ */
+async function resetTargetByEmail(email: string): Promise<CancelTarget | null> {
+  const { rows } = await executeExomemSql`
+    /* exomem:sign-in-reset-by-email */
+    SELECT reset.tenant_id, reset.id AS reset_id
+    FROM exomem_sign_in_resets AS reset
+    JOIN exomem_tenants AS tenant ON tenant.id = reset.tenant_id AND tenant.deleted_at IS NULL
+      AND tenant.status IN ('provisioning', 'active', 'suspended')
+    JOIN exomem_users AS owner ON owner.id = tenant.owner_user_id AND owner.deleted_at IS NULL
+    WHERE owner.email = ${email}::citext AND reset.state = 'waiting'
+  `;
+  const row = rows[0] as { tenant_id: string; reset_id: string } | undefined;
+  return row ? { tenantId: row.tenant_id, resetId: row.reset_id } : null;
 }
 
-/** "I have my passkey" on the cancel page: the proof cancels and grants no session. */
-export async function cancelResetByPasskey(
-  token: string,
-  response: AuthenticationResponseJSON,
-  settings: SignInFactorSettings
-): Promise<"cancelled" | "ended"> {
-  const reset = await resetByTokenDigest(executeExomemSql, requireResetDigest(token));
-  if (!reset) throw exomemErrors.accessTokenInvalid();
-  if (reset.state !== "waiting") return "ended";
-  try {
-    const cancelled = await withPasskeyAssertion(
-      {
-        response,
-        purpose: "factor_check",
-        binding: resetCancelBinding(reset.id),
-        tenantId: reset.tenant_id,
-        requireUserVerification: false,
-        settings,
-      },
-      async (tx) => markResetCancelled(tx, reset.tenant_id, "factor_check")
-    );
-    return cancelled ? "cancelled" : "ended";
-  } catch (error) {
-    // A backwards counter's marker and notice commit only after the refusal's rollback.
-    if (await commitCounterRefusal(error)) throw exomemErrors.factorRefused();
-    throw error;
+/**
+ * A uuid that never exists, derived from the typed email under the control-plane key. An
+ * unknown address answers every ask the same way: the same challenge shape, the same verify
+ * work, the same refusal — only a right proof against a waiting reset ever cancels.
+ */
+function absentUuid(label: string, email: string): string {
+  const bytes = createHmac("sha256", controlPlaneKeyFromEnv())
+    .update(`exomem:sign-in-reset-absent\0${label}\0`, "utf8")
+    .update(email, "utf8")
+    .digest()
+    .subarray(0, 16);
+  bytes[6] = (bytes[6]! & 0x0f) | 0x40;
+  bytes[8] = (bytes[8]! & 0x3f) | 0x80;
+  const hex = bytes.toString("hex");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+/** The reset the proof may cancel, or the deterministic stand-in that never can. */
+async function cancelTarget(proof: CancelProof): Promise<{ target: CancelTarget | null; ended: boolean }> {
+  if (proof.token !== null && proof.token !== undefined) {
+    const reset = await resetByTokenDigest(executeExomemSql, requireResetDigest(proof.token));
+    if (!reset) throw exomemErrors.accessTokenInvalid();
+    return {
+      target: reset.state === "waiting" ? { tenantId: reset.tenant_id, resetId: reset.id } : null,
+      ended: reset.state !== "waiting",
+    };
   }
+  if (proof.email !== null && proof.email !== undefined) {
+    return { target: await resetTargetByEmail(proof.email.trim()), ended: false };
+  }
+  throw exomemErrors.invalidRequest();
 }
 
 /**
  * The code-key challenge of the cancel page: a ceremony challenge bound to the reset, signed by
- * any active code key like the recovery view's. The minted challenge's own bytes are what the
- * key signs, so the challenge needs no row of its own.
+ * any active code key like the recovery view's. With no waiting reset behind the token or the
+ * email, the answer is a random challenge of the same shape bound to a reset that never was.
  */
-export async function resetCancelCodeChallenge(
-  token: string
-): Promise<{ challenge: string; codeKeys: { id: string; version: number }[]; tenantId: string }> {
-  const reset = await resetByTokenDigest(executeExomemSql, requireResetDigest(token));
-  if (!reset || reset.state !== "waiting") throw exomemErrors.accessTokenInvalid();
+export async function resetCancelCodeChallenge(proof: CancelProof): Promise<{
+  challenge: string;
+  codeKeys: { id: string; version: number }[];
+  tenantId: string;
+}> {
+  const { target, ended } = await cancelTarget(proof);
+  if (ended) throw exomemErrors.accessTokenInvalid();
+  if (!target) {
+    const tenantId = absentUuid("tenant", proof.email!);
+    return {
+      challenge: mintCeremonyChallenge("factor_check", resetCancelBinding(absentUuid("reset", proof.email!))).challenge,
+      codeKeys: [{ id: absentUuid("key", proof.email!), version: 1 }],
+      tenantId,
+    };
+  }
   const { rows } = await executeExomemSql`
     /* exomem:sign-in-reset-code-keys */
     SELECT code_key.id, code_key.version FROM exomem_code_keys AS code_key
-    WHERE code_key.tenant_id = ${reset.tenant_id}::uuid AND code_key.revoked_at IS NULL
+    WHERE code_key.tenant_id = ${target.tenantId}::uuid AND code_key.revoked_at IS NULL
     ORDER BY code_key.version
   `;
-  const codeKeys = rows as { id: string; version: number }[];
-  if (codeKeys.length === 0) throw exomemErrors.notFound();
-  const minted = mintCeremonyChallenge("factor_check", resetCancelBinding(reset.id));
-  return { challenge: minted.challenge, codeKeys, tenantId: reset.tenant_id };
+  const minted = mintCeremonyChallenge("factor_check", resetCancelBinding(target.resetId));
+  return {
+    challenge: minted.challenge,
+    codeKeys: rows.length > 0 ? (rows as { id: string; version: number }[]) : [{ id: absentUuid("key", proof.email ?? target.resetId), version: 1 }],
+    tenantId: target.tenantId,
+  };
 }
 
 /**
  * "I have my code" on the cancel page: a code-key signature over the reset's challenge, bounded
  * per network address only (decision 4) — never the account's code-miss budget, so a mailbox
- * holder cannot drain the owner's way back.
+ * holder cannot drain the owner's way back. Without the token, a wrong proof, an unknown
+ * address and an account with no waiting reset all get the same refusal.
  */
 export async function cancelResetByCodeKey(
-  token: string,
+  proof: CancelProof,
   input: { challenge: string; signatures: readonly CodeKeySignature[]; network: string }
 ): Promise<"cancelled" | "ended"> {
-  const reset = await resetByTokenDigest(executeExomemSql, requireResetDigest(token));
-  if (!reset) throw exomemErrors.accessTokenInvalid();
-  if (reset.state !== "waiting") return "ended";
+  const { target, ended } = await cancelTarget(proof);
+  if (ended) return "ended";
   const rule = EXOMEM_RATE_LIMITS.signInResetCodeNetwork;
   if (!(await takeExomemRateLimit(rule, input.network))) throw exomemErrors.rateLimited();
-  const checked = checkCeremonyChallenge(input.challenge, "factor_check", resetCancelBinding(reset.id));
-  // The key signs the challenge's own bytes: what the browser was handed and signed.
-  const challengeBytes = Buffer.from(input.challenge, "base64url");
+  const resetId = target?.resetId ?? absentUuid("reset", proof.email!);
+  const checked = checkCeremonyChallenge(input.challenge, "factor_check", resetCancelBinding(resetId));
   const proved = await withExomemTransaction(async (tx) => {
     await consumeChallengeDigest(tx, checked.digest, checked.expiresAt);
     const key = await verifyCodeKeySignatures(tx, {
-      tenantId: reset.tenant_id,
-      challenge: challengeBytes,
+      tenantId: target?.tenantId ?? absentUuid("tenant", proof.email!),
+      // The key signs the challenge's digest, as the recovery-session proof does.
+      challenge: checked.digest,
       signatures: input.signatures,
     });
-    if (!key) return false;
-    return markResetCancelled(tx, reset.tenant_id, "recovery");
+    if (!key || !target) return false;
+    return markResetCancelled(tx, target.tenantId, "recovery");
   });
   if (!proved) throw exomemErrors.factorRefused();
   await giveBackExomemRateLimit(rule, input.network);
@@ -491,59 +519,41 @@ export async function cancelResetByCodeKey(
 
 /**
  * "I have my app" on the cancel page: a correct code of the account's app — locked or not —
- * cancels and grants nothing (decision 3). Bounded per network address; the app's replay rule
- * and lock counter apply as at the second step.
+ * cancels and grants nothing (decision 4). Bounded per network address only: a miss draws
+ * neither the account's code-miss budget nor the app's lock counter, so a mailbox holder
+ * cannot spend the owner's way back; a right code still uses up its time step under the app's
+ * replay rule. Without the token, a wrong code, an unknown address and an account with no
+ * waiting reset all get the same refusal.
  */
 export async function cancelResetByAppCode(
-  token: string,
+  proof: CancelProof,
   input: { code: string; network: string },
   ring: TotpSeedKeyRing
 ): Promise<"cancelled" | "ended"> {
-  const reset = await resetByTokenDigest(executeExomemSql, requireResetDigest(token));
-  if (!reset) throw exomemErrors.accessTokenInvalid();
-  if (reset.state !== "waiting") return "ended";
+  const { target, ended } = await cancelTarget(proof);
+  if (ended) return "ended";
   const rule = EXOMEM_RATE_LIMITS.signInResetAppNetwork;
   if (!(await takeExomemRateLimit(rule, input.network))) throw exomemErrors.rateLimited();
-  const matched = await tryAppCodeForReset(reset.tenant_id, () =>
-    withExomemTransaction(async (tx) => {
-      if (!(await acceptAppCode(tx, { tenantId: reset.tenant_id, code: input.code, ring, whenLocked: true }))) {
-        return false;
-      }
-      return markResetCancelled(tx, reset.tenant_id, "factor_check");
-    })
-  );
+  if (!target) {
+    // The same work as a real compare — the row probe and a TOTP match that can only miss — so
+    // the refusal of an unknown address costs and reads like a wrong code's.
+    await executeExomemSql`
+      /* exomem:sign-in-reset-app-absent-probe */
+      SELECT id FROM exomem_totp_authenticators
+      WHERE tenant_id = ${absentUuid("tenant", proof.email!)}::uuid AND removed_at IS NULL AND confirmed_at IS NOT NULL
+    `;
+    matchingTotpStep({ secret: mintTotpSecret(), code: input.code, afterStep: null });
+    throw exomemErrors.factorRefused();
+  }
+  const matched = await withExomemTransaction(async (tx) => {
+    if (!(await acceptAppCode(tx, { tenantId: target.tenantId, code: input.code, ring, whenLocked: true }))) {
+      return false;
+    }
+    return markResetCancelled(tx, target.tenantId, "app_code");
+  });
   if (!matched) throw exomemErrors.factorRefused();
   await giveBackExomemRateLimit(rule, input.network);
   return "cancelled";
-}
-
-/**
- * A locked app's correct code at the second step or the recovery view while a reset waits
- * (decision 3): the same compare as the cancel page, under the pending sign-in's account rather
- * than a token. Returns true only when a waiting reset cancelled; a miss counts toward the lock
- * as everywhere else.
- */
-export async function cancelResetOnStep(
-  tenantId: string,
-  input: { code: string; network: string },
-  ring: TotpSeedKeyRing
-): Promise<boolean> {
-  const { rows } = await executeExomemSql`
-    /* exomem:sign-in-reset-step-waiting */
-    SELECT id FROM exomem_sign_in_resets WHERE tenant_id = ${tenantId}::uuid AND state = 'waiting'
-  `;
-  if (rows.length !== 1) return false;
-  const rule = EXOMEM_RATE_LIMITS.signInResetAppNetwork;
-  if (!(await takeExomemRateLimit(rule, input.network))) return false;
-  const matched = await tryAppCodeForReset(tenantId, () =>
-    withExomemTransaction(async (tx) => {
-      if (!(await acceptAppCode(tx, { tenantId, code: input.code, ring, whenLocked: true }))) return false;
-      return markResetCancelled(tx, tenantId, "factor_check");
-    })
-  );
-  if (!matched) return false;
-  await giveBackExomemRateLimit(rule, input.network);
-  return true;
 }
 
 // --- Finish (decision 6) ---
@@ -553,7 +563,8 @@ export async function cancelResetOnStep(
  * every passkey revoked with the cause `reset`, the app and every code key gone, every earlier
  * session and pending sign-in or email change ended, every assistant grant revoked, pending
  * enrolment cleared, the reset marked finished and this browser signed in on the emailed code.
- * When the lock came on during the wait the reset cancels with `lock` instead.
+ * Unwired records refuse the finish without touching the reset; a lock that came on during the
+ * wait cancels it with `lock` — committed before the refusal answers.
  */
 export async function finishSignInReset(input: {
   pendingDigest: Buffer;
@@ -566,10 +577,14 @@ export async function finishSignInReset(input: {
   const material = mintSessionMaterial();
   const outcome = await withExomemTransaction(async (tx) => {
     const tenant = await lockResetTenant(tx, pending.tenantId);
-    if (!records.wired || (await records.lockOn(tx, pending.tenantId))) {
-      // The lock's own recovery outranks the reset; a finish under it cancels the reset.
+    // The records' placeholder cannot say whether the lock is on: fail closed — refuse the
+    // finish and leave the reset waiting.
+    if (!records.wired) throw exomemErrors.signInResetLocked();
+    if (await records.lockOn(tx, pending.tenantId)) {
+      // The lock's own recovery outranks the reset: the cancel commits with this transaction,
+      // and the refusal answers below.
       await markResetCancelled(tx, pending.tenantId, "lock");
-      throw exomemErrors.signInResetLocked();
+      return { locked: true } as const;
     }
     const { rows } = await tx`
       /* exomem:sign-in-reset-finish-read */
@@ -641,6 +656,7 @@ export async function finishSignInReset(input: {
     `;
     return { sessionId: session.rows[0]!.id as string };
   });
+  if ("locked" in outcome) throw exomemErrors.signInResetLocked();
   return { ...material, sessionId: outcome.sessionId, tenantId: pending.tenantId, formNonce: pending.formNonce };
 }
 
@@ -651,6 +667,8 @@ export type SignInResetSweepResult = {
   dueNotified: number;
   expired: number;
   endedNotified: number;
+  /** Ended rows deleted past their retention (any end state, notices sent). */
+  pruned: number;
 };
 
 type SweepOwnerRow = {
@@ -811,5 +829,24 @@ export async function sweepSignInResets(limit = SWEEP_LIMIT): Promise<SignInRese
     });
     endedNotified += 1;
   }
-  return { reminded: remindableRows.length, dueNotified: dueRows.length, expired: expired.rows.length, endedNotified };
+
+  // The prune (decision 4): an ended row keeps the record only while it may still matter — its
+  // notice sent and its `ended_at` older than thirty days — then it goes in one bounded delete.
+  const pruned = await executeExomemSql`
+    /* exomem:sign-in-reset-sweep-prune */
+    DELETE FROM exomem_sign_in_resets WHERE id IN (
+      SELECT id FROM exomem_sign_in_resets
+      WHERE state <> 'waiting' AND notified_at IS NOT NULL
+        AND ended_at < now() - ${ENDED_ROW_RETENTION_MS} * interval '1 millisecond'
+      ORDER BY ended_at LIMIT ${bounded}
+    )
+    RETURNING id
+  `;
+  return {
+    reminded: remindableRows.length,
+    dueNotified: dueRows.length,
+    expired: expired.rows.length,
+    endedNotified,
+    pruned: pruned.rows.length,
+  };
 }

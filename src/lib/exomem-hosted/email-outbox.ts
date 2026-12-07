@@ -102,6 +102,7 @@ import {
   decryptSecret,
   encryptSecret,
   inviteCodePurpose,
+  resetCancelToken,
   signInCodeForTokenDigest,
   tokenDigest,
   type SecretEnvelope,
@@ -821,21 +822,20 @@ async function resetForEmail(tx: ExomemSql, resetId: string, tenantId: string): 
   return owner ? { owner, reset } : null;
 }
 
-/** The start email's payload is the only one carrying the cancel token (decision 2). */
+/** The start email's payload carries the reset's times; the cancel token is derived at send. */
 function readSignInResetStartedPayload(value: Record<string, unknown>) {
-  const keys = ["dueAt", "requestedAt", "resetId", "tenantId", "token", "version"];
+  const keys = ["dueAt", "requestedAt", "resetId", "tenantId", "version"];
   if (value.version !== 1 || Object.keys(value).sort().join(",") !== keys.join(",")) return null;
-  const { tenantId, resetId, token, requestedAt, dueAt } = value;
+  const { tenantId, resetId, requestedAt, dueAt } = value;
   if (
     typeof tenantId !== "string" || !UUID.test(tenantId) ||
     typeof resetId !== "string" || !UUID.test(resetId) ||
-    typeof token !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(token) ||
     typeof requestedAt !== "string" || Number.isNaN(Date.parse(requestedAt)) ||
     typeof dueAt !== "string" || Number.isNaN(Date.parse(dueAt))
   ) {
     return null;
   }
-  return { version: 1 as const, tenantId, resetId, token, requestedAt, dueAt };
+  return { version: 1 as const, tenantId, resetId, requestedAt, dueAt };
 }
 
 /** The cancellation's payload names the row; the reason is re-read at send time anyway. */
@@ -1625,8 +1625,9 @@ const EXOMEM_EMAILS = {
       }),
   }),
   /**
-   * The sign-in reset's start warning (add-sign-in-reset decision 2): the only email carrying the
-   * cancel page's link, sent while its reset still waits.
+   * The sign-in reset's start warning (add-sign-in-reset decision 2): like the reminder and the
+   * due notice it carries the cancel page's tokened link — the token derives from the reset's
+   * own id, so no payload holds it — sent while its reset still waits.
    */
   sign_in_reset_started: defineEmail({
     readPayload: readSignInResetStartedPayload,
@@ -1639,13 +1640,13 @@ const EXOMEM_EMAILS = {
       renderExomemSignInResetStartedEmail({
         requestedAt: new Date(payload.requestedAt),
         dueAt: new Date(payload.dueAt),
-        cancelUrl: exomemPublicFragmentUrl(publicBaseUrl, "/exomem/reset", payload.token),
+        cancelUrl: exomemPublicFragmentUrl(publicBaseUrl, "/exomem/reset", resetCancelToken(payload.resetId)),
         timeZone,
         scheme: emailScheme,
         themeChoice,
       }),
   }),
-  /** A day before the reset is due, while it still waits. */
+  /** A day before the reset is due, while it still waits — same cancel link as the start's. */
   sign_in_reset_reminder: defineEmail({
     readPayload: readSignInResetPayload,
     stillHolds: async (tx, payload): Promise<ResetEmailContext | null> => {
@@ -1653,10 +1654,16 @@ const EXOMEM_EMAILS = {
       return context?.reset.state === "waiting" ? context : null;
     },
     addressee: (context) => context.owner,
-    render: ({ context, timeZone, emailScheme, themeChoice }) =>
-      renderExomemSignInResetReminderEmail({ dueAt: context.reset.due_at, timeZone, scheme: emailScheme, themeChoice }),
+    render: ({ payload, context, timeZone, emailScheme, themeChoice, publicBaseUrl }) =>
+      renderExomemSignInResetReminderEmail({
+        dueAt: context.reset.due_at,
+        cancelUrl: exomemPublicFragmentUrl(publicBaseUrl, "/exomem/reset", resetCancelToken(payload.resetId)),
+        timeZone,
+        scheme: emailScheme,
+        themeChoice,
+      }),
   }),
-  /** At the due time, while it still waits. */
+  /** At the due time, while it still waits — same cancel link as the start's. */
   sign_in_reset_due: defineEmail({
     readPayload: readSignInResetPayload,
     stillHolds: async (tx, payload): Promise<ResetEmailContext | null> => {
@@ -1664,8 +1671,14 @@ const EXOMEM_EMAILS = {
       return context?.reset.state === "waiting" ? context : null;
     },
     addressee: (context) => context.owner,
-    render: ({ context, timeZone, emailScheme, themeChoice }) =>
-      renderExomemSignInResetDueEmail({ closesAt: context.reset.closes_at, timeZone, scheme: emailScheme, themeChoice }),
+    render: ({ payload, context, timeZone, emailScheme, themeChoice, publicBaseUrl }) =>
+      renderExomemSignInResetDueEmail({
+        closesAt: context.reset.closes_at,
+        cancelUrl: exomemPublicFragmentUrl(publicBaseUrl, "/exomem/reset", resetCancelToken(payload.resetId)),
+        timeZone,
+        scheme: emailScheme,
+        themeChoice,
+      }),
   }),
   /** A reset cancelled — whichever path took it there. */
   sign_in_reset_cancelled: defineEmail({

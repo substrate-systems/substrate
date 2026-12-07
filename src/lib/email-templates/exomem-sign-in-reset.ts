@@ -16,9 +16,9 @@ type ResetEmailBase = {
 };
 
 const CANCEL_ADVICE =
-  "If this wasn’t you, someone who can read your email asked for it. Sign in on Home with a passkey, or with your authenticator app or a recovery code in a browser you used before — any of them cancels the reset — and change your account email.";
+  "If this wasn’t you, someone who can read your email asked for it. Cancel the reset with the link below or sign in on Home with a passkey — and change your account email.";
 
-/** The start warning: the cancel link of the cancel page, the only email that carries it. */
+/** The start warning: the cancel link of the cancel page, which every waiting email carries. */
 export function renderExomemSignInResetStartedEmail(
   input: ResetEmailBase & { requestedAt: Date; dueAt: Date; cancelUrl: string }
 ): RenderedExomemEmail {
@@ -39,9 +39,9 @@ export function renderExomemSignInResetStartedEmail(
   });
 }
 
-/** A day before the reset is due: the same warning, without the link. */
+/** A day before the reset is due: the same warning and the same cancel link. */
 export function renderExomemSignInResetReminderEmail(
-  input: ResetEmailBase & { dueAt: Date }
+  input: ResetEmailBase & { dueAt: Date; cancelUrl: string }
 ): RenderedExomemEmail {
   return renderExomemEmail({
     base: input.scheme ?? null,
@@ -54,13 +54,14 @@ export function renderExomemSignInResetReminderEmail(
       `From ${emailDateTime(input.dueAt, input.timeZone)} the sign-in reset on your Evermatter can be finished. If it finishes, every passkey, your authenticator app and every code are removed, and every app disconnects.`,
       CANCEL_ADVICE,
     ],
-    smallPrint: "We send this once, a day before the reset is due.",
+    action: { label: "Cancel the reset", url: input.cancelUrl },
+    smallPrint: "We send this once, a day before the reset is due. The link cancels the reset once and never signs anyone in.",
   });
 }
 
 /** The due notice: the finish window is open for the next 168 hours. */
 export function renderExomemSignInResetDueEmail(
-  input: ResetEmailBase & { closesAt: Date }
+  input: ResetEmailBase & { closesAt: Date; cancelUrl: string }
 ): RenderedExomemEmail {
   return renderExomemEmail({
     base: input.scheme ?? null,
@@ -73,7 +74,8 @@ export function renderExomemSignInResetDueEmail(
       `The sign-in reset on your Evermatter is due. Until ${emailDateTime(input.closesAt, input.timeZone)}, whoever asked for it can finish it after a fresh emailed code — which removes every passkey, your authenticator app and every code, and disconnects every app.`,
       CANCEL_ADVICE,
     ],
-    smallPrint: "We send this once, when the reset becomes due.",
+    action: { label: "Cancel the reset", url: input.cancelUrl },
+    smallPrint: "We send this once, when the reset becomes due. The link cancels the reset once and never signs anyone in.",
   });
 }
 

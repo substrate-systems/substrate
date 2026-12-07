@@ -78,7 +78,7 @@ import {
   type OAuthClientIdentity,
 } from "../lib/exomem-hosted/oauth-client-identity";
 import { exomemPublicBaseUrlFromEnv } from "../lib/exomem-hosted/public-origin";
-import { currentNoticeHeader, encodeAccountNoticeHeader, NOTICE_HEADER } from "../lib/exomem-hosted/service-notice-header";
+import { currentNoticeHeader, encodeAccountNoticeHeader, NOTICE_HEADER, noticeHeaderIsIncident } from "../lib/exomem-hosted/service-notice-header";
 import { EXOMEM_RATE_LIMITS, takeExomemRateLimit } from "../lib/exomem-hosted/rate-limit";
 import { controlPlaneKeyFromEnv, digestSecret } from "../lib/exomem-hosted/security";
 
@@ -669,14 +669,18 @@ async function proxyToCell(
   forwardHeaders.set(CELL_APP_ID_HEADER, access.grantId);
   // The notice is a courtesy to the person: a lookup that fails must not fail their request,
   // so any error sends the request on without the header. Set or deleted, never a caller's copy.
-  // A waiting sign-in reset goes first, before any operator notice (add-sign-in-reset D2), and a
-  // service credential, which is no person's assistant, carries no `account` notice.
+  // An active incident goes first; the account notice (waiting sign-in reset) goes ahead of
+  // maintenance and of nothing else (add-sign-in-reset D-F). A service credential, which is no
+  // person's assistant, carries no `account` notice.
   let serviceNotice: string | null = null;
   try {
+    const operatorHeader = await (dependencies.serviceNoticeHeader ?? currentNoticeHeader)(access.cellId);
     serviceNotice =
-      (!isServiceCredentialAccess(access) && access.reset
-        ? encodeAccountNoticeHeader(access.reset, new Date())
-        : null) ?? (await (dependencies.serviceNoticeHeader ?? currentNoticeHeader)(access.cellId));
+      operatorHeader !== null && noticeHeaderIsIncident(operatorHeader)
+        ? operatorHeader
+        : ((!isServiceCredentialAccess(access) && access.reset
+            ? encodeAccountNoticeHeader(access.reset, new Date())
+            : null) ?? operatorHeader);
   } catch {
     serviceNotice = null;
   }

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useId, useState, type FormEvent } from "react";
 import { Button } from "@/components/exomem/Button";
 import { CodeSlots } from "@/components/exomem/CodeSlots";
 import { TextField } from "@/components/exomem/TextField";
+import { appPagePathHere } from "@/lib/exomem-hosted/hosted-browser";
 import { JourneyPage, type AppTile } from "../_journey/JourneyPage";
 import { StepActions, StepHeading, StepNotice } from "../_journey/parts";
 import journey from "../_journey/journey.module.css";
@@ -244,16 +245,10 @@ function MainStep({
 }) {
   const passkey = usePasskeyStep(onExpired);
   const [code, setCode] = useState("");
-  // While a reset waits, a locked app's field stays live: its correct code cancels the reset
-  // (add-sign-in-reset decision 3) instead of signing in.
-  const lockedButCancels =
-    view.authenticatorApp === "locked" && view.reset.kind === "waiting";
   const [appState, setAppState] = useState<"idle" | "checking" | "refused" | "spent">(
-    view.authenticatorApp === "locked" && !lockedButCancels ? "spent" : "idle"
+    view.authenticatorApp === "locked" ? "spent" : "idle"
   );
-  const [appLine, setAppLine] = useState<string>(
-    lockedButCancels ? resetStepCopy.appLockedCancels : secondStepCopy.appHint
-  );
+  const [appLine, setAppLine] = useState<string>(secondStepCopy.appHint);
   const appLineId = useId();
   const passkeyUsable = view.passkey && capabilities.passkeysHere && capabilities.runs;
 
@@ -263,12 +258,7 @@ function MainStep({
     setAppLine(secondStepCopy.appWorking);
     try {
       const answer = await secondStepApp(digits);
-      if (answer.resetCancelled) {
-        setAppState("spent");
-        setAppLine(resetStepCopy.cancelled);
-        return;
-      }
-      if (followSignIn(answer.signedIn!.destination)) return;
+      if (followSignIn(answer.destination)) return;
       setAppState("refused");
       setAppLine(secondStepCopy.failed);
     } catch (error) {
@@ -349,7 +339,7 @@ function MainStep({
               }
             }}
             onComplete={(digits) => void submitApp(digits)}
-            state={view.authenticatorApp === "locked" && !lockedButCancels ? "spent" : appState}
+            state={appState === "spent" ? "spent" : appState}
             describedBy={appLineId}
             name="authenticator-code"
             stepFocus={!passkeyUsable && view.authenticatorApp === "active"}
@@ -363,14 +353,27 @@ function MainStep({
             }
             data-step-status
           >
-            {view.authenticatorApp === "locked" && !lockedButCancels ? secondStepCopy.appLocked : appLine}
+            {view.authenticatorApp === "locked" ? secondStepCopy.appLocked : appLine}
           </p>
         </div>
       ) : null}
+      {view.reset.kind === "waiting" ? <CancelResetLink /> : null}
       <button type="button" className={styles.stepLinkButton} onClick={onLost}>
         {secondStepCopy.lost}
       </button>
     </>
+  );
+}
+
+/** While a reset waits: the cancel page's link — a locked app's code reaches it there. */
+function CancelResetLink() {
+  return (
+    <p className={journey.codeLine}>
+      <a className={styles.stepLinkButton} href={appPagePathHere("/exomem/reset")}>
+        {resetStepCopy.cancelLink}
+      </a>{" "}
+      {resetStepCopy.cancelLinkHint}
+    </p>
   );
 }
 
@@ -548,7 +551,7 @@ function RecoverWithCode({
           <StepActions secondary={{ label: recoveryCopy.back, onClick: onBack }} />
         </>
       )}
-      {/* The recovery view of an account pending enrolment starts the same reset (decision 1). */}
+      {view.reset.kind === "waiting" ? <CancelResetLink /> : null}
       {view.reset.kind !== "none" ? (
         <button type="button" className={styles.stepLinkButton} onClick={onReset}>
           {resetStepCopy.lost}
@@ -649,6 +652,7 @@ function ResetScreen({
       <StepHeading title={resetStepCopy.title} lede={resetStepCopy.lede} />
       {reset.kind === "cooldown" ? <StepNotice attention>{resetStepCopy.cooldown(reset.until)}</StepNotice> : null}
       {reset.kind === "waiting" ? <StepNotice>{resetStepCopy.waiting(reset.dueAt)}</StepNotice> : null}
+      {reset.kind === "waiting" ? <CancelResetLink /> : null}
       {reset.kind === "startable" ? <StepNotice>{resetStepCopy.warn}</StepNotice> : null}
       {line ? <StepNotice attention>{line}</StepNotice> : null}
       <StepActions

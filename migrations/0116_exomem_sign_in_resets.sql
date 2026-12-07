@@ -6,8 +6,9 @@
 
 -- `state` is the closed protocol set the lifecycle knows; `cancel_reason` the closed set of ways
 -- a reset ends without finishing. A waiting reset has no `ended_at`; every ended state carries
--- one. `cancel_reason` belongs to `cancelled` alone. `owner_proved` marks a cancel that proved a
--- factor or a code, which starts the restart cool-down.
+-- one. `cancel_reason` belongs to `cancelled` alone. `owner_proved` is generated from the reason:
+-- the reasons that prove the owner (a factor, a code, or the owner session's own click) start
+-- the restart cool-down; `email_link` and `lock` do not.
 CREATE TABLE exomem_sign_in_resets (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   tenant_id uuid NOT NULL REFERENCES exomem_tenants(id) ON DELETE CASCADE,
@@ -20,8 +21,9 @@ CREATE TABLE exomem_sign_in_resets (
   due_notified_at timestamptz,
   ended_at timestamptz,
   cancel_reason text
-    CHECK (cancel_reason IN ('factor_sign_in', 'factor_check', 'recovery', 'email_link', 'home', 'lock')),
-  owner_proved boolean NOT NULL DEFAULT false,
+    CHECK (cancel_reason IN ('factor_sign_in', 'factor_check', 'recovery', 'app_code', 'email_link', 'home', 'lock')),
+  owner_proved boolean NOT NULL GENERATED ALWAYS AS
+    (cancel_reason IS NOT NULL AND cancel_reason IN ('factor_sign_in', 'factor_check', 'recovery', 'app_code', 'home')) STORED,
   notified_at timestamptz,
   cancel_token_digest bytea NOT NULL CHECK (octet_length(cancel_token_digest) = 32),
   request_device_id text CHECK (char_length(request_device_id) <= 512),
@@ -47,7 +49,15 @@ CREATE INDEX exomem_sign_in_resets_due_idx
 CREATE INDEX exomem_sign_in_resets_unnotified_idx
   ON exomem_sign_in_resets (tenant_id) WHERE state <> 'waiting' AND notified_at IS NULL;
 
--- Each trigger records only the cancellation — state, reason, owner proof, ended_at — and locks
+-- The restart cool-down and the Home card probe owner-proved cancels by their end time on every
+-- start, second-step read and Home load.
+CREATE INDEX exomem_sign_in_resets_cooldown_idx
+  ON exomem_sign_in_resets (tenant_id, ended_at) WHERE state = 'cancelled' AND owner_proved;
+
+-- The tenant key's own index: every reset read and the CASCADE delete find rows by tenant.
+CREATE INDEX exomem_sign_in_resets_tenant_idx ON exomem_sign_in_resets (tenant_id);
+
+-- Each trigger records only the cancellation — state, reason and ended_at — and locks
 -- only the waiting reset row, found through its partial index. A session insert already takes
 -- the tenant row FOR SHARE in 0112's trigger, which serializes it with a finish that holds the
 -- tenant row FOR UPDATE. On a path that skips the application's tenant lock, a cancel and a
@@ -61,7 +71,7 @@ LANGUAGE plpgsql
 AS $$
 BEGIN
   UPDATE exomem_sign_in_resets AS reset
-    SET state = 'cancelled', cancel_reason = 'factor_sign_in', owner_proved = true, ended_at = now()
+    SET state = 'cancelled', cancel_reason = 'factor_sign_in', ended_at = now()
     WHERE reset.id = (
       SELECT waiting.id FROM exomem_sign_in_resets AS waiting
       WHERE waiting.tenant_id = NEW.tenant_id AND waiting.state = 'waiting'
@@ -84,7 +94,7 @@ LANGUAGE plpgsql
 AS $$
 BEGIN
   UPDATE exomem_sign_in_resets AS reset
-    SET state = 'cancelled', cancel_reason = 'factor_check', owner_proved = true, ended_at = now()
+    SET state = 'cancelled', cancel_reason = 'factor_check', ended_at = now()
     WHERE reset.id = (
       SELECT waiting.id FROM exomem_sign_in_resets AS waiting
       WHERE waiting.tenant_id = NEW.tenant_id AND waiting.state = 'waiting'
@@ -109,7 +119,7 @@ LANGUAGE plpgsql
 AS $$
 BEGIN
   UPDATE exomem_sign_in_resets AS reset
-    SET state = 'cancelled', cancel_reason = 'recovery', owner_proved = true, ended_at = now()
+    SET state = 'cancelled', cancel_reason = 'recovery', ended_at = now()
     WHERE reset.id = (
       SELECT waiting.id FROM exomem_sign_in_resets AS waiting
       WHERE waiting.tenant_id = NEW.tenant_id AND waiting.state = 'waiting'

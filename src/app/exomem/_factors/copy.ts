@@ -80,7 +80,8 @@ export const resetStepCopy = {
   cooldown: (until: string) => `A reset was cancelled recently. A new one can start after ${until}.`,
   rateLimited: "Too many tries. Wait a while, then try again.",
   cancelled: "The reset is cancelled. Your sign-in works as it did.",
-  appLockedCancels: "Your authenticator app is locked, but its right code still cancels the reset.",
+  cancelLink: "Cancel the reset →",
+  cancelLinkHint: "on the cancel page with your app code or a recovery code — even a locked app's code works there.",
   back: "Back",
 };
 
@@ -94,8 +95,13 @@ export const resetCancelCopy = {
   cancelling: "Cancelling…",
   cancelLine: "Cancels the reset without proving anything — the email reached you, which is enough. A cancelled reset can’t start again for a while only if a proof cancelled it.",
   proofsTitle: "Or prove it’s you",
-  passkey: "Use my passkey",
-  passkeyWorking: "Waiting for your passkey…",
+  emailTitle: "Cancel a sign-in reset",
+  emailLede:
+    "A sign-in reset clears every passkey, the authenticator app and every code. To cancel yours, type the account’s email — then prove something you still have.",
+  emailLabel: "Account email",
+  emailNext: "Continue",
+  proofsLede:
+    "Cancel the reset by proving something you still have — an authenticator-app code or a recovery code.",
   appLabel: "Authenticator app code",
   appHint: "6 digits from your authenticator app",
   appWorking: "Checking…",

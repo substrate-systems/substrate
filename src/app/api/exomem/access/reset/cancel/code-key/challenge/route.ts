@@ -7,13 +7,17 @@ export const dynamic = "force-dynamic";
 
 /**
  * POST /api/exomem/access/reset/cancel/code-key/challenge: a fresh challenge for the cancel
- * page's code-key proof, bound to the reset the token names. Answers `{success, tenantId,
- * challenge, codeKeys: [{id, version}], requestId}`; 404 when the account has no code key.
+ * page's code-key proof, bound to the reset the token — or the typed email's waiting reset —
+ * names. Body `{token?, email?}`. Answers `{success, tenantId, challenge, codeKeys: [{id,
+ * version}], requestId}`; an unknown address gets a random challenge of the same shape.
  */
 export async function POST(request: Request): Promise<NextResponse> {
   return factorRoute(request, "sign_in_reset.cancel_code_key_challenge", { sameOrigin: false }, async (requestId) => {
-    const body = await readFactorBody(request, ["token"]);
-    const { tenantId, challenge, codeKeys } = await resetCancelCodeChallenge(stringField(body, "token")!);
+    const body = await readFactorBody(request, ["token", "email"]);
+    const { tenantId, challenge, codeKeys } = await resetCancelCodeChallenge({
+      token: stringField(body, "token", { optional: true }),
+      email: stringField(body, "email", { optional: true }),
+    });
     return json({ tenantId, challenge, codeKeys }, requestId);
   });
 }

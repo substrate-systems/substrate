@@ -40,6 +40,22 @@ export function digestSecret(value: string | Uint8Array): Buffer {
   return createHash("sha256").update(value).digest();
 }
 
+const RESET_CANCEL_TOKEN_LABEL = "exomem:sign-in-reset-cancel\0";
+
+/**
+ * The cancel page's token for one reset (add-sign-in-reset decision 4): derived from the
+ * reset's own id under the control-plane key, so every email the reset sends — start, reminder
+ * and due — can carry the same link without storing the token anywhere; the row keeps only its
+ * digest for the lookup.
+ */
+export function resetCancelToken(resetId: string, key: Buffer = controlPlaneKeyFromEnv()): string {
+  return createHmac("sha256", key)
+    .update(RESET_CANCEL_TOKEN_LABEL, "utf8")
+    .update(resetId.toLowerCase(), "utf8")
+    .digest()
+    .toString("base64url");
+}
+
 export function tokenDigest(value: string): Buffer | null {
   if (!BASE64URL_TOKEN.test(value)) return null;
   try {
