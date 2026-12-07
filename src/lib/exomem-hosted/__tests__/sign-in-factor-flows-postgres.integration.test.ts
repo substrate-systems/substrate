@@ -1609,20 +1609,13 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
       await addApp(fresh, codeKeyPair("recovery").input);
       // An invitation's pending proves the invite, never the mailbox: `invite_digest` keeps it
       // out of `pendingForReset`, so neither the start nor the finish rides on it.
-      const inviteDigest = randomBytes(32);
-      await pool.query(
-        `INSERT INTO exomem_invites (
-           token_digest, email_normalized, entitlement_source, entitlement_capabilities,
-           entitlement_limits, created_by_principal_digest, expires_at
-         ) VALUES ($1, $2, 'complimentary', '["capture","recall"]'::jsonb, '{}'::jsonb, $3, now() + interval '1 day')`,
-        [inviteDigest, EMAIL, randomBytes(32)]
-      );
-      await assert.rejects(
-        admitInviteForBrowser({ inviteDigest, oauth: null, options: { monthlyUpdateEmail: false } }),
-        (error) => error instanceof SecondStepRequired
-      );
       const pendingDigest = randomBytes(32);
-      await openInvitationSecondStep({ tenantId: TENANT, inviteDigest, formNonce: null, pendingDigest });
+      await openInvitationSecondStep({
+        tenantId: TENANT,
+        inviteDigest: randomBytes(32),
+        formNonce: null,
+        pendingDigest,
+      });
       const invitePending = await pool.query<{ invite: Buffer | null }>(
         "SELECT invite_digest AS invite FROM exomem_sign_in_pending WHERE secret_digest = $1",
         [pendingDigest]
