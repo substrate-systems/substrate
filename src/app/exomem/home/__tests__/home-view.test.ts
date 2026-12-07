@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { PaddlePricePreview } from "@/lib/paddle";
+import { CLOUD_ENCRYPTED_EXPORT_FORMAT } from "@/lib/exomem/cloud-export-contract";
 import {
   parseStorage,
   type HomeAccount,
@@ -14,6 +15,7 @@ import {
   appMeta,
   banner,
   deletionLinkMinutes,
+  exportPredecessor,
   exportView,
   homeMode,
   keepLiveRead,
@@ -895,6 +897,77 @@ describe("the export row", () => {
       "Your last export was deleted on 11 October at 14:20. Export again any time."
     );
     assert.equal(expired(null), "Your last export was deleted. Export again any time.");
+  });
+});
+
+describe("the export predecessor", () => {
+  const protectedExport = {
+    export_id: "00000000-0000-4000-8000-0000000000bb",
+    requested_at: "2026-10-12T09:00:00Z",
+    pauses_assistants: false,
+    format: CLOUD_ENCRYPTED_EXPORT_FORMAT,
+  } as const;
+
+  it("names an expired protected export as predecessor without asking", () => {
+    // The server holds an expired protected request open until a request supersedes
+    // it, and an expired export has nothing left to lose.
+    const expired: HomeExport = { ...protectedExport, state: "expired", expires_at: null };
+    assert.deepEqual(exportPredecessor(expired), {
+      kind: "supersede",
+      id: protectedExport.export_id,
+    });
+  });
+
+  it("asks before replacing a protected export that is still packing", () => {
+    assert.deepEqual(exportPredecessor({ ...protectedExport, state: "packing" }), {
+      kind: "ask",
+      id: protectedExport.export_id,
+    });
+  });
+
+  it("asks before replacing a ready protected export", () => {
+    const ready: HomeExport = {
+      ...protectedExport,
+      state: "ready",
+      ready_at: "2026-10-12T09:30:00Z",
+      expires_at: "2026-10-14T09:30:00Z",
+      archive_bytes: 1024,
+      archive_sha256: "b".repeat(64),
+    };
+    assert.deepEqual(exportPredecessor(ready), {
+      kind: "ask",
+      id: protectedExport.export_id,
+    });
+  });
+
+  it("asks before replacing a failed protected export", () => {
+    const failed: HomeExport = {
+      ...protectedExport,
+      state: "failed",
+      error_code: "EXPORT_FAILED",
+    };
+    assert.deepEqual(exportPredecessor(failed), {
+      kind: "ask",
+      id: protectedExport.export_id,
+    });
+  });
+
+  it("needs no predecessor when there is no export yet", () => {
+    assert.deepEqual(exportPredecessor(null), { kind: "none" });
+    assert.deepEqual(exportPredecessor({ state: "none", pauses_assistants: false }), {
+      kind: "none",
+    });
+  });
+
+  it("needs no predecessor for a legacy-format export, which the server supersedes itself", () => {
+    const legacy: HomeExport = {
+      state: "expired",
+      export_id: "00000000-0000-4000-8000-0000000000cc",
+      requested_at: "2026-10-12T09:00:00Z",
+      expires_at: "2026-10-14T09:30:00Z",
+      pauses_assistants: false,
+    };
+    assert.deepEqual(exportPredecessor(legacy), { kind: "none" });
   });
 });
 

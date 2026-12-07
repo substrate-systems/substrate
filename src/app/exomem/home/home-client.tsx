@@ -71,6 +71,7 @@ import {
   activityUnavailableText,
   banner,
   deletionLinkMinutes,
+  exportPredecessor,
   exportRefusalText,
   exportView,
   firstNoteLine,
@@ -154,6 +155,7 @@ export default function HomeClient({
     exportState.state !== "expired"
       ? exportState.export_id
       : null;
+  const exportDecision = exportPredecessor(exportState);
   const [accountRead, setAccountRead] = useState<AccountRead>("loading");
   const [billing, setBilling] = useState<HomeBilling | null>(null);
   const [apps, setApps] = useState<HomeApp[] | null>(null);
@@ -573,9 +575,13 @@ export default function HomeClient({
       void refreshStatus();
       return;
     }
-    if (encryptedExportOffered && encryptedExportId && !predecessor) {
-      askToReplaceExport(encryptedExportId);
-      return;
+    if (!predecessor) {
+      // An expired export is already gone: the click names it as predecessor.
+      if (exportDecision.kind === "supersede") predecessor = exportDecision.id;
+      else if (encryptedExportOffered && exportDecision.kind === "ask") {
+        askToReplaceExport(exportDecision.id);
+        return;
+      }
     }
     setExportBusy(true);
     setExportMessage(null);
@@ -1065,8 +1071,8 @@ export default function HomeClient({
                 onExport={() => void onExport()}
                 onDownload={(exportId) => void onDownload(exportId)}
                 onReplaceExport={
-                  encryptedExportOffered && encryptedExportId && !exportBusy
-                    ? () => askToReplaceExport(encryptedExportId)
+                  encryptedExportOffered && exportDecision.kind === "ask" && !exportBusy
+                    ? () => askToReplaceExport(exportDecision.id)
                     : undefined
                 }
                 deletion={account?.kind ?? null}

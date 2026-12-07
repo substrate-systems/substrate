@@ -17,6 +17,7 @@ import type {
   CloudHomeUnavailableReason,
 } from "@/lib/exomem-hosted/cloud-home-mcp";
 import type { CloudMediaFigure } from "@/lib/exomem-hosted/cloud-status";
+import { CLOUD_ENCRYPTED_EXPORT_FORMAT } from "@/lib/exomem/cloud-export-contract";
 import type {
   HomeAccount,
   HomeActivity,
@@ -1056,6 +1057,30 @@ export function exportView(summary: HomeExport, clock: Clock): ExportView {
         },
       };
   }
+}
+
+/** What a new export does about the protected one the server still holds open. */
+export type ExportPredecessor =
+  | { kind: "ask"; id: string }
+  | { kind: "supersede"; id: string }
+  | { kind: "none" };
+
+/**
+ * A protected export stays open on the server until a later request names it as
+ * `supersedes_export_id`, so the Export button needs a predecessor decision before it
+ * starts one. Packing, ready and failed exports can still hold something the owner
+ * wants, so replacing them asks first; an expired export is already deleted and the
+ * click is consent enough, so it is named without asking. Anything else — no export
+ * yet, a state of none, or a legacy format — needs no predecessor: the server
+ * supersedes an unprotected ready export itself.
+ */
+export function exportPredecessor(summary: HomeExport | null | undefined): ExportPredecessor {
+  if (summary?.format !== CLOUD_ENCRYPTED_EXPORT_FORMAT || summary.state === "none") {
+    return { kind: "none" };
+  }
+  return summary.state === "expired"
+    ? { kind: "supersede", id: summary.export_id }
+    : { kind: "ask", id: summary.export_id };
 }
 
 export function exportRefusalText(
