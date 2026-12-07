@@ -1649,7 +1649,7 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
       const fresh = await ownerSession(["email_code"]);
       await addApp(fresh, codeKeyPair("recovery").input);
       const pending = await openPending();
-      const started = await startSignInReset({
+      await startSignInReset({
         pendingDigest: pending,
         deviceCookie: null,
         settings: RESET_ON,
