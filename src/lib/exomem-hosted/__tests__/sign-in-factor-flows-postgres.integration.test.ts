@@ -1644,8 +1644,6 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
         settings: RESET_ON,
         records: WIRED,
       });
-      const network = "cancel-key-spent";
-
       // A code key is a 128-bit secret, so its proof draws no lane at all: wrong proofs get
       // the plain refusal however many run, and a right proof always cancels.
       for (let miss = 0; miss < 3; miss += 1) {
