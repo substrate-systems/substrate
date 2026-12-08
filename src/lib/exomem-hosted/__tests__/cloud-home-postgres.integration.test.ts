@@ -2122,6 +2122,65 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
       );
     });
 
+    it("names the open protected request a new export supersedes", async () => {
+      const alice = await owner();
+      const { privateKey } = generateKeyPairSync("ed25519");
+      const env = {
+        ...ENV,
+        EXOMEM_CLOUD_GRANT_SIGNING_KEY: privateKey
+          .export({ format: "pem", type: "pkcs8" })
+          .toString(),
+      };
+      await pool.query(
+        "UPDATE exomem_cloud_cells SET encrypted_exports_enrolled_at = now() WHERE cell_id = $1",
+        [alice.cellId]
+      );
+      const start = (body: unknown) =>
+        handleCloudExportsRequest(
+          browserRequest(alice, "POST", "/api/exomem/cloud/exports", body),
+          { env }
+        );
+      const first = {
+        format: "age-v1",
+        export_id: randomUUID(),
+        recipient: await identityToRecipient(await generateIdentity()),
+      };
+      const next = {
+        format: "age-v1",
+        export_id: randomUUID(),
+        recipient: await identityToRecipient(await generateIdentity()),
+      };
+
+      assert.equal((await start(first)).status, 201);
+      assert.equal((await showExport(alice)).new_export_supersedes, first.export_id);
+
+      await pool.query(
+        "UPDATE exomem_cloud_exports SET observed_state = 'failed', error_code = 'EXPORT_FAILED' WHERE export_id = $1",
+        [first.export_id]
+      );
+      assert.equal((await showExport(alice)).new_export_supersedes, first.export_id);
+      await pool.query(
+        "UPDATE exomem_cloud_exports SET observed_state = 'expired', expires_at = now() WHERE export_id = $1",
+        [first.export_id]
+      );
+      assert.equal((await showExport(alice)).new_export_supersedes, first.export_id);
+
+      const created = await start({ ...next, supersedes_export_id: first.export_id });
+      assert.equal(created.status, 201);
+      const answer = cloudExportReply.parse(await created.json()).export;
+      assert.equal(answer.export_id, next.export_id);
+      assert.equal(answer.new_export_supersedes, next.export_id);
+      const shown = await showExport(alice);
+      assert.equal(shown.export_id, next.export_id);
+      assert.equal(shown.new_export_supersedes, next.export_id);
+      assert.notEqual(shown.new_export_supersedes, first.export_id);
+
+      const legacyOwner = await owner();
+      const legacyId = randomUUID();
+      assert.equal((await startExport(legacyOwner, { export_id: legacyId })).status, 201);
+      assert.equal((await showExport(legacyOwner)).new_export_supersedes, undefined);
+    });
+
     // R2-1: after publication only the export request and the attempt decide what the owner sees. Without
     // this, a controller that can write any observation could take away an export the executor verified.
     it("keeps a published encrypted export ready, with its link, whatever the controller writes afterwards", async () => {
