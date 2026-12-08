@@ -3,8 +3,7 @@
 // base-schema comparison of the token lookup, an owner-session insert, the reset's session
 // and factor-check cancel triggers, and the restart-block trigger's tenant write.
 // Run under the test runner for the next/server `after` shim:
-//   FACTOR_LOAD_DATABASE_URL=postgres://... node --import tsx --experimental-test-module-mocks \
-//     --test scripts/measure-sign-in-factor-load.ts
+//   FACTOR_LOAD_DATABASE_URL=postgres://... npm run measure:sign-in-factor-load
 // FACTOR_LOAD_BASE_DATABASE_URL + FACTOR_LOAD_BASE_WORKTREE enable the base comparison.
 
 import assert from "node:assert/strict";
