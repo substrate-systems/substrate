@@ -61,11 +61,12 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       return NextResponse.json({ authenticated: false }, { headers: NO_STORE });
     }
     const signInReturn = pendingSignInReturn(request);
-    const computed =
+    // A request carrying a form nonce is an app's flow and keeps its own answer — even a
+    // null one, when the continuation is gone. Only a plain wake takes a pending return.
+    const destination =
       typeof body.formNonce === "string"
         ? await oauthConsentPathForNonce(request, body.formNonce)
-        : "/exomem/home";
-    const destination = typeof computed === "string" ? signInReturn.destination(computed) : computed;
+        : signInReturn.destination(null);
     const response = NextResponse.json({ authenticated: true, destination }, { headers: NO_STORE });
     signInReturn.clear(response);
     return response;

@@ -90,7 +90,7 @@ function admittedReturn(raw: string | null): string | null {
  * final before the response body is built, while the clearing writes on it after.
  */
 export type PendingSignInReturn = {
-  destination(fallback: string): string;
+  destination(flowDestination: string | null): string;
   clear(response: NextResponse): void;
 };
 
@@ -98,8 +98,9 @@ export function pendingSignInReturn(request: Request): PendingSignInReturn {
   const raw = cookieValue(request, SIGN_IN_RETURN_API_COOKIE);
   const admitted = admittedReturn(raw);
   return {
-    destination: (fallback) =>
-      admitted !== null && fallback === "/exomem/home" ? admitted : fallback,
+    // A null destination is the plain sign-in's explicit "no flow of its own": only then
+    // does the return apply. Any string — even "/exomem/home" — is a flow's own answer.
+    destination: (flowDestination) => flowDestination ?? admitted ?? "/exomem/home",
     clear: (response) => {
       if (raw) clearSignInReturnCookie(response);
     },

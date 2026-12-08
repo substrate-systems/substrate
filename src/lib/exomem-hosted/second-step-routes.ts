@@ -101,12 +101,16 @@ export async function secondStepCompleted(
 ): Promise<NextResponse> {
   const invitation = completed.kind === "invitation" ? completed.admitted : null;
   const signInReturn = pendingSignInReturn(request);
+  // An invitation's destination is its flow's own, even when the flow answers Home;
+  // a plain second step carries no flow, so a pending return may apply.
   const destination = signInReturn.destination(
     invitation
       ? invitation.expired
         ? EXPIRED_REQUEST_PATH
         : invitation.destination
-      : await destinationFor(request, completed.formNonce)
+      : completed.formNonce
+        ? await destinationFor(request, completed.formNonce)
+        : null
   );
   const response = NextResponse.json(
     { success: true, status: "accepted", destination, requestId },

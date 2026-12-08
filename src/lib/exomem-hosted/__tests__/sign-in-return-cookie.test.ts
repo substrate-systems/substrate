@@ -33,9 +33,11 @@ function expiredFor(name: string, headers: string[]): boolean {
 }
 
 describe("pendingSignInReturn", () => {
-  it("an admitted cookie replaces only the default destination", () => {
+  it("an admitted cookie replaces only a plain sign-in's null destination", () => {
     const pending = pendingSignInReturn(requestWithReturn(DOWNLOAD));
-    assert.equal(pending.destination("/exomem/home"), DOWNLOAD);
+    assert.equal(pending.destination(null), DOWNLOAD);
+    // An invitation whose own flow answers Home is a string like any other: it wins.
+    assert.equal(pending.destination("/exomem/home"), "/exomem/home");
   });
 
   it("a flow's own destination always wins over an admitted cookie", () => {
@@ -52,7 +54,7 @@ describe("pendingSignInReturn", () => {
       "%%broken-encoding%%",
     ]) {
       const pending = pendingSignInReturn(requestWithReturn(crafted));
-      assert.equal(pending.destination("/exomem/home"), "/exomem/home", crafted);
+      assert.equal(pending.destination(null), "/exomem/home", crafted);
     }
   });
 
@@ -79,6 +81,29 @@ describe("a completed sign-in", () => {
     assert.equal(body.destination, DOWNLOAD);
     const headers = cookieHeadersOf(response);
     assert.ok(expiredFor(SIGN_IN_RETURN_API_COOKIE, headers), "the cookie is cleared");
+  });
+
+  it("an invitation landing on Home keeps its own flow, return cookie or none", async () => {
+    const response = await secondStepCompleted(requestWithReturn(DOWNLOAD), "request-id", {
+      kind: "invitation",
+      tenantId: "tenant-sentinel",
+      formNonce: null,
+      admitted: {
+        expired: false,
+        tenantId: "tenant-sentinel",
+        destination: "/exomem/home",
+        viaOAuth: false,
+        connected: false,
+        session: {
+          sessionToken: "invite-session-token",
+          csrfToken: "invite-csrf",
+          expiresAt: new Date(Date.now() + 3_600_000),
+        },
+      },
+    });
+    assert.equal(((await response.json()) as { destination: string }).destination, "/exomem/home");
+    // The cookie is still spent — the completion read it, even though it did not use it.
+    assert.ok(expiredFor(SIGN_IN_RETURN_API_COOKIE, cookieHeadersOf(response)));
   });
 
   it("with a refused cookie returns the default destination and still clears it", async () => {

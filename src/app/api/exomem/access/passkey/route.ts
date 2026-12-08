@@ -26,7 +26,12 @@ export async function POST(request: Request): Promise<NextResponse> {
     const session = await signInWithPasskey(credentialField<AuthenticationResponseJSON>(body), settings);
     const signInReturn = pendingSignInReturn(request);
     const response = json(
-      { status: "accepted", destination: signInReturn.destination(await destinationFor(request, formNonce)) },
+      {
+        status: "accepted",
+        destination: signInReturn.destination(
+          formNonce !== undefined ? await destinationFor(request, formNonce) : null
+        ),
+      },
       requestId
     );
     signInReturn.clear(response);

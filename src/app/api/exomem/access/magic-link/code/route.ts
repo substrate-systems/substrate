@@ -111,14 +111,15 @@ async function answer(request: NextRequest, requestId: string): Promise<NextResp
     if (outcome.kind === "second_step") return secondStepOpened(request, requestId, outcome.pendingSecret);
     if (outcome.kind === "recovery") return recoveryOpened(request, requestId, outcome.tenantId, outcome.recovery);
 
-    let destination: string;
+    let destination: string | null;
     let session: AdmittedInvite["session"];
     let tenantId: string;
     let connected = false;
     // The invitation's own event, counted as the invitation link's route counts it.
     let invitationRedeemed = false;
     if (outcome.kind === "sign_in") {
-      destination = await destinationFor(request, formNonce);
+      // No form nonce is a plain sign-in: no flow of its own, so a pending return may apply.
+      destination = formNonce !== undefined ? await destinationFor(request, formNonce) : null;
       session = outcome.session;
       tenantId = outcome.session.tenantId;
     } else {
