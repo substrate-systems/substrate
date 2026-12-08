@@ -2415,8 +2415,16 @@ describe("re-keying cell saves", () => {
     jsonrpc: "2.0",
     id,
     result: {
-      content: [{ type: "text", text: "this Evermatter Cloud cell is serving read-only" }],
+      content: [
+        { type: "text", text: "this Evermatter Cloud cell is serving read-only" },
+        { type: "text", text: "the write was not applied" },
+      ],
       structuredContent: {
+        service_notice: {
+          kind: "maintenance",
+          say: "Tell the user once in this conversation: maintenance starts soon.",
+        },
+        diagnostics: { lease: "read_only", request: "fixture" },
         error: {
           code: "CLOUD_CELL_READ_ONLY",
           message: "this Evermatter Cloud cell is serving read-only",
@@ -2426,27 +2434,29 @@ describe("re-keying cell saves", () => {
       isError: false,
     },
   });
-  const rekeying = (id: number) => ({
-    jsonrpc: "2.0",
-    id,
-    result: {
-      content: [
-        {
-          type: "text",
-          text: "Evermatter cannot save right now because a re-key is running. Retry at 2027-01-02T03:04:05.000Z.",
-        },
-      ],
-      structuredContent: {
-        error: {
-          code: "CELL_REKEYING",
-          message: "a re-key is running, retry at 2027-01-02T03:04:05.000Z",
-          remediation: "retry at 2027-01-02T03:04:05.000Z",
-          retry_at: "2027-01-02T03:04:05.000Z",
+  const rekeying = (id: number) => {
+    const original = refusal(id);
+    const text =
+      "Evermatter cannot save right now because a re-key is running. Retry at 2027-01-02T03:04:05.000Z.";
+    return {
+      ...original,
+      result: {
+        ...original.result,
+        content: original.result.content.map((item, index) =>
+          index === 0 ? { ...item, text } : item
+        ),
+        structuredContent: {
+          ...original.result.structuredContent,
+          error: {
+            code: "CELL_REKEYING",
+            message: "a re-key is running, retry at 2027-01-02T03:04:05.000Z",
+            remediation: "retry at 2027-01-02T03:04:05.000Z",
+            retry_at: "2027-01-02T03:04:05.000Z",
+          },
         },
       },
-      isError: false,
-    },
-  });
+    };
+  };
   const call = (name: string, id = 1) =>
     JSON.stringify({ jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: {} } });
   const answer = (body: string, contentType = "application/json") =>

@@ -10,7 +10,7 @@ import { MAX_PREPARED_BODY_BYTES } from "./cloud-artifacts";
 
 /** The code of the refusal the cell gives a write while it serves read-only. */
 const CELL_READ_ONLY_CODE = "CLOUD_CELL_READ_ONLY";
-const CELL_REKEYING_CODE = "CELL_REKEYING";
+export const CELL_REKEYING_CODE = "CELL_REKEYING";
 const CR = 0x0d;
 const LF = 0x0a;
 const COLON = 0x3a;
@@ -31,20 +31,46 @@ function isReadOnlyRefusal(message: unknown): message is JsonRpcMessage {
   return record(structured?.error)?.code === CELL_READ_ONLY_CODE;
 }
 
+export function rekeyingError(retryAt: string) {
+  return {
+    code: CELL_REKEYING_CODE,
+    message: `a re-key is running, retry at ${retryAt}`,
+    remediation: `retry at ${retryAt}`,
+    retry_at: retryAt,
+  } as const;
+}
+
+function rekeyingText(retryAt: string): string {
+  return `Evermatter cannot save right now because a re-key is running. Retry at ${retryAt}.`;
+}
+
+function rekeyingContent(content: unknown, refusalText: string | null, text: string): unknown[] {
+  const items = Array.isArray(content) ? content : [];
+  let replaced = false;
+  const rewritten = items.map((item) => {
+    const part = record(item);
+    if (replaced || refusalText === null || part?.type !== "text" || part.text !== refusalText) {
+      return item;
+    }
+    replaced = true;
+    return { ...part, text };
+  });
+  return replaced ? rewritten : [{ type: "text", text }, ...items];
+}
+
 function rekeyingMessage(message: JsonRpcMessage, retryAt: string): JsonRpcMessage {
-  const text = `Evermatter cannot save right now because a re-key is running. Retry at ${retryAt}.`;
+  const text = rekeyingText(retryAt);
+  const structured = record(message.result?.structuredContent) ?? {};
+  const refusal = record(structured.error);
+  const refusalText = typeof refusal?.message === "string" ? refusal.message : null;
   return {
     ...message,
     result: {
       ...message.result,
-      content: [{ type: "text", text }],
+      content: rekeyingContent(message.result?.content, refusalText, text),
       structuredContent: {
-        error: {
-          code: CELL_REKEYING_CODE,
-          message: `a re-key is running, retry at ${retryAt}`,
-          remediation: `retry at ${retryAt}`,
-          retry_at: retryAt,
-        },
+        ...structured,
+        error: rekeyingError(retryAt),
       },
     },
   };

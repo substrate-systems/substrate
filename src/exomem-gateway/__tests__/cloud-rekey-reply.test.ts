@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { MAX_PREPARED_BODY_BYTES } from "../cloud-artifacts";
-import { rekeyingEventStream } from "../cloud-rekey-reply";
+import { rekeyingEventStream, rekeyReplyBody } from "../cloud-rekey-reply";
 
 const RETRY_AT = "2027-01-02T03:04:05.000Z";
 const encoder = new TextEncoder();
@@ -12,14 +12,21 @@ function bytes(text: string): Uint8Array {
 }
 
 function refusal(id: number, padding = "") {
+  const text = `this Evermatter Cloud cell is serving read-only${padding}`;
   return {
     jsonrpc: "2.0",
     id,
     result: {
       content: [
-        { type: "text", text: `this Evermatter Cloud cell is serving read-only${padding}` },
+        { type: "text", text },
+        { type: "text", text: "the write was not applied" },
       ],
       structuredContent: {
+        service_notice: {
+          kind: "maintenance",
+          say: "Tell the user once in this conversation: maintenance starts soon.",
+        },
+        diagnostics: { lease: "read_only", request: "fixture" },
         error: {
           code: "CLOUD_CELL_READ_ONLY",
           message: "this Evermatter Cloud cell is serving read-only",
@@ -33,17 +40,16 @@ function refusal(id: number, padding = "") {
 
 function rekeying(id: number, padding = "") {
   const original = refusal(id, padding);
+  const text = `Evermatter cannot save right now because a re-key is running. Retry at ${RETRY_AT}.`;
   return {
     ...original,
     result: {
       ...original.result,
-      content: [
-        {
-          type: "text",
-          text: `Evermatter cannot save right now because a re-key is running. Retry at ${RETRY_AT}.`,
-        },
-      ],
+      content: original.result.content.map((item, index) =>
+        index === 0 ? { ...item, text } : item
+      ),
       structuredContent: {
+        ...original.result.structuredContent,
         error: {
           code: "CELL_REKEYING",
           message: `a re-key is running, retry at ${RETRY_AT}`,
@@ -88,6 +94,34 @@ async function readAll(stream: ReadableStream<Uint8Array>): Promise<string> {
   }
   return decoder.decode(Buffer.concat(chunks));
 }
+
+describe("re-keying JSON replies", () => {
+  it("keeps the cell's service notice, diagnostics and other content items", () => {
+    const reply = rekeyReplyBody(bytes(JSON.stringify(refusal(8))), RETRY_AT);
+    assert.ok(reply);
+    const rewritten = JSON.parse(decoder.decode(reply));
+    assert.deepEqual(rewritten, rekeying(8));
+    assert.deepEqual(rewritten.result.structuredContent.service_notice, {
+      kind: "maintenance",
+      say: "Tell the user once in this conversation: maintenance starts soon.",
+    });
+    assert.deepEqual(rewritten.result.structuredContent.diagnostics, {
+      lease: "read_only",
+      request: "fixture",
+    });
+    assert.deepEqual(rewritten.result.content[1], {
+      type: "text",
+      text: "the write was not applied",
+    });
+  });
+
+  it("leaves an answer without the typed refusal unchanged", () => {
+    assert.equal(
+      rekeyReplyBody(bytes(JSON.stringify({ jsonrpc: "2.0", id: 1, result: {} })), RETRY_AT),
+      null
+    );
+  });
+});
 
 describe("re-keying event stream replies", () => {
   it("delivers an early progress event before upstream ends and rewrites the later refusal", async () => {
