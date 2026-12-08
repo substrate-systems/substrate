@@ -28,7 +28,11 @@ import {
   type CloudProtectedExportLink,
 } from "../exomem/cloud-export-contract";
 import { executeExomemSql, withExomemTransaction, type ExomemSql } from "./db";
-import { loadExomemCloudResource, type EnvironmentSource } from "./cloud-config";
+import {
+  loadCloudExportStagingHost,
+  loadExomemCloudResource,
+  type EnvironmentSource,
+} from "./cloud-config";
 import { ERROR_CODE_FORMAT } from "./error-code-format";
 import { cloudBearerChallenge } from "./cloud-oauth";
 import { cloudX25519Recipient } from "../exomem/cloud-age-recipient";
@@ -508,7 +512,11 @@ function cappedLinkExpiry(expiresAt: Date, now: Date): string {
  * verified. It is served while the display says ready, so the link and Home never disagree, and it
  * is refused unless it names exactly the attempt's version.
  */
-function protectedExportLink(row: LinkRow, now: Date): CloudProtectedExportLink {
+function protectedExportLink(
+  row: LinkRow,
+  now: Date,
+  stagingHost: string | null
+): CloudProtectedExportLink {
   if (row.requested_state === "superseded") throw expired();
   if (!row.recipient) throw notReady();
   const { state } = cloudExportDisplay(row, now);
@@ -524,6 +532,14 @@ function protectedExportLink(row: LinkRow, now: Date): CloudProtectedExportLink 
   });
   if (!link.success) {
     console.warn({ event: "exomem_cloud_export_link_invalid", reason: "protected_link_shape" });
+    throw linkInvalid();
+  }
+  if (stagingHost === null) {
+    console.warn({ event: "exomem_cloud_export_link_invalid", reason: "staging_endpoint_unset" });
+    throw linkInvalid();
+  }
+  if (new URL(link.data.url).host !== stagingHost) {
+    console.warn({ event: "exomem_cloud_export_link_invalid", reason: "protected_link_host" });
     throw linkInvalid();
   }
   return link.data;
@@ -550,7 +566,10 @@ async function requestCloudExportLink(
   if (protectedLink) {
     const row = await readLinkRow(principal, exportId);
     if (!row) throw notFound();
-    return { state: "protected", link: protectedExportLink(row, new Date()) };
+    return {
+      state: "protected",
+      link: protectedExportLink(row, new Date(), loadCloudExportStagingHost(dependencies.env)),
+    };
   }
   const { rows } = await executeExomemSql`
     /* exomem-cloud:export-link-request */

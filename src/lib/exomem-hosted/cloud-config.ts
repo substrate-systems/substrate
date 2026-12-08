@@ -431,6 +431,32 @@ export function loadCloudCellImageRepositories(env: EnvironmentSource = process.
   return [loadCloudCellImageRepository(env), ...(previous ? [previous] : [])];
 }
 
+/**
+ * The staging endpoint that presigns every protected export link. It must name
+ * the same endpoint as the executor's `EXOMEM_EXECUTOR_STAGING_ENDPOINT`; unset
+ * or unusable refuses every protected link.
+ */
+export function loadCloudExportStagingHost(env: EnvironmentSource = process.env): string | null {
+  const raw = env.EXOMEM_CLOUD_EXPORT_STAGING_ENDPOINT?.trim();
+  if (!raw) return null;
+  try {
+    const endpoint = new URL(raw);
+    if (
+      endpoint.protocol !== "https:" ||
+      endpoint.username ||
+      endpoint.password ||
+      endpoint.pathname !== "/" ||
+      endpoint.search ||
+      endpoint.hash
+    ) {
+      return null;
+    }
+    return endpoint.host;
+  } catch {
+    return null;
+  }
+}
+
 /** The cell controller's default for `EXOMEM_EXPORT_TTL_HOURS`. */
 const DEFAULT_EXPORT_TTL_HOURS = 24;
 
