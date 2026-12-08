@@ -94,6 +94,17 @@ describe("tenant lock unlock against real PostgreSQL", { skip: !DATABASE_URL }, 
     );
   }
 
+  it("status names the active code keys exactly as the enable ceremony must offer them", async () => {
+    const recovery = await ctx.addCodeKey("recovery", 1);
+    const contact = await ctx.addCodeKey("contact", 2);
+    const status = await lockStatus(ctx.actor);
+    assert.deepEqual(status.activeCodeKeys, [
+      { kind: recovery.kind, version: recovery.version, publicKey: recovery.publicKey },
+      { kind: contact.kind, version: contact.version, publicKey: contact.publicKey },
+    ]);
+    assert.equal(Object.hasOwn(status.activeCodeKeys[0]!, "id"), false);
+  });
+
   it("never serves ciphertext for a wrong password signature and spends exactly one unit", async () => {
     await ctx.insertCeremonyKey();
     await insertPasswordWrap();

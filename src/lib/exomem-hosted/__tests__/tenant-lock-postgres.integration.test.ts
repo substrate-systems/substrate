@@ -333,6 +333,7 @@ describe("tenant lock control-plane core against real PostgreSQL", { skip: !DATA
 
   it("registers a ceremony key once, refuses a replay and records no key for a wrong-cell signature", async () => {
     const issued = await register();
+    assert.equal(issued.sessionId, SESSION);
     assert.equal(
       (
         await pool.query(
