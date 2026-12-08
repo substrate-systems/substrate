@@ -33,11 +33,11 @@
 
 - [x] 5.1 End-to-end: start, owner signs in with a passkey, reset cancelled, notices sent; start, seven days pass, finish, the account without a factor adds a passkey; a due reset expires
 - [ ] 5.2 Real-model check: an assistant connected to a tenant with a waiting reset relays the `account` notice once, before and after the due time
-- [x] 5.3 Commit `scripts/measure-sign-in-factor-load.ts` (from `add-sign-in-passkeys` task 9.10) and measure the session insert and the token lookup against the base on the same host and instrument — accepted 2026-12-07: both stay within their budgets; the results are kept privately
+- [ ] 5.3 Commit `scripts/measure-sign-in-factor-load.ts` (from `add-sign-in-passkeys` task 9.10) and measure the session insert, the factor-check update trigger, the owner-proved block write and the token lookup against the base on the same host and instrument
 
 ## 6. Delivery
 
 - [x] 6.1 Runbook: the reset, its setting and preconditions, its notices, how to read a waiting reset, and why the operator cannot finish or cancel one for the owner
 - [ ] 6.2 User note
-- [ ] 6.3 The owner turns the setting on only after all six of decision 8's preconditions hold — the same list as decision 8: the keys side's records are wired (real records, not the placeholder), the keys side confirms its lock-on write takes the tenant row `FOR UPDATE` and re-checks its session and passkeys under it, the `reset` passkey-revoke cause is announced to the keys side, every running cell reports a version that accepts the `account` kind, task 5.2 has passed, and the owner has read design Risks
+- [ ] 6.3 The owner turns the setting on only after all seven of decision 8's preconditions hold — the same list as decision 8: the keys side's records are wired (real records, not the placeholder), the keys side confirms its lock-on write takes the tenant row `FOR UPDATE` and re-checks its session and passkeys under it, the keys side's lock-state cancel trigger exists, the `reset` passkey-revoke cause is announced to the keys side, every running cell reports a version that accepts the `account` kind, task 5.2 has passed, and the owner has read design Risks
 - [ ] 6.4 Archive after `add-sign-in-passkeys`

@@ -24,6 +24,11 @@ For each MCP request it forwards to a cell, the gateway SHALL set the `x-exomem-
 - **WHEN** a reset of the account waits and an active incident covers the cell
 - **THEN** the forwarded request carries the incident notice, and the `account` notice returns once the incident resolves
 
+#### Scenario: The operator-notice lookup fails during a reset
+
+- **WHEN** a reset of the account waits and the operator-notice lookup errors
+- **THEN** the forwarded request still carries the `account` notice — the account notice rides the token's own probe, so a lookup error never drops it
+
 #### Scenario: A service credential during a reset
 
 - **WHEN** a reset of the account waits and an operator-issued service credential makes the request

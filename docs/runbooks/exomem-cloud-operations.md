@@ -1362,8 +1362,9 @@ enumeration oracles. The app-code tries and the code-key challenge are
 each bounded per network plus the typed address (IPv6 per /48 prefix,
 IPv4 per address), and a generous per-network lane (200 an hour) draws on
 all three routes whatever address is typed; the code-key proof itself
-draws no lane — a 128-bit secret needs no guessing bound, and a right
-signature is never refused. Neither touches the account's budgets or the
+draws no per-address lane — a 128-bit secret needs no guessing bound —
+but a spent per-network lane refuses even a right signature from that
+network. Neither touches the account's budgets or the
 app lock; a mailbox holder on the owner's own network can spend both of
 that network's cancel-page lanes for the owner's address, and the owner
 then cancels from another network or by a passkey sign-in on Home. The operator cannot finish or cancel a reset for the

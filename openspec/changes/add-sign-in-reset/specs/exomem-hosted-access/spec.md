@@ -44,9 +44,14 @@ The system SHALL let a person start a reset only after a correct emailed code in
 - **WHEN** the keys side's records are not wired and a person opens the cancel page or posts to a cancel or challenge route
 - **THEN** every one answers 404 — no reset can exist before then, and the routes would only expose the enumeration oracles
 
+#### Scenario: Wherever a start is allowed, the cancel routes answer
+
+- **WHEN** the records are wired and a start is allowed
+- **THEN** the cancel page and its routes answer — the start, finish and cancel surfaces all read the one records provider, so none can be wired while another is not
+
 ### Requirement: A reset waits seven days, then can be finished for seven days
 
-A reset SHALL be due 168 hours after it starts and SHALL expire, unfinished, 168 hours after it is due. An expiry SHALL count as a cancellation. Until it finishes, the account's factors, codes, sessions and assistant apps SHALL keep working.
+A reset SHALL be due 168 hours after it starts and SHALL expire, unfinished, 168 hours after it is due. An expiry SHALL count as a cancellation and SHALL set no block. Until it finishes, the account's factors, codes, sessions and assistant apps SHALL keep working.
 
 #### Scenario: During the wait
 
@@ -153,7 +158,7 @@ The system SHALL cancel a waiting reset when, after it started, an owner session
 
 ### Requirement: Every end of a reset is announced
 
-When a reset is cancelled, expires or finishes, the system SHALL email the owner and record a content-free event within the lifecycle sweep's interval. A notice of an owner-proved cancel or an expiry SHALL advise, only if the owner did not ask for the reset, that someone who can read the account's email did and that the owner should change the account email.
+When a reset is cancelled, expires or finishes, the system SHALL email the owner and record a content-free event within the lifecycle sweep's interval. A notice of an owner-proved cancel or an expiry SHALL say that if the owner did not ask for the reset, someone who can read the account's email did, and that the owner should change the account email.
 
 #### Scenario: A trigger cancels a reset
 
@@ -162,7 +167,7 @@ When a reset is cancelled, expires or finishes, the system SHALL email the owner
 
 ### Requirement: A mailbox holder spends only their own tries, never the account's
 
-The cancel page SHALL cancel on a cancel-only proof — two consecutive app codes in one request, or a code-key signature — granting nothing else; a wrong proof, an unknown address and a resetless account SHALL get the same answer in the same time. A generous per-network lane SHALL draw on every cancel route, the app pair and the challenge one per network plus the typed address; the code-key proof SHALL draw none; no bound SHALL touch the account's budgets or the app lock.
+The cancel page SHALL cancel on a cancel-only proof — two consecutive app codes in one request, or a code-key signature — granting nothing; a wrong proof, an unknown address and no reset SHALL get the same answer in the same time. A generous per-network lane SHALL bound all three cancel-page routes whatever address is typed, refusing even a right signature once spent; the app pair and challenge each bound per network plus the typed address; none touches the account's budgets or the app lock.
 
 #### Scenario: A mailbox holder spends tries on the cancel page
 
@@ -176,8 +181,13 @@ The cancel page SHALL cancel on a cancel-only proof — two consecutive app code
 
 #### Scenario: A correct proof after many misses
 
-- **WHEN** wrong code-key signatures have run many times against an address and a correct signature arrives
-- **THEN** the reset is cancelled — the code-key proof draws no lane, so misses never bound it
+- **WHEN** wrong code-key signatures have run many times against an address and a correct signature arrives from a network whose lane is not spent
+- **THEN** the reset is cancelled — the proof draws no per-address lane, so misses never bound it
+
+#### Scenario: A spent network lane refuses a right signature
+
+- **WHEN** a cancel-page route's per-network lane is spent and a correct signature arrives from that network
+- **THEN** the route refuses it, and the owner cancels from another network or by a passkey sign-in on Home
 
 #### Scenario: Answers never leak the account
 
@@ -204,9 +214,9 @@ The cancel page SHALL cancel on a cancel-only proof — two consecutive app code
 - **WHEN** a request whose origin is not the service's own calls a cancel route
 - **THEN** the route refuses it before any work, as every route that verifies a code or a signature does
 
-#### Scenario: An active code key above version 64
+#### Scenario: An active code key above the version window
 
-- **WHEN** the owner's active code key numbers above the fixed window of versions 1–64
+- **WHEN** the owner's active code key numbers above the fixed window of versions 1–128 — the largest list whose signatures fit the cancel request's body cap
 - **THEN** the code-key proof cannot name it, and the owner cancels with the app, a passkey sign-in or Home — and one holding only such a key who also lost the mailbox has no cancel path
 
 ### Requirement: A locked app's correct code still cancels a waiting reset
@@ -260,8 +270,13 @@ While a reset is due and unexpired, the system SHALL let a person who passed a f
 
 #### Scenario: Finishing too early
 
-- **WHEN** a person asks to finish a reset before it is due
+- **WHEN** a person asks to finish a reset before it is due while the tenant lock is off
 - **THEN** the system refuses it and changes nothing
+
+#### Scenario: Finishing too early with the lock on
+
+- **WHEN** a person asks to finish a reset before it is due and the tenant lock is on
+- **THEN** the reset is cancelled with the reason `lock` — committed — and finishing is refused
 
 #### Scenario: A finish races the owner's sign-in
 

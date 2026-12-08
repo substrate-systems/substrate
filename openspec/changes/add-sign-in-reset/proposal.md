@@ -1,6 +1,6 @@
 ## Why
 
-Change `add-sign-in-passkeys` lets an owner add passkeys, an authenticator app and recovery codes. It offers no way back for an owner who loses every passkey, the app and every code: that owner loses the sign-in account, because no operator path removes a factor (its decision 9). The owner decided that a later change should offer a reset without the operator, after a notified wait that anything the owner still holds cancels, and only for accounts without the tenant lock.
+Change `add-sign-in-passkeys` lets an owner add passkeys, an authenticator app and recovery codes. It offers no way back for an owner who loses every passkey, the app and every code: that owner loses the sign-in account, because no operator path removes a factor (its decision 7). The owner decided that a later change should offer a reset without the operator, after a notified wait that anything the owner still holds cancels, and only for accounts without the tenant lock.
 
 ## What Changes
 
