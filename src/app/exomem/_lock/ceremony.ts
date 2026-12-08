@@ -6,7 +6,11 @@
 import { signAsync } from "@noble/ed25519";
 import { sha256 } from "@noble/hashes/sha2.js";
 import canonicalize from "canonicalize";
-import type { CeremonyArguments, CeremonyProof, CodeKeyInput } from "@/lib/exomem-hosted/ceremony-proof";
+import type {
+  CeremonyArguments,
+  CeremonyProof,
+  CodeKeyInput,
+} from "@/lib/exomem-hosted/ceremony-proof";
 
 export type LockCeremonyOperation =
   | "registerCeremonyKey"

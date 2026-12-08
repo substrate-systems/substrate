@@ -119,7 +119,10 @@ export async function passkeyUnlockOptions(
     rpID: settings.rpId,
     challenge: Uint8Array.from(Buffer.from(challenge, "base64url")),
     timeout: CEREMONY_TIMEOUT_MS,
-    allowCredentials: credentials.map((credential) => ({ id: credential.id, transports: credential.transports })),
+    allowCredentials: credentials.map((credential) => ({
+      id: credential.id,
+      transports: credential.transports,
+    })),
     userVerification: "required",
   });
   if (input.purpose === "unlock") {
@@ -463,7 +466,11 @@ export async function lockStatus(actor: FactorActor) {
       savedCodeConfirmed: key?.saved_code_confirmed_at != null,
       totpRequired: account.app?.confirmed === true && !account.app.locked,
       nextCodeKeyVersion: Number(versions.rows[0]!.max_version) + 1,
-      activeCodeKeys: activeCodeKeys.rows as { kind: "recovery" | "contact"; version: number; publicKey: string }[],
+      activeCodeKeys: activeCodeKeys.rows as {
+        kind: "recovery" | "contact";
+        version: number;
+        publicKey: string;
+      }[],
       passwordPausedUntil: (failures.rows[0]?.paused_until as Date | null)?.toISOString() ?? null,
       passwordFloorGuesses: tenantLockPasswordFloorGuesses(),
       wraps: (

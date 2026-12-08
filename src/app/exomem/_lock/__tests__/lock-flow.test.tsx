@@ -87,11 +87,13 @@ function lockApiDouble() {
     });
   }
 
-  function consume<O extends "registerCeremonyKey" | "firstTenantLockedStatement" | "enrolLockWrap" | "removeLockWrap">(
-    operation: O,
-    args: CeremonyArguments[O],
-    proof: CeremonyProof
-  ) {
+  function consume<
+    O extends
+      | "registerCeremonyKey"
+      | "firstTenantLockedStatement"
+      | "enrolLockWrap"
+      | "removeLockWrap",
+  >(operation: O, args: CeremonyArguments[O], proof: CeremonyProof) {
     const challenge = state.challenges.get(proof.challenge);
     if (
       !challenge ||
@@ -104,7 +106,13 @@ function lockApiDouble() {
     challenge.consumed = true;
   }
 
-  function verify<O extends "registerCeremonyKey" | "firstTenantLockedStatement" | "enrolLockWrap" | "removeLockWrap">(
+  function verify<
+    O extends
+      | "registerCeremonyKey"
+      | "firstTenantLockedStatement"
+      | "enrolLockWrap"
+      | "removeLockWrap",
+  >(
     operation: O,
     args: CeremonyArguments[O],
     proof: CeremonyProof,
@@ -145,10 +153,7 @@ function lockApiDouble() {
       state.keyCheckValue = input.keyCheckValue;
       return Promise.resolve();
     },
-    enrolLockWrap(input: {
-      arguments: CeremonyArguments["enrolLockWrap"];
-      proof: CeremonyProof;
-    }) {
+    enrolLockWrap(input: { arguments: CeremonyArguments["enrolLockWrap"]; proof: CeremonyProof }) {
       verify("enrolLockWrap", input.arguments, input.proof);
       if (input.arguments.codeKey) {
         state.activeCodeKeys = state.activeCodeKeys.filter(
@@ -169,10 +174,12 @@ function lockApiDouble() {
       codeKeys: CeremonyArguments["firstTenantLockedStatement"]["codeKeys"];
       proof: CeremonyProof;
     }) {
-      if (!state.emailPassed) refusal("EMAIL_CHECK_REQUIRED", "a fresh email check is required", 403);
+      if (!state.emailPassed)
+        refusal("EMAIL_CHECK_REQUIRED", "a fresh email check is required", 403);
       const args = { recipient: input.recipient, codeKeys: input.codeKeys };
       verify("firstTenantLockedStatement", args, input.proof);
-      if (!state.activeCodeKeys.some((key) => key.kind === "recovery")) refusal("TENANT_LOCK_NOT_READY", "not ready");
+      if (!state.activeCodeKeys.some((key) => key.kind === "recovery"))
+        refusal("TENANT_LOCK_NOT_READY", "not ready");
       if (!state.wraps.some((wrap) => wrap.method === "password" || wrap.method === "prf_passkey"))
         refusal("TENANT_LOCK_NOT_READY", "not ready");
       state.enabled = true;
@@ -280,15 +287,15 @@ before(() => {
   });
   mock.module("../../_factors/factor-api.ts", {
     namedExports: {
-      sendEmailCheck: () => Promise.resolve({ expiresAt: new Date(Date.now() + 600_000).toISOString() }),
+      sendEmailCheck: () =>
+        Promise.resolve({ expiresAt: new Date(Date.now() + 600_000).toISOString() }),
       passEmailCheck: (code: string) => {
         emailCodes.push(code);
         api.state.emailPassed = true;
         return Promise.resolve();
       },
       readFactors: () => Promise.resolve({ card: { passkeys: [] } }),
-      refusalCode: (error: unknown) =>
-        error instanceof HostedBrowserError ? error.code : null,
+      refusalCode: (error: unknown) => (error instanceof HostedBrowserError ? error.code : null),
     },
   });
 });
@@ -386,7 +393,8 @@ async function home() {
         ?.dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true }));
     });
   };
-  const recoveryCode = () => text().match(/[A-Z2-9]{4}(?:-[A-Z2-9]{4}){5}-[A-Z2-9]{2}/)?.[0] ?? null;
+  const recoveryCode = () =>
+    text().match(/[A-Z2-9]{4}(?:-[A-Z2-9]{4}){5}-[A-Z2-9]{2}/)?.[0] ?? null;
   return { dom, text, button, until, click, type, submit, recoveryCode };
 }
 
@@ -403,14 +411,20 @@ it("enrols a password unlock end to end, unlocks with it, and refuses removal of
   await page.type("Recovery code", code);
   await page.submit("Check the saved code");
   await page.until(() => page.button("Use an unlock password"), "the method choice");
-  assert.equal(api.state.wraps.some((wrap) => wrap.method === "recovery_code"), true);
+  assert.equal(
+    api.state.wraps.some((wrap) => wrap.method === "recovery_code"),
+    true
+  );
 
   await page.click("Use an unlock password");
   await page.type("Unlock password", PASSWORD);
   await page.type("Type it again", PASSWORD);
   await page.submit("Set the password");
-  await page.until(() => page.text().includes("Before the lock turns on"), "the email check", );
-  assert.equal(api.state.wraps.some((wrap) => wrap.method === "password"), true);
+  await page.until(() => page.text().includes("Before the lock turns on"), "the email check");
+  assert.equal(
+    api.state.wraps.some((wrap) => wrap.method === "password"),
+    true
+  );
 
   await page.type("Email code", "123456");
   await page.submit("Turn on the lock");
@@ -439,10 +453,15 @@ it("enrols a password unlock end to end, unlocks with it, and refuses removal of
   await act(async () => remove.click());
   await page.until(
     () =>
-      page.text().includes(
-        "A locked vault needs at least one working unlock method. Add another before removing this one."
-      ),
+      page
+        .text()
+        .includes(
+          "A locked vault needs at least one working unlock method. Add another before removing this one."
+        ),
     "the last-method refusal"
   );
-  assert.equal(api.state.wraps.some((wrap) => wrap.method === "password"), true);
+  assert.equal(
+    api.state.wraps.some((wrap) => wrap.method === "password"),
+    true
+  );
 });

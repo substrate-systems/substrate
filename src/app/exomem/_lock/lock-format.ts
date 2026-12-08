@@ -60,7 +60,8 @@ function u32(value: number): Uint8Array {
 
 /** The cell ID as its 16 ASCII bytes, never normalised. */
 function cellIdBytes(cellId: string): Uint8Array {
-  if (!/^[a-z2-7]{16}$/.test(cellId)) throw new Error("tenant-lock cell ID must be 16 characters of [a-z2-7]");
+  if (!/^[a-z2-7]{16}$/.test(cellId))
+    throw new Error("tenant-lock cell ID must be 16 characters of [a-z2-7]");
   return encoder.encode(cellId);
 }
 
@@ -73,12 +74,21 @@ export function cellInfo(label: string, cellId: string, version: number): Uint8A
   return concat(encoder.encode(label), Uint8Array.of(0), cellIdBytes(cellId), u32(version));
 }
 
-function derive(ikm: Uint8Array, label: string, cellId: string, version: number): Uint8Array<ArrayBuffer> {
+function derive(
+  ikm: Uint8Array,
+  label: string,
+  cellId: string,
+  version: number
+): Uint8Array<ArrayBuffer> {
   return Uint8Array.from(hkdf(sha256, ikm, ZERO_SALT, cellInfo(label, cellId, version), 32));
 }
 
 /** The additional data that binds a wrap to its purpose, cell and key version. */
-export function wrapAad(purpose: WrapPurpose, cellId: string, version: number): Uint8Array<ArrayBuffer> {
+export function wrapAad(
+  purpose: WrapPurpose,
+  cellId: string,
+  version: number
+): Uint8Array<ArrayBuffer> {
   return concat(
     encoder.encode(LABELS.wrapAad),
     Uint8Array.of(0, WRAP_FORMAT),
@@ -96,11 +106,18 @@ export function wrapKeyBytes(
   cellId: string,
   version: number
 ): Uint8Array<ArrayBuffer> {
-  requireLength(ikm, purpose === "recovery_code" || purpose === "contact_code" ? 16 : 32, "wrap input");
+  requireLength(
+    ikm,
+    purpose === "recovery_code" || purpose === "contact_code" ? 16 : 32,
+    "wrap input"
+  );
   return derive(ikm, WRAP_LABEL[purpose], cellId, version);
 }
 
-async function aesKey(raw: Uint8Array<ArrayBuffer>, usage: "encrypt" | "decrypt"): Promise<CryptoKey> {
+async function aesKey(
+  raw: Uint8Array<ArrayBuffer>,
+  usage: "encrypt" | "decrypt"
+): Promise<CryptoKey> {
   return crypto.subtle.importKey("raw", raw, { name: "AES-GCM" }, false, [usage]);
 }
 
@@ -116,10 +133,17 @@ export async function sealWrap(input: {
   requireLength(input.root, ROOT_BYTES, "cell root key");
   const nonce = Uint8Array.from(input.nonce ?? crypto.getRandomValues(new Uint8Array(12)));
   requireLength(nonce, 12, "wrap nonce");
-  const key = await aesKey(wrapKeyBytes(input.purpose, input.ikm, input.cellId, input.version), "encrypt");
+  const key = await aesKey(
+    wrapKeyBytes(input.purpose, input.ikm, input.cellId, input.version),
+    "encrypt"
+  );
   const sealed = new Uint8Array(
     await crypto.subtle.encrypt(
-      { name: "AES-GCM", iv: nonce, additionalData: wrapAad(input.purpose, input.cellId, input.version) },
+      {
+        name: "AES-GCM",
+        iv: nonce,
+        additionalData: wrapAad(input.purpose, input.cellId, input.version),
+      },
       key,
       Uint8Array.from(input.root)
     )
@@ -139,7 +163,10 @@ export async function openWrap(input: {
   version: number;
 }): Promise<Uint8Array | null> {
   if (input.wrap.length !== WRAP_BYTES || input.wrap[0] !== WRAP_FORMAT) return null;
-  const key = await aesKey(wrapKeyBytes(input.purpose, input.ikm, input.cellId, input.version), "decrypt");
+  const key = await aesKey(
+    wrapKeyBytes(input.purpose, input.ikm, input.cellId, input.version),
+    "decrypt"
+  );
   try {
     const root = new Uint8Array(
       await crypto.subtle.decrypt(
@@ -157,7 +184,6 @@ export async function openWrap(input: {
     return null;
   }
 }
-
 
 const BECH32_ALPHABET = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
 const BECH32_GENERATORS = [0x3b6a57b2, 0x26508e6d, 0x1ea119fa, 0x3d4233dd, 0x2a1462b3];
@@ -240,7 +266,9 @@ export async function openCheckedWrap(input: {
 }): Promise<Uint8Array | null> {
   const root = await openWrap(input);
   if (!root) return null;
-  return sameBytes(keyCheckValue(root, input.cellId, input.version), input.keyCheckValue) ? root : null;
+  return sameBytes(keyCheckValue(root, input.cellId, input.version), input.keyCheckValue)
+    ? root
+    : null;
 }
 
 /** The cell ceremony key pair's RFC 8032 seed. */
@@ -249,19 +277,33 @@ export function ceremonySeed(root: Uint8Array, cellId: string, version: number):
   return derive(root, LABELS.ceremony, cellId, version);
 }
 
-export async function ceremonyPublicKey(root: Uint8Array, cellId: string, version: number): Promise<Uint8Array> {
+export async function ceremonyPublicKey(
+  root: Uint8Array,
+  cellId: string,
+  version: number
+): Promise<Uint8Array> {
   return getPublicKeyAsync(ceremonySeed(root, cellId, version));
 }
 
 /** The password check key pair's RFC 8032 seed, from the same Argon2id output as the password wrap key. */
-export function passwordCheckSeed(argon2Output: Uint8Array, cellId: string, version: number): Uint8Array {
+export function passwordCheckSeed(
+  argon2Output: Uint8Array,
+  cellId: string,
+  version: number
+): Uint8Array {
   requireLength(argon2Output, 32, "Argon2id output");
   return derive(argon2Output, LABELS.passwordCheck, cellId, version);
 }
 
 /** A content key: exactly the two version 1 purposes, each from the cell root. */
-export function contentKey(root: Uint8Array, purpose: ContentPurpose, cellId: string, version: number): Uint8Array {
-  if (purpose !== "inner-layer" && purpose !== "media-bundle") throw new Error("unknown tenant-lock content purpose");
+export function contentKey(
+  root: Uint8Array,
+  purpose: ContentPurpose,
+  cellId: string,
+  version: number
+): Uint8Array {
+  if (purpose !== "inner-layer" && purpose !== "media-bundle")
+    throw new Error("unknown tenant-lock content purpose");
   requireLength(root, ROOT_BYTES, "cell root key");
   return derive(root, `${LABELS.content}${purpose}`, cellId, version);
 }

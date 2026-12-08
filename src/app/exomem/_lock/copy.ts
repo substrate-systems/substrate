@@ -54,9 +54,11 @@ export const lockCopy = {
   guessingDisclosure: (floor: string) =>
     `A password must be strong enough to resist offline guessing. Home refuses passwords below about ${floor} estimated guesses because Evermatter’s stored check key can be attacked offline.`,
   passkeyMethod: "Use a PRF passkey",
-  passkeyDetail: "Recommended when your passkey provider supports PRF. Two unlock checks prove it before anything is stored.",
+  passkeyDetail:
+    "Recommended when your passkey provider supports PRF. Two unlock checks prove it before anything is stored.",
   passwordMethod: "Use an unlock password",
-  passwordDetail: "Works without a PRF passkey. Choose a long password you do not use anywhere else.",
+  passwordDetail:
+    "Works without a PRF passkey. Choose a long password you do not use anywhere else.",
   passwordTitle: "Choose an unlock password",
   passwordLabel: "Unlock password",
   passwordAgainLabel: "Type it again",
@@ -68,7 +70,8 @@ export const lockCopy = {
   passkeyChooseTitle: "Choose the passkey",
   passkeyWorking: "Waiting for your passkey…",
   passkeyFailed: "That passkey could not be enrolled. Try another passkey or use a password.",
-  noPasskeys: "No active passkey is available on this account. Use a password, or add a passkey in Sign-in first.",
+  noPasskeys:
+    "No active passkey is available on this account. Use a password, or add a passkey in Sign-in first.",
 
   emailTitle: "Check your email",
   emailBody: (email: string | null) =>
@@ -85,10 +88,12 @@ export const lockCopy = {
   totpHint: "6 digits from your authenticator app",
 
   enabledTitle: "Tenant lock is on",
-  enabledBody: "The platform no longer holds a copy of the vault keys. Keep your recovery code safe.",
+  enabledBody:
+    "The platform no longer holds a copy of the vault keys. Keep your recovery code safe.",
 
   unlockTitle: "Unlock your vault",
-  unlockBody: "Choose how to unlock. The secret stays in this browser; the platform serves only its wrap after the check.",
+  unlockBody:
+    "Choose how to unlock. The secret stays in this browser; the platform serves only its wrap after the check.",
   usePasskey: "Use a passkey",
   usePassword: "Use a password",
   useRecoveryCode: "Use the recovery code",
@@ -128,7 +133,8 @@ export const lockCopy = {
   removeLastUnlock:
     "A locked vault needs at least one working unlock method. Add another before removing this one.",
   removeRecovery: "The recovery-code wrap can be replaced, but it can’t be removed.",
-  notReady: "The lock is not ready to turn on yet. Finish the recovery code and an unlock method first.",
+  notReady:
+    "The lock is not ready to turn on yet. Finish the recovery code and an unlock method first.",
   proofRefused: "The platform refused the proof. Start this step again.",
   sessionInvalid: "Your sign-in expired. Sign in again.",
 };

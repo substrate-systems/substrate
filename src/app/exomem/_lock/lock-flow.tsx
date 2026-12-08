@@ -5,13 +5,24 @@ import { Button } from "@/components/exomem/Button";
 import { Modal } from "@/components/exomem/Modal";
 import { TextField } from "@/components/exomem/TextField";
 import type { AuthenticationResponseJSON } from "@simplewebauthn/browser";
-import type { CeremonyArguments, CeremonyProof, CodeKeyInput } from "@/lib/exomem-hosted/ceremony-proof";
+import type {
+  CeremonyArguments,
+  CeremonyProof,
+  CodeKeyInput,
+} from "@/lib/exomem-hosted/ceremony-proof";
 import { HostedBrowserError } from "@/lib/exomem-hosted/hosted-browser";
 import type { PasskeyView } from "@/lib/exomem-hosted/passkeys";
 import { Section } from "../home/home-chrome";
 import { passEmailCheck, readFactors, refusalCode, sendEmailCheck } from "../_factors/factor-api";
 import { signCeremonyProof, type LockCeremonyOperation } from "./ceremony";
-import { codeFileName, codeFileText, codeFromFile, mintCodeWrap, openCodeWrap, savedCodeMatches } from "./codes";
+import {
+  codeFileName,
+  codeFileText,
+  codeFromFile,
+  mintCodeWrap,
+  openCodeWrap,
+  savedCodeMatches,
+} from "./codes";
 import { lockCopy, refusalCopy } from "./copy";
 import {
   base64url,
@@ -423,7 +434,12 @@ function SetupDialog({
             <p className={styles.detailText}>{lockCopy.warningSession}</p>
             <StatusMessage message={message} />
             <div className={styles.dialogActions}>
-              <Button variant="primary" size="dialog" working={busy !== null} onClick={() => void register()}>
+              <Button
+                variant="primary"
+                size="dialog"
+                working={busy !== null}
+                onClick={() => void register()}
+              >
                 {busy ? lockCopy.acknowledging : lockCopy.acknowledge}
               </Button>
               <Button variant="ghost" size="dialog" onClick={onClose}>
@@ -661,7 +677,9 @@ function UnlockDialog({
   const [totpCode, setTotpCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
-  const hasPasskey = status.wraps.some((wrap) => wrap.method === "prf_passkey" && !wrap.passkeyRevoked);
+  const hasPasskey = status.wraps.some(
+    (wrap) => wrap.method === "prf_passkey" && !wrap.passkeyRevoked
+  );
   const hasPassword = status.wraps.some((wrap) => wrap.method === "password");
   const hasContact = status.wraps.some((wrap) => wrap.method === "contact_code");
 
@@ -760,20 +778,36 @@ function UnlockDialog({
             <p className={styles.detailText}>{lockCopy.unlockBody}</p>
             <div className={styles.methodList}>
               {hasPasskey ? (
-                <button type="button" className={styles.choice} onClick={() => void unlockPasskey()}>
+                <button
+                  type="button"
+                  className={styles.choice}
+                  onClick={() => void unlockPasskey()}
+                >
                   <span className={styles.choiceName}>{lockCopy.usePasskey}</span>
                 </button>
               ) : null}
               {hasPassword ? (
-                <button type="button" className={styles.choice} onClick={() => setMethod("password")}>
+                <button
+                  type="button"
+                  className={styles.choice}
+                  onClick={() => setMethod("password")}
+                >
                   <span className={styles.choiceName}>{lockCopy.usePassword}</span>
                 </button>
               ) : null}
-              <button type="button" className={styles.choice} onClick={() => setMethod("recovery_code")}>
+              <button
+                type="button"
+                className={styles.choice}
+                onClick={() => setMethod("recovery_code")}
+              >
                 <span className={styles.choiceName}>{lockCopy.useRecoveryCode}</span>
               </button>
               {hasContact ? (
-                <button type="button" className={styles.choice} onClick={() => setMethod("contact_code")}>
+                <button
+                  type="button"
+                  className={styles.choice}
+                  onClick={() => setMethod("contact_code")}
+                >
                   <span className={styles.choiceName}>{lockCopy.useContactCode}</span>
                 </button>
               ) : null}
@@ -792,10 +826,14 @@ function UnlockDialog({
         ) : (
           <form
             className={styles.dialogBody}
-            onSubmit={(event) => void (method === "password" ? unlockPassword(event) : unlockCode(event))}
+            onSubmit={(event) =>
+              void (method === "password" ? unlockPassword(event) : unlockCode(event))
+            }
           >
             <TextField
-              label={method === "password" ? lockCopy.passwordUnlockLabel : lockCopy.codeUnlockLabel}
+              label={
+                method === "password" ? lockCopy.passwordUnlockLabel : lockCopy.codeUnlockLabel
+              }
               type={method === "password" ? "password" : "text"}
               code={method !== "password"}
               value={secret}
@@ -945,7 +983,8 @@ function ManagePasskey({
     let live = true;
     void readFactors().then(
       (factors) => {
-        if (live) setPasskeys(factors.card.passkeys.filter((passkey) => passkey.status.state === "active"));
+        if (live)
+          setPasskeys(factors.card.passkeys.filter((passkey) => passkey.status.state === "active"));
       },
       () => {
         if (live) setMessage(lockCopy.addMethodFailed);
@@ -1112,7 +1151,12 @@ function ManageCode({
   }
 
   if (!minted) return <p className={styles.detailText}>{lockCopy.working}</p>;
-  const fileText = codeFileText({ kind, email: email ?? "", code: minted.code, created: new Date() });
+  const fileText = codeFileText({
+    kind,
+    email: email ?? "",
+    code: minted.code,
+    created: new Date(),
+  });
   if (!confirming) {
     return (
       <div className={styles.dialogBody}>
@@ -1196,7 +1240,9 @@ function ManageDialog({
 }) {
   const [busyWrap, setBusyWrap] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
-  const [mode, setMode] = useState<"list" | "password" | "passkey" | "recovery" | "contact">("list");
+  const [mode, setMode] = useState<"list" | "password" | "passkey" | "recovery" | "contact">(
+    "list"
+  );
   const seed = ceremonySeed(root, status.cellId, version);
 
   async function remove(wrapId: string) {
@@ -1261,44 +1307,54 @@ function ManageDialog({
           />
         ) : (
           <>
-        <p className={styles.detailText}>{lockCopy.methodsTitle}</p>
-        <div className={styles.methodList}>
-          {status.wraps.map((wrap) => (
-            <div className={styles.row} key={wrap.wrapId}>
-              <div className={styles.text}>
-                <span className={styles.title}>
-                  {wrap.method === "password"
-                    ? lockCopy.passwordRow
-                    : wrap.method === "recovery_code"
-                      ? lockCopy.recoveryRow
-                      : wrap.method === "contact_code"
-                        ? lockCopy.contactRow
-                        : lockCopy.passkeyRow(wrap.passkeyName)}
-                </span>
-                {wrap.passkeyRevoked ? <span className={styles.meta}>{lockCopy.revokedPasskey}</span> : null}
-              </div>
-              <Button
-                size="detail"
-                working={busyWrap === wrap.wrapId}
-                onClick={() => void remove(wrap.wrapId)}
-              >
-                {busyWrap === wrap.wrapId ? lockCopy.removing : lockCopy.remove}
+            <p className={styles.detailText}>{lockCopy.methodsTitle}</p>
+            <div className={styles.methodList}>
+              {status.wraps.map((wrap) => (
+                <div className={styles.row} key={wrap.wrapId}>
+                  <div className={styles.text}>
+                    <span className={styles.title}>
+                      {wrap.method === "password"
+                        ? lockCopy.passwordRow
+                        : wrap.method === "recovery_code"
+                          ? lockCopy.recoveryRow
+                          : wrap.method === "contact_code"
+                            ? lockCopy.contactRow
+                            : lockCopy.passkeyRow(wrap.passkeyName)}
+                    </span>
+                    {wrap.passkeyRevoked ? (
+                      <span className={styles.meta}>{lockCopy.revokedPasskey}</span>
+                    ) : null}
+                  </div>
+                  <Button
+                    size="detail"
+                    working={busyWrap === wrap.wrapId}
+                    onClick={() => void remove(wrap.wrapId)}
+                  >
+                    {busyWrap === wrap.wrapId ? lockCopy.removing : lockCopy.remove}
+                  </Button>
+                </div>
+              ))}
+            </div>
+            <div className={styles.methodList}>
+              <Button size="detail" onClick={() => setMode("password")}>
+                {lockCopy.addPassword}
+              </Button>
+              <Button size="detail" onClick={() => setMode("passkey")}>
+                {lockCopy.addPasskey}
+              </Button>
+              <Button size="detail" onClick={() => setMode("recovery")}>
+                {lockCopy.replaceRecovery}
+              </Button>
+              <Button size="detail" onClick={() => setMode("contact")}>
+                {lockCopy.replaceContact}
               </Button>
             </div>
-          ))}
-        </div>
-        <div className={styles.methodList}>
-          <Button size="detail" onClick={() => setMode("password")}>{lockCopy.addPassword}</Button>
-          <Button size="detail" onClick={() => setMode("passkey")}>{lockCopy.addPasskey}</Button>
-          <Button size="detail" onClick={() => setMode("recovery")}>{lockCopy.replaceRecovery}</Button>
-          <Button size="detail" onClick={() => setMode("contact")}>{lockCopy.replaceContact}</Button>
-        </div>
-        <StatusMessage message={message} />
-        <div className={styles.dialogActions}>
-          <Button variant="primary" size="dialog" onClick={onClose}>
-            {lockCopy.done}
-          </Button>
-        </div>
+            <StatusMessage message={message} />
+            <div className={styles.dialogActions}>
+              <Button variant="primary" size="dialog" onClick={onClose}>
+                {lockCopy.done}
+              </Button>
+            </div>
           </>
         )}
       </div>
@@ -1327,7 +1383,10 @@ export function TenantLockHome({
       setRead({ state: "ready", status });
       return status;
     } catch (error) {
-      if (error instanceof HostedBrowserError && (error.status === 404 || error.code === "NOT_FOUND")) {
+      if (
+        error instanceof HostedBrowserError &&
+        (error.status === 404 || error.code === "NOT_FOUND")
+      ) {
         setRead({ state: "off" });
         return null;
       }
@@ -1375,7 +1434,9 @@ export function TenantLockHome({
           <div className={styles.row}>
             <div className={styles.text}>
               <span className={styles.title}>{lockCopy.onTitle}</span>
-              <span className={styles.body}>{unlocked ? lockCopy.unlockedBody : lockCopy.lockedBody}</span>
+              <span className={styles.body}>
+                {unlocked ? lockCopy.unlockedBody : lockCopy.lockedBody}
+              </span>
             </div>
             <div className={styles.actions}>
               {!unlocked ? (
