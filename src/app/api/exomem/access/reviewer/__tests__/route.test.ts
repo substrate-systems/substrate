@@ -202,7 +202,9 @@ describe("POST /api/exomem/access/reviewer", () => {
     assert.equal(body.destination, "/exomem/home");
     // The cookie survives untouched: the return still belongs to the owner's own sign-in.
     assert.equal(
-      response.headers.getSetCookie().some((header) => header.startsWith("evermatter_sign_in_return")),
+      response.headers
+        .getSetCookie()
+        .some((header) => header.startsWith("evermatter_sign_in_return")),
       false
     );
   });

@@ -20,7 +20,6 @@ import { OWNER_SIGN_IN_TTL_MS } from "../exomem/access-limits";
 import { cloudDownloadReturnPath } from "../exomem/cloud-download-return";
 import { cookieValue } from "./cookie-value";
 
-
 export const SIGN_IN_RETURN_API_COOKIE = "evermatter_sign_in_return_api";
 
 const API_PATH = "/api";
@@ -35,14 +34,18 @@ function serialized(name: string, value: string, path: string, maxAgeSeconds: nu
   return `${name}=${value}${attributes(path, maxAgeSeconds)}`;
 }
 
-/** The Set-Cookie value that stores an admitted return, for the detour redirect's raw response. */
-export function signInReturnCookieHeader(downloadReturn: string): string {
-  return serialized(
-    SIGN_IN_RETURN_API_COOKIE,
-    encodeURIComponent(downloadReturn),
-    API_PATH,
-    MAX_AGE_SECONDS
-  );
+// A browser caps one cookie — name and value together — at 4096 bytes and drops a larger
+// one silently, which would sign the person in to Home for no visible reason.
+const COOKIE_BYTES_MAX = 4096;
+
+/** The Set-Cookie value that stores an admitted return, for the detour redirect's raw
+ * response — or null when the pair would pass the browser's per-cookie budget, so the
+ * caller expires instead and no older return survives. The admitted return is already
+ * cookie-safe — URLSearchParams percent-encodes everything a cookie may not carry — so
+ * it is stored as it is, not encoded a second time. */
+export function signInReturnCookieHeader(downloadReturn: string): string | null {
+  if (downloadReturn.length + SIGN_IN_RETURN_API_COOKIE.length + 1 > COOKIE_BYTES_MAX) return null;
+  return serialized(SIGN_IN_RETURN_API_COOKIE, downloadReturn, API_PATH, MAX_AGE_SECONDS);
 }
 
 /** The Set-Cookie value that expires the return, for a raw response. */
@@ -71,18 +74,12 @@ export function requestHasSignInReturn(request: Request): boolean {
  * is the browser's word, not the server's. */
 function admittedReturn(raw: string | null): string | null {
   if (!raw) return null;
-  let decoded: string;
-  try {
-    decoded = decodeURIComponent(raw);
-  } catch {
-    return null;
-  }
-  return cloudDownloadReturnPath(decoded);
+  return cloudDownloadReturnPath(raw);
 }
 
 /**
  * A completed sign-in's pending return, read once. `destination` applies it: when the
- * request carries an admitted return and the destination is the server's default, the
+ * request carries an admitted return and the completion is a plain sign-in — a null flow destination, the
  * browser goes back to the download it came from — a destination the flow itself computed
  * (an app's consent, a recovery, an invitation) always wins. `clear` expires the cookie
  * on the response whenever the request carried one, so the return is spent by the first

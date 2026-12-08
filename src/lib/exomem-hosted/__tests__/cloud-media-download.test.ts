@@ -46,8 +46,7 @@ function returnCookies(response: Response): Map<string, string> {
 
 /** The return a cookie carries: its value decoded back to the download path. */
 function cookieReturn(header: string): string {
-  const value = header.slice(header.indexOf("=") + 1, header.indexOf(";"));
-  return decodeURIComponent(value);
+  return header.slice(header.indexOf("=") + 1, header.indexOf(";"));
 }
 
 describe("media download where sign-in serves", () => {
@@ -127,25 +126,39 @@ describe("media download where sign-in serves", () => {
     );
   });
 
-  it("sends a signed-out navigation to plain sign-in, with no cookie, when the download has no usable path", async () => {
+  it("sends a signed-out navigation to plain sign-in and expires any older return when the download has no usable path", async () => {
     const response = await on(APP, "path=a&path=b", NAVIGATION);
     assert.equal(response.status, 302);
     assert.equal(response.headers.get("location"), `${APP}/exomem/sign-in`);
-    assert.equal(response.headers.getSetCookie().length, 0);
+    const cleared = response.headers
+      .getSetCookie()
+      .find((h) => h.startsWith("evermatter_sign_in_return_api="));
+    assert.ok(
+      cleared && /Max-Age=0/.test(cleared),
+      "an older return never survives a detour that stores nothing"
+    );
   });
 
   it("answers as for any refused return when the path's cookie would not fit the browser", async () => {
-    // Non-ASCII bytes triple once in the query encoding and again in the cookie's: this
-    // path's pair would pass the browser's 4096-byte per-cookie budget, so admission
-    // refuses it and the redirect carries no cookie — never a silently truncated return.
+    // Non-ASCII bytes triple in the query encoding: this path's cookie pair would pass
+    // the browser's 4096-byte budget, so the writer refuses it and the detour expires
+    // the older return instead — the next sign-in goes Home, never a truncated path.
     const fat = "%25C3%25BC".repeat(500);
-    const response = await on(APP, `path=${fat}`, NAVIGATION);
+    const older = { ...NAVIGATION, cookie: "evermatter_sign_in_return_api=stale" };
+    const response = await on(APP, `path=${fat}`, older);
     assert.equal(response.status, 302);
     assert.equal(response.headers.get("location"), `${APP}/exomem/sign-in`);
-    assert.equal(returnCookies(response).size, 0, "no return cookie is written");
+    const expired = response.headers
+      .getSetCookie()
+      .find((h) => h.startsWith("evermatter_sign_in_return_api="));
+    assert.ok(
+      expired && /Max-Age=0/.test(expired),
+      "the older return is expired, so the next sign-in goes Home"
+    );
     // The fitting length still earns its cookie.
     const fitting = await on(APP, "path=" + "%25C3%25BC".repeat(50), NAVIGATION);
     assert.equal(returnCookies(fitting).size, 1, "a fitting return is still written");
+    assert.ok(!/Max-Age=0/.test(returnCookies(fitting).get(SIGN_IN_RETURN_API_COOKIE)!));
   });
 
   it("keeps the JSON 401 for a signed-out request that is not a navigation", async () => {

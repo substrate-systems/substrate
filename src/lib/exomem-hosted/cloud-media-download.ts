@@ -125,9 +125,10 @@ export async function handleCloudMediaDownloadRequest(
       const downloadReturn = cloudDownloadReturnPath(`${url.pathname}${url.search}`);
       const headers = new Headers(PRIVATE_NO_STORE_HEADERS);
       headers.set("location", signIn.toString());
-      if (downloadReturn !== null) {
-        headers.append("set-cookie", signInReturnCookieHeader(downloadReturn));
-      }
+      // Nothing stored — no usable path, or one whose cookie would not fit — still expires
+      // an older return: a return that cannot be honoured must never outlive this detour.
+      const stored = downloadReturn !== null ? signInReturnCookieHeader(downloadReturn) : null;
+      headers.append("set-cookie", stored ?? clearSignInReturnCookieHeader());
       return new Response(null, { status: 302, headers });
     }
     // A reviewer's session is a provider's short window onto a sample account: no stored files leave through it.

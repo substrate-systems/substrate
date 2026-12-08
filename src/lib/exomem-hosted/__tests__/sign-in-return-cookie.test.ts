@@ -20,7 +20,7 @@ const DOWNLOAD = "/api/evermatter/cloud/download?path=Notes%2Fa.md";
 
 function requestWithReturn(value: string | null, name = SIGN_IN_RETURN_API_COOKIE): Request {
   const headers: Record<string, string> = { host: "app.example.test" };
-  if (value !== null) headers.cookie = `${name}=${encodeURIComponent(value)}`;
+  if (value !== null) headers.cookie = `${name}=${value}`;
   return new Request("https://app.example.test/api/evermatter/access/passkey", { headers });
 }
 
@@ -33,6 +33,18 @@ function expiredFor(name: string, headers: string[]): boolean {
 }
 
 describe("pendingSignInReturn", () => {
+  it("a plain sign-in's absent nonce yields null from destinationFor, so the return applies", async () => {
+    // The passkey regression: stringField spells an absent formNonce as null, and a
+    // `!== undefined` check never saw it. This is the exact expression the passkey and
+    // code routes now evaluate; destinationFor alone decides what no nonce means.
+    const { destinationFor } = await import("../second-step-routes");
+    const request = requestWithReturn(DOWNLOAD);
+    const pending = pendingSignInReturn(request);
+    assert.equal(await destinationFor(request, null), null);
+    assert.equal(pending.destination(await destinationFor(request, null)), DOWNLOAD);
+    assert.equal(pending.destination(await destinationFor(request, undefined)), DOWNLOAD);
+  });
+
   it("an admitted cookie replaces only a plain sign-in's null destination", () => {
     const pending = pendingSignInReturn(requestWithReturn(DOWNLOAD));
     assert.equal(pending.destination(null), DOWNLOAD);
@@ -130,7 +142,7 @@ describe("the cookie write and read", () => {
     const value = apiHeader.slice(apiHeader.indexOf("=") + 1, apiHeader.indexOf(";"));
     // Admission rebuilds the query through URLSearchParams, so the read-back is the
     // normalized spelling of the same path (a space as +), never a corrupted one.
-    const readBack = cloudDownloadReturnPath(decodeURIComponent(value));
+    const readBack = cloudDownloadReturnPath(value);
     assert.ok(readBack !== null);
     const params = new URLSearchParams(readBack!.slice(readBack!.indexOf("?") + 1));
     assert.equal(params.get("path"), "a b;c,%d\ne");
@@ -144,6 +156,13 @@ describe("the cookie write and read", () => {
     assert.match(header, /SameSite=Lax/);
     assert.match(header, /Max-Age=900/);
     assert.match(header, /Path=\/api;/);
+  });
+
+  it("refuses to write a return whose pair would pass the browser's per-cookie budget", () => {
+    const fat = "/api/evermatter/cloud/download?path=" + "%25C3%25BC".repeat(500);
+    assert.equal(signInReturnCookieHeader(fat), null);
+    const fitting = "/api/evermatter/cloud/download?path=" + "%25C3%25BC".repeat(50);
+    assert.ok(signInReturnCookieHeader(fitting) !== null);
   });
 
   it("clears at the cookie's own path", () => {
