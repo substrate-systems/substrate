@@ -125,8 +125,12 @@ async function logScope(
   const { rows } = await sql`
     SELECT cell.cell_id FROM exomem_cloud_cells cell JOIN exomem_tenants tenant ON tenant.id=cell.tenant_id
     WHERE tenant.id=${principal.tenantId}::uuid AND tenant.owner_user_id=${principal.userId}::uuid
-      AND cell.desired_state<>'deleted' AND (${requestedCell}::text IS NULL OR cell.cell_id=${requestedCell})
-    ORDER BY cell.created_at DESC LIMIT 1
+      AND cell.desired_state<>'deleted'
+      AND (
+        (${requestedCell}::text IS NULL AND cell.cell_id = exomem_cloud_active_cell_id(tenant.id))
+        OR (${requestedCell}::text IS NOT NULL AND cell.cell_id=${requestedCell})
+      )
+    LIMIT 1
   `;
   if (!rows.length) throw exomemErrors.sessionInvalid();
   return { cellId: String(rows[0].cell_id), tenantId: principal.tenantId, restricted: false };

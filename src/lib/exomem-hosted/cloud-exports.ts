@@ -252,10 +252,9 @@ async function lockLiveCell(
     SELECT cell.cell_id, cell.desired_state, cell.observed_image, cell.encrypted_exports_enrolled_at
     FROM exomem_cloud_cells AS cell
     JOIN exomem_tenants AS tenant ON tenant.id = cell.tenant_id
-    WHERE cell.tenant_id = ${principal.tenantId}::uuid
+    WHERE cell.cell_id = exomem_cloud_active_cell_id(${principal.tenantId}::uuid)
       AND tenant.owner_user_id = ${principal.userId}::uuid
       AND tenant.status NOT IN ('deletion_pending', 'deleted')
-      AND cell.desired_state <> 'deleted'
     FOR UPDATE OF cell
   `;
   return (rows[0] as LiveCell | undefined) ?? null;
@@ -282,10 +281,9 @@ export async function readCloudExport(
       ORDER BY export.created_at DESC, export.export_id DESC
       LIMIT 1
     ) AS newest ON true
-    WHERE cell.tenant_id = ${principal.tenantId}::uuid
+    WHERE cell.cell_id = exomem_cloud_active_cell_id(${principal.tenantId}::uuid)
       AND tenant.owner_user_id = ${principal.userId}::uuid
       AND tenant.status NOT IN ('deletion_pending', 'deleted')
-      AND cell.desired_state <> 'deleted'
     LIMIT 1
   `;
   const row = rows[0] as

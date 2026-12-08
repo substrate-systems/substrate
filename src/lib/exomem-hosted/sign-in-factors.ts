@@ -55,10 +55,9 @@ function ownerActor(session: OwnerSession): Extract<FactorActor, { kind: "owner"
 async function accountCell(tx: ExomemSql, tenantId: string): Promise<string | null> {
   const { rows } = await tx`
     /* exomem:sign-in-factors-account-cell */
-    SELECT cell_id FROM exomem_cloud_cells WHERE tenant_id = ${tenantId}::uuid AND desired_state <> 'deleted' LIMIT 2
+    SELECT exomem_cloud_active_cell_id(${tenantId}::uuid) AS cell_id
   `;
-  if (rows.length > 1) throw exomemErrors.cellMappingAmbiguous();
-  return (rows[0] as { cell_id: string } | undefined)?.cell_id ?? null;
+  return (rows[0] as { cell_id: string | null } | undefined)?.cell_id ?? null;
 }
 
 /**

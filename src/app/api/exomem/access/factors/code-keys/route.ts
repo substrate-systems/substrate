@@ -9,7 +9,7 @@ import { factorRoute, json, readFactorBody } from "@/lib/exomem-hosted/sign-in-f
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-// The keys side's records (its lock state) do not exist in this repository yet: see sign-in-factors.ts.
+// The keys side's lock records come from ceremony-proof.ts; sign-in-factors.ts owns the factor rules.
 
 /**
  * POST /api/exomem/access/factors/code-keys: adds a code key the client derived. Body `{key:

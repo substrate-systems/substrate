@@ -9,6 +9,7 @@ import type { ExomemSql } from "./db";
 import { verifyEd25519 } from "./ed25519-verify";
 import { exomemErrors } from "./errors";
 import { consumeChallengeDigest } from "./sign-in-challenge";
+import { tenantLockEnabled } from "./tenant-lock-switch";
 import { digestSecret } from "./security";
 
 const PROOF_LABEL = "evermatter/signin/v1/ceremony-proof";
@@ -21,6 +22,8 @@ const CEREMONY_OPERATIONS = {
   addCodeKey: "signin/v1/addCodeKey",
   revokeCodeKey: "signin/v1/revokeCodeKey",
   replaceCodeKeys: "signin/v1/replaceCodeKeys",
+  registerCeremonyKey: "lock/v1/registerCeremonyKey",
+  firstTenantLockedStatement: "lock/v1/firstTenantLockedStatement",
 } as const;
 
 export type CeremonyOperation = keyof typeof CEREMONY_OPERATIONS;
@@ -37,6 +40,8 @@ export type CeremonyArguments = {
   addCodeKey: CodeKeyInput;
   revokeCodeKey: { codeKeyId: string };
   replaceCodeKeys: { codeKeys: readonly CodeKeyInput[] };
+  registerCeremonyKey: { publicKey: string };
+  firstTenantLockedStatement: { recipient: string; codeKeys: readonly CodeKeyInput[] };
 };
 
 export type CeremonyProof = { challenge: string; iat: number; exp: number; signature: string };
@@ -73,6 +78,12 @@ export function ceremonyArgumentJson<O extends CeremonyOperation>(op: O, args: C
       return { codeKeyId: (args as CeremonyArguments["revokeCodeKey"]).codeKeyId.toLowerCase() };
     case "replaceCodeKeys":
       return { codeKeys: sortedCodeKeys((args as CeremonyArguments["replaceCodeKeys"]).codeKeys) };
+    case "registerCeremonyKey":
+      return { publicKey: (args as CeremonyArguments["registerCeremonyKey"]).publicKey.toLowerCase() };
+    case "firstTenantLockedStatement": {
+      const call = args as CeremonyArguments["firstTenantLockedStatement"];
+      return { recipient: call.recipient, codeKeys: sortedCodeKeys(call.codeKeys) };
+    }
   }
   throw exomemErrors.invalidRequest();
 }
@@ -135,7 +146,53 @@ export const NO_KEYS_SIDE_RECORDS: KeysSideRecords = {
  * the cancel routes all read this object and never another, so no path can be wired while
  * another is not. Fail-closed until the keys side ships its records; wiring is this one edit.
  */
-export const keysSideRecords: KeysSideRecords = NO_KEYS_SIDE_RECORDS;
+/**
+ * The live records behind the keys side. `EXOMEM_TENANT_LOCK` gates even the wiring bit: with the
+ * switch off this is exactly the old fail-closed placeholder, so the sign-in reset's behaviour is
+ * byte-for-byte the previous one. The records themselves are small tenant-scoped queries over the
+ * 0117 tables; the re-key completion callback stays fail-closed until the move lands in a later PR.
+ */
+export const keysSideRecords: KeysSideRecords = {
+  get wired() {
+    return tenantLockEnabled();
+  },
+  lockOn: async (tx, tenantId) => {
+    if (!keysSideRecords.wired) return false;
+    await tx`
+      /* exomem:tenant-lock-on-lock-tenant */
+      SELECT id FROM exomem_tenants WHERE id = ${tenantId}::uuid FOR UPDATE
+    `;
+    const { rows } = await tx`
+      /* exomem:tenant-lock-on */
+      SELECT 1 AS present FROM exomem_tenant_lock_keys
+      WHERE tenant_id = ${tenantId}::uuid AND first_tenant_locked_statement_at IS NOT NULL
+      LIMIT 1
+    `;
+    return rows.length === 1;
+  },
+  // Cell ids are globally unique; callers derive the cell through a tenant-scoped lookup first.
+  ceremonyPublicKey: async (tx, cell) => {
+    if (!keysSideRecords.wired) throw exomemErrors.ceremonyProofRefused();
+    const { rows } = await tx`
+      /* exomem:tenant-lock-ceremony-key */
+      SELECT ceremony_public_key FROM exomem_tenant_lock_keys
+      WHERE cell_id = ${cell} AND ceremony_public_key IS NOT NULL
+    `;
+    const key = rows[0]?.ceremony_public_key;
+    if (!(key instanceof Uint8Array) || key.length !== 32) return null;
+    return Buffer.from(key);
+  },
+  rekeyNewCell: async (tx, tenantId) => {
+    if (!keysSideRecords.wired) return null;
+    const { rows } = await tx`
+      /* exomem:tenant-lock-rekey-new-cell */
+      SELECT rekey_new_cell_id FROM exomem_cloud_cells
+      WHERE tenant_id = ${tenantId}::uuid AND desired_state = 'read_only' AND rekey_new_cell_id IS NOT NULL
+      LIMIT 1
+    `;
+    return (rows[0]?.rekey_new_cell_id as string | undefined) ?? null;
+  }
+};
 
 const CHALLENGE_SHAPE = /^[A-Za-z0-9_-]{43}$/;
 const SIGNATURE_SHAPE = /^[A-Za-z0-9_-]{86}$/;

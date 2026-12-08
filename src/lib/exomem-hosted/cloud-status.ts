@@ -306,9 +306,12 @@ async function readNewestCloudCell(
            entitlement.source_state
     FROM exomem_cloud_cells AS cell
     LEFT JOIN exomem_entitlements AS entitlement ON entitlement.tenant_id = cell.tenant_id
-    WHERE cell.tenant_id = ${tenantId}::uuid
-    ORDER BY cell.created_at DESC
-    LIMIT 1
+    WHERE cell.cell_id = COALESCE(
+      exomem_cloud_active_cell_id(${tenantId}::uuid),
+      -- A deleted account still reports the custody and expiry of its newest cell.
+      (SELECT newest.cell_id FROM exomem_cloud_cells AS newest
+        WHERE newest.tenant_id = ${tenantId}::uuid ORDER BY newest.created_at DESC LIMIT 1)
+    )
   `;
   return rows[0] as (CloudCellStatusRow & CloudCellUsageRow) | undefined;
 }

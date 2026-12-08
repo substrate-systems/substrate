@@ -49,6 +49,7 @@ DO $$
 DECLARE
   target_schema text := current_schema();
   cloud_role text;
+  cloud_table text;
   oauth_table text;
 BEGIN
   -- 1. Schema-wide substrate_app DML, plus default privileges for whatever a
@@ -341,6 +342,13 @@ BEGIN
     IF EXISTS (
       SELECT 1 FROM information_schema.columns
       WHERE table_schema = target_schema AND table_name = 'exomem_cloud_cells'
+        AND column_name = 'rekey_new_cell_id'
+    ) THEN
+      GRANT SELECT (rekey_new_cell_id, rekey_retry_at) ON exomem_cloud_cells TO exomem_gateway;
+    END IF;
+    IF EXISTS (
+      SELECT 1 FROM information_schema.columns
+      WHERE table_schema = target_schema AND table_name = 'exomem_cloud_cells'
         AND column_name = 'import_serving_pod_uid'
     ) THEN
       GRANT SELECT (import_storage_binding_id, import_serving_pod_uid, import_serving_pod_ip,
@@ -348,6 +356,44 @@ BEGIN
         ON exomem_cloud_cells TO exomem_gateway;
     END IF;
   END IF;
+
+  -- The account-to-cell mapping is executable only by the two roles whose queries call it.
+  -- It reads no lock-table row; the cell columns it reads have their own grants above.
+  IF to_regprocedure('exomem_cloud_active_cell_id(uuid)') IS NOT NULL THEN
+    EXECUTE format('REVOKE ALL ON FUNCTION %I.exomem_cloud_active_cell_id(uuid) FROM PUBLIC', target_schema);
+    FOREACH cloud_role IN ARRAY ARRAY['substrate_app', 'exomem_cellctl', 'exomem_gateway'] LOOP
+      IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = cloud_role) THEN
+        EXECUTE format('REVOKE ALL ON FUNCTION %I.exomem_cloud_active_cell_id(uuid) FROM %I', target_schema, cloud_role);
+      END IF;
+    END LOOP;
+    FOREACH cloud_role IN ARRAY ARRAY['substrate_app', 'exomem_gateway'] LOOP
+      IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = cloud_role) THEN
+        EXECUTE format('GRANT EXECUTE ON FUNCTION %I.exomem_cloud_active_cell_id(uuid) TO %I', target_schema, cloud_role);
+      END IF;
+    END LOOP;
+  END IF;
+
+  -- Tenant-lock records are control-plane only. The gateway reads the cell marker columns above
+  -- but never reads or writes the lock tables; Substrate registers keys, consumes challenges and
+  -- advances statement generations, and nobody deletes through the application role.
+  FOREACH cloud_table IN ARRAY ARRAY['exomem_tenant_lock_keys', 'exomem_tenant_lock_challenges'] LOOP
+    IF to_regclass(cloud_table) IS NOT NULL THEN
+      EXECUTE format('REVOKE ALL ON %I FROM PUBLIC', cloud_table);
+      FOREACH cloud_role IN ARRAY ARRAY['substrate_app', 'exomem_cellctl', 'exomem_gateway'] LOOP
+        IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = cloud_role) THEN
+          EXECUTE format('REVOKE ALL ON %I FROM %I', cloud_table, cloud_role);
+        END IF;
+      END LOOP;
+      IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'substrate_app') THEN
+        EXECUTE format('GRANT SELECT, INSERT ON %I TO substrate_app', cloud_table);
+        IF cloud_table = 'exomem_tenant_lock_keys' THEN
+          EXECUTE format('GRANT UPDATE (mode_statement_generation, first_tenant_locked_statement_at, updated_at) ON %I TO substrate_app', cloud_table);
+        ELSE
+          EXECUTE format('GRANT UPDATE (consumed_at) ON %I TO substrate_app', cloud_table);
+        END IF;
+      END IF;
+    END IF;
+  END LOOP;
 
   -- C5 exists only after migration 0060. Revoke inherited table grants before
   -- applying request/observation column grants, including on upgrade reruns.

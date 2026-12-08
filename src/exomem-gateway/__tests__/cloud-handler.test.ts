@@ -2396,3 +2396,96 @@ describe("Exomem Cloud gateway service notice header", () => {
     }
   });
 });
+
+describe("re-keying cell saves", () => {
+  it("refuses a save to the marked cell with the re-key reply and never reaches the cell", async () => {
+    process.env.EXOMEM_TENANT_LOCK = "true";
+    let fetchCalls = 0;
+    const retryAt = new Date("2027-01-02T03:04:05.000Z");
+    const response = await handleCloudMcpRequest(
+      postRequest({
+        bearer: CLIENT_BEARER,
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "save_source", arguments: { content: "x" } } }),
+      }),
+      baseDeps({
+        findAccessToken: async () => ({
+          ...VALID_ACCESS,
+          cellDesiredState: "read_only",
+          rekeyNewCellId: "bbbbbbbbbbbbbbbb",
+          rekeyRetryAt: retryAt,
+        }),
+        fetchCell: (async () => {
+          fetchCalls += 1;
+          return new Response("{}");
+        }) as typeof fetch,
+      })
+    );
+    assert.equal(response.status, 409);
+    assert.deepEqual(await response.json(), {
+      error: "CELL_REKEYING",
+      message: "a re-key is running, retry at 2027-01-02T03:04:05.000Z",
+      retryAt: "2027-01-02T03:04:05.000Z",
+    });
+    assert.equal(fetchCalls, 0);
+  });
+
+  it("uses the body over a contradictory caller header", async () => {
+    process.env.EXOMEM_TENANT_LOCK = "true";
+    let fetchCalls = 0;
+    const response = await handleCloudMcpRequest(
+      postRequest({
+        bearer: CLIENT_BEARER,
+        headers: { "mcp-name": "recall" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "save_source", arguments: {} } }),
+      }),
+      baseDeps({
+        findAccessToken: async () => ({ ...VALID_ACCESS, cellDesiredState: "read_only", rekeyNewCellId: "bbbbbbbbbbbbbbbb", rekeyRetryAt: new Date("2027-01-02T03:04:05.000Z") }),
+        fetchCell: (async () => { fetchCalls += 1; return new Response("{}"); }) as typeof fetch,
+      })
+    );
+    assert.equal(response.status, 409);
+    await response.text();
+    assert.equal(fetchCalls, 0);
+  });
+
+  it("fails closed when a body is too large to classify", async () => {
+    process.env.EXOMEM_TENANT_LOCK = "true";
+    let fetchCalls = 0;
+    const large = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "recall", arguments: { padding: "x".repeat(1024 * 1024) } } });
+    const response = await handleCloudMcpRequest(
+      postRequest({ bearer: CLIENT_BEARER, body: large }),
+      baseDeps({
+        findAccessToken: async () => ({ ...VALID_ACCESS, cellDesiredState: "read_only", rekeyNewCellId: "bbbbbbbbbbbbbbbb", rekeyRetryAt: new Date("2027-01-02T03:04:05.000Z") }),
+        fetchCell: (async () => { fetchCalls += 1; return new Response("{}"); }) as typeof fetch,
+      })
+    );
+    assert.equal(response.status, 409);
+    await response.text();
+    assert.equal(fetchCalls, 0);
+  });
+
+  it("with the switch off, forwards the same save exactly as before", async () => {
+    delete process.env.EXOMEM_TENANT_LOCK;
+    let fetchCalls = 0;
+    const response = await handleCloudMcpRequest(
+      postRequest({
+        bearer: CLIENT_BEARER,
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "save_source", arguments: { content: "x" } } }),
+      }),
+      baseDeps({
+        findAccessToken: async () => ({
+          ...VALID_ACCESS,
+          cellDesiredState: "read_only",
+          rekeyNewCellId: "bbbbbbbbbbbbbbbb",
+          rekeyRetryAt: new Date("2027-01-02T03:04:05.000Z"),
+        }),
+        fetchCell: (async () => {
+          fetchCalls += 1;
+          return new Response("{}", { status: 200 });
+        }) as typeof fetch,
+      })
+    );
+    assert.equal(response.status, 200);
+    assert.equal(fetchCalls, 1);
+  });
+});

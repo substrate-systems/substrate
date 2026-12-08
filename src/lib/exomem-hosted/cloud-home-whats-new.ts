@@ -70,7 +70,7 @@ export async function readWhatsNewAnchors(
            to_char(cell.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS created_on
     FROM exomem_tenants AS tenant
     JOIN exomem_cloud_cells AS cell
-      ON cell.tenant_id = tenant.id AND cell.desired_state <> 'deleted'
+      ON cell.cell_id = exomem_cloud_active_cell_id(tenant.id)
     WHERE tenant.id = ${principal.tenantId}::uuid
       AND tenant.owner_user_id = ${principal.userId}::uuid
     LIMIT 1

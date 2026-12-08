@@ -215,6 +215,21 @@ describe("Exomem hosted migration contract", () => {
     assert.doesNotMatch(sql, /CREATE\s+(?:OR\s+REPLACE\s+)?FUNCTION/i);
   });
 
+  it("adds the tenant lock's marker, mapping function and challenge/key tables", () => {
+    const sql = readFileSync(resolve(process.cwd(), "migrations/0117_exomem_tenant_lock_core.sql"), "utf8");
+    assert.match(sql, /ADD COLUMN rekey_new_cell_id text REFERENCES exomem_cloud_cells\(cell_id\)[\s\S]*DEFERRABLE INITIALLY DEFERRED/i);
+    assert.match(sql, /ADD COLUMN rekey_prior_state text/i);
+    assert.match(sql, /ADD COLUMN rekey_retry_at timestamptz/i);
+    assert.match(sql, /CREATE UNIQUE INDEX exomem_cloud_cells_tenant_active_idx[\s\S]*rekey_new_cell_id IS NULL/i);
+    assert.match(sql, /CREATE UNIQUE INDEX exomem_cloud_cells_tenant_rekey_idx[\s\S]*rekey_new_cell_id IS NOT NULL/i);
+    assert.match(sql, /CREATE FUNCTION exomem_cloud_active_cell_id\(p_tenant_id uuid\)/i);
+    assert.match(sql, /ORDER BY \(cell\.rekey_new_cell_id IS NOT NULL\) DESC, cell\.cell_id/i);
+    assert.match(sql, /CREATE TABLE exomem_tenant_lock_keys/i);
+    assert.match(sql, /CREATE TABLE exomem_tenant_lock_challenges/i);
+    assert.match(sql, /operation text NOT NULL/i);
+    assert.match(sql, /argument_hash bytea NOT NULL CHECK \(octet_length\(argument_hash\) = 32\)/i);
+  });
+
   it("requires an explicit marker before admitting legacy unmetered capacity", () => {
     const sql = readFileSync(legacyCapacityPath, "utf8");
     assert.match(sql, /ADD COLUMN legacy_unmetered boolean NOT NULL DEFAULT false/i);

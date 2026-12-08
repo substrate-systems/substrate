@@ -11,6 +11,7 @@ import { isIP } from "node:net";
 import { fetch as undiciFetch } from "undici";
 import {
   CloudArtifactBodyError,
+  CLOUD_ARTIFACT_TOOLS,
   cloudArtifactGrant,
   cloudArtifactTransportEnabled,
   readCloudArtifactBody,
@@ -92,6 +93,7 @@ import {
 import { currentNoticeHeader, encodeAccountNoticeHeader, NOTICE_HEADER, noticeHeaderIsIncident } from "../lib/exomem-hosted/service-notice-header";
 import { EXOMEM_RATE_LIMITS, takeExomemRateLimit } from "../lib/exomem-hosted/rate-limit";
 import { controlPlaneKeyFromEnv, digestSecret } from "../lib/exomem-hosted/security";
+import { tenantLockEnabled } from "../lib/exomem-hosted/tenant-lock-switch";
 
 const CACHE_HEADERS = { "cache-control": "private, no-store" };
 const IMPORT_RECIPIENT_TIMEOUT_MS = 3_000;
@@ -732,6 +734,42 @@ async function proxyToCell(
         return errorResponse(error.status, "REQUEST_BODY_UNAVAILABLE");
       }
       throw error;
+    }
+  }
+  if (tenantLockEnabled() && access.rekeyNewCellId && request.method === "POST" && !read) {
+    try {
+      read = await readCloudArtifactBody(request);
+    } catch (error) {
+      if (error instanceof CloudArtifactBodyError) return errorResponse(error.status, "REQUEST_BODY_UNAVAILABLE");
+      throw error;
+    }
+  }
+  if (tenantLockEnabled() && access.rekeyNewCellId) {
+    // CLOUD_ARTIFACT_TOOLS is the one write-call list. Only the JSON-RPC body is authoritative:
+    // an over-cap, malformed or batched body is unclassified and fails closed as a write.
+    let classifiedWrite = true;
+    if (read?.inspected) {
+      try {
+        const call = JSON.parse(new TextDecoder().decode(read.inspected)) as {
+          method?: unknown;
+          params?: { name?: unknown };
+        };
+        classifiedWrite =
+          !call ||
+          Array.isArray(call) ||
+          (call.method === "tools/call" &&
+            (typeof call.params?.name !== "string" ||
+              (CLOUD_ARTIFACT_TOOLS as readonly string[]).includes(call.params.name)));
+      } catch {
+        classifiedWrite = true;
+      }
+    }
+    if (classifiedWrite) {
+      const retryAt = access.rekeyRetryAt?.toISOString() ?? new Date(0).toISOString();
+      return Response.json(
+        { error: "CELL_REKEYING", message: `a re-key is running, retry at ${retryAt}`, retryAt },
+        { status: 409, headers: CACHE_HEADERS }
+      );
     }
   }
   const body: BodyInit | null | undefined =
