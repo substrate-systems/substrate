@@ -161,6 +161,11 @@ export default function ExomemPrivacyPage() {
       )}
       <Claims slot="deletion" facts={facts} />
       <p>
+        An item you delete moves to your cell&apos;s Trash, where you can restore it; nothing
+        empties the Trash on a schedule—it stays until the Trash is emptied or your account is
+        deleted.
+      </p>
+      <p>
         When you ask to start Evermatter, we keep your email address with your place on the waitlist
         or with your start link. If you do not open an account, we delete it 180 days after your
         last request or after your last start link expires, whichever is later. We keep the address
