@@ -258,6 +258,8 @@ function lockApiDouble() {
 
 let api: ReturnType<typeof lockApiDouble>;
 let emailCodes: string[];
+let factorPasskeys: unknown[];
+let enrolmentCandidates: unknown[];
 
 before(() => {
   for (const path of [
@@ -287,6 +289,7 @@ before(() => {
       enableTenantLock: (input: never) => api.enableTenantLock(input as never),
       enrolLockWrap: (input: never) => api.enrolLockWrap(input as never),
       removeLockWrap: (input: never) => api.removeLockWrap(input as never),
+      passkeyEnrolmentCandidates: () => Promise.resolve(enrolmentCandidates),
       passkeyLockOptions: () => api.passkeyLockOptions(),
       unlockWithPasskeyAssertion: () => api.unlockWithPasskeyAssertion(),
       issuePasswordUnlockChallenge: () => api.issuePasswordUnlockChallenge(),
@@ -303,7 +306,7 @@ before(() => {
         api.state.emailPassed = true;
         return Promise.resolve();
       },
-      readFactors: () => Promise.resolve({ card: { passkeys: [] } }),
+      readFactors: () => Promise.resolve({ card: { passkeys: factorPasskeys } }),
       refusalCode: (error: unknown) => (error instanceof HostedBrowserError ? error.code : null),
     },
   });
@@ -312,6 +315,8 @@ after(() => mock.reset());
 beforeEach(() => {
   api = lockApiDouble();
   emailCodes = [];
+  factorPasskeys = [];
+  enrolmentCandidates = [];
 });
 
 let cleanup: (() => Promise<void>) | null = null;
@@ -491,4 +496,76 @@ it("enrols a password unlock end to end, unlocks with it, and refuses removal of
     api.state.wraps.some((wrap) => wrap.method === "password"),
     true
   );
+});
+
+function testPasskey(credentialId: string, name: string) {
+  return {
+    id: credentialId,
+    credentialId,
+    name,
+    attachment: "platform",
+    transports: ["internal"],
+    aaguid: "00000000-0000-0000-0000-000000000000",
+    backupEligible: false,
+    backedUp: false,
+    userVerified: true,
+    prfEnabled: "yes",
+    createdAt: "2026-12-12T12:00:00.000Z",
+    lastUsedAt: null,
+    status: { state: "active" },
+  };
+}
+
+async function reachPasskeyChoice(page: Awaited<ReturnType<typeof home>>) {
+  await page.until(() => page.button("Set up the lock"), "the setup button");
+  await page.click("Set up the lock");
+  await page.click("I understand the vault can be lost");
+  await page.until(() => page.recoveryCode(), "the minted recovery code");
+  const code = page.recoveryCode()!;
+  await page.click("I saved it");
+  await page.type("Recovery code", code);
+  await page.submit("Check the saved code");
+  await page.until(() => page.button("Use a PRF passkey"), "the method choice");
+  await page.click("Use a PRF passkey");
+}
+
+it("shows the untested warning on an untested passkey and keeps it clickable", async () => {
+  const passkey = testPasskey("dW50ZXN0ZWQ", "Laptop passkey");
+  factorPasskeys = [passkey];
+  enrolmentCandidates = [{ credentialId: passkey.credentialId, verdict: "untested" }];
+  api.state.activeCodeKeys = [];
+  const page = await home();
+  await reachPasskeyChoice(page);
+  await page.until(
+    () => page.text().includes("Untested with this browser. Your recovery code is the backup."),
+    "the untested warning"
+  );
+  const choice = page.button("Laptop passkey") as HTMLButtonElement | undefined;
+  assert.ok(choice, "the passkey choice");
+  assert.equal(choice.disabled, false);
+});
+
+it("disables a denied passkey and shows its reason", async () => {
+  const passkey = testPasskey("ZGVuaWVk", "Phone passkey");
+  factorPasskeys = [passkey];
+  enrolmentCandidates = [
+    {
+      credentialId: passkey.credentialId,
+      verdict: "denied",
+      reason: "This passkey is on another device. Add it there or use a security key.",
+    },
+  ];
+  api.state.activeCodeKeys = [];
+  const page = await home();
+  await reachPasskeyChoice(page);
+  await page.until(
+    () =>
+      page
+        .text()
+        .includes("This passkey is on another device. Add it there or use a security key."),
+    "the denied reason"
+  );
+  const choice = page.button("Phone passkey") as HTMLButtonElement | undefined;
+  assert.ok(choice, "the passkey choice");
+  assert.equal(choice.disabled, true);
 });

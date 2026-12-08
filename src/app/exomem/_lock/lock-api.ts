@@ -44,6 +44,12 @@ export type LockStatus = {
   wraps: LockWrapView[];
 };
 
+export type PasskeyEnrolmentCandidate = {
+  credentialId: string;
+  verdict: "denied" | "untested" | "ok";
+  reason?: string;
+};
+
 export type ServedLockWrap = {
   wrapId: string;
   wrap: string;
@@ -119,6 +125,16 @@ export async function removeLockWrap(input: {
   totpCode?: string | null;
 }): Promise<void> {
   await postPrivateJson(`${ROOT}/wraps/remove`, input);
+}
+
+export async function passkeyEnrolmentCandidates(input: {
+  cellId: string;
+}): Promise<PasskeyEnrolmentCandidate[]> {
+  const body = await postPrivateJson(`${ROOT}/unlock/passkey/options`, {
+    cellId: input.cellId,
+    purpose: "candidates",
+  });
+  return body.candidates as PasskeyEnrolmentCandidate[];
 }
 
 export async function passkeyLockOptions(input: {

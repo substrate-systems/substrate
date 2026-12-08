@@ -37,12 +37,14 @@ import {
   enrolLockWrap,
   issueLockChallenge,
   issuePasswordUnlockChallenge,
+  passkeyEnrolmentCandidates,
   readLockStatus,
   registerLockCeremonyKey,
   removeLockWrap,
   unlockCodeWrap,
   unlockWithPasswordCheck,
   type LockStatus,
+  type PasskeyEnrolmentCandidate,
 } from "./lock-api";
 import { enrolPasskeyWrap, unlockPasskeyWrap } from "./passkey-prf";
 import { enrolPassword, passwordStrength, preparePasswordUnlock } from "./password";
@@ -93,6 +95,7 @@ function errorText(error: unknown, fallback = lockCopy.failed): string {
   const mapped = refusalCopy(errorCode(error));
   if (mapped) return mapped;
   if (errorCode(error) === "TENANT_LOCK_PASSWORD_PAUSED") return lockCopy.unlockPaused(null);
+  if (errorCode(error) === "PASSKEY_DENIED" && error instanceof Error) return error.message;
   return fallback;
 }
 
@@ -139,6 +142,28 @@ async function submitWrap(input: {
     proof,
     totpCode: input.totpCode ?? null,
   });
+}
+
+function passkeyCandidate(
+  passkey: PasskeyView,
+  candidates: PasskeyEnrolmentCandidate[]
+): PasskeyEnrolmentCandidate {
+  return (
+    candidates.find((candidate) => candidate.credentialId === passkey.credentialId) ?? {
+      credentialId: passkey.credentialId,
+      verdict: "untested",
+    }
+  );
+}
+
+function passkeyChoiceDetail(
+  passkey: PasskeyView,
+  candidates: PasskeyEnrolmentCandidate[]
+): string {
+  const candidate = passkeyCandidate(passkey, candidates);
+  if (candidate.verdict === "denied") return candidate.reason ?? lockCopy.passkeyFailed;
+  if (candidate.verdict === "untested") return lockCopy.passkeyUntested;
+  return lockCopy.passkeyMethod;
 }
 
 function downloadText(name: string, text: string) {
@@ -212,6 +237,7 @@ export function SetupDialog({
   const [emailCode, setEmailCode] = useState("");
   const [totpCode, setTotpCode] = useState("");
   const [passkeys, setPasskeys] = useState<PasskeyView[] | null>(null);
+  const [passkeyCandidates, setPasskeyCandidates] = useState<PasskeyEnrolmentCandidate[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
@@ -385,9 +411,13 @@ export function SetupDialog({
 
   async function choosePasskeys() {
     await run(lockCopy.working, async () => {
-      const factors = await readFactors();
+      const [factors, candidates] = await Promise.all([
+        readFactors(),
+        passkeyEnrolmentCandidates({ cellId: status.cellId }),
+      ]);
       const usable = factors.card.passkeys.filter((passkey) => passkey.status.state === "active");
       setPasskeys(usable);
+      setPasskeyCandidates(candidates);
       setStep("passkey");
     });
   }
@@ -674,10 +704,13 @@ export function SetupDialog({
                     type="button"
                     key={passkey.id}
                     className={styles.choice}
+                    disabled={passkeyCandidate(passkey, passkeyCandidates).verdict === "denied"}
                     onClick={() => void enrolPasskey(passkey)}
                   >
                     <span className={styles.choiceName}>{passkey.name}</span>
-                    <span className={styles.choiceDetail}>{lockCopy.passkeyMethod}</span>
+                    <span className={styles.choiceDetail}>
+                      {passkeyChoiceDetail(passkey, passkeyCandidates)}
+                    </span>
                   </button>
                 ))}
               </div>
@@ -1040,16 +1073,19 @@ function ManagePasskey({
   onCancel: () => void;
 }) {
   const [passkeys, setPasskeys] = useState<PasskeyView[] | null>(null);
+  const [passkeyCandidates, setPasskeyCandidates] = useState<PasskeyEnrolmentCandidate[]>([]);
   const [totpCode, setTotpCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
 
   useEffect(() => {
     let live = true;
-    void readFactors().then(
-      (factors) => {
-        if (live)
+    void Promise.all([readFactors(), passkeyEnrolmentCandidates({ cellId: status.cellId })]).then(
+      ([factors, candidates]) => {
+        if (live) {
           setPasskeys(factors.card.passkeys.filter((passkey) => passkey.status.state === "active"));
+          setPasskeyCandidates(candidates);
+        }
       },
       () => {
         if (live) setMessage(lockCopy.addMethodFailed);
@@ -1058,7 +1094,7 @@ function ManagePasskey({
     return () => {
       live = false;
     };
-  }, []);
+  }, [status.cellId]);
 
   async function enrol(passkey: PasskeyView) {
     if (busy) return;
@@ -1108,10 +1144,13 @@ function ManagePasskey({
               type="button"
               key={passkey.id}
               className={styles.choice}
+              disabled={passkeyCandidate(passkey, passkeyCandidates).verdict === "denied"}
               onClick={() => void enrol(passkey)}
             >
               <span className={styles.choiceName}>{passkey.name}</span>
-              <span className={styles.choiceDetail}>{lockCopy.passkeyMethod}</span>
+              <span className={styles.choiceDetail}>
+                {passkeyChoiceDetail(passkey, passkeyCandidates)}
+              </span>
             </button>
           ))}
         </div>

@@ -72,6 +72,7 @@ export const lockCopy = {
   passwordWeak: "That password is too easy to guess. Make it longer and less predictable.",
   passwordUnavailable: "This password can’t be used. Try another one.",
   passkeyChooseTitle: "Choose the passkey",
+  passkeyUntested: "Untested with this browser. Your recovery code is the backup.",
   passkeyWorking: "Waiting for your passkey…",
   passkeyFailed: "That passkey could not be enrolled. Try another passkey or use a password.",
   noPasskeys:
