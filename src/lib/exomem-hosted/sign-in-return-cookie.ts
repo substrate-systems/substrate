@@ -54,7 +54,7 @@ export function clearSignInReturnCookieHeader(): string {
 }
 
 /** Expires the cookie on a route handler's response. */
-export function clearSignInReturnCookie(response: NextResponse): void {
+function clearSignInReturnCookie(response: NextResponse): void {
   response.cookies.set(SIGN_IN_RETURN_API_COOKIE, "", {
     httpOnly: true,
     secure: process.env.NODE_ENV === "production",
