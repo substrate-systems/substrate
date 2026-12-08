@@ -160,7 +160,7 @@ The system SHALL cancel a waiting reset when, after it started, an owner session
 
 When a reset is cancelled, expires or finishes, the system SHALL email the owner and record a content-free event within the lifecycle sweep's interval. A notice of an owner-proved cancel or an expiry SHALL say that if the owner did not ask for the reset, someone who can read the account's email did, and that the owner should change the account email.
 
-#### Scenario: A trigger cancels a reset
+#### Scenario: A trigger's cancel is announced
 
 - **WHEN** a passkey sign-in cancels a waiting reset
 - **THEN** within the sweep interval the owner is emailed once and one event is recorded
@@ -404,7 +404,7 @@ Each added, removed or locked factor, recovery, code-key change, counter refusal
 
 ### Requirement: Authenticator-app tries are bounded
 
-The system SHALL count each authenticator-app try before comparing it. At the second step a miss SHALL take the code-miss budgets and one of the step's tries. Under an owner session a miss SHALL take only that session's budget of 10. After 100 consecutive misses the system SHALL lock the app, keep counting it as a factor and email the owner. An accepted code SHALL reset the count. The operator's unlock SHALL NOT unlock the app or skip the second step. On the sign-in-reset cancel page a try SHALL count under the per-network-plus-typed-address bound only: it SHALL NOT draw the code-miss budgets, a miss SHALL NOT move the app's miss counter, and a correct pair SHALL reset it — and SHALL still use up its time steps under the replay rule.
+The system SHALL count each authenticator-app try before comparing it. At the second step a miss SHALL take the code-miss budgets and one of the step's tries. Under an owner session a miss SHALL take only that session's budget of 10. After 100 consecutive misses the system SHALL lock the app, keep counting it as a factor and email the owner. An accepted code SHALL reset the count. The operator's unlock SHALL NOT unlock the app or skip the second step. On the sign-in-reset cancel page a try SHALL count under the per-network lane and the per-network-plus-typed-address bound only: it SHALL NOT draw the code-miss budgets, a miss SHALL NOT move the app's miss counter, and a correct pair SHALL reset it — and SHALL still use up its time steps under the replay rule.
 
 #### Scenario: A stranger cannot lock out a known browser at the second step
 
