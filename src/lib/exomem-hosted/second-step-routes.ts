@@ -24,6 +24,7 @@ import {
   clearRecoveryCookies,
 } from "./sign-in-factor-cookies";
 import { NO_STORE } from "./sign-in-factor-routes";
+import { pendingSignInReturn } from "./sign-in-return-cookie";
 
 // The consent page of no live request: it shows the expired request and asks the person to start again from their app.
 export const EXPIRED_REQUEST_PATH = "/exomem/authorize";
@@ -99,15 +100,19 @@ export async function secondStepCompleted(
   completed: SecondStepCompleted<AdmittedInvite & { expired: boolean }>
 ): Promise<NextResponse> {
   const invitation = completed.kind === "invitation" ? completed.admitted : null;
-  const destination = invitation
-    ? invitation.expired
-      ? EXPIRED_REQUEST_PATH
-      : invitation.destination
-    : await destinationFor(request, completed.formNonce);
+  const signInReturn = pendingSignInReturn(request);
+  const destination = signInReturn.destination(
+    invitation
+      ? invitation.expired
+        ? EXPIRED_REQUEST_PATH
+        : invitation.destination
+      : await destinationFor(request, completed.formNonce)
+  );
   const response = NextResponse.json(
     { success: true, status: "accepted", destination, requestId },
     { status: 200, headers: NO_STORE }
   );
+  signInReturn.clear(response);
   await applySessionCookies(response, invitation ? invitation.session : (completed as Extract<typeof completed, { kind: "session" }>).session, request);
   clearPendingCookie(response);
   clearRecoveryCookies(response);

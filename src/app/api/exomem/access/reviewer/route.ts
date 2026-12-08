@@ -24,6 +24,7 @@ import {
   mintSessionMaterial,
   validatePublicAccessRequest,
 } from "@/lib/exomem-hosted/sessions";
+import { pendingSignInReturn } from "@/lib/exomem-hosted/sign-in-return-cookie";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -84,10 +85,12 @@ async function signInOnWeb(request: Request, body: ReviewerCredentialBody): Prom
     expiresAt: session.expiresAt,
   });
   if (!created) return authenticationFailed();
+  const signInReturn = pendingSignInReturn(request);
   const response = NextResponse.json(
-    { success: true, status: "authenticated", destination: "/exomem/home" },
+    { success: true, status: "authenticated", destination: signInReturn.destination("/exomem/home") },
     { headers }
   );
+  signInReturn.clear(response);
   await applySessionCookies(
     response,
     { ...session, expiresAt: new Date(created.expiresAt) },

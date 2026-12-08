@@ -5,6 +5,7 @@ import { ExomemHostedError, exomemErrors } from "@/lib/exomem-hosted/errors";
 import { readBoundedJsonRequest } from "@/lib/exomem-hosted/http";
 import { oauthConsentPathForNonce } from "@/lib/exomem-hosted/oauth-continuity";
 import { resolveExomemSession, validatePublicAccessRequest } from "@/lib/exomem-hosted/sessions";
+import { pendingSignInReturn } from "@/lib/exomem-hosted/sign-in-return-cookie";
 import { safeErrorResponse } from "@/lib/exomem-hosted/next-error-response";
 
 export const runtime = "nodejs";
@@ -59,11 +60,15 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     ) {
       return NextResponse.json({ authenticated: false }, { headers: NO_STORE });
     }
-    const destination =
+    const signInReturn = pendingSignInReturn(request);
+    const computed =
       typeof body.formNonce === "string"
         ? await oauthConsentPathForNonce(request, body.formNonce)
         : "/exomem/home";
-    return NextResponse.json({ authenticated: true, destination }, { headers: NO_STORE });
+    const destination = typeof computed === "string" ? signInReturn.destination(computed) : computed;
+    const response = NextResponse.json({ authenticated: true, destination }, { headers: NO_STORE });
+    signInReturn.clear(response);
+    return response;
   } catch (error) {
     const response = safeErrorResponse(error);
     for (const [key, value] of Object.entries(NO_STORE)) response.headers.set(key, value);
