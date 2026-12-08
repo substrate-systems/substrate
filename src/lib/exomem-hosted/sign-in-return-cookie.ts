@@ -18,22 +18,8 @@
 import type { NextResponse } from "next/server";
 import { OWNER_SIGN_IN_TTL_MS } from "../exomem/access-limits";
 import { cloudDownloadReturnPath } from "../exomem/cloud-download-return";
+import { cookieValue } from "./cookie-value";
 
-// The cookie read is a few lines of pure parsing, repeated here rather than imported
-// from sessions.ts: a test that mocks the session layer must never break the return's
-// own admission.
-function cookieValue(request: Request, name: string): string | null {
-  const header = request.headers.get("cookie");
-  if (!header) return null;
-  for (const part of header.split(";")) {
-    const separator = part.indexOf("=");
-    if (separator < 0) continue;
-    if (part.slice(0, separator).trim() === name) {
-      return part.slice(separator + 1).trim() || null;
-    }
-  }
-  return null;
-}
 
 export const SIGN_IN_RETURN_API_COOKIE = "evermatter_sign_in_return_api";
 
