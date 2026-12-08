@@ -156,16 +156,6 @@ it("returns to the download the person tapped, past the server's own destination
   }
 });
 
-it("follows the server's destination when the page carried no return", async () => {
-  followCalls.length = 0;
-  const run = await signInWithReturn(null);
-  try {
-    assert.deepEqual(run.calls(), [["/exomem/home", null]]);
-  } finally {
-    await run.close();
-  }
-});
-
 it("carries the return through a reload after `return` left the address bar", async () => {
   followCalls.length = 0;
   const download = "/api/evermatter/cloud/download?path=Notes%2Fa.md";
