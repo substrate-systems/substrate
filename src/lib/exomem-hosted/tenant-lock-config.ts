@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { exomemErrors } from "./errors";
 
 type Env = Record<string, string | undefined>;
@@ -27,4 +28,55 @@ export function tenantLockPasswordFloorGuesses(env: Env = process.env): number {
   const parsed = Number(raw);
   if (!Number.isFinite(parsed) || parsed < 1e10) throw exomemErrors.cloudConfigurationInvalid();
   return parsed;
+}
+
+const zeroAaguid = "00000000-0000-0000-0000-000000000000";
+
+const testedEntrySchema = z
+  .strictObject({
+    aaguid: z.string().uuid(),
+    provider: z.string().min(1),
+    securityKey: z.boolean(),
+    browsers: z.array(z.string().min(1)).min(1),
+  })
+  .refine((entry) => entry.aaguid.toLowerCase() !== zeroAaguid);
+
+const denyEntrySchema = z
+  .strictObject({
+    aaguid: z.string().uuid().optional(),
+    attachment: z.enum(["platform", "cross-platform"]).optional(),
+    transportsIncludeAny: z.array(z.string().min(1)).min(1).optional(),
+    transportsIncludeNone: z.array(z.string().min(1)).min(1).optional(),
+    browser: z.string().min(1).optional(),
+    reason: z.string().min(1),
+  })
+  .refine(
+    (entry) =>
+      entry.aaguid !== undefined ||
+      entry.attachment !== undefined ||
+      entry.transportsIncludeAny !== undefined ||
+      entry.transportsIncludeNone !== undefined ||
+      entry.browser !== undefined
+  );
+
+const passkeyPolicySchema = z.strictObject({
+  tested: z.array(testedEntrySchema),
+  deny: z.array(denyEntrySchema),
+});
+
+export type TenantLockPasskeyPolicy = z.infer<typeof passkeyPolicySchema>;
+
+/** Deployment policy for PRF passkey enrolment: qualified providers and known-bad cases. */
+export function tenantLockPasskeyPolicy(env: Env = process.env): TenantLockPasskeyPolicy {
+  const raw = env.EXOMEM_TENANT_LOCK_PASSKEY_POLICY;
+  if (raw === undefined || raw.trim() === "") return { tested: [], deny: [] };
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw exomemErrors.cloudConfigurationInvalid();
+  }
+  const result = passkeyPolicySchema.safeParse(parsed);
+  if (!result.success) throw exomemErrors.cloudConfigurationInvalid();
+  return result.data;
 }
