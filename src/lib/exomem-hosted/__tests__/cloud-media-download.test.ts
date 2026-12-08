@@ -134,6 +134,20 @@ describe("media download where sign-in serves", () => {
     assert.equal(response.headers.getSetCookie().length, 0);
   });
 
+  it("answers as for any refused return when the path's cookie would not fit the browser", async () => {
+    // Non-ASCII bytes triple once in the query encoding and again in the cookie's: this
+    // path's pair would pass the browser's 4096-byte per-cookie budget, so admission
+    // refuses it and the redirect carries no cookie — never a silently truncated return.
+    const fat = "%25C3%25BC".repeat(500);
+    const response = await on(APP, `path=${fat}`, NAVIGATION);
+    assert.equal(response.status, 302);
+    assert.equal(response.headers.get("location"), `${APP}/exomem/sign-in`);
+    assert.equal(returnCookies(response).size, 0, "no return cookie is written");
+    // The fitting length still earns its cookie.
+    const fitting = await on(APP, "path=" + "%25C3%25BC".repeat(50), NAVIGATION);
+    assert.equal(returnCookies(fitting).size, 1, "a fitting return is still written");
+  });
+
   it("keeps the JSON 401 for a signed-out request that is not a navigation", async () => {
     const response = await on(APP, "path=a", { "sec-fetch-site": "same-origin" });
     assert.equal(response.status, 401);

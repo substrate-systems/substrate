@@ -15,6 +15,14 @@ const DOWNLOAD_ROUTES = new Set(["/api/evermatter/cloud/download", "/api/exomem/
 // Longer than any vault path the cell accepts, short enough for a URL every proxy carries.
 const MAX_PATH_CHARS = 4096;
 
+// A browser caps one cookie — name and value together — at 4096 bytes, and drops a cookie
+// past it silently. The value is the return encoded once more on top of the already
+// encoded path, so a long enough path would sign in to Home for no visible reason;
+// admission refuses it instead, and the download route answers as for any refused return.
+const COOKIE_BYTES_MAX = 4096;
+// "evermatter_sign_in_return_api" is 29 characters, plus "=".
+const COOKIE_PAIR_OVERHEAD = 30;
+
 // A return resolves against this fixed base, never a live origin, so admitting one can
 // neither depend on the environment's configured address nor throw for a missing one
 // (as settledCheckoutDestination parses in hosted-browser.ts).
@@ -64,5 +72,7 @@ export function cloudDownloadReturnPath(value: string | null | undefined): strin
   if (!DOWNLOAD_ROUTES.has(url.pathname)) return null;
   const path = cloudDownloadPath(url);
   if (path === null) return null;
-  return `${url.pathname}?${new URLSearchParams({ path })}`;
+  const rebuilt = `${url.pathname}?${new URLSearchParams({ path })}`;
+  if (encodeURIComponent(rebuilt).length + COOKIE_PAIR_OVERHEAD > COOKIE_BYTES_MAX) return null;
+  return rebuilt;
 }
