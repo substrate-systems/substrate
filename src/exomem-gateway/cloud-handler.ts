@@ -11,7 +11,6 @@ import { isIP } from "node:net";
 import { fetch as undiciFetch } from "undici";
 import {
   CloudArtifactBodyError,
-  CLOUD_ARTIFACT_TOOLS,
   cloudArtifactGrant,
   cloudArtifactTransportEnabled,
   readCloudArtifactBody,
@@ -32,6 +31,7 @@ import {
   verifyImportRecipientReply,
   type CloudUploadRoute,
 } from "./cloud-origin";
+import { readBoundedCellAnswer, rekeyReplyBody } from "./cloud-rekey-reply";
 import { answerCloudTransferCall, parseCloudTransferCall } from "./cloud-transfer-tools";
 import {
   gatewayCloudUpstream,
@@ -736,42 +736,6 @@ async function proxyToCell(
       throw error;
     }
   }
-  if (tenantLockEnabled() && access.rekeyNewCellId && request.method === "POST" && !read) {
-    try {
-      read = await readCloudArtifactBody(request);
-    } catch (error) {
-      if (error instanceof CloudArtifactBodyError) return errorResponse(error.status, "REQUEST_BODY_UNAVAILABLE");
-      throw error;
-    }
-  }
-  if (tenantLockEnabled() && access.rekeyNewCellId) {
-    // CLOUD_ARTIFACT_TOOLS is the one write-call list. Only the JSON-RPC body is authoritative:
-    // an over-cap, malformed or batched body is unclassified and fails closed as a write.
-    let classifiedWrite = true;
-    if (read?.inspected) {
-      try {
-        const call = JSON.parse(new TextDecoder().decode(read.inspected)) as {
-          method?: unknown;
-          params?: { name?: unknown };
-        };
-        classifiedWrite =
-          !call ||
-          Array.isArray(call) ||
-          (call.method === "tools/call" &&
-            (typeof call.params?.name !== "string" ||
-              (CLOUD_ARTIFACT_TOOLS as readonly string[]).includes(call.params.name)));
-      } catch {
-        classifiedWrite = true;
-      }
-    }
-    if (classifiedWrite) {
-      const retryAt = access.rekeyRetryAt?.toISOString() ?? new Date(0).toISOString();
-      return Response.json(
-        { error: "CELL_REKEYING", message: `a re-key is running, retry at ${retryAt}`, retryAt },
-        { status: 409, headers: CACHE_HEADERS }
-      );
-    }
-  }
   const body: BodyInit | null | undefined =
     request.method === "DELETE" ? undefined : read ? read.body : request.body;
   // contain-cloud-controller-compromise D1: with the signing key set, every cell learns which
@@ -862,6 +826,28 @@ async function proxyToCell(
   for (const name of RELAYED_RESPONSE_HEADERS) {
     const value = upstream.headers.get(name);
     if (value !== null) relayedHeaders.set(name, value);
+  }
+
+  // Task 5.19: only the cell knows which calls write, so a marked cell's answer is read for its
+  // typed read-only refusal, which becomes the re-key reply. The marker requires a retry time.
+  const retryAt = access.rekeyRetryAt?.toISOString();
+  if (
+    tenantLockEnabled() &&
+    access.rekeyNewCellId &&
+    retryAt &&
+    request.method === "POST" &&
+    upstream.ok &&
+    upstream.body
+  ) {
+    const answer = await readBoundedCellAnswer(upstream.body);
+    if ("stream" in answer) {
+      return new Response(answer.stream, { status: upstream.status, headers: relayedHeaders });
+    }
+    const reply = rekeyReplyBody(answer.bytes, upstream.headers.get("content-type"), retryAt);
+    return new Response(reply ?? answer.bytes, {
+      status: upstream.status,
+      headers: relayedHeaders,
+    });
   }
 
   return new Response(upstream.body, {
