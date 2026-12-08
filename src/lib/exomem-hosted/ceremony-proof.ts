@@ -24,6 +24,8 @@ const CEREMONY_OPERATIONS = {
   replaceCodeKeys: "signin/v1/replaceCodeKeys",
   registerCeremonyKey: "lock/v1/registerCeremonyKey",
   firstTenantLockedStatement: "lock/v1/firstTenantLockedStatement",
+  enrolLockWrap: "lock/v1/enrolLockWrap",
+  removeLockWrap: "lock/v1/removeLockWrap",
 } as const;
 
 export type CeremonyOperation = keyof typeof CEREMONY_OPERATIONS;
@@ -40,8 +42,23 @@ export type CeremonyArguments = {
   addCodeKey: CodeKeyInput;
   revokeCodeKey: { codeKeyId: string };
   replaceCodeKeys: { codeKeys: readonly CodeKeyInput[] };
-  registerCeremonyKey: { publicKey: string };
+  registerCeremonyKey: { publicKey: string; keyCheckValue: string; rootKeyVersion: number };
   firstTenantLockedStatement: { recipient: string; codeKeys: readonly CodeKeyInput[] };
+  enrolLockWrap: {
+    method: "prf_passkey" | "password" | "recovery_code" | "contact_code";
+    wrap: string;
+    credentialId: string | null;
+    prfSalt: string | null;
+    password: {
+      salt: string;
+      memoryKiB: number;
+      iterations: number;
+      parallelism: number;
+      checkPublicKey: string;
+    } | null;
+    codeKey: CodeKeyInput | null;
+  };
+  removeLockWrap: { wrapId: string };
 };
 
 export type CeremonyProof = { challenge: string; iat: number; exp: number; signature: string };
@@ -64,7 +81,10 @@ function sortedCodeKeys(keys: readonly CodeKeyInput[]) {
  * The argument object each operation hashes. `keep` sorts by UTF-16 code units, JavaScript's
  * default sort and RFC 8785's member order; a locale-aware compare gives another hash.
  */
-export function ceremonyArgumentJson<O extends CeremonyOperation>(op: O, args: CeremonyArguments[O]): unknown {
+export function ceremonyArgumentJson<O extends CeremonyOperation>(
+  op: O,
+  args: CeremonyArguments[O]
+): unknown {
   switch (op) {
     case "revokePasskey":
       return { credentialId: (args as CeremonyArguments["revokePasskey"]).credentialId };
@@ -78,17 +98,47 @@ export function ceremonyArgumentJson<O extends CeremonyOperation>(op: O, args: C
       return { codeKeyId: (args as CeremonyArguments["revokeCodeKey"]).codeKeyId.toLowerCase() };
     case "replaceCodeKeys":
       return { codeKeys: sortedCodeKeys((args as CeremonyArguments["replaceCodeKeys"]).codeKeys) };
-    case "registerCeremonyKey":
-      return { publicKey: (args as CeremonyArguments["registerCeremonyKey"]).publicKey.toLowerCase() };
+    case "registerCeremonyKey": {
+      const call = args as CeremonyArguments["registerCeremonyKey"];
+      return {
+        publicKey: call.publicKey.toLowerCase(),
+        keyCheckValue: call.keyCheckValue.toLowerCase(),
+        rootKeyVersion: call.rootKeyVersion,
+      };
+    }
     case "firstTenantLockedStatement": {
       const call = args as CeremonyArguments["firstTenantLockedStatement"];
       return { recipient: call.recipient, codeKeys: sortedCodeKeys(call.codeKeys) };
     }
+    case "enrolLockWrap": {
+      const call = args as CeremonyArguments["enrolLockWrap"];
+      return {
+        method: call.method,
+        wrap: call.wrap,
+        credentialId: call.credentialId,
+        prfSalt: call.prfSalt,
+        password: call.password
+          ? {
+              salt: call.password.salt,
+              memoryKiB: call.password.memoryKiB,
+              iterations: call.password.iterations,
+              parallelism: call.password.parallelism,
+              checkPublicKey: call.password.checkPublicKey,
+            }
+          : null,
+        codeKey: call.codeKey ? codeKeyJson(call.codeKey) : null,
+      };
+    }
+    case "removeLockWrap":
+      return { wrapId: (args as CeremonyArguments["removeLockWrap"]).wrapId.toLowerCase() };
   }
   throw exomemErrors.invalidRequest();
 }
 
-export function ceremonyArgumentHash<O extends CeremonyOperation>(op: O, args: CeremonyArguments[O]): string {
+export function ceremonyArgumentHash<O extends CeremonyOperation>(
+  op: O,
+  args: CeremonyArguments[O]
+): string {
   return digestSecret(jcs(ceremonyArgumentJson(op, args))).toString("hex");
 }
 
@@ -111,7 +161,11 @@ export function ceremonyProofMessage(input: {
     iat: input.iat,
     exp: input.exp,
   });
-  return Buffer.concat([Buffer.from(PROOF_LABEL, "ascii"), Buffer.from([0]), Buffer.from(body, "utf8")]);
+  return Buffer.concat([
+    Buffer.from(PROOF_LABEL, "ascii"),
+    Buffer.from([0]),
+    Buffer.from(body, "utf8"),
+  ]);
 }
 
 /**
@@ -191,7 +245,7 @@ export const keysSideRecords: KeysSideRecords = {
       LIMIT 1
     `;
     return (rows[0]?.rekey_new_cell_id as string | undefined) ?? null;
-  }
+  },
 };
 
 const CHALLENGE_SHAPE = /^[A-Za-z0-9_-]{43}$/;
@@ -224,7 +278,11 @@ export async function verifyCeremonyProof<O extends CeremonyOperation>(
     throw exomemErrors.ceremonyProofRefused();
   }
   const nowSeconds = Math.floor((input.now ?? new Date()).getTime() / 1000);
-  if (proof.exp <= nowSeconds || proof.iat > nowSeconds + MAX_FUTURE_SKEW_SECONDS || proof.exp > proof.iat + MAX_LIFETIME_SECONDS) {
+  if (
+    proof.exp <= nowSeconds ||
+    proof.iat > nowSeconds + MAX_FUTURE_SKEW_SECONDS ||
+    proof.exp > proof.iat + MAX_LIFETIME_SECONDS
+  ) {
     throw exomemErrors.ceremonyProofRefused();
   }
   const publicKey = await input.records.ceremonyPublicKey(tx, cell);
@@ -242,7 +300,11 @@ export async function verifyCeremonyProof<O extends CeremonyOperation>(
     throw exomemErrors.ceremonyProofRefused();
   }
   try {
-    await consumeChallengeDigest(tx, digestSecret(Buffer.from(proof.challenge, "base64url")), new Date(proof.exp * 1000));
+    await consumeChallengeDigest(
+      tx,
+      digestSecret(Buffer.from(proof.challenge, "base64url")),
+      new Date(proof.exp * 1000)
+    );
   } catch {
     throw exomemErrors.ceremonyProofRefused();
   }

@@ -10,17 +10,32 @@ export const dynamic = "force-dynamic";
 
 /** POST /api/exomem/cloud/lock/challenge: one 5-minute challenge, bound before issue. Dark unless EXOMEM_TENANT_LOCK=true. */
 export async function POST(request: Request): Promise<NextResponse> {
-  return factorRoute(request, "tenant_lock.challenge", { sameOrigin: tenantLockEnabled() }, async (requestId) => {
-    if (!tenantLockEnabled()) throw exomemErrors.notFound();
-    const actor = await resolveFactorActor(request, { mutation: true, ownerOnly: true });
-    if (actor.kind !== "owner") throw exomemErrors.sessionInvalid();
-    const body = await readFactorBody(request, ["cellId", "operation", "arguments"]);
-    const operation = body.operation;
-    if (operation !== "registerCeremonyKey" && operation !== "firstTenantLockedStatement") throw exomemErrors.invalidRequest();
-    return json(await issueTenantLockChallenge(actor, {
-      cellId: cellIdField(body.cellId),
-      operation,
-      arguments: body.arguments as never,
-    }), requestId);
-  });
+  return factorRoute(
+    request,
+    "tenant_lock.challenge",
+    { sameOrigin: tenantLockEnabled() },
+    async (requestId) => {
+      if (!tenantLockEnabled()) throw exomemErrors.notFound();
+      const actor = await resolveFactorActor(request, { mutation: true, ownerOnly: true });
+      if (actor.kind !== "owner") throw exomemErrors.sessionInvalid();
+      const body = await readFactorBody(request, ["cellId", "operation", "arguments"]);
+      const operation = body.operation;
+      if (
+        operation !== "registerCeremonyKey" &&
+        operation !== "firstTenantLockedStatement" &&
+        operation !== "enrolLockWrap" &&
+        operation !== "removeLockWrap"
+      )
+        throw exomemErrors.invalidRequest();
+      const ceremonyOperation = operation;
+      return json(
+        await issueTenantLockChallenge(actor, {
+          cellId: cellIdField(body.cellId),
+          operation: ceremonyOperation,
+          arguments: body.arguments as never,
+        }),
+        requestId
+      );
+    }
+  );
 }

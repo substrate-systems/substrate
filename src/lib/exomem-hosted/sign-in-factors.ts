@@ -71,6 +71,9 @@ async function authorizeKeysSideChange<O extends CeremonyOperation>(
   const actor = ownerActor(input.session);
   const { account, session } = await lockFactorAccount(tx, actor);
   const lockOn = await input.records.lockOn(tx, account.tenantId);
+  if (lockOn && (input.op === "addCodeKey" || input.op === "revokeCodeKey" || input.op === "replaceCodeKeys")) {
+    throw exomemErrors.codeKeyChangeRefused();
+  }
   if (input.proof || lockOn || input.cell === "rekey") {
     const cell =
       input.cell === "rekey" ? await input.records.rekeyNewCell(tx, account.tenantId) : await accountCell(tx, account.tenantId);

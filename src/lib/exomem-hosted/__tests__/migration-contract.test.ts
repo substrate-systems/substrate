@@ -216,18 +216,55 @@ describe("Exomem hosted migration contract", () => {
   });
 
   it("adds the tenant lock's marker, mapping function and challenge/key tables", () => {
-    const sql = readFileSync(resolve(process.cwd(), "migrations/0117_exomem_tenant_lock_core.sql"), "utf8");
-    assert.match(sql, /ADD COLUMN rekey_new_cell_id text REFERENCES exomem_cloud_cells\(cell_id\)[\s\S]*DEFERRABLE INITIALLY DEFERRED/i);
+    const sql = readFileSync(
+      resolve(process.cwd(), "migrations/0117_exomem_tenant_lock_core.sql"),
+      "utf8"
+    );
+    assert.match(
+      sql,
+      /ADD COLUMN rekey_new_cell_id text REFERENCES exomem_cloud_cells\(cell_id\)[\s\S]*DEFERRABLE INITIALLY DEFERRED/i
+    );
     assert.match(sql, /ADD COLUMN rekey_prior_state text/i);
     assert.match(sql, /ADD COLUMN rekey_retry_at timestamptz/i);
-    assert.match(sql, /CREATE UNIQUE INDEX exomem_cloud_cells_tenant_active_idx[\s\S]*rekey_new_cell_id IS NULL/i);
-    assert.match(sql, /CREATE UNIQUE INDEX exomem_cloud_cells_tenant_rekey_idx[\s\S]*rekey_new_cell_id IS NOT NULL/i);
+    assert.match(
+      sql,
+      /CREATE UNIQUE INDEX exomem_cloud_cells_tenant_active_idx[\s\S]*rekey_new_cell_id IS NULL/i
+    );
+    assert.match(
+      sql,
+      /CREATE UNIQUE INDEX exomem_cloud_cells_tenant_rekey_idx[\s\S]*rekey_new_cell_id IS NOT NULL/i
+    );
     assert.match(sql, /CREATE FUNCTION exomem_cloud_active_cell_id\(p_tenant_id uuid\)/i);
     assert.match(sql, /ORDER BY \(cell\.rekey_new_cell_id IS NOT NULL\) DESC, cell\.cell_id/i);
     assert.match(sql, /CREATE TABLE exomem_tenant_lock_keys/i);
     assert.match(sql, /CREATE TABLE exomem_tenant_lock_challenges/i);
     assert.match(sql, /operation text NOT NULL/i);
     assert.match(sql, /argument_hash bytea NOT NULL CHECK \(octet_length\(argument_hash\) = 32\)/i);
+  });
+
+  it("adds tenant-lock wrap, password-budget and readiness storage", () => {
+    const sql = readFileSync(
+      resolve(process.cwd(), "migrations/0118_exomem_tenant_lock_wraps.sql"),
+      "utf8"
+    );
+    assert.match(sql, /ADD COLUMN root_key_version integer/i);
+    assert.match(
+      sql,
+      /ADD COLUMN key_check_value bytea CHECK \(octet_length\(key_check_value\) = 16\)/i
+    );
+    assert.match(sql, /ADD COLUMN warning_acknowledged_at timestamptz/i);
+    assert.match(sql, /ADD COLUMN saved_code_confirmed_at timestamptz/i);
+    assert.match(sql, /UNIQUE \(cell_id, tenant_id\)/i);
+    assert.match(sql, /CREATE TABLE exomem_tenant_lock_wraps/i);
+    assert.match(sql, /method IN \('prf_passkey', 'password', 'recovery_code', 'contact_code'\)/i);
+    assert.match(sql, /octet_length\(ciphertext\) = 61 AND get_byte\(ciphertext, 0\) = 1/i);
+    assert.match(
+      sql,
+      /CREATE UNIQUE INDEX exomem_tenant_lock_wraps_password_idx[\s\S]*WHERE method = 'password'/i
+    );
+    assert.match(sql, /CREATE TABLE exomem_tenant_lock_password_failures/i);
+    assert.match(sql, /tenant_id uuid PRIMARY KEY REFERENCES exomem_tenants\(id\)/i);
+    assert.match(sql, /'tenant_lock_notice'/i);
   });
 
   it("requires an explicit marker before admitting legacy unmetered capacity", () => {
