@@ -161,9 +161,8 @@ export default function ExomemPrivacyPage() {
       )}
       <Claims slot="deletion" facts={facts} />
       <p>
-        An item you delete moves to your cell&apos;s Trash, where you can restore it; nothing
-        empties the Trash on a schedule—it stays until the Trash is emptied or your account is
-        deleted.
+        An item you delete moves to your cell&apos;s Trash, where you can restore it. Nothing
+        empties the Trash on a schedule: it stays until your account is deleted.
       </p>
       <p>
         When you ask to start Evermatter, we keep your email address with your place on the waitlist
