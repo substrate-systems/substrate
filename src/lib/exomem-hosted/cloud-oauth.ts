@@ -125,6 +125,8 @@ export type ActiveCloudOAuthLogin = {
   resource: string;
   cellId: string;
   cellDesiredState: "running" | "read_only" | "stopped" | "deleted";
+  rekeyNewCellId?: string | null;
+  rekeyRetryAt?: Date | null;
   /** The token's client as stored, from which the gateway names it to the cell. */
   client: OAuthClientIdentity;
   /** The token belongs to the first-party Home client, by its stored admission mode. */
@@ -192,6 +194,8 @@ type CloudOAuthAuthorityRow = {
   scopes: string[] | null;
   cell_id: string;
   cell_desired_state: "running" | "read_only" | "stopped" | "deleted";
+  rekey_new_cell_id: string | null;
+  rekey_retry_at: Date | null;
   client_name: string | null;
   admission_mode: string;
   /** The account's waiting sign-in reset, for the `account` notice (add-sign-in-reset D2). */
@@ -242,6 +246,7 @@ async function findCloudOAuthAuthority(
     SELECT token.family_id, token.grant_id, oauth_grant.user_id, oauth_grant.tenant_id,
            client.client_id, token.resource, token.scopes,
            cell.cell_id, cell.desired_state AS cell_desired_state,
+           cell.rekey_new_cell_id, cell.rekey_retry_at,
            client.client_name, client.admission_mode, client.client_platform,
            client.cimd_host,
            -- The owner's choice sits on this grant; the client row holds the
@@ -276,8 +281,7 @@ async function findCloudOAuthAuthority(
        )
      )
     JOIN exomem_cloud_cells AS cell
-      ON cell.tenant_id = oauth_grant.tenant_id
-     AND cell.desired_state <> 'deleted'
+      ON cell.cell_id = exomem_cloud_active_cell_id(oauth_grant.tenant_id)
     -- The sign-in reset's account notice rides this one statement (add-sign-in-reset D2): a
     -- partial-index probe for the tenant's waiting reset, which an account without one pays once.
     LEFT JOIN LATERAL (
@@ -314,6 +318,8 @@ function cloudOAuthLogin(row: CloudOAuthAuthorityRow): ActiveCloudOAuthLogin {
     resource: row.resource,
     cellId: row.cell_id,
     cellDesiredState: row.cell_desired_state,
+    rekeyNewCellId: row.rekey_new_cell_id,
+    rekeyRetryAt: row.rekey_retry_at,
     client: {
       clientName: row.client_name,
       admissionMode: row.admission_mode,
@@ -366,7 +372,7 @@ export class CloudPrincipalHasNoCellError extends Error {
  */
 export async function assertPrincipalOwnsCloudCell(tenantId: string): Promise<void> {
   const { rows } = await executeExomemSql`
-    SELECT 1 FROM exomem_cloud_cells WHERE tenant_id = ${tenantId}::uuid AND desired_state <> 'deleted'
+    SELECT 1 FROM exomem_cloud_cells WHERE cell_id = exomem_cloud_active_cell_id(${tenantId}::uuid)
     LIMIT 1
   `;
   if (!rows[0]) throw new CloudPrincipalHasNoCellError();
@@ -394,8 +400,7 @@ export async function assertGrantOwnsCloudCell(grantId: string): Promise<void> {
     SELECT 1
     FROM exomem_oauth_grants AS oauth_grant
     JOIN exomem_cloud_cells AS cell
-      ON cell.tenant_id = oauth_grant.tenant_id
-     AND cell.desired_state <> 'deleted'
+      ON cell.cell_id = exomem_cloud_active_cell_id(oauth_grant.tenant_id)
     WHERE oauth_grant.id = ${grantId}::uuid
     LIMIT 1
   `;

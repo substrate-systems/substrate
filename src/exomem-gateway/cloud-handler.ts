@@ -84,6 +84,7 @@ import {
 import { currentNoticeHeader, encodeAccountNoticeHeader, NOTICE_HEADER, noticeHeaderIsIncident } from "../lib/exomem-hosted/service-notice-header";
 import { EXOMEM_RATE_LIMITS, takeExomemRateLimit } from "../lib/exomem-hosted/rate-limit";
 import { controlPlaneKeyFromEnv, digestSecret } from "../lib/exomem-hosted/security";
+import { tenantLockEnabled } from "../lib/exomem-hosted/tenant-lock-switch";
 
 const CACHE_HEADERS = { "cache-control": "private, no-store" };
 const IMPORT_RECIPIENT_TIMEOUT_MS = 3_000;
@@ -713,6 +714,35 @@ async function proxyToCell(
         return errorResponse(error.status, "REQUEST_BODY_UNAVAILABLE");
       }
       throw error;
+    }
+  }
+  if (tenantLockEnabled() && access.rekeyNewCellId && request.method === "POST" && !read) {
+    try {
+      read = await readCloudArtifactBody(request);
+    } catch (error) {
+      if (error instanceof CloudArtifactBodyError) return errorResponse(error.status, "REQUEST_BODY_UNAVAILABLE");
+      throw error;
+    }
+  }
+  if (tenantLockEnabled() && access.rekeyNewCellId) {
+    let tool = request.headers.get("mcp-name");
+    if (!tool && read?.inspected) {
+      try {
+        const call = JSON.parse(new TextDecoder().decode(read.inspected)) as {
+          method?: unknown;
+          params?: { name?: unknown };
+        };
+        if (call.method === "tools/call" && typeof call.params?.name === "string") tool = call.params.name;
+      } catch {
+        // An opaque body is not a save call the gateway can identify; the read-only cell refuses it.
+      }
+    }
+    if (tool === "save_source" || tool === "save_evidence") {
+      const retryAt = access.rekeyRetryAt?.toISOString() ?? new Date(0).toISOString();
+      return Response.json(
+        { error: "CELL_REKEYING", message: `a re-key is running, retry at ${retryAt}`, retryAt },
+        { status: 409, headers: CACHE_HEADERS }
+      );
     }
   }
   const body: BodyInit | null | undefined =

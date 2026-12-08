@@ -339,7 +339,9 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
         name !== "exomem_cloud_storage_bindings" &&
         name !== "exomem_cloud_imports" &&
         name !== "exomem_cloud_exports" &&
-        name !== "exomem_cloud_export_attempts"
+        name !== "exomem_cloud_export_attempts" &&
+        name !== "exomem_tenant_lock_keys" &&
+        name !== "exomem_tenant_lock_challenges"
     );
     assert.ok(nonCloudTables.length > 10, "sanity: the schema of record has plenty of non-Cloud tables");
     const privileges = await tablePrivileges("substrate_app", nonCloudTables);
@@ -534,6 +536,29 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
       ]);
     await assert.rejects(enrol(bindingB), { code: "23503" });
     assert.equal((await enrol(bindingA)).rowCount, 1);
+  });
+
+  it("keeps tenant-lock keys and challenges control-plane-only, with no delete or controller/gateway access", async () => {
+    const tables = ["exomem_tenant_lock_keys", "exomem_tenant_lock_challenges"] as const;
+    const app = await tablePrivileges("substrate_app", tables);
+    const cellctl = await tablePrivileges("exomem_cellctl", tables);
+    const gateway = await tablePrivileges("exomem_gateway", tables);
+    for (const table of tables) {
+      assert.deepEqual(app[table], { select: true, insert: true, update: true, delete: false });
+      assert.deepEqual(cellctl[table], { select: false, insert: false, update: false, delete: false });
+      assert.deepEqual(gateway[table], { select: false, insert: false, update: false, delete: false });
+    }
+    const { rows } = await ownerPool!.query(
+      `SELECT
+         has_function_privilege('substrate_app', 'exomem_cloud_active_cell_id(uuid)', 'EXECUTE') AS app,
+         has_function_privilege('exomem_gateway', 'exomem_cloud_active_cell_id(uuid)', 'EXECUTE') AS gateway,
+         has_function_privilege('exomem_cellctl', 'exomem_cloud_active_cell_id(uuid)', 'EXECUTE') AS cellctl,
+         (SELECT p.proacl::text FROM pg_proc AS p JOIN pg_namespace AS n ON n.oid = p.pronamespace WHERE n.nspname = current_schema() AND p.proname = 'exomem_cloud_active_cell_id') AS acl`
+    );
+    assert.equal(rows[0]!.app, true);
+    assert.equal(rows[0]!.gateway, true);
+    assert.equal(rows[0]!.cellctl, false);
+    assert.doesNotMatch(String(rows[0]!.acl), /(^|[,{])=X\//);
   });
 
   it("lets only the executor take a cell through the enrolment updates that the 0103 guard allows", async () => {
