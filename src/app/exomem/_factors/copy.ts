@@ -123,6 +123,8 @@ export const resetCardCopy = {
                 ? "during your recovery"
                 : "by something you hold"
     }; if you did not ask, change the account email.`,
+  blocked: (until: string) =>
+    `A new reset can’t start before ${until} unless the account email changes or you allow it here; securing your mailbox alone doesn’t lift this.`,
   allow: "Allow a reset again",
   allowing: "Allowing…",
   lossWarningReset: "If you lose every passkey, the app and every code, a reset can clear them after seven days.",
