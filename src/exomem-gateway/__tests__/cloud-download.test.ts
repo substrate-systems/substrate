@@ -314,27 +314,47 @@ describe("Cloud exact-original download at the gateway", () => {
       socket.pause();
       return socket;
     };
+    const readStatusLine = async (socket: ReturnType<typeof connect>) =>
+      await new Promise<string>((resolve, reject) => {
+        let response = "";
+        const onData = (chunk: Buffer) => {
+          response += chunk.toString();
+          if (!response.includes("\r\n")) return;
+          clearTimeout(timer);
+          socket.off("data", onData);
+          resolve(response);
+        };
+        const timer = setTimeout(() => {
+          socket.off("data", onData);
+          reject(new Error("timed out waiting for the response status line"));
+        }, 1000);
+        socket.on("data", onData);
+      });
     const sockets = [];
     try {
       for (let index = 0; index < 4; index += 1) sockets.push(await open());
       await new Promise((resolve) => setTimeout(resolve, 50));
       const refused = await open();
       sockets.push(refused);
+      const refusalResponse = readStatusLine(refused);
       refused.resume();
-      let refusal = "";
-      refused.on("data", (chunk) => (refusal += chunk.toString()));
-      await new Promise((resolve) => setTimeout(resolve, 50));
-      assert.match(refusal, /^HTTP\/1\.1 429/, "the stalled readers hold every per-owner slot");
+      assert.match(
+        await refusalResponse,
+        /^HTTP\/1\.1 429/,
+        "the stalled readers hold every per-owner slot"
+      );
 
       // A paused socket never sees the close, so wait out the idle bound instead.
       await new Promise((resolve) => setTimeout(resolve, 400));
       const admitted = await open();
       sockets.push(admitted);
+      const answerResponse = readStatusLine(admitted);
       admitted.resume();
-      let answer = "";
-      admitted.on("data", (chunk) => (answer += chunk.toString()));
-      await new Promise((resolve) => setTimeout(resolve, 50));
-      assert.match(answer, /^HTTP\/1\.1 200/, "the destroyed readers returned their slots");
+      assert.match(
+        await answerResponse,
+        /^HTTP\/1\.1 200/,
+        "the destroyed readers returned their slots"
+      );
     } finally {
       for (const socket of sockets) socket.destroy();
       server.close();

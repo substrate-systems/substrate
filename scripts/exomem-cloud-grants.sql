@@ -387,9 +387,34 @@ BEGIN
       IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'substrate_app') THEN
         EXECUTE format('GRANT SELECT, INSERT ON %I TO substrate_app', cloud_table);
         IF cloud_table = 'exomem_tenant_lock_keys' THEN
-          EXECUTE format('GRANT UPDATE (mode_statement_generation, first_tenant_locked_statement_at, updated_at) ON %I TO substrate_app', cloud_table);
+          EXECUTE format('GRANT UPDATE (ceremony_public_key, ceremony_key_registered_at, key_check_value, mode_statement_generation, first_tenant_locked_statement_at, saved_code_confirmed_at, enable_notice_queued_at, updated_at) ON %I TO substrate_app', cloud_table);
         ELSE
           EXECUTE format('GRANT UPDATE (consumed_at) ON %I TO substrate_app', cloud_table);
+        END IF;
+      END IF;
+    END IF;
+  END LOOP;
+
+  -- Wrap ciphertexts and the password failure budget are control-plane only. The application
+  -- enrols, serves and deletes wraps; the only wrap update is the first statement's application of
+  -- a pending sign-in code key, never the ciphertext. It spends and returns password-check units
+  -- through the failure row's budget columns, never its tenant key. Controller and gateway hold
+  -- nothing on either table.
+  FOREACH cloud_table IN ARRAY ARRAY['exomem_tenant_lock_wraps', 'exomem_tenant_lock_password_failures'] LOOP
+    IF to_regclass(cloud_table) IS NOT NULL THEN
+      EXECUTE format('REVOKE ALL ON %I FROM PUBLIC', cloud_table);
+      FOREACH cloud_role IN ARRAY ARRAY['substrate_app', 'exomem_cellctl', 'exomem_gateway'] LOOP
+        IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = cloud_role) THEN
+          EXECUTE format('REVOKE ALL ON %I FROM %I', cloud_table, cloud_role);
+        END IF;
+      END LOOP;
+      IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'substrate_app') THEN
+        IF cloud_table = 'exomem_tenant_lock_wraps' THEN
+          EXECUTE format('GRANT SELECT, INSERT, DELETE ON %I TO substrate_app', cloud_table);
+          EXECUTE format('GRANT UPDATE (code_key_id, pending_code_key_kind, pending_code_key_version, pending_code_key_public_key) ON %I TO substrate_app', cloud_table);
+        ELSE
+          EXECUTE format('GRANT SELECT, INSERT ON %I TO substrate_app', cloud_table);
+          EXECUTE format('GRANT UPDATE (cell_id, window_started_at, failures, paused_until, notice_queued_at, updated_at) ON %I TO substrate_app', cloud_table);
         END IF;
       END IF;
     END IF;
