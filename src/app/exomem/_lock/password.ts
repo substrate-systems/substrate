@@ -52,7 +52,8 @@ export async function passwordArgon2(
   params: Argon2Parameters,
   onProgress?: (fraction: number) => void
 ): Promise<Uint8Array> {
-  if (!argon2ParametersAccepted(params, salt)) throw new Error("tenant-lock password parameters refused");
+  if (!argon2ParametersAccepted(params, salt))
+    throw new Error("tenant-lock password parameters refused");
   return argon2idAsync(passwordBytes(password), salt, {
     m: params.memoryKiB,
     t: params.iterations,
@@ -92,7 +93,9 @@ export async function enrolPassword(input: {
     cellId: input.cellId,
     version: input.version,
   });
-  const checkPublicKey = await getPublicKeyAsync(passwordCheckSeed(output, input.cellId, input.version));
+  const checkPublicKey = await getPublicKeyAsync(
+    passwordCheckSeed(output, input.cellId, input.version)
+  );
   output.fill(0);
   return {
     wrap: base64url(wrap),

@@ -14,13 +14,7 @@ import {
   type PublicKeyCredentialRequestOptionsJSON,
 } from "@simplewebauthn/browser";
 import { prfEvalInput } from "@/lib/exomem-hosted/lock-formats";
-import {
-  base64url,
-  fromBase64url,
-  keyCheckValue,
-  openCheckedWrap,
-  sealWrap,
-} from "./lock-format";
+import { base64url, fromBase64url, keyCheckValue, openCheckedWrap, sealWrap } from "./lock-format";
 import { passkeyLockOptions, unlockWithPasskeyAssertion } from "./lock-api";
 
 export type PasskeyPrfFailure =
@@ -61,7 +55,9 @@ function extensionBytes(value: unknown): Uint8Array<ArrayBuffer> | null {
   return null;
 }
 
-function prfValuesBytes(values: PrfValuesJSON | undefined): { first: Uint8Array<ArrayBuffer> } | null {
+function prfValuesBytes(
+  values: PrfValuesJSON | undefined
+): { first: Uint8Array<ArrayBuffer> } | null {
   const first = values?.first === undefined ? null : extensionBytes(values.first);
   // `second` is deliberately never carried: no tenant-lock ceremony uses it, and it is secret output.
   return first ? { first } : null;
@@ -126,12 +122,11 @@ function assertionToJSON(credential: PublicKeyCredential): AuthenticationRespons
       authenticatorData: bufferToBase64URLString(response.authenticatorData),
       clientDataJSON: bufferToBase64URLString(response.clientDataJSON),
       signature: bufferToBase64URLString(response.signature),
-      ...(response.userHandle
-        ? { userHandle: bufferToBase64URLString(response.userHandle) }
-        : {}),
+      ...(response.userHandle ? { userHandle: bufferToBase64URLString(response.userHandle) } : {}),
     },
     type: credential.type as PublicKeyCredentialType,
-    clientExtensionResults: credential.getClientExtensionResults() as AuthenticationExtensionsClientOutputs,
+    clientExtensionResults:
+      credential.getClientExtensionResults() as AuthenticationExtensionsClientOutputs,
     ...(attachment(credential.authenticatorAttachment)
       ? { authenticatorAttachment: attachment(credential.authenticatorAttachment) }
       : {}),
@@ -151,7 +146,8 @@ export function stripPrf(response: AuthenticationResponseJSON): AuthenticationRe
 function bufferSourceBytes(value: unknown): Uint8Array | null {
   if (!value) return null;
   if (value instanceof ArrayBuffer) return new Uint8Array(value);
-  if (ArrayBuffer.isView(value)) return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+  if (ArrayBuffer.isView(value))
+    return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
   return null;
 }
 
@@ -174,7 +170,9 @@ async function evaluatePrfAssertion(
   if (!credential) return refused("prf_missing");
   // Both enrolment assertions need the user-verified flag (bit 2 of the authenticator data's flags);
   // the server checks the one it receives, this checks the first, which never leaves the page.
-  const flags = new Uint8Array((credential.response as AuthenticatorAssertionResponse).authenticatorData)[32];
+  const flags = new Uint8Array(
+    (credential.response as AuthenticatorAssertionResponse).authenticatorData
+  )[32];
   if (flags === undefined || (flags & 0x04) === 0) return refused("user_not_verified");
   const first = (
     credential.getClientExtensionResults() as {
