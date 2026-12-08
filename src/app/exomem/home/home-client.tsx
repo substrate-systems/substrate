@@ -1,6 +1,7 @@
 "use client";
 
 import { productHref } from "@/lib/exomem/product-href";
+import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button, ButtonLink } from "@/components/exomem/Button";
 import { Notice } from "@/components/exomem/Notice";
@@ -98,7 +99,10 @@ import styles from "./home.module.css";
 import { activityEventKey, createActivityObserver, type ActivityEvent } from "./home-activity";
 import { SourceOffer } from "@/components/exomem/SourceOffer";
 import { useHomeFactors } from "../_factors/home-factors";
-import { TenantLockHome } from "../_lock/lock-flow";
+
+const TenantLockHome = dynamic(() =>
+  import("../_lock/lock-flow").then((module) => module.TenantLockHome)
+);
 
 /** Home reads activity, and the status poll, this often while the tab is visible. */
 const REFRESH_MS = 30_000;
@@ -274,6 +278,7 @@ export default function HomeClient({
                 storage: null,
                 exportSummary: null,
                 connectorUrl: null,
+                tenantLock: false,
               }
           );
         }
@@ -1117,11 +1122,13 @@ export default function HomeClient({
               billingMessage={billingError?.control === "plan" ? billingError.text : null}
               onStorage={canAddStorage ? openStorage : undefined}
               tenantLockControl={
-                <TenantLockHome
-                  enabled={account?.kind === "owner" && !signedOut && !signingOut}
-                  email={account?.kind === "owner" ? account.email : null}
-                  onSignedOut={goToSignIn}
-                />
+                status?.tenantLock ? (
+                  <TenantLockHome
+                    enabled={account?.kind === "owner" && !signedOut && !signingOut}
+                    email={account?.kind === "owner" ? account.email : null}
+                    onSignedOut={goToSignIn}
+                  />
+                ) : undefined
               }
             />
             {factors.section}

@@ -5,6 +5,7 @@ import { getOwnerCloudHomeStatus } from "@/lib/exomem-hosted/cloud-status";
 import { exomemErrors } from "@/lib/exomem-hosted/errors";
 import { safeErrorResponse } from "@/lib/exomem-hosted/next-error-response";
 import { resolveExomemSession } from "@/lib/exomem-hosted/sessions";
+import { tenantLockEnabled } from "@/lib/exomem-hosted/tenant-lock";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -39,6 +40,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
         importAvailable,
         custody,
         runningRelease,
+        tenantLock: tenantLockEnabled(),
         ...(exportSummary ? { export: exportSummary } : {}),
         ...(connectorUrl ? { cloudConnectorUrl: connectorUrl } : {}),
       },

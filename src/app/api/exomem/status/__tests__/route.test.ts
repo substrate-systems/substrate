@@ -4,6 +4,7 @@ import type { LifecycleStatus } from "@/lib/exomem-hosted/cloud-status";
 
 const TENANT = "018f2d91-7c42-7000-8000-000000000081";
 const CLOUD_MCP_URL = "https://cloud.example.test/mcp/v1";
+const tenantLockEnv = process.env.EXOMEM_TENANT_LOCK;
 let cloudStatusCalls = 0;
 let cloudResourceConfigured = true;
 let cloudStatus: LifecycleStatus = {
@@ -45,9 +46,14 @@ before(() => {
   });
 });
 
-after(() => mock.reset());
+after(() => {
+  mock.reset();
+  if (tenantLockEnv === undefined) delete process.env.EXOMEM_TENANT_LOCK;
+  else process.env.EXOMEM_TENANT_LOCK = tenantLockEnv;
+});
 
 beforeEach(() => {
+  delete process.env.EXOMEM_TENANT_LOCK;
   cloudStatusCalls = 0;
   cloudResourceConfigured = true;
   cloudStatus = { state: "ready", code: "CELL_READY", retryable: false };
@@ -90,13 +96,23 @@ describe("GET /api/exomem/status", () => {
       cloudConnectorUrl?: string;
       importAvailable: boolean;
       runningRelease: string | null;
+      tenantLock: boolean;
     };
     assert.equal(body.runningRelease, "v1.2.3");
     assert.equal(body.status.state, "degraded");
     assert.equal(body.status.code, "CELL_NOT_READY");
     assert.equal(body.cloudConnectorUrl, CLOUD_MCP_URL);
     assert.equal(body.importAvailable, true);
+    assert.equal(body.tenantLock, false);
     assert.equal(cloudStatusCalls, 1);
+  });
+
+  it("reports the tenant-lock switch the lock routes use", async () => {
+    process.env.EXOMEM_TENANT_LOCK = "true";
+    const response = await getStatus();
+    assert.equal(response.status, 200);
+    const body = (await response.json()) as { tenantLock: boolean };
+    assert.equal(body.tenantLock, true);
   });
 
   it("still answers with a status, and no connector URL, when the Cloud resource is unconfigured", async () => {

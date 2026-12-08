@@ -138,6 +138,7 @@ export type StatusRead = {
   /** NOT_RELEASED while the export flag is off: the poll leaves the export out. */
   exportSummary: HomeExport | typeof NOT_RELEASED | null;
   connectorUrl: string | null;
+  tenantLock: boolean;
   /** The release this account's cell runs; null when none is recorded; absent when not read. */
   runningRelease?: string | null;
 };
@@ -214,6 +215,7 @@ export async function readStatus(): Promise<StatusRead> {
     storage: parseStorage(response.storage),
     exportSummary: "export" in response ? parseExport(response.export) : NOT_RELEASED,
     connectorUrl: parseCloudConnectorUrl(response),
+    tenantLock: response.tenantLock === true,
     runningRelease:
       typeof response.runningRelease === "string"
         ? response.runningRelease
