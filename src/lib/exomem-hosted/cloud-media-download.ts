@@ -9,6 +9,11 @@
 
 import { CLOUD_DOWNLOAD_PATH } from "../../exomem-gateway/cloud-origin";
 import { controlPlaneKeyFromEnv } from "./security";
+import {
+  cloudDownloadPath,
+  cloudDownloadReturnPath,
+  SIGN_IN_RETURN_PARAM,
+} from "../exomem/cloud-download-return";
 import { loadExomemCloudResource, type EnvironmentSource } from "./cloud-config";
 import { downloadTicketLifetimeSeconds, signDownloadTicket } from "./cloud-download-ticket";
 import { openHomeLoginForTicket, servingCell } from "./cloud-home-mcp";
@@ -18,9 +23,6 @@ import { safeErrorResponse } from "./next-error-response";
 import { exomemPageUrl, signInAppOrigin, signInHostMoveTarget } from "./public-origin";
 import { EXOMEM_RATE_LIMITS, takeExomemRateLimit } from "./rate-limit";
 import { resolveExomemSession, type ExomemSessionContext } from "./sessions";
-
-// Longer than any vault path the cell accepts, short enough for a URL every proxy carries.
-const MAX_PATH_CHARS = 4096;
 
 export type CloudMediaDownloadDependencies = { env?: EnvironmentSource };
 
@@ -113,22 +115,24 @@ export async function handleCloudMediaDownloadRequest(
       ) {
         throw error;
       }
+      const signIn = exomemPageUrl(signInOrigin, "/exomem/sign-in", env);
+      // The download link survives the detour: carry the request's own path, admitted
+      // and rebuilt so only `path` survives — never a ticket or another parameter.
+      const downloadReturn = cloudDownloadReturnPath(`${url.pathname}${url.search}`);
+      if (downloadReturn !== null) signIn.searchParams.set(SIGN_IN_RETURN_PARAM, downloadReturn);
       return new Response(null, {
         status: 302,
         headers: {
           ...PRIVATE_NO_STORE_HEADERS,
-          location: exomemPageUrl(signInOrigin, "/exomem/sign-in", env).toString(),
+          location: signIn.toString(),
         },
       });
     }
     // A reviewer's session is a provider's short window onto a sample account: no stored files leave through it.
     if (session.reviewerCredentialId) throw exomemErrors.entitlementDenied();
 
-    const paths = url.searchParams.getAll("path");
-    if (paths.length !== 1 || paths[0] === "" || paths[0].length > MAX_PATH_CHARS) {
-      throw exomemErrors.invalidRequest();
-    }
-    const path = paths[0];
+    const path = cloudDownloadPath(url);
+    if (path === null) throw exomemErrors.invalidRequest();
 
     if (!(await takeExomemRateLimit(EXOMEM_RATE_LIMITS.ownerMediaTicketTenant, session.tenantId))) {
       throw exomemErrors.rateLimited();

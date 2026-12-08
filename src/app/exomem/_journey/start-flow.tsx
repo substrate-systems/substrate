@@ -35,6 +35,7 @@ import { SignInCode, type SpentCode } from "./sign-in-code-form";
 import { ChallengeError, useTurnstile } from "./turnstile";
 import type { PasskeyAvailability } from "../_factors/availability";
 import { passkeySignInCopy } from "../_factors/copy";
+import { followSignIn } from "../_factors/follow";
 import { usePasskeySignIn } from "../_factors/passkey-sign-in";
 import { SecondStep } from "../_factors/second-step";
 import phone from "@/components/exomem/phone.module.css";
@@ -57,6 +58,12 @@ type StartFlowProps = {
   frame: { app?: AppTile; footer?: string | null };
   /** What passkeys this page may offer (`passkeyAvailability()` on the server). */
   passkeys: PasskeyAvailability;
+  /**
+   * A download path the page admitted (`cloudDownloadReturnPath`): where a person who
+   * followed a download link into sign-in goes after signing in, instead of the
+   * server's own destination. Every follow admits it again before it is followed.
+   */
+  returnTo?: string | null;
   /** A notice to show over the form when it first appears (signed out, a spent link). */
   notice?: { text: string; attention: boolean } | null;
   focusHeading?: boolean;
@@ -154,6 +161,7 @@ function StartSteps({
   statusPageUrl,
   frame,
   passkeys,
+  returnTo = null,
   notice,
   focusHeading = false,
   restored,
@@ -295,11 +303,10 @@ function StartSteps({
           !controller.signal.aborted &&
           version === requestVersion.current &&
           body?.authenticated === true &&
-          typeof body.destination === "string" &&
-          isFollowableSignInDestination(body.destination)
+          // The download return is admitted again inside the follow; the session
+          // answer's own destination stays the fallback it checks there, as before.
+          followSignIn(typeof body.destination === "string" ? body.destination : "", returnTo)
         ) {
-          clearCodeStep();
-          window.location.replace(body.destination);
           return;
         }
       } catch {
@@ -328,7 +335,7 @@ function StartSteps({
       window.removeEventListener("focus", resume);
       document.removeEventListener("visibilitychange", resume);
     };
-  }, [step, sentEmail, formNonce, sentVersion]);
+  }, [step, sentEmail, formNonce, sentVersion, returnTo]);
   useEffect(() => {
     if (step !== "unreachable") return;
     let active = true;
@@ -465,6 +472,7 @@ function StartSteps({
   const passkey = usePasskeySignIn({
     enabled: passkeys.signIn && step === "form",
     formNonce: formNonce ?? null,
+    returnTo,
   });
 
   if (step === "second") {
@@ -473,6 +481,7 @@ function StartSteps({
         passkeysHere={passkeys.here}
         app={frame.app}
         footer={frame.footer}
+        returnTo={returnTo}
         onRestart={changeAddress}
       />
     );
@@ -542,6 +551,7 @@ function StartSteps({
             key={sentVersion}
             formNonce={formNonce}
             sentAt={null}
+            returnTo={returnTo}
             onSecondStep={() => setStep("second")}
           />
           <StepActions
@@ -565,6 +575,7 @@ function StartSteps({
             key={sentVersion}
             formNonce={formNonce}
             sentAt={sentAt}
+            returnTo={returnTo}
             onSpent={setSpent}
             onSecondStep={() => setStep("second")}
           />

@@ -65,12 +65,15 @@ export function SecondStep({
   passkeysHere,
   app,
   footer,
+  returnTo = null,
   onRestart,
 }: {
   /** The page serves under the passkeys' relying party (`passkeysOffered`). */
   passkeysHere: boolean;
   app?: AppTile;
   footer?: string | null;
+  /** A download path the page admitted; a follow admits it again before it wins. */
+  returnTo?: string | null;
   /** Back to the email step: the step expired or ran out of tries. */
   onRestart: () => void;
 }) {
@@ -142,6 +145,7 @@ export function SecondStep({
         <OtherWays
           view={screen.view}
           capabilities={capabilities}
+          returnTo={returnTo}
           onBack={() => setScreen({ kind: "main", view: screen.view })}
           onRecover={() => setScreen({ kind: "recover", view: screen.view })}
           onReset={() => setScreen({ kind: "reset", view: screen.view })}
@@ -166,6 +170,7 @@ export function SecondStep({
         <MainStep
           view={screen.view}
           capabilities={capabilities}
+          returnTo={returnTo}
           onLost={() => setScreen({ kind: "ways", view: screen.view })}
           onExpired={expire}
         />
@@ -175,7 +180,7 @@ export function SecondStep({
 }
 
 /** Runs the second step's passkey ceremony; `hybrid` asks the browser for another device's QR code. */
-function usePasskeyStep(onExpired: () => void) {
+function usePasskeyStep(onExpired: () => void, returnTo: string | null) {
   const [working, setWorking] = useState<"here" | "hybrid" | null>(null);
   const [trouble, setTrouble] = useState<PasskeyTrouble>(null);
   const run = async (hybrid: boolean) => {
@@ -192,7 +197,7 @@ function usePasskeyStep(onExpired: () => void) {
           const { destination } = await sendAssertion(options, response, () =>
             secondStepPasskey(response)
           );
-          if (followSignIn(destination)) return;
+          if (followSignIn(destination, returnTo)) return;
           setTrouble("failed");
           break;
         } catch (error) {
@@ -235,15 +240,17 @@ function troubleText(trouble: PasskeyTrouble): string | null {
 function MainStep({
   view,
   capabilities,
+  returnTo,
   onLost,
   onExpired,
 }: {
   view: SecondStepView;
   capabilities: Capabilities;
+  returnTo: string | null;
   onLost: () => void;
   onExpired: () => void;
 }) {
-  const passkey = usePasskeyStep(onExpired);
+  const passkey = usePasskeyStep(onExpired, returnTo);
   const [code, setCode] = useState("");
   const [appState, setAppState] = useState<"idle" | "checking" | "refused" | "spent">(
     view.authenticatorApp === "locked" ? "spent" : "idle"
@@ -257,8 +264,8 @@ function MainStep({
     setAppState("checking");
     setAppLine(secondStepCopy.appWorking);
     try {
-      const answer = await secondStepApp(digits);
-      if (followSignIn(answer.destination)) return;
+      const { destination } = await secondStepApp(digits);
+      if (followSignIn(destination, returnTo)) return;
       setAppState("refused");
       setAppLine(secondStepCopy.failed);
     } catch (error) {
@@ -380,6 +387,7 @@ function CancelResetLink() {
 function OtherWays({
   view,
   capabilities,
+  returnTo,
   onBack,
   onRecover,
   onReset,
@@ -387,12 +395,13 @@ function OtherWays({
 }: {
   view: SecondStepView;
   capabilities: Capabilities;
+  returnTo: string | null;
   onBack: () => void;
   onRecover: () => void;
   onReset: () => void;
   onExpired: () => void;
 }) {
-  const passkey = usePasskeyStep(onExpired);
+  const passkey = usePasskeyStep(onExpired, returnTo);
   const removesId = useId();
   const otherDevice =
     view.passkey && capabilities.passkeysHere && capabilities.runs && capabilities.hybrid;
@@ -493,6 +502,7 @@ function RecoverWithCode({
         signatures.push({ codeKeyId: key.id, signature });
       }
       const { destination } = await recover(signatures);
+      // Recovery's own answer opens Home's recovery view; a download return would bounce it.
       if (!followSignIn(destination)) refuse(secondStepCopy.failed);
     } catch (refused) {
       const code = refusalCode(refused);
