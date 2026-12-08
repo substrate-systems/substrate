@@ -1,8 +1,12 @@
 import type { ExomemEmailScheme } from "@/lib/email-templates/exomem-email";
-import type { TenantLockNoticeChange } from "@/lib/email-templates/exomem-tenant-lock";
+import {
+  isTenantLockNoticeChange,
+  type TenantLockNoticeChange,
+} from "@/lib/exomem/tenant-lock-notice-copy";
 import type { ExomemThemeChoice } from "@/lib/exomem/theme";
 import { enqueueExomemEmail } from "./email-outbox";
-import type { ExomemSql } from "./db";
+import { executeExomemSql, type ExomemSql } from "./db";
+import { exomemErrors } from "./errors";
 
 type NoticeAccount = {
   tenantId: string;
@@ -12,15 +16,25 @@ type NoticeAccount = {
   themeChoice?: ExomemThemeChoice | null;
 };
 
+export type TenantLockHomeNotice = {
+  noticeId: string;
+  change: TenantLockNoticeChange;
+  occurredAt: string;
+  retryAt: string | null;
+};
+
+export const TENANT_LOCK_HOME_NOTICE_LIMIT = 5;
+
 /** Queues one tenant-lock notice in the transaction that records its fact. */
 export async function queueTenantLockNotice(
   tx: ExomemSql,
   account: NoticeAccount,
   notice: { change: TenantLockNoticeChange; dedupeKey: string; retryAt?: Date | null }
 ): Promise<void> {
+  const dedupeKey = `tenant_lock_notice:${notice.dedupeKey}`;
   await enqueueExomemEmail(tx, {
     kind: "tenant_lock_notice",
-    dedupeKey: `tenant_lock_notice:${notice.dedupeKey}`,
+    dedupeKey,
     tenantId: account.tenantId,
     recipient: account.email,
     recipientTimeZone: account.timeZone,
@@ -35,4 +49,67 @@ export async function queueTenantLockNotice(
       retryAt: notice.retryAt?.toISOString() ?? null,
     },
   });
+  await tx`
+    /* exomem:tenant-lock-home-notice */
+    INSERT INTO exomem_tenant_lock_home_notices (tenant_id, change, dedupe_key, retry_at)
+    VALUES (
+      ${account.tenantId}::uuid, ${notice.change}, ${dedupeKey}, ${notice.retryAt ?? null}
+    )
+    ON CONFLICT (dedupe_key) DO NOTHING
+  `;
+}
+
+function isoTime(value: unknown): string | null {
+  if (value instanceof Date) return value.toISOString();
+  if (typeof value !== "string") return null;
+  const time = Date.parse(value);
+  return Number.isFinite(time) ? new Date(time).toISOString() : null;
+}
+
+/** The owner's unseen Home notices, newest first. */
+export async function listTenantLockHomeNotices(tenantId: string): Promise<TenantLockHomeNotice[]> {
+  const { rows } = await executeExomemSql`
+    /* exomem:tenant-lock-home-notices-list */
+    SELECT notice_id, change, occurred_at, retry_at
+    FROM exomem_tenant_lock_home_notices
+    WHERE tenant_id = ${tenantId}::uuid AND seen_at IS NULL
+    ORDER BY occurred_at DESC, notice_id
+    LIMIT ${TENANT_LOCK_HOME_NOTICE_LIMIT}
+  `;
+  const notices: TenantLockHomeNotice[] = [];
+  for (const row of rows) {
+    const occurredAt = isoTime(row.occurred_at);
+    if (
+      typeof row.notice_id !== "string" ||
+      !isTenantLockNoticeChange(row.change) ||
+      occurredAt === null
+    ) {
+      continue;
+    }
+    const retryAt = row.retry_at === null ? null : isoTime(row.retry_at);
+    notices.push({
+      noticeId: row.notice_id,
+      change: row.change,
+      occurredAt,
+      retryAt,
+    });
+  }
+  return notices;
+}
+
+/** Marks one of the owner session's own unseen notices seen. Another tenant's id is absent here. */
+export async function dismissTenantLockHomeNotice(
+  session: { tenantId: string },
+  noticeId: string
+): Promise<void> {
+  const { rows } = await executeExomemSql`
+    /* exomem:tenant-lock-home-notice-dismiss */
+    UPDATE exomem_tenant_lock_home_notices
+    SET seen_at = now()
+    WHERE notice_id = ${noticeId}::uuid
+      AND tenant_id = ${session.tenantId}::uuid
+      AND seen_at IS NULL
+    RETURNING notice_id
+  `;
+  if (rows.length !== 1) throw exomemErrors.notFound();
 }

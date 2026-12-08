@@ -2,8 +2,15 @@ import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { after, before, beforeEach, describe, it } from "node:test";
 import type { CeremonyArguments } from "../ceremony-proof";
+import { withExomemTransaction } from "../db";
 import { signFirstTenantLockedStatement } from "../tenant-lock";
 import { passkeyEnrolmentCandidates, passkeyUnlockOptions } from "../tenant-lock-unlock";
+import {
+  dismissTenantLockHomeNotice,
+  listTenantLockHomeNotices,
+  queueTenantLockNotice,
+  TENANT_LOCK_HOME_NOTICE_LIMIT,
+} from "../tenant-lock-notices";
 import { enrolLockWrap, removeLockWrap } from "../tenant-lock-wraps";
 import {
   createLockTestContext,
@@ -644,6 +651,15 @@ describe("tenant lock wraps against real PostgreSQL", { skip: !DATABASE_URL }, (
       [`tenant_lock_notice:lock_enabled:${LOCK_TEST_IDS.cell}`]
     );
     assert.equal(notices.rows[0]!.n, 1);
+    const homeNotices = await ctx.pool.query(
+      `SELECT change, retry_at, seen_at FROM exomem_tenant_lock_home_notices
+       WHERE tenant_id = $1 AND dedupe_key = $2`,
+      [LOCK_TEST_IDS.tenant, `tenant_lock_notice:lock_enabled:${LOCK_TEST_IDS.cell}`]
+    );
+    assert.equal(homeNotices.rows.length, 1);
+    assert.equal(homeNotices.rows[0]!.change, "lock_enabled");
+    assert.equal(homeNotices.rows[0]!.retry_at, null);
+    assert.equal(homeNotices.rows[0]!.seen_at, null);
     assert.equal(
       (
         await ctx.pool.query(
@@ -652,6 +668,132 @@ describe("tenant lock wraps against real PostgreSQL", { skip: !DATABASE_URL }, (
         )
       ).rows[0]!.queued,
       true
+    );
+  });
+
+  it("rolls a Home notice back with the transaction whose custody change failed", async () => {
+    await assert.rejects(
+      withExomemTransaction(async (tx) => {
+        await queueTenantLockNotice(
+          tx,
+          {
+            tenantId: LOCK_TEST_IDS.tenant,
+            email: "lock-tests@example.com",
+            timeZone: null,
+            emailScheme: null,
+          },
+          { change: "wrap_added", dedupeKey: "rollback-test" }
+        );
+        throw new Error("force the custody change to roll back");
+      }),
+      /force the custody change/
+    );
+    assert.equal(
+      (
+        await ctx.pool.query(
+          "SELECT count(*)::int AS n FROM exomem_tenant_lock_home_notices WHERE tenant_id = $1",
+          [LOCK_TEST_IDS.tenant]
+        )
+      ).rows[0]!.n,
+      0
+    );
+    assert.equal(
+      (
+        await ctx.pool.query(
+          "SELECT count(*)::int AS n FROM exomem_email_outbox WHERE kind = 'tenant_lock_notice' AND tenant_id = $1",
+          [LOCK_TEST_IDS.tenant]
+        )
+      ).rows[0]!.n,
+      0
+    );
+  });
+
+  it("dismisses a notice only for its owning tenant and leaves it out once seen", async () => {
+    const inserted = await ctx.pool.query(
+      `INSERT INTO exomem_tenant_lock_home_notices (tenant_id, change, dedupe_key)
+       VALUES ($1, 'wrap_added', 'tenant_lock_notice:dismiss-test') RETURNING notice_id`,
+      [LOCK_TEST_IDS.tenant]
+    );
+    const noticeId = inserted.rows[0]!.notice_id as string;
+    const otherUser = randomUUID();
+    const otherTenant = randomUUID();
+    await ctx.pool.query("INSERT INTO exomem_users (id, email) VALUES ($1, $2)", [
+      otherUser,
+      "other-lock-tests@example.com",
+    ]);
+    await ctx.pool.query(
+      "INSERT INTO exomem_tenants (id, owner_user_id, status, desired_state) VALUES ($1, $2, 'active', 'running')",
+      [otherTenant, otherUser]
+    );
+
+    await assert.rejects(dismissTenantLockHomeNotice({ tenantId: otherTenant }, noticeId), {
+      code: "NOT_FOUND",
+    });
+    assert.equal(
+      (
+        await ctx.pool.query(
+          "SELECT seen_at FROM exomem_tenant_lock_home_notices WHERE notice_id = $1",
+          [noticeId]
+        )
+      ).rows[0]!.seen_at,
+      null
+    );
+    assert.equal((await listTenantLockHomeNotices(LOCK_TEST_IDS.tenant)).length, 1);
+
+    await dismissTenantLockHomeNotice({ tenantId: LOCK_TEST_IDS.tenant }, noticeId);
+    assert.notEqual(
+      (
+        await ctx.pool.query(
+          "SELECT seen_at FROM exomem_tenant_lock_home_notices WHERE notice_id = $1",
+          [noticeId]
+        )
+      ).rows[0]!.seen_at,
+      null
+    );
+    assert.deepEqual(await listTenantLockHomeNotices(LOCK_TEST_IDS.tenant), []);
+  });
+
+  it("lists notices newest first, filtered to the vocabulary and capped", async () => {
+    for (let index = 0; index < TENANT_LOCK_HOME_NOTICE_LIMIT + 1; index += 1) {
+      await ctx.pool.query(
+        `INSERT INTO exomem_tenant_lock_home_notices (tenant_id, change, dedupe_key, retry_at, occurred_at)
+         VALUES ($1, $2, $3, $4, $5)`,
+        [
+          LOCK_TEST_IDS.tenant,
+          index % 2 === 0 ? "wrap_added" : "wrap_removed",
+          `tenant_lock_notice:ordered-${index}`,
+          index === TENANT_LOCK_HOME_NOTICE_LIMIT ? new Date("2026-01-03T00:00:00Z") : null,
+          new Date(Date.UTC(2026, 0, 1, 0, index)),
+        ]
+      );
+    }
+
+    const notices = await listTenantLockHomeNotices(LOCK_TEST_IDS.tenant);
+    assert.equal(notices.length, TENANT_LOCK_HOME_NOTICE_LIMIT);
+    assert.deepEqual(
+      notices.map((notice) => notice.occurredAt),
+      [...notices.map((notice) => notice.occurredAt)].sort().reverse()
+    );
+    assert.equal(notices[0]!.occurredAt, new Date(Date.UTC(2026, 0, 1, 0, 5)).toISOString());
+    assert.equal(notices[0]!.retryAt, new Date("2026-01-03T00:00:00Z").toISOString());
+    assert.equal(
+      notices.every((notice) => notice.change.startsWith("wrap_")),
+      true
+    );
+
+    await ctx.pool.query(
+      `INSERT INTO exomem_tenant_lock_home_notices (tenant_id, change, dedupe_key, occurred_at)
+       VALUES ($1, 'not_a_notice_change', 'tenant_lock_notice:unknown', '2026-01-02T00:00:00Z')`,
+      [LOCK_TEST_IDS.tenant]
+    );
+    const filtered = await listTenantLockHomeNotices(LOCK_TEST_IDS.tenant);
+    assert.equal(
+      filtered.some((notice) => notice.change === "wrap_added"),
+      true
+    );
+    assert.equal(
+      filtered.some((notice) => !notice.change.startsWith("wrap_")),
+      false
     );
   });
 });

@@ -267,6 +267,24 @@ describe("Exomem hosted migration contract", () => {
     assert.match(sql, /'tenant_lock_notice'/i);
   });
 
+  it("adds tenant-lock Home notices without fixing their vocabulary in SQL", () => {
+    const sql = readFileSync(
+      resolve(process.cwd(), "migrations/0119_exomem_tenant_lock_home_notices.sql"),
+      "utf8"
+    );
+    assert.match(sql, /CREATE TABLE exomem_tenant_lock_home_notices/i);
+    assert.match(sql, /tenant_id uuid NOT NULL REFERENCES exomem_tenants\(id\) ON DELETE CASCADE/i);
+    assert.match(sql, /change text NOT NULL/i);
+    assert.match(sql, /dedupe_key text NOT NULL UNIQUE/i);
+    assert.match(sql, /retry_at timestamptz/i);
+    assert.match(sql, /seen_at timestamptz/i);
+    assert.match(
+      sql,
+      /CREATE INDEX exomem_tenant_lock_home_notices_unseen_idx[\s\S]*\(tenant_id, occurred_at DESC\)[\s\S]*WHERE seen_at IS NULL/i
+    );
+    assert.doesNotMatch(sql, /change text NOT NULL CHECK/i);
+  });
+
   it("requires an explicit marker before admitting legacy unmetered capacity", () => {
     const sql = readFileSync(legacyCapacityPath, "utf8");
     assert.match(sql, /ADD COLUMN legacy_unmetered boolean NOT NULL DEFAULT false/i);
