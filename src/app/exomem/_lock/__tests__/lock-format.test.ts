@@ -24,13 +24,33 @@ const OTHER_CELL = "abcdefghijklmn24";
 function nodeInfo(label: string, cellId: string, version: number): Buffer {
   const versionBytes = Buffer.alloc(4);
   versionBytes.writeUInt32BE(version);
-  return Buffer.concat([Buffer.from(label), Buffer.of(0), Buffer.from(cellId, "ascii"), versionBytes]);
+  return Buffer.concat([
+    Buffer.from(label),
+    Buffer.of(0),
+    Buffer.from(cellId, "ascii"),
+    versionBytes,
+  ]);
 }
 
 describe("tenant-lock version 1 wrap envelope", () => {
   it("seals 01 || nonce || ciphertext || tag under the table's HKDF info and additional data", async () => {
-    const wrap = await sealWrap({ purpose: "prf_passkey", ikm: prf, root, cellId: CELL, version: 1, nonce });
-    const key = Buffer.from(hkdfSync("sha256", prf, Buffer.alloc(32), nodeInfo("evermatter/lock/v1/wrap/prf", CELL, 1), 32));
+    const wrap = await sealWrap({
+      purpose: "prf_passkey",
+      ikm: prf,
+      root,
+      cellId: CELL,
+      version: 1,
+      nonce,
+    });
+    const key = Buffer.from(
+      hkdfSync(
+        "sha256",
+        prf,
+        Buffer.alloc(32),
+        nodeInfo("evermatter/lock/v1/wrap/prf", CELL, 1),
+        32
+      )
+    );
     const aad = Buffer.concat([
       Buffer.from("evermatter/lock/v1/wrap-aad"),
       Buffer.of(0, 1),
@@ -52,22 +72,72 @@ describe("tenant-lock version 1 wrap envelope", () => {
 
   it("refuses a wrap made for another cell, purpose or version, and a malformed envelope", async () => {
     const wrap = await sealWrap({ purpose: "password", ikm: prf, root, cellId: CELL, version: 1 });
-    assert.deepEqual(await openWrap({ purpose: "password", ikm: prf, wrap, cellId: CELL, version: 1 }), root);
-    assert.equal(await openWrap({ purpose: "password", ikm: prf, wrap, cellId: OTHER_CELL, version: 1 }), null);
-    assert.equal(await openWrap({ purpose: "prf_passkey" as WrapPurpose, ikm: prf, wrap, cellId: CELL, version: 1 }), null);
-    assert.equal(await openWrap({ purpose: "password", ikm: prf, wrap, cellId: CELL, version: 2 }), null);
+    assert.deepEqual(
+      await openWrap({ purpose: "password", ikm: prf, wrap, cellId: CELL, version: 1 }),
+      root
+    );
+    assert.equal(
+      await openWrap({ purpose: "password", ikm: prf, wrap, cellId: OTHER_CELL, version: 1 }),
+      null
+    );
+    assert.equal(
+      await openWrap({
+        purpose: "prf_passkey" as WrapPurpose,
+        ikm: prf,
+        wrap,
+        cellId: CELL,
+        version: 1,
+      }),
+      null
+    );
+    assert.equal(
+      await openWrap({ purpose: "password", ikm: prf, wrap, cellId: CELL, version: 2 }),
+      null
+    );
     const otherFormat = Uint8Array.from(wrap);
     otherFormat[0] = 2;
-    assert.equal(await openWrap({ purpose: "password", ikm: prf, wrap: otherFormat, cellId: CELL, version: 1 }), null);
-    assert.equal(await openWrap({ purpose: "password", ikm: prf, wrap: wrap.subarray(0, 60), cellId: CELL, version: 1 }), null);
+    assert.equal(
+      await openWrap({
+        purpose: "password",
+        ikm: prf,
+        wrap: otherFormat,
+        cellId: CELL,
+        version: 1,
+      }),
+      null
+    );
+    assert.equal(
+      await openWrap({
+        purpose: "password",
+        ikm: prf,
+        wrap: wrap.subarray(0, 60),
+        cellId: CELL,
+        version: 1,
+      }),
+      null
+    );
   });
 
   it("derives the key-check value as the first 16 bytes of the root's kcv output and stops on a mismatch", async () => {
-    const expected = Buffer.from(hkdfSync("sha256", root, Buffer.alloc(32), nodeInfo("evermatter/lock/v1/kcv", CELL, 1), 32)).subarray(0, 16);
+    const expected = Buffer.from(
+      hkdfSync("sha256", root, Buffer.alloc(32), nodeInfo("evermatter/lock/v1/kcv", CELL, 1), 32)
+    ).subarray(0, 16);
     assert.equal(hex(keyCheckValue(root, CELL, 1)), hex(expected));
     const code = Uint8Array.from({ length: 16 }, (_, index) => index * 7);
-    const wrap = await sealWrap({ purpose: "recovery_code", ikm: code, root, cellId: CELL, version: 1 });
-    const checked = { purpose: "recovery_code" as const, ikm: code, wrap, cellId: CELL, version: 1 };
+    const wrap = await sealWrap({
+      purpose: "recovery_code",
+      ikm: code,
+      root,
+      cellId: CELL,
+      version: 1,
+    });
+    const checked = {
+      purpose: "recovery_code" as const,
+      ikm: code,
+      wrap,
+      cellId: CELL,
+      version: 1,
+    };
     assert.deepEqual(await openCheckedWrap({ ...checked, keyCheckValue: expected }), root);
     const wrong = Uint8Array.from(expected);
     wrong[0]! ^= 1;
@@ -79,9 +149,9 @@ describe("tenant-lock version 1 wrap envelope", () => {
     assert.throws(() => keyCheckValue(root, "abcdefghijklmn2", 1));
   });
 
-
   it("derives the escrow recipient from the root-derived X25519 age identity", async () => {
     const recipient = await escrowRecipient(root, CELL, 1);
+    assert.equal(recipient, "age1zyz95kwfarky3lm8ut9hw5majvg45n2ywcclcsr0gvy9geg0suqsacu2e5");
     assert.equal(cloudX25519Recipient.safeParse(recipient).success, true);
     assert.match(recipient, /^age1[02-9ac-hj-np-z]{58}$/);
     assert.equal(await escrowRecipient(root, CELL, 1), recipient);
