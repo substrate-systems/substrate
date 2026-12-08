@@ -196,8 +196,47 @@ describe("Cloud exact-original download at the gateway", () => {
     assert.equal(response.headers.get("content-disposition"), 'attachment; filename="report.pdf"');
     assert.equal(response.headers.get("x-exomem-sha256"), "ab".repeat(32));
     assert.equal(response.headers.get("x-exomem-size"), "10");
+    // Old-release clients read only `x-exomem-*`, so each media header goes out under both spellings.
+    assert.equal(response.headers.get("x-evermatter-sha256"), "ab".repeat(32));
+    assert.equal(response.headers.get("x-evermatter-size"), "10");
     assert.equal(response.headers.get("cache-control"), "no-store");
     assert.equal(response.headers.get("set-cookie"), null);
+  });
+
+  it("relays a media header sent under either spelling under both", async () => {
+    for (const [name, value] of [
+      ["x-exomem-sha256", "ab".repeat(32)],
+      ["x-evermatter-sha256", "cd".repeat(32)],
+    ]) {
+      const response = await handleCloudDownloadRequest(
+        downloadRequest(),
+        deps({
+          fetchCell: async () => new Response("bytes", { status: 200, headers: { [name]: value } }),
+        })
+      );
+      assert.equal(response.status, 200, `${name} in`);
+      assert.equal(await response.text(), "bytes");
+      assert.equal(response.headers.get("x-exomem-sha256"), value, `${name} in`);
+      assert.equal(response.headers.get("x-evermatter-sha256"), value, `${name} in`);
+    }
+  });
+
+  it("refuses a cell answer whose two spellings of one header disagree", async () => {
+    const response = await handleCloudDownloadRequest(
+      downloadRequest(),
+      deps({
+        fetchCell: async () =>
+          new Response("bytes", {
+            status: 200,
+            headers: {
+              "x-exomem-sha256": "ab".repeat(32),
+              "x-evermatter-sha256": "cd".repeat(32),
+            },
+          }),
+      })
+    );
+    assert.equal(response.status, 502);
+    assert.deepEqual(await response.json(), { error: "CELL_ANSWER_INVALID" });
   });
 
   it("does not follow a redirect from the cell", async () => {

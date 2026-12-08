@@ -1142,6 +1142,8 @@ describe("Exomem Cloud gateway handler", () => {
           "x-exomem-client-context",
           "x-exomem-app-id",
           "x-exomem-app-origin",
+          "x-evermatter-oauth-client",
+          "x-evermatter-app-id",
         ]) {
           const refused = await handleCloudMcpRequest(
             postRequest({ bearer: CLIENT_BEARER, headers: { [header]: "coding" }, body: "{}" }),
@@ -1202,6 +1204,53 @@ describe("Exomem Cloud gateway handler", () => {
           if (value === undefined) delete process.env[name];
           else process.env[name] = value;
         }
+        await cell.close();
+      }
+    });
+
+    it("stamps its internal headers under both spellings with equal values for the cell", async () => {
+      const { privateKey } = generateKeyPairSync("ed25519");
+      const cell = await startStandInCell({ kind: "ok", chunks: ["{}"] });
+      try {
+        const response = await handleCloudMcpRequest(
+          postRequest({ bearer: CLIENT_BEARER, body: "{}" }),
+          baseDeps({
+            config: {
+              ...TEST_CONFIG,
+              artifactSigningKey: privateKey,
+              uploadCells: new Set([TEST_CELL_ID]),
+            },
+            // The origin proof's schema parses the ids as UUIDs, so the OAuth
+            // fixture's plain strings would leave the proofs unsigned.
+            findAccessToken: async () => ({
+              ...VALID_ACCESS,
+              familyId: SERVICE_ACCESS.familyId,
+              grantId: SERVICE_ACCESS.grantId,
+              tenantId: SERVICE_ACCESS.tenantId,
+            }),
+            fetchCell: fetchCellAt(cell.port),
+          })
+        );
+        assert.equal(response.status, 200);
+        const received = cell.requests[0]!.headers;
+        // Old-release cells read only `x-exomem-*`: every stamped name goes
+        // with an equal x-evermatter- twin.
+        const stamped = Object.keys(received)
+          .filter((name) => name.startsWith("x-exomem-"))
+          .sort();
+        assert.deepEqual(stamped, [
+          "x-exomem-app-id",
+          "x-exomem-app-origin",
+          "x-exomem-client-context",
+          "x-exomem-cloud-origin",
+          "x-exomem-cloud-upload-route",
+          "x-exomem-oauth-client",
+        ]);
+        for (const name of stamped) {
+          const twin = `x-evermatter-${name.slice("x-exomem-".length)}`;
+          assert.equal(received[twin], received[name], `${name} and ${twin} differ`);
+        }
+      } finally {
         await cell.close();
       }
     });
@@ -2261,12 +2310,14 @@ describe("Exomem Cloud gateway service notice header", () => {
     });
     assert.equal(covered.response.status, 200);
     assert.equal(covered.received?.["x-exomem-service-notice"], NOTICE);
+    assert.equal(covered.received?.["x-evermatter-service-notice"], NOTICE);
     // The lookup is keyed by the cell the token resolved to, never by anything the caller sent.
     assert.deepEqual(asked, [TEST_CELL_ID]);
 
     const uncovered = await forward(async () => null);
     assert.equal(uncovered.response.status, 200);
     assert.equal(uncovered.received?.["x-exomem-service-notice"], undefined);
+    assert.equal(uncovered.received?.["x-evermatter-service-notice"], undefined);
   });
 
   it("still serves the request when the notice lookup fails", async () => {
@@ -2333,14 +2384,12 @@ describe("Exomem Cloud gateway service notice header", () => {
     process.env.EXOMEM_GATEWAY_TRUSTED_INGRESS_SOURCE_HEADER = "x-exomem-service-notice";
     try {
       const forged = { "x-exomem-service-notice": "forged" };
-      assert.equal(
-        (await forward(async () => NOTICE, forged)).received?.["x-exomem-service-notice"],
-        NOTICE
-      );
-      assert.equal(
-        (await forward(async () => null, forged)).received?.["x-exomem-service-notice"],
-        undefined
-      );
+      const replaced = (await forward(async () => NOTICE, forged)).received;
+      assert.equal(replaced?.["x-exomem-service-notice"], NOTICE);
+      assert.equal(replaced?.["x-evermatter-service-notice"], NOTICE);
+      const removed = (await forward(async () => null, forged)).received;
+      assert.equal(removed?.["x-exomem-service-notice"], undefined);
+      assert.equal(removed?.["x-evermatter-service-notice"], undefined);
     } finally {
       if (saved === undefined) delete process.env.EXOMEM_GATEWAY_TRUSTED_INGRESS_SOURCE_HEADER;
       else process.env.EXOMEM_GATEWAY_TRUSTED_INGRESS_SOURCE_HEADER = saved;
