@@ -45,15 +45,12 @@ type Phase =
 export function SignInCode({
   formNonce,
   sentAt,
-  returnTo = null,
   onSpent,
   onSecondStep,
 }: {
   formNonce?: string;
   /** When this window's request was sent (ms), or null when the page does not know it. */
   sentAt: number | null;
-  /** A download path the page admitted; a follow admits it again before it wins. */
-  returnTo?: string | null;
   /** Tells the step that the person needs a new email to go on. */
   onSpent?: (why: SpentCode | null) => void;
   /** The code was right and the account holds a passkey or an authenticator app: its second step opened. */
@@ -142,7 +139,7 @@ export function SignInCode({
       onSecondStep();
       return;
     }
-    if (followSignIn(destination ?? "", returnTo)) return;
+    if (followSignIn(destination ?? "")) return;
     setCode("");
     if (unavailable !== null) {
       setPhase({ kind: "refused", message: unavailable });

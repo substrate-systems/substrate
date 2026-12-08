@@ -39,6 +39,7 @@ import {
   applySignInDeviceCookie,
   signInDeviceCookieFromRequest,
 } from "@/lib/exomem-hosted/sign-in-device";
+import { pendingSignInReturn } from "@/lib/exomem-hosted/sign-in-return-cookie";
 import { normalizeTimeZone } from "@/lib/exomem-hosted/time-zone";
 
 export const runtime = "nodejs";
@@ -107,10 +108,12 @@ async function answer(request: NextRequest, requestId: string): Promise<NextResp
     });
     if (!outcome.ok) return refuse(outcome.stage);
     // An account with a factor goes on to its second step; one pending enrolment to Home's recovery view.
-    if (outcome.kind === "second_step") return secondStepOpened(request, requestId, outcome.pendingSecret);
-    if (outcome.kind === "recovery") return recoveryOpened(request, requestId, outcome.tenantId, outcome.recovery);
+    if (outcome.kind === "second_step")
+      return secondStepOpened(request, requestId, outcome.pendingSecret);
+    if (outcome.kind === "recovery")
+      return recoveryOpened(request, requestId, outcome.tenantId, outcome.recovery);
 
-    let destination: string;
+    let destination: string | null;
     let session: AdmittedInvite["session"];
     let tenantId: string;
     let connected = false;
@@ -151,10 +154,13 @@ async function answer(request: NextRequest, requestId: string): Promise<NextResp
       invitationRedeemed = !admitted.viaOAuth;
     }
 
+    const signInReturn = pendingSignInReturn(request);
+    destination = signInReturn.destination(destination);
     const response = NextResponse.json(
       { success: true, status: "accepted", destination, requestId },
       { status: 200, headers: NO_STORE }
     );
+    signInReturn.clear(response);
     await applySessionCookies(response, session, request);
     // The challenge belongs to a link that is now used. A refusal keeps it, so the person can try again.
     clearMagicLinkChallengeCookie(response, request);

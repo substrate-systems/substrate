@@ -15,7 +15,12 @@ import {
 import type { SecondStepCompleted, AdmitWithFactorCheck } from "./second-step";
 import { openInvitationSecondStep } from "./second-step";
 import { generateExternalToken, tokenDigest } from "./security";
-import { applySessionCookies, clearMagicLinkChallengeCookie, clearSessionCookies, type SessionMaterial } from "./sessions";
+import {
+  applySessionCookies,
+  clearMagicLinkChallengeCookie,
+  clearSessionCookies,
+  type SessionMaterial,
+} from "./sessions";
 import { applySignInDeviceCookie } from "./sign-in-device";
 import {
   applyPendingCookie,
@@ -24,6 +29,7 @@ import {
   clearRecoveryCookies,
 } from "./sign-in-factor-cookies";
 import { NO_STORE } from "./sign-in-factor-routes";
+import { pendingSignInReturn } from "./sign-in-return-cookie";
 
 // The consent page of no live request: it shows the expired request and asks the person to start again from their app.
 export const EXPIRED_REQUEST_PATH = "/exomem/authorize";
@@ -33,14 +39,25 @@ const RECOVERY_VIEW_PATH = "/exomem/home";
  * Where a window goes after signing in. An app's sign-in page names its own request with its form
  * nonce; a request that is gone, replaced or expired sends the person to the expired-request page.
  */
-export async function destinationFor(request: Request, formNonce: string | null | undefined): Promise<string> {
-  if (formNonce === undefined || formNonce === null) return "/exomem/home";
+export async function destinationFor(
+  request: Request,
+  formNonce: string | null | undefined
+): Promise<string | null> {
+  // A missing or empty nonce is no flow of its own: null, for the caller to decide over.
+  if (!formNonce) return null;
   return (await oauthConsentPathForNonce(request, formNonce)) ?? EXPIRED_REQUEST_PATH;
 }
 
 /** The answer that opens the second step: the page shows it; the cookie holds the step's secret. */
-export function secondStepOpened(request: Request, requestId: string, pendingSecret: string): NextResponse {
-  const response = NextResponse.json({ success: true, status: "second_step", requestId }, { status: 200, headers: NO_STORE });
+export function secondStepOpened(
+  request: Request,
+  requestId: string,
+  pendingSecret: string
+): NextResponse {
+  const response = NextResponse.json(
+    { success: true, status: "second_step", requestId },
+    { status: 200, headers: NO_STORE }
+  );
   applyPendingCookie(response, pendingSecret);
   clearMagicLinkChallengeCookie(response, request);
   return response;
@@ -79,9 +96,12 @@ export function recoveryOpened(
 }
 
 /** The invitation admission a second step completes, through the window's live app request. */
-export function browserAdmission(request: Request): AdmitWithFactorCheck<AdmittedInvite & { expired: boolean }> {
+export function browserAdmission(
+  request: Request
+): AdmitWithFactorCheck<AdmittedInvite & { expired: boolean }> {
   return async ({ inviteDigest, formNonce, ownerFactorCheck }) => {
-    const live = formNonce === null ? null : await liveOAuthContinuationForNonce(request, formNonce);
+    const live =
+      formNonce === null ? null : await liveOAuthContinuationForNonce(request, formNonce);
     const admitted = await admitInviteForBrowser({
       inviteDigest,
       oauth: live,
@@ -99,22 +119,39 @@ export async function secondStepCompleted(
   completed: SecondStepCompleted<AdmittedInvite & { expired: boolean }>
 ): Promise<NextResponse> {
   const invitation = completed.kind === "invitation" ? completed.admitted : null;
-  const destination = invitation
-    ? invitation.expired
-      ? EXPIRED_REQUEST_PATH
-      : invitation.destination
-    : await destinationFor(request, completed.formNonce);
+  const signInReturn = pendingSignInReturn(request);
+  // An invitation's destination is its flow's own, even when the flow answers Home;
+  // a plain second step carries no flow, so a pending return may apply.
+  const destination = signInReturn.destination(
+    invitation
+      ? invitation.expired
+        ? EXPIRED_REQUEST_PATH
+        : invitation.destination
+      : await destinationFor(request, completed.formNonce)
+  );
   const response = NextResponse.json(
     { success: true, status: "accepted", destination, requestId },
     { status: 200, headers: NO_STORE }
   );
-  await applySessionCookies(response, invitation ? invitation.session : (completed as Extract<typeof completed, { kind: "session" }>).session, request);
+  signInReturn.clear(response);
+  await applySessionCookies(
+    response,
+    invitation
+      ? invitation.session
+      : (completed as Extract<typeof completed, { kind: "session" }>).session,
+    request
+  );
   clearPendingCookie(response);
   clearRecoveryCookies(response);
   applySignInDeviceCookie(response, completed.tenantId);
   if (invitation?.connected) clearOAuthContinuationCookie(response);
   if (invitation && !invitation.viaOAuth) {
-    emitAccessEvent({ event: "access.invite.redeemed", outcome: "succeeded", requestId, tenantId: completed.tenantId });
+    emitAccessEvent({
+      event: "access.invite.redeemed",
+      outcome: "succeeded",
+      requestId,
+      tenantId: completed.tenantId,
+    });
   }
   return response;
 }

@@ -9,11 +9,7 @@
 
 import { CLOUD_DOWNLOAD_PATH } from "../../exomem-gateway/cloud-origin";
 import { controlPlaneKeyFromEnv } from "./security";
-import {
-  cloudDownloadPath,
-  cloudDownloadReturnPath,
-  SIGN_IN_RETURN_PARAM,
-} from "../exomem/cloud-download-return";
+import { cloudDownloadPath, cloudDownloadReturnPath } from "../exomem/cloud-download-return";
 import { loadExomemCloudResource, type EnvironmentSource } from "./cloud-config";
 import { downloadTicketLifetimeSeconds, signDownloadTicket } from "./cloud-download-ticket";
 import { openHomeLoginForTicket, servingCell } from "./cloud-home-mcp";
@@ -23,6 +19,11 @@ import { safeErrorResponse } from "./next-error-response";
 import { exomemPageUrl, signInAppOrigin, signInHostMoveTarget } from "./public-origin";
 import { EXOMEM_RATE_LIMITS, takeExomemRateLimit } from "./rate-limit";
 import { resolveExomemSession, type ExomemSessionContext } from "./sessions";
+import {
+  clearSignInReturnCookieHeader,
+  requestHasSignInReturn,
+  signInReturnCookieHeader,
+} from "./sign-in-return-cookie";
 
 export type CloudMediaDownloadDependencies = { env?: EnvironmentSource };
 
@@ -116,17 +117,19 @@ export async function handleCloudMediaDownloadRequest(
         throw error;
       }
       const signIn = exomemPageUrl(signInOrigin, "/exomem/sign-in", env);
-      // The download link survives the detour: carry the request's own path, admitted
-      // and rebuilt so only `path` survives — never a ticket or another parameter.
+      // The download link survives the detour server-side, in the sign-in return
+      // cookies — never in the sign-in address, which the page document would carry
+      // (sign-in-return-cookie.ts). The request's own path is admitted and rebuilt, so
+      // only `path` survives — never a ticket or another parameter — and the redirect
+      // itself names a bare sign-in.
       const downloadReturn = cloudDownloadReturnPath(`${url.pathname}${url.search}`);
-      if (downloadReturn !== null) signIn.searchParams.set(SIGN_IN_RETURN_PARAM, downloadReturn);
-      return new Response(null, {
-        status: 302,
-        headers: {
-          ...PRIVATE_NO_STORE_HEADERS,
-          location: signIn.toString(),
-        },
-      });
+      const headers = new Headers(PRIVATE_NO_STORE_HEADERS);
+      headers.set("location", signIn.toString());
+      // Nothing stored — no usable path, or one whose cookie would not fit — still expires
+      // an older return: a return that cannot be honoured must never outlive this detour.
+      const stored = downloadReturn !== null ? signInReturnCookieHeader(downloadReturn) : null;
+      headers.append("set-cookie", stored ?? clearSignInReturnCookieHeader());
+      return new Response(null, { status: 302, headers });
     }
     // A reviewer's session is a provider's short window onto a sample account: no stored files leave through it.
     if (session.reviewerCredentialId) throw exomemErrors.entitlementDenied();
@@ -163,15 +166,17 @@ export async function handleCloudMediaDownloadRequest(
     );
     const location = new URL(CLOUD_DOWNLOAD_PATH, mcpUrl);
     location.search = new URLSearchParams({ path, ticket }).toString();
-    return new Response(null, {
-      status: 302,
-      headers: {
-        ...PRIVATE_NO_STORE_HEADERS,
-        // The gateway address carries the ticket; no page it opens may learn it.
-        "referrer-policy": "no-referrer",
-        location: location.toString(),
-      },
-    });
+    const headers = new Headers(PRIVATE_NO_STORE_HEADERS);
+    // The gateway address carries the ticket; no page it opens may learn it.
+    headers.set("referrer-policy", "no-referrer");
+    headers.set("location", location.toString());
+    // A return the browser still carries is spent once the download serves: the
+    // existing-session redirect cannot expire it (a page render carries no Set-Cookie),
+    // so the route the return leads back to does.
+    if (requestHasSignInReturn(request)) {
+      headers.append("set-cookie", clearSignInReturnCookieHeader());
+    }
+    return new Response(null, { status: 302, headers });
   } catch (error) {
     return respondError(error);
   }

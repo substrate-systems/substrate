@@ -20,6 +20,7 @@ import {
 import { tokenDigest } from "@/lib/exomem-hosted/security";
 import { applySessionCookies, validatePublicAccessRequest } from "@/lib/exomem-hosted/sessions";
 import { applySignInDeviceCookie } from "@/lib/exomem-hosted/sign-in-device";
+import { pendingSignInReturn } from "@/lib/exomem-hosted/sign-in-return-cookie";
 import { openInvitationStep } from "@/lib/exomem-hosted/second-step-routes";
 import { SecondStepRequired } from "@/lib/exomem-hosted/sign-in-factor-state";
 import { normalizeTimeZone } from "@/lib/exomem-hosted/time-zone";
@@ -100,16 +101,18 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       return await openInvitationStep(request, requestId, { tenantId: error.tenantId, inviteDigest, formNonce: formNonce ?? null });
     }
     if (!admitted) throw exomemErrors.accessTokenInvalid();
+    const signInReturn = pendingSignInReturn(request);
     const response = NextResponse.json(
       {
         success: true,
         status: "accepted",
-        destination: admitted.destination,
+        destination: signInReturn.destination(admitted.destination),
         requestId,
       },
       // The answer sets the session: no cache keeps it, and no referrer keeps the app's request out of a link.
       { status: 200, headers: { "cache-control": "no-store", "referrer-policy": "no-referrer" } }
     );
+    signInReturn.clear(response);
     await applySessionCookies(response, admitted.session, request);
     applySignInDeviceCookie(response, admitted.tenantId);
     if (admitted.connected) clearOAuthContinuationCookie(response);

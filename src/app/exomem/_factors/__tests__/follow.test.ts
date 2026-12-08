@@ -6,9 +6,9 @@ import {
 } from "@/lib/exomem-hosted/hosted-browser";
 import { followSignIn, signInFollowTarget } from "../follow";
 
-// The follow after a sign-in: the server's destination keeps its own check, and only a
-// followable one lets the download return the page carried replace it. A failed sign-in
-// has no followable destination, so a return can never turn a refusal into a navigation.
+// The follow after a sign-in: the server computes the destination — the default, a
+// flow's own, or the download a signed-out person came from — and the page admits
+// exactly those shapes again, so a crafted answer can never send the browser anywhere.
 const DOWNLOAD = "/api/evermatter/cloud/download?path=Notes%2Fa.md";
 
 function fakeStorage() {
@@ -40,33 +40,34 @@ function fakeWindow() {
 }
 
 describe("signInFollowTarget", () => {
-  it("prefers an admitted download return to a followable destination", () => {
-    assert.equal(signInFollowTarget("/exomem/home", DOWNLOAD), DOWNLOAD);
+  it("follows the download the server returns for a carried return", () => {
+    assert.equal(signInFollowTarget(DOWNLOAD), DOWNLOAD);
   });
 
-  it("falls back to the destination when the return is not admitted", () => {
-    assert.equal(signInFollowTarget("/exomem/home", "/exomem/setup"), "/exomem/home");
-  });
-
-  it("replaces only a followable destination: a failed sign-in's is not", () => {
-    assert.equal(signInFollowTarget("", DOWNLOAD), null);
-    assert.equal(signInFollowTarget("/api/evermatter/access/session", DOWNLOAD), null);
-    assert.equal(signInFollowTarget("javascript:alert(1)", DOWNLOAD), null);
-  });
-
-  it("keeps the server's own rules for its destination", () => {
-    assert.equal(signInFollowTarget("/exomem/home", null), "/exomem/home");
+  it("follows the server's own destinations, and only their shapes", () => {
+    assert.equal(signInFollowTarget("/exomem/home"), "/exomem/home");
     // An absolute https destination stays followable, as the app's own redirects are.
     assert.equal(
-      signInFollowTarget("https://app.example/callback", null),
+      signInFollowTarget("https://app.example/callback"),
       "https://app.example/callback"
     );
-    assert.equal(signInFollowTarget("", null), null);
+  });
+
+  it("refuses every other shape, and rebuilds a noisy download without its ticket", () => {
+    assert.equal(signInFollowTarget(""), null);
+    assert.equal(signInFollowTarget("/api/evermatter/access/session"), null);
+    assert.equal(signInFollowTarget("javascript:alert(1)"), null);
+    assert.equal(signInFollowTarget("//evil.example/api/evermatter/cloud/download?path=a"), null);
+    // A download shape with noise is rebuilt, never followed as-is: the ticket cannot survive.
+    assert.equal(
+      signInFollowTarget("/api/evermatter/cloud/download?path=a&ticket=bearer"),
+      "/api/evermatter/cloud/download?path=a"
+    );
   });
 });
 
 describe("followSignIn", () => {
-  it("sends the signed-in browser back to the download it came from", () => {
+  it("sends the signed-in browser where the server sent it and wakes the other tabs", () => {
     const { win, navigated, restore } = fakeWindow();
     try {
       win.sessionStorage.setItem(
@@ -74,7 +75,7 @@ describe("followSignIn", () => {
         JSON.stringify({ email: "p@x.test", sentAt: 1, retryAt: 2, formNonce: null, tries: 0 })
       );
       win.localStorage.setItem(LEGACY_SIGN_IN_EVENT_KEY, "earlier");
-      assert.equal(followSignIn("/exomem/home", DOWNLOAD), true);
+      assert.equal(followSignIn(DOWNLOAD), true);
       assert.deepEqual(navigated, [DOWNLOAD]);
       assert.ok(win.localStorage.getItem(EXOMEM_SIGN_IN_EVENT_KEY), "other tabs are woken");
       assert.equal(win.localStorage.getItem(LEGACY_SIGN_IN_EVENT_KEY), null);
@@ -85,20 +86,7 @@ describe("followSignIn", () => {
     }
   });
 
-  it("re-admits the return itself and falls back to the server's destination", () => {
-    const { navigated, restore } = fakeWindow();
-    try {
-      assert.equal(
-        followSignIn("/exomem/home", "https://evil.example/api/evermatter/cloud/download?path=a"),
-        true
-      );
-      assert.deepEqual(navigated, ["/exomem/home"]);
-    } finally {
-      restore();
-    }
-  });
-
-  it("goes nowhere on a failed sign-in, even with a return to follow", () => {
+  it("goes nowhere on a failed sign-in", () => {
     const { win, navigated, restore } = fakeWindow();
     try {
       const step = JSON.stringify({
@@ -109,7 +97,7 @@ describe("followSignIn", () => {
         tries: 0,
       });
       win.sessionStorage.setItem("evermatter-code-step", step);
-      assert.equal(followSignIn("", DOWNLOAD), false);
+      assert.equal(followSignIn(""), false);
       assert.deepEqual(navigated, []);
       assert.equal(win.localStorage.getItem(EXOMEM_SIGN_IN_EVENT_KEY), null);
       assert.equal(win.sessionStorage.getItem("evermatter-code-step"), step);

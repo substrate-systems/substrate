@@ -2,14 +2,11 @@
  * The one place a sign-in may send the browser back to after signing in: the Cloud
  * download route it came from (`/api/evermatter/cloud/download`, and its kept
  * `/api/exomem` spelling), carrying only the `path` parameter the route reads. The
- * download redirect writes it and the sign-in page and follow admit it again; anything
- * else — a protocol-relative or absolute address, another route, a scheme, a ticket —
- * is refused, so a `return` in a link cannot send a signed-in browser anywhere but back
- * to the file it asked for.
+ * download redirect writes it into the sign-in return cookies and every reader admits
+ * it again; anything else — a protocol-relative or absolute address, another route, a
+ * scheme, a ticket — is refused, so a return cannot send a signed-in browser anywhere
+ * but back to the file it asked for.
  */
-
-/** The query parameter on the sign-in address that carries the return path. */
-export const SIGN_IN_RETURN_PARAM = "return";
 
 // Both spellings serve the route: /api/evermatter is the current name, /api/exomem the
 // kept alias (src/app/api/*/cloud/download/route.ts).

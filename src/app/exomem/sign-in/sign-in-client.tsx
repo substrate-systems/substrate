@@ -2,7 +2,6 @@
 
 import { useEffect, useRef, useState } from "react";
 import { appPagePathHere, takeFragmentToken } from "@/lib/exomem-hosted/hosted-browser";
-import { cloudDownloadReturnPath } from "@/lib/exomem/cloud-download-return";
 import { failureCopy } from "../_journey/copy";
 import { JourneyPage } from "../_journey/JourneyPage";
 import { StartFlow } from "../_journey/start-flow";
@@ -15,14 +14,11 @@ import type { PasskeyAvailability } from "../_factors/availability";
  */
 export default function SignInClient({
   existingSessionDestination,
-  returnTo = null,
   reviewerEnabled,
   statusPageUrl,
   passkeys,
 }: {
   existingSessionDestination: "/exomem/home" | null;
-  /** A download path the page admitted; each follow admits it again before it wins. */
-  returnTo?: string | null;
   reviewerEnabled: boolean;
   statusPageUrl: string;
   passkeys: PasskeyAvailability;
@@ -41,17 +37,18 @@ export default function SignInClient({
     };
     if (!started.current) {
       started.current = true;
-      // A signed-in browser goes Home, old link or not: the link would redeem nothing either way —
-      // unless a download link brought it here, whose admitted path sends it to the file instead.
+      // A signed-in browser goes Home, old link or not: the link would redeem nothing either way.
+      // A download link it came from is the server's branch above the client (page.tsx).
       if (existingSessionDestination) {
         takeFragmentToken();
-        const download = returnTo === null ? null : cloudDownloadReturnPath(returnTo);
-        window.location.replace(download ?? appPagePathHere(existingSessionDestination));
-      } else if (!takeRetiredLink()) setMode("form");
+        window.location.replace(appPagePathHere(existingSessionDestination));
+      } else {
+        if (!takeRetiredLink()) setMode("form");
+      }
     }
     window.addEventListener("hashchange", takeRetiredLink);
     return () => window.removeEventListener("hashchange", takeRetiredLink);
-  }, [existingSessionDestination, returnTo]);
+  }, [existingSessionDestination]);
 
   if (mode === "checking") return <JourneyPage kind="hold" stepKey="checking" />;
   return (
@@ -63,7 +60,6 @@ export default function SignInClient({
       statusPageUrl={statusPageUrl}
       frame={{}}
       passkeys={passkeys}
-      returnTo={returnTo}
       notice={mode === "retired" ? { text: failureCopy.linkRetired, attention: true } : null}
     />
   );

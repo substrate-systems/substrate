@@ -6,9 +6,8 @@ import { EXOMEM_SIGN_IN_EVENT_KEY } from "@/lib/exomem-hosted/hosted-browser";
 import { codeCopy } from "../copy";
 
 // A refused code must end where a refused code always ended: the wrong-code line, the
-// code step kept, no sign-in event, no navigation — the return the page carries is for a
-// finished sign-in only. followSignIn runs for real here: a mock that always answers true
-// would hide exactly this.
+// code step kept, no sign-in event, no navigation. followSignIn runs for real here: a
+// mock that always answers true would hide exactly this.
 before(() => {
   for (const path of [
     "../journey.module.css",
@@ -28,12 +27,12 @@ before(() => {
 });
 after(() => mock.reset());
 
-it("a refused code keeps its refusal: the carried return is never followed", async () => {
+it("a refused code keeps its refusal: no sign-in event, no navigation", async () => {
   const virtualConsole = new VirtualConsole();
   const jsdomErrors: Error[] = [];
   virtualConsole.on("jsdomError", (error) => jsdomErrors.push(error));
   const dom = new JSDOM('<!doctype html><div id="mount"></div>', {
-    url: "http://localhost/exomem/sign-in?return=%2Fapi%2Fevermatter%2Fcloud%2Fdownload%3Fpath%3Da",
+    url: "http://localhost/exomem/sign-in",
     pretendToBeVisual: true,
     virtualConsole,
   });
@@ -56,12 +55,10 @@ it("a refused code keeps its refusal: the carried return is never followed", asy
     const { createRoot } = await import("react-dom/client");
     const { SignInCode } = await import("../sign-in-code-form");
     const root = createRoot(document.getElementById("mount")!);
-    const download = "/api/evermatter/cloud/download?path=Notes%2Fa.md";
     await act(async () =>
       root.render(
         createElement(SignInCode, {
           sentAt: null,
-          returnTo: download,
           onSecondStep: () => {},
         })
       )

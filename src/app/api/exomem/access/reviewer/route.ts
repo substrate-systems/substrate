@@ -84,6 +84,8 @@ async function signInOnWeb(request: Request, body: ReviewerCredentialBody): Prom
     expiresAt: session.expiresAt,
   });
   if (!created) return authenticationFailed();
+  // The reviewer sign-in neither reads nor spends a download return: the download
+  // route refuses reviewer sessions, so the return is the owner's detour, never this one's.
   const response = NextResponse.json(
     { success: true, status: "authenticated", destination: "/exomem/home" },
     { headers }

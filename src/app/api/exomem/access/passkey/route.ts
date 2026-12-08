@@ -5,8 +5,15 @@ import { signInWithPasskey } from "@/lib/exomem-hosted/passkeys";
 import { destinationFor } from "@/lib/exomem-hosted/second-step-routes";
 import { applySessionCookies, clearMagicLinkChallengeCookie } from "@/lib/exomem-hosted/sessions";
 import { applySignInDeviceCookie } from "@/lib/exomem-hosted/sign-in-device";
+import { pendingSignInReturn } from "@/lib/exomem-hosted/sign-in-return-cookie";
 import { signInFactorSettings } from "@/lib/exomem-hosted/sign-in-factor-settings";
-import { credentialField, factorRoute, json, readFactorBody, stringField } from "@/lib/exomem-hosted/sign-in-factor-routes";
+import {
+  credentialField,
+  factorRoute,
+  json,
+  readFactorBody,
+  stringField,
+} from "@/lib/exomem-hosted/sign-in-factor-routes";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -22,8 +29,19 @@ export async function POST(request: Request): Promise<NextResponse> {
     if (!settings.factorsOn) throw exomemErrors.notFound();
     const body = await readFactorBody(request, ["response", "formNonce"]);
     const formNonce = stringField(body, "formNonce", { optional: true });
-    const session = await signInWithPasskey(credentialField<AuthenticationResponseJSON>(body), settings);
-    const response = json({ status: "accepted", destination: await destinationFor(request, formNonce) }, requestId);
+    const session = await signInWithPasskey(
+      credentialField<AuthenticationResponseJSON>(body),
+      settings
+    );
+    const signInReturn = pendingSignInReturn(request);
+    const response = json(
+      {
+        status: "accepted",
+        destination: signInReturn.destination(await destinationFor(request, formNonce)),
+      },
+      requestId
+    );
+    signInReturn.clear(response);
     await applySessionCookies(response, session, request);
     clearMagicLinkChallengeCookie(response, request);
     applySignInDeviceCookie(response, session.tenantId);
