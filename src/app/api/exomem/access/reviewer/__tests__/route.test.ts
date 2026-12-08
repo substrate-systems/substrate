@@ -185,6 +185,28 @@ describe("POST /api/exomem/access/reviewer", () => {
     assert.equal(bindCalls.length, 0);
     assert.equal(webSessionCalls.length, 0);
   });
+  it("keeps its own destination when a download return is pending, and never spends it", async () => {
+    continuation = null;
+    const { POST } = await import("../route");
+    const web = request({ username: USERNAME, password: PASSWORD });
+    web.headers.set(
+      "cookie",
+      "evermatter_sign_in_return_api=" +
+        encodeURIComponent("/api/evermatter/cloud/download?path=Notes%2Fa.md")
+    );
+    const response = await POST(web);
+
+    assert.equal(response.status, 200);
+    const body = (await response.json()) as Record<string, unknown>;
+    // A reviewer's session can never serve the download, so the return is not theirs.
+    assert.equal(body.destination, "/exomem/home");
+    // The cookie survives untouched: the return still belongs to the owner's own sign-in.
+    assert.equal(
+      response.headers.getSetCookie().some((header) => header.startsWith("evermatter_sign_in_return")),
+      false
+    );
+  });
+
   it("signs a reviewer in on the web without an OAuth request, for no longer than the credential", async () => {
     continuation = null;
     const { POST } = await import("../route");

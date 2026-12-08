@@ -24,7 +24,6 @@ import {
   mintSessionMaterial,
   validatePublicAccessRequest,
 } from "@/lib/exomem-hosted/sessions";
-import { pendingSignInReturn } from "@/lib/exomem-hosted/sign-in-return-cookie";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -85,12 +84,12 @@ async function signInOnWeb(request: Request, body: ReviewerCredentialBody): Prom
     expiresAt: session.expiresAt,
   });
   if (!created) return authenticationFailed();
-  const signInReturn = pendingSignInReturn(request);
+  // The reviewer sign-in neither reads nor spends a download return: the download
+  // route refuses reviewer sessions, so the return is the owner's detour, never this one's.
   const response = NextResponse.json(
-    { success: true, status: "authenticated", destination: signInReturn.destination("/exomem/home") },
+    { success: true, status: "authenticated", destination: "/exomem/home" },
     { headers }
   );
-  signInReturn.clear(response);
   await applySessionCookies(
     response,
     { ...session, expiresAt: new Date(created.expiresAt) },
