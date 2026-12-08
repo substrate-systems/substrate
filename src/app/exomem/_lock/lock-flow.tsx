@@ -192,7 +192,7 @@ function TotpGate({
   );
 }
 
-function SetupDialog({
+export function SetupDialog({
   status,
   email,
   onDone,
