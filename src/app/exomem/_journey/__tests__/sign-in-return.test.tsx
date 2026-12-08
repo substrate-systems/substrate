@@ -7,7 +7,9 @@ import { act, createElement, type ReactNode } from "react";
 // The page admits it once and the flow carries it to the one place a sign-in finishes:
 // followSignIn, mocked here so the test sees the target the flow hands it. The gate's own
 // admission, fallback and side effects are covered in ../../_factors/__tests__/follow.test.ts,
-// and the redirect that writes `return` in lib/exomem-hosted's download test.
+// the redirect that writes `return` in lib/exomem-hosted's download test, and a refused
+// code's refusal to follow in sign-in-return-refused.test.tsx. The admitted path also
+// lives in this tab's storage, so a reload after the URL was stripped still carries it.
 const followCalls: [string, string | null][] = [];
 
 before(() => {
@@ -60,11 +62,13 @@ before(() => {
 after(() => mock.reset());
 
 /** Signs in through the emailed code, with `returnTo` as the page admitted it. */
-async function signInWithReturn(returnTo: string | null) {
+async function signInWithReturn(returnTo: string | null, storedReturn: string | null = null) {
   const dom = new JSDOM('<!doctype html><div id="mount"></div>', {
     url: "http://localhost/exomem/sign-in",
     pretendToBeVisual: true,
   });
+  // The tab had carried the return before a reload brought the page back without it.
+  if (storedReturn) dom.window.sessionStorage.setItem("evermatter-sign-in-return", storedReturn);
   const originals = new Map<string, PropertyDescriptor | undefined>();
   for (const [key, value] of Object.entries({
     window: dom.window,
@@ -157,6 +161,17 @@ it("follows the server's destination when the page carried no return", async () 
   const run = await signInWithReturn(null);
   try {
     assert.deepEqual(run.calls(), [["/exomem/home", null]]);
+  } finally {
+    await run.close();
+  }
+});
+
+it("carries the return through a reload after `return` left the address bar", async () => {
+  followCalls.length = 0;
+  const download = "/api/evermatter/cloud/download?path=Notes%2Fa.md";
+  const run = await signInWithReturn(null, download);
+  try {
+    assert.deepEqual(run.calls(), [["/exomem/home", download]]);
   } finally {
     await run.close();
   }

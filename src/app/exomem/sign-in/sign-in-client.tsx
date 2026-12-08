@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { appPagePathHere, takeFragmentToken } from "@/lib/exomem-hosted/hosted-browser";
 import { cloudDownloadReturnPath } from "@/lib/exomem/cloud-download-return";
 import { failureCopy } from "../_journey/copy";
+import { saveSignInReturn, storedSignInReturn } from "../_journey/sign-in-return-store";
 import { JourneyPage } from "../_journey/JourneyPage";
 import { StartFlow } from "../_journey/start-flow";
 import type { PasskeyAvailability } from "../_factors/availability";
@@ -29,6 +30,9 @@ export default function SignInClient({
 }) {
   const started = useRef(false);
   const [mode, setMode] = useState<"checking" | "form" | "retired">("checking");
+  // The admitted return, from the page's parameter or — once the URL was stripped — from
+  // this tab's storage.
+  const [carriedReturn, setCarriedReturn] = useState<string | null>(returnTo);
   // A link pasted into the open tab changes only the fragment; the form starts again with the notice.
   const [retiredLinks, setRetiredLinks] = useState(0);
 
@@ -47,7 +51,15 @@ export default function SignInClient({
         takeFragmentToken();
         const download = returnTo === null ? null : cloudDownloadReturnPath(returnTo);
         window.location.replace(download ?? appPagePathHere(existingSessionDestination));
-      } else if (!takeRetiredLink()) setMode("form");
+      } else {
+        // `return` carries a vault path and the Turnstile script on this page can read the
+        // URL it loads under: the admitted path lives in this tab's storage, the widget's
+        // mount strips the parameter before its script is added, and a reload re-admits
+        // the stored path here so the return survives it.
+        if (returnTo !== null) saveSignInReturn(returnTo);
+        setCarriedReturn(returnTo ?? storedSignInReturn());
+        if (!takeRetiredLink()) setMode("form");
+      }
     }
     window.addEventListener("hashchange", takeRetiredLink);
     return () => window.removeEventListener("hashchange", takeRetiredLink);
@@ -63,7 +75,7 @@ export default function SignInClient({
       statusPageUrl={statusPageUrl}
       frame={{}}
       passkeys={passkeys}
-      returnTo={returnTo}
+      returnTo={carriedReturn}
       notice={mode === "retired" ? { text: failureCopy.linkRetired, attention: true } : null}
     />
   );

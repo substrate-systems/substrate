@@ -5,6 +5,7 @@ import {
 import { cloudDownloadReturnPath } from "@/lib/exomem/cloud-download-return";
 import { isFollowableSignInDestination } from "@/lib/exomem/oauth-redirect";
 import { clearCodeStep, clearRefusedSends } from "../_journey/code-step-store";
+import { clearSignInReturn } from "../_journey/sign-in-return-store";
 
 /**
  * The path a sign-in follow goes to: the server's destination keeps its own check, and
@@ -38,6 +39,9 @@ export function followSignIn(destination: string, returnTo: string | null = null
   }
   clearCodeStep();
   clearRefusedSends();
+  // The stored return — kept off the URL so the challenge script cannot read it — is
+  // consumed by the follow that uses it.
+  clearSignInReturn();
   window.location.replace(target);
   return true;
 }

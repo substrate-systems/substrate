@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { SIGN_IN_RETURN_PARAM } from "@/lib/exomem/cloud-download-return";
 
 // Cloudflare Turnstile for "Start with your email": a Managed widget that stays
 // invisible (appearance "interaction-only") unless Cloudflare wants a person to
@@ -44,6 +45,17 @@ declare global {
 
 let scriptPromise: Promise<TurnstileApi> | null = null;
 
+// `return` can hold a vault path, and this script runs in the page — it can read the URL
+// it is loaded under. The admitted path already lives in this tab's storage
+// (sign-in-return-store.ts), so the parameter comes off the address bar before the tag
+// goes in; the script then loads under an address that carries no `path`.
+function stripReturnBeforeScript(): void {
+  const url = new URL(window.location.href);
+  if (!url.searchParams.has(SIGN_IN_RETURN_PARAM)) return;
+  url.searchParams.delete(SIGN_IN_RETURN_PARAM);
+  window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+}
+
 function loadTurnstile(): Promise<TurnstileApi> {
   if (window.turnstile) return Promise.resolve(window.turnstile);
   if (scriptPromise) return scriptPromise;
@@ -57,6 +69,7 @@ function loadTurnstile(): Promise<TurnstileApi> {
       scriptPromise = null;
       reject(new Error("turnstile script failed to load"));
     };
+    stripReturnBeforeScript();
     document.head.appendChild(script);
   });
   return scriptPromise;
