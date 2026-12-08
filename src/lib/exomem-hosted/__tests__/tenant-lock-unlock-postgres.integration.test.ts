@@ -17,6 +17,7 @@ import { passwordCheckMessage, prfEvalInput } from "../lock-formats";
 import { digestSecret } from "../security";
 import {
   issuePasswordChallenge,
+  lockStatus,
   passkeyUnlockOptions,
   unlockWithPasskey,
   unlockWithPassword,
@@ -157,6 +158,14 @@ describe("tenant lock unlock against real PostgreSQL", { skip: !DATABASE_URL }, 
         )
       ).rows[0];
       assert.equal(challengeRow.consumed_at, null);
+
+      await ctx.pool.query(
+        `UPDATE exomem_tenant_lock_password_failures
+         SET window_started_at = now() - interval '25 hours', paused_until = now() - interval '25 hours'
+         WHERE tenant_id = $1`,
+        [LOCK_TEST_IDS.tenant]
+      );
+      assert.equal((await lockStatus(ctx.actor)).passwordPausedUntil, null);
     } finally {
       delete process.env.EXOMEM_TENANT_LOCK_PASSWORD_BUDGET;
     }

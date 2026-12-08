@@ -180,6 +180,75 @@ describe("tenant lock wraps against real PostgreSQL", { skip: !DATABASE_URL }, (
     assert.equal(Buffer.from(row.prf_salt).toString("base64url"), args.prfSalt);
   });
 
+  it("refuses to replace a passkey wrap with the same PRF salt and keeps the old wrap unchanged", async () => {
+    await ctx.insertCeremonyKey();
+    const passkey = new SoftwarePasskey("app.example.test", "https://app.example.test");
+    await ctx.insertPasskey(passkey);
+    const salt = randomBytes(32).toString("base64url");
+    const firstArgs: CeremonyArguments["enrolLockWrap"] = {
+      method: "prf_passkey",
+      wrap: lockCiphertext().toString("base64url"),
+      credentialId: passkey.credentialId.toString("base64url"),
+      prfSalt: salt,
+      password: null,
+      codeKey: null,
+    };
+    const firstOptions = await passkeyUnlockOptions(ctx.actor, {
+      cellId: LOCK_TEST_IDS.cell,
+      purpose: "enrol",
+      credentialId: firstArgs.credentialId,
+    });
+    const firstIssued = await ctx.issue("enrolLockWrap", firstArgs);
+    const first = await enrolLockWrap(ctx.actor, {
+      cellId: LOCK_TEST_IDS.cell,
+      arguments: firstArgs,
+      response: passkey.assert({ challenge: firstOptions.challenge }),
+      proof: ctx.proofFor({ op: "enrolLockWrap", args: firstArgs, challenge: firstIssued.challenge }),
+      savedCodeConfirmed: false,
+    });
+    const before = (
+      await ctx.pool.query(
+        "SELECT ciphertext, prf_salt FROM exomem_tenant_lock_wraps WHERE wrap_id = $1",
+        [first.wrapId]
+      )
+    ).rows[0]!;
+
+    const secondArgs: CeremonyArguments["enrolLockWrap"] = {
+      ...firstArgs,
+      wrap: lockCiphertext().toString("base64url"),
+    };
+    const secondOptions = await passkeyUnlockOptions(ctx.actor, {
+      cellId: LOCK_TEST_IDS.cell,
+      purpose: "enrol",
+      credentialId: secondArgs.credentialId,
+    });
+    const secondIssued = await ctx.issue("enrolLockWrap", secondArgs);
+    await assert.rejects(
+      enrolLockWrap(ctx.actor, {
+        cellId: LOCK_TEST_IDS.cell,
+        arguments: secondArgs,
+        response: passkey.assert({ challenge: secondOptions.challenge }),
+        proof: ctx.proofFor({
+          op: "enrolLockWrap",
+          args: secondArgs,
+          challenge: secondIssued.challenge,
+        }),
+        savedCodeConfirmed: false,
+      }),
+      { code: "INVALID_REQUEST" }
+    );
+
+    const rows = await ctx.pool.query(
+      `SELECT wrap_id, ciphertext, prf_salt FROM exomem_tenant_lock_wraps
+       WHERE cell_id = $1 AND tenant_id = $2 AND method = 'prf_passkey' AND credential_id = $3`,
+      [LOCK_TEST_IDS.cell, LOCK_TEST_IDS.tenant, passkey.credentialId]
+    );
+    assert.equal(rows.rows.length, 1);
+    assert.equal(rows.rows[0]!.wrap_id, first.wrapId);
+    assert.equal(Buffer.from(rows.rows[0]!.ciphertext).equals(Buffer.from(before.ciphertext)), true);
+    assert.equal(Buffer.from(rows.rows[0]!.prf_salt).toString("base64url"), salt);
+  });
+
   it("replaces a recovery code atomically and repoints its wrap at the new active key", async () => {
     await ctx.insertCeremonyKey();
     const first = codeArgs("recovery", 1);

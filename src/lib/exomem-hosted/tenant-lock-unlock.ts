@@ -443,7 +443,8 @@ export async function lockStatus(actor: FactorActor) {
     `;
     const failures = await tx`
       /* exomem:tenant-lock-status-password-failures */
-      SELECT paused_until FROM exomem_tenant_lock_password_failures WHERE tenant_id = ${actor.tenantId}::uuid
+      SELECT paused_until FROM exomem_tenant_lock_password_failures
+      WHERE tenant_id = ${actor.tenantId}::uuid AND paused_until > now()
     `;
     return {
       cellId,

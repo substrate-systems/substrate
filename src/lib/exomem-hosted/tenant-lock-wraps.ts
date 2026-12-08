@@ -109,6 +109,14 @@ export async function enrolLockWrap(
         async (sameTx, passkey) => {
           if (!assertedCredentialId || !passkey.credential_id.equals(assertedCredentialId))
             throw exomemErrors.factorRefused();
+          const existing = await sameTx`
+            /* exomem:tenant-lock-existing-passkey-wrap-salt */
+            SELECT prf_salt FROM exomem_tenant_lock_wraps
+            WHERE cell_id = ${input.cellId} AND tenant_id = ${actor.tenantId}::uuid
+              AND method = 'prf_passkey' AND credential_id = ${assertedCredentialId}
+          `;
+          const existingSalt = existing.rows[0]?.prf_salt as Buffer | undefined;
+          if (existingSalt && existingSalt.equals(prfSalt!)) throw exomemErrors.invalidRequest();
           await sameTx`
             /* exomem:tenant-lock-delete-passkey-wrap */
             DELETE FROM exomem_tenant_lock_wraps
