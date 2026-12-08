@@ -346,7 +346,8 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
         name !== "exomem_tenant_lock_keys" &&
         name !== "exomem_tenant_lock_challenges" &&
         name !== "exomem_tenant_lock_wraps" &&
-        name !== "exomem_tenant_lock_password_failures"
+        name !== "exomem_tenant_lock_password_failures" &&
+        name !== "exomem_tenant_lock_home_notices"
     );
     assert.ok(
       nonCloudTables.length > 10,
@@ -759,7 +760,11 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
   });
 
   it("keeps tenant-lock wraps and password failures control-plane-only with their narrow write shapes", async () => {
-    const tables = ["exomem_tenant_lock_wraps", "exomem_tenant_lock_password_failures"] as const;
+    const tables = [
+      "exomem_tenant_lock_wraps",
+      "exomem_tenant_lock_password_failures",
+      "exomem_tenant_lock_home_notices",
+    ] as const;
     const app = await tablePrivileges("substrate_app", tables);
     const cellctl = await tablePrivileges("exomem_cellctl", tables);
     const gateway = await tablePrivileges("exomem_gateway", tables);
@@ -770,6 +775,12 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
       delete: true,
     });
     assert.deepEqual(app.exomem_tenant_lock_password_failures, {
+      select: true,
+      insert: true,
+      update: false,
+      delete: false,
+    });
+    assert.deepEqual(app.exomem_tenant_lock_home_notices, {
       select: true,
       insert: true,
       update: false,
@@ -790,6 +801,9 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
       });
     }
     await assert.rejects(appPool!.query("DELETE FROM exomem_tenant_lock_password_failures"), {
+      code: "42501",
+    });
+    await assert.rejects(appPool!.query("DELETE FROM exomem_tenant_lock_home_notices"), {
       code: "42501",
     });
     await assert.rejects(
@@ -821,6 +835,7 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
       "updated_at",
       "window_started_at",
     ]);
+    assert.deepEqual(await updateColumns("exomem_tenant_lock_home_notices"), ["seen_at"]);
     assert.equal(
       (
         await appPool!.query(
@@ -839,6 +854,22 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
     );
     await assert.rejects(
       appPool!.query("UPDATE exomem_tenant_lock_password_failures SET tenant_id = tenant_id"),
+      { code: "42501" }
+    );
+    assert.equal(
+      (
+        await appPool!.query(
+          "UPDATE exomem_tenant_lock_home_notices SET seen_at = now() WHERE false"
+        )
+      ).rowCount,
+      0
+    );
+    await assert.rejects(
+      appPool!.query("UPDATE exomem_tenant_lock_home_notices SET retry_at = retry_at"),
+      { code: "42501" }
+    );
+    await assert.rejects(
+      appPool!.query("UPDATE exomem_tenant_lock_home_notices SET tenant_id = tenant_id"),
       { code: "42501" }
     );
   });

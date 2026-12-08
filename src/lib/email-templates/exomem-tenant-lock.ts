@@ -2,41 +2,38 @@
 
 import type { ExomemThemeChoice } from "@/lib/exomem/theme";
 import {
+  isTenantLockNoticeChange,
+  TENANT_LOCK_NOTICE_SENTENCES,
+  type TenantLockNoticeChange,
+} from "@/lib/exomem/tenant-lock-notice-copy";
+import {
   renderExomemEmail,
   type ExomemEmailScheme,
   type RenderedExomemEmail,
 } from "./exomem-email";
 import { emailDateTime, type EmailTimeZone } from "./exomem-email-time";
 
-export type TenantLockNoticeChange =
-  | "lock_enabled"
-  | "password_paused"
-  | "wrap_added"
-  | "wrap_removed";
+export { isTenantLockNoticeChange };
+export type { TenantLockNoticeChange };
 
 const COPY: Record<TenantLockNoticeChange, { subject: string; sentence: string }> = {
   lock_enabled: {
     subject: "Your Evermatter lock is on",
-    sentence: "Your Evermatter cell is now locked so only your saved secrets can open it.",
+    sentence: TENANT_LOCK_NOTICE_SENTENCES.lock_enabled,
   },
   password_paused: {
     subject: "Password unlock is paused",
-    sentence:
-      "After too many wrong password checks, password unlock is paused for 24 hours. Your passkeys and recovery code still unlock your Evermatter.",
+    sentence: TENANT_LOCK_NOTICE_SENTENCES.password_paused,
   },
   wrap_added: {
     subject: "An unlock method was added",
-    sentence: "A new way to unlock your Evermatter was saved.",
+    sentence: TENANT_LOCK_NOTICE_SENTENCES.wrap_added,
   },
   wrap_removed: {
     subject: "An unlock method was removed",
-    sentence: "A way to unlock your Evermatter was removed.",
+    sentence: TENANT_LOCK_NOTICE_SENTENCES.wrap_removed,
   },
 };
-
-export function isTenantLockNoticeChange(value: unknown): value is TenantLockNoticeChange {
-  return typeof value === "string" && Object.hasOwn(COPY, value);
-}
 
 export function renderExomemTenantLockNoticeEmail(input: {
   change: TenantLockNoticeChange;

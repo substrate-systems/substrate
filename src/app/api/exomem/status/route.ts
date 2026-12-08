@@ -6,6 +6,7 @@ import { exomemErrors } from "@/lib/exomem-hosted/errors";
 import { safeErrorResponse } from "@/lib/exomem-hosted/next-error-response";
 import { resolveExomemSession } from "@/lib/exomem-hosted/sessions";
 import { tenantLockEnabled } from "@/lib/exomem-hosted/tenant-lock";
+import { listTenantLockHomeNotices } from "@/lib/exomem-hosted/tenant-lock-notices";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -32,6 +33,8 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     // The export row rides the poll once the export release flag is on.
     const exportSummary = cloudExportsEnabled() ? await readCloudExport(session) : undefined;
     const connectorUrl = cloudConnectorUrl();
+    const lockOn = tenantLockEnabled();
+    const lockNotices = lockOn ? await listTenantLockHomeNotices(session.tenantId) : undefined;
     return NextResponse.json(
       {
         success: true,
@@ -40,7 +43,8 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
         importAvailable,
         custody,
         runningRelease,
-        tenantLock: tenantLockEnabled(),
+        tenantLock: lockOn,
+        ...(lockNotices ? { lockNotices } : {}),
         ...(exportSummary ? { export: exportSummary } : {}),
         ...(connectorUrl ? { cloudConnectorUrl: connectorUrl } : {}),
       },

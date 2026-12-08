@@ -11,7 +11,6 @@ import { isIP } from "node:net";
 import { fetch as undiciFetch } from "undici";
 import {
   CloudArtifactBodyError,
-  CLOUD_ARTIFACT_TOOLS,
   cloudArtifactGrant,
   cloudArtifactTransportEnabled,
   readCloudArtifactBody,
@@ -32,6 +31,14 @@ import {
   verifyImportRecipientReply,
   type CloudUploadRoute,
 } from "./cloud-origin";
+import {
+  CELL_REKEYING_CODE,
+  isEventStreamContentType,
+  readBoundedCellAnswer,
+  rekeyingError,
+  rekeyingEventStream,
+  rekeyReplyBody,
+} from "./cloud-rekey-reply";
 import { answerCloudTransferCall, parseCloudTransferCall } from "./cloud-transfer-tools";
 import {
   gatewayCloudUpstream,
@@ -90,7 +97,12 @@ import {
   exomemPublicBaseUrlFromEnv,
   personFacingAppOrigin,
 } from "../lib/exomem-hosted/public-origin";
-import { currentNoticeHeader, encodeAccountNoticeHeader, NOTICE_HEADER, noticeHeaderIsIncident } from "../lib/exomem-hosted/service-notice-header";
+import {
+  currentNoticeHeader,
+  encodeAccountNoticeHeader,
+  NOTICE_HEADER,
+  noticeHeaderIsIncident,
+} from "../lib/exomem-hosted/service-notice-header";
 import { EXOMEM_RATE_LIMITS, takeExomemRateLimit } from "../lib/exomem-hosted/rate-limit";
 import { controlPlaneKeyFromEnv, digestSecret } from "../lib/exomem-hosted/security";
 import { tenantLockEnabled } from "../lib/exomem-hosted/tenant-lock-switch";
@@ -370,9 +382,7 @@ function errorResponse(status: number, code: string): Response {
 function isServiceCredentialAccess(
   access: ActiveCloudOAuthAccessToken | null
 ): access is ActiveCloudServiceCredential {
-  return (
-    access !== null && (access as ActiveCloudServiceCredential).serviceCredential === true
-  );
+  return access !== null && (access as ActiveCloudServiceCredential).serviceCredential === true;
 }
 
 /** D5: a request the hold could not serve tells the client when to try again. */
@@ -708,7 +718,9 @@ async function proxyToCell(
       : null;
   let serviceNotice: string | null = null;
   try {
-    const operatorHeader = await (dependencies.serviceNoticeHeader ?? currentNoticeHeader)(access.cellId);
+    const operatorHeader = await (dependencies.serviceNoticeHeader ?? currentNoticeHeader)(
+      access.cellId
+    );
     serviceNotice =
       operatorHeader !== null && noticeHeaderIsIncident(operatorHeader)
         ? operatorHeader
@@ -734,42 +746,6 @@ async function proxyToCell(
         return errorResponse(error.status, "REQUEST_BODY_UNAVAILABLE");
       }
       throw error;
-    }
-  }
-  if (tenantLockEnabled() && access.rekeyNewCellId && request.method === "POST" && !read) {
-    try {
-      read = await readCloudArtifactBody(request);
-    } catch (error) {
-      if (error instanceof CloudArtifactBodyError) return errorResponse(error.status, "REQUEST_BODY_UNAVAILABLE");
-      throw error;
-    }
-  }
-  if (tenantLockEnabled() && access.rekeyNewCellId) {
-    // CLOUD_ARTIFACT_TOOLS is the one write-call list. Only the JSON-RPC body is authoritative:
-    // an over-cap, malformed or batched body is unclassified and fails closed as a write.
-    let classifiedWrite = true;
-    if (read?.inspected) {
-      try {
-        const call = JSON.parse(new TextDecoder().decode(read.inspected)) as {
-          method?: unknown;
-          params?: { name?: unknown };
-        };
-        classifiedWrite =
-          !call ||
-          Array.isArray(call) ||
-          (call.method === "tools/call" &&
-            (typeof call.params?.name !== "string" ||
-              (CLOUD_ARTIFACT_TOOLS as readonly string[]).includes(call.params.name)));
-      } catch {
-        classifiedWrite = true;
-      }
-    }
-    if (classifiedWrite) {
-      const retryAt = access.rekeyRetryAt?.toISOString() ?? new Date(0).toISOString();
-      return Response.json(
-        { error: "CELL_REKEYING", message: `a re-key is running, retry at ${retryAt}`, retryAt },
-        { status: 409, headers: CACHE_HEADERS }
-      );
     }
   }
   const body: BodyInit | null | undefined =
@@ -864,6 +840,35 @@ async function proxyToCell(
     if (value !== null) relayedHeaders.set(name, value);
   }
 
+  // Task 5.19: only the cell knows which calls write, so a marked cell's answer is read for its
+  // typed read-only refusal, which becomes the re-key reply. The marker requires a retry time.
+  const retryAt = access.rekeyRetryAt?.toISOString();
+  if (
+    tenantLockEnabled() &&
+    access.rekeyNewCellId &&
+    retryAt &&
+    request.method === "POST" &&
+    upstream.ok &&
+    upstream.body
+  ) {
+    const contentType = upstream.headers.get("content-type");
+    if (isEventStreamContentType(contentType)) {
+      return new Response(rekeyingEventStream(upstream.body, retryAt), {
+        status: upstream.status,
+        headers: relayedHeaders,
+      });
+    }
+    const answer = await readBoundedCellAnswer(upstream.body);
+    if ("stream" in answer) {
+      return new Response(answer.stream, { status: upstream.status, headers: relayedHeaders });
+    }
+    const reply = rekeyReplyBody(answer.bytes, retryAt);
+    return new Response(reply ?? answer.bytes, {
+      status: upstream.status,
+      headers: relayedHeaders,
+    });
+  }
+
   return new Response(upstream.body, {
     status: upstream.status,
     headers: relayedHeaders,
@@ -872,6 +877,14 @@ async function proxyToCell(
 
 function uploadUnavailable(): Response {
   return errorResponse(401, "UPLOAD_HANDOFF_UNAVAILABLE");
+}
+
+function uploadRekeying(retryAt: string): Response {
+  const refusal = rekeyingError(retryAt);
+  return Response.json(
+    { error: CELL_REKEYING_CODE, message: refusal.message, retry_at: refusal.retry_at },
+    { status: 503, headers: CACHE_HEADERS }
+  );
 }
 
 /**
@@ -934,7 +947,11 @@ export async function handleCloudUploadRequest(
   // bytes. The transfer tools' availability for held cells is not write authority.
   const login = await currentUploadLogin(route, config, findLogin);
   if (!login) return uploadUnavailable();
-  if (login.cellDesiredState !== "running") return errorResponse(503, "CELL_NOT_READY");
+  if (login.cellDesiredState !== "running") {
+    const retryAt = login.rekeyRetryAt?.toISOString();
+    if (tenantLockEnabled() && login.rekeyNewCellId && retryAt) return uploadRekeying(retryAt);
+    return errorResponse(503, "CELL_NOT_READY");
+  }
   if (!CLOUD_CELL_ID_PATTERN.test(login.cellId)) {
     console.error({ event: "exomem_cloud_gateway_cell_id_invalid" });
     return errorResponse(500, "CELL_ID_INVALID");
@@ -1073,7 +1090,9 @@ export async function handleCloudDownloadRequest(
   const requestUrl = new URL(request.url);
   const tickets = requestUrl.searchParams.getAll("ticket");
   if (tickets.length > 0) {
-    return forBrowser(await serveTicketDownload(request, requestUrl, tickets, config, dependencies));
+    return forBrowser(
+      await serveTicketDownload(request, requestUrl, tickets, config, dependencies)
+    );
   }
 
   // 2. Token lookup, in the MCP route's order — the shared
@@ -1124,13 +1143,15 @@ async function findImportServingTarget(access: ActiveCloudOAuthLogin, importId: 
       AND request.observed_state = 'key_ready'
       AND request.recipient_lookup_until > statement_timestamp()
   `;
-  return rows[0] as {
-    binding_id: string;
-    pod_uid: string;
-    pod_ip: string;
-    registration_id: string;
-    reply_key: Buffer;
-  } | undefined;
+  return rows[0] as
+    | {
+        binding_id: string;
+        pod_uid: string;
+        pod_ip: string;
+        registration_id: string;
+        reply_key: Buffer;
+      }
+    | undefined;
 }
 
 export async function handleCloudImportRecipientRequest(
@@ -1151,13 +1172,18 @@ export async function handleCloudImportRecipientRequest(
     AbortSignal.timeout(IMPORT_RECIPIENT_TIMEOUT_MS),
   ]);
   const budget = createExomemWaitBudget({
-    lockTimeoutMs: 200, statementTimeoutMs: 300, signal, deadline,
+    lockTimeoutMs: 200,
+    statementTimeoutMs: 300,
+    signal,
+    deadline,
   });
   let release: (() => void) | null = null;
   try {
-    const admitted = await budget.run(() => authenticateCloudBearer(request, dependencies, config, {
-      serviceCredentials: false,
-    }));
+    const admitted = await budget.run(() =>
+      authenticateCloudBearer(request, dependencies, config, {
+        serviceCredentials: false,
+      })
+    );
     if ("response" in admitted) return admitted.response;
     const { access } = admitted;
     const ids = new URL(request.url).searchParams.getAll("import_id");
@@ -1182,37 +1208,50 @@ export async function handleCloudImportRecipientRequest(
     const cell = dependencies.cellOrigin?.(access.cellId) ?? `http://${host}:${CELL_PORT}`;
     const url = new URL(CLOUD_IMPORT_RECIPIENT_PATH, cell);
     url.searchParams.set("import_id", parsed.data);
-    const proof = await budget.run(() => signCloudOriginProof(access, key, {
-      purpose: "import-recipient",
-      importId: parsed.data,
-      servingPodUid: target.pod_uid,
-      storageBindingId: target.binding_id,
-      registrationId: target.registration_id,
-    }));
+    const proof = await budget.run(() =>
+      signCloudOriginProof(access, key, {
+        purpose: "import-recipient",
+        importId: parsed.data,
+        servingPodUid: target.pod_uid,
+        storageBindingId: target.binding_id,
+        registrationId: target.registration_id,
+      })
+    );
     const proofHeaders = new Headers();
     setRenamed(proofHeaders, CLOUD_ORIGIN_HEADER, proof);
-    const response = await budget.run(() => fetchCell(url, {
-      method: "GET",
-      headers: proofHeaders,
-      redirect: "manual",
-      signal,
-      dispatcher: (dependencies.upstream ?? gatewayCloudUpstream()).dispatcher,
-    } as RequestInit));
+    const response = await budget.run(() =>
+      fetchCell(url, {
+        method: "GET",
+        headers: proofHeaders,
+        redirect: "manual",
+        signal,
+        dispatcher: (dependencies.upstream ?? gatewayCloudUpstream()).dispatcher,
+      } as RequestInit)
+    );
     if (!response.ok && response.status !== 404) return errorResponse(502, "CELL_ANSWER_INVALID");
-    const body = await budget.run(() => readBoundedJsonRequest(response, IMPORT_RECIPIENT_MAX_BYTES));
+    const body = await budget.run(() =>
+      readBoundedJsonRequest(response, IMPORT_RECIPIENT_MAX_BYTES)
+    );
     if (response.status === 404) {
-      return body && typeof body === "object" && "code" in body && body.code === "IMPORT_KEY_NOT_READY"
+      return body &&
+        typeof body === "object" &&
+        "code" in body &&
+        body.code === "IMPORT_KEY_NOT_READY"
         ? errorResponse(404, "IMPORT_KEY_NOT_READY")
         : errorResponse(502, "CELL_ANSWER_INVALID");
     }
-    const reply = await budget.run(() => verifyImportRecipientReply(body, target.reply_key, proof, {
-      cellId: access.cellId,
-      importId: parsed.data,
-      podUid: target.pod_uid,
-      storageBindingId: target.binding_id,
-      registrationId: target.registration_id,
-    }));
-    return reply ? Response.json(reply, { headers: CACHE_HEADERS }) : errorResponse(502, "CELL_ANSWER_INVALID");
+    const reply = await budget.run(() =>
+      verifyImportRecipientReply(body, target.reply_key, proof, {
+        cellId: access.cellId,
+        importId: parsed.data,
+        podUid: target.pod_uid,
+        storageBindingId: target.binding_id,
+        registrationId: target.registration_id,
+      })
+    );
+    return reply
+      ? Response.json(reply, { headers: CACHE_HEADERS })
+      : errorResponse(502, "CELL_ANSWER_INVALID");
   } catch {
     if (signal.aborted || budget.timedOut) return errorResponse(503, "CELL_NOT_READY");
     return errorResponse(502, "CELL_ANSWER_INVALID");
@@ -1547,9 +1586,7 @@ async function relayDiscoveryFromCell(
 }
 
 /** The cell's discovery document under the D6 cap, or null when it is larger. */
-async function readCellDiscoveryBody(
-  upstream: Response
-): Promise<Uint8Array<ArrayBuffer> | null> {
+async function readCellDiscoveryBody(upstream: Response): Promise<Uint8Array<ArrayBuffer> | null> {
   if (!upstream.body) return new Uint8Array(0);
   const reader = upstream.body.getReader();
   const chunks: Uint8Array[] = [];

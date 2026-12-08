@@ -218,6 +218,16 @@ export default function HomeClient({
   const [storageOpen, setStorageOpen] = useState(false);
   const [deleteMinutes, setDeleteMinutes] = useState<number | null>(null);
   const [referenceCopied, setReferenceCopied] = useState(false);
+  const lockNoticeDismissed = useCallback((noticeId: string) => {
+    setStatus((current) =>
+      current
+        ? {
+            ...current,
+            lockNotices: current.lockNotices.filter((notice) => notice.noticeId !== noticeId),
+          }
+        : current
+    );
+  }, []);
 
   const mounted = useRef(true);
   const statusFlight = useRef(createSingleFlight<StatusRead | null>());
@@ -279,6 +289,7 @@ export default function HomeClient({
                 exportSummary: null,
                 connectorUrl: null,
                 tenantLock: false,
+                lockNotices: [],
               }
           );
         }
@@ -1127,6 +1138,8 @@ export default function HomeClient({
                     enabled={account?.kind === "owner" && !signedOut && !signingOut}
                     email={account?.kind === "owner" ? account.email : null}
                     onSignedOut={goToSignIn}
+                    notices={status.lockNotices}
+                    onNoticeDismissed={lockNoticeDismissed}
                   />
                 ) : undefined
               }

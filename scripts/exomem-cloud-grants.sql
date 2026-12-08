@@ -398,9 +398,10 @@ BEGIN
   -- Wrap ciphertexts and the password failure budget are control-plane only. The application
   -- enrols, serves and deletes wraps; the only wrap update is the first statement's application of
   -- a pending sign-in code key, never the ciphertext. It spends and returns password-check units
-  -- through the failure row's budget columns, never its tenant key. Controller and gateway hold
-  -- nothing on either table.
-  FOREACH cloud_table IN ARRAY ARRAY['exomem_tenant_lock_wraps', 'exomem_tenant_lock_password_failures'] LOOP
+  -- through the failure row's budget columns, never its tenant key. Home notices are inserted and
+  -- read by the application, which may mark only their seen time. Controller and gateway hold
+  -- nothing on these tables.
+  FOREACH cloud_table IN ARRAY ARRAY['exomem_tenant_lock_wraps', 'exomem_tenant_lock_password_failures', 'exomem_tenant_lock_home_notices'] LOOP
     IF to_regclass(cloud_table) IS NOT NULL THEN
       EXECUTE format('REVOKE ALL ON %I FROM PUBLIC', cloud_table);
       FOREACH cloud_role IN ARRAY ARRAY['substrate_app', 'exomem_cellctl', 'exomem_gateway'] LOOP
@@ -412,9 +413,12 @@ BEGIN
         IF cloud_table = 'exomem_tenant_lock_wraps' THEN
           EXECUTE format('GRANT SELECT, INSERT, DELETE ON %I TO substrate_app', cloud_table);
           EXECUTE format('GRANT UPDATE (code_key_id, pending_code_key_kind, pending_code_key_version, pending_code_key_public_key) ON %I TO substrate_app', cloud_table);
-        ELSE
+        ELSIF cloud_table = 'exomem_tenant_lock_password_failures' THEN
           EXECUTE format('GRANT SELECT, INSERT ON %I TO substrate_app', cloud_table);
           EXECUTE format('GRANT UPDATE (cell_id, window_started_at, failures, paused_until, notice_queued_at, updated_at) ON %I TO substrate_app', cloud_table);
+        ELSE
+          EXECUTE format('GRANT SELECT, INSERT ON %I TO substrate_app', cloud_table);
+          EXECUTE format('GRANT UPDATE (seen_at) ON %I TO substrate_app', cloud_table);
         END IF;
       END IF;
     END IF;

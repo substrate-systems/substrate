@@ -12,6 +12,7 @@ import { POST as passkeyPost } from "../unlock/passkey/route";
 import { POST as passwordChallengePost } from "../unlock/password/challenge/route";
 import { POST as passwordPost } from "../unlock/password/route";
 import { POST as codePost } from "../unlock/code/route";
+import { POST as noticeDismissPost } from "../notices/dismiss/route";
 
 // The dark-launch contract: with EXOMEM_TENANT_LOCK unset even a same-origin POST gets the
 // absent-route answer, before session resolution or a database read.
@@ -29,6 +30,7 @@ describe("tenant lock routes with the switch off", () => {
     ["password challenge", passwordChallengePost],
     ["password unlock", passwordPost],
     ["code unlock", codePost],
+    ["notice dismissal", noticeDismissPost],
   ] as const) {
     it(`answers ${name} as absent`, async () => {
       delete process.env.EXOMEM_TENANT_LOCK;
