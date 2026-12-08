@@ -43,7 +43,9 @@ function lockApiDouble() {
     keyCheckValue: null as string | null,
     enabled: false,
     wraps: [] as StoredWrap[],
-    activeCodeKeys: [] as { kind: "recovery" | "contact"; version: number; publicKey: string }[],
+    activeCodeKeys: [
+      { kind: "contact" as const, version: 1, publicKey: randomBytes(32).toString("hex") },
+    ] as { kind: "recovery" | "contact"; version: number; publicKey: string }[],
     emailPassed: false,
     challenges: new Map<string, { operation: string; argumentHash: string; consumed: boolean }>(),
     passwordChallenges: new Map<string, { consumed: boolean }>(),
@@ -60,7 +62,7 @@ function lockApiDouble() {
       rootKeyVersion: state.ceremonyPublicKey ? 1 : null,
       savedCodeConfirmed: state.wraps.some((wrap) => wrap.method === "recovery_code"),
       totpRequired: false,
-      nextCodeKeyVersion: 1,
+      nextCodeKeyVersion: Math.max(0, ...state.activeCodeKeys.map((key) => key.version)) + 1,
       activeCodeKeys: state.activeCodeKeys,
       passwordPausedUntil: null,
       passwordFloorGuesses: 10_000_000_000,
@@ -178,6 +180,13 @@ function lockApiDouble() {
         refusal("EMAIL_CHECK_REQUIRED", "a fresh email check is required", 403);
       const args = { recipient: input.recipient, codeKeys: input.codeKeys };
       verify("firstTenantLockedStatement", args, input.proof);
+      const keyJson = (key: { kind: string; version: number; publicKey: string }) =>
+        JSON.stringify({ kind: key.kind, version: key.version, publicKey: key.publicKey });
+      assert.deepEqual(
+        input.codeKeys.map(keyJson).sort(),
+        state.activeCodeKeys.map(keyJson).sort(),
+        "the enable ceremony offers exactly the active code keys"
+      );
       if (!state.activeCodeKeys.some((key) => key.kind === "recovery"))
         refusal("TENANT_LOCK_NOT_READY", "not ready");
       if (!state.wraps.some((wrap) => wrap.method === "password" || wrap.method === "prf_passkey"))
@@ -410,9 +419,22 @@ it("enrols a password unlock end to end, unlocks with it, and refuses removal of
   await page.click("I saved it");
   await page.type("Recovery code", code);
   await page.submit("Check the saved code");
-  await page.until(() => page.button("Use an unlock password"), "the method choice");
+  await page.until(() => page.recoveryCode(), "the replacement contact code");
   assert.equal(
     api.state.wraps.some((wrap) => wrap.method === "recovery_code"),
+    true
+  );
+  const contactCode = page.recoveryCode()!;
+  await page.click("I saved the new code");
+  await page.type("Type the new contact code", contactCode);
+  await page.submit("Check the saved code");
+  await page.until(() => page.button("Use an unlock password"), "the method choice");
+  assert.equal(
+    api.state.wraps.some((wrap) => wrap.method === "contact_code"),
+    true
+  );
+  assert.equal(
+    api.state.activeCodeKeys.some((key) => key.kind === "contact" && key.version === 3),
     true
   );
 

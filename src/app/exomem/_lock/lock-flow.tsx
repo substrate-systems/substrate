@@ -58,6 +58,7 @@ type SetupStep =
   | "warning"
   | "recovery"
   | "confirm"
+  | "contact"
   | "method"
   | "password"
   | "passkey"
@@ -299,7 +300,7 @@ function SetupDialog({
         arguments: args,
         savedCodeConfirmed: true,
       });
-      setStep("method");
+      setStep(status.activeCodeKeys.some((key) => key.kind === "contact") ? "contact" : "method");
     });
   }
 
@@ -423,15 +424,17 @@ function SetupDialog({
         ? lockCopy.recoveryTitle
         : step === "confirm"
           ? lockCopy.confirmTitle
-          : step === "method"
-            ? lockCopy.methodTitle
-            : step === "password"
-              ? lockCopy.passwordTitle
-              : step === "passkey"
-                ? lockCopy.passkeyChooseTitle
-                : step === "email"
-                  ? lockCopy.emailTitle
-                  : lockCopy.enabledTitle;
+          : step === "contact"
+            ? lockCopy.contactSetupTitle
+            : step === "method"
+              ? lockCopy.methodTitle
+              : step === "password"
+                ? lockCopy.passwordTitle
+                : step === "passkey"
+                  ? lockCopy.passkeyChooseTitle
+                  : step === "email"
+                    ? lockCopy.emailTitle
+                    : lockCopy.enabledTitle;
 
   return (
     <Modal open title={title} onClose={onClose} width={420} placement="top">
@@ -538,6 +541,23 @@ function SetupDialog({
               </Button>
             </div>
           </form>
+        ) : null}
+
+        {step === "contact" && setup ? (
+          <ManageCode
+            kind="contact"
+            status={{ ...status, nextCodeKeyVersion: status.nextCodeKeyVersion + 1 }}
+            root={setup.root}
+            version={setup.version}
+            email={email}
+            onDone={async (codeKey) => {
+              setSetup({
+                ...setup,
+                codeKeys: [...setup.codeKeys.filter((key) => key.kind !== "contact"), codeKey],
+              });
+              setStep("method");
+            }}
+          />
         ) : null}
 
         {step === "method" ? (
@@ -1087,8 +1107,8 @@ function ManageCode({
   root: Uint8Array;
   version: number;
   email: string | null;
-  onDone: () => Promise<void>;
-  onCancel: () => void;
+  onDone: (codeKey: CodeKeyInput) => Promise<void>;
+  onCancel?: () => void;
 }) {
   const [minted, setMinted] = useState<MintedRecovery | null>(null);
   const [confirming, setConfirming] = useState(false);
@@ -1116,7 +1136,7 @@ function ManageCode({
     return () => {
       live = false;
     };
-  }, [kind, root, status, version]);
+  }, [kind, root, status.cellId, status.tenantId, status.nextCodeKeyVersion, version]);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -1152,7 +1172,7 @@ function ManageCode({
         arguments: args,
         savedCodeConfirmed: kind === "recovery",
       });
-      await onDone();
+      await onDone(minted.codeKey);
     } catch (error) {
       setMessage(errorText(error));
     } finally {
@@ -1187,9 +1207,11 @@ function ManageCode({
           <Button variant="primary" size="dialog" onClick={() => setConfirming(true)}>
             {lockCopy.codeSavedContinue}
           </Button>
-          <Button variant="ghost" size="dialog" onClick={onCancel}>
-            {lockCopy.back}
-          </Button>
+          {onCancel ? (
+            <Button variant="ghost" size="dialog" onClick={onCancel}>
+              {lockCopy.back}
+            </Button>
+          ) : null}
         </div>
       </div>
     );
@@ -1225,9 +1247,11 @@ function ManageCode({
         <Button variant="primary" size="dialog" type="submit" working={busy}>
           {busy ? lockCopy.confirming : lockCopy.confirm}
         </Button>
-        <Button variant="ghost" size="dialog" onClick={() => setConfirming(false)}>
-          {lockCopy.back}
-        </Button>
+        {onCancel ? (
+          <Button variant="ghost" size="dialog" onClick={() => setConfirming(false)}>
+            {lockCopy.back}
+          </Button>
+        ) : null}
       </div>
     </form>
   );

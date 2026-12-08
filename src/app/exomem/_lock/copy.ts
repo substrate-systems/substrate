@@ -42,6 +42,7 @@ export const lockCopy = {
   saved: "I saved it",
 
   confirmTitle: "Confirm the saved code",
+  contactSetupTitle: "Replace the contact code",
   confirmBody: "Type the code exactly as you saved it, or upload the file you downloaded.",
   codeLabel: "Recovery code",
   uploadLabel: "Or choose the saved file",
