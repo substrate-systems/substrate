@@ -409,6 +409,31 @@ describe("tenant lock wraps against real PostgreSQL", { skip: !DATABASE_URL }, (
 
     await enrol(passwordArgs());
     await ctx.insertEmailCheck();
+    const wrongArgs = { recipient: RECIPIENT, codeKeys: [original] };
+    const wrongIssued = await ctx.issue("firstTenantLockedStatement", wrongArgs);
+    await assert.rejects(
+      signFirstTenantLockedStatement(ctx.actor, {
+        cellId: LOCK_TEST_IDS.cell,
+        recipient: RECIPIENT,
+        codeKeys: [original],
+        proof: ctx.proofFor({
+          op: "firstTenantLockedStatement",
+          args: wrongArgs,
+          challenge: wrongIssued.challenge,
+        }),
+      }),
+      { code: "CEREMONY_PROOF_REFUSED" }
+    );
+    keys = await ctx.pool.query(
+      `SELECT key.id, key.version, key.public_key, key.revoked_at FROM exomem_code_keys AS key
+       WHERE key.tenant_id = $1 AND key.kind = 'recovery' ORDER BY key.version`,
+      [LOCK_TEST_IDS.tenant]
+    );
+    assert.equal(keys.rows.length, 1);
+    assert.equal(keys.rows[0]!.id, original.id);
+    assert.equal(keys.rows[0]!.revoked_at, null);
+
+    await ctx.insertEmailCheck();
     const args = { recipient: RECIPIENT, codeKeys: [staged.codeKey!] };
     const issued = await ctx.issue("firstTenantLockedStatement", args);
     const result = await signFirstTenantLockedStatement(ctx.actor, {

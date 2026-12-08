@@ -480,33 +480,25 @@ export async function signFirstTenantLockedStatement(
       ORDER BY created_at, wrap_id
       FOR UPDATE
     `;
-    for (const row of pending.rows as {
+    const pendingRows = pending.rows as {
       wrap_id: string;
       kind: string;
       version: number;
       publicKey: string;
-    }[]) {
-      const key = readCodeKeyInput(row);
-      const [codeKeyId] = await applyReplaceCodeKeys(tx, account, [key]);
-      await tx`
-        /* exomem:tenant-lock-apply-pending-code-key */
-        UPDATE exomem_tenant_lock_wraps
-        SET code_key_id = ${codeKeyId}::uuid,
-            pending_code_key_kind = NULL,
-            pending_code_key_version = NULL,
-            pending_code_key_public_key = NULL
-        WHERE wrap_id = ${row.wrap_id}::uuid
-      `;
-    }
-
+    }[];
     const active = await tx`
       /* exomem:tenant-lock-active-code-keys */
       SELECT id, kind, version, lower(encode(public_key, 'hex')) AS "publicKey" FROM exomem_code_keys
       WHERE tenant_id = ${actor.tenantId}::uuid AND revoked_at IS NULL
     `;
-    const activeKeys = active.rows as ActiveCodeKeyRow[];
-    const hasRecovery = activeKeys.some((key) => key.kind === "recovery");
-    if (!hasRecovery || !sameCodeKeys(active.rows, args.codeKeys))
+    const effectiveKeys: ActiveCodeKeyRow[] = [
+      ...(active.rows as ActiveCodeKeyRow[]).filter(
+        (key) => !pendingRows.some((pendingKey) => pendingKey.kind === key.kind)
+      ),
+      ...pendingRows.map((key) => ({ ...key, id: "" })),
+    ];
+    const hasRecovery = effectiveKeys.some((key) => key.kind === "recovery");
+    if (!hasRecovery || !sameCodeKeys(effectiveKeys, args.codeKeys))
       return { refused: "ceremony" as const };
     const wraps = await tx`
       /* exomem:tenant-lock-readiness-wraps */
@@ -523,9 +515,22 @@ export async function signFirstTenantLockedStatement(
     if (
       keyRow.warning_acknowledged_at === null ||
       keyRow.saved_code_confirmed_at === null ||
-      !lockReady(wraps.rows as WrapReadinessRow[], activeKeys)
+      !lockReady(wraps.rows as WrapReadinessRow[], effectiveKeys)
     ) {
       return { refused: "not_ready" as const };
+    }
+    for (const row of pendingRows) {
+      const key = readCodeKeyInput(row);
+      const [codeKeyId] = await applyReplaceCodeKeys(tx, account, [key]);
+      await tx`
+        /* exomem:tenant-lock-apply-pending-code-key */
+        UPDATE exomem_tenant_lock_wraps
+        SET code_key_id = ${codeKeyId}::uuid,
+            pending_code_key_kind = NULL,
+            pending_code_key_version = NULL,
+            pending_code_key_public_key = NULL
+        WHERE wrap_id = ${row.wrap_id}::uuid
+      `;
     }
     const generation = await tx`
       /* exomem:tenant-lock-first-statement */
