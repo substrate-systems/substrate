@@ -666,7 +666,9 @@ predate the image that needs them. Migration 0062 adds the lane and its arm;
 0088 adds the one admission function, `exomem_oauth_client_admitted`, and the
 stored `client_context`. The gateway reads the function on every token lookup,
 for every client, so roll a gateway image that calls it only after that web
-deploy, or every MCP call fails. The function exists first, so an older
+deploy, or every MCP call fails. Migration 0116 adds `exomem_sign_in_resets`,
+which the gateway's token lookup probes on every MCP request whether the reset
+switch is on — the same rule holds for it. The function exists first, so an older
 gateway's inlined rule keeps working against the new schema during the window.
 
 Enable the lane only when all of these are true:

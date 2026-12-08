@@ -37,7 +37,6 @@ export async function POST(request: Request): Promise<NextResponse> {
       const outcome = await cancelResetByCodeKey(stringField(body, "email")!, {
         challenge: stringField(body, "challenge")!,
         signatures: cancelCodeKeySignaturesField(body),
-        network,
       });
       await giveBackExomemRateLimit(EXOMEM_RATE_LIMITS.signInResetCancelNetwork, network);
       return json({ reset: outcome }, requestId);

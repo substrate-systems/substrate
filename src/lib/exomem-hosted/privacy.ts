@@ -39,7 +39,7 @@ const PRIVATE_EXOMEM_PATHS = [
   "/exomem/delete",
   "/exomem/email-change",
   "/exomem/unsubscribe",
-  // The reset's cancel page renders the emailed token's times for whoever opens it.
+  // The reset's cancel page takes the typed account email.
   "/exomem/reset",
 ] as const;
 

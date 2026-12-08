@@ -443,7 +443,7 @@ export async function resetCancelCodeChallenge(email: string): Promise<{
  */
 export async function cancelResetByCodeKey(
   email: string,
-  input: { challenge: string; signatures: readonly CancelCodeKeySignature[]; network: string }
+  input: { challenge: string; signatures: readonly CancelCodeKeySignature[] }
 ): Promise<"cancelled"> {
   const target = await resetTargetByEmail(email.trim());
   const resetId = target?.resetId ?? (await absentUuid("reset", email));
@@ -818,15 +818,19 @@ export async function sweepSignInResets(limit = SWEEP_LIMIT): Promise<SignInRese
         ...addresseeOf(row),
         payload: { version: 1, tenantId: row.tenant_id, resetId: row.id },
       });
+      return true;
+    });
+    if (marked) {
+      endedNotified += 1;
+      // After the commit, so a rolled-back mark leaves no event and a retried row
+      // does not re-emit.
       emitAccessEvent({
         event: `access.sign_in_reset.${row.state}`,
         outcome: "succeeded",
         tenantId: row.tenant_id,
         reason: row.cancel_reason ?? undefined,
       });
-      return true;
-    });
-    if (marked) endedNotified += 1;
+    }
   }
 
   // The prune (decision 4): `cancelled` and `expired` rows keep their record only while it may

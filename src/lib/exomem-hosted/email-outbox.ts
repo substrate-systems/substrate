@@ -1626,8 +1626,8 @@ const EXOMEM_EMAILS = {
   }),
   /**
    * The sign-in reset's start warning (add-sign-in-reset decision 2): like the reminder and the
-   * due notice it carries the cancel page's tokened link — the token derives from the reset's
-   * own id, so no payload holds it — sent while its reset still waits.
+   * due notice it carries no link — it shows the bare `/exomem/reset` address as text — sent
+   * while its reset still waits.
    */
   sign_in_reset_started: defineEmail({
     readPayload: readSignInResetStartedPayload,

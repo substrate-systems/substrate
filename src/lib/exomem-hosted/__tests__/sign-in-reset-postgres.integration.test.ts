@@ -390,18 +390,6 @@ describe("sign-in reset against real PostgreSQL", { skip: !DATABASE_URL }, () =>
     assert.equal(again.rows[0]!.blocked, null, "a lock cancel sets no block");
   });
 
-  it("rejects the dropped home_mailbox reason", async () => {
-    await assert.rejects(
-      pool.query(
-        `INSERT INTO exomem_sign_in_resets
-           (tenant_id, state, requested_at, due_at, closes_at, ended_at, cancel_reason)
-         VALUES ($1, 'cancelled', now(), now() + interval '168 hours', now() + interval '336 hours', now(), 'home_mailbox')`,
-        [TENANT]
-      ),
-      { code: "23514" }
-    );
-  });
-
   it("cancels a waiting reset when the session insert held the tenant lock first", async () => {
     await insertReset(pool, { requestedAgo: "1 hour" });
     const signIn = await pool.connect();

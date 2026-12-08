@@ -10,7 +10,7 @@
 - [x] 2.1 `KeysSideRecords.wired` (false on `NO_KEYS_SIDE_RECORDS`); start and finish refuse unless wired and lock off
 - [x] 2.2 `sign-in-reset.ts`: start, the Home lift on a fresh factor check, cancel-page cancel with and without a proof, finish (decision 6, every step), expiry, the sticky block
 - [x] 2.3 The cancel page's cancel-only proofs (app code, code-key signature) against the typed email: per-network-address bounds in `rate-limit.ts` only — never the account's code-miss budget or the app's lock counter — identical answers for a wrong proof, an unknown address and no waiting reset, an app code still spending its time step, and a locked app's correct code cancelling on the cancel page without a session
-- [x] 2.4 Routes under `/api/evermatter/access/reset/**` (start, finish, cancel page GET and POST) and the Home `allow` route on a fresh factor check; the cancel page GET changes nothing; owner routes keep the same-origin and CSRF rules
+- [x] 2.4 Routes under `/api/evermatter/access/reset/**` (start, finish, and the cancel-page proofs) and the Home `allow` route on a fresh factor check; owner routes keep the same-origin and CSRF rules
 - [x] 2.5 `EXOMEM_SIGN_IN_RESET` (off): refuses start and finish, never cancel
 - [x] 2.6 The lifecycle sweep, in bounded statements with unique dedupe keys: reminder 24 h before due, due notice, expiry, and the email and event for every ended reset whose `notified_at` is unset
 - [x] 2.7 The six emails; the owner-proved cancel's notice says to change the account email; content-free events

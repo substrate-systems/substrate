@@ -35,7 +35,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
         ? { outbox: outbox.value }
         : {}),
       ...(signInResets.status === "fulfilled" &&
-      signInResets.value.reminded + signInResets.value.dueNotified + signInResets.value.expired + signInResets.value.endedNotified > 0
+      signInResets.value.reminded + signInResets.value.dueNotified + signInResets.value.expired + signInResets.value.endedNotified + signInResets.value.pruned > 0
         ? { signInResets: signInResets.value }
         : {}),
     };

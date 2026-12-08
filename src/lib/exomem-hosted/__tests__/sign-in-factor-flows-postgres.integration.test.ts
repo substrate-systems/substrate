@@ -1568,7 +1568,6 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
           {
             challenge: fake.challenge,
             signatures: [{ version: 1, signature: randomBytes(64) }],
-            network: "cancel-key-ghost",
           }
         ),
         { code: "FACTOR_REFUSED" }
@@ -1581,7 +1580,6 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
         {
           challenge,
           signatures: [{ version: 1, signature: recovery.sign(tenantId, digest) }],
-          network: "cancel-key-right",
         }
       );
       assert.equal(outcome, "cancelled");
@@ -1655,7 +1653,6 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
           cancelResetByCodeKey(EMAIL, {
             challenge: (await resetCancelCodeChallenge(EMAIL)).challenge,
             signatures: [{ version: 1, signature: randomBytes(64) }],
-            network,
           }),
           { code: "FACTOR_REFUSED" }
         );
@@ -1665,7 +1662,6 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
       const outcome = await cancelResetByCodeKey(EMAIL, {
         challenge,
         signatures: [{ version: 1, signature: recovery.sign(tenantId, digest) }],
-        network,
       });
       assert.equal(outcome, "cancelled");
       const reset = await resetRow(started.resetId);

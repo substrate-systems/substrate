@@ -203,9 +203,7 @@ export async function passkeyAuthenticationOptions(
   input:
     | { purpose: "sign_in" }
     | { purpose: "second_step"; pendingId: string; tenantId: string }
-    | { purpose: "factor_check"; actor: FactorActor }
-    /** The cancel page's check (add-sign-in-reset decision 4): a raw binding, no session actor. */
-    | { purpose: "factor_check"; binding: string; tenantId: string },
+    | { purpose: "factor_check"; actor: FactorActor },
   settings: SignInFactorSettings
 ): Promise<PublicKeyCredentialRequestOptionsJSON> {
   const rpID = requirePasskeys(settings);
@@ -214,17 +212,13 @@ export async function passkeyAuthenticationOptions(
       ? null
       : input.purpose === "second_step"
         ? `pending:${input.pendingId}`
-        : "actor" in input
-          ? actorBinding(input.actor)
-          : input.binding;
+        : actorBinding(input.actor);
   const tenantId =
     input.purpose === "sign_in"
       ? null
       : input.purpose === "second_step"
         ? input.tenantId
-        : "actor" in input
-          ? input.actor.tenantId
-          : input.tenantId;
+        : input.actor.tenantId;
   const allowCredentials = tenantId ? await withExomemTransaction((tx) => activeCredentials(tx, tenantId)) : [];
   if (tenantId && allowCredentials.length === 0) throw exomemErrors.notFound();
   const { challenge } = mintCeremonyChallenge(input.purpose, binding);
