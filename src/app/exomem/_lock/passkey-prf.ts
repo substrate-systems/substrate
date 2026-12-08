@@ -27,6 +27,7 @@ export type PasskeyPrfFailure =
   | "prf_missing"
   | "prf_wrong_size"
   | "credential_mismatch"
+  | "user_not_verified"
   | "wrap_mismatch";
 
 export type PasskeyPrfResult<T> =
@@ -171,6 +172,10 @@ async function evaluatePrfAssertion(
     signal: WebAuthnAbortService.createNewAbortSignal(),
   })) as PublicKeyCredential | null;
   if (!credential) return refused("prf_missing");
+  // Both enrolment assertions need the user-verified flag (bit 2 of the authenticator data's flags);
+  // the server checks the one it receives, this checks the first, which never leaves the page.
+  const flags = new Uint8Array((credential.response as AuthenticatorAssertionResponse).authenticatorData)[32];
+  if (flags === undefined || (flags & 0x04) === 0) return refused("user_not_verified");
   const first = (
     credential.getClientExtensionResults() as {
       prf?: { results?: { first?: unknown } };
