@@ -5,13 +5,15 @@ import { finishSignInReset } from "@/lib/exomem-hosted/sign-in-reset";
 import { destinationFor } from "@/lib/exomem-hosted/second-step-routes";
 import { applySessionCookies } from "@/lib/exomem-hosted/sessions";
 import { applySignInDeviceCookie } from "@/lib/exomem-hosted/sign-in-device";
-import { clearPendingCookie, pendingDigestFromRequest } from "@/lib/exomem-hosted/sign-in-factor-cookies";
+import {
+  clearPendingCookie,
+  pendingDigestFromRequest,
+} from "@/lib/exomem-hosted/sign-in-factor-cookies";
 import { factorRoute, NO_STORE } from "@/lib/exomem-hosted/sign-in-factor-routes";
 import { signInFactorSettings } from "@/lib/exomem-hosted/sign-in-factor-settings";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-
 
 /**
  * POST /api/exomem/access/reset/finish: finishes the pending sign-in's due reset — every factor
@@ -23,8 +25,13 @@ export async function POST(request: Request): Promise<NextResponse> {
   return factorRoute(request, "sign_in_reset.finish", { sameOrigin: true }, async (requestId) => {
     const digest = pendingDigestFromRequest(request);
     if (!digest) throw exomemErrors.secondStepInvalid();
-    const finished = await finishSignInReset({ pendingDigest: digest, settings: signInFactorSettings(), records: keysSideRecords });
-    const destination = await destinationFor(request, finished.formNonce);
+    const finished = await finishSignInReset({
+      pendingDigest: digest,
+      settings: signInFactorSettings(),
+      records: keysSideRecords,
+    });
+    // Recovery never takes a download return: its plain answer is Home, spelled out here.
+    const destination = (await destinationFor(request, finished.formNonce)) ?? "/exomem/home";
     const response = NextResponse.json(
       { success: true, status: "accepted", destination, requestId },
       { status: 200, headers: NO_STORE }

@@ -108,8 +108,10 @@ async function answer(request: NextRequest, requestId: string): Promise<NextResp
     });
     if (!outcome.ok) return refuse(outcome.stage);
     // An account with a factor goes on to its second step; one pending enrolment to Home's recovery view.
-    if (outcome.kind === "second_step") return secondStepOpened(request, requestId, outcome.pendingSecret);
-    if (outcome.kind === "recovery") return recoveryOpened(request, requestId, outcome.tenantId, outcome.recovery);
+    if (outcome.kind === "second_step")
+      return secondStepOpened(request, requestId, outcome.pendingSecret);
+    if (outcome.kind === "recovery")
+      return recoveryOpened(request, requestId, outcome.tenantId, outcome.recovery);
 
     let destination: string | null;
     let session: AdmittedInvite["session"];
@@ -118,8 +120,7 @@ async function answer(request: NextRequest, requestId: string): Promise<NextResp
     // The invitation's own event, counted as the invitation link's route counts it.
     let invitationRedeemed = false;
     if (outcome.kind === "sign_in") {
-      // No form nonce is a plain sign-in: no flow of its own, so a pending return may apply.
-      destination = formNonce !== undefined ? await destinationFor(request, formNonce) : null;
+      destination = await destinationFor(request, formNonce);
       session = outcome.session;
       tenantId = outcome.session.tenantId;
     } else {

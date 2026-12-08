@@ -15,7 +15,12 @@ import {
 import type { SecondStepCompleted, AdmitWithFactorCheck } from "./second-step";
 import { openInvitationSecondStep } from "./second-step";
 import { generateExternalToken, tokenDigest } from "./security";
-import { applySessionCookies, clearMagicLinkChallengeCookie, clearSessionCookies, type SessionMaterial } from "./sessions";
+import {
+  applySessionCookies,
+  clearMagicLinkChallengeCookie,
+  clearSessionCookies,
+  type SessionMaterial,
+} from "./sessions";
 import { applySignInDeviceCookie } from "./sign-in-device";
 import {
   applyPendingCookie,
@@ -34,14 +39,25 @@ const RECOVERY_VIEW_PATH = "/exomem/home";
  * Where a window goes after signing in. An app's sign-in page names its own request with its form
  * nonce; a request that is gone, replaced or expired sends the person to the expired-request page.
  */
-export async function destinationFor(request: Request, formNonce: string | null | undefined): Promise<string> {
-  if (formNonce === undefined || formNonce === null) return "/exomem/home";
+export async function destinationFor(
+  request: Request,
+  formNonce: string | null | undefined
+): Promise<string | null> {
+  // A missing or empty nonce is no flow of its own: null, for the caller to decide over.
+  if (!formNonce) return null;
   return (await oauthConsentPathForNonce(request, formNonce)) ?? EXPIRED_REQUEST_PATH;
 }
 
 /** The answer that opens the second step: the page shows it; the cookie holds the step's secret. */
-export function secondStepOpened(request: Request, requestId: string, pendingSecret: string): NextResponse {
-  const response = NextResponse.json({ success: true, status: "second_step", requestId }, { status: 200, headers: NO_STORE });
+export function secondStepOpened(
+  request: Request,
+  requestId: string,
+  pendingSecret: string
+): NextResponse {
+  const response = NextResponse.json(
+    { success: true, status: "second_step", requestId },
+    { status: 200, headers: NO_STORE }
+  );
   applyPendingCookie(response, pendingSecret);
   clearMagicLinkChallengeCookie(response, request);
   return response;
@@ -80,9 +96,12 @@ export function recoveryOpened(
 }
 
 /** The invitation admission a second step completes, through the window's live app request. */
-export function browserAdmission(request: Request): AdmitWithFactorCheck<AdmittedInvite & { expired: boolean }> {
+export function browserAdmission(
+  request: Request
+): AdmitWithFactorCheck<AdmittedInvite & { expired: boolean }> {
   return async ({ inviteDigest, formNonce, ownerFactorCheck }) => {
-    const live = formNonce === null ? null : await liveOAuthContinuationForNonce(request, formNonce);
+    const live =
+      formNonce === null ? null : await liveOAuthContinuationForNonce(request, formNonce);
     const admitted = await admitInviteForBrowser({
       inviteDigest,
       oauth: live,
@@ -108,22 +127,31 @@ export async function secondStepCompleted(
       ? invitation.expired
         ? EXPIRED_REQUEST_PATH
         : invitation.destination
-      : completed.formNonce
-        ? await destinationFor(request, completed.formNonce)
-        : null
+      : await destinationFor(request, completed.formNonce)
   );
   const response = NextResponse.json(
     { success: true, status: "accepted", destination, requestId },
     { status: 200, headers: NO_STORE }
   );
   signInReturn.clear(response);
-  await applySessionCookies(response, invitation ? invitation.session : (completed as Extract<typeof completed, { kind: "session" }>).session, request);
+  await applySessionCookies(
+    response,
+    invitation
+      ? invitation.session
+      : (completed as Extract<typeof completed, { kind: "session" }>).session,
+    request
+  );
   clearPendingCookie(response);
   clearRecoveryCookies(response);
   applySignInDeviceCookie(response, completed.tenantId);
   if (invitation?.connected) clearOAuthContinuationCookie(response);
   if (invitation && !invitation.viaOAuth) {
-    emitAccessEvent({ event: "access.invite.redeemed", outcome: "succeeded", requestId, tenantId: completed.tenantId });
+    emitAccessEvent({
+      event: "access.invite.redeemed",
+      outcome: "succeeded",
+      requestId,
+      tenantId: completed.tenantId,
+    });
   }
   return response;
 }
