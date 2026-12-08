@@ -42,6 +42,14 @@ import {
 } from "./cloud-upstream";
 import { hasForbiddenGatewayHeaders } from "./forbidden-headers";
 import {
+  deleteRenamed,
+  RENAMED_HEADER_CONFLICT,
+  readRenamed,
+  renamedHeader,
+  setRenamed,
+  type RenamedHeader,
+} from "./renamed-headers";
+import {
   CLOUD_IMPORT_RECIPIENT_PATH,
   cloudImportRecipientId,
 } from "../lib/exomem/cloud-import-contract";
@@ -99,16 +107,21 @@ const FORWARDED_REQUEST_HEADERS = [
 const MCP_PARAMETER_HEADER_PREFIX = "mcp-param-";
 // These headers identify the authenticated app to the cell. A cloud cell
 // trusts them because its bearer proves the request came from here, so the
-// gateway sets them itself: a caller's `x-exomem-*` header is refused by
-// hasForbiddenGatewayHeaders, and neither name is on the forwarding allowlist
-// or starts with MCP_PARAMETER_HEADER_PREFIX.
-const CELL_CLIENT_NAME_HEADER = "x-exomem-oauth-client";
-const CELL_CLIENT_CONTEXT_HEADER = "x-exomem-client-context";
-const CELL_APP_ID_HEADER = "x-exomem-app-id";
+// gateway sets them itself: a caller's `x-exomem-*` or `x-evermatter-*` header
+// is refused by hasForbiddenGatewayHeaders, and neither name is on the
+// forwarding allowlist or starts with MCP_PARAMETER_HEADER_PREFIX.
+// Each is a {name, legacy} pair stamped under both spellings, because a cell
+// on a release before the rename reads only `x-exomem-*`.
+const CELL_CLIENT_NAME_HEADER = renamedHeader("x-exomem-oauth-client");
+const CELL_CLIENT_CONTEXT_HEADER = renamedHeader("x-exomem-client-context");
+const CELL_APP_ID_HEADER = renamedHeader("x-exomem-app-id");
 // The origin a link a person follows names — the product site's while it serves — so the
 // cell can name it in the person-facing links its replies carry. Trusted like the headers
 // above: set here, refused from callers.
-const CELL_APP_ORIGIN_HEADER = "x-exomem-app-origin";
+const CELL_APP_ORIGIN_HEADER = renamedHeader("x-exomem-app-origin");
+// NOTICE_HEADER names the legacy spelling; the pair stamps its Evermatter twin too.
+const CELL_NOTICE_HEADER = renamedHeader(NOTICE_HEADER);
+const CELL_ARTIFACT_GRANT_HEADER = renamedHeader("x-exomem-artifact-grant");
 // The operator's service notice (add-exomem-service-notices D3) travels the same way:
 // the gateway sets NOTICE_HEADER from its own lookup, and a caller's copy never gets here.
 // RFC 9110 section 5.5: a field value this gateway sends is visible ASCII and spaces.
@@ -132,14 +145,16 @@ const MAX_CELL_UPLOAD_ANSWER_BYTES = 64 * 1024;
 const MAX_CLOUD_DISCOVERY_BYTES = 64 * 1024;
 // The cell's download answer headers the gateway relays, and no others. The
 // gateway sets its own cache-control, so the cell's is never on this list.
-const RELAYED_DOWNLOAD_HEADERS = [
+// A renamed pair reads either spelling and relays both, because a client on a
+// release before the rename reads only `x-exomem-*`.
+const RELAYED_DOWNLOAD_HEADERS: ReadonlyArray<string | RenamedHeader> = [
   "content-length",
   "content-range",
   "accept-ranges",
   "content-type",
   "content-disposition",
-  "x-exomem-sha256",
-  "x-exomem-size",
+  renamedHeader("x-exomem-sha256"),
+  renamedHeader("x-exomem-size"),
 ];
 const MAX_CLOUD_CONCURRENCY = 16;
 const MAX_CLOUD_TENANT_CONCURRENCY = 4;
@@ -670,11 +685,15 @@ async function proxyToCell(
   const clientName = isServiceCredentialAccess(access)
     ? access.clientId
     : cellClientName(access.client);
-  if (clientName === null) forwardHeaders.delete(CELL_CLIENT_NAME_HEADER);
-  else forwardHeaders.set(CELL_CLIENT_NAME_HEADER, clientName);
-  forwardHeaders.set(CELL_CLIENT_CONTEXT_HEADER, access.client.clientContext);
-  forwardHeaders.set(CELL_APP_ID_HEADER, access.grantId);
-  forwardHeaders.set(CELL_APP_ORIGIN_HEADER, personFacingAppOrigin(exomemPublicBaseUrlFromEnv()));
+  if (clientName === null) deleteRenamed(forwardHeaders, CELL_CLIENT_NAME_HEADER);
+  else setRenamed(forwardHeaders, CELL_CLIENT_NAME_HEADER, clientName);
+  setRenamed(forwardHeaders, CELL_CLIENT_CONTEXT_HEADER, access.client.clientContext);
+  setRenamed(forwardHeaders, CELL_APP_ID_HEADER, access.grantId);
+  setRenamed(
+    forwardHeaders,
+    CELL_APP_ORIGIN_HEADER,
+    personFacingAppOrigin(exomemPublicBaseUrlFromEnv())
+  );
   // The notice is a courtesy to the person: a lookup that fails must not fail their request,
   // so any error sends the request on without the header. Set or deleted, never a caller's copy.
   // An active incident goes first; the account notice (waiting sign-in reset) goes ahead of
@@ -695,8 +714,8 @@ async function proxyToCell(
   } catch {
     serviceNotice = accountNotice;
   }
-  if (serviceNotice === null) forwardHeaders.delete(NOTICE_HEADER);
-  else forwardHeaders.set(NOTICE_HEADER, serviceNotice);
+  if (serviceNotice === null) deleteRenamed(forwardHeaders, CELL_NOTICE_HEADER);
+  else setRenamed(forwardHeaders, CELL_NOTICE_HEADER, serviceNotice);
   // D5: with the hold on, every body is prepared through the one capped
   // reader, so a held request can be sent again. A body over the cap streams
   // as before and is never held.
@@ -726,7 +745,8 @@ async function proxyToCell(
     const key = config.artifactSigningKey;
     if (!key) return;
     try {
-      forwardHeaders.set(
+      setRenamed(
+        forwardHeaders,
         CLOUD_ORIGIN_HEADER,
         await signCloudOriginProof(access, key, { purpose: "mcp" })
       );
@@ -734,19 +754,23 @@ async function proxyToCell(
       // the control plane, so it is never signed the route capsule — its call
       // carries the origin proof alone, like a cell not selected for uploads.
       if (cloudUploadEnabled(config, access.cellId) && !isServiceCredentialAccess(access)) {
-        forwardHeaders.set(CLOUD_UPLOAD_ROUTE_HEADER, await signCloudUploadRoute(access, key));
+        setRenamed(
+          forwardHeaders,
+          CLOUD_UPLOAD_ROUTE_HEADER,
+          await signCloudUploadRoute(access, key)
+        );
       }
     } catch {
       // Without the proof the cell counts the request as bearer-only, and an upload cell
       // reports uploads unavailable; the MCP request itself proceeds.
-      forwardHeaders.delete(CLOUD_ORIGIN_HEADER);
-      forwardHeaders.delete(CLOUD_UPLOAD_ROUTE_HEADER);
+      deleteRenamed(forwardHeaders, CLOUD_ORIGIN_HEADER);
+      deleteRenamed(forwardHeaders, CLOUD_UPLOAD_ROUTE_HEADER);
       console.warn({ event: "exomem_cloud_gateway_upload_origin_unsigned" });
     }
     if (inspectArtifacts && request.method === "POST") {
       const grant = read?.inspected ? cloudArtifactGrant(read.inspected, access.cellId, key) : null;
-      if (grant) forwardHeaders.set("x-exomem-artifact-grant", grant);
-      else forwardHeaders.delete("x-exomem-artifact-grant");
+      if (grant) setRenamed(forwardHeaders, CELL_ARTIFACT_GRANT_HEADER, grant);
+      else deleteRenamed(forwardHeaders, CELL_ARTIFACT_GRANT_HEADER);
     }
   };
 
@@ -921,9 +945,13 @@ async function relayUploadToCell(
     "accept-encoding": "identity",
     authorization: `Bearer ${deriveCloudCellBearer(config.cellTokenKey, login.cellId)}`,
     "x-request-id": randomUUID(),
-    [CLOUD_ORIGIN_HEADER]: await signCloudOriginProof(login, key, { purpose: "upload", ticket }),
-    [CLOUD_UPLOAD_TICKET_HEADER]: ticket,
   });
+  setRenamed(
+    headers,
+    CLOUD_ORIGIN_HEADER,
+    await signCloudOriginProof(login, key, { purpose: "upload", ticket })
+  );
+  setRenamed(headers, CLOUD_UPLOAD_TICKET_HEADER, ticket);
   const contentType = request.headers.get("content-type");
   if (contentType !== null) headers.set("content-type", contentType);
 
@@ -1123,9 +1151,11 @@ export async function handleCloudImportRecipientRequest(
       storageBindingId: target.binding_id,
       registrationId: target.registration_id,
     }));
+    const proofHeaders = new Headers();
+    setRenamed(proofHeaders, CLOUD_ORIGIN_HEADER, proof);
     const response = await budget.run(() => fetchCell(url, {
       method: "GET",
-      headers: { [CLOUD_ORIGIN_HEADER]: proof },
+      headers: proofHeaders,
       redirect: "manual",
       signal,
       dispatcher: (dependencies.upstream ?? gatewayCloudUpstream()).dispatcher,
@@ -1332,8 +1362,12 @@ async function relayDownloadFromCell(
     "accept-encoding": "identity",
     authorization: `Bearer ${deriveCloudCellBearer(config.cellTokenKey, login.cellId)}`,
     "x-request-id": randomUUID(),
-    [CLOUD_ORIGIN_HEADER]: await signCloudOriginProof(login, key, { purpose: "download", path }),
   });
+  setRenamed(
+    headers,
+    CLOUD_ORIGIN_HEADER,
+    await signCloudOriginProof(login, key, { purpose: "download", path })
+  );
   const range = request.headers.get("range");
   if (range !== null) headers.set("range", range);
 
@@ -1365,8 +1399,19 @@ async function relayDownloadFromCell(
   }
   const relayed = new Headers({ "cache-control": "no-store" });
   for (const name of RELAYED_DOWNLOAD_HEADERS) {
-    const value = upstream.headers.get(name);
-    if (value !== null) relayed.set(name, value);
+    if (typeof name === "string") {
+      const value = upstream.headers.get(name);
+      if (value !== null) relayed.set(name, value);
+      continue;
+    }
+    const value = readRenamed(upstream.headers, name);
+    // The two spellings of one header with different values is a malformed
+    // cell answer, refused like any other bad value from it.
+    if (value === RENAMED_HEADER_CONFLICT) {
+      await upstream.body?.cancel().catch(() => undefined);
+      return errorResponse(502, "CELL_ANSWER_INVALID");
+    }
+    if (value !== null) setRenamed(relayed, name, value);
   }
   if (options.browser) {
     const disposition = browserDisposition(

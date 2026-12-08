@@ -313,6 +313,15 @@ describe("Cloud upload handoff at the gateway", () => {
     assert.equal(headers.get("x-exomem-cloud-upload-ticket"), `exomem-upload:${NONCE}`);
     assert.equal(headers.get("content-type"), "multipart/form-data; boundary=x");
     assert.equal(body, "--x\r\n...original bytes...\r\n--x--\r\n");
+    // Old-release cells read only `x-exomem-*`, so the proof and ticket go under both spellings.
+    assert.equal(
+      headers.get("x-evermatter-cloud-upload-ticket"),
+      `exomem-upload:${NONCE}`
+    );
+    assert.equal(
+      headers.get("x-evermatter-cloud-origin"),
+      headers.get("x-exomem-cloud-origin")
+    );
     const proof = await jwtVerify(headers.get("x-exomem-cloud-origin")!, publicKey, {
       issuer: RESOURCE,
       audience: "exomem-cloud-origin",
