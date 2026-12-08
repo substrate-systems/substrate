@@ -49,13 +49,12 @@ export default function ExomemSupportPage() {
       <ol>
         <li>why you believe the content is illegal;</li>
         <li>
-          the exact location (URL) of the content and the account that holds it; we cannot act
-          on a notice that does not name the account, except for the police path described
-          below;
+          the exact location (URL) of the content and the account that holds it; we cannot act on a
+          notice that does not name the account, except for the police path described below;
         </li>
         <li>
-          your name and email address — not required for reports of offences under Articles 3
-          to 7 of Directive 2011/93/EU (child sexual abuse and exploitation);
+          your name and email address — not required for reports of offences under Articles 3 to 7
+          of Directive 2011/93/EU (child sexual abuse and exploitation);
         </li>
         <li>
           a statement that you believe in good faith that the report is accurate and complete.
@@ -70,15 +69,15 @@ export default function ExomemSupportPage() {
         Reports of offences under Articles 3 to 7 of Directive 2011/93/EU, or of a threat to
         someone&apos;s life or safety, take a faster path. We disable access to the item at once,
         keep it for the authorities, and report it to the authorities of the Member State concerned,
-        or to the Estonian Police and Border Guard Board when that state is unclear. We
-        do not contact the account holder first; if the report does not name the account, we pass
-        the report to the police.
+        or to the Estonian Police and Border Guard Board when that state is unclear. We do not
+        contact the account holder first; if the report does not name the account, we pass the
+        report to the police.
       </p>
       <p>
         For every other notice, we first check that it is substantiated. If it is, we ask the
         account holder to remove the item within 72 hours. If the holder does not act within that
-        time, we delete that one item and send the holder a statement of reasons. We then tell the sender our decision and
-        how to contest it: reply to the contact address, or go to court.
+        time, we delete that one item and send the holder a statement of reasons. We then tell the
+        sender our decision and how to contest it: reply to the contact address, or go to court.
       </p>
     </ExomemPublicPage>
   );

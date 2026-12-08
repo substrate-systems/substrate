@@ -86,11 +86,11 @@ export default function ExomemPrivacyPage() {
         reaches only the service providers listed on this page and the clients the account holder
         connects. We keep it for as long as the account holder keeps the saved item; after they
         delete the item or their account, copies expire on the schedule under &ldquo;Retention,
-        export, and deletion&rdquo; below. Our lawful basis is legitimate interest (GDPR
-        Article 6(1)(f)): the account holder&apos;s interest in keeping a private copy of what they
-        read. A person named in saved content can ask for its erasure through the contact address
-        above. They can also object to this processing under GDPR Article 21 through the same
-        address. This section is the information we provide under GDPR Article 14(5)(b).
+        export, and deletion&rdquo; below. Our lawful basis is legitimate interest (GDPR Article
+        6(1)(f)): the account holder&apos;s interest in keeping a private copy of what they read. A
+        person named in saved content can ask for its erasure through the contact address above.
+        They can also object to this processing under GDPR Article 21 through the same address. This
+        section is the information we provide under GDPR Article 14(5)(b).
       </p>
 
       <h2>Purposes and legal bases</h2>
