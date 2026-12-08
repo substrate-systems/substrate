@@ -387,7 +387,7 @@ BEGIN
       IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'substrate_app') THEN
         EXECUTE format('GRANT SELECT, INSERT ON %I TO substrate_app', cloud_table);
         IF cloud_table = 'exomem_tenant_lock_keys' THEN
-          EXECUTE format('GRANT UPDATE (mode_statement_generation, first_tenant_locked_statement_at, saved_code_confirmed_at, enable_notice_queued_at, updated_at) ON %I TO substrate_app', cloud_table);
+          EXECUTE format('GRANT UPDATE (ceremony_public_key, ceremony_key_registered_at, key_check_value, mode_statement_generation, first_tenant_locked_statement_at, saved_code_confirmed_at, enable_notice_queued_at, updated_at) ON %I TO substrate_app', cloud_table);
         ELSE
           EXECUTE format('GRANT UPDATE (consumed_at) ON %I TO substrate_app', cloud_table);
         END IF;

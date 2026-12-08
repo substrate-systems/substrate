@@ -18,6 +18,7 @@ import {
   registerTenantLockCeremonyKey,
   signFirstTenantLockedStatement,
 } from "../tenant-lock";
+import { enrolLockWrap } from "../tenant-lock-wraps";
 import * as keysSide from "../sign-in-factors";
 import { ensureExomemPostgresTestExtensions } from "./postgres-test-extensions";
 
@@ -173,29 +174,90 @@ describe("tenant lock control-plane core against real PostgreSQL", { skip: !DATA
     });
   }
 
-  async function register(cell = CELL, proofInput?: CeremonyProof) {
-    const issued = await issue("registerCeremonyKey", registrationArgs, cell);
+  async function registerMaterial(
+    privateKey: KeyObject,
+    args: CeremonyArguments["registerCeremonyKey"],
+    cell = CELL,
+    proofInput?: CeremonyProof
+  ) {
+    const issued = await issue("registerCeremonyKey", args, cell);
     const proof =
       proofInput ??
-      proofFor(ceremonyKeys.privateKey, {
+      proofFor(privateKey, {
         op: "registerCeremonyKey",
-        args: registrationArgs,
+        args,
         cell,
         challenge: issued.challenge,
       });
     await registerTenantLockCeremonyKey(actor, {
       cellId: cell,
-      publicKey: ceremonyPublicKey,
-      keyCheckValue: registrationArgs.keyCheckValue,
-      rootKeyVersion: 1,
+      publicKey: args.publicKey,
+      keyCheckValue: args.keyCheckValue,
+      rootKeyVersion: args.rootKeyVersion,
       warningAcknowledged: true,
       proof,
     });
     return issued;
   }
 
+  async function register(cell = CELL, proofInput?: CeremonyProof) {
+    return registerMaterial(ceremonyKeys.privateKey, registrationArgs, cell, proofInput);
+  }
+
+  function replacementRegistration() {
+    const keys = generateKeyPairSync("ed25519");
+    return {
+      keys,
+      args: {
+        publicKey: rawPublicKey(keys.publicKey).toString("hex"),
+        keyCheckValue: randomBytes(16).toString("hex"),
+        rootKeyVersion: 1,
+      },
+    };
+  }
+
   function ciphertext(): Buffer {
     return Buffer.concat([Buffer.from([1]), randomBytes(60)]);
+  }
+
+  function passwordWrapArgs(): CeremonyArguments["enrolLockWrap"] {
+    return {
+      method: "password",
+      wrap: ciphertext().toString("base64url"),
+      credentialId: null,
+      prfSalt: null,
+      password: {
+        salt: randomBytes(16).toString("base64url"),
+        memoryKiB: 65536,
+        iterations: 3,
+        parallelism: 4,
+        checkPublicKey: randomBytes(32).toString("base64url"),
+      },
+      codeKey: null,
+    };
+  }
+
+  async function insertPasswordWrap(cell = CELL, tenant = TENANT) {
+    await pool.query(
+      `INSERT INTO exomem_tenant_lock_wraps (cell_id, tenant_id, method, wrap_format_version, root_key_version, ciphertext, password_salt, argon2_memory_kib, argon2_iterations, argon2_parallelism, check_public_key)
+       VALUES ($1, $2, 'password', 1, 1, $3, $4, 65536, 3, 4, $5)`,
+      [cell, tenant, ciphertext(), randomBytes(16), randomBytes(32)]
+    );
+  }
+
+  async function keyMaterialRow(cell = CELL) {
+    const result = await pool.query<{
+      public_key: string;
+      key_check_value: string;
+      ceremony_key_registered_at: Date;
+    }>(
+      `SELECT lower(encode(ceremony_public_key, 'hex')) AS public_key,
+              lower(encode(key_check_value, 'hex')) AS key_check_value,
+              ceremony_key_registered_at
+       FROM exomem_tenant_lock_keys WHERE cell_id = $1`,
+      [cell]
+    );
+    return result.rows[0]!;
   }
 
   async function markReady(cell = CELL) {
@@ -390,6 +452,122 @@ describe("tenant lock control-plane core against real PostgreSQL", { skip: !DATA
       (await pool.query("SELECT count(*)::int AS n FROM exomem_tenant_lock_keys")).rows[0]!.n,
       0
     );
+  });
+
+  it("re-registers an abandoned ceremony key and the old key no longer verifies a proof", async () => {
+    await register();
+    await pool.query(
+      "UPDATE exomem_tenant_lock_keys SET ceremony_key_registered_at = '2000-01-01T00:00:00Z' WHERE cell_id = $1",
+      [CELL]
+    );
+    const replacement = replacementRegistration();
+    await registerMaterial(replacement.keys.privateKey, replacement.args);
+
+    const row = await keyMaterialRow();
+    assert.equal(row.public_key, replacement.args.publicKey);
+    assert.equal(row.key_check_value, replacement.args.keyCheckValue);
+    assert.equal(row.ceremony_key_registered_at > new Date("2001-01-01T00:00:00Z"), true);
+
+    const wrapArgs = passwordWrapArgs();
+    const oldIssued = await issue("enrolLockWrap", wrapArgs);
+    await assert.rejects(
+      enrolLockWrap(actor, {
+        cellId: CELL,
+        arguments: wrapArgs,
+        proof: proofFor(ceremonyKeys.privateKey, {
+          op: "enrolLockWrap",
+          args: wrapArgs,
+          challenge: oldIssued.challenge,
+        }),
+      }),
+      { code: "CEREMONY_PROOF_REFUSED" }
+    );
+    const replacementIssued = await issue("enrolLockWrap", wrapArgs);
+    const enrolled = await enrolLockWrap(actor, {
+      cellId: CELL,
+      arguments: wrapArgs,
+      proof: proofFor(replacement.keys.privateKey, {
+        op: "enrolLockWrap",
+        args: wrapArgs,
+        challenge: replacementIssued.challenge,
+      }),
+    });
+    assert.equal(typeof enrolled.wrapId, "string");
+  });
+
+  it("refuses ceremony-key re-registration once any wrap exists", async () => {
+    await register();
+    await insertPasswordWrap();
+    const before = await keyMaterialRow();
+    const replacement = replacementRegistration();
+    await assert.rejects(registerMaterial(replacement.keys.privateKey, replacement.args), {
+      code: "CODE_KEY_CHANGE_REFUSED",
+    });
+    const after = await keyMaterialRow();
+    assert.equal(after.public_key, before.public_key);
+    assert.equal(after.key_check_value, before.key_check_value);
+    assert.equal(
+      (
+        await pool.query(
+          "SELECT count(*)::int AS n FROM exomem_tenant_lock_keys WHERE cell_id = $1",
+          [CELL]
+        )
+      ).rows[0]!.n,
+      1
+    );
+  });
+
+  it("refuses ceremony-key re-registration once the lock is enabled", async () => {
+    await register();
+    await pool.query(
+      "UPDATE exomem_tenant_lock_keys SET first_tenant_locked_statement_at = now(), mode_statement_generation = 1 WHERE cell_id = $1",
+      [CELL]
+    );
+    const before = await keyMaterialRow();
+    const replacement = replacementRegistration();
+    await assert.rejects(registerMaterial(replacement.keys.privateKey, replacement.args), {
+      code: "CODE_KEY_CHANGE_REFUSED",
+    });
+    const after = await keyMaterialRow();
+    assert.equal(after.public_key, before.public_key);
+    assert.equal(after.key_check_value, before.key_check_value);
+  });
+
+  it("leaves another tenant's cell untouched by ceremony-key re-registration", async () => {
+    await register();
+    const otherUser = randomUUID();
+    const otherTenant = randomUUID();
+    const otherCell = "cccccccccccccccc";
+    const otherPublicKey = randomBytes(32).toString("hex");
+    const otherKeyCheckValue = randomBytes(16).toString("hex");
+    await pool.query(
+      "INSERT INTO exomem_users (id, email) VALUES ($1, 'other-lock-cell@example.com')",
+      [otherUser]
+    );
+    await pool.query(
+      "INSERT INTO exomem_tenants (id, owner_user_id, status, desired_state) VALUES ($1, $2, 'active', 'running')",
+      [otherTenant, otherUser]
+    );
+    await pool.query(
+      "INSERT INTO exomem_cloud_cells (cell_id, tenant_id, desired_state, ready) VALUES ($1, $2, 'running', true)",
+      [otherCell, otherTenant]
+    );
+    await pool.query(
+      `INSERT INTO exomem_tenant_lock_keys (cell_id, tenant_id, ceremony_public_key, ceremony_key_registered_at, key_check_value, root_key_version, warning_acknowledged_at)
+       VALUES ($1, $2, $3, now(), $4, 1, now())`,
+      [
+        otherCell,
+        otherTenant,
+        Buffer.from(otherPublicKey, "hex"),
+        Buffer.from(otherKeyCheckValue, "hex"),
+      ]
+    );
+
+    const replacement = replacementRegistration();
+    await registerMaterial(replacement.keys.privateKey, replacement.args);
+    const other = await keyMaterialRow(otherCell);
+    assert.equal(other.public_key, otherPublicKey);
+    assert.equal(other.key_check_value, otherKeyCheckValue);
   });
 
   it("refuses a signature made for another operation and consumes its challenge", async () => {

@@ -345,7 +345,16 @@ export async function registerTenantLockCeremonyKey(
       VALUES (
         ${input.cellId}, ${actor.tenantId}::uuid, ${key}, now(), ${keyCheckValue}, 1, now()
       )
-      ON CONFLICT (cell_id) DO NOTHING
+      ON CONFLICT (cell_id) DO UPDATE SET
+        ceremony_public_key = EXCLUDED.ceremony_public_key,
+        ceremony_key_registered_at = EXCLUDED.ceremony_key_registered_at,
+        key_check_value = EXCLUDED.key_check_value,
+        updated_at = now()
+      WHERE exomem_tenant_lock_keys.first_tenant_locked_statement_at IS NULL
+        AND NOT EXISTS (
+          SELECT 1 FROM exomem_tenant_lock_wraps AS wrap
+          WHERE wrap.cell_id = exomem_tenant_lock_keys.cell_id
+        )
       RETURNING cell_id
     `;
     if (inserted.rows.length !== 1) throw exomemErrors.codeKeyChangeRefused();

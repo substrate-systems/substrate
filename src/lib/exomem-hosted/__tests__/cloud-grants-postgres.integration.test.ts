@@ -654,10 +654,45 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
       "INSERT INTO exomem_tenant_lock_challenges (challenge_digest, tenant_id, session_id, cell_id, operation, argument_hash, expires_at) VALUES ($1, $2, $3, $4, 'registerCeremonyKey', $5, now() + interval '5 minutes')",
       [randomBytes(32), tenant, session, cell, randomBytes(32)]
     );
+    const keyUpdateColumns = await ownerPool!.query<{ column_name: string }>(
+      `SELECT DISTINCT column_name
+       FROM information_schema.column_privileges
+       WHERE table_schema = current_schema() AND table_name = 'exomem_tenant_lock_keys'
+         AND grantee = 'substrate_app' AND privilege_type = 'UPDATE'
+       ORDER BY column_name`
+    );
+    assert.deepEqual(
+      keyUpdateColumns.rows.map((row) => row.column_name),
+      [
+        "ceremony_key_registered_at",
+        "ceremony_public_key",
+        "enable_notice_queued_at",
+        "first_tenant_locked_statement_at",
+        "key_check_value",
+        "mode_statement_generation",
+        "saved_code_confirmed_at",
+        "updated_at",
+      ]
+    );
+    assert.equal(
+      (
+        await appPool!.query(
+          "UPDATE exomem_tenant_lock_keys SET ceremony_public_key = $1, key_check_value = $2, ceremony_key_registered_at = now(), updated_at = now() WHERE cell_id = $3",
+          [randomBytes(32), randomBytes(16), cell]
+        )
+      ).rowCount,
+      1
+    );
+    await assert.rejects(
+      appPool!.query("UPDATE exomem_tenant_lock_keys SET root_key_version = 2 WHERE cell_id = $1", [
+        cell,
+      ]),
+      { code: "42501" }
+    );
     await assert.rejects(
       appPool!.query(
-        "UPDATE exomem_tenant_lock_keys SET ceremony_public_key = $1 WHERE cell_id = $2",
-        [randomBytes(32), cell]
+        "UPDATE exomem_tenant_lock_keys SET warning_acknowledged_at = now() WHERE cell_id = $1",
+        [cell]
       ),
       { code: "42501" }
     );
