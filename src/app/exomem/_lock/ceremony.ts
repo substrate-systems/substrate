@@ -47,7 +47,7 @@ function sortedCodeKeys(keys: readonly CodeKeyInput[]) {
 }
 
 /** The exact argument object whose JCS text the operation hash commits to. */
-export function ceremonyArgumentJson<O extends LockCeremonyOperation>(
+function ceremonyArgumentJson<O extends LockCeremonyOperation>(
   operation: O,
   args: CeremonyArguments[O]
 ): unknown {

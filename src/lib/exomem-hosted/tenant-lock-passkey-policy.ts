@@ -3,7 +3,7 @@ import type { TenantLockPasskeyPolicy } from "./tenant-lock-config";
 const crossDeviceReason =
   "This passkey is on another device, reached by a QR code, and that kind of passkey can't lock your cloud cell yet. Add it on the device that holds it, or use a security key.";
 
-export const BUILT_IN_PASSKEY_DENY: TenantLockPasskeyPolicy["deny"] = [
+const BUILT_IN_PASSKEY_DENY: TenantLockPasskeyPolicy["deny"] = [
   {
     attachment: "cross-platform",
     transportsIncludeAny: ["hybrid"],

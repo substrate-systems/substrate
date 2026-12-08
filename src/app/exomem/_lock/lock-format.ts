@@ -11,12 +11,11 @@ import { identityToRecipient } from "age-encryption";
 import { hkdf } from "@noble/hashes/hkdf.js";
 import { sha256 } from "@noble/hashes/sha2.js";
 
-export const WRAP_FORMAT = 1;
-export const WRAP_BYTES = 61;
-export const ROOT_BYTES = 32;
+const WRAP_FORMAT = 1;
+const WRAP_BYTES = 61;
+const ROOT_BYTES = 32;
 
 export type WrapPurpose = "prf_passkey" | "password" | "recovery_code" | "contact_code";
-export type ContentPurpose = "inner-layer" | "media-bundle";
 
 const LABELS = {
   prfWrap: "evermatter/lock/v1/wrap/prf",
@@ -27,7 +26,6 @@ const LABELS = {
   escrow: "evermatter/lock/v1/escrow",
   kcv: "evermatter/lock/v1/kcv",
   wrapAad: "evermatter/lock/v1/wrap-aad",
-  content: "evermatter/lock/v1/content/",
 } as const;
 
 const WRAP_LABEL: Record<WrapPurpose, string> = {
@@ -70,7 +68,7 @@ function requireLength(bytes: Uint8Array, length: number, what: string): void {
 }
 
 /** HKDF info for a cell-bound label: label, 00, cell ID, version (u32 BE). */
-export function cellInfo(label: string, cellId: string, version: number): Uint8Array {
+function cellInfo(label: string, cellId: string, version: number): Uint8Array {
   return concat(encoder.encode(label), Uint8Array.of(0), cellIdBytes(cellId), u32(version));
 }
 
@@ -100,7 +98,7 @@ export function wrapAad(
 }
 
 /** The 32-byte wrap key for one purpose from its input key material (PRF output, Argon2id output or code bytes). */
-export function wrapKeyBytes(
+function wrapKeyBytes(
   purpose: WrapPurpose,
   ikm: Uint8Array,
   cellId: string,
@@ -217,7 +215,7 @@ function convertToWords(bytes: Uint8Array): number[] {
 }
 
 /** The age-rules bech32 encoding of a 32-byte X25519 scalar, without depending on a secret key generator. */
-export function ageSecretKeyIdentity(scalar: Uint8Array): string {
+function ageSecretKeyIdentity(scalar: Uint8Array): string {
   requireLength(scalar, 32, "age identity scalar");
   const hrp = "age-secret-key-";
   const expanded = [...hrp].map((char) => char.charCodeAt(0) >>> 5);
@@ -248,7 +246,7 @@ export function keyCheckValue(root: Uint8Array, cellId: string, version: number)
   return derive(root, LABELS.kcv, cellId, version).subarray(0, 16);
 }
 
-export function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
+function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
   if (a.length !== b.length) return false;
   let diff = 0;
   for (let index = 0; index < a.length; index += 1) diff |= a[index]! ^ b[index]!;
@@ -293,26 +291,6 @@ export function passwordCheckSeed(
 ): Uint8Array {
   requireLength(argon2Output, 32, "Argon2id output");
   return derive(argon2Output, LABELS.passwordCheck, cellId, version);
-}
-
-/** A content key: exactly the two version 1 purposes, each from the cell root. */
-export function contentKey(
-  root: Uint8Array,
-  purpose: ContentPurpose,
-  cellId: string,
-  version: number
-): Uint8Array {
-  if (purpose !== "inner-layer" && purpose !== "media-bundle")
-    throw new Error("unknown tenant-lock content purpose");
-  requireLength(root, ROOT_BYTES, "cell root key");
-  return derive(root, `${LABELS.content}${purpose}`, cellId, version);
-}
-
-/** The inner-layer passphrase: 64 lowercase hex characters, no trailing newline. */
-export function innerLayerPassphrase(root: Uint8Array, cellId: string, version: number): string {
-  return Array.from(contentKey(root, "inner-layer", cellId, version), (byte) =>
-    byte.toString(16).padStart(2, "0")
-  ).join("");
 }
 
 export function newRoot(): Uint8Array {

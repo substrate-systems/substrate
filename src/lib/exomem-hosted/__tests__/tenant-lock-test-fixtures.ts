@@ -1,4 +1,3 @@
-import assert from "node:assert/strict";
 import { generateKeyPairSync, randomBytes, randomUUID, sign, type KeyObject } from "node:crypto";
 import { Pool, type PoolClient } from "pg";
 import { Secret, TOTP } from "otpauth";
@@ -39,7 +38,7 @@ export const LOCK_TEST_IDS = {
   otherCell: "bbbbbbbbbbbbbbbb",
 };
 
-export function taggedSql(client: Pool | PoolClient): ExomemSql {
+function taggedSql(client: Pool | PoolClient): ExomemSql {
   return async (strings, ...values) => {
     const text = strings.reduce(
       (query, part, index) => query + part + (index < values.length ? `$${index + 1}` : ""),
@@ -50,7 +49,7 @@ export function taggedSql(client: Pool | PoolClient): ExomemSql {
   };
 }
 
-export function rawPublicKey(key: KeyObject): Buffer {
+function rawPublicKey(key: KeyObject): Buffer {
   return Buffer.from(key.export({ format: "der", type: "spki" })).subarray(-32);
 }
 
@@ -293,8 +292,4 @@ export async function createLockTestContext(
       );
     },
   };
-}
-
-export function assertErrorCode(error: unknown, code: string) {
-  assert.equal((error as { code?: string }).code, code);
 }

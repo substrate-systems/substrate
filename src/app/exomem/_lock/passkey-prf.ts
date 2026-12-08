@@ -117,7 +117,7 @@ function attachment(value: string | null): AuthenticatorAttachment | undefined {
 }
 
 /** Serializes the authenticator answer exactly as SimpleWebAuthn does, before PRF is stripped. */
-export function assertionToJSON(credential: PublicKeyCredential): AuthenticationResponseJSON {
+function assertionToJSON(credential: PublicKeyCredential): AuthenticationResponseJSON {
   const response = credential.response as AuthenticatorAssertionResponse;
   return {
     id: credential.id,

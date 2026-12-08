@@ -41,7 +41,7 @@ export function argon2ParametersAccepted(params: Argon2Parameters, salt: Uint8Ar
 }
 
 /** NFKC, UTF-8, never trimmed. */
-export function passwordBytes(password: string): Uint8Array {
+function passwordBytes(password: string): Uint8Array {
   return new TextEncoder().encode(password.normalize("NFKC"));
 }
 
