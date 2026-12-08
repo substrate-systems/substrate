@@ -80,7 +80,13 @@ export function rekeyReplyBody(
   bytes: Uint8Array,
   retryAt: string
 ): Uint8Array<ArrayBuffer> | null {
-  const value = replaceInValue(parse(textDecoder.decode(bytes)), retryAt);
+  let text: string;
+  try {
+    text = textDecoder.decode(bytes);
+  } catch {
+    return null;
+  }
+  const value = replaceInValue(parse(text), retryAt);
   return value === null ? null : textEncoder.encode(JSON.stringify(value));
 }
 
