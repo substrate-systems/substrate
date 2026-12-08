@@ -1141,6 +1141,7 @@ describe("Exomem Cloud gateway handler", () => {
           "x-exomem-oauth-client",
           "x-exomem-client-context",
           "x-exomem-app-id",
+          "x-exomem-app-origin",
         ]) {
           const refused = await handleCloudMcpRequest(
             postRequest({ bearer: CLIENT_BEARER, headers: { [header]: "coding" }, body: "{}" }),
@@ -1169,6 +1170,37 @@ describe("Exomem Cloud gateway handler", () => {
           delete process.env.EXOMEM_GATEWAY_TRUSTED_INGRESS_SOURCE_HEADER;
         } else {
           process.env.EXOMEM_GATEWAY_TRUSTED_INGRESS_SOURCE_HEADER = savedIngressHeader;
+        }
+        await cell.close();
+      }
+    });
+
+    it("tells the cell the configured app origin for the links its replies carry", async () => {
+      const cell = await startStandInCell({ kind: "ok", chunks: ["{}"] });
+      const saved = {
+        EXOMEM_PUBLIC_BASE_URL: process.env.EXOMEM_PUBLIC_BASE_URL,
+        EXOMEM_SITE_ORIGIN: process.env.EXOMEM_SITE_ORIGIN,
+        EVERMATTER_SITE_ORIGIN: process.env.EVERMATTER_SITE_ORIGIN,
+      };
+      // The product site takes the link origin while it serves; the gateway reads its
+      // renamed setting (env-aliases), so EXOMEM_SITE_ORIGIN is the name set here.
+      process.env.EXOMEM_PUBLIC_BASE_URL = "https://app.example.test";
+      process.env.EXOMEM_SITE_ORIGIN = "https://evermatter.example.test";
+      delete process.env.EVERMATTER_SITE_ORIGIN;
+      try {
+        const response = await handleCloudMcpRequest(
+          postRequest({ bearer: CLIENT_BEARER, body: "{}" }),
+          baseDeps({ fetchCell: fetchCellAt(cell.port) })
+        );
+        assert.equal(response.status, 200);
+        assert.equal(
+          cell.requests[0]!.headers["x-exomem-app-origin"],
+          "https://evermatter.example.test"
+        );
+      } finally {
+        for (const [name, value] of Object.entries(saved)) {
+          if (value === undefined) delete process.env[name];
+          else process.env[name] = value;
         }
         await cell.close();
       }
