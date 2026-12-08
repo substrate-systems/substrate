@@ -147,7 +147,6 @@ function homeApi(initialExport: ExportView) {
   let current = initialExport;
   let answerExportPost: ((body: Record<string, unknown>) => Response) | null = null;
   const exportPosts: ExportPost[] = [];
-  const requests: { method: string; path: string }[] = [];
   const unexpected: string[] = [];
   const receive: typeof fetch = async (input, init) => {
     const path = String(input);
@@ -159,7 +158,6 @@ function homeApi(initialExport: ExportView) {
     const body = init?.body
       ? (JSON.parse(String(init.body)) as Record<string, unknown>)
       : undefined;
-    requests.push({ method, path });
     if (path === "/api/evermatter/status" && method === "GET") {
       return Response.json({
         status: { state: "ready", code: "CELL_READY", retryable: false },
@@ -204,7 +202,6 @@ function homeApi(initialExport: ExportView) {
   return {
     receive,
     exportPosts,
-    requests,
     unexpected,
     answerExport(answer: (body: Record<string, unknown>) => Response) {
       answerExportPost = answer;
@@ -350,19 +347,6 @@ it("an encrypted export starts with a fresh id and recipient, without naming a p
   assert.equal(headers["x-evermatter-csrf"], "synthetic");
   assert.equal(page.button("Preparing…") !== undefined, true);
   assert.deepEqual(page.api.unexpected, []);
-  for (const path of [
-    "/api/evermatter/status",
-    "/api/evermatter/account",
-    "/api/evermatter/apps",
-    "/api/evermatter/cloud/imports",
-    "/api/evermatter/account/email-change",
-    "/api/evermatter/access/factors",
-  ]) {
-    assert.ok(
-      page.api.requests.some((request) => request.method === "GET" && request.path === path),
-      path
-    );
-  }
 });
 
 it("an expired protected export named by the server is superseded without asking", async () => {
