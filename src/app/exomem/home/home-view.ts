@@ -17,7 +17,6 @@ import type {
   CloudHomeUnavailableReason,
 } from "@/lib/exomem-hosted/cloud-home-mcp";
 import type { CloudMediaFigure } from "@/lib/exomem-hosted/cloud-status";
-import { CLOUD_ENCRYPTED_EXPORT_FORMAT } from "@/lib/exomem/cloud-export-contract";
 import type {
   HomeAccount,
   HomeActivity,
@@ -1066,21 +1065,15 @@ export type ExportPredecessor =
   | { kind: "none" };
 
 /**
- * A protected export stays open on the server until a later request names it as
- * `supersedes_export_id`, so the Export button needs a predecessor decision before it
- * starts one. Packing, ready and failed exports can still hold something the owner
- * wants, so replacing them asks first; an expired export is already deleted and the
- * click is consent enough, so it is named without asking. Anything else — no export
- * yet, a state of none, or a legacy format — needs no predecessor: the server
- * supersedes an unprotected ready export itself.
+ * The server names the protected request a new export must supersede. An expired
+ * export is already deleted, so the click is consent enough; packing, ready and
+ * failed exports can still hold something the owner wants, so replacing them asks
+ * first. Without the server's name there is no predecessor.
  */
 export function exportPredecessor(summary: HomeExport | null | undefined): ExportPredecessor {
-  if (summary?.format !== CLOUD_ENCRYPTED_EXPORT_FORMAT || summary.state === "none") {
-    return { kind: "none" };
-  }
-  return summary.state === "expired"
-    ? { kind: "supersede", id: summary.export_id }
-    : { kind: "ask", id: summary.export_id };
+  if (!summary?.new_export_supersedes) return { kind: "none" };
+  const id = summary.new_export_supersedes;
+  return summary.state === "expired" ? { kind: "supersede", id } : { kind: "ask", id };
 }
 
 export function exportRefusalText(
@@ -1090,6 +1083,7 @@ export function exportRefusalText(
 ): string | null {
   switch (code) {
     case "EXPORT_IN_PROGRESS":
+    case "EXPORT_CONFLICT":
       return null;
     case "EXPORT_NO_DATA":
       return "There is nothing to export yet: your Evermatter has not started.";
