@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { createCipheriv, hkdfSync } from "node:crypto";
 import { describe, it } from "node:test";
+import { cloudX25519Recipient } from "@/lib/exomem/cloud-age-recipient";
 import {
+  escrowRecipient,
   keyCheckValue,
   openCheckedWrap,
   openWrap,
@@ -75,5 +77,15 @@ describe("tenant-lock version 1 wrap envelope", () => {
   it("refuses a cell ID outside [a-z2-7]{16} instead of normalising it", () => {
     assert.throws(() => keyCheckValue(root, "ABCDEFGHIJKLMN23", 1));
     assert.throws(() => keyCheckValue(root, "abcdefghijklmn2", 1));
+  });
+
+
+  it("derives the escrow recipient from the root-derived X25519 age identity", async () => {
+    const recipient = await escrowRecipient(root, CELL, 1);
+    assert.equal(cloudX25519Recipient.safeParse(recipient).success, true);
+    assert.match(recipient, /^age1[02-9ac-hj-np-z]{58}$/);
+    assert.equal(await escrowRecipient(root, CELL, 1), recipient);
+    assert.notEqual(await escrowRecipient(root, OTHER_CELL, 1), recipient);
+    assert.notEqual(await escrowRecipient(root, CELL, 2), recipient);
   });
 });

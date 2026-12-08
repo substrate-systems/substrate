@@ -7,6 +7,7 @@
  */
 
 import { getPublicKeyAsync } from "@noble/ed25519";
+import { identityToRecipient } from "age-encryption";
 import { hkdf } from "@noble/hashes/hkdf.js";
 import { sha256 } from "@noble/hashes/sha2.js";
 
@@ -23,6 +24,7 @@ const LABELS = {
   passwordCheck: "evermatter/lock/v1/check/password",
   codeWrap: "evermatter/lock/v1/wrap/code",
   ceremony: "evermatter/lock/v1/ceremony",
+  escrow: "evermatter/lock/v1/escrow",
   kcv: "evermatter/lock/v1/kcv",
   wrapAad: "evermatter/lock/v1/wrap-aad",
   content: "evermatter/lock/v1/content/",
@@ -154,6 +156,64 @@ export async function openWrap(input: {
   } catch {
     return null;
   }
+}
+
+
+const BECH32_ALPHABET = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
+const BECH32_GENERATORS = [0x3b6a57b2, 0x26508e6d, 0x1ea119fa, 0x3d4233dd, 0x2a1462b3];
+
+function bech32Polymod(values: readonly number[]): number {
+  let checksum = 1;
+  for (const value of values) {
+    const top = checksum >>> 25;
+    checksum = ((checksum & 0x1ffffff) << 5) ^ value;
+    for (let index = 0; index < 5; index += 1) {
+      if ((top >>> index) & 1) checksum ^= BECH32_GENERATORS[index]!;
+    }
+  }
+  return checksum;
+}
+
+function convertToWords(bytes: Uint8Array): number[] {
+  const words: number[] = [];
+  let accumulator = 0;
+  let bits = 0;
+  for (const byte of bytes) {
+    accumulator = (accumulator << 8) | byte;
+    bits += 8;
+    while (bits >= 5) {
+      bits -= 5;
+      words.push((accumulator >>> bits) & 31);
+    }
+  }
+  if (bits > 0) words.push((accumulator << (5 - bits)) & 31);
+  return words;
+}
+
+/** The age-rules bech32 encoding of a 32-byte X25519 scalar, without depending on a secret key generator. */
+export function ageSecretKeyIdentity(scalar: Uint8Array): string {
+  requireLength(scalar, 32, "age identity scalar");
+  const hrp = "age-secret-key-";
+  const expanded = [...hrp].map((char) => char.charCodeAt(0) >>> 5);
+  expanded.push(0);
+  for (const char of hrp) expanded.push(char.charCodeAt(0) & 31);
+  const words = convertToWords(scalar);
+  const polymod = bech32Polymod([...expanded, ...words, 0, 0, 0, 0, 0, 0]) ^ 1;
+  const checksum = Array.from({ length: 6 }, (_, index) => (polymod >>> (5 * (5 - index))) & 31);
+  return `${hrp}1${[...words, ...checksum].map((word) => BECH32_ALPHABET[word]).join("")}`.toUpperCase();
+}
+
+/** The escrow recipient: the recipient half of the root-derived X25519 age identity. */
+export async function escrowRecipient(
+  root: Uint8Array,
+  cellId: string,
+  version: number
+): Promise<string> {
+  requireLength(root, ROOT_BYTES, "cell root key");
+  const scalar = derive(root, LABELS.escrow, cellId, version);
+  const identity = ageSecretKeyIdentity(scalar);
+  scalar.fill(0);
+  return identityToRecipient(identity);
 }
 
 /** The key-check value: the first 16 bytes of the root's `kcv` output. */

@@ -67,7 +67,7 @@ export type LockTestContext = {
     operation: O,
     args: CeremonyArguments[O],
     cell?: string
-  ) => Promise<{ challenge: string; expiresAt: string }>;
+  ) => Promise<{ challenge: string; expiresAt: string; sessionId: string }>;
   proofFor: <O extends CeremonyOperation>(input: {
     op: O;
     args: CeremonyArguments[O];

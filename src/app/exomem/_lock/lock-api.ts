@@ -57,12 +57,12 @@ export async function issueLockChallenge<O extends CeremonyOperation>(input: {
   cellId: string;
   operation: O;
   arguments: CeremonyArguments[O];
-}): Promise<{ challenge: string; expiresAt: string }> {
+}): Promise<{ challenge: string; expiresAt: string; sessionId: string }> {
   return (await postPrivateJson(`${ROOT}/challenge`, {
     cellId: input.cellId,
     operation: input.operation,
     arguments: input.arguments,
-  })) as { challenge: string; expiresAt: string };
+  })) as { challenge: string; expiresAt: string; sessionId: string };
 }
 
 export async function registerLockCeremonyKey(input: {

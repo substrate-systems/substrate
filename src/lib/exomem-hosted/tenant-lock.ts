@@ -214,7 +214,7 @@ export async function ownedCell(tenantId: string, cellId: string): Promise<void>
 export async function issueTenantLockChallenge<O extends LockCeremonyOperation>(
   actor: Actor,
   input: { cellId: string; operation: O; arguments: LockArgs<O> }
-): Promise<{ challenge: string; expiresAt: string }> {
+): Promise<{ challenge: string; expiresAt: string; sessionId: string }> {
   if (!tenantLockEnabled() || actor.kind !== "owner") throw exomemErrors.notFound();
   await ownedCell(actor.tenantId, input.cellId);
   const args = normalizeLockArguments(input.operation, input.arguments);
@@ -229,7 +229,7 @@ export async function issueTenantLockChallenge<O extends LockCeremonyOperation>(
       ${input.cellId}, ${input.operation}, ${ceremonyArgumentsHash(input.operation, args)}, ${expiresAt}
     )
   `;
-  return { challenge, expiresAt: expiresAt.toISOString() };
+  return { challenge, expiresAt: expiresAt.toISOString(), sessionId: actor.sessionId };
 }
 
 /**
