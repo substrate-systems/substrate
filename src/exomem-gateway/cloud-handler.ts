@@ -34,6 +34,7 @@ import {
 import {
   isEventStreamContentType,
   readBoundedCellAnswer,
+  rekeyingError,
   rekeyingEventStream,
   rekeyReplyBody,
 } from "./cloud-rekey-reply";
@@ -877,6 +878,14 @@ function uploadUnavailable(): Response {
   return errorResponse(401, "UPLOAD_HANDOFF_UNAVAILABLE");
 }
 
+function uploadRekeying(retryAt: string): Response {
+  const refusal = rekeyingError(retryAt);
+  return Response.json(
+    { error: refusal.code, message: refusal.message, retry_at: refusal.retry_at },
+    { status: 503, headers: CACHE_HEADERS }
+  );
+}
+
 /**
  * The login a delegated upload may still act for: its family, grant, client
  * admission, tenant and cell as they are now, identical to the capsule's,
@@ -937,7 +946,11 @@ export async function handleCloudUploadRequest(
   // bytes. The transfer tools' availability for held cells is not write authority.
   const login = await currentUploadLogin(route, config, findLogin);
   if (!login) return uploadUnavailable();
-  if (login.cellDesiredState !== "running") return errorResponse(503, "CELL_NOT_READY");
+  if (login.cellDesiredState !== "running") {
+    const retryAt = login.rekeyRetryAt?.toISOString();
+    if (tenantLockEnabled() && login.rekeyNewCellId && retryAt) return uploadRekeying(retryAt);
+    return errorResponse(503, "CELL_NOT_READY");
+  }
   if (!CLOUD_CELL_ID_PATTERN.test(login.cellId)) {
     console.error({ event: "exomem_cloud_gateway_cell_id_invalid" });
     return errorResponse(500, "CELL_ID_INVALID");
