@@ -31,7 +31,12 @@ import {
   verifyImportRecipientReply,
   type CloudUploadRoute,
 } from "./cloud-origin";
-import { readBoundedCellAnswer, rekeyReplyBody } from "./cloud-rekey-reply";
+import {
+  isEventStreamContentType,
+  readBoundedCellAnswer,
+  rekeyingEventStream,
+  rekeyReplyBody,
+} from "./cloud-rekey-reply";
 import { answerCloudTransferCall, parseCloudTransferCall } from "./cloud-transfer-tools";
 import {
   gatewayCloudUpstream,
@@ -839,11 +844,18 @@ async function proxyToCell(
     upstream.ok &&
     upstream.body
   ) {
+    const contentType = upstream.headers.get("content-type");
+    if (isEventStreamContentType(contentType)) {
+      return new Response(rekeyingEventStream(upstream.body, retryAt), {
+        status: upstream.status,
+        headers: relayedHeaders,
+      });
+    }
     const answer = await readBoundedCellAnswer(upstream.body);
     if ("stream" in answer) {
       return new Response(answer.stream, { status: upstream.status, headers: relayedHeaders });
     }
-    const reply = rekeyReplyBody(answer.bytes, upstream.headers.get("content-type"), retryAt);
+    const reply = rekeyReplyBody(answer.bytes, retryAt);
     return new Response(reply ?? answer.bytes, {
       status: upstream.status,
       headers: relayedHeaders,
