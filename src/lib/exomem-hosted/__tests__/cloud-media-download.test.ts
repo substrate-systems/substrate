@@ -1,10 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { handleCloudMediaDownloadRequest } from "../cloud-media-download";
-import {
-  SIGN_IN_RETURN_API_COOKIE,
-  SIGN_IN_RETURN_PAGE_COOKIE,
-} from "../sign-in-return-cookie";
+import { SIGN_IN_RETURN_API_COOKIE } from "../sign-in-return-cookie";
 
 // The download route's host and sign-in behaviour, before any session or database
 // work: a stored link must land where the session cookie lives, which is where sign-in
@@ -98,16 +95,14 @@ describe("media download where sign-in serves", () => {
     assert.equal(signIn.toString().includes("path"), false);
 
     const cookies = returnCookies(signedOut);
-    for (const name of [SIGN_IN_RETURN_PAGE_COOKIE, SIGN_IN_RETURN_API_COOKIE]) {
-      const header = cookies.get(name);
-      assert.ok(header, `${name} is set`);
-      assert.equal(cookieReturn(header), `${ROUTE}?path=a`);
-      assert.match(header, /HttpOnly/);
-      assert.match(header, /SameSite=Lax/);
-      assert.match(header, /Max-Age=900/);
-    }
-    assert.match(cookies.get(SIGN_IN_RETURN_PAGE_COOKIE)!, /Path=\/exomem\/sign-in/);
-    assert.match(cookies.get(SIGN_IN_RETURN_API_COOKIE)!, /Path=\/api;/);
+    const header = cookies.get(SIGN_IN_RETURN_API_COOKIE);
+    assert.ok(header, "the return cookie is set");
+    assert.equal(cookieReturn(header!), `${ROUTE}?path=a`);
+    assert.match(header!, /HttpOnly/);
+    assert.match(header!, /SameSite=Lax/);
+    assert.match(header!, /Max-Age=900/);
+    assert.match(header!, /Path=\/api;/);
+    assert.equal(cookies.size, 1, "one cookie only: the page never reads the return");
   });
 
   it("carries each route spelling into its own return, and never the ticket or other parameters", async () => {

@@ -18,11 +18,11 @@ import { PRIVATE_NO_STORE_HEADERS } from "./http";
 import { safeErrorResponse } from "./next-error-response";
 import { exomemPageUrl, signInAppOrigin, signInHostMoveTarget } from "./public-origin";
 import { EXOMEM_RATE_LIMITS, takeExomemRateLimit } from "./rate-limit";
-import { cookieValue, resolveExomemSession, type ExomemSessionContext } from "./sessions";
+import { resolveExomemSession, type ExomemSessionContext } from "./sessions";
 import {
-  clearSignInReturnCookieHeaders,
-  SIGN_IN_RETURN_API_COOKIE,
-  signInReturnCookieHeaders,
+  clearSignInReturnCookieHeader,
+  requestHasSignInReturn,
+  signInReturnCookieHeader,
 } from "./sign-in-return-cookie";
 
 export type CloudMediaDownloadDependencies = { env?: EnvironmentSource };
@@ -126,9 +126,7 @@ export async function handleCloudMediaDownloadRequest(
       const headers = new Headers(PRIVATE_NO_STORE_HEADERS);
       headers.set("location", signIn.toString());
       if (downloadReturn !== null) {
-        for (const cookie of signInReturnCookieHeaders(downloadReturn)) {
-          headers.append("set-cookie", cookie);
-        }
+        headers.append("set-cookie", signInReturnCookieHeader(downloadReturn));
       }
       return new Response(null, { status: 302, headers });
     }
@@ -174,10 +172,8 @@ export async function handleCloudMediaDownloadRequest(
     // A return the browser still carries is spent once the download serves: the
     // existing-session redirect cannot expire it (a page render carries no Set-Cookie),
     // so the route the return leads back to does.
-    if (cookieValue(request, SIGN_IN_RETURN_API_COOKIE)) {
-      for (const cookie of clearSignInReturnCookieHeaders()) {
-        headers.append("set-cookie", cookie);
-      }
+    if (requestHasSignInReturn(request)) {
+      headers.append("set-cookie", clearSignInReturnCookieHeader());
     }
     return new Response(null, { status: 302, headers });
   } catch (error) {

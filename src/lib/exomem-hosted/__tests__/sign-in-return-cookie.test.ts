@@ -1,13 +1,12 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
-  clearSignInReturnCookieHeaders,
+  clearSignInReturnCookieHeader,
   pendingSignInReturn,
   SIGN_IN_RETURN_API_COOKIE,
-  SIGN_IN_RETURN_PAGE_COOKIE,
-  signInReturnCookieHeaders,
-  signInReturnFromPageValue,
+  signInReturnCookieHeader,
 } from "../sign-in-return-cookie";
+import { cloudDownloadReturnPath } from "../../exomem/cloud-download-return";
 import { secondStepCompleted } from "../second-step-routes";
 import { mintSessionMaterial } from "../sessions";
 
@@ -79,8 +78,7 @@ describe("a completed sign-in", () => {
     const body = await response.json();
     assert.equal(body.destination, DOWNLOAD);
     const headers = cookieHeadersOf(response);
-    assert.ok(expiredFor(SIGN_IN_RETURN_API_COOKIE, headers), "api cookie cleared");
-    assert.ok(expiredFor(SIGN_IN_RETURN_PAGE_COOKIE, headers), "page cookie cleared");
+    assert.ok(expiredFor(SIGN_IN_RETURN_API_COOKIE, headers), "the cookie is cleared");
   });
 
   it("with a refused cookie returns the default destination and still clears it", async () => {
@@ -103,34 +101,29 @@ describe("a completed sign-in", () => {
 describe("the cookie write and read", () => {
   it("round-trips a vault path's own characters through the encoding", () => {
     const tricky = "/api/evermatter/cloud/download?path=" + encodeURIComponent("a b;c,%d\ne");
-    const [apiHeader] = signInReturnCookieHeaders(tricky).slice(1);
+    const apiHeader = signInReturnCookieHeader(tricky);
     const value = apiHeader.slice(apiHeader.indexOf("=") + 1, apiHeader.indexOf(";"));
     // Admission rebuilds the query through URLSearchParams, so the read-back is the
     // normalized spelling of the same path (a space as +), never a corrupted one.
-    const readBack = signInReturnFromPageValue(value);
+    const readBack = cloudDownloadReturnPath(decodeURIComponent(value));
     assert.ok(readBack !== null);
     const params = new URLSearchParams(readBack!.slice(readBack!.indexOf("?") + 1));
     assert.equal(params.get("path"), "a b;c,%d\ne");
     assert.equal([...params.keys()].join(","), "path");
   });
 
-  it("writes both cookies HttpOnly, SameSite=Lax, path-scoped, inside the sign-in window", () => {
-    const [page, api] = signInReturnCookieHeaders(DOWNLOAD);
-    assert.ok(page.startsWith(`${SIGN_IN_RETURN_PAGE_COOKIE}=`));
-    assert.ok(api.startsWith(`${SIGN_IN_RETURN_API_COOKIE}=`));
-    for (const header of [page, api]) {
-      assert.match(header, /HttpOnly/);
-      assert.match(header, /SameSite=Lax/);
-      assert.match(header, /Max-Age=900/);
-    }
-    assert.match(page, /Path=\/exomem\/sign-in;/);
-    assert.match(api, /Path=\/api;/);
+  it("writes the cookie HttpOnly, SameSite=Lax, scoped to the API, inside the sign-in window", () => {
+    const header = signInReturnCookieHeader(DOWNLOAD);
+    assert.ok(header.startsWith(`${SIGN_IN_RETURN_API_COOKIE}=`));
+    assert.match(header, /HttpOnly/);
+    assert.match(header, /SameSite=Lax/);
+    assert.match(header, /Max-Age=900/);
+    assert.match(header, /Path=\/api;/);
   });
 
-  it("clears both paths", () => {
-    const [page, api] = clearSignInReturnCookieHeaders();
-    assert.match(page, /Path=\/exomem\/sign-in;/);
-    assert.match(api, /Path=\/api;/);
-    for (const header of [page, api]) assert.match(header, /Max-Age=0/);
+  it("clears at the cookie's own path", () => {
+    const header = clearSignInReturnCookieHeader();
+    assert.match(header, /Path=\/api;/);
+    assert.match(header, /Max-Age=0/);
   });
 });
