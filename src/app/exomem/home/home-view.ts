@@ -1083,6 +1083,7 @@ export function exportRefusalText(
 ): string | null {
   switch (code) {
     case "EXPORT_IN_PROGRESS":
+    case "EXPORT_CONFLICT":
       return null;
     case "EXPORT_NO_DATA":
       return "There is nothing to export yet: your Evermatter has not started.";
