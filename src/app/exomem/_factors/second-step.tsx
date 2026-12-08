@@ -148,7 +148,6 @@ export function SecondStep({
       ) : screen.kind === "recover" ? (
         <RecoverWithCode
           view={screen.view}
-          returnTo={returnTo}
           onBack={() => setScreen({ kind: "ways", view: screen.view })}
           onExpired={expire}
           onRefused={() => setAnnounce((count) => count + 1)}
@@ -426,13 +425,11 @@ function OtherWays({
 /** Recovery with a recovery or contact code (decision 7); the code never leaves this page. */
 function RecoverWithCode({
   view,
-  returnTo,
   onBack,
   onExpired,
   onRefused,
 }: {
   view: SecondStepView;
-  returnTo: string | null;
   onBack: () => void;
   onExpired: () => void;
   onRefused: () => void;
@@ -467,7 +464,8 @@ function RecoverWithCode({
         signatures.push({ codeKeyId: key.id, signature });
       }
       const { destination } = await recover(signatures);
-      if (!followSignIn(destination, returnTo)) refuse(secondStepCopy.failed);
+      // Recovery's own answer opens Home's recovery view; a download return would bounce it.
+      if (!followSignIn(destination)) refuse(secondStepCopy.failed);
     } catch (refused) {
       const code = refusalCode(refused);
       if (code === "SECOND_STEP_INVALID") return onExpired();
