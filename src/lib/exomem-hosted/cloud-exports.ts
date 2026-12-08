@@ -28,7 +28,11 @@ import {
   type CloudProtectedExportLink,
 } from "../exomem/cloud-export-contract";
 import { executeExomemSql, withExomemTransaction, type ExomemSql } from "./db";
-import { loadExomemCloudResource, type EnvironmentSource } from "./cloud-config";
+import {
+  loadCloudExportStagingHost,
+  loadExomemCloudResource,
+  type EnvironmentSource,
+} from "./cloud-config";
 import { ERROR_CODE_FORMAT } from "./error-code-format";
 import { cloudBearerChallenge } from "./cloud-oauth";
 import { cloudX25519Recipient } from "../exomem/cloud-age-recipient";
@@ -97,6 +101,7 @@ export type CloudExportSummary = CloudExportDisplay & {
   pauses_assistants: boolean;
   format?: typeof CLOUD_ENCRYPTED_EXPORT_FORMAT;
   new_export_format?: typeof CLOUD_ENCRYPTED_EXPORT_FORMAT;
+  new_export_supersedes?: string;
 };
 
 export type CloudExportPrincipal = { userId: string; tenantId: string };
@@ -194,6 +199,16 @@ function protectedExportDisplay(
   return { state: "packing", ...base };
 }
 
+/**
+ * The open protected request, which stays open until a new export names it as
+ * `supersedes_export_id`.
+ */
+function exportToSupersede(
+  row: Pick<CloudExportRow, "export_id" | "recipient" | "requested_state"> | null
+): string | null {
+  return row?.recipient && row.requested_state === "requested" ? row.export_id : null;
+}
+
 function cloudExportSummary(
   row: CloudExportRow | null,
   cell: Pick<LiveCell, "desired_state" | "encrypted_exports_enrolled_at"> | null,
@@ -202,6 +217,7 @@ function cloudExportSummary(
   const display = cloudExportDisplay(row, now);
   const hideLegacyStatus =
     cell?.encrypted_exports_enrolled_at && !row?.recipient && display.state !== "packing";
+  const supersedes = exportToSupersede(row);
   return {
     ...(hideLegacyStatus ? { state: "none" } : display),
     pauses_assistants: cell?.desired_state === "running" || cell?.desired_state === "read_only",
@@ -209,6 +225,7 @@ function cloudExportSummary(
     ...(cell?.encrypted_exports_enrolled_at
       ? { new_export_format: CLOUD_ENCRYPTED_EXPORT_FORMAT }
       : {}),
+    ...(supersedes && !hideLegacyStatus ? { new_export_supersedes: supersedes } : {}),
   };
 }
 
@@ -325,14 +342,16 @@ async function createCloudExport(
         throw noData();
       }
       const open = await tx`
-        SELECT export_id, recipient FROM exomem_cloud_exports
+        SELECT export_id, recipient, requested_state FROM exomem_cloud_exports
         WHERE cell_id = ${cell.cell_id} AND requested_state = 'requested'
           AND (recipient IS NOT NULL OR observed_state IS NULL OR observed_state = 'packing')
         LIMIT 1
       `;
-      const current = open.rows[0];
-      if (predecessor && (!current?.recipient || current.export_id !== predecessor))
-        throw conflict();
+      const current = open.rows[0] as
+        | Pick<CloudExportRow, "export_id" | "recipient" | "requested_state">
+        | undefined;
+      const required = exportToSupersede(current ?? null);
+      if (predecessor && predecessor !== required) throw conflict();
       if (current && !predecessor) throw inProgress();
       // Counted over the tenant's cells, so a re-admitted account keeps its window.
       const recent = await tx`
@@ -493,7 +512,11 @@ function cappedLinkExpiry(expiresAt: Date, now: Date): string {
  * verified. It is served while the display says ready, so the link and Home never disagree, and it
  * is refused unless it names exactly the attempt's version.
  */
-function protectedExportLink(row: LinkRow, now: Date): CloudProtectedExportLink {
+function protectedExportLink(
+  row: LinkRow,
+  now: Date,
+  stagingHost: string | null
+): CloudProtectedExportLink {
   if (row.requested_state === "superseded") throw expired();
   if (!row.recipient) throw notReady();
   const { state } = cloudExportDisplay(row, now);
@@ -509,6 +532,14 @@ function protectedExportLink(row: LinkRow, now: Date): CloudProtectedExportLink 
   });
   if (!link.success) {
     console.warn({ event: "exomem_cloud_export_link_invalid", reason: "protected_link_shape" });
+    throw linkInvalid();
+  }
+  if (stagingHost === null) {
+    console.warn({ event: "exomem_cloud_export_link_invalid", reason: "staging_endpoint_unset" });
+    throw linkInvalid();
+  }
+  if (new URL(link.data.url).host !== stagingHost) {
+    console.warn({ event: "exomem_cloud_export_link_invalid", reason: "protected_link_host" });
     throw linkInvalid();
   }
   return link.data;
@@ -535,7 +566,10 @@ async function requestCloudExportLink(
   if (protectedLink) {
     const row = await readLinkRow(principal, exportId);
     if (!row) throw notFound();
-    return { state: "protected", link: protectedExportLink(row, new Date()) };
+    return {
+      state: "protected",
+      link: protectedExportLink(row, new Date(), loadCloudExportStagingHost(dependencies.env)),
+    };
   }
   const { rows } = await executeExomemSql`
     /* exomem-cloud:export-link-request */

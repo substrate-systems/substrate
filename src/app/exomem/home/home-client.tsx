@@ -615,7 +615,9 @@ export default function HomeClient({
         setStatus((current) => (current ? { ...current, exportSummary: result.summary } : current));
       } else {
         setExportMessage(exportRefusalText(result.code, result.retryAfterMs, { now: Date.now() }));
-        if (result.code === "EXPORT_IN_PROGRESS") void refreshStatus();
+        if (result.code === "EXPORT_IN_PROGRESS" || result.code === "EXPORT_CONFLICT") {
+          void refreshStatus();
+        }
       }
     } catch (error) {
       if (error instanceof SignedOutError) goToSignIn();

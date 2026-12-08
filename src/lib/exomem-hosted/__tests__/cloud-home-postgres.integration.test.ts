@@ -47,6 +47,7 @@ const ENV = {
   EXOMEM_CLOUD_MCP_PATH: "/mcp/v1",
   EXOMEM_CLOUD_HOME_CHANNEL_ENABLED: "true",
   EXOMEM_CLOUD_EXPORTS_ENABLED: "true",
+  EXOMEM_CLOUD_EXPORT_STAGING_ENDPOINT: "https://objects.example.test",
 };
 const LEVELS = {
   coding: { level: "balanced", source: "default" },
@@ -364,11 +365,15 @@ async function showExport(
   return cloudExportReply.parse(await shown.json()).export;
 }
 
-function requestProtectedLink(who: Owner, exportId: string): Promise<Response> {
+function requestProtectedLink(
+  who: Owner,
+  exportId: string,
+  env: Record<string, string> = ENV
+): Promise<Response> {
   return handleCloudExportLinkRequest(
     browserRequest(who, "POST", `/api/exomem/cloud/exports/${exportId}/link`, { format: "age-v1" }),
     exportId,
-    { env: ENV, linkWaitMs: 300 }
+    { env, linkWaitMs: 300 }
   );
 }
 
@@ -2122,6 +2127,65 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
       );
     });
 
+    it("names the open protected request a new export supersedes", async () => {
+      const alice = await owner();
+      const { privateKey } = generateKeyPairSync("ed25519");
+      const env = {
+        ...ENV,
+        EXOMEM_CLOUD_GRANT_SIGNING_KEY: privateKey
+          .export({ format: "pem", type: "pkcs8" })
+          .toString(),
+      };
+      await pool.query(
+        "UPDATE exomem_cloud_cells SET encrypted_exports_enrolled_at = now() WHERE cell_id = $1",
+        [alice.cellId]
+      );
+      const start = (body: unknown) =>
+        handleCloudExportsRequest(
+          browserRequest(alice, "POST", "/api/exomem/cloud/exports", body),
+          { env }
+        );
+      const first = {
+        format: "age-v1",
+        export_id: randomUUID(),
+        recipient: await identityToRecipient(await generateIdentity()),
+      };
+      const next = {
+        format: "age-v1",
+        export_id: randomUUID(),
+        recipient: await identityToRecipient(await generateIdentity()),
+      };
+
+      assert.equal((await start(first)).status, 201);
+      assert.equal((await showExport(alice)).new_export_supersedes, first.export_id);
+
+      await pool.query(
+        "UPDATE exomem_cloud_exports SET observed_state = 'failed', error_code = 'EXPORT_FAILED' WHERE export_id = $1",
+        [first.export_id]
+      );
+      assert.equal((await showExport(alice)).new_export_supersedes, first.export_id);
+      await pool.query(
+        "UPDATE exomem_cloud_exports SET observed_state = 'expired', expires_at = now() WHERE export_id = $1",
+        [first.export_id]
+      );
+      assert.equal((await showExport(alice)).new_export_supersedes, first.export_id);
+
+      const created = await start({ ...next, supersedes_export_id: first.export_id });
+      assert.equal(created.status, 201);
+      const answer = cloudExportReply.parse(await created.json()).export;
+      assert.equal(answer.export_id, next.export_id);
+      assert.equal(answer.new_export_supersedes, next.export_id);
+      const shown = await showExport(alice);
+      assert.equal(shown.export_id, next.export_id);
+      assert.equal(shown.new_export_supersedes, next.export_id);
+      assert.notEqual(shown.new_export_supersedes, first.export_id);
+
+      const legacyOwner = await owner();
+      const legacyId = randomUUID();
+      assert.equal((await startExport(legacyOwner, { export_id: legacyId })).status, 201);
+      assert.equal((await showExport(legacyOwner)).new_export_supersedes, undefined);
+    });
+
     // R2-1: after publication only the export request and the attempt decide what the owner sees. Without
     // this, a controller that can write any observation could take away an export the executor verified.
     it("keeps a published encrypted export ready, with its link, whatever the controller writes afterwards", async () => {
@@ -2259,6 +2323,28 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
         "https://objects.example.test/exports/object.age?versionId=version-2"
       );
       const refused = await requestProtectedLink(alice, exportId);
+      assert.equal(refused.status, 502);
+      assert.equal(((await json(refused)).error as { code: string }).code, "EXPORT_LINK_INVALID");
+    });
+
+    it("refuses a published protected link on another host, or every one with the staging endpoint unset", async () => {
+      const elsewhere = await owner();
+      const elsewhereId = await startProtectedExport(elsewhere);
+      await publishProtectedExport(
+        elsewhere,
+        elsewhereId,
+        "https://elsewhere.example.test/exports/object.age?versionId=version-1"
+      );
+      const foreign = await requestProtectedLink(elsewhere, elsewhereId);
+      assert.equal(foreign.status, 502);
+      assert.equal(((await json(foreign)).error as { code: string }).code, "EXPORT_LINK_INVALID");
+
+      const unset = await owner();
+      const unsetId = await startProtectedExport(unset);
+      await publishProtectedExport(unset, unsetId);
+      const withoutEndpoint: Record<string, string> = { ...ENV };
+      delete withoutEndpoint.EXOMEM_CLOUD_EXPORT_STAGING_ENDPOINT;
+      const refused = await requestProtectedLink(unset, unsetId, withoutEndpoint);
       assert.equal(refused.status, 502);
       assert.equal(((await json(refused)).error as { code: string }).code, "EXPORT_LINK_INVALID");
     });

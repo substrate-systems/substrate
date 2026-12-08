@@ -901,27 +901,28 @@ describe("the export row", () => {
 });
 
 describe("the export predecessor", () => {
+  const openId = "00000000-0000-4000-8000-0000000000bb";
   const protectedExport = {
-    export_id: "00000000-0000-4000-8000-0000000000bb",
+    export_id: openId,
     requested_at: "2026-10-12T09:00:00Z",
     pauses_assistants: false,
     format: CLOUD_ENCRYPTED_EXPORT_FORMAT,
+    new_export_supersedes: openId,
   } as const;
 
   it("names an expired protected export as predecessor without asking", () => {
-    // The server holds an expired protected request open until a request supersedes
-    // it, and an expired export has nothing left to lose.
+    // The expired export is already deleted, so the click is consent.
     const expired: HomeExport = { ...protectedExport, state: "expired", expires_at: null };
     assert.deepEqual(exportPredecessor(expired), {
       kind: "supersede",
-      id: protectedExport.export_id,
+      id: openId,
     });
   });
 
   it("asks before replacing a protected export that is still packing", () => {
     assert.deepEqual(exportPredecessor({ ...protectedExport, state: "packing" }), {
       kind: "ask",
-      id: protectedExport.export_id,
+      id: openId,
     });
   });
 
@@ -936,7 +937,7 @@ describe("the export predecessor", () => {
     };
     assert.deepEqual(exportPredecessor(ready), {
       kind: "ask",
-      id: protectedExport.export_id,
+      id: openId,
     });
   });
 
@@ -948,26 +949,26 @@ describe("the export predecessor", () => {
     };
     assert.deepEqual(exportPredecessor(failed), {
       kind: "ask",
-      id: protectedExport.export_id,
+      id: openId,
     });
   });
 
-  it("needs no predecessor when there is no export yet", () => {
+  it("needs no predecessor when the server names none", () => {
     assert.deepEqual(exportPredecessor(null), { kind: "none" });
     assert.deepEqual(exportPredecessor({ state: "none", pauses_assistants: false }), {
       kind: "none",
     });
   });
 
-  it("needs no predecessor for a legacy-format export, which the server supersedes itself", () => {
-    const legacy: HomeExport = {
-      state: "expired",
-      export_id: "00000000-0000-4000-8000-0000000000cc",
+  it("needs no predecessor for a protected export whose open request the server does not name", () => {
+    const stale: HomeExport = {
+      export_id: openId,
       requested_at: "2026-10-12T09:00:00Z",
-      expires_at: "2026-10-14T09:30:00Z",
+      state: "packing",
       pauses_assistants: false,
+      format: CLOUD_ENCRYPTED_EXPORT_FORMAT,
     };
-    assert.deepEqual(exportPredecessor(legacy), { kind: "none" });
+    assert.deepEqual(exportPredecessor(stale), { kind: "none" });
   });
 });
 

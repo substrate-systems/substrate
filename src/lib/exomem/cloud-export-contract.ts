@@ -24,6 +24,7 @@ const cloudExport = z
     pauses_assistants: z.boolean(),
     format: z.literal(CLOUD_ENCRYPTED_EXPORT_FORMAT).optional(),
     new_export_format: z.literal(CLOUD_ENCRYPTED_EXPORT_FORMAT).optional(),
+    new_export_supersedes: z.uuid().optional(),
   })
   .refine((view) => view.state === "none" || view.export_id !== undefined);
 

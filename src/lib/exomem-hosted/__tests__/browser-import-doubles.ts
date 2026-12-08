@@ -27,11 +27,19 @@ export function browserStorageDouble(quota = 1e12) {
         name: file,
         async createWritable() {
           const pending: Uint8Array[] = [];
-          return new WritableStream<Uint8Array>({
+          const stream = new WritableStream<Uint8Array>({
             write(chunk) {
               pending.push(Uint8Array.from(chunk));
             },
             close() {
+              folder.files.set(file, pending);
+            },
+          });
+          return Object.assign(stream, {
+            async write(chunk: Uint8Array) {
+              pending.push(Uint8Array.from(chunk));
+            },
+            async close() {
               folder.files.set(file, pending);
             },
           });
