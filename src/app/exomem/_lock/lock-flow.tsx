@@ -205,14 +205,18 @@ function SetupDialog({
     if (!emailRequested.current) sendEmail();
   }
 
-  async function run(action: string, work: () => Promise<void>) {
+  async function run(
+    action: string,
+    work: () => Promise<void>,
+    messageFor?: (error: unknown) => string | null
+  ) {
     if (busy) return;
     setBusy(action);
     setMessage(null);
     try {
       await work();
     } catch (error) {
-      setMessage(errorText(error));
+      setMessage(messageFor?.(error) ?? errorText(error));
     } finally {
       setBusy(null);
     }
@@ -385,27 +389,31 @@ function SetupDialog({
     event.preventDefault();
     if (!setup) return;
     const current = setup;
-    await run(lockCopy.emailChecking, async () => {
-      await passEmailCheck(emailCode);
-      const args = {
-        recipient: await escrowRecipient(current.root, status.cellId, current.version),
-        codeKeys: current.codeKeys,
-      };
-      const proof = await proofFor({
-        cellId: status.cellId,
-        operation: "firstTenantLockedStatement",
-        arguments: args,
-        seed: current.seed,
-      });
-      await enableTenantLock({
-        cellId: status.cellId,
-        ...args,
-        proof,
-        totpCode: status.totpRequired ? totpCode : null,
-      });
-      await onDone();
-      setStep("done");
-    });
+    await run(
+      lockCopy.emailChecking,
+      async () => {
+        await passEmailCheck(emailCode);
+        const args = {
+          recipient: await escrowRecipient(current.root, status.cellId, current.version),
+          codeKeys: current.codeKeys,
+        };
+        const proof = await proofFor({
+          cellId: status.cellId,
+          operation: "firstTenantLockedStatement",
+          arguments: args,
+          seed: current.seed,
+        });
+        await enableTenantLock({
+          cellId: status.cellId,
+          ...args,
+          proof,
+          totpCode: status.totpRequired ? totpCode : null,
+        });
+        await onDone();
+        setStep("done");
+      },
+      (error) => (errorCode(error) === "FACTOR_REFUSED" ? lockCopy.emailWrong : null)
+    );
   }
 
   const title =
@@ -595,6 +603,8 @@ function SetupDialog({
                   </button>
                 ))}
               </div>
+            ) : passkeys === null ? (
+              <p className={styles.detailText}>{lockCopy.working}</p>
             ) : (
               <p className={styles.detailText}>{lockCopy.noPasskeys}</p>
             )}
