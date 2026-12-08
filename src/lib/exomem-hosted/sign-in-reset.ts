@@ -375,10 +375,18 @@ async function resetTargetByEmail(email: string): Promise<CancelTarget | null> {
 // changes, so a control-plane key rotation moves nothing an observer could compare over time.
 let absentSalt: Promise<Buffer> | undefined;
 function absentSaltBytes(): Promise<Buffer> {
-  absentSalt ??= executeExomemSql`
-    /* exomem:sign-in-reset-absent-salt */
-    SELECT salt FROM exomem_sign_in_reset_absent_salt WHERE id = 1
-  `.then(({ rows }) => (rows[0] as { salt: Buffer }).salt);
+  if (absentSalt === undefined) {
+    const pending = executeExomemSql`
+      /* exomem:sign-in-reset-absent-salt */
+      SELECT salt FROM exomem_sign_in_reset_absent_salt WHERE id = 1
+    `.then(({ rows }) => (rows[0] as { salt: Buffer }).salt);
+    absentSalt = pending;
+    // A failed read is not the salt: drop it so the next call retries instead of
+    // re-throwing the cached rejection forever.
+    pending.catch(() => {
+      if (absentSalt === pending) absentSalt = undefined;
+    });
+  }
   return absentSalt;
 }
 
