@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import { Button } from "@/components/exomem/Button";
 import { Modal } from "@/components/exomem/Modal";
 import { TextField } from "@/components/exomem/TextField";
+import type { AuthenticationResponseJSON } from "@simplewebauthn/browser";
 import type { CeremonyArguments, CeremonyProof, CodeKeyInput } from "@/lib/exomem-hosted/ceremony-proof";
 import { HostedBrowserError } from "@/lib/exomem-hosted/hosted-browser";
 import type { PasskeyView } from "@/lib/exomem-hosted/passkeys";
@@ -108,7 +109,7 @@ async function submitWrap(input: {
   seed: Uint8Array;
   arguments: CeremonyArguments["enrolLockWrap"];
   savedCodeConfirmed?: boolean;
-  response?: CeremonyArguments extends never ? never : import("@simplewebauthn/browser").AuthenticationResponseJSON | null;
+  response?: AuthenticationResponseJSON | null;
 }): Promise<void> {
   const proof = await proofFor({
     cellId: input.cellId,
@@ -175,7 +176,10 @@ function SetupDialog({
   const emailRequested = useRef(false);
 
   const version = status.rootKeyVersion ?? 1;
-  const floorText = status.passwordFloorGuesses.toExponential(0).replace("e+", "^");
+  const floorExponent = Math.log10(status.passwordFloorGuesses);
+  const floorText = Number.isInteger(floorExponent)
+    ? `10^${floorExponent}`
+    : status.passwordFloorGuesses.toLocaleString("en-GB");
 
   function sendEmail() {
     emailRequested.current = true;
@@ -238,7 +242,10 @@ function SetupDialog({
           ...minted,
           keyCheckValue: base64url(keyCheckValue(root, status.cellId, version)),
         },
-        codeKeys: [minted.codeKey],
+        codeKeys: [
+          ...status.activeCodeKeys.filter((key) => key.kind === "contact"),
+          minted.codeKey,
+        ],
       });
       setStep("recovery");
     });

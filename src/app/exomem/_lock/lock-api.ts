@@ -37,6 +37,7 @@ export type LockStatus = {
   savedCodeConfirmed: boolean;
   totpRequired: boolean;
   nextCodeKeyVersion: number;
+  activeCodeKeys: CodeKeyInput[];
   passwordPausedUntil: string | null;
   passwordFloorGuesses: number;
   wraps: LockWrapView[];

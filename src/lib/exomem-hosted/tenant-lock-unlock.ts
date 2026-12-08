@@ -441,6 +441,13 @@ export async function lockStatus(actor: FactorActor) {
       /* exomem:tenant-lock-status-code-versions */
       SELECT COALESCE(max(version), 0)::int AS max_version FROM exomem_code_keys WHERE tenant_id = ${actor.tenantId}::uuid
     `;
+    const activeCodeKeys = await tx`
+      /* exomem:tenant-lock-status-active-code-keys */
+      SELECT kind, version, lower(encode(public_key, 'hex')) AS "publicKey"
+      FROM exomem_code_keys
+      WHERE tenant_id = ${actor.tenantId}::uuid AND revoked_at IS NULL
+      ORDER BY version
+    `;
     const failures = await tx`
       /* exomem:tenant-lock-status-password-failures */
       SELECT paused_until FROM exomem_tenant_lock_password_failures
@@ -456,6 +463,7 @@ export async function lockStatus(actor: FactorActor) {
       savedCodeConfirmed: key?.saved_code_confirmed_at != null,
       totpRequired: account.app?.confirmed === true && !account.app.locked,
       nextCodeKeyVersion: Number(versions.rows[0]!.max_version) + 1,
+      activeCodeKeys: activeCodeKeys.rows as { kind: "recovery" | "contact"; version: number; publicKey: string }[],
       passwordPausedUntil: (failures.rows[0]?.paused_until as Date | null)?.toISOString() ?? null,
       passwordFloorGuesses: tenantLockPasswordFloorGuesses(),
       wraps: (
