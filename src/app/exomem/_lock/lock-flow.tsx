@@ -13,6 +13,8 @@ import type {
 import { HostedBrowserError } from "@/lib/exomem-hosted/hosted-browser";
 import type { PasskeyView } from "@/lib/exomem-hosted/passkeys";
 import { Section } from "../home/home-chrome";
+import { TenantLockNoticeRows } from "../home/home-lock-notices";
+import type { LockNotice } from "../home/home-api";
 import { passEmailCheck, readFactors, refusalCode, sendEmailCheck } from "../_factors/factor-api";
 import { signCeremonyProof, type LockCeremonyOperation } from "./ceremony";
 import {
@@ -1490,10 +1492,14 @@ export function TenantLockHome({
   enabled,
   email,
   onSignedOut,
+  notices = [],
+  onNoticeDismissed = () => {},
 }: {
   enabled: boolean;
   email: string | null;
   onSignedOut: () => void;
+  notices?: LockNotice[];
+  onNoticeDismissed?: (noticeId: string) => void;
 }) {
   const [read, setRead] = useState<Read>({ state: "loading" });
   const [dialog, setDialog] = useState<"setup" | "unlock" | "manage" | null>(null);
@@ -1543,6 +1549,7 @@ export function TenantLockHome({
 
   const section = (
     <Section title={lockCopy.sectionTitle}>
+      <TenantLockNoticeRows notices={notices} onDismissed={onNoticeDismissed} />
       {read.state === "loading" ? null : read.state === "failed" || !status ? (
         <div className={styles.row}>
           <div className={styles.text}>
