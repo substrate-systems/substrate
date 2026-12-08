@@ -14,7 +14,6 @@ import {
   type PublicKeyCredentialRequestOptionsJSON,
 } from "@simplewebauthn/browser";
 import { prfEvalInput } from "@/lib/exomem-hosted/lock-formats";
-import { postPrivateJson } from "@/lib/exomem-hosted/hosted-browser";
 import {
   base64url,
   fromBase64url,
@@ -22,9 +21,7 @@ import {
   openCheckedWrap,
   sealWrap,
 } from "./lock-format";
-
-const OPTIONS_PATH = "/api/exomem/cloud/lock/unlock/passkey/options";
-const UNLOCK_PATH = "/api/exomem/cloud/lock/unlock/passkey";
+import { passkeyLockOptions, unlockWithPasskeyAssertion } from "./lock-api";
 
 export type PasskeyPrfFailure =
   | "prf_missing"
@@ -192,10 +189,6 @@ async function evaluatePrfAssertion(
   };
 }
 
-function optionsFrom(body: Record<string, unknown>): PublicKeyCredentialRequestOptionsJSON {
-  return body.options as PublicKeyCredentialRequestOptionsJSON;
-}
-
 export type UnlockedPasskeyWrap = {
   root: Uint8Array;
   wrapId: string;
@@ -207,14 +200,11 @@ export async function unlockPasskeyWrap(input: {
   cellId: string;
   totpCode?: string | null;
 }): Promise<PasskeyPrfResult<UnlockedPasskeyWrap>> {
-  const optionsBody = await postPrivateJson(OPTIONS_PATH, {
-    cellId: input.cellId,
-    purpose: "unlock",
-  });
-  const assertion = await evaluatePrfAssertion(optionsFrom(optionsBody));
+  const options = await passkeyLockOptions({ cellId: input.cellId, purpose: "unlock" });
+  const assertion = await evaluatePrfAssertion(options);
   if (!assertion.ok) return assertion;
 
-  const served = await postPrivateJson(UNLOCK_PATH, {
+  const served = await unlockWithPasskeyAssertion({
     cellId: input.cellId,
     response: assertion.value.response,
     ...(input.totpCode ? { totpCode: input.totpCode } : {}),
@@ -257,12 +247,12 @@ export async function enrolPasskeyWrap(input: {
 }): Promise<PasskeyPrfResult<EnrolledPasskeyWrap>> {
   const salt = crypto.getRandomValues(new Uint8Array(32));
   const evalInput = prfEvalInput(salt);
-  const firstOptionsBody = await postPrivateJson(OPTIONS_PATH, {
+  const firstOptions = await passkeyLockOptions({
     cellId: input.cellId,
     purpose: "enrol",
     credentialId: input.credentialId,
   });
-  const first = await evaluatePrfAssertion(optionsFrom(firstOptionsBody), evalInput);
+  const first = await evaluatePrfAssertion(firstOptions, evalInput);
   if (!first.ok) return first;
   if (first.value.credentialId !== input.credentialId) return refused("credential_mismatch");
 
@@ -274,12 +264,12 @@ export async function enrolPasskeyWrap(input: {
     version: input.version,
   });
 
-  const secondOptionsBody = await postPrivateJson(OPTIONS_PATH, {
+  const secondOptions = await passkeyLockOptions({
     cellId: input.cellId,
     purpose: "enrol",
     credentialId: input.credentialId,
   });
-  const second = await evaluatePrfAssertion(optionsFrom(secondOptionsBody), evalInput);
+  const second = await evaluatePrfAssertion(secondOptions, evalInput);
   if (!second.ok) return second;
   if (second.value.credentialId !== input.credentialId) return refused("credential_mismatch");
   const opened = await openCheckedWrap({
