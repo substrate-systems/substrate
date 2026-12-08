@@ -2504,6 +2504,107 @@ describe("re-keying cell saves", () => {
     );
   });
 
+  it("returns a marked cell's event stream before the upstream body ends", async () => {
+    process.env.EXOMEM_TENANT_LOCK = "true";
+    let source!: ReadableStreamDefaultController<Uint8Array>;
+    const upstream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        source = controller;
+      },
+    });
+    const pending = handleCloudMcpRequest(
+      postRequest({ bearer: CLIENT_BEARER, body: call("recall") }),
+      baseDeps({
+        findAccessToken: async () => marked,
+        fetchCell: (async () =>
+          new Response(upstream, {
+            status: 200,
+            headers: { "content-type": "text/event-stream" },
+          })) as typeof fetch,
+      })
+    );
+    const outcome = await Promise.race([
+      pending.then(() => "response"),
+      new Promise<"timeout">((resolve) => setTimeout(() => resolve("timeout"), 100)),
+    ]);
+    if (outcome === "timeout") {
+      source.close();
+      await pending.catch(() => undefined);
+      assert.fail("the gateway waited for the event stream to end");
+    }
+    const response = await pending;
+    assert.ok(response.body, "response must carry a readable body stream");
+    const reader = response.body.getReader();
+    const progress =
+      'event: progress\ndata: {"jsonrpc":"2.0","method":"notifications/progress","params":{"progress":1}}\n\n';
+    const firstRead = reader.read();
+    source.enqueue(new TextEncoder().encode(progress));
+    const first = await firstRead;
+    assert.equal(first.done, false);
+    assert.equal(new TextDecoder().decode(first.value), progress);
+    source.close();
+    while (!(await reader.read()).done) {
+      // Drain the relay so the request's concurrency slot is released.
+    }
+  });
+
+  it("cancels the upstream event stream when the client cancels the response", async () => {
+    process.env.EXOMEM_TENANT_LOCK = "true";
+    let upstreamCancelled: unknown;
+    const upstream = new ReadableStream<Uint8Array>({
+      start() {},
+      cancel(reason) {
+        upstreamCancelled = reason;
+      },
+    });
+    const response = await handleCloudMcpRequest(
+      postRequest({ bearer: CLIENT_BEARER, body: call("recall") }),
+      baseDeps({
+        findAccessToken: async () => marked,
+        fetchCell: (async () =>
+          new Response(upstream, {
+            status: 200,
+            headers: { "content-type": "text/event-stream" },
+          })) as typeof fetch,
+      })
+    );
+    assert.ok(response.body, "response must carry a readable body stream");
+    await response.body.getReader().cancel("client gone");
+    assert.equal(upstreamCancelled, "client gone");
+  });
+
+  it("keeps an unmarked cell's event stream byte-identical", async () => {
+    process.env.EXOMEM_TENANT_LOCK = "true";
+    const stream = `event: message\r\ndata: ${JSON.stringify(refusal(1))}\r\n\r\n`;
+    const response = await handleCloudMcpRequest(
+      postRequest({ bearer: CLIENT_BEARER, body: call("create_note") }),
+      baseDeps({
+        findAccessToken: async () => ({
+          ...VALID_ACCESS,
+          cellDesiredState: "read_only",
+          rekeyNewCellId: null,
+          rekeyRetryAt: null,
+        }),
+        fetchCell: answer(stream, "text/event-stream"),
+      })
+    );
+    assert.equal(response.status, 200);
+    assert.equal(await response.text(), stream);
+  });
+
+  it("with the switch off, relays an event stream byte-identical", async () => {
+    const stream = `event: message\r\ndata: ${JSON.stringify(refusal(1))}\r\n\r\n`;
+    const response = await handleCloudMcpRequest(
+      postRequest({ bearer: CLIENT_BEARER, body: call("save_source") }),
+      baseDeps({
+        findAccessToken: async () => marked,
+        fetchCell: answer(stream, "text/event-stream"),
+      })
+    );
+    assert.equal(response.status, 200);
+    assert.equal(await response.text(), stream);
+  });
+
   it("keeps the cell's own refusal when the cell is read-only without the marker", async () => {
     process.env.EXOMEM_TENANT_LOCK = "true";
     const body = JSON.stringify(refusal(1));
