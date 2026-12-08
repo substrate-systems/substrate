@@ -344,12 +344,11 @@ export async function registerTenantLockCeremonyKey(
       VALUES (
         ${input.cellId}, ${actor.tenantId}::uuid, ${key}, now(), ${keyCheckValue}, 1, now()
       )
+      /* The version and the acknowledgement are invariant before enable, and the application role holds no UPDATE on them. */
       ON CONFLICT (cell_id) DO UPDATE SET
         ceremony_public_key = EXCLUDED.ceremony_public_key,
         ceremony_key_registered_at = EXCLUDED.ceremony_key_registered_at,
         key_check_value = EXCLUDED.key_check_value,
-        root_key_version = EXCLUDED.root_key_version,
-        warning_acknowledged_at = EXCLUDED.warning_acknowledged_at,
         saved_code_confirmed_at = NULL,
         updated_at = now()
       WHERE exomem_tenant_lock_keys.first_tenant_locked_statement_at IS NULL

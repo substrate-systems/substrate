@@ -683,6 +683,27 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
       ).rowCount,
       1
     );
+    // The registration upsert names every column it may update on a conflict, and PostgreSQL checks
+    // those privileges when it plans the statement, so a column outside the grant fails even a first
+    // registration. This mirrors the statement in registerTenantLockCeremonyKey; keep them in step.
+    assert.equal(
+      (
+        await appPool!.query(
+          `INSERT INTO exomem_tenant_lock_keys (cell_id, tenant_id, ceremony_public_key, ceremony_key_registered_at, key_check_value, root_key_version, warning_acknowledged_at)
+           VALUES ($1, $2, $3, now(), $4, 1, now())
+           ON CONFLICT (cell_id) DO UPDATE SET
+             ceremony_public_key = EXCLUDED.ceremony_public_key,
+             ceremony_key_registered_at = EXCLUDED.ceremony_key_registered_at,
+             key_check_value = EXCLUDED.key_check_value,
+             saved_code_confirmed_at = NULL,
+             updated_at = now()
+           WHERE exomem_tenant_lock_keys.first_tenant_locked_statement_at IS NULL
+           RETURNING cell_id`,
+          [cell, tenant, randomBytes(32), randomBytes(16)]
+        )
+      ).rowCount,
+      1
+    );
     await assert.rejects(
       appPool!.query("UPDATE exomem_tenant_lock_keys SET root_key_version = 2 WHERE cell_id = $1", [
         cell,
