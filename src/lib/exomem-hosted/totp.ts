@@ -105,3 +105,19 @@ export function matchingTotpStep(input: {
   if (delta === null) return null;
   return TOTP.counter({ period: TOTP_PERIOD_SECONDS, timestamp }) + delta;
 }
+
+/**
+ * Whether `code` is the app's code at exactly `step` — no window. The reset's cancel page asks
+ * for two consecutive codes, and this checks the one after the step the first code matched.
+ */
+export function consecutiveTotpCodeMatches(secret: Buffer, code: string, step: number, digits = TOTP_DIGITS): boolean {
+  if (code.length !== digits || !/^[0-9]+$/.test(code)) return false;
+  const expected = TOTP.generate({
+    secret: new Secret({ buffer: Uint8Array.from(secret).buffer }),
+    algorithm: "SHA1",
+    digits,
+    period: TOTP_PERIOD_SECONDS,
+    timestamp: step * TOTP_PERIOD_SECONDS * 1000,
+  });
+  return code === expected;
+}

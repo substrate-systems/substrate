@@ -9,6 +9,7 @@ import home from "../home/home.module.css";
 import { cardCopy, recoveryHomeCopy } from "./copy";
 import { endRecoverySession, readFactors, refusalCode, type FactorsRead } from "./factor-api";
 import { FactorFlow, type FactorTask } from "./factor-flow";
+import { focusWhenFree } from "./focus";
 import styles from "./factors.module.css";
 
 type Read =
@@ -61,8 +62,7 @@ export function RecoveryHome() {
     const before = shown.current;
     shown.current = read.state;
     if (before === "loading" || before === read.state) return;
-    if (document.activeElement && document.activeElement !== document.body) return;
-    actions.current?.querySelector<HTMLElement>("button")?.focus({ preventScroll: true });
+    focusWhenFree(() => actions.current?.querySelector<HTMLElement>("button") ?? null);
   }, [read.state]);
 
   const toSignIn = () => window.location.replace(appPagePathHere("/exomem/sign-in"));

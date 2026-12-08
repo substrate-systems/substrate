@@ -110,6 +110,13 @@ export function ceremonyProofMessage(input: {
  * ceremony key, no re-key", and every call that needs a proof refuses.
  */
 export type KeysSideRecords = {
+  /**
+   * True when the records come from the keys side itself; false for the fail-closed default.
+   * `true` is a contract, not just a flag (add-sign-in-reset decision 1): it means the records
+   * are real AND the keys side's lock-on write takes the tenant row `FOR UPDATE`, so a lock-on
+   * can never slip between the reset's `lockOn` read and its finish.
+   */
+  wired: boolean;
   lockOn(tx: ExomemSql, tenantId: string): Promise<boolean>;
   ceremonyPublicKey(tx: ExomemSql, cellId: string): Promise<Uint8Array | null>;
   rekeyNewCell(tx: ExomemSql, tenantId: string): Promise<string | null>;
@@ -117,10 +124,18 @@ export type KeysSideRecords = {
 
 // Fail-closed until the keys side ships its records: do not answer with a copy kept here.
 export const NO_KEYS_SIDE_RECORDS: KeysSideRecords = {
+  wired: false,
   lockOn: async () => false,
   ceremonyPublicKey: async () => null,
   rekeyNewCell: async () => null,
 };
+
+/**
+ * The one records provider the sign-in surface runs on (add-sign-in-reset): start, finish and
+ * the cancel routes all read this object and never another, so no path can be wired while
+ * another is not. Fail-closed until the keys side ships its records; wiring is this one edit.
+ */
+export const keysSideRecords: KeysSideRecords = NO_KEYS_SIDE_RECORDS;
 
 const CHALLENGE_SHAPE = /^[A-Za-z0-9_-]{43}$/;
 const SIGNATURE_SHAPE = /^[A-Za-z0-9_-]{86}$/;

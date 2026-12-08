@@ -55,6 +55,7 @@ const ACCESS: ActiveCloudOAuthAccessToken = {
     redirectUris: ["https://client.example.test/callback"],
   },
   firstParty: false,
+  reset: null,
   scopes: ["exomem.read", "exomem.write"],
 };
 const PATH = "Knowledge Base/Sources/café report.pdf";

@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { NO_KEYS_SIDE_RECORDS } from "@/lib/exomem-hosted/ceremony-proof";
+import { keysSideRecords } from "@/lib/exomem-hosted/ceremony-proof";
 import { changeCodeKeysFromHome, readCodeKeyInput } from "@/lib/exomem-hosted/code-keys";
 import { exomemErrors } from "@/lib/exomem-hosted/errors";
 import { signInFactorSettings } from "@/lib/exomem-hosted/sign-in-factor-settings";
@@ -10,7 +10,6 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 // The keys side's records (its lock state) do not exist in this repository yet: see sign-in-factors.ts.
-const records = NO_KEYS_SIDE_RECORDS;
 
 /**
  * POST /api/exomem/access/factors/code-keys: adds a code key the client derived. Body `{key:
@@ -22,7 +21,7 @@ export async function POST(request: Request): Promise<NextResponse> {
     const actor = await resolveFactorActor(request, { mutation: true, ownerOnly: true });
     const { key } = await readFactorBody(request, ["key"]);
     const change = { op: "add" as const, key: readCodeKeyInput(key) };
-    return json(await changeCodeKeysFromHome(actor, change, { factorsOn: signInFactorSettings().factorsOn, records }), requestId);
+    return json(await changeCodeKeysFromHome(actor, change, { factorsOn: signInFactorSettings().factorsOn, records: keysSideRecords }), requestId);
   });
 }
 
@@ -36,6 +35,6 @@ export async function PUT(request: Request): Promise<NextResponse> {
     const { codeKeys } = await readFactorBody(request, ["codeKeys"]);
     if (!Array.isArray(codeKeys) || codeKeys.length === 0 || codeKeys.length > 4) throw exomemErrors.invalidRequest();
     const change = { op: "replace" as const, keys: codeKeys.map(readCodeKeyInput) };
-    return json(await changeCodeKeysFromHome(actor, change, { factorsOn: signInFactorSettings().factorsOn, records }), requestId);
+    return json(await changeCodeKeysFromHome(actor, change, { factorsOn: signInFactorSettings().factorsOn, records: keysSideRecords }), requestId);
   });
 }

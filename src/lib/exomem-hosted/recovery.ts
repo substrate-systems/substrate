@@ -9,8 +9,8 @@ import { randomBytes } from "node:crypto";
 import { verifyCodeKeySignatures, type CodeKeySignature } from "./code-keys";
 import { executeExomemSql, RECOVERY_SESSION_TTL_MS, withExomemTransaction, type ExomemSql } from "./db";
 import { exomemErrors } from "./errors";
+import { revokeEveryGrant } from "./grant-revocation";
 import { emitAccessEvent } from "./http";
-import { OAUTH_FAMILY_END_REASON } from "./oauth-family-end";
 import { EXOMEM_RATE_LIMITS, giveBackExomemRateLimit, takeExomemRateLimit } from "./rate-limit";
 import { countPendingTry, SIGN_IN_PENDING_MAX_TRIES, takeOwnerCodeBudgets } from "./second-step";
 import { mintSessionMaterial, type SessionMaterial } from "./sessions";
@@ -51,38 +51,6 @@ export async function recoveryChallenge(pendingDigest: Buffer): Promise<Recovery
   if (!row) throw exomemErrors.secondStepInvalid();
   if (row.code_keys.length === 0) throw exomemErrors.notFound();
   return { tenantId: row.tenant_id, codeKeys: row.code_keys, challenge: challenge.toString("hex") };
-}
-
-/** Revokes every grant of the account with its families, tokens and unexchanged codes. */
-async function revokeEveryGrant(tx: ExomemSql, tenantId: string): Promise<void> {
-  await tx`
-    /* exomem:recovery-revoke-grants */
-    WITH account_grants AS (
-      SELECT id FROM exomem_oauth_grants WHERE tenant_id = ${tenantId}::uuid
-    ),
-    revoked_grants AS (
-      UPDATE exomem_oauth_grants AS grant_row SET revoked_at = now(), updated_at = now()
-      FROM account_grants WHERE grant_row.id = account_grants.id AND grant_row.revoked_at IS NULL
-      RETURNING grant_row.id
-    ),
-    revoked_families AS (
-      UPDATE exomem_oauth_token_families AS family
-      SET revoked_at = now(), revoked_reason = COALESCE(family.revoked_reason, ${OAUTH_FAMILY_END_REASON.accountRecovered})
-      FROM account_grants WHERE family.grant_id = account_grants.id AND family.revoked_at IS NULL
-      RETURNING family.id
-    ),
-    revoked_tokens AS (
-      UPDATE exomem_oauth_access_tokens AS token SET revoked_at = now()
-      FROM account_grants WHERE token.grant_id = account_grants.id AND token.revoked_at IS NULL
-      RETURNING token.id
-    ),
-    spent_codes AS (
-      UPDATE exomem_oauth_authorization_codes AS code SET consumed_at = now()
-      FROM account_grants WHERE code.grant_id = account_grants.id AND code.consumed_at IS NULL
-      RETURNING code.id
-    )
-    SELECT (SELECT count(*) FROM revoked_grants)::int AS grants
-  `;
 }
 
 /**

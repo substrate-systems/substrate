@@ -24,3 +24,10 @@ export function normalizeSignInCode(value: string): string | null {
 /** Decision 8 of `add-sign-in-passkeys`: a session's email check lives 15 minutes with five tries. */
 export const SESSION_EMAIL_CHECK_TTL_MS = 15 * 60 * 1000;
 export const SESSION_EMAIL_CHECK_MAX_TRIES = 5;
+
+/**
+ * Decision 5 of `add-sign-in-reset`: how long an owner-proved cancel's restart block stands —
+ * long enough that a repeat thief earns only about two attempts a year, short enough that a
+ * later lost-everything owner waits at most this long.
+ */
+export const SIGN_IN_RESET_BLOCK_MS = 180 * 24 * 60 * 60 * 1000;

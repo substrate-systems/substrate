@@ -23,6 +23,7 @@ export const PRODUCT_APP_PAGES = [
   "home",
   "invite",
   "operator",
+  "reset",
   "setup",
   "sign-in",
   "unsubscribe",

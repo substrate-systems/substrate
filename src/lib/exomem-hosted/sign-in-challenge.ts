@@ -22,6 +22,7 @@ const CEREMONY_PURPOSES = {
   second_step: { byte: 2, lifetimeSeconds: 5 * 60 },
   registration: { byte: 3, lifetimeSeconds: 5 * 60 },
   factor_check: { byte: 4, lifetimeSeconds: 5 * 60 },
+  reset_cancel: { byte: 5, lifetimeSeconds: 5 * 60 },
 } as const;
 
 export type CeremonyPurpose = keyof typeof CEREMONY_PURPOSES;

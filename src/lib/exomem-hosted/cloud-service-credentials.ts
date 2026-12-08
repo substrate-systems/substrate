@@ -284,5 +284,7 @@ export async function findCloudServiceCredential(
     },
     firstParty: false,
     serviceCredential: true,
+    // A service credential never carries the owner's sign-in reset notice.
+    reset: null,
   };
 }

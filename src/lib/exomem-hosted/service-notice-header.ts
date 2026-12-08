@@ -14,6 +14,7 @@ import {
   type ServiceNotice,
 } from "./service-notice-model";
 import { statusPageUrl } from "./status-page-url";
+import { exomemPublicPageUrl } from "./public-origin";
 import { emailDateTime, emailTimeSpan } from "../email-templates/exomem-email-time";
 
 export const SAY_MAX_CHARS = 400;
@@ -82,6 +83,75 @@ export function composeNoticeSay(
 
 function isoSeconds(at: Date): string {
   return `${at.toISOString().slice(0, 19)}Z`;
+}
+
+/** The account's waiting sign-in reset, as the token lookup carries it (add-sign-in-reset D2). */
+export type AccountNoticeReset = { requestedAt: Date; dueAt: Date; closesAt: Date };
+
+/**
+ * The `say` of the `account` notice (add-sign-in-reset D2): `scheduled` before the due time and
+ * `active` after. The tail names the cancel page by its public URL — never an account
+ * identifier — and is true for every owner: cancel there with two consecutive codes of the
+ * authenticator app or a recovery code, or sign in on Home with a passkey. Times are UTC
+ * because the assistant does not know the person's time zone.
+ */
+function composeAccountNoticeSay(reset: AccountNoticeReset, at: Date): { state: "scheduled" | "active"; say: string } {
+  const cancelUrl = exomemPublicPageUrl("/exomem/reset").toString();
+  // The cancel instruction comes first: the header clip takes from the tail, so the dates —
+  // the part that can stand losing — sit last (add-sign-in-reset, third-correction low 7).
+  const tail =
+    `they can cancel at ${cancelUrl} with two consecutive codes of their authenticator app or a recovery code, or sign in on Home with a passkey that signs in on its own`;
+  if (at.getTime() < reset.dueAt.getTime()) {
+    return {
+      state: "scheduled",
+      say:
+        SAY_INSTRUCTION +
+        `if someone asked to reset how this Evermatter account signs in and that was not them, ` +
+        tail +
+        `, before ${emailDateTime(reset.dueAt, null)} — the ask came on ${emailDateTime(reset.requestedAt, null)}.`,
+    };
+  }
+  return {
+    state: "active",
+    say:
+      SAY_INSTRUCTION +
+      `if someone asked to reset how this Evermatter account signs in and that was not them, ` +
+      tail +
+      ` — it can be finished at any moment. The ask came on ${emailDateTime(reset.requestedAt, null)}.`,
+  };
+}
+
+/**
+ * Whether an encoded notice header names an incident: the gateway decodes it to let an active
+ * incident stay ahead of an account notice, while maintenance yields (add-sign-in-reset, D-F).
+ */
+export function noticeHeaderIsIncident(header: string): boolean {
+  try {
+    const parsed = JSON.parse(Buffer.from(header, "base64url").toString("utf8")) as { kind?: unknown };
+    return parsed.kind === "incident";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The header value for a waiting sign-in reset: kind `account`, `starts_at` the request and
+ * `ends_at` the due time while scheduled or the finish window's close once due. Composed per
+ * request — the reset belongs to one account, so the operator notices' shared cache cannot hold
+ * it — and bounded the same way. `null` once the window closed.
+ */
+export function encodeAccountNoticeHeader(reset: AccountNoticeReset, at: Date): string | null {
+  if (at.getTime() >= reset.closesAt.getTime()) return null;
+  const { state, say } = composeAccountNoticeSay(reset, at);
+  const json = JSON.stringify({
+    v: 1,
+    kind: "account",
+    state,
+    starts_at: isoSeconds(reset.requestedAt),
+    ends_at: isoSeconds(state === "scheduled" ? reset.dueAt : reset.closesAt),
+    say: clip(say, SAY_MAX_CHARS),
+  });
+  return Buffer.from(json, "utf8").toString("base64url");
 }
 
 /** Base64url of UTF-8 JSON, the header's one shape (D3). Carries no tenant data. */

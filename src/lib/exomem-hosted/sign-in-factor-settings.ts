@@ -13,6 +13,9 @@ import { parseExomemPublicBaseUrl } from "./public-origin";
  *   is the public base origin alone. The server never trusts the `Host` header.
  * - `EXOMEM_TOTP_SEED_KEYS`: the authenticator-app key ring, `id:key` pairs comma-separated, each
  *   key 32 bytes in base64url. The first encrypts; every one decrypts, so a key can rotate.
+ * - `EXOMEM_SIGN_IN_RESET`: `on` lets a pending sign-in start or finish the seven-day notified
+ *   reset (change `add-sign-in-reset`). Anything else refuses both, while a reset that already
+ *   waits keeps its cancels, its notices and its triggers.
  */
 
 type Env = Record<string, string | undefined>;
@@ -25,6 +28,8 @@ export type SignInFactorSettings = {
   expectedOrigins: string[];
   /** True while the public base origin's host is the RP ID or one of its subdomains. */
   passkeysOffered: boolean;
+  /** The sign-in reset's switch: true only for `on`. */
+  resetOn: boolean;
 };
 
 // A DNS name in lowercase letters, digits, hyphens and dots: the shape of an RP ID (WebAuthn §5.1.3).
@@ -61,6 +66,7 @@ export function signInFactorSettings(env: Env = process.env): SignInFactorSettin
     rpId: rawRpId,
     expectedOrigins,
     passkeysOffered: rawRpId !== null && hostUnderRpId(base.hostname.toLowerCase(), rawRpId),
+    resetOn: env.EXOMEM_SIGN_IN_RESET?.trim() === "on",
   };
 }
 

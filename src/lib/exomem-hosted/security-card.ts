@@ -10,7 +10,12 @@ import { readAuthenticatorApp, type AuthenticatorAppView } from "./authenticator
 import type { CodeKeyKind } from "./ceremony-proof";
 import { listActivePasskeys, type PasskeyView } from "./passkeys";
 import { appsDisconnectedByRecovery, type DisconnectedApps } from "./recovery-disconnected-apps";
-import { signInMailboxProofUntil, type AuthMethod, type FactorActor } from "./sign-in-factor-state";
+import {
+  signInMailboxProofUntil,
+  type AuthMethod,
+  type FactorActor,
+} from "./sign-in-factor-state";
+import { SIGN_IN_RESET_BLOCK_MS } from "../exomem/access-limits";
 
 export type SecurityCard = {
   session: "owner" | "recovery";
@@ -33,6 +38,16 @@ export type SecurityCard = {
    * finished and until the owner acknowledges the list; null otherwise.
    */
   recovery: DisconnectedApps | null;
+  /**
+   * The account's sign-in reset for an owner session (add-sign-in-reset decision 2): the waiting
+   * one with its due time for a factor check, which cancels by trigger, or the owner-proved one
+   * a proof cancelled within the restart block, which the card warns about with a lift the
+   * owner unlocks with a fresh factor check. `null` otherwise and for a recovery session.
+   */
+  reset:
+    | { state: "waiting"; requestedAt: string; dueAt: string }
+    | { state: "cancelled"; requestedAt: string; endedAt: string; cancelReason: string; blockedUntil: string }
+    | null;
 };
 
 export type SecurityCardRead = {
@@ -64,7 +79,21 @@ export async function readSecurityCard(actor: FactorActor): Promise<SecurityCard
         FROM exomem_code_keys AS code_key
         WHERE code_key.tenant_id = tenant.id AND code_key.revoked_at IS NULL), '[]'::jsonb) AS code_keys,
       COALESCE((SELECT max(code_key.version) FROM exomem_code_keys AS code_key WHERE code_key.tenant_id = tenant.id), 0)
-        AS highest_code_key_version
+        AS highest_code_key_version,
+      (SELECT jsonb_build_object(
+          'requestedAt', extract(epoch from reset.requested_at) * 1000,
+          'dueAt', extract(epoch from reset.due_at) * 1000)
+        FROM exomem_sign_in_resets AS reset
+        WHERE reset.tenant_id = tenant.id AND reset.state = 'waiting') AS waiting_reset,
+      (SELECT jsonb_build_object(
+          'requestedAt', extract(epoch from reset.requested_at) * 1000,
+          'endedAt', extract(epoch from reset.ended_at) * 1000,
+          'cancelReason', reset.cancel_reason,
+          'blockedUntil', extract(epoch from tenant.sign_in_reset_blocked_at + ${SIGN_IN_RESET_BLOCK_MS} * interval '1 millisecond') * 1000)
+        FROM exomem_sign_in_resets AS reset
+        WHERE reset.tenant_id = tenant.id AND reset.state = 'cancelled' AND reset.owner_proved
+          AND tenant.sign_in_reset_blocked_at > now() - ${SIGN_IN_RESET_BLOCK_MS} * interval '1 millisecond'
+        ORDER BY reset.ended_at DESC LIMIT 1) AS cancelled_reset
     FROM proof
     JOIN exomem_tenants AS tenant ON tenant.id = ${actor.tenantId}::uuid AND tenant.deleted_at IS NULL
   `;
@@ -80,6 +109,8 @@ export async function readSecurityCard(actor: FactorActor): Promise<SecurityCard
         recovery_unacknowledged: boolean;
         code_keys: { id: string; kind: CodeKeyKind; version: number; createdAt: string }[];
         highest_code_key_version: number;
+        waiting_reset: { requestedAt: number; dueAt: number } | null;
+        cancelled_reset: { requestedAt: number; endedAt: number; cancelReason: string; blockedUntil: number } | null;
       }
     | undefined;
   if (!row) throw actor.kind === "owner" ? exomemErrors.sessionInvalid() : exomemErrors.recoverySessionInvalid();
@@ -108,6 +139,24 @@ export async function readSecurityCard(actor: FactorActor): Promise<SecurityCard
       mailboxProofUntil: mailboxProofUntil?.toISOString() ?? null,
       recommendationDismissedAt: row.factor_recommendation_dismissed_at?.toISOString() ?? null,
       recovery,
+      reset:
+        actor.kind !== "owner"
+          ? null
+          : row.waiting_reset
+            ? {
+                state: "waiting" as const,
+                requestedAt: new Date(row.waiting_reset.requestedAt).toISOString(),
+                dueAt: new Date(row.waiting_reset.dueAt).toISOString(),
+              }
+            : row.cancelled_reset
+              ? {
+                  state: "cancelled" as const,
+                  requestedAt: new Date(row.cancelled_reset.requestedAt).toISOString(),
+                  endedAt: new Date(row.cancelled_reset.endedAt).toISOString(),
+                  cancelReason: row.cancelled_reset.cancelReason,
+                  blockedUntil: new Date(row.cancelled_reset.blockedUntil).toISOString(),
+                }
+              : null,
     },
     webauthnUserHandle: row.webauthn_user_handle?.toString("base64url") ?? null,
   };

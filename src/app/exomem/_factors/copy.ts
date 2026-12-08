@@ -61,6 +61,75 @@ export const recoveryCopy = {
   back: "Back",
 };
 
+/** The seven-day sign-in reset (add-sign-in-reset): the second step's entry and screen. */
+export const resetStepCopy = {
+  lost: "Lost everything?",
+  title: "Reset how you sign in",
+  start: "Start the reset",
+  starting: "Starting…",
+  waiting: (due: string) => `A reset is already waiting. It can finish after ${due}.`,
+  dueTitle: "Finish the reset",
+  dueWarn:
+    "Finishing clears every passkey, the authenticator app and every code, ends every other sign-in and disconnects every app.",
+  finish: "Finish the reset",
+  finishing: "Finishing…",
+  locked: "This account is locked. Only its own recovery code can help.",
+  unwired: "The sign-in reset isn’t available yet.",
+  blocked: (until: string) =>
+    `A reset was cancelled. A new one can start after ${until} — sooner if the account email changes or an owner allows it on Home.`,
+  rateLimited: "Too many tries. Wait a while, then try again.",
+  cancelled: "The reset is cancelled. Your sign-in works as it did.",
+  cancelLink: "Cancel the reset →",
+  back: "Back",
+};
+
+/** The cancel page (add-sign-in-reset decision 4): email, then a proof. */
+export const resetCancelCopy = {
+  title: "Cancel the sign-in reset",
+  emailTitle: "Cancel a sign-in reset",
+  emailLabel: "Account email",
+  emailNext: "Continue",
+  appLabel: "Authenticator app code",
+  appHint: "6 digits from your authenticator app",
+  appNextLabel: "The next code",
+  appNextHint: "the code the app shows after the first one",
+  appWorking: "Checking…",
+  codeLabel: "Recovery or contact code",
+  codeHint: "26 letters and digits",
+  codePrimary: "Use my code",
+  wrong: "That didn’t work. Check it and try again.",
+  limited: "Too many tries. Wait a while, then try again.",
+  cancelledTitle: "Reset cancelled",
+  cancelled: "The reset is cancelled. Your passkey, authenticator app and codes work as they did.",
+  signIn: "Sign in",
+};
+
+/** Home's sign-in reset (add-sign-in-reset decision 2). */
+export const resetCardCopy = {
+  waiting: (due: string) => `A sign-in reset waits. It can finish after ${due}.`,
+  check: "Check a factor",
+  refused: "That didn’t finish. Try again.",
+  cancelled: (requested: string, reason: string) =>
+    `A sign-in reset asked for on ${requested} was cancelled ${
+      reason === "factor_sign_in"
+        ? "when you signed in"
+        : reason === "factor_check"
+          ? "when a factor checked"
+          : reason === "app_code"
+            ? "with the app on the cancel page"
+            : reason === "code_key"
+              ? "with a recovery code on the cancel page"
+              : reason === "recovery"
+                ? "during your recovery"
+                : "by something you hold"
+    }; if you did not ask, change the account email.`,
+  blocked: (until: string) =>
+    `A new reset can’t start before ${until} unless the account email changes or you allow it here; securing your mailbox alone doesn’t lift this.`,
+  allow: "Allow a reset again",
+  allowing: "Allowing…",
+  lossWarningReset: "If you lose every passkey, the app and every code, a reset can clear them after seven days.",
+};
+
 /** Home's recommendation (decision 12). */
 export const recommendationCopy = {
   mailbox: "Anyone who can open your email can sign in to your Evermatter.",
@@ -142,6 +211,7 @@ export const flowCopy = {
   checksSpent: "Too many tries. Sign in again to continue.",
   passkeyStopped: "Your passkey didn’t finish. Try again.",
   passkeyUnknown: "That passkey no longer signs in to this account. Use another one.",
+  passkeyUnknownLast: "That passkey no longer signs in to this account.",
   // The mailbox proof on an account without a factor (decision 8).
   emailTitle: "Check your email",
   emailSentTo: (email: string) => `To confirm it’s you, we sent a code to ${email}.`,

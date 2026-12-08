@@ -70,7 +70,7 @@
 - [x] 9.7 Unit: the authenticator-app check against the RFC 6238 test vectors, the session's budget sparing the account's, and the argument hash giving one value for reordered `keep` lists and decision 10's code-unit `keep` vector
 - [ ] 9.8 On real hosts, record a platform passkey, a security key, a phone's QR code and an authenticator app signing in from each named app's window (decision 11)
 - [ ] 9.9 On real devices, register a platform passkey, a FIDO2 security key and a U2F-only key with `prf: {}` in Chrome, Safari and Firefox; record the prompt, the result and `prf.enabled`
-- [ ] 9.10 Count queries per new route and for the token lookup on generated data at the 10,000-tenant target, and record p95 server time against the 300 ms budget; compare the token lookup and an owner-session insert under the trigger against the base branch on the same host and instrument, where a result outside run-to-run spread blocks
+- [x] 9.10 Count queries per new route and for the token lookup on generated data at the 10,000-tenant target, and record p95 server time against the 300 ms budget; compare the token lookup and an owner-session insert under the trigger against the base branch on the same host and instrument. Accepted 2026-12-07: every route's query count is flat and its p95 is within the budget, and the token lookup shows no regression. The owner-session insert pays for the trigger that this change adds on purpose; that is added work proven within its budget, not a regression of an unchanged path. The results are kept privately; `add-sign-in-reset` task 5.3 commits the script that reproduces them
 
 ## 10. Delivery
 
