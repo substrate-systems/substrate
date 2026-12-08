@@ -15,42 +15,57 @@ export const SIGN_IN_RETURN_PARAM = "return";
 // kept alias (src/app/api/*/cloud/download/route.ts).
 const DOWNLOAD_ROUTES = new Set(["/api/evermatter/cloud/download", "/api/exomem/cloud/download"]);
 
-// The same bound the route puts on `path`.
+// Longer than any vault path the cell accepts, short enough for a URL every proxy carries.
 const MAX_PATH_CHARS = 4096;
+
+// A return resolves against this fixed base, never a live origin, so admitting one can
+// neither depend on the environment's configured address nor throw for a missing one
+// (as settledCheckoutDestination parses in hosted-browser.ts).
+const RETURN_BASE = "https://origin.invalid";
+
+/**
+ * The `path` the download route reads: exactly one, non-empty, within the bound —
+ * or null when the URL names it otherwise. The route and the return admission share
+ * this one rule.
+ */
+export function cloudDownloadPath(url: URL): string | null {
+  const paths = url.searchParams.getAll("path");
+  if (paths.length !== 1 || paths[0] === "" || paths[0].length > MAX_PATH_CHARS) return null;
+  return paths[0];
+}
 
 /**
  * The one path a sign-in may return to, or null. `value` is read with the URL API
- * against `origin` — never a regex — so encodings and dot segments resolve as the
- * browser resolves them, and only an answer on the sign-in origin's own download route
- * is admitted. The admitted path is rebuilt with only `path`, so a return can never
- * carry a ticket or another parameter.
+ * against a fixed internal base — never a regex — so encodings and dot segments resolve
+ * as the browser resolves them, and only an answer on the download route is admitted.
+ * The admitted path is rebuilt with only `path`, so a return can never carry a ticket
+ * or another parameter.
  */
-export function cloudDownloadReturnPath(
-  value: string | null | undefined,
-  origin: string
-): string | null {
+export function cloudDownloadReturnPath(value: string | null | undefined): string | null {
   // A return is a relative path that starts with one slash: "//host", a bare relative
-  // string and a backslash — which the URL parser reads as a slash — are refused before
-  // the URL check, whatever they would resolve to.
+  // string, a backslash — which the URL parser reads as a slash — and the tab, newline
+  // and return characters the parser strips are refused before the URL check, whatever
+  // they would resolve to.
   if (
     typeof value !== "string" ||
     !value.startsWith("/") ||
     value.startsWith("//") ||
-    value.includes("\\")
+    value.includes("\\") ||
+    value.includes("\t") ||
+    value.includes("\n") ||
+    value.includes("\r")
   ) {
     return null;
   }
-  let base: URL;
   let url: URL;
   try {
-    base = new URL(origin);
-    url = new URL(value, base);
+    url = new URL(value, RETURN_BASE);
   } catch {
     return null;
   }
-  if (url.origin !== base.origin) return null;
+  if (url.origin !== RETURN_BASE) return null;
   if (!DOWNLOAD_ROUTES.has(url.pathname)) return null;
-  const paths = url.searchParams.getAll("path");
-  if (paths.length !== 1 || paths[0] === "" || paths[0].length > MAX_PATH_CHARS) return null;
-  return `${url.pathname}?${new URLSearchParams({ path: paths[0] })}`;
+  const path = cloudDownloadPath(url);
+  if (path === null) return null;
+  return `${url.pathname}?${new URLSearchParams({ path })}`;
 }

@@ -45,8 +45,7 @@ export default function SignInClient({
       // unless a download link brought it here, whose admitted path sends it to the file instead.
       if (existingSessionDestination) {
         takeFragmentToken();
-        const download =
-          returnTo === null ? null : cloudDownloadReturnPath(returnTo, window.location.origin);
+        const download = returnTo === null ? null : cloudDownloadReturnPath(returnTo);
         window.location.replace(download ?? appPagePathHere(existingSessionDestination));
       } else if (!takeRetiredLink()) setMode("form");
     }

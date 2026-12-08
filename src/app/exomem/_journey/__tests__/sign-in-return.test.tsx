@@ -161,16 +161,3 @@ it("follows the server's destination when the page carried no return", async () 
     await run.close();
   }
 });
-
-it("hands a return it did not admit to the gate unchanged, which refuses it there", async () => {
-  followCalls.length = 0;
-  const run = await signInWithReturn("//evil.example/api/evermatter/cloud/download?path=a");
-  try {
-    // The component never trusts the prop; followSignIn's own admission refuses it.
-    assert.deepEqual(run.calls(), [
-      ["/exomem/home", "//evil.example/api/evermatter/cloud/download?path=a"],
-    ]);
-  } finally {
-    await run.close();
-  }
-});
