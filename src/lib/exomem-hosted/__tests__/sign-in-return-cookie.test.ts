@@ -139,6 +139,7 @@ describe("the cookie write and read", () => {
   it("round-trips a vault path's own characters through the encoding", () => {
     const tricky = "/api/evermatter/cloud/download?path=" + encodeURIComponent("a b;c,%d\ne");
     const apiHeader = signInReturnCookieHeader(tricky);
+    assert.ok(apiHeader !== null);
     const value = apiHeader.slice(apiHeader.indexOf("=") + 1, apiHeader.indexOf(";"));
     // Admission rebuilds the query through URLSearchParams, so the read-back is the
     // normalized spelling of the same path (a space as +), never a corrupted one.
@@ -151,6 +152,7 @@ describe("the cookie write and read", () => {
 
   it("writes the cookie HttpOnly, SameSite=Lax, scoped to the API, inside the sign-in window", () => {
     const header = signInReturnCookieHeader(DOWNLOAD);
+    assert.ok(header !== null);
     assert.ok(header.startsWith(`${SIGN_IN_RETURN_API_COOKIE}=`));
     assert.match(header, /HttpOnly/);
     assert.match(header, /SameSite=Lax/);
