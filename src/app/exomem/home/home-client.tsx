@@ -98,6 +98,7 @@ import styles from "./home.module.css";
 import { activityEventKey, createActivityObserver, type ActivityEvent } from "./home-activity";
 import { SourceOffer } from "@/components/exomem/SourceOffer";
 import { useHomeFactors } from "../_factors/home-factors";
+import { TenantLockHome } from "../_lock/lock-flow";
 
 /** Home reads activity, and the status poll, this often while the tab is visible. */
 const REFRESH_MS = 30_000;
@@ -1113,6 +1114,13 @@ export default function HomeClient({
               billingBusy={billingBusy}
               billingMessage={billingError?.control === "plan" ? billingError.text : null}
               onStorage={canAddStorage ? openStorage : undefined}
+              tenantLockControl={
+                <TenantLockHome
+                  enabled={account?.kind === "owner" && !signedOut && !signingOut}
+                  email={account?.kind === "owner" ? account.email : null}
+                  onSignedOut={goToSignIn}
+                />
+              }
             />
             {factors.section}
           </div>

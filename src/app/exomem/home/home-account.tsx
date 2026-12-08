@@ -42,6 +42,7 @@ export function PlanAndAccount({
   email,
   emailControl,
   monthlyUpdateControl,
+  tenantLockControl,
   onBilling,
   billingBusy,
   billingMessage,
@@ -53,12 +54,15 @@ export function PlanAndAccount({
   emailControl?: ReactNode;
   /** The "Monthly update email" setting; absent on a reviewer account and while the account is unread. */
   monthlyUpdateControl?: ReactNode;
+  /** The tenant lock sits with the account security settings, as its own section. */
+  tenantLockControl?: ReactNode;
   onBilling: (kind: "portal" | "checkout") => void;
   billingBusy: boolean;
   billingMessage: string | null;
   onStorage?: () => void;
 }) {
   return (
+    <>
     <Section title="Plan and account">
       <div className={styles.row}>
         <div className={styles.rowText}>
@@ -130,6 +134,8 @@ export function PlanAndAccount({
       {monthlyUpdateControl}
       {plan.note && <div className={styles.panelNote}>{plan.note}</div>}
     </Section>
+    {tenantLockControl}
+    </>
   );
 }
 
