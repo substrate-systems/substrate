@@ -5,7 +5,7 @@ import { CodeSlots } from "@/components/exomem/CodeSlots";
 import { TextField } from "@/components/exomem/TextField";
 import { appPagePathHere } from "@/lib/exomem-hosted/hosted-browser";
 import { JourneyPage } from "../_journey/JourneyPage";
-import { StepActions, StepHeading, StepNotice } from "../_journey/parts";
+import { StepActions, StepHeading } from "../_journey/parts";
 import journey from "../_journey/journey.module.css";
 import { codeShapeValid, signSessionChallenge } from "../_factors/codes";
 import { resetCancelCopy } from "../_factors/copy";
@@ -60,7 +60,7 @@ function EmailScreen({ onEmail }: { onEmail: (email: string) => void }) {
   }
   return (
     <>
-      <StepHeading title={resetCancelCopy.emailTitle} lede={resetCancelCopy.emailLede} />
+      <StepHeading title={resetCancelCopy.emailTitle} />
       <form className={journey.form} onSubmit={submit} noValidate>
         <TextField
           surface="page"
@@ -146,8 +146,7 @@ function ProofsView({
 
   return (
     <>
-      <StepHeading title={resetCancelCopy.title} lede={resetCancelCopy.proofsLede} />
-      <StepNotice>{resetCancelCopy.proofsNotice}</StepNotice>
+      <StepHeading title={resetCancelCopy.title} />
       <div className={journey.code}>
         <CodeSlots
           label={resetCancelCopy.appLabel}

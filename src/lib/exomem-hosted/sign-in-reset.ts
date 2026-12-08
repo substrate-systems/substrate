@@ -15,7 +15,7 @@ import type { ExomemEmailScheme } from "@/lib/email-templates/exomem-email";
 import { acceptConsecutiveAppCodes, compareConsecutiveAppCodes } from "./authenticator-app";
 import { keysSideRecords, type KeysSideRecords } from "./ceremony-proof";
 import { CANCEL_CODE_KEY_VERSIONS, verifyCancelCodeSignatures, type CancelCodeKeySignature } from "./code-keys";
-import { executeExomemSql, withExomemTransaction, type ExomemSql } from "./db";
+import { executeExomemSql, readOwnerFactorState, withExomemTransaction, type ExomemSql } from "./db";
 import { enqueueExomemEmail } from "./email-outbox";
 import { exomemErrors } from "./errors";
 import { emitAccessEvent } from "./http";
@@ -107,19 +107,13 @@ export async function readStepReset(
           'closesAt', extract(epoch from reset.closes_at) * 1000)
         FROM exomem_sign_in_resets AS reset
         WHERE reset.tenant_id = ${tenantId}::uuid AND reset.state = 'waiting') AS waiting,
-      tenant.sign_in_reset_blocked_at,
-      (EXISTS (SELECT 1 FROM exomem_passkeys AS passkey
-          WHERE passkey.tenant_id = tenant.id AND passkey.revoked_at IS NULL)
-        OR EXISTS (SELECT 1 FROM exomem_totp_authenticators AS app
-          WHERE app.tenant_id = tenant.id AND app.removed_at IS NULL AND app.confirmed_at IS NOT NULL)
-      ) AS resettable
+      tenant.sign_in_reset_blocked_at
     FROM exomem_tenants AS tenant WHERE tenant.id = ${tenantId}::uuid
   `;
   const row = rows[0] as
     | {
         waiting: { requestedAt: number; dueAt: number; closesAt: number } | null;
         sign_in_reset_blocked_at: Date | null;
-        resettable: boolean;
       }
     | undefined;
   if (!row) throw exomemErrors.secondStepInvalid();
@@ -139,7 +133,9 @@ export async function readStepReset(
     // the waiting state; the sweep closes the window.
     return { kind: "waiting", requestedAt, dueAt };
   }
-  if (!resetOn || row.resettable !== true) return { kind: "none" };
+  if (!resetOn) return { kind: "none" };
+  const factors = await readOwnerFactorState(tx, tenantId);
+  if (factors?.hasFactor !== true) return { kind: "none" };
   if (
     row.sign_in_reset_blocked_at &&
     row.sign_in_reset_blocked_at.getTime() + SIGN_IN_RESET_BLOCK_MS > Date.now()
@@ -172,21 +168,19 @@ async function lockResetTenant(tx: ExomemSql, tenantId: string): Promise<ResetTe
   const { rows } = await tx`
     /* exomem:sign-in-reset-lock-tenant */
     SELECT tenant.id, tenant.owner_user_id, owner.email::text AS email,
-           tenant.time_zone, tenant.email_scheme, tenant.theme_choice,
-           (EXISTS (SELECT 1 FROM exomem_passkeys AS passkey
-               WHERE passkey.tenant_id = tenant.id AND passkey.revoked_at IS NULL)
-             OR EXISTS (SELECT 1 FROM exomem_totp_authenticators AS app
-               WHERE app.tenant_id = tenant.id AND app.removed_at IS NULL AND app.confirmed_at IS NOT NULL)
-           ) AS resettable
+           tenant.time_zone, tenant.email_scheme, tenant.theme_choice
     FROM exomem_tenants AS tenant
     JOIN exomem_users AS owner ON owner.id = tenant.owner_user_id AND owner.deleted_at IS NULL
     WHERE tenant.id = ${tenantId}::uuid
       AND tenant.status IN ('provisioning', 'active', 'suspended') AND tenant.deleted_at IS NULL
     FOR UPDATE OF tenant
   `;
-  const row = rows[0] as ResetTenant | undefined;
+  const row = rows[0] as Omit<ResetTenant, "resettable"> | undefined;
   if (!row) throw exomemErrors.secondStepInvalid();
-  return row;
+  // 0112's comment forbids evaluating the factor predicate inside the FOR UPDATE statement:
+  // the one canonical read runs in its own statement once the tenant is locked.
+  const factors = await readOwnerFactorState(tx, tenantId);
+  return { ...row, resettable: factors?.hasFactor === true };
 }
 
 /**

@@ -371,8 +371,7 @@ function CancelResetLink() {
     <p className={journey.codeLine}>
       <a className={styles.stepLinkButton} href={appPagePathHere("/exomem/reset")}>
         {resetStepCopy.cancelLink}
-      </a>{" "}
-      {resetStepCopy.cancelLinkHint}
+      </a>
     </p>
   );
 }
@@ -642,7 +641,8 @@ function ResetScreen({
   if (reset.kind === "due") {
     return (
       <>
-        <StepHeading title={resetStepCopy.dueTitle} lede={resetStepCopy.dueLede} />
+        <StepHeading title={resetStepCopy.dueTitle} />
+        <StepNotice attention>{resetStepCopy.dueWarn}</StepNotice>
         {line ? <StepNotice attention>{line}</StepNotice> : null}
         <StepActions
           primary={{ label: working ? resetStepCopy.finishing : resetStepCopy.finish, working, onClick: () => void finish() }}
@@ -653,11 +653,10 @@ function ResetScreen({
   }
   return (
     <>
-      <StepHeading title={resetStepCopy.title} lede={resetStepCopy.lede} />
+      <StepHeading title={resetStepCopy.title} />
       {reset.kind === "blocked" ? <StepNotice attention>{resetStepCopy.blocked(reset.until)}</StepNotice> : null}
       {reset.kind === "waiting" ? <StepNotice>{resetStepCopy.waiting(reset.dueAt)}</StepNotice> : null}
       {reset.kind === "waiting" ? <CancelResetLink /> : null}
-      {reset.kind === "startable" ? <StepNotice>{resetStepCopy.warn}</StepNotice> : null}
       {line ? <StepNotice attention>{line}</StepNotice> : null}
       <StepActions
         primary={

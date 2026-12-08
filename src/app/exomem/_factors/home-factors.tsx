@@ -193,12 +193,7 @@ export function useHomeFactors({
           ) : undefined
         }
       >
-        {resetCardCopy.cancelled(
-          dayMonth(card.reset.requestedAt),
-          dayMonth(card.reset.endedAt),
-          card.reset.cancelReason,
-          dayMonth(card.reset.blockedUntil)
-        )}
+        {resetCardCopy.cancelled(dayMonth(card.reset.requestedAt), card.reset.cancelReason)}
         {resetRefused ? ` ${resetCardCopy.refused}` : null}
       </Notice>
     ) : null;

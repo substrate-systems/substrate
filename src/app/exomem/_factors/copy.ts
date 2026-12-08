@@ -65,23 +65,21 @@ export const recoveryCopy = {
 export const resetStepCopy = {
   lost: "Lost everything?",
   title: "Reset how you sign in",
-  lede: "If nothing you have can sign you in, a reset clears every passkey, the authenticator app and every code after seven days. You can then sign in with an emailed code alone.",
-  warn: "We email the account now, again a day before, and when the reset opens. Signing in with anything you still have cancels it.",
   start: "Start the reset",
   starting: "Starting…",
   waiting: (due: string) => `A reset is already waiting. It can finish after ${due}.`,
   dueTitle: "Finish the reset",
-  dueLede: "The reset is open. Finishing clears every passkey, the authenticator app and every code, ends every other sign-in and disconnects every app.",
+  dueWarn:
+    "Finishing clears every passkey, the authenticator app and every code, ends every other sign-in and disconnects every app.",
   finish: "Finish the reset",
   finishing: "Finishing…",
   locked: "This account is locked. Only its own recovery code can help.",
-  unwired: "The sign-in reset isn’t wired to the keys side yet, so it can’t start or finish.",
+  unwired: "The sign-in reset isn’t available yet.",
   blocked: (until: string) =>
-    `A reset was cancelled. A new one can start after ${until} — sooner if the account email changes or an owner allows it on Home. Securing the mailbox alone does not lift it sooner.`,
+    `A reset was cancelled. A new one can start after ${until} — sooner if the account email changes or an owner allows it on Home.`,
   rateLimited: "Too many tries. Wait a while, then try again.",
   cancelled: "The reset is cancelled. Your sign-in works as it did.",
   cancelLink: "Cancel the reset →",
-  cancelLinkHint: "on the cancel page with your app code or a recovery code — even a locked app's code works there.",
   back: "Back",
 };
 
@@ -89,14 +87,8 @@ export const resetStepCopy = {
 export const resetCancelCopy = {
   title: "Cancel the sign-in reset",
   emailTitle: "Cancel a sign-in reset",
-  emailLede:
-    "A sign-in reset clears every passkey, the authenticator app and every code. To cancel yours, type the account’s email — then prove something you still have.",
   emailLabel: "Account email",
   emailNext: "Continue",
-  proofsLede:
-    "Cancel the reset by proving something you still have — two authenticator-app codes in a row or a recovery code.",
-  proofsNotice:
-    "Nothing here shows whether the address has an account or a reset: a wrong proof, an unknown address and an account with nothing waiting all get the same answer.",
   appLabel: "Authenticator app code",
   appHint: "6 digits from your authenticator app",
   appNextLabel: "The next code",
@@ -114,12 +106,11 @@ export const resetCancelCopy = {
 
 /** Home's sign-in reset (add-sign-in-reset decision 2). */
 export const resetCardCopy = {
-  waiting: (due: string) =>
-    `A sign-in reset waits. After ${due} it can finish and clear your passkeys, authenticator app and codes.`,
+  waiting: (due: string) => `A sign-in reset waits. It can finish after ${due}.`,
   check: "Check a factor",
   refused: "That didn’t finish. Try again.",
-  cancelled: (requested: string, ended: string, reason: string, blockedUntil: string) =>
-    `A sign-in reset asked for on ${requested} was cancelled on ${ended} ${
+  cancelled: (requested: string, reason: string) =>
+    `A sign-in reset asked for on ${requested} was cancelled ${
       reason === "factor_sign_in"
         ? "when you signed in"
         : reason === "factor_check"
@@ -131,11 +122,10 @@ export const resetCardCopy = {
               : reason === "recovery"
                 ? "during your recovery"
                 : "by something you hold"
-    }. Whoever asked for it can read this account’s email — change the account email. A new reset cannot start before ${blockedUntil} — sooner only when the account email changes or you allow it below; securing the mailbox alone does not lift it.`,
+    }; if you did not ask, change the account email.`,
   allow: "Allow a reset again",
   allowing: "Allowing…",
-  lossWarningReset:
-    "If you lose every passkey, the authenticator app and your codes, a reset can clear them after seven days of warning.",
+  lossWarningReset: "If you lose every passkey, the app and every code, a reset can clear them after seven days.",
 };
 
 /** Home's recommendation (decision 12). */
