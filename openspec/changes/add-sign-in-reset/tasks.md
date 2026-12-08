@@ -33,7 +33,7 @@
 
 - [x] 5.1 End-to-end: start, owner signs in with a passkey, reset cancelled, notices sent; start, seven days pass, finish, the account without a factor adds a passkey; a due reset expires
 - [ ] 5.2 Real-model check: an assistant connected to a tenant with a waiting reset relays the `account` notice once, before and after the due time
-- [ ] 5.3 Commit `scripts/measure-sign-in-factor-load.ts` (from `add-sign-in-passkeys` task 9.10) and measure the session insert, the factor-check update trigger, the owner-proved block write and the token lookup against the base on the same host and instrument
+- [x] 5.3 Commit `scripts/measure-sign-in-factor-load.ts` (from `add-sign-in-passkeys` task 9.10) and measure the session insert, the factor-check update trigger, the owner-proved block write and the token lookup against the base on the same host and instrument — accepted 2026-12-08: within budget; results kept privately
 
 ## 6. Delivery
 

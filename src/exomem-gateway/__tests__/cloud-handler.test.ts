@@ -2269,7 +2269,7 @@ describe("Exomem Cloud gateway service notice header", () => {
       );
       assert.equal(response.status, 200);
       const header = cell.requests[0]?.headers["x-exomem-service-notice"];
-      assert.ok(header);
+      assert.ok(typeof header === "string");
       const notice = JSON.parse(Buffer.from(header, "base64url").toString("utf8")) as { kind?: string };
       assert.equal(notice.kind, "account");
     } finally {

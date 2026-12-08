@@ -1559,7 +1559,7 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
       assert.deepEqual(fake.codeKeys, codeKeys);
       // An unknown address answers identically however its case is typed.
       assert.equal((await resetCancelCodeChallenge("Ghost@Example.COM")).tenantId, fake.tenantId);
-      assert.equal(codeKeys.length, 64);
+      assert.equal(codeKeys.length, 128);
       assert.notEqual(fake.tenantId, TENANT);
       assert.equal(tenantId, TENANT);
       await assert.rejects(
