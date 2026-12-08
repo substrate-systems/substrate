@@ -831,21 +831,372 @@ function UnlockDialog({
   );
 }
 
+function ManagePassword({
+  status,
+  root,
+  version,
+  email,
+  onDone,
+  onCancel,
+}: {
+  status: LockStatus;
+  root: Uint8Array;
+  version: number;
+  email: string | null;
+  onDone: () => Promise<void>;
+  onCancel: () => void;
+}) {
+  const [password, setPassword] = useState("");
+  const [again, setAgain] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (password !== again) {
+      setMessage(lockCopy.passwordMismatch);
+      return;
+    }
+    const strength = passwordStrength(password, status.passwordFloorGuesses, email ? [email] : []);
+    if (!strength.acceptable) {
+      setMessage(lockCopy.passwordWeak);
+      return;
+    }
+    setBusy(true);
+    setMessage(null);
+    try {
+      const enrolled = await enrolPassword({ password, root, cellId: status.cellId, version });
+      const args: CeremonyArguments["enrolLockWrap"] = {
+        method: "password",
+        wrap: enrolled.wrap,
+        credentialId: null,
+        prfSalt: null,
+        password: {
+          salt: enrolled.salt,
+          memoryKiB: enrolled.memoryKiB,
+          iterations: enrolled.iterations,
+          parallelism: enrolled.parallelism,
+          checkPublicKey: enrolled.checkPublicKey,
+        },
+        codeKey: null,
+      };
+      await submitWrap({
+        cellId: status.cellId,
+        seed: ceremonySeed(root, status.cellId, version),
+        arguments: args,
+      });
+      await onDone();
+    } catch (error) {
+      setMessage(errorText(error, lockCopy.addMethodFailed));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form className={styles.dialogBody} onSubmit={(event) => void submit(event)}>
+      <TextField
+        label={lockCopy.passwordLabel}
+        type="password"
+        value={password}
+        onChange={(event) => setPassword(event.currentTarget.value)}
+        autoComplete="new-password"
+        required
+      />
+      <TextField
+        label={lockCopy.passwordAgainLabel}
+        type="password"
+        value={again}
+        onChange={(event) => setAgain(event.currentTarget.value)}
+        autoComplete="new-password"
+        required
+      />
+      <StatusMessage message={message} />
+      <div className={styles.dialogActions}>
+        <Button variant="primary" size="dialog" type="submit" working={busy}>
+          {busy ? lockCopy.passwordSetting : lockCopy.passwordSet}
+        </Button>
+        <Button variant="ghost" size="dialog" onClick={onCancel}>
+          {lockCopy.back}
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+function ManagePasskey({
+  status,
+  root,
+  version,
+  onDone,
+  onCancel,
+}: {
+  status: LockStatus;
+  root: Uint8Array;
+  version: number;
+  onDone: () => Promise<void>;
+  onCancel: () => void;
+}) {
+  const [passkeys, setPasskeys] = useState<PasskeyView[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    let live = true;
+    void readFactors().then(
+      (factors) => {
+        if (live) setPasskeys(factors.card.passkeys.filter((passkey) => passkey.status.state === "active"));
+      },
+      () => {
+        if (live) setMessage(lockCopy.addMethodFailed);
+      }
+    );
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  async function enrol(passkey: PasskeyView) {
+    if (busy) return;
+    setBusy(true);
+    setMessage(null);
+    try {
+      const enrolled = await enrolPasskeyWrap({
+        credentialId: passkey.credentialId,
+        root,
+        cellId: status.cellId,
+        version,
+      });
+      if (!enrolled.ok) {
+        setMessage(lockCopy.passkeyFailed);
+        return;
+      }
+      const args: CeremonyArguments["enrolLockWrap"] = {
+        method: "prf_passkey",
+        wrap: enrolled.value.wrap,
+        credentialId: enrolled.value.credentialId,
+        prfSalt: enrolled.value.prfSalt,
+        password: null,
+        codeKey: null,
+      };
+      await submitWrap({
+        cellId: status.cellId,
+        seed: ceremonySeed(root, status.cellId, version),
+        arguments: args,
+        response: enrolled.value.response,
+      });
+      await onDone();
+    } catch (error) {
+      setMessage(errorText(error, lockCopy.addMethodFailed));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className={styles.dialogBody}>
+      {passkeys && passkeys.length > 0 ? (
+        <div className={styles.methodList}>
+          {passkeys.map((passkey) => (
+            <button
+              type="button"
+              key={passkey.id}
+              className={styles.choice}
+              onClick={() => void enrol(passkey)}
+            >
+              <span className={styles.choiceName}>{passkey.name}</span>
+              <span className={styles.choiceDetail}>{lockCopy.passkeyMethod}</span>
+            </button>
+          ))}
+        </div>
+      ) : passkeys ? (
+        <p className={styles.detailText}>{lockCopy.noPasskeys}</p>
+      ) : (
+        <p className={styles.detailText}>{lockCopy.working}</p>
+      )}
+      <StatusMessage message={message ?? (busy ? lockCopy.passkeyWorking : null)} />
+      <div className={styles.dialogActions}>
+        <Button variant="ghost" size="dialog" onClick={onCancel}>
+          {lockCopy.back}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function ManageCode({
+  kind,
+  status,
+  root,
+  version,
+  email,
+  onDone,
+  onCancel,
+}: {
+  kind: "recovery" | "contact";
+  status: LockStatus;
+  root: Uint8Array;
+  version: number;
+  email: string | null;
+  onDone: () => Promise<void>;
+  onCancel: () => void;
+}) {
+  const [minted, setMinted] = useState<MintedRecovery | null>(null);
+  const [confirming, setConfirming] = useState(false);
+  const [typed, setTyped] = useState("");
+  const [copied, setCopied] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    let live = true;
+    void mintCodeWrap({
+      kind,
+      root,
+      cellId: status.cellId,
+      rootKeyVersion: version,
+      tenantId: status.tenantId,
+      codeKeyVersion: status.nextCodeKeyVersion,
+    }).then((value) => {
+      if (live)
+        setMinted({
+          ...value,
+          keyCheckValue: base64url(keyCheckValue(root, status.cellId, version)),
+        });
+    });
+    return () => {
+      live = false;
+    };
+  }, [kind, root, status, version]);
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (!minted || busy) return;
+    setBusy(true);
+    setMessage(null);
+    try {
+      const matches = await savedCodeMatches({
+        kind,
+        typed,
+        wrap: minted.wrap,
+        keyCheckValue: minted.keyCheckValue,
+        cellId: status.cellId,
+        rootKeyVersion: version,
+        tenantId: status.tenantId,
+        codeKey: minted.codeKey,
+      });
+      if (!matches) {
+        setMessage(lockCopy.confirmWrong);
+        return;
+      }
+      const args: CeremonyArguments["enrolLockWrap"] = {
+        method: kind === "recovery" ? "recovery_code" : "contact_code",
+        wrap: minted.wrap,
+        credentialId: null,
+        prfSalt: null,
+        password: null,
+        codeKey: minted.codeKey,
+      };
+      await submitWrap({
+        cellId: status.cellId,
+        seed: ceremonySeed(root, status.cellId, version),
+        arguments: args,
+        savedCodeConfirmed: kind === "recovery",
+      });
+      await onDone();
+    } catch (error) {
+      setMessage(errorText(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!minted) return <p className={styles.detailText}>{lockCopy.working}</p>;
+  const fileText = codeFileText({ kind, email: email ?? "", code: minted.code, created: new Date() });
+  if (!confirming) {
+    return (
+      <div className={styles.dialogBody}>
+        <p className={styles.detailText}>{lockCopy.codeReplaceBody(kind)}</p>
+        <div className={styles.codeBox}>
+          <p className={styles.code}>{minted.code}</p>
+          <div className={styles.codeTools}>
+            <Button size="detail" onClick={() => copyText(minted.code, setCopied)}>
+              {copied ? lockCopy.copied : lockCopy.copy}
+            </Button>
+            <Button size="detail" onClick={() => downloadText(codeFileName(kind), fileText)}>
+              {lockCopy.download}
+            </Button>
+          </div>
+        </div>
+        <pre className={styles.printable}>{fileText}</pre>
+        <div className={styles.dialogActions}>
+          <Button variant="primary" size="dialog" onClick={() => setConfirming(true)}>
+            {lockCopy.codeSavedContinue}
+          </Button>
+          <Button variant="ghost" size="dialog" onClick={onCancel}>
+            {lockCopy.back}
+          </Button>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <form className={styles.dialogBody} onSubmit={(event) => void submit(event)}>
+      <TextField
+        label={lockCopy.codeReplaceConfirm(kind)}
+        value={typed}
+        onChange={(event) => setTyped(event.currentTarget.value)}
+        autoComplete="off"
+        code
+        required
+      />
+      <label className={styles.fileInput}>
+        {lockCopy.uploadLabel}
+        <input
+          type="file"
+          accept=".txt,text/plain"
+          onChange={(event) => {
+            const file = event.currentTarget.files?.[0];
+            if (!file) return;
+            void file.text().then((text) => {
+              const code = codeFromFile(text);
+              if (code) setTyped(code);
+              else setMessage(lockCopy.codeFileUnreadable);
+            });
+          }}
+        />
+      </label>
+      <StatusMessage message={message} />
+      <div className={styles.dialogActions}>
+        <Button variant="primary" size="dialog" type="submit" working={busy}>
+          {busy ? lockCopy.confirming : lockCopy.confirm}
+        </Button>
+        <Button variant="ghost" size="dialog" onClick={() => setConfirming(false)}>
+          {lockCopy.back}
+        </Button>
+      </div>
+    </form>
+  );
+}
+
 function ManageDialog({
   status,
   root,
   version,
+  email,
   onChanged,
   onClose,
 }: {
   status: LockStatus;
   root: Uint8Array;
   version: number;
+  email: string | null;
   onChanged: () => Promise<void>;
   onClose: () => void;
 }) {
   const [busyWrap, setBusyWrap] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  const [mode, setMode] = useState<"list" | "password" | "passkey" | "recovery" | "contact">("list");
   const seed = ceremonySeed(root, status.cellId, version);
 
   async function remove(wrapId: string) {
@@ -872,6 +1223,44 @@ function ManageDialog({
   return (
     <Modal open title={lockCopy.manageTitle} onClose={onClose} width={420} placement="top">
       <div className={styles.dialogBody}>
+        {mode === "password" ? (
+          <ManagePassword
+            status={status}
+            root={root}
+            version={version}
+            email={email}
+            onDone={async () => {
+              await onChanged();
+              setMode("list");
+            }}
+            onCancel={() => setMode("list")}
+          />
+        ) : mode === "passkey" ? (
+          <ManagePasskey
+            status={status}
+            root={root}
+            version={version}
+            onDone={async () => {
+              await onChanged();
+              setMode("list");
+            }}
+            onCancel={() => setMode("list")}
+          />
+        ) : mode === "recovery" || mode === "contact" ? (
+          <ManageCode
+            kind={mode}
+            status={status}
+            root={root}
+            version={version}
+            email={email}
+            onDone={async () => {
+              await onChanged();
+              setMode("list");
+            }}
+            onCancel={() => setMode("list")}
+          />
+        ) : (
+          <>
         <p className={styles.detailText}>{lockCopy.methodsTitle}</p>
         <div className={styles.methodList}>
           {status.wraps.map((wrap) => (
@@ -898,12 +1287,20 @@ function ManageDialog({
             </div>
           ))}
         </div>
+        <div className={styles.methodList}>
+          <Button size="detail" onClick={() => setMode("password")}>{lockCopy.addPassword}</Button>
+          <Button size="detail" onClick={() => setMode("passkey")}>{lockCopy.addPasskey}</Button>
+          <Button size="detail" onClick={() => setMode("recovery")}>{lockCopy.replaceRecovery}</Button>
+          <Button size="detail" onClick={() => setMode("contact")}>{lockCopy.replaceContact}</Button>
+        </div>
         <StatusMessage message={message} />
         <div className={styles.dialogActions}>
           <Button variant="primary" size="dialog" onClick={onClose}>
             {lockCopy.done}
           </Button>
         </div>
+          </>
+        )}
       </div>
     </Modal>
   );
@@ -1038,6 +1435,7 @@ export function TenantLockHome({
           status={status}
           root={unlocked.root}
           version={unlocked.version}
+          email={email}
           onChanged={async () => {
             await refresh();
           }}

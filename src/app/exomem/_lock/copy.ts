@@ -117,6 +117,14 @@ export const lockCopy = {
   addPasskey: "Add a passkey",
   replaceRecovery: "Replace the recovery code",
   replaceContact: "Add or replace the contact code",
+  codeReplaceBody: (kind: "recovery" | "contact") =>
+    kind === "recovery"
+      ? "Save the new recovery code before it replaces the old one. The old code stops working when this finishes."
+      : "Save the new contact code and give it to the person you trust. Any old contact code stops working when this finishes.",
+  codeReplaceConfirm: (kind: "recovery" | "contact") =>
+    kind === "recovery" ? "Type the new recovery code" : "Type the new contact code",
+  codeSavedContinue: "I saved the new code",
+  addMethodFailed: "The unlock method could not be added. Try again.",
   removeLastUnlock:
     "A locked vault needs at least one working unlock method. Add another before removing this one.",
   removeRecovery: "The recovery-code wrap can be replaced, but it can’t be removed.",
