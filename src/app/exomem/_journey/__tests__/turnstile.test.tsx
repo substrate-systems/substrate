@@ -81,47 +81,6 @@ it("prepares a token before submit and replaces it when a slow typist's token ex
   }
 });
 
-// A sign-in URL can carry a vault path in `return`; the challenge script runs in this
-// document and reads the address bar, so the hook strips `return` before the tag is
-// added. This run has no `window.turnstile` stub, so the mount goes for the real script.
-it("adds the challenge script under an address bar that holds no vault path", async () => {
-  const dom = new JSDOM('<!doctype html><div id="mount"></div>', {
-    url: "http://localhost/exomem/sign-in?return=%2Fapi%2Fevermatter%2Fcloud%2Fdownload%3Fpath%3DNotes%252Fa.md",
-    pretendToBeVisual: true,
-  });
-  const originals = new Map<string, PropertyDescriptor | undefined>();
-  for (const [key, value] of Object.entries({
-    window: dom.window,
-    document: dom.window.document,
-    IS_REACT_ACT_ENVIRONMENT: true,
-  })) {
-    originals.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
-    Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
-  }
-  try {
-    function Form() {
-      const challenge = useTurnstile("test-key");
-      return createElement("div", { ref: challenge.mount });
-    }
-    const root = createRoot(document.getElementById("mount")!);
-    await act(async () => root.render(createElement(Form)));
-    assert.ok(
-      document.querySelector('script[src^="https://challenges.cloudflare.com/turnstile/"]'),
-      "the challenge script was requested"
-    );
-    const seen = new URL(dom.window.location.href);
-    assert.equal(seen.searchParams.has("return"), false, "return left the address bar");
-    assert.equal(seen.searchParams.has("path"), false, "no vault path in the URL");
-    await act(async () => root.unmount());
-  } finally {
-    dom.window.close();
-    for (const [key, descriptor] of originals) {
-      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-      else Reflect.deleteProperty(globalThis, key);
-    }
-  }
-});
-
 it(
   "reports a provider startup failure instead of leaving Sending pending, and allows retry",
   { timeout: 1000 },

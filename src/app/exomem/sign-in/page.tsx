@@ -1,11 +1,15 @@
 import type { Metadata } from "next";
 import { cookies } from "next/headers";
+import { redirect } from "next/navigation";
 import { findExomemSessionByDigest } from "@/lib/exomem-hosted/db";
 import { tokenDigest } from "@/lib/exomem-hosted/security";
 import { renamedValue, SESSION_COOKIE } from "@/lib/exomem-hosted/renamed-cookies";
 import { marketplaceReviewerAccessEnabled } from "@/lib/exomem-hosted/reviewer-access";
+import {
+  SIGN_IN_RETURN_PAGE_COOKIE,
+  signInReturnFromPageValue,
+} from "@/lib/exomem-hosted/sign-in-return-cookie";
 import { statusPageUrl } from "@/lib/exomem-hosted/status-page-url";
-import { cloudDownloadReturnPath, SIGN_IN_RETURN_PARAM } from "@/lib/exomem/cloud-download-return";
 import { passkeyAvailability } from "../_factors/availability";
 import SignInClient from "./sign-in-client";
 
@@ -18,31 +22,31 @@ export const metadata: Metadata = {
   referrer: "no-referrer",
 };
 
-export default async function SignInPage({
-  searchParams,
-}: {
-  searchParams: Promise<Record<string, string | string[] | undefined>>;
-}) {
+export default async function SignInPage() {
   const cookieStore = await cookies();
   const value = renamedValue(SESSION_COOKIE, (name) => cookieStore.get(name)?.value) ?? undefined;
   const digest = value ? tokenDigest(value) : null;
   let existingSessionDestination: "/exomem/home" | null = null;
+  let existing = false;
   if (digest) {
     try {
-      if (await findExomemSessionByDigest(digest)) existingSessionDestination = "/exomem/home";
+      existing = !!(await findExomemSessionByDigest(digest));
     } catch {
       // A failed optional lookup still shows the form: the person can sign in again.
     }
   }
-  // A download link a signed-out person followed lands here with its path in `return`
-  // (cloud-media-download.ts); admit it once and the client carries it to every place a
-  // sign-in can finish.
-  const requested = (await searchParams)[SIGN_IN_RETURN_PARAM];
-  const returnTo = cloudDownloadReturnPath(typeof requested === "string" ? requested : null);
+  if (existing) {
+    // A signed-in browser that arrived with a download return goes straight to the file:
+    // the return lives in the server-scoped cookies, never the page's address. The cookies
+    // end where the return leads (cloud-media-download.ts); a page render cannot expire
+    // them itself.
+    const download = signInReturnFromPageValue(cookieStore.get(SIGN_IN_RETURN_PAGE_COOKIE)?.value);
+    if (download !== null) redirect(download);
+    existingSessionDestination = "/exomem/home";
+  }
   return (
     <SignInClient
       existingSessionDestination={existingSessionDestination}
-      returnTo={returnTo}
       reviewerEnabled={marketplaceReviewerAccessEnabled()}
       statusPageUrl={statusPageUrl()}
       passkeys={passkeyAvailability()}
