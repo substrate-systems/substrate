@@ -7,18 +7,16 @@ import { isFollowableSignInDestination } from "@/lib/exomem/oauth-redirect";
 import { clearCodeStep, clearRefusedSends } from "../_journey/code-step-store";
 
 /**
- * The path a sign-in follow goes to: a download path that `cloudDownloadReturnPath`
- * itself admits, when the page carries one — the link a person tapped still serves
- * once they are signed in — otherwise the server's own destination. Null when neither
- * is followable, so a crafted return can never widen where a sign-in goes.
+ * The path a sign-in follow goes to: the server's destination keeps its own check, and
+ * only when it passes does a `return` the page carried replace it — the download link a
+ * person tapped still serves once they are signed in. Null when the destination itself
+ * is not followable, so a failed sign-in and a crafted return can never send the
+ * browser anywhere.
  */
-export function signInFollowTarget(
-  destination: string,
-  returnTo: string | null,
-  origin: string
-): string | null {
-  const download = returnTo === null ? null : cloudDownloadReturnPath(returnTo, origin);
-  return download ?? (isFollowableSignInDestination(destination) ? destination : null);
+export function signInFollowTarget(destination: string, returnTo: string | null): string | null {
+  if (!isFollowableSignInDestination(destination)) return null;
+  const download = returnTo === null ? null : cloudDownloadReturnPath(returnTo);
+  return download ?? destination;
 }
 
 /**
@@ -28,7 +26,7 @@ export function signInFollowTarget(
  * destination a sign-in may follow.
  */
 export function followSignIn(destination: string, returnTo: string | null = null): boolean {
-  const target = signInFollowTarget(destination, returnTo, window.location.origin);
+  const target = signInFollowTarget(destination, returnTo);
   if (target === null) return false;
   try {
     window.localStorage.setItem(EXOMEM_SIGN_IN_EVENT_KEY, String(Date.now()));
