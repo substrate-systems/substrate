@@ -1,0 +1,168 @@
+/**
+ * The browser's side of the tenant-lock routes. Every call is same-origin; mutations carry the
+ * owner session's CSRF header through postPrivateJson. Secret bytes never appear in these types:
+ * wraps, salts, public keys, signatures and the key-check value are base64url or hex text.
+ */
+
+import type {
+  AuthenticationResponseJSON,
+  PublicKeyCredentialRequestOptionsJSON,
+} from "@simplewebauthn/browser";
+import type {
+  CeremonyArguments,
+  CeremonyOperation,
+  CeremonyProof,
+  CodeKeyInput,
+} from "@/lib/exomem-hosted/ceremony-proof";
+import { getPrivateJson, postPrivateJson } from "@/lib/exomem-hosted/hosted-browser";
+
+const ROOT = "/api/exomem/cloud/lock";
+
+export type LockWrapView = {
+  wrapId: string;
+  method: "prf_passkey" | "password" | "recovery_code" | "contact_code";
+  credentialId?: string;
+  passkeyName?: string | null;
+  passkeyRevoked?: boolean;
+  createdAt: string;
+};
+
+export type LockStatus = {
+  cellId: string;
+  tenantId: string;
+  ceremonyKeyRegistered: boolean;
+  enabled: boolean;
+  enabledAt: string | null;
+  rootKeyVersion: number | null;
+  savedCodeConfirmed: boolean;
+  totpRequired: boolean;
+  nextCodeKeyVersion: number;
+  passwordPausedUntil: string | null;
+  passwordFloorGuesses: number;
+  wraps: LockWrapView[];
+};
+
+export type ServedLockWrap = {
+  wrapId: string;
+  wrap: string;
+  keyCheckValue: string;
+  rootKeyVersion: number;
+};
+
+export async function readLockStatus(): Promise<LockStatus> {
+  return (await getPrivateJson(ROOT)) as LockStatus;
+}
+
+export async function issueLockChallenge<O extends CeremonyOperation>(input: {
+  cellId: string;
+  operation: O;
+  arguments: CeremonyArguments[O];
+}): Promise<{ challenge: string; expiresAt: string }> {
+  return (await postPrivateJson(`${ROOT}/challenge`, {
+    cellId: input.cellId,
+    operation: input.operation,
+    arguments: input.arguments,
+  })) as { challenge: string; expiresAt: string };
+}
+
+export async function registerLockCeremonyKey(input: {
+  cellId: string;
+  publicKey: string;
+  keyCheckValue: string;
+  rootKeyVersion: number;
+  warningAcknowledged: true;
+  proof: CeremonyProof;
+}): Promise<void> {
+  await postPrivateJson(`${ROOT}/ceremony-key`, input);
+}
+
+export async function enableTenantLock(input: {
+  cellId: string;
+  recipient: string;
+  codeKeys: CodeKeyInput[];
+  proof: CeremonyProof;
+  totpCode?: string | null;
+}): Promise<{ statement: string; generation: number; expiresAt: string }> {
+  return (await postPrivateJson(`${ROOT}/enable`, input)) as {
+    statement: string;
+    generation: number;
+    expiresAt: string;
+  };
+}
+
+export async function enrolLockWrap(input: {
+  cellId: string;
+  arguments: CeremonyArguments["enrolLockWrap"];
+  savedCodeConfirmed: boolean;
+  response: AuthenticationResponseJSON | null;
+  proof: CeremonyProof;
+}): Promise<{ wrapId: string }> {
+  const body = await postPrivateJson(`${ROOT}/wraps`, {
+    cellId: input.cellId,
+    ...input.arguments,
+    savedCodeConfirmed: input.savedCodeConfirmed,
+    response: input.response,
+    proof: input.proof,
+  });
+  return { wrapId: body.wrapId as string };
+}
+
+export async function removeLockWrap(input: {
+  cellId: string;
+  wrapId: string;
+  proof: CeremonyProof;
+}): Promise<void> {
+  await postPrivateJson(`${ROOT}/wraps/remove`, input);
+}
+
+export async function passkeyLockOptions(input: {
+  cellId: string;
+  purpose: "unlock" | "enrol";
+  credentialId?: string | null;
+}): Promise<PublicKeyCredentialRequestOptionsJSON> {
+  const body = await postPrivateJson(`${ROOT}/unlock/passkey/options`, input);
+  return body.options as PublicKeyCredentialRequestOptionsJSON;
+}
+
+export async function unlockWithPasskeyAssertion(input: {
+  cellId: string;
+  response: AuthenticationResponseJSON;
+  totpCode?: string | null;
+}): Promise<ServedLockWrap> {
+  return (await postPrivateJson(`${ROOT}/unlock/passkey`, input)) as ServedLockWrap;
+}
+
+export async function issuePasswordUnlockChallenge(input: { cellId: string }): Promise<{
+  challenge: string;
+  expiresAt: string;
+  salt: string;
+  memoryKiB: number;
+  iterations: number;
+  parallelism: number;
+}> {
+  return (await postPrivateJson(`${ROOT}/unlock/password/challenge`, input)) as {
+    challenge: string;
+    expiresAt: string;
+    salt: string;
+    memoryKiB: number;
+    iterations: number;
+    parallelism: number;
+  };
+}
+
+export async function unlockWithPasswordCheck(input: {
+  cellId: string;
+  challenge: string;
+  signature: string;
+  totpCode?: string | null;
+}): Promise<ServedLockWrap> {
+  return (await postPrivateJson(`${ROOT}/unlock/password`, input)) as ServedLockWrap;
+}
+
+export async function unlockCodeWrap(input: {
+  cellId: string;
+  kind: "recovery" | "contact";
+  totpCode?: string | null;
+}): Promise<ServedLockWrap> {
+  return (await postPrivateJson(`${ROOT}/unlock/code`, input)) as ServedLockWrap;
+}
