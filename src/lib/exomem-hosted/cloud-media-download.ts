@@ -9,6 +9,7 @@
 
 import { CLOUD_DOWNLOAD_PATH } from "../../exomem-gateway/cloud-origin";
 import { controlPlaneKeyFromEnv } from "./security";
+import { cloudDownloadReturnPath, SIGN_IN_RETURN_PARAM } from "../exomem/cloud-download-return";
 import { loadExomemCloudResource, type EnvironmentSource } from "./cloud-config";
 import { downloadTicketLifetimeSeconds, signDownloadTicket } from "./cloud-download-ticket";
 import { openHomeLoginForTicket, servingCell } from "./cloud-home-mcp";
@@ -113,11 +114,16 @@ export async function handleCloudMediaDownloadRequest(
       ) {
         throw error;
       }
+      const signIn = exomemPageUrl(signInOrigin, "/exomem/sign-in", env);
+      // The download link survives the detour: carry the request's own path, admitted
+      // and rebuilt so only `path` survives — never a ticket or another parameter.
+      const downloadReturn = cloudDownloadReturnPath(`${url.pathname}${url.search}`, signInOrigin);
+      if (downloadReturn !== null) signIn.searchParams.set(SIGN_IN_RETURN_PARAM, downloadReturn);
       return new Response(null, {
         status: 302,
         headers: {
           ...PRIVATE_NO_STORE_HEADERS,
-          location: exomemPageUrl(signInOrigin, "/exomem/sign-in", env).toString(),
+          location: signIn.toString(),
         },
       });
     }

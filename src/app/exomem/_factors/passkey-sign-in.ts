@@ -27,9 +27,12 @@ function refusedText(code: string | null): string {
 export function usePasskeySignIn({
   enabled,
   formNonce,
+  returnTo = null,
 }: {
   enabled: boolean;
   formNonce: string | null;
+  /** A download path the page admitted; a follow admits it again before it wins. */
+  returnTo?: string | null;
 }) {
   // Whether this window can run a ceremony: known only after hydration.
   const runs = useWebAuthnRuns() && enabled;
@@ -54,7 +57,7 @@ export function usePasskeySignIn({
           const { destination } = await sendAssertion(options, response, () =>
             signInWithPasskey(response, formNonce)
           );
-          if (followSignIn(destination)) return;
+          if (followSignIn(destination, returnTo)) return;
           setMessage(passkeySignInCopy.failed);
         } catch (error) {
           // The page moved on, or the button started its own ceremony: that one takes over and
@@ -79,7 +82,7 @@ export function usePasskeySignIn({
       live = false;
       cancelCeremony();
     };
-  }, [runs, formNonce, round]);
+  }, [runs, formNonce, returnTo, round]);
 
   async function signInWithButton() {
     if (working) return;
@@ -95,7 +98,7 @@ export function usePasskeySignIn({
           const { destination } = await sendAssertion(options, response, () =>
             signInWithPasskey(response, formNonce)
           );
-          if (followSignIn(destination)) return;
+          if (followSignIn(destination, returnTo)) return;
           setMessage(passkeySignInCopy.failed);
           break;
         } catch (error) {
