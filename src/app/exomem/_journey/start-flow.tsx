@@ -10,7 +10,6 @@ import {
 } from "@/lib/exomem-hosted/hosted-browser";
 import { START_LIMITS, type StartLimit } from "@/lib/exomem/access-limits";
 import { inboxProvider, inboxProviderForDomain, inboxUrl, phoneMailApp } from "@/lib/exomem/inbox";
-import { isFollowableSignInDestination } from "@/lib/exomem/oauth-redirect";
 import { currentExomemTheme, currentExomemThemeChoice } from "@/lib/exomem/theme";
 import {
   breakCopy,
@@ -22,6 +21,7 @@ import {
   resendWait,
   waitInWords,
 } from "./copy";
+import { signInFollowTarget } from "../_factors/follow";
 import { JourneyPage, type AppTile } from "./JourneyPage";
 import { CodeEmail, openElsewhere, SentLine, StepActions, StepHeading, StepNotice } from "./parts";
 import {
@@ -719,17 +719,14 @@ function ReviewerSignIn({
         cache: "no-store",
       });
       const body = (await response.json().catch(() => null)) as { destination?: unknown } | null;
-      if (
-        response.ok &&
-        typeof body?.destination === "string" &&
-        isFollowableSignInDestination(body.destination)
-      )
-        destination = body.destination;
+      if (response.ok && typeof body?.destination === "string")
+        destination = signInFollowTarget(body.destination);
     } catch {
       destination = null;
     }
     if (destination) {
-      window.location.assign(destination);
+      // A completed sign-in replaces its own page, as every other completion does.
+      window.location.replace(destination);
       return;
     }
     setFailed(true);
