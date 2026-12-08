@@ -3,7 +3,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { after, before, beforeEach, describe, it } from "node:test";
 import type { CeremonyArguments } from "../ceremony-proof";
 import { signFirstTenantLockedStatement } from "../tenant-lock";
-import { passkeyUnlockOptions } from "../tenant-lock-unlock";
+import { passkeyEnrolmentCandidates, passkeyUnlockOptions } from "../tenant-lock-unlock";
 import { enrolLockWrap, removeLockWrap } from "../tenant-lock-wraps";
 import {
   createLockTestContext,
@@ -303,6 +303,110 @@ describe("tenant lock wraps against real PostgreSQL", { skip: !DATABASE_URL }, (
     assert.equal(row.method, "prf_passkey");
     assert.equal(Buffer.from(row.credential_id).equals(passkey.credentialId), true);
     assert.equal(Buffer.from(row.prf_salt).toString("base64url"), args.prfSalt);
+  });
+
+  it("refuses enrolment of a cross-platform hybrid passkey and writes no wrap for it", async () => {
+    await ctx.insertCeremonyKey();
+    const deniedPasskey = new SoftwarePasskey("app.example.test", "https://app.example.test");
+    await ctx.insertPasskey(deniedPasskey, {
+      attachment: "cross-platform",
+      transports: ["hybrid", "internal"],
+    });
+    const unlockingPasskey = new SoftwarePasskey("app.example.test", "https://app.example.test");
+    await ctx.insertPasskey(unlockingPasskey, {
+      attachment: "platform",
+      transports: ["internal"],
+    });
+    await ctx.pool.query(
+      `INSERT INTO exomem_tenant_lock_wraps (cell_id, tenant_id, method, credential_id, wrap_format_version, root_key_version, ciphertext, prf_salt)
+       VALUES ($1, $2, 'prf_passkey', $3, 1, 1, $4, $5)`,
+      [
+        LOCK_TEST_IDS.cell,
+        LOCK_TEST_IDS.tenant,
+        unlockingPasskey.credentialId,
+        lockCiphertext(),
+        randomBytes(32),
+      ]
+    );
+    const unlockOptions = await passkeyUnlockOptions(ctx.actor, {
+      cellId: LOCK_TEST_IDS.cell,
+      purpose: "unlock",
+    });
+    const args: CeremonyArguments["enrolLockWrap"] = {
+      method: "prf_passkey",
+      wrap: lockCiphertext().toString("base64url"),
+      credentialId: deniedPasskey.credentialId.toString("base64url"),
+      prfSalt: randomBytes(32).toString("base64url"),
+      password: null,
+      codeKey: null,
+    };
+    const issued = await ctx.issue("enrolLockWrap", args);
+    await assert.rejects(
+      enrolLockWrap(ctx.actor, {
+        cellId: LOCK_TEST_IDS.cell,
+        arguments: args,
+        response: deniedPasskey.assert({ challenge: unlockOptions.challenge }),
+        proof: ctx.proofFor({ op: "enrolLockWrap", args, challenge: issued.challenge }),
+        savedCodeConfirmed: false,
+        browser: "chrome",
+      }),
+      { code: "PASSKEY_DENIED" }
+    );
+    assert.equal(
+      (
+        await ctx.pool.query(
+          "SELECT count(*)::int AS n FROM exomem_tenant_lock_wraps WHERE credential_id = $1",
+          [deniedPasskey.credentialId]
+        )
+      ).rows[0]!.n,
+      0
+    );
+  });
+
+  it("refuses enrol options for a denied passkey", async () => {
+    await ctx.insertCeremonyKey();
+    const passkey = new SoftwarePasskey("app.example.test", "https://app.example.test");
+    await ctx.insertPasskey(passkey, {
+      attachment: "cross-platform",
+      transports: ["hybrid", "internal"],
+    });
+    await assert.rejects(
+      passkeyUnlockOptions(ctx.actor, {
+        cellId: LOCK_TEST_IDS.cell,
+        purpose: "enrol",
+        credentialId: passkey.credentialId.toString("base64url"),
+        browser: "chrome",
+      }),
+      { code: "PASSKEY_DENIED" }
+    );
+  });
+
+  it("returns denied and untested enrolment candidates", async () => {
+    await ctx.insertCeremonyKey();
+    const deniedPasskey = new SoftwarePasskey("app.example.test", "https://app.example.test");
+    await ctx.insertPasskey(deniedPasskey, {
+      attachment: "cross-platform",
+      transports: ["hybrid", "internal"],
+    });
+    const platformPasskey = new SoftwarePasskey("app.example.test", "https://app.example.test");
+    await ctx.insertPasskey(platformPasskey, {
+      attachment: "platform",
+      transports: ["hybrid", "internal"],
+    });
+    const candidates = await passkeyEnrolmentCandidates(ctx.actor, {
+      cellId: LOCK_TEST_IDS.cell,
+      browser: "chrome",
+    });
+    const byCredential = new Map(
+      candidates.map((candidate) => [candidate.credentialId, candidate] as const)
+    );
+    const denied = byCredential.get(deniedPasskey.credentialId.toString("base64url"));
+    assert.equal(denied?.verdict, "denied");
+    assert.match(denied?.reason ?? "", /QR code/);
+    assert.equal(
+      byCredential.get(platformPasskey.credentialId.toString("base64url"))?.verdict,
+      "untested"
+    );
   });
 
   it("refuses to replace a passkey wrap with the same PRF salt and keeps the old wrap unchanged", async () => {

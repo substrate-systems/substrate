@@ -17,6 +17,8 @@ import {
   requireLockActor,
 } from "./tenant-lock";
 import { queueTenantLockNotice } from "./tenant-lock-notices";
+import { tenantLockPasskeyPolicy } from "./tenant-lock-config";
+import { passkeyEnrolmentVerdict } from "./tenant-lock-passkey-policy";
 import { lockTotpPasses } from "./tenant-lock-totp";
 import { lockPasskeyBinding } from "./tenant-lock-unlock";
 import type { FactorActor } from "./sign-in-factor-state";
@@ -28,6 +30,7 @@ type EnrolInput = {
   totpCode?: string | null;
   response?: AuthenticationResponseJSON | null;
   savedCodeConfirmed?: boolean;
+  browser?: string | null;
 };
 
 type LockKeyRow = {
@@ -115,6 +118,26 @@ export async function enrolLockWrap(
         async (sameTx, passkey) => {
           if (!assertedCredentialId || !passkey.credential_id.equals(assertedCredentialId))
             throw exomemErrors.factorRefused();
+          const credential = await sameTx`
+            /* exomem:tenant-lock-enrol-passkey-policy */
+            SELECT aaguid::text AS aaguid, attachment, transports FROM exomem_passkeys
+            WHERE tenant_id = ${actor.tenantId}::uuid AND credential_id = ${assertedCredentialId}
+              AND revoked_at IS NULL
+          `;
+          const credentialRow = credential.rows[0] as
+            | { aaguid: string; attachment: string | null; transports: string[] }
+            | undefined;
+          if (!credentialRow) throw exomemErrors.passkeyUnknown();
+          const verdict = passkeyEnrolmentVerdict(
+            {
+              aaguid: credentialRow.aaguid,
+              attachment: credentialRow.attachment,
+              transports: credentialRow.transports,
+            },
+            input.browser ?? null,
+            tenantLockPasskeyPolicy()
+          );
+          if (verdict.verdict === "denied") throw exomemErrors.passkeyDenied(verdict.reason);
           const existing = await sameTx`
             /* exomem:tenant-lock-existing-passkey-wrap-salt */
             SELECT prf_salt FROM exomem_tenant_lock_wraps

@@ -216,6 +216,13 @@ export const exomemErrors = {
       message:
         "This passkey no longer signs in to your Evermatter. Use another passkey or your email.",
     }),
+  /** A tenant-lock passkey enrolment matches the deployment's deny list. */
+  passkeyDenied: (reason: string) =>
+    new ExomemHostedError({
+      code: "PASSKEY_DENIED",
+      status: 422,
+      message: reason,
+    }),
   /** The authenticator app took 100 misses in a row and accepts no code. */
   authenticatorLocked: () =>
     new ExomemHostedError({

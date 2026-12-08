@@ -82,7 +82,10 @@ export type LockTestContext = {
     version?: number
   ) => Promise<{ id: string; kind: "recovery" | "contact"; version: number; publicKey: string }>;
   insertCeremonyKey: (cell?: string) => Promise<void>;
-  insertPasskey: (passkey: SoftwarePasskey) => Promise<void>;
+  insertPasskey: (
+    passkey: SoftwarePasskey,
+    options?: { attachment?: "platform" | "cross-platform"; transports?: string[]; aaguid?: string }
+  ) => Promise<void>;
   insertTotp: (locked?: boolean) => Promise<Buffer>;
   insertEmailCheck: () => Promise<void>;
   enableDirectly: (cell?: string) => Promise<void>;
@@ -249,11 +252,18 @@ export async function createLockTestContext(
         [cell, LOCK_TEST_IDS.tenant, Buffer.from(ceremonyPublicKey, "hex"), randomBytes(16)]
       );
     },
-    insertPasskey: async (passkey) => {
+    insertPasskey: async (passkey, options = {}) => {
       await pool.query(
-        `INSERT INTO exomem_passkeys (tenant_id, credential_id, public_key, algorithm, sign_count, transports, aaguid, backup_eligible, backup_state, user_verified, prf_enabled, name)
-         VALUES ($1, $2, $3, -7, 0, ARRAY['internal'], '00000000-0000-0000-0000-000000000000', false, false, true, 'yes', 'lock test key')`,
-        [LOCK_TEST_IDS.tenant, passkey.credentialId, passkey.cosePublicKey()]
+        `INSERT INTO exomem_passkeys (tenant_id, credential_id, public_key, algorithm, sign_count, transports, aaguid, attachment, backup_eligible, backup_state, user_verified, prf_enabled, name)
+         VALUES ($1, $2, $3, -7, 0, $4, $5, $6, false, false, true, 'yes', 'lock test key')`,
+        [
+          LOCK_TEST_IDS.tenant,
+          passkey.credentialId,
+          passkey.cosePublicKey(),
+          options.transports ?? ["internal"],
+          options.aaguid ?? "00000000-0000-0000-0000-000000000000",
+          options.attachment ?? null,
+        ]
       );
     },
     insertTotp: async (locked = false) => {

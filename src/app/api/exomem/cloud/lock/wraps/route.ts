@@ -10,6 +10,7 @@ import {
 } from "@/lib/exomem-hosted/sign-in-factor-routes";
 import { tenantLockEnabled } from "@/lib/exomem-hosted/tenant-lock";
 import { cellIdField, proofField } from "@/lib/exomem-hosted/tenant-lock-route-input";
+import { browserFamily } from "@/lib/exomem-hosted/tenant-lock-passkey-policy";
 import { enrolLockWrap } from "@/lib/exomem-hosted/tenant-lock-wraps";
 
 export const runtime = "nodejs";
@@ -61,6 +62,7 @@ export async function POST(request: Request): Promise<NextResponse> {
             : credentialField<AuthenticationResponseJSON>(body),
         proof: proofField(body.proof),
         totpCode: body.totpCode as string | null | undefined,
+        browser: browserFamily(request.headers.get("user-agent")),
       });
       return json(result, requestId);
     }

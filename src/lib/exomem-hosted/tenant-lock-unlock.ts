@@ -15,7 +15,12 @@ import { withPasskeyAssertion } from "./passkeys";
 import { mintCeremonyChallenge } from "./sign-in-challenge";
 import { lockFactorAccount, type FactorActor } from "./sign-in-factor-state";
 import { signInFactorSettings } from "./sign-in-factor-settings";
-import { tenantLockPasswordBudget, tenantLockPasswordFloorGuesses } from "./tenant-lock-config";
+import {
+  tenantLockPasskeyPolicy,
+  tenantLockPasswordBudget,
+  tenantLockPasswordFloorGuesses,
+} from "./tenant-lock-config";
+import { passkeyEnrolmentVerdict } from "./tenant-lock-passkey-policy";
 import { lockTotpPasses } from "./tenant-lock-totp";
 import { queueTenantLockNotice } from "./tenant-lock-notices";
 import {
@@ -54,7 +59,12 @@ function servedWrap(row: WrapSecretRow) {
 /** WebAuthn options for a passkey unlock, or for the second assertion of a passkey wrap enrolment. */
 export async function passkeyUnlockOptions(
   actor: FactorActor,
-  input: { cellId: string; purpose: "unlock" | "enrol"; credentialId?: string | null }
+  input: {
+    cellId: string;
+    purpose: "unlock" | "enrol";
+    credentialId?: string | null;
+    browser?: string | null;
+  }
 ): Promise<PublicKeyCredentialRequestOptionsJSON> {
   requireLockActor(actor);
   await ownedCell(actor.tenantId, input.cellId);
@@ -70,11 +80,24 @@ export async function passkeyUnlockOptions(
         const credential = Buffer.from(input.credentialId, "base64url");
         const active = await tx`
         /* exomem:tenant-lock-enrol-passkey-option */
-        SELECT credential_id, transports FROM exomem_passkeys
+        SELECT credential_id, aaguid::text AS aaguid, attachment, transports FROM exomem_passkeys
         WHERE tenant_id = ${actor.tenantId}::uuid AND credential_id = ${credential} AND revoked_at IS NULL
       `;
-        const row = active.rows[0] as { credential_id: Buffer; transports: string[] } | undefined;
+        const row = active.rows[0] as
+          | {
+              credential_id: Buffer;
+              aaguid: string;
+              attachment: string | null;
+              transports: string[];
+            }
+          | undefined;
         if (!row) throw exomemErrors.notFound();
+        const verdict = passkeyEnrolmentVerdict(
+          { aaguid: row.aaguid, attachment: row.attachment, transports: row.transports },
+          input.browser ?? null,
+          tenantLockPasskeyPolicy()
+        );
+        if (verdict.verdict === "denied") throw exomemErrors.passkeyDenied(verdict.reason);
         return [
           {
             id: row.credential_id.toString("base64url"),
@@ -125,6 +148,46 @@ export async function passkeyUnlockOptions(
     options.extensions = { ...(options.extensions ?? {}), prf: { evalByCredential } } as never;
   }
   return options;
+}
+
+/** Lists active sign-in passkeys with their tenant-lock enrolment verdicts, without a challenge. */
+export async function passkeyEnrolmentCandidates(
+  actor: FactorActor,
+  input: { cellId: string; browser?: string | null }
+): Promise<{ credentialId: string; verdict: "denied" | "untested" | "ok"; reason?: string }[]> {
+  requireLockActor(actor);
+  await ownedCell(actor.tenantId, input.cellId);
+  return withExomemTransaction(async (tx) => {
+    const { account } = await lockFactorAccount(tx, actor);
+    requireEnrolmentFinished(account);
+    const found = await tx`
+      /* exomem:tenant-lock-passkey-enrolment-candidates */
+      SELECT credential_id, aaguid::text AS aaguid, attachment, transports
+      FROM exomem_passkeys
+      WHERE tenant_id = ${actor.tenantId}::uuid AND revoked_at IS NULL
+      ORDER BY created_at
+    `;
+    const policy = tenantLockPasskeyPolicy();
+    return (
+      found.rows as {
+        credential_id: Buffer;
+        aaguid: string;
+        attachment: string | null;
+        transports: string[];
+      }[]
+    ).map((row) => {
+      const verdict = passkeyEnrolmentVerdict(
+        { aaguid: row.aaguid, attachment: row.attachment, transports: row.transports },
+        input.browser ?? null,
+        policy
+      );
+      return {
+        credentialId: row.credential_id.toString("base64url"),
+        verdict: verdict.verdict,
+        ...(verdict.verdict === "denied" ? { reason: verdict.reason } : {}),
+      };
+    });
+  });
 }
 
 /** Serves one passkey wrap after a fresh user-verified assertion from its credential. */
