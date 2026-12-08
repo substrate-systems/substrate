@@ -12,6 +12,12 @@ const ENV = { EXOMEM_PUBLIC_BASE_URL: APP };
 // The product site set but sign-in served on the base host.
 const SITE_ENV = { EXOMEM_PUBLIC_BASE_URL: APP, EXOMEM_SITE_ORIGIN: SITE };
 const ROUTE = "/api/exomem/cloud/download";
+// A clicked link's fetch metadata: a top-level document navigation from elsewhere.
+const NAVIGATION = {
+  "sec-fetch-site": "cross-site",
+  "sec-fetch-mode": "navigate",
+  "sec-fetch-dest": "document",
+};
 
 function on(
   host: string,
@@ -61,19 +67,42 @@ describe("media download where sign-in serves", () => {
     assert.equal(moved.status, 307);
     assert.equal(moved.headers.get("location"), `${APP}${ROUTE}?path=a`);
 
-    // Signed out, a navigation lands on sign-in on the same host.
-    const signedOut = await on(
-      APP,
-      "path=a",
-      {
-        "sec-fetch-site": "cross-site",
-        "sec-fetch-mode": "navigate",
-        "sec-fetch-dest": "document",
-      },
-      SITE_ENV
-    );
+    // Signed out, a navigation lands on sign-in on the same host, and the sign-in
+    // address carries the download path it returns to after signing in.
+    const signedOut = await on(APP, "path=a", NAVIGATION, SITE_ENV);
     assert.equal(signedOut.status, 302);
-    assert.equal(signedOut.headers.get("location"), `${APP}/exomem/sign-in`);
+    const signIn = new URL(signedOut.headers.get("location")!);
+    assert.equal(`${signIn.origin}${signIn.pathname}`, `${APP}/exomem/sign-in`);
+    assert.equal(signIn.searchParams.get("return"), `${ROUTE}?path=a`);
+    assert.equal([...signIn.searchParams.keys()].join(","), "return");
+  });
+
+  it("carries each route spelling into its own return, and never the ticket or other parameters", async () => {
+    // A hostile or noisy request query loses everything but `path` in the return.
+    const alias = await on(APP, "path=a&ticket=bearer&next=https%3A%2F%2Fevil.example", NAVIGATION);
+    assert.equal(alias.status, 302);
+    assert.equal(
+      new URL(alias.headers.get("location")!).searchParams.get("return"),
+      `${ROUTE}?path=a`
+    );
+
+    const response = await handleCloudMediaDownloadRequest(
+      new Request(`${APP}/api/evermatter/cloud/download?path=b`, {
+        headers: { host: "app.example.test", ...NAVIGATION },
+      }),
+      { env: ENV }
+    );
+    assert.equal(response.status, 302);
+    assert.equal(
+      new URL(response.headers.get("location")!).searchParams.get("return"),
+      "/api/evermatter/cloud/download?path=b"
+    );
+  });
+
+  it("sends a signed-out navigation to plain sign-in when the download has no usable path", async () => {
+    const response = await on(APP, "path=a&path=b", NAVIGATION);
+    assert.equal(response.status, 302);
+    assert.equal(response.headers.get("location"), `${APP}/exomem/sign-in`);
   });
 
   it("keeps the JSON 401 for a signed-out request that is not a navigation", async () => {

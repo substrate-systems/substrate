@@ -78,15 +78,15 @@ export default function ExomemTermsPage() {
       <p>
         A person reviews each notice and decides; we use no automated tools to detect or remove
         content. For reports of offences under Articles 3 to 7 of Directive 2011/93/EU, or of a
-        threat to someone&apos;s life or safety, we act at once. We disable access to the item,
-        keep it for the authorities, and report it to the authorities of the Member State
-        concerned, or to the Estonian Police and Border Guard Board when that state is unclear.
+        threat to someone&apos;s life or safety, we act at once. We disable access to the item, keep
+        it for the authorities, and report it to the authorities of the Member State concerned, or
+        to the Estonian Police and Border Guard Board when that state is unclear.
       </p>
       <p>
-        For every other substantiated notice that content is illegal or breaches these terms, we
-        ask the account holder to remove the item within 72 hours. If the holder does not act in
-        that time, we delete the item. The account holder receives a statement of reasons and can
-        reply or object through the contact address below, or go to court. The{" "}
+        For every other substantiated notice that content is illegal or breaches these terms, we ask
+        the account holder to remove the item within 72 hours. If the holder does not act in that
+        time, we delete the item. The account holder receives a statement of reasons and can reply
+        or object through the contact address below, or go to court. The{" "}
         <Link href={productHref("/exomem/support")}>support page</Link> explains how to report
         content and how we handle a notice.
       </p>
@@ -152,12 +152,12 @@ export default function ExomemTermsPage() {
         account for material breach, security risk, legal requirement, or discontinuation of the
         service. When we end an account because of its content, the account holder receives a
         statement of reasons under Article 17 of the Digital Services Act. If we discontinue the
-        service we will give reasonable notice, refund any prepaid
-        period not yet used, and keep export available through that notice period. Provisions that
-        by their nature survive termination—including ownership, retained legal records, warranty,
-        and liability terms—continue to apply. Estonian law governs these terms, without depriving
-        consumers of mandatory protections available in their country. Disputes are subject to the
-        competent Estonian courts unless mandatory consumer law provides otherwise.
+        service we will give reasonable notice, refund any prepaid period not yet used, and keep
+        export available through that notice period. Provisions that by their nature survive
+        termination—including ownership, retained legal records, warranty, and liability
+        terms—continue to apply. Estonian law governs these terms, without depriving consumers of
+        mandatory protections available in their country. Disputes are subject to the competent
+        Estonian courts unless mandatory consumer law provides otherwise.
       </p>
       <p>
         We will update the revision date and provide appropriate notice before a material change
