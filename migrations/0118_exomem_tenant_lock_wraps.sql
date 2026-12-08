@@ -32,6 +32,9 @@ CREATE TABLE exomem_tenant_lock_wraps (
   method text NOT NULL CHECK (method IN ('prf_passkey', 'password', 'recovery_code', 'contact_code')),
   credential_id bytea REFERENCES exomem_passkeys(credential_id) ON DELETE CASCADE,
   code_key_id uuid REFERENCES exomem_code_keys(id) ON DELETE CASCADE,
+  pending_code_key_kind text CHECK (pending_code_key_kind IN ('recovery', 'contact')),
+  pending_code_key_version integer CHECK (pending_code_key_version BETWEEN 1 AND 4294967295),
+  pending_code_key_public_key bytea CHECK (octet_length(pending_code_key_public_key) = 32),
   wrap_format_version smallint NOT NULL CHECK (wrap_format_version = 1),
   root_key_version integer NOT NULL CHECK (root_key_version >= 1),
   ciphertext bytea NOT NULL CHECK (octet_length(ciphertext) = 61 AND get_byte(ciphertext, 0) = 1),
@@ -47,6 +50,8 @@ CREATE TABLE exomem_tenant_lock_wraps (
       method = 'prf_passkey'
       AND credential_id IS NOT NULL AND prf_salt IS NOT NULL
       AND code_key_id IS NULL AND password_salt IS NULL
+      AND pending_code_key_kind IS NULL AND pending_code_key_version IS NULL
+      AND pending_code_key_public_key IS NULL
       AND argon2_memory_kib IS NULL AND argon2_iterations IS NULL AND argon2_parallelism IS NULL
       AND check_public_key IS NULL
     ) OR (
@@ -55,9 +60,17 @@ CREATE TABLE exomem_tenant_lock_wraps (
       AND argon2_iterations IS NOT NULL AND argon2_parallelism IS NOT NULL
       AND check_public_key IS NOT NULL
       AND credential_id IS NULL AND prf_salt IS NULL AND code_key_id IS NULL
+      AND pending_code_key_kind IS NULL AND pending_code_key_version IS NULL
+      AND pending_code_key_public_key IS NULL
     ) OR (
       method IN ('recovery_code', 'contact_code')
-      AND code_key_id IS NOT NULL
+      AND (
+        (code_key_id IS NOT NULL AND pending_code_key_kind IS NULL
+          AND pending_code_key_version IS NULL AND pending_code_key_public_key IS NULL)
+        OR (code_key_id IS NULL AND pending_code_key_kind IS NOT NULL
+          AND pending_code_key_version IS NOT NULL AND pending_code_key_public_key IS NOT NULL)
+      )
+      AND (pending_code_key_kind IS NULL OR pending_code_key_kind = substring(method from 1 for position('_' in method) - 1))
       AND credential_id IS NULL AND prf_salt IS NULL AND password_salt IS NULL
       AND argon2_memory_kib IS NULL AND argon2_iterations IS NULL AND argon2_parallelism IS NULL
       AND check_public_key IS NULL

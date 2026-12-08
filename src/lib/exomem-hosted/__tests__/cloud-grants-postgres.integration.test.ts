@@ -751,7 +751,7 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
     assert.deepEqual(app.exomem_tenant_lock_password_failures, {
       select: true,
       insert: true,
-      update: true,
+      update: false,
       delete: false,
     });
     for (const table of tables) {
@@ -773,6 +773,51 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
     });
     await assert.rejects(
       appPool!.query("UPDATE exomem_tenant_lock_wraps SET ciphertext = $1", [randomBytes(61)]),
+      { code: "42501" }
+    );
+    const updateColumns = async (table: string) =>
+      (
+        await ownerPool!.query<{ column_name: string }>(
+          `SELECT DISTINCT column_name
+           FROM information_schema.column_privileges
+           WHERE table_schema = current_schema() AND table_name = $1
+             AND grantee = 'substrate_app' AND privilege_type = 'UPDATE'
+           ORDER BY column_name`,
+          [table]
+        )
+      ).rows.map((row) => row.column_name);
+    assert.deepEqual(await updateColumns("exomem_tenant_lock_wraps"), [
+      "code_key_id",
+      "pending_code_key_kind",
+      "pending_code_key_public_key",
+      "pending_code_key_version",
+    ]);
+    assert.deepEqual(await updateColumns("exomem_tenant_lock_password_failures"), [
+      "cell_id",
+      "failures",
+      "notice_queued_at",
+      "paused_until",
+      "updated_at",
+      "window_started_at",
+    ]);
+    assert.equal(
+      (
+        await appPool!.query(
+          "UPDATE exomem_tenant_lock_wraps SET code_key_id = code_key_id, pending_code_key_kind = pending_code_key_kind, pending_code_key_version = pending_code_key_version, pending_code_key_public_key = pending_code_key_public_key"
+        )
+      ).rowCount,
+      0
+    );
+    assert.equal(
+      (
+        await appPool!.query(
+          "UPDATE exomem_tenant_lock_password_failures SET cell_id = cell_id, window_started_at = window_started_at, failures = failures, paused_until = paused_until, notice_queued_at = notice_queued_at, updated_at = now()"
+        )
+      ).rowCount,
+      0
+    );
+    await assert.rejects(
+      appPool!.query("UPDATE exomem_tenant_lock_password_failures SET tenant_id = tenant_id"),
       { code: "42501" }
     );
   });

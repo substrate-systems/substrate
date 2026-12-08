@@ -55,6 +55,7 @@ type Read =
   | { state: "ready"; status: LockStatus };
 
 type SetupStep =
+  | "restart"
   | "warning"
   | "recovery"
   | "confirm"
@@ -122,6 +123,7 @@ async function submitWrap(input: {
   arguments: CeremonyArguments["enrolLockWrap"];
   savedCodeConfirmed?: boolean;
   response?: AuthenticationResponseJSON | null;
+  totpCode?: string | null;
 }): Promise<void> {
   const proof = await proofFor({
     cellId: input.cellId,
@@ -135,6 +137,7 @@ async function submitWrap(input: {
     savedCodeConfirmed: input.savedCodeConfirmed === true,
     response: input.response ?? null,
     proof,
+    totpCode: input.totpCode ?? null,
   });
 }
 
@@ -163,6 +166,32 @@ function StatusMessage({ message }: { message: string | null }) {
   );
 }
 
+function TotpGate({
+  status,
+  value,
+  onChange,
+  required = false,
+}: {
+  status: LockStatus;
+  value: string;
+  onChange: (value: string) => void;
+  required?: boolean;
+}) {
+  if (!status.totpRequired) return null;
+  if (status.totpLocked) return <p className={styles.detailText}>{lockCopy.totpLockedBody}</p>;
+  return (
+    <TextField
+      label={lockCopy.totpLabel}
+      hint={lockCopy.totpHint}
+      value={value}
+      onChange={(event) => onChange(event.currentTarget.value)}
+      inputMode="numeric"
+      autoComplete="one-time-code"
+      required={required}
+    />
+  );
+}
+
 function SetupDialog({
   status,
   email,
@@ -174,7 +203,8 @@ function SetupDialog({
   onDone: () => Promise<void>;
   onClose: () => void;
 }) {
-  const [step, setStep] = useState<SetupStep>("warning");
+  const interrupted = status.ceremonyKeyRegistered && !status.enabled && status.wraps.length > 0;
+  const [step, setStep] = useState<SetupStep>(interrupted ? "restart" : "warning");
   const [setup, setSetup] = useState<Setup | null>(null);
   const [typedCode, setTypedCode] = useState("");
   const [password, setPassword] = useState("");
@@ -299,7 +329,9 @@ function SetupDialog({
         seed: current.seed,
         arguments: args,
         savedCodeConfirmed: true,
+        totpCode: status.totpRequired ? totpCode : null,
       });
+      setTotpCode("");
       setStep(status.activeCodeKeys.some((key) => key.kind === "contact") ? "contact" : "method");
     });
   }
@@ -338,7 +370,13 @@ function SetupDialog({
         },
         codeKey: null,
       };
-      await submitWrap({ cellId: status.cellId, seed: current.seed, arguments: args });
+      await submitWrap({
+        cellId: status.cellId,
+        seed: current.seed,
+        arguments: args,
+        totpCode: status.totpRequired ? totpCode : null,
+      });
+      setTotpCode("");
       setPassword("");
       setPasswordAgain("");
       goToEmail();
@@ -381,7 +419,9 @@ function SetupDialog({
         seed: current.seed,
         arguments: args,
         response: enrolled.value.response,
+        totpCode: status.totpRequired ? totpCode : null,
       });
+      setTotpCode("");
       goToEmail();
     });
   }
@@ -418,27 +458,43 @@ function SetupDialog({
   }
 
   const title =
-    step === "warning"
+    step === "restart"
       ? lockCopy.warningTitle
-      : step === "recovery"
-        ? lockCopy.recoveryTitle
-        : step === "confirm"
-          ? lockCopy.confirmTitle
-          : step === "contact"
-            ? lockCopy.contactSetupTitle
-            : step === "method"
-              ? lockCopy.methodTitle
-              : step === "password"
-                ? lockCopy.passwordTitle
-                : step === "passkey"
-                  ? lockCopy.passkeyChooseTitle
-                  : step === "email"
-                    ? lockCopy.emailTitle
-                    : lockCopy.enabledTitle;
+      : step === "warning"
+        ? lockCopy.warningTitle
+        : step === "recovery"
+          ? lockCopy.recoveryTitle
+          : step === "confirm"
+            ? lockCopy.confirmTitle
+            : step === "contact"
+              ? lockCopy.contactSetupTitle
+              : step === "method"
+                ? lockCopy.methodTitle
+                : step === "password"
+                  ? lockCopy.passwordTitle
+                  : step === "passkey"
+                    ? lockCopy.passkeyChooseTitle
+                    : step === "email"
+                      ? lockCopy.emailTitle
+                      : lockCopy.enabledTitle;
 
   return (
     <Modal open title={title} onClose={onClose} width={420} placement="top">
       <div className={styles.dialogBody}>
+        {step === "restart" ? (
+          <>
+            <p className={styles.noticeText}>{lockCopy.interruptedSetup}</p>
+            <div className={styles.dialogActions}>
+              <Button variant="primary" size="dialog" onClick={() => setStep("warning")}>
+                {lockCopy.startFreshSetup}
+              </Button>
+              <Button variant="ghost" size="dialog" onClick={onClose}>
+                {lockCopy.cancel}
+              </Button>
+            </div>
+          </>
+        ) : null}
+
         {step === "warning" ? (
           <>
             <p className={styles.noticeText}>{lockCopy.warningBody}</p>
@@ -531,6 +587,7 @@ function SetupDialog({
                 }}
               />
             </label>
+            <TotpGate status={status} value={totpCode} onChange={setTotpCode} required />
             <StatusMessage message={message} />
             <div className={styles.dialogActions}>
               <Button variant="primary" size="dialog" type="submit" working={busy !== null}>
@@ -595,6 +652,7 @@ function SetupDialog({
               autoComplete="new-password"
               required
             />
+            <TotpGate status={status} value={totpCode} onChange={setTotpCode} required />
             <StatusMessage message={message} />
             <div className={styles.dialogActions}>
               <Button variant="primary" size="dialog" type="submit" working={busy !== null}>
@@ -628,6 +686,7 @@ function SetupDialog({
             ) : (
               <p className={styles.detailText}>{lockCopy.noPasskeys}</p>
             )}
+            <TotpGate status={status} value={totpCode} onChange={setTotpCode} />
             <StatusMessage message={message ?? (busy ? lockCopy.passkeyWorking : null)} />
             <div className={styles.dialogActions}>
               <Button variant="ghost" size="dialog" onClick={() => setStep("method")}>
@@ -648,17 +707,7 @@ function SetupDialog({
               autoComplete="one-time-code"
               required
             />
-            {status.totpRequired ? (
-              <TextField
-                label={lockCopy.totpLabel}
-                hint={lockCopy.totpHint}
-                value={totpCode}
-                onChange={(event) => setTotpCode(event.currentTarget.value)}
-                inputMode="numeric"
-                autoComplete="one-time-code"
-                required
-              />
-            ) : null}
+            <TotpGate status={status} value={totpCode} onChange={setTotpCode} required />
             <StatusMessage message={message} />
             <div className={styles.dialogActions}>
               <Button variant="primary" size="dialog" type="submit" working={busy !== null}>
@@ -842,16 +891,7 @@ function UnlockDialog({
                 </button>
               ) : null}
             </div>
-            {status.totpRequired ? (
-              <TextField
-                label={lockCopy.totpLabel}
-                hint={lockCopy.totpHint}
-                value={totpCode}
-                onChange={(event) => setTotpCode(event.currentTarget.value)}
-                inputMode="numeric"
-                autoComplete="one-time-code"
-              />
-            ) : null}
+            <TotpGate status={status} value={totpCode} onChange={setTotpCode} />
           </>
         ) : (
           <form
@@ -871,17 +911,7 @@ function UnlockDialog({
               autoComplete={method === "password" ? "current-password" : "off"}
               required
             />
-            {status.totpRequired ? (
-              <TextField
-                label={lockCopy.totpLabel}
-                hint={lockCopy.totpHint}
-                value={totpCode}
-                onChange={(event) => setTotpCode(event.currentTarget.value)}
-                inputMode="numeric"
-                autoComplete="one-time-code"
-                required
-              />
-            ) : null}
+            <TotpGate status={status} value={totpCode} onChange={setTotpCode} required />
             <StatusMessage message={message} />
             <div className={styles.dialogActions}>
               <Button variant="primary" size="dialog" type="submit" working={busy}>
@@ -916,6 +946,7 @@ function ManagePassword({
 }) {
   const [password, setPassword] = useState("");
   const [again, setAgain] = useState("");
+  const [totpCode, setTotpCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
 
@@ -952,7 +983,9 @@ function ManagePassword({
         cellId: status.cellId,
         seed: ceremonySeed(root, status.cellId, version),
         arguments: args,
+        totpCode: status.totpRequired ? totpCode : null,
       });
+      setTotpCode("");
       await onDone();
     } catch (error) {
       setMessage(errorText(error, lockCopy.addMethodFailed));
@@ -979,6 +1012,7 @@ function ManagePassword({
         autoComplete="new-password"
         required
       />
+      <TotpGate status={status} value={totpCode} onChange={setTotpCode} required />
       <StatusMessage message={message} />
       <div className={styles.dialogActions}>
         <Button variant="primary" size="dialog" type="submit" working={busy}>
@@ -1006,6 +1040,7 @@ function ManagePasskey({
   onCancel: () => void;
 }) {
   const [passkeys, setPasskeys] = useState<PasskeyView[] | null>(null);
+  const [totpCode, setTotpCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
 
@@ -1053,7 +1088,9 @@ function ManagePasskey({
         seed: ceremonySeed(root, status.cellId, version),
         arguments: args,
         response: enrolled.value.response,
+        totpCode: status.totpRequired ? totpCode : null,
       });
+      setTotpCode("");
       await onDone();
     } catch (error) {
       setMessage(errorText(error, lockCopy.addMethodFailed));
@@ -1083,6 +1120,7 @@ function ManagePasskey({
       ) : (
         <p className={styles.detailText}>{lockCopy.working}</p>
       )}
+      <TotpGate status={status} value={totpCode} onChange={setTotpCode} />
       <StatusMessage message={message ?? (busy ? lockCopy.passkeyWorking : null)} />
       <div className={styles.dialogActions}>
         <Button variant="ghost" size="dialog" onClick={onCancel}>
@@ -1113,6 +1151,7 @@ function ManageCode({
   const [minted, setMinted] = useState<MintedRecovery | null>(null);
   const [confirming, setConfirming] = useState(false);
   const [typed, setTyped] = useState("");
+  const [totpCode, setTotpCode] = useState("");
   const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -1171,7 +1210,9 @@ function ManageCode({
         seed: ceremonySeed(root, status.cellId, version),
         arguments: args,
         savedCodeConfirmed: kind === "recovery",
+        totpCode: status.totpRequired ? totpCode : null,
       });
+      setTotpCode("");
       await onDone(minted.codeKey);
     } catch (error) {
       setMessage(errorText(error));
@@ -1242,6 +1283,7 @@ function ManageCode({
           }}
         />
       </label>
+      <TotpGate status={status} value={totpCode} onChange={setTotpCode} required />
       <StatusMessage message={message} />
       <div className={styles.dialogActions}>
         <Button variant="primary" size="dialog" type="submit" working={busy}>
@@ -1273,6 +1315,7 @@ function ManageDialog({
   onClose: () => void;
 }) {
   const [busyWrap, setBusyWrap] = useState<string | null>(null);
+  const [totpCode, setTotpCode] = useState("");
   const [message, setMessage] = useState<string | null>(null);
   const [mode, setMode] = useState<"list" | "password" | "passkey" | "recovery" | "contact">(
     "list"
@@ -1291,7 +1334,13 @@ function ManageDialog({
         arguments: args,
         seed,
       });
-      await removeLockWrap({ cellId: status.cellId, wrapId, proof });
+      await removeLockWrap({
+        cellId: status.cellId,
+        wrapId,
+        proof,
+        totpCode: status.totpRequired ? totpCode : null,
+      });
+      setTotpCode("");
       await onChanged();
     } catch (error) {
       setMessage(errorText(error));
@@ -1369,6 +1418,7 @@ function ManageDialog({
                 </div>
               ))}
             </div>
+            <TotpGate status={status} value={totpCode} onChange={setTotpCode} />
             <div className={styles.methodList}>
               <Button size="detail" onClick={() => setMode("password")}>
                 {lockCopy.addPassword}

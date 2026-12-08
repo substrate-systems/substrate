@@ -17,6 +17,7 @@ import {
   requireLockActor,
 } from "./tenant-lock";
 import { queueTenantLockNotice } from "./tenant-lock-notices";
+import { lockTotpPasses } from "./tenant-lock-totp";
 import { lockPasskeyBinding } from "./tenant-lock-unlock";
 import type { FactorActor } from "./sign-in-factor-state";
 
@@ -24,6 +25,7 @@ type EnrolInput = {
   cellId: string;
   arguments: unknown;
   proof: CeremonyProof;
+  totpCode?: string | null;
   response?: AuthenticationResponseJSON | null;
   savedCodeConfirmed?: boolean;
 };
@@ -84,6 +86,9 @@ export async function enrolLockWrap(
     ) {
       return { refused: true as const };
     }
+    if (!(await lockTotpPasses(tx, account, input.totpCode ?? null))) {
+      throw exomemErrors.factorRefused();
+    }
 
     const ciphertext = Buffer.from(args.wrap, "base64url");
     let credentialId: Buffer | null = null;
@@ -91,6 +96,7 @@ export async function enrolLockWrap(
     let passwordSalt: Buffer | null = null;
     let checkPublicKey: Buffer | null = null;
     let codeKeyId: string | null = null;
+    let pendingCodeKey: typeof args.codeKey | null = null;
 
     if (args.method === "prf_passkey") {
       if (!input.response) throw exomemErrors.invalidRequest();
@@ -137,11 +143,15 @@ export async function enrolLockWrap(
     } else {
       if (args.method === "recovery_code" && input.savedCodeConfirmed !== true)
         throw exomemErrors.invalidRequest();
-      const active = account.activeCodeKeys.some((key) => key.kind === args.codeKey!.kind);
-      const ids = active
-        ? await applyReplaceCodeKeys(tx, account, [args.codeKey!])
-        : [await applyAddCodeKey(tx, account, args.codeKey!)];
-      codeKeyId = ids[0]!;
+      if (keyRow.first_tenant_locked_statement_at === null) {
+        pendingCodeKey = args.codeKey!;
+      } else {
+        const active = account.activeCodeKeys.some((key) => key.kind === args.codeKey!.kind);
+        const ids = active
+          ? await applyReplaceCodeKeys(tx, account, [args.codeKey!])
+          : [await applyAddCodeKey(tx, account, args.codeKey!)];
+        codeKeyId = ids[0]!;
+      }
       await tx`
         /* exomem:tenant-lock-delete-code-wrap */
         DELETE FROM exomem_tenant_lock_wraps
@@ -159,10 +169,14 @@ export async function enrolLockWrap(
     const inserted = await tx`
       /* exomem:tenant-lock-insert-wrap */
       INSERT INTO exomem_tenant_lock_wraps (
-        cell_id, tenant_id, method, credential_id, code_key_id, wrap_format_version, root_key_version, ciphertext,
+        cell_id, tenant_id, method, credential_id, code_key_id,
+        pending_code_key_kind, pending_code_key_version, pending_code_key_public_key,
+        wrap_format_version, root_key_version, ciphertext,
         prf_salt, password_salt, argon2_memory_kib, argon2_iterations, argon2_parallelism, check_public_key
       ) VALUES (
         ${input.cellId}, ${actor.tenantId}::uuid, ${args.method}, ${credentialId}, ${codeKeyId}::uuid,
+        ${pendingCodeKey?.kind ?? null}, ${pendingCodeKey?.version ?? null},
+        ${pendingCodeKey ? Buffer.from(pendingCodeKey.publicKey, "hex") : null},
         1, ${keyRow.root_key_version}, ${ciphertext}, ${prfSalt}, ${passwordSalt},
         ${args.password?.memoryKiB ?? null}, ${args.password?.iterations ?? null},
         ${args.password?.parallelism ?? null}, ${checkPublicKey}
@@ -185,7 +199,7 @@ export async function enrolLockWrap(
 /** Removes one wrap under ceremony proof, enforcing the recovery and last-working-method rules. */
 export async function removeLockWrap(
   actor: FactorActor,
-  input: { cellId: string; wrapId: string; proof: CeremonyProof }
+  input: { cellId: string; wrapId: string; proof: CeremonyProof; totpCode?: string | null }
 ): Promise<void> {
   requireLockActor(actor);
   await ownedCell(actor.tenantId, input.cellId);
@@ -211,6 +225,9 @@ export async function removeLockWrap(
       })
     ) {
       return { refused: true as const };
+    }
+    if (!(await lockTotpPasses(tx, account, input.totpCode ?? null))) {
+      throw exomemErrors.factorRefused();
     }
     const found = await tx`
       /* exomem:tenant-lock-remove-read-wrap */

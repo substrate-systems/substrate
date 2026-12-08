@@ -18,17 +18,16 @@ import {
   type CeremonyProof,
 } from "./ceremony-proof";
 import { cloudX25519Recipient } from "../exomem/cloud-age-recipient";
-import { acceptAppCode, tryAppCode } from "./authenticator-app";
 import { loadCloudGrantSigningKey } from "./cloud-config";
 import { signCloudJwt } from "./cloud-jwt";
-import { readCodeKeyInput } from "./code-keys";
+import { applyReplaceCodeKeys, readCodeKeyInput } from "./code-keys";
 import { executeExomemSql, withExomemTransaction, type ExomemSql } from "./db";
 import { verifyEd25519 } from "./ed25519-verify";
 import { takeFreshEmailCheck } from "./email-check";
 import { exomemErrors } from "./errors";
 import { lockFactorAccount, type FactorActor, type FactorAccount } from "./sign-in-factor-state";
-import { totpSeedKeyRing } from "./sign-in-factor-settings";
 import { queueTenantLockNotice } from "./tenant-lock-notices";
+import { lockTotpPasses } from "./tenant-lock-totp";
 import { tenantLockEnabled } from "./tenant-lock-switch";
 
 export { tenantLockEnabled } from "./tenant-lock-switch";
@@ -349,15 +348,19 @@ export async function registerTenantLockCeremonyKey(
         ceremony_public_key = EXCLUDED.ceremony_public_key,
         ceremony_key_registered_at = EXCLUDED.ceremony_key_registered_at,
         key_check_value = EXCLUDED.key_check_value,
+        root_key_version = EXCLUDED.root_key_version,
+        warning_acknowledged_at = EXCLUDED.warning_acknowledged_at,
+        saved_code_confirmed_at = NULL,
         updated_at = now()
       WHERE exomem_tenant_lock_keys.first_tenant_locked_statement_at IS NULL
-        AND NOT EXISTS (
-          SELECT 1 FROM exomem_tenant_lock_wraps AS wrap
-          WHERE wrap.cell_id = exomem_tenant_lock_keys.cell_id
-        )
       RETURNING cell_id
     `;
     if (inserted.rows.length !== 1) throw exomemErrors.codeKeyChangeRefused();
+    await tx`
+      /* exomem:tenant-lock-reset-abandoned-wraps */
+      DELETE FROM exomem_tenant_lock_wraps
+      WHERE cell_id = ${input.cellId} AND tenant_id = ${actor.tenantId}::uuid
+    `;
     return true;
   });
   if (!outcome) throw exomemErrors.ceremonyProofRefused();
@@ -370,33 +373,34 @@ function sameCodeKeys(stored: readonly unknown[], offered: readonly unknown[]): 
   return left.length === right.length && left.every((value, index) => value === right[index]);
 }
 
-async function requireTotpForWrapService(
-  tx: ExomemSql,
-  account: FactorAccount,
-  totpCode: string | null | undefined
-): Promise<boolean> {
-  if (!account.app?.confirmed || account.app.locked) return true;
-  if (typeof totpCode !== "string" || totpCode.length === 0) return false;
-  return tryAppCode(account.tenantId, () =>
-    acceptAppCode(tx, { tenantId: account.tenantId, code: totpCode, ring: totpSeedKeyRing() })
-  );
-}
-
 type ActiveCodeKeyRow = { id: string; kind: string; version: number; publicKey: string };
 type WrapReadinessRow = {
   method: string;
   code_key_id: string | null;
+  pending_code_key_kind: string | null;
+  pending_code_key_version: number | null;
+  pending_code_key_public_key: string | null;
   code_revoked_at: Date | null;
   passkey_revoked_at: Date | null;
 };
+
+function codeWrapMatchesActive(row: WrapReadinessRow, active: ActiveCodeKeyRow): boolean {
+  if (row.code_key_id !== null) return row.code_key_id === active.id;
+  return (
+    row.pending_code_key_kind === active.kind &&
+    row.pending_code_key_version === active.version &&
+    row.pending_code_key_public_key === active.publicKey
+  );
+}
 
 function lockReady(rows: WrapReadinessRow[], activeKeys: ActiveCodeKeyRow[]): boolean {
   const activeRecovery = activeKeys.find((key) => key.kind === "recovery");
   const activeContact = activeKeys.find((key) => key.kind === "contact");
   const recovery = rows.find((row) => row.method === "recovery_code");
   const contact = rows.find((row) => row.method === "contact_code");
-  if (!activeRecovery || !recovery || recovery.code_key_id !== activeRecovery.id) return false;
-  if (activeContact && (!contact || contact.code_key_id !== activeContact.id)) return false;
+  if (!activeRecovery || !recovery || !codeWrapMatchesActive(recovery, activeRecovery))
+    return false;
+  if (activeContact && (!contact || !codeWrapMatchesActive(contact, activeContact))) return false;
   if (rows.some((row) => row.code_key_id !== null && row.code_revoked_at !== null)) return false;
   return rows.some(
     (row) =>
@@ -430,7 +434,7 @@ export async function signFirstTenantLockedStatement(
   const outcome = await withExomemTransaction(async (tx) => {
     const { account } = await lockFactorAccount(tx, actor);
     requireEnrolmentFinished(account);
-    if (!(await requireTotpForWrapService(tx, account, input.totpCode ?? null))) {
+    if (!(await lockTotpPasses(tx, account, input.totpCode ?? null))) {
       throw exomemErrors.factorRefused();
     }
     if (!(await takeFreshEmailCheck(tx, actor))) throw exomemErrors.emailCheckRequired();
@@ -464,6 +468,37 @@ export async function signFirstTenantLockedStatement(
       sessionId: actor.sessionId,
       proof: input.proof,
     });
+    if (!valid) return { refused: "ceremony" as const };
+
+    const pending = await tx`
+      /* exomem:tenant-lock-pending-code-wraps */
+      SELECT wrap_id, pending_code_key_kind AS kind, pending_code_key_version AS version,
+             lower(encode(pending_code_key_public_key, 'hex')) AS "publicKey"
+      FROM exomem_tenant_lock_wraps
+      WHERE cell_id = ${input.cellId} AND tenant_id = ${actor.tenantId}::uuid
+        AND pending_code_key_kind IS NOT NULL
+      ORDER BY created_at, wrap_id
+      FOR UPDATE
+    `;
+    for (const row of pending.rows as {
+      wrap_id: string;
+      kind: string;
+      version: number;
+      publicKey: string;
+    }[]) {
+      const key = readCodeKeyInput(row);
+      const [codeKeyId] = await applyReplaceCodeKeys(tx, account, [key]);
+      await tx`
+        /* exomem:tenant-lock-apply-pending-code-key */
+        UPDATE exomem_tenant_lock_wraps
+        SET code_key_id = ${codeKeyId}::uuid,
+            pending_code_key_kind = NULL,
+            pending_code_key_version = NULL,
+            pending_code_key_public_key = NULL
+        WHERE wrap_id = ${row.wrap_id}::uuid
+      `;
+    }
+
     const active = await tx`
       /* exomem:tenant-lock-active-code-keys */
       SELECT id, kind, version, lower(encode(public_key, 'hex')) AS "publicKey" FROM exomem_code_keys
@@ -471,11 +506,14 @@ export async function signFirstTenantLockedStatement(
     `;
     const activeKeys = active.rows as ActiveCodeKeyRow[];
     const hasRecovery = activeKeys.some((key) => key.kind === "recovery");
-    if (!valid || !hasRecovery || !sameCodeKeys(active.rows, args.codeKeys))
+    if (!hasRecovery || !sameCodeKeys(active.rows, args.codeKeys))
       return { refused: "ceremony" as const };
     const wraps = await tx`
       /* exomem:tenant-lock-readiness-wraps */
-      SELECT wrap.method, wrap.code_key_id, code_key.revoked_at AS code_revoked_at,
+      SELECT wrap.method, wrap.code_key_id,
+             wrap.pending_code_key_kind, wrap.pending_code_key_version,
+             lower(encode(wrap.pending_code_key_public_key, 'hex')) AS pending_code_key_public_key,
+             code_key.revoked_at AS code_revoked_at,
              passkey.revoked_at AS passkey_revoked_at
       FROM exomem_tenant_lock_wraps AS wrap
       LEFT JOIN exomem_code_keys AS code_key ON code_key.id = wrap.code_key_id

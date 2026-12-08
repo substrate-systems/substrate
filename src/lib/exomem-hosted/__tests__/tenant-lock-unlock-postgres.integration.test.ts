@@ -21,6 +21,7 @@ import {
   passkeyUnlockOptions,
   unlockWithPasskey,
   unlockWithPassword,
+  unlockCodeWrap,
 } from "../tenant-lock-unlock";
 import {
   createLockTestContext,
@@ -29,6 +30,7 @@ import {
   type LockTestContext,
 } from "./tenant-lock-test-fixtures";
 import { SoftwarePasskey } from "./software-passkey";
+import { signFirstTenantLockedStatement } from "../tenant-lock";
 
 // Unlock ceremonies, the password budget, replay resistance and route-level secrecy against real PostgreSQL.
 
@@ -306,6 +308,80 @@ describe("tenant lock unlock against real PostgreSQL", { skip: !DATABASE_URL }, 
       assert.equal(text.includes(LOCK_TEST_IDS.cell), false);
       assert.equal(text.includes(ciphertext), false);
     }
+  });
+
+  it("fails closed on a locked authenticator app for every unlock path, enable and status", async () => {
+    await ctx.insertCeremonyKey();
+    await ctx.insertTotp(true);
+
+    const passkey = new SoftwarePasskey("app.example.test", "https://app.example.test");
+    await ctx.insertPasskey(passkey);
+    await insertPasskeyWrap(passkey);
+    const passkeyOptions = await passkeyUnlockOptions(ctx.actor, {
+      cellId: LOCK_TEST_IDS.cell,
+      purpose: "unlock",
+    });
+    await assert.rejects(
+      unlockWithPasskey(ctx.actor, {
+        cellId: LOCK_TEST_IDS.cell,
+        response: passkey.assert({ challenge: passkeyOptions.challenge }),
+        totpCode: "000000",
+      }),
+      { code: "AUTHENTICATOR_LOCKED" }
+    );
+
+    await insertPasswordWrap();
+    const passwordChallenge = await issuePasswordChallenge(ctx.actor, {
+      cellId: LOCK_TEST_IDS.cell,
+    });
+    await assert.rejects(
+      unlockWithPassword(ctx.actor, {
+        cellId: LOCK_TEST_IDS.cell,
+        challenge: passwordChallenge.challenge,
+        signature: passwordSignature(passwordChallenge.challenge),
+        totpCode: "000000",
+      }),
+      { code: "AUTHENTICATOR_LOCKED" }
+    );
+
+    const recovery = await ctx.addCodeKey("recovery", 1);
+    await ctx.pool.query(
+      `INSERT INTO exomem_tenant_lock_wraps (cell_id, tenant_id, method, code_key_id, wrap_format_version, root_key_version, ciphertext)
+       VALUES ($1, $2, 'recovery_code', $3, 1, 1, $4)`,
+      [LOCK_TEST_IDS.cell, LOCK_TEST_IDS.tenant, recovery.id, lockCiphertext()]
+    );
+    await assert.rejects(
+      unlockCodeWrap(ctx.actor, {
+        cellId: LOCK_TEST_IDS.cell,
+        kind: "recovery",
+        totpCode: "000000",
+      }),
+      { code: "AUTHENTICATOR_LOCKED" }
+    );
+
+    await assert.rejects(
+      signFirstTenantLockedStatement(ctx.actor, {
+        cellId: LOCK_TEST_IDS.cell,
+        recipient: "age1lvyvwawkr0mcnnnncaghunadrqkmuf9e6507x9y920xxpp866cnql7dp2z",
+        codeKeys: [recovery],
+        proof: {
+          challenge: randomBytes(32).toString("base64url"),
+          iat: Math.floor(Date.now() / 1000),
+          exp: Math.floor(Date.now() / 1000) + 120,
+          signature: sign(
+            null,
+            randomBytes(32),
+            generateKeyPairSync("ed25519").privateKey
+          ).toString("base64url"),
+        },
+        totpCode: "000000",
+      }),
+      { code: "AUTHENTICATOR_LOCKED" }
+    );
+
+    const status = await lockStatus(ctx.actor);
+    assert.equal(status.totpRequired, true);
+    assert.equal(status.totpLocked, true);
   });
 
   it("never exposes the password check public key from any lock route response", async () => {

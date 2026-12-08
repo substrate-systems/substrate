@@ -7,16 +7,16 @@ import type {
   AuthenticatorTransport,
   PublicKeyCredentialRequestOptionsJSON,
 } from "@simplewebauthn/server";
-import { acceptAppCode, tryAppCode } from "./authenticator-app";
 import { executeExomemSql, withExomemTransaction, type ExomemSql } from "./db";
 import { verifyEd25519 } from "./ed25519-verify";
 import { exomemErrors } from "./errors";
 import { passwordCheckMessage, prfEvalInput } from "./lock-formats";
 import { withPasskeyAssertion } from "./passkeys";
 import { mintCeremonyChallenge } from "./sign-in-challenge";
-import { lockFactorAccount, type FactorAccount, type FactorActor } from "./sign-in-factor-state";
-import { signInFactorSettings, totpSeedKeyRing } from "./sign-in-factor-settings";
+import { lockFactorAccount, type FactorActor } from "./sign-in-factor-state";
+import { signInFactorSettings } from "./sign-in-factor-settings";
 import { tenantLockPasswordBudget, tenantLockPasswordFloorGuesses } from "./tenant-lock-config";
+import { lockTotpPasses } from "./tenant-lock-totp";
 import { queueTenantLockNotice } from "./tenant-lock-notices";
 import {
   digestLockChallenge,
@@ -33,18 +33,6 @@ type OwnerActor = Extract<FactorActor, { kind: "owner" }>;
 
 export function lockPasskeyBinding(actor: OwnerActor, cellId: string): string {
   return `owner:${actor.sessionId}:lock:${cellId}`;
-}
-
-async function totpPasses(
-  tx: ExomemSql,
-  account: FactorAccount,
-  totpCode: string | null | undefined
-): Promise<boolean> {
-  if (!account.app?.confirmed || account.app.locked) return true;
-  if (typeof totpCode !== "string" || totpCode.length === 0) return false;
-  return tryAppCode(account.tenantId, () =>
-    acceptAppCode(tx, { tenantId: account.tenantId, code: totpCode, ring: totpSeedKeyRing() })
-  );
 }
 
 type WrapSecretRow = {
@@ -162,7 +150,7 @@ export async function unlockWithPasskey(
         settings,
       },
       async (sameTx, passkey) => {
-        if (!(await totpPasses(sameTx, account, input.totpCode ?? null)))
+        if (!(await lockTotpPasses(sameTx, account, input.totpCode ?? null)))
           throw exomemErrors.factorRefused();
         const found = await sameTx`
           /* exomem:tenant-lock-serve-passkey-wrap */
@@ -347,7 +335,7 @@ export async function unlockWithPassword(
             updated_at = now()
         WHERE tenant_id = ${actor.tenantId}::uuid
       `;
-      if (!(await totpPasses(tx, account, input.totpCode ?? null)))
+      if (!(await lockTotpPasses(tx, account, input.totpCode ?? null)))
         return { refusedTotp: true as const };
       return { served: servedWrap(row) };
     }
@@ -388,7 +376,7 @@ export async function unlockCodeWrap(
   return withExomemTransaction(async (tx) => {
     const { account } = await lockFactorAccount(tx, actor);
     requireEnrolmentFinished(account);
-    if (!(await totpPasses(tx, account, input.totpCode ?? null)))
+    if (!(await lockTotpPasses(tx, account, input.totpCode ?? null)))
       throw exomemErrors.factorRefused();
     const found = await tx`
       /* exomem:tenant-lock-serve-code-wrap */
@@ -442,13 +430,28 @@ export async function lockStatus(actor: FactorActor) {
     `;
     const versions = await tx`
       /* exomem:tenant-lock-status-code-versions */
-      SELECT COALESCE(max(version), 0)::int AS max_version FROM exomem_code_keys WHERE tenant_id = ${actor.tenantId}::uuid
+      SELECT GREATEST(
+        COALESCE((SELECT max(version) FROM exomem_code_keys WHERE tenant_id = ${actor.tenantId}::uuid), 0),
+        COALESCE((SELECT max(pending_code_key_version) FROM exomem_tenant_lock_wraps
+          WHERE tenant_id = ${actor.tenantId}::uuid AND cell_id = ${cellId}), 0)
+      )::int AS max_version
     `;
     const activeCodeKeys = await tx`
       /* exomem:tenant-lock-status-active-code-keys */
       SELECT kind, version, lower(encode(public_key, 'hex')) AS "publicKey"
       FROM exomem_code_keys
       WHERE tenant_id = ${actor.tenantId}::uuid AND revoked_at IS NULL
+        AND kind NOT IN (
+          SELECT pending_code_key_kind FROM exomem_tenant_lock_wraps
+          WHERE tenant_id = ${actor.tenantId}::uuid AND cell_id = ${cellId}
+            AND pending_code_key_kind IS NOT NULL
+        )
+      UNION ALL
+      SELECT pending_code_key_kind AS kind, pending_code_key_version AS version,
+             lower(encode(pending_code_key_public_key, 'hex')) AS "publicKey"
+      FROM exomem_tenant_lock_wraps
+      WHERE tenant_id = ${actor.tenantId}::uuid AND cell_id = ${cellId}
+        AND pending_code_key_kind IS NOT NULL
       ORDER BY version
     `;
     const failures = await tx`
@@ -464,7 +467,8 @@ export async function lockStatus(actor: FactorActor) {
       enabledAt: key?.first_tenant_locked_statement_at?.toISOString() ?? null,
       rootKeyVersion: key?.root_key_version ?? null,
       savedCodeConfirmed: key?.saved_code_confirmed_at != null,
-      totpRequired: account.app?.confirmed === true && !account.app.locked,
+      totpRequired: account.app?.confirmed === true,
+      totpLocked: account.app?.confirmed === true && account.app.locked,
       nextCodeKeyVersion: Number(versions.rows[0]!.max_version) + 1,
       activeCodeKeys: activeCodeKeys.rows as {
         kind: "recovery" | "contact";

@@ -19,6 +19,8 @@ import {
   signFirstTenantLockedStatement,
 } from "../tenant-lock";
 import { enrolLockWrap } from "../tenant-lock-wraps";
+import { verifyCodeKeySignatures } from "../code-keys";
+import { codeChallengeMessage } from "../code-key-derivation";
 import * as keysSide from "../sign-in-factors";
 import { ensureExomemPostgresTestExtensions } from "./postgres-test-extensions";
 
@@ -235,14 +237,6 @@ describe("tenant lock control-plane core against real PostgreSQL", { skip: !DATA
       },
       codeKey: null,
     };
-  }
-
-  async function insertPasswordWrap(cell = CELL, tenant = TENANT) {
-    await pool.query(
-      `INSERT INTO exomem_tenant_lock_wraps (cell_id, tenant_id, method, wrap_format_version, root_key_version, ciphertext, password_salt, argon2_memory_kib, argon2_iterations, argon2_parallelism, check_public_key)
-       VALUES ($1, $2, 'password', 1, 1, $3, $4, 65536, 3, 4, $5)`,
-      [cell, tenant, ciphertext(), randomBytes(16), randomBytes(32)]
-    );
   }
 
   async function keyMaterialRow(cell = CELL) {
@@ -495,26 +489,90 @@ describe("tenant lock control-plane core against real PostgreSQL", { skip: !DATA
     assert.equal(typeof enrolled.wrapId, "string");
   });
 
-  it("refuses ceremony-key re-registration once any wrap exists", async () => {
+  it("re-registers an interrupted setup by dropping its wraps and leaving the live recovery key untouched", async () => {
+    const liveKeys = generateKeyPairSync("ed25519");
+    const liveRecovery = {
+      kind: "recovery" as const,
+      version: 1,
+      publicKey: rawPublicKey(liveKeys.publicKey).toString("hex"),
+    };
+    const inserted = await pool.query(
+      "INSERT INTO exomem_code_keys (tenant_id, kind, version, public_key) VALUES ($1, 'recovery', 1, $2) RETURNING id",
+      [TENANT, Buffer.from(liveRecovery.publicKey, "hex")]
+    );
+    const liveCodeKeyId = inserted.rows[0]!.id as string;
+
     await register();
-    await insertPasswordWrap();
-    const before = await keyMaterialRow();
-    const replacement = replacementRegistration();
-    await assert.rejects(registerMaterial(replacement.keys.privateKey, replacement.args), {
-      code: "CODE_KEY_CHANGE_REFUSED",
+    const wrapArgs: CeremonyArguments["enrolLockWrap"] = {
+      method: "recovery_code",
+      wrap: ciphertext().toString("base64url"),
+      credentialId: null,
+      prfSalt: null,
+      password: null,
+      codeKey: { kind: "recovery", version: 2, publicKey: randomBytes(32).toString("hex") },
+    };
+    const wrapIssued = await issue("enrolLockWrap", wrapArgs);
+    await enrolLockWrap(actor, {
+      cellId: CELL,
+      arguments: wrapArgs,
+      proof: proofFor(ceremonyKeys.privateKey, {
+        op: "enrolLockWrap",
+        args: wrapArgs,
+        challenge: wrapIssued.challenge,
+      }),
+      savedCodeConfirmed: true,
     });
-    const after = await keyMaterialRow();
-    assert.equal(after.public_key, before.public_key);
-    assert.equal(after.key_check_value, before.key_check_value);
     assert.equal(
       (
         await pool.query(
-          "SELECT count(*)::int AS n FROM exomem_tenant_lock_keys WHERE cell_id = $1",
+          "SELECT count(*)::int AS n FROM exomem_tenant_lock_wraps WHERE cell_id = $1",
           [CELL]
         )
       ).rows[0]!.n,
       1
     );
+
+    const replacement = replacementRegistration();
+    await registerMaterial(replacement.keys.privateKey, replacement.args);
+    const after = await keyMaterialRow();
+    assert.equal(after.public_key, replacement.args.publicKey);
+    assert.equal(after.key_check_value, replacement.args.keyCheckValue);
+    assert.equal(
+      (
+        await pool.query(
+          "SELECT count(*)::int AS n FROM exomem_tenant_lock_wraps WHERE cell_id = $1",
+          [CELL]
+        )
+      ).rows[0]!.n,
+      0
+    );
+    const keyRows = await pool.query(
+      "SELECT version, revoked_at FROM exomem_code_keys WHERE tenant_id = $1 AND kind = 'recovery' ORDER BY version",
+      [TENANT]
+    );
+    assert.equal(keyRows.rows.length, 1);
+    assert.equal(keyRows.rows[0]!.version, 1);
+    assert.equal(keyRows.rows[0]!.revoked_at, null);
+    const lockRow = await pool.query(
+      "SELECT saved_code_confirmed_at, warning_acknowledged_at, root_key_version FROM exomem_tenant_lock_keys WHERE cell_id = $1",
+      [CELL]
+    );
+    assert.equal(lockRow.rows[0]!.saved_code_confirmed_at, null);
+    assert.notEqual(lockRow.rows[0]!.warning_acknowledged_at, null);
+    assert.equal(lockRow.rows[0]!.root_key_version, 1);
+
+    const challenge = randomBytes(32);
+    const signature = sign(
+      null,
+      Buffer.from(codeChallengeMessage(TENANT, liveRecovery.version, challenge)),
+      liveKeys.privateKey
+    );
+    const verified = await verifyCodeKeySignatures(taggedSql(pool), {
+      tenantId: TENANT,
+      challenge,
+      signatures: [{ codeKeyId: liveCodeKeyId, signature }],
+    });
+    assert.equal(verified?.id, liveCodeKeyId);
   });
 
   it("refuses ceremony-key re-registration once the lock is enabled", async () => {
@@ -849,10 +907,20 @@ describe("tenant lock control-plane core against real PostgreSQL", { skip: !DATA
     );
     assert.equal(await keysSideRecords.lockOn(taggedSql(pool), TENANT), true);
     const ownerSession = { id: SESSION, tenantId: TENANT, userId: USER };
-    const extraKey = { kind: "contact" as const, version: 3, publicKey: randomBytes(32).toString("hex") };
-    await assert.rejects(keysSide.addCodeKey(ownerSession, extraKey, null), { code: "CODE_KEY_CHANGE_REFUSED" });
-    await assert.rejects(keysSide.revokeCodeKey(ownerSession, randomUUID(), null), { code: "CODE_KEY_CHANGE_REFUSED" });
-    await assert.rejects(keysSide.replaceCodeKeys(ownerSession, [extraKey], null), { code: "CODE_KEY_CHANGE_REFUSED" });
+    const extraKey = {
+      kind: "contact" as const,
+      version: 3,
+      publicKey: randomBytes(32).toString("hex"),
+    };
+    await assert.rejects(keysSide.addCodeKey(ownerSession, extraKey, null), {
+      code: "CODE_KEY_CHANGE_REFUSED",
+    });
+    await assert.rejects(keysSide.revokeCodeKey(ownerSession, randomUUID(), null), {
+      code: "CODE_KEY_CHANGE_REFUSED",
+    });
+    await assert.rejects(keysSide.replaceCodeKeys(ownerSession, [extraKey], null), {
+      code: "CODE_KEY_CHANGE_REFUSED",
+    });
   });
 
   it("waits for a reset finish's tenant lock before consuming or signing the first statement", async () => {

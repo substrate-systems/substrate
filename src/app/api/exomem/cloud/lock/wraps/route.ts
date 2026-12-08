@@ -36,7 +36,14 @@ export async function POST(request: Request): Promise<NextResponse> {
         "savedCodeConfirmed",
         "response",
         "proof",
+        "totpCode",
       ]);
+      if (
+        body.totpCode !== undefined &&
+        body.totpCode !== null &&
+        typeof body.totpCode !== "string"
+      )
+        throw exomemErrors.invalidRequest();
       const result = await enrolLockWrap(actor, {
         cellId: cellIdField(body.cellId),
         arguments: {
@@ -53,6 +60,7 @@ export async function POST(request: Request): Promise<NextResponse> {
             ? null
             : credentialField<AuthenticationResponseJSON>(body),
         proof: proofField(body.proof),
+        totpCode: body.totpCode as string | null | undefined,
       });
       return json(result, requestId);
     }

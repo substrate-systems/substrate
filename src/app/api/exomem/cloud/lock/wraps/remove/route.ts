@@ -24,11 +24,18 @@ export async function POST(request: Request): Promise<NextResponse> {
       if (!tenantLockEnabled()) throw exomemErrors.notFound();
       const actor = await resolveFactorActor(request, { mutation: true, ownerOnly: true });
       if (actor.kind !== "owner") throw exomemErrors.sessionInvalid();
-      const body = await readFactorBody(request, ["cellId", "wrapId", "proof"]);
+      const body = await readFactorBody(request, ["cellId", "wrapId", "proof", "totpCode"]);
+      if (
+        body.totpCode !== undefined &&
+        body.totpCode !== null &&
+        typeof body.totpCode !== "string"
+      )
+        throw exomemErrors.invalidRequest();
       await removeLockWrap(actor, {
         cellId: cellIdField(body.cellId),
         wrapId: uuidValue(body.wrapId),
         proof: proofField(body.proof),
+        totpCode: body.totpCode as string | null | undefined,
       });
       return json({}, requestId);
     }

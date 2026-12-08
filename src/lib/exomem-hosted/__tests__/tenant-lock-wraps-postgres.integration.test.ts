@@ -10,6 +10,7 @@ import {
   lockCiphertext,
   LOCK_TEST_IDS,
   type LockTestContext,
+  totpTestCode,
 } from "./tenant-lock-test-fixtures";
 import { SoftwarePasskey } from "./software-passkey";
 
@@ -108,6 +109,130 @@ describe("tenant lock wraps against real PostgreSQL", { skip: !DATABASE_URL }, (
     return inserted.rows[0]!.wrap_id as string;
   }
 
+  it("refuses wrap enrolment without or with a wrong authenticator code and changes no ceremony state", async () => {
+    await ctx.insertCeremonyKey();
+    const secret = await ctx.insertTotp();
+    const args = passwordArgs();
+
+    for (const totpCode of [null, "000000"]) {
+      const issued = await ctx.issue("enrolLockWrap", args);
+      await assert.rejects(
+        enrolLockWrap(ctx.actor, {
+          cellId: LOCK_TEST_IDS.cell,
+          arguments: args,
+          proof: ctx.proofFor({ op: "enrolLockWrap", args, challenge: issued.challenge }),
+          savedCodeConfirmed: false,
+          totpCode,
+        }),
+        { code: "FACTOR_REFUSED" }
+      );
+      const challenge = (
+        await ctx.pool.query(
+          "SELECT consumed_at FROM exomem_tenant_lock_challenges WHERE challenge_digest IS NOT NULL ORDER BY created_at DESC LIMIT 1"
+        )
+      ).rows[0]!;
+      assert.equal(challenge.consumed_at, null);
+    }
+    assert.equal(
+      (
+        await ctx.pool.query(
+          "SELECT count(*)::int AS n FROM exomem_tenant_lock_wraps WHERE cell_id = $1",
+          [LOCK_TEST_IDS.cell]
+        )
+      ).rows[0]!.n,
+      0
+    );
+    const misses = (
+      await ctx.pool.query(
+        "SELECT consecutive_misses FROM exomem_totp_authenticators WHERE tenant_id = $1",
+        [LOCK_TEST_IDS.tenant]
+      )
+    ).rows[0]!;
+    assert.equal(misses.consecutive_misses, 1);
+
+    const issued = await ctx.issue("enrolLockWrap", args);
+    const enrolled = await enrolLockWrap(ctx.actor, {
+      cellId: LOCK_TEST_IDS.cell,
+      arguments: args,
+      proof: ctx.proofFor({ op: "enrolLockWrap", args, challenge: issued.challenge }),
+      savedCodeConfirmed: false,
+      totpCode: totpTestCode(secret),
+    });
+    assert.equal(typeof enrolled.wrapId, "string");
+  });
+
+  it("requires a current authenticator code for wrap removal", async () => {
+    await ctx.insertCeremonyKey();
+    const secret = await ctx.insertTotp();
+    const wrapId = await insertPasswordWrap();
+    const otherPasskey = new SoftwarePasskey("app.example.test", "https://app.example.test");
+    await ctx.insertPasskey(otherPasskey);
+    await ctx.pool.query(
+      `INSERT INTO exomem_tenant_lock_wraps (cell_id, tenant_id, method, credential_id, wrap_format_version, root_key_version, ciphertext, prf_salt)
+       VALUES ($1, $2, 'prf_passkey', $3, 1, 1, $4, $5)`,
+      [
+        LOCK_TEST_IDS.cell,
+        LOCK_TEST_IDS.tenant,
+        otherPasskey.credentialId,
+        lockCiphertext(),
+        randomBytes(32),
+      ]
+    );
+    const args = { wrapId };
+
+    const refusedIssue = await ctx.issue("removeLockWrap", args);
+    await assert.rejects(
+      removeLockWrap(ctx.actor, {
+        cellId: LOCK_TEST_IDS.cell,
+        wrapId,
+        proof: ctx.proofFor({ op: "removeLockWrap", args, challenge: refusedIssue.challenge }),
+      }),
+      { code: "FACTOR_REFUSED" }
+    );
+    assert.equal(
+      (
+        await ctx.pool.query(
+          "SELECT count(*)::int AS n FROM exomem_tenant_lock_wraps WHERE wrap_id = $1",
+          [wrapId]
+        )
+      ).rows[0]!.n,
+      1
+    );
+
+    const issued = await ctx.issue("removeLockWrap", args);
+    await removeLockWrap(ctx.actor, {
+      cellId: LOCK_TEST_IDS.cell,
+      wrapId,
+      proof: ctx.proofFor({ op: "removeLockWrap", args, challenge: issued.challenge }),
+      totpCode: totpTestCode(secret),
+    });
+    assert.equal(
+      (
+        await ctx.pool.query(
+          "SELECT count(*)::int AS n FROM exomem_tenant_lock_wraps WHERE wrap_id = $1",
+          [wrapId]
+        )
+      ).rows[0]!.n,
+      0
+    );
+  });
+
+  it("fails closed on a locked authenticator app for wrap enrolment", async () => {
+    await ctx.insertCeremonyKey();
+    await ctx.insertTotp(true);
+    const args = passwordArgs();
+    await assert.rejects(enrol(args), { code: "AUTHENTICATOR_LOCKED" });
+    assert.equal(
+      (
+        await ctx.pool.query(
+          "SELECT count(*)::int AS n FROM exomem_tenant_lock_wraps WHERE cell_id = $1",
+          [LOCK_TEST_IDS.cell]
+        )
+      ).rows[0]!.n,
+      0
+    );
+  });
+
   it("refuses an enrolment proof made for another cell and writes no wrap", async () => {
     await ctx.insertCeremonyKey();
     const rekey = await ctx.pool.connect();
@@ -203,7 +328,11 @@ describe("tenant lock wraps against real PostgreSQL", { skip: !DATABASE_URL }, (
       cellId: LOCK_TEST_IDS.cell,
       arguments: firstArgs,
       response: passkey.assert({ challenge: firstOptions.challenge }),
-      proof: ctx.proofFor({ op: "enrolLockWrap", args: firstArgs, challenge: firstIssued.challenge }),
+      proof: ctx.proofFor({
+        op: "enrolLockWrap",
+        args: firstArgs,
+        challenge: firstIssued.challenge,
+      }),
       savedCodeConfirmed: false,
     });
     const before = (
@@ -245,33 +374,69 @@ describe("tenant lock wraps against real PostgreSQL", { skip: !DATABASE_URL }, (
     );
     assert.equal(rows.rows.length, 1);
     assert.equal(rows.rows[0]!.wrap_id, first.wrapId);
-    assert.equal(Buffer.from(rows.rows[0]!.ciphertext).equals(Buffer.from(before.ciphertext)), true);
+    assert.equal(
+      Buffer.from(rows.rows[0]!.ciphertext).equals(Buffer.from(before.ciphertext)),
+      true
+    );
     assert.equal(Buffer.from(rows.rows[0]!.prf_salt).toString("base64url"), salt);
   });
 
-  it("replaces a recovery code atomically and repoints its wrap at the new active key", async () => {
+  it("stages a pre-enable recovery-code key without touching the live key, then applies it at enable", async () => {
     await ctx.insertCeremonyKey();
-    const first = codeArgs("recovery", 1);
-    const firstEnrolment = await enrol(first);
-    const firstKey = first.codeKey!;
-    const second = codeArgs("recovery", 2);
-    const secondEnrolment = await enrol(second);
-    assert.notEqual(secondEnrolment.wrapId, firstEnrolment.wrapId);
-    const keys = await ctx.pool.query(
-      `SELECT key.id, key.public_key, key.revoked_at FROM exomem_code_keys AS key
+    const original = await ctx.addCodeKey("recovery", 1);
+    const staged = codeArgs("recovery", 2);
+    const enrolment = await enrol(staged);
+
+    let keys = await ctx.pool.query(
+      `SELECT key.id, key.version, key.public_key, key.revoked_at FROM exomem_code_keys AS key
+       WHERE key.tenant_id = $1 AND key.kind = 'recovery' ORDER BY key.version`,
+      [LOCK_TEST_IDS.tenant]
+    );
+    assert.equal(keys.rows.length, 1);
+    assert.equal(keys.rows[0]!.id, original.id);
+    assert.equal(keys.rows[0]!.revoked_at, null);
+    assert.equal(Buffer.from(keys.rows[0]!.public_key).toString("hex"), original.publicKey);
+    const pending = await ctx.pool.query(
+      `SELECT code_key_id, pending_code_key_kind, pending_code_key_version,
+              lower(encode(pending_code_key_public_key, 'hex')) AS pending_public_key
+       FROM exomem_tenant_lock_wraps WHERE wrap_id = $1`,
+      [enrolment.wrapId]
+    );
+    assert.equal(pending.rows[0]!.code_key_id, null);
+    assert.equal(pending.rows[0]!.pending_code_key_kind, "recovery");
+    assert.equal(pending.rows[0]!.pending_code_key_version, 2);
+    assert.equal(pending.rows[0]!.pending_public_key, staged.codeKey!.publicKey);
+
+    await enrol(passwordArgs());
+    await ctx.insertEmailCheck();
+    const args = { recipient: RECIPIENT, codeKeys: [staged.codeKey!] };
+    const issued = await ctx.issue("firstTenantLockedStatement", args);
+    const result = await signFirstTenantLockedStatement(ctx.actor, {
+      cellId: LOCK_TEST_IDS.cell,
+      recipient: RECIPIENT,
+      codeKeys: [staged.codeKey!],
+      proof: ctx.proofFor({ op: "firstTenantLockedStatement", args, challenge: issued.challenge }),
+    });
+    assert.equal(result.generation, 1);
+
+    keys = await ctx.pool.query(
+      `SELECT key.id, key.version, key.public_key, key.revoked_at FROM exomem_code_keys AS key
        WHERE key.tenant_id = $1 AND key.kind = 'recovery' ORDER BY key.version`,
       [LOCK_TEST_IDS.tenant]
     );
     assert.equal(keys.rows.length, 2);
     assert.notEqual(keys.rows[0]!.revoked_at, null);
     assert.equal(keys.rows[1]!.revoked_at, null);
-    assert.equal(Buffer.from(keys.rows[1]!.public_key).toString("hex"), second.codeKey!.publicKey);
-    const wrap = await ctx.pool.query(
-      "SELECT code_key_id FROM exomem_tenant_lock_wraps WHERE wrap_id = $1",
-      [secondEnrolment.wrapId]
+    assert.equal(Buffer.from(keys.rows[1]!.public_key).toString("hex"), staged.codeKey!.publicKey);
+    const applied = await ctx.pool.query(
+      `SELECT code_key_id, pending_code_key_kind, pending_code_key_version, pending_code_key_public_key
+       FROM exomem_tenant_lock_wraps WHERE wrap_id = $1`,
+      [enrolment.wrapId]
     );
-    assert.equal(wrap.rows[0]!.code_key_id, keys.rows[1]!.id);
-    assert.equal(Buffer.from(keys.rows[0]!.public_key).toString("hex"), firstKey.publicKey);
+    assert.equal(applied.rows[0]!.code_key_id, keys.rows[1]!.id);
+    assert.equal(applied.rows[0]!.pending_code_key_kind, null);
+    assert.equal(applied.rows[0]!.pending_code_key_version, null);
+    assert.equal(applied.rows[0]!.pending_code_key_public_key, null);
   });
 
   it("enforces the last-unlock-method and recovery-wrap removal rules but allows an inert passkey wrap", async () => {

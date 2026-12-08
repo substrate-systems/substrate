@@ -10,9 +10,12 @@ export const lockCopy = {
     "Only your unlock methods and recovery code will be able to open this vault. Evermatter keeps no copy of the keys.",
   start: "Set up the lock",
   continueSetup: "Continue setup",
+  interruptedSetup:
+    "The earlier unfinished setup will be replaced, and its recovery code will no longer work.",
+  startFreshSetup: "Start fresh setup",
   onTitle: "Tenant lock is on",
   lockedBody: "The vault is locked. Unlock it with a passkey, password or code.",
-  unlockedBody: "The vault is unlocked in this browser.",
+  unlockedBody: "The vault key is unwrapped in this browser only; the cell is not serving from it.",
   unlock: "Unlock…",
   manage: "Manage…",
   cancel: "Cancel",
@@ -86,7 +89,10 @@ export const lockCopy = {
   emailSendFailed: "The email code could not be sent. Try again.",
   resend: "Send a new code",
   totpLabel: "Authenticator app code",
-  totpHint: "6 digits from your authenticator app",
+  totpHint:
+    "A fresh 6-digit code from your authenticator app. Each step needs its own code; if one was just accepted, wait for the next code.",
+  totpLockedBody:
+    "The authenticator app is locked. Remove it or re-enrol it under Sign-in before using the tenant lock.",
 
   enabledTitle: "Tenant lock is on",
   enabledBody:
@@ -107,7 +113,7 @@ export const lockCopy = {
     until
       ? `Password unlock is paused until ${until}. Use a passkey or a code.`
       : "Password unlock is paused for now. Use a passkey or a code.",
-  unlockedTitle: "Vault unlocked",
+  unlockedTitle: "Vault open in this browser",
   codeUnlockLabel: "Recovery or contact code",
 
   manageTitle: "Manage the tenant lock",
@@ -137,6 +143,8 @@ export const lockCopy = {
   notReady:
     "The lock is not ready to turn on yet. Finish the recovery code and an unlock method first.",
   proofRefused: "The platform refused the proof. Start this step again.",
+  authenticatorLocked:
+    "The authenticator app is locked. Remove it or re-enrol it under Sign-in before using the tenant lock.",
   sessionInvalid: "Your sign-in expired. Sign in again.",
 };
 
@@ -150,6 +158,8 @@ export function refusalCopy(code: string | null): string | null {
       return lockCopy.notReady;
     case "CEREMONY_PROOF_REFUSED":
       return lockCopy.proofRefused;
+    case "AUTHENTICATOR_LOCKED":
+      return lockCopy.authenticatorLocked;
     case "EXOMEM_SESSION_INVALID":
       return lockCopy.sessionInvalid;
     default:

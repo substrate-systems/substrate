@@ -36,6 +36,7 @@ export type LockStatus = {
   rootKeyVersion: number | null;
   savedCodeConfirmed: boolean;
   totpRequired: boolean;
+  totpLocked: boolean;
   nextCodeKeyVersion: number;
   activeCodeKeys: CodeKeyInput[];
   passwordPausedUntil: string | null;
@@ -73,6 +74,7 @@ export async function registerLockCeremonyKey(input: {
   rootKeyVersion: number;
   warningAcknowledged: true;
   proof: CeremonyProof;
+  totpCode?: string | null;
 }): Promise<void> {
   await postPrivateJson(`${ROOT}/ceremony-key`, input);
 }
@@ -97,6 +99,7 @@ export async function enrolLockWrap(input: {
   savedCodeConfirmed: boolean;
   response: AuthenticationResponseJSON | null;
   proof: CeremonyProof;
+  totpCode?: string | null;
 }): Promise<{ wrapId: string }> {
   const body = await postPrivateJson(`${ROOT}/wraps`, {
     cellId: input.cellId,
@@ -104,6 +107,7 @@ export async function enrolLockWrap(input: {
     savedCodeConfirmed: input.savedCodeConfirmed,
     response: input.response,
     proof: input.proof,
+    totpCode: input.totpCode ?? null,
   });
   return { wrapId: body.wrapId as string };
 }
@@ -112,6 +116,7 @@ export async function removeLockWrap(input: {
   cellId: string;
   wrapId: string;
   proof: CeremonyProof;
+  totpCode?: string | null;
 }): Promise<void> {
   await postPrivateJson(`${ROOT}/wraps/remove`, input);
 }

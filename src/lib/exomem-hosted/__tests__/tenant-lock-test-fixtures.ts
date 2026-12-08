@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
-import { generateKeyPairSync, randomBytes, sign, type KeyObject } from "node:crypto";
+import { generateKeyPairSync, randomBytes, randomUUID, sign, type KeyObject } from "node:crypto";
 import { Pool, type PoolClient } from "pg";
+import { Secret, TOTP } from "otpauth";
 import { applyMigrations } from "../../../../scripts/migrate";
 import {
   ceremonyArgumentHash,
@@ -13,6 +14,7 @@ import { __setExomemSqlForTests, __setExomemTransactionForTests, type ExomemSql 
 import { digestSecret, generateExternalToken } from "../security";
 import type { FactorActor } from "../sign-in-factor-state";
 import { issueTenantLockChallenge } from "../tenant-lock";
+import { mintTotpSecret, sealTotpSecret } from "../totp";
 import { ensureExomemPostgresTestExtensions } from "./postgres-test-extensions";
 import type { SoftwarePasskey } from "./software-passkey";
 
@@ -81,9 +83,20 @@ export type LockTestContext = {
   ) => Promise<{ id: string; kind: "recovery" | "contact"; version: number; publicKey: string }>;
   insertCeremonyKey: (cell?: string) => Promise<void>;
   insertPasskey: (passkey: SoftwarePasskey) => Promise<void>;
+  insertTotp: (locked?: boolean) => Promise<Buffer>;
   insertEmailCheck: () => Promise<void>;
   enableDirectly: (cell?: string) => Promise<void>;
 };
+
+export function totpTestCode(secret: Buffer, when = new Date()): string {
+  return TOTP.generate({
+    secret: new Secret({ buffer: Uint8Array.from(secret).buffer }),
+    algorithm: "SHA1",
+    digits: 6,
+    period: 30,
+    timestamp: when.getTime(),
+  });
+}
 
 export function lockCiphertext(): Buffer {
   return Buffer.concat([Buffer.from([1]), randomBytes(60)]);
@@ -242,6 +255,20 @@ export async function createLockTestContext(
          VALUES ($1, $2, $3, -7, 0, ARRAY['internal'], '00000000-0000-0000-0000-000000000000', false, false, true, 'yes', 'lock test key')`,
         [LOCK_TEST_IDS.tenant, passkey.credentialId, passkey.cosePublicKey()]
       );
+    },
+    insertTotp: async (locked = false) => {
+      const secret = mintTotpSecret();
+      const authenticatorId = randomUUID();
+      const envelope = sealTotpSecret(secret, {
+        tenantId: LOCK_TEST_IDS.tenant,
+        authenticatorId,
+      });
+      await pool.query(
+        `INSERT INTO exomem_totp_authenticators (id, tenant_id, secret_envelope, confirmed_at, locked_at)
+         VALUES ($1, $2, $3, now(), ${locked ? "now()" : "NULL"})`,
+        [authenticatorId, LOCK_TEST_IDS.tenant, JSON.stringify(envelope)]
+      );
+      return secret;
     },
     insertEmailCheck: async () => {
       await pool.query(

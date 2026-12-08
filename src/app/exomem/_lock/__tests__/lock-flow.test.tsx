@@ -461,7 +461,12 @@ it("enrols a password unlock end to end, unlocks with it, and refuses removal of
   await page.type("Unlock password", PASSWORD);
   await page.submit("Unlock");
   await page.until(
-    () => page.text().includes("The vault is unlocked in this browser."),
+    () =>
+      page
+        .text()
+        .includes(
+          "The vault key is unwrapped in this browser only; the cell is not serving from it."
+        ),
     "the unlocked state"
   );
 
