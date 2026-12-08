@@ -196,7 +196,7 @@ describe("re-keying event stream replies", () => {
   });
 
   it("relays an incomplete tail untouched at EOF", async () => {
-    const tail = "data: {\"jsonrpc\":\"2.0\"";
+    const tail = 'data: {"jsonrpc":"2.0"';
     const source = new ReadableStream<Uint8Array>({
       start(controller) {
         controller.enqueue(bytes(tail));

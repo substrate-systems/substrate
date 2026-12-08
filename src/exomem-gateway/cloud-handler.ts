@@ -95,7 +95,12 @@ import {
   exomemPublicBaseUrlFromEnv,
   personFacingAppOrigin,
 } from "../lib/exomem-hosted/public-origin";
-import { currentNoticeHeader, encodeAccountNoticeHeader, NOTICE_HEADER, noticeHeaderIsIncident } from "../lib/exomem-hosted/service-notice-header";
+import {
+  currentNoticeHeader,
+  encodeAccountNoticeHeader,
+  NOTICE_HEADER,
+  noticeHeaderIsIncident,
+} from "../lib/exomem-hosted/service-notice-header";
 import { EXOMEM_RATE_LIMITS, takeExomemRateLimit } from "../lib/exomem-hosted/rate-limit";
 import { controlPlaneKeyFromEnv, digestSecret } from "../lib/exomem-hosted/security";
 import { tenantLockEnabled } from "../lib/exomem-hosted/tenant-lock-switch";
@@ -375,9 +380,7 @@ function errorResponse(status: number, code: string): Response {
 function isServiceCredentialAccess(
   access: ActiveCloudOAuthAccessToken | null
 ): access is ActiveCloudServiceCredential {
-  return (
-    access !== null && (access as ActiveCloudServiceCredential).serviceCredential === true
-  );
+  return access !== null && (access as ActiveCloudServiceCredential).serviceCredential === true;
 }
 
 /** D5: a request the hold could not serve tells the client when to try again. */
@@ -713,7 +716,9 @@ async function proxyToCell(
       : null;
   let serviceNotice: string | null = null;
   try {
-    const operatorHeader = await (dependencies.serviceNoticeHeader ?? currentNoticeHeader)(access.cellId);
+    const operatorHeader = await (dependencies.serviceNoticeHeader ?? currentNoticeHeader)(
+      access.cellId
+    );
     serviceNotice =
       operatorHeader !== null && noticeHeaderIsIncident(operatorHeader)
         ? operatorHeader
@@ -1071,7 +1076,9 @@ export async function handleCloudDownloadRequest(
   const requestUrl = new URL(request.url);
   const tickets = requestUrl.searchParams.getAll("ticket");
   if (tickets.length > 0) {
-    return forBrowser(await serveTicketDownload(request, requestUrl, tickets, config, dependencies));
+    return forBrowser(
+      await serveTicketDownload(request, requestUrl, tickets, config, dependencies)
+    );
   }
 
   // 2. Token lookup, in the MCP route's order — the shared
@@ -1122,13 +1129,15 @@ async function findImportServingTarget(access: ActiveCloudOAuthLogin, importId: 
       AND request.observed_state = 'key_ready'
       AND request.recipient_lookup_until > statement_timestamp()
   `;
-  return rows[0] as {
-    binding_id: string;
-    pod_uid: string;
-    pod_ip: string;
-    registration_id: string;
-    reply_key: Buffer;
-  } | undefined;
+  return rows[0] as
+    | {
+        binding_id: string;
+        pod_uid: string;
+        pod_ip: string;
+        registration_id: string;
+        reply_key: Buffer;
+      }
+    | undefined;
 }
 
 export async function handleCloudImportRecipientRequest(
@@ -1149,13 +1158,18 @@ export async function handleCloudImportRecipientRequest(
     AbortSignal.timeout(IMPORT_RECIPIENT_TIMEOUT_MS),
   ]);
   const budget = createExomemWaitBudget({
-    lockTimeoutMs: 200, statementTimeoutMs: 300, signal, deadline,
+    lockTimeoutMs: 200,
+    statementTimeoutMs: 300,
+    signal,
+    deadline,
   });
   let release: (() => void) | null = null;
   try {
-    const admitted = await budget.run(() => authenticateCloudBearer(request, dependencies, config, {
-      serviceCredentials: false,
-    }));
+    const admitted = await budget.run(() =>
+      authenticateCloudBearer(request, dependencies, config, {
+        serviceCredentials: false,
+      })
+    );
     if ("response" in admitted) return admitted.response;
     const { access } = admitted;
     const ids = new URL(request.url).searchParams.getAll("import_id");
@@ -1180,37 +1194,50 @@ export async function handleCloudImportRecipientRequest(
     const cell = dependencies.cellOrigin?.(access.cellId) ?? `http://${host}:${CELL_PORT}`;
     const url = new URL(CLOUD_IMPORT_RECIPIENT_PATH, cell);
     url.searchParams.set("import_id", parsed.data);
-    const proof = await budget.run(() => signCloudOriginProof(access, key, {
-      purpose: "import-recipient",
-      importId: parsed.data,
-      servingPodUid: target.pod_uid,
-      storageBindingId: target.binding_id,
-      registrationId: target.registration_id,
-    }));
+    const proof = await budget.run(() =>
+      signCloudOriginProof(access, key, {
+        purpose: "import-recipient",
+        importId: parsed.data,
+        servingPodUid: target.pod_uid,
+        storageBindingId: target.binding_id,
+        registrationId: target.registration_id,
+      })
+    );
     const proofHeaders = new Headers();
     setRenamed(proofHeaders, CLOUD_ORIGIN_HEADER, proof);
-    const response = await budget.run(() => fetchCell(url, {
-      method: "GET",
-      headers: proofHeaders,
-      redirect: "manual",
-      signal,
-      dispatcher: (dependencies.upstream ?? gatewayCloudUpstream()).dispatcher,
-    } as RequestInit));
+    const response = await budget.run(() =>
+      fetchCell(url, {
+        method: "GET",
+        headers: proofHeaders,
+        redirect: "manual",
+        signal,
+        dispatcher: (dependencies.upstream ?? gatewayCloudUpstream()).dispatcher,
+      } as RequestInit)
+    );
     if (!response.ok && response.status !== 404) return errorResponse(502, "CELL_ANSWER_INVALID");
-    const body = await budget.run(() => readBoundedJsonRequest(response, IMPORT_RECIPIENT_MAX_BYTES));
+    const body = await budget.run(() =>
+      readBoundedJsonRequest(response, IMPORT_RECIPIENT_MAX_BYTES)
+    );
     if (response.status === 404) {
-      return body && typeof body === "object" && "code" in body && body.code === "IMPORT_KEY_NOT_READY"
+      return body &&
+        typeof body === "object" &&
+        "code" in body &&
+        body.code === "IMPORT_KEY_NOT_READY"
         ? errorResponse(404, "IMPORT_KEY_NOT_READY")
         : errorResponse(502, "CELL_ANSWER_INVALID");
     }
-    const reply = await budget.run(() => verifyImportRecipientReply(body, target.reply_key, proof, {
-      cellId: access.cellId,
-      importId: parsed.data,
-      podUid: target.pod_uid,
-      storageBindingId: target.binding_id,
-      registrationId: target.registration_id,
-    }));
-    return reply ? Response.json(reply, { headers: CACHE_HEADERS }) : errorResponse(502, "CELL_ANSWER_INVALID");
+    const reply = await budget.run(() =>
+      verifyImportRecipientReply(body, target.reply_key, proof, {
+        cellId: access.cellId,
+        importId: parsed.data,
+        podUid: target.pod_uid,
+        storageBindingId: target.binding_id,
+        registrationId: target.registration_id,
+      })
+    );
+    return reply
+      ? Response.json(reply, { headers: CACHE_HEADERS })
+      : errorResponse(502, "CELL_ANSWER_INVALID");
   } catch {
     if (signal.aborted || budget.timedOut) return errorResponse(503, "CELL_NOT_READY");
     return errorResponse(502, "CELL_ANSWER_INVALID");
@@ -1545,9 +1572,7 @@ async function relayDiscoveryFromCell(
 }
 
 /** The cell's discovery document under the D6 cap, or null when it is larger. */
-async function readCellDiscoveryBody(
-  upstream: Response
-): Promise<Uint8Array<ArrayBuffer> | null> {
+async function readCellDiscoveryBody(upstream: Response): Promise<Uint8Array<ArrayBuffer> | null> {
   if (!upstream.body) return new Uint8Array(0);
   const reader = upstream.body.getReader();
   const chunks: Uint8Array[] = [];

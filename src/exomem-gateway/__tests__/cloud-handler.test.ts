@@ -142,7 +142,10 @@ describe("Cloud import recipient at the gateway", () => {
     });
     assert.equal(response.status, 200);
     assert.deepEqual(await response.json(), {
-      import_id: importId, recipient, storage_binding_id: bindingId, registration_id: registrationId,
+      import_id: importId,
+      recipient,
+      storage_binding_id: bindingId,
+      registration_id: registrationId,
     });
     assert.match(response.headers.get("cache-control")!, /no-store/);
   });
@@ -2353,7 +2356,9 @@ describe("Exomem Cloud gateway service notice header", () => {
       assert.equal(response.status, 200);
       const header = cell.requests[0]?.headers["x-exomem-service-notice"];
       assert.ok(typeof header === "string");
-      const notice = JSON.parse(Buffer.from(header, "base64url").toString("utf8")) as { kind?: string };
+      const notice = JSON.parse(Buffer.from(header, "base64url").toString("utf8")) as {
+        kind?: string;
+      };
       assert.equal(notice.kind, "account");
     } finally {
       await cell.close();

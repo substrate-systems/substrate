@@ -76,10 +76,7 @@ export function isEventStreamContentType(contentType: string | null): boolean {
  * One JSON answer with its read-only refusals replaced by the re-key reply, or null when it holds
  * none. The rewritten value is re-serialised, so its bytes are not the cell's own.
  */
-export function rekeyReplyBody(
-  bytes: Uint8Array,
-  retryAt: string
-): Uint8Array<ArrayBuffer> | null {
+export function rekeyReplyBody(bytes: Uint8Array, retryAt: string): Uint8Array<ArrayBuffer> | null {
   let text: string;
   try {
     text = textDecoder.decode(bytes);
