@@ -306,9 +306,7 @@ async function readNewestCloudCell(
            entitlement.source_state
     FROM exomem_cloud_cells AS cell
     LEFT JOIN exomem_entitlements AS entitlement ON entitlement.tenant_id = cell.tenant_id
-    WHERE cell.tenant_id = ${tenantId}::uuid
-    ORDER BY cell.created_at DESC
-    LIMIT 1
+    WHERE cell.cell_id = exomem_cloud_active_cell_id(${tenantId}::uuid)
   `;
   return rows[0] as (CloudCellStatusRow & CloudCellUsageRow) | undefined;
 }

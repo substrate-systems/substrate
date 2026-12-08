@@ -198,6 +198,10 @@ export async function signFirstTenantLockedStatement(
   const args = normalizeLockArguments("firstTenantLockedStatement", { recipient: input.recipient, codeKeys: input.codeKeys }) as CeremonyArguments["firstTenantLockedStatement"];
   const codeKeys = args.codeKeys;
   const outcome = await withExomemTransaction(async (tx) => {
+    // Same lock order as sign-in reset finish and code-key changes: tenant first, then the
+    // tenant-lock row. Taking the tenant row here makes lockOn's FOR UPDATE wait until the
+    // statement generation is committed, so neither writer can miss the other's state.
+    await tx`SELECT id FROM exomem_tenants WHERE id = ${actor.tenantId}::uuid FOR UPDATE`;
     await consumeLockChallenge(tx, actor, { cellId: input.cellId, operation: "firstTenantLockedStatement", arguments: args, proof: input.proof });
     const stored = await tx`
       /* exomem:tenant-lock-statement-key */

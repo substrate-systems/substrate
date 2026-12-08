@@ -170,6 +170,7 @@ export const keysSideRecords: KeysSideRecords = {
     `;
     return rows.length === 1;
   },
+  // Cell ids are globally unique; callers derive the cell through a tenant-scoped lookup first.
   ceremonyPublicKey: async (tx, cell) => {
     if (!keysSideRecords.wired) throw exomemErrors.ceremonyProofRefused();
     const { rows } = await tx`

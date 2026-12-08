@@ -284,6 +284,27 @@ describe("tenant lock control-plane core against real PostgreSQL", { skip: !DATA
     assert.equal(await keysSideRecords.lockOn(taggedSql(pool), TENANT), true);
   });
 
+  it("waits for a reset finish's tenant lock before consuming or signing the first statement", async () => {
+    const codeKeys = await addCodeKeys();
+    await register();
+    const args = { recipient: RECIPIENT, codeKeys };
+    const issued = await issue("firstTenantLockedStatement", args);
+    const proof = proofFor(ceremonyKeys.privateKey, { op: "firstTenantLockedStatement", args, challenge: issued.challenge });
+    const resetLike = await pool.connect();
+    try {
+      await resetLike.query("BEGIN");
+      await resetLike.query("SELECT id FROM exomem_tenants WHERE id = $1 FOR UPDATE", [TENANT]);
+      const signing = signFirstTenantLockedStatement(actor, { cellId: CELL, recipient: RECIPIENT, codeKeys, proof });
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      assert.equal(Number((await pool.query("SELECT mode_statement_generation FROM exomem_tenant_lock_keys WHERE cell_id = $1", [CELL])).rows[0]!.mode_statement_generation), 0);
+      assert.equal((await pool.query("SELECT consumed_at FROM exomem_tenant_lock_challenges WHERE operation = 'firstTenantLockedStatement'")).rows[0]!.consumed_at, null);
+      await resetLike.query("COMMIT");
+      assert.equal((await signing).generation, 1);
+    } finally {
+      resetLike.release();
+    }
+  });
+
   it("refuses the statement when the named code keys are not exactly the registered active keys", async () => {
     const codeKeys = await addCodeKeys();
     await register();

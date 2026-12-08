@@ -72,7 +72,7 @@ export async function resolveCloudImportPrincipal(request: Request): Promise<Clo
   if (owner.via === "bearer") return owner;
   const { rows } = await executeExomemSql`
     SELECT cell_id, desired_state FROM exomem_cloud_cells
-    WHERE tenant_id = ${owner.tenantId}::uuid AND desired_state <> 'deleted'
+    WHERE cell_id = exomem_cloud_active_cell_id(${owner.tenantId}::uuid)
   `;
   if (!rows[0]) throw notFound();
   return {

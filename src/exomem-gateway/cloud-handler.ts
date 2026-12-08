@@ -11,6 +11,7 @@ import { isIP } from "node:net";
 import { fetch as undiciFetch } from "undici";
 import {
   CloudArtifactBodyError,
+  CLOUD_ARTIFACT_TOOLS,
   cloudArtifactGrant,
   cloudArtifactTransportEnabled,
   readCloudArtifactBody,
@@ -725,19 +726,26 @@ async function proxyToCell(
     }
   }
   if (tenantLockEnabled() && access.rekeyNewCellId) {
-    let tool = request.headers.get("mcp-name");
-    if (!tool && read?.inspected) {
+    // CLOUD_ARTIFACT_TOOLS is the one write-call list. Only the JSON-RPC body is authoritative:
+    // an over-cap, malformed or batched body is unclassified and fails closed as a write.
+    let classifiedWrite = true;
+    if (read?.inspected) {
       try {
         const call = JSON.parse(new TextDecoder().decode(read.inspected)) as {
           method?: unknown;
           params?: { name?: unknown };
         };
-        if (call.method === "tools/call" && typeof call.params?.name === "string") tool = call.params.name;
+        classifiedWrite =
+          !call ||
+          Array.isArray(call) ||
+          (call.method === "tools/call" &&
+            (typeof call.params?.name !== "string" ||
+              (CLOUD_ARTIFACT_TOOLS as readonly string[]).includes(call.params.name)));
       } catch {
-        // An opaque body is not a save call the gateway can identify; the read-only cell refuses it.
+        classifiedWrite = true;
       }
     }
-    if (tool === "save_source" || tool === "save_evidence") {
+    if (classifiedWrite) {
       const retryAt = access.rekeyRetryAt?.toISOString() ?? new Date(0).toISOString();
       return Response.json(
         { error: "CELL_REKEYING", message: `a re-key is running, retry at ${retryAt}`, retryAt },

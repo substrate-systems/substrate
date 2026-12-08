@@ -544,7 +544,7 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
     const cellctl = await tablePrivileges("exomem_cellctl", tables);
     const gateway = await tablePrivileges("exomem_gateway", tables);
     for (const table of tables) {
-      assert.deepEqual(app[table], { select: true, insert: true, update: true, delete: false });
+      assert.deepEqual(app[table], { select: true, insert: true, update: false, delete: false });
       assert.deepEqual(cellctl[table], { select: false, insert: false, update: false, delete: false });
       assert.deepEqual(gateway[table], { select: false, insert: false, update: false, delete: false });
     }
@@ -559,6 +559,21 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
     assert.equal(rows[0]!.gateway, true);
     assert.equal(rows[0]!.cellctl, false);
     assert.doesNotMatch(String(rows[0]!.acl), /(^|[,{])=X\//);
+
+    const tenant = await newTenant();
+    const owner = (await ownerPool!.query("SELECT owner_user_id FROM exomem_tenants WHERE id = $1", [tenant])).rows[0]!.owner_user_id;
+    const session = randomUUID();
+    const cell = randomCloudCellId();
+    await ownerPool!.query("INSERT INTO exomem_sessions (id, user_id, tenant_id, session_digest, csrf_digest, expires_at) VALUES ($1, $2, $3, $4, $5, now() + interval '1 hour')", [session, owner, tenant, randomBytes(32), randomBytes(32)]);
+    await ownerPool!.query("INSERT INTO exomem_cloud_cells (cell_id, tenant_id, desired_state) VALUES ($1, $2, 'running')", [cell, tenant]);
+    await ownerPool!.query("INSERT INTO exomem_tenant_lock_keys (cell_id, tenant_id, ceremony_public_key, ceremony_key_registered_at) VALUES ($1, $2, $3, now())", [cell, tenant, randomBytes(32)]);
+    await ownerPool!.query("INSERT INTO exomem_tenant_lock_challenges (challenge_digest, tenant_id, session_id, cell_id, operation, argument_hash, expires_at) VALUES ($1, $2, $3, $4, 'registerCeremonyKey', $5, now() + interval '5 minutes')", [randomBytes(32), tenant, session, cell, randomBytes(32)]);
+    await assert.rejects(appPool!.query("UPDATE exomem_tenant_lock_keys SET ceremony_public_key = $1 WHERE cell_id = $2", [randomBytes(32), cell]), { code: "42501" });
+    await assert.rejects(appPool!.query("UPDATE exomem_tenant_lock_keys SET tenant_id = tenant_id WHERE cell_id = $1", [cell]), { code: "42501" });
+    await assert.rejects(appPool!.query("UPDATE exomem_tenant_lock_challenges SET argument_hash = $1 WHERE tenant_id = $2", [randomBytes(32), tenant]), { code: "42501" });
+    await assert.rejects(appPool!.query("UPDATE exomem_tenant_lock_challenges SET session_id = session_id WHERE tenant_id = $1", [tenant]), { code: "42501" });
+    assert.equal((await appPool!.query("UPDATE exomem_tenant_lock_keys SET mode_statement_generation = 1, first_tenant_locked_statement_at = now(), updated_at = now() WHERE cell_id = $1", [cell])).rowCount, 1);
+    assert.equal((await appPool!.query("UPDATE exomem_tenant_lock_challenges SET consumed_at = now() WHERE tenant_id = $1", [tenant])).rowCount, 1);
   });
 
   it("lets only the executor take a cell through the enrolment updates that the 0103 guard allows", async () => {
