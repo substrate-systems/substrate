@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { handleCloudMediaDownloadRequest } from "../cloud-media-download";
+import {
+  SIGN_IN_RETURN_API_COOKIE,
+  SIGN_IN_RETURN_PAGE_COOKIE,
+} from "../sign-in-return-cookie";
 
 // The download route's host and sign-in behaviour, before any session or database
 // work: a stored link must land where the session cookie lives, which is where sign-in
@@ -33,6 +37,22 @@ function on(
   );
 }
 
+/** The two sign-in return cookies of a detour response, keyed by their names. */
+function returnCookies(response: Response): Map<string, string> {
+  const found = new Map<string, string>();
+  for (const header of response.headers.getSetCookie()) {
+    const name = header.slice(0, header.indexOf("="));
+    found.set(name, header);
+  }
+  return found;
+}
+
+/** The return a cookie carries: its value decoded back to the download path. */
+function cookieReturn(header: string): string {
+  const value = header.slice(header.indexOf("=") + 1, header.indexOf(";"));
+  return decodeURIComponent(value);
+}
+
 describe("media download where sign-in serves", () => {
   it("answers 307 to the sign-in host on any other host, with the path and query intact", async () => {
     // A vault path can carry +, %, & and #: the encoded query passes through byte for byte.
@@ -61,20 +81,33 @@ describe("media download where sign-in serves", () => {
     assert.equal(response.headers.get("location"), `${APP}${ROUTE}?path=a`);
   });
 
-  it("moves a product-site link to the sign-in host and signs a signed-out click in there", async () => {
+  it("redirects a signed-out click to a bare sign-in and keeps the return in the cookies", async () => {
     // A link naming the product site hops once to where sign-in and the cookie live.
     const moved = await on(SITE, "path=a", {}, SITE_ENV);
     assert.equal(moved.status, 307);
     assert.equal(moved.headers.get("location"), `${APP}${ROUTE}?path=a`);
 
-    // Signed out, a navigation lands on sign-in on the same host, and the sign-in
-    // address carries the download path it returns to after signing in.
+    // Signed out, a navigation lands on sign-in on the same host. The address is bare:
+    // the vault path never enters it, because the page document — challenge script and
+    // all — would carry whatever the address carries. The return lives in the cookies.
     const signedOut = await on(APP, "path=a", NAVIGATION, SITE_ENV);
     assert.equal(signedOut.status, 302);
     const signIn = new URL(signedOut.headers.get("location")!);
     assert.equal(`${signIn.origin}${signIn.pathname}`, `${APP}/exomem/sign-in`);
-    assert.equal(signIn.searchParams.get("return"), `${ROUTE}?path=a`);
-    assert.equal([...signIn.searchParams.keys()].join(","), "return");
+    assert.equal(signIn.search, "");
+    assert.equal(signIn.toString().includes("path"), false);
+
+    const cookies = returnCookies(signedOut);
+    for (const name of [SIGN_IN_RETURN_PAGE_COOKIE, SIGN_IN_RETURN_API_COOKIE]) {
+      const header = cookies.get(name);
+      assert.ok(header, `${name} is set`);
+      assert.equal(cookieReturn(header), `${ROUTE}?path=a`);
+      assert.match(header, /HttpOnly/);
+      assert.match(header, /SameSite=Lax/);
+      assert.match(header, /Max-Age=900/);
+    }
+    assert.match(cookies.get(SIGN_IN_RETURN_PAGE_COOKIE)!, /Path=\/exomem\/sign-in/);
+    assert.match(cookies.get(SIGN_IN_RETURN_API_COOKIE)!, /Path=\/api;/);
   });
 
   it("carries each route spelling into its own return, and never the ticket or other parameters", async () => {
@@ -82,7 +115,7 @@ describe("media download where sign-in serves", () => {
     const alias = await on(APP, "path=a&ticket=bearer&next=https%3A%2F%2Fevil.example", NAVIGATION);
     assert.equal(alias.status, 302);
     assert.equal(
-      new URL(alias.headers.get("location")!).searchParams.get("return"),
+      cookieReturn(returnCookies(alias).get(SIGN_IN_RETURN_API_COOKIE)!),
       `${ROUTE}?path=a`
     );
 
@@ -94,15 +127,16 @@ describe("media download where sign-in serves", () => {
     );
     assert.equal(response.status, 302);
     assert.equal(
-      new URL(response.headers.get("location")!).searchParams.get("return"),
+      cookieReturn(returnCookies(response).get(SIGN_IN_RETURN_API_COOKIE)!),
       "/api/evermatter/cloud/download?path=b"
     );
   });
 
-  it("sends a signed-out navigation to plain sign-in when the download has no usable path", async () => {
+  it("sends a signed-out navigation to plain sign-in, with no cookie, when the download has no usable path", async () => {
     const response = await on(APP, "path=a&path=b", NAVIGATION);
     assert.equal(response.status, 302);
     assert.equal(response.headers.get("location"), `${APP}/exomem/sign-in`);
+    assert.equal(response.headers.getSetCookie().length, 0);
   });
 
   it("keeps the JSON 401 for a signed-out request that is not a navigation", async () => {
