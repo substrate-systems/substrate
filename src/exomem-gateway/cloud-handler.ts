@@ -32,6 +32,7 @@ import {
   type CloudUploadRoute,
 } from "./cloud-origin";
 import {
+  CELL_REKEYING_CODE,
   isEventStreamContentType,
   readBoundedCellAnswer,
   rekeyingError,
@@ -881,7 +882,7 @@ function uploadUnavailable(): Response {
 function uploadRekeying(retryAt: string): Response {
   const refusal = rekeyingError(retryAt);
   return Response.json(
-    { error: refusal.code, message: refusal.message, retry_at: refusal.retry_at },
+    { error: CELL_REKEYING_CODE, message: refusal.message, retry_at: refusal.retry_at },
     { status: 503, headers: CACHE_HEADERS }
   );
 }
