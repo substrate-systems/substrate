@@ -22,6 +22,8 @@ const CEREMONY_PURPOSES = {
   second_step: { byte: 2, lifetimeSeconds: 5 * 60 },
   registration: { byte: 3, lifetimeSeconds: 5 * 60 },
   factor_check: { byte: 4, lifetimeSeconds: 5 * 60 },
+  reset_cancel: { byte: 5, lifetimeSeconds: 5 * 60 },
+  lock_unlock: { byte: 6, lifetimeSeconds: 5 * 60 },
 } as const;
 
 export type CeremonyPurpose = keyof typeof CEREMONY_PURPOSES;
@@ -37,8 +39,16 @@ function bindingBytes(purpose: CeremonyPurpose, binding: string | null): Buffer 
   return Buffer.from(binding, "utf8");
 }
 
-function tagFor(header: Buffer, purpose: CeremonyPurpose, binding: string | null, key: Buffer): Buffer {
-  return createHmac("sha256", challengeKey(key)).update(header).update(bindingBytes(purpose, binding)).digest();
+function tagFor(
+  header: Buffer,
+  purpose: CeremonyPurpose,
+  binding: string | null,
+  key: Buffer
+): Buffer {
+  return createHmac("sha256", challengeKey(key))
+    .update(header)
+    .update(bindingBytes(purpose, binding))
+    .digest();
 }
 
 export function mintCeremonyChallenge(
@@ -47,7 +57,8 @@ export function mintCeremonyChallenge(
   options: { now?: Date; key?: Buffer; nonce?: Buffer } = {}
 ): { challenge: string; expiresAt: Date } {
   const now = options.now ?? new Date();
-  const expirySeconds = Math.floor(now.getTime() / 1000) + CEREMONY_PURPOSES[purpose].lifetimeSeconds;
+  const expirySeconds =
+    Math.floor(now.getTime() / 1000) + CEREMONY_PURPOSES[purpose].lifetimeSeconds;
   const header = Buffer.alloc(HEADER_BYTES);
   header.writeUInt8(FORMAT_VERSION, 0);
   header.writeUInt8(CEREMONY_PURPOSES[purpose].byte, 1);
@@ -77,7 +88,10 @@ export function checkCeremonyChallenge(
     throw exomemErrors.factorRefused();
   }
   const header = bytes.subarray(0, HEADER_BYTES);
-  if (header.readUInt8(0) !== FORMAT_VERSION || header.readUInt8(1) !== CEREMONY_PURPOSES[purpose].byte) {
+  if (
+    header.readUInt8(0) !== FORMAT_VERSION ||
+    header.readUInt8(1) !== CEREMONY_PURPOSES[purpose].byte
+  ) {
     throw exomemErrors.factorRefused();
   }
   const expected = tagFor(header, purpose, binding, options.key ?? controlPlaneKeyFromEnv());
@@ -92,7 +106,11 @@ export function checkCeremonyChallenge(
  * Records a challenge or proof digest as used, in the verifying transaction. A second use
  * conflicts on the primary key and refuses, so each works once even under concurrency.
  */
-export async function consumeChallengeDigest(tx: ExomemSql, digest: Buffer, expiresAt: Date): Promise<void> {
+export async function consumeChallengeDigest(
+  tx: ExomemSql,
+  digest: Buffer,
+  expiresAt: Date
+): Promise<void> {
   const inserted = await tx`
     /* exomem:sign-in-consume-challenge */
     INSERT INTO exomem_sign_in_used_challenges (challenge_digest, expires_at)

@@ -3,18 +3,12 @@
 import { productHref } from "@/lib/exomem/product-href";
 import { useEffect, useId, useState } from "react";
 import { CodeSlots } from "@/components/exomem/CodeSlots";
-import {
-  EXOMEM_SIGN_IN_EVENT_KEY,
-  FORMER_COOKIE_PATHS,
-  LEGACY_SIGN_IN_EVENT_KEY,
-  moveFormerCookies,
-} from "@/lib/exomem-hosted/hosted-browser";
+import { FORMER_COOKIE_PATHS, moveFormerCookies } from "@/lib/exomem-hosted/hosted-browser";
 import { OWNER_SIGN_IN_TTL_MS, SIGN_IN_CODE_MAX_ATTEMPTS } from "@/lib/exomem/access-limits";
-import { isFollowableSignInDestination } from "@/lib/exomem/oauth-redirect";
 import { currentExomemTheme, currentExomemThemeChoice } from "@/lib/exomem/theme";
+import { followSignIn } from "../_factors/follow";
 import {
   clearCodeStep,
-  clearRefusedSends,
   recordRefusedSend,
   saveCodeTries,
   storedCodeTries,
@@ -145,19 +139,7 @@ export function SignInCode({
       onSecondStep();
       return;
     }
-    if (destination && isFollowableSignInDestination(destination)) {
-      try {
-        // Wakes this browser's other Evermatter tabs, which then read the new session.
-        window.localStorage.setItem(EXOMEM_SIGN_IN_EVENT_KEY, String(Date.now()));
-        window.localStorage.removeItem(LEGACY_SIGN_IN_EVENT_KEY);
-      } catch {
-        /* A blocked storage only means the other tabs notice later. */
-      }
-      clearCodeStep();
-      clearRefusedSends();
-      window.location.replace(destination);
-      return;
-    }
+    if (followSignIn(destination ?? "")) return;
     setCode("");
     if (unavailable !== null) {
       setPhase({ kind: "refused", message: unavailable });

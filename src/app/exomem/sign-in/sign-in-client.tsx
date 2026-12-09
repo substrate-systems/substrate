@@ -38,10 +38,13 @@ export default function SignInClient({
     if (!started.current) {
       started.current = true;
       // A signed-in browser goes Home, old link or not: the link would redeem nothing either way.
+      // A download link it came from is the server's branch above the client (page.tsx).
       if (existingSessionDestination) {
         takeFragmentToken();
         window.location.replace(appPagePathHere(existingSessionDestination));
-      } else if (!takeRetiredLink()) setMode("form");
+      } else {
+        if (!takeRetiredLink()) setMode("form");
+      }
     }
     window.addEventListener("hashchange", takeRetiredLink);
     return () => window.removeEventListener("hashchange", takeRetiredLink);

@@ -7,7 +7,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { CODE_KEY_KINDS } from "./ceremony-proof";
-import type { CodeKeySignature } from "./code-keys";
+import { CANCEL_CODE_KEY_VERSIONS, type CancelCodeKeySignature, type CodeKeySignature } from "./code-keys";
 import { exomemErrors } from "./errors";
 import { accessErrorResponse, emitAccessEvent, newRequestId, readBoundedJsonRequest } from "./http";
 import { validOrigin } from "./oauth-consent";
@@ -97,6 +97,29 @@ export function codeKeySignaturesField(body: Record<string, unknown>): CodeKeySi
   if (!parsed.success) throw exomemErrors.invalidRequest();
   return parsed.data.map((entry) => ({
     codeKeyId: entry.codeKeyId.toLowerCase(),
+    signature: Buffer.from(entry.signature, "base64url"),
+  }));
+}
+
+// One signature per version of the cancel page's fixed challenge set — the page never sees a key id.
+const CANCEL_CODE_KEY_SIGNATURES = z
+  .array(
+    z.strictObject({
+      version: z.number().int().min(1).max(0xffffffff),
+      // An Ed25519 signature: 64 bytes as unpadded base64url.
+      signature: z.string().regex(/^[A-Za-z0-9_-]{86}$/),
+    })
+  )
+  .min(1)
+  .max(CANCEL_CODE_KEY_VERSIONS.length)
+  .refine((entries) => new Set(entries.map((entry) => entry.version)).size === entries.length);
+
+/** `signatures`: `[{version, signature}]`, the typed code's signature under each offered version. */
+export function cancelCodeKeySignaturesField(body: Record<string, unknown>): CancelCodeKeySignature[] {
+  const parsed = CANCEL_CODE_KEY_SIGNATURES.safeParse(body.signatures);
+  if (!parsed.success) throw exomemErrors.invalidRequest();
+  return parsed.data.map((entry) => ({
+    version: entry.version,
     signature: Buffer.from(entry.signature, "base64url"),
   }));
 }

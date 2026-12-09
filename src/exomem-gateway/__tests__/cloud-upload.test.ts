@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash, generateKeyPairSync } from "node:crypto";
-import { beforeEach, describe, it } from "node:test";
+import { afterEach, beforeEach, describe, it } from "node:test";
 import { isDeepStrictEqual } from "node:util";
 import { jwtVerify } from "jose";
 import { deriveCloudCellBearer } from "../../lib/exomem-hosted/cloud-cell-bearer";
@@ -54,6 +54,7 @@ const LOGIN: ActiveCloudOAuthLogin = {
     redirectUris: ["https://client.example.test/callback"],
   },
   firstParty: false,
+  reset: null,
 };
 
 async function handoffToken(login = LOGIN, key = privateKey): Promise<string> {
@@ -127,6 +128,9 @@ async function forwardMcp(config: ExomemCloudConfig, login = LOGIN): Promise<Hea
 
 describe("Cloud upload handoff at the gateway", () => {
   beforeEach(() => resetCloudGatewayConcurrencyForTests());
+  afterEach(() => {
+    delete process.env.EXOMEM_TENANT_LOCK;
+  });
 
   it("gives an upload cell this login's origin proof and the route capsule", async () => {
     const headers = await forwardMcp(CONFIG);
@@ -259,6 +263,63 @@ describe("Cloud upload handoff at the gateway", () => {
     }
   });
 
+  it("answers a marked non-running cell with the re-key reply before reading bytes", async () => {
+    process.env.EXOMEM_TENANT_LOCK = "true";
+    const retryAt = new Date("2027-01-02T03:04:05.000Z");
+    const marked: ActiveCloudOAuthLogin = {
+      ...LOGIN,
+      cellDesiredState: "read_only",
+      rekeyNewCellId: "bbbbbbbbbbbbbbbb",
+      rekeyRetryAt: retryAt,
+    };
+    const { request, bodyRead } = uploadRequest(await handoffToken(marked));
+
+    const response = await handleCloudUploadRequest(
+      request,
+      deps({ findLogin: async () => marked })
+    );
+
+    assert.equal(response.status, 503);
+    assert.deepEqual(await response.json(), {
+      error: "CELL_REKEYING",
+      message: "a re-key is running, retry at 2027-01-02T03:04:05.000Z",
+      retry_at: "2027-01-02T03:04:05.000Z",
+    });
+    assert.equal(bodyRead(), false);
+  });
+
+  it("keeps CELL_NOT_READY for an unmarked cell or with the tenant-lock switch off", async () => {
+    const retryAt = new Date("2027-01-02T03:04:05.000Z");
+    const marked: ActiveCloudOAuthLogin = {
+      ...LOGIN,
+      cellDesiredState: "read_only",
+      rekeyNewCellId: "bbbbbbbbbbbbbbbb",
+      rekeyRetryAt: retryAt,
+    };
+    const unmarked: ActiveCloudOAuthLogin = {
+      ...LOGIN,
+      cellDesiredState: "read_only",
+      rekeyNewCellId: null,
+      rekeyRetryAt: null,
+    };
+    const cases: Array<[string, ActiveCloudOAuthLogin, boolean]> = [
+      ["unmarked with the switch on", unmarked, true],
+      ["marked with the switch off", marked, false],
+    ];
+    for (const [name, login, locked] of cases) {
+      if (locked) process.env.EXOMEM_TENANT_LOCK = "true";
+      else delete process.env.EXOMEM_TENANT_LOCK;
+      const { request, bodyRead } = uploadRequest(await handoffToken(login));
+      const response = await handleCloudUploadRequest(
+        request,
+        deps({ findLogin: async () => login })
+      );
+      assert.equal(response.status, 503, name);
+      assert.deepEqual(await response.json(), { error: "CELL_NOT_READY" }, name);
+      assert.equal(bodyRead(), false, name);
+    }
+  });
+
   // An assistant's servers upload for all of its users from a few network addresses. A failed
   // handoff gets its 401 and takes nothing, and a resolved one takes only its identity limit.
   it("answers a failed handoff with its 401 and takes only the identity limit for a resolved one", async () => {
@@ -312,6 +373,9 @@ describe("Cloud upload handoff at the gateway", () => {
     assert.equal(headers.get("x-exomem-cloud-upload-ticket"), `exomem-upload:${NONCE}`);
     assert.equal(headers.get("content-type"), "multipart/form-data; boundary=x");
     assert.equal(body, "--x\r\n...original bytes...\r\n--x--\r\n");
+    // Old-release cells read only `x-exomem-*`, so the proof and ticket go under both spellings.
+    assert.equal(headers.get("x-evermatter-cloud-upload-ticket"), `exomem-upload:${NONCE}`);
+    assert.equal(headers.get("x-evermatter-cloud-origin"), headers.get("x-exomem-cloud-origin"));
     const proof = await jwtVerify(headers.get("x-exomem-cloud-origin")!, publicKey, {
       issuer: RESOURCE,
       audience: "exomem-cloud-origin",

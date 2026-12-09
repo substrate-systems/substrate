@@ -13,6 +13,8 @@ Non-goals: a reviewer download, a new secret, a new table, a release flag, and a
 
 `GET /api/exomem/cloud/download?path=` authenticates the session, refuses a reviewer session and a cross-site request, resolves the serving cell from the session, and answers 302 to the gateway's `/download` with `path` and `ticket`. The response is private and not cached, and sends no referrer. The route is rate limited per tenant. A stopped or not-ready cell answers 503 and mints nothing.
 
+The route answers where sign-in serves — the configured public base origin — not on the product site. The session cookie is host-only, so a request on another host answers 307 to that origin before any other check, and a signed-out navigation's redirect names sign-in there too. Naming the product site loops a signed-in click while the site serves on its own host: the site holds no cookie, and its app-page redirect sends the person back to the base origin. The OAuth authorize route moves a GET on another host for the same reason, so both routes take the origin from one helper (`signInAppOrigin`).
+
 Alternative: stream through the app. Rejected: a Vercel function would carry every media byte.
 
 ### D2. The ticket is an HMAC over the shared control-plane key

@@ -62,7 +62,10 @@ export type PasskeyView = {
   prfEnabled: "yes" | "no" | "unknown";
   createdAt: string;
   lastUsedAt: string | null;
-  status: { state: "active" } | { state: "revoked"; at: string; cause: "owner" | "recovery" | "keys_side" };
+  status:
+    | { state: "active" }
+    // The `revoked_cause` column's closed set, as `exomem_passkeys_revoked_cause_check` declares it.
+    | { state: "revoked"; at: string; cause: "owner" | "recovery" | "keys_side" | "reset" };
 };
 
 type PasskeyRow = {
@@ -79,7 +82,8 @@ type PasskeyRow = {
   created_at: Date;
   last_used_at: Date | null;
   revoked_at: Date | null;
-  revoked_cause: "owner" | "recovery" | "keys_side" | null;
+  // The `revoked_cause` column's closed set, as `exomem_passkeys_revoked_cause_check` declares it.
+  revoked_cause: "owner" | "recovery" | "keys_side" | "reset" | null;
 };
 
 export function passkeyView(row: PasskeyRow): PasskeyView {
@@ -204,8 +208,17 @@ export async function passkeyAuthenticationOptions(
 ): Promise<PublicKeyCredentialRequestOptionsJSON> {
   const rpID = requirePasskeys(settings);
   const binding =
-    input.purpose === "sign_in" ? null : input.purpose === "second_step" ? `pending:${input.pendingId}` : actorBinding(input.actor);
-  const tenantId = input.purpose === "sign_in" ? null : input.purpose === "second_step" ? input.tenantId : input.actor.tenantId;
+    input.purpose === "sign_in"
+      ? null
+      : input.purpose === "second_step"
+        ? `pending:${input.pendingId}`
+        : actorBinding(input.actor);
+  const tenantId =
+    input.purpose === "sign_in"
+      ? null
+      : input.purpose === "second_step"
+        ? input.tenantId
+        : input.actor.tenantId;
   const allowCredentials = tenantId ? await withExomemTransaction((tx) => activeCredentials(tx, tenantId)) : [];
   if (tenantId && allowCredentials.length === 0) throw exomemErrors.notFound();
   const { challenge } = mintCeremonyChallenge(input.purpose, binding);
@@ -373,6 +386,8 @@ async function verifyStoredAssertion(
     JOIN exomem_users AS owner ON owner.id = tenant.owner_user_id AND owner.deleted_at IS NULL
     WHERE passkey.credential_id = ${credentialId} AND passkey.revoked_at IS NULL
       AND (${input.tenantId}::uuid IS NULL OR passkey.tenant_id = ${input.tenantId}::uuid)
+    -- The factor row locks and revocation rechecks inside this transaction: a sign-in reset's
+    -- finish revoking this passkey under the tenant lock can never create a session after it.
     FOR UPDATE OF tenant, passkey
   `;
   const passkey = rows[0] as StoredPasskey | undefined;

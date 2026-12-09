@@ -13,8 +13,8 @@ import {
   takeFragmentToken,
 } from "@/lib/exomem-hosted/hosted-browser";
 import type { InvitationDecision, InvitationInspection } from "@/lib/exomem-hosted/invites";
-import { isFollowableSignInDestination } from "@/lib/exomem/oauth-redirect";
 import { currentExomemTheme, currentExomemThemeChoice } from "@/lib/exomem/theme";
+import { signInFollowTarget } from "../_factors/follow";
 import { signOut } from "../_journey/account-actions";
 import { failureCopy, inviteCopy, TRY_AGAIN } from "../_journey/copy";
 import { JourneyPage } from "../_journey/JourneyPage";
@@ -180,9 +180,8 @@ export default function InviteClient({ passkeysHere }: { passkeysHere: boolean }
       }
       token.current = null;
       window.location.replace(
-        typeof result.destination === "string" && isFollowableSignInDestination(result.destination)
-          ? result.destination
-          : appPagePathHere("/exomem/home")
+        (typeof result.destination === "string" ? signInFollowTarget(result.destination) : null) ??
+          appPagePathHere("/exomem/home")
       );
     } catch (error) {
       // The invitation is fine, but its account needs more than the link: the server's own words.

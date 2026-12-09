@@ -1058,6 +1058,24 @@ export function exportView(summary: HomeExport, clock: Clock): ExportView {
   }
 }
 
+/** What a new export does about the protected one the server still holds open. */
+export type ExportPredecessor =
+  | { kind: "ask"; id: string }
+  | { kind: "supersede"; id: string }
+  | { kind: "none" };
+
+/**
+ * The server names the protected request a new export must supersede. An expired
+ * export is already deleted, so the click is consent enough; packing, ready and
+ * failed exports can still hold something the owner wants, so replacing them asks
+ * first. Without the server's name there is no predecessor.
+ */
+export function exportPredecessor(summary: HomeExport | null | undefined): ExportPredecessor {
+  if (!summary?.new_export_supersedes) return { kind: "none" };
+  const id = summary.new_export_supersedes;
+  return summary.state === "expired" ? { kind: "supersede", id } : { kind: "ask", id };
+}
+
 export function exportRefusalText(
   code: string,
   retryAfterMs: number | null,
@@ -1065,6 +1083,7 @@ export function exportRefusalText(
 ): string | null {
   switch (code) {
     case "EXPORT_IN_PROGRESS":
+    case "EXPORT_CONFLICT":
       return null;
     case "EXPORT_NO_DATA":
       return "There is nothing to export yet: your Evermatter has not started.";

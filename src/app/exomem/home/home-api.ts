@@ -16,6 +16,8 @@ import type {
 } from "@/lib/exomem-hosted/cloud-home-mcp";
 import type { CloudExportSummary } from "@/lib/exomem-hosted/cloud-exports";
 import { isExomemMoney } from "@/lib/exomem/money";
+import { isTenantLockNoticeChange } from "@/lib/exomem/tenant-lock-notice-copy";
+import type { TenantLockHomeNotice } from "@/lib/exomem-hosted/tenant-lock-notices";
 import type {
   CloudMediaFigure,
   CloudMediaStorage,
@@ -50,6 +52,7 @@ export type HomeActivity = CloudHomeActivityView;
 export type HomeWhatsNew = CloudHomeWhatsNewView;
 export type HomeExport = CloudExportSummary;
 export type HomeStorage = CloudStorageObservation;
+export type LockNotice = TenantLockHomeNotice;
 export type LevelContext = CloudHomeContext;
 export type LevelKey = CloudHomeLevel;
 
@@ -138,6 +141,8 @@ export type StatusRead = {
   /** NOT_RELEASED while the export flag is off: the poll leaves the export out. */
   exportSummary: HomeExport | typeof NOT_RELEASED | null;
   connectorUrl: string | null;
+  tenantLock: boolean;
+  lockNotices: LockNotice[];
   /** The release this account's cell runs; null when none is recorded; absent when not read. */
   runningRelease?: string | null;
 };
@@ -204,6 +209,34 @@ function parseExport(value: unknown): HomeExport | null {
   return summary as HomeExport;
 }
 
+function validIso(value: unknown): value is string {
+  return typeof value === "string" && Number.isFinite(Date.parse(value));
+}
+
+function parseLockNotices(value: unknown): LockNotice[] {
+  if (!Array.isArray(value)) return [];
+  const notices: LockNotice[] = [];
+  for (const entry of value) {
+    const notice = record(entry);
+    if (
+      !notice ||
+      typeof notice.noticeId !== "string" ||
+      !isTenantLockNoticeChange(notice.change) ||
+      !validIso(notice.occurredAt) ||
+      (notice.retryAt !== null && !validIso(notice.retryAt))
+    ) {
+      continue;
+    }
+    notices.push({
+      noticeId: notice.noticeId,
+      change: notice.change,
+      occurredAt: notice.occurredAt,
+      retryAt: notice.retryAt,
+    });
+  }
+  return notices;
+}
+
 export async function readStatus(): Promise<StatusRead> {
   const response = await read("/api/evermatter/status");
   const lifecycle = parseLifecycleResponse(response);
@@ -214,6 +247,8 @@ export async function readStatus(): Promise<StatusRead> {
     storage: parseStorage(response.storage),
     exportSummary: "export" in response ? parseExport(response.export) : NOT_RELEASED,
     connectorUrl: parseCloudConnectorUrl(response),
+    tenantLock: response.tenantLock === true,
+    lockNotices: parseLockNotices(response.lockNotices),
     runningRelease:
       typeof response.runningRelease === "string"
         ? response.runningRelease

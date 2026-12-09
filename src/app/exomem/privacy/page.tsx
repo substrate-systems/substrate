@@ -27,7 +27,7 @@ export default function ExomemPrivacyPage() {
   // page is static, so it reads the flag at build, and a flag change takes a deploy.
   const exportOffered = cloudExportsEnabled();
   return (
-    <ExomemPublicPage title="Evermatter Cloud privacy" eyebrow="Revised 2 December 2026">
+    <ExomemPublicPage title="Evermatter Cloud privacy" eyebrow="Revised 8 December 2026">
       <p>
         This policy covers the Evermatter Cloud service and its public product, account, OAuth, and
         support pages. The data controller is Substrate Systems OÜ (Estonian registry code
@@ -53,6 +53,15 @@ export default function ExomemPrivacyPage() {
           security boundary below).
         </li>
         <li>
+          <strong>Saved links and fetched pages:</strong> when you, or an AI client acting for you,
+          ask Cloud to save a link, Cloud fetches that one public page, document or audio file and
+          stores it in your account only. The fetch respects the site&apos;s robots.txt, names
+          itself in its User-Agent, sends no login or cookies, and never gets past a paywall or a
+          bot check. Where a site reserves text and data mining, Cloud keeps only the link. For a
+          YouTube video, Cloud may keep the video&apos;s existing captions, obtained through a
+          transcript provider; it never keeps the video or its audio.
+        </li>
+        <li>
           <strong>Operations and security data:</strong> timestamps, coarse counts and sizes, a
           per-tenant quiet hour derived from those counts to schedule maintenance, client/protocol
           version, opaque request and resource identifiers, rate-limit records, service health, and
@@ -69,6 +78,20 @@ export default function ExomemPrivacyPage() {
           them.
         </li>
       </ul>
+
+      <h2>People named in content you save</h2>
+      <p>
+        Pages and documents that a person saves can contain information about other people. We store
+        that information only in the saving person&apos;s private account and do not publish it. It
+        reaches only the service providers listed on this page and the clients the account holder
+        connects. We keep it while the account holder keeps the saved item, including in their
+        Trash; after the account is deleted, copies expire on the schedule under &ldquo;Retention,
+        export, and deletion&rdquo; below. Our lawful basis is legitimate interest (GDPR Article
+        6(1)(f)): the account holder&apos;s interest in keeping a private copy of what they read. A
+        person named in saved content can ask for its erasure through the contact address above.
+        They can also object to this processing under GDPR Article 21 through the same address. This
+        section is the information we provide under GDPR Article 14(5)(b).
+      </p>
 
       <h2>Purposes and legal bases</h2>
       <p>
@@ -138,11 +161,21 @@ export default function ExomemPrivacyPage() {
       )}
       <Claims slot="deletion" facts={facts} />
       <p>
+        An item you delete moves to your cell&apos;s Trash, where you can restore it. Nothing
+        empties the Trash on a schedule: it stays until your account is deleted.
+      </p>
+      <p>
         When you ask to start Evermatter, we keep your email address with your place on the waitlist
         or with your start link. If you do not open an account, we delete it 180 days after your
         last request or after your last start link expires, whichever is later. We keep the address
         and content of each email we send you for 30 days after we send it or stop trying, and then
         we remove them.
+      </p>
+      <p>
+        When we handle a notice of illegal content, we keep the notice record—who reported what, the
+        decision, and its dates—for 3 years, and then delete it. Our bases are our legal obligation
+        under the Digital Services Act (GDPR Article 6(1)(c)) and our legitimate interest in
+        defending claims (Article 6(1)(f)).
       </p>
 
       <h2 id="monthly-update-email">Monthly update email</h2>

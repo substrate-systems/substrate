@@ -125,10 +125,14 @@ export type ActiveCloudOAuthLogin = {
   resource: string;
   cellId: string;
   cellDesiredState: "running" | "read_only" | "stopped" | "deleted";
+  rekeyNewCellId?: string | null;
+  rekeyRetryAt?: Date | null;
   /** The token's client as stored, from which the gateway names it to the cell. */
   client: OAuthClientIdentity;
   /** The token belongs to the first-party Home client, by its stored admission mode. */
   firstParty: boolean;
+  /** The account's waiting sign-in reset, when one exists (add-sign-in-reset D2). */
+  reset: { requestedAt: Date; dueAt: Date; closesAt: Date } | null;
 };
 
 export type ActiveCloudOAuthAccessToken = ActiveCloudOAuthLogin & { scopes: string[] };
@@ -190,8 +194,14 @@ type CloudOAuthAuthorityRow = {
   scopes: string[] | null;
   cell_id: string;
   cell_desired_state: "running" | "read_only" | "stopped" | "deleted";
+  rekey_new_cell_id: string | null;
+  rekey_retry_at: Date | null;
   client_name: string | null;
   admission_mode: string;
+  /** The account's waiting sign-in reset, for the `account` notice (add-sign-in-reset D2). */
+  reset_requested_at: Date | null;
+  reset_due_at: Date | null;
+  reset_closes_at: Date | null;
   client_platform: string | null;
   cimd_host: string | null;
   client_context: OAuthClientContext;
@@ -236,12 +246,16 @@ async function findCloudOAuthAuthority(
     SELECT token.family_id, token.grant_id, oauth_grant.user_id, oauth_grant.tenant_id,
            client.client_id, token.resource, token.scopes,
            cell.cell_id, cell.desired_state AS cell_desired_state,
+           cell.rekey_new_cell_id, cell.rekey_retry_at,
            client.client_name, client.admission_mode, client.client_platform,
            client.cimd_host,
            -- The owner's choice sits on this grant; the client row holds the
            -- registration-derived default it falls back to.
            COALESCE(oauth_grant.client_context_override, client.client_context) AS client_context,
-           client.redirect_uris
+           client.redirect_uris,
+           reset_probe.requested_at AS reset_requested_at,
+           reset_probe.due_at AS reset_due_at,
+           reset_probe.closes_at AS reset_closes_at
     FROM token
     JOIN exomem_oauth_token_families AS family
       ON family.id = token.family_id
@@ -267,8 +281,16 @@ async function findCloudOAuthAuthority(
        )
      )
     JOIN exomem_cloud_cells AS cell
-      ON cell.tenant_id = oauth_grant.tenant_id
-     AND cell.desired_state <> 'deleted'
+      ON cell.cell_id = exomem_cloud_active_cell_id(oauth_grant.tenant_id)
+    -- The sign-in reset's account notice rides this one statement (add-sign-in-reset D2): a
+    -- partial-index probe for the tenant's waiting reset, which an account without one pays once.
+    LEFT JOIN LATERAL (
+      SELECT reset_row.requested_at, reset_row.due_at, reset_row.closes_at
+      FROM exomem_sign_in_resets AS reset_row
+      WHERE reset_row.tenant_id = oauth_grant.tenant_id AND reset_row.state = 'waiting'
+        AND reset_row.closes_at > now()
+      LIMIT 1
+    ) AS reset_probe ON true
     WHERE token.resource = ANY(${[...acceptedResources]}::text[])
       AND token.reviewer_credential_id IS NOT DISTINCT FROM family.reviewer_credential_id
       AND token.reviewer_credential_id IS NOT DISTINCT FROM oauth_grant.reviewer_credential_id
@@ -296,6 +318,8 @@ function cloudOAuthLogin(row: CloudOAuthAuthorityRow): ActiveCloudOAuthLogin {
     resource: row.resource,
     cellId: row.cell_id,
     cellDesiredState: row.cell_desired_state,
+    rekeyNewCellId: row.rekey_new_cell_id,
+    rekeyRetryAt: row.rekey_retry_at,
     client: {
       clientName: row.client_name,
       admissionMode: row.admission_mode,
@@ -305,6 +329,14 @@ function cloudOAuthLogin(row: CloudOAuthAuthorityRow): ActiveCloudOAuthLogin {
       redirectUris: row.redirect_uris,
     },
     firstParty: row.admission_mode === "first_party",
+    reset:
+      row.reset_requested_at !== null
+        ? {
+            requestedAt: row.reset_requested_at,
+            dueAt: row.reset_due_at!,
+            closesAt: row.reset_closes_at!,
+          }
+        : null,
   };
 }
 
@@ -340,7 +372,7 @@ export class CloudPrincipalHasNoCellError extends Error {
  */
 export async function assertPrincipalOwnsCloudCell(tenantId: string): Promise<void> {
   const { rows } = await executeExomemSql`
-    SELECT 1 FROM exomem_cloud_cells WHERE tenant_id = ${tenantId}::uuid AND desired_state <> 'deleted'
+    SELECT 1 FROM exomem_cloud_cells WHERE cell_id = exomem_cloud_active_cell_id(${tenantId}::uuid)
     LIMIT 1
   `;
   if (!rows[0]) throw new CloudPrincipalHasNoCellError();
@@ -368,8 +400,7 @@ export async function assertGrantOwnsCloudCell(grantId: string): Promise<void> {
     SELECT 1
     FROM exomem_oauth_grants AS oauth_grant
     JOIN exomem_cloud_cells AS cell
-      ON cell.tenant_id = oauth_grant.tenant_id
-     AND cell.desired_state <> 'deleted'
+      ON cell.cell_id = exomem_cloud_active_cell_id(oauth_grant.tenant_id)
     WHERE oauth_grant.id = ${grantId}::uuid
     LIMIT 1
   `;

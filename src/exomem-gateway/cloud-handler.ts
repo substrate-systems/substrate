@@ -42,6 +42,14 @@ import {
   type CloudUploadRoute,
   type CloudUploadSession,
 } from "./cloud-origin";
+import {
+  CELL_REKEYING_CODE,
+  isEventStreamContentType,
+  readBoundedCellAnswer,
+  rekeyingError,
+  rekeyingEventStream,
+  rekeyReplyBody,
+} from "./cloud-rekey-reply";
 import { answerCloudTransferCall, parseCloudTransferCall } from "./cloud-transfer-tools";
 import {
   gatewayCloudUpstream,
@@ -52,6 +60,14 @@ import {
   type CloudUpstream,
 } from "./cloud-upstream";
 import { hasForbiddenGatewayHeaders } from "./forbidden-headers";
+import {
+  deleteRenamed,
+  RENAMED_HEADER_CONFLICT,
+  readRenamed,
+  renamedHeader,
+  setRenamed,
+  type RenamedHeader,
+} from "./renamed-headers";
 import {
   CLOUD_IMPORT_RECIPIENT_PATH,
   cloudImportRecipientId,
@@ -88,10 +104,19 @@ import {
   oauthClientDisplayName,
   type OAuthClientIdentity,
 } from "../lib/exomem-hosted/oauth-client-identity";
-import { exomemPublicBaseUrlFromEnv } from "../lib/exomem-hosted/public-origin";
-import { currentNoticeHeader, NOTICE_HEADER } from "../lib/exomem-hosted/service-notice-header";
+import {
+  exomemPublicBaseUrlFromEnv,
+  personFacingAppOrigin,
+} from "../lib/exomem-hosted/public-origin";
+import {
+  currentNoticeHeader,
+  encodeAccountNoticeHeader,
+  NOTICE_HEADER,
+  noticeHeaderIsIncident,
+} from "../lib/exomem-hosted/service-notice-header";
 import { EXOMEM_RATE_LIMITS, takeExomemRateLimit } from "../lib/exomem-hosted/rate-limit";
 import { controlPlaneKeyFromEnv, digestSecret } from "../lib/exomem-hosted/security";
+import { tenantLockEnabled } from "../lib/exomem-hosted/tenant-lock-switch";
 
 const CACHE_HEADERS = { "cache-control": "private, no-store" };
 const IMPORT_RECIPIENT_TIMEOUT_MS = 3_000;
@@ -107,12 +132,21 @@ const FORWARDED_REQUEST_HEADERS = [
 const MCP_PARAMETER_HEADER_PREFIX = "mcp-param-";
 // These headers identify the authenticated app to the cell. A cloud cell
 // trusts them because its bearer proves the request came from here, so the
-// gateway sets them itself: a caller's `x-exomem-*` header is refused by
-// hasForbiddenGatewayHeaders, and neither name is on the forwarding allowlist
-// or starts with MCP_PARAMETER_HEADER_PREFIX.
-const CELL_CLIENT_NAME_HEADER = "x-exomem-oauth-client";
-const CELL_CLIENT_CONTEXT_HEADER = "x-exomem-client-context";
-const CELL_APP_ID_HEADER = "x-exomem-app-id";
+// gateway sets them itself: a caller's `x-exomem-*` or `x-evermatter-*` header
+// is refused by hasForbiddenGatewayHeaders, and neither name is on the
+// forwarding allowlist or starts with MCP_PARAMETER_HEADER_PREFIX.
+// Each is a {name, legacy} pair stamped under both spellings, because a cell
+// on a release before the rename reads only `x-exomem-*`.
+const CELL_CLIENT_NAME_HEADER = renamedHeader("x-exomem-oauth-client");
+const CELL_CLIENT_CONTEXT_HEADER = renamedHeader("x-exomem-client-context");
+const CELL_APP_ID_HEADER = renamedHeader("x-exomem-app-id");
+// The origin a link a person follows names — the product site's while it serves — so the
+// cell can name it in the person-facing links its replies carry. Trusted like the headers
+// above: set here, refused from callers.
+const CELL_APP_ORIGIN_HEADER = renamedHeader("x-exomem-app-origin");
+// NOTICE_HEADER names the legacy spelling; the pair stamps its Evermatter twin too.
+const CELL_NOTICE_HEADER = renamedHeader(NOTICE_HEADER);
+const CELL_ARTIFACT_GRANT_HEADER = renamedHeader("x-exomem-artifact-grant");
 // The operator's service notice (add-exomem-service-notices D3) travels the same way:
 // the gateway sets NOTICE_HEADER from its own lookup, and a caller's copy never gets here.
 // RFC 9110 section 5.5: a field value this gateway sends is visible ASCII and spaces.
@@ -136,14 +170,16 @@ const MAX_CELL_UPLOAD_ANSWER_BYTES = 64 * 1024;
 const MAX_CLOUD_DISCOVERY_BYTES = 64 * 1024;
 // The cell's download answer headers the gateway relays, and no others. The
 // gateway sets its own cache-control, so the cell's is never on this list.
-const RELAYED_DOWNLOAD_HEADERS = [
+// A renamed pair reads either spelling and relays both, because a client on a
+// release before the rename reads only `x-exomem-*`.
+const RELAYED_DOWNLOAD_HEADERS: ReadonlyArray<string | RenamedHeader> = [
   "content-length",
   "content-range",
   "accept-ranges",
   "content-type",
   "content-disposition",
-  "x-exomem-sha256",
-  "x-exomem-size",
+  renamedHeader("x-exomem-sha256"),
+  renamedHeader("x-exomem-size"),
 ];
 const MAX_CLOUD_CONCURRENCY = 16;
 const MAX_CLOUD_TENANT_CONCURRENCY = 4;
@@ -397,9 +433,7 @@ function errorResponse(status: number, code: string): Response {
 function isServiceCredentialAccess(
   access: ActiveCloudOAuthAccessToken | null
 ): access is ActiveCloudServiceCredential {
-  return (
-    access !== null && (access as ActiveCloudServiceCredential).serviceCredential === true
-  );
+  return access !== null && (access as ActiveCloudServiceCredential).serviceCredential === true;
 }
 
 /** D5: a request the hold could not serve tells the client when to try again. */
@@ -716,20 +750,39 @@ async function proxyToCell(
   const clientName = isServiceCredentialAccess(access)
     ? access.clientId
     : cellClientName(access.client);
-  if (clientName === null) forwardHeaders.delete(CELL_CLIENT_NAME_HEADER);
-  else forwardHeaders.set(CELL_CLIENT_NAME_HEADER, clientName);
-  forwardHeaders.set(CELL_CLIENT_CONTEXT_HEADER, access.client.clientContext);
-  forwardHeaders.set(CELL_APP_ID_HEADER, access.grantId);
+  if (clientName === null) deleteRenamed(forwardHeaders, CELL_CLIENT_NAME_HEADER);
+  else setRenamed(forwardHeaders, CELL_CLIENT_NAME_HEADER, clientName);
+  setRenamed(forwardHeaders, CELL_CLIENT_CONTEXT_HEADER, access.client.clientContext);
+  setRenamed(forwardHeaders, CELL_APP_ID_HEADER, access.grantId);
+  setRenamed(
+    forwardHeaders,
+    CELL_APP_ORIGIN_HEADER,
+    personFacingAppOrigin(exomemPublicBaseUrlFromEnv())
+  );
   // The notice is a courtesy to the person: a lookup that fails must not fail their request,
   // so any error sends the request on without the header. Set or deleted, never a caller's copy.
+  // An active incident goes first; the account notice (waiting sign-in reset) goes ahead of
+  // maintenance and of nothing else (add-sign-in-reset D-F). A service credential, which is no
+  // person's assistant, carries no `account` notice. The account notice rides the token's own
+  // probe, so it is composed outside the operator lookup: an error there never drops it.
+  const accountNotice =
+    !isServiceCredentialAccess(access) && access.reset
+      ? encodeAccountNoticeHeader(access.reset, new Date())
+      : null;
   let serviceNotice: string | null = null;
   try {
-    serviceNotice = await (dependencies.serviceNoticeHeader ?? currentNoticeHeader)(access.cellId);
+    const operatorHeader = await (dependencies.serviceNoticeHeader ?? currentNoticeHeader)(
+      access.cellId
+    );
+    serviceNotice =
+      operatorHeader !== null && noticeHeaderIsIncident(operatorHeader)
+        ? operatorHeader
+        : (accountNotice ?? operatorHeader);
   } catch {
-    serviceNotice = null;
+    serviceNotice = accountNotice;
   }
-  if (serviceNotice === null) forwardHeaders.delete(NOTICE_HEADER);
-  else forwardHeaders.set(NOTICE_HEADER, serviceNotice);
+  if (serviceNotice === null) deleteRenamed(forwardHeaders, CELL_NOTICE_HEADER);
+  else setRenamed(forwardHeaders, CELL_NOTICE_HEADER, serviceNotice);
   // D5: with the hold on, every body is prepared through the one capped
   // reader, so a held request can be sent again. A body over the cap streams
   // as before and is never held.
@@ -759,7 +812,8 @@ async function proxyToCell(
     const key = config.artifactSigningKey;
     if (!key) return;
     try {
-      forwardHeaders.set(
+      setRenamed(
+        forwardHeaders,
         CLOUD_ORIGIN_HEADER,
         await signCloudOriginProof(access, key, { purpose: "mcp" })
       );
@@ -767,19 +821,23 @@ async function proxyToCell(
       // the control plane, so it is never signed the route capsule — its call
       // carries the origin proof alone, like a cell not selected for uploads.
       if (cloudUploadEnabled(config, access.cellId) && !isServiceCredentialAccess(access)) {
-        forwardHeaders.set(CLOUD_UPLOAD_ROUTE_HEADER, await signCloudUploadRoute(access, key));
+        setRenamed(
+          forwardHeaders,
+          CLOUD_UPLOAD_ROUTE_HEADER,
+          await signCloudUploadRoute(access, key)
+        );
       }
     } catch {
       // Without the proof the cell counts the request as bearer-only, and an upload cell
       // reports uploads unavailable; the MCP request itself proceeds.
-      forwardHeaders.delete(CLOUD_ORIGIN_HEADER);
-      forwardHeaders.delete(CLOUD_UPLOAD_ROUTE_HEADER);
+      deleteRenamed(forwardHeaders, CLOUD_ORIGIN_HEADER);
+      deleteRenamed(forwardHeaders, CLOUD_UPLOAD_ROUTE_HEADER);
       console.warn({ event: "exomem_cloud_gateway_upload_origin_unsigned" });
     }
     if (inspectArtifacts && request.method === "POST") {
       const grant = read?.inspected ? cloudArtifactGrant(read.inspected, access.cellId, key) : null;
-      if (grant) forwardHeaders.set("x-exomem-artifact-grant", grant);
-      else forwardHeaders.delete("x-exomem-artifact-grant");
+      if (grant) setRenamed(forwardHeaders, CELL_ARTIFACT_GRANT_HEADER, grant);
+      else deleteRenamed(forwardHeaders, CELL_ARTIFACT_GRANT_HEADER);
     }
   };
 
@@ -835,6 +893,35 @@ async function proxyToCell(
     if (value !== null) relayedHeaders.set(name, value);
   }
 
+  // Task 5.19: only the cell knows which calls write, so a marked cell's answer is read for its
+  // typed read-only refusal, which becomes the re-key reply. The marker requires a retry time.
+  const retryAt = access.rekeyRetryAt?.toISOString();
+  if (
+    tenantLockEnabled() &&
+    access.rekeyNewCellId &&
+    retryAt &&
+    request.method === "POST" &&
+    upstream.ok &&
+    upstream.body
+  ) {
+    const contentType = upstream.headers.get("content-type");
+    if (isEventStreamContentType(contentType)) {
+      return new Response(rekeyingEventStream(upstream.body, retryAt), {
+        status: upstream.status,
+        headers: relayedHeaders,
+      });
+    }
+    const answer = await readBoundedCellAnswer(upstream.body);
+    if ("stream" in answer) {
+      return new Response(answer.stream, { status: upstream.status, headers: relayedHeaders });
+    }
+    const reply = rekeyReplyBody(answer.bytes, retryAt);
+    return new Response(reply ?? answer.bytes, {
+      status: upstream.status,
+      headers: relayedHeaders,
+    });
+  }
+
   return new Response(upstream.body, {
     status: upstream.status,
     headers: relayedHeaders,
@@ -843,6 +930,14 @@ async function proxyToCell(
 
 function uploadUnavailable(): Response {
   return errorResponse(401, "UPLOAD_HANDOFF_UNAVAILABLE");
+}
+
+function uploadRekeying(retryAt: string): Response {
+  const refusal = rekeyingError(retryAt);
+  return Response.json(
+    { error: CELL_REKEYING_CODE, message: refusal.message, retry_at: refusal.retry_at },
+    { status: 503, headers: CACHE_HEADERS }
+  );
 }
 
 /**
@@ -906,7 +1001,11 @@ export async function handleCloudUploadRequest(
   // bytes. The transfer tools' availability for held cells is not write authority.
   const login = await currentUploadLogin(route, config, findLogin);
   if (!login) return uploadUnavailable();
-  if (login.cellDesiredState !== "running") return errorResponse(503, "CELL_NOT_READY");
+  if (login.cellDesiredState !== "running") {
+    const retryAt = login.rekeyRetryAt?.toISOString();
+    if (tenantLockEnabled() && login.rekeyNewCellId && retryAt) return uploadRekeying(retryAt);
+    return errorResponse(503, "CELL_NOT_READY");
+  }
   if (!CLOUD_CELL_ID_PATTERN.test(login.cellId)) {
     console.error({ event: "exomem_cloud_gateway_cell_id_invalid" });
     return errorResponse(500, "CELL_ID_INVALID");
@@ -955,9 +1054,13 @@ async function relayUploadToCell(
     "accept-encoding": "identity",
     authorization: `Bearer ${deriveCloudCellBearer(config.cellTokenKey, login.cellId)}`,
     "x-request-id": randomUUID(),
-    [CLOUD_ORIGIN_HEADER]: await signCloudOriginProof(login, key, { purpose: "upload", ticket }),
-    [CLOUD_UPLOAD_TICKET_HEADER]: ticket,
   });
+  setRenamed(
+    headers,
+    CLOUD_ORIGIN_HEADER,
+    await signCloudOriginProof(login, key, { purpose: "upload", ticket })
+  );
+  setRenamed(headers, CLOUD_UPLOAD_TICKET_HEADER, ticket);
   const contentType = request.headers.get("content-type");
   if (contentType !== null) headers.set("content-type", contentType);
 
@@ -1521,7 +1624,9 @@ export async function handleCloudDownloadRequest(
   const requestUrl = new URL(request.url);
   const tickets = requestUrl.searchParams.getAll("ticket");
   if (tickets.length > 0) {
-    return forBrowser(await serveTicketDownload(request, requestUrl, tickets, config, dependencies));
+    return forBrowser(
+      await serveTicketDownload(request, requestUrl, tickets, config, dependencies)
+    );
   }
 
   // 2. Token lookup, in the MCP route's order — the shared
@@ -1572,13 +1677,15 @@ async function findImportServingTarget(access: ActiveCloudOAuthLogin, importId: 
       AND request.observed_state = 'key_ready'
       AND request.recipient_lookup_until > statement_timestamp()
   `;
-  return rows[0] as {
-    binding_id: string;
-    pod_uid: string;
-    pod_ip: string;
-    registration_id: string;
-    reply_key: Buffer;
-  } | undefined;
+  return rows[0] as
+    | {
+        binding_id: string;
+        pod_uid: string;
+        pod_ip: string;
+        registration_id: string;
+        reply_key: Buffer;
+      }
+    | undefined;
 }
 
 export async function handleCloudImportRecipientRequest(
@@ -1599,13 +1706,18 @@ export async function handleCloudImportRecipientRequest(
     AbortSignal.timeout(IMPORT_RECIPIENT_TIMEOUT_MS),
   ]);
   const budget = createExomemWaitBudget({
-    lockTimeoutMs: 200, statementTimeoutMs: 300, signal, deadline,
+    lockTimeoutMs: 200,
+    statementTimeoutMs: 300,
+    signal,
+    deadline,
   });
   let release: (() => void) | null = null;
   try {
-    const admitted = await budget.run(() => authenticateCloudBearer(request, dependencies, config, {
-      serviceCredentials: false,
-    }));
+    const admitted = await budget.run(() =>
+      authenticateCloudBearer(request, dependencies, config, {
+        serviceCredentials: false,
+      })
+    );
     if ("response" in admitted) return admitted.response;
     const { access } = admitted;
     const ids = new URL(request.url).searchParams.getAll("import_id");
@@ -1630,35 +1742,50 @@ export async function handleCloudImportRecipientRequest(
     const cell = dependencies.cellOrigin?.(access.cellId) ?? `http://${host}:${CELL_PORT}`;
     const url = new URL(CLOUD_IMPORT_RECIPIENT_PATH, cell);
     url.searchParams.set("import_id", parsed.data);
-    const proof = await budget.run(() => signCloudOriginProof(access, key, {
-      purpose: "import-recipient",
-      importId: parsed.data,
-      servingPodUid: target.pod_uid,
-      storageBindingId: target.binding_id,
-      registrationId: target.registration_id,
-    }));
-    const response = await budget.run(() => fetchCell(url, {
-      method: "GET",
-      headers: { [CLOUD_ORIGIN_HEADER]: proof },
-      redirect: "manual",
-      signal,
-      dispatcher: (dependencies.upstream ?? gatewayCloudUpstream()).dispatcher,
-    } as RequestInit));
+    const proof = await budget.run(() =>
+      signCloudOriginProof(access, key, {
+        purpose: "import-recipient",
+        importId: parsed.data,
+        servingPodUid: target.pod_uid,
+        storageBindingId: target.binding_id,
+        registrationId: target.registration_id,
+      })
+    );
+    const proofHeaders = new Headers();
+    setRenamed(proofHeaders, CLOUD_ORIGIN_HEADER, proof);
+    const response = await budget.run(() =>
+      fetchCell(url, {
+        method: "GET",
+        headers: proofHeaders,
+        redirect: "manual",
+        signal,
+        dispatcher: (dependencies.upstream ?? gatewayCloudUpstream()).dispatcher,
+      } as RequestInit)
+    );
     if (!response.ok && response.status !== 404) return errorResponse(502, "CELL_ANSWER_INVALID");
-    const body = await budget.run(() => readBoundedJsonRequest(response, IMPORT_RECIPIENT_MAX_BYTES));
+    const body = await budget.run(() =>
+      readBoundedJsonRequest(response, IMPORT_RECIPIENT_MAX_BYTES)
+    );
     if (response.status === 404) {
-      return body && typeof body === "object" && "code" in body && body.code === "IMPORT_KEY_NOT_READY"
+      return body &&
+        typeof body === "object" &&
+        "code" in body &&
+        body.code === "IMPORT_KEY_NOT_READY"
         ? errorResponse(404, "IMPORT_KEY_NOT_READY")
         : errorResponse(502, "CELL_ANSWER_INVALID");
     }
-    const reply = await budget.run(() => verifyImportRecipientReply(body, target.reply_key, proof, {
-      cellId: access.cellId,
-      importId: parsed.data,
-      podUid: target.pod_uid,
-      storageBindingId: target.binding_id,
-      registrationId: target.registration_id,
-    }));
-    return reply ? Response.json(reply, { headers: CACHE_HEADERS }) : errorResponse(502, "CELL_ANSWER_INVALID");
+    const reply = await budget.run(() =>
+      verifyImportRecipientReply(body, target.reply_key, proof, {
+        cellId: access.cellId,
+        importId: parsed.data,
+        podUid: target.pod_uid,
+        storageBindingId: target.binding_id,
+        registrationId: target.registration_id,
+      })
+    );
+    return reply
+      ? Response.json(reply, { headers: CACHE_HEADERS })
+      : errorResponse(502, "CELL_ANSWER_INVALID");
   } catch {
     if (signal.aborted || budget.timedOut) return errorResponse(503, "CELL_NOT_READY");
     return errorResponse(502, "CELL_ANSWER_INVALID");
@@ -1846,8 +1973,12 @@ async function relayDownloadFromCell(
     "accept-encoding": "identity",
     authorization: `Bearer ${deriveCloudCellBearer(config.cellTokenKey, login.cellId)}`,
     "x-request-id": randomUUID(),
-    [CLOUD_ORIGIN_HEADER]: await signCloudOriginProof(login, key, { purpose: "download", path }),
   });
+  setRenamed(
+    headers,
+    CLOUD_ORIGIN_HEADER,
+    await signCloudOriginProof(login, key, { purpose: "download", path })
+  );
   const range = request.headers.get("range");
   if (range !== null) headers.set("range", range);
 
@@ -1879,8 +2010,19 @@ async function relayDownloadFromCell(
   }
   const relayed = new Headers({ "cache-control": "no-store" });
   for (const name of RELAYED_DOWNLOAD_HEADERS) {
-    const value = upstream.headers.get(name);
-    if (value !== null) relayed.set(name, value);
+    if (typeof name === "string") {
+      const value = upstream.headers.get(name);
+      if (value !== null) relayed.set(name, value);
+      continue;
+    }
+    const value = readRenamed(upstream.headers, name);
+    // The two spellings of one header with different values is a malformed
+    // cell answer, refused like any other bad value from it.
+    if (value === RENAMED_HEADER_CONFLICT) {
+      await upstream.body?.cancel().catch(() => undefined);
+      return errorResponse(502, "CELL_ANSWER_INVALID");
+    }
+    if (value !== null) setRenamed(relayed, name, value);
   }
   if (options.browser) {
     const disposition = browserDisposition(
@@ -1978,9 +2120,7 @@ async function relayDiscoveryFromCell(
 }
 
 /** The cell's discovery document under the D6 cap, or null when it is larger. */
-async function readCellDiscoveryBody(
-  upstream: Response
-): Promise<Uint8Array<ArrayBuffer> | null> {
+async function readCellDiscoveryBody(upstream: Response): Promise<Uint8Array<ArrayBuffer> | null> {
   if (!upstream.body) return new Uint8Array(0);
   const reader = upstream.body.getReader();
   const chunks: Uint8Array[] = [];

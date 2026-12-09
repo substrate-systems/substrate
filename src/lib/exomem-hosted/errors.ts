@@ -6,6 +6,7 @@ export type ExomemHostedErrorEnvelope = {
     requestId?: string;
     retryable: boolean;
     retryAfterMs?: number;
+    retryAt?: string;
     remediation?: string;
   };
 };
@@ -15,6 +16,7 @@ export class ExomemHostedError extends Error {
   readonly status: number;
   readonly retryable: boolean;
   readonly retryAfterMs?: number;
+  readonly retryAt?: string;
   readonly remediation?: string;
 
   constructor(params: {
@@ -23,6 +25,7 @@ export class ExomemHostedError extends Error {
     message: string;
     retryable?: boolean;
     retryAfterMs?: number;
+    retryAt?: string;
     remediation?: string;
   }) {
     super(params.message);
@@ -31,6 +34,7 @@ export class ExomemHostedError extends Error {
     this.status = params.status;
     this.retryable = params.retryable ?? false;
     this.retryAfterMs = params.retryAfterMs;
+    this.retryAt = params.retryAt;
     this.remediation = params.remediation;
   }
 
@@ -40,6 +44,7 @@ export class ExomemHostedError extends Error {
       message: this.message,
       retryable: this.retryable,
       ...(this.retryAfterMs ? { retryAfterMs: this.retryAfterMs } : {}),
+      ...(this.retryAt ? { retryAt: this.retryAt } : {}),
       ...(this.remediation ? { remediation: this.remediation } : {}),
     };
   }
@@ -208,14 +213,23 @@ export const exomemErrors = {
     new ExomemHostedError({
       code: "PASSKEY_UNKNOWN",
       status: 401,
-      message: "This passkey no longer signs in to your Evermatter. Use another passkey or your email.",
+      message:
+        "This passkey no longer signs in to your Evermatter. Use another passkey or your email.",
+    }),
+  /** A tenant-lock passkey enrolment matches the deployment's deny list. */
+  passkeyDenied: (reason: string) =>
+    new ExomemHostedError({
+      code: "PASSKEY_DENIED",
+      status: 422,
+      message: reason,
     }),
   /** The authenticator app took 100 misses in a row and accepts no code. */
   authenticatorLocked: () =>
     new ExomemHostedError({
       code: "AUTHENTICATOR_LOCKED",
       status: 423,
-      message: "Your authenticator app is locked. Use a passkey or recover with a recovery code.",
+      message:
+        "Your authenticator app is locked. Use a passkey if you have one, or recover with a recovery code.",
     }),
   /** The pending second step is missing, expired or out of tries. */
   secondStepInvalid: () =>
@@ -231,6 +245,14 @@ export const exomemErrors = {
       status: 403,
       message: "Confirm with your passkey or authenticator app first.",
       remediation: "check_factor",
+    }),
+  /** Turning the tenant lock on needs a passed, unused email check of this owner session. */
+  emailCheckRequired: () =>
+    new ExomemHostedError({
+      code: "EMAIL_CHECK_REQUIRED",
+      status: 403,
+      message: "Enter the code we email you first.",
+      remediation: "check_email",
     }),
   /** An operation on an account without a factor needs a fresh proof of the mailbox. */
   mailboxProofRequired: () =>
@@ -262,12 +284,82 @@ export const exomemErrors = {
       status: 409,
       message: "This code can't be changed here.",
     }),
+  /** A sign-in reset the step refuses: no factor to reset, a finish not yet due, or a spent window. */
+  signInResetRefused: () =>
+    new ExomemHostedError({
+      code: "SIGN_IN_RESET_REFUSED",
+      status: 409,
+      message: "This sign-in reset can't start or finish now.",
+    }),
+  /** A start while a reset already waits: the waiting reset keeps its times. */
+  signInResetWaiting: () =>
+    new ExomemHostedError({
+      code: "SIGN_IN_RESET_WAITING",
+      status: 409,
+      message: "A sign-in reset already waits on this account.",
+    }),
+  /** A start while an owner-proved cancel's restart block stands: the email change or a lift lifts it. */
+  signInResetBlocked: () =>
+    new ExomemHostedError({
+      code: "SIGN_IN_RESET_BLOCKED",
+      status: 409,
+      message:
+        "A sign-in reset was cancelled. Change the account email or allow a new one on Home first.",
+    }),
+  /**
+   * A start or a finish while the account lock is on: the lock's own recovery code is the only
+   * way back, and a finish under it cancels the reset instead.
+   */
+  signInResetLocked: () =>
+    new ExomemHostedError({
+      code: "SIGN_IN_RESET_LOCKED",
+      status: 423,
+      message: "Only the lock's own recovery code can help while the lock is on.",
+    }),
+  /**
+   * A start or a finish while the keys side's records are not wired: the reset cannot run at
+   * all yet — a deployment state, not an account state.
+   */
+  signInResetUnwired: () =>
+    new ExomemHostedError({
+      code: "SIGN_IN_RESET_UNWIRED",
+      status: 503,
+      message: "The sign-in reset is not wired to the keys side yet.",
+    }),
   /** A keys-side call whose ceremony proof is missing, expired, used or not signed by the cell. */
   ceremonyProofRefused: () =>
     new ExomemHostedError({
       code: "CEREMONY_PROOF_REFUSED",
       status: 403,
       message: "the ceremony proof was refused",
+    }),
+  tenantLockPasswordPaused: (retryAt: Date) =>
+    new ExomemHostedError({
+      code: "TENANT_LOCK_PASSWORD_PAUSED",
+      status: 429,
+      message:
+        "Password unlock is paused for now. Use a passkey or a recovery code, or try again later.",
+      retryable: true,
+      retryAt: retryAt.toISOString(),
+      retryAfterMs: Math.max(0, retryAt.getTime() - Date.now()),
+    }),
+  tenantLockLastUnlockMethod: () =>
+    new ExomemHostedError({
+      code: "TENANT_LOCK_LAST_UNLOCK_METHOD",
+      status: 409,
+      message: "A locked cell needs at least one working unlock method.",
+    }),
+  tenantLockLastRecoveryWrap: () =>
+    new ExomemHostedError({
+      code: "TENANT_LOCK_LAST_RECOVERY_WRAP",
+      status: 409,
+      message: "The recovery-code wrap can be replaced but not removed.",
+    }),
+  tenantLockNotReady: () =>
+    new ExomemHostedError({
+      code: "TENANT_LOCK_NOT_READY",
+      status: 409,
+      message: "The lock is not ready to turn on yet.",
     }),
   recoverySessionInvalid: () =>
     new ExomemHostedError({
@@ -327,6 +419,7 @@ export function safeErrorEnvelope(error: unknown, requestId?: string): ExomemHos
       ...(requestId ? { requestId } : {}),
       retryable: safe.retryable,
       ...(safe.retryAfterMs ? { retryAfterMs: safe.retryAfterMs } : {}),
+      ...(safe.retryAt ? { retryAt: safe.retryAt } : {}),
       ...(safe.remediation ? { remediation: safe.remediation } : {}),
     },
   };

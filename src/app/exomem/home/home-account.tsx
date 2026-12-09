@@ -42,6 +42,7 @@ export function PlanAndAccount({
   email,
   emailControl,
   monthlyUpdateControl,
+  tenantLockControl,
   onBilling,
   billingBusy,
   billingMessage,
@@ -53,83 +54,92 @@ export function PlanAndAccount({
   emailControl?: ReactNode;
   /** The "Monthly update email" setting; absent on a reviewer account and while the account is unread. */
   monthlyUpdateControl?: ReactNode;
+  /** The tenant lock sits with the account security settings, as its own section. */
+  tenantLockControl?: ReactNode;
   onBilling: (kind: "portal" | "checkout") => void;
   billingBusy: boolean;
   billingMessage: string | null;
   onStorage?: () => void;
 }) {
   return (
-    <Section title="Plan and account">
-      <div className={styles.row}>
-        <div className={styles.rowText}>
-          <span className={styles.rowTitle}>{plan.name}</span>
-          {plan.meta && <span className={styles.rowMeta}>{plan.meta}</span>}
+    <>
+      <Section title="Plan and account">
+        <div className={styles.row}>
+          <div className={styles.rowText}>
+            <span className={styles.rowTitle}>{plan.name}</span>
+            {plan.meta && <span className={styles.rowMeta}>{plan.meta}</span>}
+          </div>
+          {plan.action && (
+            <Button
+              size="account"
+              working={billingBusy}
+              onClick={() => onBilling(plan.action!.kind)}
+            >
+              {plan.action.label}
+            </Button>
+          )}
         </div>
-        {plan.action && (
-          <Button size="account" working={billingBusy} onClick={() => onBilling(plan.action!.kind)}>
-            {plan.action.label}
-          </Button>
-        )}
-      </div>
-      <Collapse open={Boolean(plan.action && billingMessage)}>
-        <div className={styles.billingStatus} role="alert">
-          {billingMessage}
-        </div>
-      </Collapse>
-      <div className={styles.storage}>
-        {storage.state === "split" ? (
-          <>
-            <StorageFigureRow title="Vault storage" figure={storage.vault} />
-            <StorageFigureRow title="Media storage" figure={storage.media} />
-            {/* "Add storage" buys volume, which only the vault figure is measured against. */}
-            <div className={styles.storageLine}>
-              <span className={styles.measured}>{storage.measured}</span>
-              {onStorage && (
-                <Button size="line" onClick={onStorage}>
-                  Add storage
-                </Button>
-              )}
-            </div>
-          </>
-        ) : (
-          <>
-            <div className={styles.storageLine}>
-              <span className={styles.muted}>Storage</span>
-              <span className={styles.storageActions}>
-                <span>
-                  {storage.state === "known"
-                    ? storage.line
-                    : storage.state === "unread"
-                      ? "can’t be read right now"
-                      : "not measured yet"}
-                </span>
+        <Collapse open={Boolean(plan.action && billingMessage)}>
+          <div className={styles.billingStatus} role="alert">
+            {billingMessage}
+          </div>
+        </Collapse>
+        <div className={styles.storage}>
+          {storage.state === "split" ? (
+            <>
+              <StorageFigureRow title="Vault storage" figure={storage.vault} />
+              <StorageFigureRow title="Media storage" figure={storage.media} />
+              {/* "Add storage" buys volume, which only the vault figure is measured against. */}
+              <div className={styles.storageLine}>
+                <span className={styles.measured}>{storage.measured}</span>
                 {onStorage && (
                   <Button size="line" onClick={onStorage}>
                     Add storage
                   </Button>
                 )}
-              </span>
-            </div>
-            {storage.state === "known" && (
-              <>
-                <StorageBar fraction={storage.fraction} />
-                <span className={styles.measured}>{storage.measured}</span>
-              </>
-            )}
-          </>
-        )}
-      </div>
-      {emailControl ?? (
-        <div className={styles.row}>
-          <div className={styles.rowText}>
-            <span className={styles.rowTitle}>Email</span>
-            <span className={styles.rowMeta}>{email ?? "not available right now"}</span>
-          </div>
+              </div>
+            </>
+          ) : (
+            <>
+              <div className={styles.storageLine}>
+                <span className={styles.muted}>Storage</span>
+                <span className={styles.storageActions}>
+                  <span>
+                    {storage.state === "known"
+                      ? storage.line
+                      : storage.state === "unread"
+                        ? "can’t be read right now"
+                        : "not measured yet"}
+                  </span>
+                  {onStorage && (
+                    <Button size="line" onClick={onStorage}>
+                      Add storage
+                    </Button>
+                  )}
+                </span>
+              </div>
+              {storage.state === "known" && (
+                <>
+                  <StorageBar fraction={storage.fraction} />
+                  <span className={styles.measured}>{storage.measured}</span>
+                </>
+              )}
+            </>
+          )}
         </div>
-      )}
-      {monthlyUpdateControl}
-      {plan.note && <div className={styles.panelNote}>{plan.note}</div>}
-    </Section>
+        {emailControl ?? (
+          <div className={styles.row}>
+            <div className={styles.rowText}>
+              <span className={styles.rowTitle}>Email</span>
+              <span className={styles.rowMeta}>{email ?? "not available right now"}</span>
+            </div>
+          </div>
+        )}
+        {monthlyUpdateControl}
+        {plan.note && <div className={styles.panelNote}>{plan.note}</div>}
+      </Section>
+      {tenantLockControl}
+    </>
   );
 }
 

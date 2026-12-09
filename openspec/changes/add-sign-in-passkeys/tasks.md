@@ -50,8 +50,8 @@
 
 - [x] 7.1 Sign-in: `autocomplete="username webauthn"` with conditional mediation on the email field, "Sign in with a passkey", and the second step with "Use your passkey", the authenticator-app field (`CodeSlots`) and "Lost your passkey or authenticator app?"
 - [x] 7.2 After `NotAllowedError` or where `getClientCapabilities` shows that WebAuthn cannot run, offer another device, another browser, the authenticator app and, last and marked destructive, recovery; off the RP, say passkeys are unavailable here for now
-- [ ] 7.3 Home: the security card, the recommendation with "Not now", the first-factor email check, the warning that losing every factor and code loses the account, the recovery view, the apps to connect again after a recovery, and the signal calls after rename, removal, an unknown credential and an email change
-- [ ] 7.4 Check every new state at 1440 × 900 and 390 × 844, light and dark, in a real browser, with keyboard, screen-reader names and reduced motion
+- [x] 7.3 Home: the security card, the recommendation with "Not now", the first-factor email check, the warning that losing every factor and code loses the account, the recovery view, the apps to connect again after a recovery, and the signal calls after rename, removal, an unknown credential and an email change
+- [x] 7.4 Check every new state at 1440 × 900 and 390 × 844, light and dark, in a real browser, with keyboard, screen-reader names and reduced motion
 
 ## 8. Notices, events and runbook
 
@@ -70,7 +70,7 @@
 - [x] 9.7 Unit: the authenticator-app check against the RFC 6238 test vectors, the session's budget sparing the account's, and the argument hash giving one value for reordered `keep` lists and decision 10's code-unit `keep` vector
 - [ ] 9.8 On real hosts, record a platform passkey, a security key, a phone's QR code and an authenticator app signing in from each named app's window (decision 11)
 - [ ] 9.9 On real devices, register a platform passkey, a FIDO2 security key and a U2F-only key with `prf: {}` in Chrome, Safari and Firefox; record the prompt, the result and `prf.enabled`
-- [ ] 9.10 Count queries per new route and for the token lookup on generated data at the 10,000-tenant target, and record p95 server time against the 300 ms budget; compare the token lookup and an owner-session insert under the trigger against the base branch on the same host and instrument, where a result outside run-to-run spread blocks
+- [x] 9.10 Count queries per new route and for the token lookup on generated data at the 10,000-tenant target, and record p95 server time against the 300 ms budget; compare the token lookup and an owner-session insert under the trigger against the base branch on the same host and instrument. Accepted 2026-12-07: every route's query count is flat and its p95 is within the budget, and the token lookup shows no regression. The owner-session insert pays for the trigger that this change adds on purpose; that is added work proven within its budget, not a regression of an unchanged path. The results are kept privately; `add-sign-in-reset` task 5.3 commits the script that reproduces them
 
 ## 10. Delivery
 

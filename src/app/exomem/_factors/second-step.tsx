@@ -4,6 +4,7 @@ import { useCallback, useEffect, useId, useState, type FormEvent } from "react";
 import { Button } from "@/components/exomem/Button";
 import { CodeSlots } from "@/components/exomem/CodeSlots";
 import { TextField } from "@/components/exomem/TextField";
+import { appPagePathHere } from "@/lib/exomem-hosted/hosted-browser";
 import { JourneyPage, type AppTile } from "../_journey/JourneyPage";
 import { StepActions, StepHeading, StepNotice } from "../_journey/parts";
 import journey from "../_journey/journey.module.css";
@@ -15,9 +16,11 @@ import {
   useWebAuthnRuns,
 } from "./ceremony";
 import { codeShapeValid, signHexChallenge } from "./codes";
-import { recoveryCopy, secondStepCopy } from "./copy";
+import { recoveryCopy, resetStepCopy, secondStepCopy } from "./copy";
+import { focusElement } from "./focus";
 import { followSignIn } from "./follow";
 import {
+  finishSignInReset,
   readSecondStep,
   recover,
   refusalCode,
@@ -25,6 +28,7 @@ import {
   secondStepOptions,
   secondStepPasskey,
   secondStepRecoveryChallenge,
+  startSignInReset,
   type CodeKeySignature,
   type SecondStepView,
 } from "./factor-api";
@@ -36,7 +40,8 @@ type Screen =
   | { kind: "expired" }
   | { kind: "main"; view: SecondStepView }
   | { kind: "ways"; view: SecondStepView }
-  | { kind: "recover"; view: SecondStepView };
+  | { kind: "recover"; view: SecondStepView }
+  | { kind: "reset"; view: SecondStepView };
 
 /** Why the passkey did not finish, which decides the fallbacks shown under it (decision 11). */
 type PasskeyTrouble = "stopped" | "refused" | "unknown" | "limited" | "failed" | null;
@@ -139,14 +144,23 @@ export function SecondStep({
           capabilities={capabilities}
           onBack={() => setScreen({ kind: "main", view: screen.view })}
           onRecover={() => setScreen({ kind: "recover", view: screen.view })}
+          onReset={() => setScreen({ kind: "reset", view: screen.view })}
           onExpired={expire}
         />
       ) : screen.kind === "recover" ? (
         <RecoverWithCode
           view={screen.view}
           onBack={() => setScreen({ kind: "ways", view: screen.view })}
+          onReset={() => setScreen({ kind: "reset", view: screen.view })}
           onExpired={expire}
           onRefused={() => setAnnounce((count) => count + 1)}
+        />
+      ) : screen.kind === "reset" ? (
+        <ResetScreen
+          view={screen.view}
+          onBack={() => setScreen({ kind: "ways", view: screen.view })}
+          onChanged={(view) => setScreen({ kind: "reset", view })}
+          onExpired={expire}
         />
       ) : (
         <MainStep
@@ -325,7 +339,7 @@ function MainStep({
               }
             }}
             onComplete={(digits) => void submitApp(digits)}
-            state={view.authenticatorApp === "locked" ? "spent" : appState}
+            state={appState === "spent" ? "spent" : appState}
             describedBy={appLineId}
             name="authenticator-code"
             stepFocus={!passkeyUsable && view.authenticatorApp === "active"}
@@ -343,10 +357,22 @@ function MainStep({
           </p>
         </div>
       ) : null}
+      {view.reset.kind === "waiting" ? <CancelResetLink /> : null}
       <button type="button" className={styles.stepLinkButton} onClick={onLost}>
         {secondStepCopy.lost}
       </button>
     </>
+  );
+}
+
+/** While a reset waits: the cancel page's link — a locked app's code reaches it there. */
+function CancelResetLink() {
+  return (
+    <p className={journey.codeLine}>
+      <a className={styles.stepLinkButton} href={appPagePathHere("/exomem/reset")}>
+        {resetStepCopy.cancelLink}
+      </a>
+    </p>
   );
 }
 
@@ -356,12 +382,14 @@ function OtherWays({
   capabilities,
   onBack,
   onRecover,
+  onReset,
   onExpired,
 }: {
   view: SecondStepView;
   capabilities: Capabilities;
   onBack: () => void;
   onRecover: () => void;
+  onReset: () => void;
   onExpired: () => void;
 }) {
   const passkey = usePasskeyStep(onExpired);
@@ -393,7 +421,7 @@ function OtherWays({
         {view.passkey ? (
           <p className={journey.codeLine}>{secondStepCopy.otherBrowserAlone}</p>
         ) : null}
-        <div className={`${styles.way} ${styles.wayLast}`}>
+        <div className={`${styles.way} ${view.reset.kind === "none" ? styles.wayLast : ""}`}>
           <Button
             variant="quiet"
             size="page"
@@ -407,6 +435,13 @@ function OtherWays({
             {view.recoveryCode ? recoveryCopy.removes : recoveryCopy.none}
           </p>
         </div>
+        {view.reset.kind !== "none" ? (
+          <div className={`${styles.way} ${styles.wayLast}`}>
+            <Button variant="quiet" size="page" onClick={onReset}>
+              {resetStepCopy.lost}
+            </Button>
+          </div>
+        ) : null}
       </div>
       <StepActions secondary={{ label: recoveryCopy.back, onClick: onBack }} />
     </>
@@ -417,11 +452,13 @@ function OtherWays({
 function RecoverWithCode({
   view,
   onBack,
+  onReset,
   onExpired,
   onRefused,
 }: {
   view: SecondStepView;
   onBack: () => void;
+  onReset: () => void;
   onExpired: () => void;
   onRefused: () => void;
 }) {
@@ -432,7 +469,8 @@ function RecoverWithCode({
   function refuse(message: string) {
     setError(message);
     onRefused();
-    document.querySelector<HTMLInputElement>('input[name="recovery-code"]')?.focus();
+    // A refused code returns the focus to the field it was typed into.
+    focusElement(document.querySelector('input[name="recovery-code"]'));
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -455,6 +493,7 @@ function RecoverWithCode({
         signatures.push({ codeKeyId: key.id, signature });
       }
       const { destination } = await recover(signatures);
+      // Recovery's own answer opens Home's recovery view; a download return would bounce it.
       if (!followSignIn(destination)) refuse(secondStepCopy.failed);
     } catch (refused) {
       const code = refusalCode(refused);
@@ -512,6 +551,122 @@ function RecoverWithCode({
           <StepActions secondary={{ label: recoveryCopy.back, onClick: onBack }} />
         </>
       )}
+      {view.reset.kind === "waiting" ? <CancelResetLink /> : null}
+      {view.reset.kind !== "none" ? (
+        <button type="button" className={styles.stepLinkButton} onClick={onReset}>
+          {resetStepCopy.lost}
+        </button>
+      ) : null}
+    </>
+  );
+}
+
+/**
+ * "Lost everything?": the seven-day reset of add-sign-in-reset. `view.reset` names the state the
+ * step read — startable, waiting, due or blocked — and a start or finish refreshes it.
+ */
+function ResetScreen({
+  view,
+  onBack,
+  onChanged,
+  onExpired,
+}: {
+  view: SecondStepView;
+  onBack: () => void;
+  onChanged: (view: SecondStepView) => void;
+  onExpired: () => void;
+}) {
+  const [working, setWorking] = useState(false);
+  const [line, setLine] = useState<string | null>(null);
+  const reset = view.reset;
+
+  async function start() {
+    if (working) return;
+    setWorking(true);
+    setLine(null);
+    try {
+      const started = await startSignInReset();
+      onChanged({ ...view, reset: { kind: "waiting", ...started } });
+    } catch (error) {
+      const code = refusalCode(error);
+      if (code === "SECOND_STEP_INVALID") return onExpired();
+      setLine(
+        code === "SIGN_IN_RESET_LOCKED"
+          ? resetStepCopy.locked
+          : code === "SIGN_IN_RESET_UNWIRED"
+            ? resetStepCopy.unwired
+            : code === "SIGN_IN_RESET_BLOCKED" || code === "SIGN_IN_RESET_WAITING"
+              ? null
+              : code === "RATE_LIMITED"
+                ? resetStepCopy.rateLimited
+                : secondStepCopy.failed
+      );
+      if (code === "SIGN_IN_RESET_BLOCKED" || code === "SIGN_IN_RESET_WAITING") {
+        // The account's state moved under the read; show the truth it just gave.
+        void readSecondStep()
+          .then((fresh) => onChanged(fresh))
+          .catch(() => setLine(secondStepCopy.failed));
+      }
+    } finally {
+      setWorking(false);
+    }
+  }
+
+  async function finish() {
+    if (working) return;
+    setWorking(true);
+    setLine(null);
+    try {
+      const { destination } = await finishSignInReset();
+      if (followSignIn(destination)) return;
+      setLine(secondStepCopy.failed);
+    } catch (error) {
+      const code = refusalCode(error);
+      if (code === "SECOND_STEP_INVALID") return onExpired();
+      setLine(
+        code === "SIGN_IN_RESET_WAITING"
+          ? resetStepCopy.waiting(reset.kind === "waiting" ? reset.dueAt : "")
+          : code === "SIGN_IN_RESET_LOCKED"
+            ? resetStepCopy.locked
+            : code === "SIGN_IN_RESET_UNWIRED"
+              ? resetStepCopy.unwired
+              : code === "RATE_LIMITED"
+                ? resetStepCopy.rateLimited
+                : secondStepCopy.failed
+      );
+    } finally {
+      setWorking(false);
+    }
+  }
+
+  if (reset.kind === "due") {
+    return (
+      <>
+        <StepHeading title={resetStepCopy.dueTitle} />
+        <StepNotice attention>{resetStepCopy.dueWarn}</StepNotice>
+        {line ? <StepNotice attention>{line}</StepNotice> : null}
+        <StepActions
+          primary={{ label: working ? resetStepCopy.finishing : resetStepCopy.finish, working, onClick: () => void finish() }}
+          secondary={{ label: resetStepCopy.back, onClick: onBack }}
+        />
+      </>
+    );
+  }
+  return (
+    <>
+      <StepHeading title={resetStepCopy.title} />
+      {reset.kind === "blocked" ? <StepNotice attention>{resetStepCopy.blocked(reset.until)}</StepNotice> : null}
+      {reset.kind === "waiting" ? <StepNotice>{resetStepCopy.waiting(reset.dueAt)}</StepNotice> : null}
+      {reset.kind === "waiting" ? <CancelResetLink /> : null}
+      {line ? <StepNotice attention>{line}</StepNotice> : null}
+      <StepActions
+        primary={
+          reset.kind === "startable"
+            ? { label: working ? resetStepCopy.starting : resetStepCopy.start, working, onClick: () => void start() }
+            : undefined
+        }
+        secondary={{ label: resetStepCopy.back, onClick: onBack }}
+      />
     </>
   );
 }

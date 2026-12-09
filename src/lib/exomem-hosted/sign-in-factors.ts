@@ -11,7 +11,7 @@
 
 import { applyAddCodeKey, applyReplaceCodeKeys, applyRevokeCodeKey, revokeActiveCodeKeys } from "./code-keys";
 import {
-  NO_KEYS_SIDE_RECORDS,
+  keysSideRecords,
   verifyCeremonyProof,
   type CeremonyArguments,
   type CeremonyOperation,
@@ -55,10 +55,9 @@ function ownerActor(session: OwnerSession): Extract<FactorActor, { kind: "owner"
 async function accountCell(tx: ExomemSql, tenantId: string): Promise<string | null> {
   const { rows } = await tx`
     /* exomem:sign-in-factors-account-cell */
-    SELECT cell_id FROM exomem_cloud_cells WHERE tenant_id = ${tenantId}::uuid AND desired_state <> 'deleted' LIMIT 2
+    SELECT exomem_cloud_active_cell_id(${tenantId}::uuid) AS cell_id
   `;
-  if (rows.length > 1) throw exomemErrors.cellMappingAmbiguous();
-  return (rows[0] as { cell_id: string } | undefined)?.cell_id ?? null;
+  return (rows[0] as { cell_id: string | null } | undefined)?.cell_id ?? null;
 }
 
 /**
@@ -72,6 +71,9 @@ async function authorizeKeysSideChange<O extends CeremonyOperation>(
   const actor = ownerActor(input.session);
   const { account, session } = await lockFactorAccount(tx, actor);
   const lockOn = await input.records.lockOn(tx, account.tenantId);
+  if (lockOn && (input.op === "addCodeKey" || input.op === "revokeCodeKey" || input.op === "replaceCodeKeys")) {
+    throw exomemErrors.codeKeyChangeRefused();
+  }
   if (input.proof || lockOn || input.cell === "rekey") {
     const cell =
       input.cell === "rekey" ? await input.records.rekeyNewCell(tx, account.tenantId) : await accountCell(tx, account.tenantId);
@@ -122,7 +124,7 @@ export async function revokePasskey(
   session: OwnerSession,
   credentialId: string,
   proof: CeremonyProof | null,
-  records: KeysSideRecords = NO_KEYS_SIDE_RECORDS
+  records: KeysSideRecords = keysSideRecords
 ): Promise<void> {
   await withExomemTransaction(async (tx) => {
     const account = await authorizeKeysSideChange(tx, { session, op: "revokePasskey", args: { credentialId }, proof, records });
@@ -144,7 +146,7 @@ export async function completeRekey(
   session: OwnerSession,
   args: { keep: string[]; codeKeys: CodeKeyInput[] },
   proof: CeremonyProof | null,
-  records: KeysSideRecords = NO_KEYS_SIDE_RECORDS
+  records: KeysSideRecords = keysSideRecords
 ): Promise<{ codeKeyIds: string[] }> {
   const ids = await withExomemTransaction(async (tx) => {
     const account = await authorizeKeysSideChange(tx, { session, op: "completeRekey", args, proof, records, cell: "rekey" });
@@ -171,7 +173,7 @@ export async function addCodeKey(
   session: OwnerSession,
   key: CodeKeyInput,
   proof: CeremonyProof | null,
-  records: KeysSideRecords = NO_KEYS_SIDE_RECORDS
+  records: KeysSideRecords = keysSideRecords
 ): Promise<{ codeKeyId: string }> {
   const codeKeyId = await withExomemTransaction(async (tx) => {
     const account = await authorizeKeysSideChange(tx, { session, op: "addCodeKey", args: key, proof, records });
@@ -185,7 +187,7 @@ export async function revokeCodeKey(
   session: OwnerSession,
   codeKeyId: string,
   proof: CeremonyProof | null,
-  records: KeysSideRecords = NO_KEYS_SIDE_RECORDS
+  records: KeysSideRecords = keysSideRecords
 ): Promise<void> {
   await withExomemTransaction(async (tx) => {
     const account = await authorizeKeysSideChange(tx, { session, op: "revokeCodeKey", args: { codeKeyId: codeKeyId.toLowerCase() }, proof, records });
@@ -198,7 +200,7 @@ export async function replaceCodeKeys(
   session: OwnerSession,
   codeKeys: CodeKeyInput[],
   proof: CeremonyProof | null,
-  records: KeysSideRecords = NO_KEYS_SIDE_RECORDS
+  records: KeysSideRecords = keysSideRecords
 ): Promise<{ codeKeyIds: string[] }> {
   const ids = await withExomemTransaction(async (tx) => {
     const account = await authorizeKeysSideChange(tx, { session, op: "replaceCodeKeys", args: { codeKeys }, proof, records });

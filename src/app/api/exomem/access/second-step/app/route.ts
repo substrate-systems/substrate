@@ -16,7 +16,8 @@ export const dynamic = "force-dynamic";
 /**
  * POST /api/exomem/access/second-step/app: completes the second step with an authenticator-app
  * code. Body `{code}`. Answers as the passkey route does; a wrong code is 403 FACTOR_REFUSED and
- * draws the code-miss budgets.
+ * draws the code-miss budgets. A waiting reset's cancel lives on the cancel page, which the step
+ * links to — a locked app's code reaches it there without the account's budgets in the way.
  */
 export async function POST(request: Request): Promise<NextResponse> {
   return factorRoute(request, "second_step.app", { sameOrigin: true }, async (requestId) => {
@@ -26,11 +27,7 @@ export async function POST(request: Request): Promise<NextResponse> {
     if (!code) throw exomemErrors.invalidRequest();
     const completed = await completeSecondStepWithApp(
       digest,
-      {
-        code,
-        deviceCookie: signInDeviceCookieFromRequest(request),
-        network: clientNetworkKey(clientAddressKey(request) ?? "unavailable"),
-      },
+      { code, deviceCookie: signInDeviceCookieFromRequest(request), network: clientNetworkKey(clientAddressKey(request) ?? "unavailable") },
       totpSeedKeyRing(),
       browserAdmission(request)
     );

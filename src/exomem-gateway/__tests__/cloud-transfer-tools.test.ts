@@ -69,6 +69,7 @@ const ACCESS: ActiveCloudOAuthAccessToken = {
     redirectUris: ["https://chat.example.test/oauth/callback"],
   },
   firstParty: false,
+  reset: null,
 };
 const CODING_CLIENT = {
   ...ACCESS.client,

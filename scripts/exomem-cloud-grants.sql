@@ -49,6 +49,7 @@ DO $$
 DECLARE
   target_schema text := current_schema();
   cloud_role text;
+  cloud_table text;
   oauth_table text;
 BEGIN
   -- 1. Schema-wide substrate_app DML, plus default privileges for whatever a
@@ -341,6 +342,13 @@ BEGIN
     IF EXISTS (
       SELECT 1 FROM information_schema.columns
       WHERE table_schema = target_schema AND table_name = 'exomem_cloud_cells'
+        AND column_name = 'rekey_new_cell_id'
+    ) THEN
+      GRANT SELECT (rekey_new_cell_id, rekey_retry_at) ON exomem_cloud_cells TO exomem_gateway;
+    END IF;
+    IF EXISTS (
+      SELECT 1 FROM information_schema.columns
+      WHERE table_schema = target_schema AND table_name = 'exomem_cloud_cells'
         AND column_name = 'import_serving_pod_uid'
     ) THEN
       GRANT SELECT (import_storage_binding_id, import_serving_pod_uid, import_serving_pod_ip,
@@ -348,6 +356,73 @@ BEGIN
         ON exomem_cloud_cells TO exomem_gateway;
     END IF;
   END IF;
+
+  -- The account-to-cell mapping is executable only by the two roles whose queries call it.
+  -- It reads no lock-table row; the cell columns it reads have their own grants above.
+  IF to_regprocedure('exomem_cloud_active_cell_id(uuid)') IS NOT NULL THEN
+    EXECUTE format('REVOKE ALL ON FUNCTION %I.exomem_cloud_active_cell_id(uuid) FROM PUBLIC', target_schema);
+    FOREACH cloud_role IN ARRAY ARRAY['substrate_app', 'exomem_cellctl', 'exomem_gateway'] LOOP
+      IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = cloud_role) THEN
+        EXECUTE format('REVOKE ALL ON FUNCTION %I.exomem_cloud_active_cell_id(uuid) FROM %I', target_schema, cloud_role);
+      END IF;
+    END LOOP;
+    FOREACH cloud_role IN ARRAY ARRAY['substrate_app', 'exomem_gateway'] LOOP
+      IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = cloud_role) THEN
+        EXECUTE format('GRANT EXECUTE ON FUNCTION %I.exomem_cloud_active_cell_id(uuid) TO %I', target_schema, cloud_role);
+      END IF;
+    END LOOP;
+  END IF;
+
+  -- Tenant-lock records are control-plane only. The gateway reads the cell marker columns above
+  -- but never reads or writes the lock tables; Substrate registers keys, consumes challenges and
+  -- advances statement generations, and nobody deletes through the application role.
+  FOREACH cloud_table IN ARRAY ARRAY['exomem_tenant_lock_keys', 'exomem_tenant_lock_challenges'] LOOP
+    IF to_regclass(cloud_table) IS NOT NULL THEN
+      EXECUTE format('REVOKE ALL ON %I FROM PUBLIC', cloud_table);
+      FOREACH cloud_role IN ARRAY ARRAY['substrate_app', 'exomem_cellctl', 'exomem_gateway'] LOOP
+        IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = cloud_role) THEN
+          EXECUTE format('REVOKE ALL ON %I FROM %I', cloud_table, cloud_role);
+        END IF;
+      END LOOP;
+      IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'substrate_app') THEN
+        EXECUTE format('GRANT SELECT, INSERT ON %I TO substrate_app', cloud_table);
+        IF cloud_table = 'exomem_tenant_lock_keys' THEN
+          EXECUTE format('GRANT UPDATE (ceremony_public_key, ceremony_key_registered_at, key_check_value, mode_statement_generation, first_tenant_locked_statement_at, saved_code_confirmed_at, enable_notice_queued_at, updated_at) ON %I TO substrate_app', cloud_table);
+        ELSE
+          EXECUTE format('GRANT UPDATE (consumed_at) ON %I TO substrate_app', cloud_table);
+        END IF;
+      END IF;
+    END IF;
+  END LOOP;
+
+  -- Wrap ciphertexts and the password failure budget are control-plane only. The application
+  -- enrols, serves and deletes wraps; the only wrap update is the first statement's application of
+  -- a pending sign-in code key, never the ciphertext. It spends and returns password-check units
+  -- through the failure row's budget columns, never its tenant key. Home notices are inserted and
+  -- read by the application, which may mark only their seen time. Controller and gateway hold
+  -- nothing on these tables.
+  FOREACH cloud_table IN ARRAY ARRAY['exomem_tenant_lock_wraps', 'exomem_tenant_lock_password_failures', 'exomem_tenant_lock_home_notices'] LOOP
+    IF to_regclass(cloud_table) IS NOT NULL THEN
+      EXECUTE format('REVOKE ALL ON %I FROM PUBLIC', cloud_table);
+      FOREACH cloud_role IN ARRAY ARRAY['substrate_app', 'exomem_cellctl', 'exomem_gateway'] LOOP
+        IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = cloud_role) THEN
+          EXECUTE format('REVOKE ALL ON %I FROM %I', cloud_table, cloud_role);
+        END IF;
+      END LOOP;
+      IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'substrate_app') THEN
+        IF cloud_table = 'exomem_tenant_lock_wraps' THEN
+          EXECUTE format('GRANT SELECT, INSERT, DELETE ON %I TO substrate_app', cloud_table);
+          EXECUTE format('GRANT UPDATE (code_key_id, pending_code_key_kind, pending_code_key_version, pending_code_key_public_key) ON %I TO substrate_app', cloud_table);
+        ELSIF cloud_table = 'exomem_tenant_lock_password_failures' THEN
+          EXECUTE format('GRANT SELECT, INSERT ON %I TO substrate_app', cloud_table);
+          EXECUTE format('GRANT UPDATE (cell_id, window_started_at, failures, paused_until, notice_queued_at, updated_at) ON %I TO substrate_app', cloud_table);
+        ELSE
+          EXECUTE format('GRANT SELECT, INSERT ON %I TO substrate_app', cloud_table);
+          EXECUTE format('GRANT UPDATE (seen_at) ON %I TO substrate_app', cloud_table);
+        END IF;
+      END IF;
+    END IF;
+  END LOOP;
 
   -- C5 exists only after migration 0060. Revoke inherited table grants before
   -- applying request/observation column grants, including on upgrade reruns.
@@ -717,6 +792,13 @@ BEGIN
         AND column_name = 'factors_pending_since'
     ) THEN
       GRANT SELECT (factors_pending_since) ON exomem_tenants TO exomem_gateway;
+    END IF;
+    -- Migration 0116: the bearer-token lookup probes the waiting-reset
+    -- partial index for the account notice (`scheduled` before due_at,
+    -- `active` until closes_at). The gateway reads only those five columns.
+    IF to_regclass('exomem_sign_in_resets') IS NOT NULL THEN
+      GRANT SELECT (tenant_id, state, requested_at, due_at, closes_at)
+        ON exomem_sign_in_resets TO exomem_gateway;
     END IF;
   END IF;
 END

@@ -39,6 +39,7 @@ import {
   CloudPrincipalHasNoCellError,
   REQUIRED_CLOUD_SCOPES,
 } from "./cloud-oauth";
+import { tenantLockEnabled } from "./tenant-lock-switch";
 import { executeExomemSql, withExomemTransaction, type ExomemSql } from "./db";
 import { ERROR_CODE_FORMAT } from "./error-code-format";
 import { ExomemHostedError, exomemErrors, safeErrorResponse } from "./errors";
@@ -192,6 +193,7 @@ export type CloudHomeWhatsNewView =
 const LEVEL_REFUSALS = new Set([
   "PREFERENCE_CONFLICT",
   "CLOUD_CELL_READ_ONLY",
+  "CLOUD_CELL_REKEYING",
   "PREFERENCE_OPERATOR_OVERRIDE",
 ] as const);
 type LevelRefusal = typeof LEVEL_REFUSALS extends Set<infer Code> ? Code : never;
@@ -263,6 +265,8 @@ export type ServingCell = {
   state: "serving";
   cellId: string;
   desiredState: "running" | "read_only";
+  rekeyNewCellId: string | null;
+  rekeyRetryAt: Date | null;
 };
 
 /** Release flag: off until the cell rollout that answers these calls is done. */
@@ -291,22 +295,21 @@ export async function servingCell(
 ): Promise<ServingCell | CloudHomeUnavailable> {
   const { rows } = await executeExomemSql`
     /* exomem-cloud:home-serving-cell */
-    SELECT cell.cell_id, cell.desired_state, cell.ready
+    SELECT cell.cell_id, cell.desired_state, cell.ready, cell.rekey_new_cell_id, cell.rekey_retry_at
     FROM exomem_cloud_cells AS cell
     JOIN exomem_tenants AS tenant ON tenant.id = cell.tenant_id
-    WHERE cell.tenant_id = ${principal.tenantId}::uuid
+    WHERE cell.cell_id = exomem_cloud_active_cell_id(${principal.tenantId}::uuid)
       AND tenant.owner_user_id = ${principal.userId}::uuid
       AND tenant.status NOT IN ('deletion_pending', 'deleted')
-      AND cell.desired_state <> 'deleted'
     LIMIT 1
   `;
-  const row = rows[0] as { cell_id: string; desired_state: string; ready: boolean } | undefined;
+  const row = rows[0] as { cell_id: string; desired_state: string; ready: boolean; rekey_new_cell_id: string | null; rekey_retry_at: Date | null } | undefined;
   if (!row) return unavailable("CELL_NOT_READY");
   if (row.desired_state !== "running" && row.desired_state !== "read_only") {
     return unavailable("CELL_STOPPED");
   }
   if (!row.ready) return unavailable("CELL_NOT_READY");
-  return { state: "serving", cellId: row.cell_id, desiredState: row.desired_state };
+  return { state: "serving", cellId: row.cell_id, desiredState: row.desired_state, rekeyNewCellId: row.rekey_new_cell_id, rekeyRetryAt: row.rekey_retry_at };
 }
 
 /** Why the mint wrote no token; Home shows each as unavailable, never as an error. */
@@ -721,7 +724,7 @@ async function writeCloudHomeLevel(
     // The cell refuses every writer while read-only; asking would only spend a call.
     return {
       kind: "refused",
-      code: "CLOUD_CELL_READ_ONLY",
+      code: tenantLockEnabled() && cell.rekeyNewCellId ? "CLOUD_CELL_REKEYING" : "CLOUD_CELL_READ_ONLY",
       current: await readCloudHomeLevels(principal, dependencies),
     };
   }
@@ -922,6 +925,7 @@ const homeChannelOff = () =>
 const levelRefusalMessages: Record<LevelRefusal, string> = {
   PREFERENCE_CONFLICT: "the levels changed since they were read",
   CLOUD_CELL_READ_ONLY: "the account is read-only",
+  CLOUD_CELL_REKEYING: "a re-key is running; retry when it finishes",
   PREFERENCE_OPERATOR_OVERRIDE: "an operator setting fixes the level",
 };
 

@@ -1,6 +1,7 @@
 "use client";
 
 import { productHref } from "@/lib/exomem/product-href";
+import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button, ButtonLink } from "@/components/exomem/Button";
 import { Notice } from "@/components/exomem/Notice";
@@ -71,6 +72,7 @@ import {
   activityUnavailableText,
   banner,
   deletionLinkMinutes,
+  exportPredecessor,
   exportRefusalText,
   exportView,
   firstNoteLine,
@@ -97,6 +99,10 @@ import styles from "./home.module.css";
 import { activityEventKey, createActivityObserver, type ActivityEvent } from "./home-activity";
 import { SourceOffer } from "@/components/exomem/SourceOffer";
 import { useHomeFactors } from "../_factors/home-factors";
+
+const TenantLockHome = dynamic(() =>
+  import("../_lock/lock-flow").then((module) => module.TenantLockHome)
+);
 
 /** Home reads activity, and the status poll, this often while the tab is visible. */
 const REFRESH_MS = 30_000;
@@ -154,6 +160,7 @@ export default function HomeClient({
     exportState.state !== "expired"
       ? exportState.export_id
       : null;
+  const exportDecision = exportPredecessor(exportState);
   const [accountRead, setAccountRead] = useState<AccountRead>("loading");
   const [billing, setBilling] = useState<HomeBilling | null>(null);
   const [apps, setApps] = useState<HomeApp[] | null>(null);
@@ -211,6 +218,16 @@ export default function HomeClient({
   const [storageOpen, setStorageOpen] = useState(false);
   const [deleteMinutes, setDeleteMinutes] = useState<number | null>(null);
   const [referenceCopied, setReferenceCopied] = useState(false);
+  const lockNoticeDismissed = useCallback((noticeId: string) => {
+    setStatus((current) =>
+      current
+        ? {
+            ...current,
+            lockNotices: current.lockNotices.filter((notice) => notice.noticeId !== noticeId),
+          }
+        : current
+    );
+  }, []);
 
   const mounted = useRef(true);
   const statusFlight = useRef(createSingleFlight<StatusRead | null>());
@@ -271,6 +288,8 @@ export default function HomeClient({
                 storage: null,
                 exportSummary: null,
                 connectorUrl: null,
+                tenantLock: false,
+                lockNotices: [],
               }
           );
         }
@@ -573,9 +592,13 @@ export default function HomeClient({
       void refreshStatus();
       return;
     }
-    if (encryptedExportOffered && encryptedExportId && !predecessor) {
-      askToReplaceExport(encryptedExportId);
-      return;
+    if (!predecessor) {
+      // An expired export is already gone: the click names it as predecessor.
+      if (exportDecision.kind === "supersede") predecessor = exportDecision.id;
+      else if (encryptedExportOffered && exportDecision.kind === "ask") {
+        askToReplaceExport(exportDecision.id);
+        return;
+      }
     }
     setExportBusy(true);
     setExportMessage(null);
@@ -608,7 +631,9 @@ export default function HomeClient({
         setStatus((current) => (current ? { ...current, exportSummary: result.summary } : current));
       } else {
         setExportMessage(exportRefusalText(result.code, result.retryAfterMs, { now: Date.now() }));
-        if (result.code === "EXPORT_IN_PROGRESS") void refreshStatus();
+        if (result.code === "EXPORT_IN_PROGRESS" || result.code === "EXPORT_CONFLICT") {
+          void refreshStatus();
+        }
       }
     } catch (error) {
       if (error instanceof SignedOutError) goToSignIn();
@@ -1065,8 +1090,8 @@ export default function HomeClient({
                 onExport={() => void onExport()}
                 onDownload={(exportId) => void onDownload(exportId)}
                 onReplaceExport={
-                  encryptedExportOffered && encryptedExportId && !exportBusy
-                    ? () => askToReplaceExport(encryptedExportId)
+                  encryptedExportOffered && exportDecision.kind === "ask" && !exportBusy
+                    ? () => askToReplaceExport(exportDecision.id)
                     : undefined
                 }
                 deletion={account?.kind ?? null}
@@ -1107,6 +1132,17 @@ export default function HomeClient({
               billingBusy={billingBusy}
               billingMessage={billingError?.control === "plan" ? billingError.text : null}
               onStorage={canAddStorage ? openStorage : undefined}
+              tenantLockControl={
+                status?.tenantLock ? (
+                  <TenantLockHome
+                    enabled={account?.kind === "owner" && !signedOut && !signingOut}
+                    email={account?.kind === "owner" ? account.email : null}
+                    onSignedOut={goToSignIn}
+                    notices={status.lockNotices}
+                    onNoticeDismissed={lockNoticeDismissed}
+                  />
+                ) : undefined
+              }
             />
             {factors.section}
           </div>

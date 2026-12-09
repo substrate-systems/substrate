@@ -29,6 +29,9 @@ import {
   type RandomBytesSource,
 } from "./security";
 
+import { cookieValue } from "./cookie-value";
+export { cookieValue };
+
 export const EXOMEM_SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 export type SessionMaterial = {
@@ -75,18 +78,6 @@ export function mintSessionMaterial(
   };
 }
 
-export function cookieValue(request: Request, name: string): string | null {
-  const header = request.headers.get("cookie");
-  if (!header) return null;
-  for (const part of header.split(";")) {
-    const separator = part.indexOf("=");
-    if (separator < 0) continue;
-    if (part.slice(0, separator).trim() === name) {
-      return part.slice(separator + 1).trim() || null;
-    }
-  }
-  return null;
-}
 
 export function magicLinkChallengeFromRequest(request: Request): string | null {
   return renamedValue(MAGIC_CHALLENGE_COOKIE, (name) => cookieValue(request, name));

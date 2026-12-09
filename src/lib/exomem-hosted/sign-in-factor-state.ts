@@ -15,10 +15,11 @@ import type { SignInFactorNoticeChange } from "@/lib/email-templates/exomem-sign
 
 /** The values of `exomem_sessions.auth_methods`, as `exomem_auth_methods_known` (0112) declares them. */
 export type AuthMethod = "email_code" | "passkey" | "totp" | "code_key" | "invitation";
+
 /** The two factors that the session rule counts. */
 export type FactorMethod = Extract<AuthMethod, "passkey" | "totp">;
 
-const FACTOR_CHECK_WINDOW_MS = 15 * 60 * 1000;
+export const FACTOR_CHECK_WINDOW_MS = 15 * 60 * 1000;
 const MAILBOX_PROOF_WINDOW_MS = 10 * 60 * 1000;
 const SESSION_CHECK_BUDGET = 10;
 export const AUTHENTICATOR_LOCK_AFTER_MISSES = 100;

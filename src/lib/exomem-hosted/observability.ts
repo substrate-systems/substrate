@@ -25,6 +25,11 @@ const EVENT_NAMES = new Set([
   "access.magic_link.delivery_failed",
   "access.sign_in_code.redeemed",
   "access.sign_in_code.refused",
+  // The reset's states and start, as `exomem_sign_in_resets_state_check` declares them.
+  "access.sign_in_reset.started",
+  "access.sign_in_reset.cancelled",
+  "access.sign_in_reset.expired",
+  "access.sign_in_reset.finished",
   "access.email.accepted",
   "access.email.delivery_failed",
   "access.email.cancelled",

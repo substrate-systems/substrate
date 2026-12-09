@@ -11,15 +11,18 @@ import { cloudImportRecipientBinding } from "../lib/exomem/cloud-import-contract
 import type { ExomemCloudConfig } from "../lib/exomem-hosted/cloud-config";
 import { signCloudJwt } from "../lib/exomem-hosted/cloud-jwt";
 import type { ActiveCloudOAuthLogin } from "../lib/exomem-hosted/cloud-oauth";
+import { renamedHeader } from "./renamed-headers";
 
 // Version 1 of the protocol; the Exomem cell verifies the same names and formats.
 const CLOUD_ORIGIN_AUDIENCE = "exomem-cloud-origin";
 const CLOUD_UPLOAD_ROUTE_AUDIENCE = "exomem-cloud-upload-route";
 const IMPORT_RECIPIENT_REPLY_AUDIENCE = "exomem-import-recipient-response";
 const IMPORT_RECIPIENT_REPLY_LIFETIME_SECONDS = 10;
-export const CLOUD_ORIGIN_HEADER = "x-exomem-cloud-origin";
-export const CLOUD_UPLOAD_ROUTE_HEADER = "x-exomem-cloud-upload-route";
-export const CLOUD_UPLOAD_TICKET_HEADER = "x-exomem-cloud-upload-ticket";
+// Each proof header reaches the cell under both spellings: a cell on a
+// release before the rename reads only `x-exomem-*`.
+export const CLOUD_ORIGIN_HEADER = renamedHeader("x-exomem-cloud-origin");
+export const CLOUD_UPLOAD_ROUTE_HEADER = renamedHeader("x-exomem-cloud-upload-route");
+export const CLOUD_UPLOAD_TICKET_HEADER = renamedHeader("x-exomem-cloud-upload-ticket");
 export const CLOUD_UPLOAD_PATH = "/upload";
 export const CLOUD_DOWNLOAD_PATH = "/download";
 // The cell's own well-known path, served unauthenticated inside the cluster;

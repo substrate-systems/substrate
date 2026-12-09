@@ -1,6 +1,14 @@
 "use client";
 
-import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from "react";
 import { Button } from "@/components/exomem/Button";
 import { CodeSlots } from "@/components/exomem/CodeSlots";
 import { Modal } from "@/components/exomem/Modal";
@@ -11,11 +19,13 @@ import {
   authenticate,
   CeremonyError,
   register,
+  sendAssertion,
   signalUnknownCredential,
   useWebAuthnRuns,
 } from "./ceremony";
 import { codeKeyFor, mintCode, sameCode, signSessionChallenge } from "./codes";
 import { cardCopy, flowCopy, recoveryCopy, recoveryHomeCopy } from "./copy";
+import { focusElement, useFocusWhenFree } from "./focus";
 import {
   addCodeKey,
   checkApp,
@@ -108,6 +118,21 @@ function adds(task: FactorTask): boolean {
 
 function codeKind(task: FactorTask): CodeKeyInput["kind"] {
   return task.op === "add_contact" ? "contact" : "recovery";
+}
+
+/**
+ * Moves the focus into a dialog step that replaced the last one's controls: to its field, else
+ * its first button, else the dialog's title. Focus already inside the step (an autoFocus field)
+ * stays.
+ */
+function focusStep(root: HTMLElement | null) {
+  if (!root || root.contains(document.activeElement)) return;
+  const target =
+    root.querySelector<HTMLElement>("[data-step-focus]") ??
+    root.querySelector<HTMLElement>("input") ??
+    root.querySelector<HTMLElement>("button:not(:disabled)") ??
+    root.closest("dialog")?.querySelector<HTMLElement>("h2");
+  focusElement(target ?? null);
 }
 
 /** The step that comes next, from the card and what the person has done so far. */
@@ -360,6 +385,15 @@ export function FactorFlow({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [step]);
 
+  // Each step replaces the last one's controls, so the focus would fall to <body>.
+  const body = useRef<HTMLDivElement>(null);
+  const shownStep = useRef(step.kind);
+  useLayoutEffect(() => {
+    if (shownStep.current === step.kind) return;
+    shownStep.current = step.kind;
+    focusStep(body.current);
+  }, [step.kind]);
+
   const title =
     step.kind === "check"
       ? flowCopy.checkTitle
@@ -383,10 +417,10 @@ export function FactorFlow({
                   ? flowCopy.appAddedTitle
                   : taskTitle(task);
 
-  let body: ReactNode;
+  let content: ReactNode;
   switch (step.kind) {
     case "confirm":
-      body = (
+      content = (
         <ConfirmStep
           task={task}
           card={card}
@@ -396,7 +430,7 @@ export function FactorFlow({
       );
       break;
     case "code_proof":
-      body = (
+      content = (
         <CodeProofStep
           card={card}
           tenantId={tenantId}
@@ -407,7 +441,7 @@ export function FactorFlow({
       );
       break;
     case "check":
-      body = (
+      content = (
         <CheckStep
           card={card}
           passkeysOffered={passkeysOffered}
@@ -418,7 +452,7 @@ export function FactorFlow({
       );
       break;
     case "mailbox":
-      body = (
+      content = (
         <MailboxStep
           email={email}
           onPassed={() => settle({ mailboxed: true, needMailbox: false })}
@@ -428,7 +462,7 @@ export function FactorFlow({
       );
       break;
     case "show_code":
-      body = (
+      content = (
         <ShowCodeStep
           code={step.code}
           kind={codeKind(task)}
@@ -442,7 +476,7 @@ export function FactorFlow({
       );
       break;
     case "type_code":
-      body = (
+      content = (
         <TypeCodeStep
           code={step.code}
           kind={codeKind(task)}
@@ -453,7 +487,7 @@ export function FactorFlow({
       );
       break;
     case "working":
-      body = (
+      content = (
         <p className={styles.status} role="status">
           {task.op === "add_passkey"
             ? task.kind === "security_key"
@@ -466,7 +500,7 @@ export function FactorFlow({
       );
       break;
     case "app":
-      body = (
+      content = (
         <AppStep
           enrolment={step.enrolment}
           onConfirm={async (code) => {
@@ -498,7 +532,7 @@ export function FactorFlow({
       break;
     case "named":
     case "rename":
-      body = (
+      content = (
         <NameStep
           initial={step.kind === "rename" && task.op === "rename_passkey" ? task.passkey.name : ""}
           passkeyId={
@@ -516,7 +550,7 @@ export function FactorFlow({
       );
       break;
     case "app_added":
-      body = (
+      content = (
         <div className={styles.dialogActions}>
           <Button variant="primary" size="dialog" onClick={onClose}>
             {flowCopy.done}
@@ -525,7 +559,7 @@ export function FactorFlow({
       );
       break;
     case "failed":
-      body = (
+      content = (
         <>
           <p className={`${styles.status} ${styles.statusAlert}`} role="alert">
             {step.message}
@@ -551,7 +585,9 @@ export function FactorFlow({
 
   return (
     <Modal open onClose={onClose} title={title} width={420} placement="top" phoneFullWidth>
-      <div className={styles.dialogBody}>{body}</div>
+      <div ref={body} className={styles.dialogBody}>
+        {content}
+      </div>
     </Modal>
   );
 }
@@ -567,6 +603,12 @@ function ConfirmStep({
   onConfirm: () => void;
   onCancel: () => void;
 }) {
+  // The dialog would focus its first button, the destructive one; Enter must not remove.
+  // An effect, not autoFocus: showModal() runs after the children mount and moves the focus.
+  const cancel = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    cancel.current?.focus({ preventScroll: true });
+  }, []);
   const line =
     task.op === "remove_passkey"
       ? isLastFactor(card, "passkey")
@@ -592,7 +634,7 @@ function ConfirmStep({
         >
           {task.op === "replace_recovery" ? cardCopy.replace : flowCopy.removePrimary}
         </Button>
-        <Button variant="ghost" size="dialog" onClick={onCancel}>
+        <Button ref={cancel} variant="ghost" size="dialog" onClick={onCancel}>
           {flowCopy.cancel}
         </Button>
       </div>
@@ -630,6 +672,9 @@ function CheckStep({
   const lineId = useId();
   const passkey = card.passkeys.length > 0 && passkeysOffered && runs;
   const app = card.authenticatorApp?.state === "active";
+  const passkeyButton = useRef<HTMLButtonElement>(null);
+  const cancelButton = useRef<HTMLButtonElement>(null);
+  useFocusWhenFree(state === "spent", () => passkeyButton.current ?? cancelButton.current);
 
   function refused(error: unknown) {
     const code = refusalCode(error);
@@ -640,15 +685,19 @@ function CheckStep({
     }
     if (code === "AUTHENTICATOR_LOCKED") {
       setState("spent");
-      return setLine((error as Error).message);
+      return setLine(cardCopy.appLocked);
     }
     setState("refused");
     setLine(
       error instanceof CeremonyError
         ? flowCopy.passkeyStopped
-        : code === "FACTOR_REFUSED"
-          ? flowCopy.codeWrong
-          : flowCopy.failed
+        : code === "PASSKEY_UNKNOWN"
+          ? card.passkeys.length === 1
+            ? flowCopy.passkeyUnknownLast
+            : flowCopy.passkeyUnknown
+          : code === "FACTOR_REFUSED"
+            ? flowCopy.codeWrong
+            : flowCopy.failed
     );
   }
 
@@ -657,7 +706,10 @@ function CheckStep({
     setWorking(true);
     setLine(null);
     try {
-      await checkPasskey(await authenticate(await checkOptions()));
+      const options = await checkOptions();
+      const response = await authenticate(options);
+      // A passkey removed in another tab since the options were read: the provider hears of it.
+      await sendAssertion(options, response, () => checkPasskey(response));
       onChecked();
     } catch (error) {
       if (!(error instanceof CeremonyError && error.failure === "aborted")) refused(error);
@@ -685,6 +737,8 @@ function CheckStep({
       {passkey ? (
         <div className={styles.dialogActions}>
           <Button
+            ref={passkeyButton}
+            data-step-focus
             variant="primary"
             size="dialog"
             working={working}
@@ -725,7 +779,7 @@ function CheckStep({
         <p className={`${styles.status} ${styles.statusAlert}`}>{cardCopy.passkeysUnavailable}</p>
       ) : null}
       <div className={styles.dialogActions}>
-        <Button variant="ghost" size="dialog" onClick={onCancel}>
+        <Button ref={cancelButton} variant="ghost" size="dialog" onClick={onCancel}>
           {flowCopy.cancel}
         </Button>
       </div>
@@ -751,6 +805,12 @@ function MailboxStep({
   const [line, setLine] = useState<string | null>(null);
   const lineId = useId();
   const sending = useRef(false);
+  const resendButton = useRef<HTMLButtonElement>(null);
+  const cancelButton = useRef<HTMLButtonElement>(null);
+  // A spent check session offers nothing to send again to: Cancel is the next way on.
+  useFocusWhenFree(state === "spent", () => cancelButton.current);
+  // A failed send hides the code field; the focus lands on "Send a new code", not <body>.
+  useFocusWhenFree(sent === "failed", () => resendButton.current);
 
   async function send() {
     if (sending.current) return;
@@ -768,7 +828,8 @@ function MailboxStep({
       )
         return onSignedOut();
       setSent("failed");
-      setLine(refusalCode(error) === "RATE_LIMITED" ? (error as Error).message : flowCopy.failed);
+      // The server's RATE_LIMITED message is a protocol string, not a line for the page.
+      setLine(refusalCode(error) === "RATE_LIMITED" ? flowCopy.emailLimited : flowCopy.failed);
     } finally {
       sending.current = false;
     }
@@ -801,15 +862,15 @@ function MailboxStep({
 
   return (
     <>
-      <p className={styles.status} role="status">
-        {sent === "sending"
-          ? flowCopy.emailSending
-          : sent === "sent"
-            ? email
+      {sent !== "failed" ? (
+        <p className={styles.status} role="status">
+          {sent === "sending"
+            ? flowCopy.emailSending
+            : email
               ? flowCopy.emailSentTo(email)
-              : flowCopy.emailSent
-            : ""}
-      </p>
+              : flowCopy.emailSent}
+        </p>
+      ) : null}
       {sent !== "failed" ? (
         <div className={styles.slots}>
           <CodeSlots
@@ -826,6 +887,7 @@ function MailboxStep({
           />
         </div>
       ) : null}
+      {/* A live region: a refused code and a refused send are both read out. */}
       <p
         id={lineId}
         className={
@@ -833,19 +895,23 @@ function MailboxStep({
             ? `${styles.status} ${styles.statusAlert}`
             : styles.status
         }
+        role="status"
       >
         {line ?? ""}
       </p>
       <div className={styles.dialogActions}>
-        <Button
-          variant="secondary"
-          size="dialog"
-          working={sent === "sending"}
-          onClick={() => void send()}
-        >
-          {flowCopy.emailResend}
-        </Button>
-        <Button variant="ghost" size="dialog" onClick={onCancel}>
+        {state !== "spent" ? (
+          <Button
+            ref={resendButton}
+            variant="secondary"
+            size="dialog"
+            working={sent === "sending"}
+            onClick={() => void send()}
+          >
+            {flowCopy.emailResend}
+          </Button>
+        ) : null}
+        <Button ref={cancelButton} variant="ghost" size="dialog" onClick={onCancel}>
           {flowCopy.cancel}
         </Button>
       </div>
@@ -963,10 +1029,9 @@ function ShowCodeStep({
       {warn && kind === "recovery" ? (
         <p className={home.dialogText}>{cardCopy.lossWarning}</p>
       ) : null}
-      <div className={styles.codeBox}>
-        <p className={styles.code} aria-label={flowCopy.typeBackLabel(kind)}>
-          {code}
-        </p>
+      {/* A named group: a <p> cannot carry a name, and the group's is read before the code. */}
+      <div className={styles.codeBox} role="group" aria-label={flowCopy.typeBackLabel(kind)}>
+        <p className={styles.code}>{code}</p>
         <div className={styles.codeTools}>
           <Button
             size="detail"
@@ -1067,6 +1132,8 @@ function AppStep({
   const [line, setLine] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const lineId = useId();
+  const restartButton = useRef<HTMLButtonElement>(null);
+  useFocusWhenFree(state === "spent", () => restartButton.current);
   async function confirm(digits: string) {
     if (state === "checking" || state === "spent") return;
     setState("checking");
@@ -1121,13 +1188,14 @@ function AppStep({
               ? `${styles.status} ${styles.statusAlert}`
               : styles.status
           }
+          role="status"
         >
           {line ?? flowCopy.appConfirmLabel}
         </p>
       </div>
       <div className={styles.dialogActions}>
         {state === "spent" ? (
-          <Button variant="primary" size="dialog" onClick={onRestart}>
+          <Button ref={restartButton} variant="primary" size="dialog" onClick={onRestart}>
             {flowCopy.tryAgain}
           </Button>
         ) : null}
@@ -1239,6 +1307,12 @@ export function ProofDialog({
         refusalCode(error) === "EXOMEM_SESSION_INVALID" ? onSignedOut() : setCard("failed")
     );
   }, [need, onSignedOut]);
+  // The dialog opens on "Checking…", so the check's controls arrive after the focus has landed.
+  const body = useRef<HTMLDivElement>(null);
+  const loaded = card !== null;
+  useLayoutEffect(() => {
+    if (loaded) focusStep(body.current);
+  }, [loaded]);
   return (
     <Modal
       open
@@ -1248,7 +1322,7 @@ export function ProofDialog({
       placement="top"
       phoneFullWidth
     >
-      <div className={styles.dialogBody}>
+      <div ref={body} className={styles.dialogBody}>
         {need === "mailbox" ? (
           <MailboxStep
             email={email}

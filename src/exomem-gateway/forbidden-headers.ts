@@ -105,6 +105,11 @@ const RELEASE_SELECTOR_FIELDS = new Set([
   "command_fingerprint",
 ]);
 
+// The gateway's internal header prefix under each of the product's names:
+// cells and clients on releases before the rename read only `x-exomem-*`, so
+// a caller's internal header is refused under both spellings.
+const INTERNAL_HEADER_PREFIXES = ["x-exomem-", "x-evermatter-"] as const;
+
 function normalizeField(value: string): string {
   return value
     .trim()
@@ -119,9 +124,14 @@ export function hasForbiddenGatewayHeaders(headers: Headers): boolean {
   for (const [name, value] of headers) {
     const normalized = name.toLowerCase();
     const selector = normalizeField(normalized);
+    const internalPrefix = INTERNAL_HEADER_PREFIXES.find((prefix) =>
+      normalized.startsWith(prefix)
+    );
     if (
-      (normalized.startsWith("x-exomem-") &&
-        normalized !== "x-exomem-csrf" &&
+      // The `csrf` exception follows the prefix, so the double-submit header
+      // passes under either spelling; the trusted-ingress name is one exact name.
+      (internalPrefix !== undefined &&
+        normalized !== `${internalPrefix}csrf` &&
         normalized !== trustedIngressHeader) ||
       normalized.startsWith("x-tenant") ||
       normalized === "x-cell-id" ||

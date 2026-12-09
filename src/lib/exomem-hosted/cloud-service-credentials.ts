@@ -95,8 +95,7 @@ export async function issueCloudServiceCredentialAtomic(
       SELECT tenant.id, cell.cell_id
       FROM exomem_tenants AS tenant
       JOIN exomem_cloud_cells AS cell
-        ON cell.tenant_id = tenant.id
-       AND cell.desired_state <> 'deleted'
+        ON cell.cell_id = exomem_cloud_active_cell_id(tenant.id)
       WHERE (
           tenant.id = ${selector.tenantId}::uuid
           OR (
@@ -236,13 +235,13 @@ export async function findCloudServiceCredential(
     /* exomem-cloud:find-service-credential */
     SELECT credential.id, credential.tenant_id, credential.principal,
            tenant.owner_user_id AS user_id,
-           cell.cell_id, cell.desired_state AS cell_desired_state
+           cell.cell_id, cell.desired_state AS cell_desired_state,
+           cell.rekey_new_cell_id, cell.rekey_retry_at
     FROM exomem_cloud_service_credentials AS credential
     JOIN exomem_tenants AS tenant
       ON tenant.id = credential.tenant_id
     JOIN exomem_cloud_cells AS cell
-      ON cell.tenant_id = credential.tenant_id
-     AND cell.desired_state <> 'deleted'
+      ON cell.cell_id = exomem_cloud_active_cell_id(credential.tenant_id)
     WHERE credential.secret_digest = ${secretDigest}
       AND credential.revoked_at IS NULL
       AND exomem_cloud_tenant_access_allowed(credential.tenant_id, tenant.owner_user_id)
@@ -256,6 +255,8 @@ export async function findCloudServiceCredential(
         user_id: string;
         cell_id: string;
         cell_desired_state: ActiveCloudOAuthAccessToken["cellDesiredState"];
+        rekey_new_cell_id: string | null;
+        rekey_retry_at: Date | null;
       }
     | undefined;
   if (!row) return null;
@@ -274,6 +275,8 @@ export async function findCloudServiceCredential(
     scopes: [...REQUIRED_CLOUD_SCOPES],
     cellId: row.cell_id,
     cellDesiredState: row.cell_desired_state,
+    rekeyNewCellId: row.rekey_new_cell_id,
+    rekeyRetryAt: row.rekey_retry_at,
     client: {
       clientName: row.principal,
       admissionMode: "service",
@@ -284,5 +287,7 @@ export async function findCloudServiceCredential(
     },
     firstParty: false,
     serviceCredential: true,
+    // A service credential never carries the owner's sign-in reset notice.
+    reset: null,
   };
 }

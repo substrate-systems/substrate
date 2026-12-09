@@ -67,6 +67,7 @@ grants. Never reuse a cell credential as a control-plane secret.
 | `EXOMEM_SELF_SERVE_ADMISSION`                                                                                                                                                                                                                                                                                              | `waitlist` (default) or `open`. See "Start admission" below. An unset or unrecognized value reads as `waitlist`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `EXOMEM_SELF_SERVE_ADMISSIONS_PER_HOUR`                                                                                                                                                                                                                                                                                    | Start links that `open` mode hands out per hour, to newcomers and promoted people together. Unset or not a positive whole number reads as 5. See "Start admission" below.                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `EXOMEM_CLOUD_EXPORTS_ENABLED`                                                                                                                                                                                                                                                                                             | `true` turns on the owner export once the cell controller packs exports; anything else is off. The landing and privacy pages read it at build time, so a change needs a redeploy.                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `EXOMEM_CLOUD_EXPORT_STAGING_ENDPOINT`                                                                                                                                                                                                                                                                                     | The https origin of the protected exports' staging endpoint, the same value as the executor's `EXOMEM_EXECUTOR_STAGING_ENDPOINT`; protected export links on any other host, or with it unset, are refused.                                                                                                                                                                                                                                                                                                                                                                              |
 | `EXOMEM_CLOUD_GRANT_SIGNING_KEY`                                                                                                                                                                                                                                                                                           | Production only; never set it in Preview or Development. Web app only: an Ed25519 private key in PEM form that signs the operation grant of each export and import request. Use a key apart from `EXOMEM_CLOUD_ARTIFACT_SIGNING_KEY`, and give each cell only the matching public key. Unset, Substrate signs no grant, the request row keeps a NULL grant, and the cells log `grant_missing`. A value that is not an Ed25519 private key is logged by name only and treated as unset.                                                                                                  |
 | `EXOMEM_CLOUD_RESTORE_EXECUTOR_SECRET`                                                                                                                                                                                                                                                                                     | Production only; never set it in Preview or Development. Web app only, with the same value in the platform restore executor and never in the cell controller: a secret of at least 32 printable ASCII characters, with no whitespace and no byte-order mark, that authenticates the executor's request for a restore permission, which `EXOMEM_CLOUD_GRANT_SIGNING_KEY` then signs. Unset, shorter or padded (write it without a trailing newline), `/api/exomem/cloud/restore-permissions` answers 404 and signs nothing.                                                              |
 | `EXOMEM_CLOUD_DELETION_GRANT_SIGNING_KEY`                                                                                                                                                                                                                                                                                  | Production only; never set it in Preview or Development. Web app only: an Ed25519 private key in PEM form that signs the deletion grant Substrate stores when it deletes a cell. Use a key apart from `EXOMEM_CLOUD_GRANT_SIGNING_KEY`, and give the Exomem executors only the matching public key, through their `cellDeletion.grantPublicKeys` value. Unset, a cell deletion still succeeds and stores no grant, and nothing purges the cell's backups or media. A value that is not an Ed25519 private key is logged by name only and treated as unset.                              |
@@ -666,7 +667,9 @@ predate the image that needs them. Migration 0062 adds the lane and its arm;
 0088 adds the one admission function, `exomem_oauth_client_admitted`, and the
 stored `client_context`. The gateway reads the function on every token lookup,
 for every client, so roll a gateway image that calls it only after that web
-deploy, or every MCP call fails. The function exists first, so an older
+deploy, or every MCP call fails. Migration 0116 adds `exomem_sign_in_resets`,
+which the gateway's token lookup probes on every MCP request whether the reset
+switch is on — the same rule holds for it. The function exists first, so an older
 gateway's inlined rule keeps working against the new schema during the window.
 
 Enable the lane only when all of these are true:
@@ -1286,11 +1289,93 @@ account holds. While an account waits for a new factor after a recovery, the
 trigger refuses every owner session. Marketplace reviewer accounts are exempt
 and cannot hold a factor.
 
-There is no reset. An owner who loses every passkey, the authenticator app
-and every recovery code loses the account, and no operator action restores
-it. The unlock in "Unlock sign-in codes" clears the budgets that wrong
+The unlock in "Unlock sign-in codes" clears the budgets that wrong
 authenticator-app codes spent at the second step, and nothing more: it removes
 no factor and signs nobody in.
+
+#### The sign-in reset
+
+An owner who loses every factor is not locked out while
+`EXOMEM_SIGN_IN_RESET=on` and the account's keys-side lock is off. From "Lost
+everything?" on the sign-in's second step or the recovery view, they start a
+reset on a pending sign-in: it waits seven days, then they finish it from the
+same flow with a fresh emailed code. The finish revokes every passkey with the
+cause `reset`, removes the app and every code key, ends every earlier session
+and pending sign-in, revokes every assistant grant, and signs the browser in
+on the emailed code — the same landing state as a recovery. The OpenSpec
+change `add-sign-in-reset` holds the design.
+
+Preconditions: the account must hold a factor, `records.wired` must be
+true and the keys side's lock off — the factor, `wired` and lock reads
+are enforced in `sign-in-reset.ts`, while `wired` is a contract the keys
+side holds, meaning the records are real AND the keys side's lock-on
+write takes the tenant row `FOR UPDATE` and re-checks its session and
+passkeys under it, which is what makes the finish's lock read atomic.
+"Lock on" means every lock state from the first wrap of memory under
+sign-in's passkeys or code keys onward — enrolment or conversion in
+progress counts; the state does not live in this database, so a lock
+coming on mid-wait is cancelled only when a finish meets it here, and
+the change that lands the state adds the cancel trigger in the same
+migration. The lock's own recovery outranks a reset, and
+a finish under it cancels the reset with reason `lock`, which commits
+before the refusal answers; a finish with the records unwired refuses
+with its own error, not the lock's, and leaves the reset waiting. One
+waiting reset per account; an owner-proved cancel sets the account's
+`sign_in_reset_blocked_at`, which refuses every new start until the
+account email changes, an owner lifts it on Home after a fresh factor
+check, or 180 days pass (`SIGN_IN_RESET_BLOCK_MS`).
+
+Notices. The owner's email hears of every phase: `sign_in_reset_started`,
+`sign_in_reset_reminder` 24 hours before due, `sign_in_reset_due` when the
+wait ends, and one ended notice — `sign_in_reset_cancelled`,
+`sign_in_reset_expired` or `sign_in_reset_finished` — sent by the minute
+sweep, which also marks `notified_at` so a repeated sweep sends nothing
+twice. The started, reminder and due emails carry no link to the
+`/exomem/reset` page and show its address as text for the owner to type —
+the wordmark still links Home and mail clients may auto-link the typed
+address, but a lookalike "cancel your reset" mail has no cancel link to
+imitate; the cancelled email names no page. A connected cell hears a
+`scheduled` account notice before due and an `active` one after it, unless
+an incident is active — an incident goes first and hides it only while it
+is active.
+
+Read a waiting reset:
+
+```sql
+SELECT state, requested_at, due_at, closes_at, cancel_reason, owner_proved,
+       request_device_id, notified_at
+FROM exomem_sign_in_resets WHERE tenant_id = $1;
+```
+
+`waiting` is the only live state. `cancel_reason` is one of `factor_sign_in`,
+`factor_check`, `recovery`, `app_code`, `code_key`, `lock`;
+`owner_proved` is generated from the reason — every reason but
+`lock` is owner-proved — and gates the block trigger on
+`sign_in_reset_blocked_at`. Home offers no own cancel: a fresh factor
+check there cancels by trigger with reason `factor_check`, and the
+mailbox alone proves no factor.
+`request_device_id` names the sign-in device that asked,
+when known.
+
+The cancel page (`/exomem/reset`) takes the account's typed email with two
+consecutive authenticator-app codes or a recovery-code signature — and the
+page and its routes answer 404 until the keys side's records are wired:
+no reset can exist before then, and the routes would only expose the
+enumeration oracles. The app-code tries and the code-key challenge are
+each bounded per network plus the typed address (IPv6 per /48 prefix,
+IPv4 per address), and a generous per-network lane (200 an hour) draws on
+all three routes whatever address is typed; the code-key proof itself
+draws no per-address lane — a 128-bit secret needs no guessing bound —
+but a spent per-network lane refuses even a right signature from that
+network. Neither touches the account's budgets or the
+app lock; a mailbox holder on the owner's own network can spend both of
+that network's cancel-page lanes for the owner's address, and the owner
+then cancels from another network or by a passkey sign-in on Home. The operator cannot finish or cancel a reset for the
+owner. The finish path runs only on an emailed-code pending sign-in and a
+fresh emailed code — an invitation's pending proves no emailed code — there is no operator route, and the table's CHECKs and triggers
+keep a reset's own state machine honest. If an owner asks, the answers are
+the cancel page with the account email and two app codes or a recovery
+code, a factor check on Home, or waiting for the window to expire.
 
 #### Turn the factors on
 

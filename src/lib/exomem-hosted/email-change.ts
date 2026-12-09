@@ -153,7 +153,9 @@ export async function completeExomemEmailChange(
           WHERE id = ${owner.owner_user_id}::uuid
         `;
         await tx`
-          UPDATE exomem_tenants SET magic_link_generation = magic_link_generation + 1, updated_at = now()
+          UPDATE exomem_tenants
+          SET magic_link_generation = magic_link_generation + 1, updated_at = now(),
+              sign_in_reset_blocked_at = NULL
           WHERE id = ${tenantId}::uuid
         `;
         await recordPaddleReceiptContactIntent(tx, tenantId);

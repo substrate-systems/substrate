@@ -280,6 +280,33 @@ export const EXOMEM_RATE_LIMITS = {
     limit: 10,
     windowSeconds: 60 * 60,
   },
+  // The sign-in reset's bounded proofs, per network address plus the typed address
+  // (add-sign-in-reset decision 4): a passkey draws none, an app-code pair draws this — the
+  // app's miss counter never runs on this path; against guessing, the pair itself is the
+  // bound, its hit chance the square of one code's. A code key is a 128-bit secret, so its
+  // signature proof draws no lane at all.
+  signInResetAppNetwork: {
+    scope: "exomem:sign-in-reset-app:network",
+    limit: 30,
+    windowSeconds: 60 * 60,
+  },
+  // The code-key challenge's own bound, per network plus the typed address (decision 4):
+  // asking for a challenge spends nothing of the cancel's tries.
+  signInResetCodeChallenge: {
+    scope: "exomem:sign-in-reset-code-challenge:network",
+    limit: 30,
+    windowSeconds: 60 * 60,
+  },
+  // One generous bound over every cancel-page route per network (decision 4), whatever address
+  // is typed: it caps the routes' bounded work when many typed addresses share a network, the
+  // way `signInCodeFailureNetwork` caps sign-in. Two hundred an hour leaves an office far more
+  // than its real cancels; a spent lane refuses even a right signature from that network — the
+  // owner cancels from another network or by a passkey sign-in on Home.
+  signInResetCancelNetwork: {
+    scope: "exomem:sign-in-reset-cancel:network",
+    limit: 200,
+    windowSeconds: 60 * 60,
+  },
   // Email-check sends per account: as many as start emails per address, so the check cannot be
   // used to flood the owner's mailbox.
   sessionEmailCheckSend: {

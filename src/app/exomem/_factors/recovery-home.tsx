@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/exomem/Button";
 import { Notice } from "@/components/exomem/Notice";
 import { appPagePathHere } from "@/lib/exomem-hosted/hosted-browser";
@@ -9,6 +9,7 @@ import home from "../home/home.module.css";
 import { cardCopy, recoveryHomeCopy } from "./copy";
 import { endRecoverySession, readFactors, refusalCode, type FactorsRead } from "./factor-api";
 import { FactorFlow, type FactorTask } from "./factor-flow";
+import { focusWhenFree } from "./focus";
 import styles from "./factors.module.css";
 
 type Read =
@@ -52,6 +53,18 @@ export function RecoveryHome() {
     };
   }, [refresh]);
 
+  // An expiry or a retry replaces the control that held the focus (a dialog's field, "Try
+  // again"), so the focus would fall to <body>: it moves to the view's first action. The first
+  // read after the page loads moves nothing.
+  const actions = useRef<HTMLDivElement>(null);
+  const shown = useRef<Read["state"]>("loading");
+  useEffect(() => {
+    const before = shown.current;
+    shown.current = read.state;
+    if (before === "loading" || before === read.state) return;
+    focusWhenFree(() => actions.current?.querySelector<HTMLElement>("button") ?? null);
+  }, [read.state]);
+
   const toSignIn = () => window.location.replace(appPagePathHere("/exomem/sign-in"));
   async function signOut() {
     setSigningOut(true);
@@ -74,7 +87,11 @@ export function RecoveryHome() {
         signingOut={signingOut}
         live={false}
       />
-      <div className={home.column} aria-busy={read.state === "loading" || undefined}>
+      <div
+        ref={actions}
+        className={home.column}
+        aria-busy={read.state === "loading" || undefined}
+      >
         <StatusBlock
           live={false}
           headline={read.state === "expired" ? recoveryHomeCopy.expired : recoveryHomeCopy.headline}

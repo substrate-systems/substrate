@@ -9,16 +9,18 @@ import { Section } from "../home/home-chrome";
 import { dayMonth } from "../home/home-format";
 import home from "../home/home.module.css";
 import { signalAcceptedCredentials, signalUserDetails } from "./ceremony";
-import { cardCopy, flowCopy, recommendationCopy } from "./copy";
+import { cardCopy, flowCopy, recommendationCopy, resetCardCopy } from "./copy";
 import {
   acknowledgeRecovery,
+  allowSignInReset,
   dismissRecommendation,
   readFactors,
   refusalCode,
   type FactorsRead,
   type SecurityCard,
 } from "./factor-api";
-import { FactorFlow, type FactorTask } from "./factor-flow";
+import { FactorFlow, ProofDialog, type FactorTask } from "./factor-flow";
+import { focusAfterRender } from "./focus";
 import {
   everyPasskeyOnOneDevice,
   hasFactor,
@@ -28,6 +30,8 @@ import {
 import styles from "./factors.module.css";
 
 type Read = { state: "loading" } | { state: "failed" } | { state: "ready"; factors: FactorsRead };
+
+const SECTION_ID = "sign-in-protection";
 
 /**
  * Home's sign-in protection: the recommendation over the page's notices, the "Sign-in" section
@@ -49,6 +53,11 @@ export function useHomeFactors({
   const [task, setTask] = useState<FactorTask | null>(null);
   // Hidden at once on a click; the server's answer, read again after it, keeps it hidden.
   const [hidden, setHidden] = useState<"recommendation" | "recovery" | null>(null);
+  const [allowingReset, setAllowingReset] = useState(false);
+  // Which card's check dialog is open: the waiting card's check cancels by trigger, the
+  // cancelled card's check unlocks "Allow a reset again".
+  const [resetCheckOpen, setResetCheckOpen] = useState<"cancel" | "allow" | null>(null);
+  const [resetRefused, setResetRefused] = useState(false);
   const reading = useRef<Promise<SecurityCard | null> | null>(null);
 
   const refresh = useCallback(async (): Promise<SecurityCard | null> => {
@@ -110,9 +119,18 @@ export function useHomeFactors({
     return next;
   };
 
+  // The dialog hands the focus back to the button that opened it. A removal takes that button
+  // away, so the focus would fall to <body>: it goes to the section's title instead.
+  const closeTask = () => {
+    setTask(null);
+    keepFocus(() => document.getElementById(SECTION_ID)?.querySelector("h2") ?? null);
+  };
+
   // A refused or unanswered close shows the notice again, so its state stays the server's.
   const close = (which: "recommendation" | "recovery") => {
     setHidden(which);
+    // "Not now" and "Done" remove their own notice: the focus goes to the page's heading.
+    keepFocus(() => document.querySelector("main h1"));
     const call = which === "recommendation" ? dismissRecommendation() : acknowledgeRecovery();
     void call
       .then(() => refresh())
@@ -129,8 +147,60 @@ export function useHomeFactors({
         })
       : null;
   const recovery = card && hidden !== "recovery" ? card.recovery : null;
+  // The reset's notices outrank the recovery and recommendation ones: a thief's wait is
+  // running, or a cancel the owner did not make says the mailbox is shared.
+  const allowReset = async () => {
+    if (allowingReset) return;
+    setAllowingReset(true);
+    setResetRefused(false);
+    try {
+      await allowSignInReset();
+      await refresh();
+    } catch {
+      // A refused lift keeps the block — and says so; the next read still says blocked.
+      setResetRefused(true);
+    } finally {
+      setAllowingReset(false);
+    }
+  };
+  const resetNotice =
+    card?.reset?.state === "waiting" ? (
+      <Notice
+        layout="row"
+        attention
+        action={
+          <div className={home.noticeActions}>
+            <Button size="detail" variant="primary" onClick={() => setResetCheckOpen("cancel")}>
+              {resetCardCopy.check}
+            </Button>
+          </div>
+        }
+      >
+        {resetCardCopy.waiting(dayMonth(card.reset.dueAt))}
+        {resetRefused ? ` ${resetCardCopy.refused}` : null}
+      </Notice>
+    ) : card?.reset?.state === "cancelled" ? (
+      <Notice
+        layout="row"
+        attention
+        action={
+          hasFactor(card) ? (
+            <div className={home.noticeActions}>
+              <Button size="detail" variant="primary" working={allowingReset} onClick={() => setResetCheckOpen("allow")}>
+                {allowingReset ? resetCardCopy.allowing : resetCardCopy.allow}
+              </Button>
+            </div>
+          ) : undefined
+        }
+      >
+        {resetCardCopy.cancelled(dayMonth(card.reset.requestedAt), card.reset.cancelReason)}{" "}
+        {resetCardCopy.blocked(dayMonth(card.reset.blockedUntil))}
+        {resetRefused ? ` ${resetCardCopy.refused}` : null}
+      </Notice>
+    ) : null;
   const recommendation =
-    recovery && card?.session === "owner" ? (
+    resetNotice ??
+    (recovery && card?.session === "owner" ? (
       <Notice
         layout="row"
         attention
@@ -190,26 +260,53 @@ export function useHomeFactors({
             ? recommendationCopy.appToo
             : recommendationCopy.mailbox}
       </Notice>
-    ) : null;
+    ) : null);
 
   const section =
     read.state === "loading" ? null : read.state === "failed" ? (
-      <Section title={cardCopy.title}>
+      <Section id={SECTION_ID} title={cardCopy.title}>
         <div className={home.row}>
           <div className={home.rowText}>
             <span className={home.rowMeta}>{cardCopy.readFailed}</span>
           </div>
-          <Button size="detail" onClick={() => void refresh()}>
+          <Button
+            size="detail"
+            onClick={() =>
+              // A good read replaces this button: the focus goes to the section's title.
+              void refresh().then(() =>
+                keepFocus(() => document.getElementById(SECTION_ID)?.querySelector("h2") ?? null)
+              )
+            }
+          >
             {cardCopy.retry}
           </Button>
         </div>
       </Section>
     ) : card && factors && (factors.factorsOn || hasFactor(card) || card.codeKeys.length > 0) ? (
-      <SignInSection card={card} passkeysOffered={factors.passkeysOffered} onOpen={open} />
+      <SignInSection card={card} passkeysOffered={factors.passkeysOffered} resetAvailable={factors.resetAvailable} onOpen={open} />
     ) : null;
 
   const dialog =
-    task && card && factors ? (
+    resetCheckOpen && card && factors ? (
+      // The check needs no task: on the waiting card a passed factor cancels the reset in the
+      // database, and the refresh reads the cancelled card; on the cancelled card the fresh
+      // check is what "Allow a reset again" verifies.
+      <ProofDialog
+        need="factor_check"
+        email={email}
+        onProved={() => {
+          const mode = resetCheckOpen;
+          setResetCheckOpen(null);
+          if (mode === "allow") {
+            void allowReset();
+          } else {
+            void refresh();
+          }
+        }}
+        onClose={() => setResetCheckOpen(null)}
+        onSignedOut={onSignedOut}
+      />
+    ) : task && card && factors ? (
       <FactorFlow
         key={JSON.stringify(task.op)}
         task={task}
@@ -219,13 +316,16 @@ export function useHomeFactors({
         passkeysOffered={factors.passkeysOffered}
         onChanged={afterChange}
         onRecovered={() => window.location.replace(appPagePathHere("/exomem/home"))}
-        onClose={() => setTask(null)}
+        onClose={closeTask}
         onSignedOut={onSignedOut}
       />
     ) : null;
 
   return { recommendation, section, dialog };
 }
+
+/** After a render that removed the focused control, focuses `target` instead of <body>. */
+const keepFocus = focusAfterRender;
 
 function passkeyFacts(passkey: PasskeyView): string {
   const parts = [passkey.backedUp ? cardCopy.synced : cardCopy.deviceOnly];
@@ -243,10 +343,12 @@ function passkeyDates(passkey: PasskeyView): string {
 function SignInSection({
   card,
   passkeysOffered,
+  resetAvailable,
   onOpen,
 }: {
   card: SecurityCard;
   passkeysOffered: boolean;
+  resetAvailable: boolean;
   onOpen: (task: FactorTask) => void;
 }) {
   const factor = hasFactor(card);
@@ -255,8 +357,12 @@ function SignInSection({
   const app = card.authenticatorApp?.state === "unconfirmed" ? null : card.authenticatorApp;
   const roomForPasskey = card.passkeys.length < MAX_PASSKEYS;
   return (
-    <Section title={cardCopy.title}>
-      {!factor ? <p className={styles.warning}>{cardCopy.lossWarning}</p> : null}
+    <Section id={SECTION_ID} title={cardCopy.title}>
+      {!factor ? (
+        <p className={styles.warning}>
+          {resetAvailable ? resetCardCopy.lossWarningReset : cardCopy.lossWarning}
+        </p>
+      ) : null}
       <div className={home.row}>
         <div className={home.rowText}>
           <span className={home.rowTitle}>{cardCopy.passkeys}</span>

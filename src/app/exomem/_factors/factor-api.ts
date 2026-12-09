@@ -78,6 +78,8 @@ export type FactorsRead = {
   tenantId: string | null;
   card: SecurityCard;
   factorsOn: boolean;
+  /** The reset setting on, the keys side's records wired and its lock off (the loss warning). */
+  resetAvailable: boolean;
   passkeysOffered: boolean;
   /**
    * The relying party and the account's WebAuthn user handle, which the signal calls need.
@@ -93,6 +95,7 @@ export async function readFactors(): Promise<FactorsRead> {
     tenantId: typeof body.tenantId === "string" ? body.tenantId : null,
     card: body.card as SecurityCard,
     factorsOn: body.factorsOn === true,
+    resetAvailable: body.resetAvailable === true,
     passkeysOffered: body.passkeysOffered === true,
     webauthn:
       typeof webauthn?.rpId === "string" && typeof webauthn.userHandle === "string"
@@ -308,13 +311,82 @@ export async function secondStepPasskey(response: AuthenticationResponseJSON): P
 }
 
 export async function secondStepApp(code: string): Promise<SignedIn> {
+  const body = await factorCall<{ destination?: string }>(
+    "/api/evermatter/access/second-step/app",
+    "POST",
+    { code }
+  );
+  return { destination: body.destination! };
+}
+
+// --- Sign-in reset ---
+
+/** The reset the second step may start or finish, after its emailed code (add-sign-in-reset). */
+export async function startSignInReset(): Promise<{ requestedAt: string; dueAt: string }> {
+  return (
+    await factorCall<{ reset: { requestedAt: string; dueAt: string } }>(
+      "/api/evermatter/access/reset"
+    )
+  ).reset;
+}
+
+export async function finishSignInReset(): Promise<SignedIn> {
   return {
     destination: (
-      await factorCall<{ destination: string }>("/api/evermatter/access/second-step/app", "POST", {
-        code,
-      })
+      await factorCall<{ destination: string }>("/api/evermatter/access/reset/finish")
     ).destination,
   };
+}
+
+/** The cancel page's outcome: "cancelled" when a waiting reset ended. */
+export type ResetCancelOutcome = "cancelled";
+
+export async function cancelResetWithApp(email: string, code: string, nextCode: string): Promise<ResetCancelOutcome> {
+  return (
+    await factorCall<{ reset: ResetCancelOutcome }>(
+      "/api/evermatter/access/reset/cancel/app",
+      "POST",
+      { email, code, nextCode }
+    )
+  ).reset;
+}
+
+export async function resetCancelCodeChallenge(email: string): Promise<RecoveryChallenge> {
+  const body = await factorCall<{
+    tenantId?: unknown;
+    challenge: string;
+    codeKeys: { id: string; version: number }[];
+  }>("/api/evermatter/access/reset/cancel/code-key/challenge", "POST", { email });
+  return {
+    tenantId: typeof body.tenantId === "string" ? body.tenantId : null,
+    challenge: body.challenge,
+    codeKeys: body.codeKeys,
+  };
+}
+
+/**
+ * The cancel page's code-key signatures: one per version the challenge lists. The page never
+ * sees a key id — the signature names only the version the typed code derived under.
+ */
+export type CancelCodeKeySignature = { version: number; signature: string };
+
+export async function cancelResetWithCode(
+  email: string,
+  challenge: string,
+  signatures: CancelCodeKeySignature[]
+): Promise<ResetCancelOutcome> {
+  return (
+    await factorCall<{ reset: ResetCancelOutcome }>(
+      "/api/evermatter/access/reset/cancel/code-key",
+      "POST",
+      { email, challenge, signatures }
+    )
+  ).reset;
+}
+
+/** The owner's "Allow a reset again" on Home (add-sign-in-reset decision 5). */
+export async function allowSignInReset(): Promise<void> {
+  await factorCall("/api/evermatter/access/factors/reset/allow");
 }
 
 export type RecoveryChallenge = {
