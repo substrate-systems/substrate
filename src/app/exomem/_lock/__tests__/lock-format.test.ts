@@ -4,6 +4,7 @@ import { describe, it } from "node:test";
 import { cloudX25519Recipient } from "@/lib/exomem/cloud-age-recipient";
 import {
   escrowRecipient,
+  fromBase64url,
   keyCheckValue,
   openCheckedWrap,
   openWrap,
@@ -157,5 +158,14 @@ describe("tenant-lock version 1 wrap envelope", () => {
     assert.equal(await escrowRecipient(root, CELL, 1), recipient);
     assert.notEqual(await escrowRecipient(root, OTHER_CELL, 1), recipient);
     assert.notEqual(await escrowRecipient(root, CELL, 2), recipient);
+  });
+
+  it("accepts only the canonical unpadded base64url text of its bytes", () => {
+    assert.deepEqual(fromBase64url("-_8"), Uint8Array.of(0xfb, 0xff));
+    assert.deepEqual(fromBase64url(""), new Uint8Array(0));
+    // Padding, the standard alphabet, whitespace and non-zero trailing bits all decode under atob.
+    for (const text of ["-_8=", "+/8", "-_ 8", "-_9"]) {
+      assert.throws(() => fromBase64url(text), /canonical unpadded base64url/, text);
+    }
   });
 });
