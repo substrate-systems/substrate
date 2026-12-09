@@ -1116,17 +1116,24 @@ async function callUploadCell(
  * The caller's body, ended with an error once it sends nothing for `idleMs`.
  * The cell keeps the bytes that arrived, so the part resumes from its offset.
  */
-function idleBounded(body: ReadableStream<Uint8Array>, idleMs: number): ReadableStream<Uint8Array> {
+function idleBounded(
+  body: ReadableStream<Uint8Array>,
+  idleMs: number
+): { body: ReadableStream<Uint8Array>; stalled: () => boolean } {
   const reader = body.getReader();
-  return new ReadableStream<Uint8Array>(
+  let stalled = false;
+  const bounded = new ReadableStream<Uint8Array>(
     {
       async pull(controller) {
         let timer: NodeJS.Timeout | undefined;
-        const stalled = new Promise<never>((_, reject) => {
-          timer = setTimeout(() => reject(new Error("UPLOAD_PART_IDLE")), idleMs);
+        const idle = new Promise<never>((_, reject) => {
+          timer = setTimeout(() => {
+            stalled = true;
+            reject(new Error("UPLOAD_PART_IDLE"));
+          }, idleMs);
         });
         try {
-          const { done, value } = await Promise.race([reader.read(), stalled]);
+          const { done, value } = await Promise.race([reader.read(), idle]);
           if (done) controller.close();
           else controller.enqueue(value);
         } catch (error) {
@@ -1142,6 +1149,7 @@ function idleBounded(body: ReadableStream<Uint8Array>, idleMs: number): Readable
     },
     { highWaterMark: 0 }
   );
+  return { body: bounded, stalled: () => stalled };
 }
 
 /**
@@ -1234,11 +1242,11 @@ function uploadSessionRoutesEnabled(
  * and the exchange routes cannot drift on which pool bounds them.
  */
 function takeUploadSessionSlot(
-  identityKey: string,
+  slotKey: string,
   dependencies: CloudGatewayDependencies
 ): (() => void) | null {
   return acquireCloudConcurrency(
-    identityKey,
+    slotKey,
     uploadSessionPool,
     dependencies.maxUploadSessions ?? cloudUploadSessionLimit()
   );
@@ -1470,7 +1478,7 @@ export async function handleCloudUploadSessionRequest(
   if (!CLOUD_UPLOAD_SESSION_METHODS.includes(request.method)) {
     return new Response(null, {
       status: 405,
-      headers: { ...CACHE_HEADERS, allow: "DELETE, GET, HEAD, PATCH" },
+      headers: { ...CACHE_HEADERS, allow: [...CLOUD_UPLOAD_SESSION_METHODS].sort().join(", ") },
     });
   }
   if (hasForbiddenGatewayHeaders(request.headers)) {
@@ -1577,13 +1585,13 @@ async function relaySessionToCell(
   if (request.method === "PATCH") forwardContentLength(request, headers);
 
   // PATCH is the contract's only body-carrying session method; it streams, bounded when idle.
-  const part =
+  const bounded =
     request.method === "PATCH" && request.body
-      ? new Request(request, {
-          body: idleBounded(request.body, dependencies.uploadPartIdleMs ?? UPLOAD_PART_IDLE_MS),
-          duplex: "half",
-        } as RequestInit)
-      : request;
+      ? idleBounded(request.body, dependencies.uploadPartIdleMs ?? UPLOAD_PART_IDLE_MS)
+      : null;
+  const part = bounded
+    ? new Request(request, { body: bounded.body, duplex: "half" } as RequestInit)
+    : request;
   const called = await callUploadCell(
     part,
     login,
@@ -1592,7 +1600,10 @@ async function relaySessionToCell(
     request.method === "PATCH",
     dependencies
   );
-  if ("response" in called) return called.response;
+  if ("response" in called) {
+    // The caller stopped sending, not the cell: it resumes from the cell's offset.
+    return bounded?.stalled() ? errorResponse(408, "UPLOAD_PART_IDLE") : called.response;
+  }
   const upstream = called.upstream;
   // The cell answers a bad secret with its session 404; a 401 is ours — the
   // bearer or proof disagreed — so it reads as a gateway fault.

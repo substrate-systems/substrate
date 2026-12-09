@@ -150,7 +150,10 @@
     "answer_headers": {
       "Exomem-Upload-Token": "the minted ticket, Cloud-enveloped on Cloud",
       "Exomem-Upload-Kind": "upload | upload-resumable",
-      "Location": "/upload or /upload/sessions"
+      "Location": [
+        "/upload",
+        "/upload/sessions"
+      ]
     },
     "refusal": "4xx with a plain-sentence JSON body and no Exomem-Upload-Token header"
   },
@@ -164,7 +167,7 @@
     ],
     "state_header_rule": "passed through unchanged on every response of these routes",
     "body_rule": "the cell's JSON answer is relayed byte for byte, never re-serialized",
-    "content_length_rule": "the client's Content-Length is forwarded to the cell"
+    "content_length_rule": "the client's Content-Length is forwarded to the cell on /upload and on a session PATCH; create and exchange carry no body"
   },
   "create_body": "none: the cell serves no creation-with-upload, so the gateway forwards no body on create"
 }

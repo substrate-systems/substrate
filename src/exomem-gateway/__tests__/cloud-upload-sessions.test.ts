@@ -50,7 +50,7 @@ const CONTRACT = JSON.parse(
   paths: { create: string; session: string; exchange: string };
   methods: { session: string[] };
   headers: { session_secret: string; tus_relayed: string[] };
-  exchange: { answer_headers: Record<string, string> };
+  exchange: { answer_headers: Record<string, unknown> & { Location: string[] } };
   relay: { state_header: string };
 };
 
@@ -597,7 +597,9 @@ describe("Cloud upload sessions at the gateway", () => {
       body: stalled,
     });
     const ended = await handleCloudUploadSessionRequest(part, sessionDeps);
-    assert.equal(ended.status, 503);
+    // The caller stalled, not the cell: the answer says so, and the part resumes from HEAD.
+    assert.equal(ended.status, 408);
+    assert.equal(((await ended.clone().json()) as { error: string }).error, "UPLOAD_PART_IDLE");
     // The slot frees when the answer's body ends, as a served answer's does.
     await ended.text();
 
@@ -742,10 +744,7 @@ describe("Cloud upload sessions at the gateway", () => {
       CLOUD_UPLOAD_KIND_HEADER.legacy,
       "location",
     ]);
-    assert.deepEqual(
-      CLOUD_UPLOAD_EXCHANGE_LOCATIONS,
-      CONTRACT.exchange.answer_headers.Location.split(" or ")
-    );
+    assert.deepEqual(CLOUD_UPLOAD_EXCHANGE_LOCATIONS, CONTRACT.exchange.answer_headers.Location);
   });
 
   it("does not exist while the switch is off", async () => {
