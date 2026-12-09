@@ -472,6 +472,26 @@
         "refuse_before_deriving": true
       }
     ],
+    "upper_bound_cases": [
+      {
+        "argon2id_output_hex": "6c15ab7b01fa8848e9a91e0503e790ffb39fef7cbe52795ffea382a20f52d23c",
+        "check_public_key_hex": "d764e4db30a8d98b8888d8f2b31840b9b53d7a0199b4a68abe9e052ecff94275",
+        "check_seed_hex": "33f309cf042228e5a320011640e6b62edf1d4efe289126bcace26b42ceeeb245",
+        "input": "neutral-test-passphrase-\u00e9",
+        "iterations": 8,
+        "lanes": 8,
+        "memory_cost_kib": 262144,
+        "must_accept": true,
+        "name": "upper_bound_m262144_t8_p8",
+        "normalised_input": "neutral-test-passphrase-\u00e9",
+        "normalised_utf8_hex": "6e65757472616c2d746573742d706173737068726173652dc3a9",
+        "output_length_bytes": 32,
+        "salt_hex": "606162636465666768696a6b6c6d6e6f",
+        "version": 19,
+        "version_hex": "13",
+        "wrap_key_hex": "ce9b208de6cfa3c29fa31c429149f93874ca09fbc91a748d452b8a46948461f3"
+      }
+    ],
     "whitespace_cases": [
       {
         "argon2id_output_hex": "e111bac3d05a96dfe1139db8674d617ba0805fc83c20e5f4da7a20c6278b05ef",
