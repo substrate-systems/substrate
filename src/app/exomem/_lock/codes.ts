@@ -13,7 +13,7 @@ export type CodeKind = CodeKeyInput["kind"];
 
 const PURPOSE = { recovery: "recovery_code", contact: "contact_code" } as const;
 const TITLE = { recovery: "Evermatter recovery code", contact: "Evermatter contact code" } as const;
-// The wording is fixed by the shared v1 vectors and the tenant-lock home copy: "a code", not "this code".
+// The wording is fixed by the shared v1 vectors and the design's D3 "Version 1 byte formats": "a code", not "this code".
 const DISCLOSURE = "Anyone with a code and access to your email can sign in as you and read your memory.";
 
 export function codeFileName(kind: CodeKind): string {

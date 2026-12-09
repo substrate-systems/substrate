@@ -304,11 +304,12 @@ export function base64url(bytes: Uint8Array): string {
 }
 
 export function fromBase64url(text: string): Uint8Array<ArrayBuffer> {
-  // atob tolerates "=" padding and stray characters; the wire form is strict unpadded base64url.
-  if (!/^[A-Za-z0-9_-]*$/.test(text) || text.length % 4 === 1)
-    throw new Error("tenant-lock base64url must be unpadded base64url");
   const binary = atob(text.replaceAll("-", "+").replaceAll("_", "/"));
   const out = new Uint8Array(binary.length);
   for (let index = 0; index < binary.length; index += 1) out[index] = binary.charCodeAt(index);
+  // atob accepts "=" padding, whitespace, "+" and "/", and non-zero trailing bits; the wire form is
+  // exactly one unpadded base64url text per byte string, so only its own encoding is accepted.
+  if (base64url(out) !== text)
+    throw new Error("tenant-lock base64url must be canonical unpadded base64url");
   return out;
 }

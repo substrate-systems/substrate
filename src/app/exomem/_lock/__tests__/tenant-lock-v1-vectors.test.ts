@@ -17,7 +17,7 @@ import { createDecipheriv } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
-import { getPublicKeyAsync, signAsync } from "@noble/ed25519";
+import { getPublicKeyAsync } from "@noble/ed25519";
 import {
   decodeCode,
   codeKeyPublicKey,
@@ -41,7 +41,13 @@ import {
   wrapAad,
   type WrapPurpose,
 } from "../lock-format";
-import { argon2ParametersAccepted, passwordArgon2, preparePasswordUnlock } from "../password";
+import {
+  ARGON2_V1,
+  argon2ParametersAccepted,
+  enrolPassword,
+  passwordArgon2,
+  preparePasswordUnlock,
+} from "../password";
 import { unlockPasskeyWrap } from "../passkey-prf";
 
 type Case = Record<string, unknown> & { name: string };
@@ -390,14 +396,31 @@ describe("tenant-lock v1 vectors: password", () => {
     }
   });
 
-  it("signs the password check message", async () => {
+  it("enrols the check public key, signs the check message and opens the wrap through the module", async () => {
     const challenge = bytes(password.check_message.challenge_hex);
-    const message = passwordCheckMessage(challenge, CELL);
-    assert.equal(hex(message), password.check_message.message_hex);
-    assert.equal(
-      hex(await signAsync(message, bytes(password.check_seed_hex))),
-      password.check_message.signature_hex
-    );
+    assert.equal(hex(passwordCheckMessage(challenge, CELL)), password.check_message.message_hex);
+    const enrolled = await enrolPassword({
+      password: password.composed_input,
+      salt,
+      root: ROOT,
+      cellId: CELL,
+      version: VERSION,
+    });
+    assert.equal(enrolled.checkPublicKey, base64url(bytes(password.check_public_key_hex)));
+
+    const unlock = await preparePasswordUnlock({
+      password: password.decomposed_input,
+      cellId: CELL,
+      version: VERSION,
+      challenge: { ...ARGON2_V1, salt: base64url(salt), challenge: base64url(challenge) },
+    });
+    assert.notEqual(unlock, null);
+    assert.equal(unlock!.signature, base64url(bytes(password.check_message.signature_hex)));
+    const root = await unlock!.open({
+      wrap: base64url(bytes(vectors.wrap_envelopes.cases.password!.envelope_hex)),
+      keyCheckValue: base64url(bytes(vectors.root_derived_keys.key_check.value_hex)),
+    });
+    assert.equal(hex(root!), vectors.deterministic_inputs.root_key_hex);
   });
 
   it("never trims whitespace from the password", async () => {
@@ -524,30 +547,11 @@ describe("tenant-lock v1 vectors: codes", () => {
         code: entry.code,
         created: new Date("2026-01-02T12:00:00Z"),
       });
-      // Everything except the disclosure sentence is the file's fixed structure.
-      const lines = (value: string) => value.split("\n");
-      assert.deepEqual(lines(text).slice(0, 4), lines(entry.file_text).slice(0, 4));
-      assert.equal(text.endsWith("\n"), true);
-      assert.equal(lines(text).length, lines(entry.file_text).length);
+      assert.equal(text, entry.file_text);
       assert.equal(codeFromFile(entry.file_text), entry.code);
       assert.equal(codeFromFile(entry.file_text.replaceAll("\n", "\r\n")), entry.code);
     });
   }
-
-  it("writes the code files' disclosure sentence exactly as the vector fixes it", () => {
-    for (const [kind, entry] of [
-      ["recovery", recovery],
-      ["contact", contact],
-    ] as const) {
-      const text = codeFileText({
-        kind,
-        email: "owner@example.invalid",
-        code: entry.code,
-        created: new Date("2026-01-02T12:00:00Z"),
-      });
-      assert.equal(text, entry.file_text);
-    }
-  });
 });
 
 /** Counts the WebCrypto calls a wrap operation makes, to tell which stage refused. */
