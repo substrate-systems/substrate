@@ -28,16 +28,13 @@ export const CLOUD_DOWNLOAD_PATH = "/download";
 // The cell's own well-known path, served unauthenticated inside the cluster;
 // the gateway's credential check is the boundary (add-cloud-service-credentials D6).
 export const CLOUD_DISCOVERY_PATH = "/.well-known/exomem-cell";
-// The resumable-session routes and the claim exchange the gateway proxies
+// The resumable-session routes the gateway proxies
 // (add-cloud-upload-sessions); every path here is pinned by the wire contract.
 export const CLOUD_UPLOAD_SESSIONS_PATH = "/upload/sessions";
-export const CLOUD_UPLOAD_EXCHANGE_PATH = "/upload/exchange";
 // The wire contract's client-visible upload headers. Each is read under either
 // spelling and written under both, as the cell and the attach client already do.
 export const CLOUD_UPLOAD_SESSION_SECRET_HEADER = renamedBareHeader("exomem-upload-secret");
 export const CLOUD_UPLOAD_STATE_HEADER = renamedBareHeader("exomem-upload-state");
-export const CLOUD_UPLOAD_TOKEN_HEADER = renamedBareHeader("exomem-upload-token");
-export const CLOUD_UPLOAD_KIND_HEADER = renamedBareHeader("exomem-upload-kind");
 // The contract's `tus_relayed` headers: the only ones a session request or
 // answer carries across the gateway either way.
 export const CLOUD_UPLOAD_TUS_RELAYED_HEADERS = [
@@ -49,14 +46,12 @@ export const CLOUD_UPLOAD_TUS_RELAYED_HEADERS = [
   "location",
   "content-type",
 ];
-// The methods the contract's session route serves; create and exchange are POST-only.
+// The methods the contract's session route serves; create is POST-only.
 export const CLOUD_UPLOAD_SESSION_METHODS = ["HEAD", "PATCH", "GET", "DELETE"];
-// The contract's `exchange.answer_headers.Location` values.
-export const CLOUD_UPLOAD_EXCHANGE_LOCATIONS = ["/upload", "/upload/sessions"];
 // The cell answers an upload route with one small JSON object (`cell_answer_max_bytes`).
 export const CLOUD_UPLOAD_CELL_ANSWER_MAX_BYTES = 64 * 1024;
-// The wire contract (contracts/cloud-upload-sessions-v1.json) names three envelope
-// kinds; each route accepts only its own, so a claim or resumable ticket can never
+// The wire contract (contracts/cloud-upload-sessions-v1.json) names two envelope
+// kinds; each route accepts only its own, so a resumable ticket can never
 // spend on another route's authority.
 const CLOUD_UPLOAD_ENVELOPES = {
   upload: { envelope: "exomem-cloud-upload:v1:", ticket: "exomem-upload:" },
@@ -64,7 +59,6 @@ const CLOUD_UPLOAD_ENVELOPES = {
     envelope: "exomem-cloud-upload-resumable:v1:",
     ticket: "exomem-upload-resumable:",
   },
-  claim: { envelope: "exomem-cloud-upload-claim:v1:", ticket: "exomem-upload-claim:" },
 } as const;
 export type CloudUploadEnvelopeKind = keyof typeof CLOUD_UPLOAD_ENVELOPES;
 // The emitted token's size bound must hold under the longest prefix a cell may pick.
@@ -227,8 +221,7 @@ export async function signCloudUploadRoute(
 
 /**
  * Fresh origin for one forwarded request. An upload proof also names the
- * ticket it carries, a session proof the session, and an exchange proof the
- * claim. Download and import-recipient proofs each name one target.
+ * ticket it carries and a session proof the session. Download and import-recipient proofs each name one target.
  * The payload field names are the wire contract's `proofs.purposes`.
  */
 export function signCloudOriginProof(
@@ -238,7 +231,6 @@ export function signCloudOriginProof(
     | { purpose: "mcp" }
     | { purpose: "upload"; ticket: string }
     | { purpose: "upload-session"; sessionId: string }
-    | { purpose: "upload-exchange"; claim: string }
     | { purpose: "download"; path: string }
     | {
         purpose: "import-recipient";
@@ -257,11 +249,6 @@ export function signCloudOriginProof(
     };
   } else if (purpose.purpose === "upload-session") {
     payload = { purpose: "upload-session", session_id: purpose.sessionId };
-  } else if (purpose.purpose === "upload-exchange") {
-    payload = {
-      purpose: "upload-exchange",
-      claim_sha256: createHash("sha256").update(purpose.claim, "ascii").digest("hex"),
-    };
   } else if (purpose.purpose === "download" || purpose.purpose === "import-recipient") {
     const target = purpose.purpose === "download" ? purpose.path : purpose.importId;
     // The cell hashes the same decoded query value over its UTF-8 bytes.

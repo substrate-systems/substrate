@@ -8,7 +8,6 @@ import {
   handleCloudDownloadRequest,
   handleCloudImportRecipientRequest,
   handleCloudMcpRequest,
-  handleCloudUploadExchangeRequest,
   handleCloudUploadRequest,
   handleCloudUploadSessionCreateRequest,
   handleCloudUploadSessionRequest,
@@ -16,7 +15,6 @@ import {
 import {
   CLOUD_DISCOVERY_PATH,
   CLOUD_DOWNLOAD_PATH,
-  CLOUD_UPLOAD_EXCHANGE_PATH,
   CLOUD_UPLOAD_PATH,
   CLOUD_UPLOAD_SESSIONS_PATH,
 } from "./cloud-origin";
@@ -61,7 +59,6 @@ export type GatewayServerOptions = {
   handleCloudUpload?: typeof handleCloudUploadRequest;
   handleCloudUploadSessionCreate?: typeof handleCloudUploadSessionCreateRequest;
   handleCloudUploadSession?: typeof handleCloudUploadSessionRequest;
-  handleCloudUploadExchange?: typeof handleCloudUploadExchangeRequest;
   handleCloudDownload?: typeof handleCloudDownloadRequest;
   handleCloudImportRecipient?: typeof handleCloudImportRecipientRequest;
   handleCloudDiscovery?: typeof handleCloudDiscoveryRequest;
@@ -178,8 +175,6 @@ export function createGatewayServer(options: GatewayServerOptions = {}): Server 
     options.handleCloudUploadSessionCreate ?? handleCloudUploadSessionCreateRequest;
   const handleCloudUploadSession =
     options.handleCloudUploadSession ?? handleCloudUploadSessionRequest;
-  const handleCloudUploadExchange =
-    options.handleCloudUploadExchange ?? handleCloudUploadExchangeRequest;
   const handleCloudDownload = options.handleCloudDownload ?? handleCloudDownloadRequest;
   const handleCloudImportRecipient =
     options.handleCloudImportRecipient ?? handleCloudImportRecipientRequest;
@@ -257,24 +252,20 @@ export function createGatewayServer(options: GatewayServerOptions = {}): Server 
           ? handleCloudMcp
           : cloudMcpPath && path === CLOUD_UPLOAD_PATH && request.method === "POST"
             ? handleCloudUpload
-            : // The three session routes answer 404 themselves unless the flag is on.
+            : // The session routes answer 404 themselves unless the flag is on.
               cloudMcpPath && path === CLOUD_UPLOAD_SESSIONS_PATH && request.method === "POST"
               ? handleCloudUploadSessionCreate
               : // Every method: the handler owns the contract's method list and its 405.
                 cloudMcpPath && path.startsWith(`${CLOUD_UPLOAD_SESSIONS_PATH}/`)
                 ? handleCloudUploadSession
-                : cloudMcpPath && path === CLOUD_UPLOAD_EXCHANGE_PATH && request.method === "POST"
-                  ? handleCloudUploadExchange
-                  : cloudMcpPath && path === CLOUD_DOWNLOAD_PATH && request.method === "GET"
-                    ? handleCloudDownload
-                    : cloudMcpPath &&
-                        path === CLOUD_IMPORT_RECIPIENT_PATH &&
-                        request.method === "GET"
-                      ? handleCloudImportRecipient
-                      : // The discovery handler owns its 405.
-                        cloudMcpPath && path === CLOUD_DISCOVERY_PATH
-                        ? handleCloudDiscovery
-                        : null;
+                : cloudMcpPath && path === CLOUD_DOWNLOAD_PATH && request.method === "GET"
+                  ? handleCloudDownload
+                  : cloudMcpPath && path === CLOUD_IMPORT_RECIPIENT_PATH && request.method === "GET"
+                    ? handleCloudImportRecipient
+                    : // The discovery handler owns its 405.
+                      cloudMcpPath && path === CLOUD_DISCOVERY_PATH
+                      ? handleCloudDiscovery
+                      : null;
       if (!handle) {
         response.writeHead(404, CACHE_HEADERS).end();
         return;

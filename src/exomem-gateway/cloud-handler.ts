@@ -21,9 +21,6 @@ import {
   CLOUD_ORIGIN_HEADER,
   CLOUD_SESSION_ID_PATTERN,
   CLOUD_UPLOAD_CELL_ANSWER_MAX_BYTES,
-  CLOUD_UPLOAD_EXCHANGE_LOCATIONS,
-  CLOUD_UPLOAD_EXCHANGE_PATH,
-  CLOUD_UPLOAD_KIND_HEADER,
   CLOUD_UPLOAD_PATCH_MAX_BYTES,
   CLOUD_UPLOAD_PATH,
   CLOUD_UPLOAD_ROUTE_HEADER,
@@ -32,7 +29,6 @@ import {
   CLOUD_UPLOAD_SESSIONS_PATH,
   CLOUD_UPLOAD_STATE_HEADER,
   CLOUD_UPLOAD_TICKET_HEADER,
-  CLOUD_UPLOAD_TOKEN_HEADER,
   CLOUD_UPLOAD_TUS_RELAYED_HEADERS,
   cloudOAuthOrigin,
   cloudUploadEnabled,
@@ -210,7 +206,7 @@ const cloudCallPool: ConcurrencyPool = { active: 0, byIdentity: new Map() };
 // A browser's media stream holds its slot until the body ends, up to the server's
 // fifteen-minute bound. It counts apart, so a few viewers never refuse every tenant's MCP calls.
 const mediaDownloadPool: ConcurrencyPool = { active: 0, byIdentity: new Map() };
-// Session parts and exchanges hold their slot the same way. They count apart
+// Session parts hold their slot the same way. They count apart
 // (add-cloud-upload-sessions D7), so hours of parts never starve MCP calls.
 const uploadSessionPool: ConcurrencyPool = { active: 0, byIdentity: new Map() };
 
@@ -232,7 +228,7 @@ export function cloudMediaDownloadLimit(
 }
 
 /**
- * The most upload session and exchange requests this process relays at once,
+ * The most upload session requests this process relays at once,
  * from `EXOMEM_GATEWAY_MAX_UPLOAD_SESSIONS` (default 16). An unusable value
  * throws at start, as the media pool's own cap does.
  */
@@ -1238,8 +1234,8 @@ function uploadSessionRoutesEnabled(
 }
 
 /**
- * What a session or exchange slot costs: one place so the create, the session
- * and the exchange routes cannot drift on which pool bounds them.
+ * What a session slot costs: one place so the create and the session
+ * routes cannot drift on which pool bounds them.
  */
 function takeUploadSessionSlot(
   slotKey: string,
@@ -1286,7 +1282,7 @@ async function admitCloudUploadEnvelope(
 
 /**
  * The identity rate limit, the session pool slot and the server's in-flight
- * slot for one session or exchange request. The pool bounds these streams, so
+ * slot for one session request. The pool bounds these streams, so
  * they leave the server's count — like the media pool, hours of parts never
  * fill the cap MCP calls share.
  */
@@ -1622,115 +1618,6 @@ async function relaySessionToCell(
   }
   // The body streams through untouched: the contract relays it byte for byte.
   return new Response(upstream.body, { status: upstream.status, headers: relayed });
-}
-
-/**
- * The claim exchange relay (add-cloud-upload-sessions D8): the claim envelope's
- * capsule verifies, a proof names the claim's hash, and a fresh route capsule
- * lets the cell envelope the ticket it mints. The claim travels only in the
- * caller's bearer, so no request body crosses; only the contract's answer
- * headers come back.
- */
-export async function handleCloudUploadExchangeRequest(
-  request: Request,
-  dependencies: CloudGatewayDependencies = {}
-): Promise<Response> {
-  const config = dependencies.config ?? loadExomemCloudConfig();
-  const findLogin = dependencies.findLogin ?? findCloudOAuthLogin;
-  const key = config.artifactSigningKey;
-
-  if (!uploadSessionRoutesEnabled(config, key)) {
-    return new Response(null, { status: 404, headers: CACHE_HEADERS });
-  }
-  if (request.method !== "POST") {
-    return new Response(null, { status: 405, headers: { ...CACHE_HEADERS, allow: "POST" } });
-  }
-  if (hasForbiddenGatewayHeaders(request.headers)) {
-    return errorResponse(400, "HOSTED_SELECTOR_REJECTED");
-  }
-
-  const admitted = await admitCloudUploadEnvelope(
-    request,
-    "claim",
-    config,
-    key as KeyObject,
-    findLogin
-  );
-  if ("response" in admitted) return admitted.response;
-  const { ticket: claim, route, login } = admitted;
-
-  const admittedTraffic = await admitUploadSessionTraffic(login, dependencies);
-  if ("response" in admittedTraffic) return admittedTraffic.response;
-  const release = admittedTraffic.release;
-  try {
-    return releaseConcurrencyWhenBodyEnds(
-      await relayUploadExchangeToCell(
-        request,
-        login,
-        claim,
-        key as KeyObject,
-        config,
-        dependencies,
-        () => currentUploadLogin(route, config, findLogin)
-      ),
-      release
-    );
-  } catch (error) {
-    release();
-    throw error;
-  }
-}
-
-async function relayUploadExchangeToCell(
-  request: Request,
-  login: ActiveCloudOAuthLogin,
-  claim: string,
-  key: KeyObject,
-  config: ExomemCloudConfig,
-  dependencies: CloudGatewayDependencies,
-  recheck: () => Promise<ActiveCloudOAuthLogin | null>
-): Promise<Response> {
-  const headers = await cellUploadHeaders(login, key, config, {
-    purpose: "upload-exchange",
-    claim,
-  });
-  setRenamed(headers, CLOUD_UPLOAD_TICKET_HEADER, claim);
-  // Fresh for every exchange, so the ticket the cell mints leaves in the
-  // contract's envelope rather than this request's claim kind.
-  setRenamed(headers, CLOUD_UPLOAD_ROUTE_HEADER, await signCloudUploadRoute(login, key));
-
-  const called = await callUploadCell(
-    request,
-    login,
-    CLOUD_UPLOAD_EXCHANGE_PATH,
-    headers,
-    false,
-    dependencies
-  );
-  if ("response" in called) return called.response;
-  const upstream = called.upstream;
-  // The exchange answers in its upload headers; the JSON is optional.
-  const answer = await readCellUploadAnswerBytes(upstream);
-  if (upstream.status === 401 && answer?.value.code !== CELL_TICKET_REFUSAL) {
-    return errorResponse(502, "CELL_AUTH_MISMATCH");
-  }
-  // A login revoked while the exchange was open gets no ticket.
-  if (upstream.ok && !(await recheck())) return uploadUnavailable();
-  // The contract's answer headers only, and a `Location` only to one of its two routes.
-  const relayed = new Headers(CACHE_HEADERS);
-  const location = upstream.headers.get("location");
-  if (
-    !relayRenamed(upstream.headers, relayed, CLOUD_UPLOAD_TOKEN_HEADER) ||
-    !relayRenamed(upstream.headers, relayed, CLOUD_UPLOAD_KIND_HEADER) ||
-    !relayRenamed(upstream.headers, relayed, CLOUD_UPLOAD_STATE_HEADER) ||
-    (location !== null && !CLOUD_UPLOAD_EXCHANGE_LOCATIONS.includes(location))
-  ) {
-    return errorResponse(502, "CELL_ANSWER_INVALID");
-  }
-  if (location !== null) relayed.set("location", location);
-  return answer === null
-    ? new Response(null, { status: upstream.status, headers: relayed })
-    : cellAnswerResponse(answer, upstream.status, relayed);
 }
 
 /**

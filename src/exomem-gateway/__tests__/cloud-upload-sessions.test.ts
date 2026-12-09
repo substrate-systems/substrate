@@ -9,7 +9,6 @@ import type { ExomemCloudConfig } from "../../lib/exomem-hosted/cloud-config";
 import type { ActiveCloudOAuthLogin } from "../../lib/exomem-hosted/cloud-oauth";
 import {
   handleCloudMcpRequest,
-  handleCloudUploadExchangeRequest,
   handleCloudUploadSessionCreateRequest,
   handleCloudUploadSessionRequest,
   resetCloudGatewayConcurrencyForTests,
@@ -18,23 +17,19 @@ import {
 import {
   CLOUD_SESSION_ID_PATTERN,
   CLOUD_UPLOAD_CELL_ANSWER_MAX_BYTES,
-  CLOUD_UPLOAD_EXCHANGE_LOCATIONS,
-  CLOUD_UPLOAD_EXCHANGE_PATH,
-  CLOUD_UPLOAD_KIND_HEADER,
   CLOUD_UPLOAD_PATCH_MAX_BYTES,
   CLOUD_UPLOAD_SESSION_METHODS,
   CLOUD_UPLOAD_SESSION_SECRET_HEADER,
   CLOUD_UPLOAD_SESSIONS_PATH,
   CLOUD_UPLOAD_STATE_HEADER,
-  CLOUD_UPLOAD_TOKEN_HEADER,
   CLOUD_UPLOAD_TUS_RELAYED_HEADERS,
   signCloudUploadRoute,
   signCloudUploadSession,
 } from "../cloud-origin";
 import { testUpstream } from "./upstream-fixture";
 
-// add-cloud-upload-sessions: the gateway half of resumable upload sessions and
-// the claim exchange. The cell half is proved in the Exomem repository; both
+// add-cloud-upload-sessions: the gateway half of resumable upload sessions.
+// The cell half is proved in the Exomem repository; both
 // sides' tests load the same wire contract, copied at contracts/.
 const CONTRACT = JSON.parse(
   readFileSync(resolve(process.cwd(), "contracts/cloud-upload-sessions-v1.json"), "utf8")
@@ -47,10 +42,9 @@ const CONTRACT = JSON.parse(
   };
   session_capsule: { audience: string; max_lifetime_seconds: number; fields: string[] };
   limits: { patch_declared_body_max_bytes: number; cell_answer_max_bytes: number };
-  paths: { create: string; session: string; exchange: string };
+  paths: { create: string; session: string };
   methods: { session: string[] };
   headers: { session_secret: string; tus_relayed: string[] };
-  exchange: { answer_headers: Record<string, unknown> & { Location: string[] } };
   relay: { state_header: string };
 };
 
@@ -100,11 +94,7 @@ function envelopePrefix(ticketPrefix: string): string {
 }
 
 /** A handoff token for one of the contract's session envelope kinds. */
-async function handoffToken(
-  kind: "resumable" | "claim",
-  login = LOGIN,
-  key = privateKey
-): Promise<string> {
+async function handoffToken(kind: "resumable", login = LOGIN, key = privateKey): Promise<string> {
   const capsule = await signCloudUploadRoute(login, key);
   const hex = Buffer.from(capsule, "ascii").toString("hex");
   return `${envelopePrefix(`exomem-upload-${kind}:`)}${hex}:${NONCE}`;
@@ -129,13 +119,6 @@ function createRequest(token: string): Request {
       "upload-length": "42",
       "upload-metadata": "filename Zm9vLmpwZw==",
     },
-  });
-}
-
-function exchangeRequest(token: string): Request {
-  return new Request("http://gateway.invalid/upload/exchange", {
-    method: "POST",
-    headers: { authorization: `Bearer ${token}` },
   });
 }
 
@@ -426,7 +409,7 @@ describe("Cloud upload sessions at the gateway", () => {
     assert.equal(headers.get("x-exomem-cloud-upload-ticket"), null, "no ticket on a part");
   });
 
-  it("binds a proof's payload keys to the contract's fields for each new purpose", async () => {
+  it("binds a proof's payload keys to the contract's fields for the session purpose", async () => {
     const seen: Record<string, unknown> = {};
     const capture =
       (purpose: string): CloudGatewayDependencies["fetchCell"] =>
@@ -444,83 +427,16 @@ describe("Cloud upload sessions at the gateway", () => {
 
     const { request } = sessionRequest(await compositeSecret(), { method: "HEAD" });
     await handleCloudUploadSessionRequest(request, deps({ fetchCell: capture("upload-session") }));
-    await handleCloudUploadExchangeRequest(
-      exchangeRequest(await handoffToken("claim")),
-      deps({ fetchCell: capture("upload-exchange") })
+    assert.deepEqual(
+      (seen["upload-session"] as string[]).sort(),
+      [
+        ...CONTRACT.proofs.common_fields,
+        ...CONTRACT.proofs.purposes["upload-session"].fields,
+      ].sort()
     );
-
-    for (const purpose of ["upload-session", "upload-exchange"]) {
-      assert.deepEqual(
-        (seen[purpose] as string[]).sort(),
-        [...CONTRACT.proofs.common_fields, ...CONTRACT.proofs.purposes[purpose].fields].sort(),
-        purpose
-      );
-    }
-  });
-
-  it("relays a claim to the exchange with a fresh route capsule and a proof bound to the claim", async () => {
-    let url = "";
-    let headers = new Headers();
-    const response = await handleCloudUploadExchangeRequest(
-      exchangeRequest(await handoffToken("claim")),
-      deps({
-        fetchCell: async (input, init) => {
-          url = String(input);
-          headers = new Headers(init?.headers);
-          return new Response("{}", {
-            status: 200,
-            headers: {
-              "content-type": "application/json",
-              "exomem-upload-token": "minted-ticket-value",
-              "exomem-upload-kind": "upload-resumable",
-              location: "/upload/sessions",
-              "x-exomem-internal": "never relayed",
-            },
-          });
-        },
-      })
-    );
-
-    assert.equal(response.status, 200);
-    assert.equal(url, `http://cell.exo-cell-${CELL}.svc.cluster.local:8765/upload/exchange`);
-    assert.equal(headers.get("x-exomem-cloud-upload-ticket"), `exomem-upload-claim:${NONCE}`);
-    const proof = await jwtVerify(headers.get("x-exomem-cloud-origin")!, publicKey, {
-      issuer: RESOURCE,
-      audience: "exomem-cloud-origin",
-    });
-    assert.equal(proof.payload.purpose, "upload-exchange");
-    assert.equal(
-      proof.payload.claim_sha256,
-      createHash("sha256").update(`exomem-upload-claim:${NONCE}`).digest("hex")
-    );
-    const route = await jwtVerify(headers.get("x-exomem-cloud-upload-route")!, publicKey, {
-      issuer: RESOURCE,
-      audience: "exomem-cloud-upload-route",
-    });
-    assert.equal(route.payload.upload_url, "https://cloud.example.test/upload");
-    assert.equal(route.payload.family_id, LOGIN.familyId);
-
-    // Only the contract's answer headers come back, under both spellings; the
-    // cell's internal headers do not.
-    for (const name of ["exomem-upload-token", "evermatter-upload-token"]) {
-      assert.equal(response.headers.get(name), "minted-ticket-value");
-    }
-    assert.equal(response.headers.get("evermatter-upload-kind"), "upload-resumable");
-    assert.equal(response.headers.get("location"), "/upload/sessions");
-    assert.equal(response.headers.get("x-exomem-internal"), null);
   });
 
   it("accepts only each route's own envelope kind", async () => {
-    const claimOnCreate = await handleCloudUploadSessionCreateRequest(
-      createRequest(await handoffToken("claim")),
-      deps()
-    );
-    assert.equal(claimOnCreate.status, 401);
-    const resumableOnExchange = await handleCloudUploadExchangeRequest(
-      exchangeRequest(await handoffToken("resumable")),
-      deps()
-    );
-    assert.equal(resumableOnExchange.status, 401);
     // A plain upload envelope is no session credential either.
     const capsule = await signCloudUploadRoute(LOGIN, privateKey);
     const plain = `exomem-cloud-upload:v1:${Buffer.from(capsule, "ascii").toString("hex")}:${NONCE}`;
@@ -662,10 +578,6 @@ describe("Cloud upload sessions at the gateway", () => {
           sessionRequest(await compositeSecret(), { method: "HEAD" }).request,
           rekeying
         ),
-        await handleCloudUploadExchangeRequest(
-          exchangeRequest(await handoffToken("claim")),
-          rekeying
-        ),
       ];
       for (const answer of answers) {
         assert.equal(answer.status, 503);
@@ -725,7 +637,6 @@ describe("Cloud upload sessions at the gateway", () => {
     assert.equal(CLOUD_SESSION_ID_PATTERN.source, CONTRACT.session_id_pattern);
     assert.equal(CLOUD_UPLOAD_SESSIONS_PATH, CONTRACT.paths.create);
     assert.equal(`${CLOUD_UPLOAD_SESSIONS_PATH}/{id}`, CONTRACT.paths.session);
-    assert.equal(CLOUD_UPLOAD_EXCHANGE_PATH, CONTRACT.paths.exchange);
     assert.deepEqual(CLOUD_UPLOAD_SESSION_METHODS, CONTRACT.methods.session);
     assert.equal(CLOUD_UPLOAD_PATCH_MAX_BYTES, CONTRACT.limits.patch_declared_body_max_bytes);
     assert.equal(CLOUD_UPLOAD_CELL_ANSWER_MAX_BYTES, CONTRACT.limits.cell_answer_max_bytes);
@@ -738,13 +649,6 @@ describe("Cloud upload sessions at the gateway", () => {
       CONTRACT.headers.session_secret.toLowerCase()
     );
     assert.equal(CLOUD_UPLOAD_STATE_HEADER.legacy, CONTRACT.relay.state_header.toLowerCase());
-    const answers = Object.keys(CONTRACT.exchange.answer_headers).map((name) => name.toLowerCase());
-    assert.deepEqual(answers, [
-      CLOUD_UPLOAD_TOKEN_HEADER.legacy,
-      CLOUD_UPLOAD_KIND_HEADER.legacy,
-      "location",
-    ]);
-    assert.deepEqual(CLOUD_UPLOAD_EXCHANGE_LOCATIONS, CONTRACT.exchange.answer_headers.Location);
   });
 
   it("does not exist while the switch is off", async () => {
@@ -755,7 +659,6 @@ describe("Cloud upload sessions at the gateway", () => {
         sessionRequest(await compositeSecret(), { method: "PATCH" }).request,
         off
       ),
-      handleCloudUploadExchangeRequest(exchangeRequest(await handoffToken("claim")), off),
     ];
     for (const pending of cases) {
       assert.equal((await pending).status, 404);

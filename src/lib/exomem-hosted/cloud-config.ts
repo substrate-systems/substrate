@@ -61,7 +61,7 @@ export type ExomemCloudConfig = ExomemCloudResource &
      */
     uploadCells?: ReadonlySet<string>;
     /**
-     * The gateway serves the resumable session routes and the claim exchange
+     * The gateway serves the resumable session routes
      * (add-cloud-upload-sessions). The routes still need a cell selected for
      * uploads above, so the flag alone changes nothing without the upload
      * feature and its cell list.
@@ -231,7 +231,7 @@ export function loadExomemCloudConfig(env: EnvironmentSource = process.env): Exo
   const transportEnabled = transport === "1" || transport === "true";
   // Exactly "true" turns uploads on, the same reading as the transfer-tools switch.
   const uploadsEnabled = env.EXOMEM_CLOUD_UPLOAD_ENABLED?.trim().toLowerCase() === "true";
-  // The session and exchange routes read the same way (add-cloud-upload-sessions D4).
+  // The session routes read the same way (add-cloud-upload-sessions D4).
   // The flag alone can serve nothing: every session route also needs an upload
   // cell, so it never joins featureNeedsKey — that would only demand the key
   // for a route that cannot answer.

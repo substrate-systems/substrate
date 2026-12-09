@@ -1,10 +1,9 @@
 {
-  "description": "Wire contract between the Substrate gateway and an Evermatter Cloud cell for resumable upload sessions and the claim exchange (openspec change add-cloud-upload-sessions). The cell's tests and the gateway's tests both load this file; Substrate keeps a copy under its drift check. Change it only with both sides.",
+  "description": "Wire contract between the Substrate gateway and an Evermatter Cloud cell for resumable upload sessions (openspec change add-cloud-upload-sessions). The cell's tests and the gateway's tests both load this file; Substrate keeps a copy under its drift check. Change it only with both sides.",
   "version": 1,
   "paths": {
     "create": "/upload/sessions",
-    "session": "/upload/sessions/{id}",
-    "exchange": "/upload/exchange"
+    "session": "/upload/sessions/{id}"
   },
   "methods": {
     "create": [
@@ -15,9 +14,6 @@
       "PATCH",
       "GET",
       "DELETE"
-    ],
-    "exchange": [
-      "POST"
     ]
   },
   "session_id_pattern": "^(source-)?[0-9a-f]{32}$",
@@ -51,13 +47,6 @@
       "ticket_prefix": "exomem-upload-resumable:",
       "routes": [
         "/upload/sessions"
-      ]
-    },
-    {
-      "envelope_prefix": "exomem-cloud-upload-claim:v1:",
-      "ticket_prefix": "exomem-upload-claim:",
-      "routes": [
-        "/upload/exchange"
       ]
     }
   ],
@@ -93,13 +82,6 @@
           "session_id"
         ],
         "binds": "the session id in the request path"
-      },
-      "upload-exchange": {
-        "fields": [
-          "purpose",
-          "claim_sha256"
-        ],
-        "binds": "sha256 hex of the full cell claim string, prefix included"
       }
     }
   },
@@ -142,32 +124,16 @@
       "cell_secret": "cell-Secret_value-01"
     }
   ],
-  "exchange": {
-    "request": {
-      "authorization": "Bearer <claim envelope>",
-      "body": "none: the gateway forwards no request body to the cell"
-    },
-    "answer_headers": {
-      "Exomem-Upload-Token": "the minted ticket, Cloud-enveloped on Cloud",
-      "Exomem-Upload-Kind": "upload | upload-resumable",
-      "Location": [
-        "/upload",
-        "/upload/sessions"
-      ]
-    },
-    "refusal": "4xx with a plain-sentence JSON body and no Exomem-Upload-Token header"
-  },
   "relay": {
     "state_header": "Exomem-Upload-State",
     "state_header_routes": [
       "/upload",
-      "/upload/exchange",
       "/upload/sessions",
       "/upload/sessions/{id}"
     ],
     "state_header_rule": "passed through unchanged on every response of these routes",
     "body_rule": "the cell's JSON answer is relayed byte for byte, never re-serialized",
-    "content_length_rule": "the client's Content-Length is forwarded to the cell on /upload and on a session PATCH; create and exchange carry no body"
+    "content_length_rule": "the client's Content-Length is forwarded to the cell on /upload and on a session PATCH; create carries no body"
   },
   "create_body": "none: the cell serves no creation-with-upload, so the gateway forwards no body on create"
 }

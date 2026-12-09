@@ -211,7 +211,7 @@ export const EXOMEM_RATE_LIMITS = {
     limit: 300,
     windowSeconds: 60,
   },
-  // Resumable session parts and the claim exchange run back to back for hours
+  // Resumable session parts run back to back for hours
   // beside MCP calls; their own bucket (add-cloud-upload-sessions D7) keeps them
   // off the MCP identity's, twice its size since parts arrive one after another.
   uploadSessionIdentity: {
