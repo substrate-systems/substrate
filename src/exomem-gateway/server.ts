@@ -260,9 +260,8 @@ export function createGatewayServer(options: GatewayServerOptions = {}): Server 
             : // The three session routes answer 404 themselves unless the flag is on.
               cloudMcpPath && path === CLOUD_UPLOAD_SESSIONS_PATH && request.method === "POST"
               ? handleCloudUploadSessionCreate
-              : cloudMcpPath &&
-                  path.startsWith(`${CLOUD_UPLOAD_SESSIONS_PATH}/`) &&
-                  ["HEAD", "PATCH", "GET", "DELETE"].includes(request.method ?? "")
+              : // Every method: the handler owns the contract's method list and its 405.
+                cloudMcpPath && path.startsWith(`${CLOUD_UPLOAD_SESSIONS_PATH}/`)
                 ? handleCloudUploadSession
                 : cloudMcpPath && path === CLOUD_UPLOAD_EXCHANGE_PATH && request.method === "POST"
                   ? handleCloudUploadExchange

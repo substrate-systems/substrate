@@ -34,7 +34,9 @@
       "Upload-Expires",
       "Location",
       "Content-Type"
-    ]
+    ],
+    "location": "relative, /upload/sessions/{id}; the gateway relays it unchanged and the client joins it to the base URL it called",
+    "spellings": "every Exomem-* and x-exomem-* header is also read as Evermatter-* and x-evermatter-*; equal values merge and a conflicting pair is malformed; the gateway writes both spellings"
   },
   "envelopes": [
     {
@@ -141,6 +143,10 @@
     }
   ],
   "exchange": {
+    "request": {
+      "authorization": "Bearer <claim envelope>",
+      "body": "none: the gateway forwards no request body to the cell"
+    },
     "answer_headers": {
       "Exomem-Upload-Token": "the minted ticket, Cloud-enveloped on Cloud",
       "Exomem-Upload-Kind": "upload | upload-resumable",
@@ -159,5 +165,6 @@
     "state_header_rule": "passed through unchanged on every response of these routes",
     "body_rule": "the cell's JSON answer is relayed byte for byte, never re-serialized",
     "content_length_rule": "the client's Content-Length is forwarded to the cell"
-  }
+  },
+  "create_body": "none: the cell serves no creation-with-upload, so the gateway forwards no body on create"
 }

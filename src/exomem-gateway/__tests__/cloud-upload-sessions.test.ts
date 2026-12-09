@@ -15,7 +15,22 @@ import {
   resetCloudGatewayConcurrencyForTests,
   type CloudGatewayDependencies,
 } from "../cloud-handler";
-import { signCloudUploadRoute, signCloudUploadSession } from "../cloud-origin";
+import {
+  CLOUD_SESSION_ID_PATTERN,
+  CLOUD_UPLOAD_CELL_ANSWER_MAX_BYTES,
+  CLOUD_UPLOAD_EXCHANGE_LOCATIONS,
+  CLOUD_UPLOAD_EXCHANGE_PATH,
+  CLOUD_UPLOAD_KIND_HEADER,
+  CLOUD_UPLOAD_PATCH_MAX_BYTES,
+  CLOUD_UPLOAD_SESSION_METHODS,
+  CLOUD_UPLOAD_SESSION_SECRET_HEADER,
+  CLOUD_UPLOAD_SESSIONS_PATH,
+  CLOUD_UPLOAD_STATE_HEADER,
+  CLOUD_UPLOAD_TOKEN_HEADER,
+  CLOUD_UPLOAD_TUS_RELAYED_HEADERS,
+  signCloudUploadRoute,
+  signCloudUploadSession,
+} from "../cloud-origin";
 import { testUpstream } from "./upstream-fixture";
 
 // add-cloud-upload-sessions: the gateway half of resumable upload sessions and
@@ -31,7 +46,12 @@ const CONTRACT = JSON.parse(
     purposes: Record<string, { fields: string[] }>;
   };
   session_capsule: { audience: string; max_lifetime_seconds: number; fields: string[] };
-  limits: { patch_declared_body_max_bytes: number };
+  limits: { patch_declared_body_max_bytes: number; cell_answer_max_bytes: number };
+  paths: { create: string; session: string; exchange: string };
+  methods: { session: string[] };
+  headers: { session_secret: string; tus_relayed: string[] };
+  exchange: { answer_headers: Record<string, string> };
+  relay: { state_header: string };
 };
 
 const CELL = "aaaaaaaaaaaaaaaa";
@@ -233,15 +253,13 @@ describe("Cloud upload sessions at the gateway", () => {
     assert.equal(payload.cell_id, CELL);
     assert.equal(payload.tenant_id, LOGIN.tenantId);
     assert.ok(payload.exp! - payload.iat! <= CONTRACT.session_capsule.max_lifetime_seconds);
-    // The caller gets the gateway's path on its own resource origin, not the cell's.
-    assert.equal(
-      response.headers.get("location"),
-      `https://cloud.example.test/upload/sessions/${SESSION_ID}`
-    );
+    // Relative: clients join it to the base URL they called.
+    assert.equal(response.headers.get("location"), `/upload/sessions/${SESSION_ID}`);
   });
 
   it("relays only the contract's create headers to the cell, never the caller's own", async () => {
     let headers = new Headers();
+    let body: unknown = "unset";
     const request = createRequest(await handoffToken("resumable"));
     request.headers.set("cookie", "session=caller-cookie");
     request.headers.set("x-forwarded-proto", "https");
@@ -250,6 +268,7 @@ describe("Cloud upload sessions at the gateway", () => {
       deps({
         fetchCell: async (_input, init) => {
           headers = new Headers(init?.headers);
+          body = init?.body;
           return new Response(null, {
             status: 201,
             headers: {
@@ -262,6 +281,8 @@ describe("Cloud upload sessions at the gateway", () => {
     );
     assert.equal(headers.get("cookie"), null);
     assert.equal(headers.get("x-forwarded-proto"), null);
+    // The cell serves no creation-with-upload, so the create carries no body.
+    assert.equal(body, undefined);
   });
 
   it("refuses a session request whose capsule names another session, another cell, or a login that changed, before the cell", async () => {
@@ -451,8 +472,8 @@ describe("Cloud upload sessions at the gateway", () => {
             headers: {
               "content-type": "application/json",
               "exomem-upload-token": "minted-ticket-value",
-              "exomem-upload-kind": "single",
-              location: "/upload",
+              "exomem-upload-kind": "upload-resumable",
+              location: "/upload/sessions",
               "x-exomem-internal": "never relayed",
             },
           });
@@ -479,11 +500,13 @@ describe("Cloud upload sessions at the gateway", () => {
     assert.equal(route.payload.upload_url, "https://cloud.example.test/upload");
     assert.equal(route.payload.family_id, LOGIN.familyId);
 
-    // Only the contract's answer headers come back; the cell's x- prefixed
-    // internals and the bare token header prefix do too, the rest does not.
-    assert.equal(response.headers.get("exomem-upload-token"), "minted-ticket-value");
-    assert.equal(response.headers.get("exomem-upload-kind"), "single");
-    assert.equal(response.headers.get("location"), "/upload");
+    // Only the contract's answer headers come back, under both spellings; the
+    // cell's internal headers do not.
+    for (const name of ["exomem-upload-token", "evermatter-upload-token"]) {
+      assert.equal(response.headers.get(name), "minted-ticket-value");
+    }
+    assert.equal(response.headers.get("evermatter-upload-kind"), "upload-resumable");
+    assert.equal(response.headers.get("location"), "/upload/sessions");
     assert.equal(response.headers.get("x-exomem-internal"), null);
   });
 
@@ -531,7 +554,9 @@ describe("Cloud upload sessions at the gateway", () => {
     await cellOpened;
 
     const { request: second } = sessionRequest(await compositeSecret(), { method: "HEAD" });
-    assert.equal((await handleCloudUploadSessionRequest(second, sessionDeps)).status, 429);
+    const busy = await handleCloudUploadSessionRequest(second, sessionDeps);
+    assert.equal(busy.status, 429);
+    assert.ok(Number(busy.headers.get("retry-after")) > 0, "a busy answer says when to retry");
 
     const mcp = await handleCloudMcpRequest(
       new Request("http://gateway.invalid/api/exomem/cloud/mcp/v1", {
@@ -549,6 +574,178 @@ describe("Cloud upload sessions at the gateway", () => {
 
     releaseCell(new Response(null, { status: 204 }));
     assert.equal((await occupied).status, 204);
+  });
+
+  it("ends a part whose body stalls, so its slot serves the next request", async () => {
+    const sessionDeps = deps({
+      maxUploadSessions: 1,
+      uploadPartIdleMs: 20,
+      fetchCell: async (_input, init) => {
+        // The cell reads the part to its end, as a real cell does; a stalled body never ends.
+        if (init?.body) await new Response(init.body as ReadableStream).arrayBuffer();
+        return new Response(null, { status: 204, headers: { "upload-offset": "10" } });
+      },
+    });
+    const stalled = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode("first bytes"));
+      },
+    });
+    const { request: part } = sessionRequest(await compositeSecret(), {
+      method: "PATCH",
+      headers: { "content-type": "application/offset+octet-stream", "upload-offset": "0" },
+      body: stalled,
+    });
+    const ended = await handleCloudUploadSessionRequest(part, sessionDeps);
+    assert.equal(ended.status, 503);
+    // The slot frees when the answer's body ends, as a served answer's does.
+    await ended.text();
+
+    const { request: next } = sessionRequest(await compositeSecret(), { method: "HEAD" });
+    assert.equal((await handleCloudUploadSessionRequest(next, sessionDeps)).status, 204);
+  });
+
+  it("counts session slots per tenant, so a tenant's other clients cannot take more", async () => {
+    let releaseCell!: (response: Response) => void;
+    const cellGate = new Promise<Response>((resolve) => {
+      releaseCell = resolve;
+    });
+    const otherClient = { ...LOGIN, clientId: "https://other.example.test/oauth/metadata.json" };
+    let calls = 0;
+    const sessionDeps = deps({
+      // Four requests from one client, then one from another client of the same tenant.
+      findLogin: async () => (calls++ < 4 ? LOGIN : otherClient),
+      fetchCell: async () => cellGate,
+    });
+    const held = [];
+    for (let i = 0; i < 4; i += 1) {
+      const { request } = sessionRequest(await compositeSecret(), { method: "HEAD" });
+      held.push(handleCloudUploadSessionRequest(request, sessionDeps));
+    }
+    await new Promise((resolve) => setImmediate(resolve));
+    const { request: other } = sessionRequest(await compositeSecret(otherClient), {
+      method: "HEAD",
+    });
+    assert.equal((await handleCloudUploadSessionRequest(other, sessionDeps)).status, 429);
+    releaseCell(new Response(null, { status: 200 }));
+    await Promise.all(held);
+  });
+
+  it("answers every session write on a re-keying cell with its retry time, as /upload does", async () => {
+    const retryAt = new Date("2030-01-01T00:00:00Z");
+    const rekeying = deps({
+      findLogin: async () => ({
+        ...LOGIN,
+        cellDesiredState: "read_only",
+        rekeyNewCellId: OTHER_CELL,
+        rekeyRetryAt: retryAt,
+      }),
+    });
+    const previous = process.env.EXOMEM_TENANT_LOCK;
+    process.env.EXOMEM_TENANT_LOCK = "true";
+    try {
+      const answers = [
+        await handleCloudUploadSessionCreateRequest(
+          createRequest(await handoffToken("resumable")),
+          rekeying
+        ),
+        await handleCloudUploadSessionRequest(
+          sessionRequest(await compositeSecret(), {
+            method: "PATCH",
+            headers: { "content-type": "application/offset+octet-stream" },
+          }).request,
+          rekeying
+        ),
+        await handleCloudUploadSessionRequest(
+          sessionRequest(await compositeSecret(), { method: "HEAD" }).request,
+          rekeying
+        ),
+        await handleCloudUploadExchangeRequest(
+          exchangeRequest(await handoffToken("claim")),
+          rekeying
+        ),
+      ];
+      for (const answer of answers) {
+        assert.equal(answer.status, 503);
+        const body = (await answer.json()) as { error: string; retry_at: string };
+        assert.equal(body.error, "CELL_REKEYING");
+        assert.equal(body.retry_at, retryAt.toISOString());
+      }
+    } finally {
+      if (previous === undefined) delete process.env.EXOMEM_TENANT_LOCK;
+      else process.env.EXOMEM_TENANT_LOCK = previous;
+    }
+  });
+
+  it("reads the session secret under either spelling and relays the cell's under both", async () => {
+    const created = await handleCloudUploadSessionCreateRequest(
+      createRequest(await handoffToken("resumable")),
+      deps({
+        fetchCell: async () =>
+          new Response(null, {
+            status: 201,
+            headers: {
+              location: `/upload/sessions/${SESSION_ID}`,
+              "evermatter-upload-secret": CELL_SECRET,
+            },
+          }),
+      })
+    );
+    assert.equal(created.status, 201);
+    const secret = created.headers.get("evermatter-upload-secret")!;
+    assert.equal(created.headers.get("exomem-upload-secret"), secret);
+    assert.ok(secret.endsWith(`:${CELL_SECRET}`));
+
+    // A caller after the rename sends only the new spelling, and its part reaches the cell.
+    let cellSecret: string | null = null;
+    const { request } = sessionRequest("", { headers: { "evermatter-upload-secret": secret } });
+    request.headers.delete("exomem-upload-secret");
+    const head = await handleCloudUploadSessionRequest(
+      request,
+      deps({
+        fetchCell: async (_input, init) => {
+          cellSecret = new Headers(init?.headers).get("evermatter-upload-secret");
+          return new Response(null, { status: 200, headers: { "upload-offset": "0" } });
+        },
+      })
+    );
+    assert.equal(head.status, 200);
+    assert.equal(cellSecret, CELL_SECRET);
+
+    // Two spellings that disagree are refused like any malformed secret, before the cell.
+    const { request: conflicting } = sessionRequest(secret, {
+      headers: { "evermatter-upload-secret": await compositeSecret(LOGIN, OTHER_SESSION_ID) },
+    });
+    assert.equal((await handleCloudUploadSessionRequest(conflicting, deps())).status, 401);
+  });
+
+  it("keeps every wire constant the gateway uses equal to the contract", () => {
+    assert.equal(CLOUD_SESSION_ID_PATTERN.source, CONTRACT.session_id_pattern);
+    assert.equal(CLOUD_UPLOAD_SESSIONS_PATH, CONTRACT.paths.create);
+    assert.equal(`${CLOUD_UPLOAD_SESSIONS_PATH}/{id}`, CONTRACT.paths.session);
+    assert.equal(CLOUD_UPLOAD_EXCHANGE_PATH, CONTRACT.paths.exchange);
+    assert.deepEqual(CLOUD_UPLOAD_SESSION_METHODS, CONTRACT.methods.session);
+    assert.equal(CLOUD_UPLOAD_PATCH_MAX_BYTES, CONTRACT.limits.patch_declared_body_max_bytes);
+    assert.equal(CLOUD_UPLOAD_CELL_ANSWER_MAX_BYTES, CONTRACT.limits.cell_answer_max_bytes);
+    assert.deepEqual(
+      CLOUD_UPLOAD_TUS_RELAYED_HEADERS,
+      CONTRACT.headers.tus_relayed.map((name) => name.toLowerCase())
+    );
+    assert.equal(
+      CLOUD_UPLOAD_SESSION_SECRET_HEADER.legacy,
+      CONTRACT.headers.session_secret.toLowerCase()
+    );
+    assert.equal(CLOUD_UPLOAD_STATE_HEADER.legacy, CONTRACT.relay.state_header.toLowerCase());
+    const answers = Object.keys(CONTRACT.exchange.answer_headers).map((name) => name.toLowerCase());
+    assert.deepEqual(answers, [
+      CLOUD_UPLOAD_TOKEN_HEADER.legacy,
+      CLOUD_UPLOAD_KIND_HEADER.legacy,
+      "location",
+    ]);
+    assert.deepEqual(
+      CLOUD_UPLOAD_EXCHANGE_LOCATIONS,
+      CONTRACT.exchange.answer_headers.Location.split(" or ")
+    );
   });
 
   it("does not exist while the switch is off", async () => {

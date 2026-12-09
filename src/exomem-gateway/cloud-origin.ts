@@ -11,7 +11,7 @@ import { cloudImportRecipientBinding } from "../lib/exomem/cloud-import-contract
 import type { ExomemCloudConfig } from "../lib/exomem-hosted/cloud-config";
 import { signCloudJwt } from "../lib/exomem-hosted/cloud-jwt";
 import type { ActiveCloudOAuthLogin } from "../lib/exomem-hosted/cloud-oauth";
-import { renamedHeader } from "./renamed-headers";
+import { renamedBareHeader, renamedHeader } from "./renamed-headers";
 
 // Version 1 of the protocol; the Exomem cell verifies the same names and formats.
 const CLOUD_ORIGIN_AUDIENCE = "exomem-cloud-origin";
@@ -32,7 +32,29 @@ export const CLOUD_DISCOVERY_PATH = "/.well-known/exomem-cell";
 // (add-cloud-upload-sessions); every path here is pinned by the wire contract.
 export const CLOUD_UPLOAD_SESSIONS_PATH = "/upload/sessions";
 export const CLOUD_UPLOAD_EXCHANGE_PATH = "/upload/exchange";
-export const CLOUD_UPLOAD_SESSION_SECRET_HEADER = "Exomem-Upload-Secret";
+// The wire contract's client-visible upload headers. Each is read under either
+// spelling and written under both, as the cell and the attach client already do.
+export const CLOUD_UPLOAD_SESSION_SECRET_HEADER = renamedBareHeader("exomem-upload-secret");
+export const CLOUD_UPLOAD_STATE_HEADER = renamedBareHeader("exomem-upload-state");
+export const CLOUD_UPLOAD_TOKEN_HEADER = renamedBareHeader("exomem-upload-token");
+export const CLOUD_UPLOAD_KIND_HEADER = renamedBareHeader("exomem-upload-kind");
+// The contract's `tus_relayed` headers: the only ones a session request or
+// answer carries across the gateway either way.
+export const CLOUD_UPLOAD_TUS_RELAYED_HEADERS = [
+  "tus-resumable",
+  "upload-length",
+  "upload-metadata",
+  "upload-offset",
+  "upload-expires",
+  "location",
+  "content-type",
+];
+// The methods the contract's session route serves; create and exchange are POST-only.
+export const CLOUD_UPLOAD_SESSION_METHODS = ["HEAD", "PATCH", "GET", "DELETE"];
+// The contract's `exchange.answer_headers.Location` values.
+export const CLOUD_UPLOAD_EXCHANGE_LOCATIONS = ["/upload", "/upload/sessions"];
+// The cell answers an upload route with one small JSON object (`cell_answer_max_bytes`).
+export const CLOUD_UPLOAD_CELL_ANSWER_MAX_BYTES = 64 * 1024;
 // The wire contract (contracts/cloud-upload-sessions-v1.json) names three envelope
 // kinds; each route accepts only its own, so a claim or resumable ticket can never
 // spend on another route's authority.

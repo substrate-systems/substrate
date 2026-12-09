@@ -15,6 +15,14 @@ export function renamedHeader(legacy: `x-exomem-${string}`): RenamedHeader {
   return { name: `x-evermatter-${legacy.slice("x-exomem-".length)}`, legacy };
 }
 
+/**
+ * The pair for a client-visible header whose legacy spelling carries no `x-`
+ * marker (`Exomem-Upload-*`); the cell's own wire_headers maps it the same way.
+ */
+export function renamedBareHeader(legacy: `exomem-${string}`): RenamedHeader {
+  return { name: `evermatter-${legacy.slice("exomem-".length)}`, legacy };
+}
+
 /** Sets one value under both spellings — an old-release cell reads only the legacy one. */
 export function setRenamed(headers: Headers, renamed: RenamedHeader, value: string): void {
   headers.set(renamed.name, value);
