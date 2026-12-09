@@ -4,7 +4,7 @@
  * modules' own tests pin bytes from their own code, which proves nothing about the contract.
  *
  * `fixtures/tenant-lock-v1-vectors.json` is the ONE copy here. It is copied from Evermatter's
- * docs/contracts/tenant-lock-v1-vectors.json at commit 61a946bd (Evermatter main) and is never edited here: a change to the vectors is copied again from
+ * docs/contracts/tenant-lock-v1-vectors.json at commit 3b5a7b01 (Evermatter main) and is never edited here: a change to the vectors is copied again from
  * Evermatter's docs/contracts, together with its tenant-lock-v1-vectors.md.
  *
  * Wrap negative cases are checked at the stage the vector names: a length or format-byte refusal
@@ -126,6 +126,18 @@ type Vectors = {
       must_differ_from_nfc: boolean;
       nfc_utf8_hex: string;
       nfc_argon2id_output_hex: string;
+    }[];
+    upper_bound_cases: {
+      name: string;
+      input: string;
+      normalised_input: string;
+      salt_hex: string;
+      memory_cost_kib: number;
+      iterations: number;
+      lanes: number;
+      must_accept: boolean;
+      argon2id_output_hex: string;
+      check_seed_hex: string;
     }[];
     refused_parameter_cases: (Case & {
       parameters: {
@@ -496,6 +508,28 @@ describe("tenant-lock v1 vectors: password", () => {
       assert.equal(hex(passwordCheckSeed(output, CELL, VERSION)), entry.check_seed_hex, entry.name);
     }
   });
+
+  for (const entry of password.upper_bound_cases) {
+    it(`derives the ${entry.name} password with every bound inclusive`, async () => {
+      const bounds = password.accepted_parameter_bounds;
+      const stored = {
+        memoryKiB: entry.memory_cost_kib,
+        iterations: entry.iterations,
+        parallelism: entry.lanes,
+      };
+      assert.equal(entry.must_accept, true);
+      assert.deepEqual(
+        [stored.memoryKiB, stored.iterations, stored.parallelism],
+        [bounds.memory_cost_kib[1], bounds.iterations[1], bounds.lanes[1]]
+      );
+      const entrySalt = bytes(entry.salt_hex);
+      assert.equal(argon2ParametersAccepted(stored, entrySalt), true);
+      assert.equal(entry.input.normalize("NFKC"), entry.normalised_input);
+      const output = await passwordArgon2(entry.input, entrySalt, stored);
+      assert.equal(hex(output), entry.argon2id_output_hex);
+      assert.equal(hex(passwordCheckSeed(output, CELL, VERSION)), entry.check_seed_hex);
+    });
+  }
 
   it("accepts the bounds and refuses each parameter outside them before deriving", async () => {
     const bounds = password.accepted_parameter_bounds;
