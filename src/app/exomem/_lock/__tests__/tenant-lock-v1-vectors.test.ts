@@ -4,8 +4,7 @@
  * modules' own tests pin bytes from their own code, which proves nothing about the contract.
  *
  * `fixtures/tenant-lock-v1-vectors.json` is the ONE copy here. It is copied from Evermatter's
- * docs/contracts/tenant-lock-v1-vectors.json at commit 290a4d5d (branch docs/tenant-lock-v1-vectors,
- * Evermatter PR 3903) and is never edited here: a change to the vectors is copied again from
+ * docs/contracts/tenant-lock-v1-vectors.json at commit 61a946bd (Evermatter main) and is never edited here: a change to the vectors is copied again from
  * Evermatter's docs/contracts, together with its tenant-lock-v1-vectors.md.
  *
  * Wrap negative cases are checked at the stage the vector names: a length or format-byte refusal
@@ -116,6 +115,18 @@ type Vectors = {
     composed_input: string;
     decomposed_input: string;
     normalised_utf8_hex: string;
+    compatibility_cases: {
+      name: string;
+      input: string;
+      normalised_utf8_hex: string;
+      argon2id_output_hex: string;
+      wrap_key_hex: string;
+      check_seed_hex: string;
+      check_public_key_hex: string;
+      must_differ_from_nfc: boolean;
+      nfc_utf8_hex: string;
+      nfc_argon2id_output_hex: string;
+    }[];
     refused_parameter_cases: (Case & {
       parameters: {
         iterations: number;
@@ -422,6 +433,59 @@ describe("tenant-lock v1 vectors: password", () => {
     });
     assert.equal(hex(root!), vectors.deterministic_inputs.root_key_hex);
   });
+
+  for (const entry of password.compatibility_cases) {
+    it(`derives the ${entry.name} password through NFKC, not NFC`, async () => {
+      assert.equal(entry.must_differ_from_nfc, true);
+      assert.notEqual(entry.normalised_utf8_hex, entry.nfc_utf8_hex);
+      assert.equal(
+        Buffer.from(entry.input.normalize("NFKC")).toString("hex"),
+        entry.normalised_utf8_hex
+      );
+      const output = await passwordArgon2(entry.input, salt, params);
+      assert.equal(hex(output), entry.argon2id_output_hex);
+      assert.notEqual(hex(output), entry.nfc_argon2id_output_hex);
+      const seed = passwordCheckSeed(output, CELL, VERSION);
+      assert.equal(hex(seed), entry.check_seed_hex);
+      assert.equal(hex(await getPublicKeyAsync(seed)), entry.check_public_key_hex);
+
+      const enrolled = await enrolPassword({
+        password: entry.input,
+        salt,
+        root: ROOT,
+        cellId: CELL,
+        version: VERSION,
+      });
+      assert.equal(enrolled.checkPublicKey, base64url(bytes(entry.check_public_key_hex)));
+      // The wrap key is private to the module: open the enrolled envelope with the vector's key.
+      const wrap = fromBase64url(enrolled.wrap);
+      const decipher = createDecipheriv(
+        "aes-256-gcm",
+        bytes(entry.wrap_key_hex),
+        wrap.subarray(1, 13)
+      );
+      decipher.setAAD(wrapAad("password", CELL, VERSION));
+      decipher.setAuthTag(wrap.subarray(45));
+      const opened = Buffer.concat([decipher.update(wrap.subarray(13, 45)), decipher.final()]);
+      assert.equal(opened.toString("hex"), vectors.deterministic_inputs.root_key_hex);
+
+      const unlock = await preparePasswordUnlock({
+        password: entry.input,
+        cellId: CELL,
+        version: VERSION,
+        challenge: {
+          ...ARGON2_V1,
+          salt: base64url(salt),
+          challenge: base64url(new Uint8Array(32)),
+        },
+      });
+      const root = await unlock!.open({
+        wrap: enrolled.wrap,
+        keyCheckValue: base64url(bytes(vectors.root_derived_keys.key_check.value_hex)),
+      });
+      assert.equal(hex(root!), vectors.deterministic_inputs.root_key_hex);
+    });
+  }
 
   it("never trims whitespace from the password", async () => {
     for (const entry of password.whitespace_cases) {
