@@ -267,6 +267,22 @@
     },
     "check_public_key_hex": "60fd79cb7a028dfb54625bba70d0cb42e4c5063ff3919b92087631759e9e7935",
     "check_seed_hex": "3eb5682a61a4100b2a0b0277d5503bc17d167b2df6d72bfe2872904592260290",
+    "compatibility_cases": [
+      {
+        "argon2id_output_hex": "f12de5f1e6d9233851e3440ec381d96d91010415768988447b5d50029f68f77f",
+        "check_public_key_hex": "bbc66615d156a96057bf8a80c6e259d82f79892d068c9ac9e127a01c22be5585",
+        "check_seed_hex": "041b0f62bc2f5ed40b110409f091f26f3f0e3d189e6c0153ef95f151b2f5c002",
+        "input": "neutral-test-\ufb01nal\u00a0phrase",
+        "must_differ_from_nfc": true,
+        "name": "compatibility_ligature_and_no_break_space",
+        "nfc_argon2id_output_hex": "6c65f78bb26bb23bc4607b049c2b6e7a3da0df084e81ec44244e852fa5de387d",
+        "nfc_input": "neutral-test-\ufb01nal\u00a0phrase",
+        "nfc_utf8_hex": "6e65757472616c2d746573742defac816e616cc2a0706872617365",
+        "normalised_input": "neutral-test-final phrase",
+        "normalised_utf8_hex": "6e65757472616c2d746573742d66696e616c20706872617365",
+        "wrap_key_hex": "aa7ff35e897a4d412a359884aee4031780edcad9a18fafbb0a2df88d49c72ef3"
+      }
+    ],
     "composed_input": "neutral-test-passphrase-\u00e9",
     "decomposed_input": "neutral-test-passphrase-e\u0301",
     "normalisation": "NFKC, UTF-8, no trimming",
