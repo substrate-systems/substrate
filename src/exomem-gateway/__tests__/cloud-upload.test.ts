@@ -388,6 +388,31 @@ describe("Cloud upload handoff at the gateway", () => {
     assert.ok(proof.payload.exp! - proof.payload.iat! <= 60);
   });
 
+  it("relays the save's state header and the cell's exact answer bytes, and forwards the declared length", async () => {
+    // The client's served line reads both: a lost header leaves a saved file reported as a failure.
+    const exact = '{"state":"saved",  "file":{"download_url":"exomem-held:synthetic"}}';
+    let forwardedLength: string | null = null;
+    const { request } = uploadRequest(await handoffToken());
+    request.headers.set("content-length", "34");
+    const response = await handleCloudUploadRequest(
+      request,
+      deps({
+        fetchCell: async (_input, init) => {
+          forwardedLength = new Headers(init?.headers).get("content-length");
+          await new Response(init?.body).arrayBuffer();
+          return new Response(exact, {
+            status: 201,
+            headers: { "content-type": "application/json", "exomem-upload-state": "saved" },
+          });
+        },
+      })
+    );
+    assert.equal(response.status, 201);
+    assert.equal(response.headers.get("exomem-upload-state"), "saved");
+    assert.equal(await response.text(), exact);
+    assert.equal(forwardedLength, "34");
+  });
+
   it("withholds the held handle when the login is revoked while the bytes stream", async () => {
     let lookups = 0;
     const { request } = uploadRequest(await handoffToken());

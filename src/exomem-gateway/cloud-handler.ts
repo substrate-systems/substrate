@@ -197,6 +197,9 @@ const TUS_RELAYED_HEADERS = [
   "location",
   "content-type",
 ];
+// The upload save's outcome header (wire contract `relay.state_header`): the
+// client's served line reads it, so every upload route passes it through unchanged.
+const UPLOAD_STATE_HEADER = "exomem-upload-state";
 // The contract names exactly these three on a session create request.
 const CREATE_RELAYED_HEADERS = ["tus-resumable", "upload-length", "upload-metadata"];
 // The methods the contract's session route serves; create and exchange are POST-only.
@@ -1063,6 +1066,7 @@ async function relayUploadToCell(
   setRenamed(headers, CLOUD_UPLOAD_TICKET_HEADER, ticket);
   const contentType = request.headers.get("content-type");
   if (contentType !== null) headers.set("content-type", contentType);
+  forwardContentLength(request, headers);
 
   let upstream: Response;
   try {
@@ -1078,19 +1082,27 @@ async function relayUploadToCell(
     if (isCellHeadersTimeout(error)) return errorResponse(504, "CELL_TIMEOUT");
     return errorResponse(503, "CELL_NOT_READY");
   }
-  const answer = await readCellUploadAnswer(upstream);
+  const answer = await readCellUploadAnswerBytes(upstream);
   if (answer === null) return errorResponse(502, "CELL_ANSWER_INVALID");
   // The cell refuses a ticket with this code; any other 401 means its bearer disagreed.
-  if (upstream.status === 401 && answer.code !== CELL_TICKET_REFUSAL) {
+  if (upstream.status === 401 && answer.value.code !== CELL_TICKET_REFUSAL) {
     return errorResponse(502, "CELL_AUTH_MISMATCH");
   }
   // 5. A login revoked while the bytes streamed gets no handle; the unused hold expires.
   if (upstream.status === 201 && !(await recheck())) return uploadUnavailable();
-  return Response.json(answer, { status: upstream.status, headers: CACHE_HEADERS });
+  const relayed = new Headers(CACHE_HEADERS);
+  const state = upstream.headers.get(UPLOAD_STATE_HEADER);
+  if (state !== null) relayed.set(UPLOAD_STATE_HEADER, state);
+  return cellAnswerResponse(answer, upstream.status, relayed);
 }
 
-/** The cell's one small JSON object, or null for anything else. */
-async function readCellUploadAnswer(upstream: Response): Promise<Record<string, unknown> | null> {
+type CellUploadAnswer = { bytes: Uint8Array<ArrayBuffer>; value: Record<string, unknown> };
+
+/**
+ * The cell's small JSON object with its exact bytes: the wire contract relays
+ * the body byte for byte, because the client's served line reads it as sent.
+ */
+async function readCellUploadAnswerBytes(upstream: Response): Promise<CellUploadAnswer | null> {
   if (!upstream.body) return null;
   const reader = upstream.body.getReader();
   const chunks: Uint8Array[] = [];
@@ -1106,13 +1118,26 @@ async function readCellUploadAnswer(upstream: Response): Promise<Record<string, 
       }
       chunks.push(value);
     }
-    const parsed: unknown = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    const exact = new Uint8Array(Buffer.concat(chunks));
+    const parsed: unknown = JSON.parse(Buffer.from(exact).toString("utf8"));
     return parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
+      ? { bytes: exact, value: parsed as Record<string, unknown> }
       : null;
   } catch {
     return null;
   }
+}
+
+/** The relayed JSON answer: the cell's exact bytes, never a re-serialization. */
+function cellAnswerResponse(answer: CellUploadAnswer, status: number, headers: Headers): Response {
+  headers.set("content-type", "application/json");
+  return new Response(answer.bytes, { status, headers });
+}
+
+/** Forwards the client's declared body length, so the cell sees the size it was sent. */
+function forwardContentLength(request: Request, headers: Headers): void {
+  const declared = request.headers.get("content-length");
+  if (declared !== null && /^\d+$/.test(declared)) headers.set("content-length", declared);
 }
 
 /**
@@ -1168,7 +1193,8 @@ async function admitCloudUploadEnvelope(
   }
   const login = await currentUploadLogin(route, config, findLogin);
   if (!login) return { response: uploadUnavailable() };
-  if (login.cellDesiredState !== "running") return { response: errorResponse(503, "CELL_NOT_READY") };
+  if (login.cellDesiredState !== "running")
+    return { response: errorResponse(503, "CELL_NOT_READY") };
   if (!CLOUD_CELL_ID_PATTERN.test(login.cellId)) {
     console.error({ event: "exomem_cloud_gateway_cell_id_invalid" });
     return { response: errorResponse(500, "CELL_ID_INVALID") };
@@ -1223,7 +1249,13 @@ export async function handleCloudUploadSessionCreateRequest(
   }
 
   // 2–3. The resumable envelope, then current authority: only a running cell creates.
-  const admitted = await admitCloudUploadEnvelope(request, "resumable", config, key as KeyObject, findLogin);
+  const admitted = await admitCloudUploadEnvelope(
+    request,
+    "resumable",
+    config,
+    key as KeyObject,
+    findLogin
+  );
   if ("response" in admitted) return admitted.response;
   const { ticket, route, login } = admitted;
 
@@ -1232,8 +1264,15 @@ export async function handleCloudUploadSessionCreateRequest(
   const release = admittedTraffic.release;
   try {
     return releaseConcurrencyWhenBodyEnds(
-      await relaySessionCreateToCell(request, login, route, ticket, key as KeyObject, config, dependencies, () =>
-        currentUploadLogin(route, config, findLogin)
+      await relaySessionCreateToCell(
+        request,
+        login,
+        route,
+        ticket,
+        key as KeyObject,
+        config,
+        dependencies,
+        () => currentUploadLogin(route, config, findLogin)
       ),
       release
     );
@@ -1261,13 +1300,18 @@ async function relaySessionCreateToCell(
     "accept-encoding": "identity",
     authorization: `Bearer ${deriveCloudCellBearer(config.cellTokenKey, login.cellId)}`,
     "x-request-id": randomUUID(),
-    [CLOUD_ORIGIN_HEADER]: await signCloudOriginProof(login, key, { purpose: "upload", ticket }),
-    [CLOUD_UPLOAD_TICKET_HEADER]: ticket,
   });
+  setRenamed(
+    headers,
+    CLOUD_ORIGIN_HEADER,
+    await signCloudOriginProof(login, key, { purpose: "upload", ticket })
+  );
+  setRenamed(headers, CLOUD_UPLOAD_TICKET_HEADER, ticket);
   for (const name of CREATE_RELAYED_HEADERS) {
     const value = request.headers.get(name);
     if (value !== null) headers.set(name, value);
   }
+  forwardContentLength(request, headers);
 
   let upstream: Response;
   try {
@@ -1284,15 +1328,15 @@ async function relaySessionCreateToCell(
     return errorResponse(503, "CELL_NOT_READY");
   }
   // A created session answers in headers only; a refusal carries the small JSON.
-  const answer = await readCellUploadAnswer(upstream);
-  if (upstream.status === 401 && answer?.code !== CELL_TICKET_REFUSAL) {
+  const answer = await readCellUploadAnswerBytes(upstream);
+  if (upstream.status === 401 && answer?.value.code !== CELL_TICKET_REFUSAL) {
     return errorResponse(502, "CELL_AUTH_MISMATCH");
   }
 
   // The contract's tus_relayed answer headers; `Location` is never relayed raw:
   // success rewrites it onto the resource origin, and a refusal has none.
   const relayed = new Headers(CACHE_HEADERS);
-  for (const name of TUS_RELAYED_HEADERS) {
+  for (const name of [...TUS_RELAYED_HEADERS, UPLOAD_STATE_HEADER]) {
     if (name === "location") continue;
     const value = upstream.headers.get(name);
     if (value !== null) relayed.set(name, value);
@@ -1300,7 +1344,7 @@ async function relaySessionCreateToCell(
   const body = (status: number) =>
     answer === null
       ? new Response(null, { status, headers: relayed })
-      : Response.json(answer, { status, headers: relayed });
+      : cellAnswerResponse(answer, status, relayed);
   if (upstream.status !== 201) {
     return body(upstream.status);
   }
@@ -1423,7 +1467,15 @@ export async function handleCloudUploadSessionRequest(
   const release = admittedTraffic.release;
   try {
     return releaseConcurrencyWhenBodyEnds(
-      await relaySessionToCell(request, login, sessionId, cellSecret, key as KeyObject, config, dependencies),
+      await relaySessionToCell(
+        request,
+        login,
+        sessionId,
+        cellSecret,
+        key as KeyObject,
+        config,
+        dependencies
+      ),
       release
     );
   } catch (error) {
@@ -1449,16 +1501,18 @@ async function relaySessionToCell(
     "accept-encoding": "identity",
     authorization: `Bearer ${deriveCloudCellBearer(config.cellTokenKey, login.cellId)}`,
     "x-request-id": randomUUID(),
-    [CLOUD_ORIGIN_HEADER]: await signCloudOriginProof(login, key, {
-      purpose: "upload-session",
-      sessionId,
-    }),
     [CLOUD_UPLOAD_SESSION_SECRET_HEADER]: cellSecret,
   });
+  setRenamed(
+    headers,
+    CLOUD_ORIGIN_HEADER,
+    await signCloudOriginProof(login, key, { purpose: "upload-session", sessionId })
+  );
   for (const name of TUS_RELAYED_HEADERS) {
     const value = request.headers.get(name);
     if (value !== null) headers.set(name, value);
   }
+  if (request.method === "PATCH") forwardContentLength(request, headers);
 
   let upstream: Response;
   try {
@@ -1482,10 +1536,11 @@ async function relaySessionToCell(
     return errorResponse(502, "CELL_AUTH_MISMATCH");
   }
   const relayed = new Headers(CACHE_HEADERS);
-  for (const name of TUS_RELAYED_HEADERS) {
+  for (const name of [...TUS_RELAYED_HEADERS, UPLOAD_STATE_HEADER, "content-length"]) {
     const value = upstream.headers.get(name);
     if (value !== null) relayed.set(name, value);
   }
+  // The body streams through untouched: the contract relays it byte for byte.
   return new Response(upstream.body, { status: upstream.status, headers: relayed });
 }
 
@@ -1513,7 +1568,13 @@ export async function handleCloudUploadExchangeRequest(
     return errorResponse(400, "HOSTED_SELECTOR_REJECTED");
   }
 
-  const admitted = await admitCloudUploadEnvelope(request, "claim", config, key as KeyObject, findLogin);
+  const admitted = await admitCloudUploadEnvelope(
+    request,
+    "claim",
+    config,
+    key as KeyObject,
+    findLogin
+  );
   if ("response" in admitted) return admitted.response;
   const { ticket: claim, route, login } = admitted;
 
@@ -1522,8 +1583,14 @@ export async function handleCloudUploadExchangeRequest(
   const release = admittedTraffic.release;
   try {
     return releaseConcurrencyWhenBodyEnds(
-      await relayUploadExchangeToCell(request, login, claim, key as KeyObject, config, dependencies, () =>
-        currentUploadLogin(route, config, findLogin)
+      await relayUploadExchangeToCell(
+        request,
+        login,
+        claim,
+        key as KeyObject,
+        config,
+        dependencies,
+        () => currentUploadLogin(route, config, findLogin)
       ),
       release
     );
@@ -1548,19 +1615,21 @@ async function relayUploadExchangeToCell(
     "accept-encoding": "identity",
     authorization: `Bearer ${deriveCloudCellBearer(config.cellTokenKey, login.cellId)}`,
     "x-request-id": randomUUID(),
-    [CLOUD_ORIGIN_HEADER]: await signCloudOriginProof(login, key, {
-      purpose: "upload-exchange",
-      claim,
-    }),
-    [CLOUD_UPLOAD_TICKET_HEADER]: claim,
-    // Fresh for every exchange, so the ticket the cell mints leaves in the
-    // contract's envelope rather than this request's claim kind.
-    [CLOUD_UPLOAD_ROUTE_HEADER]: await signCloudUploadRoute(login, key),
   });
+  setRenamed(
+    headers,
+    CLOUD_ORIGIN_HEADER,
+    await signCloudOriginProof(login, key, { purpose: "upload-exchange", claim })
+  );
+  setRenamed(headers, CLOUD_UPLOAD_TICKET_HEADER, claim);
+  // Fresh for every exchange, so the ticket the cell mints leaves in the
+  // contract's envelope rather than this request's claim kind.
+  setRenamed(headers, CLOUD_UPLOAD_ROUTE_HEADER, await signCloudUploadRoute(login, key));
   for (const name of TUS_RELAYED_HEADERS) {
     const value = request.headers.get(name);
     if (value !== null) headers.set(name, value);
   }
+  forwardContentLength(request, headers);
 
   let upstream: Response;
   try {
@@ -1577,8 +1646,8 @@ async function relayUploadExchangeToCell(
     return errorResponse(503, "CELL_NOT_READY");
   }
   // The exchange answers in its `Exomem-Upload-*` headers; the JSON is optional.
-  const answer = await readCellUploadAnswer(upstream);
-  if (upstream.status === 401 && answer?.code !== CELL_TICKET_REFUSAL) {
+  const answer = await readCellUploadAnswerBytes(upstream);
+  if (upstream.status === 401 && answer?.value.code !== CELL_TICKET_REFUSAL) {
     return errorResponse(502, "CELL_AUTH_MISMATCH");
   }
   // A login revoked while the exchange was open gets no ticket.
@@ -1592,7 +1661,7 @@ async function relayUploadExchangeToCell(
   }
   return answer === null
     ? new Response(null, { status: upstream.status, headers: relayed })
-    : Response.json(answer, { status: upstream.status, headers: relayed });
+    : cellAnswerResponse(answer, upstream.status, relayed);
 }
 
 /**

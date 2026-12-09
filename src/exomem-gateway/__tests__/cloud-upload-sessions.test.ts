@@ -70,6 +70,7 @@ const LOGIN: ActiveCloudOAuthLogin = {
     redirectUris: ["https://client.example.test/callback"],
   },
   firstParty: false,
+  reset: null,
 };
 
 function envelopePrefix(ticketPrefix: string): string {
@@ -265,30 +266,29 @@ describe("Cloud upload sessions at the gateway", () => {
 
   it("refuses a session request whose capsule names another session, another cell, or a login that changed, before the cell", async () => {
     const { privateKey: otherKey } = generateKeyPairSync("ed25519");
-    const cases: Array<
-      [string, () => Promise<string>, Partial<CloudGatewayDependencies>, string]
-    > = [
-      ["another session's path", () => compositeSecret(), {}, OTHER_SESSION_ID],
+    const cases: Array<[string, () => Promise<string>, Partial<CloudGatewayDependencies>, string]> =
       [
-        "another cell's capsule",
-        () => compositeSecret({ ...LOGIN, cellId: OTHER_CELL }),
-        {},
-        SESSION_ID,
-      ],
-      ["a revoked login", () => compositeSecret(), { findLogin: async () => null }, SESSION_ID],
-      [
-        "a moved login",
-        () => compositeSecret(),
-        { findLogin: async () => ({ ...LOGIN, cellId: OTHER_CELL }) },
-        SESSION_ID,
-      ],
-      [
-        "a capsule from another signer",
-        () => compositeSecret(LOGIN, SESSION_ID, otherKey),
-        {},
-        SESSION_ID,
-      ],
-    ];
+        ["another session's path", () => compositeSecret(), {}, OTHER_SESSION_ID],
+        [
+          "another cell's capsule",
+          () => compositeSecret({ ...LOGIN, cellId: OTHER_CELL }),
+          {},
+          SESSION_ID,
+        ],
+        ["a revoked login", () => compositeSecret(), { findLogin: async () => null }, SESSION_ID],
+        [
+          "a moved login",
+          () => compositeSecret(),
+          { findLogin: async () => ({ ...LOGIN, cellId: OTHER_CELL }) },
+          SESSION_ID,
+        ],
+        [
+          "a capsule from another signer",
+          () => compositeSecret(LOGIN, SESSION_ID, otherKey),
+          {},
+          SESSION_ID,
+        ],
+      ];
     for (const [name, secret, overrides, sessionId] of cases) {
       const { request } = sessionRequest(await secret(), { sessionId });
       const response = await handleCloudUploadSessionRequest(request, deps(overrides));
@@ -407,7 +407,8 @@ describe("Cloud upload sessions at the gateway", () => {
 
   it("binds a proof's payload keys to the contract's fields for each new purpose", async () => {
     const seen: Record<string, unknown> = {};
-    const capture = (purpose: string): CloudGatewayDependencies["fetchCell"] =>
+    const capture =
+      (purpose: string): CloudGatewayDependencies["fetchCell"] =>
       async (_input, init) => {
         const headers = new Headers(init?.headers);
         const proof = await jwtVerify(headers.get("x-exomem-cloud-origin")!, publicKey, {

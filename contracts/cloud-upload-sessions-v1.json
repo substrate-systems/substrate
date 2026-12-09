@@ -139,5 +139,25 @@
       "capsule_hex": "65794a68",
       "cell_secret": "cell-Secret_value-01"
     }
-  ]
+  ],
+  "exchange": {
+    "answer_headers": {
+      "Exomem-Upload-Token": "the minted ticket, Cloud-enveloped on Cloud",
+      "Exomem-Upload-Kind": "upload | upload-resumable",
+      "Location": "/upload or /upload/sessions"
+    },
+    "refusal": "4xx with a plain-sentence JSON body and no Exomem-Upload-Token header"
+  },
+  "relay": {
+    "state_header": "Exomem-Upload-State",
+    "state_header_routes": [
+      "/upload",
+      "/upload/exchange",
+      "/upload/sessions",
+      "/upload/sessions/{id}"
+    ],
+    "state_header_rule": "passed through unchanged on every response of these routes",
+    "body_rule": "the cell's JSON answer is relayed byte for byte, never re-serialized",
+    "content_length_rule": "the client's Content-Length is forwarded to the cell"
+  }
 }
