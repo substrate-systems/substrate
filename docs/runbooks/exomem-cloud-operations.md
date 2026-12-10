@@ -676,6 +676,14 @@ only when the gateway also runs with `EXOMEM_TENANT_LOCK` on. The function
 exists first, so an older gateway's inlined rule keeps working against the new
 schema during the window.
 
+Tenant lock rollback: unsetting `EXOMEM_TENANT_LOCK` is the kill switch, and it
+also drops the lock's gate on export and deletion. A locked cell's export and
+deletion then run without a proof. Once any tenant has locked a cell, do not
+unset the switch. This query names the locked cells:
+`SELECT cell_id FROM exomem_tenant_lock_keys WHERE first_tenant_locked_statement_at IS NOT NULL`.
+No narrower rollback exists yet: no switch turns off new lock enrolment alone
+while locked cells keep their gate. That switch is open debt.
+
 Enable the lane only when all of these are true:
 
 - The deployed release retires idle generic clients
