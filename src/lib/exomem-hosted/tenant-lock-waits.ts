@@ -34,7 +34,7 @@ import { lockTotpPasses } from "./tenant-lock-totp";
 type OwnerActor = Extract<FactorActor, { kind: "owner" }>;
 
 /**
- * The operations a wait can authorise: each is one gate that calls `useMaturedTenantLockWait`.
+ * The operations a wait can authorise: each is one gate that calls `takeMaturedTenantLockWait`.
  * Migration 0121's CHECK holds the same closed set, so a value added here fails until it is added
  * there too.
  */
@@ -192,7 +192,7 @@ export async function cancelTenantLockWait(
  * A wait counts as matured by its due time, not by the sweep's state change, so a late sweep
  * never holds back an owner whose wait is over.
  */
-export async function useMaturedTenantLockWait(
+export async function takeMaturedTenantLockWait(
   tx: ExomemSql,
   actor: OwnerActor,
   factors: { account: FactorAccount; session: ActorSession },
@@ -249,7 +249,7 @@ export async function authorizeLockedCellOperation<
   const { account, session } = await lockFactorAccount(tx, actor);
   requireEnrolmentFinished(account);
   if (!input.proof) {
-    await useMaturedTenantLockWait(
+    await takeMaturedTenantLockWait(
       tx,
       actor,
       { account, session },
