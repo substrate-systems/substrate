@@ -16,6 +16,11 @@ import {
 import { statusPageUrl } from "./status-page-url";
 import { exomemPublicPageUrl } from "./public-origin";
 import { emailDateTime, emailTimeSpan } from "../email-templates/exomem-email-time";
+import {
+  TENANT_LOCK_NOTICE_SENTENCES,
+  type TenantLockNoticeChange,
+} from "../exomem/tenant-lock-notice-copy";
+import type { TenantLockWaitOperation } from "./tenant-lock-waits";
 
 export const SAY_MAX_CHARS = 400;
 export const NOTICE_HEADER = "x-exomem-service-notice";
@@ -150,6 +155,72 @@ export function encodeAccountNoticeHeader(reset: AccountNoticeReset, at: Date): 
     starts_at: isoSeconds(reset.requestedAt),
     ends_at: isoSeconds(state === "scheduled" ? reset.dueAt : reset.closesAt),
     say: clip(say, SAY_MAX_CHARS),
+  });
+  return Buffer.from(json, "utf8").toString("base64url");
+}
+
+/** The tenant lock's live wait or recent custody change, as the token lookup carries it. */
+export type TenantLockReplyNotice =
+  | {
+      kind: "wait";
+      operation: TenantLockWaitOperation;
+      requestedAt: Date;
+      dueAt: Date;
+      closesAt: Date;
+    }
+  | { kind: "change"; change: TenantLockNoticeChange; occurredAt: Date; endsAt: Date };
+
+const WAIT_OPERATION_WORDS: Record<TenantLockWaitOperation, string> = {
+  rekey: "re-key",
+  export: "export",
+  delete: "delete",
+};
+
+/**
+ * The `say` of the tenant lock's `account` notice: what happened, then where the owner acts
+ * (Home, by its public URL), then the dates, which the header clip takes first. No vault content.
+ */
+function composeTenantLockNoticeSay(notice: TenantLockReplyNotice, at: Date): string {
+  const homeUrl = exomemPublicPageUrl("/exomem/home").toString();
+  if (notice.kind === "wait") {
+    const when =
+      at.getTime() < notice.dueAt.getTime()
+        ? `It can run from ${emailDateTime(notice.dueAt, null)}`
+        : `It can run now, until ${emailDateTime(notice.closesAt, null)}`;
+    return (
+      SAY_INSTRUCTION +
+      `someone asked to ${WAIT_OPERATION_WORDS[notice.operation]} this Evermatter without its unlock secret. ` +
+      `If that was not them, they can cancel it in Home at ${homeUrl}. ` +
+      `${when}; the ask came on ${emailDateTime(notice.requestedAt, null)}.`
+    );
+  }
+  return (
+    SAY_INSTRUCTION +
+    `${TENANT_LOCK_NOTICE_SENTENCES[notice.change]} ` +
+    `If that was not them, they can check it and act in Home at ${homeUrl}. ` +
+    `It happened on ${emailDateTime(notice.occurredAt, null)}.`
+  );
+}
+
+/**
+ * The header value for the tenant lock: kind `account`, state `active`, `starts_at` the wait's
+ * request or the change, `ends_at` the wait's finish window or the notice window. Composed per
+ * request like the sign-in reset's; `null` once the window closed.
+ */
+export function encodeTenantLockNoticeHeader(
+  notice: TenantLockReplyNotice,
+  at: Date
+): string | null {
+  const startsAt = notice.kind === "wait" ? notice.requestedAt : notice.occurredAt;
+  const endsAt = notice.kind === "wait" ? notice.closesAt : notice.endsAt;
+  if (at.getTime() >= endsAt.getTime()) return null;
+  const json = JSON.stringify({
+    v: 1,
+    kind: "account",
+    state: "active",
+    starts_at: isoSeconds(startsAt),
+    ends_at: isoSeconds(endsAt),
+    say: clip(composeTenantLockNoticeSay(notice, at), SAY_MAX_CHARS),
   });
   return Buffer.from(json, "utf8").toString("base64url");
 }

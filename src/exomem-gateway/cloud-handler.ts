@@ -115,6 +115,7 @@ import {
 import {
   currentNoticeHeader,
   encodeAccountNoticeHeader,
+  encodeTenantLockNoticeHeader,
   NOTICE_HEADER,
   noticeHeaderIsIncident,
 } from "../lib/exomem-hosted/service-notice-header";
@@ -762,10 +763,13 @@ async function proxyToCell(
   // maintenance and of nothing else (add-sign-in-reset D-F). A service credential, which is no
   // person's assistant, carries no `account` notice. The account notice rides the token's own
   // probe, so it is composed outside the operator lookup: an error there never drops it.
-  const accountNotice =
-    !isServiceCredentialAccess(access) && access.reset
-      ? encodeAccountNoticeHeader(access.reset, new Date())
-      : null;
+  // The tenant lock's notice goes ahead of a sign-in reset's: the reset cannot start while the
+  // lock is on, so the two meet only for a reset started before the lock was turned on.
+  const noticeAt = new Date();
+  const accountNotice = isServiceCredentialAccess(access)
+    ? null
+    : ((access.lockNotice ? encodeTenantLockNoticeHeader(access.lockNotice, noticeAt) : null) ??
+      (access.reset ? encodeAccountNoticeHeader(access.reset, noticeAt) : null));
   let serviceNotice: string | null = null;
   try {
     const operatorHeader = await (dependencies.serviceNoticeHeader ?? currentNoticeHeader)(
