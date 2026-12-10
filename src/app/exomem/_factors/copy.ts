@@ -107,6 +107,8 @@ export const resetCancelCopy = {
 /** Home's sign-in reset (add-sign-in-reset decision 2). */
 export const resetCardCopy = {
   waiting: (due: string) => `A sign-in reset waits. It can finish after ${due}.`,
+  // The reset's finish is cancelled while the tenant lock is on; the lock's own request applies.
+  waitingLocked: "A sign-in reset waits, but it can’t finish while the tenant lock is on.",
   check: "Check a factor",
   refused: "That didn’t finish. Try again.",
   cancelled: (requested: string, reason: string) =>
@@ -121,7 +123,9 @@ export const resetCardCopy = {
               ? "with a recovery code on the cancel page"
               : reason === "recovery"
                 ? "during your recovery"
-                : "by something you hold"
+                : reason === "lock"
+                  ? "because the tenant lock is on"
+                  : "by something you hold"
     }; if you did not ask, change the account email.`,
   blocked: (until: string) =>
     `A new reset can’t start before ${until} unless the account email changes or you allow it here; securing your mailbox alone doesn’t lift this.`,
