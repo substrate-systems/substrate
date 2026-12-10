@@ -572,19 +572,24 @@ describe("tenant-lock v1 vectors: password", () => {
 
     // The module fixes the Argon2id version at 0x13 and the output at 32 bytes; neither is a stored
     // parameter it could be handed, so those refusals are structural and have no input to test.
-    const structural = new Set([
-      "obsolete_version",
-      "version_null",
-      "output_length_31",
-      "output_length_33",
-      "output_length_null",
+    const structural = new Map<string, "version" | "output_length">([
+      ["obsolete_version", "version"],
+      ["version_null", "version"],
+      ["output_length_31", "output_length"],
+      ["output_length_33", "output_length"],
+      ["output_length_null", "output_length"],
     ]);
+    // A name that left the fixture would match nothing and pass silently, so each must still be there.
+    for (const name of structural.keys())
+      assert.ok(
+        password.refused_parameter_cases.some((refusal) => refusal.name === name),
+        `${name} is no longer in the fixture`
+      );
+    const fixed = { version: 19, output_length: 32 };
     for (const refusal of password.refused_parameter_cases) {
-      if (structural.has(refusal.name)) {
-        assert.ok(
-          refusal.parameters.version !== 19 || refusal.parameters.output_length !== 32,
-          refusal.name
-        );
+      const field = structural.get(refusal.name);
+      if (field !== undefined) {
+        assert.notEqual(refusal.parameters[field], fixed[field], refusal.name);
         continue;
       }
       // A row can hold a string or a fraction, or leave a field out; the cast hands the module
