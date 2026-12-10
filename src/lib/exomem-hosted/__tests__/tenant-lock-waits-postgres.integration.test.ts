@@ -317,7 +317,7 @@ describe(
         assert.equal((await lockStatus(ctx.actor)).wait, null);
       });
 
-      it("sends the due notice once when a wait is used before the sweep marks it", async () => {
+      it("sends only the used notice when a wait is used before the sweep marks it", async () => {
         await lockTheCell();
         const wait = await startWait("export");
         await shiftWait(wait.waitId, 1);
@@ -326,9 +326,11 @@ describe(
           ctx.browserRequest("POST", "/api/exomem/cloud/exports", await encryptedExportBody())
         );
         assert.equal(used.status, 201);
-        assert.deepEqual(await noticeCount("wait_due"), { mail: 1, home: 1 });
+        // The due notice says the request can still be cancelled, which is no longer true.
+        assert.deepEqual(await noticeCount("wait_due"), { mail: 0, home: 0 });
+        assert.deepEqual(await noticeCount("wait_used"), { mail: 1, home: 1 });
         assert.deepEqual(await sweepTenantLockWaits(), { matured: 0, expired: 0 });
-        assert.deepEqual(await noticeCount("wait_due"), { mail: 1, home: 1 });
+        assert.deepEqual(await noticeCount("wait_due"), { mail: 0, home: 0 });
       });
 
       it("authorises nothing before its due time or after its finish window, swept or not", async () => {

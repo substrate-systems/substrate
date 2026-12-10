@@ -221,17 +221,19 @@ async function takeMaturedTenantLockWait(
   const { account, session } = factors;
   const { rows } = await tx`
     /* exomem:tenant-lock-wait-use-read */
-    SELECT wait_id, closes_at, due_notified_at IS NULL AS due_unnotified
+    SELECT wait_id
     FROM exomem_tenant_lock_waits
     WHERE tenant_id = ${account.tenantId}::uuid AND cell_id = ${input.cellId}
       AND operation = ${input.operation} AND state IN ('waiting', 'matured')
       AND due_at <= now() AND closes_at > now()
     FOR UPDATE
   `;
-  const wait = rows[0] as { wait_id: string; closes_at: Date; due_unnotified: boolean } | undefined;
+  const wait = rows[0] as { wait_id: string } | undefined;
   if (!wait) throw exomemErrors.tenantLockUnlockRequired();
   const waitId = wait.wait_id;
   await requireWaitFactors(tx, actor, account, session);
+  // A use before the sweep marks the wait due sends no due notice, now or later: its "can run
+  // unless you cancel it" is already untrue, and the used notice says what happened.
   await tx`
     /* exomem:tenant-lock-wait-use */
     UPDATE exomem_tenant_lock_waits
@@ -241,15 +243,6 @@ async function takeMaturedTenantLockWait(
   // A deletion's own lifecycle email tells the owner: the outbox drops a lock notice once the
   // account is deletion_pending, so one queued here could never send.
   if (input.operation !== "delete") {
-    // A use between the due time and the next sweep would skip the due notice; it goes first.
-    if (wait.due_unnotified) {
-      await queueTenantLockNotice(tx, account, {
-        change: "wait_due",
-        dedupeKey: `wait_due:${waitId}`,
-        retryAt: wait.closes_at,
-        operation: input.operation,
-      });
-    }
     await queueTenantLockNotice(tx, account, {
       change: "wait_used",
       dedupeKey: `wait_used:${waitId}`,
