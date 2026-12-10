@@ -144,6 +144,9 @@ export async function startTenantLockWait(
   input: { operation: TenantLockWaitOperation }
 ): Promise<TenantLockWait> {
   requireLockActor(actor);
+  // Nothing consumes a re-key wait until task 5.13 lands the re-key start; the column and the
+  // closed set already accept it, so the re-key adds no migration.
+  if (input.operation === "rekey") throw exomemErrors.invalidRequest();
   const hours = tenantLockWaitHours();
   return withExomemTransaction(async (tx) => {
     const { account, session } = await lockFactorAccount(tx, actor);
