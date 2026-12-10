@@ -289,7 +289,8 @@ export async function authorizeLockedCellOperation<
     );
     return { via: "wait", account };
   }
-  if (!(await lockTotpPasses(tx, account, input.totpCode))) throw exomemErrors.factorRefused();
+  // The proof comes first, as in every lock ceremony: a caller without the unwrapped key never
+  // reaches the app-code check, so it cannot spend the owner's misses or test code guesses.
   await verifyCeremonyProof(tx, {
     op: input.ceremony,
     args: input.args,
@@ -298,6 +299,7 @@ export async function authorizeLockedCellOperation<
     proof: input.proof,
     records: keysSideRecords,
   });
+  if (!(await lockTotpPasses(tx, account, input.totpCode))) throw exomemErrors.factorRefused();
   await acceptLockCeremony(tx, account, input.cellId);
   return { via: "ceremony", account };
 }

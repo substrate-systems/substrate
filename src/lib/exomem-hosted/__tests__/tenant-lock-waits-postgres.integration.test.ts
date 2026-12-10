@@ -482,6 +482,25 @@ describe(
         assert.equal(await exportCount(), 0);
       });
 
+      it("refuses a bad proof before it reads the authenticator-app code", async () => {
+        await lockTheCell();
+        await ctx.insertTotp();
+        // A cookie-only caller with a well-formed proof for another operation and a guessed code.
+        const response = await exomemExportsPost(
+          ctx.browserRequest("POST", "/api/exomem/cloud/exports", {
+            ...(await encryptedExportBody()),
+            proof: chosenProof("deleteLockedCell", {}),
+            totpCode: "000000",
+          })
+        );
+        assert.equal(await errorCode(response), "CEREMONY_PROOF_REFUSED");
+        const { rows } = await ctx.pool.query(
+          "SELECT consecutive_misses FROM exomem_totp_authenticators WHERE tenant_id = $1",
+          [TENANT]
+        );
+        assert.equal(rows[0]!.consecutive_misses, 0);
+      });
+
       it("exports under its ceremony with one notice, cancels a live wait and fits the body cap", async () => {
         await lockTheCell();
         const wait = await startWait("delete");
