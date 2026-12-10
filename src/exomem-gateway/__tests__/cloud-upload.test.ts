@@ -44,6 +44,7 @@ const LOGIN: ActiveCloudOAuthLogin = {
   clientId: "https://client.example.test/oauth/metadata.json",
   resource: RESOURCE,
   cellId: CELL,
+  cellNamespace: null,
   cellDesiredState: "running",
   client: {
     clientName: null,
@@ -261,6 +262,40 @@ describe("Cloud upload handoff at the gateway", () => {
       assert.equal(response.status, status, name);
       assert.equal(bodyRead(), false, name);
     }
+  });
+
+  // A cell that cellctl placed under the new name must be reached there: the original name would
+  // be a different namespace, so the upload would fail for every such cell.
+  it("streams to the namespace cellctl stored for the cell", async () => {
+    let url = "";
+    const { request } = uploadRequest(await handoffToken());
+    const response = await handleCloudUploadRequest(
+      request,
+      deps({
+        findLogin: async () => ({ ...LOGIN, cellNamespace: `evm-cell-${CELL}` }),
+        fetchCell: async (input) => {
+          url = String(input);
+          return Response.json({ state: "held" }, { status: 201 });
+        },
+      })
+    );
+    assert.equal(response.status, 201);
+    assert.equal(url, `http://cell.evm-cell-${CELL}.svc.cluster.local:8765/upload`);
+  });
+
+  // The stored name is data: a value that is not this cell's own must never become a hostname, and
+  // the original name is no fallback because it would hide the corrupt value.
+  it("refuses a stored namespace that is not the cell's own before reading bytes", async () => {
+    const { request, bodyRead } = uploadRequest(await handoffToken());
+    const response = await handleCloudUploadRequest(
+      request,
+      deps({
+        findLogin: async () => ({ ...LOGIN, cellNamespace: "exo-cell-bbbbbbbbbbbbbbbb" }),
+      })
+    );
+    assert.equal(response.status, 500);
+    assert.deepEqual(await response.json(), { error: "CELL_NAMESPACE_INVALID" });
+    assert.equal(bodyRead(), false);
   });
 
   it("answers a marked non-running cell with the re-key reply before reading bytes", async () => {

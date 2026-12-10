@@ -59,6 +59,7 @@ const ACCESS: ActiveCloudOAuthAccessToken = {
   resource: MCP_URL,
   scopes: ["exomem.read", "exomem.write"],
   cellId: CELL_ID,
+  cellNamespace: null,
   cellDesiredState: "running",
   client: {
     clientName: null,

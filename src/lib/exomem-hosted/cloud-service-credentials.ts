@@ -235,7 +235,8 @@ export async function findCloudServiceCredential(
     /* exomem-cloud:find-service-credential */
     SELECT credential.id, credential.tenant_id, credential.principal,
            tenant.owner_user_id AS user_id,
-           cell.cell_id, cell.desired_state AS cell_desired_state,
+           cell.cell_id, cell.namespace AS cell_namespace,
+           cell.desired_state AS cell_desired_state,
            cell.rekey_new_cell_id, cell.rekey_retry_at
     FROM exomem_cloud_service_credentials AS credential
     JOIN exomem_tenants AS tenant
@@ -254,6 +255,7 @@ export async function findCloudServiceCredential(
         principal: string;
         user_id: string;
         cell_id: string;
+        cell_namespace: string | null;
         cell_desired_state: ActiveCloudOAuthAccessToken["cellDesiredState"];
         rekey_new_cell_id: string | null;
         rekey_retry_at: Date | null;
@@ -274,6 +276,7 @@ export async function findCloudServiceCredential(
     resource: expectedResource,
     scopes: [...REQUIRED_CLOUD_SCOPES],
     cellId: row.cell_id,
+    cellNamespace: row.cell_namespace,
     cellDesiredState: row.cell_desired_state,
     rekeyNewCellId: row.rekey_new_cell_id,
     rekeyRetryAt: row.rekey_retry_at,

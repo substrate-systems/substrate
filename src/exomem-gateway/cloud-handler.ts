@@ -161,11 +161,11 @@ const HEADER_SAFE_VALUE = /^[\x20-\x7e]+$/;
 // its own cache-control, or anything else it chose to add) is dropped. The
 // gateway's own cache-control (CACHE_HEADERS) always wins.
 const RELAYED_RESPONSE_HEADERS = ["content-type", "mcp-session-id", "mcp-protocol-version"];
-// Security review finding 15: every use of CLOUD_CELL_ID_PATTERN below -- the cell_id
-// shape migration 0056 enforces with its CHECK constraint -- validates it again before
-// the value is used in a URL or an HMAC, so a data anomaly this join should never allow
-// can't be turned into a request against an attacker-shaped hostname or a bearer derived
-// from attacker-shaped input.
+// Security review finding 15: refuseUnaddressableCell validates the cell_id -- the shape
+// migration 0056 enforces with its CHECK constraint -- again before the value is used in a
+// URL or an HMAC, so a data anomaly this join should never allow can't be turned into a
+// request against an attacker-shaped hostname or a bearer derived from attacker-shaped input.
+// It does the same for the stored namespace of migration 0123.
 const CELL_PORT = 8765;
 // The handoff's own byte cap plus the cell's multipart allowance; the cell enforces the ticket's limit.
 const MAX_CLOUD_UPLOAD_BODY_BYTES = 100 * 1024 * 1024 + 1024 * 1024;
@@ -443,8 +443,42 @@ function cellNotReadyRetryLater(upstream: CloudUpstream): Response {
   );
 }
 
-function defaultCellOrigin(cellId: string): string {
-  return `http://cell.exo-cell-${cellId}.svc.cluster.local:${CELL_PORT}`;
+// A cell's namespace is one of two names, each ending in the cell's own id: the pair that migration
+// 0123's CHECK admits. A closed pair fixed by that schema, so exact matches replace any pattern.
+const CELL_NAMESPACE_PREFIXES = ["exo-cell-", "evm-cell-"] as const;
+
+type CellAddress = Pick<ActiveCloudOAuthLogin, "cellId" | "cellNamespace">;
+
+/** NULL is a cell whose namespace cellctl never stored, which is the original name. */
+function cellNamespaceOf(cell: CellAddress): string {
+  return cell.cellNamespace ?? `${CELL_NAMESPACE_PREFIXES[0]}${cell.cellId}`;
+}
+
+/**
+ * Refuses a cell whose id or stored namespace has an unexpected shape, before either reaches a URL
+ * or an HMAC. Migration 0056's and 0123's CHECKs already guarantee both for every row that can reach
+ * the lookups, so this never fires against real data. A bad namespace refuses the request: a fall
+ * back to the original name would hide the corrupt value behind a namespace the cell may not be in.
+ */
+function refuseUnaddressableCell(cell: CellAddress): Response | null {
+  if (!CLOUD_CELL_ID_PATTERN.test(cell.cellId)) {
+    console.error({ event: "exomem_cloud_gateway_cell_id_invalid" });
+    return errorResponse(500, "CELL_ID_INVALID");
+  }
+  const namespace = cellNamespaceOf(cell);
+  if (!CELL_NAMESPACE_PREFIXES.some((prefix) => namespace === `${prefix}${cell.cellId}`)) {
+    console.error({ event: "exomem_cloud_gateway_cell_namespace_invalid" });
+    return errorResponse(500, "CELL_NAMESPACE_INVALID");
+  }
+  return null;
+}
+
+function defaultCellOrigin(cell: CellAddress): string {
+  return `http://cell.${cellNamespaceOf(cell)}.svc.cluster.local:${CELL_PORT}`;
+}
+
+function cellOriginFor(dependencies: CloudGatewayDependencies, cell: CellAddress): string {
+  return dependencies.cellOrigin?.(cell.cellId) ?? defaultCellOrigin(cell);
 }
 
 // undici's own fetch, so the dispatcher that carries the D5 timeouts is the
@@ -693,17 +727,10 @@ async function proxyToCell(
     return errorResponse(503, "CELL_NOT_READY");
   }
 
-  // Security review finding 15: validated again here, immediately before the
-  // cell_id is used to build a URL and to derive the HMAC-based cell bearer
-  // below. Migration 0056's CHECK constraint already guarantees this shape
-  // for every row that can reach this join, so this never fires against real
-  // data — it exists so a bug elsewhere can never turn into a request
-  // against an attacker-shaped hostname or an HMAC over attacker-shaped
-  // input.
-  if (!CLOUD_CELL_ID_PATTERN.test(access.cellId)) {
-    console.error({ event: "exomem_cloud_gateway_cell_id_invalid" });
-    return errorResponse(500, "CELL_ID_INVALID");
-  }
+  // Security review finding 15: validated again here, immediately before the cell is used to
+  // build a URL and to derive the HMAC-based cell bearer below.
+  const unaddressable = refuseUnaddressableCell(access);
+  if (unaddressable) return unaddressable;
 
   // The request goes to the cell, so the app reached its Exomem: Home's app row
   // says when. Home's own client is not an app. A lost note only leaves that
@@ -844,7 +871,7 @@ async function proxyToCell(
 
   const holdable = holdOn && (request.method === "DELETE" || read?.inspected !== undefined);
 
-  const origin = new URL((dependencies.cellOrigin ?? defaultCellOrigin)(access.cellId));
+  const origin = new URL(cellOriginFor(dependencies, access));
   let deadline: number | undefined;
   let upstream: Response;
   while (true) {
@@ -1095,7 +1122,7 @@ async function callUploadCell(
   dependencies: CloudGatewayDependencies
 ): Promise<{ upstream: Response } | { response: Response }> {
   const fetchCell = dependencies.fetchCell ?? defaultFetchCell;
-  const origin = (dependencies.cellOrigin ?? defaultCellOrigin)(login.cellId);
+  const origin = cellOriginFor(dependencies, login);
   try {
     const upstream = await fetchCell(`${origin}${path}`, {
       method: request.method,
@@ -1175,11 +1202,7 @@ function refuseUploadWrite(login: ActiveCloudOAuthLogin): Response | null {
     if (tenantLockEnabled() && login.rekeyNewCellId && retryAt) return uploadRekeying(retryAt);
     return errorResponse(503, "CELL_NOT_READY");
   }
-  if (!CLOUD_CELL_ID_PATTERN.test(login.cellId)) {
-    console.error({ event: "exomem_cloud_gateway_cell_id_invalid" });
-    return errorResponse(500, "CELL_ID_INVALID");
-  }
-  return null;
+  return refuseUnaddressableCell(login);
 }
 
 type CellUploadAnswer = { bytes: Uint8Array<ArrayBuffer>; value: Record<string, unknown> };
@@ -1941,10 +1964,10 @@ async function serveDownloadForLogin(
       release();
       return errorResponse(503, "CELL_NOT_READY");
     }
-    if (!CLOUD_CELL_ID_PATTERN.test(login.cellId)) {
+    const unaddressable = refuseUnaddressableCell(login);
+    if (unaddressable) {
       release();
-      console.error({ event: "exomem_cloud_gateway_cell_id_invalid" });
-      return errorResponse(500, "CELL_ID_INVALID");
+      return unaddressable;
     }
     return releaseConcurrencyWhenBodyEnds(
       await relayDownloadFromCell(request, login, path, key, config, dependencies, {
@@ -1995,7 +2018,7 @@ async function relayDownloadFromCell(
   options: { browser?: boolean } = {}
 ): Promise<Response> {
   const fetchCell = dependencies.fetchCell ?? defaultFetchCell;
-  const origin = (dependencies.cellOrigin ?? defaultCellOrigin)(login.cellId);
+  const origin = cellOriginFor(dependencies, login);
   // The caller's token and headers never reach the cell: only the cell bearer,
   // a proof bound to this path, and the caller's Range.
   const headers = new Headers({
@@ -2095,11 +2118,9 @@ export async function handleCloudDiscoveryRequest(
   if (access.cellDesiredState !== "running" && access.cellDesiredState !== "read_only") {
     return errorResponse(503, "CELL_NOT_READY");
   }
-  // The same cell_id revalidation the MCP route runs before building a URL.
-  if (!CLOUD_CELL_ID_PATTERN.test(access.cellId)) {
-    console.error({ event: "exomem_cloud_gateway_cell_id_invalid" });
-    return errorResponse(500, "CELL_ID_INVALID");
-  }
+  // The same cell revalidation the MCP route runs before building a URL.
+  const unaddressable = refuseUnaddressableCell(access);
+  if (unaddressable) return unaddressable;
   const identityKey = `${access.tenantId}:${access.clientId}`;
   if (!(await takeRateLimit(EXOMEM_RATE_LIMITS.mcpIdentity, identityKey))) {
     return errorResponse(429, "RATE_LIMITED");
@@ -2119,7 +2140,7 @@ async function relayDiscoveryFromCell(
   dependencies: CloudGatewayDependencies
 ): Promise<Response> {
   const fetchCell = dependencies.fetchCell ?? defaultFetchCell;
-  const origin = (dependencies.cellOrigin ?? defaultCellOrigin)(access.cellId);
+  const origin = cellOriginFor(dependencies, access);
   // The cell's discovery document is unauthenticated inside the cluster — the
   // credential check above is the boundary. No bearer, no proof and none of
   // the caller's headers reach the cell (D6).

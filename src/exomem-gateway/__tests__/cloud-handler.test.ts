@@ -52,6 +52,7 @@ const VALID_ACCESS: ActiveCloudOAuthAccessToken = {
   resource: TEST_CLOUD_RESOURCE,
   scopes: ["exomem.read", "exomem.write"],
   cellId: TEST_CELL_ID,
+  cellNamespace: null,
   cellDesiredState: "running",
   client: {
     clientName: null,
@@ -686,6 +687,53 @@ describe("Exomem Cloud gateway handler", () => {
     assert.equal(response.status, 500);
     assert.deepEqual(await response.json(), { error: "CELL_ID_INVALID" });
     assert.equal(fetchCalls, 0);
+  });
+
+  // The stored name is data: a value that is not this cell's own must never become a hostname, and
+  // the original name is no fallback because it would hide the corrupt value.
+  it("refuses a stored namespace that is not the cell's own before it reaches a URL", async () => {
+    for (const cellNamespace of [
+      `exo-cell-bbbbbbbbbbbbbbbb`,
+      `xyz-cell-${TEST_CELL_ID}`,
+      `evm-cell-${TEST_CELL_ID}.evil.example.test`,
+      "",
+    ]) {
+      let fetchCalls = 0;
+      const response = await handleCloudMcpRequest(
+        postRequest({ bearer: CLIENT_BEARER, body: "{}" }),
+        baseDeps({
+          findAccessToken: async () => ({ ...VALID_ACCESS, cellNamespace }),
+          fetchCell: (async () => {
+            fetchCalls += 1;
+            return new Response("unreachable");
+          }) as typeof fetch,
+        })
+      );
+      assert.equal(response.status, 500, cellNamespace);
+      assert.deepEqual(await response.json(), { error: "CELL_NAMESPACE_INVALID" }, cellNamespace);
+      assert.equal(fetchCalls, 0, cellNamespace);
+    }
+  });
+
+  // The same cell can be reached under either name, so each stored row must reach its own namespace.
+  it("sends the request to the namespace cellctl stored for the cell, else the original name", async () => {
+    const hosts: string[] = [];
+    for (const cellNamespace of [null, `evm-cell-${TEST_CELL_ID}`]) {
+      await handleCloudMcpRequest(
+        postRequest({ bearer: CLIENT_BEARER, body: "{}" }),
+        baseDeps({
+          findAccessToken: async () => ({ ...VALID_ACCESS, cellNamespace }),
+          fetchCell: (async (input: string | URL) => {
+            hosts.push(new URL(String(input)).host);
+            return new Response("{}", { status: 200 });
+          }) as typeof fetch,
+        })
+      );
+    }
+    assert.deepEqual(hosts, [
+      `cell.exo-cell-${TEST_CELL_ID}.svc.cluster.local:8765`,
+      `cell.evm-cell-${TEST_CELL_ID}.svc.cluster.local:8765`,
+    ]);
   });
 
   it("answers CELL_NOT_READY for a stopped cell without contacting it", async () => {
@@ -2242,6 +2290,27 @@ describe("Exomem Cloud authenticated discovery (D6)", () => {
       baseDeps({ findServiceCredential: async () => null, fetchCell })
     );
     assert.equal(refused.status, 401);
+    assert.equal(fetchCalls, 0);
+  });
+
+  // The discovery route reaches the cell by its own origin, so it needs its own refusal.
+  it("refuses a stored namespace that is not the cell's own and contacts no cell", async () => {
+    let fetchCalls = 0;
+    const response = await handleCloudDiscoveryRequest(
+      discoveryRequest({ bearer: SERVICE_BEARER }),
+      baseDeps({
+        findServiceCredential: async () => ({
+          ...SERVICE_ACCESS,
+          cellNamespace: "exo-cell-bbbbbbbbbbbbbbbb",
+        }),
+        fetchCell: (async () => {
+          fetchCalls += 1;
+          return new Response("unreachable");
+        }) as typeof fetch,
+      })
+    );
+    assert.equal(response.status, 500);
+    assert.deepEqual(await response.json(), { error: "CELL_NAMESPACE_INVALID" });
     assert.equal(fetchCalls, 0);
   });
 

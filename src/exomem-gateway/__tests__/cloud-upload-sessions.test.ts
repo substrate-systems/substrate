@@ -74,6 +74,7 @@ const LOGIN: ActiveCloudOAuthLogin = {
   clientId: "https://client.example.test/oauth/metadata.json",
   resource: RESOURCE,
   cellId: CELL,
+  cellNamespace: null,
   cellDesiredState: "running",
   client: {
     clientName: null,
@@ -238,6 +239,31 @@ describe("Cloud upload sessions at the gateway", () => {
     assert.ok(payload.exp! - payload.iat! <= CONTRACT.session_capsule.max_lifetime_seconds);
     // Relative: clients join it to the base URL they called.
     assert.equal(response.headers.get("location"), `/upload/sessions/${SESSION_ID}`);
+  });
+
+  // A cell that cellctl placed under the new name is reached there, not under the original name.
+  it("creates the session in the namespace cellctl stored for the cell", async () => {
+    let url = "";
+    const response = await handleCloudUploadSessionCreateRequest(
+      createRequest(await handoffToken("resumable")),
+      deps({
+        findLogin: async () => ({ ...LOGIN, cellNamespace: `evm-cell-${CELL}` }),
+        fetchCell: async (input) => {
+          url = String(input);
+          return new Response(null, {
+            status: 201,
+            headers: {
+              "tus-resumable": "1.0.0",
+              "upload-expires": "Wed, 01 Jul 2026 00:00:00 GMT",
+              location: `/upload/sessions/${SESSION_ID}`,
+              "exomem-upload-secret": CELL_SECRET,
+            },
+          });
+        },
+      })
+    );
+    assert.equal(response.status, 201);
+    assert.equal(url, `http://cell.evm-cell-${CELL}.svc.cluster.local:8765/upload/sessions`);
   });
 
   it("relays only the contract's create headers to the cell, never the caller's own", async () => {

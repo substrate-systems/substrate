@@ -2313,6 +2313,19 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
         tenantId
       );
 
+      // The gateway's role reads the stored namespace in both lookups, and NULL stays NULL: a cell
+      // that cellctl has not named is addressed by its original name, not by a name made up here.
+      const lookups = async () => [
+        (await findCloudOAuthAccessToken(accessDigest, [CLOUD_RESOURCE]))?.cellNamespace,
+        (await findCloudServiceCredential(credentialDigest, CLOUD_RESOURCE))?.cellNamespace,
+      ];
+      assert.deepEqual(await lookups(), [null, null]);
+      await ownerPool!.query("UPDATE exomem_cloud_cells SET namespace = $2 WHERE cell_id = $1", [
+        cellId("d"),
+        `evm-cell-${cellId("d")}`,
+      ]);
+      assert.deepEqual(await lookups(), [`evm-cell-${cellId("d")}`, `evm-cell-${cellId("d")}`]);
+
       await ownerPool!.query(
         "UPDATE exomem_tenants SET factors_pending_since = now() WHERE id = $1",
         [tenantId]
@@ -2696,6 +2709,79 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
       ).rows[0].observed_state,
       "failed"
     );
+  });
+
+  // Migration 0123: the gateway builds a cell's hostname from this column, so any writer but
+  // cellctl, or a name for another cell, would send a tenant's traffic to the wrong namespace.
+  it("lets only cellctl write a cell's stored namespace, and only one of that cell's two names", async () => {
+    const id = randomCloudCellId();
+    await appPool!.query(
+      "INSERT INTO exomem_cloud_cells (cell_id, tenant_id, desired_state) VALUES ($1, $2, 'running')",
+      [id, await newTenant()]
+    );
+    for (const role of [...CLOUD_ROLES, WRITER_EXECUTOR_ROLE]) {
+      const { rows } = await ownerPool!.query(
+        `SELECT has_column_privilege($1, 'exomem_cloud_cells', 'namespace', 'INSERT') AS can_insert,
+                has_column_privilege($1, 'exomem_cloud_cells', 'namespace', 'UPDATE') AS can_update`,
+        [role]
+      );
+      assert.deepEqual(rows[0], { can_insert: false, can_update: role === "exomem_cellctl" }, role);
+    }
+    // The gateway reads the name to address the cell, and Substrate's own lookups read it too.
+    for (const role of CLOUD_ROLES) {
+      const { rows } = await ownerPool!.query(
+        "SELECT has_column_privilege($1, 'exomem_cloud_cells', 'namespace', 'SELECT') AS can_select",
+        [role]
+      );
+      assert.equal(rows[0].can_select, true, role);
+    }
+    await assert.rejects(
+      appPool!.query("UPDATE exomem_cloud_cells SET namespace = $2 WHERE cell_id = $1", [
+        id,
+        `evm-cell-${id}`,
+      ]),
+      { code: "42501" }
+    );
+    await assert.rejects(
+      appPool!.query(
+        "INSERT INTO exomem_cloud_cells (cell_id, tenant_id, namespace) VALUES ($1, $2, $3)",
+        [randomCloudCellId(), await newTenant(), "exo-cell-aaaaaaaaaaaaaaaa"]
+      ),
+      { code: "42501" }
+    );
+    await assert.rejects(
+      gatewayPool!.query("UPDATE exomem_cloud_cells SET namespace = $2 WHERE cell_id = $1", [
+        id,
+        `evm-cell-${id}`,
+      ]),
+      { code: "42501" }
+    );
+
+    // A name for another cell, a third prefix and an empty name never land, so a stored value is
+    // always one of this cell's own two names.
+    const other = randomCloudCellId();
+    for (const wrong of [`exo-cell-${other}`, `evm-cell-${other}`, `xyz-cell-${id}`, ""]) {
+      await assert.rejects(
+        cellctlPool!.query("UPDATE exomem_cloud_cells SET namespace = $2 WHERE cell_id = $1", [
+          id,
+          wrong,
+        ]),
+        { code: "23514" },
+        wrong
+      );
+    }
+    // Both of the cell's own names are accepted, and a write to them is no desired-state change, so
+    // it never bumps the generation or wakes the controller.
+    const before = (
+      await appPool!.query("SELECT generation FROM exomem_cloud_cells WHERE cell_id = $1", [id])
+    ).rows[0].generation;
+    for (const right of [`evm-cell-${id}`, `exo-cell-${id}`]) {
+      const written = await cellctlPool!.query(
+        "UPDATE exomem_cloud_cells SET namespace = $2 WHERE cell_id = $1 RETURNING namespace, generation",
+        [id, right]
+      );
+      assert.deepEqual(written.rows[0], { namespace: right, generation: before });
+    }
   });
 
   it("allows only the executor to clear retired import recipients in bounded batches", async () => {

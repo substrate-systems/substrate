@@ -138,6 +138,8 @@ export type ActiveCloudOAuthLogin = {
   clientId: string;
   resource: string;
   cellId: string;
+  /** The namespace cellctl stored for the cell. NULL is a cell that keeps `exo-cell-<cell id>`. */
+  cellNamespace: string | null;
   cellDesiredState: "running" | "read_only" | "stopped" | "deleted";
   rekeyNewCellId?: string | null;
   rekeyRetryAt?: Date | null;
@@ -209,6 +211,7 @@ type CloudOAuthAuthorityRow = {
   resource: string;
   scopes: string[] | null;
   cell_id: string;
+  cell_namespace: string | null;
   cell_desired_state: "running" | "read_only" | "stopped" | "deleted";
   rekey_new_cell_id: string | null;
   rekey_retry_at: Date | null;
@@ -272,7 +275,8 @@ async function findCloudOAuthAuthority(
     )
     SELECT token.family_id, token.grant_id, oauth_grant.user_id, oauth_grant.tenant_id,
            client.client_id, token.resource, token.scopes,
-           cell.cell_id, cell.desired_state AS cell_desired_state,
+           cell.cell_id, cell.namespace AS cell_namespace,
+           cell.desired_state AS cell_desired_state,
            cell.rekey_new_cell_id, cell.rekey_retry_at,
            client.client_name, client.admission_mode, client.client_platform,
            client.cimd_host,
@@ -374,6 +378,7 @@ function cloudOAuthLogin(row: CloudOAuthAuthorityRow): ActiveCloudOAuthLogin {
     clientId: row.client_id,
     resource: row.resource,
     cellId: row.cell_id,
+    cellNamespace: row.cell_namespace,
     cellDesiredState: row.cell_desired_state,
     rekeyNewCellId: row.rekey_new_cell_id,
     rekeyRetryAt: row.rekey_retry_at,

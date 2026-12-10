@@ -45,6 +45,7 @@ const ACCESS: ActiveCloudOAuthAccessToken = {
   clientId: "https://client.example.test/oauth/metadata.json",
   resource: RESOURCE,
   cellId: CELL,
+  cellNamespace: null,
   cellDesiredState: "running",
   client: {
     clientName: null,
@@ -161,6 +162,37 @@ describe("Cloud exact-original download at the gateway", () => {
     );
     assert.equal(proof.payload.cell_id, CELL);
     assert.ok(proof.payload.exp! - proof.payload.iat! <= 60);
+  });
+
+  // A cell that cellctl placed under the new name is reached there, not under the original name.
+  it("forwards to the namespace cellctl stored for the cell", async () => {
+    let url = "";
+    const response = await handleCloudDownloadRequest(
+      downloadRequest({ authorization: `Bearer ${"a".repeat(43)}` }),
+      deps({
+        findLogin: async () => ({ ...ACCESS, cellNamespace: `evm-cell-${CELL}` }),
+        fetchCell: async (input) => {
+          url = String(input);
+          return new Response("original", { status: 200 });
+        },
+      })
+    );
+    assert.equal(response.status, 200);
+    assert.equal(
+      url.startsWith(`http://cell.evm-cell-${CELL}.svc.cluster.local:8765/download?`),
+      true
+    );
+  });
+
+  // The stored name is data: a value that is not this cell's own must never become a hostname, and
+  // the original name is no fallback because it would hide the corrupt value.
+  it("refuses a stored namespace that is not the cell's own without contacting a cell", async () => {
+    const response = await handleCloudDownloadRequest(
+      downloadRequest({ authorization: `Bearer ${"a".repeat(43)}` }),
+      deps({ findLogin: async () => ({ ...ACCESS, cellNamespace: "evm-cell-bbbbbbbbbbbbbbbb" }) })
+    );
+    assert.equal(response.status, 500);
+    assert.deepEqual(await response.json(), { error: "CELL_NAMESPACE_INVALID" });
   });
 
   it("passes Range through and relays the 206 with its headers, dropping the cell's others", async () => {
