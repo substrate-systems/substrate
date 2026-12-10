@@ -12,6 +12,7 @@ import {
   TENANT_LOCK_HOME_NOTICE_LIMIT,
 } from "../tenant-lock-notices";
 import { enrolLockWrap, removeLockWrap } from "../tenant-lock-wraps";
+import { startTenantLockWait } from "../tenant-lock-waits";
 import {
   createLockTestContext,
   lockCiphertext,
@@ -669,6 +670,85 @@ describe("tenant lock wraps against real PostgreSQL", { skip: !DATABASE_URL }, (
       ).rows[0]!.queued,
       true
     );
+  });
+
+  // Task 5.20: on an account with the authenticator app, turning the lock on also needs its
+  // current code; a missing or wrong code is refused before the challenge or email check is used.
+  it("refuses turning the lock on without or with a wrong app code, and turns it on with the current one", async () => {
+    await ctx.insertCeremonyKey();
+    const recovery = await ctx.addCodeKey("recovery", 1);
+    await insertCodeWrap(recovery.id, "recovery_code");
+    await insertPasswordWrap();
+    await ctx.pool.query(
+      "UPDATE exomem_tenant_lock_keys SET saved_code_confirmed_at = now() WHERE cell_id = $1",
+      [LOCK_TEST_IDS.cell]
+    );
+    const secret = await ctx.insertTotp();
+    await ctx.insertEmailCheck();
+    const codeKeys = [
+      { kind: "recovery" as const, version: recovery.version, publicKey: recovery.publicKey },
+    ];
+    const args = { recipient: RECIPIENT, codeKeys };
+    const enable = async (totpCode: string | null) => {
+      const issued = await ctx.issue("firstTenantLockedStatement", args);
+      return signFirstTenantLockedStatement(ctx.actor, {
+        cellId: LOCK_TEST_IDS.cell,
+        recipient: RECIPIENT,
+        codeKeys,
+        proof: ctx.proofFor({
+          op: "firstTenantLockedStatement",
+          args,
+          challenge: issued.challenge,
+        }),
+        totpCode,
+      });
+    };
+    const now = Date.now();
+    const nearby = new Set(
+      [-30_000, 0, 30_000].map((shift) => totpTestCode(secret, new Date(now + shift)))
+    );
+    let wrong = 0;
+    while (nearby.has(String(wrong).padStart(6, "0"))) wrong += 1;
+
+    await assert.rejects(enable(null), { code: "FACTOR_REFUSED" });
+    await assert.rejects(enable(String(wrong).padStart(6, "0")), { code: "FACTOR_REFUSED" });
+    const lockedYet = async () =>
+      (
+        await ctx.pool.query(
+          "SELECT first_tenant_locked_statement_at IS NOT NULL AS on FROM exomem_tenant_lock_keys WHERE cell_id = $1",
+          [LOCK_TEST_IDS.cell]
+        )
+      ).rows[0]!.on as boolean;
+    assert.equal(await lockedYet(), false);
+
+    const result = await enable(totpTestCode(secret));
+    assert.equal(result.generation, 1);
+    assert.equal(await lockedYet(), true);
+  });
+
+  it("cancels the tenant's live wait when a wrap is enrolled and when one is removed", async () => {
+    await ctx.insertCeremonyKey();
+    await ctx.enableDirectly();
+    const startWait = async () => {
+      await ctx.insertEmailCheck();
+      return startTenantLockWait(ctx.actor, { operation: "export" });
+    };
+    const waitState = async (waitId: string) =>
+      (
+        await ctx.pool.query("SELECT state FROM exomem_tenant_lock_waits WHERE wait_id = $1", [
+          waitId,
+        ])
+      ).rows[0]!.state as string;
+
+    const beforeEnrol = await startWait();
+    await enrol(passwordArgs());
+    assert.equal(await waitState(beforeEnrol.waitId), "cancelled");
+    // A contact-code wrap is no last way to unlock, so its removal goes through.
+    const contact = await ctx.addCodeKey("contact", 2);
+    const contactWrap = await insertCodeWrap(contact.id, "contact_code");
+    const beforeRemoval = await startWait();
+    await remove(contactWrap);
+    assert.equal(await waitState(beforeRemoval.waitId), "cancelled");
   });
 
   it("rolls a Home notice back with the transaction whose custody change failed", async () => {

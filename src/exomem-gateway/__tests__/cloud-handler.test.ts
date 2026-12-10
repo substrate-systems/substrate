@@ -2365,6 +2365,48 @@ describe("Exomem Cloud gateway service notice header", () => {
     }
   });
 
+  // The account notice has one slot: a running tenant-lock wait takes it ahead of a sign-in
+  // reset, and an operator incident still goes ahead of both.
+  it("puts the tenant lock's notice in the account slot, ahead of a sign-in reset", async () => {
+    const lockAccess = {
+      ...VALID_ACCESS,
+      reset: {
+        requestedAt: new Date(Date.now() - 60_000),
+        dueAt: new Date(Date.now() + 60_000),
+        closesAt: new Date(Date.now() + 120_000),
+      },
+      lockNotice: {
+        kind: "wait" as const,
+        operation: "delete" as const,
+        requestedAt: new Date(Date.now() - 60_000),
+        dueAt: new Date(Date.now() + 60_000),
+        closesAt: new Date(Date.now() + 120_000),
+      },
+    };
+    const cell = await startStandInCell({ kind: "ok", chunks: ["{}"] });
+    try {
+      const response = await handleCloudMcpRequest(
+        postRequest({ bearer: CLIENT_BEARER, body: "{}" }),
+        baseDeps({
+          findAccessToken: async () => lockAccess,
+          serviceNoticeHeader: async () => null,
+          fetchCell: fetchCellAt(cell.port),
+        })
+      );
+      assert.equal(response.status, 200);
+      const header = cell.requests[0]?.headers["x-exomem-service-notice"];
+      assert.ok(typeof header === "string");
+      const notice = JSON.parse(Buffer.from(header, "base64url").toString("utf8")) as {
+        kind?: string;
+        say?: string;
+      };
+      assert.equal(notice.kind, "account");
+      assert.match(notice.say ?? "", /asked to delete this Evermatter without its unlock secret/);
+    } finally {
+      await cell.close();
+    }
+  });
+
   it("refuses a caller's own notice header before the cell is reached", async () => {
     const cell = await startStandInCell({ kind: "ok", chunks: ["{}"] });
     try {

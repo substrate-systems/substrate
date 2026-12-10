@@ -1,0 +1,719 @@
+import assert from "node:assert/strict";
+import { randomBytes, randomUUID, sign } from "node:crypto";
+import { after, before, beforeEach, describe, it } from "node:test";
+import { generateIdentity, identityToRecipient } from "age-encryption";
+import { NextRequest } from "next/server";
+import { POST as exomemExportsPost } from "../../../app/api/exomem/cloud/exports/route";
+import { POST as evermatterExportsPost } from "../../../app/api/evermatter/cloud/exports/route";
+import { POST as deletionConfirmPost } from "../../../app/api/exomem/deletion/confirm/route";
+import { POST as waitPost } from "../../../app/api/exomem/cloud/lock/wait/route";
+import { POST as waitCancelPost } from "../../../app/api/exomem/cloud/lock/wait/cancel/route";
+import {
+  ceremonyArgumentHash,
+  ceremonyProofMessage,
+  type CeremonyArguments,
+  type CeremonyProof,
+} from "../ceremony-proof";
+import { findCloudOAuthAccessToken } from "../cloud-oauth";
+import { createDeletionConfirmationToken, withExomemTransaction } from "../db";
+import { confirmDeletion } from "../deletion";
+import { digestSecret, generateExternalToken } from "../security";
+import { lockStatus } from "../tenant-lock-unlock";
+import {
+  authorizeLockedCellOperation,
+  cancelTenantLockWait,
+  startTenantLockWait,
+  sweepTenantLockWaits,
+  type TenantLockWaitOperation,
+} from "../tenant-lock-waits";
+import {
+  createLockTestContext,
+  LOCK_TEST_IDS,
+  type LockTestContext,
+} from "./tenant-lock-test-fixtures";
+import { SoftwarePasskey } from "./software-passkey";
+
+// Task 5.14's notified wait and task 5.12's export and deletion gates against real PostgreSQL:
+// the start and use factors, the notices on each channel, cancellation by a ceremony, the
+// time window kept by SQL backdating, and the switch-off paths that must not change.
+
+const DATABASE_URL = process.env.EXOMEM_TEST_DATABASE_URL;
+const RESOURCE = "https://cloud.example.test/mcp/v1";
+process.env.EXOMEM_CLOUD_MCP_URL = RESOURCE;
+process.env.EXOMEM_CLOUD_MCP_PATH = "/mcp/v1";
+process.env.EXOMEM_CLOUD_EXPORTS_ENABLED = "true";
+
+const { tenant: TENANT, session: SESSION, cell: CELL } = LOCK_TEST_IDS;
+const IMAGE = `registry.example.test/exomem@sha256:${"a".repeat(64)}`;
+
+describe(
+  "tenant lock wait and locked-cell gates against real PostgreSQL",
+  { skip: !DATABASE_URL },
+  () => {
+    let ctx: LockTestContext;
+
+    before(async () => {
+      ctx = await createLockTestContext(
+        DATABASE_URL!,
+        `tenant_lock_waits_${randomUUID().replaceAll("-", "")}`
+      );
+    });
+    beforeEach(async () => {
+      process.env.EXOMEM_TENANT_LOCK = "true";
+      delete process.env.EXOMEM_TENANT_LOCK_WAIT_HOURS;
+      delete process.env.EXOMEM_TENANT_LOCK_NOTICE_HOURS;
+      await ctx.reset();
+      await ctx.pool.query(
+        "UPDATE exomem_cloud_cells SET observed_image = $2, encrypted_exports_enrolled_at = now() WHERE cell_id = $1",
+        [CELL, IMAGE]
+      );
+    });
+    after(async () => {
+      process.env.EXOMEM_TENANT_LOCK = "true";
+      await ctx.close();
+    });
+
+    async function lockTheCell() {
+      await ctx.insertCeremonyKey();
+      await ctx.enableDirectly();
+    }
+
+    async function holdPasskey() {
+      await ctx.insertPasskey(new SoftwarePasskey("app.example.test", "https://app.example.test"));
+    }
+
+    /** What Home's passkey or authenticator-app check records on the session. */
+    async function passFactorCheck() {
+      await ctx.pool.query("UPDATE exomem_sessions SET factor_checked_at = now() WHERE id = $1", [
+        SESSION,
+      ]);
+    }
+
+    async function startWait(operation: TenantLockWaitOperation) {
+      await ctx.insertEmailCheck();
+      return startTenantLockWait(ctx.actor, { operation });
+    }
+
+    /** Moves a wait's clock so its due time lies `hoursPastDue` in the past (negative: ahead). */
+    async function shiftWait(waitId: string, hoursPastDue: number) {
+      await ctx.pool.query(
+        `UPDATE exomem_tenant_lock_waits
+       SET requested_at = now() - make_interval(hours => $2 + 168),
+           due_at = now() - make_interval(hours => $2),
+           closes_at = now() - make_interval(hours => $2) + interval '7 days'
+       WHERE wait_id = $1`,
+        [waitId, hoursPastDue]
+      );
+    }
+
+    async function waitRow(waitId: string) {
+      const { rows } = await ctx.pool.query(
+        "SELECT state, cancel_reason FROM exomem_tenant_lock_waits WHERE wait_id = $1",
+        [waitId]
+      );
+      return rows[0] as { state: string; cancel_reason: string | null };
+    }
+
+    /** The notice on its email and Home channels; the reply channel has its own cases below. */
+    async function noticeCount(change: string) {
+      const mail = await ctx.pool.query(
+        "SELECT count(*)::int AS n FROM exomem_email_outbox WHERE tenant_id = $1 AND kind = 'tenant_lock_notice' AND dedupe_key LIKE $2",
+        [TENANT, `tenant_lock_notice:${change}:%`]
+      );
+      const home = await ctx.pool.query(
+        "SELECT count(*)::int AS n FROM exomem_tenant_lock_home_notices WHERE tenant_id = $1 AND change = $2",
+        [TENANT, change]
+      );
+      return { mail: mail.rows[0]!.n as number, home: home.rows[0]!.n as number };
+    }
+
+    function chosenProof<O extends "exportLockedCell" | "deleteLockedCell" | "cancelLockWait">(
+      op: O,
+      args: CeremonyArguments[O]
+    ): CeremonyProof {
+      return ctx.proofFor({ op, args, challenge: randomBytes(32).toString("base64url") });
+    }
+
+    async function exportCount() {
+      const { rows } = await ctx.pool.query(
+        "SELECT count(*)::int AS n FROM exomem_cloud_exports WHERE cell_id = $1",
+        [CELL]
+      );
+      return rows[0]!.n as number;
+    }
+
+    async function encryptedExportBody(extra: Record<string, unknown> = {}) {
+      return {
+        format: "age-v1",
+        export_id: randomUUID(),
+        recipient: await identityToRecipient(await generateIdentity()),
+        ...extra,
+      };
+    }
+
+    async function errorCode(response: Response) {
+      return ((await response.json()) as { error: { code: string } }).error.code;
+    }
+
+    /** An access token for the CLI client, as `exomem cloud export` presents it. */
+    async function mintCliToken() {
+      const client = await ctx.pool.query(
+        "SELECT id FROM exomem_oauth_clients WHERE client_id = 'exomem-cloud-cli'"
+      );
+      const clientId = client.rows[0]!.id as string;
+      const scopes = ["exomem.read", "exomem.write"];
+      const grant = await ctx.pool.query(
+        "INSERT INTO exomem_oauth_grants (user_id, tenant_id, client_id, resource, scopes) VALUES ($1, $2, $3, $4, $5) RETURNING id",
+        [LOCK_TEST_IDS.user, TENANT, clientId, RESOURCE, scopes]
+      );
+      const family = await ctx.pool.query(
+        "INSERT INTO exomem_oauth_token_families (grant_id, client_id, expires_at) VALUES ($1, $2, now() + interval '1 day') RETURNING id",
+        [grant.rows[0]!.id, clientId]
+      );
+      const token = generateExternalToken();
+      await ctx.pool.query(
+        "INSERT INTO exomem_oauth_access_tokens (access_digest, grant_id, family_id, client_id, resource, scopes, expires_at) VALUES ($1, $2, $3, $4, $5, $6, now() + interval '1 hour')",
+        [digestSecret(token), grant.rows[0]!.id, family.rows[0]!.id, clientId, RESOURCE, scopes]
+      );
+      return token;
+    }
+
+    async function deletionToken() {
+      const token = generateExternalToken();
+      await createDeletionConfirmationToken({
+        userId: LOCK_TEST_IDS.user,
+        tenantId: TENANT,
+        tokenDigest: digestSecret(token),
+        expiresAt: new Date(Date.now() + 10 * 60_000),
+      });
+      return token;
+    }
+
+    async function tokenConsumed(token: string) {
+      const { rows } = await ctx.pool.query(
+        "SELECT consumed_at IS NOT NULL AS consumed FROM exomem_access_tokens WHERE token_digest = $1",
+        [digestSecret(token)]
+      );
+      return rows[0]!.consumed as boolean;
+    }
+
+    const ownerSession = {
+      id: SESSION,
+      userId: LOCK_TEST_IDS.user,
+      tenantId: TENANT,
+      reviewerCredentialId: null,
+    };
+    // The finish steps reach the cell controller and billing; the gate is all these cases test.
+    const deletionDeps = {
+      reconcileCloud: async () => undefined,
+      finishCloud: async () => undefined,
+    };
+
+    describe("starting a wait", () => {
+      it("needs a fresh emailed code and, on an account with a passkey, a recent passkey check", async () => {
+        await lockTheCell();
+        await holdPasskey();
+        await ctx.insertEmailCheck();
+        await assert.rejects(startTenantLockWait(ctx.actor, { operation: "export" }), {
+          code: "FACTOR_CHECK_REQUIRED",
+        });
+        await passFactorCheck();
+        await ctx.pool.query("DELETE FROM exomem_session_email_checks WHERE session_id = $1", [
+          SESSION,
+        ]);
+        await assert.rejects(startTenantLockWait(ctx.actor, { operation: "export" }), {
+          code: "EMAIL_CHECK_REQUIRED",
+        });
+
+        const wait = await startWait("export");
+        assert.equal(wait.state, "waiting");
+        assert.equal(Date.parse(wait.dueAt) - Date.parse(wait.requestedAt), 168 * 3_600_000);
+        assert.equal(Date.parse(wait.closesAt) - Date.parse(wait.dueAt), 7 * 24 * 3_600_000);
+        assert.deepEqual(await noticeCount("wait_started"), { mail: 1, home: 1 });
+        assert.deepEqual((await lockStatus(ctx.actor)).wait, wait);
+        // One live request per tenant.
+        await assert.rejects(startWait("delete"), { code: "TENANT_LOCK_WAIT_LIVE" });
+      });
+
+      it("needs only the emailed code on an account with neither a passkey nor an app", async () => {
+        await lockTheCell();
+        await assert.rejects(startTenantLockWait(ctx.actor, { operation: "delete" }), {
+          code: "EMAIL_CHECK_REQUIRED",
+        });
+        const wait = await startWait("delete");
+        assert.equal(wait.operation, "delete");
+      });
+
+      it("starts and cancels through the owner's session routes", async () => {
+        await lockTheCell();
+        await ctx.insertEmailCheck();
+        const started = await waitPost(
+          ctx.browserRequest("POST", "/api/exomem/cloud/lock/wait", { operation: "rekey" })
+        );
+        assert.equal(started.status, 200);
+        const { wait } = (await started.json()) as { wait: { waitId: string; operation: string } };
+        assert.equal(wait.operation, "rekey");
+        const cancelled = await waitCancelPost(
+          ctx.browserRequest("POST", "/api/exomem/cloud/lock/wait/cancel", {
+            proof: chosenProof("cancelLockWait", {}),
+          })
+        );
+        assert.equal(cancelled.status, 200);
+        assert.equal(((await cancelled.json()) as { cancelled: boolean }).cancelled, true);
+        assert.deepEqual(await waitRow(wait.waitId), {
+          state: "cancelled",
+          cancel_reason: "ceremony",
+        });
+      });
+
+      it("refuses a configured wait under three days, and the database refuses one too", async () => {
+        await lockTheCell();
+        process.env.EXOMEM_TENANT_LOCK_WAIT_HOURS = "48";
+        await assert.rejects(startWait("export"));
+        await assert.rejects(
+          ctx.pool.query(
+            `INSERT INTO exomem_tenant_lock_waits (cell_id, tenant_id, operation, requested_at, due_at, closes_at)
+           VALUES ($1, $2, 'export', now(), now() + interval '48 hours', now() + interval '48 hours' + interval '7 days')`,
+            [CELL, TENANT]
+          ),
+          /exomem_tenant_lock_waits/
+        );
+      });
+    });
+
+    describe("the wait's clock", () => {
+      it("matures a due wait with one due notice, then expires it after its finish window", async () => {
+        await lockTheCell();
+        const wait = await startWait("export");
+        assert.deepEqual(await sweepTenantLockWaits(), { matured: 0, expired: 0 });
+        await shiftWait(wait.waitId, 1);
+        assert.deepEqual(await sweepTenantLockWaits(), { matured: 1, expired: 0 });
+        assert.deepEqual(await sweepTenantLockWaits(), { matured: 0, expired: 0 });
+        assert.equal((await waitRow(wait.waitId)).state, "matured");
+        assert.deepEqual(await noticeCount("wait_due"), { mail: 1, home: 1 });
+
+        await shiftWait(wait.waitId, 7 * 24 + 1);
+        assert.deepEqual(await sweepTenantLockWaits(), { matured: 0, expired: 1 });
+        assert.equal((await waitRow(wait.waitId)).state, "expired");
+        assert.equal((await lockStatus(ctx.actor)).wait, null);
+      });
+
+      it("authorises nothing before its due time or after its finish window, swept or not", async () => {
+        await lockTheCell();
+        const wait = await startWait("export");
+        await shiftWait(wait.waitId, -1);
+        await ctx.insertEmailCheck();
+        const early = await exomemExportsPost(
+          ctx.browserRequest("POST", "/api/exomem/cloud/exports", await encryptedExportBody())
+        );
+        assert.equal(early.status, 403);
+        assert.equal(await errorCode(early), "TENANT_LOCK_UNLOCK_REQUIRED");
+        await shiftWait(wait.waitId, 7 * 24 + 1);
+        const late = await exomemExportsPost(
+          ctx.browserRequest("POST", "/api/exomem/cloud/exports", await encryptedExportBody())
+        );
+        assert.equal(await errorCode(late), "TENANT_LOCK_UNLOCK_REQUIRED");
+        assert.equal(await exportCount(), 0);
+      });
+    });
+
+    describe("cancelling a wait", () => {
+      for (const state of ["waiting", "matured"] as const) {
+        it(`cancels a ${state} wait under the cancel ceremony and refuses its proof twice`, async () => {
+          await lockTheCell();
+          const wait = await startWait("export");
+          if (state === "matured") {
+            await shiftWait(wait.waitId, 1);
+            await sweepTenantLockWaits();
+          }
+          assert.equal((await waitRow(wait.waitId)).state, state);
+          await assert.rejects(
+            cancelTenantLockWait(ctx.actor, { proof: chosenProof("deleteLockedCell", {}) }),
+            { code: "CEREMONY_PROOF_REFUSED" }
+          );
+          const proof = chosenProof("cancelLockWait", {});
+          assert.deepEqual(await cancelTenantLockWait(ctx.actor, { proof }), { cancelled: true });
+          assert.deepEqual(await waitRow(wait.waitId), {
+            state: "cancelled",
+            cancel_reason: "ceremony",
+          });
+          assert.deepEqual(await noticeCount("wait_cancelled"), { mail: 1, home: 1 });
+          await assert.rejects(cancelTenantLockWait(ctx.actor, { proof }), {
+            code: "CEREMONY_PROOF_REFUSED",
+          });
+        });
+      }
+
+      it("keeps another tenant's wait out of reach", async () => {
+        await lockTheCell();
+        const wait = await startWait("export");
+        await shiftWait(wait.waitId, 1);
+        const other = {
+          kind: "owner" as const,
+          userId: randomUUID(),
+          tenantId: randomUUID(),
+          sessionId: randomUUID(),
+          reviewer: false,
+        };
+        await ctx.pool.query(
+          "INSERT INTO exomem_users (id, email) VALUES ($1, 'other-owner@example.com')",
+          [other.userId]
+        );
+        await ctx.pool.query(
+          "INSERT INTO exomem_tenants (id, owner_user_id, status, desired_state) VALUES ($1, $2, 'active', 'running')",
+          [other.tenantId, other.userId]
+        );
+        await ctx.pool.query(
+          `INSERT INTO exomem_sessions (id, user_id, tenant_id, session_digest, csrf_digest, expires_at, auth_methods)
+         VALUES ($1, $2, $3, $4, $5, now() + interval '1 hour', ARRAY['email_code'])`,
+          [other.sessionId, other.userId, other.tenantId, randomBytes(32), randomBytes(32)]
+        );
+        await ctx.pool.query(
+          "INSERT INTO exomem_cloud_cells (cell_id, tenant_id, desired_state, ready) VALUES ($1, $2, 'running', true)",
+          [LOCK_TEST_IDS.otherCell, other.tenantId]
+        );
+        await ctx.pool.query(
+          `INSERT INTO exomem_tenant_lock_keys (cell_id, tenant_id, ceremony_public_key, ceremony_key_registered_at, key_check_value, root_key_version, warning_acknowledged_at)
+         VALUES ($1, $2, $3, now(), $4, 1, now())`,
+          [
+            LOCK_TEST_IDS.otherCell,
+            other.tenantId,
+            Buffer.from(ctx.ceremonyPublicKey, "hex"),
+            randomBytes(16),
+          ]
+        );
+        await ctx.enableDirectly(LOCK_TEST_IDS.otherCell);
+        await ctx.pool.query(
+          "INSERT INTO exomem_session_email_checks (session_id, code_digest, expires_at, passed_at) VALUES ($1, $2, now() + interval '10 minutes', now())",
+          [other.sessionId, randomBytes(32)]
+        );
+
+        await assert.rejects(
+          withExomemTransaction((tx) =>
+            authorizeLockedCellOperation(tx, other, {
+              cellId: LOCK_TEST_IDS.otherCell,
+              ceremony: "exportLockedCell",
+              args: { exportId: randomUUID(), recipient: null, supersedesExportId: null },
+              wait: "export",
+              proof: null,
+              totpCode: null,
+            })
+          ),
+          { code: "TENANT_LOCK_UNLOCK_REQUIRED" }
+        );
+        const challenge = randomBytes(32).toString("base64url");
+        const iat = Math.floor(Date.now() / 1000) - 1;
+        const message = ceremonyProofMessage({
+          op: "cancelLockWait",
+          argumentHash: ceremonyArgumentHash("cancelLockWait", {}),
+          cell: LOCK_TEST_IDS.otherCell,
+          sessionId: other.sessionId,
+          challenge,
+          iat,
+          exp: iat + 240,
+        });
+        const proof = {
+          challenge,
+          iat,
+          exp: iat + 240,
+          signature: sign(null, message, ctx.ceremonyKeys.privateKey).toString("base64url"),
+        };
+        assert.deepEqual(await cancelTenantLockWait(other, { proof }), { cancelled: false });
+        assert.equal((await lockStatus(other)).wait, null);
+        assert.equal((await waitRow(wait.waitId)).state, "waiting");
+      });
+    });
+
+    describe("the export gate", () => {
+      it("refuses a bearer on every export path and tells it to use Home", async () => {
+        await lockTheCell();
+        const token = await mintCliToken();
+        for (const [path, post] of [
+          ["/api/exomem/cloud/exports", exomemExportsPost],
+          ["/api/evermatter/cloud/exports", evermatterExportsPost],
+        ] as const) {
+          const response = await post(
+            new Request(`https://app.example.test${path}`, {
+              method: "POST",
+              headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+              body: JSON.stringify(
+                await encryptedExportBody({ proof: chosenProof("cancelLockWait", {}) })
+              ),
+            })
+          );
+          assert.equal(response.status, 403, path);
+          assert.equal(await errorCode(response), "TENANT_LOCK_HOME_REQUIRED", path);
+        }
+        assert.equal(await exportCount(), 0);
+      });
+
+      it("refuses a session with no secret, a proof for another operation and a legacy archive", async () => {
+        await lockTheCell();
+        const post = (body: unknown) =>
+          exomemExportsPost(ctx.browserRequest("POST", "/api/exomem/cloud/exports", body));
+        const bare = await post(await encryptedExportBody());
+        assert.equal(await errorCode(bare), "TENANT_LOCK_UNLOCK_REQUIRED");
+        const body = await encryptedExportBody();
+        const wrongOp = await post({ ...body, proof: chosenProof("deleteLockedCell", {}) });
+        assert.equal(await errorCode(wrongOp), "CEREMONY_PROOF_REFUSED");
+        const otherExport = chosenProof("exportLockedCell", {
+          exportId: randomUUID(),
+          recipient: body.recipient,
+          supersedesExportId: null,
+        });
+        const wrongArgs = await post({ ...body, proof: otherExport });
+        assert.equal(await errorCode(wrongArgs), "CEREMONY_PROOF_REFUSED");
+        await ctx.pool.query(
+          "UPDATE exomem_cloud_cells SET encrypted_exports_enrolled_at = NULL WHERE cell_id = $1",
+          [CELL]
+        );
+        const legacy = await post({});
+        assert.equal(await errorCode(legacy), "EXPORT_ENCRYPTION_REQUIRED");
+        assert.equal(await exportCount(), 0);
+      });
+
+      it("exports under its ceremony with one notice, cancels a live wait and fits the body cap", async () => {
+        await lockTheCell();
+        const wait = await startWait("delete");
+        const body = await encryptedExportBody();
+        const proof = chosenProof("exportLockedCell", {
+          exportId: body.export_id,
+          recipient: body.recipient,
+          supersedesExportId: null,
+        });
+        const request = { ...body, proof, totpCode: "12345678" };
+        assert.ok(Buffer.byteLength(JSON.stringify(request)) <= 1024);
+        const response = await exomemExportsPost(
+          ctx.browserRequest("POST", "/api/exomem/cloud/exports", request)
+        );
+        assert.equal(response.status, 201);
+        assert.equal(await exportCount(), 1);
+        assert.deepEqual(await noticeCount("export_started"), { mail: 1, home: 1 });
+        assert.equal((await waitRow(wait.waitId)).state, "cancelled");
+        assert.deepEqual(await noticeCount("wait_cancelled"), { mail: 1, home: 1 });
+      });
+
+      it("uses a matured wait once, with the start factors again, and a later ceremony cannot undo it", async () => {
+        await lockTheCell();
+        await holdPasskey();
+        await passFactorCheck();
+        const wait = await startWait("export");
+        await shiftWait(wait.waitId, 1);
+        await sweepTenantLockWaits();
+        await ctx.pool.query("UPDATE exomem_sessions SET factor_checked_at = NULL WHERE id = $1", [
+          SESSION,
+        ]);
+        const post = (body: unknown) =>
+          exomemExportsPost(ctx.browserRequest("POST", "/api/exomem/cloud/exports", body));
+
+        // A thief holding only the cookie has neither a fresh passkey check nor the mailbox.
+        const thief = await post(await encryptedExportBody());
+        assert.equal(await errorCode(thief), "FACTOR_CHECK_REQUIRED");
+        await passFactorCheck();
+        const noCode = await post(await encryptedExportBody());
+        assert.equal(await errorCode(noCode), "EMAIL_CHECK_REQUIRED");
+        assert.equal((await waitRow(wait.waitId)).state, "matured");
+        assert.equal(await exportCount(), 0);
+
+        await ctx.insertEmailCheck();
+        const first = await encryptedExportBody();
+        const used = await post(first);
+        assert.equal(used.status, 201);
+        assert.equal((await waitRow(wait.waitId)).state, "used");
+        assert.deepEqual(await noticeCount("wait_used"), { mail: 1, home: 1 });
+
+        await ctx.insertEmailCheck();
+        const again = await post(
+          await encryptedExportBody({ supersedes_export_id: first.export_id })
+        );
+        assert.equal(await errorCode(again), "TENANT_LOCK_UNLOCK_REQUIRED");
+        assert.deepEqual(
+          await cancelTenantLockWait(ctx.actor, { proof: chosenProof("cancelLockWait", {}) }),
+          { cancelled: false }
+        );
+        assert.equal((await waitRow(wait.waitId)).state, "used");
+        assert.equal(await exportCount(), 1);
+        assert.deepEqual(await noticeCount("wait_used"), { mail: 1, home: 1 });
+      });
+
+      it("refuses a wait made for another operation", async () => {
+        await lockTheCell();
+        const wait = await startWait("delete");
+        await shiftWait(wait.waitId, 1);
+        await ctx.insertEmailCheck();
+        const response = await exomemExportsPost(
+          ctx.browserRequest("POST", "/api/exomem/cloud/exports", await encryptedExportBody())
+        );
+        assert.equal(await errorCode(response), "TENANT_LOCK_UNLOCK_REQUIRED");
+        assert.equal((await waitRow(wait.waitId)).state, "waiting");
+      });
+    });
+
+    describe("the deletion gate", () => {
+      it("refuses without a secret or with a proof for another operation, and keeps the email token", async () => {
+        await lockTheCell();
+        const token = await deletionToken();
+        await assert.rejects(confirmDeletion(token, ownerSession, deletionDeps), {
+          code: "TENANT_LOCK_UNLOCK_REQUIRED",
+        });
+        await assert.rejects(
+          confirmDeletion(token, ownerSession, deletionDeps, {
+            proof: chosenProof("cancelLockWait", {}),
+            totpCode: null,
+          }),
+          { code: "CEREMONY_PROOF_REFUSED" }
+        );
+        assert.equal(await tokenConsumed(token), false);
+      });
+
+      it("deletes under its ceremony, and a replay of the proof is refused", async () => {
+        await lockTheCell();
+        const proof = chosenProof("deleteLockedCell", {});
+        // A wrong token rolls the gate back, so the proof is still unspent for the real token.
+        await assert.rejects(
+          confirmDeletion(generateExternalToken(), ownerSession, deletionDeps, {
+            proof,
+            totpCode: null,
+          }),
+          { code: "ACCESS_TOKEN_INVALID" }
+        );
+        const token = await deletionToken();
+        assert.deepEqual(
+          await confirmDeletion(token, ownerSession, deletionDeps, { proof, totpCode: null }),
+          { state: "deletion_pending" }
+        );
+        assert.equal(await tokenConsumed(token), true);
+
+        // Put the account back as it was, so only the spent proof can refuse the second try.
+        await ctx.pool.query("UPDATE exomem_tenants SET status = 'active' WHERE id = $1", [TENANT]);
+        await ctx.pool.query("UPDATE exomem_sessions SET revoked_at = NULL WHERE id = $1", [
+          SESSION,
+        ]);
+        const second = await deletionToken();
+        await assert.rejects(
+          confirmDeletion(second, ownerSession, deletionDeps, { proof, totpCode: null }),
+          { code: "CEREMONY_PROOF_REFUSED" }
+        );
+        assert.equal(await tokenConsumed(second), false);
+      });
+
+      it("uses a matured delete wait only with the start factors, and queues no lock notice", async () => {
+        await lockTheCell();
+        await holdPasskey();
+        await passFactorCheck();
+        const wait = await startWait("delete");
+        await shiftWait(wait.waitId, 1);
+        await ctx.pool.query("UPDATE exomem_sessions SET factor_checked_at = NULL WHERE id = $1", [
+          SESSION,
+        ]);
+        await ctx.insertEmailCheck();
+        const token = await deletionToken();
+        await assert.rejects(confirmDeletion(token, ownerSession, deletionDeps), {
+          code: "FACTOR_CHECK_REQUIRED",
+        });
+        assert.equal(await tokenConsumed(token), false);
+        assert.equal((await waitRow(wait.waitId)).state, "waiting");
+
+        await passFactorCheck();
+        assert.deepEqual(await confirmDeletion(token, ownerSession, deletionDeps), {
+          state: "deletion_pending",
+        });
+        assert.equal((await waitRow(wait.waitId)).state, "used");
+        // The account's own deletion email tells the owner; a lock notice could never send.
+        assert.deepEqual(await noticeCount("wait_used"), { mail: 0, home: 0 });
+      });
+
+      it("takes the proof through the confirmation route", async () => {
+        await lockTheCell();
+        const token = await deletionToken();
+        const response = await deletionConfirmPost(
+          new NextRequest("https://app.example.test/api/exomem/deletion/confirm", {
+            method: "POST",
+            headers: ctx.browserRequest("POST", "/").headers,
+            body: JSON.stringify({ token, proof: chosenProof("deleteLockedCell", {}) }),
+          })
+        );
+        assert.equal(response.status, 202);
+        assert.equal(await tokenConsumed(token), true);
+      });
+    });
+
+    describe("with the switch off", () => {
+      it("exports and deletes a cell with lock records exactly as before", async () => {
+        await lockTheCell();
+        process.env.EXOMEM_TENANT_LOCK = "false";
+        const token = await mintCliToken();
+        const bearer = (body: unknown) =>
+          exomemExportsPost(
+            new Request("https://app.example.test/api/exomem/cloud/exports", {
+              method: "POST",
+              headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+              body: JSON.stringify(body),
+            })
+          );
+        const withProof = await bearer(
+          await encryptedExportBody({ proof: chosenProof("cancelLockWait", {}) })
+        );
+        assert.equal(withProof.status, 400);
+        const created = await bearer(await encryptedExportBody());
+        assert.equal(created.status, 201);
+
+        const confirm = (body: unknown) =>
+          deletionConfirmPost(
+            new NextRequest("https://app.example.test/api/exomem/deletion/confirm", {
+              method: "POST",
+              headers: ctx.browserRequest("POST", "/").headers,
+              body: JSON.stringify(body),
+            })
+          );
+        const deletion = await deletionToken();
+        const proofKey = await confirm({
+          token: deletion,
+          proof: chosenProof("deleteLockedCell", {}),
+        });
+        assert.equal(proofKey.status, 400);
+        assert.equal(await tokenConsumed(deletion), false);
+        const confirmed = await confirm({ token: deletion });
+        assert.equal(confirmed.status, 202);
+        assert.equal(await tokenConsumed(deletion), true);
+      });
+    });
+
+    describe("the reply notice in the gateway's token lookup", () => {
+      it("carries a live wait, then the cancel for the notice window, and nothing after", async () => {
+        await lockTheCell();
+        const token = await mintCliToken();
+        const lookup = async () =>
+          (await findCloudOAuthAccessToken(digestSecret(token), [RESOURCE]))?.lockNotice ?? null;
+        assert.equal(await lookup(), null);
+
+        const wait = await startWait("export");
+        const live = await lookup();
+        assert.equal(live?.kind, "wait");
+        assert.equal(live?.kind === "wait" && live.dueAt.toISOString(), wait.dueAt);
+        await shiftWait(wait.waitId, 1);
+        await sweepTenantLockWaits();
+        assert.equal((await lookup())?.kind, "wait");
+
+        await cancelTenantLockWait(ctx.actor, { proof: chosenProof("cancelLockWait", {}) });
+        const change = await lookup();
+        assert.equal(change?.kind === "change" && change.change, "wait_cancelled");
+        assert.equal(
+          change?.kind === "change" && change.endsAt.getTime() - change.occurredAt.getTime(),
+          72 * 3_600_000
+        );
+        // Dismissing the Home notice does not hide it from the assistant: the window is time.
+        await ctx.pool.query("UPDATE exomem_tenant_lock_home_notices SET seen_at = now()");
+        assert.equal((await lookup())?.kind, "change");
+
+        process.env.EXOMEM_TENANT_LOCK = "false";
+        assert.equal(await lookup(), null);
+        process.env.EXOMEM_TENANT_LOCK = "true";
+        await ctx.pool.query(
+          "UPDATE exomem_tenant_lock_home_notices SET occurred_at = now() - interval '73 hours'"
+        );
+        assert.equal(await lookup(), null);
+      });
+    });
+  }
+);
