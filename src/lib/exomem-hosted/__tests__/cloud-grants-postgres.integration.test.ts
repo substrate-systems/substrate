@@ -343,6 +343,7 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
         name !== "exomem_cloud_imports" &&
         name !== "exomem_cloud_exports" &&
         name !== "exomem_cloud_export_attempts" &&
+        name !== "exomem_cloud_issued_entries" &&
         name !== "exomem_tenant_lock_keys" &&
         name !== "exomem_tenant_lock_challenges" &&
         name !== "exomem_tenant_lock_wraps" &&
@@ -1309,6 +1310,58 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
     await assert.rejects(gatewayPool!.query("SELECT 1 FROM exomem_cloud_access_records"), {
       code: "42501",
     });
+  });
+
+  it("lets substrate_app only read the issued entries, which mark its hand-run writes as direct", async () => {
+    const none = { select: false, insert: false, update: false, delete: false };
+    const issued = ["exomem_cloud_issued_entries"];
+    assert.deepEqual(await tablePrivileges("substrate_app", issued), {
+      exomem_cloud_issued_entries: { ...none, select: true },
+    });
+    assert.deepEqual(await tablePrivileges("exomem_cellctl", issued), {
+      exomem_cloud_issued_entries: none,
+    });
+    assert.deepEqual(await tablePrivileges("exomem_gateway", issued), {
+      exomem_cloud_issued_entries: none,
+    });
+
+    // A statement run by hand as the application role sets no issuer mark.
+    const cell = randomCloudCellId();
+    await ownerPool!.query(
+      "INSERT INTO exomem_cloud_cells (cell_id, tenant_id, desired_state) VALUES ($1, $2, 'running')",
+      [cell, await newTenant()]
+    );
+    const exportId = randomUUID();
+    await appPool!.query(
+      "INSERT INTO exomem_cloud_exports (export_id, cell_id, requested_state) VALUES ($1, $2, 'superseded')",
+      [exportId, cell]
+    );
+    const { rows } = await appPool!.query(
+      "SELECT kind, operation_id, signed, write_path FROM exomem_cloud_issued_entries WHERE cell_id = $1",
+      [cell]
+    );
+    assert.deepEqual(rows, [
+      { kind: "export", operation_id: exportId, signed: false, write_path: "direct" },
+    ]);
+
+    await assert.rejects(
+      appPool!.query(
+        "INSERT INTO exomem_cloud_issued_entries (cell_id, kind, operation_id, issued_at, signed, write_path) VALUES ($1, 'export', $2, now(), true, 'application')",
+        [cell, randomUUID()]
+      ),
+      { code: "42501" }
+    );
+    await assert.rejects(
+      appPool!.query(
+        "UPDATE exomem_cloud_issued_entries SET write_path = 'application' WHERE cell_id = $1",
+        [cell]
+      ),
+      { code: "42501" }
+    );
+    await assert.rejects(
+      appPool!.query("DELETE FROM exomem_cloud_issued_entries WHERE cell_id = $1", [cell]),
+      { code: "42501" }
+    );
   });
 
   // automate-cloud-releases D1: cellctl maps an image to its release through

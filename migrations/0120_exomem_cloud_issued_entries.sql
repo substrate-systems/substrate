@@ -12,6 +12,8 @@
 
 CREATE TABLE exomem_cloud_issued_entries (
   id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  -- RESTRICT, never CASCADE: removing a cell row must not erase what was
+  -- issued for it, so the removal fails while the cell has entries.
   cell_id text NOT NULL REFERENCES exomem_cloud_cells(cell_id) ON DELETE RESTRICT,
   -- A closed protocol set: each kind is one trigger event below, so a new kind
   -- arrives with its own trigger in a migration.
@@ -28,6 +30,9 @@ CREATE TABLE exomem_cloud_issued_entries (
   CHECK (issued_at IS NOT NULL OR write_path = 'unknown')
 );
 
+-- The index by cell and time: an entry's id follows the order in which it was
+-- recorded, and the backfill below inserts in time order, so the access log
+-- pages newest first by id with one cursor.
 CREATE INDEX exomem_cloud_issued_entries_cell_idx
   ON exomem_cloud_issued_entries (cell_id, id DESC);
 
@@ -146,8 +151,9 @@ EXCEPTION WHEN others THEN
 END;
 $$;
 
--- Exports keep their creation time. A deleted cell records no deletion time of
--- its own, so one without a grant gets NULL.
+-- Exports keep their creation time; signed import and deletion grants give
+-- their iat. A cell deleted before migration 0084 added the deletion grant
+-- records no deletion time of its own, so its entry gets NULL.
 INSERT INTO exomem_cloud_issued_entries (cell_id, kind, operation_id, issued_at, signed, write_path)
 SELECT cell_id, kind, operation_id, issued_at, signed, 'unknown'
 FROM (

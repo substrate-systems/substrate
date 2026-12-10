@@ -367,7 +367,11 @@ describe("retained access log PostgreSQL workflow", { skip: !databaseUrl }, () =
 
       // A's import grant, through the import path: create, prepare, complete, then a retry.
       const created = await handleCloudImportRequest(
-        importRequest(a.bearer, "create", { kind: "adopt", declared_bytes: 123, declared_files: 2 }),
+        importRequest(a.bearer, "create", {
+          kind: "adopt",
+          declared_bytes: 123,
+          declared_files: 2,
+        }),
         "create"
       );
       assert.equal(created.status, 201);
@@ -387,7 +391,9 @@ describe("retained access log PostgreSQL workflow", { skip: !databaseUrl }, () =
         "UPDATE exomem_cloud_imports SET upload_id='multipart-test',part_urls=$2::jsonb,urls_expire_at=now()+interval '1 hour' WHERE import_id=$1",
         [
           importId,
-          JSON.stringify([{ part_number: 1, url: "https://upload.example.test/part", part_size_bytes: 256 }]),
+          JSON.stringify([
+            { part_number: 1, url: "https://upload.example.test/part", part_size_bytes: 256 },
+          ]),
         ]
       );
       const completion = { ...report, part_etags: [{ part_number: 1, etag: '"accepted"' }] };
@@ -436,7 +442,9 @@ describe("retained access log PostgreSQL workflow", { skip: !databaseUrl }, () =
         "signed",
         "write_path",
       ]);
-      const earlier = await (await ownerLog(a.session, `?issuedBefore=${ownerView.issued[1].id}`)).json();
+      const earlier = await (
+        await ownerLog(a.session, `?issuedBefore=${ownerView.issued[1].id}`)
+      ).json();
       assert.deepEqual(issuedRows(earlier), beforeDeletion.slice(2));
       assert.equal((await ownerLog(a.session, "?issuedBefore=1e3")).status, 400);
 
@@ -462,7 +470,11 @@ describe("retained access log PostgreSQL workflow", { skip: !databaseUrl }, () =
       const challenge = (await challengeResponse.json()).challenge as string;
       const challengeCookie = challengeResponse.headers.get("set-cookie")!.split(";", 1)[0];
       const recovered = await handleAccessLogRequest(
-        post("/api/exomem/cloud/access-log/recover", { code: code.code, challenge }, challengeCookie),
+        post(
+          "/api/exomem/cloud/access-log/recover",
+          { code: code.code, challenge },
+          challengeCookie
+        ),
         "recover"
       );
       assert.equal(recovered.status, 200);
@@ -505,6 +517,44 @@ describe("retained access log PostgreSQL workflow", { skip: !databaseUrl }, () =
         else process.env[name] = value;
       }
     }
+  });
+
+  it("lists an export created with no grant key as an unsigned entry", async () => {
+    const owner = await issuingOwner();
+    const exported = await handleCloudExportsRequest(
+      new Request("https://app.example.test/api/exomem/cloud/exports", {
+        method: "POST",
+        headers: {
+          cookie: `exomem_session=${owner.session}; exomem_csrf=${owner.csrf}`,
+          origin: "https://app.example.test",
+          host: "app.example.test",
+          "x-exomem-csrf": owner.csrf,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({}),
+      }),
+      {
+        env: {
+          EXOMEM_CLOUD_MCP_URL: RESOURCE,
+          EXOMEM_CLOUD_MCP_PATH: "/mcp/v1",
+          EXOMEM_CLOUD_EXPORTS_ENABLED: "true",
+          EXOMEM_CLOUD_EXPORT_STAGING_ENDPOINT: "https://objects.example.test",
+        },
+      }
+    );
+    assert.equal(exported.status, 201);
+    const exportId = (await exported.json()).export.export_id;
+    assert.equal(
+      (
+        await pool.query("SELECT operation_grant FROM exomem_cloud_exports WHERE export_id=$1", [
+          exportId,
+        ])
+      ).rows[0].operation_grant,
+      null
+    );
+    assert.deepEqual(issuedRows(await (await ownerLog(owner.session)).json()), [
+      ["export", exportId, false, "application", false],
+    ]);
   });
 
   it("backfills issued entries with the times their sources recorded", async () => {
@@ -600,7 +650,14 @@ describe("retained access log PostgreSQL workflow", { skip: !databaseUrl }, () =
           ["malformedmalform", "deletion", null, null, true, "unknown"],
           ["unsignedunsigned", "deletion", null, null, false, "unknown"],
           ["livelivelivelive", "export", exportId, "2026-01-02T03:04:05.000Z", false, "unknown"],
-          ["livelivelivelive", "import_grant", importId, "2026-02-01T00:00:00.000Z", true, "unknown"],
+          [
+            "livelivelivelive",
+            "import_grant",
+            importId,
+            "2026-02-01T00:00:00.000Z",
+            true,
+            "unknown",
+          ],
           ["signedsignedsign", "deletion", null, "2026-03-01T00:00:00.000Z", true, "unknown"],
         ]
       );

@@ -115,6 +115,7 @@ async function resetFleet(): Promise<void> {
     "exomem_lifecycle_operations",
     "exomem_exports",
     "exomem_entitlements",
+    "exomem_cloud_issued_entries",
     "exomem_cloud_cells",
     "exomem_oauth_account_blocks",
     "exomem_tenants",
@@ -587,6 +588,9 @@ async function tenantFootprint(tenantId: string): Promise<Record<string, number>
 function d4Receipt(input: { cells?: number; refreshTokens?: number } = {}): Record<string, number> {
   return {
     exomem_cloud_cells: input.cells ?? 1,
+    // The content-free deletion entry that the access log lists, one per cell the lifecycle
+    // moved to deleted; a fixture row inserted already deleted has none.
+    exomem_cloud_issued_entries: 1,
     exomem_email_outbox: 1,
     exomem_entitlements: 1,
     exomem_oauth_access_tokens: 1,
