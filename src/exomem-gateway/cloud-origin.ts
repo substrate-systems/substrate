@@ -5,7 +5,7 @@
  */
 import { createHash, createPublicKey, type KeyObject } from "node:crypto";
 import { isIP } from "node:net";
-import { decodeJwt, jwtVerify, type JWTPayload } from "jose";
+import { decodeJwt, errors, jwtVerify, type JWTPayload } from "jose";
 import { z } from "zod";
 import { cloudImportRecipientBinding } from "../lib/exomem/cloud-import-contract";
 import type { ExomemCloudConfig } from "../lib/exomem-hosted/cloud-config";
@@ -35,6 +35,8 @@ export const CLOUD_UPLOAD_SESSION_SENDER_PATH = `${CLOUD_UPLOAD_SESSIONS_PATH}/s
 // The wire contract's client-visible upload headers. Each is read under either
 // spelling and written under both, as the cell and the attach client already do.
 export const CLOUD_UPLOAD_SESSION_SECRET_HEADER = renamedBareHeader("exomem-upload-secret");
+export const CLOUD_UPLOAD_SESSION_REFUSAL_HEADER = renamedBareHeader("exomem-upload-refusal");
+export const CLOUD_UPLOAD_SESSION_AUTHORITY_ENDED = "UPLOAD_SESSION_AUTHORITY_ENDED";
 export const CLOUD_UPLOAD_STATE_HEADER = renamedBareHeader("exomem-upload-state");
 // The contract's `tus_relayed` headers: the only ones a session request or
 // answer carries across the gateway either way.
@@ -365,15 +367,15 @@ export function signCloudUploadSession(
 
 /**
  * The session capsule a session request's composite secret carries: the same
- * checks the route capsule gets — signature, audience, issuer as an accepted
- * resource, a lifetime within the contract's bound, and exactly its fields.
+ * checks the route capsule gets, with an authenticated expiry result so a
+ * caller can retire a saved secret only when the gateway knows it expired.
  */
 export async function verifyCloudUploadSession(
   capsule: string,
   key: KeyObject,
   acceptedResources: readonly string[],
   now = nowSeconds()
-): Promise<CloudUploadSession> {
+): Promise<{ state: "active"; session: CloudUploadSession } | { state: "expired"; sessionId: string }> {
   try {
     const resource = decodeJwt(capsule).iss;
     if (typeof resource !== "string" || !acceptedResources.includes(resource)) {
@@ -386,6 +388,10 @@ export async function verifyCloudUploadSession(
       audience: CLOUD_UPLOAD_SESSION_AUDIENCE,
       requiredClaims: ["iat", "exp", "jti"],
       currentDate: new Date(now * 1000),
+    }).catch((error: unknown) => {
+      // Only this error supplies a payload already authenticated by jwtVerify.
+      if (error instanceof errors.JWTExpired && error.claim === "exp") return { payload: error.payload };
+      throw error;
     });
     const session = sessionCapsuleSchema.parse(payload);
     if (
@@ -395,7 +401,9 @@ export async function verifyCloudUploadSession(
     ) {
       throw new CloudUploadUnavailable();
     }
-    return session;
+    return session.exp <= now
+      ? { state: "expired", sessionId: session.session_id }
+      : { state: "active", session };
   } catch {
     throw new CloudUploadUnavailable();
   }

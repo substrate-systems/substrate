@@ -202,6 +202,26 @@ export async function findCloudOAuthLogin(
   return row ? cloudOAuthLogin(row) : null;
 }
 
+/** A terminal login state must have a matching family row. Failed admission can recover. */
+export async function cloudUploadLoginEnded(login: {
+  familyId: string;
+  grantId: string;
+  resource: string;
+}): Promise<boolean> {
+  const { rows } = await executeExomemSql`
+    SELECT EXISTS (
+      SELECT 1
+      FROM exomem_oauth_token_families AS family
+      JOIN exomem_oauth_grants AS oauth_grant ON oauth_grant.id = family.grant_id
+      WHERE family.id = ${login.familyId}::uuid
+        AND family.grant_id = ${login.grantId}::uuid
+        AND oauth_grant.resource = ${login.resource}
+        AND (family.revoked_at IS NOT NULL OR family.expires_at <= now() OR oauth_grant.revoked_at IS NOT NULL)
+    ) AS ended
+  `;
+  return rows[0]?.ended === true;
+}
+
 type CloudOAuthAuthorityRow = {
   family_id: string;
   grant_id: string;

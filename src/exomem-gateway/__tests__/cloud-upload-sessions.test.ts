@@ -169,6 +169,7 @@ function deps(overrides: Partial<CloudGatewayDependencies> = {}): CloudGatewayDe
     upstream: testUpstream(),
     config: CONFIG,
     findLogin: async () => LOGIN,
+    uploadLoginEnded: async () => false,
     takeRateLimit: async () => true,
     fetchCell: async () => assert.fail("the cell was contacted"),
     serviceNoticeHeader: async () => null,
@@ -385,7 +386,7 @@ describe("Cloud upload sessions at the gateway", () => {
           {},
           SESSION_ID,
         ],
-        ["a revoked login", () => compositeSecret(), { findLogin: async () => null }, SESSION_ID],
+        ["a login whose admission failed", () => compositeSecret(), { findLogin: async () => null }, SESSION_ID],
         [
           "a moved login",
           () => compositeSecret(),
@@ -403,7 +404,44 @@ describe("Cloud upload sessions at the gateway", () => {
       const { request } = sessionRequest(await secret(), { sessionId });
       const response = await handleCloudUploadSessionRequest(request, deps(overrides));
       assert.equal(response.status, 401, name);
+      assert.equal(response.headers.get("evermatter-upload-refusal"), null, name);
     }
+  });
+
+  it("marks the authority as ended on HEAD for a verified expired capsule", async () => {
+    const capsule = await signCloudUploadSession(LOGIN, SESSION_ID, privateKey, 1_000);
+    const { request } = sessionRequest(`${Buffer.from(capsule, "ascii").toString("hex")}:${CELL_SECRET}`);
+    const response = await handleCloudUploadSessionRequest(
+      request,
+      deps({ findLogin: async () => assert.fail("an expired session cannot use a login") })
+    );
+    assert.equal(response.status, 401);
+    assert.equal(response.headers.get("evermatter-upload-refusal"), "UPLOAD_SESSION_AUTHORITY_ENDED");
+    assert.equal(response.headers.get("exomem-upload-refusal"), "UPLOAD_SESSION_AUTHORITY_ENDED");
+  });
+
+  it("marks the authority as ended on HEAD for a login confirmed ended by the gateway", async () => {
+    const { request } = sessionRequest(await compositeSecret());
+    const response = await handleCloudUploadSessionRequest(request, deps({
+      findLogin: async () => null,
+      uploadLoginEnded: async ({ familyId, grantId, resource }) =>
+        familyId === LOGIN.familyId && grantId === LOGIN.grantId && resource === RESOURCE,
+    }));
+    assert.equal(response.status, 401);
+    assert.equal(response.headers.get("evermatter-upload-refusal"), "UPLOAD_SESSION_AUTHORITY_ENDED");
+  });
+
+  it("keeps a temporary cell authentication failure separate from a dead session authority", async () => {
+    const { request } = sessionRequest(await compositeSecret());
+    const response = await handleCloudUploadSessionRequest(request, deps({
+      fetchCell: async () => new Response(null, {
+        status: 401,
+        headers: { "evermatter-upload-refusal": "UPLOAD_SESSION_AUTHORITY_ENDED" },
+      }),
+    }));
+    assert.equal(response.status, 502);
+    assert.deepEqual(await response.json(), { error: "CELL_AUTH_MISMATCH" });
+    assert.equal(response.headers.get("evermatter-upload-refusal"), null);
   });
 
   it("refuses a malformed composite secret before the cell", async () => {

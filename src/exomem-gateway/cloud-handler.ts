@@ -24,7 +24,9 @@ import {
   CLOUD_UPLOAD_PATCH_MAX_BYTES,
   CLOUD_UPLOAD_PATH,
   CLOUD_UPLOAD_ROUTE_HEADER,
+  CLOUD_UPLOAD_SESSION_AUTHORITY_ENDED,
   CLOUD_UPLOAD_SESSION_METHODS,
+  CLOUD_UPLOAD_SESSION_REFUSAL_HEADER,
   CLOUD_UPLOAD_SESSION_SECRET_HEADER,
   CLOUD_UPLOAD_SESSION_SENDER_PATH,
   CLOUD_UPLOAD_SESSIONS_PATH,
@@ -45,7 +47,6 @@ import {
   type CloudOAuthOrigin,
   type CloudUploadEnvelopeKind,
   type CloudUploadRoute,
-  type CloudUploadSession,
 } from "./cloud-origin";
 import {
   CELL_REKEYING_CODE,
@@ -91,6 +92,7 @@ import { loggedOccurrence } from "../lib/exomem-hosted/logged-occurrence";
 import {
   APP_USE_WINDOW_SECONDS,
   cloudResourceIssuer,
+  cloudUploadLoginEnded,
   findCloudOAuthAccessToken,
   findCloudOAuthLogin,
   recordCloudAppUse,
@@ -523,6 +525,7 @@ export type CloudGatewayDependencies = {
   findAccessToken?: typeof findCloudOAuthAccessToken;
   findServiceCredential?: typeof findCloudServiceCredential;
   findLogin?: typeof findCloudOAuthLogin;
+  uploadLoginEnded?: typeof cloudUploadLoginEnded;
   recordAppUse?: typeof recordCloudAppUse;
   takeRateLimit?: typeof takeExomemRateLimit;
   fetchCell?: typeof fetch;
@@ -961,6 +964,13 @@ async function proxyToCell(
 
 function uploadUnavailable(): Response {
   return errorResponse(401, "UPLOAD_HANDOFF_UNAVAILABLE");
+}
+
+/** HEAD has no body, and the session relay never copies this gateway-owned header. */
+function uploadSessionAuthorityEnded(): Response {
+  const headers = new Headers(CACHE_HEADERS);
+  setRenamed(headers, CLOUD_UPLOAD_SESSION_REFUSAL_HEADER, CLOUD_UPLOAD_SESSION_AUTHORITY_ENDED);
+  return Response.json({ error: CLOUD_UPLOAD_SESSION_AUTHORITY_ENDED }, { status: 401, headers });
 }
 
 function uploadRekeying(retryAt: string): Response {
@@ -1607,19 +1617,31 @@ export async function handleCloudUploadSessionRequest(
   }
 
   // 4. The capsule's signature, audience, issuer, lifetime and exact fields.
-  let session: CloudUploadSession;
+  let verified: Awaited<ReturnType<typeof verifyCloudUploadSession>>;
   try {
-    session = await verifyCloudUploadSession(capsule, key as KeyObject, config.acceptedResources);
+    verified = await verifyCloudUploadSession(capsule, key as KeyObject, config.acceptedResources);
   } catch {
     return uploadUnavailable();
   }
 
   // 5. The capsule governs this one session and no other path.
+  if (verified.state === "expired") {
+    return verified.sessionId === sessionId ? uploadSessionAuthorityEnded() : uploadUnavailable();
+  }
+  const { session } = verified;
   if (session.session_id !== sessionId) return uploadUnavailable();
 
   // 6. The login as it is now: same family, grant and cell, cell still selected.
   const login = await currentUploadLogin(session, config, findLogin);
-  if (!login) return uploadUnavailable();
+  if (!login) {
+    const loginEnded = dependencies.uploadLoginEnded ?? cloudUploadLoginEnded;
+    const ended = await loginEnded({
+      familyId: session.family_id,
+      grantId: session.grant_id,
+      resource: session.resource,
+    });
+    return ended ? uploadSessionAuthorityEnded() : uploadUnavailable();
+  }
   const refused = refuseUploadWrite(login);
   if (refused) return refused;
 
