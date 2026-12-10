@@ -49,7 +49,11 @@ export function ceremonyProofMessage(input: {
   });
 }
 
-/** Signs a fresh proof with the cell's ceremony seed; it is valid for the protocol's 300 seconds. */
+/**
+ * Signs a fresh proof with the cell's ceremony seed; it is valid for the protocol's 300 seconds.
+ * `now` is the issue time in the server's seconds: pass `serverSeconds(status)`, never the device
+ * clock, which the server refuses when it runs over 60 seconds fast.
+ */
 export async function signCeremonyProof<O extends LockCeremonyOperation>(input: {
   operation: O;
   arguments: CeremonyArguments[O];
@@ -57,9 +61,9 @@ export async function signCeremonyProof<O extends LockCeremonyOperation>(input: 
   sessionId: string;
   challenge: string;
   ceremonySeed: Uint8Array;
-  now?: number;
+  now: number;
 }): Promise<CeremonyProof> {
-  const iat = input.now ?? Math.floor(Date.now() / 1000);
+  const iat = input.now;
   const exp = iat + 300;
   const message = ceremonyProofMessage({
     operation: input.operation,
@@ -79,7 +83,7 @@ export async function signCeremonyProof<O extends LockCeremonyOperation>(input: 
  * here since the status arrived. The server refuses a proof issued over 60 seconds ahead of its
  * own clock, so a device that runs fast must not sign on its raw clock.
  */
-function serverSeconds(clock: Pick<LockStatus, "serverNow" | "readAt">): number {
+export function serverSeconds(clock: Pick<LockStatus, "serverNow" | "readAt">): number {
   // Elapsed on Date.now, not performance.now: the monotonic clock can stop while a device sleeps,
   // and a dialog left open overnight would then sign a long-expired issue time.
   return Math.floor((Date.parse(clock.serverNow) + Date.now() - clock.readAt) / 1000);

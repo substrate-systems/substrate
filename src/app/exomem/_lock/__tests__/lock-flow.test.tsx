@@ -48,6 +48,7 @@ function lockApiDouble() {
     ] as { kind: "recovery" | "contact"; version: number; publicKey: string }[],
     emailPassed: false,
     challenges: new Map<string, { operation: string; argumentHash: string; consumed: boolean }>(),
+    proofIssueTimes: [] as number[],
     passwordChallenges: new Map<string, { consumed: boolean }>(),
     nextWrap: 1,
   };
@@ -126,6 +127,7 @@ function lockApiDouble() {
     publicKeyHex = state.ceremonyPublicKey
   ) {
     consume(operation, args, proof);
+    state.proofIssueTimes.push(proof.iat);
     if (
       !publicKeyHex ||
       !proofValid(Buffer.from(bytesFromHex(publicKeyHex)), {
@@ -434,6 +436,29 @@ it("warns before setup that losing the only passkey device and the recovery code
       ),
     page.text()
   );
+});
+
+it("signs the setup proofs on the server's clock when the device runs two minutes fast", async () => {
+  // The server refuses a proof issued over 60 seconds ahead of its clock; `new Date()` keeps the
+  // real time while Date.now runs fast, as on a device whose clock is wrong from the start.
+  const realNow = Date.now;
+  const fastClock = mock.method(Date, "now", () => realNow.call(Date) + 120_000);
+  try {
+    const page = await home();
+    await page.click("Set up the lock");
+    await page.click("I understand the vault can be lost");
+    await page.until(() => page.recoveryCode(), "the minted recovery code");
+    const code = page.recoveryCode()!;
+    await page.click("I saved it");
+    await page.type("Recovery code", code);
+    await page.submit("Check the saved code");
+    await page.until(() => page.recoveryCode(), "the replacement contact code");
+  } finally {
+    fastClock.mock.restore();
+  }
+  const serverSeconds = Math.floor(new Date().getTime() / 1000);
+  assert.equal(api.state.proofIssueTimes.length, 2);
+  for (const iat of api.state.proofIssueTimes) assert.ok(iat <= serverSeconds + 60, String(iat));
 });
 
 it("enrols a password unlock end to end, unlocks with it, and refuses removal of the last unlock method", async () => {

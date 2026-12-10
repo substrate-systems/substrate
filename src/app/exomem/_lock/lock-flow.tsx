@@ -18,7 +18,12 @@ import type { LockNotice } from "../home/home-api";
 import { dayMonthTime } from "../home/home-format";
 import { passEmailCheck, readFactors, refusalCode, sendEmailCheck } from "../_factors/factor-api";
 import { ProofDialog } from "../_factors/factor-flow";
-import { signCeremonyProof, signChosenCeremonyProof, type LockCeremonyOperation } from "./ceremony";
+import {
+  serverSeconds,
+  signCeremonyProof,
+  signChosenCeremonyProof,
+  type LockCeremonyOperation,
+} from "./ceremony";
 import {
   codeFileName,
   codeFileText,
@@ -114,6 +119,7 @@ async function proofFor<O extends LockCeremonyOperation>(input: {
   operation: O;
   arguments: CeremonyArguments[O];
   seed: Uint8Array;
+  clock: Pick<LockStatus, "serverNow" | "readAt">;
 }): Promise<CeremonyProof> {
   const issued = await issueLockChallenge({
     cellId: input.cellId,
@@ -127,6 +133,7 @@ async function proofFor<O extends LockCeremonyOperation>(input: {
     sessionId: issued.sessionId,
     challenge: issued.challenge,
     ceremonySeed: input.seed,
+    now: serverSeconds(input.clock),
   });
 }
 
@@ -137,12 +144,14 @@ async function submitWrap(input: {
   savedCodeConfirmed?: boolean;
   response?: AuthenticationResponseJSON | null;
   totpCode?: string | null;
+  clock: Pick<LockStatus, "serverNow" | "readAt">;
 }): Promise<void> {
   const proof = await proofFor({
     cellId: input.cellId,
     operation: "enrolLockWrap",
     arguments: input.arguments,
     seed: input.seed,
+    clock: input.clock,
   });
   await enrolLockWrap({
     cellId: input.cellId,
@@ -301,6 +310,7 @@ export function SetupDialog({
         operation: "registerCeremonyKey",
         arguments: args,
         seed,
+        clock: status,
       });
       await registerLockCeremonyKey({
         cellId: status.cellId,
@@ -362,6 +372,7 @@ export function SetupDialog({
       };
       await submitWrap({
         cellId: status.cellId,
+        clock: status,
         seed: current.seed,
         arguments: args,
         savedCodeConfirmed: true,
@@ -408,6 +419,7 @@ export function SetupDialog({
       };
       await submitWrap({
         cellId: status.cellId,
+        clock: status,
         seed: current.seed,
         arguments: args,
         totpCode: status.totpRequired ? totpCode : null,
@@ -456,6 +468,7 @@ export function SetupDialog({
       };
       await submitWrap({
         cellId: status.cellId,
+        clock: status,
         seed: current.seed,
         arguments: args,
         response: enrolled.value.response,
@@ -483,6 +496,7 @@ export function SetupDialog({
           operation: "firstTenantLockedStatement",
           arguments: args,
           seed: current.seed,
+          clock: status,
         });
         await enableTenantLock({
           cellId: status.cellId,
@@ -1087,6 +1101,7 @@ function ManagePassword({
       };
       await submitWrap({
         cellId: status.cellId,
+        clock: status,
         seed: ceremonySeed(root, status.cellId, version),
         arguments: args,
         totpCode: status.totpRequired ? totpCode : null,
@@ -1194,6 +1209,7 @@ function ManagePasskey({
       };
       await submitWrap({
         cellId: status.cellId,
+        clock: status,
         seed: ceremonySeed(root, status.cellId, version),
         arguments: args,
         response: enrolled.value.response,
@@ -1319,6 +1335,7 @@ function ManageCode({
       };
       await submitWrap({
         cellId: status.cellId,
+        clock: status,
         seed: ceremonySeed(root, status.cellId, version),
         arguments: args,
         savedCodeConfirmed: kind === "recovery",
@@ -1445,6 +1462,7 @@ function ManageDialog({
         operation: "removeLockWrap",
         arguments: args,
         seed,
+        clock: status,
       });
       await removeLockWrap({
         cellId: status.cellId,

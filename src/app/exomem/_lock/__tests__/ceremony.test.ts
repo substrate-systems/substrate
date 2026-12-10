@@ -200,6 +200,7 @@ describe("tenant-lock browser ceremony proof", () => {
       sessionId: SESSION,
       challenge,
       ceremonySeed: seed,
+      now: Math.floor(Date.now() / 1000),
     });
     const publicKey = Buffer.from(await ceremonyPublicKey(root, CELL, 1));
     const base = { cellId: CELL, operation, arguments: args, sessionId: SESSION, proof };
