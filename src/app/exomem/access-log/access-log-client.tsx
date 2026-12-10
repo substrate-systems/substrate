@@ -19,10 +19,30 @@ import styles from "./access-log.module.css";
 import { SourceOffer } from "@/components/exomem/SourceOffer";
 
 type View = Awaited<ReturnType<typeof readAccessLog>>;
+/** The page to read: an earlier page of received events or of issued entries, or the first. */
+type Page = { before?: string; issuedBefore?: string };
 const api = "/api/evermatter/cloud/access-log";
-async function readView(before?: string): Promise<View | null> {
+// Labels for the closed kind set that migration 0120 checks; an unknown kind shows as stored.
+const ISSUED_KINDS = new Map([
+  ["export", "Owner export"],
+  ["import_grant", "Import grant"],
+  ["deletion", "Cell deletion"],
+  ["deletion_grant", "Deletion grant"],
+]);
+// Labels for the closed write path set that migration 0120 checks. Any database role can
+// set the application's mark, so a label says whether the mark was set, never who wrote.
+const WRITE_PATHS = new Map([
+  ["application", "Marked by the application"],
+  ["direct", "Not marked by the application"],
+  ["unknown", "Path unknown: recorded before this log existed"],
+]);
+async function readView(page: Page = {}): Promise<View | null> {
   await moveFormerCookies(FORMER_COOKIE_PATHS.accessLog);
-  const response = await fetch(`${api}${before ? `?before=${encodeURIComponent(before)}` : ""}`, {
+  const query = new URLSearchParams();
+  if (page.before) query.set("before", page.before);
+  if (page.issuedBefore) query.set("issuedBefore", page.issuedBefore);
+  const search = query.toString();
+  const response = await fetch(`${api}${search ? `?${search}` : ""}`, {
     credentials: "same-origin",
     cache: "no-store",
   });
@@ -53,24 +73,40 @@ export default function AccessLogClient() {
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState<{ code: string; expiresAt: string } | null>(null);
-  const receive = useCallback((body: View | null, before?: string) => {
+  const receive = useCallback((body: View | null, page: Page = {}) => {
     setMessage(null);
     if (!body) {
       setState("signin");
       return;
     }
-    setView((previous) =>
-      before && previous ? { ...body, entries: [...previous.entries, ...body.entries] } : body
-    );
+    setView((previous) => {
+      if (!previous) return body;
+      // Each list pages on its own cursor, so an earlier page of one keeps the other as loaded.
+      if (page.before)
+        return {
+          ...body,
+          entries: [...previous.entries, ...body.entries],
+          issued: previous.issued,
+          issuedNext: previous.issuedNext,
+        };
+      if (page.issuedBefore)
+        return {
+          ...body,
+          entries: previous.entries,
+          next: previous.next,
+          issued: [...previous.issued, ...body.issued],
+        };
+      return body;
+    });
     setState("ready");
   }, []);
   const failed = useCallback(() => {
     setState("failed");
     setMessage("The access log cannot be read right now. Try again.");
   }, []);
-  async function load(before?: string) {
+  async function load(page: Page = {}) {
     try {
-      receive(await readView(before), before);
+      receive(await readView(page), page);
     } catch {
       failed();
     } finally {
@@ -232,10 +268,62 @@ export default function AccessLogClient() {
                     working={busy}
                     onClick={() => {
                       setBusy(true);
-                      void load(view.next!);
+                      void load({ before: view.next! });
                     }}
                   >
                     Earlier events
+                  </Button>
+                )}
+              </div>
+            </Section>
+            <Section title="Recorded in the control database">
+              <div className={styles.events}>
+                <p className={styles.muted}>
+                  Listed from the control database. This catches mistakes, not a compromised control
+                  plane.
+                </p>
+                <p className={styles.muted}>
+                  Imports that ran without a signed grant (grant enforcement off) are not listed.
+                </p>
+                {view.issued.length === 0 && (
+                  <p className={styles.muted}>
+                    Nothing was issued for this Evermatter in this collection window.
+                  </p>
+                )}
+                {view.issued.map((entry) => (
+                  <article className={styles.event} key={`issued:${String(entry.id)}`}>
+                    <div className={home.rowTitle}>
+                      {ISSUED_KINDS.get(String(entry.kind)) ?? String(entry.kind)} ·{" "}
+                      {entry.signed === true
+                        ? "grant signed"
+                        : entry.signed === false
+                          ? "grant unsigned"
+                          : "grant unavailable"}
+                    </div>
+                    <div className={styles.muted}>
+                      {entry.issued_at == null ? "time unavailable" : time(entry.issued_at)}
+                    </div>
+                    <dl className={styles.details}>
+                      <dt>Path</dt>
+                      <dd>{WRITE_PATHS.get(String(entry.write_path)) ?? "unavailable"}</dd>
+                      {entry.operation_id != null && (
+                        <>
+                          <dt>Operation</dt>
+                          <dd>{String(entry.operation_id)}</dd>
+                        </>
+                      )}
+                    </dl>
+                  </article>
+                ))}
+                {view.issuedNext && (
+                  <Button
+                    working={busy}
+                    onClick={() => {
+                      setBusy(true);
+                      void load({ issuedBefore: view.issuedNext! });
+                    }}
+                  >
+                    Earlier issued entries
                   </Button>
                 )}
               </div>

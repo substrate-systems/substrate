@@ -1,4 +1,5 @@
-import { expect } from "@playwright/test";
+import { randomUUID } from "node:crypto";
+import { expect, type Page } from "@playwright/test";
 import { createDeletionLink, createOwner, pool, setCell, signIn, tenantStatus, test } from "./seed";
 import { homeE2eEnvironment } from "./environment";
 
@@ -10,9 +11,7 @@ test("retrying an interrupted log read clears the failure and shows the real rec
   await page.route("**/api/evermatter/cloud/access-log", (route) => route.abort("failed"));
   await page.goto("/exomem/access-log");
   const error = page.getByRole("alert").filter({ hasText: "The access log cannot be read" });
-  await expect(error).toHaveText(
-    "The access log cannot be read right now. Try again."
-  );
+  await expect(error).toHaveText("The access log cannot be read right now. Try again.");
   await page.unroute("**/api/evermatter/cloud/access-log");
   await page.getByRole("button", { name: "Try again", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Received events" })).toBeVisible();
@@ -104,5 +103,77 @@ test("a stopped cell's received log survives erasure through a fresh restricted 
     await expect(retained.getByRole("button", { name: "Create recovery code" })).toHaveCount(0);
   } finally {
     await fresh.close();
+  }
+});
+
+function issuedSection(page: Page) {
+  return page
+    .locator("section")
+    .filter({ has: page.getByRole("heading", { name: "Recorded in the control database" }) });
+}
+
+test("an export recorded in the control database shows on its own cell's log only", async ({
+  page,
+  browser,
+}) => {
+  const owner = await createOwner();
+  const other = await createOwner();
+  await signIn(page.context(), owner);
+  await page.goto("/exomem/home");
+  const data = page
+    .locator("section")
+    .filter({ has: page.getByRole("heading", { name: "Your data" }) });
+  await data.getByRole("button", { name: "Export", exact: true }).click();
+  await expect(
+    data.getByText("Your assistants are back in a few minutes.", { exact: false })
+  ).toBeVisible();
+  const exported = await pool.query("SELECT export_id FROM exomem_cloud_exports WHERE cell_id=$1", [
+    owner.cellId,
+  ]);
+  const exportId = String(exported.rows[0].export_id);
+  // The fixture export is a hand-written row, as a direct database write would be.
+  const fixtureId = randomUUID();
+  await pool.query(
+    "INSERT INTO exomem_cloud_exports(export_id,cell_id,requested_state) VALUES($1,$2,'superseded')",
+    [fixtureId, owner.cellId]
+  );
+
+  await page.goto("/exomem/access-log");
+  const issued = issuedSection(page);
+  await expect(
+    issued.getByText(
+      "Listed from the control database. This catches mistakes, not a compromised control plane."
+    )
+  ).toBeVisible();
+  await expect(
+    issued.getByText(
+      "Imports that ran without a signed grant (grant enforcement off) are not listed."
+    )
+  ).toBeVisible();
+  const rows = issued.locator("article");
+  await expect(rows).toHaveCount(2);
+  await expect(rows.nth(0)).toContainText("Owner export · grant unsigned");
+  await expect(rows.nth(0)).toContainText("Not marked by the application");
+  await expect(rows.nth(0)).toContainText(fixtureId);
+  // The test server holds no grant key, so the application's export is unsigned too.
+  await expect(rows.nth(1)).toContainText("Owner export · grant unsigned");
+  await expect(rows.nth(1)).toContainText("Marked by the application");
+  await expect(rows.nth(1)).toContainText(exportId);
+
+  const otherContext = await browser.newContext({ ignoreHTTPSErrors: true });
+  try {
+    await signIn(otherContext, other);
+    const otherPage = await otherContext.newPage();
+    await otherPage.goto("/exomem/access-log");
+    await expect(
+      issuedSection(otherPage).getByText(
+        "Nothing was issued for this Evermatter in this collection window."
+      )
+    ).toBeVisible();
+    await expect(issuedSection(otherPage).locator("article")).toHaveCount(0);
+    await expect(otherPage.getByText(fixtureId)).toHaveCount(0);
+    await expect(otherPage.getByText(exportId)).toHaveCount(0);
+  } finally {
+    await otherContext.close();
   }
 });
