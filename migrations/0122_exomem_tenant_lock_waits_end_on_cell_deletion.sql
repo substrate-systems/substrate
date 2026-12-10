@@ -16,7 +16,8 @@ LANGUAGE plpgsql AS $$
 BEGIN
   UPDATE exomem_tenant_lock_waits
   SET state = 'cancelled', cancel_reason = 'cell_deleted', ended_at = now()
-  WHERE cell_id = NEW.cell_id AND state IN ('waiting', 'matured');
+  -- tenant_id first: it reaches the live-wait unique index, where cell_id alone has none.
+  WHERE tenant_id = NEW.tenant_id AND cell_id = NEW.cell_id AND state IN ('waiting', 'matured');
   RETURN NULL;
 END;
 $$;
