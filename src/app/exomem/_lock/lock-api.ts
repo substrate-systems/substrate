@@ -14,7 +14,13 @@ import type {
   CeremonyProof,
   CodeKeyInput,
 } from "@/lib/exomem-hosted/ceremony-proof";
+import type {
+  TenantLockWait,
+  TenantLockWaitOperation,
+} from "@/lib/exomem-hosted/tenant-lock-waits";
 import { getPrivateJson, postPrivateJson } from "@/lib/exomem-hosted/hosted-browser";
+
+export type { TenantLockWait, TenantLockWaitOperation };
 
 const ROOT = "/api/exomem/cloud/lock";
 
@@ -41,6 +47,12 @@ export type LockStatus = {
   activeCodeKeys: CodeKeyInput[];
   passwordPausedUntil: string | null;
   passwordFloorGuesses: number;
+  /** The owner session's id, which the client-challenge ceremony proofs sign over. */
+  sessionId: string;
+  /** Hours a request without a secret waits; null when the setting is invalid. */
+  waitHours: number | null;
+  /** The live request without a secret; its state follows the clock (matured at `dueAt`). */
+  wait: TenantLockWait | null;
   wraps: LockWrapView[];
 };
 
@@ -179,6 +191,21 @@ export async function unlockWithPasswordCheck(input: {
   totpCode?: string | null;
 }): Promise<ServedLockWrap> {
   return (await postPrivateJson(`${ROOT}/unlock/password`, input)) as ServedLockWrap;
+}
+
+/** Starts a request without a secret; the server asks for its factors by error code. */
+export async function startLockWait(input: {
+  operation: TenantLockWaitOperation;
+}): Promise<TenantLockWait> {
+  const body = await postPrivateJson(`${ROOT}/wait`, input);
+  return body.wait as TenantLockWait;
+}
+
+export async function cancelLockWait(input: {
+  proof: CeremonyProof;
+}): Promise<{ cancelled: boolean }> {
+  const body = await postPrivateJson(`${ROOT}/wait/cancel`, input);
+  return { cancelled: body.cancelled === true };
 }
 
 export async function unlockCodeWrap(input: {

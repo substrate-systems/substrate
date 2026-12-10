@@ -19,6 +19,7 @@ import {
   tenantLockPasskeyPolicy,
   tenantLockPasswordBudget,
   tenantLockPasswordFloorGuesses,
+  tenantLockWaitHours,
 } from "./tenant-lock-config";
 import { passkeyEnrolmentVerdict } from "./tenant-lock-passkey-policy";
 import { lockTotpPasses } from "./tenant-lock-totp";
@@ -36,6 +37,15 @@ const EMPTY_ARGUMENT_HASH = createHash("sha256").update("").digest();
 const CEREMONY_TIMEOUT_MS = 5 * 60 * 1000;
 
 type OwnerActor = Extract<FactorActor, { kind: "owner" }>;
+
+/** A bad wait setting refuses the wait's start; it must not take the unlock screens down too. */
+function waitHoursOrNull(): number | null {
+  try {
+    return tenantLockWaitHours();
+  } catch {
+    return null;
+  }
+}
 
 export function lockPasskeyBinding(actor: OwnerActor, cellId: string): string {
   return `owner:${actor.sessionId}:lock:${cellId}`;
@@ -542,6 +552,10 @@ export async function lockStatus(actor: FactorActor) {
       }[],
       passwordPausedUntil: (failures.rows[0]?.paused_until as Date | null)?.toISOString() ?? null,
       passwordFloorGuesses: tenantLockPasswordFloorGuesses(),
+      // The browser signs the client-challenge ceremonies (export, delete, cancel) over this
+      // session's id, which the challenge route already hands out for the set-up ones.
+      sessionId: actor.sessionId,
+      waitHours: waitHoursOrNull(),
       wait,
       wraps: (
         wraps.rows as {

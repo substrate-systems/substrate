@@ -82,7 +82,11 @@ async function activeCell(tx: ExomemSql, tenantId: string): Promise<string | nul
   return (rows[0]?.cell_id as string | null | undefined) ?? null;
 }
 
-/** The tenant's live wait for the cell, if any, for Home's lock status. */
+/**
+ * The tenant's live wait for the cell, if any, for Home's lock status. Its state and window follow
+ * the clock as the use does (`takeMaturedTenantLockWait`), not the sweep's lagging state change,
+ * so Home never says "waiting" about a wait the export would already accept.
+ */
 export async function readLiveTenantLockWait(
   tx: ExomemSql,
   tenantId: string,
@@ -90,10 +94,12 @@ export async function readLiveTenantLockWait(
 ): Promise<TenantLockWait | null> {
   const { rows } = await tx`
     /* exomem:tenant-lock-wait-live */
-    SELECT wait_id, operation, state, requested_at, due_at, closes_at
+    SELECT wait_id, operation,
+           CASE WHEN due_at <= now() THEN 'matured' ELSE 'waiting' END AS state,
+           requested_at, due_at, closes_at
     FROM exomem_tenant_lock_waits
     WHERE tenant_id = ${tenantId}::uuid AND cell_id = ${cellId}
-      AND state IN ('waiting', 'matured')
+      AND state IN ('waiting', 'matured') AND closes_at > now()
   `;
   const row = rows[0] as WaitRow | undefined;
   return row ? waitOf(row) : null;

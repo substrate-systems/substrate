@@ -9,10 +9,15 @@ import {
   ceremonyProofMessage as sharedProofMessage,
   type CeremonyArguments,
   type CeremonyProof,
+  type IssuedCeremonyOperation,
   type LockCeremonyOperation,
 } from "@/lib/exomem/ceremony-protocol";
+import { base64url } from "./lock-format";
 
 export type { LockCeremonyOperation };
+
+/** The lock rows whose one-use challenge the browser picks itself (the table's `chosen` rows). */
+export type ChosenLockOperation = Exclude<LockCeremonyOperation, IssuedCeremonyOperation>;
 
 /** SHA-256, lowercase hex, of the RFC 8785 JSON text of the operation's canonical arguments. */
 export function ceremonyArgumentHash<O extends LockCeremonyOperation>(
@@ -65,12 +70,18 @@ export async function signCeremonyProof<O extends LockCeremonyOperation>(input: 
     exp,
   });
   const signature = await signAsync(message, input.ceremonySeed);
-  let binary = "";
-  for (const byte of signature) binary += String.fromCharCode(byte);
-  return {
-    challenge: input.challenge,
-    iat,
-    exp,
-    signature: btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, ""),
-  };
+  return { challenge: input.challenge, iat, exp, signature: base64url(signature) };
+}
+
+/** Signs a `chosen` operation over a fresh challenge of 32 random bytes, which the server records once. */
+export function signChosenCeremonyProof<O extends ChosenLockOperation>(input: {
+  operation: O;
+  arguments: CeremonyArguments[O];
+  cellId: string;
+  sessionId: string;
+  ceremonySeed: Uint8Array;
+  now?: number;
+}): Promise<CeremonyProof> {
+  const challenge = base64url(crypto.getRandomValues(new Uint8Array(32)));
+  return signCeremonyProof({ ...input, challenge });
 }

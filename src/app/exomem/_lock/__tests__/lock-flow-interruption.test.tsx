@@ -19,6 +19,9 @@ const status: LockStatus = {
   activeCodeKeys: [],
   passwordPausedUntil: null,
   passwordFloorGuesses: 10_000_000_000,
+  sessionId: "55555555-5555-4555-8555-555555555555",
+  waitHours: 168,
+  wait: null,
   wraps: [
     {
       wrapId: "00000000-0000-4000-8000-000000000001",

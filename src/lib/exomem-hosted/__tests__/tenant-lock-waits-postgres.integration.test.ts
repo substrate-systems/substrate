@@ -287,6 +287,8 @@ describe(
         const wait = await startWait("export");
         assert.deepEqual(await sweepTenantLockWaits(), { matured: 0, expired: 0 });
         await shiftWait(wait.waitId, 1);
+        // Home reads a due wait as matured before the sweep marks it: the export already takes it.
+        assert.equal((await lockStatus(ctx.actor)).wait?.state, "matured");
         assert.deepEqual(await sweepTenantLockWaits(), { matured: 1, expired: 0 });
         assert.deepEqual(await sweepTenantLockWaits(), { matured: 0, expired: 0 });
         assert.equal((await waitRow(wait.waitId)).state, "matured");
