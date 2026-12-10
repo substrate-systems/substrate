@@ -992,6 +992,12 @@ export function UnlockDialog({
               ) : null}
             </div>
             <TotpGate status={status} value={totpCode} onChange={setTotpCode} />
+            <StatusMessage message={message ?? (busy ? lockCopy.unlocking : null)} />
+            <div className={styles.dialogActions}>
+              <Button variant="ghost" size="dialog" onClick={onClose}>
+                {lockCopy.cancel}
+              </Button>
+            </div>
           </>
         ) : (
           <form
@@ -1023,7 +1029,6 @@ export function UnlockDialog({
             </div>
           </form>
         )}
-        {!method ? <StatusMessage message={message ?? (busy ? lockCopy.unlocking : null)} /> : null}
       </div>
     </Modal>
   );

@@ -332,6 +332,17 @@ it("shows a waiting request's server dates and cancels it with an unlock the ser
   assert.equal(page.fact("Request"), null, "the reread status has no request");
 });
 
+it("closes the unlock's method list on Cancel and leaves the request waiting", async () => {
+  reads = [async () => lockedStatus(waitOf("export", "waiting"))];
+  lockApi.cancelLockWait = async () => assert.fail("Cancel sends nothing");
+  const page = await lockSection();
+  await page.click("Cancel the request");
+  await page.until(() => page.text().includes("Unlock to cancel the request"), "the unlock");
+  await page.click("Cancel");
+  await page.until(() => !page.text().includes("Unlock to cancel the request"), "the dialog closed");
+  assert.equal(page.fact("State"), "Waiting");
+});
+
 it("signs the cancel on the server's clock when the device runs two minutes fast", async () => {
   // The server's verification below reads `new Date()`, which keeps the real time.
   const realNow = Date.now;
