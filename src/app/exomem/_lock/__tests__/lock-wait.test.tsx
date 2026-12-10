@@ -339,7 +339,10 @@ it("closes the unlock's method list on Cancel and leaves the request waiting", a
   await page.click("Cancel the request");
   await page.until(() => page.text().includes("Unlock to cancel the request"), "the unlock");
   await page.click("Cancel");
-  await page.until(() => !page.text().includes("Unlock to cancel the request"), "the dialog closed");
+  await page.until(
+    () => !page.text().includes("Unlock to cancel the request"),
+    "the dialog closed"
+  );
   assert.equal(page.fact("State"), "Waiting");
 });
 

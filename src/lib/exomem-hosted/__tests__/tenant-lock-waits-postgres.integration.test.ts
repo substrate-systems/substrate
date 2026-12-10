@@ -788,7 +788,11 @@ describe(
         assert.equal(((await card.json()) as { lockOn: boolean }).lockOn, false);
 
         await ctx.insertEmailCheck();
-        const key = { kind: "contact" as const, version: 1, publicKey: randomBytes(32).toString("hex") };
+        const key = {
+          kind: "contact" as const,
+          version: 1,
+          publicKey: randomBytes(32).toString("hex"),
+        };
         const added = await changeCodeKeysFromHome(
           ctx.actor,
           { op: "add", key },
@@ -829,9 +833,10 @@ describe(
           "INSERT INTO exomem_entitlements (tenant_id, source, source_state, effective_state, source_occurred_at) VALUES ($1, 'paddle', 'cancelled', 'active', $2)",
           [TENANT, cancelledAt]
         );
-        await ctx.pool.query("UPDATE exomem_cloud_cells SET desired_state = 'read_only' WHERE cell_id = $1", [
-          CELL,
-        ]);
+        await ctx.pool.query(
+          "UPDATE exomem_cloud_cells SET desired_state = 'read_only' WHERE cell_id = $1",
+          [CELL]
+        );
         const target = await reconcileCloudCellDesiredState(TENANT, {
           cancelledRetentionDays: 30,
           now: new Date(cancelledAt.getTime() + 31 * 86_400_000),
