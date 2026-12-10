@@ -538,6 +538,7 @@ export function SetupDialog({
         {step === "warning" ? (
           <>
             <p className={styles.noticeText}>{lockCopy.warningBody}</p>
+            <p className={styles.detailText}>{lockCopy.onlyPasskeyLoss}</p>
             <p className={styles.detailText}>{lockCopy.warningSession}</p>
             <StatusMessage message={message} />
             <div className={styles.dialogActions}>

@@ -422,6 +422,20 @@ async function home() {
   return { dom, text, button, until, click, type, submit, recoveryCode };
 }
 
+it("warns before setup that losing the device of an only passkey loses the vault", async () => {
+  const page = await home();
+  await page.click("Set up the lock");
+  await page.until(() => page.button("I understand the vault can be lost"), "the warning");
+  assert.ok(
+    page
+      .text()
+      .includes(
+        "If your only sign-in factor is a passkey on one device and you lose that device, you can’t start a request without an unlock secret, and the vault is lost."
+      ),
+    page.text()
+  );
+});
+
 it("enrols a password unlock end to end, unlocks with it, and refuses removal of the last unlock method", async () => {
   const page = await home();
   await page.until(() => page.button("Set up the lock"), "the setup button");

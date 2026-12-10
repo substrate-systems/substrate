@@ -35,6 +35,10 @@ export const lockCopy = {
   warningTitle: "Before you lock your vault",
   warningBody:
     "The lock leaves Evermatter no copy of the vault keys. If you lose every unlock method and the recovery code, nobody — including Evermatter — can open the vault.",
+  // Starting a request without an unlock secret needs a passkey or app check, so one passkey on
+  // one device is a single point of loss; the factors recommendation shows the same line.
+  onlyPasskeyLoss:
+    "If your only sign-in factor is a passkey on one device and you lose that device, you can’t start a request without an unlock secret, and the vault is lost. A second passkey or an authenticator app on another device avoids this.",
   warningSession:
     "Keep the recovery code offline and separate from your email. Anyone with that code and access to your email can read your memory.",
   acknowledge: "I understand the vault can be lost",
