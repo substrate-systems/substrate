@@ -876,6 +876,56 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
     );
   });
 
+  it("lets the application start a lock wait only at the database's own request time and state", async () => {
+    const insertColumns = (
+      await ownerPool!.query<{ column_name: string }>(
+        `SELECT DISTINCT column_name
+         FROM information_schema.column_privileges
+         WHERE table_schema = current_schema() AND table_name = 'exomem_tenant_lock_waits'
+           AND grantee = 'substrate_app' AND privilege_type = 'INSERT'
+         ORDER BY column_name`
+      )
+    ).rows.map((row) => row.column_name);
+    assert.deepEqual(insertColumns, [
+      "cell_id",
+      "closes_at",
+      "due_at",
+      "operation",
+      "start_notified_at",
+      "tenant_id",
+    ]);
+    const tenantId = await newTenant();
+    const cell = randomCloudCellId();
+    await ownerPool!.query(
+      "INSERT INTO exomem_cloud_cells (cell_id, tenant_id, desired_state) VALUES ($1, $2, 'running')",
+      [cell, tenantId]
+    );
+    // A backdated request or a stored matured state would pass the floor without waiting.
+    await assert.rejects(
+      appPool!.query(
+        `INSERT INTO exomem_tenant_lock_waits (cell_id, tenant_id, operation, requested_at, due_at, closes_at)
+         VALUES ($1, $2, 'export', now() - interval '72 hours', now(), now() + interval '72 hours')`,
+        [cell, tenantId]
+      ),
+      { code: "42501" }
+    );
+    await assert.rejects(
+      appPool!.query(
+        `INSERT INTO exomem_tenant_lock_waits (cell_id, tenant_id, operation, state, due_at, closes_at)
+         VALUES ($1, $2, 'export', 'matured', now() + interval '72 hours', now() + interval '144 hours')`,
+        [cell, tenantId]
+      ),
+      { code: "42501" }
+    );
+    const started = await appPool!.query(
+      `INSERT INTO exomem_tenant_lock_waits (cell_id, tenant_id, operation, due_at, closes_at, start_notified_at)
+       VALUES ($1, $2, 'export', now() + interval '72 hours', now() + interval '144 hours', now())
+       RETURNING state`,
+      [cell, tenantId]
+    );
+    assert.equal(started.rows[0]!.state, "waiting");
+  });
+
   it("lets only the executor take a cell through the enrolment updates that the 0103 guard allows", async () => {
     const cell = randomCloudCellId();
     await ownerPool!.query(

@@ -459,7 +459,11 @@ BEGIN
       END IF;
     END LOOP;
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'substrate_app') THEN
-      GRANT SELECT, INSERT ON exomem_tenant_lock_waits TO substrate_app;
+      GRANT SELECT ON exomem_tenant_lock_waits TO substrate_app;
+      -- requested_at and state come from the defaults: a backdated or pre-matured row would
+      -- pass the 72-hour floor without the wait.
+      GRANT INSERT (cell_id, tenant_id, operation, due_at, closes_at, start_notified_at)
+        ON exomem_tenant_lock_waits TO substrate_app;
       GRANT UPDATE (state, cancel_reason, ended_at, due_notified_at)
         ON exomem_tenant_lock_waits TO substrate_app;
     END IF;
