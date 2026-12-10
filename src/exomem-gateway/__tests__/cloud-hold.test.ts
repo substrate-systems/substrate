@@ -37,6 +37,7 @@ function access(tenantId: string, cellId: string): ActiveCloudOAuthAccessToken {
     resource: CONFIG.mcpUrl,
     scopes: ["exomem.read", "exomem.write"],
     cellId,
+    cellNamespace: null,
     cellDesiredState: "running",
     client: {
       clientName: null,

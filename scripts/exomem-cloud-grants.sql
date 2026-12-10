@@ -302,6 +302,15 @@ BEGIN
     ) THEN
       GRANT UPDATE (import_limits) ON exomem_cloud_cells TO exomem_cellctl;
     END IF;
+    -- Migration 0123: the namespace cellctl chose for the cell, an observed column. Only cellctl
+    -- writes it, so substrate_app and the gateway can never name the namespace a URL points at.
+    IF EXISTS (
+      SELECT 1 FROM information_schema.columns
+      WHERE table_schema = target_schema AND table_name = 'exomem_cloud_cells'
+        AND column_name = 'namespace'
+    ) THEN
+      GRANT UPDATE (namespace) ON exomem_cloud_cells TO exomem_cellctl;
+    END IF;
     -- Migration 0081: cellctl mints each media key bundle and wraps it under the cell root.
     -- The grant lives here, not in the migration, because the REVOKE above runs after every migration.
     IF EXISTS (
@@ -376,6 +385,14 @@ BEGIN
       GRANT SELECT (import_storage_binding_id, import_serving_pod_uid, import_serving_pod_ip,
         import_serving_registration_id, import_serving_reply_key, import_serving_reply_until)
         ON exomem_cloud_cells TO exomem_gateway;
+    END IF;
+    -- Migration 0123: the gateway builds the cell's address from the stored namespace.
+    IF EXISTS (
+      SELECT 1 FROM information_schema.columns
+      WHERE table_schema = target_schema AND table_name = 'exomem_cloud_cells'
+        AND column_name = 'namespace'
+    ) THEN
+      GRANT SELECT (namespace) ON exomem_cloud_cells TO exomem_gateway;
     END IF;
   END IF;
 
