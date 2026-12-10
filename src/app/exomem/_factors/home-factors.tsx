@@ -176,7 +176,7 @@ export function useHomeFactors({
           </div>
         }
       >
-        {resetCardCopy.waiting(dayMonth(card.reset.dueAt))}
+        {factors?.lockOn ? resetCardCopy.waitingLocked : resetCardCopy.waiting(dayMonth(card.reset.dueAt))}
         {resetRefused ? ` ${resetCardCopy.refused}` : null}
       </Notice>
     ) : card?.reset?.state === "cancelled" ? (

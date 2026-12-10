@@ -14,7 +14,24 @@ import type {
   CeremonyProof,
   CodeKeyInput,
 } from "@/lib/exomem-hosted/ceremony-proof";
-import { getPrivateJson, postPrivateJson } from "@/lib/exomem-hosted/hosted-browser";
+import type {
+  TenantLockWait,
+  TenantLockWaitOperation,
+} from "@/lib/exomem-hosted/tenant-lock-waits";
+import {
+  getPrivateJson,
+  HostedBrowserError,
+  postPrivateJson,
+} from "@/lib/exomem-hosted/hosted-browser";
+
+export type { TenantLockWait, TenantLockWaitOperation };
+
+/** The requests Home starts and uses: export and deletion. The re-key has no Home screen yet. */
+export const HOME_WAIT_OPERATIONS = [
+  "export",
+  "delete",
+] as const satisfies readonly TenantLockWaitOperation[];
+export type HomeWaitOperation = (typeof HOME_WAIT_OPERATIONS)[number];
 
 const ROOT = "/api/exomem/cloud/lock";
 
@@ -41,6 +58,12 @@ export type LockStatus = {
   activeCodeKeys: CodeKeyInput[];
   passwordPausedUntil: string | null;
   passwordFloorGuesses: number;
+  /** The owner session's id, which the client-challenge ceremony proofs sign over. */
+  sessionId: string;
+  /** Hours a request without a secret waits; null when the setting is invalid. */
+  waitHours: number | null;
+  /** The live request without a secret; its state follows the clock (matured at `dueAt`). */
+  wait: TenantLockWait | null;
   wraps: LockWrapView[];
 };
 
@@ -59,6 +82,26 @@ export type ServedLockWrap = {
 
 export async function readLockStatus(): Promise<LockStatus> {
   return (await getPrivateJson(ROOT)) as LockStatus;
+}
+
+/** The lock in front of an export or a deletion: none, on, or not known right now. */
+export type LockedCell =
+  | { kind: "open" }
+  | { kind: "locked"; status: LockStatus }
+  | { kind: "unknown"; signedOut: boolean };
+
+export async function readLockedCell(): Promise<LockedCell> {
+  try {
+    const status = await readLockStatus();
+    return status.enabled ? { kind: "locked", status } : { kind: "open" };
+  } catch (error) {
+    // The routes answer 404 with the switch off and for a caller the lock does not cover.
+    if (error instanceof HostedBrowserError && error.status === 404) return { kind: "open" };
+    const signedOut =
+      error instanceof HostedBrowserError &&
+      (error.status === 401 || error.code === "EXOMEM_SESSION_INVALID");
+    return { kind: "unknown", signedOut };
+  }
 }
 
 export async function issueLockChallenge<O extends CeremonyOperation>(input: {
@@ -179,6 +222,21 @@ export async function unlockWithPasswordCheck(input: {
   totpCode?: string | null;
 }): Promise<ServedLockWrap> {
   return (await postPrivateJson(`${ROOT}/unlock/password`, input)) as ServedLockWrap;
+}
+
+/** Starts a request without a secret; the server asks for its factors by error code. */
+export async function startLockWait(input: {
+  operation: TenantLockWaitOperation;
+}): Promise<TenantLockWait> {
+  const body = await postPrivateJson(`${ROOT}/wait`, input);
+  return body.wait as TenantLockWait;
+}
+
+export async function cancelLockWait(input: {
+  proof: CeremonyProof;
+}): Promise<{ cancelled: boolean }> {
+  const body = await postPrivateJson(`${ROOT}/wait/cancel`, input);
+  return { cancelled: body.cancelled === true };
 }
 
 export async function unlockCodeWrap(input: {

@@ -396,8 +396,10 @@ BEGIN
   END IF;
 
   -- Tenant-lock records are control-plane only. The gateway reads the cell marker columns above
-  -- but never reads or writes the lock tables; Substrate registers keys, consumes challenges and
-  -- advances statement generations, and nobody deletes through the application role.
+  -- and, for the account notice, a few columns of the wait and Home notice tables (granted with
+  -- the bearer lookup's columns below); it writes no lock table. Substrate registers keys,
+  -- consumes challenges and advances statement generations, and nobody deletes through the
+  -- application role.
   FOREACH cloud_table IN ARRAY ARRAY['exomem_tenant_lock_keys', 'exomem_tenant_lock_challenges'] LOOP
     IF to_regclass(cloud_table) IS NOT NULL THEN
       EXECUTE format('REVOKE ALL ON %I FROM PUBLIC', cloud_table);
@@ -445,6 +447,27 @@ BEGIN
       END IF;
     END IF;
   END LOOP;
+
+  -- Notified waits (migration 0121) are control-plane only. The application starts, cancels,
+  -- matures, uses and expires a wait through its state columns; it never rewrites a wait's
+  -- operation or times, and nobody deletes through the application role.
+  IF to_regclass('exomem_tenant_lock_waits') IS NOT NULL THEN
+    REVOKE ALL ON exomem_tenant_lock_waits FROM PUBLIC;
+    FOREACH cloud_role IN ARRAY ARRAY['substrate_app', 'exomem_cellctl', 'exomem_gateway'] LOOP
+      IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = cloud_role) THEN
+        EXECUTE format('REVOKE ALL ON exomem_tenant_lock_waits FROM %I', cloud_role);
+      END IF;
+    END LOOP;
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'substrate_app') THEN
+      GRANT SELECT ON exomem_tenant_lock_waits TO substrate_app;
+      -- requested_at and state come from the defaults: a backdated or pre-matured row would
+      -- pass the 72-hour floor without the wait.
+      GRANT INSERT (cell_id, tenant_id, operation, due_at, closes_at, start_notified_at)
+        ON exomem_tenant_lock_waits TO substrate_app;
+      GRANT UPDATE (state, cancel_reason, ended_at, due_notified_at)
+        ON exomem_tenant_lock_waits TO substrate_app;
+    END IF;
+  END IF;
 
   -- C5 exists only after migration 0060. Revoke inherited table grants before
   -- applying request/observation column grants, including on upgrade reruns.
@@ -821,6 +844,16 @@ BEGIN
     IF to_regclass('exomem_sign_in_resets') IS NOT NULL THEN
       GRANT SELECT (tenant_id, state, requested_at, due_at, closes_at)
         ON exomem_sign_in_resets TO exomem_gateway;
+    END IF;
+    -- Migration 0121: the same lookup probes the tenant's live lock wait and its newest
+    -- tenant-lock notice for the tenant lock's account notice. Only these columns; a notice's
+    -- dedupe key, retry time and Home dismissal stay unreadable.
+    -- The notices' operation column also comes from 0121, so both grants wait for its table.
+    IF to_regclass('exomem_tenant_lock_waits') IS NOT NULL THEN
+      GRANT SELECT (tenant_id, operation, state, requested_at, due_at, closes_at)
+        ON exomem_tenant_lock_waits TO exomem_gateway;
+      GRANT SELECT (tenant_id, change, operation, occurred_at)
+        ON exomem_tenant_lock_home_notices TO exomem_gateway;
     END IF;
   END IF;
 END

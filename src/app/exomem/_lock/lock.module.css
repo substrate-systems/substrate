@@ -164,3 +164,31 @@
   flex-direction: column;
   gap: 8px;
 }
+
+/* A request's labelled dates and terms, in the deletion page's fact rhythm. The label column is
+   wider than there because these labels are phrases, not single words. */
+.facts {
+  flex: 1 1 100%;
+  margin: 0;
+}
+
+.fact {
+  display: grid;
+  grid-template-columns: 128px minmax(0, 1fr);
+  gap: 12px;
+  padding: 6px 0;
+}
+
+.fact dt {
+  font-family: var(--font-mono-exo);
+  font-size: 11.5px;
+  line-height: 20px;
+  color: var(--fg-muted);
+}
+
+.fact dd {
+  margin: 0;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--fg-primary);
+}

@@ -20,8 +20,9 @@ export type CloudOwnerPrincipal =
       cellId: string;
       cellDesiredState: string;
     }
-  // A session names no cell: a caller that needs one looks it up from the tenant.
-  | { via: "session"; userId: string; tenantId: string };
+  // A session names no cell: a caller that needs one looks it up from the tenant. The session id
+  // binds a tenant-lock ceremony proof to this session.
+  | { via: "session"; userId: string; tenantId: string; sessionId: string; reviewer: boolean };
 
 /**
  * A request that carries an `Authorization` header is a bearer request and
@@ -56,5 +57,11 @@ export async function resolveCloudOwnerPrincipal(
   const session = await resolveExomemSession(request);
   if (request.method !== "GET" && request.method !== "HEAD")
     validateMutationRequest(request, session);
-  return { via: "session", userId: session.userId, tenantId: session.tenantId };
+  return {
+    via: "session",
+    userId: session.userId,
+    tenantId: session.tenantId,
+    sessionId: session.id,
+    reviewer: Boolean(session.reviewerCredentialId),
+  };
 }

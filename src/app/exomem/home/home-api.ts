@@ -15,8 +15,12 @@ import type {
   CloudHomeWhatsNewView,
 } from "@/lib/exomem-hosted/cloud-home-mcp";
 import type { CloudExportSummary } from "@/lib/exomem-hosted/cloud-exports";
+import type { CeremonyProof } from "@/lib/exomem/ceremony-protocol";
 import { isExomemMoney } from "@/lib/exomem/money";
-import { isTenantLockNoticeChange } from "@/lib/exomem/tenant-lock-notice-copy";
+import {
+  isTenantLockNoticeChange,
+  isTenantLockWaitOperation,
+} from "@/lib/exomem/tenant-lock-notice-copy";
 import type { TenantLockHomeNotice } from "@/lib/exomem-hosted/tenant-lock-notices";
 import type {
   CloudMediaFigure,
@@ -230,6 +234,8 @@ function parseLockNotices(value: unknown): LockNotice[] {
     notices.push({
       noticeId: notice.noticeId,
       change: notice.change,
+      // An unknown operation reads as none, so the row still shows with the general sentence.
+      operation: isTenantLockWaitOperation(notice.operation) ? notice.operation : null,
       occurredAt: notice.occurredAt,
       retryAt: notice.retryAt,
     });
@@ -610,7 +616,9 @@ export type ExportProtection = { recipient: string; supersedes_export_id?: strin
 export async function startExport(
   exportId: string,
   protection?: ExportProtection,
-  ownerCsrf?: string
+  ownerCsrf?: string,
+  // A locked cell's unlock proof and app code; absent to use a request that has waited.
+  lock?: { proof: CeremonyProof; totpCode?: string }
 ): Promise<ExportStart> {
   const { status, body } = await send(
     "POST",
@@ -618,6 +626,7 @@ export async function startExport(
     {
       export_id: exportId,
       ...(protection ? { format: CLOUD_ENCRYPTED_EXPORT_FORMAT, ...protection } : {}),
+      ...lock,
     },
     ownerCsrf
   );

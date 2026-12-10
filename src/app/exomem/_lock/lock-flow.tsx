@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Button } from "@/components/exomem/Button";
 import { Modal } from "@/components/exomem/Modal";
 import { TextField } from "@/components/exomem/TextField";
@@ -15,8 +15,10 @@ import type { PasskeyView } from "@/lib/exomem-hosted/passkeys";
 import { Section } from "../home/home-chrome";
 import { TenantLockNoticeRows } from "../home/home-lock-notices";
 import type { LockNotice } from "../home/home-api";
+import { dayMonthTime } from "../home/home-format";
 import { passEmailCheck, readFactors, refusalCode, sendEmailCheck } from "../_factors/factor-api";
-import { signCeremonyProof, type LockCeremonyOperation } from "./ceremony";
+import { ProofDialog } from "../_factors/factor-flow";
+import { signCeremonyProof, signChosenCeremonyProof, type LockCeremonyOperation } from "./ceremony";
 import {
   codeFileName,
   codeFileText,
@@ -35,6 +37,8 @@ import {
   newRoot,
 } from "./lock-format";
 import {
+  cancelLockWait,
+  HOME_WAIT_OPERATIONS,
   enableTenantLock,
   enrolLockWrap,
   issueLockChallenge,
@@ -43,20 +47,24 @@ import {
   readLockStatus,
   registerLockCeremonyKey,
   removeLockWrap,
+  startLockWait,
   unlockCodeWrap,
   unlockWithPasswordCheck,
+  type HomeWaitOperation,
   type LockStatus,
   type PasskeyEnrolmentCandidate,
+  type TenantLockWait,
 } from "./lock-api";
 import { enrolPasskeyWrap, unlockPasskeyWrap } from "./passkey-prf";
 import { enrolPassword, passwordStrength, preparePasswordUnlock } from "./password";
 import styles from "./lock.module.css";
 
+// `stale`: a later read failed, so the status shown is the last one known, marked as such.
 type Read =
   | { state: "loading" }
   | { state: "off" }
   | { state: "failed" }
-  | { state: "ready"; status: LockStatus };
+  | { state: "ready"; status: LockStatus; stale: boolean };
 
 type SetupStep =
   | "restart"
@@ -89,11 +97,11 @@ function hex(bytes: Uint8Array): string {
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-function errorCode(error: unknown): string | null {
+export function errorCode(error: unknown): string | null {
   return error instanceof HostedBrowserError ? error.code : refusalCode(error);
 }
 
-function errorText(error: unknown, fallback = lockCopy.failed): string {
+export function errorText(error: unknown, fallback = lockCopy.failed): string {
   const mapped = refusalCopy(errorCode(error));
   if (mapped) return mapped;
   if (errorCode(error) === "TENANT_LOCK_PASSWORD_PAUSED") return lockCopy.unlockPaused(null);
@@ -184,7 +192,7 @@ function copyText(text: string, setCopied: (value: boolean) => void) {
   });
 }
 
-function StatusMessage({ message }: { message: string | null }) {
+export function StatusMessage({ message }: { message: string | null }) {
   if (!message) return null;
   return (
     <p className={`${styles.status} ${styles.statusAlert}`} role="alert">
@@ -193,7 +201,7 @@ function StatusMessage({ message }: { message: string | null }) {
   );
 }
 
-function TotpGate({
+export function TotpGate({
   status,
   value,
   onChange,
@@ -777,14 +785,51 @@ export function SetupDialog({
   );
 }
 
-function UnlockDialog({
+/**
+ * Cancels the tenant's live request with an unlocked root, over a challenge the browser picks.
+ * The server answers whether a request was still live: one used or expired since the last read
+ * was not cancelled, whatever the screen showed.
+ */
+async function cancelWaitWithRoot(
+  status: LockStatus,
+  root: Uint8Array,
+  version: number
+): Promise<WaitCancel> {
+  const proof = await signChosenCeremonyProof({
+    operation: "cancelLockWait",
+    arguments: {},
+    cellId: status.cellId,
+    sessionId: status.sessionId,
+    ceremonySeed: ceremonySeed(root, status.cellId, version),
+  });
+  const { cancelled } = await cancelLockWait({ proof });
+  return cancelled ? "cancelled" : "nothingLive";
+}
+
+/**
+ * What an unlock did to the live request: none was shown, it was cancelled, the server found none
+ * still live (it ran or ended first), or the cancel failed.
+ */
+export type WaitCancel = "none" | "cancelled" | "nothingLive" | "failed";
+
+/**
+ * The unlock choices. `onLost` adds the path for an owner without any secret; `children` adds a
+ * caller's own choice, such as using a request that has finished waiting.
+ */
+export function UnlockDialog({
   status,
   onUnlocked,
   onClose,
+  title = lockCopy.unlockTitle,
+  onLost,
+  children,
 }: {
   status: LockStatus;
-  onUnlocked: (root: Uint8Array, version: number) => void;
+  onUnlocked: (root: Uint8Array, version: number, waitCancel: WaitCancel) => void;
   onClose: () => void;
+  title?: string;
+  onLost?: () => void;
+  children?: ReactNode;
 }) {
   const [method, setMethod] = useState<"password" | "recovery_code" | "contact_code" | null>(null);
   const [secret, setSecret] = useState("");
@@ -814,6 +859,19 @@ function UnlockDialog({
     }
   }
 
+  // The notices promise that any unlock in Home cancels a live request, and the unlock routes
+  // only serve a wrap, so the browser sends the cancel ceremony itself once it holds the root.
+  async function unlocked(root: Uint8Array, version: number) {
+    if (!status.wait) return onUnlocked(root, version, "none");
+    let outcome: WaitCancel;
+    try {
+      outcome = await cancelWaitWithRoot(status, root, version);
+    } catch {
+      outcome = "failed";
+    }
+    onUnlocked(root, version, outcome);
+  }
+
   async function unlockPassword(event?: FormEvent) {
     event?.preventDefault();
     await run(async () => {
@@ -840,7 +898,7 @@ function UnlockDialog({
         setMessage(lockCopy.unlockWrong);
         return;
       }
-      onUnlocked(root, served.rootKeyVersion);
+      await unlocked(root, served.rootKeyVersion);
     });
   }
 
@@ -866,7 +924,7 @@ function UnlockDialog({
         setMessage(lockCopy.unlockWrong);
         return;
       }
-      onUnlocked(root, served.rootKeyVersion);
+      await unlocked(root, served.rootKeyVersion);
     });
   }
 
@@ -880,12 +938,12 @@ function UnlockDialog({
         setMessage(lockCopy.unlockWrong);
         return;
       }
-      onUnlocked(result.value.root, result.value.rootKeyVersion);
+      await unlocked(result.value.root, result.value.rootKeyVersion);
     });
   }
 
   return (
-    <Modal open title={lockCopy.unlockTitle} onClose={onClose} width={420} placement="top">
+    <Modal open title={title} onClose={onClose} width={420} placement="top">
       <div className={styles.dialogBody}>
         {!method ? (
           <>
@@ -923,6 +981,12 @@ function UnlockDialog({
                   onClick={() => setMethod("contact_code")}
                 >
                   <span className={styles.choiceName}>{lockCopy.useContactCode}</span>
+                </button>
+              ) : null}
+              {children}
+              {onLost ? (
+                <button type="button" className={styles.choice} onClick={onLost}>
+                  <span className={styles.choiceName}>{lockCopy.lostAll}</span>
                 </button>
               ) : null}
             </div>
@@ -1488,28 +1552,184 @@ function ManageDialog({
 }
 
 /** Home's tenant-lock section and the setup, unlock and manage dialogs. */
+function Fact({ label, value }: { label: string; value: string }) {
+  return (
+    <div className={styles.fact}>
+      <dt>{label}</dt>
+      <dd>{value}</dd>
+    </div>
+  );
+}
+
+/** A live request's facts, each read from the server's wait at render time. */
+export function WaitFacts({ wait }: { wait: TenantLockWait }) {
+  const useFrom = lockCopy.waitUseFrom[wait.operation];
+  return (
+    <dl className={styles.facts}>
+      <Fact label={lockCopy.factRequest} value={lockCopy.waitOperation[wait.operation]} />
+      <Fact label={lockCopy.factState} value={lockCopy.waitState[wait.state]} />
+      <Fact label={lockCopy.factAsked} value={dayMonthTime(wait.requestedAt)} />
+      <Fact label={lockCopy.factRunsFrom} value={dayMonthTime(wait.dueAt)} />
+      <Fact label={lockCopy.factCloses} value={dayMonthTime(wait.closesAt)} />
+      {wait.state === "matured" && useFrom ? (
+        <Fact label={lockCopy.factUseFrom} value={useFrom} />
+      ) : null}
+    </dl>
+  );
+}
+
+/**
+ * The path for an owner without any unlock secret: it states what the request costs, then starts
+ * it, passing the emailed code and the passkey or app check the server asks for on the way.
+ */
+export function LostDialog({
+  status,
+  operation: fixed,
+  email,
+  onStarted,
+  onClose,
+  onSignedOut,
+}: {
+  status: LockStatus;
+  operation?: HomeWaitOperation;
+  email: string | null;
+  onStarted: (wait: TenantLockWait) => void;
+  onClose: () => void;
+  onSignedOut: () => void;
+}) {
+  const [operation, setOperation] = useState<HomeWaitOperation | null>(fixed ?? null);
+  const [proof, setProof] = useState<"factor_check" | "mailbox" | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+  const [started, setStarted] = useState<TenantLockWait | null>(null);
+  const [openedAt] = useState(() => Date.now());
+  const runsFrom =
+    status.waitHours === null
+      ? lockCopy.waitLengthUnknown
+      : dayMonthTime(new Date(openedAt + status.waitHours * 3_600_000).toISOString());
+
+  async function start() {
+    if (!operation || busy) return;
+    setBusy(true);
+    setMessage(null);
+    try {
+      const wait = await startLockWait({ operation });
+      setStarted(wait);
+      onStarted(wait);
+    } catch (error) {
+      const code = errorCode(error);
+      if (code === "FACTOR_CHECK_REQUIRED") setProof("factor_check");
+      else if (code === "EMAIL_CHECK_REQUIRED") setProof("mailbox");
+      else if (code === "EXOMEM_SESSION_INVALID") onSignedOut();
+      else setMessage(errorText(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (proof) {
+    return (
+      <ProofDialog
+        need={proof}
+        email={email}
+        onProved={() => {
+          setProof(null);
+          void start();
+        }}
+        onClose={() => setProof(null)}
+        onSignedOut={onSignedOut}
+      />
+    );
+  }
+
+  return (
+    <Modal open title={lockCopy.waitTitle} onClose={onClose} width={420} placement="top">
+      <div className={styles.dialogBody}>
+        {started ? (
+          <>
+            <p className={styles.status} role="status">
+              {lockCopy.waitStarted}
+            </p>
+            <WaitFacts wait={started} />
+            <div className={styles.dialogActions}>
+              <Button variant="primary" size="dialog" onClick={onClose}>
+                {lockCopy.done}
+              </Button>
+            </div>
+          </>
+        ) : !operation ? (
+          <div className={styles.methodList}>
+            {HOME_WAIT_OPERATIONS.map((choice) => (
+              <button
+                key={choice}
+                type="button"
+                className={styles.choice}
+                onClick={() => setOperation(choice)}
+              >
+                <span className={styles.choiceName}>{lockCopy.waitOperation[choice]}</span>
+              </button>
+            ))}
+          </div>
+        ) : (
+          <>
+            <dl className={styles.facts}>
+              <Fact label={lockCopy.factRequest} value={lockCopy.waitOperation[operation]} />
+              <Fact label={lockCopy.factRunsFrom} value={runsFrom} />
+              <Fact label={lockCopy.factCancelledBy} value={lockCopy.cancelledByValue} />
+              <Fact label={lockCopy.factCellLocks} value={lockCopy.cellLocksValue} />
+              <Fact label={lockCopy.factNeeds} value={lockCopy.needsValue} />
+              <Fact label={lockCopy.factNoFactor} value={lockCopy.noFactorValue} />
+            </dl>
+            <StatusMessage message={message} />
+            <div className={styles.dialogActions}>
+              <Button variant="primary" size="dialog" working={busy} onClick={() => void start()}>
+                {busy ? lockCopy.startingWait : lockCopy.startWait}
+              </Button>
+              <Button
+                variant="ghost"
+                size="dialog"
+                onClick={fixed ? onClose : () => setOperation(null)}
+              >
+                {fixed ? lockCopy.cancel : lockCopy.back}
+              </Button>
+            </div>
+          </>
+        )}
+      </div>
+    </Modal>
+  );
+}
+
 export function TenantLockHome({
   enabled,
   email,
   onSignedOut,
   notices = [],
   onNoticeDismissed = () => {},
+  onNoticesStale = () => {},
+  revision = 0,
 }: {
   enabled: boolean;
   email: string | null;
   onSignedOut: () => void;
   notices?: LockNotice[];
   onNoticeDismissed?: (noticeId: string) => void;
+  /** A cancel answered: its own notice, or the notice of what ran instead, is now to be read. */
+  onNoticesStale?: () => void;
+  /** A change asks for a fresh read: Home bumps it when an export's unlock gate closes. */
+  revision?: number;
 }) {
   const [read, setRead] = useState<Read>({ state: "loading" });
-  const [dialog, setDialog] = useState<"setup" | "unlock" | "manage" | null>(null);
+  const [dialog, setDialog] = useState<"setup" | "unlock" | "manage" | "lost" | null>(null);
   const [manageAfterUnlock, setManageAfterUnlock] = useState(false);
   const [unlocked, setUnlocked] = useState<{ root: Uint8Array; version: number } | null>(null);
+  const [cancelling, setCancelling] = useState(false);
+  const [waitNote, setWaitNote] = useState<WaitCancel>("none");
 
   const refresh = useCallback(async (): Promise<LockStatus | null> => {
     try {
       const status = await readLockStatus();
-      setRead({ state: "ready", status });
+      setRead({ state: "ready", status, stale: false });
       return status;
     } catch (error) {
       if (
@@ -1520,7 +1740,9 @@ export function TenantLockHome({
         return null;
       }
       if (errorCode(error) === "EXOMEM_SESSION_INVALID") onSignedOut();
-      setRead((current) => (current.state === "ready" ? current : { state: "failed" }));
+      setRead((current) =>
+        current.state === "ready" ? { ...current, stale: true } : { state: "failed" }
+      );
       return null;
     }
   }, [onSignedOut]);
@@ -1534,7 +1756,7 @@ export function TenantLockHome({
     return () => {
       live = false;
     };
-  }, [enabled, refresh]);
+  }, [enabled, refresh, revision]);
 
   if (!enabled || read.state === "off") return null;
   const status = read.state === "ready" ? read.status : null;
@@ -1547,9 +1769,46 @@ export function TenantLockHome({
     }
   };
 
+  // Locked, the unlock itself cancels the request (see UnlockDialog); unlocked, it signs here.
+  const cancelRequest = async () => {
+    if (!status) return;
+    if (!unlocked) {
+      setDialog("unlock");
+      return;
+    }
+    setCancelling(true);
+    let outcome: WaitCancel;
+    try {
+      outcome = await cancelWaitWithRoot(status, unlocked.root, unlocked.version);
+    } catch (error) {
+      if (errorCode(error) === "EXOMEM_SESSION_INVALID") onSignedOut();
+      outcome = "failed";
+    }
+    setCancelling(false);
+    waitCancelAnswered(outcome);
+    await refresh();
+  };
+
+  const waitCancelAnswered = (outcome: WaitCancel) => {
+    setWaitNote(outcome);
+    if (outcome === "cancelled" || outcome === "nothingLive") onNoticesStale();
+  };
+
   const section = (
     <Section title={lockCopy.sectionTitle}>
       <TenantLockNoticeRows notices={notices} onDismissed={onNoticeDismissed} />
+      {read.state === "ready" && read.stale ? (
+        <div className={styles.row}>
+          <div className={styles.text}>
+            <span className={styles.meta} role="status">
+              {lockCopy.notCurrent}
+            </span>
+          </div>
+          <Button size="detail" onClick={() => void refresh()}>
+            {lockCopy.retry}
+          </Button>
+        </div>
+      ) : null}
       {read.state === "loading" ? null : read.state === "failed" || !status ? (
         <div className={styles.row}>
           <div className={styles.text}>
@@ -1579,6 +1838,29 @@ export function TenantLockHome({
               </Button>
             </div>
           </div>
+          {status.wait ? (
+            <div className={styles.row}>
+              <div className={styles.text}>
+                <span className={styles.title}>{lockCopy.waitTitle}</span>
+                <WaitFacts wait={status.wait} />
+              </div>
+              <Button size="detail" working={cancelling} onClick={() => void cancelRequest()}>
+                {cancelling ? lockCopy.cancellingWait : lockCopy.cancelWait}
+              </Button>
+            </div>
+          ) : null}
+          {waitNote === "none" ? null : (
+            <p
+              className={`${styles.status} ${waitNote === "cancelled" ? "" : styles.statusAlert}`}
+              role={waitNote === "cancelled" ? "status" : "alert"}
+            >
+              {waitNote === "cancelled"
+                ? lockCopy.waitCancelled
+                : waitNote === "nothingLive"
+                  ? lockCopy.nothingWaiting
+                  : lockCopy.cancelFailed}
+            </p>
+          )}
         </>
       ) : (
         <div className={styles.row}>
@@ -1610,15 +1892,31 @@ export function TenantLockHome({
       {dialog === "unlock" && status ? (
         <UnlockDialog
           status={status}
-          onUnlocked={(root, version) => {
+          title={status.wait ? lockCopy.cancelTitle : lockCopy.unlockTitle}
+          onUnlocked={(root, version, waitCancel) => {
             setUnlocked({ root, version });
             setDialog(manageAfterUnlock ? "manage" : null);
             setManageAfterUnlock(false);
+            waitCancelAnswered(waitCancel);
+            if (waitCancel !== "none") void refresh();
           }}
+          onLost={status.wait ? undefined : () => setDialog("lost")}
           onClose={() => {
             setDialog(null);
             setManageAfterUnlock(false);
           }}
+        />
+      ) : null}
+      {dialog === "lost" && status ? (
+        <LostDialog
+          status={status}
+          email={email}
+          onStarted={() => {
+            setWaitNote("none");
+            void refresh();
+          }}
+          onClose={() => setDialog(null)}
+          onSignedOut={onSignedOut}
         />
       ) : null}
       {dialog === "manage" && status && unlocked ? (

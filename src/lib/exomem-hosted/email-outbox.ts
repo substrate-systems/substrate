@@ -66,6 +66,10 @@ import {
   type TenantLockNoticeChange,
 } from "@/lib/email-templates/exomem-tenant-lock";
 import {
+  isTenantLockWaitOperation,
+  type TenantLockWaitOperation,
+} from "@/lib/exomem/tenant-lock-notice-copy";
+import {
   renderExomemSignInResetCancelledEmail,
   renderExomemSignInResetDueEmail,
   renderExomemSignInResetExpiredEmail,
@@ -774,25 +778,40 @@ type TenantLockNoticePayload = {
   change: TenantLockNoticeChange;
   occurredAt: string;
   retryAt: string | null;
+  operation: TenantLockWaitOperation | null;
 };
 
 function readTenantLockNoticePayload(
   value: Record<string, unknown>
 ): TenantLockNoticePayload | null {
-  const keys = ["change", "occurredAt", "retryAt", "tenantId", "version"];
-  if (value.version !== 1 || Object.keys(value).sort().join(",") !== keys.join(",")) return null;
+  // A notice queued before `operation` existed lacks the key and reads as null.
+  const keys = ["change", "occurredAt", "operation", "retryAt", "tenantId", "version"];
+  const present = Object.keys(value).sort().join(",");
+  const withoutOperation = keys.filter((key) => key !== "operation").join(",");
+  if (value.version !== 1 || (present !== keys.join(",") && present !== withoutOperation)) {
+    return null;
+  }
   const { tenantId, change, occurredAt, retryAt } = value;
+  const operation = value.operation ?? null;
   if (
     typeof tenantId !== "string" ||
     !UUID.test(tenantId) ||
     !isTenantLockNoticeChange(change) ||
     typeof occurredAt !== "string" ||
     Number.isNaN(Date.parse(occurredAt)) ||
-    (retryAt !== null && (typeof retryAt !== "string" || Number.isNaN(Date.parse(retryAt))))
+    (retryAt !== null && (typeof retryAt !== "string" || Number.isNaN(Date.parse(retryAt)))) ||
+    (operation !== null && !isTenantLockWaitOperation(operation))
   ) {
     return null;
   }
-  return { version: 1, tenantId, change, occurredAt, retryAt: retryAt as string | null };
+  return {
+    version: 1,
+    tenantId,
+    change,
+    occurredAt,
+    retryAt: retryAt as string | null,
+    operation: operation as TenantLockWaitOperation | null,
+  };
 }
 
 function readSignInFactorNoticePayload(
@@ -1607,6 +1626,7 @@ const EXOMEM_EMAILS = {
       const notice = payload as TenantLockNoticePayload;
       return renderExomemTenantLockNoticeEmail({
         change: notice.change,
+        operation: notice.operation,
         occurredAt: new Date(notice.occurredAt),
         retryAt: notice.retryAt ? new Date(notice.retryAt) : null,
         homeUrl: exomemHomeUrl(publicBaseUrl),

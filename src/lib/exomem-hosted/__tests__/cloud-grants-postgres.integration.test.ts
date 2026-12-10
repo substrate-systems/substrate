@@ -348,7 +348,8 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
         name !== "exomem_tenant_lock_challenges" &&
         name !== "exomem_tenant_lock_wraps" &&
         name !== "exomem_tenant_lock_password_failures" &&
-        name !== "exomem_tenant_lock_home_notices"
+        name !== "exomem_tenant_lock_home_notices" &&
+        name !== "exomem_tenant_lock_waits"
     );
     assert.ok(
       nonCloudTables.length > 10,
@@ -801,6 +802,18 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
         delete: false,
       });
     }
+    // The gateway's token lookup reads exactly these columns for the lock's reply notice: a
+    // missing one fails every lookup while the lock is on.
+    await gatewayPool!.query(
+      "SELECT tenant_id, operation, state, requested_at, due_at, closes_at FROM exomem_tenant_lock_waits LIMIT 0"
+    );
+    await gatewayPool!.query(
+      "SELECT tenant_id, change, operation, occurred_at FROM exomem_tenant_lock_home_notices LIMIT 0"
+    );
+    await assert.rejects(
+      gatewayPool!.query("SELECT dedupe_key FROM exomem_tenant_lock_home_notices LIMIT 0"),
+      { code: "42501" }
+    );
     await assert.rejects(appPool!.query("DELETE FROM exomem_tenant_lock_password_failures"), {
       code: "42501",
     });
@@ -873,6 +886,56 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
       appPool!.query("UPDATE exomem_tenant_lock_home_notices SET tenant_id = tenant_id"),
       { code: "42501" }
     );
+  });
+
+  it("lets the application start a lock wait only at the database's own request time and state", async () => {
+    const insertColumns = (
+      await ownerPool!.query<{ column_name: string }>(
+        `SELECT DISTINCT column_name
+         FROM information_schema.column_privileges
+         WHERE table_schema = current_schema() AND table_name = 'exomem_tenant_lock_waits'
+           AND grantee = 'substrate_app' AND privilege_type = 'INSERT'
+         ORDER BY column_name`
+      )
+    ).rows.map((row) => row.column_name);
+    assert.deepEqual(insertColumns, [
+      "cell_id",
+      "closes_at",
+      "due_at",
+      "operation",
+      "start_notified_at",
+      "tenant_id",
+    ]);
+    const tenantId = await newTenant();
+    const cell = randomCloudCellId();
+    await ownerPool!.query(
+      "INSERT INTO exomem_cloud_cells (cell_id, tenant_id, desired_state) VALUES ($1, $2, 'running')",
+      [cell, tenantId]
+    );
+    // A backdated request or a stored matured state would pass the floor without waiting.
+    await assert.rejects(
+      appPool!.query(
+        `INSERT INTO exomem_tenant_lock_waits (cell_id, tenant_id, operation, requested_at, due_at, closes_at)
+         VALUES ($1, $2, 'export', now() - interval '72 hours', now(), now() + interval '72 hours')`,
+        [cell, tenantId]
+      ),
+      { code: "42501" }
+    );
+    await assert.rejects(
+      appPool!.query(
+        `INSERT INTO exomem_tenant_lock_waits (cell_id, tenant_id, operation, state, due_at, closes_at)
+         VALUES ($1, $2, 'export', 'matured', now() + interval '72 hours', now() + interval '144 hours')`,
+        [cell, tenantId]
+      ),
+      { code: "42501" }
+    );
+    const started = await appPool!.query(
+      `INSERT INTO exomem_tenant_lock_waits (cell_id, tenant_id, operation, due_at, closes_at, start_notified_at)
+       VALUES ($1, $2, 'export', now() + interval '72 hours', now() + interval '144 hours', now())
+       RETURNING state`,
+      [cell, tenantId]
+    );
+    assert.equal(started.rows[0]!.state, "waiting");
   });
 
   it("lets only the executor take a cell through the enrolment updates that the 0103 guard allows", async () => {

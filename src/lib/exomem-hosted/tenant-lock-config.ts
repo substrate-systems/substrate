@@ -21,6 +21,25 @@ export function tenantLockPasswordBudget(env: Env = process.env): number {
   return integerInRange(env.EXOMEM_TENANT_LOCK_PASSWORD_BUDGET, 10, 3, 50);
 }
 
+/**
+ * Hours a request without a secret waits before it may run: 7 days by default, never under 3 days.
+ * A value below the floor throws rather than clamping, so a bad setting refuses to start a wait;
+ * the upper bound only catches a unit mistake such as minutes typed as hours.
+ */
+export function tenantLockWaitHours(env: Env = process.env): number {
+  return integerInRange(env.EXOMEM_TENANT_LOCK_WAIT_HOURS, 168, 72, 720);
+}
+
+/**
+ * Hours the assistant-reply notice runs after a ceremony operation or a used wait. A missing,
+ * invalid or out-of-range value falls back to the default: the notice must never switch off.
+ */
+export function tenantLockNoticeHours(env: Env = process.env): number {
+  const raw = env.EXOMEM_TENANT_LOCK_NOTICE_HOURS;
+  const parsed = raw === undefined ? Number.NaN : Number(raw);
+  return Number.isInteger(parsed) && parsed > 0 && parsed <= 720 ? parsed : 72;
+}
+
 /** The client-side password-strength floor, in estimated guesses. */
 export function tenantLockPasswordFloorGuesses(env: Env = process.env): number {
   const raw = env.EXOMEM_TENANT_LOCK_PASSWORD_FLOOR_GUESSES;

@@ -6,6 +6,7 @@ const ORIGINAL_GLOBAL = process.env.CRON_SECRET;
 let runCalls = 0;
 let outboxCalls = 0;
 let sweepCalls = 0;
+let lockWaitCalls = 0;
 let sentThisPass = 0;
 
 before(() => {
@@ -42,6 +43,14 @@ before(() => {
       },
     },
   });
+  mock.module("@/lib/exomem-hosted/tenant-lock-waits", {
+    namedExports: {
+      sweepTenantLockWaits: async () => {
+        lockWaitCalls += 1;
+        return { matured: 0, expired: 0 };
+      },
+    },
+  });
 });
 
 after(() => mock.reset());
@@ -50,6 +59,7 @@ afterEach(() => {
   runCalls = 0;
   outboxCalls = 0;
   sweepCalls = 0;
+  lockWaitCalls = 0;
   sentThisPass = 0;
   if (ORIGINAL_HOSTED === undefined) delete process.env.EXOMEM_HOSTED_SCHEDULER_SECRET;
   else process.env.EXOMEM_HOSTED_SCHEDULER_SECRET = ORIGINAL_HOSTED;
@@ -73,6 +83,7 @@ describe("GET /api/cron/exomem-access-delivery", () => {
     assert.equal(runCalls, 0);
     assert.equal(outboxCalls, 0);
     assert.equal(sweepCalls, 0);
+    assert.equal(lockWaitCalls, 0);
   });
 
   it("runs only with the dedicated hosted scheduler bearer", async () => {
@@ -83,6 +94,7 @@ describe("GET /api/cron/exomem-access-delivery", () => {
     assert.equal(runCalls, 1);
     assert.equal(outboxCalls, 1);
     assert.equal(sweepCalls, 1);
+    assert.equal(lockWaitCalls, 1);
   });
 
   it("logs a pass's counts when it sent something, and nothing for an idle pass", async () => {

@@ -669,8 +669,12 @@ stored `client_context`. The gateway reads the function on every token lookup,
 for every client, so roll a gateway image that calls it only after that web
 deploy, or every MCP call fails. Migration 0116 adds `exomem_sign_in_resets`,
 which the gateway's token lookup probes on every MCP request whether the reset
-switch is on — the same rule holds for it. The function exists first, so an older
-gateway's inlined rule keeps working against the new schema during the window.
+switch is on — the same rule holds for it. Migration 0121 adds
+`exomem_tenant_lock_waits`, which the same lookup probes for the tenant lock's
+reply notice, so the same rule holds for it too. That notice reaches assistants
+only when the gateway also runs with `EXOMEM_TENANT_LOCK` on. The function
+exists first, so an older gateway's inlined rule keeps working against the new
+schema during the window.
 
 Enable the lane only when all of these are true:
 

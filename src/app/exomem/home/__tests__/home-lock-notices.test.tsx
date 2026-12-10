@@ -54,7 +54,8 @@ it("shows a lock notice sentence and dismisses it through the private route", as
   let dismissed: string | null = null;
   const notice = {
     noticeId: "018f2d91-7c42-7000-8000-000000000099",
-    change: "wrap_added" as const,
+    change: "wait_started" as const,
+    operation: "delete" as const,
     occurredAt: "2026-10-13T09:20:00.000Z",
     retryAt: null,
   };
@@ -79,7 +80,7 @@ it("shows a lock notice sentence and dismisses it through the private route", as
 
   assert.match(
     dom.window.document.body.textContent ?? "",
-    /A new way to unlock your Evermatter was saved\./
+    /Someone asked to delete your locked Evermatter without an unlock secret\./
   );
   assert.match(dom.window.document.body.textContent ?? "", /13 October/);
   const button = [...dom.window.document.querySelectorAll("button")].find(

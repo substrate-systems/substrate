@@ -1,6 +1,7 @@
 "use client";
 
 import { productHref } from "@/lib/exomem/product-href";
+import dynamic from "next/dynamic";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/exomem/Button";
 import { ThemeToggle } from "@/components/exomem/ThemeToggle";
@@ -11,11 +12,20 @@ import {
   postPrivateJson,
   takeFragmentToken,
 } from "@/lib/exomem-hosted/hosted-browser";
+import { lockCopy } from "../_lock/copy";
+import { readLockedCell, type LockStatus } from "../_lock/lock-api";
+import type { LockedCellProof, LockedCellRefusal } from "../_lock/locked-cell";
 import home from "../home/home.module.css";
 import styles from "./delete.module.css";
 import { SourceOffer } from "@/components/exomem/SourceOffer";
 
+const LockedCellGate = dynamic(() =>
+  import("../_lock/locked-cell").then((module) => module.LockedCellGate)
+);
+
 type State = "checking" | "ready" | "deleting" | "pending" | "error";
+
+const SIGN_IN_FIRST = "Sign in to Evermatter on this device, then request a fresh deletion email.";
 
 // The page the deletion email opens (Home fixes board, row 3): Home's frame under the
 // deletion email's "gone" band, so the page and the email look alike, what is removed and what is kept as two labelled rows, and the same
@@ -25,6 +35,8 @@ export default function DeleteClient() {
   const tokenRef = useRef<string | null>(null);
   const [state, setState] = useState<State>("checking");
   const [message, setMessage] = useState("");
+  // A locked cell's deletion waits on the unlock gate, which signs for this account's cell.
+  const [gate, setGate] = useState<LockStatus | null>(null);
 
   useEffect(() => {
     if (startedRef.current) return;
@@ -45,6 +57,18 @@ export default function DeleteClient() {
   async function confirm() {
     if (!tokenRef.current || state !== "ready") return;
     setState("deleting");
+    setMessage("");
+    const lock = await readLockedCell();
+    if (lock.kind === "unknown") {
+      setMessage(lock.signedOut ? SIGN_IN_FIRST : lockCopy.lockUnreadable);
+      setState(lock.signedOut ? "error" : "ready");
+      return;
+    }
+    if (lock.kind === "locked") {
+      setGate(lock.status);
+      setState("ready");
+      return;
+    }
     try {
       await postPrivateJson("/api/evermatter/deletion/confirm", { token: tokenRef.current });
       tokenRef.current = null;
@@ -52,10 +76,32 @@ export default function DeleteClient() {
     } catch (error) {
       setMessage(
         error instanceof HostedBrowserError && error.status === 401
-          ? "Sign in to Evermatter on this device, then request a fresh deletion email."
+          ? SIGN_IN_FIRST
           : friendlyHostedError(error)
       );
       setState("error");
+    }
+  }
+
+  // A refusal rolls the confirmation back, so the gate can retry with the same token.
+  async function runLockedDelete(lock: LockedCellProof): Promise<LockedCellRefusal> {
+    try {
+      await postPrivateJson("/api/evermatter/deletion/confirm", {
+        token: tokenRef.current,
+        ...lock,
+      });
+      tokenRef.current = null;
+      setGate(null);
+      setState("pending");
+      return null;
+    } catch (error) {
+      if (error instanceof HostedBrowserError && error.status === 401) {
+        return { code: null, text: SIGN_IN_FIRST };
+      }
+      return {
+        code: error instanceof HostedBrowserError ? error.code : null,
+        text: friendlyHostedError(error),
+      };
     }
   }
 
@@ -117,19 +163,28 @@ export default function DeleteClient() {
                 Keep my Evermatter
               </a>
             </div>
-            <p
-              className={styles.status}
-              role={state === "error" ? "alert" : undefined}
-              aria-live="polite"
-            >
+            <p className={styles.status} role={message ? "alert" : undefined} aria-live="polite">
               {state === "checking"
                 ? "Checking this one-time confirmation…"
-                : state === "error"
-                  ? message
-                  : "There is no undo after you confirm."}
+                : message || "There is no undo after you confirm."}
             </p>
           </>
         )}
+        {gate ? (
+          <LockedCellGate
+            status={gate}
+            operation="deleteLockedCell"
+            arguments={{}}
+            email={null}
+            run={runLockedDelete}
+            onClose={() => setGate(null)}
+            onSignedOut={() => {
+              setGate(null);
+              setMessage(SIGN_IN_FIRST);
+              setState("error");
+            }}
+          />
+        ) : null}
       </section>
       <SourceOffer align="center" />
     </>

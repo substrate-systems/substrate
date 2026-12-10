@@ -4,6 +4,13 @@ import { JSDOM } from "jsdom";
 import { act, createElement, type ReactNode } from "react";
 import type { Root } from "react-dom/client";
 import { browserStorageDouble } from "../../../../lib/exomem-hosted/__tests__/browser-import-doubles";
+import {
+  NO_KEYS_SIDE_RECORDS,
+  verifyCeremonyProof,
+} from "../../../../lib/exomem-hosted/ceremony-proof";
+import type { ExomemSql } from "../../../../lib/exomem-hosted/db";
+import { mintCodeWrap } from "../../_lock/codes";
+import { base64url, ceremonyPublicKey, keyCheckValue, newRoot } from "../../_lock/lock-format";
 
 // Home itself runs for real against stand-ins for the browser's private storage and the
 // hosted routes it reads. Stylesheets are stood in for, since this runner loads no CSS.
@@ -14,6 +21,7 @@ before(() => {
     "../home-import.module.css",
     "../account-email-change.module.css",
     "../../_factors/factors.module.css",
+    "../../_lock/lock.module.css",
     "../../_journey/journey.module.css",
     "../../../../components/exomem/AddressField.module.css",
     "../../../../components/exomem/AliveGraph.module.css",
@@ -143,7 +151,10 @@ function protectedExport(state: "ready" | "expired", exportId: string): ExportVi
   };
 }
 
-function homeApi(initialExport: ExportView) {
+// The tenant lock's routes, for a test whose cell is locked: its status and a recovery-code wrap.
+type LockedRoutes = { status: Record<string, unknown>; codeWrap: Record<string, unknown> };
+
+function homeApi(initialExport: ExportView, lock?: LockedRoutes) {
   let current = initialExport;
   let answerExportPost: ((body: Record<string, unknown>) => Response) | null = null;
   const exportPosts: ExportPost[] = [];
@@ -166,7 +177,14 @@ function homeApi(initialExport: ExportView) {
         export: current,
         cloudConnectorUrl: "https://cloud.example.test/mcp/v1",
         runningRelease: null,
+        ...(lock ? { tenantLock: true, lockNotices: [] } : {}),
       });
+    }
+    if (lock && path === "/api/exomem/cloud/lock" && method === "GET") {
+      return Response.json({ success: true, ...lock.status });
+    }
+    if (lock && path === "/api/exomem/cloud/lock/unlock/code" && method === "POST") {
+      return Response.json({ success: true, ...lock.codeWrap });
     }
     if (path === "/api/evermatter/account" && method === "GET") {
       return Response.json({
@@ -212,7 +230,7 @@ function homeApi(initialExport: ExportView) {
   };
 }
 
-async function home(initialExport: ExportView) {
+async function home(initialExport: ExportView, lock?: LockedRoutes) {
   const dom = new JSDOM('<!doctype html><div id="mount"></div>', {
     url: "http://localhost/exomem/home",
   });
@@ -243,7 +261,7 @@ async function home(initialExport: ExportView) {
     disconnect() {}
   }
   const browser = browserStorageDouble();
-  const api = homeApi(initialExport);
+  const api = homeApi(initialExport, lock);
   const originals = new Map<string, PropertyDescriptor | undefined>();
   const globals: Record<string, unknown> = {
     window: dom.window,
@@ -313,11 +331,31 @@ async function home(initialExport: ExportView) {
     await until(() => button(label), `the "${label}" button`);
     await act(async () => button(label)!.click());
   };
+  const type = async (label: string, value: string) => {
+    const field = [...dom.window.document.querySelectorAll("label")].find(
+      (element) => element.textContent === label
+    );
+    assert.ok(field, `the "${label}" field in: ${text()}`);
+    const input = dom.window.document.getElementById(field.htmlFor) as HTMLInputElement;
+    const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!;
+    await act(async () => {
+      setter.set!.call(input, value);
+      input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+    });
+  };
+  const submit = async (label: string) => {
+    await until(() => button(label), `the "${label}" submit`);
+    await act(async () => {
+      button(label)!
+        .closest("form")
+        ?.dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true }));
+    });
+  };
   const replaceDialogOpen = () =>
     [...dom.window.document.querySelectorAll("dialog")].some(
       (dialog) => dialog.open && dialog.textContent?.includes("Replace your current export?")
     );
-  return { api, browser, text, button, until, click, replaceDialogOpen };
+  return { api, browser, text, button, until, click, type, submit, replaceDialogOpen };
 }
 
 const NONE = {
@@ -406,5 +444,83 @@ it("a stale predecessor conflict refreshes Home to the export now packing, witho
   assert.equal(page.api.exportPosts.length, 1);
   assert.equal(page.api.exportPosts[0].body.supersedes_export_id, staleId);
   assert.ok(!page.text().includes(GENERIC_REFUSAL));
+  assert.deepEqual(page.api.unexpected, []);
+});
+
+it("a locked cell's export posts an unlock proof that the server verifies against the posted id and recipient", async () => {
+  const cellId = "abcdefghijklmn23";
+  const tenantId = "44444444-4444-4444-8444-444444444444";
+  const sessionId = "55555555-5555-4555-8555-555555555555";
+  const root = newRoot();
+  const recovery = await mintCodeWrap({
+    kind: "recovery",
+    root,
+    cellId,
+    rootKeyVersion: 1,
+    tenantId,
+    codeKeyVersion: 1,
+  });
+  const page = await home(NONE, {
+    status: {
+      cellId,
+      tenantId,
+      ceremonyKeyRegistered: true,
+      enabled: true,
+      enabledAt: "2026-10-01T09:00:00Z",
+      rootKeyVersion: 1,
+      savedCodeConfirmed: true,
+      totpRequired: false,
+      totpLocked: false,
+      nextCodeKeyVersion: 2,
+      activeCodeKeys: [],
+      passwordPausedUntil: null,
+      passwordFloorGuesses: 1e10,
+      sessionId,
+      waitHours: 168,
+      wait: null,
+      wraps: [
+        {
+          wrapId: "00000000-0000-4000-8000-000000000001",
+          method: "recovery_code",
+          createdAt: "2026-10-01T09:00:00Z",
+        },
+      ],
+    },
+    codeWrap: {
+      wrapId: "00000000-0000-4000-8000-000000000001",
+      wrap: recovery.wrap,
+      keyCheckValue: base64url(keyCheckValue(root, cellId, 1)),
+      rootKeyVersion: 1,
+    },
+  });
+  await page.click("Export");
+  await page.click("Use the recovery code");
+  await page.type("Recovery or contact code", recovery.code);
+  await page.submit("Unlock");
+  await page.until(() => page.api.exportPosts.length === 1, "the export request");
+  await page.until(() => page.text().includes(PACKING_COPY), "the packing state");
+
+  const { body } = page.api.exportPosts[0];
+  assert.ok(!("totpCode" in body), "no app code when the account has no app");
+  const publicKey = Buffer.from(await ceremonyPublicKey(root, cellId, 1));
+  // The challenge ledger's insert answers one row: this proof is the cell's first.
+  const tx: ExomemSql = async (_strings, ...values) => ({
+    rows: [{ challenge_digest: values[0] }],
+  });
+  await verifyCeremonyProof(tx, {
+    op: "exportLockedCell",
+    args: {
+      exportId: String(body.export_id),
+      recipient: String(body.recipient),
+      supersedesExportId: null,
+    },
+    sessionId,
+    cell: cellId,
+    proof: body.proof as never,
+    records: {
+      ...NO_KEYS_SIDE_RECORDS,
+      ceremonyPublicKey: async (_tx, cell) => (cell === cellId ? publicKey : null),
+    },
+  });
   assert.deepEqual(page.api.unexpected, []);
 });

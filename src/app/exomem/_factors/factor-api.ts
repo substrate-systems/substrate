@@ -80,6 +80,8 @@ export type FactorsRead = {
   factorsOn: boolean;
   /** The reset setting on, the keys side's records wired and its lock off (the loss warning). */
   resetAvailable: boolean;
+  /** The tenant lock is on: a waiting sign-in reset can't finish while it is. */
+  lockOn: boolean;
   passkeysOffered: boolean;
   /**
    * The relying party and the account's WebAuthn user handle, which the signal calls need.
@@ -96,6 +98,7 @@ export async function readFactors(): Promise<FactorsRead> {
     card: body.card as SecurityCard,
     factorsOn: body.factorsOn === true,
     resetAvailable: body.resetAvailable === true,
+    lockOn: body.lockOn === true,
     passkeysOffered: body.passkeysOffered === true,
     webauthn:
       typeof webauthn?.rpId === "string" && typeof webauthn.userHandle === "string"

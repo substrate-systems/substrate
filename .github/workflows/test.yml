@@ -72,6 +72,7 @@ jobs:
           src/lib/exomem-hosted/__tests__/tenant-lock-postgres.integration.test.ts
           src/lib/exomem-hosted/__tests__/tenant-lock-wraps-postgres.integration.test.ts
           src/lib/exomem-hosted/__tests__/tenant-lock-unlock-postgres.integration.test.ts
+          src/lib/exomem-hosted/__tests__/tenant-lock-waits-postgres.integration.test.ts
           src/lib/exomem-hosted/__tests__/cloud-grants-postgres.integration.test.ts
           src/lib/exomem-hosted/__tests__/cloud-access-log-postgres.integration.test.ts
           src/lib/exomem-hosted/__tests__/cloud-imports-postgres.integration.test.ts

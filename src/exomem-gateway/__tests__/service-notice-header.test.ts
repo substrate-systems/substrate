@@ -3,6 +3,7 @@ import { afterEach, describe, it, mock } from "node:test";
 import {
   createNoticeCache,
   encodeAccountNoticeHeader,
+  encodeTenantLockNoticeHeader,
   NOTICE_HEADER_MAX_BYTES,
   SAY_MAX_CHARS,
 } from "../../lib/exomem-hosted/service-notice-header";
@@ -391,6 +392,69 @@ describe("the account notice of a waiting sign-in reset", () => {
         assert.ok(body.say.length <= SAY_MAX_CHARS);
         assert.ok(body.say.includes(`cancel at ${longOrigin}/exomem/reset`), body.say);
       }
+    } finally {
+      if (original === undefined) delete process.env.EXOMEM_PUBLIC_BASE_URL;
+      else process.env.EXOMEM_PUBLIC_BASE_URL = original;
+    }
+  });
+});
+
+describe("the account notice of the tenant lock", () => {
+  const wait = {
+    kind: "wait" as const,
+    operation: "export" as const,
+    requestedAt: new Date(T0),
+    dueAt: new Date(T0 + 7 * 24 * HOUR),
+    closesAt: new Date(T0 + 14 * 24 * HOUR),
+  };
+
+  function decode(header: string | null): Decoded {
+    assert.ok(header, "a header was expected");
+    return JSON.parse(Buffer.from(header, "base64url").toString("utf8")) as Decoded;
+  }
+
+  it("names a running wait and where to cancel it, from its request to its finish window", () => {
+    const body = decode(encodeTenantLockNoticeHeader(wait, new Date(T0 + HOUR)));
+    assert.equal(body.kind, "account");
+    assert.equal(body.state, "active");
+    assert.equal(body.starts_at, "2026-12-01T10:00:00Z");
+    assert.equal(body.ends_at, "2026-12-15T10:00:00Z");
+    assert.match(body.say, /asked to export this Evermatter without its unlock secret/);
+    assert.match(body.say, /cancel it in Home at https:\/\/[^ ]+\/exomem\/home/);
+    assert.match(body.say, /It can run from/);
+    assert.match(
+      decode(encodeTenantLockNoticeHeader(wait, new Date(T0 + 8 * 24 * HOUR))).say,
+      /It can run now/
+    );
+    assert.equal(encodeTenantLockNoticeHeader(wait, wait.closesAt), null);
+  });
+
+  it("names a custody change until its notice window ends, then stops", () => {
+    const change = {
+      kind: "change" as const,
+      change: "wrap_removed" as const,
+      operation: null,
+      occurredAt: new Date(T0),
+      endsAt: new Date(T0 + 72 * HOUR),
+    };
+    const body = decode(encodeTenantLockNoticeHeader(change, new Date(T0 + HOUR)));
+    assert.equal(body.kind, "account");
+    assert.equal(body.ends_at, "2026-12-04T10:00:00Z");
+    assert.match(body.say, /A way to unlock your Evermatter was removed\./);
+    assert.match(body.say, /Home at https:\/\//);
+    assert.equal(encodeTenantLockNoticeHeader(change, change.endsAt), null);
+  });
+
+  it("fits the header cap with a long public origin and keeps the Home address", () => {
+    const longOrigin = "https://signin-reset-account-notice-long-origin.example.test";
+    const original = process.env.EXOMEM_PUBLIC_BASE_URL;
+    process.env.EXOMEM_PUBLIC_BASE_URL = longOrigin;
+    try {
+      const header = encodeTenantLockNoticeHeader(wait, new Date(T0 + 8 * 24 * HOUR))!;
+      assert.ok(header.length <= NOTICE_HEADER_MAX_BYTES);
+      const body = decode(header);
+      assert.ok(body.say.length <= SAY_MAX_CHARS);
+      assert.ok(body.say.includes(`${longOrigin}/exomem/home`), body.say);
     } finally {
       if (original === undefined) delete process.env.EXOMEM_PUBLIC_BASE_URL;
       else process.env.EXOMEM_PUBLIC_BASE_URL = original;

@@ -17,6 +17,8 @@ import {
   type CeremonyArguments,
   type CeremonyProof,
 } from "./ceremony-proof";
+import type { IssuedCeremonyOperation } from "../exomem/ceremony-protocol";
+import type { TenantLockWaitOperation } from "../exomem/tenant-lock-notice-copy";
 import { cloudX25519Recipient } from "../exomem/cloud-age-recipient";
 import { loadCloudGrantSigningKey } from "./cloud-config";
 import { signCloudJwt } from "./cloud-jwt";
@@ -26,17 +28,14 @@ import { verifyEd25519 } from "./ed25519-verify";
 import { takeFreshEmailCheck } from "./email-check";
 import { exomemErrors } from "./errors";
 import { lockFactorAccount, type FactorActor, type FactorAccount } from "./sign-in-factor-state";
-import { queueTenantLockNotice } from "./tenant-lock-notices";
+import { queueTenantLockNotice, type TenantLockNoticeAccount } from "./tenant-lock-notices";
 import { lockTotpPasses } from "./tenant-lock-totp";
 import { tenantLockEnabled } from "./tenant-lock-switch";
 
 export { tenantLockEnabled } from "./tenant-lock-switch";
 
-export type LockCeremonyOperation =
-  | "registerCeremonyKey"
-  | "firstTenantLockedStatement"
-  | "enrolLockWrap"
-  | "removeLockWrap";
+/** The lock operations whose challenge `issueTenantLockChallenge` mints, from the shared table. */
+export type LockCeremonyOperation = IssuedCeremonyOperation;
 const CHALLENGE_LIFETIME_MS = 5 * 60_000;
 const MODE_STATEMENT_LIFETIME_SECONDS = 72 * 3600;
 const MODE_AUDIENCE = "exomem-cell-mode";
@@ -287,6 +286,35 @@ export function proofValid<O extends LockCeremonyOperation>(
     exp: input.proof.exp,
   });
   return verifyEd25519(publicKey, message, Buffer.from(input.proof.signature, "base64url"));
+}
+
+/**
+ * Runs in a ceremony's transaction once its proof and factors passed: any unwrap ceremony cancels
+ * the tenant's request without a secret for that cell, until the request is used. The cancel
+ * notice tells the owner which request ended; the ceremony queues its own notice.
+ */
+export async function acceptLockCeremony(
+  tx: ExomemSql,
+  account: TenantLockNoticeAccount,
+  cellId: string
+): Promise<{ cancelledWaitIds: string[] }> {
+  const { rows } = await tx`
+    /* exomem:tenant-lock-wait-end */
+    UPDATE exomem_tenant_lock_waits
+    SET state = 'cancelled', cancel_reason = 'ceremony', ended_at = now()
+    WHERE cell_id = ${cellId} AND tenant_id = ${account.tenantId}::uuid
+      AND state IN ('waiting', 'matured')
+    RETURNING wait_id, operation
+  `;
+  const cancelled = rows as { wait_id: string; operation: TenantLockWaitOperation }[];
+  for (const wait of cancelled) {
+    await queueTenantLockNotice(tx, account, {
+      change: "wait_cancelled",
+      dedupeKey: `wait_cancelled:${wait.wait_id}`,
+      operation: wait.operation,
+    });
+  }
+  return { cancelledWaitIds: cancelled.map((wait) => wait.wait_id) };
 }
 
 export function requireLockActor(actor: FactorActor): asserts actor is Actor {

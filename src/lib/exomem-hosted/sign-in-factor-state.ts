@@ -232,9 +232,7 @@ export async function authorizeFactorChange(
   // The session trigger already refuses such a session; this keeps the answer readable.
   if (account.pendingEnrolment) throw exomemErrors.signInUnavailable();
   if (account.hasFactor) {
-    if (!session.factorCheckedAt || now.getTime() - session.factorCheckedAt.getTime() > FACTOR_CHECK_WINDOW_MS) {
-      throw exomemErrors.factorCheckRequired();
-    }
+    requireRecentFactorCheck(account, session, now);
     return;
   }
   if (change === "remove_factor") throw exomemErrors.notFound();
@@ -242,6 +240,21 @@ export async function authorizeFactorChange(
     throw exomemErrors.notFound();
   }
   await spendMailboxProof(tx, actor, session, now, { freshOnly: change === "email_change" });
+}
+
+/**
+ * Decision 12's step-up: on an account with a passkey or a confirmed authenticator app, the owner
+ * session checked one of them within 15 minutes. An account with neither passes.
+ */
+export function requireRecentFactorCheck(
+  account: Pick<FactorAccount, "hasFactor">,
+  session: Pick<ActorSession, "factorCheckedAt">,
+  now: Date = new Date()
+): void {
+  if (!account.hasFactor) return;
+  if (!session.factorCheckedAt || now.getTime() - session.factorCheckedAt.getTime() > FACTOR_CHECK_WINDOW_MS) {
+    throw exomemErrors.factorCheckRequired();
+  }
 }
 
 /**

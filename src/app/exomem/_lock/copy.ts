@@ -1,6 +1,9 @@
 // The words of Home's tenant-lock screens. Names, dates and counts arrive as arguments; a
 // number that depends on deployment configuration is computed by the caller from lock status.
 
+import type { HomeWaitOperation, TenantLockWait, TenantLockWaitOperation } from "./lock-api";
+import { secondStepCopy } from "../_factors/copy";
+
 export const lockCopy = {
   sectionTitle: "Tenant lock",
   readFailed: "Tenant-lock settings can’t be read right now.",
@@ -147,6 +150,65 @@ export const lockCopy = {
   authenticatorLocked:
     "The authenticator app is locked. Remove it or re-enrol it under Sign-in before using the tenant lock.",
   sessionInvalid: "Your sign-in expired. Sign in again.",
+  notCurrent: "Not current: the last read failed.",
+
+  // The request without an unlock secret: Home's state card, the lost path and the gate in
+  // front of a locked cell's export and deletion. Dates arrive formatted from server fields.
+  waitTitle: "Request without an unlock secret",
+  waitOperation: {
+    export: "Export the vault",
+    delete: "Delete the account",
+    rekey: "Re-key the vault",
+  } satisfies Record<TenantLockWaitOperation, string>,
+  waitState: {
+    waiting: "Waiting",
+    matured: "Can run now",
+  } satisfies Record<TenantLockWait["state"], string>,
+  waitUseFrom: {
+    export: "Export, on this page",
+    delete: "The page a deletion email opens",
+    rekey: null,
+  } satisfies Record<TenantLockWaitOperation, string | null>,
+  factRequest: "Request",
+  factState: "State",
+  factAsked: "Asked",
+  factRunsFrom: "Can run from",
+  factCloses: "Closes",
+  factUseFrom: "Use it from",
+  factCancelledBy: "Cancelled by",
+  cancelledByValue: "Any unlock of this vault",
+  factCellLocks: "If the cell locks before it runs",
+  cellLocksValue: "The request ends and the vault is lost",
+  factNeeds: "Asks for",
+  needsValue: "A fresh email code, plus your passkey or authenticator app if you have one",
+  factNoFactor: "Passkey lost, no app",
+  noFactorValue: `Recover your sign-in first: sign out, then choose “${secondStepCopy.lost}”`,
+  waitLengthUnknown: "Unknown: the wait setting can’t be read",
+  cancelWait: "Cancel the request",
+  cancellingWait: "Cancelling…",
+  cancelTitle: "Unlock to cancel the request",
+  waitCancelled: "Request cancelled.",
+  nothingWaiting: "Nothing was waiting. Check your notices for what ran.",
+  cancelFailed: "The request wasn’t cancelled. Try again.",
+  lostAll: "I lost every unlock method",
+  startWait: "Start the request",
+  startingWait: "Starting…",
+  waitStarted: "Request started",
+  waitLive: "A request is already waiting. Cancel it before starting another.",
+  waitNotNeeded: "The lock is off, so no request is needed.",
+  unlockRequired: "Unlock the vault, or use a request that has finished waiting.",
+  appCodeRefused: "That app code didn’t work. Wait for the next code and try again.",
+  lockUnreadable: "The tenant lock can’t be read right now. Try again.",
+  gateTitle: {
+    export: "Unlock to export",
+    delete: "Unlock to delete",
+  } satisfies Record<HomeWaitOperation, string>,
+  gateAction: {
+    export: "Start the export",
+    delete: "Permanently delete my Evermatter",
+  } satisfies Record<HomeWaitOperation, string>,
+  useWaited: "Use the request that waited",
+  waitedCloses: (closes: string) => `Closes ${closes}`,
 };
 
 export function refusalCopy(code: string | null): string | null {
@@ -163,6 +225,12 @@ export function refusalCopy(code: string | null): string | null {
       return lockCopy.authenticatorLocked;
     case "EXOMEM_SESSION_INVALID":
       return lockCopy.sessionInvalid;
+    case "TENANT_LOCK_WAIT_LIVE":
+      return lockCopy.waitLive;
+    case "TENANT_LOCK_WAIT_NOT_NEEDED":
+      return lockCopy.waitNotNeeded;
+    case "TENANT_LOCK_UNLOCK_REQUIRED":
+      return lockCopy.unlockRequired;
     default:
       return null;
   }

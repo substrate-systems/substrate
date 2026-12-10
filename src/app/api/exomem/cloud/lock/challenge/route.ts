@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { isIssuedCeremonyOperation } from "@/lib/exomem/ceremony-protocol";
 import { exomemErrors } from "@/lib/exomem-hosted/errors";
 import { resolveFactorActor } from "@/lib/exomem-hosted/sign-in-factor-cookies";
 import { factorRoute, json, readFactorBody } from "@/lib/exomem-hosted/sign-in-factor-routes";
@@ -19,19 +20,12 @@ export async function POST(request: Request): Promise<NextResponse> {
       const actor = await resolveFactorActor(request, { mutation: true, ownerOnly: true });
       if (actor.kind !== "owner") throw exomemErrors.sessionInvalid();
       const body = await readFactorBody(request, ["cellId", "operation", "arguments"]);
-      const operation = body.operation;
-      if (
-        operation !== "registerCeremonyKey" &&
-        operation !== "firstTenantLockedStatement" &&
-        operation !== "enrolLockWrap" &&
-        operation !== "removeLockWrap"
-      )
-        throw exomemErrors.invalidRequest();
-      const ceremonyOperation = operation;
+      // A `chosen`-challenge operation never takes an issued one: its client picks the bytes.
+      if (!isIssuedCeremonyOperation(body.operation)) throw exomemErrors.invalidRequest();
       return json(
         await issueTenantLockChallenge(actor, {
           cellId: cellIdField(body.cellId),
-          operation: ceremonyOperation,
+          operation: body.operation,
           arguments: body.arguments as never,
         }),
         requestId
