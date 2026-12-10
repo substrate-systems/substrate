@@ -436,8 +436,8 @@ function lockReady(rows: WrapReadinessRow[], activeKeys: ActiveCodeKeyRow[]): bo
 }
 
 /**
- * Signs the cell's first tenant-locked mode statement after the fresh mailbox check, the ceremony
- * proof, the exact active code keys and the lock-readiness gates. Generation 1 and the enabled
+ * Signs the cell's first tenant-locked mode statement after the ceremony proof, the exact active
+ * code keys, the lock-readiness gates, the fresh mailbox check and, last, the app code. Generation 1 and the enabled
  * notice commit before the signed JWT leaves the server.
  */
 export async function signFirstTenantLockedStatement(
@@ -461,10 +461,6 @@ export async function signFirstTenantLockedStatement(
   const outcome = await withExomemTransaction(async (tx) => {
     const { account } = await lockFactorAccount(tx, actor);
     requireEnrolmentFinished(account);
-    if (!(await lockTotpPasses(tx, account, input.totpCode ?? null))) {
-      throw exomemErrors.factorRefused();
-    }
-    if (!(await takeFreshEmailCheck(tx, actor))) throw exomemErrors.emailCheckRequired();
     await consumeLockChallenge(tx, actor, {
       cellId: input.cellId,
       operation: "firstTenantLockedStatement",
@@ -545,6 +541,12 @@ export async function signFirstTenantLockedStatement(
       !lockReady(wraps.rows as WrapReadinessRow[], effectiveKeys)
     ) {
       return { refused: "not_ready" as const };
+    }
+    if (!(await takeFreshEmailCheck(tx, actor))) throw exomemErrors.emailCheckRequired();
+    // The app code comes last, after the proof and every structural check: a caller without the
+    // unwrapped key, or one asking for a lock that is already on, never spends the owner's misses.
+    if (!(await lockTotpPasses(tx, account, input.totpCode ?? null))) {
+      throw exomemErrors.factorRefused();
     }
     for (const row of pendingRows) {
       const key = readCodeKeyInput(row);

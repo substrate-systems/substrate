@@ -359,21 +359,26 @@ describe("tenant lock unlock against real PostgreSQL", { skip: !DATABASE_URL }, 
       { code: "AUTHENTICATOR_LOCKED" }
     );
 
+    // Enable checks the app last, so this one carries a valid proof and a ready cell to reach it.
+    await ctx.pool.query(
+      "UPDATE exomem_tenant_lock_keys SET saved_code_confirmed_at = now() WHERE cell_id = $1",
+      [LOCK_TEST_IDS.cell]
+    );
+    await ctx.insertEmailCheck();
+    const enableArgs = {
+      recipient: "age1lvyvwawkr0mcnnnncaghunadrqkmuf9e6507x9y920xxpp866cnql7dp2z",
+      codeKeys: [{ kind: recovery.kind, version: recovery.version, publicKey: recovery.publicKey }],
+    };
+    const enableChallenge = await ctx.issue("firstTenantLockedStatement", enableArgs);
     await assert.rejects(
       signFirstTenantLockedStatement(ctx.actor, {
         cellId: LOCK_TEST_IDS.cell,
-        recipient: "age1lvyvwawkr0mcnnnncaghunadrqkmuf9e6507x9y920xxpp866cnql7dp2z",
-        codeKeys: [recovery],
-        proof: {
-          challenge: randomBytes(32).toString("base64url"),
-          iat: Math.floor(Date.now() / 1000),
-          exp: Math.floor(Date.now() / 1000) + 120,
-          signature: sign(
-            null,
-            randomBytes(32),
-            generateKeyPairSync("ed25519").privateKey
-          ).toString("base64url"),
-        },
+        ...enableArgs,
+        proof: ctx.proofFor({
+          op: "firstTenantLockedStatement",
+          args: enableArgs,
+          challenge: enableChallenge.challenge,
+        }),
         totpCode: "000000",
       }),
       { code: "AUTHENTICATOR_LOCKED" }
