@@ -53,7 +53,7 @@ export const CLOUD_UPLOAD_CELL_ANSWER_MAX_BYTES = 64 * 1024;
 // The wire contract (contracts/cloud-upload-sessions-v1.json) names two envelope
 // kinds; each route accepts only its own, so a resumable ticket can never
 // spend on another route's authority.
-const CLOUD_UPLOAD_ENVELOPES = {
+export const CLOUD_UPLOAD_ENVELOPES = {
   upload: { envelope: "exomem-cloud-upload:v1:", ticket: "exomem-upload:" },
   resumable: {
     envelope: "exomem-cloud-upload-resumable:v1:",

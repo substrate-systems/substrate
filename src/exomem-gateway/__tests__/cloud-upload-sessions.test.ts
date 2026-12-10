@@ -17,6 +17,7 @@ import {
 import {
   CLOUD_SESSION_ID_PATTERN,
   CLOUD_UPLOAD_CELL_ANSWER_MAX_BYTES,
+  CLOUD_UPLOAD_ENVELOPES,
   CLOUD_UPLOAD_PATCH_MAX_BYTES,
   CLOUD_UPLOAD_SESSION_METHODS,
   CLOUD_UPLOAD_SESSION_SECRET_HEADER,
@@ -94,11 +95,11 @@ function envelopePrefix(ticketPrefix: string): string {
   return envelope.envelope_prefix;
 }
 
-/** A handoff token for one of the contract's session envelope kinds. */
-async function handoffToken(kind: "resumable", login = LOGIN, key = privateKey): Promise<string> {
-  const capsule = await signCloudUploadRoute(login, key);
+/** A handoff token for resumable uploads. */
+async function handoffToken(): Promise<string> {
+  const capsule = await signCloudUploadRoute(LOGIN, privateKey);
   const hex = Buffer.from(capsule, "ascii").toString("hex");
-  return `${envelopePrefix(`exomem-upload-${kind}:`)}${hex}:${NONCE}`;
+  return `${envelopePrefix("exomem-upload-resumable:")}${hex}:${NONCE}`;
 }
 
 /** The composite secret a created session returns: hex capsule, then the cell's. */
@@ -181,7 +182,7 @@ describe("Cloud upload sessions at the gateway", () => {
     let url = "";
     let headers = new Headers();
     const response = await handleCloudUploadSessionCreateRequest(
-      createRequest(await handoffToken("resumable")),
+      createRequest(await handoffToken()),
       deps({
         fetchCell: async (input, init) => {
           url = String(input);
@@ -269,7 +270,7 @@ describe("Cloud upload sessions at the gateway", () => {
   it("relays only the contract's create headers to the cell, never the caller's own", async () => {
     let headers = new Headers();
     let body: unknown = "unset";
-    const request = createRequest(await handoffToken("resumable"));
+    const request = createRequest(await handoffToken());
     request.headers.set("cookie", "session=caller-cookie");
     request.headers.set("x-forwarded-proto", "https");
     await handleCloudUploadSessionCreateRequest(
@@ -436,25 +437,21 @@ describe("Cloud upload sessions at the gateway", () => {
   });
 
   it("binds a proof's payload keys to the contract's fields for the session purpose", async () => {
-    const seen: Record<string, unknown> = {};
-    const capture =
-      (purpose: string): CloudGatewayDependencies["fetchCell"] =>
-      async (_input, init) => {
+    let seen: string[] = [];
+    const { request } = sessionRequest(await compositeSecret(), { method: "HEAD" });
+    await handleCloudUploadSessionRequest(request, deps({
+      fetchCell: async (_input, init) => {
         const headers = new Headers(init?.headers);
         const proof = await jwtVerify(headers.get("x-exomem-cloud-origin")!, publicKey, {
           issuer: RESOURCE,
           audience: "exomem-cloud-origin",
         });
-        seen[purpose] = Object.keys(proof.payload);
-        return purpose === "upload-session"
-          ? new Response(null, { status: 204 })
-          : new Response("{}", { status: 200 });
-      };
-
-    const { request } = sessionRequest(await compositeSecret(), { method: "HEAD" });
-    await handleCloudUploadSessionRequest(request, deps({ fetchCell: capture("upload-session") }));
+        seen = Object.keys(proof.payload);
+        return new Response(null, { status: 204 });
+      },
+    }));
     assert.deepEqual(
-      (seen["upload-session"] as string[]).sort(),
+      seen.sort(),
       [
         ...CONTRACT.proofs.common_fields,
         ...CONTRACT.proofs.purposes["upload-session"].fields,
@@ -590,7 +587,7 @@ describe("Cloud upload sessions at the gateway", () => {
     try {
       const answers = [
         await handleCloudUploadSessionCreateRequest(
-          createRequest(await handoffToken("resumable")),
+          createRequest(await handoffToken()),
           rekeying
         ),
         await handleCloudUploadSessionRequest(
@@ -619,7 +616,7 @@ describe("Cloud upload sessions at the gateway", () => {
 
   it("reads the session secret under either spelling and relays the cell's under both", async () => {
     const created = await handleCloudUploadSessionCreateRequest(
-      createRequest(await handoffToken("resumable")),
+      createRequest(await handoffToken()),
       deps({
         fetchCell: async () =>
           new Response(null, {
@@ -660,6 +657,12 @@ describe("Cloud upload sessions at the gateway", () => {
   });
 
   it("keeps every wire constant the gateway uses equal to the contract", () => {
+    const envelopes = Object.values(CLOUD_UPLOAD_ENVELOPES);
+    assert.equal(envelopes.length, CONTRACT.envelopes.length);
+    assert.deepEqual(
+      new Map(envelopes.map(({ envelope, ticket }) => [envelope, ticket])),
+      new Map(CONTRACT.envelopes.map(({ envelope_prefix, ticket_prefix }) => [envelope_prefix, ticket_prefix]))
+    );
     assert.equal(CLOUD_SESSION_ID_PATTERN.source, CONTRACT.session_id_pattern);
     assert.equal(CLOUD_UPLOAD_SESSIONS_PATH, CONTRACT.paths.create);
     assert.equal(`${CLOUD_UPLOAD_SESSIONS_PATH}/{id}`, CONTRACT.paths.session);
@@ -680,7 +683,7 @@ describe("Cloud upload sessions at the gateway", () => {
   it("does not exist while the switch is off", async () => {
     const off = deps({ config: { ...CONFIG, uploadSessionsEnabled: false } });
     const cases: Array<Promise<Response>> = [
-      handleCloudUploadSessionCreateRequest(createRequest(await handoffToken("resumable")), off),
+      handleCloudUploadSessionCreateRequest(createRequest(await handoffToken()), off),
       handleCloudUploadSessionRequest(
         sessionRequest(await compositeSecret(), { method: "PATCH" }).request,
         off

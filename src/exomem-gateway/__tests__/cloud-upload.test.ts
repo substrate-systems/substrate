@@ -16,7 +16,7 @@ import {
   type CloudGatewayDependencies,
 } from "../cloud-handler";
 import { cloudArtifactTransportEnabled } from "../cloud-artifacts";
-import { cloudUploadEnabled, signCloudUploadRoute } from "../cloud-origin";
+import { CLOUD_UPLOAD_ENVELOPES, cloudUploadEnabled, signCloudUploadRoute } from "../cloud-origin";
 import { testUpstream } from "./upstream-fixture";
 
 // bridge-cloud-agent-uploads: the gateway half of the Cloud upload handoff.
@@ -205,6 +205,17 @@ describe("Cloud upload handoff at the gateway", () => {
     await assert.rejects(
       signCloudUploadRoute({ ...LOGIN, clientId: "x".repeat(4096) }, privateKey)
     );
+  });
+
+  it("refuses a resumable envelope on the one-request upload route before reading the body", async () => {
+    const token = (await handoffToken()).replace(
+      CLOUD_UPLOAD_ENVELOPES.upload.envelope,
+      CLOUD_UPLOAD_ENVELOPES.resumable.envelope
+    );
+    const { request, bodyRead } = uploadRequest(token);
+    const response = await handleCloudUploadRequest(request, deps());
+    assert.equal(response.status, 401);
+    assert.equal(bodyRead(), false);
   });
 
   it("refuses before reading the body or contacting a cell when the handoff's login is not current", async () => {

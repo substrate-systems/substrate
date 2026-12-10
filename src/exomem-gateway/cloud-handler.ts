@@ -1252,8 +1252,7 @@ function forwardContentLength(request: Request, headers: Headers): void {
 }
 
 /**
- * The existence gate all three session routes share (add-cloud-upload-sessions):
- * like `/upload`, they answer 404 unless the flag is on and a cell is selected.
+ * The session routes answer 404 unless the flag is on and a cell is selected.
  */
 function uploadSessionRoutesEnabled(
   config: ExomemCloudConfig,
