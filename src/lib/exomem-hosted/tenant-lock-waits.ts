@@ -12,6 +12,7 @@
 
 import {
   keysSideRecords,
+  readLockedLiveCell,
   verifyCeremonyProof,
   type CeremonyArguments,
   type CeremonyProof,
@@ -82,10 +83,9 @@ async function activeCell(tx: ExomemSql, tenantId: string): Promise<string | nul
 
 /**
  * The tenant's live cell when that cell is locked, else null, after the tenant row lock that
- * serializes ceremonies, waits and the gated operations. It reads the live cell's own lock record,
- * never the tenant's: a deleted cell keeps its record, and an account whose locked cell is gone
- * must still export a new cell and delete itself without a secret. With the switch off it locks
- * and reads nothing.
+ * serializes ceremonies, waits and the gated operations. An account whose locked cell is gone
+ * must still export a new cell and delete itself without a secret (`readLockedLiveCell`). With
+ * the switch off it locks and reads nothing.
  */
 export async function lockedLiveCell(tx: ExomemSql, tenantId: string): Promise<string | null> {
   if (!tenantLockEnabled()) return null;
@@ -93,14 +93,7 @@ export async function lockedLiveCell(tx: ExomemSql, tenantId: string): Promise<s
     /* exomem:tenant-lock-live-cell-lock-tenant */
     SELECT id FROM exomem_tenants WHERE id = ${tenantId}::uuid FOR UPDATE
   `;
-  const { rows } = await tx`
-    /* exomem:tenant-lock-live-cell */
-    SELECT keys.cell_id FROM exomem_tenant_lock_keys AS keys
-    WHERE keys.tenant_id = ${tenantId}::uuid
-      AND keys.cell_id = exomem_cloud_active_cell_id(${tenantId}::uuid)
-      AND keys.first_tenant_locked_statement_at IS NOT NULL
-  `;
-  return (rows[0]?.cell_id as string | undefined) ?? null;
+  return readLockedLiveCell(tx, tenantId);
 }
 
 /**

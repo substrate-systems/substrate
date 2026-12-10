@@ -65,14 +65,20 @@ export const NO_KEYS_SIDE_RECORDS: KeysSideRecords = {
   rekeyNewCell: async () => null,
 };
 
-async function anyCellLocked(tx: ExomemSql, tenantId: string): Promise<boolean> {
+/**
+ * The tenant's live cell when that cell is locked, else null, without any row lock. It reads the
+ * live cell's own lock record, never the tenant's: a deleted cell keeps its record, and an account
+ * whose locked cell is gone is not locked. A deciding caller takes the tenant row lock first.
+ */
+export async function readLockedLiveCell(tx: ExomemSql, tenantId: string): Promise<string | null> {
   const { rows } = await tx`
-    /* exomem:tenant-lock-on */
-    SELECT 1 AS present FROM exomem_tenant_lock_keys
-    WHERE tenant_id = ${tenantId}::uuid AND first_tenant_locked_statement_at IS NOT NULL
-    LIMIT 1
+    /* exomem:tenant-lock-live-cell */
+    SELECT keys.cell_id FROM exomem_tenant_lock_keys AS keys
+    WHERE keys.tenant_id = ${tenantId}::uuid
+      AND keys.cell_id = exomem_cloud_active_cell_id(${tenantId}::uuid)
+      AND keys.first_tenant_locked_statement_at IS NOT NULL
   `;
-  return rows.length === 1;
+  return (rows[0]?.cell_id as string | undefined) ?? null;
 }
 
 /**
@@ -81,7 +87,7 @@ async function anyCellLocked(tx: ExomemSql, tenantId: string): Promise<boolean> 
  * a ceremony.
  */
 export async function readTenantLockOn(tx: ExomemSql, tenantId: string): Promise<boolean> {
-  return keysSideRecords.wired && anyCellLocked(tx, tenantId);
+  return keysSideRecords.wired && (await readLockedLiveCell(tx, tenantId)) !== null;
 }
 
 /**
@@ -105,7 +111,7 @@ export const keysSideRecords: KeysSideRecords = {
       /* exomem:tenant-lock-on-lock-tenant */
       SELECT id FROM exomem_tenants WHERE id = ${tenantId}::uuid FOR UPDATE
     `;
-    return anyCellLocked(tx, tenantId);
+    return (await readLockedLiveCell(tx, tenantId)) !== null;
   },
   // Cell ids are globally unique; callers derive the cell through a tenant-scoped lookup first.
   ceremonyPublicKey: async (tx, cell) => {

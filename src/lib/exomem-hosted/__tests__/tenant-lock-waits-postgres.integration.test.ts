@@ -8,13 +8,16 @@ import { POST as evermatterExportsPost } from "../../../app/api/evermatter/cloud
 import { POST as deletionConfirmPost } from "../../../app/api/exomem/deletion/confirm/route";
 import { POST as waitPost } from "../../../app/api/exomem/cloud/lock/wait/route";
 import { POST as waitCancelPost } from "../../../app/api/exomem/cloud/lock/wait/cancel/route";
+import { GET as factorsGet } from "../../../app/api/exomem/access/factors/route";
 import {
   ceremonyArgumentHash,
   ceremonyProofMessage,
+  keysSideRecords,
   type CeremonyArguments,
   type CeremonyProof,
 } from "../ceremony-proof";
 import { reconcileCloudCellDesiredState } from "../cloud-lifecycle";
+import { changeCodeKeysFromHome } from "../code-keys";
 import { findCloudOAuthAccessToken } from "../cloud-oauth";
 import { createDeletionConfirmationToken, withExomemTransaction } from "../db";
 import { confirmDeletion } from "../deletion";
@@ -768,6 +771,28 @@ describe(
         );
         assert.equal(response.status, 201);
         await assert.rejects(startWait("export"), { code: "TENANT_LOCK_WAIT_NOT_NEEDED" });
+      });
+
+      it("leaves the sign-in reset, the code keys and the factors card unlocked", async () => {
+        await lockTheCell();
+        const lockOn = () => withExomemTransaction((tx) => keysSideRecords.lockOn(tx, TENANT));
+        assert.equal(await lockOn(), true);
+        await deleteTheLockedCell();
+        // The sign-in reset's start, finish and cancel read exactly this.
+        assert.equal(await lockOn(), false);
+
+        const card = await factorsGet(ctx.browserRequest("GET", "/api/exomem/access/factors"));
+        assert.equal(card.status, 200);
+        assert.equal(((await card.json()) as { lockOn: boolean }).lockOn, false);
+
+        await ctx.insertEmailCheck();
+        const key = { kind: "contact" as const, version: 1, publicKey: randomBytes(32).toString("hex") };
+        const added = await changeCodeKeysFromHome(
+          ctx.actor,
+          { op: "add", key },
+          { factorsOn: true, records: keysSideRecords }
+        );
+        assert.equal(added.codeKeyIds.length, 1);
       });
 
       it("ends the cell's live wait in the deleting write, so the assistants drop it and a new cell can ask", async () => {
