@@ -10,6 +10,7 @@ import {
 } from "../../../../lib/exomem-hosted/ceremony-proof";
 import type { ExomemSql } from "../../../../lib/exomem-hosted/db";
 import { mintCodeWrap } from "../../_lock/codes";
+import { lockCopy } from "../../_lock/copy";
 import { base64url, ceremonyPublicKey, keyCheckValue, newRoot } from "../../_lock/lock-format";
 
 // Home itself runs for real against stand-ins for the browser's private storage and the
@@ -154,7 +155,7 @@ function protectedExport(state: "ready" | "expired", exportId: string): ExportVi
 // The tenant lock's routes, for a test whose cell is locked: its status and a recovery-code wrap.
 type LockedRoutes = { status: Record<string, unknown>; codeWrap: Record<string, unknown> };
 
-function homeApi(initialExport: ExportView, lock?: LockedRoutes) {
+function homeApi(initialExport: ExportView, lock?: LockedRoutes, factors: object = FACTORS) {
   let current = initialExport;
   let answerExportPost: ((body: Record<string, unknown>) => Response) | null = null;
   const exportPosts: ExportPost[] = [];
@@ -200,7 +201,7 @@ function homeApi(initialExport: ExportView, lock?: LockedRoutes) {
       return Response.json({ success: true, pending: null, receipts: null });
     }
     if (path === "/api/evermatter/access/factors" && method === "GET") {
-      return Response.json(FACTORS);
+      return Response.json(factors);
     }
     if (path === "/api/evermatter/cloud/exports" && method === "POST") {
       exportPosts.push({ body: body!, headers });
@@ -230,7 +231,7 @@ function homeApi(initialExport: ExportView, lock?: LockedRoutes) {
   };
 }
 
-async function home(initialExport: ExportView, lock?: LockedRoutes) {
+async function home(initialExport: ExportView, lock?: LockedRoutes, factors?: object) {
   const dom = new JSDOM('<!doctype html><div id="mount"></div>', {
     url: "http://localhost/exomem/home",
   });
@@ -261,7 +262,7 @@ async function home(initialExport: ExportView, lock?: LockedRoutes) {
     disconnect() {}
   }
   const browser = browserStorageDouble();
-  const api = homeApi(initialExport, lock);
+  const api = homeApi(initialExport, lock, factors);
   const originals = new Map<string, PropertyDescriptor | undefined>();
   const globals: Record<string, unknown> = {
     window: dom.window,
@@ -525,4 +526,25 @@ it("a locked cell's export posts an unlock proof that the server verifies agains
     },
   });
   assert.deepEqual(page.api.unexpected, []);
+});
+
+it("the factors card warns an app-only owner with the lock on that losing the app device and every code loses the vault", async () => {
+  const page = await home(NONE, undefined, {
+    ...FACTORS,
+    card: {
+      ...FACTORS.card,
+      authenticatorApp: {
+        id: "app-1",
+        state: "active",
+        createdAt: "2026-01-01T00:00:00Z",
+        confirmedAt: "2026-01-01T00:00:00Z",
+      },
+      recommendationDismissedAt: null,
+    },
+    factorsOn: true,
+    passkeysOffered: true,
+    lockOn: true,
+  });
+  await page.until(() => page.button("Add a passkey"), "the factors recommendation");
+  assert.ok(page.text().includes(lockCopy.onlySignInFactorLoss), page.text());
 });

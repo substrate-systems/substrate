@@ -11,7 +11,7 @@ import {
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-/** POST /api/exomem/cloud/lock/wait: ask to export, delete or re-key without an unlock secret. */
+/** POST /api/exomem/cloud/lock/wait: ask to export or delete without an unlock secret (a re-key wait is refused until task 5.13). */
 export async function POST(request: Request): Promise<NextResponse> {
   return factorRoute(
     request,

@@ -256,10 +256,12 @@ export function useHomeFactors({
         }
       >
         {kind === "passkey"
-          ? recommendationCopy.passkeyToo
+          ? factors?.lockOn
+            ? lockCopy.onlySignInFactorLoss
+            : recommendationCopy.passkeyToo
           : kind === "app" && card && card.passkeys.length > 0
             ? factors?.lockOn
-              ? lockCopy.onlyPasskeyLoss
+              ? lockCopy.onlySignInFactorLoss
               : recommendationCopy.appToo
             : recommendationCopy.mailbox}
       </Notice>

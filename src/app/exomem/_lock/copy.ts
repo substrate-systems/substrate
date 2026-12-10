@@ -35,11 +35,11 @@ export const lockCopy = {
   warningTitle: "Before you lock your vault",
   warningBody:
     "The lock leaves Evermatter no copy of the vault keys. If you lose every unlock method and the recovery code, nobody — including Evermatter — can open the vault.",
-  // The recovery code signs the owner back in and unlocks the cell, so losing the only passkey
-  // device loses the vault only with the code gone too: then no passkey or app check can start a
-  // request. The factors recommendation shows the same line.
-  onlyPasskeyLoss:
-    "If you lose your only passkey device, you can sign in again with your recovery code. Without that code too, you can’t start a request and the vault is lost. A second passkey or an authenticator app on another device avoids this.",
+  // A recovery or contact code signs the owner back in and unlocks the cell, so losing the only
+  // sign-in factor device (a passkey or the authenticator app) loses the vault only with every
+  // code gone too: then no factor check can start a request. The factors card shows the same line.
+  onlySignInFactorLoss:
+    "If you lose the device that holds your only passkey or authenticator app, your recovery or contact code signs you in again, and without a code you can’t start a request and the vault is lost; a second sign-in factor on another device lets you start one.",
   warningSession:
     "Keep the recovery code offline and separate from your email. Anyone with that code and access to your email can read your memory.",
   acknowledge: "I understand the vault can be lost",
@@ -185,7 +185,7 @@ export const lockCopy = {
   cellLocksValue: "The request ends and the vault is lost",
   factNeeds: "Asks for",
   needsValue: "A fresh email code, plus your passkey or authenticator app if you have one",
-  factNoFactor: "Passkey lost, no app",
+  factNoFactor: "Sign-in factor lost, no code",
   // Only "I lost every unlock method" opens this card, so this owner holds no recovery code either.
   // Starting a request needs a passkey or app check, and a sign-in reset cannot finish while the
   // lock is on, so this owner has no way back; only a second passkey or an app set up earlier helps.

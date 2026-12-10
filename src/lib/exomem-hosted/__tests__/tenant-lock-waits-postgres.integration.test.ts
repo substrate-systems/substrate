@@ -257,15 +257,31 @@ describe(
         assert.equal(wait.operation, "delete");
       });
 
+      it("refuses a re-key wait, in the function and on the route, and writes no row", async () => {
+        await lockTheCell();
+        await ctx.insertEmailCheck();
+        await assert.rejects(startTenantLockWait(ctx.actor, { operation: "rekey" }), {
+          code: "INVALID_REQUEST",
+        });
+        const refused = await waitPost(
+          ctx.browserRequest("POST", "/api/exomem/cloud/lock/wait", { operation: "rekey" })
+        );
+        assert.equal(refused.status, 400);
+        const { rows } = await ctx.pool.query(
+          "SELECT count(*)::int AS n FROM exomem_tenant_lock_waits"
+        );
+        assert.equal(rows[0].n, 0);
+      });
+
       it("starts and cancels through the owner's session routes", async () => {
         await lockTheCell();
         await ctx.insertEmailCheck();
         const started = await waitPost(
-          ctx.browserRequest("POST", "/api/exomem/cloud/lock/wait", { operation: "rekey" })
+          ctx.browserRequest("POST", "/api/exomem/cloud/lock/wait", { operation: "delete" })
         );
         assert.equal(started.status, 200);
         const { wait } = (await started.json()) as { wait: { waitId: string; operation: string } };
-        assert.equal(wait.operation, "rekey");
+        assert.equal(wait.operation, "delete");
         const cancelled = await waitCancelPost(
           ctx.browserRequest("POST", "/api/exomem/cloud/lock/wait/cancel", {
             proof: chosenProof("cancelLockWait", {}),
