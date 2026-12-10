@@ -2,7 +2,6 @@
 // number that depends on deployment configuration is computed by the caller from lock status.
 
 import type { HomeWaitOperation, TenantLockWait, TenantLockWaitOperation } from "./lock-api";
-import { secondStepCopy } from "../_factors/copy";
 
 export const lockCopy = {
   sectionTitle: "Tenant lock",
@@ -182,7 +181,9 @@ export const lockCopy = {
   factNeeds: "Asks for",
   needsValue: "A fresh email code, plus your passkey or authenticator app if you have one",
   factNoFactor: "Passkey lost, no app",
-  noFactorValue: `Recover your sign-in first: sign out, then choose “${secondStepCopy.lost}”`,
+  // Starting a request needs a passkey or app check, and a sign-in reset cannot finish while the
+  // lock is on, so this owner has no way back; only a second passkey or an app set up earlier helps.
+  noFactorValue: "The request can’t start and the vault is lost",
   waitLengthUnknown: "Unknown: the wait setting can’t be read",
   cancelWait: "Cancel the request",
   cancellingWait: "Cancelling…",
