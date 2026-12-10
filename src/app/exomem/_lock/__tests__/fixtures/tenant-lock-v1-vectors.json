@@ -602,6 +602,19 @@
         "refuse_before_deriving": true
       },
       {
+        "name": "version_null",
+        "parameters": {
+          "iterations": 3,
+          "lanes": 4,
+          "memory_cost_kib": 65536,
+          "output_length": 32,
+          "salt_length": 16,
+          "version": null
+        },
+        "reason": "version must be 0x13",
+        "refuse_before_deriving": true
+      },
+      {
         "name": "salt_length_15",
         "parameters": {
           "iterations": 3,
@@ -650,6 +663,20 @@
           "lanes": 4,
           "memory_cost_kib": 65536,
           "output_length": 33,
+          "salt_length": 16,
+          "version": 19,
+          "version_hex": "13"
+        },
+        "reason": "output length must be 32 bytes",
+        "refuse_before_deriving": true
+      },
+      {
+        "name": "output_length_null",
+        "parameters": {
+          "iterations": 3,
+          "lanes": 4,
+          "memory_cost_kib": 65536,
+          "output_length": null,
           "salt_length": 16,
           "version": 19,
           "version_hex": "13"
