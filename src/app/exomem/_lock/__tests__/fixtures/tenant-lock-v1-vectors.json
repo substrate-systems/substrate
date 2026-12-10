@@ -304,6 +304,20 @@
         "refuse_before_deriving": true
       },
       {
+        "name": "memory_one_below_floor",
+        "parameters": {
+          "iterations": 3,
+          "lanes": 4,
+          "memory_cost_kib": 65535,
+          "output_length": 32,
+          "salt_length": 16,
+          "version": 19,
+          "version_hex": "13"
+        },
+        "reason": "memory_cost_kib must be from 65536 to 262144 KiB",
+        "refuse_before_deriving": true
+      },
+      {
         "name": "memory_above_cap",
         "parameters": {
           "iterations": 3,
