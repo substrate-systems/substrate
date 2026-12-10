@@ -7,6 +7,7 @@
 
 import { sha256 } from "@noble/hashes/sha2.js";
 import canonicalize from "canonicalize";
+import { exomemErrors } from "../exomem-hosted/errors";
 
 const CEREMONY_PROOF_LABEL = "evermatter/signin/v1/ceremony-proof";
 
@@ -98,7 +99,7 @@ const encoder = new TextEncoder();
 
 function jcs(value: unknown): string {
   const text = canonicalize(value);
-  if (text === undefined) throw new Error("ceremony value is not JSON");
+  if (text === undefined) throw exomemErrors.invalidRequest();
   return text;
 }
 
@@ -180,7 +181,7 @@ export function ceremonyArgumentJson<O extends CeremonyOperation>(
     case "cancelLockWait":
       return {};
   }
-  throw new Error("unknown ceremony operation");
+  throw exomemErrors.invalidRequest();
 }
 
 /** SHA-256, lowercase hex, of the RFC 8785 JSON text of the operation's canonical arguments. */

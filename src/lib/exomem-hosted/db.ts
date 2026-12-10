@@ -1363,9 +1363,9 @@ export async function createDeletionConfirmationToken(input: {
 /**
  * Consumes the confirmation and gates the tenant to `deletion_pending`. The
  * Cloud sweep and the Cloud deletion finish complete the deletion (Cloud
- * design D4).
+ * design D4). `execute` lets a locked tenant's gate consume the token in the
+ * gate's own transaction.
  */
-/** `execute` lets a locked tenant's gate consume the token in the gate's own transaction. */
 export async function consumeDeletionConfirmationAtomic(
   input: {
     userId: string;
