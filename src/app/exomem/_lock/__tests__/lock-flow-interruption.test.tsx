@@ -51,6 +51,8 @@ before(() => {
     defaultExport: ({ children, href }: { children: ReactNode; href: string }) =>
       createElement("a", { href }, children),
   });
+  // The factor dialogs import the whole factor API and its styles; this test never opens one.
+  mock.module("../../_factors/factor-flow.tsx", { namedExports: { ProofDialog: () => null } });
 });
 after(() => mock.reset());
 

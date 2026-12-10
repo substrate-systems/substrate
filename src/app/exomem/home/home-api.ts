@@ -15,6 +15,7 @@ import type {
   CloudHomeWhatsNewView,
 } from "@/lib/exomem-hosted/cloud-home-mcp";
 import type { CloudExportSummary } from "@/lib/exomem-hosted/cloud-exports";
+import type { CeremonyProof } from "@/lib/exomem/ceremony-protocol";
 import { isExomemMoney } from "@/lib/exomem/money";
 import { isTenantLockNoticeChange } from "@/lib/exomem/tenant-lock-notice-copy";
 import type { TenantLockHomeNotice } from "@/lib/exomem-hosted/tenant-lock-notices";
@@ -610,7 +611,9 @@ export type ExportProtection = { recipient: string; supersedes_export_id?: strin
 export async function startExport(
   exportId: string,
   protection?: ExportProtection,
-  ownerCsrf?: string
+  ownerCsrf?: string,
+  // A locked cell's unlock proof and app code; absent to use a request that has waited.
+  lock?: { proof: CeremonyProof; totpCode?: string }
 ): Promise<ExportStart> {
   const { status, body } = await send(
     "POST",
@@ -618,6 +621,7 @@ export async function startExport(
     {
       export_id: exportId,
       ...(protection ? { format: CLOUD_ENCRYPTED_EXPORT_FORMAT, ...protection } : {}),
+      ...lock,
     },
     ownerCsrf
   );

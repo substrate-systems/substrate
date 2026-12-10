@@ -66,6 +66,9 @@ function lockApiDouble() {
       activeCodeKeys: state.activeCodeKeys,
       passwordPausedUntil: null,
       passwordFloorGuesses: 10_000_000_000,
+      sessionId: SESSION,
+      waitHours: 168,
+      wait: null,
       wraps: state.wraps.map((wrap) => ({
         wrapId: wrap.wrapId,
         method: wrap.method,
@@ -295,8 +298,13 @@ before(() => {
       issuePasswordUnlockChallenge: () => api.issuePasswordUnlockChallenge(),
       unlockWithPasswordCheck: (input: never) => api.unlockWithPasswordCheck(input as never),
       unlockCodeWrap: () => api.unlockCodeWrap(),
+      startLockWait: () => Promise.reject(new Error("waits are in lock-wait.test.tsx")),
+      cancelLockWait: () => Promise.reject(new Error("waits are in lock-wait.test.tsx")),
+      HOME_WAIT_OPERATIONS: ["export", "delete"],
     },
   });
+  // The factor dialogs import the whole factor API; these tests never open one.
+  mock.module("../../_factors/factor-flow.tsx", { namedExports: { ProofDialog: () => null } });
   mock.module("../../_factors/factor-api.ts", {
     namedExports: {
       sendEmailCheck: () =>

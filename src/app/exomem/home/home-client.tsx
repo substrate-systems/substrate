@@ -99,9 +99,15 @@ import styles from "./home.module.css";
 import { activityEventKey, createActivityObserver, type ActivityEvent } from "./home-activity";
 import { SourceOffer } from "@/components/exomem/SourceOffer";
 import { useHomeFactors } from "../_factors/home-factors";
+import { lockCopy } from "../_lock/copy";
+import { readLockedCell, type LockStatus } from "../_lock/lock-api";
+import type { LockedCellProof, LockedCellRefusal } from "../_lock/locked-cell";
 
 const TenantLockHome = dynamic(() =>
   import("../_lock/lock-flow").then((module) => module.TenantLockHome)
+);
+const LockedCellGate = dynamic(() =>
+  import("../_lock/locked-cell").then((module) => module.LockedCellGate)
 );
 
 /** Home reads activity, and the status poll, this often while the tab is visible. */
@@ -200,6 +206,15 @@ export default function HomeClient({
     protection: ExportProtection;
   } | null>(null);
   const [exportMessage, setExportMessage] = useState<string | null>(null);
+  // An export of a locked cell, waiting on the unlock gate with the id and recipient it signs.
+  const [lockedExport, setLockedExport] = useState<{
+    status: LockStatus;
+    exportId: string;
+    protection: ExportProtection;
+    ownerCsrf: string;
+  } | null>(null);
+  // Bumped when the gate closes, so the lock section rereads a request it used, started or ended.
+  const [lockRevision, setLockRevision] = useState(0);
   const [downloadBusy, setDownloadBusy] = useState(false);
   const [billingBusy, setBillingBusy] = useState(false);
   const [billingError, setBillingError] = useState<{
@@ -625,6 +640,18 @@ export default function HomeClient({
           pendingProtectedExport.current = { account: exportAccount, id: exportId, protection };
         }
       }
+      if (protection && status?.tenantLock) {
+        const lock = await readLockedCell();
+        if (lock.kind === "unknown") {
+          if (lock.signedOut) void goToSignIn();
+          else setExportMessage(lockCopy.lockUnreadable);
+          return;
+        }
+        if (lock.kind === "locked") {
+          setLockedExport({ status: lock.status, exportId, protection, ownerCsrf });
+          return;
+        }
+      }
       const result = await startExport(exportId, protection, protection ? ownerCsrf : undefined);
       pendingProtectedExport.current = null;
       if (result.kind === "started") {
@@ -642,6 +669,38 @@ export default function HomeClient({
     } finally {
       if (mounted.current) setExportBusy(false);
     }
+  }
+
+  async function runLockedExport(lock: LockedCellProof): Promise<LockedCellRefusal> {
+    if (!lockedExport) return null;
+    const { exportId, protection, ownerCsrf } = lockedExport;
+    try {
+      const result = await startExport(exportId, protection, ownerCsrf, lock ?? undefined);
+      if (result.kind === "started") {
+        pendingProtectedExport.current = null;
+        setStatus((current) => (current ? { ...current, exportSummary: result.summary } : current));
+        closeLockedExport();
+        return null;
+      }
+      const text = exportRefusalText(result.code, result.retryAfterMs, { now: Date.now() });
+      // An export already running or replaced answers with no text: Home's status shows it.
+      if (text === null) {
+        void refreshStatus();
+        closeLockedExport();
+        return null;
+      }
+      return { code: result.code, text };
+    } catch (error) {
+      if (error instanceof SignedOutError) void goToSignIn();
+      if (error instanceof ExportAccountChangedError)
+        return { code: null, text: EXPORT_ACCOUNT_CHANGED };
+      return { code: null, text: lockCopy.failed };
+    }
+  }
+
+  function closeLockedExport() {
+    setLockedExport(null);
+    setLockRevision((revision) => revision + 1);
   }
 
   async function onDownload(exportId: string) {
@@ -776,6 +835,21 @@ export default function HomeClient({
         }}
         onClose={() => setReplaceExport(null)}
       />
+      {lockedExport ? (
+        <LockedCellGate
+          status={lockedExport.status}
+          operation="exportLockedCell"
+          arguments={{
+            exportId: lockedExport.exportId,
+            recipient: lockedExport.protection.recipient,
+            supersedesExportId: lockedExport.protection.supersedes_export_id ?? null,
+          }}
+          email={account?.kind === "owner" ? account.email : null}
+          run={runLockedExport}
+          onClose={closeLockedExport}
+          onSignedOut={() => void goToSignIn()}
+        />
+      ) : null}
     </>
   );
   const message = pageMessage && (
@@ -1140,6 +1214,7 @@ export default function HomeClient({
                     onSignedOut={goToSignIn}
                     notices={status.lockNotices}
                     onNoticeDismissed={lockNoticeDismissed}
+                    revision={lockRevision}
                   />
                 ) : undefined
               }

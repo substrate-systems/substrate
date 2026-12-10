@@ -18,9 +18,20 @@ import type {
   TenantLockWait,
   TenantLockWaitOperation,
 } from "@/lib/exomem-hosted/tenant-lock-waits";
-import { getPrivateJson, postPrivateJson } from "@/lib/exomem-hosted/hosted-browser";
+import {
+  getPrivateJson,
+  HostedBrowserError,
+  postPrivateJson,
+} from "@/lib/exomem-hosted/hosted-browser";
 
 export type { TenantLockWait, TenantLockWaitOperation };
+
+/** The requests Home starts and uses: export and deletion. The re-key has no Home screen yet. */
+export const HOME_WAIT_OPERATIONS = [
+  "export",
+  "delete",
+] as const satisfies readonly TenantLockWaitOperation[];
+export type HomeWaitOperation = (typeof HOME_WAIT_OPERATIONS)[number];
 
 const ROOT = "/api/exomem/cloud/lock";
 
@@ -71,6 +82,26 @@ export type ServedLockWrap = {
 
 export async function readLockStatus(): Promise<LockStatus> {
   return (await getPrivateJson(ROOT)) as LockStatus;
+}
+
+/** The lock in front of an export or a deletion: none, on, or not known right now. */
+export type LockedCell =
+  | { kind: "open" }
+  | { kind: "locked"; status: LockStatus }
+  | { kind: "unknown"; signedOut: boolean };
+
+export async function readLockedCell(): Promise<LockedCell> {
+  try {
+    const status = await readLockStatus();
+    return status.enabled ? { kind: "locked", status } : { kind: "open" };
+  } catch (error) {
+    // The routes answer 404 with the switch off and for a caller the lock does not cover.
+    if (error instanceof HostedBrowserError && error.status === 404) return { kind: "open" };
+    const signedOut =
+      error instanceof HostedBrowserError &&
+      (error.status === 401 || error.code === "EXOMEM_SESSION_INVALID");
+    return { kind: "unknown", signedOut };
+  }
 }
 
 export async function issueLockChallenge<O extends CeremonyOperation>(input: {
