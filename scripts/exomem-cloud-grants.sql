@@ -848,12 +848,11 @@ BEGIN
     -- Migration 0121: the same lookup probes the tenant's live lock wait and its newest
     -- tenant-lock notice for the tenant lock's account notice. Only these columns; a notice's
     -- dedupe key, retry time and Home dismissal stay unreadable.
+    -- The notices' operation column also comes from 0121, so both grants wait for its table.
     IF to_regclass('exomem_tenant_lock_waits') IS NOT NULL THEN
       GRANT SELECT (tenant_id, operation, state, requested_at, due_at, closes_at)
         ON exomem_tenant_lock_waits TO exomem_gateway;
-    END IF;
-    IF to_regclass('exomem_tenant_lock_home_notices') IS NOT NULL THEN
-      GRANT SELECT (tenant_id, change, occurred_at)
+      GRANT SELECT (tenant_id, change, operation, occurred_at)
         ON exomem_tenant_lock_home_notices TO exomem_gateway;
     END IF;
   END IF;

@@ -17,7 +17,10 @@ import type {
 import type { CloudExportSummary } from "@/lib/exomem-hosted/cloud-exports";
 import type { CeremonyProof } from "@/lib/exomem/ceremony-protocol";
 import { isExomemMoney } from "@/lib/exomem/money";
-import { isTenantLockNoticeChange } from "@/lib/exomem/tenant-lock-notice-copy";
+import {
+  isTenantLockNoticeChange,
+  isTenantLockWaitOperation,
+} from "@/lib/exomem/tenant-lock-notice-copy";
 import type { TenantLockHomeNotice } from "@/lib/exomem-hosted/tenant-lock-notices";
 import type {
   CloudMediaFigure,
@@ -231,6 +234,8 @@ function parseLockNotices(value: unknown): LockNotice[] {
     notices.push({
       noticeId: notice.noticeId,
       change: notice.change,
+      // An unknown operation reads as none, so the row still shows with the general sentence.
+      operation: isTenantLockWaitOperation(notice.operation) ? notice.operation : null,
       occurredAt: notice.occurredAt,
       retryAt: notice.retryAt,
     });

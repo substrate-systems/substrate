@@ -17,8 +17,10 @@ import {
 import { findCloudOAuthAccessToken } from "../cloud-oauth";
 import { createDeletionConfirmationToken, withExomemTransaction } from "../db";
 import { confirmDeletion } from "../deletion";
+import { drainExomemEmailOutbox } from "../email-outbox";
 import { digestSecret, generateExternalToken } from "../security";
 import { revokePasskey } from "../sign-in-factors";
+import { listTenantLockHomeNotices } from "../tenant-lock-notices";
 import { lockStatus } from "../tenant-lock-unlock";
 import {
   authorizeLockedCellOperation,
@@ -391,6 +393,34 @@ describe(
           cancel_reason: "ceremony",
         });
         assert.deepEqual(await noticeCount("wait_cancelled"), { mail: 1, home: 1 });
+      });
+
+      it("names the request's operation in its emails and Home rows", async () => {
+        await lockTheCell();
+        await startWait("export");
+        await cancelTenantLockWait(ctx.actor, { proof: chosenProof("cancelLockWait", {}) });
+        const sent: string[] = [];
+        await drainExomemEmailOutbox(
+          {},
+          {
+            sendEmail: async (input) => {
+              sent.push(input.textContent);
+              return { success: true };
+            },
+          }
+        );
+        const mail = sent.join("\n");
+        assert.match(
+          mail,
+          /Someone asked to export your locked Evermatter without an unlock secret\./
+        );
+        assert.match(mail, /A waiting request to export your Evermatter was cancelled\./);
+        assert.doesNotMatch(mail, /export, delete or re-key/);
+        const home = await listTenantLockHomeNotices(TENANT);
+        assert.deepEqual(home.map((notice) => [notice.change, notice.operation]).sort(), [
+          ["wait_cancelled", "export"],
+          ["wait_started", "export"],
+        ]);
       });
 
       it("keeps another tenant's wait out of reach", async () => {
@@ -800,6 +830,7 @@ describe(
         await cancelTenantLockWait(ctx.actor, { proof: chosenProof("cancelLockWait", {}) });
         const change = await lookup();
         assert.equal(change?.kind === "change" && change.change, "wait_cancelled");
+        assert.equal(change?.kind === "change" && change.operation, "export");
         assert.equal(
           change?.kind === "change" && change.endsAt.getTime() - change.occurredAt.getTime(),
           72 * 3_600_000

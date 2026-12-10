@@ -18,6 +18,7 @@ import {
   type CeremonyProof,
 } from "./ceremony-proof";
 import type { IssuedCeremonyOperation } from "../exomem/ceremony-protocol";
+import type { TenantLockWaitOperation } from "../exomem/tenant-lock-notice-copy";
 import { cloudX25519Recipient } from "../exomem/cloud-age-recipient";
 import { loadCloudGrantSigningKey } from "./cloud-config";
 import { signCloudJwt } from "./cloud-jwt";
@@ -303,16 +304,17 @@ export async function acceptLockCeremony(
     SET state = 'cancelled', cancel_reason = 'ceremony', ended_at = now()
     WHERE cell_id = ${cellId} AND tenant_id = ${account.tenantId}::uuid
       AND state IN ('waiting', 'matured')
-    RETURNING wait_id
+    RETURNING wait_id, operation
   `;
-  const cancelledWaitIds = rows.map((row) => row.wait_id as string);
-  for (const waitId of cancelledWaitIds) {
+  const cancelled = rows as { wait_id: string; operation: TenantLockWaitOperation }[];
+  for (const wait of cancelled) {
     await queueTenantLockNotice(tx, account, {
       change: "wait_cancelled",
-      dedupeKey: `wait_cancelled:${waitId}`,
+      dedupeKey: `wait_cancelled:${wait.wait_id}`,
+      operation: wait.operation,
     });
   }
-  return { cancelledWaitIds };
+  return { cancelledWaitIds: cancelled.map((wait) => wait.wait_id) };
 }
 
 export function requireLockActor(actor: FactorActor): asserts actor is Actor {

@@ -17,10 +17,11 @@ import { statusPageUrl } from "./status-page-url";
 import { exomemPublicPageUrl } from "./public-origin";
 import { emailDateTime, emailTimeSpan } from "../email-templates/exomem-email-time";
 import {
-  TENANT_LOCK_NOTICE_SENTENCES,
+  tenantLockNoticeSentence,
+  tenantLockWaitOperationWords,
   type TenantLockNoticeChange,
+  type TenantLockWaitOperation,
 } from "../exomem/tenant-lock-notice-copy";
-import type { TenantLockWaitOperation } from "./tenant-lock-waits";
 
 export const SAY_MAX_CHARS = 400;
 export const NOTICE_HEADER = "x-exomem-service-notice";
@@ -100,12 +101,14 @@ export type AccountNoticeReset = { requestedAt: Date; dueAt: Date; closesAt: Dat
  * authenticator app or a recovery code, or sign in on Home with a passkey. Times are UTC
  * because the assistant does not know the person's time zone.
  */
-function composeAccountNoticeSay(reset: AccountNoticeReset, at: Date): { state: "scheduled" | "active"; say: string } {
+function composeAccountNoticeSay(
+  reset: AccountNoticeReset,
+  at: Date
+): { state: "scheduled" | "active"; say: string } {
   const cancelUrl = exomemPublicPageUrl("/exomem/reset").toString();
   // The cancel instruction comes first: the header clip takes from the tail, so the dates —
   // the part that can stand losing — sit last (add-sign-in-reset, third-correction low 7).
-  const tail =
-    `they can cancel at ${cancelUrl} with two consecutive codes of their authenticator app or a recovery code, or sign in on Home with a passkey that signs in on its own`;
+  const tail = `they can cancel at ${cancelUrl} with two consecutive codes of their authenticator app or a recovery code, or sign in on Home with a passkey that signs in on its own`;
   if (at.getTime() < reset.dueAt.getTime()) {
     return {
       state: "scheduled",
@@ -132,7 +135,9 @@ function composeAccountNoticeSay(reset: AccountNoticeReset, at: Date): { state: 
  */
 export function noticeHeaderIsIncident(header: string): boolean {
   try {
-    const parsed = JSON.parse(Buffer.from(header, "base64url").toString("utf8")) as { kind?: unknown };
+    const parsed = JSON.parse(Buffer.from(header, "base64url").toString("utf8")) as {
+      kind?: unknown;
+    };
     return parsed.kind === "incident";
   } catch {
     return false;
@@ -168,13 +173,13 @@ export type TenantLockReplyNotice =
       dueAt: Date;
       closesAt: Date;
     }
-  | { kind: "change"; change: TenantLockNoticeChange; occurredAt: Date; endsAt: Date };
-
-const WAIT_OPERATION_WORDS: Record<TenantLockWaitOperation, string> = {
-  rekey: "re-key",
-  export: "export",
-  delete: "delete",
-};
+  | {
+      kind: "change";
+      change: TenantLockNoticeChange;
+      operation: TenantLockWaitOperation | null;
+      occurredAt: Date;
+      endsAt: Date;
+    };
 
 /**
  * The `say` of the tenant lock's `account` notice: what happened, then where the owner acts
@@ -189,14 +194,14 @@ function composeTenantLockNoticeSay(notice: TenantLockReplyNotice, at: Date): st
         : `It can run now, until ${emailDateTime(notice.closesAt, null)}`;
     return (
       SAY_INSTRUCTION +
-      `someone asked to ${WAIT_OPERATION_WORDS[notice.operation]} this Evermatter without its unlock secret. ` +
+      `someone asked to ${tenantLockWaitOperationWords(notice.operation)} this Evermatter without its unlock secret. ` +
       `If that was not them, they can cancel it in Home at ${homeUrl}. ` +
       `${when}; the ask came on ${emailDateTime(notice.requestedAt, null)}.`
     );
   }
   return (
     SAY_INSTRUCTION +
-    `${TENANT_LOCK_NOTICE_SENTENCES[notice.change]} ` +
+    `${tenantLockNoticeSentence(notice.change, notice.operation)} ` +
     `If that was not them, they can check it and act in Home at ${homeUrl}. ` +
     `It happened on ${emailDateTime(notice.occurredAt, null)}.`
   );

@@ -1,7 +1,13 @@
 import { cloudIssuerOrigin, type ExomemCloudResource } from "./cloud-config";
 import { exomemPublicBaseUrlFromEnv } from "./public-origin";
 import { LEGACY_OAUTH_PATH, OAUTH_PATH, type OAuthPath } from "../exomem/oauth-paths";
-import { advertisedScopes, publicScope, STORED_READ, STORED_WRITE, storedScope } from "../exomem/oauth-scopes";
+import {
+  advertisedScopes,
+  publicScope,
+  STORED_READ,
+  STORED_WRITE,
+  storedScope,
+} from "../exomem/oauth-scopes";
 import { appOrigins, isCompanyOrigin } from "../exomem/product-site";
 import type { OAuthClientContext } from "./oauth-client-context";
 import type { OAuthClientIdentity } from "./oauth-client-identity";
@@ -217,6 +223,7 @@ type CloudOAuthAuthorityRow = {
   lock_wait_due_at: Date | null;
   lock_wait_closes_at: Date | null;
   lock_change: TenantLockNoticeChange | null;
+  lock_change_operation: TenantLockWaitOperation | null;
   lock_change_occurred_at: Date | null;
   lock_change_ends_at: Date | null;
   client_platform: string | null;
@@ -281,6 +288,7 @@ async function findCloudOAuthAuthority(
            lock_wait.due_at AS lock_wait_due_at,
            lock_wait.closes_at AS lock_wait_closes_at,
            lock_change.change AS lock_change,
+           lock_change.operation AS lock_change_operation,
            lock_change.occurred_at AS lock_change_occurred_at,
            lock_change.ends_at AS lock_change_ends_at
     FROM token
@@ -330,7 +338,7 @@ async function findCloudOAuthAuthority(
       LIMIT 1
     ) AS lock_wait ON true
     LEFT JOIN LATERAL (
-      SELECT notice_row.change, notice_row.occurred_at,
+      SELECT notice_row.change, notice_row.operation, notice_row.occurred_at,
              notice_row.occurred_at + ${noticeHours} * interval '1 hour' AS ends_at
       FROM exomem_tenant_lock_home_notices AS notice_row
       WHERE ${lockOn}::boolean AND lock_wait.operation IS NULL
@@ -399,6 +407,7 @@ function cloudOAuthLogin(row: CloudOAuthAuthorityRow): ActiveCloudOAuthLogin {
           ? {
               kind: "change",
               change: row.lock_change,
+              operation: row.lock_change_operation,
               occurredAt: row.lock_change_occurred_at!,
               endsAt: row.lock_change_ends_at!,
             }

@@ -433,6 +433,7 @@ describe("the account notice of the tenant lock", () => {
     const change = {
       kind: "change" as const,
       change: "wrap_removed" as const,
+      operation: null,
       occurredAt: new Date(T0),
       endsAt: new Date(T0 + 72 * HOUR),
     };

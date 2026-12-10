@@ -31,22 +31,17 @@ import { tenantLockWaitHours } from "./tenant-lock-config";
 import { tenantLockEnabled } from "./tenant-lock-switch";
 import { queueTenantLockNotice, type TenantLockNoticeAccount } from "./tenant-lock-notices";
 import { lockTotpPasses } from "./tenant-lock-totp";
+import {
+  isTenantLockWaitOperation,
+  type TenantLockWaitOperation,
+} from "@/lib/exomem/tenant-lock-notice-copy";
 
 type OwnerActor = Extract<FactorActor, { kind: "owner" }>;
 
 // The cell lock-state writer of task 5.2 ends a cell's live waits when the cell locks.
 
-/**
- * The operations a wait can authorise: each is one gate that calls `takeMaturedTenantLockWait`.
- * Migration 0121's CHECK holds the same closed set, so a value added here fails until it is added
- * there too.
- */
-const TENANT_LOCK_WAIT_OPERATIONS = ["rekey", "export", "delete"] as const;
-export type TenantLockWaitOperation = (typeof TENANT_LOCK_WAIT_OPERATIONS)[number];
-
-export function isTenantLockWaitOperation(value: unknown): value is TenantLockWaitOperation {
-  return TENANT_LOCK_WAIT_OPERATIONS.some((operation) => operation === value);
-}
+// The operations a wait can authorise, each one gate that calls `takeMaturedTenantLockWait`.
+export { isTenantLockWaitOperation, type TenantLockWaitOperation };
 
 export type TenantLockWait = {
   waitId: string;
@@ -181,6 +176,7 @@ export async function startTenantLockWait(
       change: "wait_started",
       dedupeKey: `wait_started:${row.wait_id}`,
       retryAt: row.due_at,
+      operation: row.operation,
     });
     return waitOf(row);
   });
@@ -258,11 +254,13 @@ async function takeMaturedTenantLockWait(
         change: "wait_due",
         dedupeKey: `wait_due:${waitId}`,
         retryAt: wait.closes_at,
+        operation: input.operation,
       });
     }
     await queueTenantLockNotice(tx, account, {
       change: "wait_used",
       dedupeKey: `wait_used:${waitId}`,
+      operation: input.operation,
     });
   }
   return { waitId };
@@ -395,9 +393,9 @@ export async function sweepTenantLockWaits(
         UPDATE exomem_tenant_lock_waits SET state = 'matured', due_notified_at = now()
         WHERE wait_id = ${candidate.wait_id}::uuid AND state = 'waiting'
           AND due_notified_at IS NULL
-        RETURNING closes_at
+        RETURNING closes_at, operation
       `;
-      const row = rows[0] as { closes_at: Date } | undefined;
+      const row = rows[0] as { closes_at: Date; operation: TenantLockWaitOperation } | undefined;
       if (!row) return false;
       const account = await noticeAccount(tx, candidate.tenant_id);
       if (account) {
@@ -405,6 +403,7 @@ export async function sweepTenantLockWaits(
           change: "wait_due",
           dedupeKey: `wait_due:${candidate.wait_id}`,
           retryAt: row.closes_at,
+          operation: row.operation,
         });
       }
       return true;

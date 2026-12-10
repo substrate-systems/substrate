@@ -1,7 +1,9 @@
 import type { ExomemEmailScheme } from "@/lib/email-templates/exomem-email";
 import {
   isTenantLockNoticeChange,
+  isTenantLockWaitOperation,
   type TenantLockNoticeChange,
+  type TenantLockWaitOperation,
 } from "@/lib/exomem/tenant-lock-notice-copy";
 import type { ExomemThemeChoice } from "@/lib/exomem/theme";
 import { enqueueExomemEmail } from "./email-outbox";
@@ -19,6 +21,8 @@ export type TenantLockNoticeAccount = {
 export type TenantLockHomeNotice = {
   noticeId: string;
   change: TenantLockNoticeChange;
+  /** The request's operation, for the request changes; null on the others. */
+  operation: TenantLockWaitOperation | null;
   occurredAt: string;
   retryAt: string | null;
 };
@@ -29,8 +33,14 @@ export const TENANT_LOCK_HOME_NOTICE_LIMIT = 5;
 export async function queueTenantLockNotice(
   tx: ExomemSql,
   account: TenantLockNoticeAccount,
-  notice: { change: TenantLockNoticeChange; dedupeKey: string; retryAt?: Date | null }
+  notice: {
+    change: TenantLockNoticeChange;
+    dedupeKey: string;
+    retryAt?: Date | null;
+    operation?: TenantLockWaitOperation | null;
+  }
 ): Promise<void> {
+  const operation = notice.operation ?? null;
   const dedupeKey = `tenant_lock_notice:${notice.dedupeKey}`;
   await enqueueExomemEmail(tx, {
     kind: "tenant_lock_notice",
@@ -47,13 +57,15 @@ export async function queueTenantLockNotice(
       change: notice.change,
       occurredAt: new Date().toISOString(),
       retryAt: notice.retryAt?.toISOString() ?? null,
+      operation,
     },
   });
   await tx`
     /* exomem:tenant-lock-home-notice */
-    INSERT INTO exomem_tenant_lock_home_notices (tenant_id, change, dedupe_key, retry_at)
+    INSERT INTO exomem_tenant_lock_home_notices (tenant_id, change, operation, dedupe_key, retry_at)
     VALUES (
-      ${account.tenantId}::uuid, ${notice.change}, ${dedupeKey}, ${notice.retryAt ?? null}
+      ${account.tenantId}::uuid, ${notice.change}, ${operation}, ${dedupeKey},
+      ${notice.retryAt ?? null}
     )
     ON CONFLICT (dedupe_key) DO NOTHING
   `;
@@ -70,7 +82,7 @@ function isoTime(value: unknown): string | null {
 export async function listTenantLockHomeNotices(tenantId: string): Promise<TenantLockHomeNotice[]> {
   const { rows } = await executeExomemSql`
     /* exomem:tenant-lock-home-notices-list */
-    SELECT notice_id, change, occurred_at, retry_at
+    SELECT notice_id, change, operation, occurred_at, retry_at
     FROM exomem_tenant_lock_home_notices
     WHERE tenant_id = ${tenantId}::uuid AND seen_at IS NULL
     ORDER BY occurred_at DESC, notice_id
@@ -90,6 +102,7 @@ export async function listTenantLockHomeNotices(tenantId: string): Promise<Tenan
     notices.push({
       noticeId: row.notice_id,
       change: row.change,
+      operation: isTenantLockWaitOperation(row.operation) ? row.operation : null,
       occurredAt,
       retryAt,
     });

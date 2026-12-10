@@ -39,7 +39,9 @@ export function TenantLockNoticeRows({
       {notices.map((notice) => (
         <div className={styles.row} key={notice.noticeId}>
           <div className={styles.text}>
-            <span className={styles.title}>{tenantLockNoticeSentence(notice.change)}</span>
+            <span className={styles.title}>
+              {tenantLockNoticeSentence(notice.change, notice.operation)}
+            </span>
             <span className={styles.meta}>{dayMonthTime(notice.occurredAt)}</span>
             {failed === notice.noticeId && (
               <span className={styles.meta} role="alert">

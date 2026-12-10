@@ -42,3 +42,8 @@ CREATE INDEX exomem_tenant_lock_waits_closes_idx
 -- dismissed it, so it needs an index without the unseen filter.
 CREATE INDEX exomem_tenant_lock_home_notices_tenant_idx
   ON exomem_tenant_lock_home_notices (tenant_id, occurred_at DESC);
+
+-- A request's notices name its operation; the other changes, and rows stored before this column,
+-- leave it null.
+ALTER TABLE exomem_tenant_lock_home_notices
+  ADD COLUMN operation text CHECK (operation IN ('rekey', 'export', 'delete'));

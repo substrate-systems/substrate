@@ -802,6 +802,18 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
         delete: false,
       });
     }
+    // The gateway's token lookup reads exactly these columns for the lock's reply notice: a
+    // missing one fails every lookup while the lock is on.
+    await gatewayPool!.query(
+      "SELECT tenant_id, operation, state, requested_at, due_at, closes_at FROM exomem_tenant_lock_waits LIMIT 0"
+    );
+    await gatewayPool!.query(
+      "SELECT tenant_id, change, operation, occurred_at FROM exomem_tenant_lock_home_notices LIMIT 0"
+    );
+    await assert.rejects(
+      gatewayPool!.query("SELECT dedupe_key FROM exomem_tenant_lock_home_notices LIMIT 0"),
+      { code: "42501" }
+    );
     await assert.rejects(appPool!.query("DELETE FROM exomem_tenant_lock_password_failures"), {
       code: "42501",
     });
