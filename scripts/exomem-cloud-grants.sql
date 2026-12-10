@@ -336,6 +336,28 @@ BEGIN
     END IF;
   END IF;
 
+  -- The issuance entries (migration 0120) are append-only and written only by
+  -- the migration's triggers. substrate_app reads them for the access log, and
+  -- nothing else may touch them or their id sequence. This block sits in the
+  -- same script as the schema-wide grant above, so no commit leaves substrate_app
+  -- with write rights on the table.
+  IF to_regclass('exomem_cloud_issued_entries') IS NOT NULL THEN
+    REVOKE ALL ON exomem_cloud_issued_entries FROM PUBLIC;
+    FOREACH cloud_role IN ARRAY ARRAY['substrate_app', 'exomem_cellctl', 'exomem_gateway'] LOOP
+      IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = cloud_role) THEN
+        EXECUTE format('REVOKE ALL ON exomem_cloud_issued_entries FROM %I', cloud_role);
+        EXECUTE format(
+          'REVOKE ALL ON SEQUENCE %s FROM %I',
+          pg_get_serial_sequence('exomem_cloud_issued_entries', 'id'),
+          cloud_role
+        );
+      END IF;
+    END LOOP;
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'substrate_app') THEN
+      GRANT SELECT ON exomem_cloud_issued_entries TO substrate_app;
+    END IF;
+  END IF;
+
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'exomem_gateway')
      AND to_regclass('exomem_cloud_cells') IS NOT NULL THEN
     GRANT SELECT (cell_id, tenant_id, desired_state) ON exomem_cloud_cells TO exomem_gateway;

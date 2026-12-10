@@ -339,6 +339,8 @@ describe("Cell deletion grants PostgreSQL integration", { skip: !databaseUrl }, 
       assert.equal(body.cells, undefined, "a failed read names no cell");
     } finally {
       setOperationalEventSinkForTests(null);
+      // The cell's deletion entry references it with ON DELETE RESTRICT.
+      await pool!.query("DELETE FROM exomem_cloud_issued_entries WHERE cell_id = $1", [cellId]);
       await pool!.query("DELETE FROM exomem_cloud_cells WHERE cell_id = $1", [cellId]);
     }
     const events = lines.map((line) => JSON.parse(line) as { event: string; outcome: string });
