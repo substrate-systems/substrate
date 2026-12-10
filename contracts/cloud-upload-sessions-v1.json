@@ -109,6 +109,12 @@
     "split": "at the first colon; the capsule part is lowercase hex and re-encodes to the same hex",
     "forwarded_to_cell": "the cell secret only"
   },
+  "session_authority_ended": {
+    "status": 401,
+    "header": "Exomem-Upload-Refusal",
+    "code": "UPLOAD_SESSION_AUTHORITY_ENDED",
+    "rule": "The gateway emits this refusal for a verified expired capsule for the requested session or a matching login family or grant confirmed ended. The gateway never copies this header from a cell. On HEAD, the Cloud client discards the saved secret only for this refusal."
+  },
   "limits": {
     "patch_declared_body_max_bytes": 68157440,
     "cell_answer_max_bytes": 65536

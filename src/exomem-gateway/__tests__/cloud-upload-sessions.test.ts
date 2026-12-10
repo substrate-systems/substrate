@@ -20,7 +20,9 @@ import {
   CLOUD_UPLOAD_CELL_ANSWER_MAX_BYTES,
   CLOUD_UPLOAD_ENVELOPES,
   CLOUD_UPLOAD_PATCH_MAX_BYTES,
+  CLOUD_UPLOAD_SESSION_AUTHORITY_ENDED,
   CLOUD_UPLOAD_SESSION_METHODS,
+  CLOUD_UPLOAD_SESSION_REFUSAL_HEADER,
   CLOUD_UPLOAD_SESSION_SECRET_HEADER,
   CLOUD_UPLOAD_SESSIONS_PATH,
   CLOUD_UPLOAD_STATE_HEADER,
@@ -43,6 +45,7 @@ const CONTRACT = JSON.parse(
     purposes: Record<string, { fields: string[] }>;
   };
   session_capsule: { audience: string; max_lifetime_seconds: number; fields: string[] };
+  session_authority_ended: { status: number; header: string; code: string };
   limits: { patch_declared_body_max_bytes: number; cell_answer_max_bytes: number };
   paths: { create: string; session: string };
   methods: { session: string[] };
@@ -415,9 +418,10 @@ describe("Cloud upload sessions at the gateway", () => {
       request,
       deps({ findLogin: async () => assert.fail("an expired session cannot use a login") })
     );
-    assert.equal(response.status, 401);
-    assert.equal(response.headers.get("evermatter-upload-refusal"), "UPLOAD_SESSION_AUTHORITY_ENDED");
-    assert.equal(response.headers.get("exomem-upload-refusal"), "UPLOAD_SESSION_AUTHORITY_ENDED");
+    const refusal = CONTRACT.session_authority_ended;
+    assert.equal(response.status, refusal.status);
+    assert.equal(response.headers.get("evermatter-upload-refusal"), refusal.code);
+    assert.equal(response.headers.get(refusal.header), refusal.code);
   });
 
   it("marks the authority as ended on HEAD for a login confirmed ended by the gateway", async () => {
@@ -427,8 +431,9 @@ describe("Cloud upload sessions at the gateway", () => {
       uploadLoginEnded: async ({ familyId, grantId, resource }) =>
         familyId === LOGIN.familyId && grantId === LOGIN.grantId && resource === RESOURCE,
     }));
-    assert.equal(response.status, 401);
-    assert.equal(response.headers.get("evermatter-upload-refusal"), "UPLOAD_SESSION_AUTHORITY_ENDED");
+    const refusal = CONTRACT.session_authority_ended;
+    assert.equal(response.status, refusal.status);
+    assert.equal(response.headers.get(refusal.header), refusal.code);
   });
 
   it("keeps a temporary cell authentication failure separate from a dead session authority", async () => {
@@ -442,6 +447,20 @@ describe("Cloud upload sessions at the gateway", () => {
     assert.equal(response.status, 502);
     assert.deepEqual(await response.json(), { error: "CELL_AUTH_MISMATCH" });
     assert.equal(response.headers.get("evermatter-upload-refusal"), null);
+  });
+
+  it("strips a refusal marker even from a cell response the gateway relays", async () => {
+    const { request } = sessionRequest(await compositeSecret());
+    const refusal = CONTRACT.session_authority_ended;
+    const response = await handleCloudUploadSessionRequest(request, deps({
+      fetchCell: async () => new Response(null, {
+        status: 404,
+        headers: { [refusal.header]: refusal.code, "tus-resumable": "1.0.0" },
+      }),
+    }));
+    assert.equal(response.status, 404);
+    assert.equal(response.headers.get("tus-resumable"), "1.0.0");
+    assert.equal(response.headers.get(refusal.header), null);
   });
 
   it("refuses a malformed composite secret before the cell", async () => {
@@ -784,6 +803,8 @@ describe("Cloud upload sessions at the gateway", () => {
       CLOUD_UPLOAD_SESSION_SECRET_HEADER.legacy,
       CONTRACT.headers.session_secret.toLowerCase()
     );
+    assert.equal(CLOUD_UPLOAD_SESSION_REFUSAL_HEADER.legacy, CONTRACT.session_authority_ended.header.toLowerCase());
+    assert.equal(CLOUD_UPLOAD_SESSION_AUTHORITY_ENDED, CONTRACT.session_authority_ended.code);
     assert.equal(CLOUD_UPLOAD_STATE_HEADER.legacy, CONTRACT.relay.state_header.toLowerCase());
   });
 
