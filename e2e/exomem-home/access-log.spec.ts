@@ -147,7 +147,7 @@ test("an export recorded in the control database shows on its own cell's log onl
   ).toBeVisible();
   await expect(
     issued.getByText(
-      "Imports that ran without a signed grant (grant enforcement off) are not listed."
+      "Imports that ran without a signed grant are not listed."
     )
   ).toBeVisible();
   const rows = issued.locator("article");

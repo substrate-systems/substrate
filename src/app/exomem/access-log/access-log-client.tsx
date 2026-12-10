@@ -283,7 +283,7 @@ export default function AccessLogClient() {
                   plane.
                 </p>
                 <p className={styles.muted}>
-                  Imports that ran without a signed grant (grant enforcement off) are not listed.
+                  Imports that ran without a signed grant are not listed.
                 </p>
                 {view.issued.length === 0 && (
                   <p className={styles.muted}>

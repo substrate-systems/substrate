@@ -52,6 +52,8 @@ BEGIN
     DECLARE
       -- The application sets exomem.issuer inside its transaction. It shows the
       -- path of the write, not who made it: any role can set the setting.
+      -- A deletion entry reads the mark when the transaction commits, so a
+      -- transaction that clears it before commit is recorded as direct.
       path text := CASE WHEN current_setting('exomem.issuer', true) = 'application'
         THEN 'application' ELSE 'direct' END;
       committed_grant text;
