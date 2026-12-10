@@ -175,6 +175,7 @@ describe("tenant-lock browser ceremony proof", () => {
           cellId: CELL,
           sessionId: SESSION,
           ceremonySeed: seed,
+          clock: { serverNow: new Date().toISOString(), readAt: Date.now() },
         });
         await verifyCeremonyProof(tx, {
           op: operation,

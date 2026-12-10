@@ -78,6 +78,8 @@ function lockedStatus(wait: TenantLockWait | null, waitHours: number | null = 16
     passwordPausedUntil: null,
     passwordFloorGuesses: 1e10,
     sessionId: SESSION,
+    serverNow: new Date().toISOString(),
+    readAt: Date.now(),
     waitHours,
     wait,
     wraps: [
@@ -328,6 +330,27 @@ it("shows a waiting request's server dates and cancels it with an unlock the ser
   await page.until(() => page.text().includes("Request cancelled."), "the cancel note");
   assert.equal(cancels.length, 1);
   assert.equal(page.fact("Request"), null, "the reread status has no request");
+});
+
+it("signs the cancel on the server's clock when the device runs two minutes fast", async () => {
+  // The server's verification below reads `new Date()`, which keeps the real time.
+  const realNow = Date.now;
+  const fastClock = mock.method(Date, "now", () => realNow.call(Date) + 120_000);
+  try {
+    reads = [async () => lockedStatus(waitOf("export", "waiting")), async () => lockedStatus(null)];
+    lockApi.cancelLockWait = async ({ proof }) => {
+      await cell.verify("cancelLockWait", {}, proof);
+      return { cancelled: true };
+    };
+    const page = await lockSection();
+    await page.click("Cancel the request");
+    await page.click("Use the recovery code");
+    await page.type("Recovery or contact code", cell.recoveryCode);
+    await page.submit("Unlock");
+    await page.until(() => page.text().includes("Request cancelled."), "the cancel note");
+  } finally {
+    fastClock.mock.restore();
+  }
 });
 
 it("says nothing was waiting when the request ran before the cancel, and rereads the notices", async () => {

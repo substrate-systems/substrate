@@ -67,6 +67,8 @@ function lockApiDouble() {
       passwordPausedUntil: null,
       passwordFloorGuesses: 10_000_000_000,
       sessionId: SESSION,
+      serverNow: new Date().toISOString(),
+      readAt: Date.now(),
       waitHours: 168,
       wait: null,
       wraps: state.wraps.map((wrap) => ({

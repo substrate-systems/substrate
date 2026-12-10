@@ -800,6 +800,7 @@ async function cancelWaitWithRoot(
     arguments: {},
     cellId: status.cellId,
     sessionId: status.sessionId,
+    clock: status,
     ceremonySeed: ceremonySeed(root, status.cellId, version),
   });
   const { cancelled } = await cancelLockWait({ proof });

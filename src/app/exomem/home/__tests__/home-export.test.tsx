@@ -476,6 +476,8 @@ it("a locked cell's export posts an unlock proof that the server verifies agains
       passwordPausedUntil: null,
       passwordFloorGuesses: 1e10,
       sessionId,
+      serverNow: new Date().toISOString(),
+      readAt: Date.now(),
       waitHours: 168,
       wait: null,
       wraps: [
