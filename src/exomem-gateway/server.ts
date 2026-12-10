@@ -3,13 +3,21 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import {
   buildCloudProtectedResourceMetadata,
   cloudMediaDownloadLimit,
+  cloudUploadSessionLimit,
   handleCloudDiscoveryRequest,
   handleCloudDownloadRequest,
   handleCloudImportRecipientRequest,
   handleCloudMcpRequest,
   handleCloudUploadRequest,
+  handleCloudUploadSessionCreateRequest,
+  handleCloudUploadSessionRequest,
 } from "./cloud-handler";
-import { CLOUD_DISCOVERY_PATH, CLOUD_DOWNLOAD_PATH, CLOUD_UPLOAD_PATH } from "./cloud-origin";
+import {
+  CLOUD_DISCOVERY_PATH,
+  CLOUD_DOWNLOAD_PATH,
+  CLOUD_UPLOAD_PATH,
+  CLOUD_UPLOAD_SESSIONS_PATH,
+} from "./cloud-origin";
 import { CLOUD_IMPORT_RECIPIENT_PATH } from "../lib/exomem/cloud-import-contract";
 import { FAVICON, FAVICON_HEADERS, FAVICON_PATH } from "./favicon";
 import {
@@ -49,6 +57,8 @@ class InvalidNodeRequestError extends Error {}
 export type GatewayServerOptions = {
   handleCloudMcp?: typeof handleCloudMcpRequest;
   handleCloudUpload?: typeof handleCloudUploadRequest;
+  handleCloudUploadSessionCreate?: typeof handleCloudUploadSessionCreateRequest;
+  handleCloudUploadSession?: typeof handleCloudUploadSessionRequest;
   handleCloudDownload?: typeof handleCloudDownloadRequest;
   handleCloudImportRecipient?: typeof handleCloudImportRecipientRequest;
   handleCloudDiscovery?: typeof handleCloudDiscoveryRequest;
@@ -161,6 +171,10 @@ function boundedMilliseconds(value: number, name: string): number {
 export function createGatewayServer(options: GatewayServerOptions = {}): Server {
   const handleCloudMcp = options.handleCloudMcp ?? handleCloudMcpRequest;
   const handleCloudUpload = options.handleCloudUpload ?? handleCloudUploadRequest;
+  const handleCloudUploadSessionCreate =
+    options.handleCloudUploadSessionCreate ?? handleCloudUploadSessionCreateRequest;
+  const handleCloudUploadSession =
+    options.handleCloudUploadSession ?? handleCloudUploadSessionRequest;
   const handleCloudDownload = options.handleCloudDownload ?? handleCloudDownloadRequest;
   const handleCloudImportRecipient =
     options.handleCloudImportRecipient ?? handleCloudImportRecipientRequest;
@@ -175,8 +189,9 @@ export function createGatewayServer(options: GatewayServerOptions = {}): Server 
   if (!Number.isInteger(maxInflight) || maxInflight < 1 || maxInflight > 128) {
     throw new Error("EXOMEM_GATEWAY_MAX_INFLIGHT must be an integer from 1 to 128");
   }
-  // Both settings fail at start, not on the first request that reads them.
+  // All three settings fail at start, not on the first request that reads them.
   cloudMediaDownloadLimit();
+  cloudUploadSessionLimit();
   downloadTicketLifetimeSeconds();
   // A reader that stops reading would keep its slots, which the MCP route shares.
   const downloadIdleMs = boundedMilliseconds(
@@ -237,14 +252,20 @@ export function createGatewayServer(options: GatewayServerOptions = {}): Server 
           ? handleCloudMcp
           : cloudMcpPath && path === CLOUD_UPLOAD_PATH && request.method === "POST"
             ? handleCloudUpload
-            : cloudMcpPath && path === CLOUD_DOWNLOAD_PATH && request.method === "GET"
-              ? handleCloudDownload
-              : cloudMcpPath && path === CLOUD_IMPORT_RECIPIENT_PATH && request.method === "GET"
-                ? handleCloudImportRecipient
-                : // The discovery handler owns its 405.
-                  cloudMcpPath && path === CLOUD_DISCOVERY_PATH
-                  ? handleCloudDiscovery
-                  : null;
+            : // The session routes answer 404 themselves unless the flag is on.
+              cloudMcpPath && path === CLOUD_UPLOAD_SESSIONS_PATH && request.method === "POST"
+              ? handleCloudUploadSessionCreate
+              : // Every method: the handler owns the contract's method list and its 405.
+                cloudMcpPath && path.startsWith(`${CLOUD_UPLOAD_SESSIONS_PATH}/`)
+                ? handleCloudUploadSession
+                : cloudMcpPath && path === CLOUD_DOWNLOAD_PATH && request.method === "GET"
+                  ? handleCloudDownload
+                  : cloudMcpPath && path === CLOUD_IMPORT_RECIPIENT_PATH && request.method === "GET"
+                    ? handleCloudImportRecipient
+                    : // The discovery handler owns its 405.
+                      cloudMcpPath && path === CLOUD_DISCOVERY_PATH
+                      ? handleCloudDiscovery
+                      : null;
       if (!handle) {
         response.writeHead(404, CACHE_HEADERS).end();
         return;

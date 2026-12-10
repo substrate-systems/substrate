@@ -60,6 +60,13 @@ export type ExomemCloudConfig = ExomemCloudResource &
      * Absent leaves uploads off; enabling artifact transport alone never selects a cell.
      */
     uploadCells?: ReadonlySet<string>;
+    /**
+     * The gateway serves the resumable session routes
+     * (add-cloud-upload-sessions). The routes still need a cell selected for
+     * uploads above, so the flag alone changes nothing without the upload
+     * feature and its cell list.
+     */
+    uploadSessionsEnabled?: boolean;
     /** The gateway answers the Cloud transfer tools itself; off sends every call to the cell. */
     transferToolsEnabled?: boolean;
   }>;
@@ -224,6 +231,12 @@ export function loadExomemCloudConfig(env: EnvironmentSource = process.env): Exo
   const transportEnabled = transport === "1" || transport === "true";
   // Exactly "true" turns uploads on, the same reading as the transfer-tools switch.
   const uploadsEnabled = env.EXOMEM_CLOUD_UPLOAD_ENABLED?.trim().toLowerCase() === "true";
+  // The session routes read the same way (add-cloud-upload-sessions D4).
+  // The flag alone can serve nothing: every session route also needs an upload
+  // cell, so it never joins featureNeedsKey — that would only demand the key
+  // for a route that cannot answer.
+  const uploadSessionsEnabled =
+    env.EXOMEM_CLOUD_UPLOAD_SESSIONS_ENABLED?.trim().toLowerCase() === "true";
   // Loaded whenever it is set, so the gateway can sign a proof for every cell, not only the cells
   // that a feature selects.
   const featureNeedsKey = transportEnabled || uploadsEnabled;
@@ -234,6 +247,7 @@ export function loadExomemCloudConfig(env: EnvironmentSource = process.env): Exo
       ...resource,
       cellTokenKey,
       ...(artifactSigningKey ? { artifactSigningKey } : {}),
+      uploadSessionsEnabled,
       transferToolsEnabled,
     };
   }
@@ -255,6 +269,7 @@ export function loadExomemCloudConfig(env: EnvironmentSource = process.env): Exo
     artifactSigningKey,
     ...(artifactCells ? { artifactCells, artifactAllCells: allCells } : {}),
     ...(uploadCells ? { uploadCells } : {}),
+    uploadSessionsEnabled,
     transferToolsEnabled,
   };
 }

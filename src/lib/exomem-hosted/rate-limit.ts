@@ -211,6 +211,14 @@ export const EXOMEM_RATE_LIMITS = {
     limit: 300,
     windowSeconds: 60,
   },
+  // Resumable session parts run back to back for hours
+  // beside MCP calls; their own bucket (add-cloud-upload-sessions D7) keeps them
+  // off the MCP identity's, twice its size since parts arrive one after another.
+  uploadSessionIdentity: {
+    scope: "exomem:upload-session:identity",
+    limit: 600,
+    windowSeconds: 60,
+  },
   // Wrong sign-in codes from a browser with a valid device cookie for the account (`sign-in-device.ts`),
   // per browser. Such a browser spends only this budget, never the account's or the network
   // address's, so a stranger's wrong codes cannot lock it out. Only someone at that browser can
