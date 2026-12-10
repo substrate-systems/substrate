@@ -31,6 +31,7 @@ export const CLOUD_DISCOVERY_PATH = "/.well-known/exomem-cell";
 // The resumable-session routes the gateway proxies
 // (add-cloud-upload-sessions); every path here is pinned by the wire contract.
 export const CLOUD_UPLOAD_SESSIONS_PATH = "/upload/sessions";
+export const CLOUD_UPLOAD_SESSION_SENDER_PATH = `${CLOUD_UPLOAD_SESSIONS_PATH}/sender`;
 // The wire contract's client-visible upload headers. Each is read under either
 // spelling and written under both, as the cell and the attach client already do.
 export const CLOUD_UPLOAD_SESSION_SECRET_HEADER = renamedBareHeader("exomem-upload-secret");

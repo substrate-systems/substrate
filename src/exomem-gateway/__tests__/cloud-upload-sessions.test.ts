@@ -11,6 +11,7 @@ import {
   handleCloudMcpRequest,
   handleCloudUploadSessionCreateRequest,
   handleCloudUploadSessionRequest,
+  handleCloudUploadSessionSenderRequest,
   resetCloudGatewayConcurrencyForTests,
   type CloudGatewayDependencies,
 } from "../cloud-handler";
@@ -326,6 +327,51 @@ describe("Cloud upload sessions at the gateway", () => {
       })
     );
     assert.equal(response.status, 201);
+  });
+
+  it("relays the sender's exact bytes with a fresh proof for the upload ticket", async () => {
+    const ticketPrefix = "exomem-upload:";
+    const capsule = await signCloudUploadRoute(LOGIN, privateKey);
+    const hex = Buffer.from(capsule, "ascii").toString("hex");
+    const token = `${envelopePrefix(ticketPrefix)}${hex}:${NONCE}`;
+    const sender = "#evermatter\nprintf 'café\\n'\n";
+    const request = new Request("http://gateway.invalid/upload/sessions/sender", {
+      headers: { authorization: `Bearer ${token}`, cookie: "caller_cookie=secret" },
+    });
+
+    const response = await handleCloudUploadSessionSenderRequest(request, deps({
+      fetchCell: async (input, init) => {
+        assert.equal(new URL(String(input)).pathname, "/upload/sessions/sender");
+        assert.equal(init?.method, "GET");
+        assert.equal(init?.redirect, "error");
+        assert.equal(init?.body, undefined);
+        const headers = new Headers(init?.headers);
+        assert.equal(headers.get("authorization"), `Bearer ${deriveCloudCellBearer(CELL_TOKEN_KEY, CELL)}`);
+        assert.equal(headers.get("cookie"), null);
+        assert.equal(headers.get("x-evermatter-cloud-upload-ticket"), ticketPrefix + NONCE);
+        const { payload } = await jwtVerify(headers.get("x-evermatter-cloud-origin")!, publicKey, {
+          issuer: RESOURCE,
+          audience: "exomem-cloud-origin",
+        });
+        assert.equal(payload.purpose, "upload");
+        assert.equal(payload.resource, RESOURCE);
+        assert.equal(payload.ticket_sha256, createHash("sha256").update(ticketPrefix + NONCE).digest("hex"));
+        return new Response(sender, { headers: { "content-type": "text/plain; charset=utf-8" } });
+      },
+    }));
+
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("content-type"), "text/plain; charset=utf-8");
+    assert.match(response.headers.get("cache-control") ?? "", /\bno-store\b/);
+    assert.deepEqual(Buffer.from(await response.arrayBuffer()), Buffer.from(sender));
+  });
+
+  it("refuses a sender fetch without an upload envelope before looking up a login", async () => {
+    const response = await handleCloudUploadSessionSenderRequest(
+      new Request("http://gateway.invalid/upload/sessions/sender"),
+      deps({ findLogin: async () => assert.fail("the login was looked up without a ticket") })
+    );
+    assert.equal(response.status, 401);
   });
 
   it("refuses a session request whose capsule names another session, another cell, or a login that changed, before the cell", async () => {

@@ -26,6 +26,7 @@ import {
   CLOUD_UPLOAD_ROUTE_HEADER,
   CLOUD_UPLOAD_SESSION_METHODS,
   CLOUD_UPLOAD_SESSION_SECRET_HEADER,
+  CLOUD_UPLOAD_SESSION_SENDER_PATH,
   CLOUD_UPLOAD_SESSIONS_PATH,
   CLOUD_UPLOAD_STATE_HEADER,
   CLOUD_UPLOAD_TICKET_HEADER,
@@ -76,7 +77,7 @@ import {
   CLOUD_IMPORT_RECIPIENT_PATH,
   cloudImportRecipientId,
 } from "../lib/exomem/cloud-import-contract";
-import { readBoundedJsonRequest } from "../lib/exomem-hosted/bounded-json";
+import { readBoundedBytes, readBoundedJsonRequest } from "../lib/exomem-hosted/bounded-json";
 import { createExomemWaitBudget, executeExomemSql } from "../lib/exomem-hosted/db";
 import { deriveCloudCellBearer } from "../lib/exomem-hosted/cloud-cell-bearer";
 import { verifyDownloadTicket } from "../lib/exomem-hosted/cloud-download-ticket";
@@ -1131,6 +1132,8 @@ async function callUploadCell(
       headers,
       body: streamBody ? request.body : undefined,
       duplex: "half",
+      // Upload proofs and tickets may go only to the route selected by the gateway.
+      redirect: "error",
       signal: request.signal,
       dispatcher: (dependencies.upstream ?? gatewayCloudUpstream()).dispatcher,
     } as RequestInit);
@@ -1338,6 +1341,77 @@ function uploadSessionBusy(): Response {
       headers: { ...CACHE_HEADERS, "retry-after": String(UPLOAD_SESSION_RETRY_AFTER_SECONDS) },
     }
   );
+}
+
+/** Fetch the sender using the same login and ticket the cell will check on create. */
+export async function handleCloudUploadSessionSenderRequest(
+  request: Request,
+  dependencies: CloudGatewayDependencies = {}
+): Promise<Response> {
+  const config = dependencies.config ?? loadExomemCloudConfig();
+  const key = config.artifactSigningKey;
+  if (!key || !uploadSessionRoutesEnabled(config, key)) {
+    return new Response(null, { status: 404, headers: CACHE_HEADERS });
+  }
+  if (request.method !== "GET") {
+    return new Response(null, { status: 405, headers: { ...CACHE_HEADERS, allow: "GET" } });
+  }
+  if (hasForbiddenGatewayHeaders(request.headers)) {
+    return errorResponse(400, "HOSTED_SELECTOR_REJECTED");
+  }
+  const admitted = await admitCloudUploadEnvelope(
+    request,
+    ["upload"],
+    config,
+    key,
+    dependencies.findLogin ?? findCloudOAuthLogin
+  );
+  if ("response" in admitted) return admitted.response;
+  const { ticket, login } = admitted;
+  const traffic = await admitUploadSessionTraffic(login, dependencies);
+  if ("response" in traffic) return traffic.response;
+  try {
+    const headers = await cellUploadHeaders(login, key, config, { purpose: "upload", ticket });
+    setRenamed(headers, CLOUD_UPLOAD_TICKET_HEADER, ticket);
+    const called = await callUploadCell(
+      request,
+      login,
+      CLOUD_UPLOAD_SESSION_SENDER_PATH,
+      headers,
+      false,
+      dependencies
+    );
+    if ("response" in called) return called.response;
+    return await relayUploadSenderAnswer(called.upstream);
+  } finally {
+    traffic.release();
+  }
+}
+
+async function relayUploadSenderAnswer(upstream: Response): Promise<Response> {
+  if (upstream.status === 401) {
+    const answer = await readCellUploadAnswerBytes(upstream);
+    return answer?.value.code === CELL_TICKET_REFUSAL
+      ? cellAnswerResponse(answer, 401, new Headers(CACHE_HEADERS))
+      : errorResponse(502, "CELL_AUTH_MISMATCH");
+  }
+  const contentType = upstream.headers.get("content-type")?.split(";", 1)[0].trim().toLowerCase();
+  if (upstream.status !== 200 || contentType !== "text/plain") {
+    await upstream.body?.cancel().catch(() => undefined);
+    return upstream.status >= 400
+      ? errorResponse(upstream.status, "UPLOAD_SENDER_UNAVAILABLE")
+      : errorResponse(502, "CELL_ANSWER_INVALID");
+  }
+  try {
+    // The served line pins the sender's digest, so preserve the cell's exact bytes.
+    const bytes = await readBoundedBytes(upstream, CLOUD_UPLOAD_CELL_ANSWER_MAX_BYTES);
+    return new Response(new Uint8Array(bytes), {
+      headers: { ...CACHE_HEADERS, "content-type": "text/plain; charset=utf-8" },
+    });
+  } catch {
+    if (!upstream.body?.locked) await upstream.body?.cancel().catch(() => undefined);
+    return errorResponse(502, "CELL_ANSWER_INVALID");
+  }
 }
 
 /**
