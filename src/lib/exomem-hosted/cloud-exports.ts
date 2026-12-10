@@ -37,11 +37,17 @@ import { ERROR_CODE_FORMAT } from "./error-code-format";
 import { cloudBearerChallenge } from "./cloud-oauth";
 import { cloudX25519Recipient } from "../exomem/cloud-age-recipient";
 import { markApplicationIssuance } from "./cloud-issuance";
+import { keysSideRecords } from "./ceremony-proof";
 import { signCloudOperationGrant } from "./cloud-operation-grants";
-import { resolveCloudOwnerPrincipal } from "./cloud-owner-principal";
+import { resolveCloudOwnerPrincipal, type CloudOwnerPrincipal } from "./cloud-owner-principal";
 import { ExomemHostedError, exomemErrors, safeErrorResponse } from "./errors";
 import { readBoundedJsonRequest } from "./http";
 import { EXOMEM_RATE_LIMITS, takeExomemRateLimit } from "./rate-limit";
+import type { FactorActor } from "./sign-in-factor-state";
+import { queueTenantLockNotice } from "./tenant-lock-notices";
+import { CEREMONY_PROOF_BODY } from "./tenant-lock-route-input";
+import { tenantLockEnabled } from "./tenant-lock-switch";
+import { authorizeLockedCellOperation } from "./tenant-lock-waits";
 
 /** Exports one tenant may start in a rolling 24 hours; each one pauses a serving cell. */
 const CLOUD_EXPORTS_PER_DAY = 3;
@@ -311,13 +317,28 @@ export async function readCloudExport(
   return cloudExportSummary(row.export_id ? row : null, row, now);
 }
 
+/** A locked cell exports only to its owner's browser session; a bearer is told to use Home. */
+function lockedExportActor(
+  principal: CloudOwnerPrincipal
+): Extract<FactorActor, { kind: "owner" }> {
+  if (principal.via !== "session") throw exomemErrors.tenantLockHomeRequired();
+  return {
+    kind: "owner",
+    sessionId: principal.sessionId,
+    tenantId: principal.tenantId,
+    userId: principal.userId,
+    reviewer: principal.reviewer,
+  };
+}
+
 /**
  * Starts an export, or answers a retry of the same `export_id`. A ready
  * export of the cell is superseded in the same transaction, so the cell
- * controller deletes its archive.
+ * controller deletes its archive. A cell under the tenant lock exports only
+ * through `authorizeLockedCellOperation`, in this transaction.
  */
 async function createCloudExport(
-  principal: CloudExportPrincipal,
+  principal: CloudOwnerPrincipal,
   request: CreateExportRequest,
   env: EnvironmentSource | undefined,
   now: Date = new Date()
@@ -328,14 +349,37 @@ async function createCloudExport(
     "supersedes_export_id" in request ? request.supersedes_export_id?.toLowerCase() : undefined;
   try {
     return await withExomemTransaction(async (tx) => {
+      // The tenant row lock comes before the cell's, in the lock ceremonies' order, so a ceremony,
+      // a wait and this export serialize per tenant. With the switch off it locks and reads nothing.
+      const locked = await keysSideRecords.lockOn(tx, principal.tenantId);
       const cell = await lockLiveCell(tx, principal);
       if (!cell) throw unavailable();
+      const lockActor = locked ? lockedExportActor(principal) : null;
       if (recipient && !cell.encrypted_exports_enrolled_at) throw encryptionUnavailable();
-      if (!recipient && cell.encrypted_exports_enrolled_at) throw encryptionRequired();
+      // A locked cell's vault leaves only sealed to the owner's key, never as a legacy ZIP.
+      if (!recipient && (cell.encrypted_exports_enrolled_at || lockActor))
+        throw encryptionRequired();
       const retried = await exportRow(tx, cell.cell_id, exportId);
       if (retried) {
         if (retried.recipient !== recipient) throw conflict();
         return { export: cloudExportSummary(retried, cell, now), created: false };
+      }
+      if (lockActor) {
+        const authorized = await authorizeLockedCellOperation(tx, lockActor, {
+          cellId: cell.cell_id,
+          ceremony: "exportLockedCell",
+          args: { exportId, recipient, supersedesExportId: predecessor ?? null },
+          wait: "export",
+          proof: "proof" in request ? (request.proof ?? null) : null,
+          totpCode: "totpCode" in request ? (request.totpCode ?? null) : null,
+        });
+        // A used wait queues its own notice; an unlocked export tells the owner here.
+        if (authorized.via === "ceremony") {
+          await queueTenantLockNotice(tx, authorized.account, {
+            change: "export_started",
+            dedupeKey: `export_started:${exportId}`,
+          });
+        }
       }
       if (!cell.observed_image) {
         // cellctl records an image only once a pod of the cell was ready, so a
@@ -621,16 +665,27 @@ async function requestCloudExportLink(
   }
 }
 
+const ENCRYPTED_EXPORT_FIELDS = {
+  format: z.literal(CLOUD_ENCRYPTED_EXPORT_FORMAT),
+  export_id: z.uuid(),
+  recipient: cloudX25519Recipient,
+  supersedes_export_id: z.uuid().optional(),
+};
 const CreateExportBody = z.union([
   z.strictObject({ export_id: z.uuid().optional() }),
+  z.strictObject(ENCRYPTED_EXPORT_FIELDS),
+]);
+// With the tenant lock switch on, an encrypted export may carry the lock ceremony's proof and app
+// code; with it off the body is exactly the one above.
+const LockCreateExportBody = z.union([
+  z.strictObject({ export_id: z.uuid().optional() }),
   z.strictObject({
-    format: z.literal(CLOUD_ENCRYPTED_EXPORT_FORMAT),
-    export_id: z.uuid(),
-    recipient: cloudX25519Recipient,
-    supersedes_export_id: z.uuid().optional(),
+    ...ENCRYPTED_EXPORT_FIELDS,
+    proof: CEREMONY_PROOF_BODY.optional(),
+    totpCode: z.string().max(16).optional(),
   }),
 ]);
-type CreateExportRequest = z.infer<typeof CreateExportBody>;
+type CreateExportRequest = z.infer<typeof LockCreateExportBody>;
 const ExportLinkBody = z.strictObject({
   format: z.literal(CLOUD_ENCRYPTED_EXPORT_FORMAT).optional(),
 });
@@ -667,7 +722,7 @@ export async function handleCloudExportsRequest(
     if (!cloudExportsEnabled(dependencies.env)) throw notFound();
     const owner = await resolveCloudOwnerPrincipal(request, dependencies.env);
     if (request.method === "GET") return respond({ export: await readCloudExport(owner) });
-    const body = CreateExportBody.safeParse(
+    const body = (tenantLockEnabled() ? LockCreateExportBody : CreateExportBody).safeParse(
       request.body ? await readBoundedJsonRequest(request, 1024) : {}
     );
     if (!body.success) throw exomemErrors.invalidRequest();

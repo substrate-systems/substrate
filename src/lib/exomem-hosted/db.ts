@@ -1365,12 +1365,16 @@ export async function createDeletionConfirmationToken(input: {
  * Cloud sweep and the Cloud deletion finish complete the deletion (Cloud
  * design D4).
  */
-export async function consumeDeletionConfirmationAtomic(input: {
-  userId: string;
-  tenantId: string;
-  tokenDigest: Buffer;
-}): Promise<boolean> {
-  const { rows } = await sql`
+/** `execute` lets a locked tenant's gate consume the token in the gate's own transaction. */
+export async function consumeDeletionConfirmationAtomic(
+  input: {
+    userId: string;
+    tenantId: string;
+    tokenDigest: Buffer;
+  },
+  execute: ExomemSql = sql
+): Promise<boolean> {
+  const { rows } = await execute`
     /* exomem:consume-deletion-confirmation */
     WITH locked_token AS (
       SELECT token.id, token.user_id, token.tenant_id
