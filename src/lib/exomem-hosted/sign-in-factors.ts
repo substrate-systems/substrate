@@ -34,6 +34,7 @@ import {
   type FactorAccount,
   type FactorActor,
 } from "./sign-in-factor-state";
+import { acceptLockCeremony } from "./tenant-lock";
 
 /** An owner session as the keys side holds it. */
 export type OwnerSession = { id: string; tenantId: string; userId: string; reviewerCredentialId?: string | null };
@@ -83,6 +84,9 @@ async function authorizeKeysSideChange<O extends CeremonyOperation>(
       emitAccessEvent({ event: "access.ceremony_proof.refused", outcome: "denied", tenantId: account.tenantId, reason: input.op });
       throw error;
     }
+    // A ceremony of the account's cell is an unlock: it cancels a live request without a secret,
+    // as every lock ceremony does. The re-key's proof is by the new cell, which holds no request.
+    if (input.cell !== "rekey" && cell) await acceptLockCeremony(tx, account, cell);
     return account;
   }
   const change = input.op === "revokePasskey" ? "remove_factor" : "code_key";

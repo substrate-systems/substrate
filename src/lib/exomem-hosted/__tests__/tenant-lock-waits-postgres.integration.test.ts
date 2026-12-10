@@ -18,6 +18,7 @@ import { findCloudOAuthAccessToken } from "../cloud-oauth";
 import { createDeletionConfirmationToken, withExomemTransaction } from "../db";
 import { confirmDeletion } from "../deletion";
 import { digestSecret, generateExternalToken } from "../security";
+import { revokePasskey } from "../sign-in-factors";
 import { lockStatus } from "../tenant-lock-unlock";
 import {
   authorizeLockedCellOperation,
@@ -79,7 +80,9 @@ describe(
     }
 
     async function holdPasskey() {
-      await ctx.insertPasskey(new SoftwarePasskey("app.example.test", "https://app.example.test"));
+      const passkey = new SoftwarePasskey("app.example.test", "https://app.example.test");
+      await ctx.insertPasskey(passkey);
+      return passkey;
     }
 
     /** What Home's passkey or authenticator-app check records on the session. */
@@ -353,6 +356,28 @@ describe(
           });
         });
       }
+
+      it("cancels a live wait when a passkey is removed under the lock's ceremony", async () => {
+        await lockTheCell();
+        const passkey = await holdPasskey();
+        await passFactorCheck();
+        const wait = await startWait("export");
+        const credentialId = passkey.credentialId.toString("base64url");
+        await revokePasskey(
+          ownerSession,
+          credentialId,
+          ctx.proofFor({
+            op: "revokePasskey",
+            args: { credentialId },
+            challenge: randomBytes(32).toString("base64url"),
+          })
+        );
+        assert.deepEqual(await waitRow(wait.waitId), {
+          state: "cancelled",
+          cancel_reason: "ceremony",
+        });
+        assert.deepEqual(await noticeCount("wait_cancelled"), { mail: 1, home: 1 });
+      });
 
       it("keeps another tenant's wait out of reach", async () => {
         await lockTheCell();
