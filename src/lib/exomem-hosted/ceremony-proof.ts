@@ -4,168 +4,38 @@
  * call, session, argument list or cell fails the signature.
  */
 
-import canonicalize from "canonicalize";
 import type { ExomemSql } from "./db";
 import { verifyEd25519 } from "./ed25519-verify";
 import { exomemErrors } from "./errors";
 import { consumeChallengeDigest } from "./sign-in-challenge";
 import { tenantLockEnabled } from "./tenant-lock-switch";
 import { digestSecret } from "./security";
+import {
+  ceremonyArgumentHash,
+  ceremonyProofMessage as ceremonyProofBytes,
+  type CeremonyArguments,
+  type CeremonyOperation,
+  type CeremonyProof,
+} from "../exomem/ceremony-protocol";
 
-const PROOF_LABEL = "evermatter/signin/v1/ceremony-proof";
+// The contract lives in the shared module the browser also imports; these re-exports keep the
+// server's existing import path.
+export {
+  CODE_KEY_KINDS,
+  ceremonyArgumentHash,
+  ceremonyArgumentJson,
+  type CeremonyArguments,
+  type CeremonyOperation,
+  type CeremonyProof,
+  type CodeKeyInput,
+  type CodeKeyKind,
+} from "../exomem/ceremony-protocol";
+
 const MAX_LIFETIME_SECONDS = 300;
 const MAX_FUTURE_SKEW_SECONDS = 60;
 
-const CEREMONY_OPERATIONS = {
-  revokePasskey: "signin/v1/revokePasskey",
-  completeRekey: "signin/v1/completeRekey",
-  addCodeKey: "signin/v1/addCodeKey",
-  revokeCodeKey: "signin/v1/revokeCodeKey",
-  replaceCodeKeys: "signin/v1/replaceCodeKeys",
-  registerCeremonyKey: "lock/v1/registerCeremonyKey",
-  firstTenantLockedStatement: "lock/v1/firstTenantLockedStatement",
-  enrolLockWrap: "lock/v1/enrolLockWrap",
-  removeLockWrap: "lock/v1/removeLockWrap",
-} as const;
-
-export type CeremonyOperation = keyof typeof CEREMONY_OPERATIONS;
-
-/** The kinds `exomem_code_keys.kind` allows (migration 0112): the one typed source in code. */
-export const CODE_KEY_KINDS = ["recovery", "contact"] as const;
-export type CodeKeyKind = (typeof CODE_KEY_KINDS)[number];
-
-export type CodeKeyInput = { kind: CodeKeyKind; version: number; publicKey: string };
-
-export type CeremonyArguments = {
-  revokePasskey: { credentialId: string };
-  completeRekey: { keep: readonly string[]; codeKeys: readonly CodeKeyInput[] };
-  addCodeKey: CodeKeyInput;
-  revokeCodeKey: { codeKeyId: string };
-  replaceCodeKeys: { codeKeys: readonly CodeKeyInput[] };
-  registerCeremonyKey: { publicKey: string; keyCheckValue: string; rootKeyVersion: number };
-  firstTenantLockedStatement: { recipient: string; codeKeys: readonly CodeKeyInput[] };
-  enrolLockWrap: {
-    method: "prf_passkey" | "password" | "recovery_code" | "contact_code";
-    wrap: string;
-    credentialId: string | null;
-    prfSalt: string | null;
-    password: {
-      salt: string;
-      memoryKiB: number;
-      iterations: number;
-      parallelism: number;
-      checkPublicKey: string;
-    } | null;
-    codeKey: CodeKeyInput | null;
-  };
-  removeLockWrap: { wrapId: string };
-};
-
-export type CeremonyProof = { challenge: string; iat: number; exp: number; signature: string };
-
-function jcs(value: unknown): string {
-  const text = canonicalize(value);
-  if (text === undefined) throw exomemErrors.invalidRequest();
-  return text;
-}
-
-function codeKeyJson(key: CodeKeyInput) {
-  return { kind: key.kind, version: key.version, publicKey: key.publicKey.toLowerCase() };
-}
-
-function sortedCodeKeys(keys: readonly CodeKeyInput[]) {
-  return [...keys].sort((left, right) => left.version - right.version).map(codeKeyJson);
-}
-
-/**
- * The argument object each operation hashes. `keep` sorts by UTF-16 code units, JavaScript's
- * default sort and RFC 8785's member order; a locale-aware compare gives another hash.
- */
-export function ceremonyArgumentJson<O extends CeremonyOperation>(
-  op: O,
-  args: CeremonyArguments[O]
-): unknown {
-  switch (op) {
-    case "revokePasskey":
-      return { credentialId: (args as CeremonyArguments["revokePasskey"]).credentialId };
-    case "completeRekey": {
-      const call = args as CeremonyArguments["completeRekey"];
-      return { keep: [...new Set(call.keep)].sort(), codeKeys: sortedCodeKeys(call.codeKeys) };
-    }
-    case "addCodeKey":
-      return codeKeyJson(args as CodeKeyInput);
-    case "revokeCodeKey":
-      return { codeKeyId: (args as CeremonyArguments["revokeCodeKey"]).codeKeyId.toLowerCase() };
-    case "replaceCodeKeys":
-      return { codeKeys: sortedCodeKeys((args as CeremonyArguments["replaceCodeKeys"]).codeKeys) };
-    case "registerCeremonyKey": {
-      const call = args as CeremonyArguments["registerCeremonyKey"];
-      return {
-        publicKey: call.publicKey.toLowerCase(),
-        keyCheckValue: call.keyCheckValue.toLowerCase(),
-        rootKeyVersion: call.rootKeyVersion,
-      };
-    }
-    case "firstTenantLockedStatement": {
-      const call = args as CeremonyArguments["firstTenantLockedStatement"];
-      return { recipient: call.recipient, codeKeys: sortedCodeKeys(call.codeKeys) };
-    }
-    case "enrolLockWrap": {
-      const call = args as CeremonyArguments["enrolLockWrap"];
-      return {
-        method: call.method,
-        wrap: call.wrap,
-        credentialId: call.credentialId,
-        prfSalt: call.prfSalt,
-        password: call.password
-          ? {
-              salt: call.password.salt,
-              memoryKiB: call.password.memoryKiB,
-              iterations: call.password.iterations,
-              parallelism: call.password.parallelism,
-              checkPublicKey: call.password.checkPublicKey,
-            }
-          : null,
-        codeKey: call.codeKey ? codeKeyJson(call.codeKey) : null,
-      };
-    }
-    case "removeLockWrap":
-      return { wrapId: (args as CeremonyArguments["removeLockWrap"]).wrapId.toLowerCase() };
-  }
-  throw exomemErrors.invalidRequest();
-}
-
-export function ceremonyArgumentHash<O extends CeremonyOperation>(
-  op: O,
-  args: CeremonyArguments[O]
-): string {
-  return digestSecret(jcs(ceremonyArgumentJson(op, args))).toString("hex");
-}
-
-export function ceremonyProofMessage(input: {
-  op: CeremonyOperation;
-  argumentHash: string;
-  cell: string;
-  sessionId: string;
-  challenge: string;
-  iat: number;
-  exp: number;
-}): Buffer {
-  const body = jcs({
-    v: 1,
-    op: CEREMONY_OPERATIONS[input.op],
-    cell: input.cell,
-    session: input.sessionId.toLowerCase(),
-    args: input.argumentHash,
-    challenge: input.challenge,
-    iat: input.iat,
-    exp: input.exp,
-  });
-  return Buffer.concat([
-    Buffer.from(PROOF_LABEL, "ascii"),
-    Buffer.from([0]),
-    Buffer.from(body, "utf8"),
-  ]);
+export function ceremonyProofMessage(input: Parameters<typeof ceremonyProofBytes>[0]): Buffer {
+  return Buffer.from(ceremonyProofBytes(input));
 }
 
 /**

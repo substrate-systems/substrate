@@ -12,6 +12,7 @@ import {
   consumeLockChallenge,
   normalizeLockArguments,
   ownedCell,
+  acceptLockCeremony,
   proofValid,
   requireEnrolmentFinished,
   requireLockActor,
@@ -92,6 +93,7 @@ export async function enrolLockWrap(
     if (!(await lockTotpPasses(tx, account, input.totpCode ?? null))) {
       throw exomemErrors.factorRefused();
     }
+    await acceptLockCeremony(tx, account, input.cellId);
 
     const ciphertext = Buffer.from(args.wrap, "base64url");
     let credentialId: Buffer | null = null;
@@ -252,6 +254,7 @@ export async function removeLockWrap(
     if (!(await lockTotpPasses(tx, account, input.totpCode ?? null))) {
       throw exomemErrors.factorRefused();
     }
+    await acceptLockCeremony(tx, account, input.cellId);
     const found = await tx`
       /* exomem:tenant-lock-remove-read-wrap */
       SELECT wrap.wrap_id, wrap.method, wrap.code_key_id, passkey.revoked_at AS passkey_revoked_at

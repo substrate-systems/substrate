@@ -6,6 +6,11 @@ import {
   ceremonyProofMessage as serverProofMessage,
   type CeremonyArguments,
 } from "@/lib/exomem-hosted/ceremony-proof";
+import {
+  CEREMONY_OPERATIONS,
+  isIssuedCeremonyOperation,
+  type CeremonyOperation,
+} from "@/lib/exomem/ceremony-protocol";
 import { verifyEd25519 } from "@/lib/exomem-hosted/ed25519-verify";
 import { proofValid } from "@/lib/exomem-hosted/tenant-lock";
 import {
@@ -63,16 +68,26 @@ async function argumentsFor<O extends LockCeremonyOperation>(
     } as unknown as CeremonyArguments[O];
   }
   if (operation === "enrolLockWrap") return passwordArguments() as CeremonyArguments[O];
-  return { wrapId: "66666666-6666-4666-8666-666666666666" } as CeremonyArguments[O];
+  if (operation === "removeLockWrap")
+    return { wrapId: "66666666-6666-4666-8666-666666666666" } as CeremonyArguments[O];
+  if (operation === "exportLockedCell") {
+    return {
+      exportId: "77777777-7777-4777-8777-777777777777",
+      recipient: await recipient(),
+      supersedesExportId: null,
+    } as CeremonyArguments[O];
+  }
+  return {} as CeremonyArguments[O];
 }
 
+// Every lock row of the shared table, so an operation added there is checked here without an edit.
+const LOCK_OPERATIONS = (Object.keys(CEREMONY_OPERATIONS) as CeremonyOperation[]).filter(
+  (operation): operation is LockCeremonyOperation =>
+    CEREMONY_OPERATIONS[operation].label.startsWith("lock/v1/")
+);
+
 describe("tenant-lock browser ceremony proof", () => {
-  for (const operation of [
-    "registerCeremonyKey",
-    "firstTenantLockedStatement",
-    "enrolLockWrap",
-    "removeLockWrap",
-  ] as const) {
+  for (const operation of LOCK_OPERATIONS) {
     it(`matches the server's hash, message bytes and verification for ${operation}`, async () => {
       const args = await argumentsFor(operation);
       const argumentHash = ceremonyArgumentHash(operation, args);
@@ -116,16 +131,18 @@ describe("tenant-lock browser ceremony proof", () => {
         verifyEd25519(publicKey, ours, Buffer.from(proof.signature, "base64url")),
         true
       );
-      assert.equal(
-        proofValid(Buffer.from(publicKey), {
-          cellId: CELL,
-          operation,
-          arguments: args,
-          sessionId: SESSION,
-          proof,
-        }),
-        true
-      );
+      if (isIssuedCeremonyOperation(operation)) {
+        assert.equal(
+          proofValid(Buffer.from(publicKey), {
+            cellId: CELL,
+            operation,
+            arguments: args as never,
+            sessionId: SESSION,
+            proof,
+          }),
+          true
+        );
+      }
     });
   }
 
