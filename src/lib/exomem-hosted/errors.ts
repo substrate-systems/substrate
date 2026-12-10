@@ -361,6 +361,34 @@ export const exomemErrors = {
       status: 409,
       message: "The lock is not ready to turn on yet.",
     }),
+  /** An assistant, the CLI or another bearer asked to export a locked Evermatter. */
+  tenantLockHomeRequired: () =>
+    new ExomemHostedError({
+      code: "TENANT_LOCK_HOME_REQUIRED",
+      status: 403,
+      message: "A locked Evermatter can be exported only from Home in your browser.",
+    }),
+  /** An export or deletion of a locked cell came with neither an unlock nor a request that waited. */
+  tenantLockUnlockRequired: () =>
+    new ExomemHostedError({
+      code: "TENANT_LOCK_UNLOCK_REQUIRED",
+      status: 403,
+      message: "Unlock your Evermatter in Home first, or use a request that has finished waiting.",
+    }),
+  /** A second wait while one is waiting or ready to use. */
+  tenantLockWaitLive: () =>
+    new ExomemHostedError({
+      code: "TENANT_LOCK_WAIT_LIVE",
+      status: 409,
+      message: "A request is already waiting. Use it or cancel it in Home first.",
+    }),
+  /** A wait asked for while the lock is off: the operation needs no wait. */
+  tenantLockWaitNotNeeded: () =>
+    new ExomemHostedError({
+      code: "TENANT_LOCK_WAIT_NOT_NEEDED",
+      status: 409,
+      message: "The lock is off, so this needs no wait.",
+    }),
   recoverySessionInvalid: () =>
     new ExomemHostedError({
       code: "RECOVERY_SESSION_INVALID",

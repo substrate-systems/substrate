@@ -1,0 +1,365 @@
+/**
+ * The tenant lock's notified wait (task 5.14), dark behind `EXOMEM_TENANT_LOCK`, and the one gate
+ * in front of an export or a deletion of a locked cell.
+ *
+ * An owner who has lost every unlock secret can still export, delete or re-key: they ask with a
+ * fresh emailed code and, when the account holds a passkey or an authenticator app, a recent check
+ * of one; the owner is told at once, and the request can run only after the configured wait
+ * (never under three days, which the database enforces) and for seven days after that. Any unlock
+ * ceremony cancels it until it is used. Using it proves the start factors again, so a matured wait
+ * is no bearer capability.
+ */
+
+import {
+  keysSideRecords,
+  verifyCeremonyProof,
+  type CeremonyArguments,
+  type CeremonyProof,
+} from "./ceremony-proof";
+import { executeExomemSql, withExomemTransaction, type ExomemSql } from "./db";
+import { takeFreshEmailCheck } from "./email-check";
+import { exomemErrors } from "./errors";
+import {
+  lockFactorAccount,
+  requireRecentFactorCheck,
+  type ActorSession,
+  type FactorAccount,
+  type FactorActor,
+} from "./sign-in-factor-state";
+import { acceptLockCeremony, requireEnrolmentFinished, requireLockActor } from "./tenant-lock";
+import { tenantLockWaitHours } from "./tenant-lock-config";
+import { queueTenantLockNotice, type TenantLockNoticeAccount } from "./tenant-lock-notices";
+import { lockTotpPasses } from "./tenant-lock-totp";
+
+type OwnerActor = Extract<FactorActor, { kind: "owner" }>;
+
+/**
+ * The operations a wait can authorise: each is one gate that calls `useMaturedTenantLockWait`.
+ * Migration 0121's CHECK holds the same closed set, so a value added here fails until it is added
+ * there too.
+ */
+export const TENANT_LOCK_WAIT_OPERATIONS = ["rekey", "export", "delete"] as const;
+export type TenantLockWaitOperation = (typeof TENANT_LOCK_WAIT_OPERATIONS)[number];
+
+export function isTenantLockWaitOperation(value: unknown): value is TenantLockWaitOperation {
+  return TENANT_LOCK_WAIT_OPERATIONS.some((operation) => operation === value);
+}
+
+export type TenantLockWait = {
+  waitId: string;
+  operation: TenantLockWaitOperation;
+  state: "waiting" | "matured";
+  requestedAt: string;
+  dueAt: string;
+  closesAt: string;
+};
+
+type WaitRow = {
+  wait_id: string;
+  operation: TenantLockWaitOperation;
+  state: "waiting" | "matured";
+  requested_at: Date;
+  due_at: Date;
+  closes_at: Date;
+};
+
+function waitOf(row: WaitRow): TenantLockWait {
+  return {
+    waitId: row.wait_id,
+    operation: row.operation,
+    state: row.state,
+    requestedAt: row.requested_at.toISOString(),
+    dueAt: row.due_at.toISOString(),
+    closesAt: row.closes_at.toISOString(),
+  };
+}
+
+async function activeCell(tx: ExomemSql, tenantId: string): Promise<string | null> {
+  const { rows } = await tx`
+    /* exomem:tenant-lock-wait-active-cell */
+    SELECT exomem_cloud_active_cell_id(${tenantId}::uuid) AS cell_id
+  `;
+  return (rows[0]?.cell_id as string | null | undefined) ?? null;
+}
+
+/** The tenant's live wait for the cell, if any, for Home's lock status. */
+export async function readLiveTenantLockWait(
+  tx: ExomemSql,
+  tenantId: string,
+  cellId: string
+): Promise<TenantLockWait | null> {
+  const { rows } = await tx`
+    /* exomem:tenant-lock-wait-live */
+    SELECT wait_id, operation, state, requested_at, due_at, closes_at
+    FROM exomem_tenant_lock_waits
+    WHERE tenant_id = ${tenantId}::uuid AND cell_id = ${cellId}
+      AND state IN ('waiting', 'matured')
+  `;
+  const row = rows[0] as WaitRow | undefined;
+  return row ? waitOf(row) : null;
+}
+
+/**
+ * The start factors, checked at the start and again at each use: a recent passkey or
+ * authenticator-app check when the account holds either (the factor-change rule, reused), then a
+ * passed email check of this session, used here.
+ */
+async function requireWaitFactors(
+  tx: ExomemSql,
+  actor: OwnerActor,
+  account: FactorAccount,
+  session: ActorSession
+): Promise<void> {
+  requireRecentFactorCheck(account, session);
+  if (!(await takeFreshEmailCheck(tx, actor))) throw exomemErrors.emailCheckRequired();
+}
+
+/**
+ * Starts a wait for one operation on the tenant's live cell: an owner session with the lock on and
+ * the start factors. The start notice is queued in the insert's transaction, so it goes out
+ * exactly once.
+ */
+export async function startTenantLockWait(
+  actor: FactorActor,
+  input: { operation: TenantLockWaitOperation }
+): Promise<TenantLockWait> {
+  requireLockActor(actor);
+  const hours = tenantLockWaitHours();
+  return withExomemTransaction(async (tx) => {
+    const { account, session } = await lockFactorAccount(tx, actor);
+    requireEnrolmentFinished(account);
+    if (!(await keysSideRecords.lockOn(tx, account.tenantId)))
+      throw exomemErrors.tenantLockWaitNotNeeded();
+    const cellId = await activeCell(tx, account.tenantId);
+    if (!cellId) throw exomemErrors.notFound();
+    await requireWaitFactors(tx, actor, account, session);
+    const { rows } = await tx`
+      /* exomem:tenant-lock-wait-start */
+      INSERT INTO exomem_tenant_lock_waits (
+        cell_id, tenant_id, operation, requested_at, due_at, closes_at, start_notified_at
+      )
+      SELECT ${cellId}, ${account.tenantId}::uuid, ${input.operation}, now(), due_at,
+             due_at + interval '7 days', now()
+      FROM (SELECT now() + ${hours} * interval '1 hour' AS due_at) AS due
+      ON CONFLICT (tenant_id) WHERE state IN ('waiting', 'matured') DO NOTHING
+      RETURNING wait_id, operation, state, requested_at, due_at, closes_at
+    `;
+    const row = rows[0] as WaitRow | undefined;
+    if (!row) throw exomemErrors.tenantLockWaitLive();
+    await queueTenantLockNotice(tx, account, {
+      change: "wait_started",
+      dedupeKey: `wait_started:${row.wait_id}`,
+      retryAt: row.due_at,
+    });
+    return waitOf(row);
+  });
+}
+
+/**
+ * Cancels the tenant's live wait under a `cancelLockWait` ceremony of the live cell. The proof
+ * alone authorises it: a cancel only takes authority away, so it asks for no app code that a
+ * locked or lost authenticator would make impossible.
+ */
+export async function cancelTenantLockWait(
+  actor: FactorActor,
+  input: { proof: CeremonyProof }
+): Promise<{ cancelled: boolean }> {
+  requireLockActor(actor);
+  return withExomemTransaction(async (tx) => {
+    const { account } = await lockFactorAccount(tx, actor);
+    requireEnrolmentFinished(account);
+    const cellId = await activeCell(tx, account.tenantId);
+    if (!cellId) throw exomemErrors.notFound();
+    await verifyCeremonyProof(tx, {
+      op: "cancelLockWait",
+      args: {},
+      sessionId: actor.sessionId,
+      cell: cellId,
+      proof: input.proof,
+      records: keysSideRecords,
+    });
+    const { cancelledWaitIds } = await acceptLockCeremony(tx, account, cellId);
+    return { cancelled: cancelledWaitIds.length > 0 };
+  });
+}
+
+/**
+ * Uses the tenant's matured wait for `operation` in the caller's transaction, which must be the
+ * one that performs the operation, so the wait is `used` exactly when the operation commits. It
+ * re-proves the start factors at the moment of use. The re-key start of task 5.13 calls this with
+ * `"rekey"`, after `lockFactorAccount` in the transaction that places the re-key marker.
+ *
+ * A wait counts as matured by its due time, not by the sweep's state change, so a late sweep
+ * never holds back an owner whose wait is over.
+ */
+export async function useMaturedTenantLockWait(
+  tx: ExomemSql,
+  actor: OwnerActor,
+  factors: { account: FactorAccount; session: ActorSession },
+  input: { cellId: string; operation: TenantLockWaitOperation }
+): Promise<{ waitId: string }> {
+  const { account, session } = factors;
+  const { rows } = await tx`
+    /* exomem:tenant-lock-wait-use-read */
+    SELECT wait_id FROM exomem_tenant_lock_waits
+    WHERE tenant_id = ${account.tenantId}::uuid AND cell_id = ${input.cellId}
+      AND operation = ${input.operation} AND state IN ('waiting', 'matured')
+      AND due_at <= now() AND closes_at > now()
+    FOR UPDATE
+  `;
+  const waitId = rows[0]?.wait_id as string | undefined;
+  if (!waitId) throw exomemErrors.tenantLockUnlockRequired();
+  await requireWaitFactors(tx, actor, account, session);
+  await tx`
+    /* exomem:tenant-lock-wait-use */
+    UPDATE exomem_tenant_lock_waits SET state = 'used', ended_at = now()
+    WHERE wait_id = ${waitId}::uuid
+  `;
+  // A deletion's own lifecycle email tells the owner: the outbox drops a lock notice once the
+  // account is deletion_pending, so one queued here could never send.
+  if (input.operation !== "delete") {
+    await queueTenantLockNotice(tx, account, {
+      change: "wait_used",
+      dedupeKey: `wait_used:${waitId}`,
+    });
+  }
+  return { waitId };
+}
+
+/**
+ * The one gate in front of an export or a deletion of a locked cell, run in that operation's
+ * transaction after the tenant row lock: an owner session, then either the cell's ceremony proof
+ * for the operation (with the app code when enrolled, as every lock ceremony asks) or the
+ * tenant's matured wait for it with the start factors.
+ */
+export async function authorizeLockedCellOperation<
+  O extends "exportLockedCell" | "deleteLockedCell",
+>(
+  tx: ExomemSql,
+  actor: OwnerActor,
+  input: {
+    cellId: string;
+    ceremony: O;
+    args: CeremonyArguments[O];
+    wait: TenantLockWaitOperation;
+    proof: CeremonyProof | null;
+    totpCode: string | null;
+  }
+): Promise<{ via: "ceremony" | "wait"; account: FactorAccount }> {
+  const { account, session } = await lockFactorAccount(tx, actor);
+  requireEnrolmentFinished(account);
+  if (!input.proof) {
+    await useMaturedTenantLockWait(
+      tx,
+      actor,
+      { account, session },
+      {
+        cellId: input.cellId,
+        operation: input.wait,
+      }
+    );
+    return { via: "wait", account };
+  }
+  if (!(await lockTotpPasses(tx, account, input.totpCode))) throw exomemErrors.factorRefused();
+  await verifyCeremonyProof(tx, {
+    op: input.ceremony,
+    args: input.args,
+    sessionId: actor.sessionId,
+    cell: input.cellId,
+    proof: input.proof,
+    records: keysSideRecords,
+  });
+  await acceptLockCeremony(tx, account, input.cellId);
+  return { via: "ceremony", account };
+}
+
+const SWEEP_LIMIT = 100;
+
+export type TenantLockWaitSweepResult = { matured: number; expired: number };
+
+async function noticeAccount(
+  tx: ExomemSql,
+  tenantId: string
+): Promise<TenantLockNoticeAccount | null> {
+  const { rows } = await tx`
+    /* exomem:tenant-lock-wait-sweep-owner */
+    SELECT owner.email::text AS email, tenant.time_zone, tenant.email_scheme, tenant.theme_choice
+    FROM exomem_tenants AS tenant
+    JOIN exomem_users AS owner ON owner.id = tenant.owner_user_id AND owner.deleted_at IS NULL
+    WHERE tenant.id = ${tenantId}::uuid
+  `;
+  const row = rows[0] as
+    | {
+        email: string;
+        time_zone: string | null;
+        email_scheme: TenantLockNoticeAccount["emailScheme"];
+        theme_choice: TenantLockNoticeAccount["themeChoice"];
+      }
+    | undefined;
+  return row
+    ? {
+        tenantId,
+        email: row.email,
+        timeZone: row.time_zone,
+        emailScheme: row.email_scheme,
+        themeChoice: row.theme_choice,
+      }
+    : null;
+}
+
+/**
+ * The minute sweep's wait lane: a wait past its finish window expires, then each due wait matures
+ * and queues its due notice once, in bounded statements. Runs with the switch off too, where the
+ * table holds no rows.
+ */
+export async function sweepTenantLockWaits(
+  limit = SWEEP_LIMIT
+): Promise<TenantLockWaitSweepResult> {
+  const bounded = Math.max(1, Math.min(Math.floor(limit), 1_000));
+  // The candidates take their row locks in the subquery, so SKIP LOCKED leaves a wait that a use
+  // or a cancel holds to that transaction instead of overwriting it after it commits.
+  const expired = await executeExomemSql`
+    /* exomem:tenant-lock-wait-sweep-expire */
+    UPDATE exomem_tenant_lock_waits SET state = 'expired', ended_at = now()
+    WHERE wait_id IN (
+      SELECT wait_id FROM exomem_tenant_lock_waits
+      WHERE state IN ('waiting', 'matured') AND closes_at <= now()
+      ORDER BY closes_at LIMIT ${bounded}
+      FOR UPDATE SKIP LOCKED
+    )
+    RETURNING wait_id
+  `;
+  const due = await executeExomemSql`
+    /* exomem:tenant-lock-wait-sweep-due-candidates */
+    SELECT wait_id, tenant_id FROM exomem_tenant_lock_waits
+    WHERE state = 'waiting' AND due_at <= now() AND closes_at > now()
+    ORDER BY due_at LIMIT ${bounded}
+  `;
+  let matured = 0;
+  for (const candidate of due.rows as { wait_id: string; tenant_id: string }[]) {
+    const marked = await withExomemTransaction(async (tx) => {
+      // The mark rechecks the state it was selected under, so a wait cancelled or used since
+      // gets no due notice, and a racing sweep's mark matches nothing.
+      const { rows } = await tx`
+        /* exomem:tenant-lock-wait-sweep-mature */
+        UPDATE exomem_tenant_lock_waits SET state = 'matured', due_notified_at = now()
+        WHERE wait_id = ${candidate.wait_id}::uuid AND state = 'waiting'
+          AND due_notified_at IS NULL
+        RETURNING closes_at
+      `;
+      const row = rows[0] as { closes_at: Date } | undefined;
+      if (!row) return false;
+      const account = await noticeAccount(tx, candidate.tenant_id);
+      if (account) {
+        await queueTenantLockNotice(tx, account, {
+          change: "wait_due",
+          dedupeKey: `wait_due:${candidate.wait_id}`,
+          retryAt: row.closes_at,
+        });
+      }
+      return true;
+    });
+    if (marked) matured += 1;
+  }
+  return { matured, expired: expired.rows.length };
+}

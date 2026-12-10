@@ -23,6 +23,7 @@ import {
 import { passkeyEnrolmentVerdict } from "./tenant-lock-passkey-policy";
 import { lockTotpPasses } from "./tenant-lock-totp";
 import { queueTenantLockNotice } from "./tenant-lock-notices";
+import { readLiveTenantLockWait } from "./tenant-lock-waits";
 import {
   digestLockChallenge,
   ownedCell,
@@ -517,6 +518,7 @@ export async function lockStatus(actor: FactorActor) {
         AND pending_code_key_kind IS NOT NULL
       ORDER BY version
     `;
+    const wait = await readLiveTenantLockWait(tx, actor.tenantId, cellId);
     const failures = await tx`
       /* exomem:tenant-lock-status-password-failures */
       SELECT paused_until FROM exomem_tenant_lock_password_failures
@@ -540,6 +542,7 @@ export async function lockStatus(actor: FactorActor) {
       }[],
       passwordPausedUntil: (failures.rows[0]?.paused_until as Date | null)?.toISOString() ?? null,
       passwordFloorGuesses: tenantLockPasswordFloorGuesses(),
+      wait,
       wraps: (
         wraps.rows as {
           wrap_id: string;
