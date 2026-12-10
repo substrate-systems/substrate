@@ -69,6 +69,8 @@ export const NO_KEYS_SIDE_RECORDS: KeysSideRecords = {
  * The tenant's live cell when that cell is locked, else null, without any row lock. It reads the
  * live cell's own lock record, never the tenant's: a deleted cell keeps its record, and an account
  * whose locked cell is gone is not locked. A deciding caller takes the tenant row lock first.
+ * The re-key cutover (task 5.13) must write the new cell's lock record in the transaction that
+ * deletes the old cell; otherwise the account reads as unlocked and a sign-in reset opens in the gap.
  */
 export async function readLockedLiveCell(tx: ExomemSql, tenantId: string): Promise<string | null> {
   const { rows } = await tx`
