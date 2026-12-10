@@ -4,7 +4,7 @@
  * modules' own tests pin bytes from their own code, which proves nothing about the contract.
  *
  * `fixtures/tenant-lock-v1-vectors.json` is the ONE copy here. It is copied from Evermatter's
- * docs/contracts/tenant-lock-v1-vectors.json at commit e95fd611 (Evermatter main) and is never edited here: a change to the vectors is copied again from
+ * docs/contracts/tenant-lock-v1-vectors.json at commit de733bf0 (Evermatter main) and is never edited here: a change to the vectors is copied again from
  * Evermatter's docs/contracts, together with its tenant-lock-v1-vectors.md.
  *
  * Wrap negative cases are checked at the stage the vector names: a length or format-byte refusal
@@ -155,9 +155,9 @@ type Vectors = {
         iterations?: unknown;
         lanes?: unknown;
         memory_cost_kib?: unknown;
-        output_length?: number;
+        output_length?: unknown;
         salt_length?: number;
-        version?: number;
+        version?: unknown;
       };
     })[];
     whitespace_cases: (Case & {
@@ -572,7 +572,13 @@ describe("tenant-lock v1 vectors: password", () => {
 
     // The module fixes the Argon2id version at 0x13 and the output at 32 bytes; neither is a stored
     // parameter it could be handed, so those refusals are structural and have no input to test.
-    const structural = new Set(["obsolete_version", "output_length_31", "output_length_33"]);
+    const structural = new Set([
+      "obsolete_version",
+      "version_null",
+      "output_length_31",
+      "output_length_33",
+      "output_length_null",
+    ]);
     for (const refusal of password.refused_parameter_cases) {
       if (structural.has(refusal.name)) {
         assert.ok(
