@@ -14,6 +14,7 @@ import { HostedBrowserError } from "@/lib/exomem-hosted/hosted-browser";
 import { passwordCheckMessage } from "@/lib/exomem-hosted/lock-formats";
 import { proofValid } from "@/lib/exomem-hosted/tenant-lock";
 import { base64url, fromBase64url } from "../lock-format";
+import { lockCopy } from "../copy";
 
 const CELL = "abcdefghijklmn23";
 const TENANT = "44444444-4444-4444-8444-444444444444";
@@ -428,14 +429,7 @@ it("warns before setup that losing the only passkey or app device and every code
   const page = await home();
   await page.click("Set up the lock");
   await page.until(() => page.button("I understand the vault can be lost"), "the warning");
-  assert.ok(
-    page
-      .text()
-      .includes(
-        "If you lose the device that holds your only passkey or authenticator app, your recovery or contact code signs you in again, and without a code the vault is lost; a second sign-in factor on another device avoids this."
-      ),
-    page.text()
-  );
+  assert.ok(page.text().includes(lockCopy.onlySignInFactorLoss), page.text());
 });
 
 it("signs the setup proofs on the server's clock when the device runs two minutes fast", async () => {

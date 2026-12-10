@@ -438,7 +438,7 @@ it("states the lost path's terms, then starts the request once the emailed code 
     page.fact("If the cell locks before it runs"),
     "The request ends and the vault is lost"
   );
-  assert.equal(page.fact("Passkey lost, no app"), "The request can’t start and the vault is lost");
+  assert.equal(page.fact("Sign-in factor lost, no code"), "The request can’t start and the vault is lost");
 
   await page.click("Start the request");
   await page.click("Pass the mailbox check");

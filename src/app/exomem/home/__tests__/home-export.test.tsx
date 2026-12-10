@@ -10,6 +10,7 @@ import {
 } from "../../../../lib/exomem-hosted/ceremony-proof";
 import type { ExomemSql } from "../../../../lib/exomem-hosted/db";
 import { mintCodeWrap } from "../../_lock/codes";
+import { lockCopy } from "../../_lock/copy";
 import { base64url, ceremonyPublicKey, keyCheckValue, newRoot } from "../../_lock/lock-format";
 
 // Home itself runs for real against stand-ins for the browser's private storage and the
@@ -545,12 +546,5 @@ it("the factors card warns an app-only owner with the lock on that losing the ap
     lockOn: true,
   });
   await page.until(() => page.button("Add a passkey"), "the factors recommendation");
-  assert.ok(
-    page
-      .text()
-      .includes(
-        "If you lose the device that holds your only passkey or authenticator app, your recovery or contact code signs you in again, and without a code the vault is lost; a second sign-in factor on another device avoids this."
-      ),
-    page.text()
-  );
+  assert.ok(page.text().includes(lockCopy.onlySignInFactorLoss), page.text());
 });

@@ -2,7 +2,7 @@
  * The tenant lock's notified wait (task 5.14), dark behind `EXOMEM_TENANT_LOCK`, and the one gate
  * in front of an export or a deletion of a locked cell.
  *
- * An owner who has lost every unlock secret can still export, delete or re-key: they ask with a
+ * An owner who has lost every unlock secret can still export or delete (a re-key waits for task 5.13): they ask with a
  * fresh emailed code and, when the account holds a passkey or an authenticator app, a recent check
  * of one; the owner is told at once, and the request can run only after the configured wait
  * (never under three days, which the database enforces) and for as long again after that. Any
