@@ -51,8 +51,7 @@ export const CLOUD_UPLOAD_SESSION_METHODS = ["HEAD", "PATCH", "GET", "DELETE"];
 // The cell answers an upload route with one small JSON object (`cell_answer_max_bytes`).
 export const CLOUD_UPLOAD_CELL_ANSWER_MAX_BYTES = 64 * 1024;
 // The wire contract (contracts/cloud-upload-sessions-v1.json) names two envelope
-// kinds; each route accepts only its own, so a resumable ticket can never
-// spend on another route's authority.
+// kinds. In particular, a resumable ticket can never spend on /upload.
 export const CLOUD_UPLOAD_ENVELOPES = {
   upload: { envelope: "exomem-cloud-upload:v1:", ticket: "exomem-upload:" },
   resumable: {
@@ -401,30 +400,21 @@ export async function verifyCloudUploadSession(
   }
 }
 
-/** The handoff an upload's Authorization header carries; RFC 6750 schemes are case-insensitive. */
+/**
+ * Reads a case-insensitive Bearer scheme (RFC 6750) and splits the envelope
+ * into a prefix, a hex capsule and a nonce (contract `envelope_grammar`).
+ * Hex keeps the JWT intact through output scrubbing. Re-encoding checks
+ * that the decoded capsule is exactly what was signed.
+ */
 export function parseCloudUploadAuthorization(
   header: string | null,
-  kind: CloudUploadEnvelopeKind = "upload"
+  kinds: readonly CloudUploadEnvelopeKind[]
 ): CloudUploadHandoff {
-  const match = /^Bearer (\S+)$/i.exec(header ?? "");
-  if (!match) throw new CloudUploadUnavailable();
-  return parseCloudUploadEnvelope(match[1], kind);
-}
-
-/**
- * Splits `<envelope prefix><capsule as lowercase hex>:<ticket nonce>` for the
- * route's own envelope kind (contract `envelope_grammar`). Hex keeps the compact
- * JWT intact through output scrubbing; the bytes must re-encode to the same
- * hex, so a decoded capsule is exactly what was signed.
- */
-function parseCloudUploadEnvelope(
-  value: string,
-  kind: CloudUploadEnvelopeKind
-): CloudUploadHandoff {
+  const value = /^Bearer (\S+)$/i.exec(header ?? "")?.[1];
+  if (!value || value.length > CLOUD_UPLOAD_MAX_TOKEN_CHARS) throw new CloudUploadUnavailable();
+  const kind = kinds.find((candidate) => value.startsWith(CLOUD_UPLOAD_ENVELOPES[candidate].envelope));
+  if (!kind) throw new CloudUploadUnavailable();
   const { envelope, ticket } = CLOUD_UPLOAD_ENVELOPES[kind];
-  if (value.length > CLOUD_UPLOAD_MAX_TOKEN_CHARS || !value.startsWith(envelope)) {
-    throw new CloudUploadUnavailable();
-  }
   const parts = value.slice(envelope.length).split(":");
   if (parts.length !== 2 || !LOWER_HEX.test(parts[0]) || !SHA256_HEX.test(parts[1])) {
     throw new CloudUploadUnavailable();

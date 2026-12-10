@@ -295,6 +295,39 @@ describe("Cloud upload sessions at the gateway", () => {
     assert.equal(body, undefined);
   });
 
+  it("binds the upload envelope's original ticket to the session create proof", async () => {
+    const ticketPrefix = "exomem-upload:";
+    const capsule = await signCloudUploadRoute(LOGIN, privateKey);
+    const hex = Buffer.from(capsule, "ascii").toString("hex");
+    const request = createRequest(`${envelopePrefix(ticketPrefix)}${hex}:${NONCE}`);
+    const ticket = ticketPrefix + NONCE;
+
+    const response = await handleCloudUploadSessionCreateRequest(
+      request,
+      deps({
+        fetchCell: async (input, init) => {
+          assert.equal(new URL(String(input)).pathname, CONTRACT.paths.create);
+          const headers = new Headers(init?.headers);
+          assert.equal(headers.get("x-exomem-cloud-upload-ticket"), ticket);
+          const { payload } = await jwtVerify(headers.get("x-exomem-cloud-origin")!, publicKey, {
+            issuer: RESOURCE,
+            audience: "exomem-cloud-origin",
+          });
+          assert.equal(payload.purpose, "upload");
+          assert.equal(payload.ticket_sha256, createHash("sha256").update(ticket).digest("hex"));
+          return new Response(null, {
+            status: 201,
+            headers: {
+              location: `/upload/sessions/${SESSION_ID}`,
+              "exomem-upload-secret": CELL_SECRET,
+            },
+          });
+        },
+      })
+    );
+    assert.equal(response.status, 201);
+  });
+
   it("refuses a session request whose capsule names another session, another cell, or a login that changed, before the cell", async () => {
     const { privateKey: otherKey } = generateKeyPairSync("ed25519");
     const cases: Array<[string, () => Promise<string>, Partial<CloudGatewayDependencies>, string]> =
@@ -456,16 +489,6 @@ describe("Cloud upload sessions at the gateway", () => {
         ...CONTRACT.proofs.common_fields,
         ...CONTRACT.proofs.purposes["upload-session"].fields,
       ].sort()
-    );
-  });
-
-  it("accepts only each route's own envelope kind", async () => {
-    // A plain upload envelope is no session credential either.
-    const capsule = await signCloudUploadRoute(LOGIN, privateKey);
-    const plain = `exomem-cloud-upload:v1:${Buffer.from(capsule, "ascii").toString("hex")}:${NONCE}`;
-    assert.equal(
-      (await handleCloudUploadSessionCreateRequest(createRequest(plain), deps())).status,
-      401
     );
   });
 

@@ -1018,7 +1018,7 @@ export async function handleCloudUploadRequest(
   // 2–3. The capsule's signature, audience, issuer, lifetime and endpoint, then current
   // authority and write admission. A capsule that fails costs no query; a valid one costs
   // one indexed read, and its identity limit applies after.
-  const admitted = await admitCloudUploadEnvelope(request, "upload", config, key, findLogin);
+  const admitted = await admitCloudUploadEnvelope(request, ["upload"], config, key, findLogin);
   if ("response" in admitted) return admitted.response;
   const { ticket, route, login } = admitted;
   const declared = request.headers.get("content-length");
@@ -1282,12 +1282,12 @@ type AdmittedUploadEnvelope =
 
 /**
  * Steps 2–3 of the upload handoff route for any of the contract's envelope
- * kinds: the bearer envelope parses only as its own kind, its capsule verifies,
+ * kinds: the bearer envelope must be accepted by the route, its capsule verifies,
  * the login is rechecked as it is now, and only a running cell takes a write.
  */
 async function admitCloudUploadEnvelope(
   request: Request,
-  kind: CloudUploadEnvelopeKind,
+  kinds: readonly CloudUploadEnvelopeKind[],
   config: ExomemCloudConfig,
   key: KeyObject,
   findLogin: typeof findCloudOAuthLogin
@@ -1295,7 +1295,7 @@ async function admitCloudUploadEnvelope(
   let ticket: string;
   let route: CloudUploadRoute;
   try {
-    const handoff = parseCloudUploadAuthorization(request.headers.get("authorization"), kind);
+    const handoff = parseCloudUploadAuthorization(request.headers.get("authorization"), kinds);
     ticket = handoff.ticket;
     route = await verifyCloudUploadRoute(handoff.capsule, key, config.acceptedResources);
   } catch {
@@ -1342,7 +1342,7 @@ function uploadSessionBusy(): Response {
 
 /**
  * Session creation (add-cloud-upload-sessions D2). The caller holds only its
- * resumable handoff envelope; on the cell's 201 the gateway signs the session
+ * upload handoff envelope; on the cell's 201 the gateway signs the session
  * capsule and returns it joined with the cell's secret. Every check runs
  * before a body byte or a cell is contacted.
  */
@@ -1365,10 +1365,10 @@ export async function handleCloudUploadSessionCreateRequest(
     return errorResponse(400, "HOSTED_SELECTOR_REJECTED");
   }
 
-  // 2–3. The resumable envelope, then current authority: only a running cell creates.
+  // The cell checks the binding in the stored ticket before it spends an upload envelope.
   const admitted = await admitCloudUploadEnvelope(
     request,
-    "resumable",
+    ["resumable", "upload"],
     config,
     key as KeyObject,
     findLogin
