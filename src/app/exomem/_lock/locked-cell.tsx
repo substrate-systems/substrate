@@ -82,6 +82,7 @@ export function LockedCellGate<O extends GatedOperation>({
       arguments: args,
       cellId: status.cellId,
       sessionId: status.sessionId,
+      clock: status,
       ceremonySeed: ceremonySeed(key.root, status.cellId, key.version),
     });
     await send(status.totpRequired ? { proof, totpCode } : { proof });

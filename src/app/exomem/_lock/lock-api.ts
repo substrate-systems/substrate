@@ -60,6 +60,10 @@ export type LockStatus = {
   passwordFloorGuesses: number;
   /** The owner session's id, which the client-challenge ceremony proofs sign over. */
   sessionId: string;
+  /** The server's clock when it answered, which the client-challenge proofs are signed on. */
+  serverNow: string;
+  /** This browser's clock when the status arrived, which `readLockStatus` sets. */
+  readAt: number;
   /** Hours a request without a secret waits; null when the setting is invalid. */
   waitHours: number | null;
   /** The live request without a secret; its state follows the clock (matured at `dueAt`). */
@@ -81,7 +85,8 @@ export type ServedLockWrap = {
 };
 
 export async function readLockStatus(): Promise<LockStatus> {
-  return (await getPrivateJson(ROOT)) as LockStatus;
+  const status = (await getPrivateJson(ROOT)) as Omit<LockStatus, "readAt">;
+  return { ...status, readAt: Date.now() };
 }
 
 /** The lock in front of an export or a deletion: none, on, or not known right now. */

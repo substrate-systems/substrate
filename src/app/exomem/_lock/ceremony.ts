@@ -12,6 +12,7 @@ import {
   type IssuedCeremonyOperation,
   type LockCeremonyOperation,
 } from "@/lib/exomem/ceremony-protocol";
+import type { LockStatus } from "./lock-api";
 import { base64url } from "./lock-format";
 
 export type { LockCeremonyOperation };
@@ -48,7 +49,11 @@ export function ceremonyProofMessage(input: {
   });
 }
 
-/** Signs a fresh proof with the cell's ceremony seed; it is valid for the protocol's 300 seconds. */
+/**
+ * Signs a fresh proof with the cell's ceremony seed; it is valid for the protocol's 300 seconds.
+ * `now` is the issue time in the server's seconds: pass `serverSeconds(status)`, never the device
+ * clock, which the server refuses when it runs over 60 seconds fast.
+ */
 export async function signCeremonyProof<O extends LockCeremonyOperation>(input: {
   operation: O;
   arguments: CeremonyArguments[O];
@@ -56,9 +61,9 @@ export async function signCeremonyProof<O extends LockCeremonyOperation>(input: 
   sessionId: string;
   challenge: string;
   ceremonySeed: Uint8Array;
-  now?: number;
+  now: number;
 }): Promise<CeremonyProof> {
-  const iat = input.now ?? Math.floor(Date.now() / 1000);
+  const iat = input.now;
   const exp = iat + 300;
   const message = ceremonyProofMessage({
     operation: input.operation,
@@ -73,6 +78,17 @@ export async function signCeremonyProof<O extends LockCeremonyOperation>(input: 
   return { challenge: input.challenge, iat, exp, signature: base64url(signature) };
 }
 
+/**
+ * The server's clock now, in whole seconds: its time in the lock status plus the time that passed
+ * here since the status arrived. The server refuses a proof issued over 60 seconds ahead of its
+ * own clock, so a device that runs fast must not sign on its raw clock.
+ */
+export function serverSeconds(clock: Pick<LockStatus, "serverNow" | "readAt">): number {
+  // Elapsed on Date.now, not performance.now: the monotonic clock can stop while a device sleeps,
+  // and a dialog left open overnight would then sign a long-expired issue time.
+  return Math.floor((Date.parse(clock.serverNow) + Date.now() - clock.readAt) / 1000);
+}
+
 /** Signs a `chosen` operation over a fresh challenge of 32 random bytes, which the server records once. */
 export function signChosenCeremonyProof<O extends ChosenLockOperation>(input: {
   operation: O;
@@ -80,8 +96,9 @@ export function signChosenCeremonyProof<O extends ChosenLockOperation>(input: {
   cellId: string;
   sessionId: string;
   ceremonySeed: Uint8Array;
-  now?: number;
+  clock: Pick<LockStatus, "serverNow" | "readAt">;
 }): Promise<CeremonyProof> {
+  const { clock, ...signed } = input;
   const challenge = base64url(crypto.getRandomValues(new Uint8Array(32)));
-  return signCeremonyProof({ ...input, challenge });
+  return signCeremonyProof({ ...signed, challenge, now: serverSeconds(clock) });
 }

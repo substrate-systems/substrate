@@ -10,6 +10,7 @@ import { dayMonth } from "../home/home-format";
 import home from "../home/home.module.css";
 import { signalAcceptedCredentials, signalUserDetails } from "./ceremony";
 import { cardCopy, flowCopy, recommendationCopy, resetCardCopy } from "./copy";
+import { lockCopy } from "../_lock/copy";
 import {
   acknowledgeRecovery,
   allowSignInReset,
@@ -257,7 +258,9 @@ export function useHomeFactors({
         {kind === "passkey"
           ? recommendationCopy.passkeyToo
           : kind === "app" && card && card.passkeys.length > 0
-            ? recommendationCopy.appToo
+            ? factors?.lockOn
+              ? lockCopy.onlyPasskeyLoss
+              : recommendationCopy.appToo
             : recommendationCopy.mailbox}
       </Notice>
     ) : null);

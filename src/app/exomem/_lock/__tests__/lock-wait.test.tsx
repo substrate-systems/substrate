@@ -78,6 +78,8 @@ function lockedStatus(wait: TenantLockWait | null, waitHours: number | null = 16
     passwordPausedUntil: null,
     passwordFloorGuesses: 1e10,
     sessionId: SESSION,
+    serverNow: new Date().toISOString(),
+    readAt: Date.now(),
     waitHours,
     wait,
     wraps: [
@@ -330,6 +332,41 @@ it("shows a waiting request's server dates and cancels it with an unlock the ser
   assert.equal(page.fact("Request"), null, "the reread status has no request");
 });
 
+it("closes the unlock's method list on Cancel and leaves the request waiting", async () => {
+  reads = [async () => lockedStatus(waitOf("export", "waiting"))];
+  lockApi.cancelLockWait = async () => assert.fail("Cancel sends nothing");
+  const page = await lockSection();
+  await page.click("Cancel the request");
+  await page.until(() => page.text().includes("Unlock to cancel the request"), "the unlock");
+  await page.click("Cancel");
+  await page.until(
+    () => !page.text().includes("Unlock to cancel the request"),
+    "the dialog closed"
+  );
+  assert.equal(page.fact("State"), "Waiting");
+});
+
+it("signs the cancel on the server's clock when the device runs two minutes fast", async () => {
+  // The server's verification below reads `new Date()`, which keeps the real time.
+  const realNow = Date.now;
+  const fastClock = mock.method(Date, "now", () => realNow.call(Date) + 120_000);
+  try {
+    reads = [async () => lockedStatus(waitOf("export", "waiting")), async () => lockedStatus(null)];
+    lockApi.cancelLockWait = async ({ proof }) => {
+      await cell.verify("cancelLockWait", {}, proof);
+      return { cancelled: true };
+    };
+    const page = await lockSection();
+    await page.click("Cancel the request");
+    await page.click("Use the recovery code");
+    await page.type("Recovery or contact code", cell.recoveryCode);
+    await page.submit("Unlock");
+    await page.until(() => page.text().includes("Request cancelled."), "the cancel note");
+  } finally {
+    fastClock.mock.restore();
+  }
+});
+
 it("says nothing was waiting when the request ran before the cancel, and rereads the notices", async () => {
   // Home read a matured request; by the cancel, someone holding the session had used it.
   reads = [async () => lockedStatus(waitOf("export", "matured")), async () => lockedStatus(null)];
@@ -401,7 +438,7 @@ it("states the lost path's terms, then starts the request once the emailed code 
     page.fact("If the cell locks before it runs"),
     "The request ends and the vault is lost"
   );
-  assert.match(page.fact("Passkey lost, no app") ?? "", /Lost your passkey or authenticator app\?/);
+  assert.equal(page.fact("Passkey lost, no app"), "The request can’t start and the vault is lost");
 
   await page.click("Start the request");
   await page.click("Pass the mailbox check");

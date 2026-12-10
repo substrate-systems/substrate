@@ -22,6 +22,7 @@ import { enrolLockWrap } from "../tenant-lock-wraps";
 import { verifyCodeKeySignatures } from "../code-keys";
 import { codeChallengeMessage } from "../code-key-derivation";
 import * as keysSide from "../sign-in-factors";
+import { mintTotpSecret, sealTotpSecret } from "../totp";
 import { ensureExomemPostgresTestExtensions } from "./postgres-test-extensions";
 
 // Migration 0117's mapping, indexes, registration proof and first-statement gate against real
@@ -29,6 +30,7 @@ import { ensureExomemPostgresTestExtensions } from "./postgres-test-extensions";
 
 process.env.EXOMEM_CONTROL_PLANE_KEY = Buffer.alloc(32, 11).toString("base64url");
 process.env.EXOMEM_TENANT_LOCK = "true";
+process.env.EXOMEM_TOTP_SEED_KEYS ||= `k1:${Buffer.alloc(32, 5).toString("base64url")}`;
 const grantKeys = generateKeyPairSync("ed25519");
 process.env.EXOMEM_CLOUD_GRANT_SIGNING_KEY = grantKeys.privateKey
   .export({ format: "pem", type: "pkcs8" })
@@ -991,6 +993,65 @@ describe("tenant lock control-plane core against real PostgreSQL", { skip: !DATA
       }),
       { code: "CEREMONY_PROOF_REFUSED" }
     );
+  });
+
+  it("spends no app-code miss on an enable that a bad proof or an enabled lock refuses", async () => {
+    const codeKeys = await addCodeKeys();
+    await register();
+    await markReady();
+    const authenticatorId = randomUUID();
+    const envelope = sealTotpSecret(mintTotpSecret(), { tenantId: TENANT, authenticatorId });
+    await pool.query(
+      "INSERT INTO exomem_totp_authenticators (id, tenant_id, secret_envelope, confirmed_at) VALUES ($1, $2, $3, now())",
+      [authenticatorId, TENANT, JSON.stringify(envelope)]
+    );
+    const args = { recipient: RECIPIENT, codeKeys };
+    const misses = async () =>
+      (
+        await pool.query(
+          "SELECT consecutive_misses FROM exomem_totp_authenticators WHERE tenant_id = $1",
+          [TENANT]
+        )
+      ).rows[0]!.consecutive_misses;
+
+    const wrongKey = generateKeyPairSync("ed25519").privateKey;
+    const forged = await issue("firstTenantLockedStatement", args);
+    await assert.rejects(
+      signFirstTenantLockedStatement(actor, {
+        cellId: CELL,
+        recipient: RECIPIENT,
+        codeKeys,
+        proof: proofFor(wrongKey, {
+          op: "firstTenantLockedStatement",
+          args,
+          challenge: forged.challenge,
+        }),
+        totpCode: "000000",
+      }),
+      { code: "CEREMONY_PROOF_REFUSED" }
+    );
+    assert.equal(await misses(), 0);
+
+    await pool.query(
+      "UPDATE exomem_tenant_lock_keys SET first_tenant_locked_statement_at = now(), mode_statement_generation = 1 WHERE cell_id = $1",
+      [CELL]
+    );
+    const again = await issue("firstTenantLockedStatement", args);
+    await assert.rejects(
+      signFirstTenantLockedStatement(actor, {
+        cellId: CELL,
+        recipient: RECIPIENT,
+        codeKeys,
+        proof: proofFor(ceremonyKeys.privateKey, {
+          op: "firstTenantLockedStatement",
+          args,
+          challenge: again.challenge,
+        }),
+        totpCode: "000000",
+      }),
+      { code: "CEREMONY_PROOF_REFUSED" }
+    );
+    assert.equal(await misses(), 0);
   });
 
   it("refuses enable without a fresh email check or without confirmed working wraps", async () => {

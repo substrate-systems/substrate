@@ -20,6 +20,8 @@ const status: LockStatus = {
   passwordPausedUntil: null,
   passwordFloorGuesses: 10_000_000_000,
   sessionId: "55555555-5555-4555-8555-555555555555",
+  serverNow: new Date().toISOString(),
+  readAt: Date.now(),
   waitHours: 168,
   wait: null,
   wraps: [

@@ -48,6 +48,7 @@ function lockApiDouble() {
     ] as { kind: "recovery" | "contact"; version: number; publicKey: string }[],
     emailPassed: false,
     challenges: new Map<string, { operation: string; argumentHash: string; consumed: boolean }>(),
+    proofIssueTimes: [] as number[],
     passwordChallenges: new Map<string, { consumed: boolean }>(),
     nextWrap: 1,
   };
@@ -67,6 +68,8 @@ function lockApiDouble() {
       passwordPausedUntil: null,
       passwordFloorGuesses: 10_000_000_000,
       sessionId: SESSION,
+      serverNow: new Date().toISOString(),
+      readAt: Date.now(),
       waitHours: 168,
       wait: null,
       wraps: state.wraps.map((wrap) => ({
@@ -124,6 +127,7 @@ function lockApiDouble() {
     publicKeyHex = state.ceremonyPublicKey
   ) {
     consume(operation, args, proof);
+    state.proofIssueTimes.push(proof.iat);
     if (
       !publicKeyHex ||
       !proofValid(Buffer.from(bytesFromHex(publicKeyHex)), {
@@ -419,6 +423,43 @@ async function home() {
     text().match(/[A-Z2-9]{4}(?:-[A-Z2-9]{4}){5}-[A-Z2-9]{2}/)?.[0] ?? null;
   return { dom, text, button, until, click, type, submit, recoveryCode };
 }
+
+it("warns before setup that losing the only passkey device and the recovery code loses the vault", async () => {
+  const page = await home();
+  await page.click("Set up the lock");
+  await page.until(() => page.button("I understand the vault can be lost"), "the warning");
+  assert.ok(
+    page
+      .text()
+      .includes(
+        "If you lose your only passkey device, you can sign in again with your recovery code. Without that code too, you can’t start a request and the vault is lost."
+      ),
+    page.text()
+  );
+});
+
+it("signs the setup proofs on the server's clock when the device runs two minutes fast", async () => {
+  // The server refuses a proof issued over 60 seconds ahead of its clock; `new Date()` keeps the
+  // real time while Date.now runs fast, as on a device whose clock is wrong from the start.
+  const realNow = Date.now;
+  const fastClock = mock.method(Date, "now", () => realNow.call(Date) + 120_000);
+  try {
+    const page = await home();
+    await page.click("Set up the lock");
+    await page.click("I understand the vault can be lost");
+    await page.until(() => page.recoveryCode(), "the minted recovery code");
+    const code = page.recoveryCode()!;
+    await page.click("I saved it");
+    await page.type("Recovery code", code);
+    await page.submit("Check the saved code");
+    await page.until(() => page.recoveryCode(), "the replacement contact code");
+  } finally {
+    fastClock.mock.restore();
+  }
+  const serverSeconds = Math.floor(new Date().getTime() / 1000);
+  assert.equal(api.state.proofIssueTimes.length, 2);
+  for (const iat of api.state.proofIssueTimes) assert.ok(iat <= serverSeconds + 60, String(iat));
+});
 
 it("enrols a password unlock end to end, unlocks with it, and refuses removal of the last unlock method", async () => {
   const page = await home();

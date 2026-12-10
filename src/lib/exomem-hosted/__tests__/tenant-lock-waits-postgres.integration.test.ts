@@ -8,12 +8,16 @@ import { POST as evermatterExportsPost } from "../../../app/api/evermatter/cloud
 import { POST as deletionConfirmPost } from "../../../app/api/exomem/deletion/confirm/route";
 import { POST as waitPost } from "../../../app/api/exomem/cloud/lock/wait/route";
 import { POST as waitCancelPost } from "../../../app/api/exomem/cloud/lock/wait/cancel/route";
+import { GET as factorsGet } from "../../../app/api/exomem/access/factors/route";
 import {
   ceremonyArgumentHash,
   ceremonyProofMessage,
+  keysSideRecords,
   type CeremonyArguments,
   type CeremonyProof,
 } from "../ceremony-proof";
+import { reconcileCloudCellDesiredState } from "../cloud-lifecycle";
+import { changeCodeKeysFromHome } from "../code-keys";
 import { findCloudOAuthAccessToken } from "../cloud-oauth";
 import { createDeletionConfirmationToken, withExomemTransaction } from "../db";
 import { confirmDeletion } from "../deletion";
@@ -313,7 +317,7 @@ describe(
         assert.equal((await lockStatus(ctx.actor)).wait, null);
       });
 
-      it("sends the due notice once when a wait is used before the sweep marks it", async () => {
+      it("sends only the used notice when a wait is used before the sweep marks it", async () => {
         await lockTheCell();
         const wait = await startWait("export");
         await shiftWait(wait.waitId, 1);
@@ -322,9 +326,11 @@ describe(
           ctx.browserRequest("POST", "/api/exomem/cloud/exports", await encryptedExportBody())
         );
         assert.equal(used.status, 201);
-        assert.deepEqual(await noticeCount("wait_due"), { mail: 1, home: 1 });
+        // The due notice says the request can still be cancelled, which is no longer true.
+        assert.deepEqual(await noticeCount("wait_due"), { mail: 0, home: 0 });
+        assert.deepEqual(await noticeCount("wait_used"), { mail: 1, home: 1 });
         assert.deepEqual(await sweepTenantLockWaits(), { matured: 0, expired: 0 });
-        assert.deepEqual(await noticeCount("wait_due"), { mail: 1, home: 1 });
+        assert.deepEqual(await noticeCount("wait_due"), { mail: 0, home: 0 });
       });
 
       it("authorises nothing before its due time or after its finish window, swept or not", async () => {
@@ -767,6 +773,79 @@ describe(
         );
         assert.equal(response.status, 201);
         await assert.rejects(startWait("export"), { code: "TENANT_LOCK_WAIT_NOT_NEEDED" });
+      });
+
+      it("leaves the sign-in reset, the code keys and the factors card unlocked", async () => {
+        await lockTheCell();
+        const lockOn = () => withExomemTransaction((tx) => keysSideRecords.lockOn(tx, TENANT));
+        assert.equal(await lockOn(), true);
+        await deleteTheLockedCell();
+        // The sign-in reset's start, finish and cancel read exactly this.
+        assert.equal(await lockOn(), false);
+
+        const card = await factorsGet(ctx.browserRequest("GET", "/api/exomem/access/factors"));
+        assert.equal(card.status, 200);
+        assert.equal(((await card.json()) as { lockOn: boolean }).lockOn, false);
+
+        await ctx.insertEmailCheck();
+        const key = {
+          kind: "contact" as const,
+          version: 1,
+          publicKey: randomBytes(32).toString("hex"),
+        };
+        const added = await changeCodeKeysFromHome(
+          ctx.actor,
+          { op: "add", key },
+          { factorsOn: true, records: keysSideRecords }
+        );
+        assert.equal(added.codeKeyIds.length, 1);
+      });
+
+      it("ends the cell's live wait in the deleting write, so the assistants drop it and a new cell can ask", async () => {
+        await lockTheCell();
+        const token = await mintCliToken();
+        const wait = await startWait("export");
+        await deleteTheLockedCell();
+        assert.deepEqual(await waitRow(wait.waitId), {
+          state: "cancelled",
+          cancel_reason: "cell_deleted",
+        });
+
+        await ctx.pool.query(
+          "INSERT INTO exomem_cloud_cells (cell_id, tenant_id, desired_state, ready) VALUES ($1, $2, 'running', true)",
+          [LOCK_TEST_IDS.otherCell, TENANT]
+        );
+        await ctx.insertCeremonyKey(LOCK_TEST_IDS.otherCell);
+        await ctx.enableDirectly(LOCK_TEST_IDS.otherCell);
+        const notice = await findCloudOAuthAccessToken(digestSecret(token), [RESOURCE]);
+        assert.equal(notice?.lockNotice ?? null, null);
+        const next = await startWait("delete");
+        assert.equal(next.operation, "delete");
+      });
+
+      it("ends a matured wait when a billing lapse deletes the cell", async () => {
+        await lockTheCell();
+        const wait = await startWait("export");
+        await shiftWait(wait.waitId, 1);
+        await sweepTenantLockWaits();
+        const cancelledAt = new Date("2026-01-01T00:00:00Z");
+        await ctx.pool.query(
+          "INSERT INTO exomem_entitlements (tenant_id, source, source_state, effective_state, source_occurred_at) VALUES ($1, 'paddle', 'cancelled', 'active', $2)",
+          [TENANT, cancelledAt]
+        );
+        await ctx.pool.query(
+          "UPDATE exomem_cloud_cells SET desired_state = 'read_only' WHERE cell_id = $1",
+          [CELL]
+        );
+        const target = await reconcileCloudCellDesiredState(TENANT, {
+          cancelledRetentionDays: 30,
+          now: new Date(cancelledAt.getTime() + 31 * 86_400_000),
+        });
+        assert.equal(target, "deleted");
+        assert.deepEqual(await waitRow(wait.waitId), {
+          state: "cancelled",
+          cancel_reason: "cell_deleted",
+        });
       });
     });
 

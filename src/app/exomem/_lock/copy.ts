@@ -2,7 +2,6 @@
 // number that depends on deployment configuration is computed by the caller from lock status.
 
 import type { HomeWaitOperation, TenantLockWait, TenantLockWaitOperation } from "./lock-api";
-import { secondStepCopy } from "../_factors/copy";
 
 export const lockCopy = {
   sectionTitle: "Tenant lock",
@@ -36,6 +35,11 @@ export const lockCopy = {
   warningTitle: "Before you lock your vault",
   warningBody:
     "The lock leaves Evermatter no copy of the vault keys. If you lose every unlock method and the recovery code, nobody — including Evermatter — can open the vault.",
+  // The recovery code signs the owner back in and unlocks the cell, so losing the only passkey
+  // device loses the vault only with the code gone too: then no passkey or app check can start a
+  // request. The factors recommendation shows the same line.
+  onlyPasskeyLoss:
+    "If you lose your only passkey device, you can sign in again with your recovery code. Without that code too, you can’t start a request and the vault is lost. A second passkey or an authenticator app on another device avoids this.",
   warningSession:
     "Keep the recovery code offline and separate from your email. Anyone with that code and access to your email can read your memory.",
   acknowledge: "I understand the vault can be lost",
@@ -182,7 +186,10 @@ export const lockCopy = {
   factNeeds: "Asks for",
   needsValue: "A fresh email code, plus your passkey or authenticator app if you have one",
   factNoFactor: "Passkey lost, no app",
-  noFactorValue: `Recover your sign-in first: sign out, then choose “${secondStepCopy.lost}”`,
+  // Only "I lost every unlock method" opens this card, so this owner holds no recovery code either.
+  // Starting a request needs a passkey or app check, and a sign-in reset cannot finish while the
+  // lock is on, so this owner has no way back; only a second passkey or an app set up earlier helps.
+  noFactorValue: "The request can’t start and the vault is lost",
   waitLengthUnknown: "Unknown: the wait setting can’t be read",
   cancelWait: "Cancel the request",
   cancellingWait: "Cancelling…",

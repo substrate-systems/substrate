@@ -555,6 +555,9 @@ export async function lockStatus(actor: FactorActor) {
       // The browser signs the client-challenge ceremonies (export, delete, cancel) over this
       // session's id, which the challenge route already hands out for the set-up ones.
       sessionId: actor.sessionId,
+      // The clock `verifyCeremonyProof` checks a proof's times against. A browser signs on this
+      // clock, not its own, so a device that runs fast or slow still passes.
+      serverNow: new Date().toISOString(),
       waitHours: waitHoursOrNull(),
       wait,
       wraps: (

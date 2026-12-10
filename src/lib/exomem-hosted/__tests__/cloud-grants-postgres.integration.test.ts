@@ -936,6 +936,18 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
       [cell, tenantId]
     );
     assert.equal(started.rows[0]!.state, "waiting");
+
+    // The trigger that ends a deleted cell's waits runs as the deleting role: without its grant
+    // every deletion of a cell with a live wait would fail.
+    await appPool!.query(
+      "UPDATE exomem_cloud_cells SET desired_state = 'deleted' WHERE cell_id = $1",
+      [cell]
+    );
+    const ended = await ownerPool!.query(
+      "SELECT state, cancel_reason FROM exomem_tenant_lock_waits WHERE cell_id = $1",
+      [cell]
+    );
+    assert.deepEqual(ended.rows, [{ state: "cancelled", cancel_reason: "cell_deleted" }]);
   });
 
   it("lets only the executor take a cell through the enrolment updates that the 0103 guard allows", async () => {
