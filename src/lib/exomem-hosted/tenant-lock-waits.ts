@@ -232,23 +232,34 @@ async function takeMaturedTenantLockWait(
   const { account, session } = factors;
   const { rows } = await tx`
     /* exomem:tenant-lock-wait-use-read */
-    SELECT wait_id FROM exomem_tenant_lock_waits
+    SELECT wait_id, closes_at, due_notified_at IS NULL AS due_unnotified
+    FROM exomem_tenant_lock_waits
     WHERE tenant_id = ${account.tenantId}::uuid AND cell_id = ${input.cellId}
       AND operation = ${input.operation} AND state IN ('waiting', 'matured')
       AND due_at <= now() AND closes_at > now()
     FOR UPDATE
   `;
-  const waitId = rows[0]?.wait_id as string | undefined;
-  if (!waitId) throw exomemErrors.tenantLockUnlockRequired();
+  const wait = rows[0] as { wait_id: string; closes_at: Date; due_unnotified: boolean } | undefined;
+  if (!wait) throw exomemErrors.tenantLockUnlockRequired();
+  const waitId = wait.wait_id;
   await requireWaitFactors(tx, actor, account, session);
   await tx`
     /* exomem:tenant-lock-wait-use */
-    UPDATE exomem_tenant_lock_waits SET state = 'used', ended_at = now()
+    UPDATE exomem_tenant_lock_waits
+    SET state = 'used', ended_at = now(), due_notified_at = COALESCE(due_notified_at, now())
     WHERE wait_id = ${waitId}::uuid
   `;
   // A deletion's own lifecycle email tells the owner: the outbox drops a lock notice once the
   // account is deletion_pending, so one queued here could never send.
   if (input.operation !== "delete") {
+    // A use between the due time and the next sweep would skip the due notice; it goes first.
+    if (wait.due_unnotified) {
+      await queueTenantLockNotice(tx, account, {
+        change: "wait_due",
+        dedupeKey: `wait_due:${waitId}`,
+        retryAt: wait.closes_at,
+      });
+    }
     await queueTenantLockNotice(tx, account, {
       change: "wait_used",
       dedupeKey: `wait_used:${waitId}`,
@@ -371,6 +382,12 @@ export async function sweepTenantLockWaits(
   let matured = 0;
   for (const candidate of due.rows as { wait_id: string; tenant_id: string }[]) {
     const marked = await withExomemTransaction(async (tx) => {
+      // The tenant row first, in the order a use and a cancel take it: locking the wait first
+      // deadlocks against them on the notice insert's foreign-key check of the tenant row.
+      await tx`
+        /* exomem:tenant-lock-wait-sweep-lock-tenant */
+        SELECT id FROM exomem_tenants WHERE id = ${candidate.tenant_id}::uuid FOR UPDATE
+      `;
       // The mark rechecks the state it was selected under, so a wait cancelled or used since
       // gets no due notice, and a racing sweep's mark matches nothing.
       const { rows } = await tx`
