@@ -138,7 +138,7 @@ export type ActiveCloudOAuthLogin = {
   clientId: string;
   resource: string;
   cellId: string;
-  /** The namespace cellctl stored for the cell. NULL is a cell that keeps `exo-cell-<cell id>`. */
+  /** The namespace cellctl stored for the cell. NULL: none recorded yet, which the gateway addresses as `exo-cell-<cell id>`. */
   cellNamespace: string | null;
   cellDesiredState: "running" | "read_only" | "stopped" | "deleted";
   rekeyNewCellId?: string | null;

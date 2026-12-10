@@ -449,7 +449,7 @@ const CELL_NAMESPACE_PREFIXES = ["exo-cell-", "evm-cell-"] as const;
 
 type CellAddress = Pick<ActiveCloudOAuthLogin, "cellId" | "cellNamespace">;
 
-/** NULL is a cell whose namespace cellctl never stored, which is the original name. */
+/** NULL is a cell with no namespace recorded yet, which is addressed by the original name. */
 function cellNamespaceOf(cell: CellAddress): string {
   return cell.cellNamespace ?? `${CELL_NAMESPACE_PREFIXES[0]}${cell.cellId}`;
 }
@@ -467,7 +467,9 @@ function refuseUnaddressableCell(cell: CellAddress): Response | null {
   }
   const namespace = cellNamespaceOf(cell);
   if (!CELL_NAMESPACE_PREFIXES.some((prefix) => namespace === `${prefix}${cell.cellId}`)) {
-    console.error({ event: "exomem_cloud_gateway_cell_namespace_invalid" });
+    // The cell id has passed its own pattern check above, so it is safe to log. The stored value
+    // and every secret stay out of the log.
+    console.error({ event: "exomem_cloud_gateway_cell_namespace_invalid", cellId: cell.cellId });
     return errorResponse(500, "CELL_NAMESPACE_INVALID");
   }
   return null;
