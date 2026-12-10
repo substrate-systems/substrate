@@ -9,6 +9,7 @@ import {
   type CloudImport,
   type UploadPart,
 } from "../exomem/cloud-import-contract";
+import { markApplicationIssuance } from "./cloud-issuance";
 import { signCloudOperationGrant } from "./cloud-operation-grants";
 import { resolveCloudOwnerPrincipal } from "./cloud-owner-principal";
 import {
@@ -452,6 +453,7 @@ export async function mutateCloudImport(
             })
           : null;
         if (protectedImport && parts && !operationGrant) throw conflict();
+        if (operationGrant) await markApplicationIssuance(tx);
         const updated = await tx`
           UPDATE exomem_cloud_imports
           SET ciphertext_sha256 = ${prepared.ciphertext_sha256}, ciphertext_bytes = ${prepared.ciphertext_bytes},

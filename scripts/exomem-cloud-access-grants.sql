@@ -46,3 +46,23 @@ BEGIN
   END IF;
 END
 $access_auth_grants$;
+
+-- The issuance entries are append-only and written only by the migration 0120
+-- triggers. The application reads them for the access log; no role writes them.
+DO $issued_grants$
+BEGIN
+  IF to_regclass('exomem_cloud_issued_entries') IS NOT NULL THEN
+    REVOKE ALL ON exomem_cloud_issued_entries FROM PUBLIC;
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'exomem_gateway') THEN
+      REVOKE ALL ON exomem_cloud_issued_entries FROM exomem_gateway;
+    END IF;
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'exomem_cellctl') THEN
+      REVOKE ALL ON exomem_cloud_issued_entries FROM exomem_cellctl;
+    END IF;
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'substrate_app') THEN
+      REVOKE ALL ON exomem_cloud_issued_entries FROM substrate_app;
+      GRANT SELECT ON exomem_cloud_issued_entries TO substrate_app;
+    END IF;
+  END IF;
+END
+$issued_grants$;

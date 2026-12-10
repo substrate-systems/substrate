@@ -136,15 +136,23 @@ async function logScope(
   return { cellId: String(rows[0].cell_id), tenantId: principal.tenantId, restricted: false };
 }
 
-export async function readAccessLog(request: Request) {
-  const scope = await logScope(request);
-  const before = new URL(request.url).searchParams.get("before");
+/** A page cursor: the decimal key of the last row shown, or null for the first page. */
+function keyCursor(url: URL, name: string): string | null {
+  const value = url.searchParams.get(name);
   // A decimal database key is a format check, never a classification of human text.
   if (
-    before !== null &&
-    (!/^[0-9]{1,19}$/.test(before) || BigInt(before) > BigInt("9223372036854775807"))
+    value !== null &&
+    (!/^[0-9]{1,19}$/.test(value) || BigInt(value) > BigInt("9223372036854775807"))
   )
     throw exomemErrors.invalidRequest();
+  return value;
+}
+
+export async function readAccessLog(request: Request) {
+  const scope = await logScope(request);
+  const url = new URL(request.url);
+  const before = keyCursor(url, "before");
+  const issuedBefore = keyCursor(url, "issuedBefore");
   const windowEnd = new Date();
   const windowStart = new Date(
     windowEnd.getTime() - positiveConfig("EXOMEM_ACCESS_LOG_RETENTION_DAYS") * 86400_000
@@ -163,6 +171,16 @@ export async function readAccessLog(request: Request) {
     WHERE entry.cell_id=${scope.cellId} AND record.provider_at>=${windowStart.toISOString()}::timestamptz
       AND (${before}::bigint IS NULL OR entry.id<${before}::bigint)
     ORDER BY entry.id DESC LIMIT 51
+  `;
+  // What the control plane issued for this cell, from its own database, apart from what the cell
+  // sent. A backfilled row with no recorded time stays listed: dropping it would hide an issuance.
+  const issued = await sql`
+    SELECT id::text,kind,operation_id,issued_at,signed,write_path
+    FROM exomem_cloud_issued_entries
+    WHERE cell_id=${scope.cellId}
+      AND (issued_at IS NULL OR issued_at>=${windowStart.toISOString()}::timestamptz)
+      AND (${issuedBefore}::bigint IS NULL OR id<${issuedBefore}::bigint)
+    ORDER BY id DESC LIMIT 51
   `;
   const placements = await sql`
     SELECT placement.*,to_jsonb(heartbeat) AS heartbeat FROM exomem_cloud_placements placement
@@ -250,6 +268,9 @@ export async function readAccessLog(request: Request) {
       .slice(0, 50)
       .map((row): Record<string, unknown> & { reason: null } => ({ ...row, reason: null })),
     next: rows.length > 50 ? String(rows[49].id) : null,
+    issuedSource: "control_database",
+    issued: issued.rows.slice(0, 50),
+    issuedNext: issued.rows.length > 50 ? String(issued.rows[49].id) : null,
   };
 }
 

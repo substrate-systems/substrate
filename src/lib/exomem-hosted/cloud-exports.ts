@@ -36,6 +36,7 @@ import {
 import { ERROR_CODE_FORMAT } from "./error-code-format";
 import { cloudBearerChallenge } from "./cloud-oauth";
 import { cloudX25519Recipient } from "../exomem/cloud-age-recipient";
+import { markApplicationIssuance } from "./cloud-issuance";
 import { signCloudOperationGrant } from "./cloud-operation-grants";
 import { resolveCloudOwnerPrincipal } from "./cloud-owner-principal";
 import { ExomemHostedError, exomemErrors, safeErrorResponse } from "./errors";
@@ -398,6 +399,7 @@ async function createCloudExport(
         { env }
       );
       if (recipient && !operationGrant) throw signingUnavailable();
+      await markApplicationIssuance(tx);
       await tx`
         INSERT INTO exomem_cloud_exports (export_id, cell_id, operation_grant, recipient)
         VALUES (${exportId}::uuid, ${cell.cell_id}, ${operationGrant}, ${recipient})

@@ -22,6 +22,7 @@ import {
   loadCloudDeletionGrantSigningKey,
   type EnvironmentSource,
 } from "./cloud-config";
+import { markApplicationIssuance } from "./cloud-issuance";
 import { signCloudJwt } from "./cloud-jwt";
 import { executeExomemSql, withExomemTransaction, type ExomemSql } from "./db";
 
@@ -72,6 +73,8 @@ export async function recordCellDeletionGrant(
   cellId: string,
   options: { env?: EnvironmentSource; now?: number } = {}
 ): Promise<void> {
+  // Before the keyless return too: the deleting transaction's entry reads the mark at commit.
+  await markApplicationIssuance(tx);
   const grant = await signCloudDeletionGrant(cellId, options);
   if (grant === null) {
     console.warn({ event: "exomem_cloud_deletion_grant_unsigned" });
