@@ -4,7 +4,7 @@
  * modules' own tests pin bytes from their own code, which proves nothing about the contract.
  *
  * `fixtures/tenant-lock-v1-vectors.json` is the ONE copy here. It is copied from Evermatter's
- * docs/contracts/tenant-lock-v1-vectors.json at commit 81b3804a (Evermatter main) and is never edited here: a change to the vectors is copied again from
+ * docs/contracts/tenant-lock-v1-vectors.json at commit e95fd611 (Evermatter main) and is never edited here: a change to the vectors is copied again from
  * Evermatter's docs/contracts, together with its tenant-lock-v1-vectors.md.
  *
  * Wrap negative cases are checked at the stage the vector names: a length or format-byte refusal
@@ -43,6 +43,7 @@ import {
 import {
   ARGON2_V1,
   argon2ParametersAccepted,
+  type Argon2Parameters,
   enrolPassword,
   passwordArgon2,
   preparePasswordUnlock,
@@ -139,14 +140,24 @@ type Vectors = {
       argon2id_output_hex: string;
       check_seed_hex: string;
     }[];
-    refused_parameter_cases: (Case & {
+    accepted_row_cases: (Case & {
+      must_accept: boolean;
       parameters: {
         iterations: number;
         lanes: number;
         memory_cost_kib: number;
-        output_length: number;
         salt_length: number;
-        version: number;
+      };
+    })[];
+    // A refused row may leave a field out or hold a string or a fraction, so the values are unknown.
+    refused_parameter_cases: (Case & {
+      parameters: {
+        iterations?: unknown;
+        lanes?: unknown;
+        memory_cost_kib?: unknown;
+        output_length?: number;
+        salt_length?: number;
+        version?: number;
       };
     })[];
     whitespace_cases: (Case & {
@@ -531,6 +542,24 @@ describe("tenant-lock v1 vectors: password", () => {
     });
   }
 
+  it("accepts each stored row the vectors say is valid", () => {
+    // A whole-number float such as 65536.0 parses to the same JavaScript number as 65536, so it is
+    // the integer to the module; the row carries no version or output length to check here.
+    for (const row of password.accepted_row_cases) {
+      assert.equal(row.must_accept, true, row.name);
+      const stored = {
+        memoryKiB: row.parameters.memory_cost_kib,
+        iterations: row.parameters.iterations,
+        parallelism: row.parameters.lanes,
+      };
+      assert.equal(
+        argon2ParametersAccepted(stored, new Uint8Array(row.parameters.salt_length)),
+        true,
+        row.name
+      );
+    }
+  });
+
   it("accepts the bounds and refuses each parameter outside them before deriving", async () => {
     const bounds = password.accepted_parameter_bounds;
     for (const memoryKiB of bounds.memory_cost_kib)
@@ -552,12 +581,15 @@ describe("tenant-lock v1 vectors: password", () => {
         );
         continue;
       }
+      // A row can hold a string or a fraction, or leave a field out; the cast hands the module
+      // what the stored row would hold, which its type does not allow.
       const stored = {
         memoryKiB: refusal.parameters.memory_cost_kib,
         iterations: refusal.parameters.iterations,
         parallelism: refusal.parameters.lanes,
-      };
-      const badSalt = new Uint8Array(refusal.parameters.salt_length);
+      } as Argon2Parameters;
+      // A row with no salt length is a row with no salt.
+      const badSalt = new Uint8Array(refusal.parameters.salt_length ?? 0);
       assert.equal(argon2ParametersAccepted(stored, badSalt), false, refusal.name);
       // Refused before deriving: a derivation at 8 MiB or with 1 lane would have returned a key.
       await assert.rejects(
