@@ -422,7 +422,7 @@ async function home() {
   return { dom, text, button, until, click, type, submit, recoveryCode };
 }
 
-it("warns before setup that losing the device of an only passkey loses the vault", async () => {
+it("warns before setup that losing the only passkey device and the recovery code loses the vault", async () => {
   const page = await home();
   await page.click("Set up the lock");
   await page.until(() => page.button("I understand the vault can be lost"), "the warning");
@@ -430,7 +430,7 @@ it("warns before setup that losing the device of an only passkey loses the vault
     page
       .text()
       .includes(
-        "If your only sign-in factor is a passkey on one device and you lose that device, you can’t start a request without an unlock secret, and the vault is lost."
+        "If you lose your only passkey device, you can sign in again with your recovery code. Without that code too, you can’t start a request and the vault is lost."
       ),
     page.text()
   );
