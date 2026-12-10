@@ -14,6 +14,7 @@ import {
   type CeremonyArguments,
   type CeremonyProof,
 } from "../ceremony-proof";
+import { reconcileCloudCellDesiredState } from "../cloud-lifecycle";
 import { findCloudOAuthAccessToken } from "../cloud-oauth";
 import { createDeletionConfirmationToken, withExomemTransaction } from "../db";
 import { confirmDeletion } from "../deletion";
@@ -767,6 +768,52 @@ describe(
         );
         assert.equal(response.status, 201);
         await assert.rejects(startWait("export"), { code: "TENANT_LOCK_WAIT_NOT_NEEDED" });
+      });
+
+      it("ends the cell's live wait in the deleting write, so the assistants drop it and a new cell can ask", async () => {
+        await lockTheCell();
+        const token = await mintCliToken();
+        const wait = await startWait("export");
+        await deleteTheLockedCell();
+        assert.deepEqual(await waitRow(wait.waitId), {
+          state: "cancelled",
+          cancel_reason: "cell_deleted",
+        });
+
+        await ctx.pool.query(
+          "INSERT INTO exomem_cloud_cells (cell_id, tenant_id, desired_state, ready) VALUES ($1, $2, 'running', true)",
+          [LOCK_TEST_IDS.otherCell, TENANT]
+        );
+        await ctx.insertCeremonyKey(LOCK_TEST_IDS.otherCell);
+        await ctx.enableDirectly(LOCK_TEST_IDS.otherCell);
+        const notice = await findCloudOAuthAccessToken(digestSecret(token), [RESOURCE]);
+        assert.equal(notice?.lockNotice ?? null, null);
+        const next = await startWait("delete");
+        assert.equal(next.operation, "delete");
+      });
+
+      it("ends a matured wait when a billing lapse deletes the cell", async () => {
+        await lockTheCell();
+        const wait = await startWait("export");
+        await shiftWait(wait.waitId, 1);
+        await sweepTenantLockWaits();
+        const cancelledAt = new Date("2026-01-01T00:00:00Z");
+        await ctx.pool.query(
+          "INSERT INTO exomem_entitlements (tenant_id, source, source_state, effective_state, source_occurred_at) VALUES ($1, 'paddle', 'cancelled', 'active', $2)",
+          [TENANT, cancelledAt]
+        );
+        await ctx.pool.query("UPDATE exomem_cloud_cells SET desired_state = 'read_only' WHERE cell_id = $1", [
+          CELL,
+        ]);
+        const target = await reconcileCloudCellDesiredState(TENANT, {
+          cancelledRetentionDays: 30,
+          now: new Date(cancelledAt.getTime() + 31 * 86_400_000),
+        });
+        assert.equal(target, "deleted");
+        assert.deepEqual(await waitRow(wait.waitId), {
+          state: "cancelled",
+          cancel_reason: "cell_deleted",
+        });
       });
     });
 
