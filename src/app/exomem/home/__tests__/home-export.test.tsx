@@ -474,7 +474,7 @@ it("a locked cell's export posts an unlock proof that the server verifies agains
       nextCodeKeyVersion: 2,
       activeCodeKeys: [],
       passwordPausedUntil: null,
-      passwordFloorGuesses: 10_000_000_000,
+      passwordFloorGuesses: 1e10,
       sessionId,
       waitHours: 168,
       wait: null,

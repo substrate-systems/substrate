@@ -76,7 +76,7 @@ function lockedStatus(wait: TenantLockWait | null, waitHours: number | null = 16
     nextCodeKeyVersion: 2,
     activeCodeKeys: [],
     passwordPausedUntil: null,
-    passwordFloorGuesses: 10_000_000_000,
+    passwordFloorGuesses: 1e10,
     sessionId: SESSION,
     waitHours,
     wait,
