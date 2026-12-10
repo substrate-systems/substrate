@@ -37,7 +37,6 @@ import { ERROR_CODE_FORMAT } from "./error-code-format";
 import { cloudBearerChallenge } from "./cloud-oauth";
 import { cloudX25519Recipient } from "../exomem/cloud-age-recipient";
 import { markApplicationIssuance } from "./cloud-issuance";
-import { keysSideRecords } from "./ceremony-proof";
 import { signCloudOperationGrant } from "./cloud-operation-grants";
 import { resolveCloudOwnerPrincipal, type CloudOwnerPrincipal } from "./cloud-owner-principal";
 import { ExomemHostedError, exomemErrors, safeErrorResponse } from "./errors";
@@ -47,7 +46,7 @@ import type { FactorActor } from "./sign-in-factor-state";
 import { queueTenantLockNotice } from "./tenant-lock-notices";
 import { CEREMONY_PROOF_BODY } from "./tenant-lock-route-input";
 import { tenantLockEnabled } from "./tenant-lock-switch";
-import { authorizeLockedCellOperation } from "./tenant-lock-waits";
+import { authorizeLockedCellOperation, lockedLiveCell } from "./tenant-lock-waits";
 
 /** Exports one tenant may start in a rolling 24 hours; each one pauses a serving cell. */
 const CLOUD_EXPORTS_PER_DAY = 3;
@@ -351,10 +350,10 @@ async function createCloudExport(
     return await withExomemTransaction(async (tx) => {
       // The tenant row lock comes before the cell's, in the lock ceremonies' order, so a ceremony,
       // a wait and this export serialize per tenant. With the switch off it locks and reads nothing.
-      const locked = await keysSideRecords.lockOn(tx, principal.tenantId);
+      const lockedCellId = await lockedLiveCell(tx, principal.tenantId);
       const cell = await lockLiveCell(tx, principal);
       if (!cell) throw unavailable();
-      const lockActor = locked ? lockedExportActor(principal) : null;
+      const lockActor = lockedCellId ? lockedExportActor(principal) : null;
       if (recipient && !cell.encrypted_exports_enrolled_at) throw encryptionUnavailable();
       // A locked cell's vault leaves only sealed to the owner's key, never as a legacy ZIP.
       if (!recipient && (cell.encrypted_exports_enrolled_at || lockActor))

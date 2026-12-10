@@ -640,6 +640,40 @@ describe(
       });
     });
 
+    describe("after the locked cell is gone", () => {
+      // A billing lapse or a leave move deletes the locked cell; its lock record stays behind.
+      async function deleteTheLockedCell() {
+        await ctx.pool.query(
+          "UPDATE exomem_cloud_cells SET desired_state = 'deleted' WHERE cell_id = $1",
+          [CELL]
+        );
+      }
+
+      it("deletes the account with the emailed token alone", async () => {
+        await lockTheCell();
+        await deleteTheLockedCell();
+        const token = await deletionToken();
+        assert.deepEqual(await confirmDeletion(token, ownerSession, deletionDeps), {
+          state: "deletion_pending",
+        });
+        assert.equal(await tokenConsumed(token), true);
+      });
+
+      it("exports a new standard cell without a lock secret", async () => {
+        await lockTheCell();
+        await deleteTheLockedCell();
+        await ctx.pool.query(
+          "INSERT INTO exomem_cloud_cells (cell_id, tenant_id, desired_state, ready, observed_image, encrypted_exports_enrolled_at) VALUES ($1, $2, 'running', true, $3, now())",
+          [LOCK_TEST_IDS.otherCell, TENANT, IMAGE]
+        );
+        const response = await exomemExportsPost(
+          ctx.browserRequest("POST", "/api/exomem/cloud/exports", await encryptedExportBody())
+        );
+        assert.equal(response.status, 201);
+        await assert.rejects(startWait("export"), { code: "TENANT_LOCK_WAIT_NOT_NEEDED" });
+      });
+    });
+
     describe("with the switch off", () => {
       it("exports and deletes a cell with lock records exactly as before", async () => {
         await lockTheCell();

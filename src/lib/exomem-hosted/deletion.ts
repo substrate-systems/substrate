@@ -4,7 +4,7 @@ import { EXOMEM_SENDER } from "@/lib/exomem-hosted/mail-sender";
 import { renderExomemDeletionEmail } from "@/lib/email-templates/exomem-access";
 import { finishCloudAccountDeletion } from "./cloud-deletion-finish";
 import { reconcileCloudCellDesiredState } from "./cloud-lifecycle";
-import { keysSideRecords, type CeremonyProof } from "./ceremony-proof";
+import type { CeremonyProof } from "./ceremony-proof";
 import {
   consumeDeletionConfirmationAtomic,
   createDeletionConfirmationToken,
@@ -22,7 +22,7 @@ import {
 import { EXOMEM_RATE_LIMITS, takeExomemRateLimit } from "./rate-limit";
 import { generateExternalToken, tokenDigest, type RandomBytesSource } from "./security";
 import { tenantLockEnabled } from "./tenant-lock-switch";
-import { authorizeLockedCellOperation } from "./tenant-lock-waits";
+import { authorizeLockedCellOperation, lockedLiveCell } from "./tenant-lock-waits";
 
 const DELETION_CONFIRMATION_TTL_MS = 15 * 60 * 1000;
 
@@ -124,15 +124,11 @@ async function consumeBehindTenantLock(
   consume: DeletionDependencies["consume"]
 ): Promise<boolean> {
   return withExomemTransaction(async (tx: ExomemSql) => {
-    if (await keysSideRecords.lockOn(tx, session.tenantId)) {
+    // An account whose locked cell is gone has nothing locked left, so its deletion is ungated.
+    const cellId = await lockedLiveCell(tx, session.tenantId);
+    if (cellId) {
       // The proof binds the browser session; a caller without one cannot pass the gate.
       if (!session.id) throw exomemErrors.sessionInvalid();
-      const { rows } = await tx`
-        /* exomem:deletion-lock-active-cell */
-        SELECT exomem_cloud_active_cell_id(${session.tenantId}::uuid) AS cell_id
-      `;
-      const cellId = rows[0]?.cell_id as string | null | undefined;
-      if (!cellId) throw exomemErrors.tenantLockUnlockRequired();
       await authorizeLockedCellOperation(
         tx,
         {
