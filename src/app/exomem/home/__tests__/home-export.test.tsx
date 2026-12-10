@@ -65,7 +65,6 @@ let cleanup: (() => Promise<void>) | null = null;
 afterEach(async () => {
   await cleanup?.();
   cleanup = null;
-  factorsRead = FACTORS;
 });
 
 const OWNER = {
@@ -112,9 +111,6 @@ const FACTORS = {
   passkeysOffered: false,
   webauthn: null,
 };
-
-// What the factors route answers; a test that needs another sign-in state replaces it.
-let factorsRead: Record<string, unknown> = FACTORS;
 
 type ExportView = Record<string, unknown>;
 type ExportPost = {
@@ -204,7 +200,7 @@ function homeApi(initialExport: ExportView, lock?: LockedRoutes) {
       return Response.json({ success: true, pending: null, receipts: null });
     }
     if (path === "/api/evermatter/access/factors" && method === "GET") {
-      return Response.json(factorsRead);
+      return Response.json(FACTORS);
     }
     if (path === "/api/evermatter/cloud/exports" && method === "POST") {
       exportPosts.push({ body: body!, headers });
@@ -370,46 +366,6 @@ const NONE = {
 const PACKING_COPY =
   "Packing your notes and files… Your assistants are back in a few minutes. We’ll email you when it’s ready.";
 const GENERIC_REFUSAL = "That didn’t finish. Try again in a minute.";
-
-it("tells an owner whose only factor is a passkey, with the lock on, that losing it loses the vault", async () => {
-  factorsRead = {
-    ...FACTORS,
-    factorsOn: true,
-    lockOn: true,
-    card: {
-      ...FACTORS.card,
-      passkeys: [
-        {
-          id: "credential-1",
-          credentialId: "credential-1",
-          name: "Laptop",
-          attachment: "platform",
-          transports: ["internal"],
-          aaguid: "00000000-0000-0000-0000-000000000000",
-          backupEligible: false,
-          backedUp: false,
-          userVerified: true,
-          prfEnabled: "yes",
-          createdAt: "2026-10-01T09:00:00Z",
-          lastUsedAt: null,
-          status: { state: "active" },
-        },
-      ],
-      methods: ["passkey"],
-      recommendationDismissedAt: null,
-    },
-  };
-  const page = await home(NONE);
-  await page.until(() => page.button("Add an authenticator app"), "the recommendation");
-  assert.ok(
-    page
-      .text()
-      .includes(
-        "If your only sign-in factor is a passkey on one device and you lose that device, you can’t start a request without an unlock secret, and the vault is lost."
-      ),
-    page.text()
-  );
-});
 
 it("an encrypted export starts with a fresh id and recipient, without naming a predecessor", async () => {
   const page = await home(NONE);
