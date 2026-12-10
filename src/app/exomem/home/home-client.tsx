@@ -1218,6 +1218,7 @@ export default function HomeClient({
                     onSignedOut={goToSignIn}
                     notices={status.lockNotices}
                     onNoticeDismissed={lockNoticeDismissed}
+                    onNoticesStale={() => void refreshStatus()}
                     revision={lockRevision}
                   />
                 ) : undefined

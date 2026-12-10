@@ -284,13 +284,14 @@ async function mount(element: ReactElement) {
   return { root, text, button, fact, until, click, type, submit };
 }
 
-async function lockSection(props: { revision?: number } = {}) {
+async function lockSection(props: { revision?: number; onNoticesStale?: () => void } = {}) {
   const { TenantLockHome } = await import("../lock-flow");
   const element = (revision: number) =>
     createElement(TenantLockHome, {
       enabled: true,
       email: "owner@example.com",
       onSignedOut: () => assert.fail("the session stays valid"),
+      onNoticesStale: props.onNoticesStale,
       revision,
     });
   const page = await mount(element(props.revision ?? 0));
@@ -327,6 +328,27 @@ it("shows a waiting request's server dates and cancels it with an unlock the ser
   await page.until(() => page.text().includes("Request cancelled."), "the cancel note");
   assert.equal(cancels.length, 1);
   assert.equal(page.fact("Request"), null, "the reread status has no request");
+});
+
+it("says nothing was waiting when the request ran before the cancel, and rereads the notices", async () => {
+  // Home read a matured request; by the cancel, someone holding the session had used it.
+  reads = [async () => lockedStatus(waitOf("export", "matured")), async () => lockedStatus(null)];
+  lockApi.cancelLockWait = async ({ proof }) => {
+    await cell.verify("cancelLockWait", {}, proof);
+    return { cancelled: false };
+  };
+  let noticeRereads = 0;
+  const page = await lockSection({ onNoticesStale: () => (noticeRereads += 1) });
+  await page.click("Cancel the request");
+  await page.click("Use the recovery code");
+  await page.type("Recovery or contact code", cell.recoveryCode);
+  await page.submit("Unlock");
+  await page.until(
+    () => page.text().includes("Nothing was waiting. Check your notices for what ran."),
+    "the note"
+  );
+  assert.equal(page.text().includes("Request cancelled."), false);
+  assert.equal(noticeRereads, 1);
 });
 
 it("names where a matured request is used, and Home's card offers no way to use it", async () => {

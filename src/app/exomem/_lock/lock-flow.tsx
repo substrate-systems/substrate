@@ -785,12 +785,16 @@ export function SetupDialog({
   );
 }
 
-/** Cancels the tenant's live request with an unlocked root, over a challenge the browser picks. */
-export async function cancelWaitWithRoot(
+/**
+ * Cancels the tenant's live request with an unlocked root, over a challenge the browser picks.
+ * The server answers whether a request was still live: one used or expired since the last read
+ * was not cancelled, whatever the screen showed.
+ */
+async function cancelWaitWithRoot(
   status: LockStatus,
   root: Uint8Array,
   version: number
-): Promise<void> {
+): Promise<WaitCancel> {
   const proof = await signChosenCeremonyProof({
     operation: "cancelLockWait",
     arguments: {},
@@ -798,11 +802,15 @@ export async function cancelWaitWithRoot(
     sessionId: status.sessionId,
     ceremonySeed: ceremonySeed(root, status.cellId, version),
   });
-  await cancelLockWait({ proof });
+  const { cancelled } = await cancelLockWait({ proof });
+  return cancelled ? "cancelled" : "nothingLive";
 }
 
-/** What an unlock did to the live request: none was live, it was cancelled, or the cancel failed. */
-export type WaitCancel = "none" | "cancelled" | "failed";
+/**
+ * What an unlock did to the live request: none was shown, it was cancelled, the server found none
+ * still live (it ran or ended first), or the cancel failed.
+ */
+export type WaitCancel = "none" | "cancelled" | "nothingLive" | "failed";
 
 /**
  * The unlock choices. `onLost` adds the path for an owner without any secret; `children` adds a
@@ -855,9 +863,9 @@ export function UnlockDialog({
   // only serve a wrap, so the browser sends the cancel ceremony itself once it holds the root.
   async function unlocked(root: Uint8Array, version: number) {
     if (!status.wait) return onUnlocked(root, version, "none");
-    let outcome: WaitCancel = "cancelled";
+    let outcome: WaitCancel;
     try {
-      await cancelWaitWithRoot(status, root, version);
+      outcome = await cancelWaitWithRoot(status, root, version);
     } catch {
       outcome = "failed";
     }
@@ -1698,6 +1706,7 @@ export function TenantLockHome({
   onSignedOut,
   notices = [],
   onNoticeDismissed = () => {},
+  onNoticesStale = () => {},
   revision = 0,
 }: {
   enabled: boolean;
@@ -1705,6 +1714,8 @@ export function TenantLockHome({
   onSignedOut: () => void;
   notices?: LockNotice[];
   onNoticeDismissed?: (noticeId: string) => void;
+  /** A cancel answered: its own notice, or the notice of what ran instead, is now to be read. */
+  onNoticesStale?: () => void;
   /** A change asks for a fresh read: Home bumps it when an export's unlock gate closes. */
   revision?: number;
 }) {
@@ -1766,16 +1777,21 @@ export function TenantLockHome({
       return;
     }
     setCancelling(true);
-    let outcome: WaitCancel = "cancelled";
+    let outcome: WaitCancel;
     try {
-      await cancelWaitWithRoot(status, unlocked.root, unlocked.version);
+      outcome = await cancelWaitWithRoot(status, unlocked.root, unlocked.version);
     } catch (error) {
       if (errorCode(error) === "EXOMEM_SESSION_INVALID") onSignedOut();
       outcome = "failed";
     }
     setCancelling(false);
-    setWaitNote(outcome);
+    waitCancelAnswered(outcome);
     await refresh();
+  };
+
+  const waitCancelAnswered = (outcome: WaitCancel) => {
+    setWaitNote(outcome);
+    if (outcome === "cancelled" || outcome === "nothingLive") onNoticesStale();
   };
 
   const section = (
@@ -1835,10 +1851,14 @@ export function TenantLockHome({
           ) : null}
           {waitNote === "none" ? null : (
             <p
-              className={`${styles.status} ${waitNote === "failed" ? styles.statusAlert : ""}`}
-              role={waitNote === "failed" ? "alert" : "status"}
+              className={`${styles.status} ${waitNote === "cancelled" ? "" : styles.statusAlert}`}
+              role={waitNote === "cancelled" ? "status" : "alert"}
             >
-              {waitNote === "failed" ? lockCopy.cancelFailed : lockCopy.waitCancelled}
+              {waitNote === "cancelled"
+                ? lockCopy.waitCancelled
+                : waitNote === "nothingLive"
+                  ? lockCopy.nothingWaiting
+                  : lockCopy.cancelFailed}
             </p>
           )}
         </>
@@ -1877,7 +1897,7 @@ export function TenantLockHome({
             setUnlocked({ root, version });
             setDialog(manageAfterUnlock ? "manage" : null);
             setManageAfterUnlock(false);
-            setWaitNote(waitCancel);
+            waitCancelAnswered(waitCancel);
             if (waitCancel !== "none") void refresh();
           }}
           onLost={status.wait ? undefined : () => setDialog("lost")}

@@ -145,7 +145,8 @@ export function LockedCellGate<O extends GatedOperation>({
       status={{ ...status, wait }}
       title={lockCopy.gateTitle[request]}
       onUnlocked={(root, version, waitCancel) => {
-        if (waitCancel === "cancelled") setWait(null);
+        // Either way no request is live any more: it was cancelled, or it ran or ended first.
+        if (waitCancel === "cancelled" || waitCancel === "nothingLive") setWait(null);
         setOpened({ root, version });
         setStep("confirm");
         // Without an app code to ask for, the unlock was the confirmation: send at once.

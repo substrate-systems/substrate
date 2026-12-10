@@ -188,6 +188,7 @@ export const lockCopy = {
   cancellingWait: "Cancelling…",
   cancelTitle: "Unlock to cancel the request",
   waitCancelled: "Request cancelled.",
+  nothingWaiting: "Nothing was waiting. Check your notices for what ran.",
   cancelFailed: "The request wasn’t cancelled. Try again.",
   lostAll: "I lost every unlock method",
   startWait: "Start the request",
