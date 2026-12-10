@@ -65,6 +65,25 @@ export const NO_KEYS_SIDE_RECORDS: KeysSideRecords = {
   rekeyNewCell: async () => null,
 };
 
+async function anyCellLocked(tx: ExomemSql, tenantId: string): Promise<boolean> {
+  const { rows } = await tx`
+    /* exomem:tenant-lock-on */
+    SELECT 1 AS present FROM exomem_tenant_lock_keys
+    WHERE tenant_id = ${tenantId}::uuid AND first_tenant_locked_statement_at IS NOT NULL
+    LIMIT 1
+  `;
+  return rows.length === 1;
+}
+
+/**
+ * `lockOn` for a screen that only shows the state: the same read without the tenant row lock,
+ * which a read outside a deciding transaction would take and drop at once, only to queue behind
+ * a ceremony.
+ */
+export async function readTenantLockOn(tx: ExomemSql, tenantId: string): Promise<boolean> {
+  return keysSideRecords.wired && anyCellLocked(tx, tenantId);
+}
+
 /**
  * The one records provider the sign-in surface runs on (add-sign-in-reset): start, finish and
  * the cancel routes all read this object and never another, so no path can be wired while
@@ -86,13 +105,7 @@ export const keysSideRecords: KeysSideRecords = {
       /* exomem:tenant-lock-on-lock-tenant */
       SELECT id FROM exomem_tenants WHERE id = ${tenantId}::uuid FOR UPDATE
     `;
-    const { rows } = await tx`
-      /* exomem:tenant-lock-on */
-      SELECT 1 AS present FROM exomem_tenant_lock_keys
-      WHERE tenant_id = ${tenantId}::uuid AND first_tenant_locked_statement_at IS NOT NULL
-      LIMIT 1
-    `;
-    return rows.length === 1;
+    return anyCellLocked(tx, tenantId);
   },
   // Cell ids are globally unique; callers derive the cell through a tenant-scoped lookup first.
   ceremonyPublicKey: async (tx, cell) => {

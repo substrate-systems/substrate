@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { keysSideRecords } from "@/lib/exomem-hosted/ceremony-proof";
+import { keysSideRecords, readTenantLockOn } from "@/lib/exomem-hosted/ceremony-proof";
 import { executeExomemSql } from "@/lib/exomem-hosted/db";
 import { readSecurityCard } from "@/lib/exomem-hosted/security-card";
 import { signInFactorSettings } from "@/lib/exomem-hosted/sign-in-factor-settings";
@@ -26,7 +26,7 @@ export async function GET(request: Request): Promise<NextResponse> {
     const { card, webauthnUserHandle } = await readSecurityCard(actor);
     const webauthn =
       settings.passkeysOffered && settings.rpId && webauthnUserHandle ? { rpId: settings.rpId, userHandle: webauthnUserHandle } : null;
-    const lockOn = keysSideRecords.wired && (await keysSideRecords.lockOn(executeExomemSql, actor.tenantId));
+    const lockOn = await readTenantLockOn(executeExomemSql, actor.tenantId);
     const resetAvailable = settings.resetOn && keysSideRecords.wired && !lockOn;
     return json(
       { tenantId: actor.tenantId, card, factorsOn: settings.factorsOn, resetAvailable, passkeysOffered: settings.passkeysOffered, webauthn, lockOn },
