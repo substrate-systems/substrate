@@ -8,7 +8,7 @@ import { enqueueExomemEmail } from "./email-outbox";
 import { executeExomemSql, type ExomemSql } from "./db";
 import { exomemErrors } from "./errors";
 
-type NoticeAccount = {
+export type TenantLockNoticeAccount = {
   tenantId: string;
   email: string;
   timeZone: string | null;
@@ -28,7 +28,7 @@ export const TENANT_LOCK_HOME_NOTICE_LIMIT = 5;
 /** Queues one tenant-lock notice in the transaction that records its fact. */
 export async function queueTenantLockNotice(
   tx: ExomemSql,
-  account: NoticeAccount,
+  account: TenantLockNoticeAccount,
   notice: { change: TenantLockNoticeChange; dedupeKey: string; retryAt?: Date | null }
 ): Promise<void> {
   const dedupeKey = `tenant_lock_notice:${notice.dedupeKey}`;

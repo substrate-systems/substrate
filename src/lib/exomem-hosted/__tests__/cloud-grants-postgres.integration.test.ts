@@ -348,7 +348,8 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
         name !== "exomem_tenant_lock_challenges" &&
         name !== "exomem_tenant_lock_wraps" &&
         name !== "exomem_tenant_lock_password_failures" &&
-        name !== "exomem_tenant_lock_home_notices"
+        name !== "exomem_tenant_lock_home_notices" &&
+        name !== "exomem_tenant_lock_waits"
     );
     assert.ok(
       nonCloudTables.length > 10,
