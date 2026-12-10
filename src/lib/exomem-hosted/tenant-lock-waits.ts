@@ -5,8 +5,8 @@
  * An owner who has lost every unlock secret can still export, delete or re-key: they ask with a
  * fresh emailed code and, when the account holds a passkey or an authenticator app, a recent check
  * of one; the owner is told at once, and the request can run only after the configured wait
- * (never under three days, which the database enforces) and for seven days after that. Any unlock
- * ceremony cancels it until it is used. Using it proves the start factors again, so a matured wait
+ * (never under three days, which the database enforces) and for as long again after that. Any
+ * unlock ceremony cancels it until it is used. Using it proves the start factors again, so a matured wait
  * is no bearer capability.
  */
 
@@ -164,11 +164,12 @@ export async function startTenantLockWait(
     const { rows } = await tx`
       /* exomem:tenant-lock-wait-start */
       INSERT INTO exomem_tenant_lock_waits (
-        cell_id, tenant_id, operation, requested_at, due_at, closes_at, start_notified_at
+        cell_id, tenant_id, operation, due_at, closes_at, start_notified_at
       )
-      SELECT ${cellId}, ${account.tenantId}::uuid, ${input.operation}, now(), due_at,
-             due_at + interval '7 days', now()
-      FROM (SELECT now() + ${hours} * interval '1 hour' AS due_at) AS due
+      VALUES (
+        ${cellId}, ${account.tenantId}::uuid, ${input.operation},
+        now() + ${hours} * interval '1 hour', now() + 2 * ${hours} * interval '1 hour', now()
+      )
       ON CONFLICT (tenant_id) WHERE state IN ('waiting', 'matured') DO NOTHING
       RETURNING wait_id, operation, state, requested_at, due_at, closes_at
     `;

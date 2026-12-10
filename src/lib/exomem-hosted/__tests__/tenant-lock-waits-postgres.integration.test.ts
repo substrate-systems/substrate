@@ -94,13 +94,16 @@ describe(
       return startTenantLockWait(ctx.actor, { operation });
     }
 
-    /** Moves a wait's clock so its due time lies `hoursPastDue` in the past (negative: ahead). */
+    /**
+     * Moves a wait's clock so its due time lies `hoursPastDue` in the past (negative: ahead). The
+     * wait and its use window keep the lengths the start stored.
+     */
     async function shiftWait(waitId: string, hoursPastDue: number) {
       await ctx.pool.query(
         `UPDATE exomem_tenant_lock_waits
-       SET requested_at = now() - make_interval(hours => $2 + 168),
+       SET requested_at = now() - make_interval(hours => $2) - (due_at - requested_at),
            due_at = now() - make_interval(hours => $2),
-           closes_at = now() - make_interval(hours => $2) + interval '7 days'
+           closes_at = now() - make_interval(hours => $2) + (closes_at - due_at)
        WHERE wait_id = $1`,
         [waitId, hoursPastDue]
       );
@@ -228,7 +231,8 @@ describe(
         const wait = await startWait("export");
         assert.equal(wait.state, "waiting");
         assert.equal(Date.parse(wait.dueAt) - Date.parse(wait.requestedAt), 168 * 3_600_000);
-        assert.equal(Date.parse(wait.closesAt) - Date.parse(wait.dueAt), 7 * 24 * 3_600_000);
+        // The matured request can be used for as long again as it waited.
+        assert.equal(Date.parse(wait.closesAt) - Date.parse(wait.dueAt), 168 * 3_600_000);
         assert.deepEqual(await noticeCount("wait_started"), { mail: 1, home: 1 });
         assert.deepEqual((await lockStatus(ctx.actor)).wait, wait);
         // One live request per tenant.
@@ -273,18 +277,20 @@ describe(
         await assert.rejects(
           ctx.pool.query(
             `INSERT INTO exomem_tenant_lock_waits (cell_id, tenant_id, operation, requested_at, due_at, closes_at)
-           VALUES ($1, $2, 'export', now(), now() + interval '48 hours', now() + interval '48 hours' + interval '7 days')`,
+           VALUES ($1, $2, 'export', now(), now() + interval '48 hours', now() + interval '96 hours')`,
             [CELL, TENANT]
           ),
-          /exomem_tenant_lock_waits/
+          /exomem_tenant_lock_waits_floor/
         );
       });
     });
 
     describe("the wait's clock", () => {
-      it("matures a due wait with one due notice, then expires it after its finish window", async () => {
+      it("matures a due wait with one due notice, then expires it after as long again", async () => {
         await lockTheCell();
+        process.env.EXOMEM_TENANT_LOCK_WAIT_HOURS = "72";
         const wait = await startWait("export");
+        assert.equal(Date.parse(wait.closesAt) - Date.parse(wait.dueAt), 72 * 3_600_000);
         assert.deepEqual(await sweepTenantLockWaits(), { matured: 0, expired: 0 });
         await shiftWait(wait.waitId, 1);
         // Home reads a due wait as matured before the sweep marks it: the export already takes it.
@@ -294,7 +300,9 @@ describe(
         assert.equal((await waitRow(wait.waitId)).state, "matured");
         assert.deepEqual(await noticeCount("wait_due"), { mail: 1, home: 1 });
 
-        await shiftWait(wait.waitId, 7 * 24 + 1);
+        await shiftWait(wait.waitId, 71);
+        assert.deepEqual(await sweepTenantLockWaits(), { matured: 0, expired: 0 });
+        await shiftWait(wait.waitId, 73);
         assert.deepEqual(await sweepTenantLockWaits(), { matured: 0, expired: 1 });
         assert.equal((await waitRow(wait.waitId)).state, "expired");
         assert.equal((await lockStatus(ctx.actor)).wait, null);

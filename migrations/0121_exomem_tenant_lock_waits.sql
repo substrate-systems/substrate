@@ -19,7 +19,8 @@ CREATE TABLE exomem_tenant_lock_waits (
   -- The 3-day floor lives in the database as well as the configuration, so no code path or
   -- mistyped setting can store a shorter wait.
   CONSTRAINT exomem_tenant_lock_waits_floor CHECK (due_at - requested_at >= interval '72 hours'),
-  CONSTRAINT exomem_tenant_lock_waits_window CHECK (closes_at = due_at + interval '7 days'),
+  -- A matured request can be used for as long again as it waited.
+  CONSTRAINT exomem_tenant_lock_waits_window CHECK (closes_at - due_at = due_at - requested_at),
   CONSTRAINT exomem_tenant_lock_waits_cancel CHECK ((state = 'cancelled') = (cancel_reason IS NOT NULL)),
   CONSTRAINT exomem_tenant_lock_waits_ended CHECK ((state IN ('waiting', 'matured')) = (ended_at IS NULL))
 );
