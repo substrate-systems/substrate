@@ -644,7 +644,11 @@ export default function HomeClient({
         const lock = await readLockedCell();
         if (lock.kind === "unknown") {
           if (lock.signedOut) void goToSignIn();
-          else setExportMessage(lockCopy.lockUnreadable);
+          else {
+            setExportMessage(lockCopy.lockUnreadable);
+            // The lock section rereads too, so it marks what it shows as not current.
+            setLockRevision((revision) => revision + 1);
+          }
           return;
         }
         if (lock.kind === "locked") {
