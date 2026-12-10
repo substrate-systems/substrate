@@ -8,7 +8,7 @@
 import { sha256 } from "@noble/hashes/sha2.js";
 import canonicalize from "canonicalize";
 
-export const CEREMONY_PROOF_LABEL = "evermatter/signin/v1/ceremony-proof";
+const CEREMONY_PROOF_LABEL = "evermatter/signin/v1/ceremony-proof";
 
 /**
  * `challenge` names who mints the proof's one-use challenge. `issued`: the lock challenge route

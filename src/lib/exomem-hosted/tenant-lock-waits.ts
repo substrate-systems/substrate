@@ -34,12 +34,14 @@ import { lockTotpPasses } from "./tenant-lock-totp";
 
 type OwnerActor = Extract<FactorActor, { kind: "owner" }>;
 
+// The cell lock-state writer of task 5.2 ends a cell's live waits when the cell locks.
+
 /**
  * The operations a wait can authorise: each is one gate that calls `takeMaturedTenantLockWait`.
  * Migration 0121's CHECK holds the same closed set, so a value added here fails until it is added
  * there too.
  */
-export const TENANT_LOCK_WAIT_OPERATIONS = ["rekey", "export", "delete"] as const;
+const TENANT_LOCK_WAIT_OPERATIONS = ["rekey", "export", "delete"] as const;
 export type TenantLockWaitOperation = (typeof TENANT_LOCK_WAIT_OPERATIONS)[number];
 
 export function isTenantLockWaitOperation(value: unknown): value is TenantLockWaitOperation {
@@ -219,9 +221,9 @@ export async function cancelTenantLockWait(
  * `"rekey"`, after `lockFactorAccount` in the transaction that places the re-key marker.
  *
  * A wait counts as matured by its due time, not by the sweep's state change, so a late sweep
- * never holds back an owner whose wait is over.
+ * never holds back an owner whose wait is over. Not exported until the re-key start calls it.
  */
-export async function takeMaturedTenantLockWait(
+async function takeMaturedTenantLockWait(
   tx: ExomemSql,
   actor: OwnerActor,
   factors: { account: FactorAccount; session: ActorSession },

@@ -31,7 +31,7 @@ export const TENANT_LOCK_NOTICE_SENTENCES: Record<TenantLockNoticeChange, string
  * hours after it. Every custody change made by a ceremony or a used wait does; a live wait has its
  * own notice, and a password pause is no custody change.
  */
-export const TENANT_LOCK_NOTICE_IN_REPLIES: Record<TenantLockNoticeChange, boolean> = {
+const TENANT_LOCK_NOTICE_IN_REPLIES: Record<TenantLockNoticeChange, boolean> = {
   lock_enabled: true,
   password_paused: false,
   wrap_added: true,

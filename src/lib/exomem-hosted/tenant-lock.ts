@@ -288,27 +288,6 @@ export function proofValid<O extends LockCeremonyOperation>(
 }
 
 /**
- * Ends every live wait (`waiting` or `matured`) that the scope names. One statement serves the
- * ceremony and the cell-lock seam, so both end exactly the states a wait can still be used from.
- */
-async function endLiveLockWaits(
-  tx: ExomemSql,
-  scope: { tenantId: string | null; cellId: string },
-  reason: "ceremony" | "cell_locked"
-): Promise<string[]> {
-  const { rows } = await tx`
-    /* exomem:tenant-lock-wait-end */
-    UPDATE exomem_tenant_lock_waits
-    SET state = 'cancelled', cancel_reason = ${reason}, ended_at = now()
-    WHERE cell_id = ${scope.cellId}
-      AND (${scope.tenantId}::uuid IS NULL OR tenant_id = ${scope.tenantId}::uuid)
-      AND state IN ('waiting', 'matured')
-    RETURNING wait_id
-  `;
-  return rows.map((row) => row.wait_id as string);
-}
-
-/**
  * Runs in a ceremony's transaction once its proof and factors passed: any unwrap ceremony cancels
  * the tenant's request without a secret for that cell, until the request is used. The cancel
  * notice tells the owner which request ended; the ceremony queues its own notice.
@@ -318,11 +297,15 @@ export async function acceptLockCeremony(
   account: TenantLockNoticeAccount,
   cellId: string
 ): Promise<{ cancelledWaitIds: string[] }> {
-  const cancelledWaitIds = await endLiveLockWaits(
-    tx,
-    { tenantId: account.tenantId, cellId },
-    "ceremony"
-  );
+  const { rows } = await tx`
+    /* exomem:tenant-lock-wait-end */
+    UPDATE exomem_tenant_lock_waits
+    SET state = 'cancelled', cancel_reason = 'ceremony', ended_at = now()
+    WHERE cell_id = ${cellId} AND tenant_id = ${account.tenantId}::uuid
+      AND state IN ('waiting', 'matured')
+    RETURNING wait_id
+  `;
+  const cancelledWaitIds = rows.map((row) => row.wait_id as string);
   for (const waitId of cancelledWaitIds) {
     await queueTenantLockNotice(tx, account, {
       change: "wait_cancelled",
@@ -330,19 +313,6 @@ export async function acceptLockCeremony(
     });
   }
   return { cancelledWaitIds };
-}
-
-/**
- * SEAM for the cell lock-state reader (a later batch): call this in the transaction that records
- * the cell as `locking` or `locked`. A wait cannot outlive an unlocked cell, so the request ends
- * and the vault can no longer be exported. It queues no notice: the lock email of that batch is
- * the owner's notice. Cell ids are globally unique, so the cell alone scopes it.
- */
-export async function endTenantLockWaitOnCellLocked(
-  tx: ExomemSql,
-  cellId: string
-): Promise<{ endedWaitIds: string[] }> {
-  return { endedWaitIds: await endLiveLockWaits(tx, { tenantId: null, cellId }, "cell_locked") };
 }
 
 export function requireLockActor(actor: FactorActor): asserts actor is Actor {
