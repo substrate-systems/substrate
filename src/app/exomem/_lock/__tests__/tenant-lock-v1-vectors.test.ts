@@ -4,7 +4,7 @@
  * modules' own tests pin bytes from their own code, which proves nothing about the contract.
  *
  * `fixtures/tenant-lock-v1-vectors.json` is the ONE copy here. It is copied from Evermatter's
- * docs/contracts/tenant-lock-v1-vectors.json at commit 3b5a7b01 (Evermatter main) and is never edited here: a change to the vectors is copied again from
+ * docs/contracts/tenant-lock-v1-vectors.json at commit 81b3804a (Evermatter main) and is never edited here: a change to the vectors is copied again from
  * Evermatter's docs/contracts, together with its tenant-lock-v1-vectors.md.
  *
  * Wrap negative cases are checked at the stage the vector names: a length or format-byte refusal
