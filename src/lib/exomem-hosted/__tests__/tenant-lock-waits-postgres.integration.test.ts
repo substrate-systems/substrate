@@ -27,7 +27,7 @@ import { drainExomemEmailOutbox } from "../email-outbox";
 import { digestSecret, generateExternalToken } from "../security";
 import { revokePasskey } from "../sign-in-factors";
 import { listTenantLockHomeNotices } from "../tenant-lock-notices";
-import { lockStatus } from "../tenant-lock-unlock";
+import { lockStatus, unlockCodeWrap } from "../tenant-lock-unlock";
 import {
   authorizeLockedCellOperation,
   cancelTenantLockWait,
@@ -38,6 +38,7 @@ import {
 import {
   createLockTestContext,
   LOCK_TEST_IDS,
+  lockCiphertext,
   totpTestCode,
   type LockTestContext,
 } from "./tenant-lock-test-fixtures";
@@ -690,6 +691,38 @@ describe(
           cancel_reason: "ceremony",
         });
         assert.deepEqual(await noticeCount("wait_cancelled"), { mail: 1, home: 1 });
+      });
+
+      it("lets a locked app's two codes unlock, cancel a live wait and then remove the app", async () => {
+        await lockTheCell();
+        const secret = await ctx.insertTotp(true);
+        const recovery = await ctx.addCodeKey("recovery", 1);
+        await ctx.pool.query(
+          `INSERT INTO exomem_tenant_lock_wraps (cell_id, tenant_id, method, code_key_id, wrap_format_version, root_key_version, ciphertext)
+           VALUES ($1, $2, 'recovery_code', $3, 1, 1, $4)`,
+          [CELL, TENANT, recovery.id, lockCiphertext()]
+        );
+        await passFactorCheck();
+        const wait = await startWait("delete");
+        const served = await unlockCodeWrap(ctx.actor, {
+          cellId: CELL,
+          kind: "recovery",
+          totpCode: totpTestCode(secret),
+          nextTotpCode: totpTestCode(secret, new Date(Date.now() + 30_000)),
+        });
+        assert.equal(typeof served.wrap, "string");
+        // As Home's unlock does with the unwrapped key: cancel the wait, then remove the app.
+        const cancelled = await cancelTenantLockWait(ctx.actor, {
+          proof: chosenProof("cancelLockWait", {}),
+        });
+        assert.deepEqual(cancelled, { cancelled: true });
+        assert.deepEqual(await waitRow(wait.waitId), {
+          state: "cancelled",
+          cancel_reason: "ceremony",
+        });
+        const response = await removeApp({ proof: removeAppProof() });
+        assert.equal(response.status, 200);
+        assert.notEqual((await appRow()).removed_at, null);
       });
 
       for (const lockOff of ["an unlocked cell", "the switch off"] as const) {
