@@ -28,7 +28,6 @@ import {
   passkeyAuthenticationOptions,
   passkeyRegistrationOptions,
   registerPasskey,
-  removePasskey,
   renamePasskey,
   signInWithPasskey,
 } from "../passkeys";
@@ -550,7 +549,7 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
       const removed = passkey.assert(
         await passkeyAuthenticationOptions({ purpose: "second_step", pendingId: removedPendingId, tenantId: TENANT }, SETTINGS_ON)
       );
-      await removePasskey(fresh, passkeyId, SETTINGS_ON);
+      await keysSide.removePasskey(fresh, passkeyId, null);
       const row = await pool.query("SELECT name, revoked_at IS NOT NULL AS revoked, revoked_cause FROM exomem_passkeys WHERE id = $1", [passkeyId]);
       assert.deepEqual(row.rows[0], { name: "Work laptop", revoked: true, revoked_cause: "owner" });
       await assert.rejects(completeSecondStepWithPasskey(removedPending, removed, SETTINGS_ON, async () => null), { code: "PASSKEY_UNKNOWN" });

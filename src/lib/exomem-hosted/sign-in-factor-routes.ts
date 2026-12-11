@@ -6,11 +6,13 @@
 
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { CODE_KEY_KINDS } from "./ceremony-proof";
+import { CODE_KEY_KINDS, type CeremonyProof } from "./ceremony-proof";
+import { readOptionalBoundedJson } from "./bounded-json";
 import { CANCEL_CODE_KEY_VERSIONS, type CancelCodeKeySignature, type CodeKeySignature } from "./code-keys";
 import { exomemErrors } from "./errors";
 import { accessErrorResponse, emitAccessEvent, newRequestId, readBoundedJsonRequest } from "./http";
 import { validOrigin } from "./oauth-consent";
+import { proofField } from "./tenant-lock-route-input";
 
 const MAX_BODY_BYTES = 16 * 1024;
 
@@ -50,13 +52,27 @@ export async function factorRoute(
   return response;
 }
 
-/** A bounded JSON object whose keys are all in `keys`; anything else is an invalid request. */
-export async function readFactorBody(request: Request, keys: readonly string[]): Promise<Record<string, unknown>> {
-  const input = await readBoundedJsonRequest(request, MAX_BODY_BYTES);
+function knownKeys(input: unknown, keys: readonly string[]): Record<string, unknown> {
   if (!input || typeof input !== "object" || Array.isArray(input) || Object.keys(input).some((key) => !keys.includes(key))) {
     throw exomemErrors.invalidRequest();
   }
   return input as Record<string, unknown>;
+}
+
+/** A bounded JSON object whose keys are all in `keys`; anything else is an invalid request. */
+export async function readFactorBody(request: Request, keys: readonly string[]): Promise<Record<string, unknown>> {
+  return knownKeys(await readBoundedJsonRequest(request, MAX_BODY_BYTES), keys);
+}
+
+/**
+ * A factor removal's optional `{proof}` body. No body is no proof: removals sent none before the
+ * tenant lock, and the change's own gate decides whether one is needed.
+ */
+export async function readRemovalProof(request: Request): Promise<CeremonyProof | null> {
+  const input = await readOptionalBoundedJson(request, MAX_BODY_BYTES);
+  if (input === undefined) return null;
+  const { proof } = knownKeys(input, ["proof"]);
+  return proof === undefined ? null : proofField(proof);
 }
 
 export function stringField(body: Record<string, unknown>, key: string, options: { optional?: boolean } = {}): string | null {

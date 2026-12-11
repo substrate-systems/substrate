@@ -18,6 +18,7 @@ const CEREMONY_PROOF_LABEL = "evermatter/signin/v1/ceremony-proof";
  */
 export const CEREMONY_OPERATIONS = {
   revokePasskey: { label: "signin/v1/revokePasskey", challenge: "chosen" },
+  removeApp: { label: "signin/v1/removeApp", challenge: "chosen" },
   completeRekey: { label: "signin/v1/completeRekey", challenge: "chosen" },
   addCodeKey: { label: "signin/v1/addCodeKey", challenge: "chosen" },
   revokeCodeKey: { label: "signin/v1/revokeCodeKey", challenge: "chosen" },
@@ -63,6 +64,7 @@ export type CodeKeyInput = { kind: CodeKeyKind; version: number; publicKey: stri
 
 export type CeremonyArguments = {
   revokePasskey: { credentialId: string };
+  removeApp: Record<string, never>;
   completeRekey: { keep: readonly string[]; codeKeys: readonly CodeKeyInput[] };
   addCodeKey: CodeKeyInput;
   revokeCodeKey: { codeKeyId: string };
@@ -177,6 +179,7 @@ export function ceremonyArgumentJson<O extends CeremonyOperation>(
         supersedesExportId: call.supersedesExportId?.toLowerCase() ?? null,
       };
     }
+    case "removeApp":
     case "deleteLockedCell":
     case "cancelLockWait":
       return {};

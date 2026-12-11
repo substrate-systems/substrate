@@ -22,6 +22,7 @@ import {
   queueFactorNotice,
   recordFactorCheck,
   takeSessionCheckUnit,
+  type FactorAccount,
   type FactorActor,
 } from "./sign-in-factor-state";
 import type { SignInFactorSettings, TotpSeedKeyRing } from "./sign-in-factor-settings";
@@ -314,26 +315,19 @@ export async function checkAppInSession(actor: FactorActor, code: string, ring: 
   if (!matched) throw exomemErrors.factorRefused();
 }
 
-/** Removes the app, or cancels an unconfirmed enrolment, which needs no proof. */
-export async function removeAuthenticatorApp(actor: FactorActor, settings: SignInFactorSettings): Promise<void> {
-  if (actor.kind !== "owner") throw exomemErrors.recoverySessionInvalid();
-  const removed = await withExomemTransaction(async (tx) => {
-    const { account, session } = await lockFactorAccount(tx, actor);
-    if (!account.app) throw exomemErrors.notFound();
-    if (!account.app.confirmed) {
-      await tx`
-        /* exomem:cancel-authenticator-app */
-        DELETE FROM exomem_totp_authenticators WHERE id = ${account.app.id}::uuid AND confirmed_at IS NULL
-      `;
-      return false;
-    }
-    await authorizeFactorChange(tx, { actor, account, session, change: "remove_factor", factorsOn: settings.factorsOn });
-    await tx`
-      /* exomem:remove-authenticator-app */
-      UPDATE exomem_totp_authenticators SET removed_at = now() WHERE id = ${account.app.id}::uuid
-    `;
-    await queueFactorNotice(tx, account, { change: "app_removed", factorName: APP_NAME, dedupeKey: `app_removed:${account.app.id}` });
-    return true;
-  });
-  if (removed) emitAccessEvent({ event: "access.factor.removed", outcome: "succeeded", tenantId: actor.tenantId, reason: "totp" });
+/** Cancels an unconfirmed enrolment; the caller holds the account lock. */
+export async function cancelAppEnrolment(tx: ExomemSql, appId: string): Promise<void> {
+  await tx`
+    /* exomem:cancel-authenticator-app */
+    DELETE FROM exomem_totp_authenticators WHERE id = ${appId}::uuid AND confirmed_at IS NULL
+  `;
+}
+
+/** Removes a confirmed app and queues its notice; the caller holds the lock and authorized it. */
+export async function removeConfirmedApp(tx: ExomemSql, account: FactorAccount, appId: string): Promise<void> {
+  await tx`
+    /* exomem:remove-authenticator-app */
+    UPDATE exomem_totp_authenticators SET removed_at = now() WHERE id = ${appId}::uuid
+  `;
+  await queueFactorNotice(tx, account, { change: "app_removed", factorName: APP_NAME, dedupeKey: `app_removed:${appId}` });
 }
