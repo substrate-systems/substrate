@@ -10,7 +10,6 @@ import {
   createDeletionConfirmationToken,
   markAccessTokenDelivered,
   markAccessTokenDeliveryFailed,
-  withExomemTransaction,
   type ExomemSql,
 } from "./db";
 import { exomemErrors } from "./errors";
@@ -22,6 +21,7 @@ import {
 import { EXOMEM_RATE_LIMITS, takeExomemRateLimit } from "./rate-limit";
 import { generateExternalToken, tokenDigest, type RandomBytesSource } from "./security";
 import { tenantLockEnabled } from "./tenant-lock-switch";
+import { withLockCeremonyTransaction, type LockAppCodes } from "./tenant-lock-totp";
 import { authorizeLockedCellOperation, lockedLiveCell } from "./tenant-lock-waits";
 
 const DELETION_CONFIRMATION_TTL_MS = 15 * 60 * 1000;
@@ -120,10 +120,10 @@ export async function requestDeletionConfirmation(
  */
 async function consumeBehindTenantLock(
   session: { id?: string; userId: string; tenantId: string; reviewerCredentialId?: string | null },
-  input: { tokenDigest: Buffer; proof: CeremonyProof | null; totpCode: string | null },
+  input: { tokenDigest: Buffer; proof: CeremonyProof | null } & LockAppCodes,
   consume: DeletionDependencies["consume"]
 ): Promise<boolean> {
-  return withExomemTransaction(async (tx: ExomemSql) => {
+  return withLockCeremonyTransaction(session.tenantId, async (tx: ExomemSql) => {
     // An account whose locked cell is gone has nothing locked left, so its deletion is ungated.
     const cellId = await lockedLiveCell(tx, session.tenantId);
     if (cellId) {
@@ -145,6 +145,7 @@ async function consumeBehindTenantLock(
           wait: "delete",
           proof: input.proof,
           totpCode: input.totpCode,
+          nextTotpCode: input.nextTotpCode,
         }
       );
     }
@@ -162,7 +163,7 @@ export async function confirmDeletion(
   token: string,
   session: { id?: string; userId: string; tenantId: string; reviewerCredentialId?: string | null },
   dependencies?: Partial<DeletionDependencies>,
-  lock: { proof: CeremonyProof | null; totpCode: string | null } = { proof: null, totpCode: null }
+  lock: { proof: CeremonyProof | null } & LockAppCodes = { proof: null }
 ): Promise<{ state: "deletion_pending" }> {
   const deps = withDefaults(dependencies);
   const digest = tokenDigest(token);

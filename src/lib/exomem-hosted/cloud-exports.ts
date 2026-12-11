@@ -27,7 +27,7 @@ import {
   cloudProtectedExportLink,
   type CloudProtectedExportLink,
 } from "../exomem/cloud-export-contract";
-import { executeExomemSql, withExomemTransaction, type ExomemSql } from "./db";
+import { executeExomemSql, type ExomemSql } from "./db";
 import {
   loadCloudExportStagingHost,
   loadExomemCloudResource,
@@ -46,6 +46,7 @@ import type { FactorActor } from "./sign-in-factor-state";
 import { queueTenantLockNotice } from "./tenant-lock-notices";
 import { CEREMONY_PROOF_BODY } from "./tenant-lock-route-input";
 import { tenantLockEnabled } from "./tenant-lock-switch";
+import { withLockCeremonyTransaction } from "./tenant-lock-totp";
 import { authorizeLockedCellOperation, lockedLiveCell } from "./tenant-lock-waits";
 
 /** Exports one tenant may start in a rolling 24 hours; each one pauses a serving cell. */
@@ -347,7 +348,8 @@ async function createCloudExport(
   const predecessor =
     "supersedes_export_id" in request ? request.supersedes_export_id?.toLowerCase() : undefined;
   try {
-    return await withExomemTransaction(async (tx) => {
+    // A locked cell's ceremony checks the app in this transaction (`authorizeLockedCellOperation`).
+    return await withLockCeremonyTransaction(principal.tenantId, async (tx) => {
       // The tenant row lock comes before the cell's, in the lock ceremonies' order, so a ceremony,
       // a wait and this export serialize per tenant. With the switch off it locks and reads nothing.
       const lockedCellId = await lockedLiveCell(tx, principal.tenantId);
@@ -371,6 +373,7 @@ async function createCloudExport(
           wait: "export",
           proof: "proof" in request ? (request.proof ?? null) : null,
           totpCode: "totpCode" in request ? (request.totpCode ?? null) : null,
+          nextTotpCode: "nextTotpCode" in request ? (request.nextTotpCode ?? null) : null,
         });
         // A used wait queues its own notice; an unlocked export tells the owner here.
         if (authorized.via === "ceremony") {
@@ -675,13 +678,14 @@ const CreateExportBody = z.union([
   z.strictObject(ENCRYPTED_EXPORT_FIELDS),
 ]);
 // With the tenant lock switch on, an encrypted export may carry the lock ceremony's proof and app
-// code; with it off the body is exactly the one above.
+// codes (the next one only for a locked app); with it off the body is exactly the one above.
 const LockCreateExportBody = z.union([
   z.strictObject({ export_id: z.uuid().optional() }),
   z.strictObject({
     ...ENCRYPTED_EXPORT_FIELDS,
     proof: CEREMONY_PROOF_BODY.optional(),
     totpCode: z.string().max(16).optional(),
+    nextTotpCode: z.string().max(16).optional(),
   }),
 ]);
 type CreateExportRequest = z.infer<typeof LockCreateExportBody>;

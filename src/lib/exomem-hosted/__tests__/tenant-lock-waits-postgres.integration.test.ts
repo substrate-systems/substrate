@@ -38,6 +38,7 @@ import {
 import {
   createLockTestContext,
   LOCK_TEST_IDS,
+  totpTestCode,
   type LockTestContext,
 } from "./tenant-lock-test-fixtures";
 import { SoftwarePasskey } from "./software-passkey";
@@ -756,23 +757,59 @@ describe(
         assert.equal(await exportCount(), 0);
       });
 
-      it("refuses a bad proof before it reads the authenticator-app code", async () => {
+      for (const locked of [false, true]) {
+        it(`refuses a bad proof before it reads the codes of ${locked ? "a locked" : "an"} authenticator app`, async () => {
+          await lockTheCell();
+          const secret = await ctx.insertTotp(locked);
+          // A cookie-only caller with a well-formed proof for another operation and the right codes.
+          const response = await exomemExportsPost(
+            ctx.browserRequest("POST", "/api/exomem/cloud/exports", {
+              ...(await encryptedExportBody()),
+              proof: chosenProof("deleteLockedCell", {}),
+              totpCode: totpTestCode(secret),
+              nextTotpCode: totpTestCode(secret, new Date(Date.now() + 30_000)),
+            })
+          );
+          assert.equal(await errorCode(response), "CEREMONY_PROOF_REFUSED");
+          const { rows } = await ctx.pool.query(
+            "SELECT consecutive_misses, last_accepted_step, locked_at IS NOT NULL AS locked FROM exomem_totp_authenticators WHERE tenant_id = $1",
+            [TENANT]
+          );
+          assert.deepEqual(rows[0], { consecutive_misses: 0, last_accepted_step: null, locked });
+        });
+      }
+
+      it("takes a locked app's two consecutive codes, lifts its lock, and refuses one code", async () => {
         await lockTheCell();
-        await ctx.insertTotp();
-        // A cookie-only caller with a well-formed proof for another operation and a guessed code.
-        const response = await exomemExportsPost(
-          ctx.browserRequest("POST", "/api/exomem/cloud/exports", {
-            ...(await encryptedExportBody()),
-            proof: chosenProof("deleteLockedCell", {}),
-            totpCode: "000000",
-          })
-        );
-        assert.equal(await errorCode(response), "CEREMONY_PROOF_REFUSED");
+        const secret = await ctx.insertTotp(true);
+        const body = await encryptedExportBody();
+        const post = (codes: Record<string, string>) =>
+          exomemExportsPost(
+            ctx.browserRequest("POST", "/api/exomem/cloud/exports", {
+              ...body,
+              proof: chosenProof("exportLockedCell", {
+                exportId: body.export_id,
+                recipient: body.recipient,
+                supersedesExportId: null,
+              }),
+              ...codes,
+            })
+          );
+        const now = totpTestCode(secret);
+        const one = await post({ totpCode: now });
+        assert.equal(one.status, 423);
+        assert.equal(await errorCode(one), "AUTHENTICATOR_PAIR_REQUIRED");
+        assert.equal(await exportCount(), 0);
+
+        const next = totpTestCode(secret, new Date(Date.now() + 30_000));
+        const pair = await post({ totpCode: now, nextTotpCode: next });
+        assert.equal(pair.status, 201);
+        assert.equal(await exportCount(), 1);
         const { rows } = await ctx.pool.query(
-          "SELECT consecutive_misses FROM exomem_totp_authenticators WHERE tenant_id = $1",
+          "SELECT consecutive_misses, locked_at FROM exomem_totp_authenticators WHERE tenant_id = $1",
           [TENANT]
         );
-        assert.equal(rows[0]!.consecutive_misses, 0);
+        assert.deepEqual(rows[0], { consecutive_misses: 0, locked_at: null });
       });
 
       it("exports under its ceremony with one notice, cancels a live wait and fits the body cap", async () => {
@@ -784,7 +821,7 @@ describe(
           recipient: body.recipient,
           supersedesExportId: null,
         });
-        const request = { ...body, proof, totpCode: "12345678" };
+        const request = { ...body, proof, totpCode: "12345678", nextTotpCode: "12345678" };
         assert.ok(Buffer.byteLength(JSON.stringify(request)) <= 1024);
         const response = await exomemExportsPost(
           ctx.browserRequest("POST", "/api/exomem/cloud/exports", request)

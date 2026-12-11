@@ -157,15 +157,16 @@ export async function confirmAuthenticatorApp(
  * Counts one try against the confirmed app before its compare, in a committed statement of its
  * own, so a rollback or a crash never forgives a miss. Refuses a locked app.
  */
-async function countAppTry(tenantId: string): Promise<void> {
+async function countAppTry(tenantId: string): Promise<number> {
   const { rows } = await executeExomemSql`
     /* exomem:count-authenticator-app-try */
     UPDATE exomem_totp_authenticators SET consecutive_misses = consecutive_misses + 1
     WHERE tenant_id = ${tenantId}::uuid AND removed_at IS NULL AND confirmed_at IS NOT NULL
       AND locked_at IS NULL
-    RETURNING id
+    RETURNING consecutive_misses
   `;
-  if (rows.length === 1) return;
+  const counted = rows[0] as { consecutive_misses: number } | undefined;
+  if (counted) return counted.consecutive_misses;
   const app = await readAuthenticatorApp(executeExomemSql, tenantId);
   throw app?.state === "locked" ? exomemErrors.authenticatorLocked() : exomemErrors.notFound();
 }
@@ -174,7 +175,7 @@ async function countAppTry(tenantId: string): Promise<void> {
  * After a miss: locks the app once its consecutive misses reach the limit, and queues the owner's
  * notice in the same statement's transaction. Only the try that locks it sends the notice.
  */
-async function lockAfterMisses(tenantId: string): Promise<void> {
+export async function lockAfterMisses(tenantId: string): Promise<void> {
   await withExomemTransaction(async (tx) => {
     const { rows } = await tx`
       /* exomem:lock-authenticator-app */
@@ -261,6 +262,19 @@ export async function acceptConsecutiveAppCodes(
 }
 
 /**
+ * Lifts the app's lock and clears its misses, in the caller's transaction: a tenant-lock ceremony
+ * calls it after two consecutive codes passed. The reset's cancel page never does — it grants
+ * nothing.
+ */
+export async function clearAppLock(tx: ExomemSql, tenantId: string): Promise<void> {
+  await tx`
+    /* exomem:clear-authenticator-app-lock */
+    UPDATE exomem_totp_authenticators SET locked_at = NULL, consecutive_misses = 0
+    WHERE tenant_id = ${tenantId}::uuid AND removed_at IS NULL AND confirmed_at IS NOT NULL
+  `;
+}
+
+/**
  * The unlocked first pass of the reset's app-pair proof (add-sign-in-reset decision 4): the same
  * compare `acceptConsecutiveAppCodes` makes, against the stored secret without taking the app's
  * row or any other lock, so a wrong pair never touches them. A match then goes through
@@ -294,6 +308,22 @@ export async function tryAppCode(tenantId: string, compare: () => Promise<boolea
   const matched = await compare();
   if (!matched) await lockAfterMisses(tenantId);
   return matched;
+}
+
+/**
+ * `tryAppCode` for a compare inside a transaction that its caller keeps open, such as a
+ * tenant-lock ceremony's. The try is counted the same way, but a miss cannot lock the app here:
+ * the lock writes the app's row, which the compare holds, and its notice references the tenant
+ * row, which the caller holds, so it would wait on its own caller. A miss that reached the limit
+ * answers `lock_due`, and the caller runs `lockAfterMisses` once its transaction has ended.
+ */
+export async function tryAppCodeInOpenTransaction(
+  tenantId: string,
+  compare: () => Promise<boolean>
+): Promise<"matched" | "missed" | "lock_due"> {
+  const misses = await countAppTry(tenantId);
+  if (await compare()) return "matched";
+  return misses >= AUTHENTICATOR_LOCK_AFTER_MISSES ? "lock_due" : "missed";
 }
 
 /**

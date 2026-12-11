@@ -29,7 +29,7 @@ import { takeFreshEmailCheck } from "./email-check";
 import { exomemErrors } from "./errors";
 import { lockFactorAccount, type FactorActor, type FactorAccount } from "./sign-in-factor-state";
 import { queueTenantLockNotice, type TenantLockNoticeAccount } from "./tenant-lock-notices";
-import { lockTotpPasses } from "./tenant-lock-totp";
+import { lockAppRefusal, withLockCeremonyTransaction, type LockAppCodes } from "./tenant-lock-totp";
 import { tenantLockEnabled } from "./tenant-lock-switch";
 
 export { tenantLockEnabled } from "./tenant-lock-switch";
@@ -447,8 +447,7 @@ export async function signFirstTenantLockedStatement(
     recipient: string;
     codeKeys: unknown[];
     proof: CeremonyProof;
-    totpCode?: string | null;
-  }
+  } & LockAppCodes
 ): Promise<{ statement: string; generation: number; expiresAt: string }> {
   requireLockActor(actor);
   await ownedCell(actor.tenantId, input.cellId);
@@ -458,7 +457,7 @@ export async function signFirstTenantLockedStatement(
     recipient: input.recipient,
     codeKeys: input.codeKeys,
   });
-  const outcome = await withExomemTransaction(async (tx) => {
+  const outcome = await withLockCeremonyTransaction(actor.tenantId, async (tx) => {
     const { account } = await lockFactorAccount(tx, actor);
     requireEnrolmentFinished(account);
     await consumeLockChallenge(tx, actor, {
@@ -545,9 +544,8 @@ export async function signFirstTenantLockedStatement(
     if (!(await takeFreshEmailCheck(tx, actor))) throw exomemErrors.emailCheckRequired();
     // The app code comes last, after the proof and every structural check: a caller without the
     // unwrapped key, or one asking for a lock that is already on, never spends the owner's misses.
-    if (!(await lockTotpPasses(tx, account, input.totpCode ?? null))) {
-      throw exomemErrors.factorRefused();
-    }
+    const appRefusal = await lockAppRefusal(tx, account, input);
+    if (appRefusal) throw appRefusal;
     for (const row of pendingRows) {
       const key = readCodeKeyInput(row);
       const [codeKeyId] = await applyReplaceCodeKeys(tx, account, [key]);

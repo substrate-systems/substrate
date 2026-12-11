@@ -225,11 +225,26 @@ describe("tenant lock wraps against real PostgreSQL", { skip: !DATABASE_URL }, (
     );
   });
 
-  it("fails closed on a locked authenticator app for wrap enrolment", async () => {
+  it("asks a locked authenticator app for two consecutive codes at wrap enrolment", async () => {
     await ctx.insertCeremonyKey();
-    await ctx.insertTotp(true);
+    const secret = await ctx.insertTotp(true);
     const args = passwordArgs();
-    await assert.rejects(enrol(args), { code: "AUTHENTICATOR_LOCKED" });
+    const enrolWith = async (codes: { totpCode?: string; nextTotpCode?: string }) => {
+      const issued = await ctx.issue("enrolLockWrap", args);
+      return enrolLockWrap(ctx.actor, {
+        cellId: LOCK_TEST_IDS.cell,
+        arguments: args,
+        proof: ctx.proofFor({ op: "enrolLockWrap", args, challenge: issued.challenge }),
+        savedCodeConfirmed: true,
+        ...codes,
+      });
+    };
+    const now = totpTestCode(secret);
+    await assert.rejects(enrolWith({}), { code: "AUTHENTICATOR_PAIR_REQUIRED" });
+    await assert.rejects(enrolWith({ totpCode: now }), { code: "AUTHENTICATOR_PAIR_REQUIRED" });
+    await assert.rejects(enrolWith({ totpCode: now, nextTotpCode: now }), {
+      code: "AUTHENTICATOR_PAIR_REQUIRED",
+    });
     assert.equal(
       (
         await ctx.pool.query(
@@ -239,6 +254,15 @@ describe("tenant lock wraps against real PostgreSQL", { skip: !DATABASE_URL }, (
       ).rows[0]!.n,
       0
     );
+
+    const next = totpTestCode(secret, new Date(Date.now() + 30_000));
+    const enrolled = await enrolWith({ totpCode: now, nextTotpCode: next });
+    assert.equal(typeof enrolled.wrapId, "string");
+    const app = await ctx.pool.query(
+      "SELECT locked_at, consecutive_misses FROM exomem_totp_authenticators WHERE tenant_id = $1",
+      [LOCK_TEST_IDS.tenant]
+    );
+    assert.deepEqual(app.rows[0], { locked_at: null, consecutive_misses: 0 });
   });
 
   it("refuses an enrolment proof made for another cell and writes no wrap", async () => {

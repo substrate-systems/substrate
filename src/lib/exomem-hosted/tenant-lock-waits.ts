@@ -31,7 +31,7 @@ import { acceptLockCeremony, requireEnrolmentFinished, requireLockActor } from "
 import { tenantLockWaitHours } from "./tenant-lock-config";
 import { tenantLockEnabled } from "./tenant-lock-switch";
 import { queueTenantLockNotice, type TenantLockNoticeAccount } from "./tenant-lock-notices";
-import { lockTotpPasses } from "./tenant-lock-totp";
+import { lockAppRefusal, type LockAppCodes } from "./tenant-lock-totp";
 import {
   isTenantLockWaitOperation,
   type TenantLockWaitOperation,
@@ -272,8 +272,7 @@ export async function authorizeLockedCellOperation<
     args: CeremonyArguments[O];
     wait: TenantLockWaitOperation;
     proof: CeremonyProof | null;
-    totpCode: string | null;
-  }
+  } & LockAppCodes
 ): Promise<{ via: "ceremony" | "wait"; account: FactorAccount }> {
   const { account, session } = await lockFactorAccount(tx, actor);
   requireEnrolmentFinished(account);
@@ -299,7 +298,8 @@ export async function authorizeLockedCellOperation<
     proof: input.proof,
     records: keysSideRecords,
   });
-  if (!(await lockTotpPasses(tx, account, input.totpCode))) throw exomemErrors.factorRefused();
+  const appRefusal = await lockAppRefusal(tx, account, input);
+  if (appRefusal) throw appRefusal;
   await acceptLockCeremony(tx, account, input.cellId);
   return { via: "ceremony", account };
 }
