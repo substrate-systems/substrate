@@ -639,7 +639,8 @@ it("asks for two codes once a refusal says the authenticator app has just locked
   await page.type("Authenticator app code", "222222");
   await page.type("The next code", "333333");
   await page.submit("Unlock");
-  await page.until(() => unlocks.length === 2, "the second unlock");
+  // The unlock's work runs on after its call; the test ends once the gate has moved past it.
+  await page.until(() => page.button("Start the export"), "the export step");
   assert.deepEqual(unlocks, [
     { cellId: CELL, kind: "recovery", totpCode: "111111" },
     { cellId: CELL, kind: "recovery", totpCode: "222222", nextTotpCode: "333333" },

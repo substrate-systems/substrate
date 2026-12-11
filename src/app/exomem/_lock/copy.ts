@@ -101,7 +101,7 @@ export const lockCopy = {
     "A fresh 6-digit code from your authenticator app. Each step needs its own code; if one was just accepted, wait for the next code.",
   totpPairHint: "The app is locked. Enter the code it shows now.",
   totpNextLabel: "The next code",
-  totpNextHint: "The code the app shows after this one.",
+  totpNextHint: "Wait for the app to show its next code, then type it.",
 
   enabledTitle: "Tenant lock is on",
   enabledBody:
