@@ -445,6 +445,37 @@ describe("the account notice of the tenant lock", () => {
     assert.equal(encodeTenantLockNoticeHeader(change, change.endsAt), null);
   });
 
+  it("names the request's own operation when a request that waited is cancelled or used", () => {
+    const said = (change: "wait_cancelled" | "wait_used", operation: "export" | "delete" | null) =>
+      decode(
+        encodeTenantLockNoticeHeader(
+          {
+            kind: "change",
+            change,
+            operation,
+            occurredAt: new Date(T0),
+            endsAt: new Date(T0 + 72 * HOUR),
+          },
+          new Date(T0 + HOUR)
+        )
+      ).say;
+    const cancelled = said("wait_cancelled", "delete");
+    assert.ok(
+      cancelled.includes("A waiting request to delete your Evermatter was cancelled."),
+      cancelled
+    );
+    const used = said("wait_used", "export");
+    assert.ok(used.includes("A request that waited was used to export your Evermatter."), used);
+    // A notice stored before notices carried their operation names all three.
+    const stored = said("wait_cancelled", null);
+    assert.ok(
+      stored.includes(
+        "A waiting request to export, delete or re-key your Evermatter was cancelled."
+      ),
+      stored
+    );
+  });
+
   it("fits the header cap with a long public origin and keeps the Home address", () => {
     const longOrigin = "https://signin-reset-account-notice-long-origin.example.test";
     const original = process.env.EXOMEM_PUBLIC_BASE_URL;
