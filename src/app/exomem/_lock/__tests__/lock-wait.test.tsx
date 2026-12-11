@@ -511,6 +511,71 @@ it("sends a locked cell's export with an unlock proof bound to its id and recipi
   );
 });
 
+// Date.now is the device's clock; the server's verification reads `new Date()`, the real time.
+// Fast is past the minute a proof may run ahead of the server; slow outlasts its five minutes.
+for (const [device, skew] of [
+  ["two minutes fast", 120_000],
+  ["ten minutes slow", -600_000],
+] as const) {
+  it(`dates a locked cell's export proof on the server's clock when the device runs ${device}`, async () => {
+    const realNow = Date.now;
+    const deviceClock = mock.method(Date, "now", () => realNow.call(Date) + skew);
+    const sent: LockedCellProof[] = [];
+    try {
+      const page = await gate({
+        status: lockedStatus(null),
+        run: async (lock) => {
+          sent.push(lock);
+          return null;
+        },
+      });
+      await page.click("Use the recovery code");
+      await page.type("Recovery or contact code", cell.recoveryCode);
+      await page.submit("Unlock");
+      await page.until(() => sent.length === 1, "the export call");
+    } finally {
+      deviceClock.mock.restore();
+    }
+    assert.ok(sent[0]);
+    await cell.verify(
+      "exportLockedCell",
+      { exportId: EXPORT_ID, recipient: RECIPIENT, supersedesExportId: null },
+      sent[0].proof
+    );
+  });
+}
+
+it("has the server refuse an export proof dated outside its window on the server's clock", async () => {
+  // A status that carries the fast device's clock dates the proof two minutes ahead of the server.
+  const realNow = Date.now;
+  const deviceClock = mock.method(Date, "now", () => realNow.call(Date) + 120_000);
+  const sent: LockedCellProof[] = [];
+  try {
+    const page = await gate({
+      status: { ...lockedStatus(null), serverNow: new Date(Date.now()).toISOString() },
+      run: async (lock) => {
+        sent.push(lock);
+        return null;
+      },
+    });
+    await page.click("Use the recovery code");
+    await page.type("Recovery or contact code", cell.recoveryCode);
+    await page.submit("Unlock");
+    await page.until(() => sent.length === 1, "the export call");
+  } finally {
+    deviceClock.mock.restore();
+  }
+  assert.ok(sent[0]);
+  await assert.rejects(
+    cell.verify(
+      "exportLockedCell",
+      { exportId: EXPORT_ID, recipient: RECIPIENT, supersedesExportId: null },
+      sent[0].proof
+    ),
+    { code: "CEREMONY_PROOF_REFUSED" }
+  );
+});
+
 it("asks a locked authenticator app for its code now and the next one, then one code to export", async () => {
   const unlocks: unknown[] = [];
   lockApi.unlockCodeWrap = async (input) => {
