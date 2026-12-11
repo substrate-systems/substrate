@@ -8,9 +8,16 @@ import { ProofDialog } from "../_factors/factor-flow";
 import { dayMonthTime } from "../home/home-format";
 import { signChosenCeremonyProof } from "./ceremony";
 import { lockCopy, refusalCopy } from "./copy";
-import type { HomeWaitOperation, LockStatus } from "./lock-api";
+import type { HomeWaitOperation, LockAppCodes, LockStatus } from "./lock-api";
 import { ceremonySeed } from "./lock-format";
-import { LostDialog, StatusMessage, TotpGate, UnlockDialog, WaitFacts } from "./lock-flow";
+import {
+  LostDialog,
+  StatusMessage,
+  TotpGate,
+  UnlockDialog,
+  useAppCodes,
+  WaitFacts,
+} from "./lock-flow";
 import styles from "./lock.module.css";
 
 type GatedOperation = "exportLockedCell" | "deleteLockedCell";
@@ -21,9 +28,9 @@ const WAIT_FOR = {
   deleteLockedCell: "delete",
 } as const satisfies Record<GatedOperation, HomeWaitOperation>;
 
-/** What a locked cell's export or deletion sends: an unlock ceremony's proof, or null to use a
- * request that has finished waiting. */
-export type LockedCellProof = { proof: CeremonyProof; totpCode?: string } | null;
+/** What a locked cell's export or deletion sends: an unlock ceremony's proof and app codes, or
+ * null to use a request that has finished waiting. */
+export type LockedCellProof = ({ proof: CeremonyProof } & LockAppCodes) | null;
 
 /** A gated call's outcome: null when it ran, or the refusal's code and the caller's own text. */
 export type LockedCellRefusal = { code: string | null; text: string } | null;
@@ -53,7 +60,7 @@ export function LockedCellGate<O extends GatedOperation>({
   const [step, setStep] = useState<"unlock" | "confirm" | "lost">("unlock");
   const [opened, setOpened] = useState<{ root: Uint8Array; version: number } | null>(null);
   const [wait, setWait] = useState(status.wait);
-  const [totpCode, setTotpCode] = useState("");
+  const appCodes = useAppCodes(status);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [proofNeed, setProofNeed] = useState<"factor_check" | "mailbox" | null>(null);
@@ -65,6 +72,7 @@ export function LockedCellGate<O extends GatedOperation>({
     try {
       const refusal = await run(lock);
       if (!refusal) return;
+      appCodes.refused(refusal.code);
       // Using a request asks again for the checks that started it; an unlock proof asks for none.
       if (!lock && refusal.code === "FACTOR_CHECK_REQUIRED") setProofNeed("factor_check");
       else if (!lock && refusal.code === "EMAIL_CHECK_REQUIRED") setProofNeed("mailbox");
@@ -85,7 +93,7 @@ export function LockedCellGate<O extends GatedOperation>({
       clock: status,
       ceremonySeed: ceremonySeed(key.root, status.cellId, key.version),
     });
-    await send(status.totpRequired ? { proof, totpCode } : { proof });
+    await send(status.totpRequired ? { proof, ...appCodes.sent() } : { proof });
   }
 
   if (proofNeed) {
@@ -126,7 +134,7 @@ export function LockedCellGate<O extends GatedOperation>({
             void sendSigned(opened);
           }}
         >
-          <TotpGate status={status} value={totpCode} onChange={setTotpCode} required />
+          <TotpGate status={status} codes={appCodes} required />
           <StatusMessage message={message} />
           <div className={styles.dialogActions}>
             <Button variant="primary" size="dialog" type="submit" working={busy}>
@@ -148,6 +156,8 @@ export function LockedCellGate<O extends GatedOperation>({
       onUnlocked={(root, version, waitCancel) => {
         // Either way no request is live any more: it was cancelled, or it ran or ended first.
         if (waitCancel === "cancelled" || waitCancel === "nothingLive") setWait(null);
+        // The unlock passed the app's check, which lifts a locked app's lock: one code from here.
+        appCodes.passed();
         setOpened({ root, version });
         setStep("confirm");
         // Without an app code to ask for, the unlock was the confirmation: send at once.

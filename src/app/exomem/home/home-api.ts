@@ -21,6 +21,7 @@ import {
   isTenantLockNoticeChange,
   isTenantLockWaitOperation,
 } from "@/lib/exomem/tenant-lock-notice-copy";
+import type { LockAppCodes } from "@/lib/exomem-hosted/tenant-lock-totp";
 import type { TenantLockHomeNotice } from "@/lib/exomem-hosted/tenant-lock-notices";
 import type {
   CloudMediaFigure,
@@ -618,7 +619,7 @@ export async function startExport(
   protection?: ExportProtection,
   ownerCsrf?: string,
   // A locked cell's unlock proof and app code; absent to use a request that has waited.
-  lock?: { proof: CeremonyProof; totpCode?: string }
+  lock?: { proof: CeremonyProof } & LockAppCodes
 ): Promise<ExportStart> {
   const { status, body } = await send(
     "POST",

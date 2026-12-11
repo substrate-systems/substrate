@@ -13,7 +13,7 @@ import type { ExomemSql } from "@/lib/exomem-hosted/db";
 import { HostedBrowserError } from "@/lib/exomem-hosted/hosted-browser";
 import { dayMonthTime } from "../../home/home-format";
 import { mintCodeWrap } from "../codes";
-import type { LockStatus, TenantLockWait } from "../lock-api";
+import type { LockAppCodes, LockStatus, TenantLockWait } from "../lock-api";
 import { base64url, ceremonyPublicKey, keyCheckValue, newRoot } from "../lock-format";
 import type { LockedCellProof, LockedCellRefusal } from "../locked-cell";
 
@@ -108,6 +108,7 @@ let reads: (() => Promise<LockStatus>)[];
 let lockApi: {
   startLockWait: (input: { operation: string }) => Promise<TenantLockWait>;
   cancelLockWait: (input: { proof: CeremonyProof }) => Promise<{ cancelled: boolean }>;
+  unlockCodeWrap: (input: { kind: string } & LockAppCodes) => Promise<unknown>;
 };
 let proofsAsked: string[];
 
@@ -140,15 +141,7 @@ before(() => {
         assert.ok(next, "an unexpected lock status read");
         return next();
       },
-      unlockCodeWrap: (input: { kind: string }) => {
-        assert.equal(input.kind, "recovery");
-        return Promise.resolve({
-          wrapId: "00000000-0000-4000-8000-000000000001",
-          wrap: cell.wrap,
-          keyCheckValue: cell.keyCheck,
-          rootKeyVersion: 1,
-        });
-      },
+      unlockCodeWrap: (input: { kind: string } & LockAppCodes) => lockApi.unlockCodeWrap(input),
       startLockWait: (input: { operation: string }) => lockApi.startLockWait(input),
       cancelLockWait: (input: { proof: CeremonyProof }) => lockApi.cancelLockWait(input),
       issueLockChallenge: unused,
@@ -197,8 +190,21 @@ beforeEach(async () => {
   lockApi = {
     startLockWait: () => assert.fail("no request starts in this test"),
     cancelLockWait: () => assert.fail("no request is cancelled in this test"),
+    unlockCodeWrap: (input) => {
+      assert.equal(input.kind, "recovery");
+      return Promise.resolve(servedRecoveryWrap());
+    },
   };
 });
+
+function servedRecoveryWrap() {
+  return {
+    wrapId: "00000000-0000-4000-8000-000000000001",
+    wrap: cell.wrap,
+    keyCheckValue: cell.keyCheck,
+    rootKeyVersion: 1,
+  };
+}
 
 let cleanup: (() => Promise<void>) | null = null;
 afterEach(async () => {
@@ -503,6 +509,76 @@ it("sends a locked cell's export with an unlock proof bound to its id and recipi
     { exportId: EXPORT_ID, recipient: RECIPIENT, supersedesExportId: null },
     sent[0].proof
   );
+});
+
+it("asks a locked authenticator app for its code now and the next one, then one code to export", async () => {
+  const unlocks: unknown[] = [];
+  lockApi.unlockCodeWrap = async (input) => {
+    unlocks.push(input);
+    return servedRecoveryWrap();
+  };
+  const sent: LockedCellProof[] = [];
+  const page = await gate({
+    status: { ...lockedStatus(null), totpRequired: true, totpLocked: true },
+    run: async (lock) => {
+      sent.push(lock);
+      return null;
+    },
+  });
+  await page.click("Use the recovery code");
+  await page.type("Recovery or contact code", cell.recoveryCode);
+  await page.type("Authenticator app code", "111111");
+  await page.type("The next code", "222222");
+  await page.submit("Unlock");
+  await page.until(() => page.button("Start the export"), "the export step");
+  assert.deepEqual(unlocks, [
+    { cellId: CELL, kind: "recovery", totpCode: "111111", nextTotpCode: "222222" },
+  ]);
+
+  // The unlock's pair lifted the lock, so the export asks for one fresh code.
+  assert.equal(page.text().includes("The next code"), false, page.text());
+  await page.type("Authenticator app code", "333333");
+  await page.submit("Start the export");
+  await page.until(() => sent.length === 1, "the export call");
+  assert.ok(sent[0]);
+  assert.equal(sent[0].totpCode, "333333");
+  assert.equal("nextTotpCode" in sent[0], false);
+});
+
+it("asks for two codes once a refusal says the authenticator app has just locked", async () => {
+  const unlocks: unknown[] = [];
+  lockApi.unlockCodeWrap = async (input) => {
+    unlocks.push(input);
+    if (unlocks.length === 1)
+      throw new HostedBrowserError({ code: "AUTHENTICATOR_PAIR_REQUIRED", message: "locked" }, 423);
+    return servedRecoveryWrap();
+  };
+  const page = await gate({
+    status: { ...lockedStatus(null), totpRequired: true },
+    run: async () => null,
+  });
+  await page.click("Use the recovery code");
+  await page.type("Recovery or contact code", cell.recoveryCode);
+  assert.equal(page.text().includes("The next code"), false, "an unlocked app asks for one code");
+  await page.type("Authenticator app code", "111111");
+  await page.submit("Unlock");
+  await page.until(
+    () =>
+      page
+        .text()
+        .includes(
+          "Your authenticator app is locked. Enter the code it shows now and the next one."
+        ),
+    "the locked app's refusal"
+  );
+  await page.type("Authenticator app code", "222222");
+  await page.type("The next code", "333333");
+  await page.submit("Unlock");
+  await page.until(() => unlocks.length === 2, "the second unlock");
+  assert.deepEqual(unlocks, [
+    { cellId: CELL, kind: "recovery", totpCode: "111111" },
+    { cellId: CELL, kind: "recovery", totpCode: "222222", nextTotpCode: "333333" },
+  ]);
 });
 
 it("uses a matured export request without a proof, passing the checks it asks again", async () => {

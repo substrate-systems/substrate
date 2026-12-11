@@ -56,6 +56,7 @@ import {
   unlockCodeWrap,
   unlockWithPasswordCheck,
   type HomeWaitOperation,
+  type LockAppCodes,
   type LockStatus,
   type PasskeyEnrolmentCandidate,
   type TenantLockWait,
@@ -138,15 +139,16 @@ async function proofFor<O extends LockCeremonyOperation>(input: {
   });
 }
 
-async function submitWrap(input: {
-  cellId: string;
-  seed: Uint8Array;
-  arguments: CeremonyArguments["enrolLockWrap"];
-  savedCodeConfirmed?: boolean;
-  response?: AuthenticationResponseJSON | null;
-  totpCode?: string | null;
-  clock: Pick<LockStatus, "serverNow" | "readAt">;
-}): Promise<void> {
+async function submitWrap(
+  input: {
+    cellId: string;
+    seed: Uint8Array;
+    arguments: CeremonyArguments["enrolLockWrap"];
+    savedCodeConfirmed?: boolean;
+    response?: AuthenticationResponseJSON | null;
+    clock: Pick<LockStatus, "serverNow" | "readAt">;
+  } & LockAppCodes
+): Promise<void> {
   const proof = await proofFor({
     cellId: input.cellId,
     operation: "enrolLockWrap",
@@ -160,7 +162,8 @@ async function submitWrap(input: {
     savedCodeConfirmed: input.savedCodeConfirmed === true,
     response: input.response ?? null,
     proof,
-    totpCode: input.totpCode ?? null,
+    totpCode: input.totpCode,
+    nextTotpCode: input.nextTotpCode,
   });
 }
 
@@ -211,29 +214,75 @@ export function StatusMessage({ message }: { message: string | null }) {
   );
 }
 
+/**
+ * The authenticator-app codes one dialog sends. A locked app needs the code it shows now and the
+ * next one: the status says so, and so does a refusal when a miss locks the app mid-dialog. Any
+ * pass leaves the app unlocked, so the dialog asks for one code again before the status is reread.
+ */
+export function useAppCodes(status: LockStatus) {
+  const [code, setCode] = useState("");
+  const [nextCode, setNextCode] = useState("");
+  // null follows the status; true or false is what this dialog's last answer showed.
+  const [locked, setLocked] = useState<boolean | null>(null);
+  const pair = status.totpRequired && (locked ?? status.totpLocked);
+  return {
+    code,
+    nextCode,
+    pair,
+    setCode,
+    setNextCode,
+    sent(): LockAppCodes {
+      if (!status.totpRequired) return { totpCode: null };
+      return pair ? { totpCode: code, nextTotpCode: nextCode } : { totpCode: code };
+    },
+    passed() {
+      setCode("");
+      setNextCode("");
+      setLocked(false);
+    },
+    refused(refusal: string | null) {
+      if (refusal === "AUTHENTICATOR_PAIR_REQUIRED") setLocked(true);
+    },
+  };
+}
+
+type AppCodes = ReturnType<typeof useAppCodes>;
+
 export function TotpGate({
   status,
-  value,
-  onChange,
+  codes,
   required = false,
 }: {
   status: LockStatus;
-  value: string;
-  onChange: (value: string) => void;
+  codes: AppCodes;
   required?: boolean;
 }) {
   if (!status.totpRequired) return null;
-  if (status.totpLocked) return <p className={styles.detailText}>{lockCopy.totpLockedBody}</p>;
-  return (
+  const current = (
     <TextField
       label={lockCopy.totpLabel}
-      hint={lockCopy.totpHint}
-      value={value}
-      onChange={(event) => onChange(event.currentTarget.value)}
+      hint={codes.pair ? lockCopy.totpPairHint : lockCopy.totpHint}
+      value={codes.code}
+      onChange={(event) => codes.setCode(event.currentTarget.value)}
       inputMode="numeric"
       autoComplete="one-time-code"
       required={required}
     />
+  );
+  if (!codes.pair) return current;
+  return (
+    <>
+      {current}
+      <TextField
+        label={lockCopy.totpNextLabel}
+        hint={lockCopy.totpNextHint}
+        value={codes.nextCode}
+        onChange={(event) => codes.setNextCode(event.currentTarget.value)}
+        inputMode="numeric"
+        autoComplete="off"
+        required={required}
+      />
+    </>
   );
 }
 
@@ -255,7 +304,7 @@ export function SetupDialog({
   const [password, setPassword] = useState("");
   const [passwordAgain, setPasswordAgain] = useState("");
   const [emailCode, setEmailCode] = useState("");
-  const [totpCode, setTotpCode] = useState("");
+  const appCodes = useAppCodes(status);
   const [passkeys, setPasskeys] = useState<PasskeyView[] | null>(null);
   const [passkeyCandidates, setPasskeyCandidates] = useState<PasskeyEnrolmentCandidate[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
@@ -293,6 +342,7 @@ export function SetupDialog({
     try {
       await work();
     } catch (error) {
+      appCodes.refused(errorCode(error));
       setMessage(messageFor?.(error) ?? errorText(error));
     } finally {
       setBusy(null);
@@ -377,9 +427,9 @@ export function SetupDialog({
         seed: current.seed,
         arguments: args,
         savedCodeConfirmed: true,
-        totpCode: status.totpRequired ? totpCode : null,
+        ...appCodes.sent(),
       });
-      setTotpCode("");
+      appCodes.passed();
       setStep(status.activeCodeKeys.some((key) => key.kind === "contact") ? "contact" : "method");
     });
   }
@@ -423,9 +473,9 @@ export function SetupDialog({
         clock: status,
         seed: current.seed,
         arguments: args,
-        totpCode: status.totpRequired ? totpCode : null,
+        ...appCodes.sent(),
       });
-      setTotpCode("");
+      appCodes.passed();
       setPassword("");
       setPasswordAgain("");
       goToEmail();
@@ -473,9 +523,9 @@ export function SetupDialog({
         seed: current.seed,
         arguments: args,
         response: enrolled.value.response,
-        totpCode: status.totpRequired ? totpCode : null,
+        ...appCodes.sent(),
       });
-      setTotpCode("");
+      appCodes.passed();
       goToEmail();
     });
   }
@@ -503,7 +553,7 @@ export function SetupDialog({
           cellId: status.cellId,
           ...args,
           proof,
-          totpCode: status.totpRequired ? totpCode : null,
+          ...appCodes.sent(),
         });
         await onDone();
         setStep("done");
@@ -643,7 +693,7 @@ export function SetupDialog({
                 }}
               />
             </label>
-            <TotpGate status={status} value={totpCode} onChange={setTotpCode} required />
+            <TotpGate status={status} codes={appCodes} required />
             <StatusMessage message={message} />
             <div className={styles.dialogActions}>
               <Button variant="primary" size="dialog" type="submit" working={busy !== null}>
@@ -708,7 +758,7 @@ export function SetupDialog({
               autoComplete="new-password"
               required
             />
-            <TotpGate status={status} value={totpCode} onChange={setTotpCode} required />
+            <TotpGate status={status} codes={appCodes} required />
             <StatusMessage message={message} />
             <div className={styles.dialogActions}>
               <Button variant="primary" size="dialog" type="submit" working={busy !== null}>
@@ -745,7 +795,7 @@ export function SetupDialog({
             ) : (
               <p className={styles.detailText}>{lockCopy.noPasskeys}</p>
             )}
-            <TotpGate status={status} value={totpCode} onChange={setTotpCode} />
+            <TotpGate status={status} codes={appCodes} />
             <StatusMessage message={message ?? (busy ? lockCopy.passkeyWorking : null)} />
             <div className={styles.dialogActions}>
               <Button variant="ghost" size="dialog" onClick={() => setStep("method")}>
@@ -766,7 +816,7 @@ export function SetupDialog({
               autoComplete="one-time-code"
               required
             />
-            <TotpGate status={status} value={totpCode} onChange={setTotpCode} required />
+            <TotpGate status={status} codes={appCodes} required />
             <StatusMessage message={message} />
             <div className={styles.dialogActions}>
               <Button variant="primary" size="dialog" type="submit" working={busy !== null}>
@@ -850,7 +900,7 @@ export function UnlockDialog({
 }) {
   const [method, setMethod] = useState<"password" | "recovery_code" | "contact_code" | null>(null);
   const [secret, setSecret] = useState("");
-  const [totpCode, setTotpCode] = useState("");
+  const appCodes = useAppCodes(status);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const hasPasskey = status.wraps.some(
@@ -866,6 +916,7 @@ export function UnlockDialog({
     try {
       await work();
     } catch (error) {
+      appCodes.refused(errorCode(error));
       setMessage(
         errorCode(error) === "TENANT_LOCK_PASSWORD_PAUSED"
           ? lockCopy.unlockPaused(status.passwordPausedUntil)
@@ -908,7 +959,7 @@ export function UnlockDialog({
         cellId: status.cellId,
         challenge: challenge.challenge,
         signature: prepared.signature,
-        totpCode: status.totpRequired ? totpCode : null,
+        ...appCodes.sent(),
       });
       const root = await prepared.open(served);
       if (!root) {
@@ -927,7 +978,7 @@ export function UnlockDialog({
       const served = await unlockCodeWrap({
         cellId: status.cellId,
         kind,
-        totpCode: status.totpRequired ? totpCode : null,
+        ...appCodes.sent(),
       });
       const root = await openCodeWrap({
         kind,
@@ -949,7 +1000,7 @@ export function UnlockDialog({
     await run(async () => {
       const result = await unlockPasskeyWrap({
         cellId: status.cellId,
-        totpCode: status.totpRequired ? totpCode : null,
+        ...appCodes.sent(),
       });
       if (!result.ok) {
         setMessage(lockCopy.unlockWrong);
@@ -1007,7 +1058,7 @@ export function UnlockDialog({
                 </button>
               ) : null}
             </div>
-            <TotpGate status={status} value={totpCode} onChange={setTotpCode} />
+            <TotpGate status={status} codes={appCodes} />
             <StatusMessage message={message ?? (busy ? lockCopy.unlocking : null)} />
             <div className={styles.dialogActions}>
               <Button variant="ghost" size="dialog" onClick={onClose}>
@@ -1033,7 +1084,7 @@ export function UnlockDialog({
               autoComplete={method === "password" ? "current-password" : "off"}
               required
             />
-            <TotpGate status={status} value={totpCode} onChange={setTotpCode} required />
+            <TotpGate status={status} codes={appCodes} required />
             <StatusMessage message={message} />
             <div className={styles.dialogActions}>
               <Button variant="primary" size="dialog" type="submit" working={busy}>
@@ -1067,7 +1118,7 @@ function ManagePassword({
 }) {
   const [password, setPassword] = useState("");
   const [again, setAgain] = useState("");
-  const [totpCode, setTotpCode] = useState("");
+  const appCodes = useAppCodes(status);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
 
@@ -1105,11 +1156,12 @@ function ManagePassword({
         clock: status,
         seed: ceremonySeed(root, status.cellId, version),
         arguments: args,
-        totpCode: status.totpRequired ? totpCode : null,
+        ...appCodes.sent(),
       });
-      setTotpCode("");
+      appCodes.passed();
       await onDone();
     } catch (error) {
+      appCodes.refused(errorCode(error));
       setMessage(errorText(error, lockCopy.addMethodFailed));
     } finally {
       setBusy(false);
@@ -1134,7 +1186,7 @@ function ManagePassword({
         autoComplete="new-password"
         required
       />
-      <TotpGate status={status} value={totpCode} onChange={setTotpCode} required />
+      <TotpGate status={status} codes={appCodes} required />
       <StatusMessage message={message} />
       <div className={styles.dialogActions}>
         <Button variant="primary" size="dialog" type="submit" working={busy}>
@@ -1163,7 +1215,7 @@ function ManagePasskey({
 }) {
   const [passkeys, setPasskeys] = useState<PasskeyView[] | null>(null);
   const [passkeyCandidates, setPasskeyCandidates] = useState<PasskeyEnrolmentCandidate[]>([]);
-  const [totpCode, setTotpCode] = useState("");
+  const appCodes = useAppCodes(status);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
 
@@ -1214,11 +1266,12 @@ function ManagePasskey({
         seed: ceremonySeed(root, status.cellId, version),
         arguments: args,
         response: enrolled.value.response,
-        totpCode: status.totpRequired ? totpCode : null,
+        ...appCodes.sent(),
       });
-      setTotpCode("");
+      appCodes.passed();
       await onDone();
     } catch (error) {
+      appCodes.refused(errorCode(error));
       setMessage(errorText(error, lockCopy.addMethodFailed));
     } finally {
       setBusy(false);
@@ -1249,7 +1302,7 @@ function ManagePasskey({
       ) : (
         <p className={styles.detailText}>{lockCopy.working}</p>
       )}
-      <TotpGate status={status} value={totpCode} onChange={setTotpCode} />
+      <TotpGate status={status} codes={appCodes} />
       <StatusMessage message={message ?? (busy ? lockCopy.passkeyWorking : null)} />
       <div className={styles.dialogActions}>
         <Button variant="ghost" size="dialog" onClick={onCancel}>
@@ -1280,7 +1333,7 @@ function ManageCode({
   const [minted, setMinted] = useState<MintedRecovery | null>(null);
   const [confirming, setConfirming] = useState(false);
   const [typed, setTyped] = useState("");
-  const [totpCode, setTotpCode] = useState("");
+  const appCodes = useAppCodes(status);
   const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -1340,11 +1393,12 @@ function ManageCode({
         seed: ceremonySeed(root, status.cellId, version),
         arguments: args,
         savedCodeConfirmed: kind === "recovery",
-        totpCode: status.totpRequired ? totpCode : null,
+        ...appCodes.sent(),
       });
-      setTotpCode("");
+      appCodes.passed();
       await onDone(minted.codeKey);
     } catch (error) {
+      appCodes.refused(errorCode(error));
       setMessage(errorText(error));
     } finally {
       setBusy(false);
@@ -1413,7 +1467,7 @@ function ManageCode({
           }}
         />
       </label>
-      <TotpGate status={status} value={totpCode} onChange={setTotpCode} required />
+      <TotpGate status={status} codes={appCodes} required />
       <StatusMessage message={message} />
       <div className={styles.dialogActions}>
         <Button variant="primary" size="dialog" type="submit" working={busy}>
@@ -1445,7 +1499,7 @@ function ManageDialog({
   onClose: () => void;
 }) {
   const [busyWrap, setBusyWrap] = useState<string | null>(null);
-  const [totpCode, setTotpCode] = useState("");
+  const appCodes = useAppCodes(status);
   const [message, setMessage] = useState<string | null>(null);
   const [mode, setMode] = useState<"list" | "password" | "passkey" | "recovery" | "contact">(
     "list"
@@ -1469,11 +1523,12 @@ function ManageDialog({
         cellId: status.cellId,
         wrapId,
         proof,
-        totpCode: status.totpRequired ? totpCode : null,
+        ...appCodes.sent(),
       });
-      setTotpCode("");
+      appCodes.passed();
       await onChanged();
     } catch (error) {
+      appCodes.refused(errorCode(error));
       setMessage(errorText(error));
     } finally {
       setBusyWrap(null);
@@ -1549,7 +1604,7 @@ function ManageDialog({
                 </div>
               ))}
             </div>
-            <TotpGate status={status} value={totpCode} onChange={setTotpCode} />
+            <TotpGate status={status} codes={appCodes} />
             <div className={styles.methodList}>
               <Button size="detail" onClick={() => setMode("password")}>
                 {lockCopy.addPassword}
@@ -1926,7 +1981,8 @@ export function TenantLockHome({
             setDialog(manageAfterUnlock ? "manage" : null);
             setManageAfterUnlock(false);
             waitCancelAnswered(waitCancel);
-            if (waitCancel !== "none") void refresh();
+            // A locked app's pair just lifted its lock, so the status must say so before Manage.
+            if (waitCancel !== "none" || status.totpLocked) void refresh();
           }}
           onLost={status.wait ? undefined : () => setDialog("lost")}
           onClose={() => {

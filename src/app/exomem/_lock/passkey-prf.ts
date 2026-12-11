@@ -15,7 +15,7 @@ import {
 } from "@simplewebauthn/browser";
 import { prfEvalInput } from "@/lib/exomem-hosted/lock-formats";
 import { base64url, fromBase64url, keyCheckValue, openCheckedWrap, sealWrap } from "./lock-format";
-import { passkeyLockOptions, unlockWithPasskeyAssertion } from "./lock-api";
+import { passkeyLockOptions, unlockWithPasskeyAssertion, type LockAppCodes } from "./lock-api";
 
 export type PasskeyPrfFailure =
   | "prf_missing"
@@ -199,10 +199,9 @@ export type UnlockedPasskeyWrap = {
 };
 
 /** Unlocks the cell root with one passkey PRF assertion; the PRF output never leaves this page. */
-export async function unlockPasskeyWrap(input: {
-  cellId: string;
-  totpCode?: string | null;
-}): Promise<PasskeyPrfResult<UnlockedPasskeyWrap>> {
+export async function unlockPasskeyWrap(
+  input: { cellId: string } & LockAppCodes
+): Promise<PasskeyPrfResult<UnlockedPasskeyWrap>> {
   const options = await passkeyLockOptions({ cellId: input.cellId, purpose: "unlock" });
   const assertion = await evaluatePrfAssertion(options);
   if (!assertion.ok) return assertion;
@@ -210,7 +209,8 @@ export async function unlockPasskeyWrap(input: {
   const served = await unlockWithPasskeyAssertion({
     cellId: input.cellId,
     response: assertion.value.response,
-    ...(input.totpCode ? { totpCode: input.totpCode } : {}),
+    totpCode: input.totpCode,
+    nextTotpCode: input.nextTotpCode,
   });
   const root = await openCheckedWrap({
     purpose: "prf_passkey",
