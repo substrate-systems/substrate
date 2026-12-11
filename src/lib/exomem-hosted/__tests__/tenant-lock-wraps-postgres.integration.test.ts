@@ -117,7 +117,7 @@ describe("tenant lock wraps against real PostgreSQL", { skip: !DATABASE_URL }, (
     return inserted.rows[0]!.wrap_id as string;
   }
 
-  it("refuses wrap enrolment without or with a wrong authenticator code and changes no ceremony state", async () => {
+  it("refuses wrap enrolment without or with a wrong authenticator code, writes no wrap and counts the miss", async () => {
     await ctx.insertCeremonyKey();
     const secret = await ctx.insertTotp();
     const args = passwordArgs();
@@ -134,12 +134,14 @@ describe("tenant lock wraps against real PostgreSQL", { skip: !DATABASE_URL }, (
         }),
         { code: "FACTOR_REFUSED" }
       );
+      // The refusal commits so the app's try counts, and the challenge it used goes with it: Home
+      // issues a new one for every send.
       const challenge = (
         await ctx.pool.query(
           "SELECT consumed_at FROM exomem_tenant_lock_challenges WHERE challenge_digest IS NOT NULL ORDER BY created_at DESC LIMIT 1"
         )
       ).rows[0]!;
-      assert.equal(challenge.consumed_at, null);
+      assert.notEqual(challenge.consumed_at, null);
     }
     assert.equal(
       (
@@ -697,7 +699,7 @@ describe("tenant lock wraps against real PostgreSQL", { skip: !DATABASE_URL }, (
   });
 
   // Task 5.20: on an account with the authenticator app, turning the lock on also needs its
-  // current code; a missing or wrong code is refused before the challenge or email check is used.
+  // current code; a missing or wrong code is refused before the email check is used.
   it("refuses turning the lock on without or with a wrong app code, and turns it on with the current one", async () => {
     await ctx.insertCeremonyKey();
     const recovery = await ctx.addCodeKey("recovery", 1);

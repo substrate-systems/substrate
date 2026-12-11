@@ -465,6 +465,52 @@ describe("tenant lock unlock against real PostgreSQL", { skip: !DATABASE_URL }, 
     assert.equal(notices.rows[0].n, 1);
   });
 
+  it("answers concurrent misses at the app's limit in bounded time and leaves no transaction open", async () => {
+    await ctx.insertCeremonyKey();
+    await ctx.insertTotp();
+    const recovery = await ctx.addCodeKey("recovery", 1);
+    await ctx.pool.query(
+      `INSERT INTO exomem_tenant_lock_wraps (cell_id, tenant_id, method, code_key_id, wrap_format_version, root_key_version, ciphertext)
+       VALUES ($1, $2, 'recovery_code', $3, 1, 1, $4)`,
+      [LOCK_TEST_IDS.cell, LOCK_TEST_IDS.tenant, recovery.id, lockCiphertext()]
+    );
+    await ctx.pool.query("UPDATE exomem_totp_authenticators SET consecutive_misses = 99");
+
+    let timer: NodeJS.Timeout | undefined;
+    const hung = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error("a concurrent miss at the limit hung")), 15_000);
+    });
+    const miss = () =>
+      unlockCodeWrap(ctx.actor, {
+        cellId: LOCK_TEST_IDS.cell,
+        kind: "recovery",
+        totpCode: "000000",
+      })
+        .then(() => "served")
+        .catch((error: { code?: string }) => error.code);
+    let answers: string[];
+    try {
+      answers = await Promise.race([Promise.all([miss(), miss(), miss()]), hung]);
+    } finally {
+      clearTimeout(timer);
+    }
+    // The first miss locks the app; the two after it find it locked. Each asks for the pair.
+    assert.deepEqual(answers, Array(3).fill("AUTHENTICATOR_PAIR_REQUIRED"));
+    const app = await ctx.pool.query(
+      "SELECT consecutive_misses, locked_at FROM exomem_totp_authenticators"
+    );
+    assert.equal(app.rows[0].consecutive_misses, 100);
+    assert.notEqual(app.rows[0].locked_at, null);
+    const notices = await ctx.pool.query(
+      "SELECT count(*)::int AS n FROM exomem_email_outbox WHERE dedupe_key LIKE '%:app_locked:%'"
+    );
+    assert.equal(notices.rows[0].n, 1);
+    const open = await ctx.pool.query(
+      "SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND state LIKE 'idle in transaction%'"
+    );
+    assert.equal(open.rows[0].n, 0);
+  });
+
   it("never exposes the password check public key from any lock route response", async () => {
     await ctx.insertCeremonyKey();
     await insertPasswordWrap();

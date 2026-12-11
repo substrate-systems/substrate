@@ -27,7 +27,7 @@ import {
   cloudProtectedExportLink,
   type CloudProtectedExportLink,
 } from "../exomem/cloud-export-contract";
-import { executeExomemSql, type ExomemSql } from "./db";
+import { executeExomemSql, withExomemTransaction, type ExomemSql } from "./db";
 import {
   loadCloudExportStagingHost,
   loadExomemCloudResource,
@@ -46,7 +46,6 @@ import type { FactorActor } from "./sign-in-factor-state";
 import { queueTenantLockNotice } from "./tenant-lock-notices";
 import { CEREMONY_PROOF_BODY } from "./tenant-lock-route-input";
 import { tenantLockEnabled } from "./tenant-lock-switch";
-import { withLockCeremonyTransaction } from "./tenant-lock-totp";
 import { authorizeLockedCellOperation, lockedLiveCell } from "./tenant-lock-waits";
 
 /** Exports one tenant may start in a rolling 24 hours; each one pauses a serving cell. */
@@ -348,8 +347,7 @@ async function createCloudExport(
   const predecessor =
     "supersedes_export_id" in request ? request.supersedes_export_id?.toLowerCase() : undefined;
   try {
-    // A locked cell's ceremony checks the app in this transaction (`authorizeLockedCellOperation`).
-    return await withLockCeremonyTransaction(principal.tenantId, async (tx) => {
+    const outcome = await withExomemTransaction(async (tx) => {
       // The tenant row lock comes before the cell's, in the lock ceremonies' order, so a ceremony,
       // a wait and this export serialize per tenant. With the switch off it locks and reads nothing.
       const lockedCellId = await lockedLiveCell(tx, principal.tenantId);
@@ -375,6 +373,8 @@ async function createCloudExport(
           totpCode: "totpCode" in request ? (request.totpCode ?? null) : null,
           nextTotpCode: "nextTotpCode" in request ? (request.nextTotpCode ?? null) : null,
         });
+        // Returned, not thrown: the app's counted try commits with the transaction.
+        if ("refusal" in authorized) return authorized;
         // A used wait queues its own notice; an unlocked export tells the owner here.
         if (authorized.via === "ceremony") {
           await queueTenantLockNotice(tx, authorized.account, {
@@ -453,6 +453,8 @@ async function createCloudExport(
       const row = await exportRow(tx, cell.cell_id, exportId);
       return { export: cloudExportSummary(row, cell, now), created: true };
     });
+    if ("refusal" in outcome) throw outcome.refusal;
+    return outcome;
   } catch (error) {
     if (isUniqueViolation(error)) {
       throw (error as { constraint?: string }).constraint === "exomem_cloud_exports_open_cell_idx"

@@ -10,6 +10,7 @@ import {
   createDeletionConfirmationToken,
   markAccessTokenDelivered,
   markAccessTokenDeliveryFailed,
+  withExomemTransaction,
   type ExomemSql,
 } from "./db";
 import { exomemErrors } from "./errors";
@@ -21,7 +22,7 @@ import {
 import { EXOMEM_RATE_LIMITS, takeExomemRateLimit } from "./rate-limit";
 import { generateExternalToken, tokenDigest, type RandomBytesSource } from "./security";
 import { tenantLockEnabled } from "./tenant-lock-switch";
-import { withLockCeremonyTransaction, type LockAppCodes } from "./tenant-lock-totp";
+import type { LockAppCodes } from "./tenant-lock-totp";
 import { authorizeLockedCellOperation, lockedLiveCell } from "./tenant-lock-waits";
 
 const DELETION_CONFIRMATION_TTL_MS = 15 * 60 * 1000;
@@ -115,21 +116,21 @@ export async function requestDeletionConfirmation(
 
 /**
  * Consumes the token in one transaction behind the tenant lock's gate: a locked cell is deleted
- * only under its `deleteLockedCell` ceremony or the tenant's matured `delete` wait. Any refusal
- * rolls the transaction back, so it consumes no email token.
+ * only under its `deleteLockedCell` ceremony or the tenant's matured `delete` wait. No refusal
+ * consumes the email token; an app code refusal commits only its counted try and the proof.
  */
 async function consumeBehindTenantLock(
   session: { id?: string; userId: string; tenantId: string; reviewerCredentialId?: string | null },
   input: { tokenDigest: Buffer; proof: CeremonyProof | null } & LockAppCodes,
   consume: DeletionDependencies["consume"]
 ): Promise<boolean> {
-  return withLockCeremonyTransaction(session.tenantId, async (tx: ExomemSql) => {
+  const outcome = await withExomemTransaction(async (tx: ExomemSql) => {
     // An account whose locked cell is gone has nothing locked left, so its deletion is ungated.
     const cellId = await lockedLiveCell(tx, session.tenantId);
     if (cellId) {
       // The proof binds the browser session; a caller without one cannot pass the gate.
       if (!session.id) throw exomemErrors.sessionInvalid();
-      await authorizeLockedCellOperation(
+      const authorized = await authorizeLockedCellOperation(
         tx,
         {
           kind: "owner",
@@ -148,6 +149,8 @@ async function consumeBehindTenantLock(
           nextTotpCode: input.nextTotpCode,
         }
       );
+      // Returned, not thrown: the app's counted try commits with the transaction.
+      if ("refusal" in authorized) return authorized;
     }
     const consumed = await consume(
       { userId: session.userId, tenantId: session.tenantId, tokenDigest: input.tokenDigest },
@@ -155,8 +158,10 @@ async function consumeBehindTenantLock(
     );
     // Thrown inside the transaction, so a refused token leaves the gate's challenge and wait unspent.
     if (!consumed) throw exomemErrors.accessTokenInvalid();
-    return true;
+    return { consumed: true };
   });
+  if ("refusal" in outcome) throw outcome.refusal;
+  return outcome.consumed;
 }
 
 export async function confirmDeletion(

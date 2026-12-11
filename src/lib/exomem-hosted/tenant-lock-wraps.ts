@@ -20,7 +20,7 @@ import {
 import { queueTenantLockNotice } from "./tenant-lock-notices";
 import { tenantLockPasskeyPolicy } from "./tenant-lock-config";
 import { passkeyEnrolmentVerdict } from "./tenant-lock-passkey-policy";
-import { lockAppRefusal, withLockCeremonyTransaction, type LockAppCodes } from "./tenant-lock-totp";
+import { lockAppRefusal, type LockAppCodes } from "./tenant-lock-totp";
 import { lockPasskeyBinding } from "./tenant-lock-unlock";
 import type { FactorActor } from "./sign-in-factor-state";
 
@@ -66,7 +66,7 @@ export async function enrolLockWrap(
   await ownedCell(actor.tenantId, input.cellId);
   const args = normalizeLockArguments("enrolLockWrap", input.arguments);
   const settings = signInFactorSettings();
-  const outcome = await withLockCeremonyTransaction(actor.tenantId, async (tx) => {
+  const outcome = await withExomemTransaction(async (tx) => {
     const { account } = await lockFactorAccount(tx, actor);
     requireEnrolmentFinished(account);
     await consumeLockChallenge(tx, actor, {
@@ -89,8 +89,9 @@ export async function enrolLockWrap(
     ) {
       return { refused: true as const };
     }
+    // Returned, not thrown: the app's counted try commits with the transaction.
     const appRefusal = await lockAppRefusal(tx, account, input);
-    if (appRefusal) throw appRefusal;
+    if (appRefusal) return { refused: true as const, appRefusal };
     await acceptLockCeremony(tx, account, input.cellId);
 
     const ciphertext = Buffer.from(args.wrap, "base64url");
@@ -215,7 +216,7 @@ export async function enrolLockWrap(
     }
     return { refused: false as const, wrapId };
   });
-  if (outcome.refused) throw exomemErrors.ceremonyProofRefused();
+  if (outcome.refused) throw outcome.appRefusal ?? exomemErrors.ceremonyProofRefused();
   return { wrapId: outcome.wrapId };
 }
 
@@ -227,7 +228,7 @@ export async function removeLockWrap(
   requireLockActor(actor);
   await ownedCell(actor.tenantId, input.cellId);
   const args = normalizeLockArguments("removeLockWrap", { wrapId: input.wrapId });
-  const outcome = await withLockCeremonyTransaction(actor.tenantId, async (tx) => {
+  const outcome = await withExomemTransaction(async (tx) => {
     const { account } = await lockFactorAccount(tx, actor);
     requireEnrolmentFinished(account);
     await consumeLockChallenge(tx, actor, {
@@ -249,8 +250,9 @@ export async function removeLockWrap(
     ) {
       return { refused: true as const };
     }
+    // Returned, not thrown: the app's counted try commits with the transaction.
     const appRefusal = await lockAppRefusal(tx, account, input);
-    if (appRefusal) throw appRefusal;
+    if (appRefusal) return { refused: true as const, appRefusal };
     await acceptLockCeremony(tx, account, input.cellId);
     const found = await tx`
       /* exomem:tenant-lock-remove-read-wrap */
@@ -298,5 +300,5 @@ export async function removeLockWrap(
     }
     return { refused: false as const };
   });
-  if (outcome.refused) throw exomemErrors.ceremonyProofRefused();
+  if (outcome.refused) throw outcome.appRefusal ?? exomemErrors.ceremonyProofRefused();
 }

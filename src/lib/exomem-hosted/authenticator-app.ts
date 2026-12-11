@@ -172,32 +172,46 @@ async function countAppTry(tenantId: string): Promise<number> {
 }
 
 /**
- * After a miss: locks the app once its consecutive misses reach the limit, and queues the owner's
- * notice in the same statement's transaction. Only the try that locks it sends the notice.
+ * After a miss outside a tenant-lock ceremony: locks the app once its consecutive misses reach
+ * the limit, through `lockAppAtLimit`, in a transaction of its own.
  */
-export async function lockAfterMisses(tenantId: string): Promise<void> {
+async function lockAfterMisses(tenantId: string): Promise<void> {
   await withExomemTransaction(async (tx) => {
-    const { rows } = await tx`
-      /* exomem:lock-authenticator-app */
-      UPDATE exomem_totp_authenticators AS app SET locked_at = now()
-      FROM exomem_tenants AS tenant
-      JOIN exomem_users AS owner ON owner.id = tenant.owner_user_id
-      WHERE app.tenant_id = ${tenantId}::uuid AND tenant.id = app.tenant_id AND app.removed_at IS NULL
-        AND app.confirmed_at IS NOT NULL AND app.locked_at IS NULL
-        AND app.consecutive_misses >= ${AUTHENTICATOR_LOCK_AFTER_MISSES}
-      RETURNING app.id, owner.email::text AS email, tenant.time_zone, tenant.email_scheme, tenant.theme_choice
+    // The tenant row first, the order every lock ceremony takes: holding the app's row while the
+    // notice waits on the tenant's would deadlock against a ceremony counting its own try.
+    await tx`
+      /* exomem:lock-authenticator-app-tenant */
+      SELECT id FROM exomem_tenants WHERE id = ${tenantId}::uuid FOR UPDATE
     `;
-    const locked = rows[0] as
-      | { id: string; email: string; time_zone: string | null; email_scheme: ExomemEmailScheme | null; theme_choice: ExomemThemeChoice | null }
-      | undefined;
-    if (!locked) return;
-    await queueFactorNotice(
-      tx,
-      { tenantId, email: locked.email, timeZone: locked.time_zone, emailScheme: locked.email_scheme, themeChoice: locked.theme_choice },
-      { change: "app_locked", factorName: APP_NAME, dedupeKey: `app_locked:${locked.id}:${Date.now()}` }
-    );
-    emitAccessEvent({ event: "access.factor.locked", outcome: "denied", tenantId });
+    await lockAppAtLimit(tx, tenantId);
   });
+}
+
+/**
+ * Locks the app once its consecutive misses reach the limit, and queues the owner's notice, in the
+ * caller's transaction, which holds the tenant row. Only the try that locks it sends the notice.
+ */
+async function lockAppAtLimit(tx: ExomemSql, tenantId: string): Promise<void> {
+  const { rows } = await tx`
+    /* exomem:lock-authenticator-app */
+    UPDATE exomem_totp_authenticators AS app SET locked_at = now()
+    FROM exomem_tenants AS tenant
+    JOIN exomem_users AS owner ON owner.id = tenant.owner_user_id
+    WHERE app.tenant_id = ${tenantId}::uuid AND tenant.id = app.tenant_id AND app.removed_at IS NULL
+      AND app.confirmed_at IS NOT NULL AND app.locked_at IS NULL
+      AND app.consecutive_misses >= ${AUTHENTICATOR_LOCK_AFTER_MISSES}
+    RETURNING app.id, owner.email::text AS email, tenant.time_zone, tenant.email_scheme, tenant.theme_choice
+  `;
+  const locked = rows[0] as
+    | { id: string; email: string; time_zone: string | null; email_scheme: ExomemEmailScheme | null; theme_choice: ExomemThemeChoice | null }
+    | undefined;
+  if (!locked) return;
+  await queueFactorNotice(
+    tx,
+    { tenantId, email: locked.email, timeZone: locked.time_zone, emailScheme: locked.email_scheme, themeChoice: locked.theme_choice },
+    { change: "app_locked", factorName: APP_NAME, dedupeKey: `app_locked:${locked.id}:${Date.now()}` }
+  );
+  emitAccessEvent({ event: "access.factor.locked", outcome: "denied", tenantId });
 }
 
 /**
@@ -311,19 +325,28 @@ export async function tryAppCode(tenantId: string, compare: () => Promise<boolea
 }
 
 /**
- * `tryAppCode` for a compare inside a transaction that its caller keeps open, such as a
- * tenant-lock ceremony's. The try is counted the same way, but a miss cannot lock the app here:
- * the lock writes the app's row, which the compare holds, and its notice references the tenant
- * row, which the caller holds, so it would wait on its own caller. A miss that reached the limit
- * answers `lock_due`, and the caller runs `lockAfterMisses` once its transaction has ended.
+ * One app code try inside a tenant-lock ceremony's transaction, which holds the tenant row: the
+ * try counts, the code is compared, and a miss that reaches the limit locks the app, all in that
+ * transaction. The caller commits it whatever the answer, so no miss is ever forgiven; a count
+ * on a second connection would wait on the rows this transaction holds.
  */
-export async function tryAppCodeInOpenTransaction(
-  tenantId: string,
-  compare: () => Promise<boolean>
-): Promise<"matched" | "missed" | "lock_due"> {
-  const misses = await countAppTry(tenantId);
-  if (await compare()) return "matched";
-  return misses >= AUTHENTICATOR_LOCK_AFTER_MISSES ? "lock_due" : "missed";
+export async function tryAppCodeInTransaction(
+  tx: ExomemSql,
+  input: { tenantId: string; code: string; ring: TotpSeedKeyRing }
+): Promise<"matched" | "missed" | "locked"> {
+  const { rows } = await tx`
+    /* exomem:count-authenticator-app-try-in-ceremony */
+    UPDATE exomem_totp_authenticators SET consecutive_misses = consecutive_misses + 1
+    WHERE tenant_id = ${input.tenantId}::uuid AND removed_at IS NULL AND confirmed_at IS NOT NULL
+      AND locked_at IS NULL
+    RETURNING consecutive_misses
+  `;
+  const counted = rows[0] as { consecutive_misses: number } | undefined;
+  if (!counted) return "locked";
+  if (await acceptAppCode(tx, input)) return "matched";
+  if (counted.consecutive_misses < AUTHENTICATOR_LOCK_AFTER_MISSES) return "missed";
+  await lockAppAtLimit(tx, input.tenantId);
+  return "locked";
 }
 
 /**

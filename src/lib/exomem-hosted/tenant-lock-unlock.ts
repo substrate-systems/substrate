@@ -22,12 +22,7 @@ import {
   tenantLockWaitHours,
 } from "./tenant-lock-config";
 import { passkeyEnrolmentVerdict } from "./tenant-lock-passkey-policy";
-import {
-  lockAppRefusal,
-  settleLockAppRefusal,
-  withLockCeremonyTransaction,
-  type LockAppCodes,
-} from "./tenant-lock-totp";
+import { lockAppRefusal, type LockAppCodes } from "./tenant-lock-totp";
 import { queueTenantLockNotice } from "./tenant-lock-notices";
 import { readLiveTenantLockWait } from "./tenant-lock-waits";
 import {
@@ -216,7 +211,7 @@ export async function unlockWithPasskey(
   const prf = input.response.clientExtensionResults?.prf as { results?: unknown } | undefined;
   if (prf && Object.hasOwn(prf, "results")) throw exomemErrors.factorRefused();
   const settings = signInFactorSettings();
-  return withLockCeremonyTransaction(actor.tenantId, async (tx) => {
+  const outcome = await withExomemTransaction(async (tx) => {
     const { account } = await lockFactorAccount(tx, actor);
     requireEnrolmentFinished(account);
     return withPasskeyAssertion(
@@ -229,8 +224,9 @@ export async function unlockWithPasskey(
         settings,
       },
       async (sameTx, passkey) => {
+        // Returned, not thrown: the app's counted try commits with the transaction.
         const appRefusal = await lockAppRefusal(sameTx, account, input);
-        if (appRefusal) throw appRefusal;
+        if (appRefusal) return { appRefusal };
         const found = await sameTx`
           /* exomem:tenant-lock-serve-passkey-wrap */
           SELECT wrap.wrap_id, wrap.ciphertext, keys.key_check_value, keys.root_key_version
@@ -241,11 +237,13 @@ export async function unlockWithPasskey(
         `;
         const row = found.rows[0] as WrapSecretRow | undefined;
         if (!row) throw exomemErrors.notFound();
-        return servedWrap(row);
+        return { served: servedWrap(row) };
       },
       { inTransaction: tx }
     );
   });
+  if ("appRefusal" in outcome) throw outcome.appRefusal;
+  return outcome.served;
 }
 
 /** Issues the one-use password-check challenge and the stored KDF parameters, never the check key. */
@@ -443,10 +441,7 @@ export async function unlockWithPassword(
     return { refusedSignature: true as const };
   });
   if ("served" in outcome && outcome.served) return outcome.served;
-  if ("appRefusal" in outcome && outcome.appRefusal) {
-    await settleLockAppRefusal(actor.tenantId, outcome.appRefusal);
-    throw outcome.appRefusal;
-  }
+  if ("appRefusal" in outcome && outcome.appRefusal) throw outcome.appRefusal;
   throw exomemErrors.factorRefused();
 }
 
@@ -457,11 +452,12 @@ export async function unlockCodeWrap(
 ) {
   requireLockActor(actor);
   await ownedCell(actor.tenantId, input.cellId);
-  return withLockCeremonyTransaction(actor.tenantId, async (tx) => {
+  const outcome = await withExomemTransaction(async (tx) => {
     const { account } = await lockFactorAccount(tx, actor);
     requireEnrolmentFinished(account);
+    // Returned, not thrown: the app's counted try commits with the transaction.
     const appRefusal = await lockAppRefusal(tx, account, input);
-    if (appRefusal) throw appRefusal;
+    if (appRefusal) return { appRefusal };
     const found = await tx`
       /* exomem:tenant-lock-serve-code-wrap */
       SELECT wrap.wrap_id, wrap.ciphertext, keys.key_check_value, keys.root_key_version
@@ -473,8 +469,10 @@ export async function unlockCodeWrap(
     `;
     const row = found.rows[0] as WrapSecretRow | undefined;
     if (!row) throw exomemErrors.notFound();
-    return servedWrap(row);
+    return { served: servedWrap(row) };
   });
+  if ("appRefusal" in outcome) throw outcome.appRefusal;
+  return outcome.served;
 }
 
 /** The owner-facing lock status: metadata only, never a wrap, salt, check key or key-check value. */
