@@ -24,7 +24,8 @@ function totpCodeField(value: unknown): string | null {
   return value;
 }
 
-/** The authenticator-app code fields that a lock ceremony's body may carry. */
+/** The authenticator-app code fields that a lock ceremony's body may carry: a closed set that
+ * `LockAppCodes` fixes, listed once so every lock route's allowed body keys stay in step. */
 export const LOCK_APP_CODE_KEYS = ["totpCode", "nextTotpCode"] as const;
 
 /** The current app code and, for a locked app, the next one (`lockAppRefusal` decides). */
