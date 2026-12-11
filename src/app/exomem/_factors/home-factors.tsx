@@ -44,11 +44,14 @@ export function useHomeFactors({
   enabled,
   email,
   onSignedOut,
+  onLockStale,
 }: {
   /** An owner's Home: a reviewer account adds no factor. */
   enabled: boolean;
   email: string | null;
   onSignedOut: () => void;
+  /** A removal under the lock ran an unlock, which can cancel a live request: reread the lock. */
+  onLockStale: () => void;
 }): { recommendation: ReactNode; section: ReactNode; dialog: ReactNode } {
   const [read, setRead] = useState<Read>({ state: "loading" });
   const [task, setTask] = useState<FactorTask | null>(null);
@@ -123,6 +126,9 @@ export function useHomeFactors({
   // The dialog hands the focus back to the button that opened it. A removal takes that button
   // away, so the focus would fall to <body>: it goes to the section's title instead.
   const closeTask = () => {
+    if (factors?.lockOn && (task?.op === "remove_passkey" || task?.op === "remove_app")) {
+      onLockStale();
+    }
     setTask(null);
     keepFocus(() => document.getElementById(SECTION_ID)?.querySelector("h2") ?? null);
   };

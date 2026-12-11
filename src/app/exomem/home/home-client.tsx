@@ -799,6 +799,7 @@ export default function HomeClient({
     enabled: account?.kind === "owner" && !signedOut && !signingOut,
     email: account?.kind === "owner" ? account.email : null,
     onSignedOut: goToSignIn,
+    onLockStale: () => setLockRevision((revision) => revision + 1),
   });
 
   // --- Render ---
