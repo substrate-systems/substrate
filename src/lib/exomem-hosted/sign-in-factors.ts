@@ -212,7 +212,7 @@ async function authorizeHomeChange<O extends "revokePasskey" | "removeApp" | "ad
     proof: input.request.proof,
     records: input.records,
   });
-  const refusal = await lockAppRefusal(tx, account, input.request);
+  const refusal = await lockAppRefusal(tx, account, input.request, actor);
   if (refusal) return { refusal };
   if (cell) await acceptLockCeremony(tx, account, cell);
   return { cell };
@@ -334,12 +334,9 @@ export async function removePasskey(
         removing: { credentialId: Buffer.from(credentialId, "base64url") },
       });
     }
-    await revokeWithNotice(
-      tx,
-      locked.account,
-      credentialId,
-      authorized.cell ? "keys_side" : "owner"
-    );
+    // The owner removed it from Home, with or without the lock's proof; "keys_side" names the
+    // keys side's own revoke, which a re-key runs.
+    await revokeWithNotice(tx, locked.account, credentialId, "owner");
     return null;
   });
   if (refusal) throw refusal;

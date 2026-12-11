@@ -545,7 +545,7 @@ export async function signFirstTenantLockedStatement(
     // unwrapped key, or one asking for a lock that is already on, never spends the owner's misses.
     // Returned, not thrown: the app's counted try commits with the transaction, and the mailbox
     // check, used after it, stays unused for the owner's next try.
-    const appRefusal = await lockAppRefusal(tx, account, input);
+    const appRefusal = await lockAppRefusal(tx, account, input, actor);
     if (appRefusal) return { refused: "app" as const, appRefusal };
     if (!(await takeFreshEmailCheck(tx, actor))) throw exomemErrors.emailCheckRequired();
     for (const row of pendingRows) {

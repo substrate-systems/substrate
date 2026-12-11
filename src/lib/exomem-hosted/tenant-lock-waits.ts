@@ -300,7 +300,7 @@ export async function authorizeLockedCellOperation<
     proof: input.proof,
     records: keysSideRecords,
   });
-  const appRefusal = await lockAppRefusal(tx, account, input);
+  const appRefusal = await lockAppRefusal(tx, account, input, actor);
   if (appRefusal) return { refusal: appRefusal };
   await acceptLockCeremony(tx, account, input.cellId);
   return { via: "ceremony", account };

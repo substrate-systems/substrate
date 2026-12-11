@@ -90,7 +90,7 @@ export async function enrolLockWrap(
       return { refused: true as const };
     }
     // Returned, not thrown: the app's counted try commits with the transaction.
-    const appRefusal = await lockAppRefusal(tx, account, input);
+    const appRefusal = await lockAppRefusal(tx, account, input, actor);
     if (appRefusal) return { refused: true as const, appRefusal };
     await acceptLockCeremony(tx, account, input.cellId);
 
@@ -287,7 +287,7 @@ export async function removeLockWrap(
       return { refused: true as const };
     }
     // Returned, not thrown: the app's counted try commits with the transaction.
-    const appRefusal = await lockAppRefusal(tx, account, input);
+    const appRefusal = await lockAppRefusal(tx, account, input, actor);
     if (appRefusal) return { refused: true as const, appRefusal };
     await acceptLockCeremony(tx, account, input.cellId);
     const found = await tx`

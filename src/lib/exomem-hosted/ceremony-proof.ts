@@ -117,7 +117,9 @@ export const keysSideRecords: KeysSideRecords = {
   },
   // Cell ids are globally unique; callers derive the cell through a tenant-scoped lookup first.
   // Only a locked cell's key proves anything: any session can register a key on a cell before
-  // its first tenant-locked statement, so that key stands for no factor at all.
+  // its first tenant-locked statement, so that key stands for no factor at all. The re-key
+  // (task 5.13) signs completeRekey with the new cell's key, so its cutover must give the new cell
+  // its first statement before that proof, or the proof is refused here.
   ceremonyPublicKey: async (tx, cell) => {
     if (!keysSideRecords.wired) throw exomemErrors.ceremonyProofRefused();
     const { rows } = await tx`

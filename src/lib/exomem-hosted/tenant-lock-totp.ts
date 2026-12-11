@@ -22,7 +22,9 @@ export type LockAppCodes = { totpCode?: string | null; nextTotpCode?: string | n
  * consecutive codes, whose pass also lifts the lock: skipping a locked app would let a thief
  * remove the gate by burning its misses, and refusing it outright would leave an owner whose app
  * a thief locked no way to unlock. A pair's miss counts no app miss, since the app is locked
- * already; the tenant's pair budget bounds the guesses instead, and a right pair draws none of it.
+ * already; the session's pair budget bounds the guesses instead, and a right pair draws none of it.
+ * The budget is per session, not per tenant: a tenant budget would let a thief's session spend the
+ * owner's own tries and shut the owner out of every unwrap.
  *
  * The caller holds the tenant row and must commit its transaction on a refusal — return it, then
  * throw once the transaction has ended — so the try counted here, and the lock a miss at the
@@ -31,7 +33,8 @@ export type LockAppCodes = { totpCode?: string | null; nextTotpCode?: string | n
 export async function lockAppRefusal(
   tx: ExomemSql,
   account: FactorAccount,
-  codes: LockAppCodes
+  codes: LockAppCodes,
+  actor: { sessionId: string }
 ): Promise<ExomemHostedError | null> {
   if (!account.app?.confirmed) return null;
   const { tenantId } = account;
@@ -50,8 +53,8 @@ export async function lockAppRefusal(
   if (code.length === 0 || nextCode.length === 0) return exomemErrors.authenticatorPairRequired();
   // Taken before the compare, so parallel guesses cannot pass the budget. The take commits on its
   // own and holds no row this transaction needs, so it neither waits on the ceremony nor rolls back.
-  const budget = EXOMEM_RATE_LIMITS.tenantLockAppPair;
-  if (!(await takeExomemRateLimit(budget, tenantId))) return exomemErrors.rateLimited();
+  const budget = EXOMEM_RATE_LIMITS.tenantLockAppPairSession;
+  if (!(await takeExomemRateLimit(budget, actor.sessionId))) return exomemErrors.rateLimited();
   const passed = await acceptConsecutiveAppCodes(tx, {
     tenantId,
     code,
@@ -60,7 +63,7 @@ export async function lockAppRefusal(
     whenLocked: true,
   });
   if (!passed) return exomemErrors.authenticatorPairRequired();
-  await giveBackExomemRateLimit(budget, tenantId);
+  await giveBackExomemRateLimit(budget, actor.sessionId);
   await clearAppLock(tx, tenantId);
   return null;
 }

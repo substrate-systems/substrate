@@ -225,7 +225,7 @@ export async function unlockWithPasskey(
       },
       async (sameTx, passkey) => {
         // Returned, not thrown: the app's counted try commits with the transaction.
-        const appRefusal = await lockAppRefusal(sameTx, account, input);
+        const appRefusal = await lockAppRefusal(sameTx, account, input, actor);
         if (appRefusal) return { appRefusal };
         const found = await sameTx`
           /* exomem:tenant-lock-serve-passkey-wrap */
@@ -413,7 +413,7 @@ export async function unlockWithPassword(
         WHERE tenant_id = ${actor.tenantId}::uuid
       `;
       // Returned, not thrown: the right password's unit and its spent challenge still commit.
-      const appRefusal = await lockAppRefusal(tx, account, input);
+      const appRefusal = await lockAppRefusal(tx, account, input, actor);
       if (appRefusal) return { appRefusal };
       return { served: servedWrap(row) };
     }
@@ -456,7 +456,7 @@ export async function unlockCodeWrap(
     const { account } = await lockFactorAccount(tx, actor);
     requireEnrolmentFinished(account);
     // Returned, not thrown: the app's counted try commits with the transaction.
-    const appRefusal = await lockAppRefusal(tx, account, input);
+    const appRefusal = await lockAppRefusal(tx, account, input, actor);
     if (appRefusal) return { appRefusal };
     const found = await tx`
       /* exomem:tenant-lock-serve-code-wrap */

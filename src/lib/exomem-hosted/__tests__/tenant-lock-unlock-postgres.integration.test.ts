@@ -424,7 +424,7 @@ describe("tenant lock unlock against real PostgreSQL", { skip: !DATABASE_URL }, 
     );
   });
 
-  it("bounds a locked app's pair tries per tenant, compares nothing past the budget and gives a right pair's unit back", async () => {
+  it("bounds a locked app's pair tries per session, compares nothing past the budget, gives a right pair's unit back and leaves the owner's other session its own tries", async () => {
     await ctx.insertCeremonyKey();
     const secret = await ctx.insertTotp(true);
     const recovery = await ctx.addCodeKey("recovery", 1);
@@ -440,7 +440,7 @@ describe("tenant lock unlock against real PostgreSQL", { skip: !DATABASE_URL }, 
     };
     const unlock = (codes: { totpCode: string; nextTotpCode: string }) =>
       unlockCodeWrap(ctx.actor, { cellId: LOCK_TEST_IDS.cell, kind: "recovery", ...codes });
-    const rule = EXOMEM_RATE_LIMITS.tenantLockAppPair;
+    const rule = EXOMEM_RATE_LIMITS.tenantLockAppPairSession;
     const spent = async () => {
       const { rows } = await ctx.pool.query(
         "SELECT admitted_count FROM exomem_rate_limit_buckets WHERE scope = $1",
@@ -474,6 +474,19 @@ describe("tenant lock unlock against real PostgreSQL", { skip: !DATABASE_URL }, 
     );
     assert.notEqual(app.rows[0].locked_at, null);
     assert.equal(app.rows[0].last_accepted_step, null);
+
+    // The spent budget belongs to that session: the owner's other session still passes the pair.
+    const ownerSession = "6f1d2c3b-4a59-4e8f-9d7c-0b1a2c3d4e5f";
+    await ctx.pool.query(
+      `INSERT INTO exomem_sessions (id, user_id, tenant_id, session_digest, csrf_digest, expires_at, auth_methods)
+       VALUES ($1, $2, $3, decode(repeat('ab', 32), 'hex'), decode(repeat('cd', 32), 'hex'), now() + interval '1 hour', ARRAY['email_code', 'totp'])`,
+      [ownerSession, LOCK_TEST_IDS.user, LOCK_TEST_IDS.tenant]
+    );
+    const owned = await unlockCodeWrap(
+      { ...ctx.actor, sessionId: ownerSession },
+      { cellId: LOCK_TEST_IDS.cell, kind: "recovery", ...pair }
+    );
+    assert.equal(typeof owned.wrap, "string");
   });
 
   it("answers the miss that reaches the app's limit inside an unlock instead of waiting on its own row lock", async () => {
