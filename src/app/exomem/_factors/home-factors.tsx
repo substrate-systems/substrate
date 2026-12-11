@@ -319,6 +319,7 @@ export function useHomeFactors({
         tenantId={factors.tenantId}
         email={email}
         passkeysOffered={factors.passkeysOffered}
+        lockOn={factors.lockOn}
         onChanged={afterChange}
         onRecovered={() => window.location.replace(appPagePathHere("/exomem/home"))}
         onClose={closeTask}

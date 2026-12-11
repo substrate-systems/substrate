@@ -20,6 +20,7 @@ import {
 } from "@/lib/exomem-hosted/hosted-browser";
 import { RECOVERY_CSRF_COOKIE } from "@/lib/exomem-hosted/renamed-cookies";
 import type { SecondStepView } from "@/lib/exomem-hosted/second-step";
+import type { CeremonyProof } from "@/lib/exomem/ceremony-protocol";
 import type { SecurityCard } from "@/lib/exomem-hosted/security-card";
 
 export type { SecondStepView, SecurityCard };
@@ -145,8 +146,13 @@ export async function renamePasskey(id: string, name: string): Promise<void> {
   });
 }
 
-export async function removePasskey(id: string): Promise<void> {
-  await factorCall(`/api/evermatter/access/factors/passkeys/${encodeURIComponent(id)}`, "DELETE");
+/** Removes a passkey; `proof` is the cell's `revokePasskey` proof, needed while the lock is on. */
+export async function removePasskey(id: string, proof: CeremonyProof | null): Promise<void> {
+  await factorCall(
+    `/api/evermatter/access/factors/passkeys/${encodeURIComponent(id)}`,
+    "DELETE",
+    proof ? { proof } : undefined
+  );
 }
 
 export type AppEnrolment = {
@@ -183,8 +189,9 @@ export async function confirmApp(
   return { recovered: body.status === "recovered" };
 }
 
-export async function removeApp(): Promise<void> {
-  await factorCall("/api/evermatter/access/factors/app", "DELETE");
+/** Removes the app; `proof` is the cell's `removeApp` proof, needed while the lock is on. */
+export async function removeApp(proof: CeremonyProof | null): Promise<void> {
+  await factorCall("/api/evermatter/access/factors/app", "DELETE", proof ? { proof } : undefined);
 }
 
 export async function checkOptions(): Promise<PublicKeyCredentialRequestOptionsJSON> {

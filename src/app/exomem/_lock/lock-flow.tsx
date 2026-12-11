@@ -62,6 +62,7 @@ import {
 } from "./lock-api";
 import { enrolPasskeyWrap, unlockPasskeyWrap } from "./passkey-prf";
 import { enrolPassword, passwordStrength, preparePasswordUnlock } from "./password";
+import { useHeldRoot } from "./held-root";
 import styles from "./lock.module.css";
 
 // `stale`: a later read failed, so the status shown is the last one known, marked as such.
@@ -1747,7 +1748,7 @@ export function TenantLockHome({
   const [read, setRead] = useState<Read>({ state: "loading" });
   const [dialog, setDialog] = useState<"setup" | "unlock" | "manage" | "lost" | null>(null);
   const [manageAfterUnlock, setManageAfterUnlock] = useState(false);
-  const [unlocked, setUnlocked] = useState<{ root: Uint8Array; version: number } | null>(null);
+  const [held, hold] = useHeldRoot();
   const [cancelling, setCancelling] = useState(false);
   const [waitNote, setWaitNote] = useState<WaitCancel>("none");
 
@@ -1785,6 +1786,8 @@ export function TenantLockHome({
 
   if (!enabled || read.state === "off") return null;
   const status = read.state === "ready" ? read.status : null;
+  // A root unwrapped for another cell (before a re-key, say) opens nothing here.
+  const unlocked = held && held.cellId === status?.cellId ? held : null;
 
   const openManage = () => {
     if (unlocked) setDialog("manage");
@@ -1919,7 +1922,7 @@ export function TenantLockHome({
           status={status}
           title={status.wait ? lockCopy.cancelTitle : lockCopy.unlockTitle}
           onUnlocked={(root, version, waitCancel) => {
-            setUnlocked({ root, version });
+            hold({ cellId: status.cellId, root, version });
             setDialog(manageAfterUnlock ? "manage" : null);
             setManageAfterUnlock(false);
             waitCancelAnswered(waitCancel);
