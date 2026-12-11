@@ -15,21 +15,40 @@ const CEREMONY_PROOF_LABEL = "evermatter/signin/v1/ceremony-proof";
  * `challenge` names who mints the proof's one-use challenge. `issued`: the lock challenge route
  * mints it and binds the arguments before issue (the four set-up operations). `chosen`: the client
  * picks 32 random bytes and the platform accepts their digest once (`verifyCeremonyProof`).
+ * `factorCheck` names the sign-in factor check that stands in for the proof while the lock is off;
+ * null means the operation always needs its proof.
  */
 export const CEREMONY_OPERATIONS = {
-  revokePasskey: { label: "signin/v1/revokePasskey", challenge: "chosen" },
-  removeApp: { label: "signin/v1/removeApp", challenge: "chosen" },
-  completeRekey: { label: "signin/v1/completeRekey", challenge: "chosen" },
-  addCodeKey: { label: "signin/v1/addCodeKey", challenge: "chosen" },
-  revokeCodeKey: { label: "signin/v1/revokeCodeKey", challenge: "chosen" },
-  replaceCodeKeys: { label: "signin/v1/replaceCodeKeys", challenge: "chosen" },
-  registerCeremonyKey: { label: "lock/v1/registerCeremonyKey", challenge: "issued" },
-  firstTenantLockedStatement: { label: "lock/v1/firstTenantLockedStatement", challenge: "issued" },
-  enrolLockWrap: { label: "lock/v1/enrolLockWrap", challenge: "issued" },
-  removeLockWrap: { label: "lock/v1/removeLockWrap", challenge: "issued" },
-  exportLockedCell: { label: "lock/v1/exportLockedCell", challenge: "chosen" },
-  deleteLockedCell: { label: "lock/v1/deleteLockedCell", challenge: "chosen" },
-  cancelLockWait: { label: "lock/v1/cancelLockWait", challenge: "chosen" },
+  revokePasskey: {
+    label: "signin/v1/revokePasskey",
+    challenge: "chosen",
+    factorCheck: "remove_factor",
+  },
+  removeApp: { label: "signin/v1/removeApp", challenge: "chosen", factorCheck: "remove_factor" },
+  addApp: { label: "signin/v1/addApp", challenge: "chosen", factorCheck: "add_factor" },
+  completeRekey: { label: "signin/v1/completeRekey", challenge: "chosen", factorCheck: null },
+  addCodeKey: { label: "signin/v1/addCodeKey", challenge: "chosen", factorCheck: "code_key" },
+  revokeCodeKey: { label: "signin/v1/revokeCodeKey", challenge: "chosen", factorCheck: "code_key" },
+  replaceCodeKeys: {
+    label: "signin/v1/replaceCodeKeys",
+    challenge: "chosen",
+    factorCheck: "code_key",
+  },
+  registerCeremonyKey: {
+    label: "lock/v1/registerCeremonyKey",
+    challenge: "issued",
+    factorCheck: null,
+  },
+  firstTenantLockedStatement: {
+    label: "lock/v1/firstTenantLockedStatement",
+    challenge: "issued",
+    factorCheck: null,
+  },
+  enrolLockWrap: { label: "lock/v1/enrolLockWrap", challenge: "issued", factorCheck: null },
+  removeLockWrap: { label: "lock/v1/removeLockWrap", challenge: "issued", factorCheck: null },
+  exportLockedCell: { label: "lock/v1/exportLockedCell", challenge: "chosen", factorCheck: null },
+  deleteLockedCell: { label: "lock/v1/deleteLockedCell", challenge: "chosen", factorCheck: null },
+  cancelLockWait: { label: "lock/v1/cancelLockWait", challenge: "chosen", factorCheck: null },
 } as const;
 
 export type CeremonyOperation = keyof typeof CEREMONY_OPERATIONS;
@@ -64,7 +83,8 @@ export type CodeKeyInput = { kind: CodeKeyKind; version: number; publicKey: stri
 
 export type CeremonyArguments = {
   revokePasskey: { credentialId: string };
-  removeApp: Record<string, never>;
+  removeApp: { appId: string };
+  addApp: { authenticatorId: string };
   completeRekey: { keep: readonly string[]; codeKeys: readonly CodeKeyInput[] };
   addCodeKey: CodeKeyInput;
   revokeCodeKey: { codeKeyId: string };
@@ -169,6 +189,12 @@ export function ceremonyArgumentJson<O extends CeremonyOperation>(
         codeKey: call.codeKey ? codeKeyJson(call.codeKey) : null,
       };
     }
+    case "removeApp":
+      return { appId: (args as CeremonyArguments["removeApp"]).appId.toLowerCase() };
+    case "addApp":
+      return {
+        authenticatorId: (args as CeremonyArguments["addApp"]).authenticatorId.toLowerCase(),
+      };
     case "removeLockWrap":
       return { wrapId: (args as CeremonyArguments["removeLockWrap"]).wrapId.toLowerCase() };
     case "exportLockedCell": {
@@ -179,7 +205,6 @@ export function ceremonyArgumentJson<O extends CeremonyOperation>(
         supersedesExportId: call.supersedesExportId?.toLowerCase() ?? null,
       };
     }
-    case "removeApp":
     case "deleteLockedCell":
     case "cancelLockWait":
       return {};

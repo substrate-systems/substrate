@@ -206,6 +206,7 @@ export const lockCopy = {
   waitNotNeeded: "The lock is off, so no request is needed.",
   unlockRequired: "Unlock the vault, or use a request that has finished waiting.",
   appCodeRefused: "That app code didn’t work. Wait for the next code and try again.",
+  tooManyTries: "Too many tries. Wait a while, then try again.",
   lockUnreadable: "The tenant lock can’t be read right now. Try again.",
   gateTitle: {
     export: "Unlock to export",
@@ -231,6 +232,8 @@ export function refusalCopy(code: string | null): string | null {
       return lockCopy.proofRefused;
     case "AUTHENTICATOR_PAIR_REQUIRED":
       return lockCopy.authenticatorPairRequired;
+    case "RATE_LIMITED":
+      return lockCopy.tooManyTries;
     case "EXOMEM_SESSION_INVALID":
       return lockCopy.sessionInvalid;
     case "TENANT_LOCK_WAIT_LIVE":

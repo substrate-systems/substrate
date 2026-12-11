@@ -162,6 +162,7 @@ function homeApi(initialExport: ExportView, lock?: LockedRoutes, factors: object
   let answerExportPost: ((body: Record<string, unknown>) => Response) | null = null;
   const exportPosts: ExportPost[] = [];
   const factorDeletes: { path: string; body: Record<string, unknown> | undefined }[] = [];
+  let answerFactorDelete: ((count: number) => Response | null) | null = null;
   let codeUnlocks = 0;
   const unexpected: string[] = [];
   const receive: typeof fetch = async (input, init) => {
@@ -194,7 +195,7 @@ function homeApi(initialExport: ExportView, lock?: LockedRoutes, factors: object
     }
     if (path.startsWith("/api/evermatter/access/factors/") && method === "DELETE") {
       factorDeletes.push({ path, body });
-      return Response.json({ success: true });
+      return answerFactorDelete?.(factorDeletes.length) ?? Response.json({ success: true });
     }
     if (path === "/api/evermatter/account" && method === "GET") {
       return Response.json({
@@ -235,6 +236,9 @@ function homeApi(initialExport: ExportView, lock?: LockedRoutes, factors: object
     unexpected,
     answerExport(answer: (body: Record<string, unknown>) => Response) {
       answerExportPost = answer;
+    },
+    answerFactorDelete(answer: (count: number) => Response | null) {
+      answerFactorDelete = answer;
     },
     setExport(next: ExportView) {
       current = next;
@@ -739,7 +743,61 @@ it("under the lock, a tab that already unlocked signs the app's removal without 
   assert.equal(page.api.codeUnlocks(), 1);
   const [removal] = page.api.factorDeletes;
   assert.equal(removal.path, "/api/evermatter/access/factors/app");
-  await serverAccepts(cell.root, "removeApp", {}, removal.body?.proof);
+  await serverAccepts(cell.root, "removeApp", { appId: ACTIVE_APP.id }, removal.body?.proof);
+});
+
+it("under the lock, removing the app asks for its code, stays open on a wrong one and sends the next with a proof", async () => {
+  const cell = await lockedCellRoutes();
+  const page = await home(
+    NONE,
+    { ...cell.routes, status: { ...cell.routes.status, totpRequired: true } },
+    {
+      ...FACTORS,
+      card: { ...FACTORS.card, authenticatorApp: ACTIVE_APP },
+      factorsOn: true,
+      lockOn: true,
+    }
+  );
+  page.api.answerFactorDelete((count) =>
+    count === 1
+      ? Response.json(
+          { success: false, error: { code: "FACTOR_REFUSED", message: "refused" } },
+          { status: 403 }
+        )
+      : null
+  );
+  // The card's own "Remove" sits outside the dialog: send the open dialog's form.
+  const removeInDialog = () =>
+    [...document.querySelectorAll("dialog[open] form button")].find(
+      (element) => element.textContent === "Remove"
+    );
+  const submitDialog = async () => {
+    await page.until(removeInDialog, "the dialog's Remove");
+    await act(async () => {
+      removeInDialog()!
+        .closest("form")!
+        .dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+    });
+  };
+  await page.click("Remove");
+  await clickInDialog(page, "Remove");
+  await page.click("Use the recovery code");
+  await page.type("Recovery or contact code", cell.recoveryCode);
+  await page.type("Authenticator app code", "111111");
+  await page.submit("Unlock");
+  // The unlock spent its code: the removal asks for the app's next one before it sends.
+  await page.until(removeInDialog, "the app code step");
+  assert.equal(page.api.factorDeletes.length, 0);
+  await page.type("Authenticator app code", "222222");
+  await submitDialog();
+  await page.until(() => page.text().includes(lockCopy.appCodeRefused), "the refusal");
+  await page.type("Authenticator app code", "333333");
+  await submitDialog();
+  await page.until(() => page.api.factorDeletes.length === 2, "the second removal");
+
+  const [, removal] = page.api.factorDeletes;
+  assert.equal(removal.body?.totpCode, "333333");
+  await serverAccepts(cell.root, "removeApp", { appId: ACTIVE_APP.id }, removal.body?.proof);
 });
 
 it("with the lock off, a passkey's Remove sends no proof and asks for no unlock", async () => {

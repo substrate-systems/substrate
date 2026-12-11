@@ -12,7 +12,8 @@ import { CANCEL_CODE_KEY_VERSIONS, type CancelCodeKeySignature, type CodeKeySign
 import { exomemErrors } from "./errors";
 import { accessErrorResponse, emitAccessEvent, newRequestId, readBoundedJsonRequest } from "./http";
 import { validOrigin } from "./oauth-consent";
-import { proofField } from "./tenant-lock-route-input";
+import { LOCK_APP_CODE_KEYS, lockAppCodesField, proofField } from "./tenant-lock-route-input";
+import type { LockAppCodes } from "./tenant-lock-totp";
 
 const MAX_BODY_BYTES = 16 * 1024;
 
@@ -65,14 +66,19 @@ export async function readFactorBody(request: Request, keys: readonly string[]):
 }
 
 /**
- * A factor removal's optional `{proof}` body. No body is no proof: removals sent none before the
- * tenant lock, and the change's own gate decides whether one is needed.
+ * A factor removal's optional `{proof, totpCode, nextTotpCode}` body. No body is no proof and no
+ * code: removals sent none before the tenant lock, and the change's own gate decides what it needs.
  */
-export async function readRemovalProof(request: Request): Promise<CeremonyProof | null> {
+export async function readFactorRemoval(
+  request: Request
+): Promise<{ proof: CeremonyProof | null } & LockAppCodes> {
   const input = await readOptionalBoundedJson(request, MAX_BODY_BYTES);
-  if (input === undefined) return null;
-  const { proof } = knownKeys(input, ["proof"]);
-  return proof === undefined ? null : proofField(proof);
+  if (input === undefined) return { proof: null };
+  const body = knownKeys(input, ["proof", ...LOCK_APP_CODE_KEYS]);
+  return {
+    proof: body.proof === undefined ? null : proofField(body.proof),
+    ...lockAppCodesField(body),
+  };
 }
 
 export function stringField(body: Record<string, unknown>, key: string, options: { optional?: boolean } = {}): string | null {

@@ -6,7 +6,7 @@ import { isoCBOR } from "@simplewebauthn/server/helpers";
 import { Secret, TOTP } from "otpauth";
 import { applyMigrations } from "../../../../scripts/migrate";
 import { redeemSignInCode } from "../access";
-import { checkAppInSession, confirmAuthenticatorApp, enrolAuthenticatorApp } from "../authenticator-app";
+import { checkAppInSession, enrolAuthenticatorApp } from "../authenticator-app";
 import { NO_KEYS_SIDE_RECORDS, type CodeKeyInput, type KeysSideRecords } from "../ceremony-proof";
 import { findCloudOAuthAccessToken } from "../cloud-oauth";
 import { findCloudServiceCredential } from "../cloud-service-credentials";
@@ -255,9 +255,14 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
   /** Enrols and confirms the app; returns its secret text for later codes. */
   async function addApp(actor: FactorActor, recoveryCodeKey: CodeKeyInput | null, settings = SETTINGS_ON) {
     const enrolled = await enrolAuthenticatorApp(actor, settings, RING);
-    const confirmed = await confirmAuthenticatorApp(
+    const confirmed = await keysSide.confirmAuthenticatorApp(
       actor,
-      { code: appCode(enrolled.secretText), authenticatorId: enrolled.authenticatorId, recoveryCodeKey },
+      {
+        code: appCode(enrolled.secretText),
+        authenticatorId: enrolled.authenticatorId,
+        recoveryCodeKey,
+        proof: null,
+      },
       settings,
       RING
     );
@@ -549,7 +554,7 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
       const removed = passkey.assert(
         await passkeyAuthenticationOptions({ purpose: "second_step", pendingId: removedPendingId, tenantId: TENANT }, SETTINGS_ON)
       );
-      await keysSide.removePasskey(fresh, passkeyId, null);
+      await keysSide.removePasskey(fresh, passkeyId, { proof: null });
       const row = await pool.query("SELECT name, revoked_at IS NOT NULL AS revoked, revoked_cause FROM exomem_passkeys WHERE id = $1", [passkeyId]);
       assert.deepEqual(row.rows[0], { name: "Work laptop", revoked: true, revoked_cause: "owner" });
       await assert.rejects(completeSecondStepWithPasskey(removedPending, removed, SETTINGS_ON, async () => null), { code: "PASSKEY_UNKNOWN" });
@@ -908,8 +913,22 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
       const passkey = new SoftwarePasskey();
       const registration = passkey.register(await passkeyRegistrationOptions(passkeyActor, "passkey", SETTINGS_ON));
       const outcomes = await Promise.allSettled([
-        confirmAuthenticatorApp(appActor, { code: appCode(enrolled.secretText), authenticatorId: enrolled.authenticatorId, recoveryCodeKey: null }, SETTINGS_ON, RING),
-        registerPasskey(passkeyActor, { response: registration, name: "Laptop", kind: "passkey", recoveryCodeKey: null }, SETTINGS_ON),
+        keysSide.confirmAuthenticatorApp(
+          appActor,
+          {
+            code: appCode(enrolled.secretText),
+            authenticatorId: enrolled.authenticatorId,
+            recoveryCodeKey: null,
+            proof: null,
+          },
+          SETTINGS_ON,
+          RING
+        ),
+        registerPasskey(
+          passkeyActor,
+          { response: registration, name: "Laptop", kind: "passkey", recoveryCodeKey: null },
+          SETTINGS_ON
+        ),
       ]);
       // Each takes the tenant row first, so the second waits, then finds enrolment no longer pending
       // and refuses its recovery session; without that order the two would deadlock (40P01).
@@ -1113,7 +1132,17 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
       await passEmailCheck(owner, checkCode);
       const enrolled = await enrolAuthenticatorApp(owner, SETTINGS_ON, RING);
       const confirmCode = appCode(enrolled.secretText);
-      await confirmAuthenticatorApp(owner, { code: confirmCode, authenticatorId: enrolled.authenticatorId, recoveryCodeKey: recovery.input }, SETTINGS_ON, RING);
+      await keysSide.confirmAuthenticatorApp(
+        owner,
+        {
+          code: confirmCode,
+          authenticatorId: enrolled.authenticatorId,
+          recoveryCodeKey: recovery.input,
+          proof: null,
+        },
+        SETTINGS_ON,
+        RING
+      );
       const { code: signInCode, outcome } = await redeemEmailedCode();
       assert.ok(outcome.ok && outcome.kind === "second_step");
       const stepCode = appCode(enrolled.secretText, 1);
@@ -1122,7 +1151,17 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
       const actor: FactorActor = { kind: "recovery", recoverySessionId: recovered.recovery.recoverySessionId, tenantId: TENANT };
       const again = await enrolAuthenticatorApp(actor, SETTINGS_OFF, RING);
       const againCode = appCode(again.secretText);
-      await confirmAuthenticatorApp(actor, { code: againCode, authenticatorId: again.authenticatorId, recoveryCodeKey: null }, SETTINGS_OFF, RING);
+      await keysSide.confirmAuthenticatorApp(
+        actor,
+        {
+          code: againCode,
+          authenticatorId: again.authenticatorId,
+          recoveryCodeKey: null,
+          proof: null,
+        },
+        SETTINGS_OFF,
+        RING
+      );
 
       const plaintexts = [checkCode, confirmCode, signInCode, stepCode, againCode, enrolled.secretText, again.secretText];
       // Timestamps are left out: their microseconds could spell a six-digit code by chance.

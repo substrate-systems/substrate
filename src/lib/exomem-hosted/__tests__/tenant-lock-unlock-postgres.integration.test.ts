@@ -540,7 +540,7 @@ describe("tenant lock unlock against real PostgreSQL", { skip: !DATABASE_URL }, 
         totpCode: "000000",
       })
         .then(() => "served")
-        .catch((error: { code?: string }) => error.code);
+        .catch((error: { code?: string }) => error.code ?? "no code");
     let answers: string[];
     try {
       answers = await Promise.race([Promise.all([miss(), miss(), miss()]), hung]);

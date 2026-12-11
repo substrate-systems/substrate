@@ -116,12 +116,15 @@ export const keysSideRecords: KeysSideRecords = {
     return (await readLockedLiveCell(tx, tenantId)) !== null;
   },
   // Cell ids are globally unique; callers derive the cell through a tenant-scoped lookup first.
+  // Only a locked cell's key proves anything: any session can register a key on a cell before
+  // its first tenant-locked statement, so that key stands for no factor at all.
   ceremonyPublicKey: async (tx, cell) => {
     if (!keysSideRecords.wired) throw exomemErrors.ceremonyProofRefused();
     const { rows } = await tx`
       /* exomem:tenant-lock-ceremony-key */
       SELECT ceremony_public_key FROM exomem_tenant_lock_keys
       WHERE cell_id = ${cell} AND ceremony_public_key IS NOT NULL
+        AND first_tenant_locked_statement_at IS NOT NULL
     `;
     const key = rows[0]?.ceremony_public_key;
     if (!(key instanceof Uint8Array) || key.length !== 32) return null;

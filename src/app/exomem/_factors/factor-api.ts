@@ -21,6 +21,7 @@ import {
 import { RECOVERY_CSRF_COOKIE } from "@/lib/exomem-hosted/renamed-cookies";
 import type { SecondStepView } from "@/lib/exomem-hosted/second-step";
 import type { CeremonyProof } from "@/lib/exomem/ceremony-protocol";
+import type { LockedFactorProof } from "../_lock/locked-removal";
 import type { SecurityCard } from "@/lib/exomem-hosted/security-card";
 
 export type { SecondStepView, SecurityCard };
@@ -146,12 +147,12 @@ export async function renamePasskey(id: string, name: string): Promise<void> {
   });
 }
 
-/** Removes a passkey; `proof` is the cell's `revokePasskey` proof, needed while the lock is on. */
-export async function removePasskey(id: string, proof: CeremonyProof | null): Promise<void> {
+/** Removes a passkey; `lock` holds the cell's `revokePasskey` proof and any app codes, sent while the lock is on. */
+export async function removePasskey(id: string, lock: LockedFactorProof | null): Promise<void> {
   await factorCall(
     `/api/evermatter/access/factors/passkeys/${encodeURIComponent(id)}`,
     "DELETE",
-    proof ? { proof } : undefined
+    lock ?? undefined
   );
 }
 
@@ -175,7 +176,8 @@ export async function startApp(): Promise<AppEnrolment> {
 export async function confirmApp(
   authenticatorId: string,
   code: string,
-  recoveryCodeKey: CodeKeyInput | null
+  recoveryCodeKey: CodeKeyInput | null,
+  proof: CeremonyProof | null
 ): Promise<FactorSaved> {
   const body = await factorCall<{ status?: string }>(
     "/api/evermatter/access/factors/app/confirm",
@@ -184,14 +186,15 @@ export async function confirmApp(
       code,
       authenticatorId,
       ...(recoveryCodeKey ? { recoveryCodeKey } : {}),
+      ...(proof ? { proof } : {}),
     }
   );
   return { recovered: body.status === "recovered" };
 }
 
-/** Removes the app; `proof` is the cell's `removeApp` proof, needed while the lock is on. */
-export async function removeApp(proof: CeremonyProof | null): Promise<void> {
-  await factorCall("/api/evermatter/access/factors/app", "DELETE", proof ? { proof } : undefined);
+/** Removes the app; `lock` holds the cell's `removeApp` proof and the app's codes, sent while the lock is on. */
+export async function removeApp(lock: LockedFactorProof | null): Promise<void> {
+  await factorCall("/api/evermatter/access/factors/app", "DELETE", lock ?? undefined);
 }
 
 export async function checkOptions(): Promise<PublicKeyCredentialRequestOptionsJSON> {

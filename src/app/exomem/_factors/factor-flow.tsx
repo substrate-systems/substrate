@@ -16,7 +16,8 @@ import { Modal } from "@/components/exomem/Modal";
 import { TextField } from "@/components/exomem/TextField";
 import type { PasskeyView } from "@/lib/exomem-hosted/passkeys";
 import type { CeremonyProof } from "@/lib/exomem/ceremony-protocol";
-import type { RemovalCeremony } from "../_lock/locked-removal";
+import { useHeldRoot } from "../_lock/held-root";
+import type { FactorCeremony, LockedFactorProof } from "../_lock/locked-removal";
 import home from "../home/home.module.css";
 import {
   authenticate,
@@ -66,8 +67,8 @@ import { QrCode } from "./qr-code";
 import styles from "./factors.module.css";
 
 // Loaded on first use: the lock's unlock code stays out of Home's first load.
-const LockedRemovalGate = dynamic(() =>
-  import("../_lock/locked-removal").then((module) => module.LockedRemovalGate)
+const LockedFactorGate = dynamic(() =>
+  import("../_lock/locked-removal").then((module) => module.LockedFactorGate)
 );
 
 export type FactorTask =
@@ -92,10 +93,10 @@ type Settled = {
   needCode: boolean;
   minted: string | null;
   codeKey: CodeKeyInput | null;
-  /** The server refused a removal sent without a proof: the lock is on after all. */
+  /** The server refused a change sent without a proof: the lock is on after all. */
   needLock: boolean;
-  /** The cell's proof for the removal, signed after the unlock; used once. */
-  lockProof: CeremonyProof | null;
+  /** The tab holds the cell's root, so the app added under the lock can sign its confirm. */
+  unlocked: boolean;
 };
 
 type Step =
@@ -124,7 +125,7 @@ const NOTHING_SETTLED: Settled = {
   minted: null,
   codeKey: null,
   needLock: false,
-  lockProof: null,
+  unlocked: false,
 };
 
 function adds(task: FactorTask): boolean {
@@ -154,17 +155,26 @@ function focusStep(root: HTMLElement | null) {
  * The removal's ceremony when it needs the cell's proof: removing a passkey or a confirmed app
  * under the lock. An unconfirmed app is no factor, and the server cancels it without a proof.
  */
-function lockedRemoval(task: FactorTask, card: SecurityCard): RemovalCeremony | null {
+function lockedRemoval(task: FactorTask, card: SecurityCard): FactorCeremony | null {
   if (task.op === "remove_passkey") {
     return {
       operation: "revokePasskey",
       arguments: { credentialId: task.passkey.credentialId },
     };
   }
-  if (task.op === "remove_app" && card.authenticatorApp?.state !== "unconfirmed") {
-    return { operation: "removeApp", arguments: {} };
+  const app = card.authenticatorApp;
+  if (task.op === "remove_app" && app && app.state !== "unconfirmed") {
+    return { operation: "removeApp", arguments: { appId: app.id } };
   }
   return null;
+}
+
+/**
+ * An app an owner adds under the lock: its confirm carries the cell's proof in place of the factor
+ * check, so the owner unlocks first. A recovery session holds no unlock and keeps its own checks.
+ */
+function lockedAdd(task: FactorTask, card: SecurityCard, settled: Settled, lockOn: boolean) {
+  return task.op === "add_app" && card.session === "owner" && (lockOn || settled.needLock);
 }
 
 /** The step that comes next, from the card and what the person has done so far. */
@@ -176,12 +186,12 @@ function nextStep(task: FactorTask, card: SecurityCard, settled: Settled, lockOn
     task.op === "remove_contact";
   if (asksFirst && !settled.confirmed) return { kind: "confirm" };
   // Under the lock the cell's proof replaces the factor check: the unlock is the check.
-  if ((lockOn || settled.needLock) && lockedRemoval(task, card)) {
-    return settled.lockProof ? { kind: "working" } : { kind: "unlock" };
-  }
+  if ((lockOn || settled.needLock) && lockedRemoval(task, card)) return { kind: "unlock" };
+  const underLock = lockedAdd(task, card, settled, lockOn);
+  if (underLock && !settled.unlocked) return { kind: "unlock" };
   if (task.op === "rename_passkey") return { kind: "rename" };
   if (adds(task) && codeProofNeeded(card) && !settled.codeProved) return { kind: "code_proof" };
-  const proof = proofNeeded(card, Date.now());
+  const proof = underLock ? null : proofNeeded(card, Date.now());
   if ((proof === "factor_check" || settled.needCheck) && !settled.checked) return { kind: "check" };
   if ((proof === "mailbox" || settled.needMailbox) && !settled.mailboxed)
     return { kind: "mailbox" };
@@ -250,6 +260,7 @@ export function FactorFlow({
   onSignedOut: () => void;
 }) {
   const [step, setStep] = useState<Step>(() => nextStep(task, card, NOTHING_SETTLED, lockOn));
+  const [held] = useHeldRoot();
   const ran = useRef(false);
   // What the person settled lives in a ref: each change of it also sets the step, which renders.
   const latest = useRef({ settled: NOTHING_SETTLED, card });
@@ -263,10 +274,12 @@ export function FactorFlow({
     setStep(nextStep(task, latest.current.card, next, lockOn));
   }
 
-  function fail(error: unknown) {
+  /** `lockText` is the lock's own words for a refusal the unlock gate reports, when it has them. */
+  function fail(error: unknown, lockText: string | null = null) {
     const code = refusalCode(error);
     if (code === "EXOMEM_SESSION_INVALID" || code === "RECOVERY_SESSION_INVALID")
       return onSignedOut();
+    if (lockText) return setStep({ kind: "failed", message: lockText, retry: true });
     if (error instanceof CeremonyError) {
       if (error.failure === "aborted") return onClose();
       return setStep({
@@ -354,11 +367,33 @@ export function FactorFlow({
     await onChanged();
   }
 
+  /** Removes the task's passkey or app, with the cell's proof and app codes under the lock. */
+  async function removeWith(lock: LockedFactorProof | null) {
+    if (task.op === "remove_passkey") await removePasskey(task.passkey.id, lock);
+    else await removeApp(lock);
+    await finish(false);
+    onClose();
+  }
+
+  /**
+   * The cell's proof for confirming the app under the lock, signed with the root the unlock left
+   * in the tab; null with the lock off. A tab that no longer holds the root unlocks again, and
+   * the flow starts a new enrolment after it ("unheld").
+   */
+  async function addAppProof(authenticatorId: string): Promise<CeremonyProof | null | "unheld"> {
+    if (!lockedAdd(task, latest.current.card, latest.current.settled, lockOn)) return null;
+    const { signWithHeldRoot } = await import("../_lock/locked-removal");
+    const proof = await signWithHeldRoot(
+      { operation: "addApp", arguments: { authenticatorId } },
+      held
+    );
+    if (proof) return proof;
+    settle({ unlocked: false });
+    return "unheld";
+  }
+
   async function run() {
     const { settled: now } = latest.current;
-    // A proof is good once: a retry unlocks (or signs with the held root) again.
-    const lockProof = now.lockProof;
-    if (lockProof) latest.current.settled = { ...now, lockProof: null };
     try {
       switch (task.op) {
         case "add_passkey": {
@@ -382,13 +417,8 @@ export function FactorFlow({
           setStep({ kind: "app", enrolment: await startApp() });
           return;
         case "remove_passkey":
-          await removePasskey(task.passkey.id, lockProof);
-          await finish(false);
-          return onClose();
         case "remove_app":
-          await removeApp(lockProof);
-          await finish(false);
-          return onClose();
+          return await removeWith(null);
         case "replace_recovery":
           await withFreeVersion((key) => replaceCodeKeys([key]), now.codeKey!);
           await finish(false);
@@ -407,11 +437,7 @@ export function FactorFlow({
     } catch (error) {
       if (askForMissingProof(error)) return;
       // Sent without a proof and refused for one: the lock came on since the card was read.
-      if (
-        refusalCode(error) === "CEREMONY_PROOF_REFUSED" &&
-        !lockProof &&
-        lockedRemoval(task, card)
-      ) {
+      if (refusalCode(error) === "CEREMONY_PROOF_REFUSED" && lockedRemoval(task, card)) {
         settle({ needLock: true });
         return;
       }
@@ -468,22 +494,24 @@ export function FactorFlow({
                   ? flowCopy.appAddedTitle
                   : taskTitle(task);
 
-  const removal = step.kind === "unlock" ? lockedRemoval(task, card) : null;
-  if (removal) {
+  if (step.kind === "unlock") {
+    // A removal sends from inside the gate, which asks for an enrolled app's code; an app added
+    // under the lock only unlocks here, and signs its confirm once the enrolment exists.
+    const removal = lockedRemoval(task, card);
     return (
-      <LockedRemovalGate
+      <LockedFactorGate
         ceremony={removal}
         title={taskTitle(task)}
-        onSigned={(proof) => settle({ lockProof: proof })}
-        onStopped={(cause, error) => {
-          if (cause === "failed" && refusalCode(error) === "EXOMEM_SESSION_INVALID") {
-            return onSignedOut();
+        action={flowCopy.removePrimary}
+        run={removeWith}
+        onHeld={() => settle({ unlocked: true })}
+        onStopped={(cause, error, text) => {
+          if (cause === "cancelled") {
+            if (!removal) return onClose();
+            return setStep({ kind: "failed", message: flowCopy.notRemoved, retry: true });
           }
-          setStep({
-            kind: "failed",
-            message: cause === "cancelled" ? flowCopy.notRemoved : flowCopy.failed,
-            retry: true,
-          });
+          if (askForMissingProof(error)) return;
+          fail(error, text);
         }}
       />
     );
@@ -558,7 +586,6 @@ export function FactorFlow({
         />
       );
       break;
-    case "unlock":
     case "working":
       content = (
         <p className={styles.status} role="status">
@@ -578,10 +605,16 @@ export function FactorFlow({
           enrolment={step.enrolment}
           onConfirm={async (code) => {
             try {
+              const authenticatorId = step.enrolment.authenticatorId;
+              const proof = await addAppProof(authenticatorId);
+              if (proof === "unheld") return "done";
               const codeKey = latest.current.settled.codeKey;
               const done = codeKey
-                ? await withFreeVersion((key) => confirmApp(step.enrolment.authenticatorId, code, key), codeKey)
-                : await confirmApp(step.enrolment.authenticatorId, code, null);
+                ? await withFreeVersion(
+                    (key) => confirmApp(authenticatorId, code, key, proof),
+                    codeKey
+                  )
+                : await confirmApp(authenticatorId, code, null, proof);
               if (done.recovered) {
                 onRecovered();
                 return "done";
@@ -594,6 +627,15 @@ export function FactorFlow({
               if (refused === "FACTOR_REFUSED") return "wrong";
               if (refused === "CEREMONY_EXPIRED") return "expired";
               if (askForMissingProof(error)) return "done";
+              // Confirmed without a proof and refused for one: the lock came on since the card was
+              // read. The unlock comes first, then a new enrolment.
+              if (
+                refused === "CEREMONY_PROOF_REFUSED" &&
+                !lockedAdd(task, card, latest.current.settled, lockOn)
+              ) {
+                settle({ needLock: true });
+                return "done";
+              }
               fail(error);
               return "done";
             }

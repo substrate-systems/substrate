@@ -5,7 +5,7 @@ import {
   factorRoute,
   json,
   readFactorBody,
-  readRemovalProof,
+  readFactorRemoval,
   stringField,
   uuidValue,
 } from "@/lib/exomem-hosted/sign-in-factor-routes";
@@ -27,15 +27,17 @@ export async function PATCH(request: Request, { params }: Context): Promise<Next
 }
 
 /**
- * DELETE /api/exomem/access/factors/passkeys/{id}: revokes a passkey. Optional body `{proof}`.
- * Under the tenant lock it needs the cell's `revokePasskey` ceremony proof (403
- * CEREMONY_PROOF_REFUSED); otherwise a factor check within 15 minutes (403 FACTOR_CHECK_REQUIRED).
+ * DELETE /api/exomem/access/factors/passkeys/{id}: revokes a passkey. Optional body `{proof,
+ * totpCode, nextTotpCode}`. Under the tenant lock it needs the cell's `revokePasskey` ceremony
+ * proof (403 CEREMONY_PROOF_REFUSED) and an enrolled app's code, and must leave the cell a working
+ * unlock method (409 TENANT_LOCK_LAST_UNLOCK_METHOD); otherwise a factor check within 15 minutes
+ * (403 FACTOR_CHECK_REQUIRED).
  */
 export async function DELETE(request: Request, { params }: Context): Promise<NextResponse> {
   return factorRoute(request, "factors.passkey_remove", { sameOrigin: true }, async (requestId) => {
     const actor = await resolveFactorActor(request, { mutation: true, ownerOnly: true });
     const id = uuidValue((await params).id);
-    await removePasskey(actor, id, await readRemovalProof(request));
+    await removePasskey(actor, id, await readFactorRemoval(request));
     return json({}, requestId);
   });
 }

@@ -10,18 +10,18 @@ import { insertCodeKey } from "./code-keys";
 import { executeExomemSql, withExomemTransaction, type ExomemSql } from "./db";
 import { exomemErrors } from "./errors";
 import { emitAccessEvent } from "./http";
-import { mintSessionMaterial, type SessionMaterial } from "./sessions";
+import type { SessionMaterial } from "./sessions";
 import type { ExomemThemeChoice } from "@/lib/exomem/theme";
 import type { ExomemEmailScheme } from "@/lib/email-templates/exomem-email";
 import {
   afterFactorAdded,
-  authorizeFactorChange,
   AUTHENTICATOR_LOCK_AFTER_MISSES,
   giveBackSessionCheckUnit,
   lockFactorAccount,
   queueFactorNotice,
   recordFactorCheck,
   takeSessionCheckUnit,
+  type ActorSession,
   type FactorAccount,
   type FactorActor,
 } from "./sign-in-factor-state";
@@ -101,56 +101,81 @@ export async function enrolAuthenticatorApp(
   });
 }
 
+type PendingApp = { id: string; secret_envelope: TotpEnvelope };
+
 /**
- * Confirms the enrolment with a code from the app, which makes the app a factor. A wrong code
- * spends no budget: whoever can confirm already holds the secret the code comes from.
+ * The unexpired enrolment a confirm names, read in the confirm's transaction after
+ * `lockFactorAccount`. The confirm is bound to it: a code against a newer enrolment's secret must
+ * not confirm the app another enrolment left open.
  */
-export async function confirmAuthenticatorApp(
-  actor: FactorActor,
-  input: { code: string; authenticatorId: string; recoveryCodeKey: CodeKeyInput | null },
-  settings: SignInFactorSettings,
-  ring: TotpSeedKeyRing
-): Promise<{ ownerSession: (SessionMaterial & { sessionId: string }) | null }> {
-  const material = actor.kind === "recovery" ? mintSessionMaterial() : undefined;
-  const outcome = await withExomemTransaction(async (tx) => {
-    // The tenant row FOR UPDATE first (decision 13): the confirm's trigger and a recovery's session
-    // insert both need it, so taking it here keeps every such transaction in one order.
-    const { account, session } = await lockFactorAccount(tx, actor);
-    const { rows } = await tx`
-      /* exomem:read-unconfirmed-authenticator-app */
-      SELECT id, secret_envelope FROM exomem_totp_authenticators
-      WHERE tenant_id = ${account.tenantId}::uuid AND removed_at IS NULL
-        AND confirmed_at IS NULL AND expires_at > now()
-    `;
-    const app = rows[0] as { id: string; secret_envelope: TotpEnvelope } | undefined;
-    // The confirm is bound to the enrolment it names: a code against a newer enrolment's secret
-    // must not confirm the app another enrolment left open.
-    if (!app || app.id !== input.authenticatorId) throw exomemErrors.ceremonyExpired();
-    await authorizeFactorChange(tx, { actor, account, session, change: "add_factor", factorsOn: settings.factorsOn });
-    const secret = openTotpSecret(app.secret_envelope, { tenantId: account.tenantId, authenticatorId: app.id }, ring);
-    const step = matchingTotpStep({ secret, code: input.code, afterStep: null });
-    if (step === null) throw exomemErrors.factorRefused();
-    if (!account.hasFactor && !account.activeCodeKeys.some((key) => key.kind === "recovery")) {
-      if (!input.recoveryCodeKey || input.recoveryCodeKey.kind !== "recovery") throw exomemErrors.recoveryCodeRequired();
-      await insertCodeKey(tx, account.tenantId, input.recoveryCodeKey);
-    }
-    await tx`
-      /* exomem:confirm-authenticator-app */
-      UPDATE exomem_totp_authenticators
-      SET confirmed_at = now(), expires_at = NULL, last_accepted_step = ${step}
-      WHERE id = ${app.id}::uuid
-    `;
-    const finished = await afterFactorAdded(tx, { actor, account, session, method: "totp", ownerSession: material });
-    await queueFactorNotice(tx, account, {
-      change: "app_added",
-      factorName: APP_NAME,
-      firstFactor: !account.hasFactor && !account.pendingEnrolment,
-      dedupeKey: `app_added:${app.id}`,
-    });
-    return { ownerSessionId: finished?.ownerSessionId ?? null, tenantId: account.tenantId };
+export async function readPendingApp(
+  tx: ExomemSql,
+  tenantId: string,
+  authenticatorId: string
+): Promise<PendingApp> {
+  const { rows } = await tx`
+    /* exomem:read-unconfirmed-authenticator-app */
+    SELECT id, secret_envelope FROM exomem_totp_authenticators
+    WHERE tenant_id = ${tenantId}::uuid AND removed_at IS NULL
+      AND confirmed_at IS NULL AND expires_at > now()
+  `;
+  const app = rows[0] as PendingApp | undefined;
+  if (!app || app.id !== authenticatorId) throw exomemErrors.ceremonyExpired();
+  return app;
+}
+
+/**
+ * Confirms a pending enrolment with a code from the app, which makes the app a factor, once the
+ * caller has authorized the change. A wrong code spends no budget: whoever can confirm already
+ * holds the secret the code comes from. Answers the owner session a recovery session's confirm
+ * finished with, or null.
+ */
+export async function confirmPendingApp(
+  tx: ExomemSql,
+  input: {
+    actor: FactorActor;
+    locked: { account: FactorAccount; session: ActorSession };
+    app: PendingApp;
+    code: string;
+    recoveryCodeKey: CodeKeyInput | null;
+    ring: TotpSeedKeyRing;
+    ownerSession: SessionMaterial | undefined;
+  }
+): Promise<string | null> {
+  const { actor, app } = input;
+  const { account, session } = input.locked;
+  const secret = openTotpSecret(
+    app.secret_envelope,
+    { tenantId: account.tenantId, authenticatorId: app.id },
+    input.ring
+  );
+  const step = matchingTotpStep({ secret, code: input.code, afterStep: null });
+  if (step === null) throw exomemErrors.factorRefused();
+  if (!account.hasFactor && !account.activeCodeKeys.some((key) => key.kind === "recovery")) {
+    if (!input.recoveryCodeKey || input.recoveryCodeKey.kind !== "recovery")
+      throw exomemErrors.recoveryCodeRequired();
+    await insertCodeKey(tx, account.tenantId, input.recoveryCodeKey);
+  }
+  await tx`
+    /* exomem:confirm-authenticator-app */
+    UPDATE exomem_totp_authenticators
+    SET confirmed_at = now(), expires_at = NULL, last_accepted_step = ${step}
+    WHERE id = ${app.id}::uuid
+  `;
+  const finished = await afterFactorAdded(tx, {
+    actor,
+    account,
+    session,
+    method: "totp",
+    ownerSession: input.ownerSession,
   });
-  emitAccessEvent({ event: "access.factor.added", outcome: "succeeded", tenantId: outcome.tenantId, reason: "totp" });
-  return { ownerSession: material && outcome.ownerSessionId ? { ...material, sessionId: outcome.ownerSessionId } : null };
+  await queueFactorNotice(tx, account, {
+    change: "app_added",
+    factorName: APP_NAME,
+    firstFactor: !account.hasFactor && !account.pendingEnrolment,
+    dedupeKey: `app_added:${app.id}`,
+  });
+  return finished?.ownerSessionId ?? null;
 }
 
 /**
@@ -203,13 +228,29 @@ async function lockAppAtLimit(tx: ExomemSql, tenantId: string): Promise<void> {
     RETURNING app.id, owner.email::text AS email, tenant.time_zone, tenant.email_scheme, tenant.theme_choice
   `;
   const locked = rows[0] as
-    | { id: string; email: string; time_zone: string | null; email_scheme: ExomemEmailScheme | null; theme_choice: ExomemThemeChoice | null }
+    | {
+        id: string;
+        email: string;
+        time_zone: string | null;
+        email_scheme: ExomemEmailScheme | null;
+        theme_choice: ExomemThemeChoice | null;
+      }
     | undefined;
   if (!locked) return;
   await queueFactorNotice(
     tx,
-    { tenantId, email: locked.email, timeZone: locked.time_zone, emailScheme: locked.email_scheme, themeChoice: locked.theme_choice },
-    { change: "app_locked", factorName: APP_NAME, dedupeKey: `app_locked:${locked.id}:${Date.now()}` }
+    {
+      tenantId,
+      email: locked.email,
+      timeZone: locked.time_zone,
+      emailScheme: locked.email_scheme,
+      themeChoice: locked.theme_choice,
+    },
+    {
+      change: "app_locked",
+      factorName: APP_NAME,
+      dedupeKey: `app_locked:${locked.id}:${Date.now()}`,
+    }
   );
   emitAccessEvent({ event: "access.factor.locked", outcome: "denied", tenantId });
 }
