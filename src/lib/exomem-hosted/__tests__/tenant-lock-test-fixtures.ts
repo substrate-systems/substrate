@@ -151,6 +151,8 @@ export async function createLockTestContext(
 
   async function reset() {
     await pool.query("TRUNCATE TABLE exomem_users, users CASCADE");
+    // Rate-limit buckets hang off no user: a budget one case spends would refuse the next.
+    await pool.query("TRUNCATE TABLE exomem_rate_limit_buckets");
     await pool.query("INSERT INTO exomem_users (id, email) VALUES ($1, 'lock-tests@example.com')", [
       LOCK_TEST_IDS.user,
     ]);

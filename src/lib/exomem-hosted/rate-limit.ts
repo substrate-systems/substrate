@@ -14,6 +14,10 @@ export type ExomemRateLimitRule = {
   windowSeconds: number;
 };
 
+// A locked authenticator app's code pair counts no app miss, so this budget is what bounds guessing
+// it, wherever a pair is the proof.
+const APP_PAIR_TRIES = { limit: 30, windowSeconds: 60 * 60 };
+
 export const EXOMEM_RATE_LIMITS = {
   adminPreAuthReadIp: {
     scope: "exomem:admin-pre-auth-read-ip",
@@ -287,8 +291,13 @@ export const EXOMEM_RATE_LIMITS = {
   // signature proof draws no lane at all.
   signInResetAppNetwork: {
     scope: "exomem:sign-in-reset-app:network",
-    limit: 30,
-    windowSeconds: 60 * 60,
+    ...APP_PAIR_TRIES,
+  },
+  // A lock ceremony's pairs for a locked app, per tenant: its owner unlocks from any network, so
+  // the tenant is the one key a guesser cannot rotate. A right pair gives its unit back.
+  tenantLockAppPair: {
+    scope: "exomem:tenant-lock-app-pair:tenant",
+    ...APP_PAIR_TRIES,
   },
   // The code-key challenge's own bound, per network plus the typed address (decision 4):
   // asking for a challenge spends nothing of the cancel's tries.

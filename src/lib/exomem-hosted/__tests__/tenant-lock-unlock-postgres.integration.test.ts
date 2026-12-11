@@ -14,6 +14,7 @@ import { POST as passwordChallengePost } from "../../../app/api/exomem/cloud/loc
 import { POST as passwordPost } from "../../../app/api/exomem/cloud/lock/unlock/password/route";
 import { POST as codePost } from "../../../app/api/exomem/cloud/lock/unlock/code/route";
 import { passwordCheckMessage, prfEvalInput } from "../lock-formats";
+import { EXOMEM_RATE_LIMITS } from "../rate-limit";
 import { digestSecret } from "../security";
 import {
   issuePasswordChallenge,
@@ -421,6 +422,58 @@ describe("tenant lock unlock against real PostgreSQL", { skip: !DATABASE_URL }, 
       unlockCodeWrap(ctx.actor, { cellId: LOCK_TEST_IDS.cell, kind: "recovery", totpCode: next }),
       { code: "FACTOR_REFUSED" }
     );
+  });
+
+  it("bounds a locked app's pair tries per tenant, compares nothing past the budget and gives a right pair's unit back", async () => {
+    await ctx.insertCeremonyKey();
+    const secret = await ctx.insertTotp(true);
+    const recovery = await ctx.addCodeKey("recovery", 1);
+    await ctx.pool.query(
+      `INSERT INTO exomem_tenant_lock_wraps (cell_id, tenant_id, method, code_key_id, wrap_format_version, root_key_version, ciphertext)
+       VALUES ($1, $2, 'recovery_code', $3, 1, 1, $4)`,
+      [LOCK_TEST_IDS.cell, LOCK_TEST_IDS.tenant, recovery.id, lockCiphertext()]
+    );
+    const now = totpTestCode(secret);
+    const pair = {
+      totpCode: now,
+      nextTotpCode: totpTestCode(secret, new Date(Date.now() + 30_000)),
+    };
+    const unlock = (codes: { totpCode: string; nextTotpCode: string }) =>
+      unlockCodeWrap(ctx.actor, { cellId: LOCK_TEST_IDS.cell, kind: "recovery", ...codes });
+    const rule = EXOMEM_RATE_LIMITS.tenantLockAppPair;
+    const spent = async () => {
+      const { rows } = await ctx.pool.query(
+        "SELECT admitted_count FROM exomem_rate_limit_buckets WHERE scope = $1",
+        [rule.scope]
+      );
+      return (rows[0]?.admitted_count as number | undefined) ?? 0;
+    };
+
+    // A wrong pair draws a unit; the right pair after it passes and draws none.
+    await assert.rejects(unlock({ totpCode: now, nextTotpCode: now }), {
+      code: "AUTHENTICATOR_PAIR_REQUIRED",
+    });
+    assert.equal(await spent(), 1);
+    assert.equal(typeof (await unlock(pair)).wrap, "string");
+    assert.equal(await spent(), 1);
+
+    // Past the budget even the right pair is refused before any compare: the app stays locked
+    // and no time step is spent.
+    await ctx.pool.query(
+      "UPDATE exomem_totp_authenticators SET locked_at = now(), last_accepted_step = NULL"
+    );
+    for (let tried = 1; tried < rule.limit; tried += 1) {
+      await assert.rejects(unlock({ totpCode: now, nextTotpCode: now }), {
+        code: "AUTHENTICATOR_PAIR_REQUIRED",
+      });
+    }
+    assert.equal(await spent(), rule.limit);
+    await assert.rejects(unlock(pair), { code: "RATE_LIMITED" });
+    const app = await ctx.pool.query(
+      "SELECT locked_at, last_accepted_step FROM exomem_totp_authenticators"
+    );
+    assert.notEqual(app.rows[0].locked_at, null);
+    assert.equal(app.rows[0].last_accepted_step, null);
   });
 
   it("answers the miss that reaches the app's limit inside an unlock instead of waiting on its own row lock", async () => {
