@@ -1,8 +1,9 @@
 import { NextResponse } from "next/server";
-import { enrolAuthenticatorApp, removeAuthenticatorApp } from "@/lib/exomem-hosted/authenticator-app";
+import { enrolAuthenticatorApp } from "@/lib/exomem-hosted/authenticator-app";
 import { signInFactorSettings, totpSeedKeyRing } from "@/lib/exomem-hosted/sign-in-factor-settings";
 import { resolveFactorActor } from "@/lib/exomem-hosted/sign-in-factor-cookies";
-import { factorRoute, json } from "@/lib/exomem-hosted/sign-in-factor-routes";
+import { factorRoute, json, readFactorRemoval } from "@/lib/exomem-hosted/sign-in-factor-routes";
+import { removeAuthenticatorApp } from "@/lib/exomem-hosted/sign-in-factors";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -20,13 +21,15 @@ export async function POST(request: Request): Promise<NextResponse> {
 }
 
 /**
- * DELETE /api/exomem/access/factors/app: removes the authenticator app; a confirmed one needs a
- * factor check within 15 minutes, an unconfirmed one is cancelled without it.
+ * DELETE /api/exomem/access/factors/app: removes the authenticator app. Optional body `{proof,
+ * totpCode, nextTotpCode}`. A confirmed one needs, under the tenant lock, the cell's `removeApp`
+ * ceremony proof and the app's code, otherwise a factor check within 15 minutes; an unconfirmed
+ * one is cancelled without either.
  */
 export async function DELETE(request: Request): Promise<NextResponse> {
   return factorRoute(request, "factors.app_remove", { sameOrigin: true }, async (requestId) => {
     const actor = await resolveFactorActor(request, { mutation: true });
-    await removeAuthenticatorApp(actor, signInFactorSettings());
+    await removeAuthenticatorApp(actor, await readFactorRemoval(request));
     return json({}, requestId);
   });
 }

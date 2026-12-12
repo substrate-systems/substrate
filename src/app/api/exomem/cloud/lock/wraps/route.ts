@@ -9,7 +9,12 @@ import {
   readFactorBody,
 } from "@/lib/exomem-hosted/sign-in-factor-routes";
 import { tenantLockEnabled } from "@/lib/exomem-hosted/tenant-lock";
-import { cellIdField, proofField } from "@/lib/exomem-hosted/tenant-lock-route-input";
+import {
+  cellIdField,
+  LOCK_APP_CODE_KEYS,
+  lockAppCodesField,
+  proofField,
+} from "@/lib/exomem-hosted/tenant-lock-route-input";
 import { browserFamily } from "@/lib/exomem-hosted/tenant-lock-passkey-policy";
 import { enrolLockWrap } from "@/lib/exomem-hosted/tenant-lock-wraps";
 
@@ -37,14 +42,8 @@ export async function POST(request: Request): Promise<NextResponse> {
         "savedCodeConfirmed",
         "response",
         "proof",
-        "totpCode",
+        ...LOCK_APP_CODE_KEYS,
       ]);
-      if (
-        body.totpCode !== undefined &&
-        body.totpCode !== null &&
-        typeof body.totpCode !== "string"
-      )
-        throw exomemErrors.invalidRequest();
       const result = await enrolLockWrap(actor, {
         cellId: cellIdField(body.cellId),
         arguments: {
@@ -61,7 +60,7 @@ export async function POST(request: Request): Promise<NextResponse> {
             ? null
             : credentialField<AuthenticationResponseJSON>(body),
         proof: proofField(body.proof),
-        totpCode: body.totpCode as string | null | undefined,
+        ...lockAppCodesField(body),
         browser: browserFamily(request.headers.get("user-agent")),
       });
       return json(result, requestId);

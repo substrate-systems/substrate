@@ -29,7 +29,7 @@ import { takeFreshEmailCheck } from "./email-check";
 import { exomemErrors } from "./errors";
 import { lockFactorAccount, type FactorActor, type FactorAccount } from "./sign-in-factor-state";
 import { queueTenantLockNotice, type TenantLockNoticeAccount } from "./tenant-lock-notices";
-import { lockTotpPasses } from "./tenant-lock-totp";
+import { lockAppRefusal, type LockAppCodes } from "./tenant-lock-totp";
 import { tenantLockEnabled } from "./tenant-lock-switch";
 
 export { tenantLockEnabled } from "./tenant-lock-switch";
@@ -437,7 +437,7 @@ function lockReady(rows: WrapReadinessRow[], activeKeys: ActiveCodeKeyRow[]): bo
 
 /**
  * Signs the cell's first tenant-locked mode statement after the ceremony proof, the exact active
- * code keys, the lock-readiness gates, the fresh mailbox check and, last, the app code. Generation 1 and the enabled
+ * code keys, the lock-readiness gates, the app code and, last, the fresh mailbox check. Generation 1 and the enabled
  * notice commit before the signed JWT leaves the server.
  */
 export async function signFirstTenantLockedStatement(
@@ -447,8 +447,7 @@ export async function signFirstTenantLockedStatement(
     recipient: string;
     codeKeys: unknown[];
     proof: CeremonyProof;
-    totpCode?: string | null;
-  }
+  } & LockAppCodes
 ): Promise<{ statement: string; generation: number; expiresAt: string }> {
   requireLockActor(actor);
   await ownedCell(actor.tenantId, input.cellId);
@@ -542,12 +541,13 @@ export async function signFirstTenantLockedStatement(
     ) {
       return { refused: "not_ready" as const };
     }
-    if (!(await takeFreshEmailCheck(tx, actor))) throw exomemErrors.emailCheckRequired();
-    // The app code comes last, after the proof and every structural check: a caller without the
+    // The app code comes after the proof and every structural check: a caller without the
     // unwrapped key, or one asking for a lock that is already on, never spends the owner's misses.
-    if (!(await lockTotpPasses(tx, account, input.totpCode ?? null))) {
-      throw exomemErrors.factorRefused();
-    }
+    // Returned, not thrown: the app's counted try commits with the transaction, and the mailbox
+    // check, used after it, stays unused for the owner's next try.
+    const appRefusal = await lockAppRefusal(tx, account, input, actor);
+    if (appRefusal) return { refused: "app" as const, appRefusal };
+    if (!(await takeFreshEmailCheck(tx, actor))) throw exomemErrors.emailCheckRequired();
     for (const row of pendingRows) {
       const key = readCodeKeyInput(row);
       const [codeKeyId] = await applyReplaceCodeKeys(tx, account, [key]);
@@ -599,6 +599,7 @@ export async function signFirstTenantLockedStatement(
     };
   });
   if (outcome.refused === "not_ready") throw exomemErrors.tenantLockNotReady();
+  if (outcome.refused === "app") throw outcome.appRefusal;
   if (outcome.refused) throw exomemErrors.ceremonyProofRefused();
   return {
     statement: outcome.statement,

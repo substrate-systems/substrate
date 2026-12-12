@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomBytes, randomUUID, sign } from "node:crypto";
 import { after, before, beforeEach, describe, it } from "node:test";
 import { generateIdentity, identityToRecipient } from "age-encryption";
+import { Secret, TOTP } from "otpauth";
 import { NextRequest } from "next/server";
 import { POST as exomemExportsPost } from "../../../app/api/exomem/cloud/exports/route";
 import { POST as evermatterExportsPost } from "../../../app/api/evermatter/cloud/exports/route";
@@ -9,6 +10,12 @@ import { POST as deletionConfirmPost } from "../../../app/api/exomem/deletion/co
 import { POST as waitPost } from "../../../app/api/exomem/cloud/lock/wait/route";
 import { POST as waitCancelPost } from "../../../app/api/exomem/cloud/lock/wait/cancel/route";
 import { GET as factorsGet } from "../../../app/api/exomem/access/factors/route";
+import {
+  DELETE as appDelete,
+  POST as appEnrolPost,
+} from "../../../app/api/exomem/access/factors/app/route";
+import { POST as appConfirmPost } from "../../../app/api/exomem/access/factors/app/confirm/route";
+import { DELETE as passkeyDelete } from "../../../app/api/exomem/access/factors/passkeys/[id]/route";
 import {
   ceremonyArgumentHash,
   ceremonyProofMessage,
@@ -24,8 +31,9 @@ import { confirmDeletion } from "../deletion";
 import { drainExomemEmailOutbox } from "../email-outbox";
 import { digestSecret, generateExternalToken } from "../security";
 import { revokePasskey } from "../sign-in-factors";
+import { registerTenantLockCeremonyKey } from "../tenant-lock";
 import { listTenantLockHomeNotices } from "../tenant-lock-notices";
-import { lockStatus } from "../tenant-lock-unlock";
+import { lockStatus, unlockCodeWrap } from "../tenant-lock-unlock";
 import {
   authorizeLockedCellOperation,
   cancelTenantLockWait,
@@ -36,6 +44,8 @@ import {
 import {
   createLockTestContext,
   LOCK_TEST_IDS,
+  lockCiphertext,
+  totpTestCode,
   type LockTestContext,
 } from "./tenant-lock-test-fixtures";
 import { SoftwarePasskey } from "./software-passkey";
@@ -83,6 +93,22 @@ describe(
     async function lockTheCell() {
       await ctx.insertCeremonyKey();
       await ctx.enableDirectly();
+    }
+
+    /** What any owner session may do before the lock is on: register a ceremony key, unchecked. */
+    async function registerCeremonyKeyUnlocked() {
+      const args = {
+        publicKey: ctx.ceremonyPublicKey,
+        keyCheckValue: randomBytes(16).toString("hex"),
+        rootKeyVersion: 1,
+      };
+      const issued = await ctx.issue("registerCeremonyKey", args);
+      await registerTenantLockCeremonyKey(ctx.actor, {
+        cellId: CELL,
+        ...args,
+        warningAcknowledged: true,
+        proof: ctx.proofFor({ op: "registerCeremonyKey", args, challenge: issued.challenge }),
+      });
     }
 
     async function holdPasskey() {
@@ -525,6 +551,403 @@ describe(
       });
     });
 
+    // Home's removal of a passkey and of the app (design D3's former "Known gap"): under the lock
+    // the route needs the cell's proof, even with a fresh factor check on the session.
+    describe("Home's removal of a passkey", () => {
+      async function passkeyRow(passkey: SoftwarePasskey) {
+        const { rows } = await ctx.pool.query(
+          "SELECT id, revoked_at FROM exomem_passkeys WHERE credential_id = $1",
+          [passkey.credentialId]
+        );
+        return rows[0] as { id: string; revoked_at: Date | null };
+      }
+
+      async function removeFromHome(passkey: SoftwarePasskey, body?: unknown) {
+        const { id } = await passkeyRow(passkey);
+        const path = `/api/exomem/access/factors/passkeys/${id}`;
+        return passkeyDelete(ctx.browserRequest("DELETE", path, body), {
+          params: Promise.resolve({ id }),
+        });
+      }
+
+      function revokeProof(passkey: SoftwarePasskey) {
+        return ctx.proofFor({
+          op: "revokePasskey",
+          args: { credentialId: passkey.credentialId.toString("base64url") },
+          challenge: randomBytes(32).toString("base64url"),
+        });
+      }
+
+      it("refuses a removal without a proof under the lock and removes nothing", async () => {
+        await lockTheCell();
+        const passkey = await holdPasskey();
+        await holdPasskey();
+        await passFactorCheck();
+        const response = await removeFromHome(passkey);
+        assert.equal(response.status, 403);
+        assert.equal(await errorCode(response), "CEREMONY_PROOF_REFUSED");
+        assert.equal((await passkeyRow(passkey)).revoked_at, null);
+      });
+
+      it("removes it under its ceremony and keeps the removal notice", async () => {
+        await lockTheCell();
+        const passkey = await holdPasskey();
+        await holdPasskey();
+        const response = await removeFromHome(passkey, { proof: revokeProof(passkey) });
+        assert.equal(response.status, 200);
+        assert.notEqual((await passkeyRow(passkey)).revoked_at, null);
+        const { rows } = await ctx.pool.query(
+          "SELECT count(*)::int AS n FROM exomem_email_outbox WHERE tenant_id = $1 AND dedupe_key LIKE 'sign_in_factor_notice:passkey_removed:%'",
+          [TENANT]
+        );
+        assert.equal(rows[0]!.n, 1);
+      });
+
+      it("refuses a proof for another operation or another credential", async () => {
+        await lockTheCell();
+        const passkey = await holdPasskey();
+        const other = await holdPasskey();
+        await passFactorCheck();
+        const appProof = ctx.proofFor({
+          op: "removeApp",
+          args: { appId: randomUUID() },
+          challenge: randomBytes(32).toString("base64url"),
+        });
+        for (const proof of [appProof, revokeProof(other)]) {
+          const response = await removeFromHome(passkey, { proof });
+          assert.equal(await errorCode(response), "CEREMONY_PROOF_REFUSED");
+        }
+        assert.equal((await passkeyRow(passkey)).revoked_at, null);
+        assert.equal((await passkeyRow(other)).revoked_at, null);
+      });
+
+      it("asks an enrolled app's code after the proof, and removes nothing without it", async () => {
+        await lockTheCell();
+        const secret = await ctx.insertTotp();
+        const passkey = await holdPasskey();
+        const refused = await removeFromHome(passkey, { proof: revokeProof(passkey) });
+        assert.equal(await errorCode(refused), "FACTOR_REFUSED");
+        assert.equal((await passkeyRow(passkey)).revoked_at, null);
+        const removed = await removeFromHome(passkey, {
+          proof: revokeProof(passkey),
+          totpCode: totpTestCode(secret),
+        });
+        assert.equal(removed.status, 200);
+        assert.notEqual((await passkeyRow(passkey)).revoked_at, null);
+      });
+
+      it("keeps the passkey whose wrap is the cell's last working unlock method", async () => {
+        await lockTheCell();
+        const passkey = await holdPasskey();
+        await ctx.pool.query(
+          `INSERT INTO exomem_tenant_lock_wraps (cell_id, tenant_id, method, credential_id, wrap_format_version, root_key_version, ciphertext, prf_salt)
+           VALUES ($1, $2, 'prf_passkey', $3, 1, 1, $4, $5)`,
+          [CELL, TENANT, passkey.credentialId, lockCiphertext(), randomBytes(32)]
+        );
+        const refused = await removeFromHome(passkey, { proof: revokeProof(passkey) });
+        assert.equal(refused.status, 409);
+        assert.equal(await errorCode(refused), "TENANT_LOCK_LAST_UNLOCK_METHOD");
+        assert.equal((await passkeyRow(passkey)).revoked_at, null);
+        // A password wrap is another working method, so the passkey may go.
+        await ctx.pool.query(
+          `INSERT INTO exomem_tenant_lock_wraps (cell_id, tenant_id, method, wrap_format_version, root_key_version, ciphertext, password_salt, argon2_memory_kib, argon2_iterations, argon2_parallelism, check_public_key)
+           VALUES ($1, $2, 'password', 1, 1, $3, $4, 65536, 3, 4, $5)`,
+          [CELL, TENANT, lockCiphertext(), randomBytes(16), randomBytes(32)]
+        );
+        const removed = await removeFromHome(passkey, { proof: revokeProof(passkey) });
+        assert.equal(removed.status, 200);
+      });
+
+      it("on an unlocked cell, needs the factor check whatever proof a registered ceremony key signs", async () => {
+        await registerCeremonyKeyUnlocked();
+        const passkey = await holdPasskey();
+        await holdPasskey();
+        const response = await removeFromHome(passkey, { proof: revokeProof(passkey) });
+        assert.equal(await errorCode(response), "FACTOR_CHECK_REQUIRED");
+        assert.equal((await passkeyRow(passkey)).revoked_at, null);
+        // The keys side takes a proof on an unlocked cell, so that key must prove nothing there.
+        await passFactorCheck();
+        await assert.rejects(
+          revokePasskey(
+            ownerSession,
+            passkey.credentialId.toString("base64url"),
+            revokeProof(passkey)
+          ),
+          { code: "CEREMONY_PROOF_REFUSED" }
+        );
+        assert.equal((await passkeyRow(passkey)).revoked_at, null);
+      });
+
+      for (const lockOff of ["an unlocked cell", "the switch off"] as const) {
+        it(`with ${lockOff}, needs the factor check as before and no proof`, async () => {
+          if (lockOff === "the switch off") {
+            await lockTheCell();
+            process.env.EXOMEM_TENANT_LOCK = "false";
+          }
+          const passkey = await holdPasskey();
+          await holdPasskey();
+          const unchecked = await removeFromHome(passkey);
+          assert.equal(await errorCode(unchecked), "FACTOR_CHECK_REQUIRED");
+          await passFactorCheck();
+          const removed = await removeFromHome(passkey);
+          assert.equal(removed.status, 200);
+          assert.notEqual((await passkeyRow(passkey)).revoked_at, null);
+        });
+      }
+    });
+
+    describe("Home's removal of the authenticator app", () => {
+      async function appRow() {
+        const { rows } = await ctx.pool.query(
+          "SELECT removed_at, consecutive_misses FROM exomem_totp_authenticators WHERE tenant_id = $1",
+          [TENANT]
+        );
+        return rows[0] as { removed_at: Date | null; consecutive_misses: number };
+      }
+
+      function removeApp(body?: unknown) {
+        return appDelete(ctx.browserRequest("DELETE", "/api/exomem/access/factors/app", body));
+      }
+
+      async function removeAppProof() {
+        const { rows } = await ctx.pool.query(
+          "SELECT id FROM exomem_totp_authenticators WHERE tenant_id = $1 AND removed_at IS NULL",
+          [TENANT]
+        );
+        return ctx.proofFor({
+          op: "removeApp",
+          args: { appId: rows[0]!.id as string },
+          challenge: randomBytes(32).toString("base64url"),
+        });
+      }
+
+      it("refuses a removal without a proof under the lock and keeps the app", async () => {
+        await lockTheCell();
+        await ctx.insertTotp();
+        await passFactorCheck();
+        const response = await removeApp();
+        assert.equal(response.status, 403);
+        assert.equal(await errorCode(response), "CEREMONY_PROOF_REFUSED");
+        assert.equal((await appRow()).removed_at, null);
+      });
+
+      it("removes it under its ceremony and its code, and keeps the removal notice", async () => {
+        await lockTheCell();
+        const secret = await ctx.insertTotp();
+        const response = await removeApp({
+          proof: await removeAppProof(),
+          totpCode: totpTestCode(secret),
+        });
+        assert.equal(response.status, 200);
+        assert.notEqual((await appRow()).removed_at, null);
+        const { rows } = await ctx.pool.query(
+          "SELECT count(*)::int AS n FROM exomem_email_outbox WHERE tenant_id = $1 AND dedupe_key LIKE 'sign_in_factor_notice:app_removed:%'",
+          [TENANT]
+        );
+        assert.equal(rows[0]!.n, 1);
+      });
+
+      it("refuses a proof for another operation without spending an app miss", async () => {
+        await lockTheCell();
+        await ctx.insertTotp();
+        await passFactorCheck();
+        for (const proof of [
+          chosenProof("cancelLockWait", {}),
+          ctx.proofFor({
+            op: "revokePasskey",
+            args: { credentialId: randomBytes(16).toString("base64url") },
+            challenge: randomBytes(32).toString("base64url"),
+          }),
+        ]) {
+          const response = await removeApp({ proof });
+          assert.equal(await errorCode(response), "CEREMONY_PROOF_REFUSED");
+        }
+        assert.deepEqual(await appRow(), { removed_at: null, consecutive_misses: 0 });
+      });
+
+      it("asks the app's code after the proof, and keeps the app without it", async () => {
+        await lockTheCell();
+        const secret = await ctx.insertTotp();
+        const refused = await removeApp({ proof: await removeAppProof() });
+        assert.equal(await errorCode(refused), "FACTOR_REFUSED");
+        assert.equal((await appRow()).removed_at, null);
+        const removed = await removeApp({
+          proof: await removeAppProof(),
+          totpCode: totpTestCode(secret),
+        });
+        assert.equal(removed.status, 200);
+        assert.notEqual((await appRow()).removed_at, null);
+      });
+
+      it("refuses a proof for another app", async () => {
+        await lockTheCell();
+        await ctx.insertTotp();
+        const response = await removeApp({
+          proof: ctx.proofFor({
+            op: "removeApp",
+            args: { appId: randomUUID() },
+            challenge: randomBytes(32).toString("base64url"),
+          }),
+        });
+        assert.equal(await errorCode(response), "CEREMONY_PROOF_REFUSED");
+        assert.deepEqual(await appRow(), { removed_at: null, consecutive_misses: 0 });
+      });
+
+      it("on an unlocked cell, needs the factor check whatever proof a registered ceremony key signs", async () => {
+        await registerCeremonyKeyUnlocked();
+        await ctx.insertTotp();
+        const response = await removeApp({ proof: await removeAppProof() });
+        assert.equal(await errorCode(response), "FACTOR_CHECK_REQUIRED");
+        assert.equal((await appRow()).removed_at, null);
+      });
+
+      it("cancels a live wait under its ceremony", async () => {
+        await lockTheCell();
+        const secret = await ctx.insertTotp();
+        await passFactorCheck();
+        const wait = await startWait("delete");
+        const response = await removeApp({
+          proof: await removeAppProof(),
+          totpCode: totpTestCode(secret),
+        });
+        assert.equal(response.status, 200);
+        assert.deepEqual(await waitRow(wait.waitId), {
+          state: "cancelled",
+          cancel_reason: "ceremony",
+        });
+        assert.deepEqual(await noticeCount("wait_cancelled"), { mail: 1, home: 1 });
+      });
+
+      it("lets a locked app's two codes unlock, cancel a live wait and then remove the app", async () => {
+        await lockTheCell();
+        const secret = await ctx.insertTotp(true);
+        const recovery = await ctx.addCodeKey("recovery", 1);
+        await ctx.pool.query(
+          `INSERT INTO exomem_tenant_lock_wraps (cell_id, tenant_id, method, code_key_id, wrap_format_version, root_key_version, ciphertext)
+           VALUES ($1, $2, 'recovery_code', $3, 1, 1, $4)`,
+          [CELL, TENANT, recovery.id, lockCiphertext()]
+        );
+        await passFactorCheck();
+        const wait = await startWait("delete");
+        const served = await unlockCodeWrap(ctx.actor, {
+          cellId: CELL,
+          kind: "recovery",
+          totpCode: totpTestCode(secret),
+          nextTotpCode: totpTestCode(secret, new Date(Date.now() + 30_000)),
+        });
+        assert.equal(typeof served.wrap, "string");
+        // As Home's unlock does with the unwrapped key: cancel the wait, then remove the app.
+        const cancelled = await cancelTenantLockWait(ctx.actor, {
+          proof: chosenProof("cancelLockWait", {}),
+        });
+        assert.deepEqual(cancelled, { cancelled: true });
+        assert.deepEqual(await waitRow(wait.waitId), {
+          state: "cancelled",
+          cancel_reason: "ceremony",
+        });
+        // The unlock spent the pair's two time steps; the app's next period would allow a new
+        // code, and this rewinds to it instead of waiting.
+        await ctx.pool.query("UPDATE exomem_totp_authenticators SET last_accepted_step = NULL");
+        const response = await removeApp({
+          proof: await removeAppProof(),
+          totpCode: totpTestCode(secret),
+        });
+        assert.equal(response.status, 200);
+        assert.notEqual((await appRow()).removed_at, null);
+      });
+
+      for (const lockOff of ["an unlocked cell", "the switch off"] as const) {
+        it(`with ${lockOff}, needs the factor check as before and no proof`, async () => {
+          if (lockOff === "the switch off") {
+            await lockTheCell();
+            process.env.EXOMEM_TENANT_LOCK = "false";
+          }
+          await ctx.insertTotp();
+          const unchecked = await removeApp();
+          assert.equal(await errorCode(unchecked), "FACTOR_CHECK_REQUIRED");
+          await passFactorCheck();
+          const removed = await removeApp();
+          assert.equal(removed.status, 200);
+          assert.notEqual((await appRow()).removed_at, null);
+        });
+      }
+    });
+
+    describe("Home's confirm of a new authenticator app", () => {
+      async function enrolApp() {
+        const enrolled = await appEnrolPost(
+          ctx.browserRequest("POST", "/api/exomem/access/factors/app")
+        );
+        assert.equal(enrolled.status, 200);
+        return (await enrolled.json()) as { authenticatorId: string; secretText: string };
+      }
+
+      function confirmApp(
+        enrolment: { authenticatorId: string; secretText: string },
+        proof?: CeremonyProof
+      ) {
+        const code = new TOTP({
+          secret: Secret.fromBase32(enrolment.secretText),
+          digits: 6,
+          period: 30,
+          algorithm: "SHA1",
+        }).generate();
+        return appConfirmPost(
+          ctx.browserRequest("POST", "/api/exomem/access/factors/app/confirm", {
+            code,
+            authenticatorId: enrolment.authenticatorId,
+            ...(proof ? { proof } : {}),
+          })
+        );
+      }
+
+      async function appConfirmed() {
+        const { rows } = await ctx.pool.query(
+          "SELECT confirmed_at FROM exomem_totp_authenticators WHERE tenant_id = $1 AND removed_at IS NULL",
+          [TENANT]
+        );
+        return rows[0]?.confirmed_at != null;
+      }
+
+      it("under the lock, refuses a confirm without the cell's proof for that enrolment", async () => {
+        await lockTheCell();
+        await holdPasskey();
+        await passFactorCheck();
+        const enrolment = await enrolApp();
+        const unproved = await confirmApp(enrolment);
+        assert.equal(await errorCode(unproved), "CEREMONY_PROOF_REFUSED");
+        assert.equal(await appConfirmed(), false);
+        const misbound = await confirmApp(
+          enrolment,
+          ctx.proofFor({
+            op: "addApp",
+            args: { authenticatorId: randomUUID() },
+            challenge: randomBytes(32).toString("base64url"),
+          })
+        );
+        assert.equal(await errorCode(misbound), "CEREMONY_PROOF_REFUSED");
+        assert.equal(await appConfirmed(), false);
+        const proved = await confirmApp(
+          enrolment,
+          ctx.proofFor({
+            op: "addApp",
+            args: { authenticatorId: enrolment.authenticatorId },
+            challenge: randomBytes(32).toString("base64url"),
+          })
+        );
+        assert.equal(proved.status, 200);
+        assert.equal(await appConfirmed(), true);
+      });
+
+      it("with the lock off, confirms on the factor check as before", async () => {
+        await holdPasskey();
+        await passFactorCheck();
+        const confirmed = await confirmApp(await enrolApp());
+        assert.equal(confirmed.status, 200);
+        assert.equal(await appConfirmed(), true);
+      });
+    });
+
     describe("the export gate", () => {
       it("refuses a bearer on every export path and tells it to use Home", async () => {
         await lockTheCell();
@@ -573,23 +996,59 @@ describe(
         assert.equal(await exportCount(), 0);
       });
 
-      it("refuses a bad proof before it reads the authenticator-app code", async () => {
+      for (const locked of [false, true]) {
+        it(`refuses a bad proof before it reads the codes of ${locked ? "a locked" : "an"} authenticator app`, async () => {
+          await lockTheCell();
+          const secret = await ctx.insertTotp(locked);
+          // A cookie-only caller with a well-formed proof for another operation and the right codes.
+          const response = await exomemExportsPost(
+            ctx.browserRequest("POST", "/api/exomem/cloud/exports", {
+              ...(await encryptedExportBody()),
+              proof: chosenProof("deleteLockedCell", {}),
+              totpCode: totpTestCode(secret),
+              nextTotpCode: totpTestCode(secret, new Date(Date.now() + 30_000)),
+            })
+          );
+          assert.equal(await errorCode(response), "CEREMONY_PROOF_REFUSED");
+          const { rows } = await ctx.pool.query(
+            "SELECT consecutive_misses, last_accepted_step, locked_at IS NOT NULL AS locked FROM exomem_totp_authenticators WHERE tenant_id = $1",
+            [TENANT]
+          );
+          assert.deepEqual(rows[0], { consecutive_misses: 0, last_accepted_step: null, locked });
+        });
+      }
+
+      it("takes a locked app's two consecutive codes, lifts its lock, and refuses one code", async () => {
         await lockTheCell();
-        await ctx.insertTotp();
-        // A cookie-only caller with a well-formed proof for another operation and a guessed code.
-        const response = await exomemExportsPost(
-          ctx.browserRequest("POST", "/api/exomem/cloud/exports", {
-            ...(await encryptedExportBody()),
-            proof: chosenProof("deleteLockedCell", {}),
-            totpCode: "000000",
-          })
-        );
-        assert.equal(await errorCode(response), "CEREMONY_PROOF_REFUSED");
+        const secret = await ctx.insertTotp(true);
+        const body = await encryptedExportBody();
+        const post = (codes: Record<string, string>) =>
+          exomemExportsPost(
+            ctx.browserRequest("POST", "/api/exomem/cloud/exports", {
+              ...body,
+              proof: chosenProof("exportLockedCell", {
+                exportId: body.export_id,
+                recipient: body.recipient,
+                supersedesExportId: null,
+              }),
+              ...codes,
+            })
+          );
+        const now = totpTestCode(secret);
+        const one = await post({ totpCode: now });
+        assert.equal(one.status, 423);
+        assert.equal(await errorCode(one), "AUTHENTICATOR_PAIR_REQUIRED");
+        assert.equal(await exportCount(), 0);
+
+        const next = totpTestCode(secret, new Date(Date.now() + 30_000));
+        const pair = await post({ totpCode: now, nextTotpCode: next });
+        assert.equal(pair.status, 201);
+        assert.equal(await exportCount(), 1);
         const { rows } = await ctx.pool.query(
-          "SELECT consecutive_misses FROM exomem_totp_authenticators WHERE tenant_id = $1",
+          "SELECT consecutive_misses, locked_at FROM exomem_totp_authenticators WHERE tenant_id = $1",
           [TENANT]
         );
-        assert.equal(rows[0]!.consecutive_misses, 0);
+        assert.deepEqual(rows[0], { consecutive_misses: 0, locked_at: null });
       });
 
       it("exports under its ceremony with one notice, cancels a live wait and fits the body cap", async () => {
@@ -601,7 +1060,7 @@ describe(
           recipient: body.recipient,
           supersedesExportId: null,
         });
-        const request = { ...body, proof, totpCode: "12345678" };
+        const request = { ...body, proof, totpCode: "12345678", nextTotpCode: "12345678" };
         assert.ok(Buffer.byteLength(JSON.stringify(request)) <= 1024);
         const response = await exomemExportsPost(
           ctx.browserRequest("POST", "/api/exomem/cloud/exports", request)

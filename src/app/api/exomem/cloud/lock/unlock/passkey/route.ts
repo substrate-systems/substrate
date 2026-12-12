@@ -9,7 +9,11 @@ import {
   readFactorBody,
 } from "@/lib/exomem-hosted/sign-in-factor-routes";
 import { tenantLockEnabled } from "@/lib/exomem-hosted/tenant-lock";
-import { cellIdField } from "@/lib/exomem-hosted/tenant-lock-route-input";
+import {
+  cellIdField,
+  LOCK_APP_CODE_KEYS,
+  lockAppCodesField,
+} from "@/lib/exomem-hosted/tenant-lock-route-input";
 import { unlockWithPasskey } from "@/lib/exomem-hosted/tenant-lock-unlock";
 
 export const runtime = "nodejs";
@@ -25,18 +29,12 @@ export async function POST(request: Request): Promise<NextResponse> {
       if (!tenantLockEnabled()) throw exomemErrors.notFound();
       const actor = await resolveFactorActor(request, { mutation: true, ownerOnly: true });
       if (actor.kind !== "owner") throw exomemErrors.sessionInvalid();
-      const body = await readFactorBody(request, ["cellId", "response", "totpCode"]);
-      if (
-        body.totpCode !== undefined &&
-        body.totpCode !== null &&
-        typeof body.totpCode !== "string"
-      )
-        throw exomemErrors.invalidRequest();
+      const body = await readFactorBody(request, ["cellId", "response", ...LOCK_APP_CODE_KEYS]);
       return json(
         await unlockWithPasskey(actor, {
           cellId: cellIdField(body.cellId),
           response: credentialField<AuthenticationResponseJSON>(body),
-          totpCode: body.totpCode as string | null | undefined,
+          ...lockAppCodesField(body),
         }),
         requestId
       );

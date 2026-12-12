@@ -14,6 +14,7 @@ import { POST as passwordChallengePost } from "../../../app/api/exomem/cloud/loc
 import { POST as passwordPost } from "../../../app/api/exomem/cloud/lock/unlock/password/route";
 import { POST as codePost } from "../../../app/api/exomem/cloud/lock/unlock/code/route";
 import { passwordCheckMessage, prfEvalInput } from "../lock-formats";
+import { EXOMEM_RATE_LIMITS } from "../rate-limit";
 import { digestSecret } from "../security";
 import {
   issuePasswordChallenge,
@@ -27,6 +28,7 @@ import {
   createLockTestContext,
   lockCiphertext,
   LOCK_TEST_IDS,
+  totpTestCode,
   type LockTestContext,
 } from "./tenant-lock-test-fixtures";
 import { SoftwarePasskey } from "./software-passkey";
@@ -310,39 +312,53 @@ describe("tenant lock unlock against real PostgreSQL", { skip: !DATABASE_URL }, 
     }
   });
 
-  it("fails closed on a locked authenticator app for every unlock path, enable and status", async () => {
+  it("asks a locked authenticator app for two consecutive codes on every unlock path and enable", async () => {
     await ctx.insertCeremonyKey();
-    await ctx.insertTotp(true);
+    const secret = await ctx.insertTotp(true);
+    const now = totpTestCode(secret);
+    const next = totpTestCode(secret, new Date(Date.now() + 30_000));
+    // One code, none, and two that are not consecutive: each is the pair refusal.
+    const refusedCodes = [{ totpCode: now }, {}, { totpCode: now, nextTotpCode: now }];
 
     const passkey = new SoftwarePasskey("app.example.test", "https://app.example.test");
     await ctx.insertPasskey(passkey);
     await insertPasskeyWrap(passkey);
-    const passkeyOptions = await passkeyUnlockOptions(ctx.actor, {
-      cellId: LOCK_TEST_IDS.cell,
-      purpose: "unlock",
-    });
-    await assert.rejects(
-      unlockWithPasskey(ctx.actor, {
+    for (const codes of refusedCodes) {
+      const passkeyOptions = await passkeyUnlockOptions(ctx.actor, {
         cellId: LOCK_TEST_IDS.cell,
-        response: passkey.assert({ challenge: passkeyOptions.challenge }),
-        totpCode: "000000",
-      }),
-      { code: "AUTHENTICATOR_LOCKED" }
-    );
+        purpose: "unlock",
+      });
+      await assert.rejects(
+        unlockWithPasskey(ctx.actor, {
+          cellId: LOCK_TEST_IDS.cell,
+          response: passkey.assert({ challenge: passkeyOptions.challenge }),
+          ...codes,
+        }),
+        { code: "AUTHENTICATOR_PAIR_REQUIRED" }
+      );
+    }
 
     await insertPasswordWrap();
-    const passwordChallenge = await issuePasswordChallenge(ctx.actor, {
-      cellId: LOCK_TEST_IDS.cell,
-    });
-    await assert.rejects(
-      unlockWithPassword(ctx.actor, {
+    for (const codes of refusedCodes) {
+      const passwordChallenge = await issuePasswordChallenge(ctx.actor, {
         cellId: LOCK_TEST_IDS.cell,
-        challenge: passwordChallenge.challenge,
-        signature: passwordSignature(passwordChallenge.challenge),
-        totpCode: "000000",
-      }),
-      { code: "AUTHENTICATOR_LOCKED" }
+      });
+      await assert.rejects(
+        unlockWithPassword(ctx.actor, {
+          cellId: LOCK_TEST_IDS.cell,
+          challenge: passwordChallenge.challenge,
+          signature: passwordSignature(passwordChallenge.challenge),
+          ...codes,
+        }),
+        { code: "AUTHENTICATOR_PAIR_REQUIRED" }
+      );
+    }
+    // The right password's unit comes back even though the app refused.
+    const failures = await ctx.pool.query(
+      "SELECT failures FROM exomem_tenant_lock_password_failures WHERE tenant_id = $1",
+      [LOCK_TEST_IDS.tenant]
     );
+    assert.equal(failures.rows[0].failures, 0);
 
     const recovery = await ctx.addCodeKey("recovery", 1);
     await ctx.pool.query(
@@ -350,14 +366,12 @@ describe("tenant lock unlock against real PostgreSQL", { skip: !DATABASE_URL }, 
        VALUES ($1, $2, 'recovery_code', $3, 1, 1, $4)`,
       [LOCK_TEST_IDS.cell, LOCK_TEST_IDS.tenant, recovery.id, lockCiphertext()]
     );
-    await assert.rejects(
-      unlockCodeWrap(ctx.actor, {
-        cellId: LOCK_TEST_IDS.cell,
-        kind: "recovery",
-        totpCode: "000000",
-      }),
-      { code: "AUTHENTICATOR_LOCKED" }
-    );
+    for (const codes of refusedCodes) {
+      await assert.rejects(
+        unlockCodeWrap(ctx.actor, { cellId: LOCK_TEST_IDS.cell, kind: "recovery", ...codes }),
+        { code: "AUTHENTICATOR_PAIR_REQUIRED" }
+      );
+    }
 
     // Enable checks the app last, so this one carries a valid proof and a ready cell to reach it.
     await ctx.pool.query(
@@ -379,14 +393,188 @@ describe("tenant lock unlock against real PostgreSQL", { skip: !DATABASE_URL }, 
           args: enableArgs,
           challenge: enableChallenge.challenge,
         }),
-        totpCode: "000000",
+        totpCode: now,
       }),
-      { code: "AUTHENTICATOR_LOCKED" }
+      { code: "AUTHENTICATOR_PAIR_REQUIRED" }
     );
 
     const status = await lockStatus(ctx.actor);
     assert.equal(status.totpRequired, true);
     assert.equal(status.totpLocked, true);
+    const untouched = await ctx.pool.query(
+      "SELECT last_accepted_step, consecutive_misses FROM exomem_totp_authenticators"
+    );
+    assert.deepEqual(untouched.rows[0], { last_accepted_step: null, consecutive_misses: 0 });
+
+    // The pair, sent as Home sends it, serves the wrap and lifts the app's lock; both steps are spent.
+    const served = await codePost(
+      ctx.browserRequest("POST", "/api/exomem/cloud/lock/unlock/code", {
+        cellId: LOCK_TEST_IDS.cell,
+        kind: "recovery",
+        totpCode: now,
+        nextTotpCode: next,
+      })
+    );
+    assert.equal(served.status, 200);
+    assert.equal(typeof ((await served.json()) as { wrap: unknown }).wrap, "string");
+    assert.equal((await lockStatus(ctx.actor)).totpLocked, false);
+    await assert.rejects(
+      unlockCodeWrap(ctx.actor, { cellId: LOCK_TEST_IDS.cell, kind: "recovery", totpCode: next }),
+      { code: "FACTOR_REFUSED" }
+    );
+  });
+
+  it("bounds a locked app's pair tries per session, compares nothing past the budget, gives a right pair's unit back and leaves the owner's other session its own tries", async () => {
+    await ctx.insertCeremonyKey();
+    const secret = await ctx.insertTotp(true);
+    const recovery = await ctx.addCodeKey("recovery", 1);
+    await ctx.pool.query(
+      `INSERT INTO exomem_tenant_lock_wraps (cell_id, tenant_id, method, code_key_id, wrap_format_version, root_key_version, ciphertext)
+       VALUES ($1, $2, 'recovery_code', $3, 1, 1, $4)`,
+      [LOCK_TEST_IDS.cell, LOCK_TEST_IDS.tenant, recovery.id, lockCiphertext()]
+    );
+    const now = totpTestCode(secret);
+    const pair = {
+      totpCode: now,
+      nextTotpCode: totpTestCode(secret, new Date(Date.now() + 30_000)),
+    };
+    const unlock = (codes: { totpCode: string; nextTotpCode: string }) =>
+      unlockCodeWrap(ctx.actor, { cellId: LOCK_TEST_IDS.cell, kind: "recovery", ...codes });
+    const rule = EXOMEM_RATE_LIMITS.tenantLockAppPairSession;
+    const spent = async () => {
+      const { rows } = await ctx.pool.query(
+        "SELECT admitted_count FROM exomem_rate_limit_buckets WHERE scope = $1",
+        [rule.scope]
+      );
+      return (rows[0]?.admitted_count as number | undefined) ?? 0;
+    };
+
+    // A wrong pair draws a unit; the right pair after it passes and draws none.
+    await assert.rejects(unlock({ totpCode: now, nextTotpCode: now }), {
+      code: "AUTHENTICATOR_PAIR_REQUIRED",
+    });
+    assert.equal(await spent(), 1);
+    assert.equal(typeof (await unlock(pair)).wrap, "string");
+    assert.equal(await spent(), 1);
+
+    // Past the budget even the right pair is refused before any compare: the app stays locked
+    // and no time step is spent.
+    await ctx.pool.query(
+      "UPDATE exomem_totp_authenticators SET locked_at = now(), last_accepted_step = NULL"
+    );
+    for (let tried = 1; tried < rule.limit; tried += 1) {
+      await assert.rejects(unlock({ totpCode: now, nextTotpCode: now }), {
+        code: "AUTHENTICATOR_PAIR_REQUIRED",
+      });
+    }
+    assert.equal(await spent(), rule.limit);
+    await assert.rejects(unlock(pair), { code: "RATE_LIMITED" });
+    const app = await ctx.pool.query(
+      "SELECT locked_at, last_accepted_step FROM exomem_totp_authenticators"
+    );
+    assert.notEqual(app.rows[0].locked_at, null);
+    assert.equal(app.rows[0].last_accepted_step, null);
+
+    // The spent budget belongs to that session: the owner's other session still passes the pair.
+    const ownerSession = "6f1d2c3b-4a59-4e8f-9d7c-0b1a2c3d4e5f";
+    await ctx.pool.query(
+      `INSERT INTO exomem_sessions (id, user_id, tenant_id, session_digest, csrf_digest, expires_at, auth_methods)
+       VALUES ($1, $2, $3, decode(repeat('ab', 32), 'hex'), decode(repeat('cd', 32), 'hex'), now() + interval '1 hour', ARRAY['email_code', 'totp'])`,
+      [ownerSession, LOCK_TEST_IDS.user, LOCK_TEST_IDS.tenant]
+    );
+    const owned = await unlockCodeWrap(
+      { ...ctx.actor, sessionId: ownerSession },
+      { cellId: LOCK_TEST_IDS.cell, kind: "recovery", ...pair }
+    );
+    assert.equal(typeof owned.wrap, "string");
+  });
+
+  it("answers the miss that reaches the app's limit inside an unlock instead of waiting on its own row lock", async () => {
+    await ctx.insertCeremonyKey();
+    await ctx.insertTotp();
+    const recovery = await ctx.addCodeKey("recovery", 1);
+    await ctx.pool.query(
+      `INSERT INTO exomem_tenant_lock_wraps (cell_id, tenant_id, method, code_key_id, wrap_format_version, root_key_version, ciphertext)
+       VALUES ($1, $2, 'recovery_code', $3, 1, 1, $4)`,
+      [LOCK_TEST_IDS.cell, LOCK_TEST_IDS.tenant, recovery.id, lockCiphertext()]
+    );
+    await ctx.pool.query("UPDATE exomem_totp_authenticators SET consecutive_misses = 99");
+
+    let timer: NodeJS.Timeout | undefined;
+    const hung = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error("the 100th miss hung")), 10_000);
+    });
+    try {
+      await assert.rejects(
+        Promise.race([
+          unlockCodeWrap(ctx.actor, {
+            cellId: LOCK_TEST_IDS.cell,
+            kind: "recovery",
+            totpCode: "000000",
+          }),
+          hung,
+        ]),
+        // The miss that locks the app answers with what the next try must carry.
+        { code: "AUTHENTICATOR_PAIR_REQUIRED" }
+      );
+    } finally {
+      clearTimeout(timer);
+    }
+    const app = await ctx.pool.query(
+      "SELECT consecutive_misses, locked_at FROM exomem_totp_authenticators"
+    );
+    assert.equal(app.rows[0].consecutive_misses, 100);
+    assert.notEqual(app.rows[0].locked_at, null);
+    const notices = await ctx.pool.query(
+      "SELECT count(*)::int AS n FROM exomem_email_outbox WHERE dedupe_key LIKE '%:app_locked:%'"
+    );
+    assert.equal(notices.rows[0].n, 1);
+  });
+
+  it("answers concurrent misses at the app's limit in bounded time and leaves no transaction open", async () => {
+    await ctx.insertCeremonyKey();
+    await ctx.insertTotp();
+    const recovery = await ctx.addCodeKey("recovery", 1);
+    await ctx.pool.query(
+      `INSERT INTO exomem_tenant_lock_wraps (cell_id, tenant_id, method, code_key_id, wrap_format_version, root_key_version, ciphertext)
+       VALUES ($1, $2, 'recovery_code', $3, 1, 1, $4)`,
+      [LOCK_TEST_IDS.cell, LOCK_TEST_IDS.tenant, recovery.id, lockCiphertext()]
+    );
+    await ctx.pool.query("UPDATE exomem_totp_authenticators SET consecutive_misses = 99");
+
+    let timer: NodeJS.Timeout | undefined;
+    const hung = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error("a concurrent miss at the limit hung")), 15_000);
+    });
+    const miss = () =>
+      unlockCodeWrap(ctx.actor, {
+        cellId: LOCK_TEST_IDS.cell,
+        kind: "recovery",
+        totpCode: "000000",
+      })
+        .then(() => "served")
+        .catch((error: { code?: string }) => error.code ?? "no code");
+    let answers: string[];
+    try {
+      answers = await Promise.race([Promise.all([miss(), miss(), miss()]), hung]);
+    } finally {
+      clearTimeout(timer);
+    }
+    // The first miss locks the app; the two after it find it locked. Each asks for the pair.
+    assert.deepEqual(answers, Array(3).fill("AUTHENTICATOR_PAIR_REQUIRED"));
+    const app = await ctx.pool.query(
+      "SELECT consecutive_misses, locked_at FROM exomem_totp_authenticators"
+    );
+    assert.equal(app.rows[0].consecutive_misses, 100);
+    assert.notEqual(app.rows[0].locked_at, null);
+    const notices = await ctx.pool.query(
+      "SELECT count(*)::int AS n FROM exomem_email_outbox WHERE dedupe_key LIKE '%:app_locked:%'"
+    );
+    assert.equal(notices.rows[0].n, 1);
+    const open = await ctx.pool.query(
+      "SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND state LIKE 'idle in transaction%'"
+    );
+    assert.equal(open.rows[0].n, 0);
   });
 
   it("never exposes the password check public key from any lock route response", async () => {

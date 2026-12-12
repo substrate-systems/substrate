@@ -3,7 +3,7 @@
 import type { AuthenticationResponseJSON } from "@simplewebauthn/server";
 import type { CeremonyProof } from "./ceremony-proof";
 import { applyAddCodeKey, applyReplaceCodeKeys, applyRevokeCodeKey } from "./code-keys";
-import { withExomemTransaction } from "./db";
+import { withExomemTransaction, type ExomemSql } from "./db";
 import { exomemErrors } from "./errors";
 import { withPasskeyAssertion } from "./passkeys";
 import { lockFactorAccount } from "./sign-in-factor-state";
@@ -20,15 +20,14 @@ import {
 import { queueTenantLockNotice } from "./tenant-lock-notices";
 import { tenantLockPasskeyPolicy } from "./tenant-lock-config";
 import { passkeyEnrolmentVerdict } from "./tenant-lock-passkey-policy";
-import { lockTotpPasses } from "./tenant-lock-totp";
+import { lockAppRefusal, type LockAppCodes } from "./tenant-lock-totp";
 import { lockPasskeyBinding } from "./tenant-lock-unlock";
 import type { FactorActor } from "./sign-in-factor-state";
 
-type EnrolInput = {
+type EnrolInput = LockAppCodes & {
   cellId: string;
   arguments: unknown;
   proof: CeremonyProof;
-  totpCode?: string | null;
   response?: AuthenticationResponseJSON | null;
   savedCodeConfirmed?: boolean;
   browser?: string | null;
@@ -90,9 +89,9 @@ export async function enrolLockWrap(
     ) {
       return { refused: true as const };
     }
-    if (!(await lockTotpPasses(tx, account, input.totpCode ?? null))) {
-      throw exomemErrors.factorRefused();
-    }
+    // Returned, not thrown: the app's counted try commits with the transaction.
+    const appRefusal = await lockAppRefusal(tx, account, input, actor);
+    if (appRefusal) return { refused: true as const, appRefusal };
     await acceptLockCeremony(tx, account, input.cellId);
 
     const ciphertext = Buffer.from(args.wrap, "base64url");
@@ -217,14 +216,50 @@ export async function enrolLockWrap(
     }
     return { refused: false as const, wrapId };
   });
-  if (outcome.refused) throw exomemErrors.ceremonyProofRefused();
+  if (outcome.refused) throw outcome.appRefusal ?? exomemErrors.ceremonyProofRefused();
   return { wrapId: outcome.wrapId };
+}
+
+/**
+ * Refuses a removal that would leave the cell without a working unlock method: a password wrap,
+ * or a passkey wrap whose passkey is active. Removing anything else never refuses. The caller
+ * holds the tenant row, so no other change to the cell's wraps or passkeys runs between this
+ * count and its removal.
+ */
+export async function requireWorkingUnlockLeft(
+  tx: ExomemSql,
+  input: {
+    cellId: string;
+    tenantId: string;
+    removing: { wrapId: string } | { credentialId: Buffer };
+  }
+): Promise<void> {
+  const wrapId = "wrapId" in input.removing ? input.removing.wrapId : null;
+  const credentialId = "credentialId" in input.removing ? input.removing.credentialId : null;
+  // COALESCE: a comparison with the absent side is NULL, which FILTER would read as neither.
+  const { rows } = await tx`
+    /* exomem:tenant-lock-count-working-methods */
+    SELECT
+      count(*) FILTER (WHERE removing)::int AS removing,
+      count(*) FILTER (WHERE NOT removing)::int AS kept
+    FROM (
+      SELECT COALESCE(
+        item.wrap_id = ${wrapId}::uuid OR item.credential_id = ${credentialId}::bytea, false
+      ) AS removing
+      FROM exomem_tenant_lock_wraps AS item
+      LEFT JOIN exomem_passkeys AS passkey ON passkey.credential_id = item.credential_id
+      WHERE item.cell_id = ${input.cellId} AND item.tenant_id = ${input.tenantId}::uuid
+        AND (item.method = 'password' OR (item.method = 'prf_passkey' AND passkey.revoked_at IS NULL))
+    ) AS working
+  `;
+  const counts = rows[0] as { removing: number; kept: number };
+  if (counts.removing > 0 && counts.kept === 0) throw exomemErrors.tenantLockLastUnlockMethod();
 }
 
 /** Removes one wrap under ceremony proof, enforcing the recovery and last-working-method rules. */
 export async function removeLockWrap(
   actor: FactorActor,
-  input: { cellId: string; wrapId: string; proof: CeremonyProof; totpCode?: string | null }
+  input: { cellId: string; wrapId: string; proof: CeremonyProof } & LockAppCodes
 ): Promise<void> {
   requireLockActor(actor);
   await ownedCell(actor.tenantId, input.cellId);
@@ -251,15 +286,14 @@ export async function removeLockWrap(
     ) {
       return { refused: true as const };
     }
-    if (!(await lockTotpPasses(tx, account, input.totpCode ?? null))) {
-      throw exomemErrors.factorRefused();
-    }
+    // Returned, not thrown: the app's counted try commits with the transaction.
+    const appRefusal = await lockAppRefusal(tx, account, input, actor);
+    if (appRefusal) return { refused: true as const, appRefusal };
     await acceptLockCeremony(tx, account, input.cellId);
     const found = await tx`
       /* exomem:tenant-lock-remove-read-wrap */
-      SELECT wrap.wrap_id, wrap.method, wrap.code_key_id, passkey.revoked_at AS passkey_revoked_at
+      SELECT wrap.wrap_id, wrap.method, wrap.code_key_id
       FROM exomem_tenant_lock_wraps AS wrap
-      LEFT JOIN exomem_passkeys AS passkey ON passkey.credential_id = wrap.credential_id
       WHERE wrap.cell_id = ${input.cellId} AND wrap.tenant_id = ${actor.tenantId}::uuid
         AND wrap.wrap_id = ${args.wrapId}::uuid
       FOR UPDATE OF wrap
@@ -269,24 +303,15 @@ export async function removeLockWrap(
           wrap_id: string;
           method: string;
           code_key_id: string | null;
-          passkey_revoked_at: Date | null;
         }
       | undefined;
     if (!wrap) throw exomemErrors.notFound();
     if (wrap.method === "recovery_code") throw exomemErrors.tenantLockLastRecoveryWrap();
-    if (wrap.method === "prf_passkey" || wrap.method === "password") {
-      const targetWorking = wrap.method === "password" || wrap.passkey_revoked_at === null;
-      const working = await tx`
-        /* exomem:tenant-lock-count-working-methods */
-        SELECT count(*)::int AS n
-        FROM exomem_tenant_lock_wraps AS item
-        LEFT JOIN exomem_passkeys AS passkey ON passkey.credential_id = item.credential_id
-        WHERE item.cell_id = ${input.cellId} AND item.tenant_id = ${actor.tenantId}::uuid
-          AND (item.method = 'password' OR (item.method = 'prf_passkey' AND passkey.revoked_at IS NULL))
-      `;
-      if (targetWorking && Number(working.rows[0]!.n) <= 1)
-        throw exomemErrors.tenantLockLastUnlockMethod();
-    }
+    await requireWorkingUnlockLeft(tx, {
+      cellId: input.cellId,
+      tenantId: actor.tenantId,
+      removing: { wrapId: wrap.wrap_id },
+    });
     await tx`
       /* exomem:tenant-lock-delete-wrap */
       DELETE FROM exomem_tenant_lock_wraps WHERE wrap_id = ${wrap.wrap_id}::uuid
@@ -301,5 +326,5 @@ export async function removeLockWrap(
     }
     return { refused: false as const };
   });
-  if (outcome.refused) throw exomemErrors.ceremonyProofRefused();
+  if (outcome.refused) throw outcome.appRefusal ?? exomemErrors.ceremonyProofRefused();
 }

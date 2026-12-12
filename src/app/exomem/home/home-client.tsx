@@ -100,6 +100,7 @@ import { activityEventKey, createActivityObserver, type ActivityEvent } from "./
 import { SourceOffer } from "@/components/exomem/SourceOffer";
 import { useHomeFactors } from "../_factors/home-factors";
 import { lockCopy } from "../_lock/copy";
+import { HeldRootProvider } from "../_lock/held-root";
 import { readLockedCell, type LockStatus } from "../_lock/lock-api";
 import type { LockedCellProof, LockedCellRefusal } from "../_lock/locked-cell";
 
@@ -798,6 +799,7 @@ export default function HomeClient({
     enabled: account?.kind === "owner" && !signedOut && !signingOut,
     email: account?.kind === "owner" ? account.email : null,
     onSignedOut: goToSignIn,
+    onLockStale: () => setLockRevision((revision) => revision + 1),
   });
 
   // --- Render ---
@@ -954,7 +956,7 @@ export default function HomeClient({
   };
 
   return (
-    <>
+    <HeldRootProvider>
       <HomeWeb
         live={live}
         lost={lostAt !== null}
@@ -1244,7 +1246,7 @@ export default function HomeClient({
           onAccountLost={goToSignIn}
         />
       )}
-    </>
+    </HeldRootProvider>
   );
 }
 

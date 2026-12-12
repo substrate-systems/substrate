@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { CeremonyProof } from "./ceremony-proof";
 import { exomemErrors } from "./errors";
+import type { LockAppCodes } from "./tenant-lock-totp";
 
 /** A ceremony proof in a request body; the regexes check the base64url field lengths only. */
 export const CEREMONY_PROOF_BODY = z.strictObject({
@@ -17,10 +18,22 @@ export function proofField(value: unknown): CeremonyProof {
 }
 
 /** An optional authenticator-app code; required by the gate itself when the app is enrolled. */
-export function totpCodeField(value: unknown): string | null {
+function totpCodeField(value: unknown): string | null {
   if (value === undefined || value === null) return null;
   if (typeof value !== "string") throw exomemErrors.invalidRequest();
   return value;
+}
+
+/** The authenticator-app code fields that a lock ceremony's body may carry: a closed set that
+ * `LockAppCodes` fixes, listed once so every lock route's allowed body keys stay in step. */
+export const LOCK_APP_CODE_KEYS = ["totpCode", "nextTotpCode"] as const;
+
+/** The current app code and, for a locked app, the next one (`lockAppRefusal` decides). */
+export function lockAppCodesField(body: Record<string, unknown>): LockAppCodes {
+  return {
+    totpCode: totpCodeField(body.totpCode),
+    nextTotpCode: totpCodeField(body.nextTotpCode),
+  };
 }
 
 export function cellIdField(value: unknown): string {

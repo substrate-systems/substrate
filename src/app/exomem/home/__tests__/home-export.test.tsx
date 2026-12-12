@@ -7,6 +7,8 @@ import { browserStorageDouble } from "../../../../lib/exomem-hosted/__tests__/br
 import {
   NO_KEYS_SIDE_RECORDS,
   verifyCeremonyProof,
+  type CeremonyArguments,
+  type CeremonyProof,
 } from "../../../../lib/exomem-hosted/ceremony-proof";
 import type { ExomemSql } from "../../../../lib/exomem-hosted/db";
 import { mintCodeWrap } from "../../_lock/codes";
@@ -159,6 +161,9 @@ function homeApi(initialExport: ExportView, lock?: LockedRoutes, factors: object
   let current = initialExport;
   let answerExportPost: ((body: Record<string, unknown>) => Response) | null = null;
   const exportPosts: ExportPost[] = [];
+  const factorDeletes: { path: string; body: Record<string, unknown> | undefined }[] = [];
+  let answerFactorDelete: ((count: number) => Response | null) | null = null;
+  let codeUnlocks = 0;
   const unexpected: string[] = [];
   const receive: typeof fetch = async (input, init) => {
     const path = String(input);
@@ -185,7 +190,12 @@ function homeApi(initialExport: ExportView, lock?: LockedRoutes, factors: object
       return Response.json({ success: true, ...lock.status });
     }
     if (lock && path === "/api/exomem/cloud/lock/unlock/code" && method === "POST") {
+      codeUnlocks += 1;
       return Response.json({ success: true, ...lock.codeWrap });
+    }
+    if (path.startsWith("/api/evermatter/access/factors/") && method === "DELETE") {
+      factorDeletes.push({ path, body });
+      return answerFactorDelete?.(factorDeletes.length) ?? Response.json({ success: true });
     }
     if (path === "/api/evermatter/account" && method === "GET") {
       return Response.json({
@@ -221,9 +231,14 @@ function homeApi(initialExport: ExportView, lock?: LockedRoutes, factors: object
   return {
     receive,
     exportPosts,
+    factorDeletes,
+    codeUnlocks: () => codeUnlocks,
     unexpected,
     answerExport(answer: (body: Record<string, unknown>) => Response) {
       answerExportPost = answer;
+    },
+    answerFactorDelete(answer: (count: number) => Response | null) {
+      answerFactorDelete = answer;
     },
     setExport(next: ExportView) {
       current = next;
@@ -271,6 +286,8 @@ async function home(initialExport: ExportView, lock?: LockedRoutes, factors?: ob
     IS_REACT_ACT_ENVIRONMENT: true,
     fetch: api.receive,
     MutationObserver: dom.window.MutationObserver,
+    // The factor dialogs move the focus between steps, which checks for an element.
+    HTMLElement: dom.window.HTMLElement,
     ResizeObserver: ResizeObserverDouble,
     matchMedia: () => reduceMotion,
     getComputedStyle: (element: Element) => dom.window.getComputedStyle(element),
@@ -284,6 +301,10 @@ async function home(initialExport: ExportView, lock?: LockedRoutes, factors?: ob
   Object.defineProperty(dom.window, "showDirectoryPicker", {
     configurable: true,
     value: async () => null,
+  });
+  Object.defineProperty(dom.window, "requestAnimationFrame", {
+    configurable: true,
+    value: () => 1,
   });
   Object.defineProperty(dom.window, "matchMedia", {
     configurable: true,
@@ -547,4 +568,257 @@ it("the factors card warns an app-only owner with the lock on that losing the ap
   });
   await page.until(() => page.button("Add a passkey"), "the factors recommendation");
   assert.ok(page.text().includes(lockCopy.onlySignInFactorLoss), page.text());
+});
+
+// Home's sign-in factor removals under the tenant lock: the unlock, the proof the server verifies,
+// the root the tab already holds, and the unchanged path with the lock off.
+const LOCK_CELL = "abcdefghijklmn23";
+const LOCK_TENANT = "44444444-4444-4444-8444-444444444444";
+const LOCK_SESSION = "55555555-5555-4555-8555-555555555555";
+const LAPTOP = {
+  id: "11111111-1111-4111-8111-111111111111",
+  credentialId: "AQIDBAUGBwgJCgsMDQ4PEA",
+  name: "Laptop",
+  attachment: "platform",
+  transports: ["internal"],
+  aaguid: "00000000-0000-0000-0000-000000000000",
+  backupEligible: false,
+  backedUp: false,
+  userVerified: true,
+  prfEnabled: false,
+  createdAt: "2026-01-01T00:00:00Z",
+  lastUsedAt: null,
+  status: { state: "active" },
+};
+const ACTIVE_APP = {
+  id: "app-1",
+  state: "active",
+  createdAt: "2026-01-01T00:00:00Z",
+  confirmedAt: "2026-01-01T00:00:00Z",
+};
+
+async function lockedCellRoutes() {
+  const root = newRoot();
+  const recovery = await mintCodeWrap({
+    kind: "recovery",
+    root,
+    cellId: LOCK_CELL,
+    rootKeyVersion: 1,
+    tenantId: LOCK_TENANT,
+    codeKeyVersion: 1,
+  });
+  const routes: LockedRoutes = {
+    status: {
+      cellId: LOCK_CELL,
+      tenantId: LOCK_TENANT,
+      ceremonyKeyRegistered: true,
+      enabled: true,
+      enabledAt: "2026-10-01T09:00:00Z",
+      rootKeyVersion: 1,
+      savedCodeConfirmed: true,
+      totpRequired: false,
+      totpLocked: false,
+      nextCodeKeyVersion: 2,
+      activeCodeKeys: [],
+      passwordPausedUntil: null,
+      passwordFloorGuesses: 1e10,
+      sessionId: LOCK_SESSION,
+      serverNow: new Date().toISOString(),
+      readAt: Date.now(),
+      waitHours: 168,
+      wait: null,
+      wraps: [
+        {
+          wrapId: "00000000-0000-4000-8000-000000000001",
+          method: "recovery_code",
+          createdAt: "2026-10-01T09:00:00Z",
+        },
+      ],
+    },
+    codeWrap: {
+      wrapId: "00000000-0000-4000-8000-000000000001",
+      wrap: recovery.wrap,
+      keyCheckValue: base64url(keyCheckValue(root, LOCK_CELL, 1)),
+      rootKeyVersion: 1,
+    },
+  };
+  return { root, recoveryCode: recovery.code, routes };
+}
+
+/** The server's own verification of a posted removal proof against the cell's ceremony key. */
+async function serverAccepts<O extends "revokePasskey" | "removeApp">(
+  root: Uint8Array,
+  op: O,
+  args: CeremonyArguments[O],
+  proof: unknown
+) {
+  const publicKey = Buffer.from(await ceremonyPublicKey(root, LOCK_CELL, 1));
+  const tx: ExomemSql = async (_strings, ...values) => ({
+    rows: [{ challenge_digest: values[0] }],
+  });
+  await verifyCeremonyProof(tx, {
+    op,
+    args,
+    sessionId: LOCK_SESSION,
+    cell: LOCK_CELL,
+    proof: proof as CeremonyProof,
+    records: {
+      ...NO_KEYS_SIDE_RECORDS,
+      ceremonyPublicKey: async (_tx, cell) => (cell === LOCK_CELL ? publicKey : null),
+    },
+  });
+}
+
+/** A button of the open dialog: the card's row and Home's closed dialogs have their own. */
+async function clickInDialog(page: Awaited<ReturnType<typeof home>>, label: string) {
+  const inDialog = () =>
+    [...document.querySelectorAll("dialog[open] button")].find(
+      (element) => element.textContent === label
+    ) as HTMLButtonElement | undefined;
+  await page.until(inDialog, `the dialog's "${label}"`);
+  await act(async () => inDialog()!.click());
+}
+
+it("under the lock, a passkey's Remove runs the unlock and posts a proof the server verifies", async () => {
+  const cell = await lockedCellRoutes();
+  const page = await home(NONE, cell.routes, {
+    ...FACTORS,
+    card: { ...FACTORS.card, passkeys: [LAPTOP] },
+    factorsOn: true,
+    passkeysOffered: true,
+    lockOn: true,
+  });
+  await page.until(() => page.text().includes("Laptop"), "the passkey row");
+  await page.click("Remove");
+  await clickInDialog(page, "Remove");
+  await page.click("Use the recovery code");
+  await page.type("Recovery or contact code", cell.recoveryCode);
+  await page.submit("Unlock");
+  await page.until(() => page.api.factorDeletes.length === 1, "the removal");
+
+  const [removal] = page.api.factorDeletes;
+  assert.equal(removal.path, `/api/evermatter/access/factors/passkeys/${LAPTOP.id}`);
+  await serverAccepts(
+    cell.root,
+    "revokePasskey",
+    { credentialId: LAPTOP.credentialId },
+    removal.body?.proof
+  );
+  assert.deepEqual(page.api.unexpected, [], "no factor check was asked");
+});
+
+it("under the lock, a cancelled unlock removes nothing and says so", async () => {
+  const cell = await lockedCellRoutes();
+  const page = await home(NONE, cell.routes, {
+    ...FACTORS,
+    card: { ...FACTORS.card, authenticatorApp: ACTIVE_APP },
+    factorsOn: true,
+    lockOn: true,
+  });
+  await page.click("Remove");
+  await clickInDialog(page, "Remove");
+  await page.until(() => page.button("Use the recovery code"), "the unlock");
+  await clickInDialog(page, "Cancel");
+  await page.until(() => page.text().includes("Nothing was removed."), "the note");
+  assert.deepEqual(page.api.factorDeletes, []);
+});
+
+it("under the lock, a tab that already unlocked signs the app's removal without a second unlock", async () => {
+  const cell = await lockedCellRoutes();
+  const page = await home(NONE, cell.routes, {
+    ...FACTORS,
+    card: { ...FACTORS.card, authenticatorApp: ACTIVE_APP },
+    factorsOn: true,
+    lockOn: true,
+  });
+  await page.click("Unlock…");
+  await page.click("Use the recovery code");
+  await page.type("Recovery or contact code", cell.recoveryCode);
+  await page.submit("Unlock");
+  await page.until(() => !page.button("Unlock…"), "the unlocked lock section");
+  await page.click("Remove");
+  await clickInDialog(page, "Remove");
+  await page.until(() => page.api.factorDeletes.length === 1, "the removal");
+
+  assert.equal(page.api.codeUnlocks(), 1);
+  const [removal] = page.api.factorDeletes;
+  assert.equal(removal.path, "/api/evermatter/access/factors/app");
+  await serverAccepts(cell.root, "removeApp", { appId: ACTIVE_APP.id }, removal.body?.proof);
+});
+
+it("under the lock, removing the app asks for its code, stays open on a wrong one and sends the next with a proof", async () => {
+  const cell = await lockedCellRoutes();
+  const page = await home(
+    NONE,
+    { ...cell.routes, status: { ...cell.routes.status, totpRequired: true } },
+    {
+      ...FACTORS,
+      card: { ...FACTORS.card, authenticatorApp: ACTIVE_APP },
+      factorsOn: true,
+      lockOn: true,
+    }
+  );
+  page.api.answerFactorDelete((count) =>
+    count === 1
+      ? Response.json(
+          { success: false, error: { code: "FACTOR_REFUSED", message: "refused" } },
+          { status: 403 }
+        )
+      : null
+  );
+  // The card's own "Remove" sits outside the dialog: send the open dialog's form.
+  const removeInDialog = () =>
+    [...document.querySelectorAll("dialog[open] form button")].find(
+      (element) => element.textContent === "Remove"
+    );
+  const submitDialog = async () => {
+    await page.until(removeInDialog, "the dialog's Remove");
+    await act(async () => {
+      removeInDialog()!
+        .closest("form")!
+        .dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+    });
+  };
+  await page.click("Remove");
+  await clickInDialog(page, "Remove");
+  await page.click("Use the recovery code");
+  await page.type("Recovery or contact code", cell.recoveryCode);
+  await page.type("Authenticator app code", "111111");
+  await page.submit("Unlock");
+  // The unlock spent its code: the removal asks for the app's next one before it sends.
+  await page.until(removeInDialog, "the app code step");
+  assert.equal(page.api.factorDeletes.length, 0);
+  await page.type("Authenticator app code", "222222");
+  await submitDialog();
+  await page.until(() => page.text().includes(lockCopy.appCodeRefused), "the refusal");
+  await page.type("Authenticator app code", "333333");
+  await submitDialog();
+  await page.until(() => page.api.factorDeletes.length === 2, "the second removal");
+
+  const [, removal] = page.api.factorDeletes;
+  assert.equal(removal.body?.totpCode, "333333");
+  await serverAccepts(cell.root, "removeApp", { appId: ACTIVE_APP.id }, removal.body?.proof);
+});
+
+it("with the lock off, a passkey's Remove sends no proof and asks for no unlock", async () => {
+  const page = await home(NONE, undefined, {
+    ...FACTORS,
+    card: {
+      ...FACTORS.card,
+      passkeys: [LAPTOP],
+      methods: ["email", "passkey"],
+      factorCheckedAt: new Date().toISOString(),
+    },
+    factorsOn: true,
+    passkeysOffered: true,
+    lockOn: false,
+  });
+  await page.until(() => page.text().includes("Laptop"), "the passkey row");
+  await page.click("Remove");
+  await clickInDialog(page, "Remove");
+  await page.until(() => page.api.factorDeletes.length === 1, "the removal");
+  assert.deepEqual(page.api.factorDeletes, [
+    { path: `/api/evermatter/access/factors/passkeys/${LAPTOP.id}`, body: undefined },
+  ]);
+  assert.equal(page.text().includes("Use the recovery code"), false);
 });

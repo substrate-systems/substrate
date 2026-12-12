@@ -117,7 +117,7 @@ describe("tenant lock wraps against real PostgreSQL", { skip: !DATABASE_URL }, (
     return inserted.rows[0]!.wrap_id as string;
   }
 
-  it("refuses wrap enrolment without or with a wrong authenticator code and changes no ceremony state", async () => {
+  it("refuses wrap enrolment without or with a wrong authenticator code, writes no wrap and counts the miss", async () => {
     await ctx.insertCeremonyKey();
     const secret = await ctx.insertTotp();
     const args = passwordArgs();
@@ -134,12 +134,14 @@ describe("tenant lock wraps against real PostgreSQL", { skip: !DATABASE_URL }, (
         }),
         { code: "FACTOR_REFUSED" }
       );
+      // The refusal commits so the app's try counts, and the challenge it used goes with it: Home
+      // issues a new one for every send.
       const challenge = (
         await ctx.pool.query(
           "SELECT consumed_at FROM exomem_tenant_lock_challenges WHERE challenge_digest IS NOT NULL ORDER BY created_at DESC LIMIT 1"
         )
       ).rows[0]!;
-      assert.equal(challenge.consumed_at, null);
+      assert.notEqual(challenge.consumed_at, null);
     }
     assert.equal(
       (
@@ -225,11 +227,26 @@ describe("tenant lock wraps against real PostgreSQL", { skip: !DATABASE_URL }, (
     );
   });
 
-  it("fails closed on a locked authenticator app for wrap enrolment", async () => {
+  it("asks a locked authenticator app for two consecutive codes at wrap enrolment", async () => {
     await ctx.insertCeremonyKey();
-    await ctx.insertTotp(true);
+    const secret = await ctx.insertTotp(true);
     const args = passwordArgs();
-    await assert.rejects(enrol(args), { code: "AUTHENTICATOR_LOCKED" });
+    const enrolWith = async (codes: { totpCode?: string; nextTotpCode?: string }) => {
+      const issued = await ctx.issue("enrolLockWrap", args);
+      return enrolLockWrap(ctx.actor, {
+        cellId: LOCK_TEST_IDS.cell,
+        arguments: args,
+        proof: ctx.proofFor({ op: "enrolLockWrap", args, challenge: issued.challenge }),
+        savedCodeConfirmed: true,
+        ...codes,
+      });
+    };
+    const now = totpTestCode(secret);
+    await assert.rejects(enrolWith({}), { code: "AUTHENTICATOR_PAIR_REQUIRED" });
+    await assert.rejects(enrolWith({ totpCode: now }), { code: "AUTHENTICATOR_PAIR_REQUIRED" });
+    await assert.rejects(enrolWith({ totpCode: now, nextTotpCode: now }), {
+      code: "AUTHENTICATOR_PAIR_REQUIRED",
+    });
     assert.equal(
       (
         await ctx.pool.query(
@@ -239,6 +256,15 @@ describe("tenant lock wraps against real PostgreSQL", { skip: !DATABASE_URL }, (
       ).rows[0]!.n,
       0
     );
+
+    const next = totpTestCode(secret, new Date(Date.now() + 30_000));
+    const enrolled = await enrolWith({ totpCode: now, nextTotpCode: next });
+    assert.equal(typeof enrolled.wrapId, "string");
+    const app = await ctx.pool.query(
+      "SELECT locked_at, consecutive_misses FROM exomem_totp_authenticators WHERE tenant_id = $1",
+      [LOCK_TEST_IDS.tenant]
+    );
+    assert.deepEqual(app.rows[0], { locked_at: null, consecutive_misses: 0 });
   });
 
   it("refuses an enrolment proof made for another cell and writes no wrap", async () => {
@@ -673,7 +699,7 @@ describe("tenant lock wraps against real PostgreSQL", { skip: !DATABASE_URL }, (
   });
 
   // Task 5.20: on an account with the authenticator app, turning the lock on also needs its
-  // current code; a missing or wrong code is refused before the challenge or email check is used.
+  // current code; a missing or wrong code is refused before the email check is used.
   it("refuses turning the lock on without or with a wrong app code, and turns it on with the current one", async () => {
     await ctx.insertCeremonyKey();
     const recovery = await ctx.addCodeKey("recovery", 1);

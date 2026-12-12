@@ -19,7 +19,7 @@ import {
 } from "./ceremony-proof";
 import { executeExomemSql, withExomemTransaction, type ExomemSql } from "./db";
 import { takeFreshEmailCheck } from "./email-check";
-import { exomemErrors } from "./errors";
+import { exomemErrors, type ExomemHostedError } from "./errors";
 import {
   lockFactorAccount,
   requireRecentFactorCheck,
@@ -31,7 +31,7 @@ import { acceptLockCeremony, requireEnrolmentFinished, requireLockActor } from "
 import { tenantLockWaitHours } from "./tenant-lock-config";
 import { tenantLockEnabled } from "./tenant-lock-switch";
 import { queueTenantLockNotice, type TenantLockNoticeAccount } from "./tenant-lock-notices";
-import { lockTotpPasses } from "./tenant-lock-totp";
+import { lockAppRefusal, type LockAppCodes } from "./tenant-lock-totp";
 import {
   isTenantLockWaitOperation,
   type TenantLockWaitOperation,
@@ -259,7 +259,9 @@ async function takeMaturedTenantLockWait(
  * The one gate in front of an export or a deletion of a locked cell, run in that operation's
  * transaction after the tenant row lock: an owner session, then either the cell's ceremony proof
  * for the operation (with the app code when enrolled, as every lock ceremony asks) or the
- * tenant's matured wait for it with the start factors.
+ * tenant's matured wait for it with the start factors. An app code refusal comes back as
+ * `refusal`: the caller returns it out of its transaction, so the counted try commits, and throws
+ * it after.
  */
 export async function authorizeLockedCellOperation<
   O extends "exportLockedCell" | "deleteLockedCell",
@@ -272,9 +274,8 @@ export async function authorizeLockedCellOperation<
     args: CeremonyArguments[O];
     wait: TenantLockWaitOperation;
     proof: CeremonyProof | null;
-    totpCode: string | null;
-  }
-): Promise<{ via: "ceremony" | "wait"; account: FactorAccount }> {
+  } & LockAppCodes
+): Promise<{ via: "ceremony" | "wait"; account: FactorAccount } | { refusal: ExomemHostedError }> {
   const { account, session } = await lockFactorAccount(tx, actor);
   requireEnrolmentFinished(account);
   if (!input.proof) {
@@ -299,7 +300,8 @@ export async function authorizeLockedCellOperation<
     proof: input.proof,
     records: keysSideRecords,
   });
-  if (!(await lockTotpPasses(tx, account, input.totpCode))) throw exomemErrors.factorRefused();
+  const appRefusal = await lockAppRefusal(tx, account, input, actor);
+  if (appRefusal) return { refusal: appRefusal };
   await acceptLockCeremony(tx, account, input.cellId);
   return { via: "ceremony", account };
 }

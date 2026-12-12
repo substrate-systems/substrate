@@ -8,6 +8,7 @@ import {
   SAY_MAX_CHARS,
 } from "../../lib/exomem-hosted/service-notice-header";
 import type { ServiceNotice } from "../../lib/exomem-hosted/service-notice-model";
+import { tenantLockWaitOperationWords } from "../../lib/exomem/tenant-lock-notice-copy";
 
 // add-exomem-service-notices D3: what the gateway tells a cell about the operator's
 // notices. These cases run the real cache and header encoder against a stand-in for
@@ -443,6 +444,31 @@ describe("the account notice of the tenant lock", () => {
     assert.match(body.say, /A way to unlock your Evermatter was removed\./);
     assert.match(body.say, /Home at https:\/\//);
     assert.equal(encodeTenantLockNoticeHeader(change, change.endsAt), null);
+  });
+
+  it("names the request's own operation when a request that waited is cancelled or used", () => {
+    const said = (change: "wait_cancelled" | "wait_used", operation: "export" | "delete" | null) =>
+      decode(
+        encodeTenantLockNoticeHeader(
+          {
+            kind: "change",
+            change,
+            operation,
+            occurredAt: new Date(T0),
+            endsAt: new Date(T0 + 72 * HOUR),
+          },
+          new Date(T0 + HOUR)
+        )
+      ).say;
+    // Only the operation's word is pinned: the sentence around it is copy, free to change.
+    const words = (["export", "delete", "rekey"] as const).map(tenantLockWaitOperationWords);
+    const named = (say: string) => words.filter((word) => say.includes(word));
+    assert.deepEqual(named(said("wait_cancelled", "delete")), [
+      tenantLockWaitOperationWords("delete"),
+    ]);
+    assert.deepEqual(named(said("wait_used", "export")), [tenantLockWaitOperationWords("export")]);
+    // A notice stored before notices carried their operation names all three.
+    assert.deepEqual(named(said("wait_cancelled", null)), words);
   });
 
   it("fits the header cap with a long public origin and keeps the Home address", () => {
