@@ -955,22 +955,9 @@ export default function HomeClient({
     resume: breakCopy.paused.resume,
   };
 
-  return (
+  // Keep the header mounted across loading, but drop the held key when the owner leaves Home.
+  const home = (
     <HeldRootProvider>
-      <HomeWeb
-        live={live}
-        lost={lostAt !== null}
-        activity={
-          !activityReadFailed && activityPulse
-            ? {
-                kind: activityPulse.action === "saved" ? "save" : "recall",
-                key: activityEventKey(activityPulse),
-                ...(pulseApp ? { from: pulseAppIndex, of: apps!.length } : {}),
-              }
-            : undefined
-        }
-      />
-      {header}
       <div className={`${styles.column} ${styles.homeColumn}`}>
         <StatusBlock
           live={live}
@@ -1247,6 +1234,25 @@ export default function HomeClient({
         />
       )}
     </HeldRootProvider>
+  );
+  return (
+    <>
+      <HomeWeb
+        live={live}
+        lost={lostAt !== null}
+        activity={
+          !activityReadFailed && activityPulse
+            ? {
+                kind: activityPulse.action === "saved" ? "save" : "recall",
+                key: activityEventKey(activityPulse),
+                ...(pulseApp ? { from: pulseAppIndex, of: apps!.length } : {}),
+              }
+            : undefined
+        }
+      />
+      {header}
+      {home}
+    </>
   );
 }
 

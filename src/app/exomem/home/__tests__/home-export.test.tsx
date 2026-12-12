@@ -157,7 +157,12 @@ function protectedExport(state: "ready" | "expired", exportId: string): ExportVi
 // The tenant lock's routes, for a test whose cell is locked: its status and a recovery-code wrap.
 type LockedRoutes = { status: Record<string, unknown>; codeWrap: Record<string, unknown> };
 
-function homeApi(initialExport: ExportView, lock?: LockedRoutes, factors: object = FACTORS) {
+function homeApi(
+  initialExport: ExportView,
+  lock?: LockedRoutes,
+  factors: object = FACTORS,
+  accountRead?: Promise<void>
+) {
   let current = initialExport;
   let answerExportPost: ((body: Record<string, unknown>) => Response) | null = null;
   const exportPosts: ExportPost[] = [];
@@ -198,6 +203,7 @@ function homeApi(initialExport: ExportView, lock?: LockedRoutes, factors: object
       return answerFactorDelete?.(factorDeletes.length) ?? Response.json({ success: true });
     }
     if (path === "/api/evermatter/account" && method === "GET") {
+      await accountRead;
       return Response.json({
         account: OWNER,
         billing: { source: "paddle", checkoutAvailable: true, portalAvailable: true },
@@ -246,7 +252,13 @@ function homeApi(initialExport: ExportView, lock?: LockedRoutes, factors: object
   };
 }
 
-async function home(initialExport: ExportView, lock?: LockedRoutes, factors?: object) {
+/** `accountRead` holds the account route's answer, keeping Home on its loading view until then. */
+async function home(
+  initialExport: ExportView,
+  lock?: LockedRoutes,
+  factors?: object,
+  accountRead?: Promise<void>
+) {
   const dom = new JSDOM('<!doctype html><div id="mount"></div>', {
     url: "http://localhost/exomem/home",
   });
@@ -277,7 +289,7 @@ async function home(initialExport: ExportView, lock?: LockedRoutes, factors?: ob
     disconnect() {}
   }
   const browser = browserStorageDouble();
-  const api = homeApi(initialExport, lock, factors);
+  const api = homeApi(initialExport, lock, factors, accountRead);
   const originals = new Map<string, PropertyDescriptor | undefined>();
   const globals: Record<string, unknown> = {
     window: dom.window,
@@ -388,6 +400,27 @@ const NONE = {
 const PACKING_COPY =
   "Packing your notes and files… Your assistants are back in a few minutes. We’ll email you when it’s ready.";
 const GENERIC_REFUSAL = "That didn’t finish. Try again in a minute.";
+
+it("a theme menu opened while Home loads stays open when Home finishes loading", async () => {
+  let answerAccount = () => {};
+  const page = await home(
+    NONE,
+    undefined,
+    undefined,
+    new Promise<void>((resolve) => {
+      answerAccount = resolve;
+    })
+  );
+  const menu = () => document.querySelector('[role="menu"]');
+  await page.until(() => page.text().includes("One moment."), "the loading view");
+  await act(async () =>
+    (document.querySelector('button[aria-haspopup="menu"]') as HTMLButtonElement).click()
+  );
+  assert.ok(menu(), "the click opens the menu");
+  answerAccount();
+  await page.until(() => page.text().includes("Connected apps"), "the loaded Home");
+  assert.ok(menu(), "loading Home keeps the header, so the open menu stays open");
+});
 
 it("an encrypted export starts with a fresh id and recipient, without naming a predecessor", async () => {
   const page = await home(NONE);
@@ -679,6 +712,22 @@ async function clickInDialog(page: Awaited<ReturnType<typeof home>>, label: stri
   await act(async () => inDialog()!.click());
 }
 
+/** The removal step's own button: the card's "Remove" sits outside the dialog. */
+const removeInDialog = () =>
+  [...document.querySelectorAll("dialog[open] form button")].find(
+    (element) => element.textContent === "Remove"
+  );
+
+/** Sends the open removal dialog's form. */
+async function submitRemoveDialog(page: Awaited<ReturnType<typeof home>>) {
+  await page.until(removeInDialog, "the dialog's Remove");
+  await act(async () => {
+    removeInDialog()!
+      .closest("form")!
+      .dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+  });
+}
+
 it("under the lock, a passkey's Remove runs the unlock and posts a proof the server verifies", async () => {
   const cell = await lockedCellRoutes();
   const page = await home(NONE, cell.routes, {
@@ -766,19 +815,6 @@ it("under the lock, removing the app asks for its code, stays open on a wrong on
         )
       : null
   );
-  // The card's own "Remove" sits outside the dialog: send the open dialog's form.
-  const removeInDialog = () =>
-    [...document.querySelectorAll("dialog[open] form button")].find(
-      (element) => element.textContent === "Remove"
-    );
-  const submitDialog = async () => {
-    await page.until(removeInDialog, "the dialog's Remove");
-    await act(async () => {
-      removeInDialog()!
-        .closest("form")!
-        .dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
-    });
-  };
   await page.click("Remove");
   await clickInDialog(page, "Remove");
   await page.click("Use the recovery code");
@@ -789,14 +825,65 @@ it("under the lock, removing the app asks for its code, stays open on a wrong on
   await page.until(removeInDialog, "the app code step");
   assert.equal(page.api.factorDeletes.length, 0);
   await page.type("Authenticator app code", "222222");
-  await submitDialog();
+  await submitRemoveDialog(page);
   await page.until(() => page.text().includes(lockCopy.appCodeRefused), "the refusal");
   await page.type("Authenticator app code", "333333");
-  await submitDialog();
+  await submitRemoveDialog(page);
   await page.until(() => page.api.factorDeletes.length === 2, "the second removal");
 
   const [, removal] = page.api.factorDeletes;
   assert.equal(removal.body?.totpCode, "333333");
+  await serverAccepts(cell.root, "removeApp", { appId: ACTIVE_APP.id }, removal.body?.proof);
+});
+
+it("under the lock, removing the app sends its current and next codes once a refusal says the app is locked", async () => {
+  const cell = await lockedCellRoutes();
+  const page = await home(
+    NONE,
+    { ...cell.routes, status: { ...cell.routes.status, totpRequired: true } },
+    {
+      ...FACTORS,
+      card: { ...FACTORS.card, authenticatorApp: ACTIVE_APP },
+      factorsOn: true,
+      lockOn: true,
+    }
+  );
+  page.api.answerFactorDelete((count) =>
+    count === 1
+      ? Response.json(
+          { success: false, error: { code: "AUTHENTICATOR_PAIR_REQUIRED", message: "locked" } },
+          { status: 423 }
+        )
+      : null
+  );
+  await page.click("Remove");
+  await clickInDialog(page, "Remove");
+  await page.click("Use the recovery code");
+  await page.type("Recovery or contact code", cell.recoveryCode);
+  await page.type("Authenticator app code", "111111");
+  await page.submit("Unlock");
+  await page.until(removeInDialog, "the app code step");
+  assert.equal(
+    page.text().includes(lockCopy.totpNextLabel),
+    false,
+    "an unlocked app asks one code"
+  );
+  await page.type("Authenticator app code", "222222");
+  await submitRemoveDialog(page);
+  await page.until(
+    () => page.text().includes(lockCopy.authenticatorPairRequired),
+    "the locked app's refusal"
+  );
+  await page.type("Authenticator app code", "333333");
+  await page.type(lockCopy.totpNextLabel, "444444");
+  await submitRemoveDialog(page);
+  await page.until(() => page.api.factorDeletes.length === 2, "the second removal");
+
+  const [first, removal] = page.api.factorDeletes;
+  assert.equal(first.body?.totpCode, "222222");
+  assert.equal(first.body?.nextTotpCode, undefined);
+  assert.equal(removal.body?.totpCode, "333333");
+  assert.equal(removal.body?.nextTotpCode, "444444");
   await serverAccepts(cell.root, "removeApp", { appId: ACTIVE_APP.id }, removal.body?.proof);
 });
 
