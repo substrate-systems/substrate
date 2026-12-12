@@ -868,10 +868,8 @@ export default function HomeClient({
     const copy = NOT_HOME_COPY[mode.kind];
     const subscribe = mode.kind === "subscribe" ? subscribeView(friendOffer, price) : null;
     const reference = account?.supportReference ?? lifecycle.requestId ?? null;
-    // The same root as the home view below: a different root type remounts the header when Home
-    // finishes loading, which closes a theme menu opened while it loaded.
     return (
-      <HeldRootProvider>
+      <>
         <HomeWeb live={false} />
         {header}
         <div className={styles.column} aria-busy={mode.kind === "loading" || undefined}>
@@ -908,7 +906,7 @@ export default function HomeClient({
           )}
         </div>
         {dialogs}
-      </HeldRootProvider>
+      </>
     );
   }
 
@@ -957,22 +955,9 @@ export default function HomeClient({
     resume: breakCopy.paused.resume,
   };
 
-  return (
+  // Keep the header mounted across loading, but drop the held key when the owner leaves Home.
+  const home = (
     <HeldRootProvider>
-      <HomeWeb
-        live={live}
-        lost={lostAt !== null}
-        activity={
-          !activityReadFailed && activityPulse
-            ? {
-                kind: activityPulse.action === "saved" ? "save" : "recall",
-                key: activityEventKey(activityPulse),
-                ...(pulseApp ? { from: pulseAppIndex, of: apps!.length } : {}),
-              }
-            : undefined
-        }
-      />
-      {header}
       <div className={`${styles.column} ${styles.homeColumn}`}>
         <StatusBlock
           live={live}
@@ -1249,6 +1234,25 @@ export default function HomeClient({
         />
       )}
     </HeldRootProvider>
+  );
+  return (
+    <>
+      <HomeWeb
+        live={live}
+        lost={lostAt !== null}
+        activity={
+          !activityReadFailed && activityPulse
+            ? {
+                kind: activityPulse.action === "saved" ? "save" : "recall",
+                key: activityEventKey(activityPulse),
+                ...(pulseApp ? { from: pulseAppIndex, of: apps!.length } : {}),
+              }
+            : undefined
+        }
+      />
+      {header}
+      {home}
+    </>
   );
 }
 
