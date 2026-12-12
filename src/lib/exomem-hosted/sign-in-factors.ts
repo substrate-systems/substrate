@@ -10,6 +10,7 @@
  */
 
 import { applyAddCodeKey, applyReplaceCodeKeys, applyRevokeCodeKey, revokeActiveCodeKeys } from "./code-keys";
+import { CEREMONY_OPERATIONS } from "../exomem/ceremony-protocol";
 import {
   keysSideRecords,
   verifyCeremonyProof,
@@ -19,27 +20,44 @@ import {
   type CodeKeyInput,
   type KeysSideRecords,
 } from "./ceremony-proof";
-import { checkAppInSession } from "./authenticator-app";
+import {
+  cancelAppEnrolment,
+  checkAppInSession,
+  confirmPendingApp,
+  readPendingApp,
+  removeConfirmedApp,
+} from "./authenticator-app";
 import { executeExomemSql, withExomemTransaction, type ExomemSql } from "./db";
 import { passEmailCheck as passCheck, sendEmailCheck as sendCheck, takeFreshEmailCheck as takeFresh } from "./email-check";
-import { exomemErrors } from "./errors";
+import { exomemErrors, type ExomemHostedError } from "./errors";
 import { emitAccessEvent } from "./http";
 import { passkeyView, revokePasskeyRow, type PasskeyView } from "./passkeys";
-import { signInFactorSettings, totpSeedKeyRing } from "./sign-in-factor-settings";
+import { mintSessionMaterial, type SessionMaterial } from "./sessions";
+import {
+  signInFactorSettings,
+  totpSeedKeyRing,
+  type SignInFactorSettings,
+  type TotpSeedKeyRing,
+} from "./sign-in-factor-settings";
 import {
   authorizeFactorChange,
   lockFactorAccount,
   queueFactorNotice,
+  type ActorSession,
   type AuthMethod,
   type FactorAccount,
   type FactorActor,
 } from "./sign-in-factor-state";
 import { acceptLockCeremony } from "./tenant-lock";
+import { lockAppRefusal, type LockAppCodes } from "./tenant-lock-totp";
+import { requireWorkingUnlockLeft } from "./tenant-lock-wraps";
 
 /** An owner session as the keys side holds it. */
 export type OwnerSession = { id: string; tenantId: string; userId: string; reviewerCredentialId?: string | null };
 
-function ownerActor(session: OwnerSession): Extract<FactorActor, { kind: "owner" }> {
+type OwnerActor = Extract<FactorActor, { kind: "owner" }>;
+
+function ownerActor(session: OwnerSession): OwnerActor {
   return {
     kind: "owner",
     sessionId: session.id,
@@ -62,14 +80,21 @@ async function accountCell(tx: ExomemSql, tenantId: string): Promise<string | nu
 }
 
 /**
- * Locks the account and authorizes one change: a proof against the account's cell when one is
- * given or the lock is on, otherwise the change's factor check or mailbox proof.
+ * Locks the account and authorizes one keys-side change: a proof against the account's cell when
+ * one is given or the lock is on, otherwise the change's factor check or mailbox proof.
  */
 async function authorizeKeysSideChange<O extends CeremonyOperation>(
   tx: ExomemSql,
-  input: { session: OwnerSession; op: O; args: CeremonyArguments[O]; proof: CeremonyProof | null; records: KeysSideRecords; cell?: "account" | "rekey" }
+  input: {
+    actor: OwnerActor;
+    op: O;
+    args: CeremonyArguments[O];
+    proof: CeremonyProof | null;
+    records: KeysSideRecords;
+    cell?: "account" | "rekey";
+  }
 ): Promise<FactorAccount> {
-  const actor = ownerActor(input.session);
+  const { actor } = input;
   const { account, session } = await lockFactorAccount(tx, actor);
   const lockOn = await input.records.lockOn(tx, account.tenantId);
   if (lockOn && (input.op === "addCodeKey" || input.op === "revokeCodeKey" || input.op === "replaceCodeKeys")) {
@@ -78,20 +103,119 @@ async function authorizeKeysSideChange<O extends CeremonyOperation>(
   if (input.proof || lockOn || input.cell === "rekey") {
     const cell =
       input.cell === "rekey" ? await input.records.rekeyNewCell(tx, account.tenantId) : await accountCell(tx, account.tenantId);
-    try {
-      await verifyCeremonyProof(tx, { op: input.op, args: input.args, sessionId: actor.sessionId, cell, proof: input.proof, records: input.records });
-    } catch (error) {
-      emitAccessEvent({ event: "access.ceremony_proof.refused", outcome: "denied", tenantId: account.tenantId, reason: input.op });
-      throw error;
-    }
+    await verifyProof(tx, { ...input, account, cell });
     // A ceremony of the account's cell is an unlock: it cancels a live request without a secret,
     // as every lock ceremony does. The re-key's proof is by the new cell, which holds no request.
     if (input.cell !== "rekey" && cell) await acceptLockCeremony(tx, account, cell);
     return account;
   }
-  const change = input.op === "revokePasskey" ? "remove_factor" : "code_key";
-  await authorizeFactorChange(tx, { actor, account, session, change, factorsOn: signInFactorSettings().factorsOn });
+  await authorizeByFactorCheck(tx, {
+    actor,
+    account,
+    session,
+    op: input.op,
+    factorsOn: signInFactorSettings().factorsOn,
+  });
   return account;
+}
+
+async function verifyProof<O extends CeremonyOperation>(
+  tx: ExomemSql,
+  input: {
+    actor: OwnerActor;
+    account: FactorAccount;
+    op: O;
+    args: CeremonyArguments[O];
+    cell: string | null;
+    proof: CeremonyProof | null;
+    records: KeysSideRecords;
+  }
+): Promise<void> {
+  const { account, op, cell } = input;
+  try {
+    await verifyCeremonyProof(tx, {
+      op,
+      args: input.args,
+      sessionId: input.actor.sessionId,
+      cell,
+      proof: input.proof,
+      records: input.records,
+    });
+  } catch (error) {
+    emitAccessEvent({
+      event: "access.ceremony_proof.refused",
+      outcome: "denied",
+      tenantId: account.tenantId,
+      reason: op,
+    });
+    throw error;
+  }
+}
+
+/** The sign-in factor check an operation's table row names in place of its proof. */
+async function authorizeByFactorCheck(
+  tx: ExomemSql,
+  input: {
+    actor: OwnerActor;
+    account: FactorAccount;
+    session: ActorSession;
+    op: CeremonyOperation;
+    factorsOn: boolean;
+  }
+): Promise<void> {
+  const change = CEREMONY_OPERATIONS[input.op].factorCheck;
+  if (change === null) throw exomemErrors.ceremonyProofRefused();
+  await authorizeFactorChange(tx, {
+    actor: input.actor,
+    account: input.account,
+    session: input.session,
+    change,
+    factorsOn: input.factorsOn,
+  });
+}
+
+/** Home's own request for a factor change: the cell's proof and the app codes the lock asks. */
+export type HomeFactorRequest = { proof: CeremonyProof | null } & LockAppCodes;
+
+/**
+ * Authorizes Home's own change of a factor, after `lockFactorAccount`. Under the lock it is a lock
+ * ceremony of the account's cell: the proof, then the app's code as every lock ceremony asks it.
+ * The app's refusal is returned, not thrown, so the caller commits the try it counted. With the
+ * lock off the operation's factor check decides and a proof counts for nothing: any session can
+ * register a ceremony key on a cell that is not locked yet. Answers the locked cell, or null.
+ */
+async function authorizeHomeChange<O extends "revokePasskey" | "removeApp" | "addApp">(
+  tx: ExomemSql,
+  input: {
+    actor: OwnerActor;
+    locked: { account: FactorAccount; session: ActorSession };
+    op: O;
+    args: CeremonyArguments[O];
+    request: HomeFactorRequest;
+    records: KeysSideRecords;
+    factorsOn: boolean;
+  }
+): Promise<{ cell: string | null } | { refusal: ExomemHostedError }> {
+  const { actor, op } = input;
+  const { account, session } = input.locked;
+  if (!(await input.records.lockOn(tx, account.tenantId))) {
+    await authorizeByFactorCheck(tx, { actor, account, session, op, factorsOn: input.factorsOn });
+    return { cell: null };
+  }
+  const cell = await accountCell(tx, account.tenantId);
+  await verifyProof(tx, {
+    actor,
+    account,
+    op,
+    args: input.args,
+    cell,
+    proof: input.request.proof,
+    records: input.records,
+  });
+  const refusal = await lockAppRefusal(tx, account, input.request, actor);
+  if (refusal) return { refusal };
+  if (cell) await acceptLockCeremony(tx, account, cell);
+  return { cell };
 }
 
 /** One passkey of the session's account by credential ID (unpadded base64url), active or revoked. */
@@ -124,22 +248,215 @@ export async function listPasskeys(session: OwnerSession): Promise<PasskeyView[]
   return (rows as Parameters<typeof passkeyView>[0][]).map(passkeyView);
 }
 
+async function revokeWithNotice(
+  tx: ExomemSql,
+  account: FactorAccount,
+  credentialId: string,
+  cause: "keys_side" | "owner"
+): Promise<void> {
+  const removed = await revokePasskeyRow(tx, {
+    tenantId: account.tenantId,
+    where: { credentialId: Buffer.from(credentialId, "base64url") },
+    cause,
+  });
+  await queueFactorNotice(tx, account, {
+    change: "passkey_removed",
+    factorName: removed.name,
+    dedupeKey: `passkey_removed:${removed.id}`,
+  });
+}
+
+async function activePasskeyCredential(tx: ExomemSql, tenantId: string, passkeyId: string): Promise<string | null> {
+  const { rows } = await tx`
+    /* exomem:active-passkey-credential */
+    SELECT credential_id FROM exomem_passkeys
+    WHERE id = ${passkeyId}::uuid AND tenant_id = ${tenantId}::uuid AND revoked_at IS NULL
+  `;
+  return (rows[0] as { credential_id: Buffer } | undefined)?.credential_id.toString("base64url") ?? null;
+}
+
+/** The keys side's revoke of one passkey by credential ID, under the cell's `revokePasskey` proof. */
 export async function revokePasskey(
   session: OwnerSession,
   credentialId: string,
   proof: CeremonyProof | null,
   records: KeysSideRecords = keysSideRecords
 ): Promise<void> {
+  const actor = ownerActor(session);
   await withExomemTransaction(async (tx) => {
-    const account = await authorizeKeysSideChange(tx, { session, op: "revokePasskey", args: { credentialId }, proof, records });
-    const removed = await revokePasskeyRow(tx, {
-      tenantId: account.tenantId,
-      where: { credentialId: Buffer.from(credentialId, "base64url") },
-      cause: proof ? "keys_side" : "owner",
+    const account = await authorizeKeysSideChange(tx, {
+      actor,
+      op: "revokePasskey",
+      args: { credentialId },
+      proof,
+      records,
     });
-    await queueFactorNotice(tx, account, { change: "passkey_removed", factorName: removed.name, dedupeKey: `passkey_removed:${removed.id}` });
+    await revokeWithNotice(tx, account, credentialId, proof ? "keys_side" : "owner");
   });
-  emitAccessEvent({ event: "access.factor.removed", outcome: "succeeded", tenantId: session.tenantId, reason: "passkey" });
+  emitAccessEvent({
+    event: "access.factor.removed",
+    outcome: "succeeded",
+    tenantId: actor.tenantId,
+    reason: "passkey",
+  });
+}
+
+/**
+ * Home's removal of a passkey by its row ID. Under the lock it needs the cell's `revokePasskey`
+ * proof over the credential ID and the app's code, and it keeps the cell a working unlock method.
+ */
+export async function removePasskey(
+  actor: FactorActor,
+  passkeyId: string,
+  request: HomeFactorRequest,
+  records: KeysSideRecords = keysSideRecords
+): Promise<void> {
+  if (actor.kind !== "owner") throw exomemErrors.recoverySessionInvalid();
+  const refusal = await withExomemTransaction(async (tx) => {
+    const locked = await lockFactorAccount(tx, actor);
+    // The proof binds the credential ID, so the row ID is resolved to it first.
+    const credentialId = await activePasskeyCredential(tx, locked.account.tenantId, passkeyId);
+    if (credentialId === null) throw exomemErrors.notFound();
+    const authorized = await authorizeHomeChange(tx, {
+      actor,
+      locked,
+      op: "revokePasskey",
+      args: { credentialId },
+      request,
+      records,
+      factorsOn: signInFactorSettings().factorsOn,
+    });
+    if ("refusal" in authorized) return authorized.refusal;
+    if (authorized.cell) {
+      await requireWorkingUnlockLeft(tx, {
+        cellId: authorized.cell,
+        tenantId: actor.tenantId,
+        removing: { credentialId: Buffer.from(credentialId, "base64url") },
+      });
+    }
+    // The owner removed it from Home, with or without the lock's proof; "keys_side" names the
+    // keys side's own revoke, which a re-key runs.
+    await revokeWithNotice(tx, locked.account, credentialId, "owner");
+    return null;
+  });
+  if (refusal) throw refusal;
+  emitAccessEvent({
+    event: "access.factor.removed",
+    outcome: "succeeded",
+    tenantId: actor.tenantId,
+    reason: "passkey",
+  });
+}
+
+/**
+ * Removes the authenticator app, or cancels an unconfirmed enrolment. A confirmed app is a factor:
+ * under the tenant lock its removal needs the cell's `removeApp` proof over the app's ID and then
+ * the app's own code, so a bad proof never reaches the app's code or its miss counter.
+ */
+export async function removeAuthenticatorApp(
+  actor: FactorActor,
+  request: HomeFactorRequest,
+  records: KeysSideRecords = keysSideRecords
+): Promise<void> {
+  if (actor.kind !== "owner") throw exomemErrors.recoverySessionInvalid();
+  const outcome = await withExomemTransaction(async (tx) => {
+    const locked = await lockFactorAccount(tx, actor);
+    const app = locked.account.app;
+    if (!app) throw exomemErrors.notFound();
+    // An unconfirmed enrolment grants nothing, so its cancel needs no proof, under the lock too.
+    if (!app.confirmed) {
+      await cancelAppEnrolment(tx, app.id);
+      return { removed: false };
+    }
+    const authorized = await authorizeHomeChange(tx, {
+      actor,
+      locked,
+      op: "removeApp",
+      args: { appId: app.id },
+      request,
+      records,
+      factorsOn: signInFactorSettings().factorsOn,
+    });
+    if ("refusal" in authorized) return authorized;
+    await removeConfirmedApp(tx, locked.account, app.id);
+    return { removed: true };
+  });
+  if ("refusal" in outcome) throw outcome.refusal;
+  if (outcome.removed)
+    emitAccessEvent({
+      event: "access.factor.removed",
+      outcome: "succeeded",
+      tenantId: actor.tenantId,
+      reason: "totp",
+    });
+}
+
+/**
+ * Confirms an authenticator-app enrolment with a code from the app, which makes the app a factor.
+ * An owner's confirm is Home's change: under the lock it needs the cell's `addApp` proof over the
+ * enrolment's ID. A recovery session holds no unlock, so it keeps the factor rules it had.
+ */
+export async function confirmAuthenticatorApp(
+  actor: FactorActor,
+  input: {
+    code: string;
+    authenticatorId: string;
+    recoveryCodeKey: CodeKeyInput | null;
+    proof: CeremonyProof | null;
+  },
+  settings: SignInFactorSettings,
+  ring: TotpSeedKeyRing,
+  records: KeysSideRecords = keysSideRecords
+): Promise<{ ownerSession: (SessionMaterial & { sessionId: string }) | null }> {
+  const material = actor.kind === "recovery" ? mintSessionMaterial() : undefined;
+  const outcome = await withExomemTransaction(async (tx) => {
+    // The tenant row FOR UPDATE first (decision 13): the confirm's trigger and a recovery's session
+    // insert both need it, so taking it here keeps every such transaction in one order.
+    const locked = await lockFactorAccount(tx, actor);
+    const app = await readPendingApp(tx, locked.account.tenantId, input.authenticatorId);
+    if (actor.kind === "owner") {
+      const authorized = await authorizeHomeChange(tx, {
+        actor,
+        locked,
+        op: "addApp",
+        args: { authenticatorId: app.id },
+        request: { proof: input.proof },
+        records,
+        factorsOn: settings.factorsOn,
+      });
+      if ("refusal" in authorized) return authorized;
+    } else {
+      await authorizeFactorChange(tx, {
+        actor,
+        ...locked,
+        change: "add_factor",
+        factorsOn: settings.factorsOn,
+      });
+    }
+    const ownerSessionId = await confirmPendingApp(tx, {
+      actor,
+      locked,
+      app,
+      code: input.code,
+      recoveryCodeKey: input.recoveryCodeKey,
+      ring,
+      ownerSession: material,
+    });
+    return { ownerSessionId, tenantId: locked.account.tenantId };
+  });
+  if ("refusal" in outcome) throw outcome.refusal;
+  emitAccessEvent({
+    event: "access.factor.added",
+    outcome: "succeeded",
+    tenantId: outcome.tenantId,
+    reason: "totp",
+  });
+  return {
+    ownerSession:
+      material && outcome.ownerSessionId
+        ? { ...material, sessionId: outcome.ownerSessionId }
+        : null,
+  };
 }
 
 /**
@@ -153,7 +470,7 @@ export async function completeRekey(
   records: KeysSideRecords = keysSideRecords
 ): Promise<{ codeKeyIds: string[] }> {
   const ids = await withExomemTransaction(async (tx) => {
-    const account = await authorizeKeysSideChange(tx, { session, op: "completeRekey", args, proof, records, cell: "rekey" });
+    const account = await authorizeKeysSideChange(tx, { actor: ownerActor(session), op: "completeRekey", args, proof, records, cell: "rekey" });
     const keep = args.keep.map((id) => Buffer.from(id, "base64url"));
     await tx`
       /* exomem:rekey-revoke-passkeys */
@@ -180,7 +497,7 @@ export async function addCodeKey(
   records: KeysSideRecords = keysSideRecords
 ): Promise<{ codeKeyId: string }> {
   const codeKeyId = await withExomemTransaction(async (tx) => {
-    const account = await authorizeKeysSideChange(tx, { session, op: "addCodeKey", args: key, proof, records });
+    const account = await authorizeKeysSideChange(tx, { actor: ownerActor(session), op: "addCodeKey", args: key, proof, records });
     return applyAddCodeKey(tx, account, key);
   });
   emitAccessEvent({ event: "access.code_key.changed", outcome: "succeeded", tenantId: session.tenantId, reason: "add" });
@@ -194,7 +511,7 @@ export async function revokeCodeKey(
   records: KeysSideRecords = keysSideRecords
 ): Promise<void> {
   await withExomemTransaction(async (tx) => {
-    const account = await authorizeKeysSideChange(tx, { session, op: "revokeCodeKey", args: { codeKeyId: codeKeyId.toLowerCase() }, proof, records });
+    const account = await authorizeKeysSideChange(tx, { actor: ownerActor(session), op: "revokeCodeKey", args: { codeKeyId: codeKeyId.toLowerCase() }, proof, records });
     await applyRevokeCodeKey(tx, account, codeKeyId);
   });
   emitAccessEvent({ event: "access.code_key.changed", outcome: "succeeded", tenantId: session.tenantId, reason: "revoke" });
@@ -207,7 +524,7 @@ export async function replaceCodeKeys(
   records: KeysSideRecords = keysSideRecords
 ): Promise<{ codeKeyIds: string[] }> {
   const ids = await withExomemTransaction(async (tx) => {
-    const account = await authorizeKeysSideChange(tx, { session, op: "replaceCodeKeys", args: { codeKeys }, proof, records });
+    const account = await authorizeKeysSideChange(tx, { actor: ownerActor(session), op: "replaceCodeKeys", args: { codeKeys }, proof, records });
     return applyReplaceCodeKeys(tx, account, codeKeys);
   });
   emitAccessEvent({ event: "access.code_key.changed", outcome: "succeeded", tenantId: session.tenantId, reason: "replace" });

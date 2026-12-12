@@ -158,6 +158,8 @@ export function RecoveryHome() {
           tenantId={factors.tenantId}
           email={null}
           passkeysOffered={passkeys}
+          // A recovery session only adds a factor; removals, which the lock gates, are Home's.
+          lockOn={false}
           onChanged={refresh}
           // The owner's Home reads the after-recovery notice from the server's card.
           onRecovered={() => window.location.replace(appPagePathHere("/exomem/home"))}

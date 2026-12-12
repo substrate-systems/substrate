@@ -231,6 +231,17 @@ export const exomemErrors = {
       message:
         "Your authenticator app is locked. Use a passkey if you have one, or recover with a recovery code.",
     }),
+  /**
+   * A tenant-lock ceremony met a locked authenticator app without a passing pair: one code, none,
+   * or two that are not the app's current code and the code after it.
+   */
+  authenticatorPairRequired: () =>
+    new ExomemHostedError({
+      code: "AUTHENTICATOR_PAIR_REQUIRED",
+      status: 423,
+      message:
+        "Your authenticator app is locked. Send two consecutive codes from it: the code it shows now as totpCode, and the next code it shows as nextTotpCode.",
+    }),
   /** The pending second step is missing, expired or out of tries. */
   secondStepInvalid: () =>
     new ExomemHostedError({

@@ -99,8 +99,9 @@ export const lockCopy = {
   totpLabel: "Authenticator app code",
   totpHint:
     "A fresh 6-digit code from your authenticator app. Each step needs its own code; if one was just accepted, wait for the next code.",
-  totpLockedBody:
-    "The authenticator app is locked. Remove it or re-enrol it under Sign-in before using the tenant lock.",
+  totpPairHint: "The app is locked. Enter the code it shows now.",
+  totpNextLabel: "The next code",
+  totpNextHint: "Wait for the app to show its next code, then type it.",
 
   enabledTitle: "Tenant lock is on",
   enabledBody:
@@ -151,8 +152,8 @@ export const lockCopy = {
   notReady:
     "The lock is not ready to turn on yet. Finish the recovery code and an unlock method first.",
   proofRefused: "The platform refused the proof. Start this step again.",
-  authenticatorLocked:
-    "The authenticator app is locked. Remove it or re-enrol it under Sign-in before using the tenant lock.",
+  authenticatorPairRequired:
+    "Your authenticator app is locked. Enter the code it shows now and the next one.",
   sessionInvalid: "Your sign-in expired. Sign in again.",
   notCurrent: "Not current: the last read failed.",
 
@@ -205,6 +206,7 @@ export const lockCopy = {
   waitNotNeeded: "The lock is off, so no request is needed.",
   unlockRequired: "Unlock the vault, or use a request that has finished waiting.",
   appCodeRefused: "That app code didn’t work. Wait for the next code and try again.",
+  tooManyTries: "Too many tries. Wait a while, then try again.",
   lockUnreadable: "The tenant lock can’t be read right now. Try again.",
   gateTitle: {
     export: "Unlock to export",
@@ -228,8 +230,10 @@ export function refusalCopy(code: string | null): string | null {
       return lockCopy.notReady;
     case "CEREMONY_PROOF_REFUSED":
       return lockCopy.proofRefused;
-    case "AUTHENTICATOR_LOCKED":
-      return lockCopy.authenticatorLocked;
+    case "AUTHENTICATOR_PAIR_REQUIRED":
+      return lockCopy.authenticatorPairRequired;
+    case "RATE_LIMITED":
+      return lockCopy.tooManyTries;
     case "EXOMEM_SESSION_INVALID":
       return lockCopy.sessionInvalid;
     case "TENANT_LOCK_WAIT_LIVE":

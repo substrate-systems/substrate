@@ -105,6 +105,7 @@ import { activityEventKey, createActivityObserver, type ActivityEvent } from "./
 import { SourceOffer } from "@/components/exomem/SourceOffer";
 import { useHomeFactors } from "../_factors/home-factors";
 import { lockCopy } from "../_lock/copy";
+import { HeldRootProvider } from "../_lock/held-root";
 import { readLockedCell, type LockStatus } from "../_lock/lock-api";
 import type { LockedCellProof, LockedCellRefusal } from "../_lock/locked-cell";
 
@@ -864,6 +865,7 @@ export default function HomeClient({
     enabled: account?.kind === "owner" && !signedOut && !signingOut,
     email: account?.kind === "owner" ? account.email : null,
     onSignedOut: goToSignIn,
+    onLockStale: () => setLockRevision((revision) => revision + 1),
   });
 
   // --- Render ---
@@ -1022,22 +1024,9 @@ export default function HomeClient({
     resume: breakCopy.paused.resume,
   };
 
-  return (
-    <>
-      <HomeWeb
-        live={live}
-        lost={lostAt !== null}
-        activity={
-          !activityReadFailed && activityPulse
-            ? {
-                kind: activityPulse.action === "saved" ? "save" : "recall",
-                key: activityEventKey(activityPulse),
-                ...(pulseApp ? { from: pulseAppIndex, of: apps!.length } : {}),
-              }
-            : undefined
-        }
-      />
-      {header}
+  // Keep the header mounted across loading, but drop the held key when the owner leaves Home.
+  const home = (
+    <HeldRootProvider>
       <div className={`${styles.column} ${styles.homeColumn}`}>
         <StatusBlock
           live={live}
@@ -1314,6 +1303,25 @@ export default function HomeClient({
           onAccountLost={goToSignIn}
         />
       )}
+    </HeldRootProvider>
+  );
+  return (
+    <>
+      <HomeWeb
+        live={live}
+        lost={lostAt !== null}
+        activity={
+          !activityReadFailed && activityPulse
+            ? {
+                kind: activityPulse.action === "saved" ? "save" : "recall",
+                key: activityEventKey(activityPulse),
+                ...(pulseApp ? { from: pulseAppIndex, of: apps!.length } : {}),
+              }
+            : undefined
+        }
+      />
+      {header}
+      {home}
     </>
   );
 }

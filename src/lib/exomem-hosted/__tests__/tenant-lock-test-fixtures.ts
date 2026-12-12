@@ -10,6 +10,7 @@ import {
   type CeremonyProof,
 } from "../ceremony-proof";
 import { __setExomemSqlForTests, __setExomemTransactionForTests, type ExomemSql } from "../db";
+import { RECOVERY_CSRF_COOKIE, RECOVERY_SESSION_COOKIE } from "../renamed-cookies";
 import { digestSecret, generateExternalToken } from "../security";
 import type { FactorActor } from "../sign-in-factor-state";
 import { issueTenantLockChallenge } from "../tenant-lock";
@@ -151,6 +152,8 @@ export async function createLockTestContext(
 
   async function reset() {
     await pool.query("TRUNCATE TABLE exomem_users, users CASCADE");
+    // Rate-limit buckets hang off no user: a budget one case spends would refuse the next.
+    await pool.query("TRUNCATE TABLE exomem_rate_limit_buckets");
     await pool.query("INSERT INTO exomem_users (id, email) VALUES ($1, 'lock-tests@example.com')", [
       LOCK_TEST_IDS.user,
     ]);
@@ -227,7 +230,7 @@ export async function createLockTestContext(
         method,
         headers: {
           cookie: recovery
-            ? `exomem_recovery_session=${recoveryCookie}; exomem_recovery_csrf=${recoveryCsrf}`
+            ? `${RECOVERY_SESSION_COOKIE.name}=${recoveryCookie}; ${RECOVERY_CSRF_COOKIE.name}=${recoveryCsrf}`
             : `exomem_session=${cookie}; exomem_csrf=${csrf}`,
           origin: "https://app.example.test",
           host: "app.example.test",

@@ -256,6 +256,7 @@ export const flowCopy = {
   removeLine: "It stops signing in at once.",
   removePrimary: "Remove",
   removing: "Removing…",
+  notRemoved: "Nothing was removed.",
   // The authenticator app.
   appTitle: "Add an authenticator app",
   appLine: "Scan this with your authenticator app, then type the 6 digits it shows.",

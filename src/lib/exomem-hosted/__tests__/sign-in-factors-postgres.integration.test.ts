@@ -215,10 +215,12 @@ describe("sign-in factors against real PostgreSQL", { skip: !DATABASE_URL }, () 
          ) VALUES ($1, $2, $3, -7, $4, false, false, true, 'Key')`,
         [TENANT, randomBytes(16), randomBytes(77), randomUUID()]
       );
-      const session = insertSession(pool, ["email_code"]);
+      // Attach the expectation now: the insert can reject before COMMIT returns, and node:test
+      // fails a test on a rejection that nothing handles yet.
+      const refused = assert.rejects(insertSession(pool, ["email_code"]), refusedByTrigger);
       await waitUntilBlocked("INSERT INTO exomem_sessions");
       await enrolment.query("COMMIT");
-      await assert.rejects(session, refusedByTrigger);
+      await refused;
     } finally {
       await enrolment.query("ROLLBACK").catch(() => {});
       enrolment.release();
