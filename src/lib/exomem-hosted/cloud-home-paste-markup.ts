@@ -1,39 +1,49 @@
-import { runInNewContext } from "node:vm";
-import type { Root, RootContent } from "mdast";
-import { homePasteHasWebScheme } from "../exomem/cloud-home-paste-contract";
-import { parseExomemMarkdown } from "../exomem/markdown";
+import { execFile } from "node:child_process";
+import { join } from "node:path";
+import { z } from "zod";
 
-// The parser's time grows faster than the text: 16 KiB of nested containers or emphasis runs
-// takes seconds and can overflow the stack. A grammar-shaped pre-check misses forms such as
-// footnote definitions, so the parse itself is bounded. vm's timeout terminates the synchronous
-// parse, and the server keeps running.
-const PARSE_BUDGET_MS = 1_000;
+const MARKUP_CHECK_DEADLINE_MS = 2_000;
+const MAX_ACTIVE_CHECKS = 2;
+const CheckResult = z.enum(["plain", "markup", "too_complex"]);
+type MarkupCheck = z.infer<typeof CheckResult> | "busy" | "unavailable";
 
-function hasUnsupportedMarkup(text: string): boolean {
-  const nodes: (Root | RootContent)[] = [parseExomemMarkdown(text)];
-  while (nodes.length) {
-    const node = nodes.pop()!;
-    if (node.type === "html") return true;
-    if ("url" in node && (homePasteHasWebScheme(node.url) || node.url.startsWith("//")))
-      return true;
-    if (node.type === "text" && homePasteHasWebScheme(node.value)) return true;
-    if ("children" in node) nodes.push(...node.children);
-  }
-  return false;
-}
+let activeChecks = 0;
 
-// The Source writer stores Markdown. Use the Viewer's parser so decoded link
-// targets and GFM autolinks cannot bypass the text-only route.
-export function homePasteMarkup(text: string): "plain" | "markup" | "too_complex" {
+export async function homePasteMarkup(text: string): Promise<MarkupCheck> {
+  // Bound parser CPU and memory without holding a queue of owner text.
+  if (activeChecks >= MAX_ACTIVE_CHECKS) return "busy";
+  activeChecks += 1;
   try {
-    const found = runInNewContext(
-      "check(text)",
-      { check: hasUnsupportedMarkup, text },
-      { timeout: PARSE_BUDGET_MS }
-    ) as boolean;
-    return found ? "markup" : "plain";
-  } catch {
-    // A timeout or a stack overflow: the text was not checked, so it is not sent.
-    return "too_complex";
+    return await new Promise<MarkupCheck>((resolve) => {
+      const deadline = performance.now() + MARKUP_CHECK_DEADLINE_MS;
+      const child = execFile(
+        process.execPath,
+        [
+          "--max-old-space-size=96",
+          // Next traces this static path. The build bundles the parser and its dependencies here.
+          join(process.cwd(), "dist/home-paste-check.mjs"),
+        ],
+        {
+          encoding: "utf8",
+          env: { NODE_ENV: "production" },
+          timeout: MARKUP_CHECK_DEADLINE_MS,
+          killSignal: "SIGKILL",
+          maxBuffer: 64,
+        },
+        (error, stdout) => {
+          if ((error?.killed && error.signal === "SIGKILL") || performance.now() >= deadline) {
+            resolve("too_complex");
+            return;
+          }
+          const result = CheckResult.safeParse(stdout);
+          resolve(!error && result.success ? result.data : "unavailable");
+        }
+      );
+      // The callback reports failed startup and exit. A closed pipe must not crash the web process.
+      child.stdin?.on("error", () => {});
+      child.stdin?.end(text);
+    });
+  } finally {
+    activeChecks -= 1;
   }
 }

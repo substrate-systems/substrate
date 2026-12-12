@@ -3,7 +3,11 @@
 import { useRef, useState, type FormEvent } from "react";
 import { Button } from "@/components/exomem/Button";
 import { TextArea } from "@/components/exomem/TextField";
-import { homePasteInputIssue, HomePasteOutcome } from "@/lib/exomem/cloud-home-paste-contract";
+import {
+  HOME_PASTE_MAX_BYTES,
+  homePasteInputIssue,
+  HomePasteOutcome,
+} from "@/lib/exomem/cloud-home-paste-contract";
 import {
   csrfCookie,
   HostedBrowserError,
@@ -13,7 +17,7 @@ import styles from "./home-storage.module.css";
 
 const INPUT_MESSAGES = {
   empty: "Paste some text to save it.",
-  too_large: "This paste exceeds 16 KiB. Add it as a file.",
+  too_large: `This paste exceeds ${HOME_PASTE_MAX_BYTES / 1024} KiB. Add it as a file.`,
   markup: "Remove web addresses and HTML before saving.",
   invalid: "Paste valid text to continue.",
 };
@@ -90,12 +94,12 @@ export function useHomePaste(session: string | null, available: boolean) {
       }
     } catch (error) {
       const failure = error instanceof HostedBrowserError ? error : null;
-      // The route refuses every 4xx before it calls the cell, so those were not saved. Only a 5xx,
-      // a network failure or the browser's own timeout can follow a cell call.
+      // These responses come before a writer call. Other 5xx errors and transport failures
+      // can occur after the call.
       const refused = failure !== null && failure.status >= 400 && failure.status < 500;
       const text =
-        failure?.status === 429
-          ? "Too many saves. Wait a minute and try again."
+        failure?.status === 429 || failure?.code === "HOME_PASTE_CHECK_UNAVAILABLE"
+          ? "Could not save. Wait a moment and try again."
           : failure?.status === 401 || failure?.code === "CSRF_REJECTED"
             ? "Not saved. Copy your text, then sign in again to save it."
             : failure?.code === "HOME_PASTE_MARKUP_UNSUPPORTED"

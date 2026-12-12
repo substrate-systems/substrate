@@ -1117,7 +1117,17 @@ export async function handleCloudHomePasteRequest(
     }
     // The Source writer strips outer whitespace. Check and send the body it renders.
     const text = parsed.data.text.trim();
-    const markup = issue === "markup" ? "markup" : homePasteMarkup(text);
+    const markup = issue === "markup" ? "markup" : await homePasteMarkup(text);
+    if (markup === "busy") throw exomemErrors.rateLimited();
+    if (markup === "unavailable") {
+      logUnavailable("save_source", "HOME_PASTE_CHECK_UNAVAILABLE");
+      throw new ExomemHostedError({
+        code: "HOME_PASTE_CHECK_UNAVAILABLE",
+        status: 503,
+        message: "the paste check is unavailable",
+        retryable: true,
+      });
+    }
     if (markup === "markup") {
       throw new ExomemHostedError({
         code: "HOME_PASTE_MARKUP_UNSUPPORTED",

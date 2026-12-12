@@ -1,7 +1,7 @@
 import { expect } from "@playwright/test";
 import { EXOMEM_SIGN_IN_EVENT_KEY } from "../../src/lib/exomem-hosted/hosted-browser";
 import { homeE2eEnvironment } from "./environment";
-import { createOwner, pool, signIn, test } from "./seed";
+import { connectApp, createOwner, pool, signIn, test } from "./seed";
 
 const { baseUrl, controlUrl } = homeE2eEnvironment();
 const sourceRoute = "/api/evermatter/cloud/home/paste";
@@ -24,7 +24,7 @@ test("Home saves pasted text on the signed-in owner's cell and confirms reuse", 
   await expect(
     dialog.getByRole("button", { name: /Choose (files|photos or files)/ })
   ).toBeVisible();
-  const text = "The gate opened.\nThe lights came on.";
+  const text = "HTTP: connection notes\nThe gate opened.";
   const paste = dialog.getByRole("textbox", { name: "Paste text" });
   for (const receipt of ["Text saved.", "Text already saved."]) {
     await paste.fill(text);
@@ -63,9 +63,10 @@ test("the paste route rejects another tenant, failed CSRF, links and oversized t
     { text: '<a href="https&#58;//example.test/reference">a link</a>' },
     { text: "\uD800" },
     { text: "é".repeat(8193) },
-    { text: "- ".repeat(8000) + "x" },
-    { text: "> - ".repeat(4000) + "x" },
-    { text: "[^a]: - ".repeat(2000) + "x" },
+    // Whether the parse times out depends on the machine. The inner link is unsafe in either case.
+    { text: "- ".repeat(8000) + "[reference](//example.test/reference)" },
+    { text: "> - ".repeat(4000) + "[reference](//example.test/reference)" },
+    { text: "[^a]: - ".repeat(2000) + "[reference](//example.test/reference)" },
   ]) {
     const response = await context.request.post(sourceRoute, { headers, data });
     expect(response.status()).toBe(400);
@@ -173,20 +174,19 @@ test("a lost receipt leaves the paste visible without a second write", async ({
   ]);
 });
 
-test("Home drops the previous account’s pending paste when another tab signs in", async ({
+test("Home reloads for a different account and drops the previous owner's draft and apps", async ({
   page,
   context,
   request,
 }) => {
   const owner = await createOwner();
   const other = await createOwner();
+  await connectApp(owner, { name: "First owner notes", platform: null });
+  await connectApp(other, { name: "Second owner notes", platform: null });
   await request.post(cellControl(owner.tenantId), { data: { dropPasteReceipt: true } });
-  await pool.query(
-    "UPDATE exomem_cloud_cells SET ready = false, observed_state = 'provisioning' WHERE cell_id = $1",
-    [other.cellId]
-  );
   await signIn(context, owner);
   await page.goto("/exomem/home");
+  await expect(page.getByText("First owner notes", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Add…", exact: true }).click();
   const text = "A draft from the previous browser account.";
   await page.getByRole("textbox", { name: "Paste text" }).fill(text);
@@ -202,8 +202,10 @@ test("Home drops the previous account’s pending paste when another tab signs i
     (key) => localStorage.setItem(key, String(Date.now())),
     EXOMEM_SIGN_IN_EVENT_KEY
   );
-  await expect(page.getByRole("button", { name: "Check again" })).toBeVisible();
-  await expect(page.getByRole("textbox", { name: "Paste text" })).toHaveCount(0);
+  await expect(page.getByText("Second owner notes", { exact: true })).toBeVisible();
+  await expect(page.getByText("First owner notes", { exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "Add…", exact: true }).click();
+  await expect(page.getByRole("textbox", { name: "Paste text" })).toHaveValue("");
   expect(
     (await (await request.get(cellControl(other.tenantId))).json()).pasteCalls
   ).toBeUndefined();

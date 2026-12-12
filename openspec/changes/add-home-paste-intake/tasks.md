@@ -7,4 +7,4 @@
 
 - [x] Verify the Add dialog and file flow on desktop and phone in Chrome DevTools and the Home browser suite.
 - [x] Prove a warm writer receipt within the paste deadline on a large vault with a populated paste folder.
-- [ ] Review the change independently before delivery.
+- [x] Review the change independently before delivery.

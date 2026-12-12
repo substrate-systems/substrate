@@ -1,11 +1,7 @@
 import { z } from "zod";
+import { homePasteHasWebAddress } from "./cloud-home-paste-web-address";
 
 export const HOME_PASTE_MAX_BYTES = 16 * 1024;
-
-export function homePasteHasWebScheme(text: string): boolean {
-  // These are the two HTTP URI scheme tokens. Browsers ignore the ASCII separators in a URL.
-  return /https?:/i.test(text.replace(/[\t\n\r]/g, ""));
-}
 
 // A lone UTF-16 surrogate cannot be encoded as UTF-8. String.prototype.isWellFormed and regex
 // lookbehind are both missing before Safari 16.4, so remove the valid pairs and look for what is left.
@@ -25,7 +21,7 @@ export function homePasteInputIssue(
   }
   // The writer accepts UTF-8 text. Only tab and line separators are useful control characters here.
   if (hasLoneSurrogate(text) || /\p{Cc}/u.test(text.replace(/[\t\n\r]/g, ""))) return "invalid";
-  if (homePasteHasWebScheme(text)) return "markup";
+  if (homePasteHasWebAddress(text)) return "markup";
   return null;
 }
 

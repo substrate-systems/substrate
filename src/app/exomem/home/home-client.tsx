@@ -118,9 +118,6 @@ const LockedCellGate = dynamic(() =>
 
 /** Home reads activity, and the status poll, this often while the tab is visible. */
 const REFRESH_MS = 30_000;
-// A status read that finished under another sign-in; its answer belongs to no one here.
-const STALE_SESSION = Symbol("stale session");
-
 function subscribeToBrowserSession(notify: () => void) {
   const onSignIn = (event: StorageEvent) => {
     if (event.key === EXOMEM_SIGN_IN_EVENT_KEY) notify();
@@ -255,6 +252,15 @@ export default function HomeClient({
     csrfCookie,
     noBrowserSession
   );
+  const [initialBrowserSession] = useState(() =>
+    typeof document === "undefined" ? "" : csrfCookie()
+  );
+  const accountChanged =
+    !signedOut && Boolean(browserSession && browserSession !== initialBrowserSession);
+  useEffect(() => {
+    // A new sign-in needs a fresh server gate and a fresh copy of every owner-scoped view.
+    if (accountChanged) window.location.reload();
+  }, [accountChanged]);
   const pasteSession =
     channelOn &&
     !signedOut &&
@@ -291,7 +297,7 @@ export default function HomeClient({
   }, []);
 
   const mounted = useRef(true);
-  const statusFlight = useRef(createSingleFlight<StatusRead | null | typeof STALE_SESSION>());
+  const statusFlight = useRef(createSingleFlight<StatusRead | null>());
   const lastStatusAt = useRef<number | null>(null);
   const [lostAt, setLostAt] = useState<number | null>(null);
   const [statusRetryAt, setStatusRetryAt] = useState<number | null>(null);
@@ -324,53 +330,50 @@ export default function HomeClient({
   // --- Reads ---
 
   const refreshStatus = useCallback(async (): Promise<StatusRead | null> => {
-    const read = () =>
-      statusFlight.current(async () => {
-        const requestedSession = csrfCookie();
-        try {
-          const next = await readStatus();
-          if (requestedSession !== csrfCookie()) return STALE_SESSION;
-          if (mounted.current) {
-            lastStatusAt.current = Date.now();
-            setLostAt(null);
-            setStatusRetryAt(null);
-            setStatus(next);
-          }
-          return next;
-        } catch (error) {
-          if (requestedSession !== csrfCookie()) return STALE_SESSION;
-          if (error instanceof SignedOutError) {
-            goToSignIn();
-            return null;
-          }
-          if (mounted.current) {
-            setLostAt(lastStatusAt.current ?? 0);
-            setStatus(
-              (current) =>
-                current ?? {
-                  lifecycle: UNREACHABLE,
-                  importAvailable: false,
-                  storage: null,
-                  exportSummary: null,
-                  connectorUrl: null,
-                  tenantLock: false,
-                  lockNotices: [],
-                }
-            );
-          }
+    return statusFlight.current(async () => {
+      const requestedSession = csrfCookie();
+      if (requestedSession && requestedSession !== initialBrowserSession) return null;
+      try {
+        const next = await readStatus();
+        if (requestedSession !== csrfCookie()) return null;
+        if (mounted.current) {
+          lastStatusAt.current = Date.now();
+          setLostAt(null);
+          setStatusRetryAt(null);
+          setStatus(next);
+        }
+        return next;
+      } catch (error) {
+        if (requestedSession !== csrfCookie()) return null;
+        if (error instanceof SignedOutError) {
+          goToSignIn();
           return null;
         }
-      });
-    // A caller that joined a read begun under the previous session reads again for this one.
-    const first = await read();
-    const result = first === STALE_SESSION ? await read() : first;
-    return result === STALE_SESSION ? null : result;
-  }, [goToSignIn]);
+        if (mounted.current) {
+          setLostAt(lastStatusAt.current ?? 0);
+          setStatus(
+            (current) =>
+              current ?? {
+                lifecycle: UNREACHABLE,
+                importAvailable: false,
+                storage: null,
+                exportSummary: null,
+                connectorUrl: null,
+                tenantLock: false,
+                lockNotices: [],
+              }
+          );
+        }
+        return null;
+      }
+    });
+  }, [goToSignIn, initialBrowserSession]);
 
   // A failed read keeps an account read before; with none, Home says it is unknown.
   const accountKnown = useRef(false);
   const refreshAccount = useCallback(async () => {
     const requestCsrf = csrfCookie();
+    if (requestCsrf && requestCsrf !== initialBrowserSession) return;
     try {
       const next = await readAccount();
       if (!mounted.current) return;
@@ -388,7 +391,7 @@ export default function HomeClient({
       if (error instanceof SignedOutError) goToSignIn();
       else if (mounted.current && !accountKnown.current) setAccountRead("failed");
     }
-  }, [goToSignIn]);
+  }, [goToSignIn, initialBrowserSession]);
 
   const refreshEmailAccount = useCallback(() => {
     void refreshAccount();
@@ -446,19 +449,6 @@ export default function HomeClient({
       else if (mounted.current) setActivityReadFailed(true);
     }
   }, [channelOn, goToSignIn]);
-
-  // Rebind account and status when a sign-in replaces this tab’s cookie.
-  const accountSession = accountSnapshot?.csrfToken;
-  useEffect(() => {
-    if (signedOut || !accountSession) return;
-    return subscribeToBrowserSession(() => {
-      const installed = csrfCookie();
-      if (installed && installed !== accountSession) {
-        void refreshAccount();
-        void refreshStatus();
-      }
-    });
-  }, [accountSession, refreshAccount, refreshStatus, signedOut]);
 
   // Status: on load, then quickly while the cell changes state, else every 30 s.
   useEffect(() => {
@@ -869,6 +859,8 @@ export default function HomeClient({
   });
 
   // --- Render ---
+
+  if (accountChanged) return null;
 
   const reviewer = account?.kind === "reviewer";
   const shownEmail = account ? (reviewer ? "reviewer (sample account)" : account.email) : null;
