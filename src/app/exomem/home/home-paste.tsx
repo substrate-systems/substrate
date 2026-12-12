@@ -16,6 +16,7 @@ const INPUT_MESSAGES = {
   too_large: "This paste exceeds 16 KiB. Add it as a file.",
   markup: "Remove web addresses and HTML before saving.",
   invalid: "Paste valid text to continue.",
+  nested: "This text nests lists or quotes too deeply. Add it as a file.",
 };
 const UNCONFIRMED = "Save unconfirmed. Keep a copy of this text.";
 
@@ -90,14 +91,19 @@ export function useHomePaste(session: string | null, available: boolean) {
       }
     } catch (error) {
       const failure = error instanceof HostedBrowserError ? error : null;
+      // The route refuses every 4xx before it calls the cell, so those were not saved. Only a 5xx,
+      // a network failure or the browser's own timeout can follow a cell call.
+      const refused = failure !== null && failure.status >= 400 && failure.status < 500;
       const text =
         failure?.status === 429
           ? "Too many saves. Wait a minute and try again."
           : failure?.status === 401 || failure?.code === "CSRF_REJECTED"
-            ? "Sign in again to save text."
+            ? "Not saved. Copy your text, then sign in again to save it."
             : failure?.code === "HOME_PASTE_MARKUP_UNSUPPORTED"
               ? INPUT_MESSAGES.markup
-              : UNCONFIRMED;
+              : refused
+                ? "Not saved. Saving text is unavailable here. Add it as a file."
+                : UNCONFIRMED;
       update({ message: { text, error: true } });
     } finally {
       saving.current.delete(session);

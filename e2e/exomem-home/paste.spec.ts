@@ -63,6 +63,8 @@ test("the paste route rejects another tenant, failed CSRF, links and oversized t
     { text: '<a href="https&#58;//example.test/reference">a link</a>' },
     { text: "\uD800" },
     { text: "é".repeat(8193) },
+    { text: "- ".repeat(8000) + "x" },
+    { text: "> - ".repeat(4000) + "x" },
   ]) {
     const response = await context.request.post(sourceRoute, { headers, data });
     expect(response.status()).toBe(400);
@@ -77,11 +79,55 @@ test("the paste route rejects another tenant, failed CSRF, links and oversized t
   }
 });
 
+test("a refused or malformed receipt is never reported as saved", async ({ context, request }) => {
+  const owner = await createOwner();
+  await signIn(context, owner);
+  const headers = { origin: baseUrl, "x-exomem-csrf": owner.csrf };
+  const operational = {
+    ok: true,
+    terminal: true,
+    mutated: true,
+    state: "committed",
+    receipt_id: "fixture-receipt",
+    path: "Knowledge Base/Sources/Pasted Text/fixture.md",
+    warnings_count: 0,
+  };
+  const receipt = (change: Record<string, unknown>, operationalChange = {}) => ({
+    id: "fixture-source",
+    warnings: [],
+    diagnostics: { operational: { ...operational, ...operationalChange } },
+    ...change,
+  });
+  const cases: Record<string, unknown>[] = [
+    { pasteRefusal: "Not saved: Memory is still starting up." },
+    { pasteAnswer: receipt({ capture_outcome: "reused" }) },
+    { pasteAnswer: receipt({}, { mutated: false }) },
+    { pasteAnswer: receipt({}, { state: "settled" }) },
+    { pasteAnswer: receipt({ source_projection: { retired: true } }) },
+    { pasteAnswer: receipt({}, { ok: false }) },
+    { pasteAnswer: receipt({}, { path: "Knowledge Base/Notes/elsewhere.md" }) },
+    { pasteAnswer: { user_summary: "Saved" } },
+  ];
+  for (const [index, answer] of cases.entries()) {
+    await request.post(cellControl(owner.tenantId), {
+      data: { pasteRefusal: undefined, pasteAnswer: undefined, ...answer },
+    });
+    const response = await context.request.post(sourceRoute, {
+      headers,
+      data: { text: `Receipt case ${index}` },
+    });
+    expect(response.status(), `case ${index}`).toBe(200);
+    expect(await response.json(), `case ${index}`).toEqual({ state: "unknown" });
+  }
+});
+
 test("a lost receipt leaves the paste visible without a second write", async ({
   page,
   context,
   request,
 }) => {
+  // The route waits out its real 15 s cell deadline before it answers "unknown".
+  test.setTimeout(60_000);
   const owner = await createOwner();
   await request.post(cellControl(owner.tenantId), { data: { dropPasteReceipt: true } });
   await page.clock.install();
@@ -101,7 +147,7 @@ test("a lost receipt leaves the paste visible without a second write", async ({
     [owner.cellId]
   );
   const status = page.waitForResponse(
-    (response) => new URL(response.url()).pathname === "/api/exomem/status"
+    (response) => new URL(response.url()).pathname === "/api/evermatter/status"
   );
   await page.clock.fastForward(31_000);
   expect((await (await status).json()).status.state).toBe("degraded");

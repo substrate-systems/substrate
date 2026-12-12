@@ -2,7 +2,7 @@
 
 ### Requirement: Owners can save pasted text from Home
 
-Home SHALL offer a text field beside its file picker. An explicit save SHALL send one non-empty paste of at most 16 KiB UTF-8 to the signed-in owner's writable cell. The route SHALL verify the browser session and CSRF proof, and SHALL derive the tenant, tool, and destination on the server. Home SHALL reject web addresses in literal or Markdown form and raw HTML while the writer cannot safely store web addresses.
+Home SHALL offer a text field beside its file picker. An explicit save SHALL send one non-empty paste of at most 16 KiB UTF-8 to the signed-in owner's writable cell. The route SHALL verify the browser session and CSRF proof, and SHALL derive the tenant, tool, and destination on the server.
 
 #### Scenario: An owner adds a passage
 
@@ -25,3 +25,17 @@ Home SHALL confirm a paste only from a committed or verified-reuse Source receip
 - **WHEN** Home cannot confirm the writer's outcome
 - **THEN** Home keeps the text available and asks the owner to keep a copy of the text
 - **AND** Home sends no automatic retry
+
+### Requirement: Home refuses pastes it cannot store safely
+
+Home and the route SHALL refuse, before any cell call, text that contains an `http` or `https` address in literal, entity-encoded or Markdown link form, a `www.` autolink, a protocol-relative link target, or raw HTML, while the writer cannot safely store web addresses. They SHALL refuse text whose quotes and list items nest more than 16 levels deep before parsing it.
+
+#### Scenario: A paste holds a web address
+
+- **WHEN** the owner saves text that contains a link to an `https` address
+- **THEN** no cell call is made and Home asks the owner to remove web addresses and HTML
+
+#### Scenario: A paste nests too deeply
+
+- **WHEN** the owner saves text whose list markers nest more than 16 levels deep
+- **THEN** the route refuses it without parsing it and Home suggests adding it as a file
