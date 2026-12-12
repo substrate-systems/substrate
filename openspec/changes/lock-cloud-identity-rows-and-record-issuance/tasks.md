@@ -82,10 +82,11 @@ names each decision as D1 to D12.
   functions in the schema, and each SQL or PL/pgSQL function in the schema
   that a constraint, a column default or an index calls; only functions that
   the schema owner owns and that belong to no extension. Read the set from the
-  catalog. Give a function
-  that qualifies every name `pg_catalog, pg_temp`. Give every other one
-  `pg_catalog`, then every schema of `current_schemas(false)`, then `pg_temp`. Keep a pin that is already exactly `pg_catalog`, this schema, `pg_temp`.
-  Raise an error that names each schema of that path which the schema owner,
+  catalog. A function that already sets `search_path` keeps its schemas in
+  their order; append `pg_temp` only when it is not already last. Give a
+  function with no setting the general pin: `pg_catalog`, then every schema of
+  `current_schemas(false)`, then `pg_temp`. Before the general pin, raise an
+  error that names each schema of that path which the schema owner,
   the bootstrap superuser and `pg_database_owner` do not own, so the migration
   fails and the old schema keeps serving. Every function of this change pins
   its path at creation. Verify: task 5.6, a migration that fails on a schema
@@ -248,13 +249,17 @@ without truncate. Neither state holds the trigger right.
   and on the compared columns, and nothing else. No role but the owner holds
   the trigger right on any table in the schema, also after a hand-typed grant
   and a second run. The schema's functions that run with their owner's rights
-  are exactly the health proof, the recording function and the prune function.
-  `PUBLIC` holds execute on none of them, nor on the guard function. Of the
+  are exactly the eight that main already had (Context) and this change's
+  recording function and prune function. `PUBLIC` holds execute on none of
+  them, nor on the guard function. Of the
   roles granted execute on the prune function, only the web app's role is one.
   Each function in the set
   of task 2.5, read from the catalog, pins a `search_path` that starts with
   `pg_catalog` and ends with `pg_temp`, and names only schemas that the schema
-  owner, the bootstrap superuser or `pg_database_owner` owns.
+  owner, the bootstrap superuser or `pg_database_owner` owns. A function that
+  its own migration pinned keeps its schemas: `exomem_cloud_record_issuance`
+  pins exactly `pg_catalog, pg_temp`, and the import guards of migration 0103
+  keep `pg_catalog`, their schema and `pg_temp`.
 - [x] 5.7 The gateway refuses a correctly signed ticket that has no row, and
   serves one that has its row. It refuses one whose path, token family or
   expiry differs from the stored row. A download request runs as many database
@@ -380,7 +385,8 @@ and its date.
 - [ ] 7.5 Pause operator service credential issuance until the new web release serves.
   Approve the merge of the implementation PR. The merge applies the
   migrations to production. The lock and the log are in force from that
-  moment, and the web app starts to store ticket rows. If a migration meets
+  moment, and the web app starts to store ticket rows. From this step, hold
+  every gateway roll for one day (task 7.9). If a migration meets
   its lock timeout or a deadlock, start the job again. If the production build
   already failed, redeploy it after the job is green. Evidence: the job is
   green, the merge commit has a schema release, and the production build read
@@ -412,10 +418,13 @@ and its date.
   names the production database. Check that no web deployment environment
   holds the cell token key or the artifact signing key. Evidence: one line for
   each variable that says production or not production.
-- [ ] 7.9 Roll the gateway release that requires ticket rows, at least one day
-  after step 7.5. From then on, roll the gateway back before the web app goes
-  back past this change. Evidence: a download succeeds through the new
-  gateway.
+- [ ] 7.9 Hold every gateway roll until at least one day after step 7.5. Any
+  gateway image built from `main` after the merge already requires ticket
+  rows, so the hold covers a routine roll and an unrelated fix too. Then roll
+  the gateway release that requires ticket rows. From then on, roll the
+  gateway back before the web app goes back past this change. Evidence: no
+  gateway roll between step 7.5 and this step, and a download succeeds
+  through the new gateway.
 - [ ] 7.10 Send the evidence of steps 7.5 to 7.9, with the list "What the claim
   does not cover", to the owner of the privacy page text. This change edits no
   public claim.

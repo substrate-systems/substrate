@@ -65,9 +65,11 @@ CREATE INDEX exomem_cloud_issuance_log_replay_idx
 
 -- The log refuses every writer that is not the schema owner, whatever rights
 -- the writer holds. The recording and prune functions run as the schema owner.
+-- The guard reads only the role, and no foreign key acts on the log, so it runs
+-- once for each statement: a prune of many records calls it once, not per record.
 CREATE TRIGGER exomem_cloud_issuance_log_owner_only
   AFTER INSERT OR UPDATE OR DELETE ON exomem_cloud_issuance_log
-  FOR EACH ROW EXECUTE FUNCTION exomem_refuse_unless_schema_owner();
+  FOR EACH STATEMENT EXECUTE FUNCTION exomem_refuse_unless_schema_owner();
 CREATE TRIGGER exomem_cloud_issuance_log_owner_only_truncate
   BEFORE TRUNCATE ON exomem_cloud_issuance_log
   FOR EACH STATEMENT EXECUTE FUNCTION exomem_refuse_unless_schema_owner();
@@ -243,7 +245,9 @@ BEGIN
   -- family that is revoked or deleted, and a service credential. The 90 days is a
   -- constant here, not a setting: changing it takes a migration. A record of a live
   -- service credential never matches. One call deletes at most 10000 records, so
-  -- the reconcile job's call stays short.
+  -- the reconcile job's call stays short. The expiry index picks the records, and
+  -- the delete reaches each one through the primary key. A join of the picked
+  -- records to the log could read the whole log once the backlog fills a call.
   EXECUTE format($definition$
     CREATE FUNCTION %1$I.exomem_prune_issuance_log() RETURNS integer
     LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp
@@ -252,31 +256,35 @@ BEGIN
       deleted integer;
     BEGIN
       DELETE FROM %1$I.exomem_cloud_issuance_log AS record
-      USING (
+      WHERE record.id = ANY (ARRAY(
         SELECT stale.id FROM %1$I.exomem_cloud_issuance_log AS stale
         WHERE stale.expires_at < pg_catalog.now() - interval '2160 hours'
         ORDER BY stale.expires_at
         LIMIT 10000
-      ) AS doomed
-      WHERE record.id = doomed.id;
+      ));
       GET DIAGNOSTICS deleted = ROW_COUNT;
       RETURN deleted;
     END;
     $body$;
   $definition$, target_schema);
 
-  -- A tenant's service credentials end when its cell does. A credential belongs to
-  -- the tenant, not to one cell, so a live one would serve the tenant's next cell
-  -- after re-admission, and its record would stay open and never be pruned. This
-  -- function runs as the role that changes the cell, not as the schema owner. Only
-  -- the web app's role changes a cell's desired state, and it holds update on the
-  -- revocation column, so the function needs no owner rights. It sets the
-  -- revocation time from the statement's clock and leaves the revoking principal
-  -- empty, because no operator revoked the credential. The existing trigger on the
-  -- credential table then ends its record. It names the tenant only, because one
-  -- index allows a single non-deleted cell for each tenant, so no other live cell
-  -- remains when a cell becomes deleted. It pins its path for the same reason as
-  -- the functions above.
+  -- A tenant's service credentials end when its last cell that is not deleted
+  -- ends. A credential belongs to the tenant, not to one cell, so a live one would
+  -- serve the tenant's next cell after re-admission, and its record would stay open
+  -- and never be pruned. A re-key holds two cells that are not deleted for one
+  -- tenant, and its cutover deletes the old cell while the new one serves. The
+  -- function therefore revokes nothing while the tenant still has a cell that is
+  -- not deleted. It locks those cells with FOR SHARE: when two transactions delete
+  -- a tenant's two cells at once, each waits for the other's row. PostgreSQL then
+  -- fails one of them with a deadlock, and the other sees the committed state. No
+  -- credential stays live without a cell that is not deleted. This function runs
+  -- as the role that changes the cell, not as the schema owner. Only the web app's
+  -- role changes a cell's desired state, and it holds update on the revocation
+  -- column and on the columns that the share lock needs, so the function needs no
+  -- owner rights. It sets the revocation time from the statement's clock and leaves
+  -- the revoking principal empty, because no operator revoked the credential. The
+  -- existing trigger on the credential table then ends its record. It pins its path
+  -- for the same reason as the functions above.
   EXECUTE format($definition$
     CREATE FUNCTION %1$I.exomem_revoke_service_credentials_of_cell() RETURNS trigger
     LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp
@@ -288,6 +296,14 @@ BEGIN
       IF pg_catalog.current_setting('transaction_isolation') <> 'read committed' THEN
         RAISE EXCEPTION 'Cell deletion must use READ COMMITTED to revoke service credentials'
           USING ERRCODE = '0A000';
+      END IF;
+      -- The same condition as the migration's one-time revoke below: the tenant has
+      -- no cell other than deleted ones once this statement's change is in place.
+      PERFORM 1 FROM %1$I.exomem_cloud_cells AS cell
+      WHERE cell.tenant_id = OLD.tenant_id AND cell.desired_state <> 'deleted'
+      FOR SHARE;
+      IF FOUND THEN
+        RETURN NULL;
       END IF;
       UPDATE %1$I.exomem_cloud_service_credentials AS credential
       SET revoked_at = pg_catalog.statement_timestamp()
@@ -373,9 +389,10 @@ CREATE TRIGGER exomem_cloud_download_tickets_issuance_record
   FOR EACH ROW EXECUTE FUNCTION exomem_record_issuance('download_ticket');
 
 -- A cell that becomes deleted, by update or by a delete of a live row, revokes the
--- tenant's service credentials in the same statement, whichever release runs it.
--- The delete trigger covers the schema owner, the only role that can delete a cell
--- row. Deleting a row that is already deleted changes nothing for the tenant.
+-- tenant's service credentials in the same statement, whichever release runs it,
+-- when the tenant has no other cell that is not deleted. The delete trigger covers
+-- the schema owner, the only role that can delete a cell row. Deleting a row that
+-- is already deleted changes nothing for the tenant.
 CREATE TRIGGER exomem_cloud_cells_service_credentials_end_update
   AFTER UPDATE ON exomem_cloud_cells
   FOR EACH ROW WHEN (OLD.desired_state IS DISTINCT FROM 'deleted' AND NEW.desired_state = 'deleted')

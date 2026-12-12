@@ -4280,6 +4280,13 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
     for (const name of ["exomem_refuse_unless_schema_owner", "exomem_record_issuance", "exomem_prune_issuance_log"]) {
       assert.ok(pinned.rows.some((row) => row.proname === name), `${name} is in the set`);
     }
+    const pinOf = (name: string) => pinned.rows.find((row) => row.proname === name)?.pin;
+    // A function that its own migration pinned keeps its schemas, in order, and gains only a final pg_temp.
+    assert.equal(pinOf("exomem_cloud_record_issuance"), "pg_catalog, pg_temp");
+    assert.equal(pinOf("exomem_record_memory_health_proof"), "pg_catalog, pg_temp");
+    assert.equal(pinOf("exomem_cloud_import_authority_guard"), `pg_catalog, ${schema}, pg_temp`);
+    // A function with no pin before the migration takes the migration's own path, between the two.
+    assert.equal(pinOf("exomem_oauth_client_partition_of"), `pg_catalog, ${schema}, public, pg_temp`);
   });
 
   it("keeps an operator that a role defines in a schema it owns from changing what a pinned function does", async () => {

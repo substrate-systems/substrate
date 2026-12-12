@@ -434,6 +434,67 @@ for (const state of STATES) {
         assert.deepEqual(await recordEnd(world.serviceCredentialId), { open: false, at_now: true });
       });
 
+      // A re-key holds two cells that are not deleted for one tenant, and its cutover deletes the
+      // old cell while the new one serves. The credentials end only with the last of them.
+      it("keeps a tenant's service credentials through a re-key's cutover, and revokes them when the new cell is deleted", async () => {
+        const world = await seedWorld(fx.owner);
+        const oldCell = world.cellId;
+        const newCell = randomCellId();
+        const rekey = await fx.owner.connect();
+        try {
+          await rekey.query("BEGIN");
+          await rekey.query(
+            `UPDATE ${cells()} SET desired_state = 'read_only', rekey_prior_state = 'running',
+                    rekey_new_cell_id = $2, rekey_retry_at = now() + interval '15 minutes'
+             WHERE cell_id = $1`,
+            [oldCell, newCell]
+          );
+          await rekey.query(
+            `INSERT INTO ${cells()} (cell_id, tenant_id, desired_state) VALUES ($1, $2, 'stopped')`,
+            [newCell, world.tenantId]
+          );
+          await rekey.query("COMMIT");
+        } catch (error) {
+          await rekey.query("ROLLBACK");
+          throw error;
+        } finally {
+          rekey.release();
+        }
+
+        const cutover = await fx.app.connect();
+        try {
+          await cutover.query("BEGIN");
+          await cutover.query(`UPDATE ${cells()} SET desired_state = 'running' WHERE cell_id = $1`, [
+            newCell,
+          ]);
+          await cutover.query(`UPDATE ${cells()} SET desired_state = 'deleted' WHERE cell_id = $1`, [
+            oldCell,
+          ]);
+          await cutover.query("COMMIT");
+        } catch (error) {
+          await cutover.query("ROLLBACK");
+          throw error;
+        } finally {
+          cutover.release();
+        }
+        assert.equal(
+          (await credentialState(world.serviceCredentialId)).revoked,
+          false,
+          "the cutover keeps the credential that the new cell serves"
+        );
+        assert.deepEqual(await recordEnd(world.serviceCredentialId), { open: true, at_now: false });
+
+        await fx.app.query(`UPDATE ${cells()} SET desired_state = 'deleted' WHERE cell_id = $1`, [
+          newCell,
+        ]);
+        const revoked = await credentialState(world.serviceCredentialId);
+        assert.deepEqual(
+          { revoked: revoked.revoked, at_clock: revoked.at_clock, no_operator: revoked.no_operator },
+          { revoked: true, at_clock: true, no_operator: true }
+        );
+        assert.deepEqual(await recordEnd(world.serviceCredentialId), { open: false, at_now: true });
+      });
+
       it("refuses cell deletion in a transaction with a fixed snapshot", async () => {
         const world = await seedWorld(fx.owner);
         const transaction = await fx.app.connect();

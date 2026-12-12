@@ -35,10 +35,11 @@ describe("download ticket", () => {
 
   it("lives fifteen minutes unless configured, so a ticket in an address is a short bearer", () => {
     assert.equal(downloadTicketLifetimeSeconds({}), FIFTEEN_MINUTES);
-    assert.equal(
-      verifyDownloadTicket(ticket(), PATH, KEY, { now: NOW + FIFTEEN_MINUTES - 1 })?.familyId,
-      LOGIN.familyId
-    );
+    assert.deepEqual(verifyDownloadTicket(ticket(), PATH, KEY, { now: NOW + FIFTEEN_MINUTES - 1 }), {
+      ...LOGIN,
+      pathSha256: PATH_SHA256,
+      expiresAt: NOW + FIFTEEN_MINUTES,
+    });
     assert.equal(verifyDownloadTicket(ticket(), PATH, KEY, { now: NOW + FIFTEEN_MINUTES }), null);
   });
 
@@ -47,10 +48,11 @@ describe("download ticket", () => {
     assert.equal(downloadTicketLifetimeSeconds(env), ONE_HOUR);
     const longer = ticket({ now: NOW, lifetimeSeconds: ONE_HOUR });
     const gateway = { lifetimeSeconds: ONE_HOUR };
-    assert.equal(
-      verifyDownloadTicket(longer, PATH, KEY, { now: NOW + ONE_HOUR - 1, ...gateway })?.familyId,
-      LOGIN.familyId
-    );
+    assert.deepEqual(verifyDownloadTicket(longer, PATH, KEY, { now: NOW + ONE_HOUR - 1, ...gateway }), {
+      ...LOGIN,
+      pathSha256: PATH_SHA256,
+      expiresAt: NOW + ONE_HOUR,
+    });
     assert.equal(
       verifyDownloadTicket(longer, PATH, KEY, { now: NOW + ONE_HOUR, ...gateway }),
       null

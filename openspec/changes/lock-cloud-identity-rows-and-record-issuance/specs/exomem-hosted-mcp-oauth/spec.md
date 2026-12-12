@@ -158,7 +158,7 @@ The grants script SHALL revoke the trigger right on every table in the schema fr
 #### Scenario: The routines that run as the schema owner are a known set
 
 - **WHEN** a test lists the schema's routines that run with their owner's rights
-- **THEN** it finds the health proof, the recording routine and the prune routine, and no other
+- **THEN** it finds the owner-rights routines that existed before this change, the recording routine and the prune routine, and no other
 - **AND** `PUBLIC` holds the execute right on none of them
 
 #### Scenario: Code that runs as the schema owner pins its search path
@@ -166,6 +166,7 @@ The grants script SHALL revoke the trigger right on every table in the schema fr
 - **WHEN** a test lists the schema owner's trigger and owner-rights routines in the schema, and each SQL or PL/pgSQL routine outside an extension that a constraint, a column default or an index calls
 - **THEN** each one sets a search path that starts with `pg_catalog` and ends with `pg_temp`
 - **AND** that path names only schemas owned by the schema owner, the bootstrap superuser or the database's owner
+- **AND** a routine that its own migration pinned keeps those schemas in their order, with `pg_temp` last
 
 ### Requirement: Every issued credential is recorded
 

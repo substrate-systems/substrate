@@ -1043,7 +1043,8 @@ and `exomem_cloud_service_credentials_issuance_end_delete` on `exomem_cloud_serv
 A token family's record then keeps its expiry.
 
 Two triggers on `exomem_cloud_cells`, `exomem_cloud_cells_service_credentials_end_update` and
-`exomem_cloud_cells_service_credentials_end_delete`, revoke a tenant's service credentials when its cell is deleted. While they are off,
+`exomem_cloud_cells_service_credentials_end_delete`, revoke a tenant's service credentials when its last cell that is not deleted is deleted. A re-key's
+cutover keeps them, because the new cell still serves. While they are off,
 a deleted account's service credentials stay live in the database, and the gateway still refuses them, because it serves only a tenant that has a cell
 that is not deleted. Revoke each one through the operator API afterwards.
 
@@ -1077,7 +1078,7 @@ row is deleted, the record's end becomes the database clock's time, and the prun
 family's record ends the same way when the family is revoked or deleted, if that is before its expiry. The
 session policy sets a token family's expiry, `EXOMEM_OAUTH_SESSION_MAX_DAYS` after sign-in (365 days by default, at most 730), and a refresh
 token's expiry, `EXOMEM_OAUTH_REFRESH_IDLE_DAYS` (30 days by default, at most 90). The database bounds no expiry, so a role that
-writes a far expiry only lengthens retention. A database trigger revokes a tenant's service credentials when its cell is deleted, whichever release or job deletes it. The migration
+writes a far expiry only lengthens retention. A database trigger revokes a tenant's service credentials when its last cell that is not deleted is deleted, whichever release or job deletes it. The migration
 also revoked once the credentials of every account that an earlier release had deleted. After the deletion, a
 token family's record and a service credential's record last 90 days, and an access token's or a refresh token's record lasts
 until 90 days after its own expiry. The longest
@@ -1429,10 +1430,12 @@ statement that finds the ticket's login, so a download makes no extra database r
 #### Deploy and rollback order
 
 A ticket signed by a web release that stores no row is refused by a gateway that requires one. The two releases
-therefore move in a fixed order.
+therefore move in a fixed order. Every gateway image built from `main` after the merge requires ticket rows, whatever
+else it changes, so the hold in step 2 covers every gateway roll. One day is the longest lifetime of a ticket, so after
+it every ticket in use has its row.
 
 1. Merge the change. The migration job creates the ticket table. The web release then stores a row for each ticket.
-2. Wait at least one day. That is the longest lifetime of a ticket, so every ticket in use has its row.
+2. Hold every gateway roll for at least one day after the web release serves.
 3. Roll the gateway release that requires ticket rows. The expected result is that downloads keep working.
 
 To roll back, reverse the order:

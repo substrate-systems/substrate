@@ -36,9 +36,9 @@ This requirement binds every role except the schema owner. The database SHALL re
 - **THEN** the issuance log gains one record that names the row and its tenant
 - **AND** the record holds neither the principal nor the secret digest
 
-### Requirement: Deleting a tenant's cell revokes its service credentials
+### Requirement: Ending a tenant's last cell that is not deleted revokes its service credentials
 
-A database trigger SHALL revoke every unrevoked service credential of a tenant when its cell becomes deleted or a cell not yet deleted is deleted, at the database clock's time with no revoking principal. The migration SHALL do the same for each tenant with only deleted cells. No other tenant's credential SHALL change. The credential's issuance record SHALL then end. A second trigger SHALL refuse a new credential for a tenant with no cell that is not deleted, and lock that cell's row.
+When a tenant's last non-deleted cell ends, a database trigger SHALL revoke the tenant's unrevoked service credentials, at the database clock's time with no revoking principal. The migration SHALL do the same for each tenant with only deleted cells. No other tenant's credential SHALL change, and each revoked credential's issuance record SHALL end. When a credential is inserted, a second trigger SHALL lock the tenant's non-deleted cells, and refuse the credential when there is none.
 
 #### Scenario: A transaction with a fixed snapshot deletes a cell
 
@@ -54,8 +54,14 @@ A database trigger SHALL revoke every unrevoked service credential of a tenant w
 
 #### Scenario: A release that does not revoke the credentials deletes the cell
 
-- **WHEN** the web app's role sets a tenant's cell to deleted by any statement
+- **WHEN** the web app's role sets a tenant's only cell that is not deleted to deleted, by any statement
 - **THEN** each of the tenant's unrevoked service credentials is revoked, with the database clock's time and no revoking principal
+
+#### Scenario: A re-key's cutover deletes the old cell
+
+- **WHEN** a re-key holds the tenant's old cell and its new cell, and the web app's role sets the new cell to running and the old cell to deleted
+- **THEN** the tenant's service credentials stay live and their issuance records stay open
+- **AND** when the web app's role then sets the new cell to deleted, each credential is revoked and its record has an end
 
 #### Scenario: The cell is deleted again
 

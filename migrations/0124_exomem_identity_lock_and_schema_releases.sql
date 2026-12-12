@@ -38,21 +38,21 @@ LOCK TABLE
 -- alter, and the second looks up no names. A function that one of them calls
 -- runs under its caller's path.
 --
--- A function whose own migration already pinned exactly pg_catalog, this schema
--- and pg_temp, in that order, keeps that pin: it is narrower than the one below,
--- and widening it would add a schema the function never needed. Every other pin
--- is replaced, because a pin that does not end in pg_temp lets the temporary
--- schema be searched first.
+-- A function that already has a search path setting keeps its schemas, in their
+-- order: its own migration chose them, and widening them would add a schema that
+-- the function never needed. The migration only appends pg_temp when pg_temp is
+-- not already last, because a path without it lets the temporary schema be
+-- searched first. A pin of pg_catalog alone, as the health proof has, therefore
+-- becomes pg_catalog, pg_temp.
 --
--- The health proof qualifies every name with its schema, so it gets only
--- pg_catalog and pg_temp. Every other function names schema objects without a
--- schema, so it gets pg_catalog, then every schema of this migration's own path,
--- then pg_temp. A schema that another role owns must never enter a pin: that role
--- could define an operator there. The schema owner, the bootstrap superuser
--- (always role 10) and pg_database_owner are the trusted owners. When the path
--- holds a schema that any other role owns, the migration raises an error that
--- names each such schema and its owner, and the transaction rolls back, so the
--- old schema keeps serving. The operator pays one failed migration job, until
+-- A function with no setting gets the general pin: pg_catalog, then every schema
+-- of this migration's own path, then pg_temp. These functions name schema objects
+-- without a schema. A schema that another role owns must never enter the general
+-- pin: that role could define an operator there. The schema owner, the bootstrap
+-- superuser (always role 10) and pg_database_owner are the trusted owners. When
+-- the path holds a schema that any other role owns, the migration raises an error
+-- that names each such schema and its owner, and the transaction rolls back, so
+-- the old schema keeps serving. The operator pays one failed migration job, until
 -- the schema's owner is fixed or the schema leaves the migration role's path.
 DO $migration$
 DECLARE
@@ -79,7 +79,9 @@ BEGIN
   END IF;
 
   FOR routine IN
-    SELECT proc.proname, pg_get_function_identity_arguments(proc.oid) AS arguments
+    SELECT proc.proname, pg_get_function_identity_arguments(proc.oid) AS arguments,
+           (SELECT substr(setting, length('search_path=') + 1) FROM unnest(proc.proconfig) AS setting
+            WHERE setting LIKE 'search_path=%') AS existing_pin
     FROM pg_proc AS proc
     JOIN pg_language AS language ON language.oid = proc.prolang
     WHERE proc.pronamespace = target_schema::regnamespace
@@ -104,19 +106,22 @@ BEGIN
             )
         )
       )
-      AND NOT coalesce(
-        'search_path=pg_catalog, ' || quote_ident(target_schema) || ', pg_temp' = ANY (proc.proconfig),
-        false
-      )
   LOOP
-    EXECUTE format(
-      'ALTER FUNCTION %I.%I(%s) SET search_path = %s',
-      target_schema, routine.proname, routine.arguments,
-      CASE
-        WHEN routine.proname = 'exomem_record_memory_health_proof' THEN 'pg_catalog, pg_temp'
-        ELSE 'pg_catalog, ' || coalesce(path_schemas || ', ', '') || 'pg_temp'
-      END
-    );
+    IF routine.existing_pin IS NULL THEN
+      EXECUTE format(
+        'ALTER FUNCTION %I.%I(%s) SET search_path = %s',
+        target_schema, routine.proname, routine.arguments,
+        'pg_catalog, ' || coalesce(path_schemas || ', ', '') || 'pg_temp'
+      );
+    ELSIF routine.existing_pin <> 'pg_temp' AND right(routine.existing_pin, 9) <> ', pg_temp' THEN
+      -- PostgreSQL stores the setting as a list that SET accepts as written, with
+      -- each schema already quoted where it needs it, so the text goes in unchanged.
+      EXECUTE format(
+        'ALTER FUNCTION %I.%I(%s) SET search_path = %s',
+        target_schema, routine.proname, routine.arguments,
+        routine.existing_pin || ', pg_temp'
+      );
+    END IF;
   END LOOP;
 END;
 $migration$;
