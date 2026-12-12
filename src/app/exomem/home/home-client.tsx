@@ -117,6 +117,8 @@ const LockedCellGate = dynamic(() =>
 
 /** Home reads activity, and the status poll, this often while the tab is visible. */
 const REFRESH_MS = 30_000;
+// A status read that finished under another sign-in; its answer belongs to no one here.
+const STALE_SESSION = Symbol("stale session");
 
 function subscribeToBrowserSession(notify: () => void) {
   const onSignIn = (event: StorageEvent) => {
@@ -288,7 +290,7 @@ export default function HomeClient({
   }, []);
 
   const mounted = useRef(true);
-  const statusFlight = useRef(createSingleFlight<StatusRead | null>());
+  const statusFlight = useRef(createSingleFlight<StatusRead | null | typeof STALE_SESSION>());
   const lastStatusAt = useRef<number | null>(null);
   const [lostAt, setLostAt] = useState<number | null>(null);
   const [statusRetryAt, setStatusRetryAt] = useState<number | null>(null);
@@ -321,42 +323,47 @@ export default function HomeClient({
   // --- Reads ---
 
   const refreshStatus = useCallback(async (): Promise<StatusRead | null> => {
-    return statusFlight.current(async () => {
-      const requestedSession = csrfCookie();
-      try {
-        const next = await readStatus();
-        if (requestedSession !== csrfCookie()) return null;
-        if (mounted.current) {
-          lastStatusAt.current = Date.now();
-          setLostAt(null);
-          setStatusRetryAt(null);
-          setStatus(next);
-        }
-        return next;
-      } catch (error) {
-        if (requestedSession !== csrfCookie()) return null;
-        if (error instanceof SignedOutError) {
-          goToSignIn();
+    const read = () =>
+      statusFlight.current(async () => {
+        const requestedSession = csrfCookie();
+        try {
+          const next = await readStatus();
+          if (requestedSession !== csrfCookie()) return STALE_SESSION;
+          if (mounted.current) {
+            lastStatusAt.current = Date.now();
+            setLostAt(null);
+            setStatusRetryAt(null);
+            setStatus(next);
+          }
+          return next;
+        } catch (error) {
+          if (requestedSession !== csrfCookie()) return STALE_SESSION;
+          if (error instanceof SignedOutError) {
+            goToSignIn();
+            return null;
+          }
+          if (mounted.current) {
+            setLostAt(lastStatusAt.current ?? 0);
+            setStatus(
+              (current) =>
+                current ?? {
+                  lifecycle: UNREACHABLE,
+                  importAvailable: false,
+                  storage: null,
+                  exportSummary: null,
+                  connectorUrl: null,
+                  tenantLock: false,
+                  lockNotices: [],
+                }
+            );
+          }
           return null;
         }
-        if (mounted.current) {
-          setLostAt(lastStatusAt.current ?? 0);
-          setStatus(
-            (current) =>
-              current ?? {
-                lifecycle: UNREACHABLE,
-                importAvailable: false,
-                storage: null,
-                exportSummary: null,
-                connectorUrl: null,
-                tenantLock: false,
-                lockNotices: [],
-              }
-          );
-        }
-        return null;
-      }
-    });
+      });
+    // A caller that joined a read begun under the previous session reads again for this one.
+    const first = await read();
+    const result = first === STALE_SESSION ? await read() : first;
+    return result === STALE_SESSION ? null : result;
   }, [goToSignIn]);
 
   // A failed read keeps an account read before; with none, Home says it is unknown.

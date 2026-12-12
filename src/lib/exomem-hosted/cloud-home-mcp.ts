@@ -40,7 +40,7 @@ import {
   selectWhatsNew,
   type WhatsNewRelease,
 } from "./cloud-home-whats-new";
-import { homePasteHasUnsupportedMarkup } from "./cloud-home-paste-markup";
+import { homePasteMarkup } from "./cloud-home-paste-markup";
 import {
   assertPrincipalOwnsCloudCell,
   CloudPrincipalHasNoCellError,
@@ -324,13 +324,27 @@ export async function servingCell(
       AND tenant.status NOT IN ('deletion_pending', 'deleted')
     LIMIT 1
   `;
-  const row = rows[0] as { cell_id: string; desired_state: string; ready: boolean; rekey_new_cell_id: string | null; rekey_retry_at: Date | null } | undefined;
+  const row = rows[0] as
+    | {
+        cell_id: string;
+        desired_state: string;
+        ready: boolean;
+        rekey_new_cell_id: string | null;
+        rekey_retry_at: Date | null;
+      }
+    | undefined;
   if (!row) return unavailable("CELL_NOT_READY");
   if (row.desired_state !== "running" && row.desired_state !== "read_only") {
     return unavailable("CELL_STOPPED");
   }
   if (!row.ready) return unavailable("CELL_NOT_READY");
-  return { state: "serving", cellId: row.cell_id, desiredState: row.desired_state, rekeyNewCellId: row.rekey_new_cell_id, rekeyRetryAt: row.rekey_retry_at };
+  return {
+    state: "serving",
+    cellId: row.cell_id,
+    desiredState: row.desired_state,
+    rekeyNewCellId: row.rekey_new_cell_id,
+    rekeyRetryAt: row.rekey_retry_at,
+  };
 }
 
 /** Why the mint wrote no token; Home shows each as unavailable, never as an error. */
@@ -746,7 +760,8 @@ async function writeCloudHomeLevel(
     // The cell refuses every writer while read-only; asking would only spend a call.
     return {
       kind: "refused",
-      code: tenantLockEnabled() && cell.rekeyNewCellId ? "CLOUD_CELL_REKEYING" : "CLOUD_CELL_READ_ONLY",
+      code:
+        tenantLockEnabled() && cell.rekeyNewCellId ? "CLOUD_CELL_REKEYING" : "CLOUD_CELL_READ_ONLY",
       current: await readCloudHomeLevels(principal, dependencies),
     };
   }
@@ -1050,7 +1065,19 @@ const PastedSourceReceipt = z.object({
   }),
 });
 
+// These reasons come before the gateway forwards the call, so nothing reached the writer.
+// A cell refusal stays unknown: the writer also refuses with uncertain outcomes.
+const PASTE_NOT_SENT: ReadonlySet<CloudHomeUnavailableReason> = new Set([
+  "CELL_STOPPED",
+  "CELL_NOT_READY",
+  "HOME_CLIENT_DISABLED",
+  "ACCOUNT_ACCESS_CLOSED",
+]);
+
 function pasteOutcome(answer: CellAnswer): HomePasteOutcome {
+  if (answer.kind === "unavailable" && PASTE_NOT_SENT.has(answer.view.reason)) {
+    return { state: "unavailable" };
+  }
   if (answer.kind !== "result") return { state: "unknown" };
   const receipt = PastedSourceReceipt.safeParse(answer.value);
   if (!receipt.success || receipt.data.source_projection !== undefined) return { state: "unknown" };
@@ -1091,11 +1118,19 @@ export async function handleCloudHomePasteRequest(
     }
     // The Source writer strips outer whitespace. Check and send the body it renders.
     const text = parsed.data.text.trim();
-    if (issue === "markup" || homePasteHasUnsupportedMarkup(text)) {
+    const markup = issue === "markup" ? "markup" : homePasteMarkup(text);
+    if (markup === "markup") {
       throw new ExomemHostedError({
         code: "HOME_PASTE_MARKUP_UNSUPPORTED",
         status: 400,
         message: "this paste contains a web address or HTML",
+      });
+    }
+    if (markup === "too_complex") {
+      throw new ExomemHostedError({
+        code: "HOME_PASTE_TOO_COMPLEX",
+        status: 400,
+        message: "this paste is too complex to check",
       });
     }
     const answer = await callHomeTool(

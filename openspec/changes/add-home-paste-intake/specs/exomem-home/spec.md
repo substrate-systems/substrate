@@ -28,14 +28,14 @@ Home SHALL confirm a paste only from a committed or verified-reuse Source receip
 
 ### Requirement: Home refuses pastes it cannot store safely
 
-Home and the route SHALL refuse, before any cell call, text that contains an `http` or `https` address in literal, entity-encoded or Markdown link form, a `www.` autolink, a protocol-relative link target, or raw HTML, while the writer cannot safely store web addresses. They SHALL refuse text whose quotes and list items nest more than 16 levels deep before parsing it.
+Home and the route SHALL refuse, before any cell call, text that contains an `http` or `https` address in literal, entity-encoded or Markdown link form, a `www.` autolink, a protocol-relative link target, or raw HTML, while the writer cannot safely store web addresses. They SHALL refuse text whose Markdown check does not finish within its time budget, and SHALL send no text they could not check.
 
 #### Scenario: A paste holds a web address
 
 - **WHEN** the owner saves text that contains a link to an `https` address
 - **THEN** no cell call is made and Home asks the owner to remove web addresses and HTML
 
-#### Scenario: A paste nests too deeply
+#### Scenario: A paste is too complex to check
 
-- **WHEN** the owner saves text whose list markers nest more than 16 levels deep
-- **THEN** the route refuses it without parsing it and Home suggests adding it as a file
+- **WHEN** the owner saves text whose Markdown check runs past its time budget or fails
+- **THEN** no cell call is made and Home suggests adding the text as a file

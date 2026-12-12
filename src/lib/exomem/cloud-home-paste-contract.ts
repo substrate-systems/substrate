@@ -7,23 +7,6 @@ export function homePasteHasWebScheme(text: string): boolean {
   return /https?:/i.test(text.replace(/[\t\n\r]/g, ""));
 }
 
-// Quotes and list items nest by their line prefixes, and the Markdown parser's time grows with that
-// depth: 16 KiB of nested list markers takes seconds and then overflows the stack. Real text nests
-// a few levels, so refuse deeper text before any parse runs.
-const MAX_CONTAINER_DEPTH = 16;
-// CommonMark's container markers: `>`, or a bullet or ordered-list marker followed by a space or tab.
-const CONTAINER_MARKER = /[ \t]*(?:>|(?:[-+*]|\d{1,9}[.)])(?=[ \t]|$))/y;
-
-function containerDepth(line: string): number {
-  let markers = 0;
-  CONTAINER_MARKER.lastIndex = 0;
-  while (markers <= MAX_CONTAINER_DEPTH && CONTAINER_MARKER.exec(line)) markers++;
-  if (markers === 0) return 0;
-  // A list item nests under the one above it by indentation, at two or more columns a level.
-  const indent = /^[ \t]*/.exec(line)![0].replace(/\t/g, "    ").length;
-  return markers + Math.floor(indent / 2);
-}
-
 // A lone UTF-16 surrogate cannot be encoded as UTF-8. String.prototype.isWellFormed and regex
 // lookbehind are both missing before Safari 16.4, so remove the valid pairs and look for what is left.
 function hasLoneSurrogate(text: string): boolean {
@@ -32,7 +15,7 @@ function hasLoneSurrogate(text: string): boolean {
 
 export function homePasteInputIssue(
   text: string
-): "empty" | "too_large" | "markup" | "invalid" | "nested" | null {
+): "empty" | "too_large" | "markup" | "invalid" | null {
   if (!text.trim()) return "empty";
   if (
     text.length > HOME_PASTE_MAX_BYTES ||
@@ -43,7 +26,6 @@ export function homePasteInputIssue(
   // The writer accepts UTF-8 text. Only tab and line separators are useful control characters here.
   if (hasLoneSurrogate(text) || /\p{Cc}/u.test(text.replace(/[\t\n\r]/g, ""))) return "invalid";
   if (homePasteHasWebScheme(text)) return "markup";
-  if (text.split(/\r\n?|\n/).some((line) => containerDepth(line) > MAX_CONTAINER_DEPTH)) return "nested";
   return null;
 }
 

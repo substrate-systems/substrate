@@ -65,6 +65,7 @@ test("the paste route rejects another tenant, failed CSRF, links and oversized t
     { text: "é".repeat(8193) },
     { text: "- ".repeat(8000) + "x" },
     { text: "> - ".repeat(4000) + "x" },
+    { text: "[^a]: - ".repeat(2000) + "x" },
   ]) {
     const response = await context.request.post(sourceRoute, { headers, data });
     expect(response.status()).toBe(400);

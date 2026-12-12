@@ -16,7 +16,6 @@ const INPUT_MESSAGES = {
   too_large: "This paste exceeds 16 KiB. Add it as a file.",
   markup: "Remove web addresses and HTML before saving.",
   invalid: "Paste valid text to continue.",
-  nested: "This text nests lists or quotes too deeply. Add it as a file.",
 };
 const UNCONFIRMED = "Save unconfirmed. Keep a copy of this text.";
 
@@ -101,9 +100,11 @@ export function useHomePaste(session: string | null, available: boolean) {
             ? "Not saved. Copy your text, then sign in again to save it."
             : failure?.code === "HOME_PASTE_MARKUP_UNSUPPORTED"
               ? INPUT_MESSAGES.markup
-              : refused
-                ? "Not saved. Saving text is unavailable here. Add it as a file."
-                : UNCONFIRMED;
+              : failure?.code === "HOME_PASTE_TOO_COMPLEX"
+                ? "This text is too complex to check. Add it as a file."
+                : refused
+                  ? "Not saved. Saving text is unavailable here. Add it as a file."
+                  : UNCONFIRMED;
       update({ message: { text, error: true } });
     } finally {
       saving.current.delete(session);
