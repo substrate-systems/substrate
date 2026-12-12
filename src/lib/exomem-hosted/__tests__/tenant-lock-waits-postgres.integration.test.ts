@@ -874,9 +874,9 @@ describe(
     });
 
     describe("Home's confirm of a new authenticator app", () => {
-      async function enrolApp() {
+      async function enrolApp(recovery = false) {
         const enrolled = await appEnrolPost(
-          ctx.browserRequest("POST", "/api/exomem/access/factors/app")
+          ctx.browserRequest("POST", "/api/exomem/access/factors/app", undefined, recovery)
         );
         assert.equal(enrolled.status, 200);
         return (await enrolled.json()) as { authenticatorId: string; secretText: string };
@@ -884,7 +884,8 @@ describe(
 
       function confirmApp(
         enrolment: { authenticatorId: string; secretText: string },
-        proof?: CeremonyProof
+        proof?: CeremonyProof,
+        recovery = false
       ) {
         const code = new TOTP({
           secret: Secret.fromBase32(enrolment.secretText),
@@ -893,11 +894,16 @@ describe(
           algorithm: "SHA1",
         }).generate();
         return appConfirmPost(
-          ctx.browserRequest("POST", "/api/exomem/access/factors/app/confirm", {
-            code,
-            authenticatorId: enrolment.authenticatorId,
-            ...(proof ? { proof } : {}),
-          })
+          ctx.browserRequest(
+            "POST",
+            "/api/exomem/access/factors/app/confirm",
+            {
+              code,
+              authenticatorId: enrolment.authenticatorId,
+              ...(proof ? { proof } : {}),
+            },
+            recovery
+          )
         );
       }
 
@@ -945,6 +951,41 @@ describe(
         const confirmed = await confirmApp(await enrolApp());
         assert.equal(confirmed.status, 200);
         assert.equal(await appConfirmed(), true);
+      });
+
+      // A recovery session holds no root to sign with: the code-key signature and the mailbox
+      // proof that recovery checks stand in for the cell's proof on the first factor.
+      it("under the lock, confirms a recovery session's first app on the recovery checks and no proof", async () => {
+        await lockTheCell();
+        await ctx.addCodeKey("recovery");
+        await ctx.pool.query(
+          "UPDATE exomem_tenants SET factors_pending_since = now() WHERE id = $1",
+          [TENANT]
+        );
+        const recoverySession = await ctx.pool.query<{ id: string }>(
+          `INSERT INTO exomem_recovery_sessions (tenant_id, session_digest, csrf_digest, auth_methods, expires_at)
+           VALUES ($1, $2, $3, ARRAY['email_code'], now() + interval '1 hour') RETURNING id`,
+          [TENANT, digestSecret(ctx.recoveryCookie), digestSecret(ctx.recoveryCsrf)]
+        );
+        const enrolment = await enrolApp(true);
+        const unsigned = await confirmApp(enrolment, undefined, true);
+        assert.equal(await errorCode(unsigned), "FACTOR_CHECK_REQUIRED");
+        assert.equal(await appConfirmed(), false);
+
+        // The recovery's code-key signature, as the recovery route records it.
+        await ctx.pool.query(
+          "UPDATE exomem_recovery_sessions SET auth_methods = ARRAY['email_code', 'code_key'] WHERE id = $1",
+          [recoverySession.rows[0]!.id]
+        );
+        const recovered = await confirmApp(enrolment, undefined, true);
+        assert.equal(recovered.status, 200);
+        assert.equal(((await recovered.json()) as { status?: string }).status, "recovered");
+        assert.equal(await appConfirmed(), true);
+        const { rows } = await ctx.pool.query(
+          "SELECT factors_pending_since FROM exomem_tenants WHERE id = $1",
+          [TENANT]
+        );
+        assert.equal(rows[0]!.factors_pending_since, null);
       });
     });
 
