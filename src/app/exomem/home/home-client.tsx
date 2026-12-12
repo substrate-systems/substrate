@@ -868,8 +868,10 @@ export default function HomeClient({
     const copy = NOT_HOME_COPY[mode.kind];
     const subscribe = mode.kind === "subscribe" ? subscribeView(friendOffer, price) : null;
     const reference = account?.supportReference ?? lifecycle.requestId ?? null;
+    // The same root as the home view below: a different root type remounts the header when Home
+    // finishes loading, which closes a theme menu opened while it loaded.
     return (
-      <>
+      <HeldRootProvider>
         <HomeWeb live={false} />
         {header}
         <div className={styles.column} aria-busy={mode.kind === "loading" || undefined}>
@@ -906,7 +908,7 @@ export default function HomeClient({
           )}
         </div>
         {dialogs}
-      </>
+      </HeldRootProvider>
     );
   }
 

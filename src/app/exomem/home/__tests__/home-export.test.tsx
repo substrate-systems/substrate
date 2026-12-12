@@ -157,7 +157,12 @@ function protectedExport(state: "ready" | "expired", exportId: string): ExportVi
 // The tenant lock's routes, for a test whose cell is locked: its status and a recovery-code wrap.
 type LockedRoutes = { status: Record<string, unknown>; codeWrap: Record<string, unknown> };
 
-function homeApi(initialExport: ExportView, lock?: LockedRoutes, factors: object = FACTORS) {
+function homeApi(
+  initialExport: ExportView,
+  lock?: LockedRoutes,
+  factors: object = FACTORS,
+  accountRead?: Promise<void>
+) {
   let current = initialExport;
   let answerExportPost: ((body: Record<string, unknown>) => Response) | null = null;
   const exportPosts: ExportPost[] = [];
@@ -198,6 +203,7 @@ function homeApi(initialExport: ExportView, lock?: LockedRoutes, factors: object
       return answerFactorDelete?.(factorDeletes.length) ?? Response.json({ success: true });
     }
     if (path === "/api/evermatter/account" && method === "GET") {
+      await accountRead;
       return Response.json({
         account: OWNER,
         billing: { source: "paddle", checkoutAvailable: true, portalAvailable: true },
@@ -246,7 +252,13 @@ function homeApi(initialExport: ExportView, lock?: LockedRoutes, factors: object
   };
 }
 
-async function home(initialExport: ExportView, lock?: LockedRoutes, factors?: object) {
+/** `accountRead` holds the account route's answer, keeping Home on its loading view until then. */
+async function home(
+  initialExport: ExportView,
+  lock?: LockedRoutes,
+  factors?: object,
+  accountRead?: Promise<void>
+) {
   const dom = new JSDOM('<!doctype html><div id="mount"></div>', {
     url: "http://localhost/exomem/home",
   });
@@ -277,7 +289,7 @@ async function home(initialExport: ExportView, lock?: LockedRoutes, factors?: ob
     disconnect() {}
   }
   const browser = browserStorageDouble();
-  const api = homeApi(initialExport, lock, factors);
+  const api = homeApi(initialExport, lock, factors, accountRead);
   const originals = new Map<string, PropertyDescriptor | undefined>();
   const globals: Record<string, unknown> = {
     window: dom.window,
@@ -388,6 +400,27 @@ const NONE = {
 const PACKING_COPY =
   "Packing your notes and files… Your assistants are back in a few minutes. We’ll email you when it’s ready.";
 const GENERIC_REFUSAL = "That didn’t finish. Try again in a minute.";
+
+it("a theme menu opened while Home loads stays open when Home finishes loading", async () => {
+  let answerAccount = () => {};
+  const page = await home(
+    NONE,
+    undefined,
+    undefined,
+    new Promise<void>((resolve) => {
+      answerAccount = resolve;
+    })
+  );
+  const menu = () => document.querySelector('[role="menu"]');
+  await page.until(() => page.text().includes("One moment."), "the loading view");
+  await act(async () =>
+    (document.querySelector('button[aria-haspopup="menu"]') as HTMLButtonElement).click()
+  );
+  assert.ok(menu(), "the click opens the menu");
+  answerAccount();
+  await page.until(() => page.text().includes("Connected apps"), "the loaded Home");
+  assert.ok(menu(), "loading Home keeps the header, so the open menu stays open");
+});
 
 it("an encrypted export starts with a fresh id and recipient, without naming a predecessor", async () => {
   const page = await home(NONE);
