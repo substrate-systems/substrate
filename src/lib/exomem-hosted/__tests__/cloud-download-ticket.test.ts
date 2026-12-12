@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { describe, it } from "node:test";
 import {
   downloadTicketLifetimeSeconds,
@@ -14,6 +15,7 @@ const LOGIN = {
   grantId: "33333333-3333-4333-8333-333333333333",
 };
 const PATH = "Recordings/standup.mp4";
+const PATH_SHA256 = createHash("sha256").update(PATH, "utf8").digest("hex");
 const NOW = 1_800_000_000;
 const FIFTEEN_MINUTES = 15 * 60;
 const ONE_HOUR = 60 * 60;
@@ -23,16 +25,21 @@ function ticket(options: Parameters<typeof signDownloadTicket>[2] = { now: NOW }
 }
 
 describe("download ticket", () => {
-  it("names the login it was minted for", () => {
-    assert.deepEqual(verifyDownloadTicket(ticket(), PATH, KEY, { now: NOW }), LOGIN);
+  it("names the login it was minted for, and the digest and expiry that its row is keyed by", () => {
+    assert.deepEqual(verifyDownloadTicket(ticket(), PATH, KEY, { now: NOW }), {
+      ...LOGIN,
+      pathSha256: PATH_SHA256,
+      expiresAt: NOW + FIFTEEN_MINUTES,
+    });
   });
 
   it("lives fifteen minutes unless configured, so a ticket in an address is a short bearer", () => {
     assert.equal(downloadTicketLifetimeSeconds({}), FIFTEEN_MINUTES);
-    assert.deepEqual(
-      verifyDownloadTicket(ticket(), PATH, KEY, { now: NOW + FIFTEEN_MINUTES - 1 }),
-      LOGIN
-    );
+    assert.deepEqual(verifyDownloadTicket(ticket(), PATH, KEY, { now: NOW + FIFTEEN_MINUTES - 1 }), {
+      ...LOGIN,
+      pathSha256: PATH_SHA256,
+      expiresAt: NOW + FIFTEEN_MINUTES,
+    });
     assert.equal(verifyDownloadTicket(ticket(), PATH, KEY, { now: NOW + FIFTEEN_MINUTES }), null);
   });
 
@@ -41,10 +48,11 @@ describe("download ticket", () => {
     assert.equal(downloadTicketLifetimeSeconds(env), ONE_HOUR);
     const longer = ticket({ now: NOW, lifetimeSeconds: ONE_HOUR });
     const gateway = { lifetimeSeconds: ONE_HOUR };
-    assert.deepEqual(
-      verifyDownloadTicket(longer, PATH, KEY, { now: NOW + ONE_HOUR - 1, ...gateway }),
-      LOGIN
-    );
+    assert.deepEqual(verifyDownloadTicket(longer, PATH, KEY, { now: NOW + ONE_HOUR - 1, ...gateway }), {
+      ...LOGIN,
+      pathSha256: PATH_SHA256,
+      expiresAt: NOW + ONE_HOUR,
+    });
     assert.equal(
       verifyDownloadTicket(longer, PATH, KEY, { now: NOW + ONE_HOUR, ...gateway }),
       null

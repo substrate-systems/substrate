@@ -2,7 +2,12 @@
 
 ### Requirement: OAuth identity fields are unchangeable once written
 
-This requirement binds every role except the schema owner. The database SHALL refuse every change to an identity field of an OAuth grant, token family, access token, refresh token or client, and to a tenant's owner. It SHALL let a revocation time and a consumption time change only from empty to a time. It SHALL refuse a delete of a grant, client, tenant, user or reviewer credential. Each refusal SHALL hold whatever select, insert, update, delete and truncate rights the role holds.
+The database SHALL refuse a change to an identity field of a grant, token family, access token, refresh token or client, a tenant's owner, and a cell's identifier or tenant, and a delete of a grant, client, tenant, user, reviewer credential or cell. A grant, token family, access token or refresh token SHALL change its revocation or consumption time only from empty. Each refusal SHALL bind all roles but the schema owner, whatever rights they hold. Design limits 5, 7 and 12 list exceptions.
+
+#### Scenario: A cell is re-pointed
+
+- **WHEN** the web app's role changes a cell's tenant or identifier, or deletes a cell row
+- **THEN** the database refuses the statement and the cell row is unchanged
 
 #### Scenario: A grant is re-pointed
 
@@ -96,7 +101,7 @@ This requirement binds every role except the schema owner. The database SHALL re
 
 ### Requirement: The web app's database role holds only the OAuth rights its flows need
 
-The web app's database role SHALL hold update rights only on the columns its flows change. It SHALL hold no delete right on grants, clients, tenants, users or reviewer credentials. The grants script SHALL apply these rights on every run, and a second run SHALL change nothing. The gateway's and the controller's rights on these tables SHALL stay as they were.
+On the grants, token families, access tokens, refresh tokens and service credentials tables, the web app's database role SHALL hold update rights only on the columns its flows change. It SHALL hold no delete right on grants, clients, tenants, users or reviewer credentials. The grants script SHALL apply these rights on every run, and a second run SHALL change nothing. The gateway's and the controller's rights on these tables SHALL stay as they were.
 
 #### Scenario: The rights are exact
 
@@ -132,7 +137,7 @@ The web app's database role SHALL hold update rights only on the columns its flo
 
 ### Requirement: Only the schema owner can attach a trigger or call the recording routine
 
-The grants script SHALL revoke the trigger right on every table in the schema from every role except the table's owner, on every run. Every non-extension SQL or PL/pgSQL function that runs as the schema owner for another role SHALL pin a search path naming only schemas owned by the schema owner, the bootstrap superuser or the database's owner. `PUBLIC` SHALL not execute the guard, recording or prune routine. Only the web app's role SHALL execute the prune routine.
+The grants script SHALL revoke the trigger right on every table in the schema from every role except the table's owner, on every run. Every non-extension SQL or PL/pgSQL function that runs as the schema owner for another role SHALL pin a search path naming only schemas owned by the schema owner, the bootstrap superuser or the database's owner. `PUBLIC` SHALL not execute the guard, recording or prune routine. Only the web app's role SHALL be granted the prune routine.
 
 #### Scenario: A role was given the trigger right by hand
 
@@ -153,7 +158,7 @@ The grants script SHALL revoke the trigger right on every table in the schema fr
 #### Scenario: The routines that run as the schema owner are a known set
 
 - **WHEN** a test lists the schema's routines that run with their owner's rights
-- **THEN** it finds the health proof, the recording routine and the prune routine, and no other
+- **THEN** it finds the owner-rights routines that existed before this change, the recording routine and the prune routine, and no other
 - **AND** `PUBLIC` holds the execute right on none of them
 
 #### Scenario: Code that runs as the schema owner pins its search path
@@ -161,10 +166,11 @@ The grants script SHALL revoke the trigger right on every table in the schema fr
 - **WHEN** a test lists the schema owner's trigger and owner-rights routines in the schema, and each SQL or PL/pgSQL routine outside an extension that a constraint, a column default or an index calls
 - **THEN** each one sets a search path that starts with `pg_catalog` and ends with `pg_temp`
 - **AND** that path names only schemas owned by the schema owner, the bootstrap superuser or the database's owner
+- **AND** a routine that its own migration pinned keeps those schemas in their order, with `pg_temp` last
 
 ### Requirement: Every issued credential is recorded
 
-The database SHALL write one issuance record for every access token, refresh token, token family, service credential and download ticket row. It SHALL write the record in the transaction that inserts the row. A credential row SHALL NOT be inserted without its record. No role except the schema owner SHALL be able to stop the recording.
+The database SHALL write one issuance record for every access token, refresh token, token family, service credential and download ticket row. It SHALL write the record in the transaction that inserts the row. A credential row SHALL NOT be inserted without its record. Whatever select, insert, update, delete and truncate rights a role holds, no role except the schema owner SHALL be able to stop the recording. Design limit 7 lists what else can.
 
 #### Scenario: Home mints an access token
 
@@ -212,8 +218,13 @@ The database SHALL write one issuance record for every access token, refresh tok
 #### Scenario: Credentials that predate the log
 
 - **WHEN** the migration that creates the log runs
-- **THEN** it writes one record for each credential row that already exists, after the recording triggers exist and in the same transaction
+- **THEN** it writes one record for each credential row that already exists and whose record the prune routine would keep, after the recording triggers exist and in the same transaction
 - **AND** each of those records is marked as backfilled, carries the migration's time and names the schema owner as its database role
+
+#### Scenario: Credentials that ended long before the log
+
+- **WHEN** the migration runs and a token row expired more than 90 days earlier
+- **THEN** it writes no record for that row
 
 ### Requirement: The issuance log accepts writes from the schema owner only
 
@@ -236,7 +247,7 @@ The issuance log SHALL refuse every insert, update, delete and truncate that the
 
 ### Requirement: Issuance records outlive their credentials and stay cheap to write
 
-An issuance record SHALL be kept until at least 90 days after its credential expires, and a record whose credential has no expiry SHALL be kept. Only the prune routine SHALL delete records, in bounded batches from the scheduled maintenance. Recording SHALL add less than one millisecond to the median latency of the Home mint transaction at the 10,000-tenant load target.
+An issuance record SHALL be kept until at least 90 days after its credential expires. A token family's record SHALL end when the family is revoked or its row is deleted, if that is earlier. A service credential has no expiry, so its record SHALL end the same way. Only the prune routine SHALL delete records, in bounded batches from the scheduled maintenance. Recording SHALL add less than one millisecond to the median latency of the Home mint transaction at the 10,000-tenant load target.
 
 #### Scenario: The scheduled maintenance prunes the log
 
@@ -244,15 +255,38 @@ An issuance record SHALL be kept until at least 90 days after its credential exp
 - **THEN** the prune routine deletes at most 10,000 records whose credential expired more than 90 days ago
 - **AND** the job reports how many records it deleted
 
+#### Scenario: Another lane of the reconcile job fails
+
+- **WHEN** another lane of the reconcile job fails
+- **THEN** the prune routine still runs
+- **AND** the job's response reports its counts, or `null` for a part that failed, and a failed part fails the response
+
 #### Scenario: The web app's role calls the prune routine early
 
 - **WHEN** the web app's role calls the prune routine any number of times
 - **THEN** no record inside its retention is deleted
 
-#### Scenario: A credential without an expiry
+#### Scenario: A live service credential
 
-- **WHEN** a service credential has no expiry
+- **WHEN** a service credential is live
 - **THEN** the prune routine never deletes its record
+
+#### Scenario: A service credential ends
+
+- **WHEN** the web app's role revokes a service credential, with any revocation time, or the schema owner deletes its row, or a tenant's cell deletion revokes it
+- **THEN** the record's end is the database clock's time at that statement
+- **AND** the prune routine deletes the record only after 90 days from then
+
+#### Scenario: A token family ends before it expires
+
+- **WHEN** the web app's role revokes a token family, with any revocation time, or deletes its row, or an account's deletion cascades to it
+- **THEN** the record's end is the database clock's time at that statement
+- **AND** the prune routine deletes the record only after 90 days from then
+
+#### Scenario: A live token family
+
+- **WHEN** a token family is neither revoked nor deleted
+- **THEN** its record's end stays the family's expiry
 
 #### Scenario: The Home mint at the load target
 
@@ -267,7 +301,7 @@ An issuance record SHALL be kept until at least 90 days after its credential exp
 
 ### Requirement: The issuance log is read in bounded ranges, without the schema-owner credential
 
-A read-only audit role SHALL hold select on the issuance log and on the columns that its checks compare, and no other right. Each documented check SHALL read a bounded range of records. A reader SHALL be able to list one tenant's records a page at a time through an index.
+A read-only audit role SHALL hold select on the issuance log and on the columns that its checks compare, and no other right. Each documented read of the log SHALL use an indexed lookup or read a bounded range. The on-demand credential check SHALL page through each source table by its primary key. A reader SHALL be able to list one tenant's records a page at a time through an index.
 
 #### Scenario: The audit role reads the log
 
@@ -278,12 +312,23 @@ A read-only audit role SHALL hold select on the issuance log and on the columns 
 #### Scenario: A check reads a range
 
 - **WHEN** the operator runs a documented check over a range of record identifiers
-- **THEN** the check reads that range through the primary key and no other record
+- **THEN** the check reads one new page through the primary key and replays recent records through the previous stop using the time index
+- **AND** each successful page advances toward the sweep's fixed target even if new log rows arrive or the saved stop is pruned
+
+#### Scenario: The credential check lists only credentials that must have a record
+
+- **WHEN** the operator runs the check for credential rows without a record
+- **THEN** it looks up the credential kind and identifier for credentials created in the last 90 days and from the second migration onward
+- **AND** a record from before a credential's creation cannot cover a later reuse of its identifier
+- **AND** a credential older than 90 days is not listed, because the prune may have deleted its record, and that includes a live service credential
+- **AND** the fixed upper time edge is no later than one hour before the sweep starts
+- **AND** the next sweep includes the upper time edge
+- **AND** a missing credential is listed even if pruning removed the closest issuance records or the log is empty
 
 #### Scenario: A record commits late
 
-- **WHEN** a record commits after a run of the checks has read past its identifier, less than one hour late
-- **THEN** the next run reads that record, because each run starts one hour of records before the point where the previous run stopped
+- **WHEN** a record in a transaction open for up to one hour commits after a check has read past its identifier
+- **THEN** the next check reads that record using the previous snapshot's time window even when record time and identifier order differ
 
 #### Scenario: The checks name what they find
 
@@ -292,6 +337,7 @@ A read-only audit role SHALL hold select on the issuance log and on the columns 
 - **AND** they list records whose database role is not the web app's role, except backfilled records
 - **AND** they list each role other than the owner that holds the trigger right on a table in the schema
 - **AND** they list each role that the web app's role is a member of
+- **AND** they list each right that the web app's role holds on the log, `schema_releases`, ticket rows and, table-wide, the locked tables beyond what the grants script gives it
 - **AND** they list each create right that a role other than a superuser, the schema owner or `pg_database_owner` holds on the database or on a schema outside `pg_catalog` and `information_schema`, and each schema that another role owns
 
 #### Scenario: One tenant's records are listed

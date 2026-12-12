@@ -37,16 +37,19 @@ jobs:
       - id: install
         run: npm ci
       - run: npm test
+      # The PostgreSQL steps run one file at a time: the suites create the same login roles, and
+      # roles, their passwords and their grants belong to the cluster, so two files cannot share it.
       - name: Exomem shared PostgreSQL authority (OAuth, capacity, billing, sessions, migrations)
         env:
           EXOMEM_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/substrate_test
           CONFIRM_ENDSTATE_CLOUD_RELEASE_A: "yes"
         run: >-
-          node --import tsx --experimental-test-module-mocks --test
+          node --import tsx --experimental-test-module-mocks --test --test-concurrency=1
           src/lib/exomem-hosted/__tests__/oauth-postgres.integration.test.ts
           src/lib/exomem-hosted/__tests__/capacity-postgres.integration.test.ts
           src/lib/exomem-hosted/__tests__/migration-upgrade.integration.test.ts
           src/lib/exomem-hosted/__tests__/migration-runner.integration.test.ts
+          src/lib/exomem-hosted/__tests__/schema-release-postgres.integration.test.ts
           src/lib/exomem-hosted/__tests__/postgres.integration.test.ts
           src/lib/exomem-hosted/__tests__/sign-in-code.integration.test.ts
           src/lib/exomem-hosted/__tests__/sign-in-factors-postgres.integration.test.ts
@@ -59,7 +62,7 @@ jobs:
           EXOMEM_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/substrate_test
           CONFIRM_ENDSTATE_CLOUD_RELEASE_A: "yes"
         run: >-
-          node --import tsx --experimental-test-module-mocks --test
+          node --import tsx --experimental-test-module-mocks --test --test-concurrency=1
           src/lib/hosted-backup/__tests__/version-commit-postgres.integration.test.ts
           src/lib/db/__tests__/pg-sql-driver.integration.test.ts
       - name: Exomem Cloud control plane PostgreSQL authority (schema, grants, admission, OAuth, Home channel, exports, lifecycle, deletion, release)
@@ -67,13 +70,15 @@ jobs:
           EXOMEM_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/substrate_test
           CONFIRM_ENDSTATE_CLOUD_RELEASE_A: "yes"
         run: >-
-          node --import tsx --experimental-test-module-mocks --test
+          node --import tsx --experimental-test-module-mocks --test --test-concurrency=1
           src/lib/exomem-hosted/__tests__/cloud-cells-postgres.integration.test.ts
           src/lib/exomem-hosted/__tests__/tenant-lock-postgres.integration.test.ts
           src/lib/exomem-hosted/__tests__/tenant-lock-wraps-postgres.integration.test.ts
           src/lib/exomem-hosted/__tests__/tenant-lock-unlock-postgres.integration.test.ts
           src/lib/exomem-hosted/__tests__/tenant-lock-waits-postgres.integration.test.ts
           src/lib/exomem-hosted/__tests__/cloud-grants-postgres.integration.test.ts
+          src/lib/exomem-hosted/__tests__/cloud-identity-lock-postgres.integration.test.ts
+          src/lib/exomem-hosted/__tests__/cloud-issuance-log-postgres.integration.test.ts
           src/lib/exomem-hosted/__tests__/cloud-access-log-postgres.integration.test.ts
           src/lib/exomem-hosted/__tests__/cloud-imports-postgres.integration.test.ts
           src/lib/exomem-hosted/__tests__/cloud-home-postgres.integration.test.ts

@@ -8,6 +8,10 @@ import { retryPendingCloudCancellationNotices } from "@/lib/exomem-hosted/cloud-
 import { runBoundedCloudDeletionFinish } from "@/lib/exomem-hosted/cloud-deletion-finish";
 import { runBoundedPaddleReceiptContacts } from "@/lib/exomem-hosted/paddle-receipt-contact";
 import { pruneExpiredExomemEmailChanges } from "@/lib/exomem-hosted/email-change";
+import {
+  pruneIssuanceState,
+  type IssuancePruneResult,
+} from "@/lib/exomem-hosted/issuance-maintenance";
 import { pruneExpiredOAuthState } from "@/lib/exomem-hosted/oauth-store";
 import { pruneExpiredSignInFactorState } from "@/lib/exomem-hosted/sign-in-factor-retention";
 import { pruneExpiredRestorePreviews } from "@/lib/exomem-hosted/cloud-restore-requests";
@@ -131,11 +135,14 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       { status: 401, headers: { "cache-control": "no-store" } }
     );
   }
+  // Set once the issuance lane has run, so the failure response can report it too.
+  let issuancePruned: IssuancePruneResult | null = null;
   try {
     // The OAuth lane deletes expired codes and tokens and gives back the slots
-    // of clients that can no longer be used (reclaim-oauth-client-slots). It is
-    // bounded per run and runs beside the other lanes, so a failure in any one
-    // still lets the others finish this tick before the route reports it.
+    // of clients that can no longer be used (reclaim-oauth-client-slots). The
+    // issuance lane prunes the issuance log and the download ticket rows. Both
+    // are bounded per run and run beside the other lanes, so a failure in any
+    // one still lets the others finish this tick before the route reports it.
     const [
       paddleResult,
       cloudResult,
@@ -144,6 +151,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       changesResult,
       accessLogResult,
       signInFactorResult,
+      issuanceResult,
     ] = await Promise.allSettled([
       runBoundedPaddleReconcile({
         maxSubscriptions: 5,
@@ -155,7 +163,17 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       pruneExpiredExomemEmailChanges(),
       accessLogEnabled() ? pruneAccessLogAuth() : Promise.resolve(null),
       pruneExpiredSignInFactorState(),
+      pruneIssuanceState(),
     ]);
+    // The prune logs and reports a failed part as null. A failed part counts as a failed lane,
+    // so the log's retention never stops without the route saying so.
+    if (issuanceResult.status === "rejected")
+      console.error("exomem-issuance: retention lane failed");
+    issuancePruned =
+      issuanceResult.status === "fulfilled"
+        ? issuanceResult.value
+        : { records: null, tickets: null };
+    const issuanceFailed = issuancePruned.records === null || issuancePruned.tickets === null;
     if (oauthResult.status === "rejected") {
       console.error("exomem-oauth: expired state and client retirement lane failed");
     }
@@ -171,7 +189,8 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       changesResult.status === "rejected" ||
       paddleResult.status === "rejected" ||
       cloudResult.status === "rejected" ||
-      oauthResult.status === "rejected"
+      oauthResult.status === "rejected" ||
+      issuanceFailed
     ) {
       throw new Error("EXOMEM_RECONCILIATION_LANE_FAILED");
     }
@@ -194,6 +213,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
           emailChangesPruned: changesResult.value,
           accessLogAuthPruned: accessLogResult.value,
           signInFactorStatePruned: signInFactorResult.value,
+          issuancePruned,
           oauth: {
             disabledCimd: oauthResult.value.disabledCimd,
             retiredAutoRegistered: oauthResult.value.retired.autoRegistered,
@@ -213,6 +233,9 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       {
         success: false,
         error: { code: "CONTROL_PLANE_UNAVAILABLE", retryable: true },
+        // The counts, or null for a failed part, whichever lane failed. Absent only when the
+        // failure came before the issuance lane ran.
+        ...(issuancePruned ? { issuancePruned } : {}),
       },
       { status: 503, headers: { "cache-control": "no-store" } }
     );

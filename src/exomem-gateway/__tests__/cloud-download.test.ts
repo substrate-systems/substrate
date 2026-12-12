@@ -484,6 +484,29 @@ describe("Cloud download ticket at the gateway", () => {
     );
   });
 
+  it("looks the login up by the ticket's own path digest and expiry, so a ticket without its stored row finds none", async () => {
+    const now = Math.floor(Date.now() / 1000);
+    let selector: unknown;
+    const response = await handleCloudDownloadRequest(
+      ticketRequest(ticket({ now })),
+      ticketDeps({
+        findLogin: async (looked) => {
+          selector = looked;
+          return null;
+        },
+      })
+    );
+    assert.equal(response.status, 401);
+    assert.deepEqual(selector, {
+      familyId: CLAIMS.familyId,
+      grantId: CLAIMS.grantId,
+      ticket: {
+        pathSha256: createHash("sha256").update(PATH, "utf8").digest("hex"),
+        expiresAt: now + downloadTicketLifetimeSeconds(),
+      },
+    });
+  });
+
   it("refuses a ticket that is expired, for another path, forged or the wrong shape before any lookup or cell contact", async () => {
     const issuedLongAgo = Math.floor(Date.now() / 1000) - downloadTicketLifetimeSeconds() - 5;
     const cases: Array<[string, Request]> = [

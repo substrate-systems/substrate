@@ -9,6 +9,7 @@ import { drainExomemEmailOutbox } from "../email-outbox";
 import { setOperationalEventSinkForTests } from "../observability";
 import { pruneExpiredOAuthState } from "../oauth-store";
 import { disconnectOwnerApp, listOwnerApps } from "../owner-apps";
+import { productionPool } from "./flow-pool";
 import { ensureExomemPostgresTestExtensions } from "./postgres-test-extensions";
 
 // The app sign-out notice and Home's reachability state against real
@@ -18,6 +19,8 @@ import { ensureExomemPostgresTestExtensions } from "./postgres-test-extensions";
 
 const CLOUD_RESOURCE = "https://cloud.example.test/mcp/v1";
 const databaseUrl = process.env.EXOMEM_TEST_DATABASE_URL;
+// The pool that production code runs on: the suite's own, or the web app role's.
+let flowPool: Pool | undefined;
 let pool: Pool | undefined;
 let schema: string | undefined;
 
@@ -41,7 +44,7 @@ function taggedSql(client: Pool | PoolClient): ExomemSql {
 }
 
 async function interactiveTransaction<T>(callback: (tx: ExomemSql) => Promise<T>): Promise<T> {
-  const client = await pool!.connect();
+  const client = await flowPool!.connect();
   try {
     await client.query("BEGIN ISOLATION LEVEL READ COMMITTED");
     const result = await callback(taggedSql(client));
@@ -212,7 +215,8 @@ describe("Exomem app sign-out notice PostgreSQL integration", { skip: !databaseU
     await applyMigrations({ databaseUrl: scoped.toString() });
     await admin.end();
     pool = new Pool({ connectionString: scoped.toString() });
-    __setExomemSqlForTests(taggedSql(pool));
+    flowPool = await productionPool(scoped.toString(), schema!);
+    __setExomemSqlForTests(taggedSql(flowPool));
     __setExomemTransactionForTests(interactiveTransaction);
   });
 
@@ -220,6 +224,7 @@ describe("Exomem app sign-out notice PostgreSQL integration", { skip: !databaseU
     __setExomemSqlForTests(null);
     __setExomemTransactionForTests(null);
     setOperationalEventSinkForTests(null);
+    await flowPool?.end();
     if (pool) await pool.end();
     if (schema) {
       const admin = new Pool({ connectionString: databaseUrl });

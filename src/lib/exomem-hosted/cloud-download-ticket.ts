@@ -75,6 +75,16 @@ export type DownloadTicketClaims = {
   grantId: string;
 };
 
+/**
+ * What a verified ticket names beyond its login: the path digest and the expiry
+ * (in epoch seconds) that its stored row is keyed by. The app stores the row from
+ * this and the gateway looks it up by this.
+ */
+export type VerifiedDownloadTicket = DownloadTicketClaims & {
+  pathSha256: string;
+  expiresAt: number;
+};
+
 function pathDigest(path: string): string {
   return createHash("sha256").update(path, "utf8").digest("hex");
 }
@@ -117,15 +127,15 @@ export function signDownloadTicket(
 /**
  * The claims of a ticket that is genuine, unexpired and minted for exactly
  * `path`; otherwise null, with no hint of which check failed. A ticket is
- * only ever a pointer to a login: the caller must still resolve that login and
- * compare its tenant and cell with these claims.
+ * only ever a pointer to a login: the caller must still resolve that login,
+ * compare its tenant and cell with these claims, and find the ticket's stored row.
  */
 export function verifyDownloadTicket(
   ticket: string,
   path: string,
   key: Buffer,
   options: { now?: number; lifetimeSeconds?: number } = {}
-): DownloadTicketClaims | null {
+): VerifiedDownloadTicket | null {
   const now = options.now ?? nowSeconds();
   const cap = options.lifetimeSeconds ?? downloadTicketLifetimeSeconds();
   if (ticket.length === 0 || ticket.length > MAX_TICKET_CHARS) return null;
@@ -158,5 +168,7 @@ export function verifyDownloadTicket(
     cellId: claims.cell_id,
     familyId: claims.family_id,
     grantId: claims.grant_id,
+    pathSha256: claims.path_sha256,
+    expiresAt: claims.exp,
   };
 }

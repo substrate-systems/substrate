@@ -44,7 +44,10 @@ tenant is `deletion_pending` or `deleted`, its owner has an account block, it
 has no non-deleted cell, or it is a marketplace-reviewer tenant — reviewer
 credentials carry their own expiry contract a long-lived secret would
 sidestep. A 409 `SERVICE_CREDENTIAL_LIMIT` means the tenant and principal
-already hold two live credentials; revoke one before issuing another.
+already hold two live credentials; revoke one before issuing another. A 503
+`SERVICE_CREDENTIAL_RETRY` with a `Retry-After` header means the database failed
+the request to break a lock cycle with a lifecycle sweep of the same tenant.
+Nothing was stored, so send the request again after the header's seconds.
 
 The 201 response is the only place the secret ever appears: `secret`,
 `credentialId`, `tenantId`, `principal`, `cellId`, `cloudMcpUrl`. It is sent
