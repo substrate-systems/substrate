@@ -47,8 +47,9 @@ export type FakeCellState = {
   dropPasteReceipt?: boolean;
   pasteWarnings?: string[];
   // Replaces the save_source answer, so a test can send Home a malformed or refused receipt.
+  // null clears an override: JSON drops undefined, and /__control merges.
   pasteAnswer?: unknown;
-  pasteRefusal?: string;
+  pasteRefusal?: string | null;
   viewerMap?: unknown;
   viewerSearch?: unknown;
   viewerNotes?: Record<string, unknown>;
@@ -124,8 +125,8 @@ export function startFakeCell(options: {
       const calls = (state.pasteCalls ??= []);
       const reused = calls.includes(args.content);
       calls.push(args.content);
-      if (state.pasteRefusal !== undefined) return { refused: state.pasteRefusal };
-      if (state.pasteAnswer !== undefined) return { answer: state.pasteAnswer };
+      if (state.pasteRefusal != null) return { refused: state.pasteRefusal };
+      if (state.pasteAnswer != null) return { answer: state.pasteAnswer };
       return {
         answer: {
           id: "fixture-source",

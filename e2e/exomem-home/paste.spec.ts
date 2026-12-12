@@ -109,15 +109,18 @@ test("a refused or malformed receipt is never reported as saved", async ({ conte
     { pasteAnswer: { user_summary: "Saved" } },
   ];
   for (const [index, answer] of cases.entries()) {
+    const text = `Receipt case ${index}`;
     await request.post(cellControl(owner.tenantId), {
-      data: { pasteRefusal: undefined, pasteAnswer: undefined, ...answer },
+      data: { pasteRefusal: null, pasteAnswer: null, ...answer },
     });
-    const response = await context.request.post(sourceRoute, {
-      headers,
-      data: { text: `Receipt case ${index}` },
-    });
+    const response = await context.request.post(sourceRoute, { headers, data: { text } });
     expect(response.status(), `case ${index}`).toBe(200);
     expect(await response.json(), `case ${index}`).toEqual({ state: "unknown" });
+    // Each case reached the cell with its own override, not the previous case's.
+    const control = await (await request.get(cellControl(owner.tenantId))).json();
+    expect(control.pasteCalls.at(-1), `case ${index}`).toBe(text);
+    expect(control.pasteCalls, `case ${index}`).toHaveLength(index + 1);
+    expect(control.pasteRefusal ?? null, `case ${index}`).toEqual(answer.pasteRefusal ?? null);
   }
 });
 
