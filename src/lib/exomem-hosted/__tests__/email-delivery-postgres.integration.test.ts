@@ -487,6 +487,7 @@ describe("Exomem email delivery evidence PostgreSQL integration", { skip: !datab
 
     it("matches the id the provider gave on acceptance, brackets and all, with its later event", async () => {
       const entry = await startSelfServeAtomic({
+        browserChallengeDigest: randomBytes(32),
         emailNormalized: `person-${randomUUID()}@example.com`,
         timeZone: null,
         mode: "waitlist",
@@ -872,7 +873,12 @@ describe("Exomem email delivery evidence PostgreSQL integration", { skip: !datab
       assert.equal(await runEmailHealthCheck(), true);
       // The canary is the oldest waiting entry; a real person waits behind it.
       const person = `person-${randomUUID()}@example.com`;
-      await startSelfServeAtomic({ emailNormalized: person, timeZone: null, mode: "waitlist" });
+      await startSelfServeAtomic({
+        browserChallengeDigest: randomBytes(32),
+        emailNormalized: person,
+        timeZone: null,
+        mode: "waitlist",
+      });
 
       const promotion = await promoteWaitlistedPeople();
       assert.deepEqual(promotion, { status: "ran", promoted: 1, settled: 0 });
@@ -914,6 +920,7 @@ describe("Exomem email delivery evidence PostgreSQL integration", { skip: !datab
       assert.equal(await runEmailHealthCheck(), true);
       const person = `person-${randomUUID()}@example.com`;
       const result = await startSelfServeAtomic({
+        browserChallengeDigest: randomBytes(32),
         emailNormalized: person,
         timeZone: null,
         mode: "open",
@@ -939,12 +946,18 @@ describe("Exomem email delivery evidence PostgreSQL integration", { skip: !datab
       assert.equal(await healthProof(), true);
     });
 
-    it("fails for an email that failed in the last hour, but not for one the provider refused", async () => {
+    it("fails for an email that failed in the last hour, but not for one the provider refused or whose code a newer request replaced", async () => {
       const refused = await insertPendingEmail({ notBeforeSecondsAgo: -3_600 });
       await pool!.query(
         `UPDATE exomem_email_outbox
          SET state = 'failed', payload_ciphertext = NULL, last_error_code = 'EMAIL_REFUSED', updated_at = now()
          WHERE id = $1`,
+        [refused]
+      );
+      assert.equal(await healthProof(), true);
+      // The person asked again before the start email went out: not a stall.
+      await pool!.query(
+        "UPDATE exomem_email_outbox SET last_error_code = 'EMAIL_CODE_REPLACED' WHERE id = $1",
         [refused]
       );
       assert.equal(await healthProof(), true);

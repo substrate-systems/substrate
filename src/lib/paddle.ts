@@ -266,7 +266,7 @@ async function openCheckoutWith(
  */
 function exomemCheckoutSettings(): CheckoutSettings | undefined {
   const root = document.documentElement;
-  if (!root.hasAttribute("data-exomem")) return undefined;
+  if (!root.hasAttribute("data-evermatter")) return undefined;
   return {
     displayMode: "overlay",
     theme: root.getAttribute("data-theme") === "light" ? "light" : "dark",

@@ -18,6 +18,7 @@ import {
   breakCopy,
   chooseCopy,
   consentCopy,
+  failureCopy,
   handbackCopy,
   inviteCopy,
   joinedCopy,
@@ -37,7 +38,6 @@ import {
   seedClient,
   seedInvitation,
   seedOwner,
-  startLinkFor,
   uniqueEmail,
   type OwnerState,
 } from "./seed";
@@ -76,7 +76,7 @@ async function app(where: "web" | "computer") {
  * friend price that the decision route then applies; the decision itself stays real.
  */
 async function withPaddlePrices(context: BrowserContext) {
-  await context.route("**/api/exomem/access/inspect", async (route) => {
+  await context.route("**/api/evermatter/access/inspect", async (route) => {
     const response = await route.fetch();
     const body = await response.json();
     if (body.price?.reason === "price_unavailable") {
@@ -158,11 +158,11 @@ const STEPS: Step[] = [
     },
   },
   {
-    // The page a link from the email opens, before the person continues.
-    name: "sign-in-continue",
+    // A sign-in link from an email sent before sign-in moved to codes.
+    name: "sign-in-retired-link",
     open: async (page) => {
-      await page.goto("/exomem/sign-in#a-link-from-the-email");
-      await expect(page.getByRole("button", { name: "Continue sign-in" })).toBeVisible();
+      await page.goto("/exomem/sign-in#a-link-from-an-older-email");
+      await expect(page.getByText(failureCopy.linkRetired)).toBeVisible();
     },
   },
   {
@@ -180,12 +180,8 @@ const STEPS: Step[] = [
     name: "invite",
     open: async (page) => {
       await seedCapacity();
-      const email = uniqueEmail("invite");
-      await page.goto("/exomem/sign-in");
-      await page.getByLabel(startCopy.emailLabel).fill(email);
-      await page.getByRole("button", { name: startCopy.web.primary }).click();
-      await heading(page, sentCopy.title);
-      await page.goto(await startLinkFor(email));
+      const { link } = await seedInvitation({ email: uniqueEmail("invite"), kind: "standard" });
+      await page.goto(link);
       await heading(page, inviteCopy.standardTitle);
     },
   },

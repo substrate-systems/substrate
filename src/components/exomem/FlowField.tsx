@@ -175,8 +175,23 @@ export function FlowField({
       ...layout.nodes.map((n) => n.nd + hit),
       ...layout.edges.map((e, k) => e.dd + (e.base || grown.current.has(k) ? glowIn : draw))
     );
-    const timer = window.setTimeout(onLit, end * 1000);
-    return () => window.clearTimeout(timer);
+    // The timer alone fires early: the browser starts the animations a frame or more after this
+    // effect, so the page also waits for each finite animation to finish.
+    let active = true;
+    const finite = element
+      .getAnimations({ subtree: true })
+      .filter((animation) => animation.effect?.getTiming().iterations !== Infinity);
+    let timer = 0;
+    const floor = new Promise((resolve) => {
+      timer = window.setTimeout(resolve, end * 1000);
+    });
+    void Promise.allSettled([floor, ...finite.map((animation) => animation.finished)]).then(() => {
+      if (active) onLit();
+    });
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
   }, [kind, layout, onLit, svg]);
 
   // The walking light, the links the web grows, and the signals on a connected web.

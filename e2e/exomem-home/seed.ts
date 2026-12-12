@@ -174,8 +174,8 @@ export async function createReviewer(
 export async function signIn(context: BrowserContext, owner: Owner) {
   const url = environment.baseUrl;
   await context.addCookies([
-    { name: "exomem_session", value: owner.session, url },
-    { name: "exomem_csrf", value: owner.csrf, url },
+    { name: "evermatter_session", value: owner.session, url },
+    { name: "evermatter_csrf", value: owner.csrf, url },
   ]);
 }
 

@@ -13,6 +13,8 @@ import {
   type IssuancePruneResult,
 } from "@/lib/exomem-hosted/issuance-maintenance";
 import { pruneExpiredOAuthState } from "@/lib/exomem-hosted/oauth-store";
+import { pruneExpiredSignInFactorState } from "@/lib/exomem-hosted/sign-in-factor-retention";
+import { pruneExpiredRestorePreviews } from "@/lib/exomem-hosted/cloud-restore-requests";
 import {
   promoteWaitlistedPeople,
   pruneStaleSelfServeRecords,
@@ -42,14 +44,16 @@ async function runCloudLane(): Promise<{
   deletionsFailed: number;
   waitlistPromotion: WaitlistPromotionResult | { status: "failed"; promoted: null; settled: null };
   selfServePruned: SelfServePruneResult | null;
+  restorePreviewsPruned: number | null;
 }> {
   // Security review finding 8: expiry and the reconcile sweep run
   // independently — a failure in one (each already isolates its own
   // per-tenant failures) must not prevent the other from running this tick.
-  const [expiryResult, sweepResult, noticeResult] = await Promise.allSettled([
+  const [expiryResult, sweepResult, noticeResult, restorePreviewResult] = await Promise.allSettled([
     expireCloudAwaitingCheckoutTenants(),
     runBoundedCloudReconcile({ maxTenants: 200 }),
     retryPendingCloudCancellationNotices(),
+    pruneExpiredRestorePreviews(),
   ]);
   if (expiryResult.status === "rejected") {
     console.error("exomem-cloud: awaiting-checkout expiry lane failed");
@@ -59,6 +63,9 @@ async function runCloudLane(): Promise<{
   }
   if (noticeResult.status === "rejected") {
     console.error("exomem-cloud: cancellation notice retry lane failed");
+  }
+  if (restorePreviewResult.status === "rejected") {
+    console.error("exomem-cloud: restore preview retention lane failed");
   }
   // Waitlist promotion runs after expiry and the sweep, so a slot they freed
   // goes to the oldest waiting person in the same tick. It is isolated: its
@@ -113,6 +120,7 @@ async function runCloudLane(): Promise<{
     deletionsFailed: deletions.failed,
     waitlistPromotion,
     selfServePruned,
+    restorePreviewsPruned: restorePreviewResult.status === "fulfilled" ? restorePreviewResult.value : null,
   };
 }
 
@@ -142,6 +150,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       contactsResult,
       changesResult,
       accessLogResult,
+      signInFactorResult,
       issuanceResult,
     ] = await Promise.allSettled([
       runBoundedPaddleReconcile({
@@ -153,6 +162,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       runBoundedPaddleReceiptContacts({ maxContacts: 5, timeBudgetMs: 8_000 }),
       pruneExpiredExomemEmailChanges(),
       accessLogEnabled() ? pruneAccessLogAuth() : Promise.resolve(null),
+      pruneExpiredSignInFactorState(),
       pruneIssuanceState(),
     ]);
     // The prune logs and reports a failed part as null. A failed part counts as a failed lane,
@@ -170,7 +180,10 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     if (contactsResult.status === "rejected") console.error("exomem: receipt contact lane failed");
     if (changesResult.status === "rejected")
       console.error("exomem: expired email change cleanup failed");
+    if (signInFactorResult.status === "rejected")
+      console.error("exomem: expired sign-in factor state cleanup failed");
     if (
+      signInFactorResult.status === "rejected" ||
       accessLogResult.status === "rejected" ||
       contactsResult.status === "rejected" ||
       changesResult.status === "rejected" ||
@@ -199,11 +212,13 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
           receiptContacts: contactsResult.value,
           emailChangesPruned: changesResult.value,
           accessLogAuthPruned: accessLogResult.value,
+          signInFactorStatePruned: signInFactorResult.value,
           issuancePruned,
           oauth: {
             disabledCimd: oauthResult.value.disabledCimd,
             retiredAutoRegistered: oauthResult.value.retired.autoRegistered,
             retiredGeneric: oauthResult.value.retired.generic,
+            retiredUnusedGeneric: oauthResult.value.retired.unusedGeneric,
             signouts: oauthResult.value.signouts,
             partitionRecounts: oauthResult.value.partitionRecounts,
           },

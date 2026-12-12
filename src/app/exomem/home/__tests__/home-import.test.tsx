@@ -203,7 +203,11 @@ async function home(options: {
   };
   const link = (label: string) =>
     [...dom.window.document.querySelectorAll("a")].find((element) => element.textContent === label);
-  return { browser, text, button, link, until, click, choose, type, leftOut, show };
+  const filedProgress = () =>
+    dom.window.document
+      .querySelector('[role="progressbar"][aria-label="Filed"]')
+      ?.getAttribute("aria-valuenow");
+  return { browser, text, button, link, until, click, choose, type, leftOut, show, filedProgress };
 }
 
 it("closing the dialog keeps the import running, and a pause shows how to resume", async () => {
@@ -277,8 +281,6 @@ it("a labelled folder upload states the label and the device in the series file,
   await page.choose(folder("Workspace", 3), "Folder to add");
   await page.until(() => page.button("Encrypt and upload"), "the preflight");
   await page.type("Where is this from?", "Notion export");
-  // The label settles into the series file, and the preflight measures that archive again.
-  await act(() => new Promise((resolve) => setTimeout(resolve, 500)));
   await page.click("Encrypt and upload");
   await page.until(() => page.text().includes("Checking and staging your files."), "acceptance");
 
@@ -409,6 +411,16 @@ const parked = (stop: string, needs: unknown[]) => ({
   stop: { code: stop, reason: "The cell's own words for agents." },
   needs,
   person: [{ need: "free_space", text: "The cell's own words for agents." }],
+});
+
+it("the Filed progress bar excludes duplicates and files left out", async () => {
+  const api = importApiDouble(await identityToRecipient(await generateIdentity()));
+  staged(api);
+  api.answerFiling(() => ({ state: "live", filing: working }));
+  const page = await home({ api });
+  await page.click("Add files…");
+  await page.until(() => page.filedProgress() !== undefined, "the Filed progress bar");
+  assert.equal(page.filedProgress(), "30");
 });
 
 // The filing panel branches on the cell's state; each case is one answer and what it must show.
@@ -587,9 +599,9 @@ it("a hidden tab reads no filing until the person returns to it", async () => {
   api.answerFiling(() => ({ state: "live", filing: working }));
   const page = await home({ api, hidden: true });
   const filingReads = () =>
-    api.requests.filter(({ path }) => path.startsWith("/api/exomem/cloud/home/filing/")).length;
+    api.requests.filter(({ path }) => path.startsWith("/api/evermatter/cloud/home/filing/")).length;
   await page.until(
-    () => api.requests.some(({ path }) => path === "/api/exomem/cloud/imports"),
+    () => api.requests.some(({ path }) => path === "/api/evermatter/cloud/imports"),
     "the read that finds the staged import"
   );
   await act(() => new Promise((resolve) => setTimeout(resolve, 200)));
@@ -680,7 +692,7 @@ it("filing finishes without an assistant: the row and the dialog show the filed 
   assert.ok(!page.text().includes("Copy review instructions"));
   // Filing that has finished stops asking the cell, and a finished stage is not woken.
   const reads = api.requests.filter(({ path }) =>
-    path.startsWith("/api/exomem/cloud/home/filing/")
+    path.startsWith("/api/evermatter/cloud/home/filing/")
   );
   assert.ok(reads.length <= 2);
   assert.equal(wakes(api), 0);

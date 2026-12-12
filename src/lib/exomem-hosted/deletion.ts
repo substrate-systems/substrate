@@ -4,11 +4,14 @@ import { EXOMEM_SENDER } from "@/lib/exomem-hosted/mail-sender";
 import { renderExomemDeletionEmail } from "@/lib/email-templates/exomem-access";
 import { finishCloudAccountDeletion } from "./cloud-deletion-finish";
 import { reconcileCloudCellDesiredState } from "./cloud-lifecycle";
+import type { CeremonyProof } from "./ceremony-proof";
 import {
   consumeDeletionConfirmationAtomic,
   createDeletionConfirmationToken,
   markAccessTokenDelivered,
   markAccessTokenDeliveryFailed,
+  withExomemTransaction,
+  type ExomemSql,
 } from "./db";
 import { exomemErrors } from "./errors";
 import {
@@ -18,6 +21,8 @@ import {
 } from "./public-origin";
 import { EXOMEM_RATE_LIMITS, takeExomemRateLimit } from "./rate-limit";
 import { generateExternalToken, tokenDigest, type RandomBytesSource } from "./security";
+import { tenantLockEnabled } from "./tenant-lock-switch";
+import { authorizeLockedCellOperation, lockedLiveCell } from "./tenant-lock-waits";
 
 const DELETION_CONFIRMATION_TTL_MS = 15 * 60 * 1000;
 
@@ -108,19 +113,68 @@ export async function requestDeletionConfirmation(
   return { delivery: "sent", expiresAt };
 }
 
+/**
+ * Consumes the token in one transaction behind the tenant lock's gate: a locked cell is deleted
+ * only under its `deleteLockedCell` ceremony or the tenant's matured `delete` wait. Any refusal
+ * rolls the transaction back, so it consumes no email token.
+ */
+async function consumeBehindTenantLock(
+  session: { id?: string; userId: string; tenantId: string; reviewerCredentialId?: string | null },
+  input: { tokenDigest: Buffer; proof: CeremonyProof | null; totpCode: string | null },
+  consume: DeletionDependencies["consume"]
+): Promise<boolean> {
+  return withExomemTransaction(async (tx: ExomemSql) => {
+    // An account whose locked cell is gone has nothing locked left, so its deletion is ungated.
+    const cellId = await lockedLiveCell(tx, session.tenantId);
+    if (cellId) {
+      // The proof binds the browser session; a caller without one cannot pass the gate.
+      if (!session.id) throw exomemErrors.sessionInvalid();
+      await authorizeLockedCellOperation(
+        tx,
+        {
+          kind: "owner",
+          sessionId: session.id,
+          tenantId: session.tenantId,
+          userId: session.userId,
+          reviewer: Boolean(session.reviewerCredentialId),
+        },
+        {
+          cellId,
+          ceremony: "deleteLockedCell",
+          args: {},
+          wait: "delete",
+          proof: input.proof,
+          totpCode: input.totpCode,
+        }
+      );
+    }
+    const consumed = await consume(
+      { userId: session.userId, tenantId: session.tenantId, tokenDigest: input.tokenDigest },
+      tx
+    );
+    // Thrown inside the transaction, so a refused token leaves the gate's challenge and wait unspent.
+    if (!consumed) throw exomemErrors.accessTokenInvalid();
+    return true;
+  });
+}
+
 export async function confirmDeletion(
   token: string,
-  session: { userId: string; tenantId: string },
-  dependencies?: Partial<DeletionDependencies>
+  session: { id?: string; userId: string; tenantId: string; reviewerCredentialId?: string | null },
+  dependencies?: Partial<DeletionDependencies>,
+  lock: { proof: CeremonyProof | null; totpCode: string | null } = { proof: null, totpCode: null }
 ): Promise<{ state: "deletion_pending" }> {
   const deps = withDefaults(dependencies);
   const digest = tokenDigest(token);
   if (!digest) throw exomemErrors.accessTokenInvalid();
-  const consumed = await deps.consume({
-    userId: session.userId,
-    tenantId: session.tenantId,
-    tokenDigest: digest,
-  });
+  // With the switch off the token is consumed exactly as before, outside any lock transaction.
+  const consumed = tenantLockEnabled()
+    ? await consumeBehindTenantLock(session, { tokenDigest: digest, ...lock }, deps.consume)
+    : await deps.consume({
+        userId: session.userId,
+        tenantId: session.tenantId,
+        tokenDigest: digest,
+      });
   if (!consumed) throw exomemErrors.accessTokenInvalid();
   // The confirmed deletion reaches the tenant's cell row (and revokes its
   // consent) now, and the Cloud deletion finish then cancels billing and

@@ -59,6 +59,7 @@ const ACCESS: ActiveCloudOAuthAccessToken = {
   resource: MCP_URL,
   scopes: ["exomem.read", "exomem.write"],
   cellId: CELL_ID,
+  cellNamespace: null,
   cellDesiredState: "running",
   client: {
     clientName: null,
@@ -69,6 +70,7 @@ const ACCESS: ActiveCloudOAuthAccessToken = {
     redirectUris: ["https://chat.example.test/oauth/callback"],
   },
   firstParty: false,
+  reset: null,
 };
 const CODING_CLIENT = {
   ...ACCESS.client,
@@ -258,7 +260,7 @@ describe("Cloud transfer tools in the gateway", () => {
       home_url: `${PUBLIC_BASE}/exomem/home#your-data`,
       cli_argv: [
         "uvx",
-        "exomem",
+        "evermatter",
         "cloud",
         "export",
         "--out",
@@ -525,7 +527,7 @@ describe("Cloud transfer tools in the gateway", () => {
     const [cli, browser, attachments] = coding.routes;
     assert.deepEqual(cli.argv_folder, [
       "uvx",
-      "exomem",
+      "evermatter",
       "cloud",
       "import",
       "<folder>",
@@ -536,7 +538,7 @@ describe("Cloud transfer tools in the gateway", () => {
     ]);
     assert.deepEqual(cli.argv_zip, [
       "uvx",
-      "exomem",
+      "evermatter",
       "cloud",
       "import",
       "<file.zip>",

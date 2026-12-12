@@ -439,7 +439,7 @@ describe(
         assert.equal(message.headers?.["List-Unsubscribe-Post"], "List-Unsubscribe=One-Click");
         assert.match(
           message.headers?.["List-Unsubscribe"] ?? "",
-          /^<https:\/\/substratesystems\.io\/api\/exomem\/unsubscribe\/monthly-update\?token=[\w.-]+>$/
+          /^<https:\/\/substratesystems\.io\/api\/evermatter\/unsubscribe\/monthly-update\?token=[\w.-]+>$/
         );
       }
       // The mail of any other kind carries no such header.

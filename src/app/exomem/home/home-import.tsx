@@ -3,7 +3,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/exomem/Button";
 import { Modal } from "@/components/exomem/Modal";
-import { cloudImportFinished, type CloudImport } from "@/lib/exomem/cloud-import-contract";
+import {
+  cloudImportFinished,
+  IMPORT_STORAGE_CHANGED,
+  type CloudImport,
+} from "@/lib/exomem/cloud-import-contract";
 import {
   forecastImport,
   type ImportFile,
@@ -41,6 +45,7 @@ import {
 } from "@/lib/exomem-hosted/cloud-import-selection";
 import {
   ImportStop,
+  IMPORT_STORAGE_CHANGED_TEXT,
   importPaused,
   importStopFrom,
   type ImportStopNext,
@@ -407,6 +412,7 @@ export function ImportDocuments({
     filingRead?.view?.state === "live" && filingRead.view.filing.state === "working";
 
   const openImport = operation && !terminal ? operation : null;
+  const storageChanged = openImport?.error_code === IMPORT_STORAGE_CHANGED;
   // C5's "requested" intent is the only one that still waits for this browser's upload.
   const awaiting = openImport?.requested_state === "requested" ? openImport : null;
   const reported = awaiting !== null && awaiting.ciphertext_sha256 !== null;
@@ -415,17 +421,18 @@ export function ImportDocuments({
     () => (parts ? selectImportFiles(parts, include) : null),
     [parts, include]
   );
+  const labelPending = label !== settledLabel;
   // The archive is the series file and the selection; the series file asks the cell to file it.
   const archive = useMemo(
     () =>
-      parts && selection && selection.files.length > 0
+      !labelPending && parts && selection && selection.files.length > 0
         ? importArchive(
             selection,
             selectionCollection(parts),
             uploadOrigin(navigator, settledLabel)
           )
         : null,
-    [parts, selection, settledLabel]
+    [labelPending, parts, selection, settledLabel]
   );
   // Creation is idempotent only for the same declaration, so a resumed selection must match it.
   const matches =
@@ -437,6 +444,7 @@ export function ImportDocuments({
     canStart &&
     checked &&
     !busy &&
+    !storageChanged &&
     (openImport === null ||
       (awaiting !== null && !reported && !(holding && attemptId === awaiting.import_id)));
   const measuring = canChoose && archive !== null && matches ? archive : null;
@@ -739,12 +747,21 @@ export function ImportDocuments({
 
   // A new selection beside a finished import: the import's lines describe the earlier one.
   const earlier = terminal && parts !== null;
+  const displayStop: Stop | null = storageChanged
+    ? {
+        kind: "failed",
+        importId: openImport.import_id,
+        code: IMPORT_STORAGE_CHANGED,
+        text: IMPORT_STORAGE_CHANGED_TEXT,
+        next: "cancel",
+      }
+    : stop;
   const resumable =
     canStart &&
     !busy &&
     holding &&
-    stop !== null &&
-    (stop.kind === "paused" || stop.next === "resume");
+    displayStop !== null &&
+    (displayStop.kind === "paused" || displayStop.next === "resume");
   const browserShort =
     measured !== null &&
     "forecast" in measured &&
@@ -752,9 +769,9 @@ export function ImportDocuments({
   const rowStatus =
     busy && progress
       ? rowProgress(progress)
-      : stop?.kind === "paused"
+      : displayStop?.kind === "paused"
         ? "Upload paused. Open it to resume."
-        : stop
+        : displayStop
           ? "Upload stopped. Open it for the next step."
           : awaiting
             ? "An upload is waiting to continue."
@@ -816,10 +833,12 @@ export function ImportDocuments({
               operation &&
               !busy && (
                 <>
-                  <p className={dialog.text} role="status">
-                    {earlier && "Earlier upload: "}
-                    {observation(operation)}
-                  </p>
+                  {!storageChanged && (
+                    <p className={dialog.text} role="status">
+                      {earlier && "Earlier upload: "}
+                      {observation(operation)}
+                    </p>
+                  )}
                   <dl className={dialog.totals}>
                     <div>
                       <dt>{earlier ? "Earlier upload" : "Upload"}</dt>
@@ -830,7 +849,7 @@ export function ImportDocuments({
                       <dd>{shortDateTime(operation.updated_at)}</dd>
                     </div>
                   </dl>
-                  {operation.error_code && (
+                  {operation.error_code && !storageChanged && (
                     <p className={dialog.text}>Evermatter reported: {operation.error_code}</p>
                   )}
                 </>
@@ -845,17 +864,17 @@ export function ImportDocuments({
                 <p className={dialog.text}>Keep this tab open until the upload finishes.</p>
               </>
             )}
-            {!busy && stop?.kind === "paused" && (
+            {!busy && displayStop?.kind === "paused" && (
               <p className={dialog.text} role="status">
-                {pausedText(stop)}
+                {pausedText(displayStop)}
               </p>
             )}
-            {!busy && stop?.kind === "failed" && (
+            {!busy && displayStop?.kind === "failed" && (
               <>
                 <p className={dialog.text} role="alert">
-                  {stop.text} {NEXT_STEP[stop.next]}
+                  {displayStop.text} {NEXT_STEP[displayStop.next]}
                 </p>
-                <ImportReference importId={stop.importId} code={stop.code ?? undefined} />
+                <ImportReference importId={displayStop.importId} code={displayStop.code ?? undefined} />
               </>
             )}
             {resumable && (
@@ -863,7 +882,7 @@ export function ImportDocuments({
                 Resume upload
               </Button>
             )}
-            {canStart && !busy && reported && !holding && (
+            {canStart && !busy && !storageChanged && reported && !holding && (
               <>
                 {/* One button while the check runs, so the dialog's first focus is not Cancel. */}
                 {(stored === null || storedUsable) && (
@@ -928,11 +947,12 @@ export function ImportDocuments({
                         cancel the import.
                       </p>
                     )}
-                    {measuring && measured === null && (
-                      <p className={dialog.text} role="status">
-                        Measuring the encrypted copy…
-                      </p>
-                    )}
+                    {selection.files.length > 0 &&
+                      (labelPending || (measuring && measured === null)) && (
+                        <p className={dialog.text} role="status">
+                          Measuring the encrypted copy…
+                        </p>
+                      )}
                     {measured && "failed" in measured && (
                       <p className={dialog.text} role="alert">
                         {measured.failed}

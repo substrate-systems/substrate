@@ -1,5 +1,14 @@
-import type { ExomemCloudResource } from "./cloud-config";
-import { ADVERTISED_SCOPES } from "./oauth";
+import { cloudIssuerOrigin, type ExomemCloudResource } from "./cloud-config";
+import { exomemPublicBaseUrlFromEnv } from "./public-origin";
+import { LEGACY_OAUTH_PATH, OAUTH_PATH, type OAuthPath } from "../exomem/oauth-paths";
+import {
+  advertisedScopes,
+  publicScope,
+  STORED_READ,
+  STORED_WRITE,
+  storedScope,
+} from "../exomem/oauth-scopes";
+import { appOrigins, isCompanyOrigin } from "../exomem/product-site";
 import type { OAuthClientContext } from "./oauth-client-context";
 import type { OAuthClientIdentity } from "./oauth-client-identity";
 /**
@@ -21,6 +30,14 @@ import type { OAuthClientIdentity } from "./oauth-client-identity";
 
 import { executeExomemSql } from "./db";
 import { cloudReviewerAccessEnabled } from "./cloud-reviewer-access-store";
+import {
+  tenantLockReplyNoticeChanges,
+  type TenantLockNoticeChange,
+} from "../exomem/tenant-lock-notice-copy";
+import type { TenantLockReplyNotice } from "./service-notice-header";
+import { tenantLockNoticeHours } from "./tenant-lock-config";
+import { tenantLockEnabled } from "./tenant-lock-switch";
+import type { TenantLockWaitOperation } from "./tenant-lock-waits";
 
 /**
  * D2's required scope pair, exported for the gateway and the service
@@ -29,12 +46,12 @@ import { cloudReviewerAccessEnabled } from "./cloud-reviewer-access-store";
  * gateway admits must carry both — and a service credential is stamped with
  * exactly this pair so it passes the identical check.
  */
-export const REQUIRED_CLOUD_SCOPES = ["exomem.read", "exomem.write"] as const;
+export const REQUIRED_CLOUD_SCOPES = [STORED_READ, STORED_WRITE] as const;
 
 /**
  * D2's scope rule: "A cell sees one fixed non-owner principal and cannot
  * enforce a read-only grant. A Cloud-resource grant therefore always
- * carries both exomem.read and exomem.write: an authorization request that
+ * carries both the read and the write scope: an authorization request that
  * omits scope receives both; a request naming only a subset is refused with
  * invalid_scope." Returns the effective scope string to validate against
  * the ordinary (resource-neutral) `validateAuthorizationRequest`, or `null`
@@ -44,9 +61,11 @@ export const REQUIRED_CLOUD_SCOPES = ["exomem.read", "exomem.write"] as const;
  */
 export function resolveCloudAuthorizationScope(requestedScope: string): string | null {
   const requested = requestedScope.trim();
-  if (!requested) return "exomem.read exomem.write";
-  const scopes = new Set(requested.split(" ").filter(Boolean));
-  if (!scopes.has("exomem.read") || !scopes.has("exomem.write")) return null;
+  if (!requested) return [publicScope(STORED_READ), publicScope(STORED_WRITE)].join(" ");
+  // Either spelling counts: a connection authorized before the Evermatter names requests the
+  // legacy ones.
+  const scopes = new Set(requested.split(" ").filter(Boolean).map(storedScope));
+  if (!scopes.has(STORED_READ) || !scopes.has(STORED_WRITE)) return null;
   return requested;
 }
 
@@ -55,6 +74,10 @@ export type ApprovedCloudOAuthClient = {
   clientId: string;
   redirectUris: string[];
   admissionMode: "pinned" | "cimd" | "generic";
+  /** The operator's own name for a pinned client's platform; null for the others. */
+  platform: string | null;
+  /** The allowlisted host that serves a CIMD client's metadata document; null for the others. */
+  cimdHost: string | null;
 };
 
 /**
@@ -70,7 +93,7 @@ export async function resolveApprovedCloudOAuthClient(
 ): Promise<ApprovedCloudOAuthClient | null> {
   const { rows } = await executeExomemSql`
     /* exomem-cloud:resolve-approved-oauth-client */
-    SELECT id, client_id, redirect_uris, admission_mode
+    SELECT id, client_id, redirect_uris, admission_mode, client_platform, cimd_host
     FROM exomem_oauth_clients AS client
     WHERE client.client_id = ${clientId}
       AND redirect_uris_digest = digest(convert_to(redirect_uris::text, 'utf8'), 'sha256')
@@ -90,6 +113,8 @@ export async function resolveApprovedCloudOAuthClient(
         client_id: string;
         redirect_uris: string[];
         admission_mode: ApprovedCloudOAuthClient["admissionMode"];
+        client_platform: string | null;
+        cimd_host: string | null;
       }
     | undefined;
   return row
@@ -98,6 +123,8 @@ export async function resolveApprovedCloudOAuthClient(
         clientId: row.client_id,
         redirectUris: row.redirect_uris,
         admissionMode: row.admission_mode,
+        platform: row.client_platform,
+        cimdHost: row.cimd_host,
       }
     : null;
 }
@@ -111,11 +138,19 @@ export type ActiveCloudOAuthLogin = {
   clientId: string;
   resource: string;
   cellId: string;
+  /** The namespace cellctl stored for the cell. NULL: none recorded yet, which the gateway addresses as `exo-cell-<cell id>`. */
+  cellNamespace: string | null;
   cellDesiredState: "running" | "read_only" | "stopped" | "deleted";
+  rekeyNewCellId?: string | null;
+  rekeyRetryAt?: Date | null;
   /** The token's client as stored, from which the gateway names it to the cell. */
   client: OAuthClientIdentity;
   /** The token belongs to the first-party Home client, by its stored admission mode. */
   firstParty: boolean;
+  /** The account's waiting sign-in reset, when one exists (add-sign-in-reset D2). */
+  reset: { requestedAt: Date; dueAt: Date; closesAt: Date } | null;
+  /** The tenant lock's live wait or recent custody change, for the `account` notice. */
+  lockNotice?: TenantLockReplyNotice | null;
 };
 
 export type ActiveCloudOAuthAccessToken = ActiveCloudOAuthLogin & { scopes: string[] };
@@ -184,9 +219,24 @@ type CloudOAuthAuthorityRow = {
   resource: string;
   scopes: string[] | null;
   cell_id: string;
+  cell_namespace: string | null;
   cell_desired_state: "running" | "read_only" | "stopped" | "deleted";
+  rekey_new_cell_id: string | null;
+  rekey_retry_at: Date | null;
   client_name: string | null;
   admission_mode: string;
+  /** The account's waiting sign-in reset, for the `account` notice (add-sign-in-reset D2). */
+  reset_requested_at: Date | null;
+  reset_due_at: Date | null;
+  reset_closes_at: Date | null;
+  lock_wait_operation: TenantLockWaitOperation | null;
+  lock_wait_requested_at: Date | null;
+  lock_wait_due_at: Date | null;
+  lock_wait_closes_at: Date | null;
+  lock_change: TenantLockNoticeChange | null;
+  lock_change_operation: TenantLockWaitOperation | null;
+  lock_change_occurred_at: Date | null;
+  lock_change_ends_at: Date | null;
   client_platform: string | null;
   cimd_host: string | null;
   client_context: OAuthClientContext;
@@ -208,6 +258,9 @@ async function findCloudOAuthAuthority(
   const grantId = "grantId" in selector ? selector.grantId : null;
   const ticketPathSha256 = "ticket" in selector ? (selector.ticket?.pathSha256 ?? null) : null;
   const ticketExpiresAt = "ticket" in selector ? (selector.ticket?.expiresAt ?? null) : null;
+  const lockOn = tenantLockEnabled();
+  const noticeHours = lockOn ? tenantLockNoticeHours() : 0;
+  const replyChanges = lockOn ? tenantLockReplyNoticeChanges() : [];
   const { rows } = await executeExomemSql`
     /* exomem-cloud:find-oauth-access-token */
     WITH token AS (
@@ -232,13 +285,26 @@ async function findCloudOAuthAuthority(
     )
     SELECT token.family_id, token.grant_id, oauth_grant.user_id, oauth_grant.tenant_id,
            client.client_id, token.resource, token.scopes,
-           cell.cell_id, cell.desired_state AS cell_desired_state,
+           cell.cell_id, cell.namespace AS cell_namespace,
+           cell.desired_state AS cell_desired_state,
+           cell.rekey_new_cell_id, cell.rekey_retry_at,
            client.client_name, client.admission_mode, client.client_platform,
            client.cimd_host,
            -- The owner's choice sits on this grant; the client row holds the
            -- registration-derived default it falls back to.
            COALESCE(oauth_grant.client_context_override, client.client_context) AS client_context,
-           client.redirect_uris
+           client.redirect_uris,
+           reset_probe.requested_at AS reset_requested_at,
+           reset_probe.due_at AS reset_due_at,
+           reset_probe.closes_at AS reset_closes_at,
+           lock_wait.operation AS lock_wait_operation,
+           lock_wait.requested_at AS lock_wait_requested_at,
+           lock_wait.due_at AS lock_wait_due_at,
+           lock_wait.closes_at AS lock_wait_closes_at,
+           lock_change.change AS lock_change,
+           lock_change.operation AS lock_change_operation,
+           lock_change.occurred_at AS lock_change_occurred_at,
+           lock_change.ends_at AS lock_change_ends_at
     FROM token
     JOIN exomem_oauth_token_families AS family
       ON family.id = token.family_id
@@ -264,8 +330,38 @@ async function findCloudOAuthAuthority(
        )
      )
     JOIN exomem_cloud_cells AS cell
-      ON cell.tenant_id = oauth_grant.tenant_id
-     AND cell.desired_state <> 'deleted'
+      ON cell.cell_id = exomem_cloud_active_cell_id(oauth_grant.tenant_id)
+    -- The sign-in reset's account notice rides this one statement (add-sign-in-reset D2): a
+    -- partial-index probe for the tenant's waiting reset, which an account without one pays once.
+    LEFT JOIN LATERAL (
+      SELECT reset_row.requested_at, reset_row.due_at, reset_row.closes_at
+      FROM exomem_sign_in_resets AS reset_row
+      WHERE reset_row.tenant_id = oauth_grant.tenant_id AND reset_row.state = 'waiting'
+        AND reset_row.closes_at > now()
+      LIMIT 1
+    ) AS reset_probe ON true
+    -- The tenant lock's notice rides it too: the live wait by its one-live-row index, else the
+    -- newest custody change inside the notice window. The window is keyed on time, never on
+    -- whether Home dismissed the notice, so a dismissal cannot hide it from the assistant. With
+    -- the switch off both probes fold away.
+    LEFT JOIN LATERAL (
+      SELECT wait_row.operation, wait_row.requested_at, wait_row.due_at, wait_row.closes_at
+      FROM exomem_tenant_lock_waits AS wait_row
+      WHERE ${lockOn}::boolean AND wait_row.tenant_id = oauth_grant.tenant_id
+        AND wait_row.state IN ('waiting', 'matured') AND wait_row.closes_at > now()
+      LIMIT 1
+    ) AS lock_wait ON true
+    LEFT JOIN LATERAL (
+      SELECT notice_row.change, notice_row.operation, notice_row.occurred_at,
+             notice_row.occurred_at + ${noticeHours} * interval '1 hour' AS ends_at
+      FROM exomem_tenant_lock_home_notices AS notice_row
+      WHERE ${lockOn}::boolean AND lock_wait.operation IS NULL
+        AND notice_row.tenant_id = oauth_grant.tenant_id
+        AND notice_row.occurred_at > now() - ${noticeHours} * interval '1 hour'
+        AND notice_row.change = ANY(${replyChanges}::text[])
+      ORDER BY notice_row.occurred_at DESC
+      LIMIT 1
+    ) AS lock_change ON true
     WHERE token.resource = ANY(${[...acceptedResources]}::text[])
       AND token.reviewer_credential_id IS NOT DISTINCT FROM family.reviewer_credential_id
       AND token.reviewer_credential_id IS NOT DISTINCT FROM oauth_grant.reviewer_credential_id
@@ -302,7 +398,10 @@ function cloudOAuthLogin(row: CloudOAuthAuthorityRow): ActiveCloudOAuthLogin {
     clientId: row.client_id,
     resource: row.resource,
     cellId: row.cell_id,
+    cellNamespace: row.cell_namespace,
     cellDesiredState: row.cell_desired_state,
+    rekeyNewCellId: row.rekey_new_cell_id,
+    rekeyRetryAt: row.rekey_retry_at,
     client: {
       clientName: row.client_name,
       admissionMode: row.admission_mode,
@@ -312,6 +411,32 @@ function cloudOAuthLogin(row: CloudOAuthAuthorityRow): ActiveCloudOAuthLogin {
       redirectUris: row.redirect_uris,
     },
     firstParty: row.admission_mode === "first_party",
+    reset:
+      row.reset_requested_at !== null
+        ? {
+            requestedAt: row.reset_requested_at,
+            dueAt: row.reset_due_at!,
+            closesAt: row.reset_closes_at!,
+          }
+        : null,
+    lockNotice:
+      row.lock_wait_operation !== null
+        ? {
+            kind: "wait",
+            operation: row.lock_wait_operation,
+            requestedAt: row.lock_wait_requested_at!,
+            dueAt: row.lock_wait_due_at!,
+            closesAt: row.lock_wait_closes_at!,
+          }
+        : row.lock_change !== null
+          ? {
+              kind: "change",
+              change: row.lock_change,
+              operation: row.lock_change_operation,
+              occurredAt: row.lock_change_occurred_at!,
+              endsAt: row.lock_change_ends_at!,
+            }
+          : null,
   };
 }
 
@@ -332,7 +457,7 @@ export async function recordCloudAppUse(grantId: string): Promise<void> {
 
 export class CloudPrincipalHasNoCellError extends Error {
   constructor() {
-    super("this principal owns no non-deleted Exomem Cloud cell row");
+    super("this principal owns no non-deleted Evermatter Cloud cell row");
     this.name = "CloudPrincipalHasNoCellError";
   }
 }
@@ -347,7 +472,7 @@ export class CloudPrincipalHasNoCellError extends Error {
  */
 export async function assertPrincipalOwnsCloudCell(tenantId: string): Promise<void> {
   const { rows } = await executeExomemSql`
-    SELECT 1 FROM exomem_cloud_cells WHERE tenant_id = ${tenantId}::uuid AND desired_state <> 'deleted'
+    SELECT 1 FROM exomem_cloud_cells WHERE cell_id = exomem_cloud_active_cell_id(${tenantId}::uuid)
     LIMIT 1
   `;
   if (!rows[0]) throw new CloudPrincipalHasNoCellError();
@@ -375,8 +500,7 @@ export async function assertGrantOwnsCloudCell(grantId: string): Promise<void> {
     SELECT 1
     FROM exomem_oauth_grants AS oauth_grant
     JOIN exomem_cloud_cells AS cell
-      ON cell.tenant_id = oauth_grant.tenant_id
-     AND cell.desired_state <> 'deleted'
+      ON cell.cell_id = exomem_cloud_active_cell_id(oauth_grant.tenant_id)
     WHERE oauth_grant.id = ${grantId}::uuid
     LIMIT 1
   `;
@@ -394,5 +518,19 @@ export function cloudBearerChallenge(
   resource: string = config.mcpUrl
 ): string {
   const metadata = `${new URL(resource).origin}/.well-known/oauth-protected-resource${config.mcpPath}`;
-  return `Bearer resource_metadata="${metadata}", scope="${ADVERTISED_SCOPES.join(" ")}"`;
+  const scopes = advertisedScopes(cloudResourceIssuer(resource).path);
+  return `Bearer resource_metadata="${metadata}", scope="${scopes.join(" ")}"`;
+}
+
+/**
+ * The issuer that an MCP resource names: the app origin its host sits under, and the issuer path.
+ * A host under the company site keeps the legacy path: its connections hold that issuer and
+ * retire with the host (move-cloud-to-evermatter-hosts D2), so moving it would gain nothing.
+ */
+export function cloudResourceIssuer(resource: string): { origin: string; path: OAuthPath } {
+  const base = exomemPublicBaseUrlFromEnv();
+  // The gateway's startup check refuses a host under no app origin
+  // (validateGatewayEnvironment), so the base is a type-level fallback.
+  const origin = cloudIssuerOrigin(resource, appOrigins(base)) ?? base;
+  return { origin, path: isCompanyOrigin(origin) ? LEGACY_OAUTH_PATH : OAUTH_PATH };
 }

@@ -70,7 +70,7 @@ test("an interrupted part upload resumes the same ciphertext and receipts, then 
     (value) => progress.push(value)
   );
 
-  const creates = api.requests.filter(({ path }) => path === "/api/exomem/cloud/imports");
+  const creates = api.requests.filter(({ path }) => path === "/api/evermatter/cloud/imports");
   assert.equal(creates.length, 2);
   assert.equal(creates[0].body?.import_id, creates[1].body?.import_id);
   const firstPart = api.parts.filter(({ url }) => url.endsWith("/1"));
@@ -146,6 +146,33 @@ test("pausing an import aborts its pending account request before encryption sta
   upload.pause();
   await stopped;
   assert.equal(network.mock.callCount(), 1);
+});
+
+test("the browser stops waiting when the cell replaces the import's storage", async () => {
+  const browser = useBrowserStorage();
+  const api = importApiDouble(await identityToRecipient(await generateIdentity()));
+  const upload = browserUpload(folder());
+  mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    const response = await api.receive(input, init);
+    if (init?.method !== "POST") return response;
+    const row = api.rows.get(upload.id)!;
+    Object.assign(row, { recipient: null, observed_state: "pending" });
+    const pending = Response.json({ import: row });
+    row.error_code = "IMPORT_STORAGE_CHANGED";
+    return pending;
+  });
+  await assert.rejects(
+    upload.resume(
+      () => {},
+      () => {}
+    ),
+    {
+      code: "IMPORT_STORAGE_CHANGED",
+      next: "cancel",
+    }
+  );
+  assert.equal(browser.kept().size, 0);
+  assert.deepEqual(api.parts, []);
 });
 
 test("before its report, a reloaded page continues the same import from the folder chosen again", async () => {

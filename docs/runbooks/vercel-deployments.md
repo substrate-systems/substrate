@@ -45,7 +45,7 @@ Each of the three serves code without a check of the schema. The schema may be o
 
 The expected result is a decision that you can name: the schema is at least as new as the code and no later migration breaks it, or you run the migration job first.
 
-When migration 0102 is in force and the previous web release is serving, pause service credential issuance. This applies during the first rollout and after an instant rollback. The previous release can return HTTP 500 when the new guard refuses a request. Resume issuance when the new release serves.
+When migration 0125 is in force and the previous web release is serving, pause service credential issuance. This applies during the first rollout and after an instant rollback. The previous release can return HTTP 500 when the new guard refuses a request. Resume issuance when the new release serves.
 
 To ship one production build while the job cannot run, set `SKIP_SCHEMA_RELEASE_WAIT=1` in the Production environment, and unset it afterwards.
 

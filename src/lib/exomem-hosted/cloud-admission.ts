@@ -19,6 +19,7 @@ import {
   withExomemTransaction,
   type ExomemSql,
 } from "./db";
+import { ownerSessionMethods, type AuthMethod, type OwnerFactorCheck } from "./sign-in-factor-state";
 import { enqueueExomemEmail } from "./email-outbox";
 import { FIRST_PAYMENT_SOURCE_STATES, LIVE_SUBSCRIPTION_SOURCE_STATES } from "./entitlements";
 import { ExomemHostedError, exomemErrors } from "./errors";
@@ -34,7 +35,6 @@ import {
   type ExomemPaddleConfig,
   type ExomemPaddleEnvironment,
 } from "./paddle-config";
-import { tokenDigest } from "./security";
 import { mintSessionMaterial, type SessionMaterial } from "./sessions";
 
 // 16 lowercase base32 characters (a-z2-7), matching migration 0056's
@@ -239,6 +239,8 @@ export type RedeemCloudInviteInput = {
   themeChoice?: ExomemThemeChoice | null;
   /** The new owner's "Monthly update email" setting: on only when the signup showed the switch and left it on. Absent is off. */
   monthlyUpdateEmail?: boolean;
+  /** The second step's factor check, when an existing owner with a factor completes it here. */
+  ownerFactorCheck?: OwnerFactorCheck;
 };
 
 export type RedeemedCloudAccess = {
@@ -312,7 +314,11 @@ export async function redeemCloudInviteAtomic(
     }
 
     let tenantId: string;
+    let methods: AuthMethod[] = ["invitation"];
     if (existing) {
+      // lockExistingCloudTenant holds the row FOR UPDATE. A new tenant holds no factor. An owner
+      // with one completes the second step first; this admission then runs inside it.
+      methods = await ownerSessionMethods(tx, existing.id, "invitation", input.ownerFactorCheck);
       await tx`
         UPDATE exomem_tenants
         SET status = 'provisioning', desired_state = 'running', deleted_at = NULL,
@@ -402,10 +408,10 @@ export async function redeemCloudInviteAtomic(
     if (!cellId) throw exomemErrors.accessTokenInvalid();
 
     const sessionResult = await tx`
-      INSERT INTO exomem_sessions (user_id, tenant_id, session_digest, csrf_digest, expires_at)
+      INSERT INTO exomem_sessions (user_id, tenant_id, session_digest, csrf_digest, expires_at, authenticated_at, auth_methods)
       VALUES (
         ${owner.id}::uuid, ${tenantId}::uuid, ${input.sessionDigest}, ${input.csrfDigest},
-        ${input.sessionExpiresAt.toISOString()}
+        ${input.sessionExpiresAt.toISOString()}, now(), ${methods}::text[]
       )
       RETURNING id
     `;
@@ -516,22 +522,23 @@ async function lockExistingCloudTenant(
 
 export type RedeemedCloudBrowserAccess = RedeemedCloudAccess & SessionMaterial;
 
+export type CloudInviteRedemptionOptions = {
+  timeZone?: string | null;
+  emailScheme?: ExomemEmailScheme | null;
+  themeChoice?: ExomemThemeChoice | null;
+  monthlyUpdateEmail?: boolean;
+  ownerFactorCheck?: OwnerFactorCheck;
+};
+
 /**
- * The browser-facing wrapper `/api/exomem/access/redeem`'s plain (non-OAuth-
- * continuation) branch calls: mints session material and calls
- * `redeemCloudInviteAtomic`.
+ * Mints session material and calls `redeemCloudInviteAtomic` for an invitation named by its token
+ * digest, or returns null when no live invitation has it. A sign-in code names the invitation by
+ * the digest its row holds, never by the token.
  */
-export async function redeemCloudInvite(
-  token: string,
-  options: {
-    timeZone?: string | null;
-    emailScheme?: ExomemEmailScheme | null;
-    themeChoice?: ExomemThemeChoice | null;
-    monthlyUpdateEmail?: boolean;
-  } = {}
-): Promise<RedeemedCloudBrowserAccess> {
-  const digest = tokenDigest(token);
-  if (!digest) throw exomemErrors.accessTokenInvalid();
+export async function redeemCloudInviteByDigest(
+  digest: Buffer,
+  options: CloudInviteRedemptionOptions = {}
+): Promise<RedeemedCloudBrowserAccess | null> {
   const session = mintSessionMaterial();
   const row = await redeemCloudInviteAtomic({
     tokenDigest: digest,
@@ -542,9 +549,9 @@ export async function redeemCloudInvite(
     emailScheme: options.emailScheme ?? null,
     themeChoice: options.themeChoice ?? null,
     monthlyUpdateEmail: options.monthlyUpdateEmail,
+    ownerFactorCheck: options.ownerFactorCheck,
   });
-  if (!row) throw exomemErrors.accessTokenInvalid();
-  return { ...row, ...session };
+  return row && { ...row, ...session };
 }
 
 class CloudOAuthAdmissionRejected extends Error {}
@@ -559,9 +566,8 @@ export type CloudOAuthInviteAdmission = {
 };
 
 /**
- * The OAuth-continuation admission `/api/exomem/access/redeem` and
- * `/api/exomem/oauth/authorize/invite` both call for a first-time invite that
- * arrived via an OAuth client's "connect" flow. It consumes the invite, binds
+ * The OAuth-continuation admission `/api/exomem/access/redeem` calls for a
+ * first-time invite that arrived via an OAuth client's "connect" flow. It consumes the invite, binds
  * the OAuth transaction, and issues the grant and authorization code, with the
  * same plain capacity-gated cell creation `redeemCloudInviteAtomic` uses.
  *
@@ -585,6 +591,7 @@ export async function admitFirstCloudOAuthInviteAtomic(input: {
   themeChoice?: ExomemThemeChoice | null;
   /** The new owner's "Monthly update email" setting: on only when the signup showed the switch and left it on. Absent is off. */
   monthlyUpdateEmail?: boolean;
+  ownerFactorCheck?: OwnerFactorCheck;
 }): Promise<CloudOAuthInviteAdmission | null> {
   try {
     // Security review finding 15: without this, an OAuth transaction minted
@@ -677,7 +684,10 @@ export async function admitFirstCloudOAuthInviteAtomic(input: {
       }
 
       let tenantId: string;
+      let methods: AuthMethod[] = ["invitation"];
       if (existing) {
+        // See redeemCloudInviteAtomic's matching check.
+        methods = await ownerSessionMethods(tx, existing.id, "invitation", input.ownerFactorCheck);
         await tx`
           UPDATE exomem_tenants
           SET status = 'provisioning', desired_state = 'running', deleted_at = NULL,
@@ -757,10 +767,10 @@ export async function admitFirstCloudOAuthInviteAtomic(input: {
       if (!cellId) throw new CloudOAuthAdmissionRejected();
 
       const sessionResult = await tx`
-        INSERT INTO exomem_sessions (user_id, tenant_id, session_digest, csrf_digest, expires_at)
+        INSERT INTO exomem_sessions (user_id, tenant_id, session_digest, csrf_digest, expires_at, authenticated_at, auth_methods)
         VALUES (
           ${owner.id}::uuid, ${tenantId}::uuid, ${input.sessionDigest}, ${input.csrfDigest},
-          ${input.sessionExpiresAt.toISOString()}
+          ${input.sessionExpiresAt.toISOString()}, now(), ${methods}::text[]
         )
         RETURNING id
       `;

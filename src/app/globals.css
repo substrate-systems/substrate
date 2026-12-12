@@ -437,7 +437,7 @@ body {
 }
 
 /* =============================================================================
-   Exomem helpers — inside .brand-exomem
+   Exomem helpers — inside .brand-evermatter
    -----------------------------------------------------------------------------
    The tokens, the scrollbar, the focus ring and reduced motion live in
    ./exomem/exomem-tokens.css. These helpers read those tokens only.
@@ -446,15 +446,15 @@ body {
    never decoration.
 ============================================================================= */
 /* Text links stay recognizable without hover, including email and policy links. */
-.brand-exomem .exo-link-ts,
-.brand-exomem .exo-prose a {
+.brand-evermatter .exo-link-ts,
+.brand-evermatter .exo-prose a {
   color: var(--fg-primary);
   text-decoration: underline;
   text-decoration-thickness: 1px;
   text-underline-offset: 3px;
 }
-.brand-exomem .exo-link-ts:hover,
-.brand-exomem .exo-prose a:hover {
+.brand-evermatter .exo-link-ts:hover,
+.brand-evermatter .exo-prose a:hover {
   text-decoration-thickness: 2px;
 }
 
@@ -463,7 +463,7 @@ body {
    these pages rendered identically to the paragraph above it and the whole
    document read as one block. These are legal pages people actually have to
    scan, so the section breaks have to be visible. */
-.brand-exomem .exo-prose > h2 {
+.brand-evermatter .exo-prose > h2 {
   margin: 40px 0 12px;
   font-family: var(--font-mono-exo);
   font-size: 1.05rem;
@@ -472,28 +472,28 @@ body {
   letter-spacing: -0.01em;
   color: var(--fg-primary);
 }
-.brand-exomem .exo-prose > h2:first-child {
+.brand-evermatter .exo-prose > h2:first-child {
   margin-top: 0;
 }
-.brand-exomem .exo-prose > p {
+.brand-evermatter .exo-prose > p {
   margin: 0 0 20px;
 }
-.brand-exomem .exo-prose > p:last-child {
+.brand-evermatter .exo-prose > p:last-child {
   margin-bottom: 0;
 }
-.brand-exomem .exo-prose > ul,
-.brand-exomem .exo-prose > ol {
+.brand-evermatter .exo-prose > ul,
+.brand-evermatter .exo-prose > ol {
   margin: 0 0 20px;
   padding-left: 1.35rem;
   list-style: disc;
 }
-.brand-exomem .exo-prose > ol {
+.brand-evermatter .exo-prose > ol {
   list-style: decimal;
 }
-.brand-exomem .exo-prose li {
+.brand-evermatter .exo-prose li {
   margin: 0 0 8px;
 }
 /* A long address or command breaks anywhere rather than widening a phone page. */
-.brand-exomem .exo-prose code {
+.brand-evermatter .exo-prose code {
   overflow-wrap: anywhere;
 }

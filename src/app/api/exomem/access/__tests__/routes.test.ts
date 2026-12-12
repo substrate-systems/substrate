@@ -2,14 +2,14 @@ import assert from "node:assert/strict";
 import { after, before, beforeEach, describe, it, mock } from "node:test";
 import { ExomemHostedError } from "@/lib/exomem-hosted/errors";
 
+// The device cookie that an invitation sign-in sets is signed with the control-plane key.
+process.env.EXOMEM_CONTROL_PLANE_KEY = Buffer.alloc(32, 7).toString("base64url");
 const SESSION_TOKEN = Buffer.alloc(32, 0x21).toString("base64url");
 const CSRF_TOKEN = Buffer.alloc(32, 0x22).toString("base64url");
-const MAGIC_CHALLENGE = Buffer.alloc(32, 0x23).toString("base64url");
 const SENTINEL = "route-email-token-credential-path-query-sentinel";
 let cloudInviteError: Error | null = null;
 let cloudInvitePaid = false;
 let startRequests = 0;
-let magicRedeems = 0;
 let continuationLookups = 0;
 let cloudInviteCalls = 0;
 let cloudOAuthAdmissionCalls = 0;
@@ -23,7 +23,7 @@ before(async () => {
   });
   mock.module("@/lib/exomem-hosted/cloud-admission", {
     namedExports: {
-      redeemCloudInvite: async () => {
+      redeemCloudInviteByDigest: async () => {
         cloudInviteCalls += 1;
         if (cloudInviteError) throw cloudInviteError;
         return {
@@ -45,42 +45,18 @@ before(async () => {
       },
     },
   });
+  // The start response reads the browser's and network's waits; no bucket is full here.
+  const actualDb = await import("@/lib/exomem-hosted/db");
+  mock.module("@/lib/exomem-hosted/db", {
+    namedExports: { ...actualDb, executeExomemSql: async () => ({ rows: [{ seconds: 0 }] }) },
+  });
+  const actualAccess = await import("@/lib/exomem-hosted/access");
   mock.module("@/lib/exomem-hosted/access", {
     namedExports: {
+      ...actualAccess,
       requestStart: async () => {
         startRequests += 1;
         return { accepted: true };
-      },
-      redeemMagicLink: async (input: {
-        browserChallenge: string | null;
-        expectedEmail?: string;
-      }) => {
-        magicRedeems += 1;
-        if (
-          input.expectedEmail !== undefined
-            ? input.expectedEmail !== "owner@example.com"
-            : input.browserChallenge !== MAGIC_CHALLENGE
-        ) {
-          throw new ExomemHostedError({
-            code:
-              input.expectedEmail === undefined
-                ? "EMAIL_CONFIRMATION_REQUIRED"
-                : "ACCESS_TOKEN_INVALID",
-            status: 401,
-            message: "the access link is invalid or unavailable",
-          });
-        }
-        return {
-          userId: "018f2d91-7c42-7000-8000-000000000021",
-          tenantId: "018f2d91-7c42-7000-8000-000000000022",
-          sessionId: "018f2d91-7c42-7000-8000-000000000023",
-          browserChallengeMatched: input.browserChallenge === MAGIC_CHALLENGE,
-          sessionToken: SESSION_TOKEN,
-          sessionDigest: Buffer.alloc(32),
-          csrfToken: CSRF_TOKEN,
-          csrfDigest: Buffer.alloc(32),
-          expiresAt: new Date("2026-07-14T00:00:00.000Z"),
-        };
       },
     },
   });
@@ -101,7 +77,6 @@ beforeEach(() => {
   cloudInviteError = null;
   cloudInvitePaid = false;
   startRequests = 0;
-  magicRedeems = 0;
   continuationLookups = 0;
   cloudInviteCalls = 0;
   cloudOAuthAdmissionCalls = 0;
@@ -141,17 +116,19 @@ describe("Exomem access routes", () => {
     const response = await POST(post("/api/exomem/access/redeem", { token: SENTINEL }));
     assert.equal(response.status, 200);
     const cookies = response.headers.getSetCookie().join("\n");
-    assert.match(cookies, /exomem_session=/);
-    assert.match(cookies, /exomem_csrf=/);
+    assert.match(cookies, /evermatter_session=/);
+    assert.match(cookies, /evermatter_csrf=/);
     assert.match(cookies, /HttpOnly/);
     assert.match(cookies, /SameSite=lax/i);
+    // The browser that redeemed is known to the new account for its sign-in code budget.
+    assert.match(cookies, /evermatter_sign_in_device=v1\./);
     const body = await response.text();
     assert.equal(body.includes(SESSION_TOKEN), false);
     assert.equal(body.includes(CSRF_TOKEN), false);
     assert.equal(body.includes(SENTINEL), false);
   });
 
-  it("redeems a plain invite through redeemCloudInvite without an OAuth admission", async () => {
+  it("redeems a plain invite through the invite redemption without an OAuth admission", async () => {
     const { POST } = await import("../redeem/route");
     const response = await POST(post("/api/exomem/access/redeem", { token: SENTINEL }));
     assert.equal(response.status, 200);
@@ -195,7 +172,6 @@ describe("Exomem access routes", () => {
 
   it("rejects login CSRF, form-compatible content, and padded redemption bodies", async () => {
     const { POST: redeemInviteRoute } = await import("../redeem/route");
-    const { POST: redeemMagicRoute } = await import("../magic-link/redeem/route");
     const attacks = [
       new Request("https://substratesystems.io/api/exomem/access/redeem", {
         method: "POST",
@@ -231,12 +207,6 @@ describe("Exomem access routes", () => {
       assert.equal(response.status, request === attacks[2] ? 400 : 403);
       assert.equal(response.headers.getSetCookie().length, 0);
     }
-    const magic = await redeemMagicRoute(attacks[1]);
-    assert.equal(magic.status, 403);
-    const magicCookies = magic.headers.getSetCookie().join("\n");
-    assert.match(magicCookies, /exomem_magic_challenge=.*Max-Age=0/i);
-    assert.doesNotMatch(magicCookies, /exomem_session=/i);
-    assert.equal(magic.cookies.get("exomem_magic_challenge")?.value, "");
     assert.equal(cloudInviteCalls, 0);
   });
 
@@ -260,6 +230,72 @@ describe("Exomem access routes", () => {
     }
   });
 
+  describe("the sign-in proof's exemption from the bot check", () => {
+    const PROOF_SECRET = "invented-proof-secret-of-some-length";
+    const TEST_ADDRESS = "proof-inbox@example.com";
+    const saved: Record<string, string | undefined> = {};
+    const names = [
+      "EXOMEM_TURNSTILE_SECRET_KEY",
+      "EXOMEM_SIGN_IN_PROOF_ADDRESSES",
+      "EXOMEM_SIGN_IN_PROOF_SECRET",
+    ];
+
+    beforeEach(() => {
+      for (const name of names) saved[name] = process.env[name];
+      // Cloudflare's always-pass test secret: a request without a token fails before any call.
+      process.env.EXOMEM_TURNSTILE_SECRET_KEY = "1x0000000000000000000000000000000AA";
+      process.env.EXOMEM_SIGN_IN_PROOF_ADDRESSES = `other-proof@example.com, ${TEST_ADDRESS}`;
+      process.env.EXOMEM_SIGN_IN_PROOF_SECRET = PROOF_SECRET;
+    });
+
+    after(() => {
+      for (const name of names) {
+        if (saved[name] === undefined) delete process.env[name];
+        else process.env[name] = saved[name];
+      }
+    });
+
+    function startWithoutToken(email: string, proofSecret: string | null) {
+      const request = post("/api/exomem/access/start", { email });
+      if (proofSecret !== null) request.headers.set("x-evermatter-sign-in-proof", proofSecret);
+      return request;
+    }
+
+    it("lets a configured test address with the secret start without a Turnstile token", async () => {
+      const { POST } = await import("../start/route");
+      const response = await POST(startWithoutToken(" Proof-Inbox@Example.com", PROOF_SECRET));
+      assert.equal(response.status, 202);
+      assert.equal(startRequests, 1);
+    });
+
+    for (const [name, email, secret, configure] of [
+      ["another address, right secret", "known@example.com", PROOF_SECRET, () => {}],
+      ["the test address, wrong secret", TEST_ADDRESS, `${PROOF_SECRET}x`, () => {}],
+      ["the test address, no secret", TEST_ADDRESS, null, () => {}],
+      [
+        "the test address, secret not configured",
+        TEST_ADDRESS,
+        PROOF_SECRET,
+        () => delete process.env.EXOMEM_SIGN_IN_PROOF_SECRET,
+      ],
+      [
+        "the test address, addresses not configured",
+        TEST_ADDRESS,
+        PROOF_SECRET,
+        () => delete process.env.EXOMEM_SIGN_IN_PROOF_ADDRESSES,
+      ],
+    ] as const) {
+      it(`keeps the bot check for ${name}`, async () => {
+        configure();
+        const { POST } = await import("../start/route");
+        const response = await POST(startWithoutToken(email, secret));
+        assert.equal(response.status, 400);
+        assert.deepEqual(await response.json(), { success: false, error: "challenge_failed" });
+        assert.equal(startRequests, 0);
+      });
+    }
+  });
+
   it("sends a paid web redemption on to the setup journey", async () => {
     cloudInvitePaid = true;
     const { POST } = await import("../redeem/route");
@@ -267,76 +303,6 @@ describe("Exomem access routes", () => {
     assert.equal(response.status, 200);
     const body = (await response.json()) as { destination: string };
     assert.equal(body.destination, "/exomem/setup");
-  });
-
-  it("asks for email without proof, and retains the browser challenge fast path", async () => {
-    const { POST } = await import("../magic-link/redeem/route");
-    const missing = await POST(post("/api/exomem/access/magic-link/redeem", { token: SENTINEL }));
-    assert.equal(missing.status, 401);
-    assert.equal(magicRedeems, 1);
-    assert.match(missing.headers.getSetCookie().join("\n"), /exomem_magic_challenge=.*Max-Age=0/i);
-
-    const redeemed = await POST(
-      post(
-        "/api/exomem/access/magic-link/redeem",
-        { token: SENTINEL },
-        `exomem_magic_challenge=${MAGIC_CHALLENGE}`
-      )
-    );
-    assert.equal(redeemed.status, 200);
-    assert.equal(magicRedeems, 2);
-    const cookies = redeemed.headers.getSetCookie().join("\n");
-    assert.match(cookies, /exomem_session=/);
-    assert.match(cookies, /exomem_magic_challenge=.*Max-Age=0/i);
-  });
-
-  it("checks expected email and clears an unrelated OAuth continuation on cross-browser success", async () => {
-    const { POST } = await import("../magic-link/redeem/route");
-    const unrelated = `exomem_oauth_tx=${Buffer.alloc(32, 0x24).toString("base64url")}; exomem_oauth_form_nonce=${MAGIC_CHALLENGE}`;
-    const wrong = await POST(
-      post(
-        "/api/exomem/access/magic-link/redeem",
-        {
-          token: SENTINEL,
-          expectedEmail: "other@example.com",
-        },
-        `exomem_magic_challenge=${MAGIC_CHALLENGE}`
-      )
-    );
-    assert.equal(wrong.status, 401);
-    assert.equal((await wrong.json()).error.code, "ACCESS_TOKEN_INVALID");
-    assert.doesNotMatch(wrong.headers.getSetCookie().join("\n"), /exomem_session=/);
-    const completed = await POST(
-      post(
-        "/api/exomem/access/magic-link/redeem",
-        {
-          token: SENTINEL,
-          expectedEmail: "owner@example.com",
-        },
-        unrelated
-      )
-    );
-    assert.equal(completed.status, 200);
-    const body = await completed.json();
-    assert.equal(body.destination, "/exomem/home");
-    assert.equal(JSON.stringify(body).includes("owner@example.com"), false);
-    const cookies = completed.headers.getSetCookie().join("\n");
-    assert.match(cookies, /exomem_session=/);
-    assert.match(cookies, /exomem_oauth_tx=.*Max-Age=0/i);
-    assert.match(cookies, /exomem_oauth_form_nonce=.*Max-Age=0/i);
-    assert.equal(continuationLookups, 0);
-  });
-
-  it("rejects malformed expected email input before redemption", async () => {
-    const { POST } = await import("../magic-link/redeem/route");
-    for (const expectedEmail of [null, 12, {}]) {
-      const response = await POST(
-        post("/api/exomem/access/magic-link/redeem", { token: SENTINEL, expectedEmail })
-      );
-      assert.equal(response.status, 400);
-      assert.doesNotMatch(response.headers.getSetCookie().join("\n"), /exomem_session=/);
-    }
-    assert.equal(magicRedeems, 0);
   });
 
   it("maps consumed and expired token replays to the same stable failure", async () => {

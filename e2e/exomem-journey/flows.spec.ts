@@ -1,5 +1,5 @@
 // The journey as people walk it, against the real server and its database: a new person
-// from their email to checkout, a returning owner's emailed link, an app's consent
+// from their email to checkout, a returning owner's emailed code, an app's consent
 // answered both ways, and setup noticing the app that just connected. Only Cloudflare
 // (its documented test keys) and the apps' own callback pages stand in for the outside
 // world.
@@ -11,10 +11,13 @@ import {
   breakCopy,
   chooseCopy,
   claimCopy,
+  codeCopy,
   consentCopy,
+  failureCopy,
   handbackCopy,
   inviteCopy,
   joinedCopy,
+  limitedCopy,
   otherAppCopy,
   sentCopy,
   startCopy,
@@ -26,27 +29,30 @@ import {
   expireOwnerSession,
   grantCount,
   invitationConsumed,
+  openSelfRegistration,
   seedCapacity,
   seedClient,
   seedInvitation,
   seedOwner,
   seedSubscription,
-  signInLinkFor,
-  startLinkFor,
+  signInCodeFor,
+  startCodeFor,
   uniqueEmail,
 } from "./seed";
 
 // Keep failed exchanges and their retries so transport failures remain diagnosable.
 test.use({ trace: "retain-on-failure-and-retries" });
 
-/** The sign-in page's own step before a link redeems (not board copy; see sign-in-client). */
-const CONTINUE_SIGN_IN = "Continue sign-in";
-
 async function startWithEmail(page: Page, email: string) {
   await page.goto("/exomem/sign-in");
   await page.getByLabel(startCopy.emailLabel).fill(email);
   await page.getByRole("button", { name: startCopy.web.primary }).click();
   await expect(page.getByRole("heading", { name: sentCopy.title })).toBeVisible();
+}
+
+/** Types the emailed code into the slots' one field; the step signs in on the sixth digit. */
+async function typeCode(page: Page, code: string) {
+  await page.getByLabel(codeCopy.label).fill(code);
 }
 
 /** Stands in for an app's callback page and records each request that reaches it. */
@@ -64,8 +70,9 @@ test("a new person goes from their email to checkout", async ({ page }) => {
   const email = uniqueEmail("new");
 
   await startWithEmail(page, email);
-  // The lede also names the address inside a sentence; the card shows it alone.
   await expect(page.getByText(email, { exact: true })).toBeVisible();
+  // The code field has the focus, so a phone's keyboard can offer the emailed code at once.
+  await expect(page.getByLabel(codeCopy.label)).toBeFocused();
   // No provider serves example.test, so a phone offers its own mail app.
   if (test.info().project.use.isMobile)
     await expect(page.getByRole("link", { name: "Open your email app ↗" })).toHaveAttribute(
@@ -73,38 +80,59 @@ test("a new person goes from their email to checkout", async ({ page }) => {
       /^intent:/
     );
 
-  await page.goto(await startLinkFor(email));
-  await expect(page.getByRole("heading", { name: inviteCopy.standardTitle })).toBeVisible();
-  await page.getByRole("button", { name: inviteCopy.accept }).click();
+  await typeCode(page, await startCodeFor(email));
 
   await expect(page).toHaveURL(/\/exomem\/setup$/);
   await expect(page.getByRole("heading", { name: subscribeCopy.title })).toBeVisible();
 });
 
-test("a returning owner's emailed link signs them in once, after they continue", async ({
+// Catches a code step that stays on the page after the right code, or a wrong code that ends the
+// step: one miss says so and keeps the step, and the right code then signs in.
+test("a returning owner signs in with the emailed code after one wrong try", async ({ page }) => {
+  const owner = await seedOwner("ready");
+
+  await startWithEmail(page, owner.email);
+  const code = await signInCodeFor(owner.email);
+  const wrong = code === "000000" ? "111111" : "000000";
+  await typeCode(page, wrong);
+  // The refusal is the field's description, so a screen reader hears it with the field.
+  await expect(page.getByLabel(codeCopy.label)).toHaveAccessibleDescription(codeCopy.wrong);
+  await expect(page.getByLabel(codeCopy.label)).toHaveValue("");
+  await expect(page.getByLabel(codeCopy.label)).toBeFocused();
+
+  await typeCode(page, code);
+  await expect(page).toHaveURL(/\/exomem\/home$/);
+});
+
+// Catches a limited request that set a new challenge cookie: the browser never sends the challenge
+// to the start route, so the answer that sent nothing killed the code in the latest email. Also
+// catches a code step that a reload does not open again.
+test("the emailed code still signs in after a reload and a request that the limit refused", async ({
   page,
 }) => {
   const owner = await seedOwner("ready");
 
   await startWithEmail(page, owner.email);
-  const link = await signInLinkFor(owner.email);
-  // The email's link opens in a new tab of the same browser, and waits for the person.
-  const opened = await page.context().newPage();
-  await opened.goto(link);
-  await opened.getByRole("button", { name: CONTINUE_SIGN_IN }).click();
-  await expect(opened).toHaveURL(/\/exomem\/home$/);
-  await expect(page).toHaveURL(/\/exomem\/home$/);
+  const code = await signInCodeFor(owner.email);
+  await page.reload();
+  await expect(page.getByLabel(codeCopy.label)).toBeVisible();
+  await page.getByRole("button", { name: sentCopy.change, exact: true }).click();
+  await page.getByRole("button", { name: startCopy.web.primary }).click();
+  await expect(page.getByRole("heading", { name: limitedCopy.title.browser })).toBeVisible();
 
-  // The same link pasted into the first tab: spent, with one browser-bound resend.
-  await page.goto(link);
-  await page.getByRole("button", { name: CONTINUE_SIGN_IN }).click();
-  // The page took the token out of the address bar before anything else.
+  await typeCode(page, code);
+  await expect(page).toHaveURL(/\/exomem\/home$/);
+});
+
+// Catches an old sign-in link that still redeems, or that leaves its token in the address bar.
+test("a sign-in link from an older email redeems nothing and asks for the email", async ({
+  page,
+}) => {
+  await page.goto("/exomem/sign-in#an-older-sign-in-token");
+  await expect(page.getByText(failureCopy.linkRetired)).toBeVisible();
   expect(new URL(page.url()).hash).toBe("");
-  await expect(page.getByRole("heading", { name: "This link was already used" })).toBeVisible();
-  await expect(
-    page.getByRole("button", { name: "Email me a new link", exact: true })
-  ).toBeVisible();
-  await expect(page.getByLabel(startCopy.emailLabel)).toHaveCount(0);
+  await expect(page.getByLabel(startCopy.emailLabel)).toBeVisible();
+  expect((await page.request.get("/api/evermatter/account")).status()).toBe(401);
 });
 
 test("an existing session opens Home without requesting another sign-in email", async ({
@@ -115,13 +143,14 @@ test("an existing session opens Home without requesting another sign-in email", 
   await context.addCookies(owner.cookies);
   const starts: string[] = [];
   page.on("request", (request) => {
-    if (new URL(request.url()).pathname === "/api/exomem/access/start") starts.push(request.url());
+    if (new URL(request.url()).pathname === "/api/evermatter/access/start")
+      starts.push(request.url());
   });
 
   await page.goto("/exomem/sign-in");
   await expect(page).toHaveURL(/\/exomem\/home$/);
   expect(starts).toEqual([]);
-  const account = await (await page.request.get("/api/exomem/account")).json();
+  const account = await (await page.request.get("/api/evermatter/account")).json();
   expect(account.account.email).toBe(owner.email);
 });
 
@@ -144,7 +173,7 @@ test("a signed-in landing sends every account entry straight to Home", async ({
   await expect(page.getByRole("link", { name: "Start with your email →" })).toHaveCount(0);
   await actions.first().click();
   await expect(page).toHaveURL(/\/exomem\/home$/);
-  expect((await page.request.get("/api/exomem/account")).status()).toBe(200);
+  expect((await page.request.get("/api/evermatter/account")).status()).toBe(200);
 });
 
 test("a returning landing tab rechecks an expired session and a later sign-in", async ({
@@ -164,7 +193,7 @@ test("a returning landing tab rechecks an expired session and a later sign-in", 
   const signedIn = await seedOwner("ready");
   await context.addCookies(signedIn.cookies);
   await page.evaluate(() =>
-    window.dispatchEvent(new StorageEvent("storage", { key: "exomem-access-session" }))
+    window.dispatchEvent(new StorageEvent("storage", { key: "evermatter-access-session" }))
   );
   await expect(page.getByRole("link", { name: "Home", exact: true })).toBeVisible();
   await expect(page.getByRole("link", { name: "Go to Home →" }).first()).toBeVisible();
@@ -178,28 +207,7 @@ test("an expired server session keeps the email sign-in form usable", async ({ p
   await page.goto("/exomem/sign-in");
   await expect(page.getByLabel(startCopy.emailLabel)).toBeVisible();
   await expect(page.getByRole("button", { name: startCopy.web.primary })).toBeEnabled();
-  expect((await page.request.get("/api/exomem/account")).status()).toBe(401);
-});
-
-test("an existing session does not skip confirmation of another account's email link", async ({
-  page,
-  context,
-}) => {
-  const current = await seedOwner("ready");
-  const next = await seedOwner("ready");
-  await startWithEmail(page, next.email);
-  const link = await signInLinkFor(next.email);
-  await context.addCookies(current.cookies);
-
-  await page.goto(link);
-  await expect(page.getByRole("button", { name: CONTINUE_SIGN_IN })).toBeVisible();
-  const before = await (await page.request.get("/api/exomem/account")).json();
-  expect(before.account.email).toBe(current.email);
-
-  await page.getByRole("button", { name: CONTINUE_SIGN_IN }).click();
-  await expect(page).toHaveURL(/\/exomem\/home$/);
-  const after = await (await page.request.get("/api/exomem/account")).json();
-  expect(after.account.email).toBe(next.email);
+  expect((await page.request.get("/api/evermatter/account")).status()).toBe(401);
 });
 
 test("Change returns to the submitted address and focuses its field", async ({ page }) => {
@@ -221,13 +229,13 @@ test("a forged tab notification cannot advance a different signed-in account", a
   // Observe a new request: the sent view's unauthenticated poll can still be in flight.
   const checked = page.waitForRequest(
     (request) =>
-      new URL(request.url()).pathname === "/api/exomem/access/session" &&
+      new URL(request.url()).pathname === "/api/evermatter/access/session" &&
       request.method() === "POST"
   );
   await page.evaluate(() =>
     window.dispatchEvent(
       new StorageEvent("storage", {
-        key: "exomem-access-session",
+        key: "evermatter-access-session",
         newValue: JSON.stringify({ email: "invented@example.test", destination: "/exomem/home" }),
       })
     )
@@ -258,17 +266,154 @@ test("a replaced app request cannot advance the original waiting tab", async ({
   // Read the post-cookie exchange rather than an older unauthenticated poll.
   const checked = page.waitForRequest(
     (request) =>
-      new URL(request.url()).pathname === "/api/exomem/access/session" &&
+      new URL(request.url()).pathname === "/api/evermatter/access/session" &&
       request.method() === "POST"
   );
   await page.evaluate(() =>
-    window.dispatchEvent(new StorageEvent("storage", { key: "exomem-access-session" }))
+    window.dispatchEvent(new StorageEvent("storage", { key: "evermatter-access-session" }))
   );
   const response = await (await checked).response();
   expect(response?.status()).toBe(200);
   expect(await response!.json()).toEqual({ authenticated: true, destination: null });
   await expect(page.getByRole("heading", { name: sentCopy.title })).toBeVisible();
   await replacement.close();
+});
+
+// This case opens the legacy path with the legacy scope names, the way a connection made before
+// the Evermatter path does; the rest of the journey uses the Evermatter path.
+test("the emailed code finishes an app's sign-in in its own window", async ({ page }) => {
+  const owner = await seedOwner("ready");
+  const client = await seedClient({
+    name: "Journey Code App",
+    redirectUri: "https://code-app.example.test/callback",
+    platform: null,
+  });
+  await page.goto(authorizeRequest(client, { legacy: true }).url);
+  await page.getByLabel(startCopy.emailLabel).fill(owner.email);
+  await page.getByRole("button", { name: startCopy.app(client.name).primary }).click();
+  await expect(
+    page.getByRole("heading", { name: sentCopy.titleForApp(client.name) })
+  ).toBeVisible();
+  const code = await signInCodeFor(owner.email);
+
+  // Pasted with the spacing the email's preview shows, the code continues the app's request.
+  await typeCode(page, `${code.slice(0, 3)} ${code.slice(3)}`);
+  await expect(page.getByRole("heading", { name: consentCopy.title(client.name) })).toBeVisible();
+  await expect(page.getByRole("button", { name: consentCopy.connect, exact: true })).toBeVisible();
+  expect((await page.context().cookies()).some((c) => c.name === "evermatter_session")).toBe(true);
+});
+
+// A new person starts from an app's request. The invitation's code, typed in the app's own window,
+// admits the invitation: the covered invitation connects the app that asked.
+test("the code of an invitation's email connects the app that asked, in its own window", async ({
+  page,
+}) => {
+  await seedCapacity();
+  const email = uniqueEmail("code-invitee");
+  const invitation = await seedInvitation({ email, kind: "covered", inviterName: "Alex" });
+  const client = await seedClient({
+    name: "Journey Invitee App",
+    redirectUri: "https://invitee-app.example.test/callback",
+    platform: null,
+  });
+  const reached = await appCallback(page, "https://invitee-app.example.test");
+  const request = authorizeRequest(client);
+
+  await page.goto(request.url);
+  await page.getByLabel(startCopy.emailLabel).fill(email);
+  await page.getByRole("button", { name: startCopy.app(client.name).primary }).click();
+  await expect(page.getByRole("heading", { name: sentCopy.title })).toBeVisible();
+  // The request gave the open invitation a new token and queued its email, which carries the code.
+  await typeCode(page, await startCodeFor(email, "invitation_waiting"));
+
+  await page.waitForURL("https://invitee-app.example.test/**");
+  expect(reached).toHaveLength(1);
+  expect(reached[0]!.searchParams.get("state")).toBe(request.state);
+  expect(reached[0]!.searchParams.get("code")).toBeTruthy();
+  expect(await invitationConsumed(invitation.id)).toBe(true);
+  expect(await grantCount(client)).toBe(1);
+});
+
+// The whole connection an assistant makes, through the real server and its database: it
+// registers itself, opens the authorization with PKCE, its person signs in there with the
+// emailed code and presses Connect, and the assistant exchanges the code for a token. The
+// token then opens the owner's Cloud API, whose bearer check is the lookup the MCP gateway
+// runs. Each step is tested on its own elsewhere; this catches a break between two of them,
+// such as a resource, client or tenant that one step writes and the next does not accept.
+test("a self-registered assistant's code sign-in ends in a token that opens its person's Cloud", async ({
+  page,
+  playwright,
+}) => {
+  const owner = await seedOwner("ready");
+  await openSelfRegistration();
+  const redirectUri = "https://assistant.example.test/callback";
+  const registered = await page.request.post("/api/evermatter/oauth/register", {
+    data: {
+      client_name: "Journey Assistant",
+      redirect_uris: [redirectUri],
+      grant_types: ["authorization_code", "refresh_token"],
+      response_types: ["code"],
+      token_endpoint_auth_method: "none",
+    },
+  });
+  expect(registered.status()).toBe(201);
+  const client = {
+    clientId: ((await registered.json()) as { client_id: string }).client_id,
+    redirectUri,
+    name: "Journey Assistant",
+  };
+  const reached = await appCallback(page, "https://assistant.example.test");
+  const request = authorizeRequest(client);
+
+  await page.goto(request.url);
+  await page.getByLabel(startCopy.emailLabel).fill(owner.email);
+  await page.getByRole("button", { name: startCopy.app(client.name).primary }).click();
+  await expect(page.getByRole("heading", { name: sentCopy.title })).toBeVisible();
+  await typeCode(page, await signInCodeFor(owner.email));
+  await page.getByRole("button", { name: consentCopy.connect, exact: true }).click();
+  await page.waitForURL("https://assistant.example.test/**", { timeout: 2 * AFTER_CONNECT_MS });
+  expect(reached).toHaveLength(1);
+  expect(reached[0]!.searchParams.get("state")).toBe(request.state);
+  const code = reached[0]!.searchParams.get("code");
+  expect(code).toBeTruthy();
+
+  // The assistant's own calls carry no browser cookie.
+  const assistant = await playwright.request.newContext({
+    baseURL: process.env.EXOMEM_E2E_BASE_URL,
+    extraHTTPHeaders: { "x-forwarded-for": "198.18.255.1" },
+  });
+  try {
+    const exchanged = await assistant.post("/api/evermatter/oauth/token", {
+      form: {
+        grant_type: "authorization_code",
+        code: code!,
+        client_id: client.clientId,
+        redirect_uri: redirectUri,
+        code_verifier: request.verifier,
+        resource: process.env.EXOMEM_CLOUD_MCP_URL!,
+      },
+    });
+    expect(exchanged.status()).toBe(200);
+    const token = (await exchanged.json()) as {
+      access_token: string;
+      token_type: string;
+      scope: string;
+    };
+    expect(token.token_type.toLowerCase()).toBe("bearer");
+    expect(token.scope).toBe("evermatter.read evermatter.write");
+
+    const opened = await assistant.get("/api/evermatter/cloud/imports", {
+      headers: { authorization: `Bearer ${token.access_token}` },
+    });
+    expect(opened.status()).toBe(200);
+    // The same call with a token the server never issued is refused, so the 200 is the token's.
+    const forged = await assistant.get("/api/evermatter/cloud/imports", {
+      headers: { authorization: `Bearer ${"A".repeat(token.access_token.length)}` },
+    });
+    expect(forged.status()).toBe(401);
+  } finally {
+    await assistant.dispose();
+  }
 });
 
 test("a denied theme save stays visible and does not claim an account preference", async ({
@@ -278,7 +423,7 @@ test("a denied theme save stays visible and does not claim an account preference
   const owner = await seedOwner("ready");
   await context.addCookies(owner.cookies);
   await page.goto("/exomem/home", { waitUntil: "networkidle" });
-  await page.route("**/api/exomem/account/preferences", (route) =>
+  await page.route("**/api/evermatter/account/preferences", (route) =>
     route.fulfill({
       status: 403,
       json: { error: { code: "FORBIDDEN", message: "The theme was not saved." } },
@@ -290,7 +435,7 @@ test("a denied theme save stays visible and does not claim an account preference
   await expect(
     page.getByRole("alert").filter({ hasText: "The theme was not saved." })
   ).toBeVisible();
-  await page.unroute("**/api/exomem/account/preferences");
+  await page.unroute("**/api/evermatter/account/preferences");
   await page.reload();
   await expect(page.locator("html")).toHaveAttribute("data-theme-choice", "auto");
 });
@@ -304,7 +449,7 @@ test("a session answer from before Change cannot advance the corrected form", as
   const reached = new Promise<void>((resolve) => {
     requested = resolve;
   });
-  await page.route("**/api/exomem/access/session", async (route) => {
+  await page.route("**/api/evermatter/access/session", async (route) => {
     requested?.();
     await held;
     await route
@@ -318,49 +463,6 @@ test("a session answer from before Change cannot advance the corrected form", as
   release?.();
   await expect(page.getByLabel(startCopy.emailLabel)).toHaveValue(email);
   await expect(page.getByRole("heading", { name: startCopy.web.title })).toBeVisible();
-});
-
-test("a link opened in another browser checks email and signs in only that browser", async ({
-  page,
-  browser,
-}) => {
-  const owner = await seedOwner("ready");
-  await startWithEmail(page, owner.email);
-  const link = await signInLinkFor(owner.email);
-  const completing = await browser.newContext({ baseURL: process.env.EXOMEM_E2E_BASE_URL });
-  try {
-    const opened = await completing.newPage();
-    await opened.goto(link);
-    await expect.poll(() => new URL(opened.url()).hash).toBe("");
-    expect((await completing.cookies()).some((cookie) => cookie.name === "exomem_session")).toBe(
-      false
-    );
-    await expect(opened.getByLabel(startCopy.emailLabel)).toHaveCount(0);
-    await opened.getByRole("button", { name: CONTINUE_SIGN_IN }).click();
-    await opened.getByLabel(startCopy.emailLabel).fill("other@example.test");
-    await opened.getByRole("button", { name: CONTINUE_SIGN_IN }).click();
-    await expect(
-      opened.getByText("We couldn’t sign you in. Check your email address or request a new link.", {
-        exact: true,
-      })
-    ).toBeVisible();
-    expect((await completing.cookies()).some((cookie) => cookie.name === "exomem_session")).toBe(
-      false
-    );
-    await opened.getByLabel(startCopy.emailLabel).fill(owner.email);
-    await opened.getByRole("button", { name: CONTINUE_SIGN_IN }).click();
-    await expect(opened).toHaveURL(/\/exomem\/home$/);
-    await opened.reload();
-    await expect(opened).toHaveURL(/\/exomem\/home$/);
-    expect((await completing.cookies()).some((cookie) => cookie.name === "exomem_session")).toBe(
-      true
-    );
-    expect(
-      (await page.context().cookies()).some((cookie) => cookie.name === "exomem_session")
-    ).toBe(false);
-  } finally {
-    await completing.close();
-  }
 });
 
 test("Not now tells a web app no, and nothing is shared", async ({ page, context }) => {
@@ -406,7 +508,7 @@ for (const reducedMotion of ["no-preference", "reduce"] as const)
 
     await page.goto(request.url);
     const completed = page.waitForResponse(
-      (response) => new URL(response.url()).pathname === "/api/exomem/oauth/authorize/complete"
+      (response) => new URL(response.url()).pathname === "/api/evermatter/oauth/authorize/complete"
     );
     await page.getByRole("button", { name: consentCopy.connect, exact: true }).click();
     expect((await completed).status()).toBe(200);
@@ -468,7 +570,7 @@ test("a lost answer to Connect is not reported as nothing changed", async ({ pag
     platform: null,
   });
   const served: number[] = [];
-  await page.route("**/api/exomem/oauth/authorize/complete", async (route) => {
+  await page.route("**/api/evermatter/oauth/authorize/complete", async (route) => {
     served.push((await route.fetch()).status());
     await route.abort("connectionreset");
   });
@@ -498,7 +600,7 @@ test("a 500 from Connect is not reported as nothing changed", async ({ page, con
     platform: null,
   });
   const served: number[] = [];
-  await page.route("**/api/exomem/oauth/authorize/complete", async (route) => {
+  await page.route("**/api/evermatter/oauth/authorize/complete", async (route) => {
     served.push((await route.fetch()).status());
     await route.fulfill({
       status: 500,
@@ -643,7 +745,7 @@ test("a level save whose answer is lost reports what the cell holds", async ({ p
   };
   let revision = 1;
   let writeLands = true;
-  await page.route("**/api/exomem/cloud/home/levels", async (route) => {
+  await page.route("**/api/evermatter/cloud/home/levels", async (route) => {
     if (route.request().method() === "PUT") {
       const { context: levelContext, level } = route.request().postDataJSON();
       if (writeLands) {

@@ -11,8 +11,13 @@ import {
   OAuthProtocolError,
   pkceS256,
 } from "@/lib/exomem-hosted/oauth";
-import { readOAuthForm, oauthNoStoreHeaders } from "@/lib/exomem-hosted/oauth-http";
 import {
+  clientNetworkKey,
+  readOAuthForm,
+  oauthNoStoreHeaders,
+} from "@/lib/exomem-hosted/oauth-http";
+import {
+  findLiveRefreshTokenFamilyId,
   issueOAuthTokensFromCodeAtomic,
   oauthClientIsRegistered,
   refreshCimdMetadataState,
@@ -24,8 +29,12 @@ import {
   EXOMEM_RATE_LIMITS,
   exomemRateLimitHasRoom,
   takeExomemRateLimit,
+  type ExomemRateLimitRule,
 } from "@/lib/exomem-hosted/rate-limit";
 import { tokenDigest } from "@/lib/exomem-hosted/security";
+import { publicScope } from "@/lib/exomem/oauth-scopes";
+import type { OAuthPath } from "@/lib/exomem/oauth-paths";
+import { oauthPathOf, recordLegacyTokenUse } from "@/lib/exomem-hosted/oauth-path-use";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -216,14 +225,14 @@ async function assertCloudTokenIssuancePermitted(grantId: string): Promise<boole
   }
 }
 
-function rateLimited(): NextResponse {
+function rateLimited(rule: ExomemRateLimitRule): NextResponse {
   return NextResponse.json(
     { error: "temporarily_unavailable" },
     {
       status: 429,
       headers: {
         ...oauthNoStoreHeaders(),
-        "retry-after": String(EXOMEM_RATE_LIMITS.oauthTokenIp.windowSeconds),
+        "retry-after": String(rule.windowSeconds),
       },
     }
   );
@@ -233,58 +242,80 @@ function tokenResponse(input: {
   accessToken: string;
   refreshToken?: string;
   scopes: string[];
+  path: OAuthPath;
 }): NextResponse {
   return NextResponse.json(
     {
       access_token: input.accessToken,
       token_type: "Bearer",
       expires_in: ACCESS_TOKEN_TTL_SECONDS,
-      scope: input.scopes.join(" "),
+      // Grants store the legacy names. The legacy path answers with them, so a connection that
+      // holds the legacy issuer sees no change; the Evermatter path names the Evermatter scopes.
+      scope: input.scopes.map((scope) => publicScope(scope, input.path)).join(" "),
       ...(input.refreshToken ? { refresh_token: input.refreshToken } : {}),
     },
     { headers: oauthNoStoreHeaders() }
   );
 }
 
+/**
+ * The one limit on a network address here is the coarse ceiling on every call, taken before the
+ * form is read: it bounds the work one network address can cause, and sits far above what the
+ * assistants that share a network address send. A refused credential always gets its real 400 or
+ * 401, never a 429 for the network address's other refusals: `invalid_client` tells an MCP client
+ * to register again, and a stranger who shared an assistant's network address could otherwise
+ * keep that answer from every user of the assistant. What bounds a guess is the credential's
+ * 256-bit space, and a refresh token's own limit is per family.
+ */
 export async function POST(request: Request): Promise<NextResponse> {
+  // A limiter error lets the call on.
+  const withinCeiling = await takeExomemRateLimit(
+    EXOMEM_RATE_LIMITS.oauthTokenIp,
+    networkOf(request)
+  ).catch(() => true);
+  if (!withinCeiling) return rateLimited(EXOMEM_RATE_LIMITS.oauthTokenIp);
+  const response = await exchange(request);
+  if (response.ok) await recordLegacyTokenUse(request);
+  return response;
+}
+
+function networkOf(request: Request): string {
+  return clientNetworkKey(clientAddressKey(request) ?? "unavailable");
+}
+
+async function exchange(request: Request): Promise<NextResponse> {
   try {
-    const allowed = await takeExomemRateLimit(
-      EXOMEM_RATE_LIMITS.oauthTokenIp,
-      clientAddressKey(request) ?? "unavailable"
-    );
-    if (!allowed) return rateLimited();
     const form = await readOAuthForm(request, TOKEN_FIELDS, { ignoreUnrecognized: true });
     if (form.grant_type === "authorization_code") {
-      const resource = resolveRequestedResource(form.resource);
+      // RFC 8707 section 2.2 lets the exchange omit `resource`; the token then keeps the
+      // code's resource, as on refresh. Some MCP clients omit it.
+      const resourceNamed = form.resource !== undefined;
+      const resource = resourceNamed ? resolveRequestedResource(form.resource) : null;
+      const fields = ["grant_type", "code", "client_id", "redirect_uri", "code_verifier"];
       if (
-        !hasExactFields(form, [
-          "grant_type",
-          "code",
-          "client_id",
-          "redirect_uri",
-          "code_verifier",
-          "resource",
-        ]) ||
+        !hasExactFields(form, resourceNamed ? [...fields, "resource"] : fields) ||
         !form.code ||
         !form.client_id ||
         !form.redirect_uri ||
         !form.code_verifier ||
-        resource === null
+        (resourceNamed && resource === null)
       )
         // The resource mismatch is the one a client gets wrong on its own, and it
         // is indistinguishable from a missing field without this.
         return invalidRequest("code_fields", {
           field_names: Object.keys(form).sort().join(",") || "none",
+          resource_named: resourceNamed,
           resource_matches: resource !== null,
         });
-      if (!tokenDigest(form.code) || !isPkceVerifier(form.code_verifier))
+      const codeDigest = tokenDigest(form.code);
+      if (!codeDigest || !isPkceVerifier(form.code_verifier))
         return invalidGrant("code_shape", {
-          code_wellformed: !!tokenDigest(form.code),
+          code_wellformed: !!codeDigest,
           verifier_wellformed: isPkceVerifier(form.code_verifier),
         });
       const material = mintOpaqueTokenMaterial({ refreshAllowed: true });
       const issued = await issueOAuthTokensFromCodeAtomic({
-        codeDigest: tokenDigest(form.code)!,
+        codeDigest,
         clientId: form.client_id,
         redirectUri: form.redirect_uri,
         resource,
@@ -309,6 +340,7 @@ export async function POST(request: Request): Promise<NextResponse> {
         accessToken: material.accessToken.reveal(),
         ...(issued.refreshInserted ? { refreshToken: material.refreshToken!.reveal() } : {}),
         scopes: issued.scopes,
+        path: oauthPathOf(request),
       });
     }
     if (form.grant_type === "refresh_token") {
@@ -335,6 +367,17 @@ export async function POST(request: Request): Promise<NextResponse> {
         });
       const refreshDigest = tokenDigest(form.refresh_token);
       if (!refreshDigest) return invalidGrant("refresh_shape");
+      // One live refresh token presented again and again writes a token row each time, so the
+      // family it names is metered before the rotation, but only for a live token that this client
+      // holds: a spent or foreign token that a thief replays cannot spend the family's limit. A
+      // spent token inside the reuse interval is bounded by its own child cap instead. A code needs
+      // no limit: its first presentation spends it.
+      const familyId = await findLiveRefreshTokenFamilyId(refreshDigest, form.client_id);
+      if (
+        familyId !== null &&
+        !(await takeExomemRateLimit(EXOMEM_RATE_LIMITS.oauthTokenFamily, familyId))
+      )
+        return rateLimited(EXOMEM_RATE_LIMITS.oauthTokenFamily);
       const material = mintOpaqueTokenMaterial({ refreshAllowed: true });
       const rotate = () =>
         rotateOAuthRefreshTokenAtomic({
@@ -387,6 +430,7 @@ export async function POST(request: Request): Promise<NextResponse> {
         accessToken: material.accessToken.reveal(),
         refreshToken: material.refreshToken!.reveal(),
         scopes: issued.scopes,
+        path: oauthPathOf(request),
       });
     }
     return invalidRequest("grant_type", {

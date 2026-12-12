@@ -1,5 +1,6 @@
 import { exomemThemeChoice, type ExomemThemeChoice } from "@/lib/exomem/theme";
 import { normalizeTimeZone } from "./time-zone";
+import { CODE_EMAIL_MIN_LIFE_MS } from "@/lib/exomem/access-limits";
 import { randomUUID, timingSafeEqual } from "node:crypto";
 import { sendTransactionalEmail } from "@/lib/brevo";
 import { EXOMEM_SENDER } from "@/lib/exomem-hosted/mail-sender";
@@ -10,26 +11,28 @@ import {
   expireInvalidMagicLinkDeliveries,
   markMagicLinkDeliverySent,
   releaseMagicLinkDelivery,
+  pruneExpiredInviteCodes,
   pruneStaleRateLimitBuckets,
   type ClaimedMagicLinkDelivery,
 } from "./db";
-import {
-  exomemPublicBaseUrlFromEnv,
-  exomemPublicFragmentUrl,
-  parseExomemPublicBaseUrl,
-} from "./public-origin";
 import { normalizeProviderMessageId } from "./email-provider-events";
 import { buildOperationalEvent, emitOperationalEvent } from "./observability";
 import { EXOMEM_RATE_LIMIT_RETENTION_SECONDS } from "./rate-limit";
-import { decryptSecret, tokenDigest, type SecretEnvelope, type SensitiveSecret } from "./security";
+import {
+  decryptSecret,
+  signInCodeForTokenDigest,
+  tokenDigest,
+  type SecretEnvelope,
+  type SensitiveSecret,
+} from "./security";
 
 type SendEmail = typeof sendTransactionalEmail;
 
 export type MagicLinkDeliveryDependencies = {
   now: () => Date;
   newLeaseOwner: () => string;
-  publicBaseUrl: string;
   pruneRateLimits: (retentionSeconds: number, limit: number) => Promise<number>;
+  pruneInviteCodes: (limit: number) => Promise<number>;
   expireInvalid: (limit?: number) => Promise<number>;
   claim: (input: {
     leaseOwner: string;
@@ -55,8 +58,8 @@ function defaults(): MagicLinkDeliveryDependencies {
   return {
     now: () => new Date(),
     newLeaseOwner: randomUUID,
-    publicBaseUrl: exomemPublicBaseUrlFromEnv(),
     pruneRateLimits: pruneStaleRateLimitBuckets,
+    pruneInviteCodes: pruneExpiredInviteCodes,
     expireInvalid: expireInvalidMagicLinkDeliveries,
     claim: claimMagicLinkDelivery,
     markSent: markMagicLinkDeliverySent,
@@ -68,10 +71,9 @@ function defaults(): MagicLinkDeliveryDependencies {
 
 function parseDeliveryPayload(
   record: ClaimedMagicLinkDelivery,
-  decrypt: MagicLinkDeliveryDependencies["decrypt"],
-  now: Date
+  decrypt: MagicLinkDeliveryDependencies["decrypt"]
 ): {
-  token: string;
+  tokenDigest: Buffer;
   expiresAt: Date;
   timeZone: string | null;
   emailScheme: ExomemEmailScheme | null;
@@ -99,18 +101,21 @@ function parseDeliveryPayload(
       value.version !== 1 ||
       value.purpose !== "magic_link" ||
       value.emailNormalized !== record.emailNormalized ||
-      value.expiresAt !== record.expiresAt ||
-      typeof value.token !== "string"
+      value.expiresAt !== record.expiresAt
     ) {
       return null;
     }
-    const digest = tokenDigest(value.token);
-    if (!digest || digest.length !== record.tokenDigest.length) return null;
-    if (!timingSafeEqual(digest, record.tokenDigest)) return null;
+    // A row queued before the payload dropped the token still carries one; it must name this row.
+    // Rows live 15 minutes, so the branch only serves the deploy that drops the token.
+    if (value.token !== undefined) {
+      const digest = typeof value.token === "string" ? tokenDigest(value.token) : null;
+      if (!digest || digest.length !== record.tokenDigest.length) return null;
+      if (!timingSafeEqual(digest, record.tokenDigest)) return null;
+    }
     const expiresAt = new Date(record.expiresAt);
-    if (!Number.isFinite(expiresAt.getTime()) || expiresAt <= now) return null;
+    if (!Number.isFinite(expiresAt.getTime())) return null;
     return {
-      token: value.token,
+      tokenDigest: record.tokenDigest,
       expiresAt,
       timeZone: normalizeTimeZone(value.timeZone),
       emailScheme: exomemEmailScheme(value.emailScheme),
@@ -121,7 +126,7 @@ function parseDeliveryPayload(
   }
 }
 
-/** What became of one claimed sign-in link. "lost": this worker no longer holds the row. */
+/** What became of one claimed sign-in email. "lost": this worker no longer holds the row. */
 export type MagicLinkDeliveryState = "sent" | "retry" | "failed" | "lost";
 
 /**
@@ -160,7 +165,6 @@ function reportMagicLinkSettled(
 async function deliverClaimedMagicLink(
   record: ClaimedMagicLinkDelivery,
   leaseOwner: string,
-  publicBaseUrl: ReturnType<typeof parseExomemPublicBaseUrl>,
   deps: MagicLinkDeliveryDependencies,
   requestId?: string
 ): Promise<MagicLinkDeliveryState> {
@@ -176,7 +180,7 @@ async function deliverClaimedMagicLink(
     });
     return state;
   };
-  const payload = parseDeliveryPayload(record, deps.decrypt, deps.now());
+  const payload = parseDeliveryPayload(record, deps.decrypt);
   if (!payload) {
     return settled(
       await deps.release({
@@ -188,15 +192,26 @@ async function deliverClaimedMagicLink(
       "DELIVERY_PAYLOAD_INVALID"
     );
   }
+  // Like a start code email, an owner's code email is not sent once its code has under a minute
+  // left: the person could not type it in time.
+  if (payload.expiresAt.getTime() - deps.now().getTime() <= CODE_EMAIL_MIN_LIFE_MS) {
+    return settled(
+      await deps.release({
+        deliveryId: record.deliveryId,
+        leaseOwner,
+        errorCode: "DELIVERY_CODE_DEAD",
+        terminal: true,
+      }),
+      "DELIVERY_CODE_DEAD"
+    );
+  }
 
   const rendered = renderExomemMagicLinkEmail({
-    accessUrl: exomemPublicFragmentUrl(publicBaseUrl, "/exomem/sign-in", payload.token),
+    // Derived from the token's digest, which `parseDeliveryPayload` checked against the row's:
+    // the code route derives the same code from the stored digest, so the code is never stored.
+    signInCode: signInCodeForTokenDigest(payload.tokenDigest),
     expiresAt: payload.expiresAt,
     timeZone: record.recipientTimeZone ?? payload.timeZone,
-    // The page that asked for the link decides: a scheme changes only how the email
-    // looks, so this one email may follow a request that has not signed in yet.
-    scheme: payload.emailScheme ?? record.recipientEmailScheme,
-    themeChoice: payload.themeChoice,
   });
   let answer: Awaited<ReturnType<SendEmail>> | null = null;
   try {
@@ -240,11 +255,8 @@ export async function dispatchMagicLinkDelivery(
 ): Promise<MagicLinkDeliveryState | null> {
   const deps = { ...defaults(), ...dependencies };
   const leaseOwner = deps.newLeaseOwner();
-  const publicBaseUrl = parseExomemPublicBaseUrl(deps.publicBaseUrl);
   const record = await deps.claim({ deliveryId, leaseOwner, leaseSeconds: 60 });
-  return record
-    ? deliverClaimedMagicLink(record, leaseOwner, publicBaseUrl, deps, requestId)
-    : null;
+  return record ? deliverClaimedMagicLink(record, leaseOwner, deps, requestId) : null;
 }
 
 export async function drainMagicLinkDeliveries(
@@ -253,6 +265,7 @@ export async function drainMagicLinkDeliveries(
 ): Promise<{
   expired: number;
   prunedRateLimits: number;
+  prunedInviteCodes: number;
   claimed: number;
   sent: number;
   retryScheduled: number;
@@ -264,9 +277,9 @@ export async function drainMagicLinkDeliveries(
   const timeBudgetMs = Math.max(250, options.timeBudgetMs ?? 8_000);
   const started = Date.now();
   const leaseOwner = deps.newLeaseOwner();
-  const publicBaseUrl = parseExomemPublicBaseUrl(deps.publicBaseUrl);
   const result = {
     prunedRateLimits: await deps.pruneRateLimits(EXOMEM_RATE_LIMIT_RETENTION_SECONDS, 1_000),
+    prunedInviteCodes: await deps.pruneInviteCodes(1_000),
     expired: await deps.expireInvalid(100),
     claimed: 0,
     sent: 0,
@@ -279,7 +292,7 @@ export async function drainMagicLinkDeliveries(
     const record = await deps.claim({ leaseOwner, leaseSeconds: 60 });
     if (!record) break;
     result.claimed += 1;
-    const state = await deliverClaimedMagicLink(record, leaseOwner, publicBaseUrl, deps);
+    const state = await deliverClaimedMagicLink(record, leaseOwner, deps);
     if (state === "retry") result.retryScheduled += 1;
     else result[state] += 1;
   }

@@ -2,10 +2,12 @@ import {
   createCipheriv,
   createDecipheriv,
   createHash,
+  createHmac,
   randomBytes as nodeRandomBytes,
   timingSafeEqual,
 } from "node:crypto";
 import { inspect } from "node:util";
+import { SIGN_IN_CODE_DIGITS } from "../exomem/access-limits";
 import { exomemErrors } from "./errors";
 import { SERVICE_CREDENTIAL_PREFIX } from "./service-credential-format";
 
@@ -47,6 +49,47 @@ export function tokenDigest(value: string): Buffer | null {
     return null;
   }
   return digestSecret(value);
+}
+
+/**
+ * Where a code is used. Each purpose has its own MAC label, so a code from one kind of email is
+ * not the code of another kind of link that shares a token digest. `sign_in` keeps the label that
+ * its emails already carry, so no sign-in code changes.
+ */
+export type EmailedCodePurpose = "sign_in" | "start" | "invitation" | "email_check";
+
+// The domain-separation label of each purpose: closed by this type, not a customer vocabulary.
+const CODE_LABELS: Record<EmailedCodePurpose, string> = {
+  sign_in: "sign-in-code\0",
+  start: "start-code\0",
+  invitation: "invitation-code\0",
+  email_check: "email-check-code\0",
+};
+
+/** A start link, which the person's own request made, and an operator's invitation have separate codes. */
+export function inviteCodePurpose(selfServe: boolean): EmailedCodePurpose {
+  return selfServe ? "start" : "invitation";
+}
+
+/**
+ * The six-digit code that an access email carries, derived from its token
+ * digest and the control-plane key, so nothing is stored and no delivery field carries it. The
+ * sender digests the raw token; the code route reads the stored digest.
+ */
+export function signInCodeForTokenDigest(
+  digest: Buffer,
+  purpose: EmailedCodePurpose = "sign_in",
+  key: Buffer = controlPlaneKeyFromEnv()
+): string {
+  const mac = createHmac("sha256", key)
+    .update(CODE_LABELS[purpose], "utf8")
+    .update(digest)
+    .digest();
+  // The whole 256-bit MAC read as an unsigned big-endian integer, reduced one byte at a time.
+  const modulus = 10 ** SIGN_IN_CODE_DIGITS;
+  let value = 0;
+  for (const byte of mac) value = (value * 256 + byte) % modulus;
+  return value.toString().padStart(SIGN_IN_CODE_DIGITS, "0");
 }
 
 export function constantTimeSecretEqual(left: string, right: string): boolean {

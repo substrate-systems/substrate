@@ -35,6 +35,7 @@ export type ExpectedGrant = {
   objectKey: string;
   ciphertextBytes?: number;
   ciphertextSha256?: string;
+  recipient?: string;
 };
 
 /** Asserts that the cell would accept `token` for `expected`, and returns its claims. */
@@ -57,7 +58,11 @@ export async function assertCellAcceptsGrant(
   // Exactly these claims: the cell refuses a grant with one more or one fewer.
   assert.deepEqual(
     Object.keys(claims).sort(),
-    [...COMMON_CLAIMS, ...PAYLOAD_CLAIMS[expected.operation]].sort()
+    [
+      ...COMMON_CLAIMS,
+      ...PAYLOAD_CLAIMS[expected.operation],
+      ...(expected.recipient ? ["recipient"] : []),
+    ].sort()
   );
   assert.equal(claims.aud, GRANT_AUDIENCE);
 
@@ -75,6 +80,7 @@ export async function assertCellAcceptsGrant(
   assert.equal(claims.tenant_id, expected.tenantId);
   assert.match(String(claims.operation_id), CANONICAL_UUID);
   assert.equal(claims.operation_id, expected.operationId);
+  assert.equal(claims.recipient, expected.recipient);
 
   // The object key sits under the cell's own prefix and the Job's URL must equal it.
   const objectKey = String(claims.object_key);

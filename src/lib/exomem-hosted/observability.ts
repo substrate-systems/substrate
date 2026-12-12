@@ -1,6 +1,21 @@
 import { ExomemHostedError } from "./errors";
 
 const EVENT_NAMES = new Set([
+  "access.passkey.signed_in",
+  "access.passkey.refused",
+  "access.second_step.passed",
+  "access.second_step.refused",
+  "access.factor.added",
+  "access.factor.removed",
+  "access.factor.locked",
+  "access.email_check.passed",
+  "access.email_check.refused",
+  "access.recovery.completed",
+  "access.recovery.refused",
+  "access.code_key.changed",
+  "access.passkey.counter_refused",
+  "access.ceremony_proof.refused",
+  "access.factor_route.served",
   "access.invite.created",
   "access.invite.redeemed",
   "access.invite.delivery_failed",
@@ -8,6 +23,13 @@ const EVENT_NAMES = new Set([
   "access.magic_link.redeemed",
   "access.magic_link.sent",
   "access.magic_link.delivery_failed",
+  "access.sign_in_code.redeemed",
+  "access.sign_in_code.refused",
+  // The reset's states and start, as `exomem_sign_in_resets_state_check` declares them.
+  "access.sign_in_reset.started",
+  "access.sign_in_reset.cancelled",
+  "access.sign_in_reset.expired",
+  "access.sign_in_reset.finished",
   "access.email.accepted",
   "access.email.delivery_failed",
   "access.email.cancelled",
@@ -19,6 +41,7 @@ const EVENT_NAMES = new Set([
   "access.start.suppressed",
   "access.start.challenge_failed",
   "access.start.challenge_unavailable",
+  "access.start.challenge_exempted",
   "access.start.failed",
   "access.start.floor_overrun",
   "access.start.ran_before_response",
@@ -35,8 +58,12 @@ const EVENT_NAMES = new Set([
   "exomem.cell-deletions.read",
   "exomem.cell-deletions.denied",
   "exomem.cell-deletions.failed",
+  "exomem.restore-permission.signed",
+  "exomem.restore-permission.refused",
   "oauth.authorize.declined",
   "oauth.authorize.kept",
+  "oauth.authorize.refused",
+  "oauth.authorize.admitted",
   "oauth.app_signout.notified",
 ]);
 
@@ -46,7 +73,6 @@ const ERROR_CODES = new Set([
   "ADMIN_UNAUTHORIZED",
   "CELL_MAPPING_AMBIGUOUS",
   "CSRF_REJECTED",
-  "EMAIL_CONFIRMATION_REQUIRED",
   "EMAIL_DELIVERY_UNAVAILABLE",
   "EXOMEM_SESSION_INVALID",
   "INTERNAL_ERROR",
@@ -77,9 +103,12 @@ const ERROR_CODES = new Set([
   "EMAIL_RENDER_FAILED",
   "EMAIL_PAYLOAD_INVALID",
   "EMAIL_EXPIRED",
+  "EMAIL_CODE_DEAD",
+  "EMAIL_CODE_REPLACED",
   "EMAIL_KIND_UNREGISTERED",
   "EMAIL_PRECONDITION_GONE",
   "DELIVERY_PAYLOAD_INVALID",
+  "DELIVERY_CODE_DEAD",
   "NOTIFICATION_STATE_WRITE_FAILED",
   "NOTIFICATION_NOT_SCHEDULED",
   "UNKNOWN",
@@ -98,6 +127,26 @@ const ERROR_CODES = new Set([
   "CANARY_NOT_ACCEPTED",
   "CANARY_ACCEPTED_LATE",
   "CANARY_NOT_DELIVERED",
+  "RESTORE_PERMISSION_REFUSED",
+  "RESTORE_PERMISSION_UNAVAILABLE",
+  "SIGN_IN_UNAVAILABLE",
+  "SIGN_IN_FACTOR_CONFIGURATION_INVALID",
+  "PASSKEYS_UNAVAILABLE",
+  "CEREMONY_EXPIRED",
+  "FACTOR_REFUSED",
+  "PASSKEY_UNKNOWN",
+  "AUTHENTICATOR_LOCKED",
+  "SECOND_STEP_INVALID",
+  "FACTOR_CHECK_REQUIRED",
+  "MAILBOX_PROOF_REQUIRED",
+  "SESSION_CHECKS_SPENT",
+  "FACTOR_LIMIT_REACHED",
+  "CODE_KEY_CHANGE_REFUSED",
+  "CEREMONY_PROOF_REFUSED",
+  "RECOVERY_SESSION_INVALID",
+  "NOT_FOUND",
+  "RECOVERY_CODE_REQUIRED",
+  "RECOVERY_UNFINISHED",
 ]);
 
 const OUTCOMES = new Set(["succeeded", "failed", "denied", "pending"]);
@@ -135,6 +184,19 @@ export type OperationalEvent = {
   emailKind?: string;
   /** Which start-request limit refused: `ip`, `browser` or `address`. */
   limit?: string;
+  /** Where a refused sign-in code stopped: a fixed stage name in code, never the code or an account. */
+  stage?: string;
+  /** The check that refused an authorization request: a fixed name in code, never a request value. */
+  reason?: string;
+  /** How an authorization request's client was registered: a fixed name in code, never its ID. */
+  clientKind?: string;
+  /** The platform of an operator-registered client, and the metadata host of a CIMD client: public vendor values, never an ID. */
+  clientPlatform?: string;
+  clientMetadataHost?: string;
+  /** Whether an authorization request named a `resource`, a `scope` and `offline_access`; never the values. */
+  resourcePresent?: boolean;
+  scopePresent?: boolean;
+  offlineAccessPresent?: boolean;
   /** Provider send attempts made for the email, and milliseconds from due to provider acceptance. */
   attempts?: number;
   queueMs?: number;
@@ -148,6 +210,10 @@ function optionalUuid(value: unknown): string | undefined {
 
 function optionalBoundedLabel(value: unknown): string | undefined {
   return typeof value === "string" && /^[A-Za-z0-9_.:-]{1,64}$/.test(value) ? value : undefined;
+}
+
+function optionalBoolean(value: unknown): boolean | undefined {
+  return typeof value === "boolean" ? value : undefined;
 }
 
 function optionalCount(value: unknown): number | undefined {
@@ -236,6 +302,26 @@ export function buildOperationalEvent(
       ? { emailKind: optionalBoundedLabel(input.emailKind) }
       : {}),
     ...(optionalBoundedLabel(input.limit) ? { limit: optionalBoundedLabel(input.limit) } : {}),
+    ...(optionalBoundedLabel(input.stage) ? { stage: optionalBoundedLabel(input.stage) } : {}),
+    ...(optionalBoundedLabel(input.reason) ? { reason: optionalBoundedLabel(input.reason) } : {}),
+    ...(optionalBoundedLabel(input.clientKind)
+      ? { clientKind: optionalBoundedLabel(input.clientKind) }
+      : {}),
+    ...(optionalBoundedLabel(input.clientPlatform)
+      ? { clientPlatform: optionalBoundedLabel(input.clientPlatform) }
+      : {}),
+    ...(optionalBoundedLabel(input.clientMetadataHost)
+      ? { clientMetadataHost: optionalBoundedLabel(input.clientMetadataHost) }
+      : {}),
+    ...(optionalBoolean(input.resourcePresent) !== undefined
+      ? { resourcePresent: optionalBoolean(input.resourcePresent) }
+      : {}),
+    ...(optionalBoolean(input.scopePresent) !== undefined
+      ? { scopePresent: optionalBoolean(input.scopePresent) }
+      : {}),
+    ...(optionalBoolean(input.offlineAccessPresent) !== undefined
+      ? { offlineAccessPresent: optionalBoolean(input.offlineAccessPresent) }
+      : {}),
     ...(optionalCount(input.attempts) !== undefined
       ? { attempts: optionalCount(input.attempts) }
       : {}),

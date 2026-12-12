@@ -24,7 +24,12 @@ process.env.EXOMEM_CONTROL_PLANE_KEY ??= randomBytes(32).toString("base64url");
 
 const databaseUrl = process.env.EXOMEM_TEST_DATABASE_URL;
 const RESOURCE = "https://cloud.example.test/mcp/v1";
-const ENV = { EXOMEM_CLOUD_MCP_URL: RESOURCE, EXOMEM_CLOUD_MCP_PATH: "/mcp/v1" };
+const ENV = {
+  EXOMEM_CLOUD_MCP_URL: RESOURCE,
+  EXOMEM_CLOUD_MCP_PATH: "/mcp/v1",
+  // The requests arrive on the app origin, so the host check lets them through.
+  EXOMEM_PUBLIC_BASE_URL: "https://app.example.test",
+};
 const CELL_TOKEN_KEY = Buffer.alloc(32, 5);
 const { privateKey } = generateKeyPairSync("ed25519");
 const PATH = "Recordings/standup.mp4";

@@ -13,12 +13,11 @@ import { createHash } from "node:crypto";
 import type { ExomemEmailScheme } from "@/lib/email-templates/exomem-email";
 import { cloudAdmissionAllows, lockCloudCapacity } from "./cloud-capacity";
 import { executeExomemSql, takeRateLimit, withExomemTransaction, type ExomemSql } from "./db";
+import { OWNER_SIGN_IN_TTL_MS } from "@/lib/exomem/access-limits";
 import {
-  carryRotatedInvitationLink,
   enqueueExomemEmail,
-  invitationEmailInFlight,
   invitationWaitingDedupePrefix,
-  type StartLinkPayload,
+  type InviteCodePayload,
 } from "./email-outbox";
 import { healthCanaryAddress } from "./health-canary";
 import { buildOperationalEvent, emitOperationalEvent } from "./observability";
@@ -124,7 +123,7 @@ export type StartOutcome =
   | "waitlisted"
   /** The person already waits and keeps their place. */
   | "still_waiting"
-  /** An operator invitation to the address is open; its link is replaced and emailed, or is already in flight. */
+  /** An operator invitation to the address is open; this browser gets a code for it by email, or the window's email stands. */
   | "invitation_waiting";
 
 /** `emailId` is the outbox row this request queued; `null` when its dedupe key already existed. */
@@ -140,27 +139,83 @@ function mintStartLink(randomBytes?: RandomBytesSource): StartLinkMaterial {
 }
 
 /**
- * Gives an open invitation the link in `payload`: the earlier token stops
- * opening it. Capacity, kind, entitlement and expiry are untouched, so the
- * place the invitation holds is the same place. The invitation's emails that
- * still carry the earlier token cancel themselves at send; the friend
- * reminder is rewritten to carry the new one.
+ * Gives one start request its own code for an invitation: a new credential whose digest the code
+ * is derived from, bound to the browser that asked, with its own tries, and dead when that
+ * browser's challenge ends. The invitation's own token is untouched, so the link in an operator's
+ * invitation email keeps working whoever asks to start for the address. Returns the code's id and
+ * deadline, which the email carries.
  */
-async function rotateInvitationLink(
+async function issueInviteCode(
   tx: ExomemSql,
-  payload: StartLinkPayload,
-  digest: Buffer
+  inviteId: string,
+  browser: { challengeDigest: Buffer; startBrowserDigest: Buffer | null },
+  randomBytes?: RandomBytesSource
+): Promise<{ codeId: string; expiresAt: Date }> {
+  const digest = tokenDigest(generateExternalToken(randomBytes));
+  if (!digest) throw new Error("invite code token has no digest");
+  const { rows } = await tx`
+    /* exomem:issue-invite-code */
+    WITH code AS (
+      INSERT INTO exomem_invite_codes (
+        invite_id, token_digest, browser_challenge_digest, start_browser_digest, expires_at
+      )
+      VALUES (
+        ${inviteId}::uuid,
+        ${digest},
+        ${browser.challengeDigest},
+        ${browser.startBrowserDigest}::bytea,
+        now() + ${OWNER_SIGN_IN_TTL_MS / 1000} * interval '1 second'
+      )
+      RETURNING id, expires_at
+    ), bound AS (
+      INSERT INTO exomem_invite_code_browsers (code_id, browser_challenge_digest)
+      SELECT id, ${browser.challengeDigest} FROM code
+    )
+    SELECT id, expires_at FROM code
+  `;
+  const row = rows[0] as { id: string; expires_at: Date | string };
+  return { codeId: row.id, expiresAt: new Date(row.expires_at) };
+}
+
+/** Takes back a code whose email this request did not queue (the window's email already exists). */
+async function discardInviteCode(tx: ExomemSql, codeId: string): Promise<void> {
+  await tx`DELETE FROM exomem_invite_codes WHERE id = ${codeId}::uuid`;
+}
+
+/**
+ * Lets the browser of the latest request use the invitation's newest live code too, when this
+ * request queued no email because the window's email already went out or is queued. Each start
+ * request replaces the cookie of its browser, so without this the earlier email's code would fit a
+ * cookie the browser no longer holds. The code is added to this browser, not moved: a stranger's
+ * repeat request never takes it from the person's own browser, and the stranger never sees the
+ * code, which only the invited address receives. The tries stay shared on the code row. Its
+ * deadline moves to this request's, the end of the new browser's challenge, which is the deadline
+ * the page counts down: the start answer cannot carry the older deadline, as it is the same for
+ * every address. The email's printed time is then earlier than the true one, by less than the
+ * 15-minute window. A code lives at most two windows: the next window's request issues a new code.
+ */
+async function rebindInviteCode(
+  tx: ExomemSql,
+  inviteId: string,
+  browserChallengeDigest: Buffer
 ): Promise<void> {
   await tx`
-    /* exomem:rotate-invitation-link */
-    UPDATE exomem_invites
-    SET token_digest = ${digest}
-    WHERE id = ${payload.inviteId}::uuid
-      AND consumed_at IS NULL
-      AND revoked_at IS NULL
-      AND expires_at > now()
+    /* exomem:rebind-invite-code */
+    WITH newest AS (
+      UPDATE exomem_invite_codes
+      SET expires_at = now() + ${OWNER_SIGN_IN_TTL_MS / 1000} * interval '1 second'
+      WHERE id = (
+        SELECT id FROM exomem_invite_codes
+        WHERE invite_id = ${inviteId}::uuid AND expires_at > now()
+        ORDER BY created_at DESC
+        LIMIT 1
+      )
+      RETURNING id
+    )
+    INSERT INTO exomem_invite_code_browsers (code_id, browser_challenge_digest)
+    SELECT id, ${browserChallengeDigest} FROM newest
+    ON CONFLICT (code_id, browser_challenge_digest) DO UPDATE SET created_at = now()
   `;
-  await carryRotatedInvitationLink(tx, payload);
 }
 
 async function insertStartLink(
@@ -201,10 +256,10 @@ async function insertStartLink(
   };
 }
 
-async function enqueueStartLinkEmail(
+/** A waiting person's place opened: the email carries the start link, as no browser is waiting. */
+async function enqueuePlaceOpenedEmail(
   tx: ExomemSql,
   input: {
-    kind: "start" | "place_opened";
     emailNormalized: string;
     timeZone: string | null;
     emailScheme: ExomemEmailScheme | null;
@@ -214,7 +269,7 @@ async function enqueueStartLinkEmail(
   }
 ): Promise<string | null> {
   return enqueueExomemEmail(tx, {
-    kind: input.kind,
+    kind: "place_opened",
     dedupeKey: `start:${input.invite.inviteId}`,
     recipient: input.emailNormalized,
     recipientTimeZone: input.timeZone,
@@ -231,26 +286,54 @@ async function enqueueStartLinkEmail(
 }
 
 /**
- * The address's open operator invitation (not self-serve, unused, unrevoked,
- * unexpired), locked for this transaction; `null` when it has none, and
- * `being_sent` when an email with its current link is under a running send
- * lease. That email works and is the answer, so the caller leaves the link.
- *
- * The locks, in order: a per-invitation advisory lock, the invitation's unsent
- * emails, then the invitation. The emails come before the invitation, as in a
- * send's settlement (its outbox row, then `afterSent` or `afterFailed` on the
- * invitation); the reverse order lets the two wait on each other, and
- * PostgreSQL aborts the settlement of a message the provider already accepted.
- * So the invitation is read unlocked first, and locked after the emails, with
- * its liveness read again.
+ * The start email (01w) of a browser's request: the code of a new credential for the start link,
+ * which only that browser can use. The email lives only as long as the code: a row still queued
+ * when the browser's challenge ends is never sent.
  */
-async function lockOpenInvitation(
+async function enqueueStartCodeEmail(
+  tx: ExomemSql,
+  input: {
+    emailNormalized: string;
+    timeZone: string | null;
+    emailScheme: ExomemEmailScheme | null;
+    themeChoice?: ExomemThemeChoice | null;
+    invite: { inviteId: string; expiresAt: string };
+    browser: { challengeDigest: Buffer; startBrowserDigest: Buffer | null };
+    randomBytes?: RandomBytesSource;
+  }
+): Promise<string | null> {
+  const code = await issueInviteCode(tx, input.invite.inviteId, input.browser, input.randomBytes);
+  const payload: InviteCodePayload = {
+    version: 1,
+    inviteId: input.invite.inviteId,
+    codeId: code.codeId,
+    expiresAt: input.invite.expiresAt,
+  };
+  return enqueueExomemEmail(tx, {
+    kind: "start",
+    dedupeKey: `start:${input.invite.inviteId}`,
+    recipient: input.emailNormalized,
+    recipientTimeZone: input.timeZone,
+    recipientEmailScheme: input.emailScheme,
+    recipientThemeChoice: input.themeChoice,
+    payload,
+    expiresAt: code.expiresAt,
+  });
+}
+
+/**
+ * The address's open operator invitation (not self-serve, unused, unrevoked, unexpired), or
+ * `null`. Requests for one invitation take turns under an advisory lock, so a request reads the
+ * window's email and newest code that an earlier request queued: a row lock cannot cover a row
+ * that is not committed yet. Nothing here writes the invitation, so settlement never waits on it.
+ */
+async function openInvitation(
   tx: ExomemSql,
   email: string
-): Promise<{ id: string; expires_at: Date | string } | "being_sent" | null> {
+): Promise<{ id: string; expires_at: Date | string } | null> {
   const candidate = await tx`
     /* exomem:start-open-invitation */
-    SELECT id
+    SELECT id, expires_at
     FROM exomem_invites
     WHERE email_normalized = ${email}
       AND NOT self_serve
@@ -260,29 +343,13 @@ async function lockOpenInvitation(
     ORDER BY created_at DESC
     LIMIT 1
   `;
-  const inviteId = (candidate.rows[0] as { id: string } | undefined)?.id;
-  if (!inviteId) return null;
-  // Requests for one invitation take turns, so the check below reads the email an earlier request
-  // queued: a row lock cannot cover a row that is not committed yet. Settlement never takes this
-  // lock, so it cannot wait on it.
+  const invite = candidate.rows[0] as { id: string; expires_at: Date | string } | undefined;
+  if (!invite) return null;
   await tx`
     /* exomem:serialize-start-requests */
-    SELECT pg_advisory_xact_lock(hashtextextended('exomem-start-invitation:' || ${inviteId}::text, 0))
+    SELECT pg_advisory_xact_lock(hashtextextended('exomem-start-invitation:' || ${invite.id}::text, 0))
   `;
-  if (await invitationEmailInFlight(tx, { inviteId, email })) return "being_sent";
-  // Serializes this request with a redemption and with another request's rotation.
-  const locked = await tx`
-    /* exomem:lock-open-invitation */
-    SELECT id, expires_at
-    FROM exomem_invites
-    WHERE id = ${inviteId}::uuid
-      AND NOT self_serve
-      AND consumed_at IS NULL
-      AND revoked_at IS NULL
-      AND expires_at > now()
-    FOR UPDATE
-  `;
-  return (locked.rows[0] as { id: string; expires_at: Date | string } | undefined) ?? null;
+  return invite;
 }
 
 /**
@@ -290,22 +357,23 @@ async function lockOpenInvitation(
  * Exomem, in one transaction. Each outcome queues one email:
  *
  * 0. An address with an open operator invitation (not self-serve, unused,
- *    unrevoked, unexpired) gets that invitation again under a new link: the
- *    email carries it, and the link sent earlier stops working. This comes
- *    first, before the capacity lock: the invitation keeps its expiry, kind,
- *    entitlement and place in capacity, so it reads no capacity and makes no
- *    start link and no waitlist place. Anybody can submit any address, so a
- *    stranger can rotate an invitee's link, but only once per 15-minute
- *    window, and the invitee always receives the newest link.
+ *    unrevoked, unexpired) gets an invitation-waiting email with a code of its
+ *    own for this browser, at most one per fixed 15-minute window. The
+ *    invitation's own token is never replaced, so the link in the operator's
+ *    invitation email keeps working: a stranger who submits the address gets
+ *    a code for their own browser, sent only to the invited address. This
+ *    comes first, before the capacity lock: the invitation keeps its expiry,
+ *    kind, entitlement and place in capacity, so it reads no capacity and
+ *    makes no start link and no waitlist place.
  *
  * The rest runs under the Cloud capacity lock:
  *
  * 1. A person who still holds an unused, unexpired start link gets a fresh
- *    one too, with the same expiry. They were admitted before anybody now
- *    waiting, and keeping the expiry stops a repeat request from holding a
- *    slot forever. Their earlier links stay valid: anyone can submit their
- *    address, so a request must not cancel a link they are about to open.
- *    Using any one of the links revokes the rest (cloud-admission.ts).
+ *    one too, with the same expiry, and its email carries a code for this
+ *    browser. They were admitted before anybody now waiting, and keeping the
+ *    expiry stops a repeat request from holding a slot forever. Their earlier
+ *    links stay valid, and using any one of them revokes the rest
+ *    (cloud-admission.ts).
  * 2. In `open` mode, a free slot admits them, but only while nobody is
  *    waiting, so a newcomer never overtakes the queue, and only while the
  *    self-serve pace has room.
@@ -320,23 +388,32 @@ export async function startSelfServeAtomic(input: {
   /** Absent is unknown: the emails are dark. */
   emailScheme?: ExomemEmailScheme | null;
   themeChoice?: ExomemThemeChoice | null;
+  /** The browser that asked for the email. The start and invitation emails carry a code for it. */
+  browserChallengeDigest: Buffer;
+  /** The SHA-256 of that browser's key, which outlives its challenges, or null. */
+  startBrowserDigest?: Buffer | null;
   mode: "waitlist" | "open";
   randomBytes?: RandomBytesSource;
 }): Promise<StartResult> {
   const link = mintStartLink(input.randomBytes);
+  const browserChallengeDigest = input.browserChallengeDigest;
+  const browser = {
+    challengeDigest: browserChallengeDigest,
+    startBrowserDigest: input.startBrowserDigest ?? null,
+  };
   const emailScheme = input.emailScheme ?? null;
   const themeChoice = input.themeChoice ?? "auto";
   // The health canary never holds a Cloud place, whatever the mode and however it asks: it is
   // configuration for a proof, and an address nobody owns must not be handed a slot or a link.
   const isCanary = input.emailNormalized === healthCanaryAddress();
   return withExomemTransaction(async (tx) => {
-    const open = await lockOpenInvitation(tx, input.emailNormalized);
-    if (open === "being_sent") return { outcome: "invitation_waiting", emailId: null };
+    const open = await openInvitation(tx, input.emailNormalized);
     if (open) {
-      const payload: StartLinkPayload = {
+      const code = await issueInviteCode(tx, open.id, browser, input.randomBytes);
+      const payload: InviteCodePayload = {
         version: 1,
         inviteId: open.id,
-        token: link.token,
+        codeId: code.codeId,
         expiresAt: new Date(open.expires_at).toISOString(),
       };
       const emailId = await enqueueExomemEmail(tx, {
@@ -347,11 +424,14 @@ export async function startSelfServeAtomic(input: {
         recipientEmailScheme: emailScheme,
         recipientThemeChoice: themeChoice,
         payload,
-        expiresAt: new Date(Date.now() + WAITLIST_EMAIL_TTL_MS),
+        expiresAt: code.expiresAt,
       });
-      // A repeat inside the window queued nothing, and the link its email
-      // carries is still the current one: rotating now would kill it.
-      if (emailId) await rotateInvitationLink(tx, payload, link.digest);
+      // A repeat inside the window queued nothing: the window's email and its code stand, and
+      // this request's browser may use that code too.
+      if (!emailId) {
+        await discardInviteCode(tx, code.codeId);
+        await rebindInviteCode(tx, open.id, browserChallengeDigest);
+      }
       return { outcome: "invitation_waiting", emailId };
     }
 
@@ -387,14 +467,14 @@ export async function startSelfServeAtomic(input: {
       });
       return {
         outcome: "reissued",
-        emailId: await enqueueStartLinkEmail(tx, {
-          kind: "start",
+        emailId: await enqueueStartCodeEmail(tx, {
           emailNormalized: input.emailNormalized,
           timeZone,
           emailScheme,
           themeChoice,
-          link,
           invite,
+          browser,
+          randomBytes: input.randomBytes,
         }),
       };
     }
@@ -421,14 +501,14 @@ export async function startSelfServeAtomic(input: {
         });
         return {
           outcome: "admitted",
-          emailId: await enqueueStartLinkEmail(tx, {
-            kind: "start",
+          emailId: await enqueueStartCodeEmail(tx, {
             emailNormalized: input.emailNormalized,
             timeZone: input.timeZone,
             emailScheme,
             themeChoice,
-            link,
             invite,
+            browser,
+            randomBytes: input.randomBytes,
           }),
         };
       }
@@ -585,8 +665,7 @@ export async function promoteWaitlistedPeople(
         SET admitted_at = now(), admitted_invite_id = ${invite.inviteId}::uuid, updated_at = now()
         WHERE id = ${entry.id}::uuid
       `;
-      await enqueueStartLinkEmail(tx, {
-        kind: "place_opened",
+      await enqueuePlaceOpenedEmail(tx, {
         emailNormalized: entry.email_normalized,
         timeZone: entry.time_zone,
         emailScheme: entry.email_scheme,

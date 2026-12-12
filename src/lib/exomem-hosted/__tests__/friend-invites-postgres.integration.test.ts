@@ -6,7 +6,7 @@ import { applyMigrations } from "../../../../scripts/migrate";
 import { friendPriceOffered, friendPriceUnchecked } from "../../../app/exomem/invite/invite-view";
 import { loadExomemAccountView } from "../account-view";
 import { resumeReturnedOwnerCheckout, startOwnerCheckout } from "../billing-account";
-import { redeemCloudInvite, redeemCloudInviteAtomic } from "../cloud-admission";
+import { redeemCloudInviteAtomic, redeemCloudInviteByDigest } from "../cloud-admission";
 import { reconcileCloudCellDesiredState, runBoundedCloudReconcile } from "../cloud-lifecycle";
 import { __setExomemSqlForTests, __setExomemTransactionForTests, type ExomemSql } from "../db";
 import { dispatchExomemEmail, drainExomemEmailOutbox } from "../email-outbox";
@@ -78,6 +78,13 @@ const paddle = {
   transactions: new Map<string, Record<string, unknown>>(),
   subscriptions: new Map<string, Record<string, unknown>>(),
 };
+
+// The invitation link's route hashes the token and redeems by digest; the invitation must be live.
+async function redeemInvitation(token: string) {
+  const redeemed = await redeemCloudInviteByDigest(tokenDigest(token)!);
+  assert.ok(redeemed, "the invitation must be live");
+  return redeemed;
+}
 
 function validDiscount(): Record<string, unknown> {
   return {
@@ -809,7 +816,7 @@ describe("Exomem friend invitations PostgreSQL integration", { skip: !databaseUr
       revoked.inviteId,
     ]);
     const used = await issueFriendInvitation({ email: newAddress("used") });
-    await redeemCloudInvite(used.token);
+    await redeemInvitation(used.token);
     const unknownToken = randomBytes(32).toString("base64url");
 
     const answers = [];
@@ -845,7 +852,7 @@ describe("Exomem friend invitations PostgreSQL integration", { skip: !databaseUr
   it("tells the holder of an existing owner's invitation that the owner exists, and never signs them in", async () => {
     const { POST } = await import("../../../app/api/exomem/access/inspect/route");
     const email = newAddress("existing");
-    const ownerSession = await redeemCloudInvite(await insertCoveredInvitation(email));
+    const ownerSession = await redeemInvitation(await insertCoveredInvitation(email));
     const { token } = await issueFriendInvitation({ email });
     const sessionsBefore = await sessionCount();
 
@@ -869,7 +876,7 @@ describe("Exomem friend invitations PostgreSQL integration", { skip: !databaseUr
     assert.equal("price" in signedInBody, true);
 
     // The token cannot be redeemed into a session for the existing owner either.
-    await assert.rejects(redeemCloudInvite(token));
+    await assert.rejects(redeemCloudInviteByDigest(tokenDigest(token)!));
     assert.equal(await sessionCount(), sessionsBefore);
   });
 
@@ -1218,7 +1225,7 @@ describe("Exomem friend invitations PostgreSQL integration", { skip: !databaseUr
     const email = newAddress("unpaid");
     const first = await issueFriendInvitation({ email });
     // Accepting admits the person, who has not paid yet, with the first inviter's friend offer.
-    const owner = await redeemCloudInvite(first.token);
+    const owner = await redeemInvitation(first.token);
     const second = await issueFriendInvitation({
       email,
       inviterEmail: newAddress("second-inviter"),
@@ -1404,13 +1411,14 @@ describe("Exomem friend invitations PostgreSQL integration", { skip: !databaseUr
     assert.equal(await friendOffer(owner.tenantId), null);
   });
 
-  // The invitee lost the invitation email and asks to start: the request gives the
-  // invitation a new link. The reminder still queued for it must not die with the old one.
-  it("sends a friend invitation's queued reminder with the new link after the invitee asks to start again", async () => {
+  // The invitee lost the invitation email and asks to start: the request emails them a code and
+  // leaves the invitation's link alone, so every email that carries the link still opens it.
+  it("keeps a friend invitation's link and its queued reminder working after the invitee asks to start", async () => {
     const { POST } = await import("../../../app/api/exomem/access/inspect/route");
     const email = newAddress("lost-it");
     const { token: issuedToken } = await issueFriendInvitation({ email });
     await startSelfServeAtomic({
+      browserChallengeDigest: randomBytes(32),
       emailNormalized: email,
       timeZone: "Europe/Paris",
       mode: "waitlist",
@@ -1423,27 +1431,16 @@ describe("Exomem friend invitations PostgreSQL integration", { skip: !databaseUr
 
     const sent = (await drainedEmails()).filter((message) => message.to === email);
 
-    // The invitation email that was still queued is superseded; the waiting email and the reminder go out.
-    const waiting = sent.find(
-      (message) => message.subject === "Your Evermatter invitation is waiting"
-    );
+    const waiting = sent.find((message) => message.subject.endsWith("is your Evermatter code"));
     const reminder = sent.find((message) => message.subject.includes("invitation ends on"));
-    assert.equal(sent.length, 2);
     assert.ok(waiting && reminder);
-    const linkIn = (message: { text: string }) =>
-      /\/exomem\/invite#([A-Za-z0-9_-]+)/.exec(message.text)?.[1];
-    const link = linkIn(waiting);
-    assert.ok(link);
-    assert.equal(linkIn(reminder), link);
-    assert.notEqual(link, issuedToken);
-    const inspect = async (token: string) =>
-      (await POST(inspectRequest(token, { ip: "203.0.113.46" }))).status;
-    assert.equal(await inspect(link), 200);
-    assert.equal(await inspect(issuedToken), 404);
+    assert.doesNotMatch(waiting.text, /\/exomem\/invite#/);
+    assert.equal(/\/exomem\/invite#([A-Za-z0-9_-]+)/.exec(reminder.text)?.[1], issuedToken);
+    assert.equal((await POST(inspectRequest(issuedToken, { ip: "203.0.113.46" }))).status, 200);
   });
 
-  // A reminder under lease holds the link the invitee is about to get. If its send fails it is
-  // retried with the same payload, so a request that replaced the link meanwhile would cancel it.
+  // A reminder under lease holds the invitation's link. If its send fails it is retried with the
+  // same payload, so the link must outlive a start request that the invitee makes meanwhile.
   it("keeps a friend reminder's link working when its send fails while the invitee asks to start", async () => {
     const { POST } = await import("../../../app/api/exomem/access/inspect/route");
     const email = newAddress("retry");
@@ -1465,6 +1462,7 @@ describe("Exomem friend invitations PostgreSQL integration", { skip: !databaseUr
     while (!leased) await new Promise((resolve) => setTimeout(resolve, 5));
 
     const asked = await startSelfServeAtomic({
+      browserChallengeDigest: randomBytes(32),
       emailNormalized: email,
       timeZone: null,
       mode: "waitlist",
@@ -1480,7 +1478,7 @@ describe("Exomem friend invitations PostgreSQL integration", { skip: !databaseUr
       (message) => message.to === email && message.subject.includes("invitation ends on")
     );
 
-    assert.equal(asked.emailId, null);
+    assert.ok(asked.emailId, "the request emails its own code");
     assert.ok(reminder?.text.includes(`/exomem/invite#${token}`));
     assert.equal((await POST(inspectRequest(token, { ip: "203.0.113.47" }))).status, 200);
   });
@@ -1489,7 +1487,7 @@ describe("Exomem friend invitations PostgreSQL integration", { skip: !databaseUr
     const inviterEmail = newAddress("inviter");
     const used = await issueFriendInvitation({ email: newAddress("joins"), inviterEmail });
     const unused = await issueFriendInvitation({ email: newAddress("ignores"), inviterEmail });
-    const joined = await redeemCloudInvite(used.token);
+    const joined = await redeemInvitation(used.token);
     // Both invitations reach their timers: the unused one has ended.
     await pool!.query(
       "UPDATE exomem_invites SET created_at = now() - interval '31 days', expires_at = now() - interval '1 minute' WHERE id = $1",
@@ -1527,9 +1525,9 @@ describe("Exomem friend invitations PostgreSQL integration", { skip: !databaseUr
   it("names the inviter in a hold reminder from the invitation when it is sent, so a scrubbed name is never sent", async () => {
     const named = newAddress("named");
     const scrubbed = newAddress("scrubbed");
-    await redeemCloudInvite((await issueFriendInvitation({ email: named })).token);
+    await redeemInvitation((await issueFriendInvitation({ email: named })).token);
     const invitation = await issueFriendInvitation({ email: scrubbed });
-    await redeemCloudInvite(invitation.token);
+    await redeemInvitation(invitation.token);
     // The inviter's account deletion clears the invitation's inviter fields.
     await pool!.query(
       "UPDATE exomem_invites SET inviter_name = NULL, inviter_email = NULL, note = NULL WHERE id = $1",

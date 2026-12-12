@@ -1,6 +1,6 @@
 Groups 1 to 6 are one implementation PR. Group 7 is the live rollout, and every
 step in it is the operator's. The change ships two migrations, which take the
-next free numbers: 0101 and 0102 at the time of writing. The first holds
+next free numbers: 0124 and 0125 at the time of writing. The first holds
 `schema_releases` and the guards. The second holds the log, the ticket table,
 the recording triggers and the records for existing rows (D5). `design.md`
 names each decision as D1 to D12.
@@ -84,7 +84,7 @@ names each decision as D1 to D12.
   the schema owner owns and that belong to no extension. Read the set from the
   catalog. Give a function
   that qualifies every name `pg_catalog, pg_temp`. Give every other one
-  `pg_catalog`, then every schema of `current_schemas(false)`, then `pg_temp`.
+  `pg_catalog`, then every schema of `current_schemas(false)`, then `pg_temp`. Keep a pin that is already exactly `pg_catalog`, this schema, `pg_temp`.
   Raise an error that names each schema of that path which the schema owner,
   the bootstrap superuser and `pg_database_owner` do not own, so the migration
   fails and the old schema keeps serving. Every function of this change pins

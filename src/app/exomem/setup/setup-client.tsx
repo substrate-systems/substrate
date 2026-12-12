@@ -39,6 +39,7 @@ import {
 } from "../_journey/parts";
 import { useReaderDate } from "../_journey/reader-date";
 import { StartFlow } from "../_journey/start-flow";
+import type { PasskeyAvailability } from "../_factors/availability";
 import { levelContextTitle, offerInviter, type FriendOffer } from "../home/home-view";
 import { joinedSince, pollDelay, type ListedApp } from "./join-rule";
 import { useLevelSave } from "./level-save";
@@ -59,6 +60,8 @@ export type SetupFacts = {
   listings: Partial<Record<PluginApp, string>>;
   /** Whether sign-in offers the app reviewer's entry, as the sign-in page does. */
   reviewerEnabled: boolean;
+  /** What passkeys the sign-in step may offer (`passkeyAvailability()`). */
+  passkeys: PasskeyAvailability;
   /** The price checkout charges, previewed in the browser; null shows no amount. */
   priceId: string | null;
   /** The account's friend offer, which checkout applies. */
@@ -102,7 +105,7 @@ function hasPlugin(app: ListedApp): boolean {
   return PLUGIN_APPS.some((platform) => platform === app.platform);
 }
 
-/** An app on the list from GET /api/exomem/apps, as far as this page reads it. */
+/** An app on the list from GET /api/evermatter/apps, as far as this page reads it. */
 function listedApps(body: Record<string, unknown>): ListedApp[] {
   const apps = Array.isArray(body.apps) ? body.apps : [];
   return apps.flatMap((item: unknown) => {
@@ -189,7 +192,7 @@ export default function SetupClient({
     let active = true;
     const check = async () => {
       try {
-        const body = await getPrivateJson("/api/exomem/status");
+        const body = await getPrivateJson("/api/evermatter/status");
         const state = (body.status as { state?: unknown } | undefined)?.state;
         if (!active) return;
         if (state === "ready") {
@@ -217,7 +220,7 @@ export default function SetupClient({
   useEffect(() => {
     if (current !== "choose" && current !== "joined") return;
     let active = true;
-    getPrivateJson("/api/exomem/apps")
+    getPrivateJson("/api/evermatter/apps")
       .then((body) => {
         if (active) setConnected(connectedPlatforms(listedApps(body)));
       })
@@ -238,7 +241,7 @@ export default function SetupClient({
     const started = Date.now();
     const poll = async () => {
       try {
-        const body = await getPrivateJson("/api/exomem/apps");
+        const body = await getPrivateJson("/api/evermatter/apps");
         if (!active) return;
         if (baseline === null) {
           baseline = typeof body.serverTime === "string" ? body.serverTime : null;
@@ -291,6 +294,7 @@ export default function SetupClient({
         reviewerEnabled={facts.reviewerEnabled}
         statusPageUrl={statusPageUrl}
         frame={{}}
+        passkeys={facts.passkeys}
         notice={{ text: startCopy.switched(facts.email), attention: false }}
       />
     );

@@ -471,8 +471,10 @@ describe("migration 0074 independent Exomem identity", { skip: !DATABASE_URL }, 
         ).rows[0]!.n,
         8
       );
+      // Later migrations add session columns (0112); the columns the sessions had keep their values.
+      const sessionColumns = sessionsBefore.fields.map((field) => `"${field.name}"`).join(", ");
       assert.deepEqual(
-        (await pool.query("SELECT * FROM exomem_sessions")).rows,
+        (await pool.query(`SELECT ${sessionColumns} FROM exomem_sessions`)).rows,
         sessionsBefore.rows
       );
       const independent = (

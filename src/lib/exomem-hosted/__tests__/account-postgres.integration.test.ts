@@ -27,6 +27,7 @@ import { reconcileExomemPaddleSubscription } from "../paddle-reconciliation";
 import { dispatchVerifiedExomemPaddleEvent } from "../paddle-webhook";
 import { productionPool } from "./flow-pool";
 import { ensureExomemPostgresTestExtensions } from "./postgres-test-extensions";
+import { mailboxProvenSession } from "./sign-in-factor-fixtures";
 
 // The lifecycle emails this suite's facts enqueue carry an encrypted payload.
 process.env.EXOMEM_CONTROL_PLANE_KEY ??= randomBytes(32).toString("base64url");
@@ -81,7 +82,7 @@ async function interactiveTransaction<T>(work: (tx: ExomemSql) => Promise<T>): P
 }
 
 async function emailChange(owner: { tenantId: string; userId: string }, proposed: string) {
-  await requestExomemEmailChange({ ...owner, reviewerCredentialId: null }, proposed);
+  await requestExomemEmailChange(await mailboxProvenSession(pool, owner), proposed);
   const pending = (
     await pool.query("SELECT id FROM exomem_email_changes WHERE tenant_id = $1", [owner.tenantId])
   ).rows[0]!;
@@ -505,7 +506,7 @@ describe("Exomem account facts on PostgreSQL", { skip: !databaseUrl }, () => {
     const owner = await insertTenant();
     const proposed = `refused-${randomUUID()}@example.test`;
     await assert.rejects(
-      requestExomemEmailChange({ ...owner, reviewerCredentialId: randomUUID() }, proposed),
+      requestExomemEmailChange({ ...owner, id: randomUUID(), reviewerCredentialId: randomUUID() }, proposed),
       { code: "EXOMEM_ENTITLEMENT_DENIED" }
     );
     await pool.query(
@@ -513,7 +514,7 @@ describe("Exomem account facts on PostgreSQL", { skip: !databaseUrl }, () => {
       [owner.tenantId]
     );
     await assert.rejects(
-      requestExomemEmailChange({ ...owner, reviewerCredentialId: null }, proposed),
+      requestExomemEmailChange({ ...owner, id: randomUUID(), reviewerCredentialId: null }, proposed),
       { code: "EXOMEM_SESSION_INVALID" }
     );
     assert.deepEqual(

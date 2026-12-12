@@ -1,6 +1,6 @@
 import { createHmac } from "node:crypto";
 import { NextResponse } from "next/server";
-import { resolveApprovedCloudOAuthClient } from "./cloud-oauth";
+import { resolveApprovedCloudOAuthClient, type ApprovedCloudOAuthClient } from "./cloud-oauth";
 import { mintAuthorizationCode, type AuthorizationCodeRecord } from "./oauth";
 import {
   createAuthorizationTransaction,
@@ -17,9 +17,15 @@ import {
   tokenDigest,
 } from "./security";
 import { redirectUriApproved } from "./oauth-client-admission";
+import { STORED_READ, STORED_WRITE, type StoredScope } from "../exomem/oauth-scopes";
+import {
+  clearRenamedCookie,
+  OAUTH_CONTINUITY_COOKIE,
+  OAUTH_FORM_NONCE_COOKIE,
+  renamedValue,
+  setRenamedCookie,
+} from "./renamed-cookies";
 
-export const EXOMEM_OAUTH_CONTINUITY_COOKIE = "exomem_oauth_tx";
-export const EXOMEM_OAUTH_FORM_NONCE_COOKIE = "exomem_oauth_form_nonce";
 /** How long an authorization request lives; the consent page states it to the reader. */
 export const OAUTH_TRANSACTION_TTL_MS = 10 * 60 * 1000;
 
@@ -116,41 +122,30 @@ export async function createOAuthContinuation(input: {
   return created ? { transaction, formNonce } : null;
 }
 
+const CONTINUATION_COOKIE_OPTIONS = {
+  httpOnly: true,
+  secure: true,
+  sameSite: "lax",
+  path: "/",
+} as const;
+
 export function setOAuthContinuationCookie(
   response: NextResponse,
   continuation: { transaction: string; formNonce: string }
 ): void {
-  response.cookies.set(EXOMEM_OAUTH_CONTINUITY_COOKIE, continuation.transaction, {
-    httpOnly: true,
-    secure: true,
-    sameSite: "lax",
-    path: "/",
+  const options = {
+    ...CONTINUATION_COOKIE_OPTIONS,
     maxAge: Math.floor(OAUTH_TRANSACTION_TTL_MS / 1000),
-  });
-  response.cookies.set(EXOMEM_OAUTH_FORM_NONCE_COOKIE, continuation.formNonce, {
-    httpOnly: true,
-    secure: true,
-    sameSite: "lax",
-    path: "/",
-    maxAge: Math.floor(OAUTH_TRANSACTION_TTL_MS / 1000),
-  });
+  };
+  // The former names stay untouched: reads take the current name first, and a former cookie
+  // expires with its own transaction or when this one completes and clears both names.
+  setRenamedCookie(response, OAUTH_CONTINUITY_COOKIE, continuation.transaction, options, false);
+  setRenamedCookie(response, OAUTH_FORM_NONCE_COOKIE, continuation.formNonce, options, false);
 }
 
 export function clearOAuthContinuationCookie(response: NextResponse): void {
-  response.cookies.set(EXOMEM_OAUTH_CONTINUITY_COOKIE, "", {
-    httpOnly: true,
-    secure: true,
-    sameSite: "lax",
-    path: "/",
-    maxAge: 0,
-  });
-  response.cookies.set(EXOMEM_OAUTH_FORM_NONCE_COOKIE, "", {
-    httpOnly: true,
-    secure: true,
-    sameSite: "lax",
-    path: "/",
-    maxAge: 0,
-  });
+  clearRenamedCookie(response, OAUTH_CONTINUITY_COOKIE, CONTINUATION_COOKIE_OPTIONS);
+  clearRenamedCookie(response, OAUTH_FORM_NONCE_COOKIE, CONTINUATION_COOKIE_OPTIONS);
 }
 
 export function oauthFormNonceFromCookie(value: string | undefined): string | null {
@@ -159,17 +154,17 @@ export function oauthFormNonceFromCookie(value: string | undefined): string | nu
 
 export function oauthFormNonceFromRequest(request: Request): string | null {
   return oauthFormNonceFromCookie(
-    cookieValue(request, EXOMEM_OAUTH_FORM_NONCE_COOKIE) ?? undefined
+    renamedValue(OAUTH_FORM_NONCE_COOKIE, (name) => cookieValue(request, name)) ?? undefined
   );
 }
 
 export function oauthContinuationDigest(request: Request): Buffer | null {
-  const transaction = cookieValue(request, EXOMEM_OAUTH_CONTINUITY_COOKIE);
+  const transaction = oauthContinuationToken(request);
   return transaction ? tokenDigest(transaction) : null;
 }
 
 export function oauthContinuationToken(request: Request): string | null {
-  return cookieValue(request, EXOMEM_OAUTH_CONTINUITY_COOKIE);
+  return renamedValue(OAUTH_CONTINUITY_COOKIE, (name) => cookieValue(request, name));
 }
 
 function oauthConfirmationHandle(transaction: string): string {
@@ -202,7 +197,10 @@ export function matchesOAuthConfirmationHandle(
   );
 }
 
-export type ApprovedOAuthContinuationClient = { clientId: string; redirectUris: string[] };
+export type ApprovedOAuthContinuationClient = Pick<
+  ApprovedCloudOAuthClient,
+  "clientId" | "redirectUris" | "admissionMode" | "platform" | "cimdHost"
+>;
 
 // An OAuth continuation is re-validated with the same client resolver that
 // admitted it at /authorize, at every later use (the invite POST,
@@ -271,6 +269,42 @@ export async function resolveOAuthContinuationToken(
   }
 }
 
+/**
+ * The consent page of the app request that a window names with its form nonce, or null when that
+ * request is gone, replaced or expired. A different tab may replace the browser's app request, so
+ * a window finds only its own request here and a request it did not start never redirects it.
+ */
+export async function oauthConsentPathForNonce(
+  request: Request,
+  formNonce: string
+): Promise<string | null> {
+  const live = await liveOAuthContinuationForNonce(request, formNonce);
+  return live ? oauthConsentPath(live.transaction) : null;
+}
+
+/**
+ * The live app request that a window names with its form nonce, or null when it is gone, replaced
+ * or expired. Both the consent path and the invitation admission read it from here.
+ */
+export async function liveOAuthContinuationForNonce(
+  request: Request,
+  formNonce: string
+): Promise<{
+  transaction: string;
+  transactionDigest: Buffer;
+  continuation: OAuthContinuation;
+} | null> {
+  const transaction = oauthContinuationToken(request);
+  const transactionDigest = oauthContinuationDigest(request);
+  const continuation = transaction ? await resolveOAuthContinuation(request) : null;
+  return transaction &&
+    transactionDigest &&
+    continuation &&
+    validateOAuthContinuationNonce({ continuation, transaction, formNonce })
+    ? { transaction, transactionDigest, continuation }
+    : null;
+}
+
 export function validateOAuthContinuationNonce(input: {
   continuation: OAuthContinuation;
   transaction: string;
@@ -310,8 +344,7 @@ export function mintContinuationCode(continuation: OAuthContinuation): {
     redirectUri: continuation.redirectUri,
     resource: continuation.resource,
     scopes: continuation.scopes.filter(
-      (scope): scope is "exomem.read" | "exomem.write" =>
-        scope === "exomem.read" || scope === "exomem.write"
+      (scope): scope is StoredScope => scope === STORED_READ || scope === STORED_WRITE
     ),
     offlineAccess: continuation.scopes.includes("offline_access"),
     codeChallenge: "",

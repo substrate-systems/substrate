@@ -5,9 +5,11 @@ import {
   drainMagicLinkDeliveries,
   type MagicLinkDeliveryDependencies,
 } from "../access-delivery";
-import { decryptSecret, encryptSecret, tokenDigest } from "../security";
+import { decryptSecret, encryptSecret, signInCodeForTokenDigest, tokenDigest } from "../security";
 
 const KEY = Buffer.alloc(32, 0x44);
+// The sender derives the sign-in code from the control-plane key.
+process.env.EXOMEM_CONTROL_PLANE_KEY = KEY.toString("base64url");
 const TOKEN = Buffer.alloc(32, 0x61).toString("base64url");
 const EMAIL = "owner@example.com";
 const EXPIRES = "2026-07-12T12:15:00.000Z";
@@ -44,8 +46,8 @@ function dependencies(
   return {
     now: () => new Date("2026-07-12T12:01:00.000Z"),
     newLeaseOwner: () => "11111111-1111-4111-8111-111111111111",
-    publicBaseUrl: "https://substratesystems.io",
     pruneRateLimits: async () => 2,
+    pruneInviteCodes: async () => 0,
     expireInvalid: async () => 0,
     claim: async () => {
       const claimed = next;
@@ -125,6 +127,7 @@ describe("durable Exomem magic-link delivery", () => {
     assert.deepEqual(result, {
       expired: 0,
       prunedRateLimits: 2,
+      prunedInviteCodes: 0,
       claimed: 1,
       sent: 1,
       retryScheduled: 0,
@@ -132,8 +135,14 @@ describe("durable Exomem magic-link delivery", () => {
       lost: 0,
     });
     assert.equal(email?.to, EMAIL);
-    assert.match(String(email?.textContent), /\/exomem\/sign-in#[A-Za-z0-9_-]+/);
-    assert.doesNotMatch(String(email?.textContent), /[?&]token=/);
+    // The email carries no sign-in link: the token never leaves the server.
+    assert.ok(!String(email?.textContent).includes(TOKEN), "the text part has no token");
+    assert.ok(!String(email?.htmlContent).includes(TOKEN), "the HTML part has no token");
+    assert.doesNotMatch(String(email?.textContent), /\/sign-in/);
+    // The email carries the code the code route derives from the stored digest, never a stored one.
+    const code = signInCodeForTokenDigest(tokenDigest(TOKEN)!, "sign_in", KEY);
+    assert.ok(String(email?.textContent).includes(code), "the text part carries the code");
+    assert.ok(String(email?.htmlContent).includes(code), "the HTML part carries the code");
     // The provider's id for the accepted send is recorded with the row.
     assert.deepEqual(marked, {
       deliveryId: "delivery-1",
@@ -187,25 +196,6 @@ describe("durable Exomem magic-link delivery", () => {
     assert.equal(calls[1], "expire");
   });
 
-  it("rejects an unsafe public origin before sending a magic link", async () => {
-    let sends = 0;
-    await assert.rejects(
-      drainMagicLinkDeliveries(
-        { maxMessages: 1 },
-        dependencies({
-          publicBaseUrl: "http://attacker.example",
-          sendEmail: async () => {
-            sends += 1;
-            return { success: true };
-          },
-        })
-      ),
-      (error: unknown) =>
-        error instanceof Error && "code" in error && error.code === "PUBLIC_BASE_URL_INVALID"
-    );
-    assert.equal(sends, 0);
-  });
-
   it("fails a swapped or corrupt encrypted payload without sending", async () => {
     let sends = 0;
     let release: Record<string, unknown> | undefined;
@@ -234,6 +224,29 @@ describe("durable Exomem magic-link delivery", () => {
       errorCode: "DELIVERY_PAYLOAD_INVALID",
       terminal: true,
     });
+  });
+
+  it("fails an owner's code email with under a minute left instead of sending a dead code", async () => {
+    let sends = 0;
+    let release: Record<string, unknown> | undefined;
+    const result = await drainMagicLinkDeliveries(
+      { maxMessages: 1 },
+      dependencies({
+        now: () => new Date(Date.parse(EXPIRES) - 30_000),
+        sendEmail: async () => {
+          sends += 1;
+          return { success: true };
+        },
+        release: async (input) => {
+          release = input;
+          return "failed";
+        },
+      })
+    );
+
+    assert.equal(sends, 0);
+    assert.equal(result.failed, 1);
+    assert.equal(release?.errorCode, "DELIVERY_CODE_DEAD");
   });
 
   it("releases a provider failure for bounded retry without exposing its detail", async () => {

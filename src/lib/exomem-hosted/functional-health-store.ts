@@ -123,7 +123,8 @@ export async function saveHealthProof(proof: HealthProof): Promise<void> {
  * some queued email (either outbox) has been ready but unsent for more than
  * `overdueSeconds`. `failedRecently`: some email failed in the last hour for a
  * reason that is not the provider refusing the request (a refusal ends one
- * waitlist email and is not a stall), or a sign-in link failed to send. The
+ * waitlist email and is not a stall, and a start email whose code a newer request replaced is
+ * the person asking again), or a sign-in link failed to send. The
  * two codes that end a sign-in link for being used, replaced or expired are
  * not one; any other code, including a new one, counts.
  *
@@ -151,6 +152,7 @@ export async function readEmailDeliveryStall(
                   WHERE state = 'failed'
                     AND updated_at > now() - interval '1 hour'
                     AND last_error_code IS DISTINCT FROM 'EMAIL_REFUSED'
+                    AND last_error_code IS DISTINCT FROM 'EMAIL_CODE_REPLACED'
                     AND NOT (send_tier = $2 AND last_error_code IS NOT DISTINCT FROM 'EMAIL_EXPIRED'))
           OR EXISTS (SELECT 1 FROM exomem_access_delivery_outbox
                      WHERE state = 'failed'

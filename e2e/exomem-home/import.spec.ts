@@ -22,7 +22,7 @@ test("Home offers imports only while the cell permits starting one", async ({ pa
       [owner.cellId, state]
     );
     const status = page.waitForResponse(
-      (response) => new URL(response.url()).pathname === "/api/exomem/status"
+      (response) => new URL(response.url()).pathname === "/api/evermatter/status"
     );
     await page.reload();
     await status;
@@ -55,7 +55,7 @@ test("an open import remains cancellable when billing stops new uploads", async 
     await dialog.getByLabel("Folder to add").setInputFiles(folder);
     const created = page.waitForResponse(
       (response) =>
-        new URL(response.url()).pathname === "/api/exomem/cloud/imports" &&
+        new URL(response.url()).pathname === "/api/evermatter/cloud/imports" &&
         response.request().method() === "POST"
     );
     await dialog.getByRole("button", { name: "Encrypt and upload", exact: true }).click();
@@ -74,7 +74,9 @@ test("an open import remains cancellable when billing stops new uploads", async 
       dialog.getByText("Starting or resuming an upload is unavailable right now.")
     ).toBeVisible();
     await expect(
-      dialog.getByRole("button", { name: /^(Choose a folder|Choose files|Choose photos or files)$/ })
+      dialog.getByRole("button", {
+        name: /^(Choose a folder|Choose files|Choose photos or files)$/,
+      })
     ).toHaveCount(0);
     await expect(dialog.getByRole("button", { name: "Resume upload" })).toHaveCount(0);
     await expect(dialog.getByRole("button", { name: "Cancel import", exact: true })).toBeVisible();
@@ -121,7 +123,7 @@ test("Home encrypts the selected folder, stages it and preserves observed status
       };
       if (route.request().method() === "PUT") {
         expect(route.request().headers().cookie).toBeUndefined();
-        expect(route.request().headers()["x-exomem-csrf"]).toBeUndefined();
+        expect(route.request().headers()["x-evermatter-csrf"]).toBeUndefined();
         ciphertext = route.request().postDataBuffer();
       }
       await route.fulfill({ status: 200, headers, body: "" });
@@ -130,14 +132,14 @@ test("Home encrypts the selected folder, stages it and preserves observed status
     await page.goto("/exomem/home");
     await page.getByRole("button", { name: "Add files…", exact: true }).click();
     const dialog = page.getByRole("dialog");
-    // Desktop shows "Choose a folder"; a touch screen shows one "Choose photos or files".
-    await expect(
-      dialog.getByRole("button", { name: /^(Choose a folder|Choose photos or files)$/ }).first()
-    ).toBeVisible();
-    await dialog.getByLabel("Folder to add").setInputFiles(folder);
+    const folderPicker = dialog.getByRole("button", { name: "Choose a folder", exact: true });
+    await expect(folderPicker).toBeVisible();
+    const chooser = page.waitForEvent("filechooser");
+    await folderPicker.click();
+    await (await chooser).setFiles(folder);
     const created = page.waitForResponse(
       (response) =>
-        new URL(response.url()).pathname === "/api/exomem/cloud/imports" &&
+        new URL(response.url()).pathname === "/api/evermatter/cloud/imports" &&
         response.request().method() === "POST"
     );
     await dialog.getByRole("button", { name: "Encrypt and upload", exact: true }).click();
@@ -299,14 +301,10 @@ test("local ciphertext cleanup failure does not block cancellation or reuse a te
     await page.goto("/exomem/home");
     await page.getByRole("button", { name: "Add files…", exact: true }).click();
     const dialog = page.getByRole("dialog");
-    // Desktop shows "Choose a folder"; a touch screen shows one "Choose photos or files".
-    await expect(
-      dialog.getByRole("button", { name: /^(Choose a folder|Choose photos or files)$/ }).first()
-    ).toBeVisible();
     await dialog.getByLabel("Folder to add").setInputFiles(folder);
     const created = page.waitForResponse(
       (response) =>
-        new URL(response.url()).pathname === "/api/exomem/cloud/imports" &&
+        new URL(response.url()).pathname === "/api/evermatter/cloud/imports" &&
         response.request().method() === "POST"
     );
     await dialog.getByRole("button", { name: "Encrypt and upload", exact: true }).click();
@@ -358,7 +356,7 @@ test("local ciphertext cleanup failure does not block cancellation or reuse a te
     await expect(dialog.getByRole("alert")).toContainText("Browser cleanup failed.");
     const fresh = page.waitForResponse(
       (response) =>
-        new URL(response.url()).pathname === "/api/exomem/cloud/imports" &&
+        new URL(response.url()).pathname === "/api/evermatter/cloud/imports" &&
         response.request().method() === "POST"
     );
     await dialog.getByRole("button", { name: "Encrypt and upload", exact: true }).click();

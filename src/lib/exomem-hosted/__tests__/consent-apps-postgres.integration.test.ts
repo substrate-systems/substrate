@@ -361,7 +361,7 @@ describe(
           loopback: false,
         });
         assert.equal(accepted.headers.get("cache-control"), "no-store");
-        assert.match(accepted.headers.get("set-cookie") ?? "", /exomem_oauth_tx=;/);
+        assert.match(accepted.headers.get("set-cookie") ?? "", /evermatter_oauth_tx=;/);
         const refused = responses.find((response) => response.status === 410)!;
         assert.deepEqual(await refused.json(), { status: "expired" });
         assert.equal(await transactionConsumed(authorization), true);
@@ -537,7 +537,7 @@ describe(
         assert.equal(`${redirect.origin}${redirect.pathname}`, client.redirectUri);
         assert.equal(redirect.searchParams.get("state"), authorization.state);
         assert.equal(accepted.headers.get("cache-control"), "no-store");
-        assert.match(accepted.headers.get("set-cookie") ?? "", /exomem_oauth_tx=;/);
+        assert.match(accepted.headers.get("set-cookie") ?? "", /evermatter_oauth_tx=;/);
         assert.deepEqual(await grantsAndCodesFor(client), { grants: 1, codes: 1 });
 
         const issued = await issueOAuthTokensFromCodeAtomic({
@@ -913,7 +913,7 @@ describe(
           return { clientId, redirectUri: input.redirectUri };
         }
 
-        it("names each app by its stored name, else its platform, else its redirect host", async () => {
+        it("names each app by its stored name, else its platform, else its redirect host or scheme", async () => {
           const owner = await newOwner();
           const named = await newCimdClient("claude");
           await pool!.query(
@@ -926,11 +926,14 @@ describe(
             clientName: "Example CLI",
           });
           const local = await newPinnedClient({ redirectUri: "http://127.0.0.1/callback" });
+          // The text after a private-use scheme is no host that the server verified.
+          const privateUse = await newPinnedClient({ redirectUri: "xclaude://claude.ai/callback" });
           const grants = {
             named: (await connect(owner, named)).grantId,
             platformOnly: (await connect(owner, platformOnly)).grantId,
             operatorNamed: (await connect(owner, operatorNamed)).grantId,
             local: (await connect(owner, local)).grantId,
+            privateUse: (await connect(owner, privateUse)).grantId,
           };
 
           const { apps } = await listOwnerApps(owner);
@@ -978,6 +981,14 @@ describe(
                 kind: "local",
                 context: "coding",
                 redirectHosts: ["127.0.0.1"],
+              },
+              {
+                id: grants.privateUse,
+                displayName: "xclaude",
+                displayNameSource: "redirect_scheme",
+                kind: "web",
+                context: "conversation",
+                redirectHosts: ["xclaude"],
               },
             ].sort((a, b) => a.id.localeCompare(b.id))
           );

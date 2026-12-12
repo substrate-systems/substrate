@@ -37,6 +37,7 @@ function access(tenantId: string, cellId: string): ActiveCloudOAuthAccessToken {
     resource: CONFIG.mcpUrl,
     scopes: ["exomem.read", "exomem.write"],
     cellId,
+    cellNamespace: null,
     cellDesiredState: "running",
     client: {
       clientName: null,
@@ -47,6 +48,7 @@ function access(tenantId: string, cellId: string): ActiveCloudOAuthAccessToken {
       redirectUris: ["https://chat.example.test/oauth/callback"],
     },
     firstParty: false,
+  reset: null,
   };
 }
 

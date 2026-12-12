@@ -62,10 +62,14 @@ grants. Never reuse a cell credential as a control-plane secret.
 | `EXOMEM_PADDLE_FRIEND_DISCOUNT_ID`                                                                                                                                                                                                                                                                                         | The legacy recurring friend discount. Existing subscriptions remain recognized; checkout uses it only while the dedicated friend price is unset.                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `EXOMEM_TURNSTILE_SECRET_KEY`                                                                                                                                                                                                                                                                                              | Cloudflare Turnstile secret for "Start with your email". Unset, a secret that Cloudflare rejects, or a Cloudflare test secret in production leaves only the rate limits, and the web app logs `bot check unavailable` at error level.                                                                                                                                                                                                                                                                                                                                                   |
 | `NEXT_PUBLIC_EXOMEM_TURNSTILE_SITE_KEY`                                                                                                                                                                                                                                                                                    | The matching Turnstile site key for the start form's widget.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `EXOMEM_SIGN_IN_PROOF_ADDRESSES`                                                                                                                                                                                                                                                                                           | Comma-separated test addresses that may skip the start form's bot check with the proof secret. Unset or empty turns the exemption off. See "Production sign-in proof".                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `EXOMEM_SIGN_IN_PROOF_SECRET`                                                                                                                                                                                                                                                                                              | The production sign-in proof's secret, from the `sign-in-proof-secret` binding in `contracts/bws-exomem-production-v1.json`. Unset or empty turns the exemption off.                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `EXOMEM_SELF_SERVE_ADMISSION`                                                                                                                                                                                                                                                                                              | `waitlist` (default) or `open`. See "Start admission" below. An unset or unrecognized value reads as `waitlist`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `EXOMEM_SELF_SERVE_ADMISSIONS_PER_HOUR`                                                                                                                                                                                                                                                                                    | Start links that `open` mode hands out per hour, to newcomers and promoted people together. Unset or not a positive whole number reads as 5. See "Start admission" below.                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `EXOMEM_CLOUD_EXPORTS_ENABLED`                                                                                                                                                                                                                                                                                             | `true` turns on the owner export once the cell controller packs exports; anything else is off. The landing and privacy pages read it at build time, so a change needs a redeploy.                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `EXOMEM_CLOUD_EXPORT_STAGING_ENDPOINT`                                                                                                                                                                                                                                                                                     | The https origin of the protected exports' staging endpoint, the same value as the executor's `EXOMEM_EXECUTOR_STAGING_ENDPOINT`; protected export links on any other host, or with it unset, are refused.                                                                                                                                                                                                                                                                                                                                                                              |
 | `EXOMEM_CLOUD_GRANT_SIGNING_KEY`                                                                                                                                                                                                                                                                                           | Production only; never set it in Preview or Development. Web app only: an Ed25519 private key in PEM form that signs the operation grant of each export and import request. Use a key apart from `EXOMEM_CLOUD_ARTIFACT_SIGNING_KEY`, and give each cell only the matching public key. Unset, Substrate signs no grant, the request row keeps a NULL grant, and the cells log `grant_missing`. A value that is not an Ed25519 private key is logged by name only and treated as unset.                                                                                                  |
+| `EXOMEM_CLOUD_RESTORE_EXECUTOR_SECRET`                                                                                                                                                                                                                                                                                     | Production only; never set it in Preview or Development. Web app only, with the same value in the platform restore executor and never in the cell controller: a secret of at least 32 printable ASCII characters, with no whitespace and no byte-order mark, that authenticates the executor's request for a restore permission, which `EXOMEM_CLOUD_GRANT_SIGNING_KEY` then signs. Unset, shorter or padded (write it without a trailing newline), `/api/exomem/cloud/restore-permissions` answers 404 and signs nothing.                                                              |
 | `EXOMEM_CLOUD_DELETION_GRANT_SIGNING_KEY`                                                                                                                                                                                                                                                                                  | Production only; never set it in Preview or Development. Web app only: an Ed25519 private key in PEM form that signs the deletion grant Substrate stores when it deletes a cell. Use a key apart from `EXOMEM_CLOUD_GRANT_SIGNING_KEY`, and give the Exomem executors only the matching public key, through their `cellDeletion.grantPublicKeys` value. Unset, a cell deletion still succeeds and stores no grant, and nothing purges the cell's backups or media. A value that is not an Ed25519 private key is logged by name only and treated as unset.                              |
 | `EXOMEM_CLOUD_ARTIFACT_SIGNING_KEY`                                                                                                                                                                                                                                                                                        | Gateway only: an Ed25519 private key in PEM form. When it is set, the gateway signs an origin proof on every `/mcp` request to every cell, and each cell needs the matching public key to check it. Artifact transport and uploads still need their own switches. A value that is set and is not an Ed25519 private key is logged by name only (`exomem_cloud_artifact_signing_key_invalid`, on the 1st, 2nd, 4th, 8th... load) and read as unset, so the cells report the requests as unproven. With artifact transport or uploads on, the same value fails the gateway configuration. |
 | `EXOMEM_CLOUD_TRANSFER_TOOLS_ENABLED`                                                                                                                                                                                                                                                                                      | Gateway only. `true` serves `observe_transfer` and `transfer_memory` from the control plane. Needs gateway HTTPS egress (chart flag `cloudGateway.transferTools.enabled`). Anything else is off, the rollback.                                                                                                                                                                                                                                                                                                                                                                          |
@@ -76,7 +80,7 @@ grants. Never reuse a cell credential as a control-plane secret.
 | `EXOMEM_MARKETPLACE_REVIEWER_ACCESS_ENABLED`                                                                                                                                                                                                                                                                               | Leave unset or `false`. See `exomem-cloud-reviewer-access.md`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `EXOMEM_CONNECTOR_SETTINGS_URLS`                                                                                                                                                                                                                                                                                           | Optional JSON object from client platform to the https page where its users manage connectors. The consent view offers it for "Connect after all". An unset or invalid entry offers no link.                                                                                                                                                                                                                                                                                                                                                                                            |
 | `EXOMEM_OAUTH_LAPSED_CONNECTOR_GRACE_HOURS`                                                                                                                                                                                                                                                                                | Optional. Hours after its metadata expired before the sweep retires a connector that held a grant. Default 336 (14 days). A value that is not a whole number of at least 1 fails the sweep.                                                                                                                                                                                                                                                                                                                                                                                             |
-| `EXOMEM_OAUTH_IDLE_CLIENT_GRACE_HOURS`                                                                                                                                                                                                                                                                                     | Optional. Hours before the sweep retires a generic client holding nothing, or a connector with no grant since it registered. Default 24. A value that is not a whole number of at least 1 fails the sweep.                                                                                                                                                                                                                                                                                                                                                                              |
+| `EXOMEM_OAUTH_IDLE_CLIENT_GRACE_HOURS`                                                                                                                                                                                                                                                                                     | Optional. Hours before the sweep retires a generic client that held a grant and now holds nothing, or a connector with no grant since it registered. Default 24. A value that is not a whole number of at least 1 fails the sweep.                                                                                                                                                                                                                                                                                                                                                      |
 | `EXOMEM_OAUTH_REFRESH_IDLE_DAYS`                                                                                                                                                                                                                                                                                           | Optional. Days a connected app's refresh token stays valid unused. Every refresh renews it. Default 30, maximum 90. See "Connected-app sessions" below.                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `EXOMEM_OAUTH_SESSION_MAX_DAYS`                                                                                                                                                                                                                                                                                            | Optional. Days from sign-in at which a connected app must authorize again, however active it is. Default 365, maximum 730. Applies to new sign-ins only.                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `EXOMEM_OAUTH_REFRESH_REUSE_SECONDS`                                                                                                                                                                                                                                                                                       | Optional. Seconds after a refresh token is spent in which its own client may present it again and get a fresh pair. Default 604800 (7 days), maximum 2592000 (30 days). Unset reads as 604800; 0, or a value that is not a whole number, turns it off.                                                                                                                                                                                                                                                                                                                                  |
@@ -88,12 +92,23 @@ buckets older than the longest window plus one hour, in bounded batches.
 ## OAuth and client admission
 
 The authorization server metadata is at
-`/.well-known/oauth-authorization-server/api/exomem/oauth`. The endpoints are
-`/api/exomem/oauth/authorize`, `/token` and `/revoke`. Each token is bound to one
+`/.well-known/oauth-authorization-server/api/evermatter/oauth`. The endpoints are
+`/api/evermatter/oauth/authorize`, `/token`, `/register` and `/revoke`. The legacy
+path `/api/exomem/oauth` serves the same endpoints and its own metadata, for
+connections that discovered it. Both paths use one store, so a token or client
+registration from either path works on both. No Evermatter host advertises the
+legacy path. Each token is bound to one
 resource by exact equality, and the Cloud accepts a token for any resource in
 `EXOMEM_CLOUD_MCP_URLS` (`EXOMEM_CLOUD_MCP_URL` alone while that is unset). A grant always carries both
-`exomem.read` and `exomem.write`. Token issuance requires a non-deleted cell
-row for the tenant.
+the read and the write scope. Each issuer names them in its own spelling: the
+Evermatter path's metadata, token responses and `invalid_scope` message name
+`evermatter.read` and `evermatter.write`, and the legacy path's name
+`exomem.read` and `exomem.write`, as before. An MCP host's protected-resource
+metadata and bearer challenge use the spelling of the issuer it names. Both
+paths accept both spellings, and grants and tokens store the legacy names, so
+existing connections keep working without new consent. The consent page shows
+the Evermatter names. Token issuance requires a non-deleted cell row for the
+tenant.
 
 MCP bearer credentials belong only in the `Authorization` header. Never put
 them in a URL, cookie, tool argument, log or cell header.
@@ -110,9 +125,25 @@ The gateway's protected-resource metadata names, for each MCP host, the issuer
 of the app origin that the host sits under:
 `https://exomem.substratesystems.io/mcp` names
 `https://substratesystems.io/api/exomem/oauth`, and
-`https://mcp.evermatter.ai/mcp` names `https://evermatter.ai/api/exomem/oauth`.
+`https://mcp.evermatter.ai/mcp` names `https://evermatter.ai/api/evermatter/oauth`.
+The company host keeps the legacy path, because its connections hold that issuer.
 The web app's authorization-server metadata names the issuer of the app origin
-it serves on, and the base's issuer on any other host. A client discards
+it serves on, and the base's issuer on any other host. Each metadata path names
+its own path's issuer.
+
+The gateway names an issuer that only a web build with the Evermatter path
+serves. So deploy the web app before you roll a gateway image that names it.
+Every gateway image built after that change names the Evermatter issuer, so the
+next image that rolls, for any reason, carries the issuer change.
+
+The gateway roll that names the Evermatter issuer is the rollback trigger.
+Before it, no host names that issuer, so both rollbacks are free: roll the
+gateway back first, then the web app. After it, a web build without the
+Evermatter path is on the never-roll-back list below, because every connection
+made since the roll loses its endpoints and must sign in again. A gateway
+rollback after it stays allowed: it only re-advertises the legacy issuer, and
+every token stays valid on both paths, so only clients that key their
+registration by issuer and discover again are affected, as at the roll. A client discards
 metadata whose issuer differs from the one the gateway named. So
 `EVERMATTER_SITE_ORIGIN` must be equal on the web app and the gateway, where the
 platform chart sets it from `cloudGateway.siteOrigin`. The gateway's startup
@@ -135,11 +166,43 @@ Never roll back to any of these:
 - a Vercel deployment built before the web deploy that carries the per-host
   authorization-server metadata, the checkout URLs of either app origin and the
   start tokens of either app host.
+- once a gateway image that names the Evermatter issuer has rolled, a Vercel
+  build without the `/api/evermatter/oauth` path.
 
 The operator holds these bans; nothing enforces them, which is a known gap.
 Neither Vercel Instant Rollback nor `helm rollback` can lock out one revision,
 and the startup check stops only a new image from serving on a chart revision
 without the value.
+
+### Legacy OAuth path retirement
+
+The web app records, per app origin, the last time the legacy token endpoint
+issued tokens, in `exomem_oauth_legacy_token_use`. Only a successful code
+exchange or refresh counts: revoke answers anyone, and any visitor can drive
+authorize or register. The write runs after the response and moves
+`last_seen_at` at most once an hour. A connection must refresh within the idle
+window (`EXOMEM_OAUTH_REFRESH_IDLE_DAYS`), and a spent refresh token counts for
+the reuse interval (`EXOMEM_OAUTH_REFRESH_REUSE_SECONDS`). So when the legacy
+token endpoint issues nothing for the largest idle window or reuse interval in
+effect for any still-live legacy token, plus one hour for the record's hourly
+throttle, no live connection holds the legacy issuer.
+
+These steps apply the disuse rule. The operator may instead choose a dated
+cutover, which uses the same host check on a set date.
+
+1. Note the time of the gateway roll that names the Evermatter issuer.
+2. Take the largest idle window or reuse interval in effect for any still-live legacy token. A refresh token keeps the idle window set when it was issued, so include settings from before the roll.
+3. Read the record, read-only:
+   `SELECT app_origin, first_seen_at, last_seen_at FROM exomem_oauth_legacy_token_use ORDER BY app_origin;`
+4. If the `https://evermatter.ai` row's `last_seen_at` is older than that window plus one hour, and the window has passed since the roll, gate the legacy path off on that origin. The extra hour covers the record's hourly throttle: the last legacy call can be up to an hour later than `last_seen_at`.
+
+Gating off means a host check in the legacy handlers and the legacy metadata
+route that stops serving `/api/exomem/oauth` on `evermatter.ai`. Do not delete
+the route files under `src/app/api/exomem/oauth/`: the company origin serves
+them to the connections made on the company MCP host. The legacy path on `https://substratesystems.io`
+retires with the company MCP host (move-cloud-to-evermatter-hosts D2, not
+before 2027-11-23), not by this rule. The expected result: the legacy path
+stops on an origin only when no live connection still holds it there.
 
 ### Connected-app sessions
 
@@ -355,7 +418,7 @@ checks the family and grant, and a refresh token fails at its next use.
    authorizing again. No route lifts that block, so use it only when every app
    of that account must lose access for good. The response gives
    `revokedFamilies`.
-4. An app can revoke its own token through `/api/exomem/oauth/revoke` (RFC 7009),
+4. An app can revoke its own token through `/api/evermatter/oauth/revoke` (RFC 7009),
    with the form fields `token` and `client_id`. Substrate answers `200` for a
    well-formed request, whether or not the token existed.
 
@@ -428,8 +491,9 @@ leave the client out.
 Deploy the gateway that admits the mode before you set
 `EXOMEM_CLOUD_HOME_CHANNEL_ENABLED`. An older gateway refuses every Home token
 with `401`, and Home then shows the cell as unreachable. Home's server calls
-for every owner from a few shared addresses, so the gateway's per-address
-limit skips a first-party token. The per-tenant limit still applies to it.
+for every owner from a few shared network addresses, and the gateway keeps no
+per-network-address limit, so a first-party token is bounded only by the
+per-tenant limit.
 
 Migration 0066 stops if an ordinary client already holds the id
 `exomem-cloud-home`. Rename or delete that client, then run the migration again.
@@ -450,6 +514,50 @@ it again:
 2. Open Home for an account with a running cell.
 
 The levels and recent activity show again.
+
+### Limits that one assistant's users share
+
+An assistant's servers call from a few network addresses for all of its users,
+and one client ID serves all of them. No limit refuses a call whose credential is
+valid, except the coarse ceilings per network address of the token and revocation
+endpoints, and a missing
+or wrong credential always gets its own answer: the gateway's `401`, and the token
+endpoint's `400` or `401`. Every value lives in
+`src/lib/exomem-hosted/rate-limit.ts` with its arithmetic for the load target of
+10,000 tenants.
+
+| Rule                            | Counts                                             | Limit                              |
+| ------------------------------- | -------------------------------------------------- | ---------------------------------- |
+| `oauthAuthorizeIp`              | every `/authorize` request of one network address  | 60 in 10 minutes                   |
+| `oauthClientRegisterIp`         | every dynamic registration of one network address  | 500 in 10 minutes                  |
+| `oauthClientRegisterIpv6Prefix` | every dynamic registration of one IPv6 /48         | 5,000 in 10 minutes                |
+| `oauthTokenIp`                  | every token request, before the form is read       | 6,000 a minute per network address |
+| `oauthTokenFamily`              | live refresh tokens presented for one token family | 200 in 10 minutes                  |
+| `oauthRevokeIp`                 | every revocation request, before the body is read  | 6,000 a minute per network address |
+| `mcpIdentity` (gateway)         | every call of one tenant and client                | 300 a minute                       |
+| `signInCodeFailureAccount`      | wrong codes for one owner's account                | 20 a day                           |
+| `signInCodeFailureEmail`        | wrong codes for one new person's email address     | 20 a day                           |
+| `signInCodeFailureNetwork`      | wrong sign-in codes from one network address       | 50 an hour                         |
+
+No authorize or token limit keys on a client ID: it is public, so such a limit
+would let anyone lock every user of an assistant out. One limit does key on a
+client ID, `oauthConnectorMetadataRefetchFailureClient`, 10 in 10 minutes. It
+counts failed fetches of a connector's lapsed metadata document, never a call
+(see "Withdraw or revive a self-registering client"). Registration's
+`oauthClientRegisterIp` and `oauthClientRegisterIpv6Prefix` are
+per-network limits on writes (see "Generic MCP clients"). A token family is one
+code exchange's chain of refresh tokens, so one client ID on several devices has
+one family per device on its one grant.
+
+The authorize event (`oauth.authorize.refused` or `oauth.authorize.admitted`) names
+the reason, the client kind, and for an operator or CIMD client its platform or
+metadata host. A CIMD client that the generic lane admitted names a host that its
+registrant chose. A token answer of `429` means the network address passed the
+coarse `oauthTokenIp` ceiling: look for a client that loops. A refused credential
+is never answered `429` in place of its `400` or `401`. The gateway keeps no
+per-address bucket: a call with no bearer costs no query, and a wrong bearer costs
+one indexed read. The gateway image reads its other limits from the same file, so a
+change to `mcpIdentity` needs an image build and a Helm roll.
 
 ### Generic MCP clients
 
@@ -474,24 +582,109 @@ that declares no readable name has none stored.
 
 Registration has these bounds:
 
-- 5 registrations in 10 minutes per IPv4 address, or per IPv6 /64.
-- The generic partition's bound of unretired clients, 50,000 at launch,
+- 500 registrations in 10 minutes per IPv4 address, or per IPv6 /64: 3,000 an
+  hour and 72,000 a day, seven times the load target's 10,000 tenants arriving
+  in one day. A web assistant may register from its own servers for each user,
+  so one network address may be shared by all of them. An IPv6 address is also
+  limited by its /48, 5,000 in 10 minutes, taken after the /64's: a /48 holds
+  65,536 /64 keys, so under the /64 key alone one holder could register 32.8
+  million in 10 minutes. The /48 key cuts that about 6,500-fold, to 500 a
+  minute (30,000 an hour). The key always applies. Unrelated customers can
+  share a /48, so a neighbour that spends its budget delays that /48's
+  registrations for up to the 10-minute window; the cost stays inside the /48.
+  The sweep keeps free slots in the partition (below); the bound is the
+  backstop.
+- The generic partition's bound of unretired clients, 500,000 at launch,
   counted apart from operator and allowlisted-CIMD clients. Lane-admitted CIMD
   clients -- auto-registered rows with no platform -- count in the generic
   partition, so a CIMD flood draws on the same bound as DCR. The sweep frees
   the slot of a client that has held nothing for its grace; see "Client slots
-  and retirement". When the partition is full, every new registration is
-  refused. Read it with `SELECT * FROM exomem_oauth_client_partitions();`.
-- Every refusal answers `404` with an empty body, whatever the cause. The log
-  event `exomem_oauth_register_rejection` names the stage, never a request value.
+  and retirement". Read it with `SELECT * FROM exomem_oauth_client_partitions();`.
+- Registration never makes room, and takes no cohort lock. The once-a-minute
+  sweep keeps 15,000 slots free in the generic partition: while fewer are free,
+  it retires up to 15,000 of the oldest clients of the whole partition (dynamic
+  registrations and lane-admitted CIMD clients) that no grant ever named and that
+  hold nothing live (no grant that is not revoked, no authorization in progress,
+  no unexpired code or token). It spares a client that was touched within the
+  last hour, so a person part-way through connecting keeps the slot. A flood
+  therefore replaces only rows that never carried a person's access. Migration
+  0109 keeps the choice cheap: the column `exomem_oauth_clients.first_granted_at`
+  is set by a trigger when a grant first names a client, and a partial index
+  lists the unused clients of the partition in age order. The sweep chooses the
+  clients before it takes the cohort lock, reading that index to the floor in
+  batches until it has the slots the partition lacks, and checks each batch
+  against `exomem_oauth_clients_holding_live_authority` in one read. It checks
+  the chosen clients again under the lock, with one read of the view for all of
+  them, because only the grants table has a `client_id` index and a probe per
+  client would scan the live tokens, families, codes and transactions once for
+  each. The hold covers the recheck and the update of at most 15,000 clients
+  and the counter trigger; its duration was checked locally on generated data
+  at the partition bound, with live tokens beside the unused clients. A sweep that retired clients holds the partition counter's generic row
+  until it commits, so a registration waits at the counter for that long; a sweep
+  that retired none stalls no registration. A retired client's ID
+  meets the unknown-app page at `/authorize`, which tells the person to remove
+  the connection from the app and add it again; a lane-admitted CIMD client
+  registers again by itself at its next authorization.
+- One IPv4 address or IPv6 /64 registers at most 50 a minute, and one IPv6 /48
+  at most 500 a minute however many /64s it uses, so one /48 holder can neither
+  fill the partition nor outrun the sweep. The sweep restores up to 15,000 free
+  slots each minute, and people share what a flood leaves before the next sweep:
+  a flood of 14,500 a minute leaves about 500. A holder of many /48s can fill it: about 17
+  /48 networks at their 30,000 an hour (or about 167 IPv4 addresses at their
+  3,000) fill an empty partition inside the first hour, and more than 30 /48
+  networks (or more than 300 IPv4 addresses) register more than the 15,000 a
+  minute that the sweep frees. A flood that registers more than 15,000 a minute,
+  or more than the partition's free slots inside its first hour, outruns the
+  sweep. Every registration then gets `429` until the flood stops or its clients
+  pass the hour, and no client in use is retired. The `retiredUnusedGeneric` count in the reconcile response shows
+  the sweep's work, and the headroom read below shows the fill.
+- Redirects: https, loopback http, or a private-use URI scheme such as
+  `cursor://anysphere.cursor-mcp/oauth/callback`, without credentials or a
+  fragment. The URL must be hierarchical (`scheme:/`), and its scheme must be
+  longer than one letter and none of http, https, ws, wss, ftp, ftps, file, blob,
+  data, javascript, vbscript, about, view-source or filesystem
+  (`src/lib/exomem/oauth-redirect.ts` holds the closed list). A registration that mixes an admissible redirect with one it
+  cannot use registers the admissible ones, and the `201` answer lists them. It
+  is refused only when none is admissible. Another app on the same computer can
+  claim a private-use scheme; PKCE S256 and the exact redirect match bound that.
+  A request that fails before consent for such a client ends on the page
+  `/exomem/authorize/cannot-start`, never on the scheme, because the redirect
+  would launch the program that owns it. The consent page and the Home app list
+  name a client with no name by its scheme and mark it as the app's own claim.
+- A registration that a network limit refused (the address's, or for IPv6 the
+  /64's or /48's) answers `429` with a
+  `Retry-After` of the seconds left in that limit's window and an empty body, while
+  the lane is enabled. One that a full generic partition refused answers `429`
+  with a `Retry-After` of 60, the sweep's interval. The metadata document
+  advertises the endpoint then; the second answer does disclose that the partition
+  is full. Every other refusal answers `404` with an empty body, whatever the
+  cause, and so does either one while the lane is disabled. The log event
+  `exomem_oauth_register_rejection` names the stage (`rate_limit`,
+  `partition_full`, `request`, `registration`), never a request value.
 
 Deploy order: the web deploy applies the migration and the grants script; both
 predate the image that needs them. Migration 0062 adds the lane and its arm;
 0088 adds the one admission function, `exomem_oauth_client_admitted`, and the
 stored `client_context`. The gateway reads the function on every token lookup,
 for every client, so roll a gateway image that calls it only after that web
-deploy, or every MCP call fails. The function exists first, so an older
-gateway's inlined rule keeps working against the new schema during the window.
+deploy, or every MCP call fails. Migration 0116 adds `exomem_sign_in_resets`,
+which the gateway's token lookup probes on every MCP request whether the reset
+switch is on — the same rule holds for it. Migration 0121 adds
+`exomem_tenant_lock_waits`, which the same lookup probes for the tenant lock's
+reply notice, so the same rule holds for it too. That notice reaches assistants
+only when the gateway also runs with `EXOMEM_TENANT_LOCK` on. The function
+exists first, so an older gateway's inlined rule keeps working against the new
+schema during the window.
+
+Tenant lock rollback: unsetting `EXOMEM_TENANT_LOCK` is the kill switch, and it
+also drops the lock's gates. A locked cell's export and deletion then run
+without a proof. A locked owner's sign-in factor changes then need no proof,
+and the owner's code-key changes are no longer refused. The sign-in reset is
+refused for every owner while the switch is off. Once any tenant has locked a
+cell, do not unset the switch. This query names the locked live cells:
+`SELECT cell_id FROM exomem_tenant_lock_keys WHERE first_tenant_locked_statement_at IS NOT NULL AND cell_id = exomem_cloud_active_cell_id(tenant_id)`.
+No narrower rollback exists yet: no switch turns off new lock enrolment alone
+while locked cells keep their gate. That switch is open debt.
 
 Enable the lane only when all of these are true:
 
@@ -555,8 +748,11 @@ To stop one generic client, set `enabled = false` on its row. Registration never
 rewrites an existing row, so that client ID stays stopped. The app can still
 register again under a new client ID while the lane is enabled. Once the stopped
 client holds nothing for `EXOMEM_OAUTH_IDLE_CLIENT_GRACE_HOURS`, the sweep
-retires it, `/token` answers `invalid_client`, and SDK-based apps then register
-again by themselves. To keep one person's apps out, revoke that person's access
+retires it. A client that no grant ever named also retires early, once it has been
+untouched for an hour, while the partition is short of free slots. Then `/token`
+answers `invalid_client` for a client that held a grant, and `/authorize` shows
+the unknown-app page for one that did not. SDK-based apps register again by
+themselves. To keep one person's apps out, revoke that person's access
 instead.
 
 ### Client slots and retirement
@@ -575,15 +771,17 @@ admit, so it counts in `generic`, not `auto_registered`.
 | ----------------- | ------------ | ----------------------------------------------------------------------- |
 | `operator`        | 96           | A client that an operator registered by hand.                           |
 | `auto_registered` | 50,000       | A connector on an allowlisted host, or the one global claude.ai client. |
-| `generic`         | 50,000       | A dynamically registered app, or a lane-admitted CIMD client.           |
+| `generic`         | 500,000      | A dynamically registered app, or a lane-admitted CIMD client.           |
 
 A bound limits two things: the clients connected at the same time, and the rows
 that a registration flood can add before the sweep retires them. Each
-self-registering bound is 50 clients for each of 1,000 accounts, because a heavy
+self-registering bound was 50 clients for each of 1,000 accounts, because a heavy
 user runs 15 to 25 apps or more at peak. The load target is 10,000 tenants
-(`openspec/project.md`), so raise both self-registering bounds to 500,000 before
-the account count passes 1,000. Migration 0093 made the partition check cost the
-same at any population: under 1 ms at 500,000 clients per partition.
+(`openspec/project.md`). Migration 0107 raised the generic bound to 500,000, 50
+clients for each of those tenants. The auto-registered bound stays at 50,000,
+which is five connectors for each tenant at the load target: raise it with the
+statement below when the headroom read shows it more than half used. Migration
+0093 made the partition check cost the same at any population.
 
 To change a bound:
 
@@ -621,7 +819,11 @@ Each run does these things:
 - It disables and retires a generic client that has held nothing for
   `EXOMEM_OAUTH_IDLE_CLIENT_GRACE_HOURS`: the client registered before the
   grace began, and no grant of it was created, renewed or revoked since.
-- It retires at most 100 clients per partition.
+- It retires at most 1,000 clients per partition, 60,000 an hour. One network
+  address registers at most 3,000 an hour.
+- While fewer than 15,000 slots are free in the generic partition, it retires the
+  oldest never-granted clients, up to 15,000, as "Generic MCP clients" says. This
+  step runs after the idle retirements, in the same transaction.
 - Once an hour per partition, it recounts the partition's unretired clients
   exactly and corrects `used`. The response's `partitionRecounts` gives the
   correction for each partition that was due. A non-zero correction logs
@@ -772,7 +974,7 @@ redeploy, and confirm that the route returns `404`.
 
 ## Identity lock and issuance log
 
-Migrations `0101` and `0102` lock the rows that decide which tenant a credential reaches. They also record each
+Migrations `0124` and `0125` lock the rows that decide which tenant a credential reaches. They also record each
 credential that the web app issues. This section says what the lock refuses and which statement the schema owner runs in an emergency.
 It also says how to read the log and how download tickets use the database. The design is the OpenSpec change
 `lock-cloud-identity-rows-and-record-issuance`. Its section "What the claim does not cover" lists the limits of the
@@ -895,7 +1097,7 @@ queries succeed.
 ##### Credential rows without an issuance record
 
 1. Read the migration time as the schema owner:
-   `SELECT applied_at FROM schema_migrations WHERE version = '0102_exomem_issuance_log_and_download_tickets.sql';`.
+   `SELECT applied_at FROM schema_migrations WHERE version = '0125_exomem_issuance_log_and_download_tickets.sql';`.
    Use it as `install`. For the first sweep, use the same value as `checked_through`.
 2. Read the settled time as the audit role: `SELECT clock_timestamp() - interval '1 hour';`. Use it as the fixed `credential_target`.
 3. If the target is no later than `checked_through`, let the next check cover new time. For a live mint check, use the tenant's log page below.
@@ -1339,19 +1541,19 @@ the person to check it. That answer depends on the address's shape only, so it
 reveals nothing about any account. Every request that passes the rate limits
 ends with one outcome email: it queues one, unless a waiting or invited address
 repeats a request in the same fixed 15-minute window, when the email queued
-earlier in that window stands. An owner gets a sign-in link. An address
+earlier in that window stands. An owner gets a sign-in code. An address
 with an open operator invitation and no account gets an invitation-waiting
-email. It carries a fresh link to that invitation and the date it expires, and
-the address does not join the waitlist. The fresh link replaces every earlier
-link for the invitation, so a person who lost the invitation email can start.
-The invitation keeps its expiry, kind and place in capacity. The system
-replaces the link at most once in each fixed 15-minute window, so a repeat
-request, or a stranger who submits the address, cannot invalidate the link in
-that window's email. While an email that carries the invitation's current link
-is being sent, a request replaces nothing and queues nothing. An invitation
-email that was queued with an earlier link is cancelled, not sent. If an
-invitee reports that their link no longer opens the invitation, tell them to ask
-to start again with that address and use the newest email. Anybody else follows `EXOMEM_SELF_SERVE_ADMISSION`:
+email. It carries a code of its own for that browser and the date the
+invitation expires, and the address does not join the waitlist. The request
+never replaces the invitation's own link, so the operator's invitation email
+keeps working whoever submits the address. Every code works only in the browser
+window that asked for it, until the time the email prints, 15 minutes after the
+request. A code email still queued at that time is cancelled, not sent. The
+invitation keeps its expiry, kind and place in capacity. A repeat request inside
+the same fixed 15-minute window queues nothing new, and the code of that window's
+email moves to the browser of the repeat request. If an invitee reports that
+their invitation link no longer opens the invitation, check that the invitation
+is live with `GET /api/exomem/admin/invites`. Anybody else follows `EXOMEM_SELF_SERVE_ADMISSION`:
 
 - `waitlist`: a waitlist place. This is the default, including an unset or
   unrecognized value. The retired `closed` value also reads as `waitlist`.
@@ -1446,14 +1648,258 @@ token, so the sign-in form of an older web app stops working.
    `turnstile-site-key` bindings in `contracts/bws-exomem-production-v1.json`
    select that widget's values.
 4. Deploy with `EXOMEM_SELF_SERVE_ADMISSION=waitlist`; new addresses receive a waitlist place.
-5. Request a sign-in link for an owner account from the start form. The
+5. Request a sign-in code for an owner account from the start form. The
    owner receives one sign-in email.
 6. Verify that an invited subscriber reaches production Home with working memory and the correct offer; keep admission on `waitlist`.
 7. Before opening, publish the subscription Terms and announce the admission change; users can read the purchase conditions.
 8. Set `EXOMEM_SELF_SERVE_ADMISSION=open` and redeploy; Cloud admits people when capacity and queue order permit.
 
 To pause admission, set `EXOMEM_SELF_SERVE_ADMISSION=waitlist` and redeploy.
-Existing owners can still request sign-in links. Waiting people keep their places.
+Existing owners can still request sign-in codes. Waiting people keep their places.
+
+### Unlock sign-in codes
+
+Wrong sign-in codes and start requests spend budgets, and while one is spent
+the code route refuses every code it covers, the right one too, or the start
+route sends no new code. Codes are the only way to sign in, so a spent budget
+blocks new sign-ins; browsers already signed in and connected apps keep
+working. The budgets are in `rate-limit.ts`:
+
+- per browser that signed in to the account before (its device cookie,
+  `sign-in-device.ts`): 20 wrong codes a day and 5 start requests an hour.
+  Such a browser spends only these, and its code is never replaced from
+  another browser, so a stranger on another network cannot lock it out. Once
+  its wrong-code budget is spent, it counts as an unknown browser;
+- per account, or per new person's email address, for every unknown browser:
+  20 wrong codes a day, and 5 start requests an hour for the address;
+- per network address: 50 wrong codes an hour from unknown browsers, and 20
+  start requests an hour.
+
+So wrong codes are bounded at 20 a day per account plus 20 per browser that
+signed in to it. A stranger who knows an address can spend the account's 20
+each day and the address's start budget each hour. That holds out every
+browser without a valid device cookie for the account: one that never signed
+in, such as a new phone or a newly added assistant's sign-in window, one that
+signed out or signed in to another account since, and one last signed in more
+than 400 days ago. Each of the stranger's requests emails the owner a code the
+owner did not ask for. Nothing automatic can tell the owner from the stranger, so the
+person asks for the unlock. After codes from two of their emails were refused,
+the code step links them to support.
+
+An unlock gives anyone guessing at the account 20 more tries, so it acts only
+on a reply to the operator's own message to the address. A message that only
+shows the address as its sender proves nothing: the sender can be forged. When
+a person reports that every code they type is refused:
+
+1. Send a new message to the account's email address that asks the person to confirm the request.
+2. Wait for a reply to that message. Do nothing on any other message, whatever address it shows.
+3. Ask for their network address if they know it.
+4. Send the unlock. Leave out `networkAddress` when it is unknown.
+   ```bash
+   curl -sS -X POST "$EXOMEM_PUBLIC_BASE_URL/api/exomem/admin/sign-in-unlock" \
+     -H "Authorization: Bearer $EXOMEM_ADMIN_TOKEN" -H "Content-Type: application/json" \
+     -d '{"email":"person@example.com","networkAddress":"203.0.113.7"}'
+   ```
+5. Tell the person to ask for a new code and type it in the window that asked. Say nothing about whether the address has an account.
+
+The response is `{"success":true,"spent":[...],"account":<true|false>,...}`.
+The unlock clears every budget that can hold that person's sign-in shut: the
+account's and the email address's wrong-code budgets, the address's start
+budget and, when given, the network address's wrong-code and start budgets. A
+browser that spent its own wrong-code budget counts as unknown, so the cleared
+account budget reaches it too. `spent` names the budgets that had reached their
+limit in their current window, the ones that were refusing. An empty `spent`
+means none was refusing, so the refusal has another cause: a code typed in
+another browser, an older email, or a code past the time its email prints.
+`account` says whether the address owns an account; it is for the operator
+only, and the reply to the person never repeats it. The unlock signs nobody in
+and changes no code or session.
+
+The unlock does not restore access. It deletes the budgets' rows, and a
+determined automated stranger, who solves the bot check, drops the receipt
+cookie and rotates full IPv6 addresses, can spend them again right after it.
+Against such a stranger, a browser without a valid device cookie may never get
+a working code, and no operator action guarantees one. The person's way in is
+a browser that still holds a valid device cookie for the account. Link
+sign-in shared the address's start budget, but holding new browsers out is now
+cheaper, because a link bypassed the account's failure budget.
+
+#### Before you deploy migration 0111
+
+Migration 0111 adds two columns to `exomem_access_tokens` and builds one partial
+index on the table (account and expiry, unused and unrevoked rows only), inside
+the migration's transaction. The build reads every row. Writes to the table,
+which every sign-in request makes, wait while the index builds. Before you deploy the
+release that contains it:
+
+1. Run this read-only query against the production database:
+   ```sql
+   SELECT reltuples::bigint AS estimated_rows
+   FROM pg_class
+   WHERE relname = 'exomem_access_tokens';
+   ```
+2. If the table holds fewer than one million rows, deploy as usual.
+3. Otherwise, deploy in the quietest hour, and expect sign-in requests to wait
+   for the index build, which grows with the row count.
+
+If the table lock is not free within five seconds, the migration fails and
+rolls back, and you can deploy again.
+
+### Passkeys and authenticator apps
+
+An owner can add passkeys, security keys and one authenticator app. An
+account that holds one of them signs in with its emailed code and then a
+second step. The OpenSpec change `add-sign-in-passkeys` holds the design.
+
+Settings, read in `sign-in-factor-settings.ts`:
+
+- `EXOMEM_SIGN_IN_FACTORS`: `on` offers passkey sign-in, the recommendation
+  on Home and the first factor. Any other value is `off`. An account that
+  already holds a factor, or waits for one after a recovery, keeps every rule
+  whatever the switch says.
+- `EXOMEM_PASSKEY_RP_ID`: `evermatter.ai` in production. Never change it: a
+  new value orphans every passkey. Passkeys are offered only while the public
+  base origin sits under it.
+- `EXOMEM_PASSKEY_ORIGINS`: the origins a passkey response may name,
+  comma-separated. Unset, it is the public base origin alone.
+- `EXOMEM_TOTP_SEED_KEYS`: the authenticator-app key ring, `id:key` pairs
+  separated by commas, each key 32 random bytes in unpadded base64url. The
+  first key seals new secrets. Every key opens the secrets it sealed.
+
+The database enforces the core rule. Migration 0112 adds a trigger on
+`exomem_sessions`: for an account with an active passkey or an authenticator
+app, it refuses an owner session whose methods name no factor that the
+account holds. While an account waits for a new factor after a recovery, the
+trigger refuses every owner session. Marketplace reviewer accounts are exempt
+and cannot hold a factor.
+
+The unlock in "Unlock sign-in codes" clears the budgets that wrong
+authenticator-app codes spent at the second step, and nothing more: it removes
+no factor and signs nobody in.
+
+#### The sign-in reset
+
+An owner who loses every factor is not locked out while
+`EXOMEM_SIGN_IN_RESET=on` and the account's keys-side lock is off. From "Lost
+everything?" on the sign-in's second step or the recovery view, they start a
+reset on a pending sign-in: it waits seven days, then they finish it from the
+same flow with a fresh emailed code. The finish revokes every passkey with the
+cause `reset`, removes the app and every code key, ends every earlier session
+and pending sign-in, revokes every assistant grant, and signs the browser in
+on the emailed code — the same landing state as a recovery. The OpenSpec
+change `add-sign-in-reset` holds the design.
+
+Preconditions: the account must hold a factor, `records.wired` must be
+true and the keys side's lock off — the factor, `wired` and lock reads
+are enforced in `sign-in-reset.ts`, while `wired` is a contract the keys
+side holds, meaning the records are real AND the keys side's lock-on
+write takes the tenant row `FOR UPDATE` and re-checks its session and
+passkeys under it, which is what makes the finish's lock read atomic.
+"Lock on" means every lock state from the first wrap of memory under
+sign-in's passkeys or code keys onward — enrolment or conversion in
+progress counts; the state does not live in this database, so a lock
+coming on mid-wait is cancelled only when a finish meets it here, and
+the change that lands the state adds the cancel trigger in the same
+migration. The lock's own recovery outranks a reset, and
+a finish under it cancels the reset with reason `lock`, which commits
+before the refusal answers; a finish with the records unwired refuses
+with its own error, not the lock's, and leaves the reset waiting. One
+waiting reset per account; an owner-proved cancel sets the account's
+`sign_in_reset_blocked_at`, which refuses every new start until the
+account email changes, an owner lifts it on Home after a fresh factor
+check, or 180 days pass (`SIGN_IN_RESET_BLOCK_MS`).
+
+Notices. The owner's email hears of every phase: `sign_in_reset_started`,
+`sign_in_reset_reminder` 24 hours before due, `sign_in_reset_due` when the
+wait ends, and one ended notice — `sign_in_reset_cancelled`,
+`sign_in_reset_expired` or `sign_in_reset_finished` — sent by the minute
+sweep, which also marks `notified_at` so a repeated sweep sends nothing
+twice. The started, reminder and due emails carry no link to the
+`/exomem/reset` page and show its address as text for the owner to type —
+the wordmark still links Home and mail clients may auto-link the typed
+address, but a lookalike "cancel your reset" mail has no cancel link to
+imitate; the cancelled email names no page. A connected cell hears a
+`scheduled` account notice before due and an `active` one after it, unless
+an incident is active — an incident goes first and hides it only while it
+is active.
+
+Read a waiting reset:
+
+```sql
+SELECT state, requested_at, due_at, closes_at, cancel_reason, owner_proved,
+       request_device_id, notified_at
+FROM exomem_sign_in_resets WHERE tenant_id = $1;
+```
+
+`waiting` is the only live state. `cancel_reason` is one of `factor_sign_in`,
+`factor_check`, `recovery`, `app_code`, `code_key`, `lock`;
+`owner_proved` is generated from the reason — every reason but
+`lock` is owner-proved — and gates the block trigger on
+`sign_in_reset_blocked_at`. Home offers no own cancel: a fresh factor
+check there cancels by trigger with reason `factor_check`, and the
+mailbox alone proves no factor.
+`request_device_id` names the sign-in device that asked,
+when known.
+
+The cancel page (`/exomem/reset`) takes the account's typed email with two
+consecutive authenticator-app codes or a recovery-code signature — and the
+page and its routes answer 404 until the keys side's records are wired:
+no reset can exist before then, and the routes would only expose the
+enumeration oracles. The app-code tries and the code-key challenge are
+each bounded per network plus the typed address (IPv6 per /48 prefix,
+IPv4 per address), and a generous per-network lane (200 an hour) draws on
+all three routes whatever address is typed; the code-key proof itself
+draws no per-address lane — a 128-bit secret needs no guessing bound —
+but a spent per-network lane refuses even a right signature from that
+network. Neither touches the account's budgets or the
+app lock; a mailbox holder on the owner's own network can spend both of
+that network's cancel-page lanes for the owner's address, and the owner
+then cancels from another network or by a passkey sign-in on Home. The operator cannot finish or cancel a reset for the
+owner. The finish path runs only on an emailed-code pending sign-in and a
+fresh emailed code — an invitation's pending proves no emailed code — there is no operator route, and the table's CHECKs and triggers
+keep a reset's own state machine honest. If an owner asks, the answers are
+the cancel page with the account email and two app codes or a recovery
+code, a factor check on Home, or waiting for the window to expire.
+
+#### Turn the factors on
+
+1. Make a seed key: `node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"`.
+2. Store it in BWS as `k1:<key>` under the production binding for `EXOMEM_TOTP_SEED_KEYS`.
+3. Set `EXOMEM_PASSKEY_RP_ID=evermatter.ai` and `EXOMEM_TOTP_SEED_KEYS` on the web app.
+4. Set `EXOMEM_SIGN_IN_FACTORS=on` only after sign-in serves from `evermatter.ai` and the real-device checks of the change pass.
+5. Redeploy, then add a passkey and an authenticator app to the test account. Home lists both.
+
+To stop new enrolments, set `EXOMEM_SIGN_IN_FACTORS=off` and redeploy.
+Accounts that hold a factor keep their second step.
+
+#### Rotate the authenticator-app seed key
+
+1. Make a new key as in step 1 above.
+2. Put the new pair first in `EXOMEM_TOTP_SEED_KEYS` and keep every old pair after it.
+3. Redeploy. New secrets are sealed with the new key, and old ones still open.
+4. Count the secrets each key still seals:
+   ```sql
+   SELECT secret_envelope->>'kid' AS key_id, count(*)
+   FROM exomem_totp_authenticators
+   WHERE removed_at IS NULL
+   GROUP BY 1;
+   ```
+5. Remove an old pair only when its count is zero. A removed key leaves its apps unable to sign in.
+
+#### Roll back
+
+Never roll the web app back below the release of #414, which added the
+refusal. A build before it signs in an account that holds a passkey with the
+emailed code alone, and changes any account's email with the session alone.
+
+A rollback from a later build to that release locks out every account that
+holds a factor: the release refuses their emailed code and cannot run the
+second step. They can sign in again after the next roll forward. Browsers
+already signed in keep working.
+
+The #414 release changes the email of an account without a factor with the
+session alone. Later builds ask such an account for a code from its current
+address first.
 
 ### Historical invitation cutover
 
@@ -1531,6 +1977,68 @@ Do step 3 only after step 2. Until the account stores Paddle's event without
 the discount, a delayed Paddle event that still carries the discount can record
 the offer again. Without step 3, a resubscribe after the subscription ends
 charges the friend price again.
+
+### Production sign-in proof
+
+The workflow `production-sign-in.yml` signs the address `signin-test@evermatter.ai` in at
+evermatter.ai once a day. It reads the emailed code from the test inbox Worker
+(`infra/test-inbox-worker`, which its README describes). The spec
+`e2e/production-sign-in/sign-in.spec.ts` lists its cases and what each proves.
+
+The coded sign-in skips the start form's bot check. The start route skips Turnstile only when the
+typed address is in `EXOMEM_SIGN_IN_PROOF_ADDRESSES` and the request's
+`x-evermatter-sign-in-proof` header matches `EXOMEM_SIGN_IN_PROOF_SECRET`. Every start and
+code-failure rate limit still applies. Each use logs `access.start.challenge_exempted`; nothing
+reads or alerts on that event yet. Two other cases load the real bot check without submitting, and
+show that the server refuses a start request for the test address without a Turnstile token.
+
+Threat model:
+
+- `TEST_INBOX_TOKEN` is the bigger secret. With it alone, a person can read every code that the
+  test address receives, ask for a code in their own browser and sign in to the test tenant.
+  Keep the test tenant free of data. Each run opens one session and ends it by signing out, and
+  spends two code failures; it stores nothing in the tenant.
+- `SIGN_IN_PROOF_SECRET` alone lets a caller send start requests for the test addresses without
+  the bot check, within the per-address limits. The mail goes only to the test inbox.
+- The workflow passes each secret only to the step that checks for it and the step that runs the
+  proof. The proof step runs the installed dependencies with both secrets, so the lockfile decides
+  which code can read them.
+- The test inbox reads no authentication verdict. Forged mail that claims the site's sender can
+  reach the proof, which then types a wrong code and fails. It cannot sign anyone in.
+
+Roll out the proof:
+
+1. Deploy the Worker with its `INBOX_TOKEN` secret from the `test-inbox-token` binding, as the
+   Worker README says.
+2. Deploy the web app that contains the exemption.
+3. Set `EXOMEM_SIGN_IN_PROOF_ADDRESSES=signin-test@evermatter.ai` and `EXOMEM_SIGN_IN_PROOF_SECRET`
+   from the `sign-in-proof-secret` binding, then redeploy.
+4. Issue a covered invitation to the test address ("Issue an invite"). It takes one Cloud place.
+5. Redeem the invitation from the email in the test inbox. Home opens.
+6. Set the repository secrets `TEST_INBOX_TOKEN` and `SIGN_IN_PROOF_SECRET` from the same bindings.
+7. Set the repository variable `SIGN_IN_PROOF_ENABLED` to `true`.
+8. Run the workflow from "Run workflow". Every case passes.
+
+While `SIGN_IN_PROOF_ENABLED` is not `true`, the workflow skips with a notice and opens no issue.
+Once it is, a missing secret fails the run. A failed run opens the issue "Production sign-in proof
+is failing", or comments on it; a later passing run closes it.
+
+Rotate `SIGN_IN_PROOF_SECRET`:
+
+1. Write a new value to the BWS key of the `sign-in-proof-secret` binding.
+2. Set `EXOMEM_SIGN_IN_PROOF_SECRET` from it and redeploy.
+3. Set the repository secret `SIGN_IN_PROOF_SECRET` from it.
+4. Run the workflow. Every case passes.
+
+Rotate `TEST_INBOX_TOKEN`:
+
+1. Write a new value to the BWS key of the `test-inbox-token` binding.
+2. Run `npx wrangler secret put INBOX_TOKEN` in `infra/test-inbox-worker` with the new value.
+3. Set the repository secret `TEST_INBOX_TOKEN` from it.
+4. Run the workflow. Every case passes.
+
+To stop the proof, set `SIGN_IN_PROOF_ENABLED` to anything but `true`, then unset either web
+setting and redeploy. The exemption is off.
 
 ## Email delivery
 
@@ -1730,7 +2238,7 @@ acceptance to `delivered`; it is absent while that is unknown. On failure,
 
 - `CANARY_NOT_CONFIGURED`: the address is unset or not an email address.
 - `CANARY_ADDRESS_HAS_ACCOUNT`: the address owns an account, and the start
-  queued a real sign-in link. Change the address.
+  queued a real sign-in email. Change the address.
 - `CANARY_ADDRESS_HAS_INVITATION`: the address holds an open operator
   invitation. Revoke it or change the address.
 - `CANARY_NOT_QUEUED`: a rate limit refused the start, so it queued nothing.
@@ -1744,7 +2252,7 @@ acceptance to `delivered`; it is absent while that is unknown. On failure,
 - `INTERNAL_ERROR`: another failure.
 
 The canary address must have no Exomem account, because an address that has one
-gets a real sign-in link every 30 minutes. It must also be an address that the
+gets a real sign-in email every 30 minutes. It must also be an address that the
 mail host accepts and drops: an unlisted address on our own domain, such as a
 catch-all rule that discards. An address that bounces never reports `delivered`
 and fails the proof. The canary takes a waitlist place for that one address and
@@ -1765,8 +2273,8 @@ email is ready but unsent more than `EXOMEM_HEALTH_EMAIL_OVERDUE_SECONDS`
 (default 300) after its due time, or when an email failed in the last hour for
 a reason other than the provider refusing it. A cancelled email never fails the
 proof, and neither does a refusal, which is a bad request and not an outage.
-A sign-in link that was replaced by a newer one, or that could no longer be
-used, does not fail the proof either; any other sign-in link failure does.
+A sign-in email whose code was replaced by a newer one, or could no longer be
+used, does not fail the proof either; any other sign-in email failure does.
 The monthly What's new digest waits behind all other mail for hours by design,
 and past its month it expires unsent. So a digest fails the proof only after it
 has been ready for 24 hours, an expired digest never does, and any other digest

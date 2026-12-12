@@ -1,0 +1,139 @@
+{
+  "description": "Wire contract between the Substrate gateway and an Evermatter Cloud cell for resumable upload sessions (openspec change add-cloud-upload-sessions). The cell's tests and the gateway's tests both load this file; Substrate keeps a copy under its drift check. Change it only with both sides.",
+  "version": 1,
+  "paths": {
+    "create": "/upload/sessions",
+    "session": "/upload/sessions/{id}"
+  },
+  "methods": {
+    "create": [
+      "POST"
+    ],
+    "session": [
+      "HEAD",
+      "PATCH",
+      "GET",
+      "DELETE"
+    ]
+  },
+  "session_id_pattern": "^(source-)?[0-9a-f]{32}$",
+  "headers": {
+    "origin_proof": "x-exomem-cloud-origin",
+    "route_capsule": "x-exomem-cloud-upload-route",
+    "cell_ticket": "x-exomem-cloud-upload-ticket",
+    "session_secret": "Exomem-Upload-Secret",
+    "tus_relayed": [
+      "Tus-Resumable",
+      "Upload-Length",
+      "Upload-Metadata",
+      "Upload-Offset",
+      "Upload-Expires",
+      "Location",
+      "Content-Type"
+    ],
+    "location": "relative, /upload/sessions/{id}; the gateway relays it unchanged and the client joins it to the base URL it called",
+    "spellings": "every Exomem-* and x-exomem-* header is also read as Evermatter-* and x-evermatter-*; equal values merge and a conflicting pair is malformed; the gateway writes both spellings"
+  },
+  "envelopes": [
+    {
+      "envelope_prefix": "exomem-cloud-upload:v1:",
+      "ticket_prefix": "exomem-upload:",
+      "routes": [
+        "/upload"
+      ]
+    },
+    {
+      "envelope_prefix": "exomem-cloud-upload-resumable:v1:",
+      "ticket_prefix": "exomem-upload-resumable:",
+      "routes": [
+        "/upload/sessions"
+      ]
+    }
+  ],
+  "envelope_grammar": "<envelope_prefix><route capsule as lowercase hex>:<nonce: 64 lowercase hex>; the cell ticket is <ticket_prefix><nonce>",
+  "proofs": {
+    "audience": "exomem-cloud-origin",
+    "lifetime_seconds": 60,
+    "common_fields": [
+      "v",
+      "tenant_id",
+      "cell_id",
+      "client_id",
+      "grant_id",
+      "family_id",
+      "resource",
+      "iss",
+      "aud",
+      "iat",
+      "exp",
+      "jti"
+    ],
+    "purposes": {
+      "upload": {
+        "fields": [
+          "purpose",
+          "ticket_sha256"
+        ],
+        "binds": "sha256 hex of the full cell ticket string, prefix included"
+      },
+      "upload-session": {
+        "fields": [
+          "purpose",
+          "session_id"
+        ],
+        "binds": "the session id in the request path"
+      }
+    }
+  },
+  "session_capsule": {
+    "audience": "exomem-cloud-upload-session",
+    "max_lifetime_seconds": 259200,
+    "fields": [
+      "v",
+      "tenant_id",
+      "cell_id",
+      "client_id",
+      "grant_id",
+      "family_id",
+      "resource",
+      "session_id",
+      "iss",
+      "aud",
+      "iat",
+      "exp",
+      "jti"
+    ]
+  },
+  "composite_secret": {
+    "grammar": "<session capsule as lowercase hex>:<cell secret>",
+    "split": "at the first colon; the capsule part is lowercase hex and re-encodes to the same hex",
+    "forwarded_to_cell": "the cell secret only"
+  },
+  "limits": {
+    "patch_declared_body_max_bytes": 68157440,
+    "cell_answer_max_bytes": 65536
+  },
+  "examples": [
+    {
+      "ticket": "exomem-upload-resumable:0000000000000000000000000000000000000000000000000000000000000001",
+      "ticket_sha256": "059ebd61e6c2848c2b95ded0ad1cbfbb1401c5f73a743a3d985e1fe7d3d15830"
+    },
+    {
+      "composite_secret": "65794a68:cell-Secret_value-01",
+      "capsule_hex": "65794a68",
+      "cell_secret": "cell-Secret_value-01"
+    }
+  ],
+  "relay": {
+    "state_header": "Exomem-Upload-State",
+    "state_header_routes": [
+      "/upload",
+      "/upload/sessions",
+      "/upload/sessions/{id}"
+    ],
+    "state_header_rule": "passed through unchanged on every response of these routes",
+    "body_rule": "the cell's JSON answer is relayed byte for byte, never re-serialized",
+    "content_length_rule": "the client's Content-Length is forwarded to the cell on /upload and on a session PATCH; create carries no body"
+  },
+  "create_body": "none: the cell serves no creation-with-upload, so the gateway forwards no body on create"
+}

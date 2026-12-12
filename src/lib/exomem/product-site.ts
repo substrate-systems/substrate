@@ -26,6 +26,11 @@ const COMPANY_ORIGIN = "https://substratesystems.io";
 
 type Env = Record<string, string | undefined>;
 
+/** Whether `origin` is the product's legacy host, whose issuer retires with that host. */
+export function isCompanyOrigin(origin: string): boolean {
+  return origin === COMPANY_ORIGIN;
+}
+
 /** The product site's host for the theme rule on <html>, or null while the site is off. */
 export function productSiteHost(env: Env = process.env): string | null {
   const origin = productSiteOrigin(env);
@@ -74,6 +79,15 @@ export function appOriginOnHost(
   return alternate ?? appOrigin;
 }
 
+/**
+ * Whether the product site serves every product page at its root: the site is on and the app
+ * pages serve there too. Links name the root form only then (product-href.ts).
+ */
+export function productPagesAtRoot(env: Env = process.env): boolean {
+  const origin = productSiteOrigin(env);
+  return origin !== null && productAppOrigin(env) === origin;
+}
+
 function isPublicPage(path: string): boolean {
   if (path === "/exomem") return true;
   const page = /^\/exomem\/([^/]+)$/.exec(path)?.[1];
@@ -117,7 +131,7 @@ export function productSiteRoutes(env: Env = process.env): {
   const pages = PRODUCT_PUBLIC_PAGES.join("|");
   const apps = PRODUCT_APP_PAGES.join("|");
   // The app pages sit at the product site's root only while the app origin is that site.
-  const appsAtRoot = appOrigin === origin;
+  const appsAtRoot = productPagesAtRoot(env);
   const appPage = `/:page(${apps})/:path*`;
   const prefixedAppPage = `/exomem/:page(${apps})/:path*`;
   const appPageHome = appsAtRoot ? `${appOrigin}/:page/:path*` : `${appOrigin}/exomem/:page/:path*`;

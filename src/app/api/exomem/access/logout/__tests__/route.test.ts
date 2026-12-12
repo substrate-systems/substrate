@@ -25,6 +25,7 @@ before(() => {
       revokeResolvedSession: async () => {
         revoked += 1;
       },
+      validateSameOrigin: () => {},
       clearSessionCookies: (response: import("next/server").NextResponse) => {
         response.cookies.set("exomem_session", "", { maxAge: 0, path: "/" });
         response.cookies.set("exomem_csrf", "", { maxAge: 0, path: "/" });
@@ -52,7 +53,7 @@ function request(): import("next/server").NextRequest {
 }
 
 describe("POST /api/exomem/access/logout", () => {
-  it("revokes database state and clears both product cookies", async () => {
+  it("revokes database state, clears both product cookies and forgets the browser", async () => {
     const { POST } = await import("../route");
     const response = await POST(request());
     assert.equal(response.status, 200);
@@ -61,6 +62,13 @@ describe("POST /api/exomem/access/logout", () => {
     assert.match(cookies, /exomem_session=/);
     assert.match(cookies, /exomem_csrf=/);
     assert.match(cookies, /Max-Age=0/i);
+    // Signed out, the browser counts as unknown for sign-in budgets until it signs in again.
+    // Both names go, at their own paths, whichever prefix the sign-out came through.
+    assert.match(cookies, /exomem_sign_in_device=;.*Path=\/api\/exomem\/access;.*Max-Age=0/i);
+    assert.match(
+      cookies,
+      /evermatter_sign_in_device=;.*Path=\/api\/evermatter\/access;.*Max-Age=0/i
+    );
   });
 
   it("rejects CSRF failure before revocation", async () => {
@@ -71,11 +79,17 @@ describe("POST /api/exomem/access/logout", () => {
     assert.equal(revoked, 0);
   });
 
-  it("does not accept a non-Exomem session", async () => {
+  it("clears the browser's cookies when the session is already gone", async () => {
+    // A recovery revoked the session rows but the cookies still sit in the browser; sign-out
+    // sheds them so no owner-cookie path keeps resolving to the dead session.
     resolveError = exomemErrors.sessionInvalid();
     const { POST } = await import("../route");
     const response = await POST(request());
-    assert.equal(response.status, 401);
+    assert.equal(response.status, 200);
     assert.equal(revoked, 0);
+    const cookies = response.headers.getSetCookie().join("\n");
+    assert.match(cookies, /exomem_session=;.*Max-Age=0/i);
+    assert.match(cookies, /exomem_csrf=;.*Max-Age=0/i);
+    assert.match(cookies, /exomem_sign_in_device=;.*Max-Age=0/i);
   });
 });

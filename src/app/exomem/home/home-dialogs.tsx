@@ -1,10 +1,40 @@
 "use client";
 
+import { productHref } from "@/lib/exomem/product-href";
 import { Button } from "@/components/exomem/Button";
 import { Modal } from "@/components/exomem/Modal";
 import styles from "./home.module.css";
 
 export type DeleteStep = "ask" | "sending" | "sent" | "failed";
+
+export function ReplaceExportDialog({
+  open,
+  onReplace,
+  onClose,
+}: {
+  open: boolean;
+  onReplace: () => void;
+  onClose: () => void;
+}) {
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title="Replace your current export?"
+      width={400}
+      placement="top"
+      phoneFullWidth
+    >
+      <p className={styles.dialogText}>Counts toward your export limit.</p>
+      <Button variant="primary" size="dialog" onClick={onReplace}>
+        Replace export
+      </Button>
+      <Button variant="ghost" size="dialog" onClick={onClose}>
+        Cancel
+      </Button>
+    </Modal>
+  );
+}
 
 /** Delete asks first; nothing is deleted until the emailed link is opened. */
 export function DeleteDialog({
@@ -55,7 +85,7 @@ export function DeleteDialog({
               "Export first if you want a copy."
             ) : (
               <>
-                <a className={styles.inlineButton} href="/exomem/support">
+                <a className={styles.inlineButton} href={productHref("/exomem/support")}>
                   Write to support
                 </a>{" "}
                 first if you want a copy.
@@ -65,7 +95,7 @@ export function DeleteDialog({
           {accessLogOffered && (
             <p className={styles.dialogText}>
               To read your access log after deletion,{" "}
-              <a className={styles.inlineButton} href="/exomem/access-log">
+              <a className={styles.inlineButton} href={productHref("/exomem/access-log")}>
                 save its recovery code
               </a>{" "}
               first. You can still delete without it.

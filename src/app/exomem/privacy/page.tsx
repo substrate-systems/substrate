@@ -1,8 +1,10 @@
+import { productHref } from "@/lib/exomem/product-href";
 import Link from "next/link";
 import { loadExportTtlHours } from "@/lib/exomem-hosted/cloud-config";
 import { cloudExportsEnabled } from "@/lib/exomem-hosted/cloud-exports";
 import { buildExomemMetadata } from "@/lib/exomem/metadata";
 import { ExomemPublicPage } from "../public-page";
+import { slotText, type ClaimFacts, type ClaimSlot } from "./claims";
 
 export const metadata = buildExomemMetadata({
   title: "Evermatter Cloud Privacy Policy",
@@ -11,18 +13,26 @@ export const metadata = buildExomemMetadata({
   path: "/exomem/privacy",
 });
 
+// A paragraph of privacy claims. Each claim shows only while its mechanism is in force (claims.ts).
+function Claims({ slot, facts, lead }: { slot: ClaimSlot; facts: ClaimFacts; lead?: string }) {
+  const text = slotText(slot, facts, lead);
+  return text === null ? null : <p>{text}</p>;
+}
+
 export default function ExomemPrivacyPage() {
   const exportTtlHours = loadExportTtlHours();
+  const facts = { exportTtlHours };
+  const loggingText = slotText("operations-logging", facts);
   // Home offers the export only while the export flag is on (design.md deviation (s)). This
   // page is static, so it reads the flag at build, and a flag change takes a deploy.
   const exportOffered = cloudExportsEnabled();
   return (
-    <ExomemPublicPage title="Evermatter Cloud privacy" eyebrow="Revised 2 December 2026">
+    <ExomemPublicPage title="Evermatter Cloud privacy" eyebrow="Revised 8 December 2026">
       <p>
-        This policy covers the Evermatter Cloud service (formerly Exomem Cloud) and its public
-        product, account, OAuth, and support pages. The data controller is Substrate Systems OÜ
-        (Estonian registry code 17394552), Siidisaba tn 13/2-14, 11311 Tallinn, Estonia. Privacy
-        questions and rights requests can be sent to{" "}
+        This policy covers the Evermatter Cloud service and its public product, account, OAuth, and
+        support pages. The data controller is Substrate Systems OÜ (Estonian registry code
+        17394552), Siidisaba tn 13/2-14, 11311 Tallinn, Estonia. Privacy questions and rights
+        requests can be sent to{" "}
         <a href="mailto:founder@substratesystems.io">founder@substratesystems.io</a>.
       </p>
 
@@ -39,15 +49,24 @@ export default function ExomemPrivacyPage() {
           <strong>Your knowledge store:</strong> Markdown, media, links, metadata, searches, and
           changes you send through an authorized Evermatter client. Search indexes and caches are
           derived from this content. Stored originals, such as recordings, videos, and large files,
-          may sit in a separate encrypted object store instead of on your cell&apos;s disk (see
-          the security boundary below).
+          may sit in a separate encrypted object store instead of on your cell&apos;s disk (see the
+          security boundary below).
         </li>
         <li>
-          <strong>Operations and security data:</strong> timestamps, coarse counts and sizes,
-          a per-tenant quiet hour derived from those counts to schedule maintenance,
-          client/protocol version, opaque request and resource identifiers, rate-limit records,
-          service health, and security events. Operational logging is designed to exclude note
-          content, queries, filenames, email addresses, tokens, and private endpoints.
+          <strong>Saved links and fetched pages:</strong> when you, or an AI client acting for you,
+          ask Cloud to save a link, Cloud fetches that one public page, document or audio file and
+          stores it in your account only. The fetch respects the site&apos;s robots.txt, names
+          itself in its User-Agent, sends no login or cookies, and never gets past a paywall or a
+          bot check. Where a site reserves text and data mining, Cloud keeps only the link. For a
+          YouTube video, Cloud may keep the video&apos;s existing captions, obtained through a
+          transcript provider; it never keeps the video or its audio.
+        </li>
+        <li>
+          <strong>Operations and security data:</strong> timestamps, coarse counts and sizes, a
+          per-tenant quiet hour derived from those counts to schedule maintenance, client/protocol
+          version, opaque request and resource identifiers, rate-limit records, service health, and
+          security events.
+          {loggingText === null ? null : ` ${loggingText}`}
         </li>
         <li>
           <strong>Billing data:</strong> Paddle customer, transaction, subscription, product, and
@@ -60,6 +79,20 @@ export default function ExomemPrivacyPage() {
         </li>
       </ul>
 
+      <h2>People named in content you save</h2>
+      <p>
+        Pages and documents that a person saves can contain information about other people. We store
+        that information only in the saving person&apos;s private account and do not publish it. It
+        reaches only the service providers listed on this page and the clients the account holder
+        connects. We keep it while the account holder keeps the saved item, including in their
+        Trash; after the account is deleted, copies expire on the schedule under &ldquo;Retention,
+        export, and deletion&rdquo; below. Our lawful basis is legitimate interest (GDPR Article
+        6(1)(f)): the account holder&apos;s interest in keeping a private copy of what they read. A
+        person named in saved content can ask for its erasure through the contact address above.
+        They can also object to this processing under GDPR Article 21 through the same address. This
+        section is the information we provide under GDPR Article 14(5)(b).
+      </p>
+
       <h2>Purposes and legal bases</h2>
       <p>
         We process account and knowledge-store data to provide the service you request and perform
@@ -71,50 +104,11 @@ export default function ExomemPrivacyPage() {
       </p>
 
       <h2>The security boundary</h2>
-      <p>
-        Each Evermatter Cloud account runs in its own isolated cell. Other accounts cannot reach
-        your data. Your knowledge store and its backups are encrypted at rest. Connections from your
-        client to the service are encrypted in transit. Inside our private server network, traffic
-        from our edge to our gateway and from the gateway to your cell is not yet encrypted; it
-        does not cross the public internet. The internet-facing edge that receives connections cannot read the keys that
-        protect your stored data.
-      </p>
-      <p>
-        Evermatter Cloud is not zero-knowledge or end-to-end encrypted. To search and serve your
-        knowledge, your cell processes it in plaintext, and our edge and gateway see requests and
-        responses as they pass through. We hold the encryption keys for your cell&apos;s storage and
-        backups, on the server that runs it and in encrypted recovery copies whose key we keep off
-        our servers, so we could deliberately read your content. We do not
-        claim otherwise.
-      </p>
-      <p>
-        Your cell may keep stored originals, such as recordings, videos, and large files, in a
-        separate object store at Backblaze instead of on the cell&apos;s disk. Your cell encrypts
-        each original before it leaves the cell. Backblaze, and the internal service that carries
-        these files between your cell and the store, see the encrypted bytes, their sizes, and
-        object names made with a secret key, not your content or your file names. The key that
-        decrypts the originals is wrapped under the same per-cell root key that protects your
-        cell&apos;s storage and backups. We can unwrap that root key, so we could deliberately
-        decrypt your stored originals. This is not zero-knowledge, and we make no claim that only
-        you can read them. When you play, download, or export an original, your cell decrypts it.
-        It then reaches you through our edge and gateway like any other response, and an export is
-        a plain ZIP.
-      </p>
-      <p>
-        What we have built is that nobody sees your content by accident. Day to day, our operators
-        use an administrator login to the server that runs your cell, and that login could reach
-        your data and its keys. Reaching your content is still a deliberate act, through that login
-        or with an emergency credential that our procedure issues for at most an hour. The cluster
-        does not yet enforce that one-hour limit. Our
-        account service, which issues the access tokens your clients use, could also issue one for
-        your account; that route is not recorded in the cluster audit log. Actions taken through the cluster, including issuing and using the emergency credential, are
-        recorded in an audit log on the server. What an administrator login does on the server
-        outside the cluster is not recorded there. That log sits on a server we control, so it is a
-        record of what happened, not tamper-proof evidence. We use such access only where necessary
-        to operate, support, or secure the service, or where the law requires it. Our services are
-        designed to keep your content out of their logs. Automated tests check your cell&apos;s logs.
-        After each change to the gateway or the cell controller, we also search their logs by hand.
-      </p>
+      <Claims slot="boundary-storage-and-transport" facts={facts} />
+      <Claims slot="boundary-plaintext-and-keys" facts={facts} />
+      <Claims slot="boundary-stored-originals" facts={facts} />
+      <Claims slot="boundary-operator-access" facts={facts} />
+      <Claims slot="boundary-tenant-lock" facts={facts} />
 
       <h2>AI clients and service providers</h2>
       <p>
@@ -130,13 +124,13 @@ export default function ExomemPrivacyPage() {
         ask your memory there; Hetzner for the servers in Germany that run your cell, hold its
         encrypted storage, and host the account database; Backblaze for encrypted backups, held in
         its EU region, and separately for stored originals where your cell uses the media store and
-        for imports and exports until they expire; Cloudflare for DNS and Turnstile bot
-        protection; Brevo for transactional email; and Paddle as merchant of record. Until 10
-        October 2026, Neon also held a frozen copy of the account database from before it moved to
-        our own servers; that copy is now deleted. The public site may use privacy-filtered
-        Vercel/PostHog analytics; Evermatter account identifiers, email, knowledge content, tokens,
-        and private routes are filtered from those events. Providers may process data outside the
-        EEA under the safeguards required by applicable data-protection law.
+        for imports and exports until they expire; Cloudflare for DNS and Turnstile bot protection;
+        Brevo for transactional email; and Paddle as merchant of record. Until 10 October 2026, Neon
+        also held a frozen copy of the account database from before it moved to our own servers;
+        that copy is now deleted. The public site may use privacy-filtered Vercel/PostHog analytics;
+        Evermatter account identifiers, email, knowledge content, tokens, and private routes are
+        filtered from those events. Providers may process data outside the EEA under the safeguards
+        required by applicable data-protection law.
       </p>
       <p>
         Turnstile checks technical signals such as your IP address, browser information and
@@ -152,41 +146,23 @@ export default function ExomemPrivacyPage() {
 
       <h2>Retention, export, and deletion</h2>
       {exportOffered ? (
-        <p>
-          Your canonical knowledge content remains yours and is kept while your Cloud account is
-          active. You can start an export from Home. An export is a plain ZIP of your Markdown notes
-          and files, not encrypted to a key of your own. We keep it in our object storage, which the
-          storage provider encrypts at rest, for up to {exportTtlHours} hours, and then we delete
-          it. You can download it only from Home, through a link that works for 5 minutes.
-        </p>
+        <Claims
+          slot="export"
+          facts={facts}
+          lead="Your canonical knowledge content remains yours and is kept while your Cloud account is active."
+        />
       ) : (
         <p>
           Your canonical knowledge content remains yours and is kept while your Cloud account is
           active. For an export, use the address on the{" "}
-          <Link href="/exomem/support">support page</Link>, which takes privacy, export, and
-          deletion requests.
+          <Link href={productHref("/exomem/support")}>support page</Link>, which takes privacy,
+          export, and deletion requests.
         </p>
       )}
+      <Claims slot="deletion" facts={facts} />
       <p>
-        You can start verified account deletion from the product. Access credentials expire on their
-        stated schedule. On deletion we revoke sessions and client access, close routing, and
-        destroy the tenant&apos;s compute and storage and the live copies of its keys through the
-        verified deletion workflow
-        rather than merely hiding the account. Encrypted copies in our backups and cluster snapshots
-        are not erased at that moment. Where our backup custodian manages an account&apos;s backups,
-        they expire automatically, normally within about 40 days. Otherwise we delete the backup
-        copies by hand after the deletion completes. Stored originals in the object store are
-        handled apart: deletion retires the content keys for them first, so what remains is
-        unreadable without keys that survive only in encrypted database backups until they
-        expire. Our systems then delete the stored copies with no manual step. They hide them
-        when the 7-day deletion grace ends, and the object store deletes the hidden copies 14 days
-        later, so about 21 days after the deletion they are gone. Until then they remain in the
-        store, encrypted. Backups
-        of the account database, which hold your cell&apos;s keys in encrypted form, expire on their
-        own retention schedule. Minimal billing, security, deletion-proof, and legal
-        records may be retained for the period required to resolve disputes, prevent abuse,
-        demonstrate deletion, or meet accounting and legal duties; they do not contain the deleted
-        knowledge store.
+        An item you delete moves to your cell&apos;s Trash, where you can restore it. Nothing
+        empties the Trash on a schedule: it stays until your account is deleted.
       </p>
       <p>
         When you ask to start Evermatter, we keep your email address with your place on the waitlist
@@ -194,6 +170,12 @@ export default function ExomemPrivacyPage() {
         last request or after your last start link expires, whichever is later. We keep the address
         and content of each email we send you for 30 days after we send it or stop trying, and then
         we remove them.
+      </p>
+      <p>
+        When we handle a notice of illegal content, we keep the notice record—who reported what, the
+        decision, and its dates—for 3 years, and then delete it. Our bases are our legal obligation
+        under the Digital Services Act (GDPR Article 6(1)(c)) and our legitimate interest in
+        defending claims (Article 6(1)(f)).
       </p>
 
       <h2 id="monthly-update-email">Monthly update email</h2>
@@ -221,7 +203,8 @@ export default function ExomemPrivacyPage() {
         We will update the revision date when this policy changes and give appropriate notice of a
         material change. Contact{" "}
         <a href="mailto:founder@substratesystems.io">founder@substratesystems.io</a> or see the{" "}
-        <Link href="/exomem/support">support page</Link> for help with privacy, export, or deletion.
+        <Link href={productHref("/exomem/support")}>support page</Link> for help with privacy,
+        export, or deletion.
       </p>
     </ExomemPublicPage>
   );

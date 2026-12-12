@@ -9,6 +9,7 @@
 
 import { CLOUD_DOWNLOAD_PATH } from "../../exomem-gateway/cloud-origin";
 import { controlPlaneKeyFromEnv } from "./security";
+import { cloudDownloadPath, cloudDownloadReturnPath } from "../exomem/cloud-download-return";
 import { loadExomemCloudResource, type EnvironmentSource } from "./cloud-config";
 import {
   downloadTicketLifetimeSeconds,
@@ -20,11 +21,14 @@ import { openHomeLoginForTicket, servingCell } from "./cloud-home-mcp";
 import { ExomemHostedError, exomemErrors } from "./errors";
 import { PRIVATE_NO_STORE_HEADERS } from "./http";
 import { safeErrorResponse } from "./next-error-response";
+import { exomemPageUrl, signInAppOrigin, signInHostMoveTarget } from "./public-origin";
 import { EXOMEM_RATE_LIMITS, takeExomemRateLimit } from "./rate-limit";
-import { resolveExomemSession } from "./sessions";
-
-// Longer than any vault path the cell accepts, short enough for a URL every proxy carries.
-const MAX_PATH_CHARS = 4096;
+import { resolveExomemSession, type ExomemSessionContext } from "./sessions";
+import {
+  clearSignInReturnCookieHeader,
+  requestHasSignInReturn,
+  signInReturnCookieHeader,
+} from "./sign-in-return-cookie";
 
 export type CloudMediaDownloadDependencies = { env?: EnvironmentSource };
 
@@ -86,16 +90,57 @@ export async function handleCloudMediaDownloadRequest(
   dependencies: CloudMediaDownloadDependencies = {}
 ): Promise<Response> {
   try {
+    const env = dependencies.env ?? process.env;
+    // The session cookie is host-only where sign-in serves, so that host — never the
+    // product site's own while the two differ — takes every move and the sign-in below.
+    const signInOrigin = signInAppOrigin(env);
+    const url = new URL(request.url);
+    // The session cookie is host-only and a link in a chat history outlives a host move.
+    const move = signInHostMoveTarget(request, url, env);
+    if (move) {
+      return new Response(null, {
+        status: 307,
+        headers: {
+          ...PRIVATE_NO_STORE_HEADERS,
+          location: move.toString(),
+        },
+      });
+    }
+
     assertOwnBrowserRequest(request);
-    const session = await resolveExomemSession(request);
+    let session: ExomemSessionContext;
+    try {
+      session = await resolveExomemSession(request);
+    } catch (error) {
+      // A clicked link is a top-level navigation, so a signed-out person lands on
+      // sign-in instead of a JSON error; every other request keeps the bare 401.
+      if (
+        !(error instanceof ExomemHostedError) ||
+        error.code !== "EXOMEM_SESSION_INVALID" ||
+        request.headers.get("sec-fetch-mode") !== "navigate"
+      ) {
+        throw error;
+      }
+      const signIn = exomemPageUrl(signInOrigin, "/exomem/sign-in", env);
+      // The download link survives the detour server-side, in the sign-in return
+      // cookies — never in the sign-in address, which the page document would carry
+      // (sign-in-return-cookie.ts). The request's own path is admitted and rebuilt, so
+      // only `path` survives — never a ticket or another parameter — and the redirect
+      // itself names a bare sign-in.
+      const downloadReturn = cloudDownloadReturnPath(`${url.pathname}${url.search}`);
+      const headers = new Headers(PRIVATE_NO_STORE_HEADERS);
+      headers.set("location", signIn.toString());
+      // Nothing stored — no usable path, or one whose cookie would not fit — still expires
+      // an older return: a return that cannot be honoured must never outlive this detour.
+      const stored = downloadReturn !== null ? signInReturnCookieHeader(downloadReturn) : null;
+      headers.append("set-cookie", stored ?? clearSignInReturnCookieHeader());
+      return new Response(null, { status: 302, headers });
+    }
     // A reviewer's session is a provider's short window onto a sample account: no stored files leave through it.
     if (session.reviewerCredentialId) throw exomemErrors.entitlementDenied();
 
-    const paths = new URL(request.url).searchParams.getAll("path");
-    if (paths.length !== 1 || paths[0] === "" || paths[0].length > MAX_PATH_CHARS) {
-      throw exomemErrors.invalidRequest();
-    }
-    const path = paths[0];
+    const path = cloudDownloadPath(url);
+    if (path === null) throw exomemErrors.invalidRequest();
 
     if (!(await takeExomemRateLimit(EXOMEM_RATE_LIMITS.ownerMediaTicketTenant, session.tenantId))) {
       throw exomemErrors.rateLimited();
@@ -140,15 +185,17 @@ export async function handleCloudMediaDownloadRequest(
     `;
     const location = new URL(CLOUD_DOWNLOAD_PATH, mcpUrl);
     location.search = new URLSearchParams({ path, ticket }).toString();
-    return new Response(null, {
-      status: 302,
-      headers: {
-        ...PRIVATE_NO_STORE_HEADERS,
-        // The gateway address carries the ticket; no page it opens may learn it.
-        "referrer-policy": "no-referrer",
-        location: location.toString(),
-      },
-    });
+    const headers = new Headers(PRIVATE_NO_STORE_HEADERS);
+    // The gateway address carries the ticket; no page it opens may learn it.
+    headers.set("referrer-policy", "no-referrer");
+    headers.set("location", location.toString());
+    // A return the browser still carries is spent once the download serves: the
+    // existing-session redirect cannot expire it (a page render carries no Set-Cookie),
+    // so the route the return leads back to does.
+    if (requestHasSignInReturn(request)) {
+      headers.append("set-cookie", clearSignInReturnCookieHeader());
+    }
+    return new Response(null, { status: 302, headers });
   } catch (error) {
     return respondError(error);
   }

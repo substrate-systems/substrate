@@ -12,6 +12,7 @@ import {
   decryptSecret,
   digestSecret,
   generateExternalToken,
+  signInCodeForTokenDigest,
   tokenDigest,
 } from "../../src/lib/exomem-hosted/security";
 import {
@@ -22,6 +23,7 @@ import {
   EXOMEM_INVITE_CAPABILITIES,
   EXOMEM_INVITE_LIMITS,
 } from "../../src/lib/exomem-hosted/self-serve-admission";
+import { LEGACY_OAUTH_PATH, OAUTH_PATH } from "../../src/lib/exomem/oauth-paths";
 
 const databaseUrl = process.env.EXOMEM_E2E_DATABASE_URL;
 if (!databaseUrl) {
@@ -176,8 +178,8 @@ export async function seedOwner(state: OwnerState, email = uniqueEmail(state)): 
     tenantId,
     supportReference: `EX-${tenant.rows[0]!.support_reference}`,
     cookies: [
-      { name: "exomem_session", value: session, url: BASE_URL },
-      { name: "exomem_csrf", value: csrf, url: BASE_URL },
+      { name: "evermatter_session", value: session, url: BASE_URL },
+      { name: "evermatter_csrf", value: csrf, url: BASE_URL },
     ],
   };
 }
@@ -245,6 +247,11 @@ export async function seedReviewer(): Promise<{ username: string; password: stri
   return { username, password };
 }
 
+/** Self-registered apps register and are admitted only while the operator keeps their lane open. */
+export async function openSelfRegistration(): Promise<void> {
+  await pool.query("UPDATE exomem_oauth_generic_client_lane SET enabled = true");
+}
+
 type SeededClient = {
   clientId: string;
   redirectUri: string;
@@ -266,8 +273,7 @@ export async function seedClient(input: {
   const clientId = `journey-e2e-${randomUUID()}`;
   const redirectUris = JSON.stringify([input.redirectUri]);
   const selfNamed = input.namedBy === "itself";
-  // Self-registered apps are admitted only while the operator keeps their lane open.
-  if (selfNamed) await pool.query("UPDATE exomem_oauth_generic_client_lane SET enabled = true");
+  if (selfNamed) await openSelfRegistration();
   await pool.query(
     `INSERT INTO exomem_oauth_clients (
        client_id, admission_mode, enabled, redirect_uris, redirect_uris_digest,
@@ -287,12 +293,23 @@ export async function seedClient(input: {
   return { clientId, redirectUri: input.redirectUri, name: input.name };
 }
 
-/** An authorization request the way an app opens it: the URL the browser goes to first. */
-export function authorizeRequest(client: SeededClient): { url: string; state: string } {
+/**
+ * An authorization request the way an app opens it: the URL the browser goes to first, and the
+ * PKCE verifier the app keeps for its token exchange. `legacy` opens it the way a connection made
+ * before the Evermatter path does: the legacy path and scope names.
+ */
+export function authorizeRequest(
+  client: SeededClient,
+  { legacy = false }: { legacy?: boolean } = {}
+): {
+  url: string;
+  state: string;
+  verifier: string;
+} {
   const state = `state-${randomUUID()}`;
   const verifier = randomBytes(32).toString("base64url");
   const challenge = createHash("sha256").update(verifier).digest("base64url");
-  const url = new URL("/api/exomem/oauth/authorize", BASE_URL);
+  const url = new URL(`${legacy ? LEGACY_OAUTH_PATH : OAUTH_PATH}/authorize`, BASE_URL);
   url.search = new URLSearchParams({
     response_type: "code",
     client_id: client.clientId,
@@ -300,10 +317,10 @@ export function authorizeRequest(client: SeededClient): { url: string; state: st
     state,
     code_challenge: challenge,
     code_challenge_method: "S256",
-    scope: "exomem.read exomem.write",
+    scope: legacy ? "exomem.read exomem.write" : "evermatter.read evermatter.write",
     resource: CLOUD_MCP_URL,
   }).toString();
-  return { url: url.toString(), state };
+  return { url: url.toString(), state, verifier };
 }
 
 /** How many live grants this app holds. */
@@ -318,14 +335,15 @@ export async function grantCount(client: SeededClient): Promise<number> {
 }
 
 /**
- * The sign-in link the server queued for an owner (email 01), as the email carries it.
- * This stands in for Brevo: it marks the email sent the way the delivery worker does once
- * Brevo accepts it (markMagicLinkDeliverySent), because a link works only after it went out.
+ * The code in the sign-in email the server queued for an owner (email 01), derived from the
+ * queued token the way the sender derives it. This stands in for Brevo: it marks the email sent
+ * the way the delivery worker does once Brevo accepts it (markMagicLinkDeliverySent), because a
+ * code works only after its email went out.
  */
-export async function signInLinkFor(email: string): Promise<string> {
-  const { rows } = await pool.query<{ secret: unknown }>(
+export async function signInCodeFor(email: string): Promise<string> {
+  const { rows } = await pool.query<{ token_digest: Buffer }>(
     `WITH queued AS (
-       SELECT outbox.id, outbox.token_id, outbox.secret_ciphertext
+       SELECT outbox.id, outbox.token_id
        FROM exomem_access_delivery_outbox AS outbox
        JOIN exomem_access_tokens AS token ON token.id = outbox.token_id
        JOIN exomem_users ON exomem_users.id = token.user_id
@@ -337,41 +355,55 @@ export async function signInLinkFor(email: string): Promise<string> {
            lease_owner = NULL, lease_expires_at = NULL, last_error_code = NULL,
            sent_at = now(), updated_at = now()
        FROM queued WHERE outbox.id = queued.id
-     ), delivered AS (
-       UPDATE exomem_access_tokens AS token
-       SET delivery_state = 'sent', delivered_at = now()
-       FROM queued WHERE token.id = queued.token_id
      )
-     SELECT secret_ciphertext AS secret FROM queued`,
+     UPDATE exomem_access_tokens AS token
+     SET delivery_state = 'sent', delivered_at = now()
+     FROM queued WHERE token.id = queued.token_id
+     RETURNING token.token_digest`,
     [email]
   );
-  if (!rows[0]) throw new Error(`no sign-in link queued for ${email}`);
-  const payload = JSON.parse(
-    decryptSecret(rows[0].secret as Parameters<typeof decryptSecret>[0]).reveal()
-  ) as { token: string };
-  return `${BASE_URL}/exomem/sign-in#${payload.token}`;
+  if (!rows[0]) throw new Error(`no sign-in email queued for ${email}`);
+  return signInCodeForTokenDigest(Buffer.from(rows[0].token_digest), "sign_in");
 }
 
 /**
- * The start link a new person's "Start with your email" queued (email 01w). The start
- * route queues it after it answers, so this waits a few seconds for the row.
+ * The code a new person's request emailed: a start email (01w) after "Start with your email",
+ * or the invitation's new code when an operator's invitation was open to the address. The start
+ * route queues it after it answers, so this waits a few seconds for the row. It also marks the
+ * invitation delivered, as the delivery worker does once Brevo accepts the email.
  */
-export async function startLinkFor(email: string): Promise<string> {
+export async function startCodeFor(
+  email: string,
+  kind: "start" | "invitation_waiting" = "start"
+): Promise<string> {
   const deadline = Date.now() + 5_000;
   for (;;) {
     const { rows } = await pool.query<{ payload: unknown }>(
       `SELECT payload_ciphertext AS payload FROM exomem_email_outbox
-       WHERE recipient = $1 AND kind = 'start'
+       WHERE recipient = $1 AND kind = $2
        ORDER BY created_at DESC LIMIT 1`,
-      [email]
+      [email, kind]
     );
     if (rows[0]) {
       const payload = JSON.parse(
         decryptSecret(rows[0].payload as Parameters<typeof decryptSecret>[0]).reveal()
-      ) as { token: string };
-      return `${BASE_URL}/exomem/invite#${payload.token}`;
+      ) as { codeId: string; inviteId: string };
+      // This stands in for Brevo, as signInCodeFor does: the code of an email works only once the
+      // email went out, which the delivery worker records when Brevo accepts it.
+      const sent = await pool.query<{ token_digest: Buffer }>(
+        "UPDATE exomem_invite_codes SET sent_at = now() WHERE id = $1 RETURNING token_digest",
+        [payload.codeId]
+      );
+      await pool.query(
+        "UPDATE exomem_invites SET delivery_state = 'sent', delivered_at = now() WHERE id = $1",
+        [payload.inviteId]
+      );
+      return signInCodeForTokenDigest(
+        Buffer.from(sent.rows[0]!.token_digest),
+        kind === "start" ? "start" : "invitation"
+      );
     }
-    if (Date.now() > deadline) throw new Error(`no start link queued for ${email}`);
+    if (Date.now() > deadline) throw new Error(`no ${kind} email queued for ${email}`);
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
 }

@@ -115,6 +115,8 @@ export type CloudCustodyObservation = {
   last_live_key_destroyed_at: string | null;
   retention_sources: unknown[] | null;
   keys_expire_at: string | null;
+  /** Forecast for the backup bucket. The backup_absent_at field records confirmed absence. */
+  backup_expires_at: string | null;
   backup_hidden_at: string | null;
   backup_absent_at: string | null;
   node_snapshots_cleared_at: string | null;
@@ -304,9 +306,12 @@ async function readNewestCloudCell(
            entitlement.source_state
     FROM exomem_cloud_cells AS cell
     LEFT JOIN exomem_entitlements AS entitlement ON entitlement.tenant_id = cell.tenant_id
-    WHERE cell.tenant_id = ${tenantId}::uuid
-    ORDER BY cell.created_at DESC
-    LIMIT 1
+    WHERE cell.cell_id = COALESCE(
+      exomem_cloud_active_cell_id(${tenantId}::uuid),
+      -- A deleted account still reports the custody and expiry of its newest cell.
+      (SELECT newest.cell_id FROM exomem_cloud_cells AS newest
+        WHERE newest.tenant_id = ${tenantId}::uuid ORDER BY newest.created_at DESC LIMIT 1)
+    )
   `;
   return rows[0] as (CloudCellStatusRow & CloudCellUsageRow) | undefined;
 }
@@ -324,6 +329,13 @@ export async function getOwnerCloudHomeStatus(tenantId: string): Promise<{
   runningRelease: string | null;
 }> {
   const row = await readNewestCloudCell(tenantId);
+  const recordedExpiry = row?.custody_observation?.backup_expires_at;
+  const backupExpiry =
+    row?.desired_state === "deleted" &&
+    row.last_live_key_destroyed_at &&
+    typeof recordedExpiry === "string"
+      ? new Date(recordedExpiry)
+      : null;
   return {
     runningRelease: row?.running_release ?? null,
     status: mapCloudCellToLifecycleStatus(row),
@@ -335,6 +347,8 @@ export async function getOwnerCloudHomeStatus(tenantId: string): Promise<{
       last_live_key_destroyed_at: row?.last_live_key_destroyed_at?.toISOString() ?? null,
       retention_sources: row?.key_retention_sources ?? null,
       keys_expire_at: row?.keys_expire_at?.toISOString() ?? null,
+      backup_expires_at:
+        backupExpiry && Number.isFinite(backupExpiry.getTime()) ? backupExpiry.toISOString() : null,
       backup_hidden_at: row?.backup_hidden_at?.toISOString() ?? null,
       backup_absent_at: row?.backup_absent_at?.toISOString() ?? null,
       node_snapshots_cleared_at: row?.node_snapshots_cleared_at?.toISOString() ?? null,

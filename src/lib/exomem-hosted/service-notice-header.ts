@@ -14,7 +14,14 @@ import {
   type ServiceNotice,
 } from "./service-notice-model";
 import { statusPageUrl } from "./status-page-url";
+import { exomemPublicPageUrl } from "./public-origin";
 import { emailDateTime, emailTimeSpan } from "../email-templates/exomem-email-time";
+import {
+  tenantLockNoticeSentence,
+  tenantLockWaitOperationWords,
+  type TenantLockNoticeChange,
+  type TenantLockWaitOperation,
+} from "../exomem/tenant-lock-notice-copy";
 
 export const SAY_MAX_CHARS = 400;
 export const NOTICE_HEADER = "x-exomem-service-notice";
@@ -82,6 +89,145 @@ export function composeNoticeSay(
 
 function isoSeconds(at: Date): string {
   return `${at.toISOString().slice(0, 19)}Z`;
+}
+
+/** The account's waiting sign-in reset, as the token lookup carries it (add-sign-in-reset D2). */
+export type AccountNoticeReset = { requestedAt: Date; dueAt: Date; closesAt: Date };
+
+/**
+ * The `say` of the `account` notice (add-sign-in-reset D2): `scheduled` before the due time and
+ * `active` after. The tail names the cancel page by its public URL — never an account
+ * identifier — and is true for every owner: cancel there with two consecutive codes of the
+ * authenticator app or a recovery code, or sign in on Home with a passkey. Times are UTC
+ * because the assistant does not know the person's time zone.
+ */
+function composeAccountNoticeSay(
+  reset: AccountNoticeReset,
+  at: Date
+): { state: "scheduled" | "active"; say: string } {
+  const cancelUrl = exomemPublicPageUrl("/exomem/reset").toString();
+  // The cancel instruction comes first: the header clip takes from the tail, so the dates —
+  // the part that can stand losing — sit last (add-sign-in-reset, third-correction low 7).
+  const tail = `they can cancel at ${cancelUrl} with two consecutive codes of their authenticator app or a recovery code, or sign in on Home with a passkey that signs in on its own`;
+  if (at.getTime() < reset.dueAt.getTime()) {
+    return {
+      state: "scheduled",
+      say:
+        SAY_INSTRUCTION +
+        `if someone asked to reset how this Evermatter account signs in and that was not them, ` +
+        tail +
+        `, before ${emailDateTime(reset.dueAt, null)} — the ask came on ${emailDateTime(reset.requestedAt, null)}.`,
+    };
+  }
+  return {
+    state: "active",
+    say:
+      SAY_INSTRUCTION +
+      `if someone asked to reset how this Evermatter account signs in and that was not them, ` +
+      tail +
+      ` — it can be finished at any moment. The ask came on ${emailDateTime(reset.requestedAt, null)}.`,
+  };
+}
+
+/**
+ * Whether an encoded notice header names an incident: the gateway decodes it to let an active
+ * incident stay ahead of an account notice, while maintenance yields (add-sign-in-reset, D-F).
+ */
+export function noticeHeaderIsIncident(header: string): boolean {
+  try {
+    const parsed = JSON.parse(Buffer.from(header, "base64url").toString("utf8")) as {
+      kind?: unknown;
+    };
+    return parsed.kind === "incident";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The header value for a waiting sign-in reset: kind `account`, `starts_at` the request and
+ * `ends_at` the due time while scheduled or the finish window's close once due. Composed per
+ * request — the reset belongs to one account, so the operator notices' shared cache cannot hold
+ * it — and bounded the same way. `null` once the window closed.
+ */
+export function encodeAccountNoticeHeader(reset: AccountNoticeReset, at: Date): string | null {
+  if (at.getTime() >= reset.closesAt.getTime()) return null;
+  const { state, say } = composeAccountNoticeSay(reset, at);
+  const json = JSON.stringify({
+    v: 1,
+    kind: "account",
+    state,
+    starts_at: isoSeconds(reset.requestedAt),
+    ends_at: isoSeconds(state === "scheduled" ? reset.dueAt : reset.closesAt),
+    say: clip(say, SAY_MAX_CHARS),
+  });
+  return Buffer.from(json, "utf8").toString("base64url");
+}
+
+/** The tenant lock's live wait or recent custody change, as the token lookup carries it. */
+export type TenantLockReplyNotice =
+  | {
+      kind: "wait";
+      operation: TenantLockWaitOperation;
+      requestedAt: Date;
+      dueAt: Date;
+      closesAt: Date;
+    }
+  | {
+      kind: "change";
+      change: TenantLockNoticeChange;
+      operation: TenantLockWaitOperation | null;
+      occurredAt: Date;
+      endsAt: Date;
+    };
+
+/**
+ * The `say` of the tenant lock's `account` notice: what happened, then where the owner acts
+ * (Home, by its public URL), then the dates, which the header clip takes first. No vault content.
+ */
+function composeTenantLockNoticeSay(notice: TenantLockReplyNotice, at: Date): string {
+  const homeUrl = exomemPublicPageUrl("/exomem/home").toString();
+  if (notice.kind === "wait") {
+    const when =
+      at.getTime() < notice.dueAt.getTime()
+        ? `It can run from ${emailDateTime(notice.dueAt, null)}`
+        : `It can run now, until ${emailDateTime(notice.closesAt, null)}`;
+    return (
+      SAY_INSTRUCTION +
+      `someone asked to ${tenantLockWaitOperationWords(notice.operation)} this Evermatter without its unlock secret. ` +
+      `If that was not them, they can cancel it in Home at ${homeUrl}. ` +
+      `${when}; the ask came on ${emailDateTime(notice.requestedAt, null)}.`
+    );
+  }
+  return (
+    SAY_INSTRUCTION +
+    `${tenantLockNoticeSentence(notice.change, notice.operation)} ` +
+    `If that was not them, they can check it and act in Home at ${homeUrl}. ` +
+    `It happened on ${emailDateTime(notice.occurredAt, null)}.`
+  );
+}
+
+/**
+ * The header value for the tenant lock: kind `account`, state `active`, `starts_at` the wait's
+ * request or the change, `ends_at` the wait's finish window or the notice window. Composed per
+ * request like the sign-in reset's; `null` once the window closed.
+ */
+export function encodeTenantLockNoticeHeader(
+  notice: TenantLockReplyNotice,
+  at: Date
+): string | null {
+  const startsAt = notice.kind === "wait" ? notice.requestedAt : notice.occurredAt;
+  const endsAt = notice.kind === "wait" ? notice.closesAt : notice.endsAt;
+  if (at.getTime() >= endsAt.getTime()) return null;
+  const json = JSON.stringify({
+    v: 1,
+    kind: "account",
+    state: "active",
+    starts_at: isoSeconds(startsAt),
+    ends_at: isoSeconds(endsAt),
+    say: clip(composeTenantLockNoticeSay(notice, at), SAY_MAX_CHARS),
+  });
+  return Buffer.from(json, "utf8").toString("base64url");
 }
 
 /** Base64url of UTF-8 JSON, the header's one shape (D3). Carries no tenant data. */

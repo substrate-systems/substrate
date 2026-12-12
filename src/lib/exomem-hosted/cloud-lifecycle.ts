@@ -373,10 +373,13 @@ export async function reconcileCloudCellDesiredState(
   options: { cancelledRetentionDays?: number; now?: Date } = {}
 ): Promise<CloudDesiredCellState | null> {
   return withExomemTransaction(async (tx) => {
-    // A tenant has at most one live cell (a unique index).
+    // A re-key may hold two live rows. Tenant-named lifecycle acts on the mapping's active
+    // cell outside a re-key. While the marked read_only cell exists, a non-deletion transition
+    // is held: the marker must stay read_only and the replacement is not yet the destination.
+    // Account deletion is safer only when it deletes every live row, including the replacement.
     const { rows: liveCells } = await tx`
       /* exomem-cloud:reconcile-lock-cell */
-      SELECT cell_id
+      SELECT cell_id, rekey_new_cell_id
       FROM exomem_cloud_cells
       WHERE tenant_id = ${tenantId}::uuid
         AND desired_state <> 'deleted'
@@ -450,12 +453,21 @@ export async function reconcileCloudCellDesiredState(
     //
     // An overlapping reconcile that deleted the cell committed before the
     // lock above returned, so this transaction found no live cell and stopped.
-    await tx`
+    const activeCellId = (await tx`
+      SELECT exomem_cloud_active_cell_id(${tenantId}::uuid) AS cell_id
+    `).rows[0]?.cell_id as string | undefined;
+    const activeIsMarked = liveCells.some((cell) => cell.cell_id === activeCellId && cell.rekey_new_cell_id);
+    const targetCellIds = target === "deleted"
+      ? liveCells.map((cell) => cell.cell_id as string)
+      : activeIsMarked
+        ? []
+        : [activeCellId ?? (liveCells[0].cell_id as string)];
+    if (targetCellIds.length > 0) await tx`
       UPDATE exomem_cloud_cells
       SET desired_state = ${target},
           cancellation_notice_sent_at =
             CASE WHEN ${target} = 'running' THEN NULL ELSE cancellation_notice_sent_at END
-      WHERE cell_id = ${liveCells[0].cell_id as string}
+      WHERE cell_id = ANY(${targetCellIds}::text[])
     `;
 
     // D2: the transaction that deletes the cell also revokes consent, and D1
@@ -463,7 +475,7 @@ export async function reconcileCloudCellDesiredState(
     // transaction, so the grant can never be lost after the deletion commits.
     if (target === "deleted") {
       await revokeCloudResourceConsent(tx, tenantId);
-      await recordCellDeletionGrant(tx, liveCells[0].cell_id as string);
+      for (const cellId of targetCellIds) await recordCellDeletionGrant(tx, cellId);
     }
 
     const mirror = deletionPending ? null : cloudDesiredStateToTenantMirror(target);

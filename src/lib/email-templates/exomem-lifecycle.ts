@@ -362,7 +362,7 @@ export function renderExomemConfirmNewEmailEmail(input: {
     band: "arrive",
     headline: "Confirm your new email",
     body: [
-      `Confirm this to send Evermatter sign-in links to ${input.newEmail}. We’ll also request an update to your receipt address. Check Home for the verified result.`,
+      `Confirm this to send Evermatter sign-in codes to ${input.newEmail}. We’ll also request an update to your receipt address. Check Home for the verified result.`,
     ],
     action: { label: "Confirm this address", url: input.confirmUrl },
     smallPrint: `Works once, until ${left ? `${until} (${left})` : until}. If you didn’t ask for this, ignore it: nothing changes.`,

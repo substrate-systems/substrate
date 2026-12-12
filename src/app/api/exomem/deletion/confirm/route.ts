@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { confirmDeletion } from "@/lib/exomem-hosted/deletion";
 import { exomemErrors } from "@/lib/exomem-hosted/errors";
 import { safeErrorResponse } from "@/lib/exomem-hosted/next-error-response";
+import { tenantLockEnabled } from "@/lib/exomem-hosted/tenant-lock-switch";
+import { proofField, totpCodeField } from "@/lib/exomem-hosted/tenant-lock-route-input";
 import {
   clearSessionCookies,
   resolveExomemSession,
@@ -21,10 +23,16 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     } catch {
       throw exomemErrors.invalidRequest();
     }
-    if (typeof body.token !== "string" || Object.keys(body).some((key) => key !== "token")) {
+    // With the tenant lock switch on, a locked cell's deletion may carry its ceremony proof and app
+    // code; with it off the body is exactly the token.
+    const keys = tenantLockEnabled() ? ["token", "proof", "totpCode"] : ["token"];
+    if (typeof body.token !== "string" || Object.keys(body).some((key) => !keys.includes(key))) {
       throw exomemErrors.invalidRequest();
     }
-    const result = await confirmDeletion(body.token, session);
+    const result = await confirmDeletion(body.token, session, undefined, {
+      proof: body.proof === undefined || body.proof === null ? null : proofField(body.proof),
+      totpCode: totpCodeField(body.totpCode),
+    });
     const response = NextResponse.json(
       { success: true, ...result },
       {

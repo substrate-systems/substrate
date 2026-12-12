@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash, generateKeyPairSync } from "node:crypto";
-import { beforeEach, describe, it } from "node:test";
+import { afterEach, beforeEach, describe, it } from "node:test";
 import { isDeepStrictEqual } from "node:util";
 import { jwtVerify } from "jose";
 import { deriveCloudCellBearer } from "../../lib/exomem-hosted/cloud-cell-bearer";
@@ -44,6 +44,7 @@ const LOGIN: ActiveCloudOAuthLogin = {
   clientId: "https://client.example.test/oauth/metadata.json",
   resource: RESOURCE,
   cellId: CELL,
+  cellNamespace: null,
   cellDesiredState: "running",
   client: {
     clientName: null,
@@ -54,6 +55,7 @@ const LOGIN: ActiveCloudOAuthLogin = {
     redirectUris: ["https://client.example.test/callback"],
   },
   firstParty: false,
+  reset: null,
 };
 
 async function handoffToken(login = LOGIN, key = privateKey): Promise<string> {
@@ -127,6 +129,9 @@ async function forwardMcp(config: ExomemCloudConfig, login = LOGIN): Promise<Hea
 
 describe("Cloud upload handoff at the gateway", () => {
   beforeEach(() => resetCloudGatewayConcurrencyForTests());
+  afterEach(() => {
+    delete process.env.EXOMEM_TENANT_LOCK;
+  });
 
   it("gives an upload cell this login's origin proof and the route capsule", async () => {
     const headers = await forwardMcp(CONFIG);
@@ -259,6 +264,123 @@ describe("Cloud upload handoff at the gateway", () => {
     }
   });
 
+  // A cell that cellctl placed under the new name must be reached there: the original name would
+  // be a different namespace, so the upload would fail for every such cell.
+  it("streams to the namespace cellctl stored for the cell", async () => {
+    let url = "";
+    const { request } = uploadRequest(await handoffToken());
+    const response = await handleCloudUploadRequest(
+      request,
+      deps({
+        findLogin: async () => ({ ...LOGIN, cellNamespace: `evm-cell-${CELL}` }),
+        fetchCell: async (input) => {
+          url = String(input);
+          return Response.json({ state: "held" }, { status: 201 });
+        },
+      })
+    );
+    assert.equal(response.status, 201);
+    assert.equal(url, `http://cell.evm-cell-${CELL}.svc.cluster.local:8765/upload`);
+  });
+
+  // The stored name is data: a value that is not this cell's own must never become a hostname, and
+  // the original name is no fallback because it would hide the corrupt value.
+  it("refuses a stored namespace that is not the cell's own before reading bytes", async () => {
+    const { request, bodyRead } = uploadRequest(await handoffToken());
+    const response = await handleCloudUploadRequest(
+      request,
+      deps({
+        findLogin: async () => ({ ...LOGIN, cellNamespace: "exo-cell-bbbbbbbbbbbbbbbb" }),
+      })
+    );
+    assert.equal(response.status, 500);
+    assert.deepEqual(await response.json(), { error: "CELL_NAMESPACE_INVALID" });
+    assert.equal(bodyRead(), false);
+  });
+
+  it("answers a marked non-running cell with the re-key reply before reading bytes", async () => {
+    process.env.EXOMEM_TENANT_LOCK = "true";
+    const retryAt = new Date("2027-01-02T03:04:05.000Z");
+    const marked: ActiveCloudOAuthLogin = {
+      ...LOGIN,
+      cellDesiredState: "read_only",
+      rekeyNewCellId: "bbbbbbbbbbbbbbbb",
+      rekeyRetryAt: retryAt,
+    };
+    const { request, bodyRead } = uploadRequest(await handoffToken(marked));
+
+    const response = await handleCloudUploadRequest(
+      request,
+      deps({ findLogin: async () => marked })
+    );
+
+    assert.equal(response.status, 503);
+    assert.deepEqual(await response.json(), {
+      error: "CELL_REKEYING",
+      message: "a re-key is running, retry at 2027-01-02T03:04:05.000Z",
+      retry_at: "2027-01-02T03:04:05.000Z",
+    });
+    assert.equal(bodyRead(), false);
+  });
+
+  it("keeps CELL_NOT_READY for an unmarked cell or with the tenant-lock switch off", async () => {
+    const retryAt = new Date("2027-01-02T03:04:05.000Z");
+    const marked: ActiveCloudOAuthLogin = {
+      ...LOGIN,
+      cellDesiredState: "read_only",
+      rekeyNewCellId: "bbbbbbbbbbbbbbbb",
+      rekeyRetryAt: retryAt,
+    };
+    const unmarked: ActiveCloudOAuthLogin = {
+      ...LOGIN,
+      cellDesiredState: "read_only",
+      rekeyNewCellId: null,
+      rekeyRetryAt: null,
+    };
+    const cases: Array<[string, ActiveCloudOAuthLogin, boolean]> = [
+      ["unmarked with the switch on", unmarked, true],
+      ["marked with the switch off", marked, false],
+    ];
+    for (const [name, login, locked] of cases) {
+      if (locked) process.env.EXOMEM_TENANT_LOCK = "true";
+      else delete process.env.EXOMEM_TENANT_LOCK;
+      const { request, bodyRead } = uploadRequest(await handoffToken(login));
+      const response = await handleCloudUploadRequest(
+        request,
+        deps({ findLogin: async () => login })
+      );
+      assert.equal(response.status, 503, name);
+      assert.deepEqual(await response.json(), { error: "CELL_NOT_READY" }, name);
+      assert.equal(bodyRead(), false, name);
+    }
+  });
+
+  // An assistant's servers upload for all of its users from a few network addresses. A failed
+  // handoff gets its 401 and takes nothing, and a resolved one takes only its identity limit.
+  it("answers a failed handoff with its 401 and takes only the identity limit for a resolved one", async () => {
+    const buckets: string[] = [];
+    const takeRateLimit: CloudGatewayDependencies["takeRateLimit"] = async (rule) => {
+      buckets.push(rule.scope);
+      return true;
+    };
+    const send = async (token: string, overrides: Partial<CloudGatewayDependencies>) => {
+      const { request } = uploadRequest(token);
+      request.headers.set("x-real-ip", "203.0.113.9");
+      return handleCloudUploadRequest(request, deps({ takeRateLimit, ...overrides }));
+    };
+
+    const { privateKey: otherKey } = generateKeyPairSync("ed25519");
+    assert.equal((await send(await handoffToken(LOGIN, otherKey), {})).status, 401);
+    assert.equal((await send(await handoffToken(), { findLogin: async () => null })).status, 401);
+    assert.deepEqual(buckets, [], "a forged capsule and a revoked login take nothing");
+
+    const resolved = await send(await handoffToken(), {
+      fetchCell: async () => new Response("{}", { status: 200 }),
+    });
+    assert.equal(resolved.status, 200);
+    assert.deepEqual(buckets, ["exomem:mcp:identity"]);
+  });
+
   it("streams the body to the cell's fixed receiver with fresh origin bound to the exact ticket", async () => {
     const held = { state: "held", file: { download_url: "exomem-held:synthetic" } };
     let url = "";
@@ -286,6 +408,9 @@ describe("Cloud upload handoff at the gateway", () => {
     assert.equal(headers.get("x-exomem-cloud-upload-ticket"), `exomem-upload:${NONCE}`);
     assert.equal(headers.get("content-type"), "multipart/form-data; boundary=x");
     assert.equal(body, "--x\r\n...original bytes...\r\n--x--\r\n");
+    // Old-release cells read only `x-exomem-*`, so the proof and ticket go under both spellings.
+    assert.equal(headers.get("x-evermatter-cloud-upload-ticket"), `exomem-upload:${NONCE}`);
+    assert.equal(headers.get("x-evermatter-cloud-origin"), headers.get("x-exomem-cloud-origin"));
     const proof = await jwtVerify(headers.get("x-exomem-cloud-origin")!, publicKey, {
       issuer: RESOURCE,
       audience: "exomem-cloud-origin",
@@ -296,6 +421,31 @@ describe("Cloud upload handoff at the gateway", () => {
       createHash("sha256").update(`exomem-upload:${NONCE}`).digest("hex")
     );
     assert.ok(proof.payload.exp! - proof.payload.iat! <= 60);
+  });
+
+  it("relays the save's state header and the cell's exact answer bytes, and forwards the declared length", async () => {
+    // The client's served line reads both: a lost header leaves a saved file reported as a failure.
+    const exact = '{"state":"saved",  "file":{"download_url":"exomem-held:synthetic"}}';
+    let forwardedLength: string | null = null;
+    const { request } = uploadRequest(await handoffToken());
+    request.headers.set("content-length", "34");
+    const response = await handleCloudUploadRequest(
+      request,
+      deps({
+        fetchCell: async (_input, init) => {
+          forwardedLength = new Headers(init?.headers).get("content-length");
+          await new Response(init?.body).arrayBuffer();
+          return new Response(exact, {
+            status: 201,
+            headers: { "content-type": "application/json", "exomem-upload-state": "saved" },
+          });
+        },
+      })
+    );
+    assert.equal(response.status, 201);
+    assert.equal(response.headers.get("exomem-upload-state"), "saved");
+    assert.equal(await response.text(), exact);
+    assert.equal(forwardedLength, "34");
   });
 
   it("withholds the held handle when the login is revoked while the bytes stream", async () => {

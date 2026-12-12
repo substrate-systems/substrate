@@ -2,11 +2,11 @@ import type { NextResponse } from "next/server";
 import { sqlWithin } from "@/lib/db/pg-sql";
 import { readExomemThemeSnapshot, type ExomemThemeSnapshot } from "@/lib/exomem/theme";
 import {
-  EXOMEM_THEME_COOKIE_PREFIX,
   exomemThemeCookieName,
   themeBindingFromCsrfDigest,
   themeBindingFromCsrfToken,
 } from "@/lib/exomem/theme-binding";
+import { setRenamedCookie, THEME_COOKIE_PREFIX } from "./renamed-cookies";
 import { findExomemSessionByDigest, type ExomemSessionRow } from "./db";
 import { digestSecret, tokenDigest } from "./security";
 
@@ -29,9 +29,11 @@ export function pruneExomemThemeSnapshots(
   const names = new Set(["exomem_theme", "exomem_theme_scope"]);
   for (const part of (request?.headers.get("cookie") ?? "").split(";")) {
     const name = part.slice(0, part.indexOf("=")).trim();
+    // Every snapshot under the former prefix goes; the kept binding's is rewritten under the new one.
     if (
-      name.startsWith(EXOMEM_THEME_COOKIE_PREFIX) &&
-      name !== exomemThemeCookieName(keepBinding ?? "")
+      name.startsWith(THEME_COOKIE_PREFIX.legacy) ||
+      (name.startsWith(THEME_COOKIE_PREFIX.name) &&
+        name !== exomemThemeCookieName(keepBinding ?? "").name)
     )
       names.add(name);
   }
@@ -51,7 +53,9 @@ export async function refreshExomemThemeSnapshot(
   response: NextResponse,
   sessionToken: string | null,
   csrfToken: string | null,
-  cachedValue?: string | null
+  cachedValue?: string | null,
+  // Whether the request carried this snapshot under its former name, which then expires.
+  formerCarried = false
 ): Promise<void> {
   if (!sessionToken || !csrfToken) return;
   const binding = themeBindingFromCsrfToken(csrfToken);
@@ -73,7 +77,8 @@ export async function refreshExomemThemeSnapshot(
     const cached = readExomemThemeSnapshot(cachedValue);
     if (cached?.binding === binding) snapshot = cached;
   }
-  response.cookies.set(
+  setRenamedCookie(
+    response,
     exomemThemeCookieName(binding),
     JSON.stringify(
       snapshot ?? { scope: "", binding, choice: "auto", effective: null, expiresAt: null }
@@ -84,6 +89,7 @@ export async function refreshExomemThemeSnapshot(
       secure: process.env.NODE_ENV === "production",
       httpOnly: false,
       ...(snapshot?.expiresAt ? { expires: new Date(snapshot.expiresAt) } : {}),
-    }
+    },
+    formerCarried
   );
 }

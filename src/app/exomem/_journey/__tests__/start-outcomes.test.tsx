@@ -3,14 +3,16 @@ import { after, before, it, mock } from "node:test";
 import { JSDOM } from "jsdom";
 import { act, createElement, type ReactNode } from "react";
 import { EXOMEM_SIGN_IN_EVENT_KEY } from "@/lib/exomem-hosted/hosted-browser";
-import { failureCopy, limitedCopy } from "../copy";
+import { OWNER_SIGN_IN_TTL_MS, SIGN_IN_CODE_MAX_ATTEMPTS } from "@/lib/exomem/access-limits";
+import { codeCopy, failureCopy, limitedCopy, sentCopy } from "../copy";
 
-// The start flow runs for real against a stubbed /api/exomem/access/start. Stylesheets, the drawn
+// The start flow runs for real against a stubbed /api/evermatter/access/start. Stylesheets, the drawn
 // field, tiles, wordmark and theme control are stood in for, since this runner loads no CSS.
 // Cloudflare's widget is stood in for too: it is not ours, and its token is not the question.
 before(() => {
   for (const path of [
     "../journey.module.css",
+    "../../_factors/factors.module.css",
     "../../../../components/exomem/phone.module.css",
     "../../../../components/exomem/Button.module.css",
     "../../../../components/exomem/TextField.module.css",
@@ -18,6 +20,7 @@ before(() => {
     "../../../../components/exomem/SourceOffer.module.css",
     "../../../../components/exomem/Transitions.module.css",
     "../../../../components/exomem/SegmentedSwitch.module.css",
+    "../../../../components/exomem/CodeSlots.module.css",
   ])
     mock.module(path, { defaultExport: {} });
   for (const [path, name] of [
@@ -25,6 +28,7 @@ before(() => {
     ["../../../../components/exomem/PairedTiles", "PairedTiles"],
     ["../../../../components/exomem/Wordmark", "Wordmark"],
     ["../../../../components/exomem/ThemeToggle", "ThemeToggle"],
+    ["../../../../components/exomem/Mark", "Mark"],
   ])
     mock.module(path, { namedExports: { [name]: () => null } });
   mock.module("next/link", {
@@ -55,15 +59,20 @@ async function submitAddress(answer: { status: number; body: Record<string, unkn
   });
   const originals = new Map<string, PropertyDescriptor | undefined>();
   let sessionChecks = 0;
+  const codesTried: string[] = [];
   for (const [key, value] of Object.entries({
     window: dom.window,
     document: dom.window.document,
     MutationObserver: dom.window.MutationObserver,
     IS_REACT_ACT_ENVIRONMENT: true,
-    fetch: async (url: string) => {
-      if (String(url).endsWith("/api/exomem/access/start"))
+    fetch: async (url: string, init?: RequestInit) => {
+      if (String(url).endsWith("/api/evermatter/access/start"))
         return new Response(JSON.stringify(answer.body), { status: answer.status });
-      if (String(url).endsWith("/api/exomem/access/session")) sessionChecks += 1;
+      if (String(url).endsWith("/api/evermatter/access/session")) sessionChecks += 1;
+      if (String(url).endsWith("/api/evermatter/access/magic-link/code")) {
+        codesTried.push(JSON.parse(String(init?.body)).code);
+        return new Response(JSON.stringify({ status: "code_refused" }), { status: 401 });
+      }
       return new Response("{}", { status: 404 });
     },
   })) {
@@ -73,17 +82,15 @@ async function submitAddress(answer: { status: number; body: Record<string, unkn
   // React DOM reads the browser it runs in when it loads, so it loads after the globals.
   const { createRoot } = await import("react-dom/client");
   const { StartFlow } = await import("../start-flow");
-  const root = createRoot(document.getElementById("mount")!);
-  await act(async () =>
-    root.render(
-      createElement(StartFlow, {
-        context: { kind: "web" },
-        reviewerEnabled: false,
-        statusPageUrl: "https://status.example.test/",
-        frame: {},
-      })
-    )
-  );
+  const flow = createElement(StartFlow, {
+    context: { kind: "web" },
+    reviewerEnabled: false,
+    statusPageUrl: "https://status.example.test/",
+    frame: {},
+    passkeys: { signIn: false, here: false },
+  });
+  let root = createRoot(document.getElementById("mount")!);
+  await act(async () => root.render(flow));
   const input = document.querySelector<HTMLInputElement>('input[name="email"]')!;
   await act(async () => {
     Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!.call(
@@ -99,8 +106,33 @@ async function submitAddress(answer: { status: number; body: Record<string, unkn
   return {
     page: () => document.body.textContent ?? "",
     input: () => document.querySelector('input[name="email"]'),
+    codeInput: () => document.querySelector<HTMLInputElement>('input[name="code"]'),
     focused: () => document.activeElement,
     sessionChecks: () => sessionChecks,
+    codesTried: () => codesTried,
+    /** Types into the code slots' one field, as a keyboard, a paste or autofill does. */
+    async typeCode(value: string) {
+      const field = document.querySelector<HTMLInputElement>('input[name="code"]')!;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!.call(
+          field,
+          value
+        );
+        field.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+        await new Promise((resolve) => setImmediate(resolve));
+      });
+      await act(async () => new Promise((resolve) => setImmediate(resolve)));
+    },
+    /** Renders the flow again with the same props, as a parent's update does. */
+    async rerender() {
+      await act(async () => root.render(createElement(StartFlow, flow.props)));
+    },
+    /** Opens the page again in the same tab, as a reload does: only the tab's storage is kept. */
+    async reload() {
+      await act(async () => root.unmount());
+      root = createRoot(document.getElementById("mount")!);
+      await act(async () => root.render(flow));
+    },
     async close() {
       await act(async () => root.unmount());
       dom.window.close();
@@ -130,6 +162,33 @@ for (const limit of ["browser", "ip"] as const) {
       assert.ok(start.page().includes(limitedCopy.lede[limit]), start.page());
       assert.ok(start.page().includes(limitedCopy.wait("in about 1 minute")), start.page());
       assert.equal(start.page().includes("emailed"), false, start.page());
+    } finally {
+      await start.close();
+    }
+  });
+}
+
+// The code is the only way in, so both steps that wait for the email carry the field, and a phone
+// fills it from the message.
+for (const [step, body] of [
+  ["sent", { success: true, status: "if_eligible_email_sent", retryAfterSeconds: 59 }],
+  [
+    "rate-limited",
+    {
+      success: true,
+      status: "if_eligible_email_sent",
+      retryAfterSeconds: 59,
+      limitedBy: "browser",
+      retryLimited: true,
+    },
+  ],
+] as const) {
+  it(`offers the emailed code on the ${step} step`, async () => {
+    const start = await submitAddress({ status: 202, body });
+    try {
+      assert.equal(start.codeInput()?.getAttribute("aria-label"), codeCopy.label);
+      assert.equal(start.codeInput()?.getAttribute("autocomplete"), "one-time-code");
+      assert.equal(start.codeInput()?.getAttribute("inputmode"), "numeric");
     } finally {
       await start.close();
     }
@@ -171,6 +230,128 @@ it("asks whether the person signed in only on those events, never on a timer", a
     await settle();
     assert.equal(start.sessionChecks(), 3, "returning to the tab checks");
   } finally {
+    await start.close();
+  }
+});
+
+// Catches a code step that waits for a button that is no longer there, a refusal that leaves the
+// wrong digits in the slots, and a page that lets a sixth try run when no code can work.
+it("sends the code on the sixth digit, clears a refused one, and stops after the last try", async () => {
+  const start = await submitAddress({
+    status: 202,
+    body: { success: true, status: "if_eligible_email_sent", retryAfterSeconds: 0 },
+  });
+  try {
+    await start.typeCode("41829");
+    assert.deepEqual(start.codesTried(), [], "five digits send nothing");
+    await start.typeCode("418 290");
+    assert.deepEqual(start.codesTried(), ["418290"]);
+    assert.ok(start.page().includes(codeCopy.wrong), start.page());
+    assert.equal(start.codeInput()?.value, "");
+    for (let tries = 1; tries < SIGN_IN_CODE_MAX_ATTEMPTS; tries += 1)
+      await start.typeCode("418290");
+    assert.equal(start.codesTried().length, SIGN_IN_CODE_MAX_ATTEMPTS);
+    assert.ok(start.page().includes(codeCopy.spent.tries), start.page());
+    assert.equal(start.codeInput()?.disabled, true);
+    assert.equal(start.focused()?.textContent, sentCopy.resend, "the focus moves to the way on");
+  } finally {
+    await start.close();
+  }
+});
+
+// Catches a person whose every code is refused because a failure budget is spent, which the server
+// never says, left with no way to the unlock; and a first typo that already sends them to support.
+it("names support once codes from two emails were refused, and not after one", async () => {
+  const start = await submitAddress({
+    status: 202,
+    body: { success: true, status: "if_eligible_email_sent", retryAfterSeconds: 0 },
+  });
+  try {
+    await start.typeCode("418290");
+    assert.ok(start.page().includes(codeCopy.wrong), start.page());
+    assert.equal(start.page().includes(codeCopy.support), false, "one email's refusal is a typo");
+    // A later send: a new email, so a new send time.
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    const resend = [...document.querySelectorAll("button")].find(
+      (button) => button.textContent === sentCopy.resend
+    )!;
+    await act(async () => {
+      resend.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    await start.typeCode("418290");
+    const support = [...document.querySelectorAll("a")].find(
+      (link) => link.textContent === codeCopy.support
+    );
+    assert.equal(support?.getAttribute("href"), "/exomem/support");
+    assert.ok(
+      start.codeInput()?.getAttribute("aria-describedby")?.includes(support!.parentElement!.id),
+      "the field's description includes the support line"
+    );
+  } finally {
+    await start.close();
+  }
+});
+
+// Catches a reload, or a return to the tab, that drops the person back on the empty form while the
+// emailed code still works, and a reload that gives back the tries the server already counted.
+it("opens the code step again after a reload, with the address and the tries already spent", async () => {
+  const start = await submitAddress({
+    status: 202,
+    body: { success: true, status: "if_eligible_email_sent", retryAfterSeconds: 0 },
+  });
+  try {
+    for (let tries = 1; tries < SIGN_IN_CODE_MAX_ATTEMPTS; tries += 1)
+      await start.typeCode("418290");
+    await start.reload();
+    assert.ok(start.codeInput(), start.page());
+    assert.ok(start.page().includes("person@example.com"), start.page());
+    await start.typeCode("418290");
+    assert.ok(start.page().includes(codeCopy.spent.tries), start.page());
+  } finally {
+    await start.close();
+  }
+});
+
+// Catches a restore decision read again on every render: the stored step appears once the email
+// is sent and lapses with the clock, so a parent's re-render swapped the steps for a new mount and
+// dropped the person back on the empty form.
+it("keeps the code step through re-renders, also once its code has expired", async () => {
+  const start = await submitAddress({
+    status: 202,
+    body: { success: true, status: "if_eligible_email_sent", retryAfterSeconds: 0 },
+  });
+  const realNow = Date.now;
+  try {
+    await start.rerender();
+    const later = realNow() + OWNER_SIGN_IN_TTL_MS + 1_000;
+    Date.now = () => later;
+    await start.rerender();
+    assert.ok(start.codeInput(), start.page());
+    assert.equal(start.input(), null, start.page());
+  } finally {
+    Date.now = realNow;
+    await start.close();
+  }
+});
+
+// Catches a code that the page still sends after the window's browser proof has lapsed, where
+// every answer would be a refusal that says nothing about why.
+it("says the code has expired once its time from the send has passed, and sends nothing", async () => {
+  const start = await submitAddress({
+    status: 202,
+    body: { success: true, status: "if_eligible_email_sent", retryAfterSeconds: 0 },
+  });
+  const realNow = Date.now;
+  try {
+    const later = realNow() + OWNER_SIGN_IN_TTL_MS + 1_000;
+    Date.now = () => later;
+    await start.typeCode("418290");
+    assert.deepEqual(start.codesTried(), []);
+    assert.ok(start.page().includes(codeCopy.spent.expired), start.page());
+    assert.equal(start.codeInput()?.disabled, true);
+  } finally {
+    Date.now = realNow;
     await start.close();
   }
 });

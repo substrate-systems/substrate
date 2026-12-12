@@ -1,3 +1,4 @@
+import { productHref } from "@/lib/exomem/product-href";
 import Link from "next/link";
 import { siteConfig } from "@/lib/seo";
 import { buildExomemMetadata } from "@/lib/exomem/metadata";
@@ -9,7 +10,7 @@ export const metadata = buildExomemMetadata({
   description:
     "The fairness rules Evermatter commits to before publishing any comparative benchmark number: competitor-authored configuration, guest posture on the competitor's own harness, per-knob provenance, and independent adversarial review before publication.",
   path: "/exomem/benchmarks",
-  ogImage: "/exomem/og",
+  ogImage: "/evermatter/og",
 });
 
 const CONTRACT_URL =
@@ -70,7 +71,7 @@ export default function ExomemBenchmarksPage() {
       },
     },
     mainEntityOfPage: productPageUrl("/exomem/benchmarks"),
-    image: [`${siteConfig.url}/exomem/og`],
+    image: [`${siteConfig.url}/evermatter/og`],
     isBasedOn: CONTRACT_URL,
   };
 
@@ -166,10 +167,10 @@ export default function ExomemBenchmarksPage() {
         </p>
         <p>
           Evermatter itself is a source-available, MCP-native memory server over a Markdown vault you
-          own — see <Link href="/exomem">the product page</Link>, or the honest comparisons
+          own — see <Link href={productHref("/exomem")}>the product page</Link>, or the honest comparisons
           with{" "}
-          <Link href="/blog/exomem-vs-mem0-letta-zep">mem0, Letta, Zep and Basic Memory</Link>{" "}
-          and <Link href="/blog/exomem-vs-claude-mem">claude-mem</Link>, which are written
+          <Link href="/blog/evermatter-vs-mem0-letta-zep">mem0, Letta, Zep and Basic Memory</Link>{" "}
+          and <Link href="/blog/evermatter-vs-claude-mem">claude-mem</Link>, which are written
           from published behaviour rather than from benchmark runs.
         </p>
       </ExomemPublicPage>

@@ -31,7 +31,7 @@ export default function EmailChangeClient({ action }: { action: "confirm" | "can
     setError(null);
     setState("submitting");
     try {
-      const response = await postPublicJson(`/api/exomem/account/email-change/${action}`, {
+      const response = await postPublicJson(`/api/evermatter/account/email-change/${action}`, {
         token: token.current,
       });
       if (
@@ -73,10 +73,10 @@ export default function EmailChangeClient({ action }: { action: "confirm" | "can
         ? "This link may have expired, been replaced or already been used. Check Home before requesting another change."
         : completed
           ? action === "confirm"
-            ? "New sign-in links go to your new address. Your notes, sessions and connected apps stay with your account."
+            ? "New sign-in codes go to your new address. Your notes, sessions and connected apps stay with your account."
             : "This pending change is cancelled. Your account still uses its existing email address."
           : action === "confirm"
-            ? "Use the new address for Evermatter sign-in links. Your notes and connected apps stay as they are."
+            ? "Use the new address for Evermatter sign-in codes. Your notes and connected apps stay as they are."
             : "Keep your current email address. The pending change will no longer work.";
 
   return (

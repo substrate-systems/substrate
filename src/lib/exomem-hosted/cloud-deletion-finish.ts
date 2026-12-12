@@ -141,6 +141,12 @@ async function scrubCloudTenant(proof: BillingDeletionTarget): Promise<boolean> 
           email_scheme = NULL,
           theme_choice = NULL,
           friend_offer_invite_id = NULL,
+          -- Its passkeys go below, so a re-admitted account starts with a new handle and no recovery.
+          webauthn_user_handle = NULL,
+          factors_pending_since = NULL,
+          factor_recommendation_dismissed_at = NULL,
+          recovered_at = NULL,
+          recovery_acknowledged_at = NULL,
           updated_at = now()
       WHERE id = ${tenantId}::uuid
       RETURNING deleted_at::text AS deleted_at
@@ -298,7 +304,14 @@ async function scrubCloudTenant(proof: BillingDeletionTarget): Promise<boolean> 
       SET email = NULL, email_verified_at = NULL, deleted_at = now()
       WHERE id = ${proof.userId}::uuid
     `;
+    // Deleting the owner and recovery sessions also deletes their email checks (ON DELETE CASCADE).
     await tx`DELETE FROM exomem_sessions WHERE tenant_id = ${tenantId}::uuid`;
+    await tx`DELETE FROM exomem_recovery_sessions WHERE tenant_id = ${tenantId}::uuid`;
+    await tx`DELETE FROM exomem_sign_in_pending WHERE tenant_id = ${tenantId}::uuid`;
+    await tx`DELETE FROM exomem_passkeys WHERE tenant_id = ${tenantId}::uuid`;
+    await tx`DELETE FROM exomem_totp_authenticators WHERE tenant_id = ${tenantId}::uuid`;
+    await tx`DELETE FROM exomem_code_keys WHERE tenant_id = ${tenantId}::uuid`;
+    await tx`DELETE FROM exomem_sign_in_resets WHERE tenant_id = ${tenantId}::uuid`;
     await tx`DELETE FROM exomem_access_tokens WHERE tenant_id = ${tenantId}::uuid`;
     await tx`DELETE FROM exomem_transfer_grants WHERE tenant_id = ${tenantId}::uuid`;
     // The webhook ledger keeps each event's dedupe row, unlinked from the

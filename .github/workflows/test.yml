@@ -51,6 +51,10 @@ jobs:
           src/lib/exomem-hosted/__tests__/migration-runner.integration.test.ts
           src/lib/exomem-hosted/__tests__/schema-release-postgres.integration.test.ts
           src/lib/exomem-hosted/__tests__/postgres.integration.test.ts
+          src/lib/exomem-hosted/__tests__/sign-in-code.integration.test.ts
+          src/lib/exomem-hosted/__tests__/sign-in-factors-postgres.integration.test.ts
+          src/lib/exomem-hosted/__tests__/sign-in-factor-flows-postgres.integration.test.ts
+          src/lib/exomem-hosted/__tests__/new-person-code.integration.test.ts
           src/lib/exomem-hosted/__tests__/alert-receiver-postgres.integration.test.ts
           src/lib/exomem-hosted/__tests__/access-recovery.test.ts
       - name: Hosted Backup version-commit and lifecycle PostgreSQL authority, shared driver
@@ -68,6 +72,10 @@ jobs:
         run: >-
           node --import tsx --experimental-test-module-mocks --test --test-concurrency=1
           src/lib/exomem-hosted/__tests__/cloud-cells-postgres.integration.test.ts
+          src/lib/exomem-hosted/__tests__/tenant-lock-postgres.integration.test.ts
+          src/lib/exomem-hosted/__tests__/tenant-lock-wraps-postgres.integration.test.ts
+          src/lib/exomem-hosted/__tests__/tenant-lock-unlock-postgres.integration.test.ts
+          src/lib/exomem-hosted/__tests__/tenant-lock-waits-postgres.integration.test.ts
           src/lib/exomem-hosted/__tests__/cloud-grants-postgres.integration.test.ts
           src/lib/exomem-hosted/__tests__/cloud-identity-lock-postgres.integration.test.ts
           src/lib/exomem-hosted/__tests__/cloud-issuance-log-postgres.integration.test.ts

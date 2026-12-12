@@ -9,9 +9,9 @@
  *
  * The cell's verifier (`cloud_grant.py`, `cloud_origin.signed_claims`) accepts
  * exactly these claims and no others: `aud`, `iat`, `exp`, `jti`, `tenant_id`,
- * `cell_id`, `operation`, `operation_id` and `object_key`, plus
- * `ciphertext_bytes` and `ciphertext_sha256` for an import. There is no `v` or
- * `iss`. Change a claim here and in that verifier in the same release.
+ * `cell_id`, `operation`, `operation_id` and `object_key`. An encrypted export
+ * adds `recipient`. An import adds `ciphertext_bytes` and `ciphertext_sha256`.
+ * A protected import also adds `recipient`.
  *
  * No restore grant: Substrate has no restore request. Restores start in the
  * cell controller or the operator tooling, so there is nothing to sign at
@@ -19,6 +19,7 @@
  */
 
 import { z } from "zod";
+import { cloudX25519Recipient } from "../exomem/cloud-age-recipient";
 import {
   CLOUD_CELL_ID_PATTERN,
   loadCloudGrantSigningKey,
@@ -43,12 +44,17 @@ const common = {
   operationId: CANONICAL_UUID,
 };
 const requestSchema = z.discriminatedUnion("operation", [
-  z.strictObject({ operation: z.literal("export"), ...common }),
+  z.strictObject({
+    operation: z.literal("export"),
+    ...common,
+    recipient: cloudX25519Recipient.optional(),
+  }),
   z.strictObject({
     operation: z.literal("import"),
     ...common,
     ciphertextBytes: z.number().int().positive(),
     ciphertextSha256: SHA256,
+    recipient: cloudX25519Recipient.optional(),
   }),
 ]);
 
@@ -60,9 +66,10 @@ export type CloudOperationGrantRequest = z.infer<typeof requestSchema>;
  * refuses a presigned URL for any other key.
  */
 function objectKey(request: CloudOperationGrantRequest): string {
-  return request.operation === "export"
-    ? `cells/${request.cellId}/exports/${request.operationId}.zip`
-    : `cells/${request.cellId}/imports/${request.operationId}.age`;
+  if (request.operation === "import")
+    return `cells/${request.cellId}/imports/${request.operationId}.age`;
+  if (request.recipient) return `exports/${request.cellId}/${request.operationId}.age`;
+  return `cells/${request.cellId}/exports/${request.operationId}.zip`;
 }
 
 /**
@@ -86,6 +93,7 @@ export async function signCloudOperationGrant(
     ...(checked.operation === "import"
       ? { ciphertext_bytes: checked.ciphertextBytes, ciphertext_sha256: checked.ciphertextSha256 }
       : {}),
+    ...(checked.recipient ? { recipient: checked.recipient } : {}),
   };
   return signCloudJwt(claims, {
     key,

@@ -4,6 +4,7 @@ import { useState, type ReactNode } from "react";
 import { AddressField } from "@/components/exomem/AddressField";
 import { Button } from "@/components/exomem/Button";
 import { Card } from "@/components/exomem/Card";
+import { CodeSlots } from "@/components/exomem/CodeSlots";
 import { FilterChip } from "@/components/exomem/FilterChip";
 import { FlowField, type FieldKind } from "@/components/exomem/FlowField";
 import { LiveLine } from "@/components/exomem/LiveLine";
@@ -52,7 +53,7 @@ const LEVELS = [
   },
 ] as const;
 type Level = (typeof LEVELS)[number]["value"];
-const MCP_ADDRESS = "https://substratesystems.io/api/exomem/mcp/v1";
+const MCP_ADDRESS = "https://mcp.evermatter.ai/mcp";
 const CLAUDE = { name: "Claude", glyph: "C", glyphSize: 20 };
 const FIELD_KINDS: readonly FieldKind[] = ["quiet", "live", "hold", "go", "done", "stop"];
 const MODAL_STEPS = {
@@ -92,7 +93,7 @@ function ThemePair({
   return (
     <div className={stacked ? styles.stack : styles.pair}>
       {(["dark", "light"] as const).map((theme) => (
-        <div key={theme} className={`brand-exomem ${styles.panel}`} data-theme={theme}>
+        <div key={theme} className={`brand-evermatter ${styles.panel}`} data-theme={theme}>
           <span className={styles.panelLabel}>{theme}</span>
           {render(theme)}
         </div>
@@ -113,6 +114,7 @@ function Group({ label, children }: { label: string; children: ReactNode }) {
 function Controls() {
   const [level, setLevel] = useState<Level>("balanced");
   const [grow, setGrow] = useState(true);
+  const [code, setCode] = useState("41");
   const [shown, setShown] = useState({
     supports: true,
     refines: true,
@@ -130,7 +132,7 @@ function Controls() {
           <Button variant="amber">Why is this true?</Button>
           <Button variant="ghost">← back</Button>
           <Button variant="primary" disabled>
-            Send another link in 0:42
+            Send again in 0:42
           </Button>
           <Button variant="primary" working>
             Connecting…
@@ -138,7 +140,7 @@ function Controls() {
         </div>
         <div className={styles.column}>
           <Button variant="primary" size="page">
-            Email me a link
+            Email me a code
           </Button>
         </div>
       </Group>
@@ -224,6 +226,23 @@ function Controls() {
             type="password"
             defaultValue="wrong-password"
             error="That didn’t work. Check the username and password."
+          />
+        </div>
+      </Group>
+      <Group label="CODE SLOTS · ONE FIELD, SIX SLOTS">
+        <div className={styles.column}>
+          <CodeSlots
+            label="Sign-in code"
+            value={code}
+            onChange={setCode}
+            onComplete={() => setCode("")}
+          />
+          <CodeSlots
+            label="Sign-in code, refused"
+            value=""
+            onChange={() => {}}
+            onComplete={() => {}}
+            state="refused"
           />
         </div>
       </Group>
@@ -401,11 +420,11 @@ export function DesignSystemShowcase({
   return (
     <main className={styles.page}>
       <div className={styles.intro}>
-        <span className={styles.eyebrow}>Rendered from src/app/exomem/exomem-tokens.css</span>
+        <span className={styles.eyebrow}>Rendered from the design tokens</span>
         <h1 className={styles.title}>The Evermatter design system</h1>
         <p className={styles.lede}>
-          Every component in each of its states, dark and light side by side. Compare it with
-          docs/exomem-design/reference/boards/R40-Design-System.dc.html.
+          Every component in each of its states, dark and light side by side. Compare it with the
+          design system reference board.
         </p>
         <div className={styles.row}>
           <ThemeToggle />

@@ -5,9 +5,13 @@
 import { reviewerCopy, startCopy } from "../../src/app/exomem/_journey/copy";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page } from "@playwright/test";
-import { digestSecret, generateExternalToken } from "../../src/lib/exomem-hosted/security";
+import {
+  digestSecret,
+  generateExternalToken,
+  signInCodeForTokenDigest,
+} from "../../src/lib/exomem-hosted/security";
 import { HOME_YOUR_DATA_ANCHOR } from "../../src/lib/exomem/home-anchors";
-import { EXOMEM_THEME_COOKIE_PREFIX } from "../../src/lib/exomem/theme-binding";
+import { THEME_COOKIE_PREFIX } from "../../src/lib/exomem-hosted/renamed-cookies";
 import {
   connectApp,
   createDeletionLink,
@@ -67,7 +71,10 @@ test("late HTML from the old account cannot replace the new account's first them
     newOwner.tenantId,
     "light",
   ]);
-  const token = generateExternalToken();
+  // A sign-in email for the new owner, requested from this browser: its challenge cookie is
+  // this browser's, and the code is derived from the token as the sender derives it.
+  const tokenDigestValue = digestSecret(generateExternalToken());
+  const challenge = generateExternalToken();
   await pool.query(
     `INSERT INTO exomem_access_tokens (
        purpose, token_digest, browser_challenge_digest, magic_link_generation,
@@ -75,7 +82,12 @@ test("late HTML from the old account cannot replace the new account's first them
      ) SELECT 'magic_link', $1, $2, magic_link_generation,
               owner_user_id, id, now() + interval '15 minutes', 'sent', now()
        FROM exomem_tenants WHERE id = $3`,
-    [digestSecret(token), digestSecret(generateExternalToken()), newOwner.tenantId]
+    [tokenDigestValue, digestSecret(challenge), newOwner.tenantId]
+  );
+  const code = signInCodeForTokenDigest(
+    tokenDigestValue,
+    "sign_in",
+    Buffer.from(homeE2eEnvironment().serverEnv.EXOMEM_CONTROL_PLANE_KEY, "base64url")
   );
   await page.addInitScript(() => {
     new MutationObserver((_, observer) => {
@@ -125,16 +137,24 @@ test("late HTML from the old account cannot replace the new account's first them
   const navigation = page.goto(`/exomem/privacy?held-theme=${oldOwner.tenantId}`);
   try {
     await oldResponseReady;
+    await context.addCookies([
+      {
+        name: "evermatter_magic_challenge",
+        value: challenge,
+        domain: new URL(homeE2eEnvironment().baseUrl).hostname,
+        path: "/api/evermatter/access/magic-link",
+      },
+    ]);
     const redeemed = await authPage.evaluate(
       async (input) => {
-        const response = await fetch("/api/exomem/access/magic-link/redeem", {
+        const response = await fetch("/api/evermatter/access/magic-link/code", {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify(input),
         });
         return response.status;
       },
-      { token, expectedEmail: newOwner.email }
+      { code }
     );
     expect(redeemed).toBe(200);
     await authPage.reload();
@@ -151,7 +171,7 @@ test("late HTML from the old account cannot replace the new account's first them
     await page.reload();
     await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
     const account = await page.evaluate(async () => {
-      const response = await fetch("/api/exomem/account");
+      const response = await fetch("/api/evermatter/account");
       return response.json();
     });
     expect(account.account.email).toBe(newOwner.email);
@@ -159,18 +179,20 @@ test("late HTML from the old account cannot replace the new account's first them
       const csrf = document.cookie
         .split(";")
         .map((part) => part.trim())
-        .find((part) => part.startsWith("exomem_csrf="))!
-        .slice("exomem_csrf=".length);
-      const response = await fetch("/api/exomem/access/logout", {
+        .find((part) => part.startsWith("evermatter_csrf="))!
+        .slice("evermatter_csrf=".length);
+      const response = await fetch("/api/evermatter/access/logout", {
         method: "POST",
-        headers: { "x-exomem-csrf": csrf },
+        headers: { "x-evermatter-csrf": csrf },
       });
       return response.status;
     });
     expect(loggedOut).toBe(200);
     expect(
       (await context.cookies()).filter((cookie) =>
-        cookie.name.startsWith(EXOMEM_THEME_COOKIE_PREFIX)
+        [THEME_COOKIE_PREFIX.name, THEME_COOKIE_PREFIX.legacy].some((prefix) =>
+          cookie.name.startsWith(prefix)
+        )
       )
     ).toEqual([]);
     await page.reload();
@@ -221,26 +243,27 @@ test("Home shows the account's own values and calls only routes a Cloud account 
   await expect(page.getByText("1.2 of 10 GB")).toBeVisible();
   // Every route Home called reaches the account through Cloud, never a retired Hosted path.
   expect([...new Set(routes)].sort()).toEqual([
-    "/api/exomem/account",
-    "/api/exomem/account/email-change",
-    "/api/exomem/account/preferences",
-    "/api/exomem/apps",
-    "/api/exomem/cloud/home/levels",
-    "/api/exomem/cloud/home/live",
-    "/api/exomem/cloud/home/whats-new",
-    "/api/exomem/cloud/imports",
-    "/api/exomem/status",
+    "/api/evermatter/access/factors",
+    "/api/evermatter/account",
+    "/api/evermatter/account/email-change",
+    "/api/evermatter/account/preferences",
+    "/api/evermatter/apps",
+    "/api/evermatter/cloud/home/levels",
+    "/api/evermatter/cloud/home/live",
+    "/api/evermatter/cloud/home/whats-new",
+    "/api/evermatter/cloud/imports",
+    "/api/evermatter/status",
   ]);
 
   // Connecting both providers must not hide the packages needed on another device.
   await panel(page, "Connected apps").getByRole("button", { name: "Set up" }).click();
   await expect(page.getByRole("link", { name: "Download Claude ZIP" })).toHaveAttribute(
     "href",
-    "https://raw.githubusercontent.com/substrate-systems/evermatter/c34bb4ea6f6b3eabe20a4b2f254aa2d9646c47ba/plugins/cloud/generated/claude.zip"
+    "https://github.com/substrate-systems/evermatter/releases/latest/download/evermatter-claude.zip"
   );
   await expect(page.getByRole("link", { name: "Download ChatGPT ZIP" })).toHaveAttribute(
     "href",
-    "https://github.com/substrate-systems/evermatter/releases/latest/download/exomem-cloud-openai.zip"
+    "https://github.com/substrate-systems/evermatter/releases/latest/download/evermatter-openai.zip"
   );
   await expect(page.getByRole("link", { name: "Open ChatGPT listing" })).toHaveAttribute(
     "href",
@@ -259,7 +282,7 @@ test("sign-out keeps its confirmation through the next Home poll and leaves assi
   await page.getByRole("button", { name: "Sign out", exact: true }).click();
   const confirmation = page.getByRole("dialog", { name: "Signed out", exact: true });
   await expect(confirmation).toBeVisible();
-  expect((await page.request.get("/api/exomem/account")).status()).toBe(401);
+  expect((await page.request.get("/api/evermatter/account")).status()).toBe(401);
   expect(await grantRevoked(app)).toBe(false);
 
   // Allow the real background reads to settle after their 30-second poll deadline.
@@ -670,7 +693,10 @@ for (const theme of ["dark", "light"] as const) {
       noteCount: 12,
       events: [{ client: "claude-ai", action: "saved", items: 1, at: new Date().toISOString() }],
     });
-    await page.addInitScript((value) => window.localStorage.setItem("exomem-theme", value), theme);
+    await page.addInitScript(
+      (value) => window.localStorage.setItem("evermatter-theme-choice", value),
+      theme
+    );
     await page.emulateMedia({ reducedMotion: "reduce" });
     await openHome(page, owner);
     await expect(page.locator("html")).toHaveAttribute("data-theme", theme);

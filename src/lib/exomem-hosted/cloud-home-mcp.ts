@@ -34,8 +34,14 @@ import {
   selectWhatsNew,
   type WhatsNewRelease,
 } from "./cloud-home-whats-new";
-import { assertPrincipalOwnsCloudCell, CloudPrincipalHasNoCellError } from "./cloud-oauth";
+import {
+  assertPrincipalOwnsCloudCell,
+  CloudPrincipalHasNoCellError,
+  REQUIRED_CLOUD_SCOPES,
+} from "./cloud-oauth";
+import { tenantLockEnabled } from "./tenant-lock-switch";
 import { executeExomemSql, withExomemTransaction, type ExomemSql } from "./db";
+import { ERROR_CODE_FORMAT } from "./error-code-format";
 import { ExomemHostedError, exomemErrors, safeErrorResponse } from "./errors";
 import { readBoundedBytes, readBoundedJsonRequest } from "./http";
 import { digestSecret, generateExternalToken, SensitiveSecret } from "./security";
@@ -53,7 +59,7 @@ const MAX_CELL_ANSWER_BYTES = 256 * 1024;
 const MCP_PROTOCOL_VERSION = "2026-07-28";
 const HOME_CLIENT_INFO = { name: "exomem-cloud-home", version: "1" };
 // D2's Cloud scope pair: the gateway refuses a token without both.
-const HOME_SCOPES = ["exomem.read", "exomem.write"];
+const HOME_SCOPES = [...REQUIRED_CLOUD_SCOPES];
 
 // The cell's closed enums for `configure_memory` (prominence levels, contexts
 // and the precedence step that decided a level).
@@ -154,8 +160,6 @@ const CellRefusal = z.object({
   success: z.literal(false).optional(),
   error: z.object({ code: z.string() }),
 });
-// Only a code of this shape reaches a log line.
-const ERROR_CODE_FORMAT = /^[A-Z][A-Z0-9_]{0,63}$/;
 
 export type CloudHomeLevel = z.infer<typeof Level>;
 export type CloudHomeContext = z.infer<typeof Context>;
@@ -189,6 +193,7 @@ export type CloudHomeWhatsNewView =
 const LEVEL_REFUSALS = new Set([
   "PREFERENCE_CONFLICT",
   "CLOUD_CELL_READ_ONLY",
+  "CLOUD_CELL_REKEYING",
   "PREFERENCE_OPERATOR_OVERRIDE",
 ] as const);
 type LevelRefusal = typeof LEVEL_REFUSALS extends Set<infer Code> ? Code : never;
@@ -260,6 +265,8 @@ export type ServingCell = {
   state: "serving";
   cellId: string;
   desiredState: "running" | "read_only";
+  rekeyNewCellId: string | null;
+  rekeyRetryAt: Date | null;
 };
 
 /** Release flag: off until the cell rollout that answers these calls is done. */
@@ -288,22 +295,21 @@ export async function servingCell(
 ): Promise<ServingCell | CloudHomeUnavailable> {
   const { rows } = await executeExomemSql`
     /* exomem-cloud:home-serving-cell */
-    SELECT cell.cell_id, cell.desired_state, cell.ready
+    SELECT cell.cell_id, cell.desired_state, cell.ready, cell.rekey_new_cell_id, cell.rekey_retry_at
     FROM exomem_cloud_cells AS cell
     JOIN exomem_tenants AS tenant ON tenant.id = cell.tenant_id
-    WHERE cell.tenant_id = ${principal.tenantId}::uuid
+    WHERE cell.cell_id = exomem_cloud_active_cell_id(${principal.tenantId}::uuid)
       AND tenant.owner_user_id = ${principal.userId}::uuid
       AND tenant.status NOT IN ('deletion_pending', 'deleted')
-      AND cell.desired_state <> 'deleted'
     LIMIT 1
   `;
-  const row = rows[0] as { cell_id: string; desired_state: string; ready: boolean } | undefined;
+  const row = rows[0] as { cell_id: string; desired_state: string; ready: boolean; rekey_new_cell_id: string | null; rekey_retry_at: Date | null } | undefined;
   if (!row) return unavailable("CELL_NOT_READY");
   if (row.desired_state !== "running" && row.desired_state !== "read_only") {
     return unavailable("CELL_STOPPED");
   }
   if (!row.ready) return unavailable("CELL_NOT_READY");
-  return { state: "serving", cellId: row.cell_id, desiredState: row.desired_state };
+  return { state: "serving", cellId: row.cell_id, desiredState: row.desired_state, rekeyNewCellId: row.rekey_new_cell_id, rekeyRetryAt: row.rekey_retry_at };
 }
 
 /** Why the mint wrote no token; Home shows each as unavailable, never as an error. */
@@ -337,6 +343,17 @@ async function openHomeLogin(
   `;
   const homeClientId = (homeClient.rows[0] as { id: string } | undefined)?.id;
   if (!homeClientId) return { refused: "HOME_CLIENT_DISABLED" };
+  // The tenant row before any grant row: the grant trigger of migration 0114 takes it FOR SHARE,
+  // and a recovery takes it before revoking grants, so the retiring update below must not hold a
+  // grant row while it waits. An account pending enrolment after a recovery gets no Home login.
+  const tenantRows = await tx`
+    /* exomem-cloud:home-lock-tenant */
+    SELECT factors_pending_since IS NOT NULL AS pending FROM exomem_tenants
+    WHERE id = ${principal.tenantId}::uuid FOR SHARE
+  `;
+  if ((tenantRows.rows[0] as { pending: boolean } | undefined)?.pending !== false) {
+    return { refused: "ACCOUNT_ACCESS_CLOSED" };
+  }
   // One active grant per owner, client and resource, so the mint reuses
   // only a grant that it could have written itself. It retires first a
   // Home grant from a reviewer credential that this session no longer
@@ -454,10 +471,11 @@ export async function openHomeLoginForTicket(
  * grant, reuse or open its token family, and store the token's digest with a
  * 120-second expiry. The raw token exists only in the returned wrapper.
  */
-async function mintHomeAccessToken(
+export async function mintHomeAccessToken(
   principal: CloudHomePrincipal,
   resource: string,
-  acceptedResources: readonly string[]
+  acceptedResources: readonly string[],
+  signal?: AbortSignal
 ): Promise<{ token: SensitiveSecret } | { refused: MintRefusal }> {
   try {
     await assertPrincipalOwnsCloudCell(principal.tenantId);
@@ -470,6 +488,7 @@ async function mintHomeAccessToken(
   const token = new SensitiveSecret(generateExternalToken());
   const reviewerCredentialId = principal.reviewerCredentialId ?? null;
   return withExomemTransaction(async (tx) => {
+    signal?.throwIfAborted();
     const login = await openHomeLogin(
       tx,
       principal,
@@ -478,6 +497,7 @@ async function mintHomeAccessToken(
       CLOUD_HOME_TOKEN_TTL_SECONDS
     );
     if ("refused" in login) return login;
+    signal?.throwIfAborted();
     // Home mints one token per call and nothing in production prunes expired
     // access tokens, so each mint removes its own grant's expired ones.
     await tx`
@@ -495,6 +515,7 @@ async function mintHomeAccessToken(
         now() + make_interval(secs => ${CLOUD_HOME_TOKEN_TTL_SECONDS}), ${reviewerCredentialId}::uuid
       )
     `;
+    signal?.throwIfAborted();
     return { token };
   });
 }
@@ -703,7 +724,7 @@ async function writeCloudHomeLevel(
     // The cell refuses every writer while read-only; asking would only spend a call.
     return {
       kind: "refused",
-      code: "CLOUD_CELL_READ_ONLY",
+      code: tenantLockEnabled() && cell.rekeyNewCellId ? "CLOUD_CELL_REKEYING" : "CLOUD_CELL_READ_ONLY",
       current: await readCloudHomeLevels(principal, dependencies),
     };
   }
@@ -904,6 +925,7 @@ const homeChannelOff = () =>
 const levelRefusalMessages: Record<LevelRefusal, string> = {
   PREFERENCE_CONFLICT: "the levels changed since they were read",
   CLOUD_CELL_READ_ONLY: "the account is read-only",
+  CLOUD_CELL_REKEYING: "a re-key is running; retry when it finishes",
   PREFERENCE_OPERATOR_OVERRIDE: "an operator setting fixes the level",
 };
 

@@ -157,19 +157,24 @@
   color: var(--fg-secondary);
 }
 
-/* Disabled: 40% with the reason in the label. */
-.button:disabled {
+/* Disabled: 40% with the reason in the label. A button that must keep the focus while it waits
+   says so with aria-disabled instead, and looks the same; a working button also sets
+   aria-disabled, and keeps its full ink. */
+.button:disabled,
+.button[aria-disabled="true"]:not([aria-busy="true"]) {
   opacity: 0.4;
   cursor: default;
 }
 
 /* Disabled while its label counts down (Journey board, "sent" and "ratelimited"): the main
    action at 55%, the quiet one at full ink. */
-.button.countdown:disabled {
+.button.countdown:disabled,
+.button.countdown[aria-disabled="true"]:not([aria-busy="true"]) {
   opacity: 0.55;
 }
 
-.ghost.countdown:disabled {
+.ghost.countdown:disabled,
+.ghost.countdown[aria-disabled="true"]:not([aria-busy="true"]) {
   opacity: 1;
 }
 

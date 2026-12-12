@@ -1,5 +1,6 @@
 import Image from "next/image";
 import Link from "next/link";
+import { productPageUrl } from "@/lib/exomem/product-site";
 
 const navLinks = [
   { label: "Work", href: "/work" },
@@ -7,7 +8,8 @@ const navLinks = [
   { label: "Photography", href: "/photography" },
   { label: "Q", href: "/q" },
   { label: "Endstate", href: "/endstate" },
-  { label: "Evermatter", href: "/exomem" },
+  // The product site's own address once it is on, so the link takes no 308 hop.
+  { label: "Evermatter", href: productPageUrl("/exomem") },
   { label: "GitHub", href: "https://github.com/Artexis10", external: true },
   { label: "LinkedIn", href: "https://www.linkedin.com/company/substratesystems/", external: true },
 ];

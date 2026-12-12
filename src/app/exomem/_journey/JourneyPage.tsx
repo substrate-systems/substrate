@@ -1,5 +1,6 @@
 "use client";
 
+import { productHref } from "@/lib/exomem/product-href";
 import { useCallback, useLayoutEffect, useRef, type ReactNode } from "react";
 import { FlowField, type FieldKind } from "@/components/exomem/FlowField";
 import { PairedTiles } from "@/components/exomem/PairedTiles";
@@ -13,9 +14,9 @@ import styles from "./journey.module.css";
 import { SourceOffer } from "@/components/exomem/SourceOffer";
 
 /** Exomem's public landing, where a signed-out wordmark goes. */
-const LANDING = "/exomem";
+const LANDING = productHref("/exomem");
 /** Where a signed-in wordmark goes. */
-const HOME = "/exomem/home";
+const HOME = productHref("/exomem/home");
 
 /** The app tile: its glyph is a mark, not a logo, and its name is the tile's title. */
 export type AppTile = { name: string; glyph: ReactNode; glyphSize: number };
@@ -154,14 +155,16 @@ export function JourneyPage({
   }, [announceKey]);
   useLayoutEffect(() => {
     if (focusHeading && previousStep.current !== stepKey) {
-      content.current
-        ?.querySelector<HTMLElement>("[data-step-focus], h1")
-        ?.focus({ preventScroll: true });
+      // A step's own field comes first (a selector list would pick the h1, which precedes it).
+      const target =
+        content.current?.querySelector<HTMLElement>("[data-step-focus]") ??
+        content.current?.querySelector<HTMLElement>("h1");
+      target?.focus({ preventScroll: true });
     }
     previousStep.current = stepKey;
   }, [stepKey, focusHeading]);
   return (
-    <main className={`${styles.page} brand-exomem`} data-alive-surface>
+    <main className={`${styles.page} brand-evermatter`} data-alive-surface>
       <FlowField
         kind={kind}
         footer={!!footer}

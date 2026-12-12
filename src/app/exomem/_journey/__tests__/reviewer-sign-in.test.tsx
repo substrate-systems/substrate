@@ -9,6 +9,7 @@ import { reviewerCopy, startCopy } from "../copy";
 before(() => {
   for (const path of [
     "../journey.module.css",
+    "../../_factors/factors.module.css",
     "../../../../components/exomem/phone.module.css",
     "../../../../components/exomem/Button.module.css",
     "../../../../components/exomem/TextField.module.css",
@@ -16,6 +17,7 @@ before(() => {
     "../../../../components/exomem/SourceOffer.module.css",
     "../../../../components/exomem/Transitions.module.css",
     "../../../../components/exomem/SegmentedSwitch.module.css",
+    "../../../../components/exomem/CodeSlots.module.css",
   ])
     mock.module(path, { defaultExport: {} });
   for (const [path, name] of [
@@ -23,6 +25,7 @@ before(() => {
     ["../../../../components/exomem/PairedTiles", "PairedTiles"],
     ["../../../../components/exomem/Wordmark", "Wordmark"],
     ["../../../../components/exomem/ThemeToggle", "ThemeToggle"],
+    ["../../../../components/exomem/Mark", "Mark"],
   ])
     mock.module(path, { namedExports: { [name]: () => null } });
   mock.module("next/link", {
@@ -72,6 +75,7 @@ it("announces every failed reviewer sign-in, not only the first", async () => {
           reviewerEnabled: true,
           statusPageUrl: "https://status.example.test/",
           frame: {},
+          passkeys: { signIn: false, here: false },
         })
       )
     );

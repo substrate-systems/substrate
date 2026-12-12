@@ -22,6 +22,8 @@ export type ExomemSql = (
 
 let injectedSqlClient: ExomemSql | null = null;
 let transactionPool: Pool | null = null;
+const TRANSACTION_POOL_MAX = 10;
+const TRANSACTION_CHECKOUT_MS = 10_000;
 
 export type ExomemTransactionRunner = <T>(callback: (tx: ExomemSql) => Promise<T>) => Promise<T>;
 
@@ -115,6 +117,7 @@ type WaitBudget = {
   lockTimeoutMs: number;
   statementTimeoutMs: number;
   signal: AbortSignal;
+  deadline?: number;
   active: Set<Promise<unknown>>;
   timedOut: boolean;
 };
@@ -123,6 +126,7 @@ const waitBudgetScope = new AsyncLocalStorage<WaitBudget>();
 
 /** PostgreSQL's states for a wait that hit `lock_timeout` or `statement_timeout`. */
 const WAIT_TIMEOUT_STATES = new Set(["55P03", "57014"]);
+class WaitBudgetBusy extends Error {}
 
 /**
  * Bounds the database work of one caller that has a deadline of its own, such
@@ -131,12 +135,13 @@ const WAIT_TIMEOUT_STATES = new Set(["55P03", "57014"]);
  * statement) sets `lock_timeout` and `statement_timeout` in its transaction, so
  * a held lock ends the wait on its own. Once `signal` aborts, it opens no new
  * transaction. `idle` settles when every transaction opened under the budget
- * has ended; `timedOut` is true when a wait hit its limit.
+ * has ended. A monotonic deadline also limits each statement to the time left.
  */
 export function createExomemWaitBudget(limits: {
   lockTimeoutMs: number;
   statementTimeoutMs: number;
   signal: AbortSignal;
+  deadline?: number;
 }): {
   run: <T>(work: () => Promise<T>) => Promise<T>;
   idle: () => Promise<void>;
@@ -144,13 +149,40 @@ export function createExomemWaitBudget(limits: {
 } {
   const budget: WaitBudget = { ...limits, active: new Set(), timedOut: false };
   return {
-    run: (work) => waitBudgetScope.run(budget, work),
+    run: (work) =>
+      limits.deadline === undefined
+        ? waitBudgetScope.run(budget, work)
+        : waitUnlessAborted(budget.signal, () => waitBudgetScope.run(budget, work)),
     idle: async () => {
       await Promise.allSettled([...budget.active]);
     },
     get timedOut() {
       return budget.timedOut;
     },
+  };
+}
+
+function timeLeft(budget: WaitBudget, deadline: number): number {
+  budget.signal.throwIfAborted();
+  const remaining = Math.floor(deadline - performance.now());
+  if (remaining < 1) {
+    budget.timedOut = true;
+    throw new DOMException("Database deadline reached", "TimeoutError");
+  }
+  return remaining;
+}
+
+function deadlineSql(tx: ExomemSql, budget: WaitBudget, deadline: number): ExomemSql {
+  return async (strings, ...values) => {
+    const remaining = timeLeft(budget, deadline);
+    await tx`
+      SELECT set_config('lock_timeout', ${String(Math.min(budget.lockTimeoutMs, remaining))}, true),
+             set_config('statement_timeout', ${String(Math.min(budget.statementTimeoutMs, remaining))}, true)
+    `;
+    timeLeft(budget, deadline);
+    const result = await tx(strings, ...values);
+    timeLeft(budget, deadline);
+    return result;
   };
 }
 
@@ -167,11 +199,18 @@ export async function withExomemTransaction<T>(
   if (!budget) return openExomemTransaction(callback);
   budget.signal.throwIfAborted();
   const bounded = openExomemTransaction(async (tx) => {
+    const deadline = budget.deadline;
+    if (deadline !== undefined) {
+      const result = await callback(deadlineSql(tx, budget, deadline));
+      timeLeft(budget, deadline);
+      return result;
+    }
     await tx`SELECT set_config('lock_timeout', ${String(budget.lockTimeoutMs)}, true),
                     set_config('statement_timeout', ${String(budget.statementTimeoutMs)}, true)`;
     return callback(tx);
-  }, budget.signal).catch((error: unknown) => {
-    if (WAIT_TIMEOUT_STATES.has(String((error as { code?: unknown } | null)?.code))) {
+  }, budget.signal, budget.deadline !== undefined).catch((error: unknown) => {
+    if (error instanceof WaitBudgetBusy ||
+        WAIT_TIMEOUT_STATES.has(String((error as { code?: unknown } | null)?.code))) {
       budget.timedOut = true;
     }
     throw error;
@@ -184,28 +223,31 @@ export async function withExomemTransaction<T>(
   }
 }
 
-/**
- * Takes a connection from the pool unless `signal` aborts first. The pool has
- * no way to cancel a queued checkout, so a checkout that the abort leaves
- * behind hands its connection straight back, before any SQL runs on it.
- */
-async function checkOutUnlessAborted(pool: Pool, signal: AbortSignal): Promise<PoolClient> {
+async function waitUnlessAborted<T>(signal: AbortSignal, work: () => Promise<T>): Promise<T> {
   signal.throwIfAborted();
   let onAbort = () => {};
   const aborted = new Promise<never>((_, reject) => {
     onAbort = () => reject(signal.reason);
     signal.addEventListener("abort", onAbort, { once: true });
   });
-  const checkedOut = pool.connect().then((client) => {
+  try {
+    return await Promise.race([work(), aborted]);
+  } finally {
+    signal.removeEventListener("abort", onAbort);
+  }
+}
+
+/**
+ * Takes a connection from the pool unless `signal` aborts first. A checkout
+ * left queued by the abort releases its connection before any SQL runs.
+ */
+function checkOutUnlessAborted(pool: Pool, signal: AbortSignal): Promise<PoolClient> {
+  return waitUnlessAborted(signal, async () => {
+    const client = await pool.connect();
     if (!signal.aborted) return client;
     client.release();
     throw signal.reason;
   });
-  try {
-    return await Promise.race([checkedOut, aborted]);
-  } finally {
-    signal.removeEventListener("abort", onAbort);
-  }
 }
 
 /** Closes the pool of `withExomemTransaction`, for a test that used it for real. */
@@ -217,29 +259,60 @@ export async function __closeExomemTransactionPoolForTests(): Promise<void> {
 
 async function openExomemTransaction<T>(
   callback: (tx: ExomemSql) => Promise<T>,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  discardOnAbort = false
 ): Promise<T> {
   if (transactionRunner) return transactionRunner(callback);
   if (injectedSqlClient) {
-    throw new Error("interactive Exomem transaction runner is not configured");
+    throw new Error("interactive Evermatter transaction runner is not configured");
   }
 
   const databaseUrl = process.env.DATABASE_URL;
   if (!databaseUrl) throw new Error("DATABASE_URL is not set");
-  transactionPool ??= new Pool({ connectionString: databaseUrl });
+  if (!transactionPool) {
+    transactionPool = new Pool({
+      connectionString: databaseUrl,
+      max: TRANSACTION_POOL_MAX,
+      connectionTimeoutMillis: TRANSACTION_CHECKOUT_MS,
+    });
+    transactionPool.on("error", (error) => console.error("Evermatter transaction pool error", { name: error.name }));
+  }
+  // An optional request can leave a checkout queued after returning. Bound how many can wait.
+  if (discardOnAbort && transactionPool.waitingCount >= TRANSACTION_POOL_MAX) {
+    throw new WaitBudgetBusy("The database is busy");
+  }
   const client = signal
     ? await checkOutUnlessAborted(transactionPool, signal)
     : await transactionPool.connect();
+  let discarded = false;
+  const discard = () => {
+    if (discarded) return;
+    discarded = true;
+    client.release(true);
+  };
+  if (discardOnAbort) {
+    signal?.addEventListener("abort", discard, { once: true });
+    if (signal?.aborted) discard();
+  }
   try {
+    if (discardOnAbort) signal?.throwIfAborted();
     await client.query("BEGIN ISOLATION LEVEL READ COMMITTED");
     const result = await callback(taggedPgSql(client));
+    if (discardOnAbort) signal?.throwIfAborted();
     await client.query("COMMIT");
     return result;
   } catch (error) {
-    await client.query("ROLLBACK");
+    if (!discarded) {
+      try {
+        await client.query("ROLLBACK");
+      } catch {
+        discard();
+      }
+    }
     throw error;
   } finally {
-    client.release();
+    if (discardOnAbort) signal?.removeEventListener("abort", discard);
+    if (!discarded) client.release();
   }
 }
 
@@ -347,6 +420,10 @@ export type CreateMagicAccessTokenInput = {
   emailNormalized: string;
   tokenDigest: Buffer;
   browserChallengeDigest: Buffer;
+  /** The SHA-256 of the start receipt's browser key, which outlives each challenge, or null. */
+  startBrowserDigest?: Buffer | null;
+  /** The SHA-256 of a known browser's device budget key (`sign-in-device.ts`), or null. */
+  signInDeviceDigest?: Buffer | null;
   expiresAt: Date;
   deliverySecretCiphertext: SecretEnvelope;
 };
@@ -379,16 +456,16 @@ export async function createMagicAccessToken(
         AND tenant.status IN ('provisioning', 'active', 'suspended')
         AND tenant.deleted_at IS NULL
     ), generation AS (
-      UPDATE exomem_tenants AS tenant
-      SET magic_link_generation = tenant.magic_link_generation + 1,
-          updated_at = now()
-      FROM owner
-      WHERE tenant.id = owner.tenant_id
-        AND tenant.owner_user_id = owner.user_id
-      RETURNING tenant.owner_user_id AS user_id,
-                tenant.id AS tenant_id,
-                tenant.magic_link_generation
+      -- The token takes the account's current generation; a new request no longer raises it, so
+      -- it no longer voids the codes of other browsers. An email change still raises it.
+      SELECT tenant.owner_user_id AS user_id, tenant.id AS tenant_id, tenant.magic_link_generation
+      FROM exomem_tenants AS tenant
+      JOIN owner ON owner.tenant_id = tenant.id AND owner.user_id = tenant.owner_user_id
     ), prior_tokens AS (
+      -- A new code replaces the earlier codes of the same browser only: the same browser key, or
+      -- the same known browser. Every try is compared with one code and the failure budgets bound the
+      -- tries, so voiding other browsers' codes would protect nothing and let a stranger's request
+      -- void the owner's code.
       UPDATE exomem_access_tokens AS prior
       SET revoked_at = COALESCE(prior.revoked_at, now()),
           delivery_state = 'failed',
@@ -399,6 +476,12 @@ export async function createMagicAccessToken(
         AND prior.purpose = 'magic_link'
         AND prior.consumed_at IS NULL
         AND prior.revoked_at IS NULL
+        -- An expired code needs nothing; without this the read grows with every unused code.
+        AND prior.expires_at > now()
+        AND (
+          prior.start_browser_digest = ${input.startBrowserDigest ?? null}::bytea
+          OR prior.sign_in_device_digest = ${input.signInDeviceDigest ?? null}::bytea
+        )
       RETURNING prior.id
     ), prior_outbox AS (
       UPDATE exomem_access_delivery_outbox AS outbox
@@ -413,12 +496,14 @@ export async function createMagicAccessToken(
       RETURNING outbox.id
     ), token AS (
       INSERT INTO exomem_access_tokens (
-        purpose, token_digest, browser_challenge_digest, magic_link_generation,
-        user_id, tenant_id, expires_at
+        purpose, token_digest, browser_challenge_digest, start_browser_digest,
+        sign_in_device_digest, magic_link_generation, user_id, tenant_id, expires_at
       )
       SELECT 'magic_link',
              ${input.tokenDigest},
              ${input.browserChallengeDigest},
+             ${input.startBrowserDigest ?? null}::bytea,
+             ${input.signInDeviceDigest ?? null}::bytea,
              generation.magic_link_generation,
              generation.user_id,
              generation.tenant_id,
@@ -731,12 +816,10 @@ export async function releaseMagicLinkDelivery(input: {
   return "lost";
 }
 
-export type RedeemedMagicAccess = RedeemedAccess & { browserChallengeMatched: boolean };
-
+/** A sign-in code's redeem: only the browser that holds the email's challenge can consume it. */
 export type RedeemMagicAccessTokenInput = {
   tokenDigest: Buffer;
-  browserChallengeDigest: Buffer | null;
-  expectedEmailNormalized?: string | null;
+  browserChallengeDigest: Buffer;
   sessionDigest: Buffer;
   csrfDigest: Buffer;
   sessionExpiresAt: Date;
@@ -745,18 +828,299 @@ export type RedeemMagicAccessTokenInput = {
   /** The signing-in page's email scheme, already normalized. */
   emailScheme?: ExomemEmailScheme | null;
   themeChoice?: ExomemThemeChoice | null;
+  /** The pending sign-in's cookie digest, used when the account holds a factor (the second step). */
+  pendingDigest: Buffer;
+  /** The app request's form nonce, which the second step carries to its completion. */
+  formNonce?: string | null;
+  /** The recovery session's digests, used when the account is pending enrolment. */
+  recoverySessionDigest: Buffer;
+  recoveryCsrfDigest: Buffer;
 };
+
+/** The second step and the recovery session each live this long (decisions 2 and 7). */
+export const SIGN_IN_PENDING_TTL_MS = 10 * 60 * 1000;
+export const RECOVERY_SESSION_TTL_MS = 60 * 60 * 1000;
+
+/** What a right emailed code opened: a session, the second step, or a recovery session. */
+export type RedeemedSignIn =
+  | ({ kind: "session" } & RedeemedAccess)
+  | { kind: "second_step"; tenantId: string; pendingId: string }
+  | { kind: "recovery"; tenantId: string; recoverySessionId: string };
+
+/** The live account that an email address owns, or null. One indexed read. */
+export async function findOwnerTenantId(emailNormalized: string): Promise<string | null> {
+  const { rows } = await sql`
+    /* exomem:find-owner-tenant */
+    SELECT tenant.id::text AS tenant_id
+    FROM exomem_tenants AS tenant
+    JOIN exomem_users AS owner ON owner.id = tenant.owner_user_id
+    WHERE owner.email = ${emailNormalized}
+      AND owner.deleted_at IS NULL
+      AND tenant.deleted_at IS NULL
+      -- The same live states as createMagicAccessToken, which issues the codes.
+      AND tenant.status IN ('provisioning', 'active', 'suspended')
+  `;
+  return (rows[0] as { tenant_id: string } | undefined)?.tenant_id ?? null;
+}
+
+/**
+ * The account behind the newest live sign-in token that this browser's challenge holds, or null.
+ * The code route reads that account's failure budget with it before it counts a try.
+ */
+export async function findSignInCodeAccount(
+  browserChallengeDigest: Buffer
+): Promise<{ tenantId: string } | null> {
+  const { rows } = await sql`
+    /* exomem:find-sign-in-code-account */
+    SELECT token.tenant_id
+    FROM exomem_access_tokens AS token
+    JOIN exomem_tenants AS tenant
+      ON tenant.id = token.tenant_id
+     AND tenant.owner_user_id = token.user_id
+     AND token.magic_link_generation = tenant.magic_link_generation
+    WHERE token.purpose = 'magic_link'
+      AND token.browser_challenge_digest = ${browserChallengeDigest}
+      AND token.delivery_state = 'sent'
+      AND token.consumed_at IS NULL
+      AND token.revoked_at IS NULL
+      AND token.expires_at > now()
+    ORDER BY token.created_at DESC
+    LIMIT 1
+  `;
+  const row = rows[0] as { tenant_id: string } | undefined;
+  return row ? { tenantId: row.tenant_id } : null;
+}
+
+/**
+ * Counts one code try against the newest live sign-in token of this browser's challenge and returns
+ * that link's token digest, or null when no live link has a try left. One statement, so concurrent
+ * tries each take their own unit and the cap holds however many arrive together. The caller counts
+ * before it compares.
+ */
+export async function countSignInCodeAttempt(input: {
+  browserChallengeDigest: Buffer;
+  tenantId: string;
+  maxAttempts: number;
+}): Promise<{ tokenDigest: Buffer; tenantId: string } | null> {
+  const { rows } = await sql`
+    /* exomem:count-sign-in-code-attempt */
+    UPDATE exomem_access_tokens AS token
+    SET code_attempts = COALESCE(token.code_attempts, 0) + 1
+    WHERE token.id = (
+        SELECT newest.id
+        FROM exomem_access_tokens AS newest
+        WHERE newest.purpose = 'magic_link'
+          AND newest.browser_challenge_digest = ${input.browserChallengeDigest}
+          AND newest.tenant_id = ${input.tenantId}::uuid
+          AND newest.consumed_at IS NULL
+          AND newest.revoked_at IS NULL
+        ORDER BY newest.created_at DESC
+        LIMIT 1
+      )
+      AND token.consumed_at IS NULL
+      AND token.revoked_at IS NULL
+      AND token.expires_at > now()
+      AND token.delivery_state = 'sent'
+      AND COALESCE(token.code_attempts, 0) < ${input.maxAttempts}
+      AND token.magic_link_generation = (
+        SELECT tenant.magic_link_generation FROM exomem_tenants AS tenant WHERE tenant.id = token.tenant_id
+      )
+    RETURNING token.token_digest, token.tenant_id
+  `;
+  const row = rows[0] as { token_digest: Buffer; tenant_id: string } | undefined;
+  return row ? { tokenDigest: Buffer.from(row.token_digest), tenantId: row.tenant_id } : null;
+}
+
+/**
+ * The email address behind the newest live code that this browser's challenge holds, or null. The code route reads that email address's failure budgets
+ * with it before it counts a try. A code works only once its email was sent, until its deadline,
+ * and while its invitation is live.
+ */
+export async function findInviteCodeEmail(
+  browserChallengeDigest: Buffer
+): Promise<{ emailNormalized: string } | null> {
+  const { rows } = await sql`
+    /* exomem:find-invite-code-email */
+    SELECT invite.email_normalized::text AS email_normalized
+    FROM exomem_invite_code_browsers AS bound
+    JOIN exomem_invite_codes AS code ON code.id = bound.code_id
+    JOIN exomem_invites AS invite ON invite.id = code.invite_id
+    WHERE bound.browser_challenge_digest = ${browserChallengeDigest}
+      AND code.sent_at IS NOT NULL
+      AND code.expires_at > now()
+      AND invite.consumed_at IS NULL
+      AND invite.revoked_at IS NULL
+      AND invite.expires_at > now()
+    ORDER BY bound.created_at DESC
+    LIMIT 1
+  `;
+  const row = rows[0] as { email_normalized: string } | undefined;
+  return row ? { emailNormalized: row.email_normalized } : null;
+}
+
+/**
+ * Counts one try against the newest code of this browser's challenge and returns the code's own
+ * digest, which the code is derived from, and the invitation's token digest, which redeems the
+ * invitation; null when no live code has a try left. One statement, so concurrent tries each take
+ * their own unit and the cap holds however many arrive together. The caller counts before it
+ * compares. `selfServe` tells a start code from an operator invitation's, which have their own
+ * code labels.
+ */
+export async function countInviteCodeAttempt(input: {
+  browserChallengeDigest: Buffer;
+  emailNormalized: string;
+  maxAttempts: number;
+}): Promise<{ codeDigest: Buffer; inviteDigest: Buffer; selfServe: boolean } | null> {
+  const { rows } = await sql`
+    /* exomem:count-invite-code-attempt */
+    UPDATE exomem_invite_codes AS code
+    SET code_attempts = code.code_attempts + 1
+    FROM exomem_invites AS invite
+    WHERE code.id = (
+        SELECT newest.code_id
+        FROM exomem_invite_code_browsers AS newest
+        WHERE newest.browser_challenge_digest = ${input.browserChallengeDigest}
+        ORDER BY newest.created_at DESC
+        LIMIT 1
+      )
+      AND invite.id = code.invite_id
+      AND invite.email_normalized = ${input.emailNormalized}
+      AND invite.consumed_at IS NULL
+      AND invite.revoked_at IS NULL
+      AND invite.expires_at > now()
+      AND code.sent_at IS NOT NULL
+      AND code.expires_at > now()
+      AND code.code_attempts < ${input.maxAttempts}
+    RETURNING code.token_digest AS code_digest, invite.token_digest AS invite_digest, invite.self_serve
+  `;
+  const row = rows[0] as
+    | { code_digest: Buffer; invite_digest: Buffer; self_serve: boolean }
+    | undefined;
+  return row
+    ? {
+        codeDigest: Buffer.from(row.code_digest),
+        inviteDigest: Buffer.from(row.invite_digest),
+        selfServe: row.self_serve,
+      }
+    : null;
+}
+
+/** Deletes codes whose deadline passed a day ago; the delivery job runs it with its other prunes. */
+export async function pruneExpiredInviteCodes(limit = 1_000): Promise<number> {
+  const boundedLimit = Math.max(1, Math.min(Math.floor(limit), 10_000));
+  const { rows } = await sql`
+    /* exomem:prune-expired-invite-codes */
+    WITH stale AS (
+      SELECT id FROM exomem_invite_codes
+      WHERE expires_at <= now() - interval '1 day'
+      ORDER BY expires_at
+      LIMIT ${boundedLimit}
+    )
+    DELETE FROM exomem_invite_codes AS code
+    USING stale
+    WHERE code.id = stale.id
+    RETURNING code.id
+  `;
+  return rows.length;
+}
+
+/**
+ * Throws `signInUnavailable` when an owner session with these sign-in methods must not be created
+ * for the tenant: it holds a passkey or an authenticator app and the methods name neither, or it
+ * is pending enrolment. The caller must already hold the tenant row `FOR UPDATE`, taken in an
+ * earlier statement of its transaction, so a recovery or an enrolment cannot slip in between.
+ * The session trigger enforces the same rule (migration 0112); this check gives the readable answer.
+ */
+export async function refuseAccountNeedingFactor(
+  tx: ExomemSql,
+  tenantId: string,
+  methods: readonly string[] = []
+): Promise<void> {
+  const { rows } = await tx`
+    /* exomem:owner-session-refused */
+    SELECT exomem_owner_session_refused(${tenantId}::uuid, ${[...methods]}::text[]) AS refused
+  `;
+  if (rows[0]?.refused === true) throw exomemErrors.signInUnavailable();
+}
+
+/** Whether the tenant is pending enrolment, and whether it holds a factor the session rule counts. */
+export async function readOwnerFactorState(
+  tx: ExomemSql,
+  tenantId: string
+): Promise<{ pending: boolean; hasFactor: boolean } | null> {
+  const { rows } = await tx`
+    /* exomem:owner-session-factor-state */
+    SELECT tenant.factors_pending_since IS NOT NULL AS pending,
+           NOT tenant.marketplace_reviewer_purpose AND (
+             EXISTS (SELECT 1 FROM exomem_passkeys AS passkey
+               WHERE passkey.tenant_id = tenant.id AND passkey.revoked_at IS NULL)
+             OR EXISTS (SELECT 1 FROM exomem_totp_authenticators AS app
+               WHERE app.tenant_id = tenant.id AND app.removed_at IS NULL AND app.confirmed_at IS NOT NULL)
+           ) AS has_factor
+    FROM exomem_tenants AS tenant WHERE tenant.id = ${tenantId}::uuid
+  `;
+  const row = rows[0] as { pending: boolean; has_factor: boolean } | undefined;
+  return row ? { pending: row.pending, hasFactor: row.has_factor } : null;
+}
 
 export async function redeemMagicAccessTokenAtomic(
   input: RedeemMagicAccessTokenInput
-): Promise<RedeemedMagicAccess | null> {
+): Promise<RedeemedSignIn | null> {
   return withExomemTransaction(async (tx) => {
     await tx`SELECT pg_advisory_xact_lock_shared(hashtext('exomem-hosted-alpha-cohort'))`;
+    // Tenant first, in its own statement, then the factor read: the redeem below reads factors
+    // and inserts the session only after a concurrent recovery or enrolment has committed.
+    const locked = await tx`
+      /* exomem:redeem-magic-access-token-lock */
+      SELECT tenant.id
+      FROM exomem_access_tokens AS token
+      JOIN exomem_tenants AS tenant ON tenant.id = token.tenant_id
+      WHERE token.token_digest = ${input.tokenDigest}
+      FOR UPDATE OF tenant
+    `;
+    const lockedTenant = locked.rows[0] as { id: string } | undefined;
+    if (!lockedTenant) return null;
+    const factors = await readOwnerFactorState(tx, lockedTenant.id);
+    if (factors && (factors.pending || factors.hasFactor)) {
+      // The code is used either way; what it opens grants no owner session by itself.
+      const consumed = await tx`
+        /* exomem:redeem-magic-access-token-for-step */
+        UPDATE exomem_access_tokens AS token SET consumed_at = now()
+        FROM exomem_users AS owner, exomem_tenants AS tenant
+        WHERE token.token_digest = ${input.tokenDigest}
+          AND owner.id = token.user_id AND owner.deleted_at IS NULL
+          AND tenant.id = token.tenant_id AND tenant.owner_user_id = token.user_id
+          AND tenant.status IN ('provisioning', 'active', 'suspended') AND tenant.deleted_at IS NULL
+          AND token.magic_link_generation = tenant.magic_link_generation
+          AND token.browser_challenge_digest = ${input.browserChallengeDigest}
+          AND token.purpose = 'magic_link' AND token.delivery_state = 'sent'
+          AND token.consumed_at IS NULL AND token.revoked_at IS NULL AND token.expires_at > now()
+        RETURNING token.tenant_id
+      `;
+      if (consumed.rows.length !== 1) return null;
+      if (factors.pending) {
+        const recovery = await tx`
+          /* exomem:open-recovery-session */
+          INSERT INTO exomem_recovery_sessions (tenant_id, session_digest, csrf_digest, auth_methods, expires_at)
+          VALUES (${lockedTenant.id}::uuid, ${input.recoverySessionDigest}, ${input.recoveryCsrfDigest},
+                  ARRAY['email_code']::text[], now() + ${RECOVERY_SESSION_TTL_MS} * interval '1 millisecond')
+          RETURNING id
+        `;
+        return { kind: "recovery", tenantId: lockedTenant.id, recoverySessionId: recovery.rows[0]!.id as string };
+      }
+      const pending = await tx`
+        /* exomem:open-second-step */
+        INSERT INTO exomem_sign_in_pending (secret_digest, tenant_id, form_nonce, expires_at)
+        VALUES (${input.pendingDigest}, ${lockedTenant.id}::uuid, ${input.formNonce ?? null},
+                now() + ${SIGN_IN_PENDING_TTL_MS} * interval '1 millisecond')
+        RETURNING id
+      `;
+      return { kind: "second_step", tenantId: lockedTenant.id, pendingId: pending.rows[0]!.id as string };
+    }
     const { rows } = await tx`
     /* exomem:redeem-magic-access-token */
     WITH locked_token AS (
-      SELECT token.id, token.user_id, token.tenant_id,
-             COALESCE(token.browser_challenge_digest = ${input.browserChallengeDigest}, false) AS browser_challenge_matched
+      SELECT token.id, token.user_id, token.tenant_id
       FROM exomem_access_tokens AS token
       JOIN exomem_users ON exomem_users.id = token.user_id AND exomem_users.deleted_at IS NULL
       JOIN exomem_tenants AS tenant
@@ -766,10 +1130,7 @@ export async function redeemMagicAccessTokenAtomic(
        AND tenant.deleted_at IS NULL
        AND token.magic_link_generation = tenant.magic_link_generation
       WHERE token.token_digest = ${input.tokenDigest}
-        AND CASE WHEN ${input.expectedEmailNormalized ?? null}::text IS NOT NULL
-          THEN exomem_users.email = ${input.expectedEmailNormalized ?? null}
-          ELSE token.browser_challenge_digest = ${input.browserChallengeDigest}
-        END
+        AND token.browser_challenge_digest = ${input.browserChallengeDigest}
         AND token.purpose = 'magic_link'
         AND token.delivery_state = 'sent'
         AND token.consumed_at IS NULL
@@ -779,13 +1140,15 @@ export async function redeemMagicAccessTokenAtomic(
     ),
     product_session AS (
       INSERT INTO exomem_sessions (
-        user_id, tenant_id, session_digest, csrf_digest, expires_at
+        user_id, tenant_id, session_digest, csrf_digest, expires_at, authenticated_at, auth_methods
       )
       SELECT user_id,
              tenant_id,
              ${input.sessionDigest},
              ${input.csrfDigest},
-             ${input.sessionExpiresAt.toISOString()}
+             ${input.sessionExpiresAt.toISOString()},
+             now(),
+             ARRAY['email_code']::text[]
       FROM locked_token
       RETURNING id, user_id, tenant_id
     ),
@@ -796,8 +1159,7 @@ export async function redeemMagicAccessTokenAtomic(
       WHERE token.id = locked_token.id
       RETURNING product_session.user_id,
                 product_session.tenant_id,
-                product_session.id AS session_id,
-                locked_token.browser_challenge_matched
+                product_session.id AS session_id
     ),
     browser_recorded AS (
       UPDATE exomem_tenants AS tenant
@@ -808,14 +1170,13 @@ export async function redeemMagicAccessTokenAtomic(
           OR ${input.emailScheme ?? null}::text IS NOT NULL)
       RETURNING tenant.id
     )
-    SELECT user_id, tenant_id, session_id, browser_challenge_matched FROM consumed
+    SELECT user_id, tenant_id, session_id FROM consumed
   `;
     const row = rows[0] as
       | {
           user_id: string;
           tenant_id: string;
           session_id: string;
-          browser_challenge_matched: boolean;
         }
       | undefined;
     if (!row) return null;
@@ -826,10 +1187,10 @@ export async function redeemMagicAccessTokenAtomic(
       input.emailScheme ?? null
     );
     return {
+      kind: "session",
       userId: row.user_id,
       tenantId: row.tenant_id,
       sessionId: row.session_id,
-      browserChallengeMatched: row.browser_challenge_matched,
     };
   });
 }
@@ -1002,14 +1363,18 @@ export async function createDeletionConfirmationToken(input: {
 /**
  * Consumes the confirmation and gates the tenant to `deletion_pending`. The
  * Cloud sweep and the Cloud deletion finish complete the deletion (Cloud
- * design D4).
+ * design D4). `execute` lets a locked tenant's gate consume the token in the
+ * gate's own transaction.
  */
-export async function consumeDeletionConfirmationAtomic(input: {
-  userId: string;
-  tenantId: string;
-  tokenDigest: Buffer;
-}): Promise<boolean> {
-  const { rows } = await sql`
+export async function consumeDeletionConfirmationAtomic(
+  input: {
+    userId: string;
+    tenantId: string;
+    tokenDigest: Buffer;
+  },
+  execute: ExomemSql = sql
+): Promise<boolean> {
+  const { rows } = await execute`
     /* exomem:consume-deletion-confirmation */
     WITH locked_token AS (
       SELECT token.id, token.user_id, token.tenant_id
@@ -1085,10 +1450,15 @@ export async function rotateExomemSessionAtomic(input: {
 }): Promise<{ sessionId: string } | null> {
   return withExomemTransaction(async (tx) => {
     const locked = await tx`
-      SELECT tenant.id FROM exomem_tenants AS tenant JOIN exomem_sessions AS session ON session.tenant_id = tenant.id
+      SELECT tenant.id, session.auth_methods
+      FROM exomem_tenants AS tenant JOIN exomem_sessions AS session ON session.tenant_id = tenant.id
       WHERE session.id = ${input.sessionId}::uuid FOR UPDATE OF tenant
     `;
-    if (!locked.rows[0]) return null;
+    const lockedSession = locked.rows[0] as { id: string; auth_methods: string[] } | undefined;
+    if (!lockedSession) return null;
+    // The replacement keeps the session's methods, so a session from before the account's first
+    // factor cannot rotate into a new owner session.
+    await refuseAccountNeedingFactor(tx, lockedSession.id, lockedSession.auth_methods);
     const { rows } = await tx`
     /* exomem:rotate-session */
     WITH previous AS (
@@ -1107,13 +1477,17 @@ export async function rotateExomemSessionAtomic(input: {
             ))
         ))
       RETURNING id, user_id, tenant_id, reviewer_credential_id, candidate_id, assignment_id,
-        assignment_generation, staged_client_release_id, oauth_client_id
+        assignment_generation, staged_client_release_id, oauth_client_id,
+        authenticated_at, auth_methods, sign_in_check_used_at, factor_checked_at, factor_check_misses
     ),
     replacement AS (
+      -- How the session authenticated carries over, so a rotation regains no mailbox proof, no
+      -- factor check and no spent budget, and the session trigger sees the original methods.
       INSERT INTO exomem_sessions (
         user_id, tenant_id, session_digest, csrf_digest,
         expires_at, rotated_from_session_id, reviewer_credential_id, candidate_id, assignment_id,
-        assignment_generation, staged_client_release_id, oauth_client_id
+        assignment_generation, staged_client_release_id, oauth_client_id,
+        authenticated_at, auth_methods, sign_in_check_used_at, factor_checked_at, factor_check_misses
       )
       SELECT previous.user_id,
              previous.tenant_id,
@@ -1121,7 +1495,9 @@ export async function rotateExomemSessionAtomic(input: {
              ${input.csrfDigest},
              LEAST(${input.expiresAt.toISOString()}, credential.expires_at),
              previous.id, previous.reviewer_credential_id, previous.candidate_id, previous.assignment_id,
-             previous.assignment_generation, previous.staged_client_release_id, previous.oauth_client_id
+             previous.assignment_generation, previous.staged_client_release_id, previous.oauth_client_id,
+             previous.authenticated_at, previous.auth_methods, previous.sign_in_check_used_at,
+             previous.factor_checked_at, previous.factor_check_misses
       FROM previous
       LEFT JOIN exomem_marketplace_reviewer_credentials AS credential ON credential.id = previous.reviewer_credential_id
       RETURNING id
@@ -1376,6 +1752,60 @@ export async function rateLimitHasRoom(input: {
     ) AS has_room
   `;
   return Boolean((rows[0] as { has_room?: boolean } | undefined)?.has_room);
+}
+
+/**
+ * Gives back one unit that `takeRateLimit` took, for a limit that counts only failures: the unit
+ * is taken before the attempt, so parallel attempts cannot pass the limit, and given back when the
+ * attempt succeeds or was never made. A bucket at one unit is deleted, as its count is never 0. A
+ * window that ended between the take and the give-back loses a unit of the new window instead,
+ * which only ever gives one more attempt in that window.
+ *
+ * Two statements, not one: a single statement reads one snapshot, so two concurrent give-backs on
+ * a bucket at 2 would lower it to 1 and then miss the row they expect at 1. Each statement here
+ * rereads the row. A take between them can make both miss, so the pair is retried; a give-back
+ * still lost after that keeps the unit, which costs the owner one try and never helps a guesser.
+ */
+export async function giveBackRateLimit(input: {
+  scope: string;
+  keyDigest: string;
+}): Promise<void> {
+  for (let round = 0; round < 3; round += 1) {
+    const lowered = await sql`
+      /* exomem:rate-limit-give-back */
+      UPDATE exomem_rate_limit_buckets
+      SET admitted_count = admitted_count - 1, updated_at = now()
+      WHERE scope = ${input.scope} AND key_digest = ${input.keyDigest} AND admitted_count > 1
+    `;
+    if ((lowered.rowCount ?? 0) > 0) return;
+    const removed = await sql`
+      /* exomem:rate-limit-give-back-last */
+      DELETE FROM exomem_rate_limit_buckets
+      WHERE scope = ${input.scope} AND key_digest = ${input.keyDigest} AND admitted_count = 1
+    `;
+    if ((removed.rowCount ?? 0) > 0) return;
+  }
+}
+
+// Seconds until a bucket's window ends and it admits again, at least 1 and at most the window. A
+// missing bucket has no wait left. Read only for a request that the bucket refused.
+export async function rateLimitResetSeconds(input: {
+  scope: string;
+  keyDigest: string;
+  windowSeconds: number;
+}): Promise<number> {
+  const { rows } = await sql`
+    /* exomem:rate-limit-reset-seconds */
+    SELECT LEAST(
+      ${input.windowSeconds}::int,
+      GREATEST(1, CEIL(EXTRACT(EPOCH FROM (
+        window_started_at + (${input.windowSeconds} * interval '1 second') - now()
+      ))))
+    )::int AS seconds
+    FROM exomem_rate_limit_buckets
+    WHERE scope = ${input.scope} AND key_digest = ${input.keyDigest}
+  `;
+  return Number((rows[0] as { seconds?: number } | undefined)?.seconds ?? 1);
 }
 
 export async function pruneStaleRateLimitBuckets(

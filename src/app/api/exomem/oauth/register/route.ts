@@ -1,12 +1,21 @@
 import { NextResponse } from "next/server";
 import { readBoundedJsonRequest } from "@/lib/exomem-hosted/http";
 import { validateGenericClientRegistration } from "@/lib/exomem-hosted/oauth-client-admission";
-import { clientNetworkKey, oauthNoStoreHeaders } from "@/lib/exomem-hosted/oauth-http";
-import { registerGenericMcpClient } from "@/lib/exomem-hosted/oauth-store";
+import {
+  clientNetworkKey,
+  clientNetworkPrefixKey,
+  oauthNoStoreHeaders,
+} from "@/lib/exomem-hosted/oauth-http";
+import {
+  genericClientLaneEnabled,
+  registerGenericMcpClient,
+} from "@/lib/exomem-hosted/oauth-store";
 import {
   clientAddressKey,
   EXOMEM_RATE_LIMITS,
+  exomemRateLimitResetSeconds,
   takeExomemRateLimit,
+  type ExomemRateLimitRule,
 } from "@/lib/exomem-hosted/rate-limit";
 
 export const runtime = "nodejs";
@@ -14,13 +23,21 @@ export const dynamic = "force-dynamic";
 
 const MAX_REGISTRATION_BODY_BYTES = 16 * 1024;
 
-type RegisterRejectionStage = "rate_limit" | "request" | "registration" | "unhandled";
+type RegisterRejectionStage =
+  | "rate_limit"
+  | "request"
+  | "registration"
+  | "partition_full"
+  | "unhandled";
+
+// The sweep that frees slots in a full partition runs every minute, so a retry sooner finds nothing.
+const FULL_PARTITION_RETRY_AFTER_SECONDS = 60;
 
 /**
- * The one answer to every refusal: a disabled lane, a rate limit, a malformed
- * or unsafe request, a full partition and a storage failure all look like a
- * route that does not exist. A difference between any two of them would tell
- * an anonymous caller whether the lane is enabled or how full it is.
+ * The one answer to every refusal but the two that say "busy" while the lane is enabled
+ * (`busy`): a disabled lane, a malformed or unsafe request and a storage failure all look like a
+ * route that does not exist. A difference between any two of them would tell an anonymous caller
+ * whether the lane is enabled.
  */
 function refused(stage: RegisterRejectionStage): NextResponse {
   // The stage is for the operator; no request value is logged.
@@ -28,14 +45,49 @@ function refused(stage: RegisterRejectionStage): NextResponse {
   return new NextResponse(null, { status: 404, headers: oauthNoStoreHeaders() });
 }
 
+/**
+ * The two refusals that say "busy": the network address's limit and a full generic partition,
+ * while the lane is enabled. The server's metadata already advertises this endpoint then, so the
+ * answer tells a caller nothing it cannot read, and an assistant that registers a client for each
+ * user retries after the wait instead of reading a 404 as a route that does not exist. A disabled
+ * lane stays a 404.
+ */
+async function busy(stage: RegisterRejectionStage, waitSeconds: () => Promise<number>) {
+  try {
+    if (!(await genericClientLaneEnabled())) return refused(stage);
+  } catch {
+    return refused(stage);
+  }
+  console.error({ event: "exomem_oauth_register_rejection", stage });
+  return new NextResponse(null, {
+    status: 429,
+    headers: { ...oauthNoStoreHeaders(), "retry-after": String(await waitSeconds()) },
+  });
+}
+
+function rateLimited(rule: ExomemRateLimitRule, networkKey: string): Promise<NextResponse> {
+  return busy("rate_limit", () =>
+    exomemRateLimitResetSeconds(rule, networkKey).catch(() => rule.windowSeconds)
+  );
+}
+
 /** RFC 7591 dynamic client registration for generic MCP clients. */
 export async function POST(request: Request): Promise<NextResponse> {
   try {
-    const allowed = await takeExomemRateLimit(
-      EXOMEM_RATE_LIMITS.oauthClientRegisterIp,
-      clientNetworkKey(clientAddressKey(request) ?? "unavailable")
-    );
-    if (!allowed) return refused("rate_limit");
+    const address = clientAddressKey(request) ?? "unavailable";
+    const networkKey = clientNetworkKey(address);
+    if (!(await takeExomemRateLimit(EXOMEM_RATE_LIMITS.oauthClientRegisterIp, networkKey))) {
+      return await rateLimited(EXOMEM_RATE_LIMITS.oauthClientRegisterIp, networkKey);
+    }
+    // The /48 comes second so that a request the /64 refuses never spends from it: one noisy /64
+    // then cannot use up the /48 for its neighbours.
+    const prefixKey = clientNetworkPrefixKey(address);
+    if (
+      prefixKey !== null &&
+      !(await takeExomemRateLimit(EXOMEM_RATE_LIMITS.oauthClientRegisterIpv6Prefix, prefixKey))
+    ) {
+      return await rateLimited(EXOMEM_RATE_LIMITS.oauthClientRegisterIpv6Prefix, prefixKey);
+    }
     let body: unknown;
     try {
       body = await readBoundedJsonRequest(request, MAX_REGISTRATION_BODY_BYTES);
@@ -45,7 +97,9 @@ export async function POST(request: Request): Promise<NextResponse> {
     const registration = validateGenericClientRegistration(body);
     if (!registration) return refused("request");
     const client = await registerGenericMcpClient(registration);
-    if (!client) return refused("registration");
+    // A null with the lane enabled is a full partition: a lane that is disabled never reaches here
+    // with a client, and a server-assigned identifier does not collide.
+    if (!client) return busy("partition_full", async () => FULL_PARTITION_RETRY_AFTER_SECONDS);
     // Only what this server honours for the client: no secret, the code flow,
     // and the redirects and name it stored.
     return NextResponse.json(

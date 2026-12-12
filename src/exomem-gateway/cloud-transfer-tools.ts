@@ -20,7 +20,7 @@ import {
 import { HOME_YOUR_DATA_ANCHOR } from "../lib/exomem/home-anchors";
 import { readBoundedJsonRequest } from "../lib/exomem-hosted/bounded-json";
 import type { OAuthClientContext } from "../lib/exomem-hosted/oauth-client-context";
-import { exomemHomeUrl, productSiteOrigin } from "../lib/exomem-hosted/public-origin";
+import { exomemHomeUrl, personFacingAppOrigin } from "../lib/exomem-hosted/public-origin";
 import {
   CLOUD_ARTIFACT_MAX_BYTES,
   CLOUD_ARTIFACT_MAX_FILES,
@@ -33,8 +33,8 @@ const CONTROL_PLANE_TIMEOUT_MS = 8_000;
 const MAX_CONTROL_PLANE_ANSWER_BYTES = 1024 * 1024;
 const IMPORTS_PATH = "/api/exomem/cloud/imports";
 const EXPORTS_PATH = "/api/exomem/cloud/exports";
-// The `exomem cloud` CLI's program name and subcommands, which the Exomem repo owns.
-const CLI_PREFIX = ["uvx", "exomem", "cloud"] as const;
+// The `evermatter cloud` CLI's program name and subcommands, which the Exomem repo owns.
+const CLI_PREFIX = ["uvx", "evermatter", "cloud"] as const;
 
 type ToolName = keyof typeof CLOUD_TRANSFER_TOOLS;
 type JsonRpcId = string | number;
@@ -279,7 +279,7 @@ function importView(operation: CloudImport) {
 // The product site's Home serves in either sign-in state (before the move it redirects to the
 // company form), so the link follows EVERMATTER_SITE_ORIGIN, not the web-API base; unset, the base.
 function homeUrl(context: CloudTransferContext): string {
-  return exomemHomeUrl(productSiteOrigin() ?? context.publicBaseUrl, HOME_YOUR_DATA_ANCHOR);
+  return exomemHomeUrl(personFacingAppOrigin(context.publicBaseUrl), HOME_YOUR_DATA_ANCHOR);
 }
 
 function exportView(summary: CloudExport, context: CloudTransferContext) {
