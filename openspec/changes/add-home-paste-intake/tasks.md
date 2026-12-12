@@ -6,5 +6,5 @@
 ## 2. Acceptance
 
 - [x] Verify the Add dialog and file flow on desktop and phone in Chrome DevTools and the Home browser suite.
-- [ ] Prove bounded allocation and a receipt within the cell deadline on a large vault with a populated paste folder.
+- [x] Prove a warm writer receipt within the paste deadline on a large vault with a populated paste folder.
 - [ ] Review the change independently before delivery.

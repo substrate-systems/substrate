@@ -65,9 +65,10 @@ export function useHomePaste(session: string | null, available: boolean) {
     saving.current.add(session);
     update({ pending: true, message: null });
     try {
-      const value = await postPrivateJson("/api/exomem/cloud/home/paste", { text }, "POST", {
+      const value = await postPrivateJson("/api/evermatter/cloud/home/paste", { text }, "POST", {
         csrfToken: session,
-        signal: AbortSignal.timeout(8_000),
+        // Outlasts the route's 15 s save deadline, so its "unknown" answer arrives first.
+        signal: AbortSignal.timeout(20_000),
       });
       const result = HomePasteOutcome.safeParse(value);
       if (!result.success || result.data.state === "unknown") {

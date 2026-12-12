@@ -4,7 +4,7 @@ import { homeE2eEnvironment } from "./environment";
 import { createOwner, pool, signIn, test } from "./seed";
 
 const { baseUrl, controlUrl } = homeE2eEnvironment();
-const sourceRoute = "/api/exomem/cloud/home/paste";
+const sourceRoute = "/api/evermatter/cloud/home/paste";
 
 function cellControl(tenantId: string) {
   return `${controlUrl}/__control/${tenantId}`;

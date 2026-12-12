@@ -61,6 +61,9 @@ import {
 
 const CLOUD_HOME_TOKEN_TTL_SECONDS = 120;
 const CELL_CALL_TIMEOUT_MS = 5_000;
+// A Source save answers after its files commit, which takes longer than a read on a large vault.
+// Only the paste save waits this long; a slower answer is still "unknown" and is never retried.
+const CELL_SAVE_TIMEOUT_MS = 15_000;
 const MAX_CELL_ANSWER_BYTES = 256 * 1024;
 // MCP 2026-07-28 carries the protocol metadata in each request, so a stateless
 // call needs no `initialize` round trip first.
@@ -576,7 +579,8 @@ async function readCellAnswer(
 async function callHomeTool(
   principal: CloudHomePrincipal,
   call: HomeToolCall | CloudViewerToolCall,
-  dependencies: CloudHomeDependencies
+  dependencies: CloudHomeDependencies,
+  timeoutMs: number = CELL_CALL_TIMEOUT_MS
 ): Promise<CellAnswer> {
   const { mcpUrl, acceptedResources } = loadExomemCloudResource(dependencies.env);
   const minted = await mintHomeAccessToken(principal, mcpUrl, acceptedResources);
@@ -613,7 +617,7 @@ async function callHomeTool(
           },
         },
       }),
-      signal: AbortSignal.timeout(CELL_CALL_TIMEOUT_MS),
+      signal: AbortSignal.timeout(timeoutMs),
       // The bearer goes to the configured gateway and nowhere a redirect points.
       redirect: "error",
     });
@@ -1108,7 +1112,8 @@ export async function handleCloudHomePasteRequest(
           options: { slug: `paste-${randomUUID()}` },
         },
       },
-      dependencies
+      dependencies,
+      CELL_SAVE_TIMEOUT_MS
     );
     return respond(pasteOutcome(answer));
   } catch (error) {
