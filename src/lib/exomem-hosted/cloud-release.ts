@@ -28,7 +28,7 @@ export type CloudReleasePrincipal = "admin" | "deploy";
 /** The tag is not `vMAJOR.MINOR.PATCH`, or a digest new to the history came without one. */
 export class InvalidCloudReleaseTagError extends Error {
   constructor() {
-    super("Exomem Cloud release tag must be vMAJOR.MINOR.PATCH, and a new image needs one");
+    super("Evermatter Cloud release tag must be vMAJOR.MINOR.PATCH, and a new image needs one");
     this.name = "InvalidCloudReleaseTagError";
   }
 }
@@ -63,7 +63,7 @@ function assertValidCloudReleaseTag(tag: string): void {
 export class InvalidCloudCellImageError extends Error {
   constructor(readonly image: string) {
     super(
-      "Exomem Cloud cell image must be exactly <a configured cell repository>@sha256:<64 lowercase hex>"
+      "Evermatter Cloud cell image must be exactly <a configured cell repository>@sha256:<64 lowercase hex>"
     );
     this.name = "InvalidCloudCellImageError";
   }
@@ -220,7 +220,7 @@ async function writeCellDesiredImage(
 /** The named cell has no non-deleted row; nothing in the request was applied. */
 export class CloudReleaseCellNotFoundError extends Error {
   constructor() {
-    super("Exomem Cloud cell not found");
+    super("Evermatter Cloud cell not found");
     this.name = "CloudReleaseCellNotFoundError";
   }
 }

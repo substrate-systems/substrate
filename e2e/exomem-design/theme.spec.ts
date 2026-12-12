@@ -13,7 +13,7 @@ test("follows the device until a theme is picked, on the Exomem ground", async (
   // The page follows device changes once its scripts have run; wait for them to load.
   await page.goto("/exomem/sign-in", { waitUntil: "networkidle" });
 
-  await expect(root(page)).toHaveAttribute("data-exomem", "");
+  await expect(root(page)).toHaveAttribute("data-evermatter", "");
   await expect(root(page)).toHaveAttribute("data-theme", "dark");
   // The page itself, not just a panel, takes the Exomem ground.
   await expect(page.locator("body")).toHaveCSS("background-color", "rgb(10, 9, 8)");
@@ -110,13 +110,13 @@ test("clears the product theme on client-side navigation from an Exomem 404", as
   await storeTheme(page, "light");
   // The site-wide 404 renders here, outside the Exomem pages' own layout.
   await page.goto("/exomem/does-not-exist");
-  await expect(root(page)).toHaveAttribute("data-exomem", "");
+  await expect(root(page)).toHaveAttribute("data-evermatter", "");
   const documentStart = await page.evaluate(() => performance.timeOrigin);
 
   await page.getByRole("main").getByRole("link", { name: "Home", exact: true }).click();
   await page.waitForURL("/");
 
   expect(await page.evaluate(() => performance.timeOrigin)).toBe(documentStart);
-  await expect(root(page)).not.toHaveAttribute("data-exomem");
+  await expect(root(page)).not.toHaveAttribute("data-evermatter");
   await expect(root(page)).not.toHaveAttribute("data-theme");
 });

@@ -54,7 +54,7 @@ before(() => {
       // Account and status reads never answer; only the checkout check matters here.
       getPrivateJson: () => new Promise(() => {}),
       postPrivateJson: (path: string) =>
-        path === "/api/exomem/billing/checkout"
+        path === "/api/evermatter/billing/checkout"
           ? new Promise((resolve) => (answerCheck = resolve))
           : new Promise(() => {}),
     },

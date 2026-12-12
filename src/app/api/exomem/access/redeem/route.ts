@@ -1,17 +1,11 @@
 import { exomemThemeChoice } from "@/lib/exomem/theme";
 import { NextRequest, NextResponse } from "next/server";
 import { exomemEmailScheme } from "@/lib/email-templates/exomem-email";
-import {
-  admitFirstCloudOAuthInviteAtomic,
-  redeemCloudInvite,
-} from "@/lib/exomem-hosted/cloud-admission";
 import { exomemErrors } from "@/lib/exomem-hosted/errors";
 import { accessErrorResponse, emitAccessEvent, newRequestId } from "@/lib/exomem-hosted/http";
+import { admitInviteForBrowser } from "@/lib/exomem-hosted/invite-redemption";
 import {
-  authorizationRedirect,
   clearOAuthContinuationCookie,
-  mintContinuationCode,
-  oauthConsentPath,
   oauthContinuationDigest,
   oauthContinuationToken,
   oauthFormNonceFromRequest,
@@ -24,15 +18,12 @@ import {
   takeExomemRateLimit,
 } from "@/lib/exomem-hosted/rate-limit";
 import { tokenDigest } from "@/lib/exomem-hosted/security";
-import {
-  applySessionCookies,
-  mintSessionMaterial,
-  validatePublicAccessRequest,
-} from "@/lib/exomem-hosted/sessions";
+import { applySessionCookies, validatePublicAccessRequest } from "@/lib/exomem-hosted/sessions";
+import { applySignInDeviceCookie } from "@/lib/exomem-hosted/sign-in-device";
+import { pendingSignInReturn } from "@/lib/exomem-hosted/sign-in-return-cookie";
+import { openInvitationStep } from "@/lib/exomem-hosted/second-step-routes";
+import { SecondStepRequired } from "@/lib/exomem-hosted/sign-in-factor-state";
 import { normalizeTimeZone } from "@/lib/exomem-hosted/time-zone";
-
-/** The journey's "Add Exomem to your assistant" step, where a paid start continues. */
-const PAID_WEB_DESTINATION = "/exomem/setup";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -76,8 +67,11 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     const timeZone = normalizeTimeZone(body.timeZone);
     const emailScheme = exomemEmailScheme(body.emailScheme);
     const themeChoice = exomemThemeChoice(body.themeChoice);
+    const inviteDigest = tokenDigest(body.token);
+    if (!inviteDigest) throw exomemErrors.accessTokenInvalid();
     const transaction = oauthContinuationToken(request);
     const formNonce = oauthFormNonceFromRequest(request);
+    let oauth: Parameters<typeof admitInviteForBrowser>[0]["oauth"] = null;
     if (transaction || formNonce) {
       const transactionDigest = oauthContinuationDigest(request);
       if (!transaction || !transactionDigest || !formNonce) {
@@ -90,64 +84,46 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       ) {
         throw exomemErrors.invalidRequest();
       }
-      const inviteDigest = tokenDigest(body.token);
-      if (!inviteDigest) throw exomemErrors.accessTokenInvalid();
-      const session = mintSessionMaterial();
-      const code = mintContinuationCode(continuation);
-      const admitted = await admitFirstCloudOAuthInviteAtomic({
-        inviteDigest,
-        transactionDigest,
-        sessionDigest: session.sessionDigest,
-        csrfDigest: session.csrfDigest,
-        sessionExpiresAt: session.expiresAt,
-        codeDigest: code.codeDigest,
-        codeExpiresAt: code.codeExpiresAt,
-        timeZone,
-        emailScheme,
-        themeChoice,
-        monthlyUpdateEmail,
-      });
-      if (!admitted) throw exomemErrors.accessTokenInvalid();
-      // A paid invite is admitted without a code. The continuation stays open, and
-      // the consent page continues at checkout with the new session.
-      const connected = admitted.grantId !== null;
-      const response = NextResponse.json(
-        {
-          success: true,
-          status: "accepted",
-          destination: connected
-            ? authorizationRedirect(continuation, code.code)
-            : oauthConsentPath(transaction),
-          requestId,
-        },
-        { status: 200, headers: { "cache-control": "no-store", "referrer-policy": "no-referrer" } }
-      );
-      await applySessionCookies(response, session, request);
-      if (connected) clearOAuthContinuationCookie(response);
-      return response;
+      oauth = { transaction, transactionDigest, continuation };
     }
-    const redeemed = await redeemCloudInvite(body.token, {
-      timeZone,
-      emailScheme,
-      themeChoice,
-      monthlyUpdateEmail,
-    });
+    // A paid invite in an app's request is admitted without a code: the continuation stays open,
+    // and the consent page continues at checkout with the new session.
+    let admitted: Awaited<ReturnType<typeof admitInviteForBrowser>>;
+    try {
+      admitted = await admitInviteForBrowser({
+        inviteDigest,
+        oauth,
+        options: { timeZone, emailScheme, themeChoice, monthlyUpdateEmail },
+      });
+    } catch (error) {
+      // An existing owner with a factor: the invitation waits, unused, for the second step.
+      if (!(error instanceof SecondStepRequired)) throw error;
+      return await openInvitationStep(request, requestId, { tenantId: error.tenantId, inviteDigest, formNonce: formNonce ?? null });
+    }
+    if (!admitted) throw exomemErrors.accessTokenInvalid();
+    const signInReturn = pendingSignInReturn(request);
     const response = NextResponse.json(
       {
         success: true,
         status: "accepted",
-        destination: redeemed.paid ? PAID_WEB_DESTINATION : "/exomem/home",
+        destination: signInReturn.destination(admitted.destination),
         requestId,
       },
-      { status: 200 }
+      // The answer sets the session: no cache keeps it, and no referrer keeps the app's request out of a link.
+      { status: 200, headers: { "cache-control": "no-store", "referrer-policy": "no-referrer" } }
     );
-    await applySessionCookies(response, redeemed, request);
-    emitAccessEvent({
-      event: "access.invite.redeemed",
-      outcome: "succeeded",
-      requestId,
-      tenantId: redeemed.tenantId,
-    });
+    signInReturn.clear(response);
+    await applySessionCookies(response, admitted.session, request);
+    applySignInDeviceCookie(response, admitted.tenantId);
+    if (admitted.connected) clearOAuthContinuationCookie(response);
+    if (!admitted.viaOAuth) {
+      emitAccessEvent({
+        event: "access.invite.redeemed",
+        outcome: "succeeded",
+        requestId,
+        tenantId: admitted.tenantId,
+      });
+    }
     return response;
   } catch (error) {
     return accessErrorResponse({

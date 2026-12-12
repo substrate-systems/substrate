@@ -45,6 +45,7 @@ const ACCESS: ActiveCloudOAuthAccessToken = {
   clientId: "https://client.example.test/oauth/metadata.json",
   resource: RESOURCE,
   cellId: CELL,
+  cellNamespace: null,
   cellDesiredState: "running",
   client: {
     clientName: null,
@@ -55,6 +56,7 @@ const ACCESS: ActiveCloudOAuthAccessToken = {
     redirectUris: ["https://client.example.test/callback"],
   },
   firstParty: false,
+  reset: null,
   scopes: ["exomem.read", "exomem.write"],
 };
 const PATH = "Knowledge Base/Sources/café report.pdf";
@@ -162,6 +164,37 @@ describe("Cloud exact-original download at the gateway", () => {
     assert.ok(proof.payload.exp! - proof.payload.iat! <= 60);
   });
 
+  // A cell that cellctl placed under the new name is reached there, not under the original name.
+  it("forwards to the namespace cellctl stored for the cell", async () => {
+    let url = "";
+    const response = await handleCloudDownloadRequest(
+      downloadRequest({ authorization: `Bearer ${"a".repeat(43)}` }),
+      deps({
+        findLogin: async () => ({ ...ACCESS, cellNamespace: `evm-cell-${CELL}` }),
+        fetchCell: async (input) => {
+          url = String(input);
+          return new Response("original", { status: 200 });
+        },
+      })
+    );
+    assert.equal(response.status, 200);
+    assert.equal(
+      url.startsWith(`http://cell.evm-cell-${CELL}.svc.cluster.local:8765/download?`),
+      true
+    );
+  });
+
+  // The stored name is data: a value that is not this cell's own must never become a hostname, and
+  // the original name is no fallback because it would hide the corrupt value.
+  it("refuses a stored namespace that is not the cell's own without contacting a cell", async () => {
+    const response = await handleCloudDownloadRequest(
+      downloadRequest({ authorization: `Bearer ${"a".repeat(43)}` }),
+      deps({ findLogin: async () => ({ ...ACCESS, cellNamespace: "evm-cell-bbbbbbbbbbbbbbbb" }) })
+    );
+    assert.equal(response.status, 500);
+    assert.deepEqual(await response.json(), { error: "CELL_NAMESPACE_INVALID" });
+  });
+
   it("passes Range through and relays the 206 with its headers, dropping the cell's others", async () => {
     let range: string | null = null;
     const response = await handleCloudDownloadRequest(
@@ -195,8 +228,47 @@ describe("Cloud exact-original download at the gateway", () => {
     assert.equal(response.headers.get("content-disposition"), 'attachment; filename="report.pdf"');
     assert.equal(response.headers.get("x-exomem-sha256"), "ab".repeat(32));
     assert.equal(response.headers.get("x-exomem-size"), "10");
+    // Old-release clients read only `x-exomem-*`, so each media header goes out under both spellings.
+    assert.equal(response.headers.get("x-evermatter-sha256"), "ab".repeat(32));
+    assert.equal(response.headers.get("x-evermatter-size"), "10");
     assert.equal(response.headers.get("cache-control"), "no-store");
     assert.equal(response.headers.get("set-cookie"), null);
+  });
+
+  it("relays a media header sent under either spelling under both", async () => {
+    for (const [name, value] of [
+      ["x-exomem-sha256", "ab".repeat(32)],
+      ["x-evermatter-sha256", "cd".repeat(32)],
+    ]) {
+      const response = await handleCloudDownloadRequest(
+        downloadRequest(),
+        deps({
+          fetchCell: async () => new Response("bytes", { status: 200, headers: { [name]: value } }),
+        })
+      );
+      assert.equal(response.status, 200, `${name} in`);
+      assert.equal(await response.text(), "bytes");
+      assert.equal(response.headers.get("x-exomem-sha256"), value, `${name} in`);
+      assert.equal(response.headers.get("x-evermatter-sha256"), value, `${name} in`);
+    }
+  });
+
+  it("refuses a cell answer whose two spellings of one header disagree", async () => {
+    const response = await handleCloudDownloadRequest(
+      downloadRequest(),
+      deps({
+        fetchCell: async () =>
+          new Response("bytes", {
+            status: 200,
+            headers: {
+              "x-exomem-sha256": "ab".repeat(32),
+              "x-evermatter-sha256": "cd".repeat(32),
+            },
+          }),
+      })
+    );
+    assert.equal(response.status, 502);
+    assert.deepEqual(await response.json(), { error: "CELL_ANSWER_INVALID" });
   });
 
   it("does not follow a redirect from the cell", async () => {
@@ -274,27 +346,47 @@ describe("Cloud exact-original download at the gateway", () => {
       socket.pause();
       return socket;
     };
+    const readStatusLine = async (socket: ReturnType<typeof connect>) =>
+      await new Promise<string>((resolve, reject) => {
+        let response = "";
+        const onData = (chunk: Buffer) => {
+          response += chunk.toString();
+          if (!response.includes("\r\n")) return;
+          clearTimeout(timer);
+          socket.off("data", onData);
+          resolve(response);
+        };
+        const timer = setTimeout(() => {
+          socket.off("data", onData);
+          reject(new Error("timed out waiting for the response status line"));
+        }, 1000);
+        socket.on("data", onData);
+      });
     const sockets = [];
     try {
       for (let index = 0; index < 4; index += 1) sockets.push(await open());
       await new Promise((resolve) => setTimeout(resolve, 50));
       const refused = await open();
       sockets.push(refused);
+      const refusalResponse = readStatusLine(refused);
       refused.resume();
-      let refusal = "";
-      refused.on("data", (chunk) => (refusal += chunk.toString()));
-      await new Promise((resolve) => setTimeout(resolve, 50));
-      assert.match(refusal, /^HTTP\/1\.1 429/, "the stalled readers hold every per-owner slot");
+      assert.match(
+        await refusalResponse,
+        /^HTTP\/1\.1 429/,
+        "the stalled readers hold every per-owner slot"
+      );
 
       // A paused socket never sees the close, so wait out the idle bound instead.
       await new Promise((resolve) => setTimeout(resolve, 400));
       const admitted = await open();
       sockets.push(admitted);
+      const answerResponse = readStatusLine(admitted);
       admitted.resume();
-      let answer = "";
-      admitted.on("data", (chunk) => (answer += chunk.toString()));
-      await new Promise((resolve) => setTimeout(resolve, 50));
-      assert.match(answer, /^HTTP\/1\.1 200/, "the destroyed readers returned their slots");
+      assert.match(
+        await answerResponse,
+        /^HTTP\/1\.1 200/,
+        "the destroyed readers returned their slots"
+      );
     } finally {
       for (const socket of sockets) socket.destroy();
       server.close();

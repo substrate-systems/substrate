@@ -184,7 +184,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   try {
     exomemResult = await dispatchVerifiedExomemPaddleEvent(event);
   } catch {
-    console.error("[exomem paddle webhook] dispatch failed", {
+    console.error("[evermatter paddle webhook] dispatch failed", {
       code: "EXOMEM_PADDLE_TRANSIENT_FAILURE",
     });
     return ok(

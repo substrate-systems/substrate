@@ -3,7 +3,13 @@ import Link from "next/link";
 import { notFound, permanentRedirect } from "next/navigation";
 import Footer from "@/components/Footer";
 import SiteHeader from "@/components/SiteHeader";
-import { getBlogRedirect, getPostBySlug, getPostSlugs, isDraft } from "@/lib/blog";
+import {
+  getBlogRedirect,
+  getBlogRedirectSlugs,
+  getPostBySlug,
+  getPostSlugs,
+  isDraft,
+} from "@/lib/blog";
 import { breadcrumbJsonLd, buildMetadata, siteConfig } from "@/lib/seo";
 import { articleJsonLd, howToJsonLd } from "@/lib/structured-data";
 import styles from "./article.module.css";
@@ -11,7 +17,8 @@ import styles from "./article.module.css";
 export const dynamicParams = false;
 
 export function generateStaticParams(): { slug: string }[] {
-  return getPostSlugs().map((slug) => ({ slug }));
+  const slugs = new Set([...getPostSlugs(), ...getBlogRedirectSlugs()]);
+  return [...slugs].map((slug) => ({ slug }));
 }
 
 export async function generateMetadata({

@@ -6,6 +6,7 @@ import { describe, it } from "node:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
+import { productPageUrl } from "@/lib/exomem/product-site";
 
 const landingUrl = pathToFileURL(
   resolve(process.cwd(), "src/components/LandingNarrative.tsx")
@@ -302,7 +303,7 @@ function assertStaticDocument(document: Document) {
   );
   assert.equal(
     document.querySelector('[data-product-row="exomem"]')?.getAttribute("href"),
-    "/exomem"
+    productPageUrl("/exomem")
   );
   assert.equal(
     document.querySelector('[data-product-row="endstate"]')?.getAttribute("target"),

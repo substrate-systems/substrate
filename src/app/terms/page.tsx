@@ -131,7 +131,7 @@ export default function TermsPage() {
           <P>
             How these tiers behave is governed by the{" "}
             <a
-              href="https://github.com/Artexis10/endstate/blob/main/PRINCIPLES.md"
+              href="https://github.com/substrate-systems/endstate/blob/main/PRINCIPLES.md"
               target="_blank"
               rel="noopener noreferrer"
               style={{ color: c.teal, textDecoration: "none" }}

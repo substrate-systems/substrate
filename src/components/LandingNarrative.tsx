@@ -2,6 +2,7 @@ import Image from "next/image";
 import type { CSSProperties } from "react";
 import LandingRevealManager from "./LandingRevealManager";
 import LandingSpine from "./LandingSpine";
+import { productPageUrl } from "@/lib/exomem/product-site";
 
 const principles = [
   "Your AI should show its sources.",
@@ -34,7 +35,8 @@ const products = [
     principle: principles[2],
     description:
       "Durable memory for AI agents, built on Markdown you own. Carry context across sessions without surrendering the source.",
-    href: "/exomem",
+    // The canonical product home (evermatter.ai once that site is on), so the link takes no 308 hop.
+    href: productPageUrl("/exomem"),
     external: false,
   },
 ] as const;

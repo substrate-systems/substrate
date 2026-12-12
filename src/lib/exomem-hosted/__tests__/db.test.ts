@@ -27,7 +27,7 @@ describe("Exomem hosted database boundary", () => {
       withExomemTransaction(async () => {
         called = true;
       }),
-      /interactive Exomem transaction runner is not configured/
+      /interactive Evermatter transaction runner is not configured/
     );
     assert.equal(called, false);
   });

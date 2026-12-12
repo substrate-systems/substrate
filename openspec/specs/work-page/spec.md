@@ -29,7 +29,7 @@ The page SHALL link to the governance article and SHALL present the Endstate and
 #### Scenario: Work items are linked
 
 - **WHEN** the page is rendered
-- **THEN** it contains a link to `https://github.com/Artexis10/endstate` (Endstate) and a link to `https://useq.ai` (Q)
+- **THEN** it contains a link to `https://github.com/substrate-systems/endstate` (Endstate) and a link to `https://useq.ai` (Q)
 
 ### Requirement: Always-present contact links
 

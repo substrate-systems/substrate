@@ -1,0 +1,242 @@
+/* The sign-in factor screens: the second step's extra parts on the journey pages, and Home's
+   sign-in section and dialogs. Sizes follow the journey and Home boards' own parts (rows, code
+   lines, notices); colours are tokens. */
+
+/* --- Journey: the second step --- */
+
+/* "Lost your passkey or authenticator app?": the step's quiet link, as a button. */
+.stepLinkButton {
+  min-height: 32px;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  font-family: var(--font-sans-exo);
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--fg-secondary);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.stepLinkButton:hover {
+  color: var(--fg-primary);
+}
+
+.stepLinkButton:focus-visible {
+  outline: 2px solid var(--fg-primary);
+  outline-offset: 2px;
+}
+
+/* The other ways in, one under another; recovery last, set apart by a rule. */
+.ways {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.way {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.wayLast {
+  padding-top: 16px;
+  border-top: 1px solid var(--exo-border-card);
+}
+
+/* --- Home: the sign-in section --- */
+
+.list {
+  display: flex;
+  flex-direction: column;
+}
+
+/* A passkey: its name and facts on the left, Rename and Remove on the right; on a narrow
+   column the actions take their own line, as an app row's do. */
+.passkeyRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--exo-border-card);
+}
+
+.passkeyRow .text {
+  flex: 1 1 160px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.name {
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.facts {
+  font-family: var(--font-mono-exo);
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--fg-secondary);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.adds {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 12px 0 14px;
+  border-bottom: 1px solid var(--exo-border-card);
+}
+
+.line {
+  margin: 0;
+  padding: 10px 0;
+  font-family: var(--font-mono-exo);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--fg-secondary);
+  border-bottom: 1px solid var(--exo-border-card);
+}
+
+.warning {
+  margin: 0;
+  padding: 12px 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--fg-primary);
+  border-bottom: 1px solid var(--exo-border-card);
+}
+
+/* --- Home: dialogs --- */
+
+.dialogBody {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.dialogActions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.codeBox {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 18px 12px;
+  border: 1px solid var(--exo-border-card);
+  border-radius: var(--r-card);
+  background: var(--bg-panel);
+}
+
+/* A minted code, grouped by four: large enough to copy by hand without a misread. */
+.code {
+  margin: 0;
+  font-family: var(--font-mono-exo);
+  font-size: 17px;
+  line-height: 1.6;
+  letter-spacing: 0.06em;
+  text-align: center;
+  color: var(--fg-primary);
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+.codeTools {
+  display: flex;
+  gap: 8px;
+}
+
+.qrWrap {
+  display: flex;
+  justify-content: center;
+}
+
+.qr {
+  width: 184px;
+  height: 184px;
+  border-radius: var(--r-card);
+}
+
+/* Dark modules on a light square in both themes: many phone scanners read nothing else. */
+.qrPaper {
+  fill: var(--fg-primary);
+}
+
+.qrInk {
+  fill: var(--bg-base);
+}
+
+:global(:root[data-theme="light"]) .qrPaper {
+  fill: var(--bg-panel);
+}
+
+:global(:root[data-theme="light"]) .qrInk {
+  fill: var(--fg-primary);
+}
+
+.secret {
+  font-family: var(--font-mono-exo);
+  font-size: 13px;
+  letter-spacing: 0.04em;
+  color: var(--fg-primary);
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+.secretRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.secretLabel {
+  font-family: var(--font-mono-exo);
+  font-size: 11.5px;
+  color: var(--fg-secondary);
+}
+
+.status {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--fg-secondary);
+  text-align: center;
+}
+
+.statusAlert {
+  color: var(--fg-primary);
+}
+
+.slots {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+/* --- Home: the recovery view --- */
+
+.recoveryActions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 360px;
+}

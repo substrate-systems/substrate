@@ -111,6 +111,27 @@ describe("standalone Exomem gateway adapter", () => {
     }
   });
 
+  // OpenAI verifies the domain of the MCP URL, which this gateway serves, not the web app.
+  it("serves the configured OpenAI domain challenge and 404 without one", async () => {
+    const original = process.env.OPENAI_APPS_CHALLENGE;
+    const server = createGatewayServer();
+    const baseUrl = await listen(server);
+    try {
+      process.env.OPENAI_APPS_CHALLENGE = "domain-proof-test-value";
+      const response = await fetch(`${baseUrl}/.well-known/openai-apps-challenge`);
+      assert.equal(response.status, 200);
+      assert.match(response.headers.get("cache-control") ?? "", /no-store/i);
+      assert.equal(await response.text(), "domain-proof-test-value");
+      delete process.env.OPENAI_APPS_CHALLENGE;
+      assert.equal((await fetch(`${baseUrl}/.well-known/openai-apps-challenge`)).status, 404);
+    } finally {
+      if (original === undefined) delete process.env.OPENAI_APPS_CHALLENGE;
+      else process.env.OPENAI_APPS_CHALLENGE = original;
+      server.close();
+      await once(server, "close");
+    }
+  });
+
   it("cancels an aborted response stream and frees the inflight slot", async () => {
     let cancelled = false;
     let calls = 0;

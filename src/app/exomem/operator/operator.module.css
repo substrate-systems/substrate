@@ -54,8 +54,8 @@
   color: var(--fg-primary);
 }
 
-/* The header holds the wordmark, two page links, the theme switch and Lock. On a phone they do
-   not fit one row (the links alone are 196 px), which pushed Lock off the screen. The links
+/* The header holds the wordmark, page links, the theme switch and Lock. On a phone they do
+   not fit one row. The links
    wrap under the wordmark when they must, the header grows to hold them, and the switch and Lock
    keep their place at the right: nothing leaves the screen at 320 px and up. The element in each
    selector lifts it over the same-named rule of Home's header, whichever order the two
@@ -75,6 +75,11 @@ span.headerStart {
 
 span.headerEnd {
   flex: none;
+}
+
+.headerStart nav {
+  flex-wrap: wrap;
+  min-width: 0;
 }
 
 /* Each link and Lock is at least 24 px high, the smallest pointer target of WCAG 2.2 AA. */

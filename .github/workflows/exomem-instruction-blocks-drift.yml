@@ -9,6 +9,8 @@ name: Exomem instruction blocks drift
 # landing's recall figures came from; refresh src/app/exomem/landing/recall-benchmarks.json.
 # Also fails when infra/contracts/cell-deletion-grants-v1.json on Exomem main differs from
 # contracts/cell-deletion-grants-v1.json; refresh the copy with `cp` from an Exomem checkout.
+# Also fails when infra/contracts/cloud-upload-sessions-v1.json on Exomem main differs from
+# contracts/cloud-upload-sessions-v1.json; refresh the copy the same way.
 on:
   schedule:
     - cron: "23 5 * * 1"
@@ -44,3 +46,8 @@ jobs:
         run: |
           curl -fsSL -o "$RUNNER_TEMP/cell-deletion-grants-v1.json" https://raw.githubusercontent.com/substrate-systems/evermatter/main/infra/contracts/cell-deletion-grants-v1.json
           diff -u contracts/cell-deletion-grants-v1.json "$RUNNER_TEMP/cell-deletion-grants-v1.json"
+      - name: Check the upload sessions contract
+        if: ${{ !cancelled() }}
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/cloud-upload-sessions-v1.json" https://raw.githubusercontent.com/substrate-systems/evermatter/main/infra/contracts/cloud-upload-sessions-v1.json
+          diff -u contracts/cloud-upload-sessions-v1.json "$RUNNER_TEMP/cloud-upload-sessions-v1.json"

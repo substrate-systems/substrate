@@ -6,6 +6,8 @@ import {
 } from "./cloud-import-browser";
 import { ImportStop } from "./cloud-import-stop";
 
+// Keeps its name from before the rename: a new name would orphan uploads still pending in this
+// browser, and only DevTools shows the folder.
 const ROOT = "exomem-import-uploads";
 // Checks the shape of our own file names (an import UUID plus ".age"). Anything else, such as a
 // browser's ".crswap" file for a write in progress, is not ours to count or remove.

@@ -1,0 +1,194 @@
+/* Home's tenant-lock section and dialogs: Home rows inside the section, and the factor
+   dialogs' quiet code and action rhythm. Colours and radii are tokens. */
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--exo-border-card);
+}
+
+.row:last-child {
+  border-bottom: 0;
+}
+
+.text {
+  flex: 1 1 180px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.title {
+  font-size: 14px;
+  color: var(--fg-primary);
+}
+
+.body,
+.meta {
+  font-family: var(--font-mono-exo);
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--fg-secondary);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.dialogBody {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.dialogActions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.noticeText {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--fg-primary);
+}
+
+.detailText {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--fg-secondary);
+}
+
+.choice {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  width: 100%;
+  padding: 12px;
+  border: 1px solid var(--exo-border-card);
+  border-radius: var(--r-card);
+  background: var(--bg-panel);
+  color: var(--fg-primary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.choice:hover,
+.choice:focus-visible {
+  border-color: var(--fg-secondary);
+  outline: none;
+}
+
+.choiceName {
+  font-size: 14px;
+}
+
+.choiceDetail {
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--fg-secondary);
+}
+
+.codeBox {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 18px 12px;
+  border: 1px solid var(--exo-border-card);
+  border-radius: var(--r-card);
+  background: var(--bg-panel);
+}
+
+.code {
+  margin: 0;
+  font-family: var(--font-mono-exo);
+  font-size: 17px;
+  line-height: 1.6;
+  letter-spacing: 0.06em;
+  text-align: center;
+  color: var(--fg-primary);
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+.printable {
+  max-height: 180px;
+  margin: 0;
+  padding: 12px;
+  overflow: auto;
+  border: 1px solid var(--exo-border-card);
+  border-radius: var(--r-card);
+  font-family: var(--font-mono-exo);
+  font-size: 11.5px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  color: var(--fg-secondary);
+  background: var(--bg-panel);
+}
+
+.codeTools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.status {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--fg-secondary);
+}
+
+.statusAlert {
+  color: var(--fg-primary);
+}
+
+.fileInput {
+  font-size: 12.5px;
+  color: var(--fg-secondary);
+}
+
+.methodList {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* A request's labelled dates and terms, in the deletion page's fact rhythm. The label column is
+   wider than there because these labels are phrases, not single words. */
+.facts {
+  flex: 1 1 100%;
+  margin: 0;
+}
+
+.fact {
+  display: grid;
+  grid-template-columns: 128px minmax(0, 1fr);
+  gap: 12px;
+  padding: 6px 0;
+}
+
+.fact dt {
+  font-family: var(--font-mono-exo);
+  font-size: 11.5px;
+  line-height: 20px;
+  color: var(--fg-muted);
+}
+
+.fact dd {
+  margin: 0;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--fg-primary);
+}

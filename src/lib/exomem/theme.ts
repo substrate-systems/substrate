@@ -1,12 +1,13 @@
 import { browserCookie, csrfCookie, postPrivateJson } from "@/lib/exomem-hosted/hosted-browser";
 import { isProductRootPath } from "./product-pages";
 import { exomemThemeCookieName, themeBindingFromCsrfToken } from "./theme-binding";
+import { renamedValue } from "@/lib/exomem-hosted/renamed-cookies";
 
 export type ExomemTheme = "dark" | "light";
 // The three modes are fixed by the account preference protocol.
 export const EXOMEM_THEME_CHOICES = ["auto", "light", "dark"] as const;
 export type ExomemThemeChoice = (typeof EXOMEM_THEME_CHOICES)[number];
-export const EXOMEM_THEME_CHANGE_EVENT = "exomem-theme-change";
+export const EXOMEM_THEME_CHANGE_EVENT = "evermatter-theme-change";
 
 export type ExomemThemeSnapshot = {
   scope: string;
@@ -58,9 +59,16 @@ export function readExomemThemeSnapshot(raw: unknown): ExomemThemeSnapshot | nul
 }
 
 const KEYS = {
+  choice: "evermatter-theme-choice",
+  account: "evermatter-theme-account",
+};
+// The keys before the product rename. A browser's first read moves the choice to its new key
+// and removes these, so a returning visitor keeps the theme they picked.
+const LEGACY_KEYS = {
   choice: "exomem-theme-choice",
-  legacy: "exomem-theme",
   account: "exomem-theme-account",
+  // Older still: the theme alone, before account themes.
+  theme: "exomem-theme",
 };
 
 /** Shared by the synchronous bundle and the hydrated account controls. */
@@ -68,7 +76,7 @@ function applyStoredTheme(root: HTMLElement): ExomemTheme {
   const binding = browserThemeBinding();
   let snapshot: ExomemThemeSnapshot | null = null;
   try {
-    snapshot = readExomemThemeSnapshot(browserCookie(exomemThemeCookieName(binding)));
+    snapshot = readExomemThemeSnapshot(renamedValue(exomemThemeCookieName(binding), browserCookie));
   } catch {
     /* Ignore malformed presentation cookies. */
   }
@@ -79,10 +87,12 @@ function applyStoredTheme(root: HTMLElement): ExomemTheme {
   try {
     let stored = window.localStorage.getItem(KEYS.choice);
     if (stored === null) {
-      const legacy = window.localStorage.getItem(KEYS.legacy);
+      const legacy =
+        window.localStorage.getItem(LEGACY_KEYS.choice) ??
+        window.localStorage.getItem(LEGACY_KEYS.theme);
       stored = legacy === "light" || legacy === "dark" ? legacy : "auto";
       window.localStorage.setItem(KEYS.choice, stored);
-      window.localStorage.removeItem(KEYS.legacy);
+      for (const key of Object.values(LEGACY_KEYS)) window.localStorage.removeItem(key);
     }
     if (stored === "light" || stored === "dark") browserChoice = stored;
   } catch {
@@ -109,7 +119,7 @@ function applyStoredTheme(root: HTMLElement): ExomemTheme {
     }
   }
   const effective = effectiveExomemTheme(choice, deviceIsLight);
-  root.setAttribute("data-exomem", "");
+  root.setAttribute("data-evermatter", "");
   root.setAttribute("data-theme-choice", choice);
   root.setAttribute("data-theme-scope", snapshot?.scope ?? "");
   root.setAttribute(
@@ -134,7 +144,7 @@ export function isExomemPath(pathname: string, onProductHost = false): boolean {
 
 /** The layout names the product site's host on <html> when the product site is on. */
 export function onProductHost(root: HTMLElement, hostname: string): boolean {
-  const host = root.getAttribute("data-exomem-product-host");
+  const host = root.getAttribute("data-evermatter-product-host");
   return Boolean(host) && host === hostname;
 }
 
@@ -227,7 +237,7 @@ export async function setExomemThemeChoice(
       return;
     try {
       const response = await postPrivateJson(
-        "/api/exomem/account/preferences",
+        "/api/evermatter/account/preferences",
         {
           themeChoice: choice,
           emailScheme: effective,
@@ -240,7 +250,10 @@ export async function setExomemThemeChoice(
       const refreshed = readExomemThemeSnapshot(JSON.stringify(response.themeSnapshot));
       const currentBinding = browserThemeBinding();
       if (!refreshed || refreshed.scope !== scope || refreshed.binding !== currentBinding) return;
-      document.cookie = `${exomemThemeCookieName(refreshed.binding)}=${encodeURIComponent(JSON.stringify(refreshed))}; Path=/; SameSite=Lax${refreshed.expiresAt ? `; Expires=${new Date(refreshed.expiresAt).toUTCString()}` : ""}${location.protocol === "https:" ? "; Secure" : ""}`;
+      const names = exomemThemeCookieName(refreshed.binding);
+      const secure = location.protocol === "https:" ? "; Secure" : "";
+      document.cookie = `${names.name}=${encodeURIComponent(JSON.stringify(refreshed))}; Path=/; SameSite=Lax${refreshed.expiresAt ? `; Expires=${new Date(refreshed.expiresAt).toUTCString()}` : ""}${secure}`;
+      document.cookie = `${names.legacy}=; Path=/; SameSite=Lax; Max-Age=0${secure}`;
       saved = true;
       if (currentVersion === version) {
         pending = null;
@@ -291,7 +304,7 @@ export function followDeviceTheme(root: HTMLElement): () => void {
 
 export function clearExomemTheme(root: HTMLElement): void {
   for (const attribute of [
-    "data-exomem",
+    "data-evermatter",
     "data-theme",
     "data-theme-choice",
     "data-theme-scope",

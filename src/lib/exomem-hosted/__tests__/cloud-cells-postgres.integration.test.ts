@@ -258,6 +258,8 @@ describe("Exomem Cloud cells schema PostgreSQL integration", { skip: !databaseUr
       /violates foreign key constraint/
     );
 
+    // The deletion also left an issued entry, which holds the cell row by RESTRICT too.
+    await pool!.query("DELETE FROM exomem_cloud_issued_entries WHERE cell_id = $1", [id]);
     await pool!.query("DELETE FROM exomem_cloud_cells WHERE cell_id = $1", [id]);
     await pool!.query("DELETE FROM exomem_tenants WHERE id = $1", [tenantId]);
     const remaining = await pool!.query("SELECT id FROM exomem_tenants WHERE id = $1", [tenantId]);

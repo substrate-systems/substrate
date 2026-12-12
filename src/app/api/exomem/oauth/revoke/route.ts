@@ -1,5 +1,9 @@
 import { NextResponse } from "next/server";
-import { readOAuthForm, oauthNoStoreHeaders } from "@/lib/exomem-hosted/oauth-http";
+import {
+  clientNetworkKey,
+  readOAuthForm,
+  oauthNoStoreHeaders,
+} from "@/lib/exomem-hosted/oauth-http";
 import { revokeOAuthTokenForClient } from "@/lib/exomem-hosted/oauth-store";
 import {
   clientAddressKey,
@@ -38,7 +42,7 @@ export async function POST(request: Request): Promise<NextResponse> {
   try {
     const allowed = await takeExomemRateLimit(
       EXOMEM_RATE_LIMITS.oauthRevokeIp,
-      clientAddressKey(request) ?? "unavailable"
+      clientNetworkKey(clientAddressKey(request) ?? "unavailable")
     );
     if (!allowed) return rateLimited();
     const form = await readOAuthForm(request, REVOCATION_FIELDS, { ignoreUnrecognized: true });

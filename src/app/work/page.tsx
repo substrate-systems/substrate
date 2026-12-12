@@ -4,6 +4,7 @@ import Link from "next/link";
 import Footer from "@/components/Footer";
 import SiteHeader from "@/components/SiteHeader";
 import { getPublishedPostsMeta } from "@/lib/blog";
+import { productPageUrl } from "@/lib/exomem/product-site";
 
 // Owner-supplied, gated assets. The links render only when these are present,
 // so the page never ships a broken link. Set LINKEDIN_URL when provided; drop
@@ -40,7 +41,7 @@ const workItems = [
       "Capture a Windows machine's apps and settings, then restore them on a fresh install. Local-first, with optional end-to-end encrypted backup. A shipped desktop product.",
     links: [
       { label: "Overview →", href: "/endstate", external: false },
-      { label: "Source ↗", href: "https://github.com/Artexis10/endstate", external: true },
+      { label: "Source ↗", href: "https://github.com/substrate-systems/endstate", external: true },
     ],
   },
   {
@@ -48,13 +49,13 @@ const workItems = [
     description:
       "External memory for MCP-capable agents over an owned Markdown and Obsidian vault. Agents get durable context; the user keeps the files, provenance, and review loop.",
     links: [
-      { label: "Overview →", href: "/exomem", external: false },
+      { label: "Overview →", href: productPageUrl("/exomem"), external: false },
       {
         label: "Source ↗",
         href: "https://github.com/substrate-systems/evermatter",
         external: true,
       },
-      { label: "PyPI ↗", href: "https://pypi.org/project/exomem/", external: true },
+      { label: "PyPI ↗", href: "https://pypi.org/project/evermatter/", external: true },
     ],
   },
 ];

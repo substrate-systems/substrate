@@ -45,7 +45,12 @@
   color: var(--fg-muted);
 }
 
-/* A phone has no drag and drop and no folder picker: its words and controls differ. */
+.dropLink {
+  color: var(--fg-secondary);
+  text-decoration: underline;
+}
+
+/* Coarse pointers use the file picker wording. */
 .fine {
   display: contents;
 }

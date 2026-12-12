@@ -39,4 +39,16 @@ describe("gateway forbidden headers", () => {
       false
     );
   });
+
+  it("rejects the internal headers under the Evermatter spelling too", () => {
+    assert.equal(
+      hasForbiddenGatewayHeaders(new Headers({ "x-evermatter-app-id": "forged" })),
+      true
+    );
+    // The double-submit header is the one a caller may send, under either spelling.
+    assert.equal(
+      hasForbiddenGatewayHeaders(new Headers({ "x-evermatter-csrf": "token" })),
+      false
+    );
+  });
 });

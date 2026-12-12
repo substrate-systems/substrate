@@ -88,7 +88,7 @@ export type Measurement = {
 
 export function measure(
   countableMonths: readonly MonthRecord[],
-  configured: { modelId: string; promptVersion: string }
+  configured: { modelId: string | null; promptVersion: string }
 ): Measurement {
   const counted = countableMonths
     .map(shareOf)

@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { cloudResourceForHost, loadExomemCloudResource } from "../cloud-config";
+import {
+  cloudResourceForHost,
+  loadCloudExportStagingHost,
+  loadExomemCloudResource,
+} from "../cloud-config";
 import { cloudResourceListProblem } from "../cloud-resource-list";
 import { validateGatewayEnvironment } from "../../../exomem-gateway/server";
 
@@ -84,5 +88,46 @@ describe("Cloud accepted resources", () => {
     assert.equal(cloudResourceForHost(config, "OLD.example.test.:0443"), OLD);
     assert.equal(cloudResourceForHost(config, "old.example.test:444"), NEW);
     assert.equal(cloudResourceForHost(config, "unknown.example.test"), NEW);
+  });
+});
+
+describe("the protected export staging host", () => {
+  it("loads only the host of a bare https endpoint", () => {
+    assert.equal(
+      loadCloudExportStagingHost({
+        EXOMEM_CLOUD_EXPORT_STAGING_ENDPOINT: "https://objects.example.test",
+      }),
+      "objects.example.test"
+    );
+    assert.equal(
+      loadCloudExportStagingHost({
+        EXOMEM_CLOUD_EXPORT_STAGING_ENDPOINT: "https://objects.example.test:4443/",
+      }),
+      "objects.example.test:4443"
+    );
+  });
+
+  it("refuses an endpoint that is not https", () => {
+    assert.equal(
+      loadCloudExportStagingHost({
+        EXOMEM_CLOUD_EXPORT_STAGING_ENDPOINT: "http://objects.example.test",
+      }),
+      null
+    );
+  });
+
+  it("refuses an endpoint carrying a path, credentials, a query or a fragment", () => {
+    for (const endpoint of [
+      "https://objects.example.test/staging",
+      "https://user@objects.example.test",
+      "https://objects.example.test/?query=1",
+      "https://objects.example.test/#fragment",
+    ]) {
+      assert.equal(
+        loadCloudExportStagingHost({ EXOMEM_CLOUD_EXPORT_STAGING_ENDPOINT: endpoint }),
+        null,
+        endpoint
+      );
+    }
   });
 });

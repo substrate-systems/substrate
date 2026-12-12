@@ -1,5 +1,6 @@
 "use client";
 
+import { productHref } from "@/lib/exomem/product-href";
 import { useMemo, useRef, useEffect, type ReactNode } from "react";
 import { AliveGraph, fireAlive, type AliveEvent } from "@/components/exomem/AliveGraph";
 import { LiveLine } from "@/components/exomem/LiveLine";
@@ -111,7 +112,7 @@ export function HomeHeader({
       <span className={styles.headerStart}>
         <a
           className={styles.wordmark}
-          href="/exomem/home"
+          href={productHref("/exomem/home")}
           aria-label="Evermatter home"
           data-graph-clear
         >

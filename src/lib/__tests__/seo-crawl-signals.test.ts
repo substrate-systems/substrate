@@ -5,7 +5,13 @@ import { describe, it } from "node:test";
 import sitemap from "../../app/sitemap";
 import { GET as getRssFeed } from "../../app/feed.xml/route";
 import { articleJsonLd, howToJsonLd } from "../structured-data";
-import { getAllPostsMeta, getPostSlugs, getPublishedPostsMeta } from "../blog";
+import {
+  getAllPostsMeta,
+  getBlogRedirect,
+  getBlogRedirectSlugs,
+  getPostSlugs,
+  getPublishedPostsMeta,
+} from "../blog";
 import { buildMetadata } from "../seo";
 
 const source = (path: string) => readFileSync(resolve(process.cwd(), path), "utf8");
@@ -47,6 +53,14 @@ describe("SEO crawl signals", () => {
       false
     );
     assert.equal(getPostSlugs().includes("set-up-new-windows-pc-fast"), true);
+  });
+
+  it("sends every old blog slug to a post that exists", () => {
+    // A renamed post keeps its old address only through this table; a target with a typo would 404.
+    for (const slug of getBlogRedirectSlugs()) {
+      const target = getBlogRedirect(slug) ?? "";
+      assert.equal(getPostSlugs().includes(target.replace(/^\/blog\//, "")), true, slug);
+    }
   });
 
   it("adds modification metadata only for updated articles", () => {
@@ -207,9 +221,7 @@ describe("SEO crawl signals", () => {
       );
       assert.ok(candidates.length > 0, `${path} is in the sitemap but has no page or layout`);
 
-      const declaresOwnPath = candidates.some((file) =>
-        source(file).includes(`path: "${path}"`)
-      );
+      const declaresOwnPath = candidates.some((file) => source(file).includes(`path: "${path}"`));
       assert.ok(
         declaresOwnPath,
         `${path} is in the sitemap but no page/layout passes path: "${path}" to buildMetadata — ` +
@@ -267,9 +279,15 @@ describe("SEO crawl signals", () => {
 
     // Inbound links from the product page and the shared sub-page nav — the pillar
     // shipped orphaned once already, so reachability is asserted rather than assumed.
-    assert.match(source("src/app/exomem/page.tsx"), /href="\/exomem\/benchmarks"/);
-    assert.match(source("src/app/exomem/public-page.tsx"), /href="\/exomem\/benchmarks"/);
-    assert.match(source("public/llms.txt"), /substratesystems\.io\/exomem\/benchmarks\)/);
+    assert.match(
+      source("src/app/exomem/page.tsx"),
+      /href=\{productHref\("\/exomem\/benchmarks"\)\}/
+    );
+    assert.match(
+      source("src/app/exomem/public-page.tsx"),
+      /href=\{productHref\("\/exomem\/benchmarks"\)\}/
+    );
+    assert.match(source("public/llms.txt"), /evermatter\.ai\/benchmarks\)/);
 
     // The page's whole value is that it precedes results and admits the withdrawal.
     // If either disappears it has become marketing.

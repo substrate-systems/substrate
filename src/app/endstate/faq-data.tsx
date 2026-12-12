@@ -76,7 +76,7 @@ export const faqs: Faq[] = [
       <>
         The provisioning engine — the part that actually installs software — is{" "}
         <a
-          href="https://github.com/Artexis10/endstate"
+          href="https://github.com/substrate-systems/endstate"
           target="_blank"
           rel="noopener noreferrer"
           style={{ color: "#2dd4bf", textDecoration: "none" }}
@@ -86,7 +86,7 @@ export const faqs: Faq[] = [
         . You can read exactly what it does before running anything, and build the
         same binary from source if you want to.{" "}
         <a
-          href="https://github.com/Artexis10/endstate"
+          href="https://github.com/substrate-systems/endstate"
           target="_blank"
           rel="noopener noreferrer"
           style={{ color: "#2dd4bf", textDecoration: "none" }}

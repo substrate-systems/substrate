@@ -8,7 +8,7 @@ import {
 
 export const runtime = "nodejs";
 
-const REPO = "Artexis10/endstate-gui";
+const REPO = "substrate-systems/endstate-gui";
 const LATEST_URL = `https://api.github.com/repos/${REPO}/releases/latest`;
 const LIST_URL = `https://api.github.com/repos/${REPO}/releases?per_page=20`;
 

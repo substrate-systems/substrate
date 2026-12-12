@@ -1,3 +1,4 @@
+import { productHref } from "@/lib/exomem/product-href";
 import Link from "next/link";
 import { buildExomemMetadata } from "@/lib/exomem/metadata";
 import { ExomemPublicPage } from "../public-page";
@@ -11,12 +12,12 @@ export const metadata = buildExomemMetadata({
 
 export default function ExomemTermsPage() {
   return (
-    <ExomemPublicPage title="Evermatter Cloud terms" eyebrow="Revised 25 November 2026">
+    <ExomemPublicPage title="Evermatter Cloud terms" eyebrow="Revised 7 December 2026">
       <p>
         These terms are an agreement between you and Substrate Systems OÜ (Estonian registry code
-        17394552), Siidisaba tn 13/2-14, 11311 Tallinn, Estonia, for Evermatter Cloud (formerly
-        Exomem Cloud). They apply when you receive an invitation or use the Cloud service. The
-        Evermatter software remains governed by the licence in its repository.
+        17394552), Siidisaba tn 13/2-14, 11311 Tallinn, Estonia, for Evermatter Cloud. They apply
+        when you receive an invitation or use the Cloud service. The Evermatter software remains
+        governed by the licence in its repository.
       </p>
 
       <h2>Eligibility and availability</h2>
@@ -52,6 +53,15 @@ export default function ExomemTermsPage() {
         providers handle data.
       </p>
 
+      <h2>Content you ask Cloud to save</h2>
+      <p>
+        When you, or an AI client acting for you, ask Evermatter Cloud to save a link, Cloud fetches
+        that one public page, document or audio file and stores it in your account only. You direct
+        each save: Cloud keeps each saved item private to your account and publishes nothing. You
+        are responsible for having the right to keep the content you ask Cloud to save. Do not use
+        saving to collect content from sources you know to be unlawful.
+      </p>
+
       <h2>Acceptable use and availability</h2>
       <p>
         Do not use Evermatter Cloud to break the law; infringe privacy, confidentiality, or
@@ -59,7 +69,40 @@ export default function ExomemTermsPage() {
         tenant; bypass quotas, access, or security controls; interfere with the service; or use
         automated traffic that creates unreasonable load. We may apply reasonable storage, request,
         and rate limits. We may suspend access immediately where needed to protect users, data,
-        infrastructure, or third parties, and will give notice where lawful and practicable.
+        infrastructure, or third parties, and will give notice where lawful and practicable. Where
+        we suspend access because of the account&apos;s content, the holder receives a statement of
+        reasons under Article 17 of the Digital Services Act.
+      </p>
+
+      <h2>Notices and removal</h2>
+      <p>
+        A person reviews each notice and decides; we use no automated tools to detect or remove
+        content. For reports of offences under Articles 3 to 7 of Directive 2011/93/EU, or of a
+        threat to someone&apos;s life or safety, we act at once. We disable access to the item, keep
+        it for the authorities, and report it to the authorities of the Member State concerned, or
+        to the Estonian Police and Border Guard Board when that state is unclear.
+      </p>
+      <p>
+        For every other substantiated notice that content is illegal or breaches these terms, we ask
+        the account holder to remove the item within 72 hours. If the holder does not act in that
+        time, we delete the item. The account holder receives a statement of reasons and can reply
+        or object through the contact address below, or go to court. The{" "}
+        <Link href={productHref("/exomem/support")}>support page</Link> explains how to report
+        content and how we handle a notice.
+      </p>
+
+      <h2>Points of contact under the Digital Services Act</h2>
+      <p>
+        Under Article 11 of the Digital Services Act, our single point of contact for authorities of
+        the EU Member States, the European Commission and the European Board for Digital Services is{" "}
+        <a href="mailto:founder@substratesystems.io">founder@substratesystems.io</a>. We accept
+        communications in Estonian and English.
+      </p>
+      <p>
+        Under Article 12, users can reach us at the same address. A person, not only an automated
+        system, reads and answers messages to this address. We act on orders we receive from the
+        competent authorities, and we report information that suggests a threat to someone&apos;s
+        life or safety to the competent authorities.
       </p>
 
       <h2>Subscription, export, and deletion</h2>
@@ -107,19 +150,22 @@ export default function ExomemTermsPage() {
       <p>
         You may terminate by cancelling your subscription or requesting deletion. We may end an
         account for material breach, security risk, legal requirement, or discontinuation of the
-        service. If we discontinue the service we will give reasonable notice, refund any prepaid
-        period not yet used, and keep export available through that notice period. Provisions that
-        by their nature survive termination—including ownership, retained legal records, warranty,
-        and liability terms—continue to apply. Estonian law governs these terms, without depriving
-        consumers of mandatory protections available in their country. Disputes are subject to the
-        competent Estonian courts unless mandatory consumer law provides otherwise.
+        service. When we end an account because of its content, the account holder receives a
+        statement of reasons under Article 17 of the Digital Services Act. If we discontinue the
+        service we will give reasonable notice, refund any prepaid period not yet used, and keep
+        export available through that notice period. Provisions that by their nature survive
+        termination—including ownership, retained legal records, warranty, and liability
+        terms—continue to apply. Estonian law governs these terms, without depriving consumers of
+        mandatory protections available in their country. Disputes are subject to the competent
+        Estonian courts unless mandatory consumer law provides otherwise.
       </p>
       <p>
         We will update the revision date and provide appropriate notice before a material change
         takes effect. Questions or legal notices go to{" "}
         <a href="mailto:founder@substratesystems.io">founder@substratesystems.io</a>. See the{" "}
-        <Link href="/exomem/privacy">privacy policy</Link> and{" "}
-        <Link href="/exomem/support">support page</Link> for the related service details.
+        <Link href={productHref("/exomem/privacy")}>privacy policy</Link> and{" "}
+        <Link href={productHref("/exomem/support")}>support page</Link> for the related service
+        details.
       </p>
     </ExomemPublicPage>
   );

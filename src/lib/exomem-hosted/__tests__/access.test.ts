@@ -1,38 +1,24 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import {
-  normalizeAccessEmail,
-  redeemMagicLink,
-  requestStart,
-  type AccessDependencies,
-} from "../access";
-import { tokenDigest } from "../security";
+import { normalizeAccessEmail, requestStart, type AccessDependencies } from "../access";
 import { selfServeAdmissionMode } from "../self-serve-admission";
+import { mintSignInDeviceCookie } from "../sign-in-device";
+
+// The device cookie is signed with the control-plane key.
+process.env.EXOMEM_CONTROL_PLANE_KEY = Buffer.alloc(32, 7).toString("base64url");
 
 const SENTINEL = "access-email-token-sentinel@example.com";
-const TOKEN = Buffer.alloc(32, 0x61).toString("base64url");
-const CHALLENGE = Buffer.alloc(32, 0x62).toString("base64url");
 
 function dependencies(overrides: Partial<AccessDependencies> = {}): AccessDependencies {
   return {
     now: () => new Date("2026-07-12T12:00:00.000Z"),
     randomBytes: (size) => Buffer.alloc(size, 0x61),
-    redeemMagicAccessTokenAtomic: async (input) =>
-      input.expectedEmailNormalized === "person@example.com" ||
-      (!input.expectedEmailNormalized &&
-        input.browserChallengeDigest?.equals(tokenDigest(CHALLENGE)!))
-        ? {
-            userId: "user-1",
-            tenantId: "tenant-1",
-            sessionId: "session-1",
-            browserChallengeMatched:
-              input.browserChallengeDigest?.equals(tokenDigest(CHALLENGE)!) ?? false,
-          }
-        : null,
+    redeemMagicAccessTokenAtomic: async () => null,
     admissionMode: () => "waitlist",
     startSelfServe: async () => ({ outcome: "admitted", emailId: null }),
     dispatchQueuedEmails: async () => undefined,
     createMagicAccessToken: async () => ({ tokenId: "access-1", deliveryId: "delivery-1" }),
+    findOwnerTenantId: async () => null,
     encryptDeliverySecret: () => ({
       version: 1,
       algorithm: "A256GCM",
@@ -58,55 +44,6 @@ describe("Exomem hosted access", () => {
   it("normalizes and validates bound email addresses", () => {
     assert.equal(normalizeAccessEmail("  PERSON@Example.COM "), "person@example.com");
     assert.throws(() => normalizeAccessEmail("bad\n@example.com"));
-  });
-
-  it("keeps the matching browser challenge fast path", async () => {
-    const deps = dependencies();
-    const redeemed = await redeemMagicLink({ token: TOKEN, browserChallenge: CHALLENGE }, deps);
-    assert.equal(redeemed.tenantId, "tenant-1");
-    assert.equal(redeemed.browserChallengeMatched, true);
-
-    await assert.rejects(
-      () =>
-        redeemMagicLink(
-          { token: TOKEN, browserChallenge: Buffer.alloc(32, 0x64).toString("base64url") },
-          deps
-        ),
-      (error: unknown) =>
-        error instanceof Error && "code" in error && error.code === "EMAIL_CONFIRMATION_REQUIRED"
-    );
-  });
-
-  it("asks for email without revealing whether a well-formed link is usable", async () => {
-    const deps = dependencies({
-      redeemMagicAccessTokenAtomic: async () => null,
-    });
-    await assert.rejects(
-      () => redeemMagicLink({ token: TOKEN, browserChallenge: CHALLENGE }, deps),
-      (error: unknown) =>
-        error instanceof Error && "code" in error && error.code === "EMAIL_CONFIRMATION_REQUIRED"
-    );
-  });
-
-  it("normalizes expected email and authenticates without the requesting browser", async () => {
-    const redeemed = await redeemMagicLink(
-      { token: TOKEN, expectedEmail: "  PERSON@EXAMPLE.COM " },
-      dependencies()
-    );
-    assert.equal(redeemed.tenantId, "tenant-1");
-    assert.equal(redeemed.browserChallengeMatched, false);
-  });
-
-  it("checks a supplied email even when the challenge matches", async () => {
-    await assert.rejects(
-      () =>
-        redeemMagicLink(
-          { token: TOKEN, browserChallenge: CHALLENGE, expectedEmail: "other@example.com" },
-          dependencies()
-        ),
-      (error: unknown) =>
-        error instanceof Error && "code" in error && error.code === "ACCESS_TOKEN_INVALID"
-    );
   });
 
   it("queues an owner's encrypted sign-in link without consulting admission or sending mail", async () => {
@@ -200,6 +137,51 @@ describe("Exomem hosted access", () => {
     assert.equal(admissions, 1);
   });
 
+  // Catches the start path's lockout: a stranger who spends the address's hourly budget would
+  // otherwise keep a browser that signed in before from getting a code.
+  it("draws a known browser's own start budget and marks its code, and treats any other cookie as none", async () => {
+    const TENANT = "22222222-2222-4222-8222-222222222222";
+    const known = mintSignInDeviceCookie(TENANT);
+    const nonce = known.split(".")[2];
+    for (const [cookie, scope, device] of [
+      [known, "exomem:start:device", `${TENANT} ${nonce}`],
+      [mintSignInDeviceCookie("33333333-3333-4333-8333-333333333333"), "exomem:start:email", null],
+      [`${known.slice(0, -1)}${known.endsWith("A") ? "B" : "A"}`, "exomem:start:email", null],
+      [null, "exomem:start:email", null],
+    ] as const) {
+      const taken: [string, string][] = [];
+      let created: Record<string, unknown> | undefined;
+      const result = await requestStart(
+        {
+          email: SENTINEL,
+          networkKey: "network",
+          browserChallengeDigest: Buffer.alloc(32, 0x63),
+          timeZone: null,
+          emailScheme: null,
+          deviceCookie: cookie,
+        },
+        dependencies({
+          findOwnerTenantId: async () => TENANT,
+          takeRateLimit: async (rule, key) => {
+            taken.push([rule.scope, key]);
+            return true;
+          },
+          createMagicAccessToken: async (input) => {
+            created = input;
+            return { tokenId: "access-1", deliveryId: "delivery-1" };
+          },
+        })
+      );
+      assert.deepEqual(result, { accepted: true, deliveryId: "delivery-1" });
+      assert.deepEqual(
+        taken.map(([ruleScope]) => ruleScope),
+        ["exomem:start:ip", scope]
+      );
+      if (device) assert.equal(taken[1]![1], device);
+      assert.equal(created?.signInDeviceDigest === null, device === null);
+    }
+  });
+
   const limitNamedFor = {
     "exomem:start:ip": "ip",
     "exomem:start:browser": "browser",
@@ -236,7 +218,10 @@ describe("Exomem hosted access", () => {
       );
       // The refusing limit is named, so the page says that nothing was sent; it names no
       // address or network.
-      assert.deepEqual(result, { accepted: true, limitedBy: limitNamedFor[refused] });
+      assert.deepEqual(
+        { accepted: result.accepted, limitedBy: result.limitedBy },
+        { accepted: true, limitedBy: limitNamedFor[refused] }
+      );
       assert.equal(lookups, 0);
       assert.equal(padded, 1);
     });

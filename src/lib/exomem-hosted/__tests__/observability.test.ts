@@ -30,6 +30,7 @@ describe("start request events", () => {
     "access.start.accepted",
     "access.start.challenge_failed",
     "access.start.challenge_unavailable",
+    "access.start.challenge_exempted",
     "access.start.failed",
     "access.start.floor_overrun",
     "access.start.ran_before_response",

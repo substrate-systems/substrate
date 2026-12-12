@@ -5,6 +5,7 @@ import { exomemErrors } from "./errors";
 import { recordPaddleReceiptContactIntent } from "./paddle-receipt-contact";
 import { EXTERNAL_TOKEN_BYTES, generateExternalToken, tokenDigest } from "./security";
 import type { ExomemSessionRow } from "./db";
+import { authorizeFactorChange, lockFactorAccount } from "./sign-in-factor-state";
 import type { ExomemThemeChoice } from "@/lib/exomem/theme";
 import type { ExomemEmailScheme } from "@/lib/email-templates/exomem-email";
 
@@ -57,7 +58,7 @@ type EmailChangeRequested = {
 };
 
 export async function requestExomemEmailChange(
-  session: Pick<ExomemSessionRow, "tenantId" | "userId" | "reviewerCredentialId">,
+  session: Pick<ExomemSessionRow, "id" | "tenantId" | "userId" | "reviewerCredentialId">,
   proposedEmail: string,
   dependencies: { dispatchQueuedEmails?: typeof dispatchQueuedEmailsSoon } = {}
 ): Promise<EmailChangeRequested> {
@@ -71,6 +72,11 @@ export async function requestExomemEmailChange(
     const owner = await lockChangeOwner(tx, session.tenantId);
     if (!owner || owner.owner_user_id !== session.userId) throw exomemErrors.sessionInvalid();
     if (owner.email.toLowerCase() === proposed) throw exomemErrors.invalidRequest();
+    // The session alone never moves the address (decisions 8 and 12): an account with a factor
+    // needs a factor check within 15 minutes, one without a passed email check, which this uses.
+    const actor = { kind: "owner" as const, sessionId: session.id, tenantId: session.tenantId, userId: session.userId, reviewer: false };
+    const { account, session: actorSession } = await lockFactorAccount(tx, actor);
+    await authorizeFactorChange(tx, { actor, account, session: actorSession, change: "email_change", factorsOn: true });
     const { rows } = await tx`
       INSERT INTO exomem_email_changes (
         tenant_id, original_email, proposed_email, confirmation_digest, cancellation_digest, expires_at
@@ -147,7 +153,9 @@ export async function completeExomemEmailChange(
           WHERE id = ${owner.owner_user_id}::uuid
         `;
         await tx`
-          UPDATE exomem_tenants SET magic_link_generation = magic_link_generation + 1, updated_at = now()
+          UPDATE exomem_tenants
+          SET magic_link_generation = magic_link_generation + 1, updated_at = now(),
+              sign_in_reset_blocked_at = NULL
           WHERE id = ${tenantId}::uuid
         `;
         await recordPaddleReceiptContactIntent(tx, tenantId);

@@ -1,5 +1,6 @@
 import Link from "next/link";
 import Footer from "@/components/Footer";
+import { productPageUrl } from "@/lib/exomem/product-site";
 
 // Substrate-side entity page for Q. Deliberately not a second marketing site:
 // useq.ai owns the product narrative, conversion, and FAQ (its FAQPage JSON-LD must
@@ -148,7 +149,7 @@ export default function QPage() {
           </p>
           <p>
             <Link
-              href="/exomem"
+              href={productPageUrl("/exomem")}
               className="text-fg-primary underline underline-offset-4 hover:text-white"
             >
               Evermatter

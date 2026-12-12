@@ -41,7 +41,7 @@ describe("approved Fable landing contract", () => {
     assert.match(landing, /id: "exomem", name: "Evermatter", principle: principles\[2\]/);
     assert.match(landing, /href: "https:\/\/useq\.ai", external: true/);
     assert.match(landing, /href: "\/endstate", external: false/);
-    assert.match(landing, /href: "\/exomem", external: false/);
+    assert.match(landing, /href: productPageUrl\("\/exomem"\),\s*external: false/);
     assert.match(
       landing,
       /Source-grounded AI for content libraries\. Turn original material into a branded knowledge system with answers that cite their sources\./
@@ -118,6 +118,7 @@ describe("approved Fable landing contract", () => {
     ]) {
       assert.match(footer, new RegExp(`label: "${label}"`));
     }
+    assert.match(footer, /label: "Evermatter", href: productPageUrl\("\/exomem"\)/);
     assert.doesNotMatch(footer, /data-reveal/);
     assert.match(footer, /max-w-\[880px\]/);
     for (const href of [
@@ -129,7 +130,6 @@ describe("approved Fable landing contract", () => {
       // footer composition, not about Q being an external destination.
       "/q",
       "/endstate",
-      "/exomem",
       "https://github.com/Artexis10",
       "https://www.linkedin.com/company/substratesystems/",
     ]) {

@@ -272,7 +272,7 @@ async function main(): Promise<void> {
       action: "preview",
       ...fields,
     });
-    console.log(`This notice reaches ${preview.coveredTenants} Exomem owner(s) by email.`);
+    console.log(`This notice reaches ${preview.coveredTenants} Evermatter owner(s) by email.`);
     console.log(`The assistant is told: ${preview.say}`);
     if (command === "preview") return;
     if (!(await confirmed(values))) {

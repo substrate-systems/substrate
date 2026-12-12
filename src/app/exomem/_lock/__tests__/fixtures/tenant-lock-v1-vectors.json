@@ -1,0 +1,941 @@
+{
+  "codes": {
+    "accepted_normalisation_cases": [
+      {
+        "decoded_bytes_hex": "000102030405060708090a0b0c0d0e0f",
+        "name": "hyphen_grouping",
+        "normalised_characters": "AAAQEAYEAUDAOCAJBIFQYDIOB4",
+        "typed": "AAAQ-EAYE-AUDA-OCAJ-BIFQ-YDIO-B4"
+      },
+      {
+        "decoded_bytes_hex": "000102030405060708090a0b0c0d0e0f",
+        "name": "space_separator",
+        "normalised_characters": "AAAQEAYEAUDAOCAJBIFQYDIOB4",
+        "typed": "AAAQ EAYEAUDAOCAJBIFQYDIOB4"
+      },
+      {
+        "decoded_bytes_hex": "000102030405060708090a0b0c0d0e0f",
+        "name": "tab_separator",
+        "normalised_characters": "AAAQEAYEAUDAOCAJBIFQYDIOB4",
+        "typed": "AAAQ\tEAYEAUDAOCAJBIFQYDIOB4"
+      },
+      {
+        "decoded_bytes_hex": "000102030405060708090a0b0c0d0e0f",
+        "name": "line_feed_separator",
+        "normalised_characters": "AAAQEAYEAUDAOCAJBIFQYDIOB4",
+        "typed": "AAAQ\nEAYEAUDAOCAJBIFQYDIOB4"
+      },
+      {
+        "decoded_bytes_hex": "000102030405060708090a0b0c0d0e0f",
+        "name": "carriage_return_separator",
+        "normalised_characters": "AAAQEAYEAUDAOCAJBIFQYDIOB4",
+        "typed": "AAAQ\rEAYEAUDAOCAJBIFQYDIOB4"
+      },
+      {
+        "decoded_bytes_hex": "000102030405060708090a0b0c0d0e0f",
+        "name": "ascii_lowercase",
+        "normalised_characters": "AAAQEAYEAUDAOCAJBIFQYDIOB4",
+        "typed": "aaaqeayeaudaocajbifqydiob4"
+      },
+      {
+        "decoded_bytes_hex": "000102030405060708090a0b0c0d0e0f",
+        "name": "mixed_separators_and_case",
+        "normalised_characters": "AAAQEAYEAUDAOCAJBIFQYDIOB4",
+        "typed": " aaaq\teaye\nauda\rocaj-bifq ydio-b4 "
+      }
+    ],
+    "contact": {
+      "bytes_hex": "101112131415161718191a1b1c1d1e1f",
+      "code": "CAIR-EEYU-CULB-OGAZ-DINR-YHI6-D4",
+      "file_name": "evermatter-contact-code.txt",
+      "file_text": "Evermatter contact code\nAccount: owner@example.invalid\nCode: CAIR-EEYU-CULB-OGAZ-DINR-YHI6-D4\nCreated: 2026-01-02 (UTC)\nAnyone with a code and access to your email can sign in as you and read your memory.\n",
+      "wrap_key_hex": "f8c2b0ca67e69f916825f5b5bd0a9c010ed237338d2e565778242ccf708cc435"
+    },
+    "format": "26 RFC 4648 Base32 characters carrying 128 bits, grouped by four; spaces, tabs, LF, CR and hyphens are ignored and ASCII lowercase is uppercased",
+    "recovery": {
+      "bytes_hex": "000102030405060708090a0b0c0d0e0f",
+      "code": "AAAQ-EAYE-AUDA-OCAJ-BIFQ-YDIO-B4",
+      "file_name": "evermatter-recovery-code.txt",
+      "file_text": "Evermatter recovery code\nAccount: owner@example.invalid\nCode: AAAQ-EAYE-AUDA-OCAJ-BIFQ-YDIO-B4\nCreated: 2026-01-02 (UTC)\nAnyone with a code and access to your email can sign in as you and read your memory.\n",
+      "wrap_key_hex": "22c3254ec7793c35576d85c3c3e318dca80ea2bfa37ea54ec1864766ba74f7d9"
+    },
+    "refused": [
+      {
+        "code": "AAAQEAYEAUDAOCAJBIFQYDIOBB",
+        "name": "nonzero_trailing_bits"
+      },
+      {
+        "code": "",
+        "name": "empty"
+      },
+      {
+        "code": "AAAQEAYEAUDAOCAJBIFQYDIOB",
+        "name": "too_short"
+      },
+      {
+        "code": "AAAQEAYEAUDAOCAJBIFQYDIOB4A",
+        "name": "too_long"
+      },
+      {
+        "code": "0AAQEAYEAUDAOCAJBIFQYDIOB4",
+        "name": "zero_character"
+      },
+      {
+        "code": "1AAQEAYEAUDAOCAJBIFQYDIOB4",
+        "name": "one_character"
+      },
+      {
+        "code": "8AAQEAYEAUDAOCAJBIFQYDIOB4",
+        "name": "eight_character"
+      },
+      {
+        "code": "9AAQEAYEAUDAOCAJBIFQYDIOB4",
+        "name": "nine_character"
+      },
+      {
+        "code": "=AAQEAYEAUDAOCAJBIFQYDIOB4",
+        "name": "padding_character"
+      },
+      {
+        "code": "AAAQ\u000bEAYEAUDAOCAJBIFQYDIOB4",
+        "name": "vertical_tab"
+      },
+      {
+        "code": "\u00c9AAQEAYEAUDAOCAJBIFQYDIOB4",
+        "name": "non_ascii_letter"
+      },
+      {
+        "code": "AAAQ\u00a0EAYEAUDAOCAJBIFQYDIOB4",
+        "name": "no_break_space"
+      }
+    ]
+  },
+  "deterministic_inputs": {
+    "account_id": "00000000-0000-4000-8000-000000000001",
+    "cell_id": "abcdefghijklmnop",
+    "cell_id_pattern": "[a-z2-7]{16}",
+    "code_key_version": 1,
+    "fixed_hkdf_input_hex": "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+    "note": "Every value is invented for this public vector file; fixed nonces and salts are test inputs only.",
+    "root_key_hex": "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+    "root_key_version": 1
+  },
+  "format": "evermatter-tenant-lock-v1-vectors",
+  "hkdf": {
+    "algorithm": "HKDF-SHA-256",
+    "cell_bound_cases": [
+      {
+        "info_hex": "657665726d61747465722f6c6f636b2f76312f777261702f707266006162636465666768696a6b6c6d6e6f7000000001",
+        "input_role": "stand_in_key",
+        "label": "evermatter/lock/v1/wrap/prf",
+        "output_hex": "1e4df222641d420953aabfc6d7ba9d8807c1722d36c1adfd44ad7aba1240bef1",
+        "role": "generic_cell_bound_label"
+      },
+      {
+        "info_hex": "657665726d61747465722f6c6f636b2f76312f777261702f70617373776f7264006162636465666768696a6b6c6d6e6f7000000001",
+        "input_role": "stand_in_key",
+        "label": "evermatter/lock/v1/wrap/password",
+        "output_hex": "148eb052a7489819b0d39a31b8fa8a087d06d7d10b0dfdff4caa23e6fcb9f4f9",
+        "role": "generic_cell_bound_label"
+      },
+      {
+        "info_hex": "657665726d61747465722f6c6f636b2f76312f636865636b2f70617373776f7264006162636465666768696a6b6c6d6e6f7000000001",
+        "input_role": "stand_in_key",
+        "label": "evermatter/lock/v1/check/password",
+        "output_hex": "4dcdf99e46d10f80cf86a446335bc5a66712faaa68d06237f50b46efa47e24c2",
+        "role": "generic_cell_bound_label"
+      },
+      {
+        "info_hex": "657665726d61747465722f6c6f636b2f76312f777261702f636f6465006162636465666768696a6b6c6d6e6f7000000001",
+        "input_role": "stand_in_key",
+        "label": "evermatter/lock/v1/wrap/code",
+        "output_hex": "7a277e492fedeed38485264662b1933961d138d8c90e2e6d825b8d42fa00dbd3",
+        "role": "generic_cell_bound_label"
+      },
+      {
+        "info_hex": "657665726d61747465722f6c6f636b2f76312f636572656d6f6e79006162636465666768696a6b6c6d6e6f7000000001",
+        "input_role": "stand_in_key",
+        "label": "evermatter/lock/v1/ceremony",
+        "output_hex": "2a0502eae390e0b3c208e6b4dc4563f65692d46ec70aaf2b36e1bcc233acd1a4",
+        "role": "generic_cell_bound_label"
+      },
+      {
+        "info_hex": "657665726d61747465722f6c6f636b2f76312f657363726f77006162636465666768696a6b6c6d6e6f7000000001",
+        "input_role": "stand_in_key",
+        "label": "evermatter/lock/v1/escrow",
+        "output_hex": "c3ca44ac8b406f9953c9f54cd5dcb912daa90c41a52b2b7d8e448bb2c15d09f3",
+        "role": "generic_cell_bound_label"
+      },
+      {
+        "info_hex": "657665726d61747465722f6c6f636b2f76312f6b6376006162636465666768696a6b6c6d6e6f7000000001",
+        "input_role": "stand_in_key",
+        "label": "evermatter/lock/v1/kcv",
+        "output_hex": "8db8e1dd96758b774c5c365042f31e01048251c5d7ae50298d4f6c8d3de9da1d",
+        "role": "generic_cell_bound_label"
+      },
+      {
+        "info_hex": "657665726d61747465722f6c6f636b2f76312f636f6e74656e742f696e6e65722d6c61796572006162636465666768696a6b6c6d6e6f7000000001",
+        "input_role": "stand_in_key",
+        "label": "evermatter/lock/v1/content/inner-layer",
+        "output_hex": "5c6e36a4c75ee8dd10d0b744e8f4a2b8be6bf30870837396bcc8258f93b5a776",
+        "role": "generic_cell_bound_label"
+      },
+      {
+        "info_hex": "657665726d61747465722f6c6f636b2f76312f636f6e74656e742f6d656469612d62756e646c65006162636465666768696a6b6c6d6e6f7000000001",
+        "input_role": "stand_in_key",
+        "label": "evermatter/lock/v1/content/media-bundle",
+        "output_hex": "380c86976a42dd1a90d417585e8b44f2ede6d20b607c39223d44607e771de0eb",
+        "role": "generic_cell_bound_label"
+      }
+    ],
+    "cell_bound_input_hex": "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+    "cell_bound_input_role": "stand_in_key",
+    "output_length_bytes": 32,
+    "salt_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+    "signin_code": {
+      "challenge": {
+        "challenge_hex": "a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf",
+        "label": "evermatter/signin/v1/code-challenge",
+        "message_hex": "657665726d61747465722f7369676e696e2f76312f636f64652d6368616c6c656e6765000000000000004000800000000000000100000001a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf",
+        "signature_hex": "697ae5a047d2352904ba3e1bd62970b07f79ab13bca98c2948c5fcdb20c072628bbe6d0f048805b887a8877eb2aa8ad3a600afb9212c655deb2240d3123bd809"
+      },
+      "code": "AAAQ-EAYE-AUDA-OCAJ-BIFQ-YDIO-B4",
+      "code_bytes_hex": "000102030405060708090a0b0c0d0e0f",
+      "input_role": "real_code_bytes",
+      "label": "evermatter/lock/v1/signin/code",
+      "role": "purpose_specific_vector",
+      "typed_form": " aaaq-eaye-auda-ocaj-bifq-ydio-b4 ",
+      "vectors": [
+        {
+          "account_id": "00000000-0000-4000-8000-000000000001",
+          "code_key_version": 1,
+          "info_hex": "657665726d61747465722f6c6f636b2f76312f7369676e696e2f636f6465000000000000004000800000000000000100000001",
+          "public_key_hex": "3d32fae6018856b82e6ab795664037c710b50495d765ce328a13e3e532b2c739",
+          "seed_hex": "9d5d495692b88275a8a049cb29753a5b1a17448fc7259db70713a056c9f4a659"
+        },
+        {
+          "account_id": "00000000-0000-4000-8000-000000000001",
+          "code_key_version": 2,
+          "info_hex": "657665726d61747465722f6c6f636b2f76312f7369676e696e2f636f6465000000000000004000800000000000000100000002",
+          "public_key_hex": "b4a60f5e6a6d33b645439278e3bba00e71a0cb949e8e4b62f4c86e9e98c66d99",
+          "seed_hex": "7fbcda6a3a506979c391eef662849bda89323ed092d60b6cd0bc781931f3559a"
+        },
+        {
+          "account_id": "00000000-0000-4000-8000-000000000002",
+          "code_key_version": 1,
+          "info_hex": "657665726d61747465722f6c6f636b2f76312f7369676e696e2f636f6465000000000000004000800000000000000200000001",
+          "public_key_hex": "4e0dd5b581804bf175059225495ea16899b0c2b5cd763fc4338a1dee9ac1d62d",
+          "seed_hex": "b7f5aa5354b2b5b0a05783a22ccadb96148c8558484eba2c097fa85c21ab07fa"
+        }
+      ]
+    }
+  },
+  "password": {
+    "accepted_parameter_bounds": {
+      "iterations": [
+        3,
+        8
+      ],
+      "lanes": [
+        4,
+        8
+      ],
+      "memory_cost_kib": [
+        65536,
+        262144
+      ],
+      "output_length_bytes": 32,
+      "salt_length_bytes": 16,
+      "version_hex": "13"
+    },
+    "accepted_row_cases": [
+      {
+        "must_accept": true,
+        "name": "enrolment_values",
+        "parameters": {
+          "iterations": 3,
+          "lanes": 4,
+          "memory_cost_kib": 65536,
+          "output_length": 32,
+          "salt_length": 16,
+          "version": 19
+        }
+      },
+      {
+        "must_accept": true,
+        "name": "whole_number_floats",
+        "parameters": {
+          "iterations": 3.0,
+          "lanes": 4.0,
+          "memory_cost_kib": 65536.0,
+          "output_length": 32,
+          "salt_length": 16,
+          "version": 19
+        }
+      },
+      {
+        "must_accept": true,
+        "name": "no_version_or_output_length",
+        "parameters": {
+          "iterations": 3,
+          "lanes": 4,
+          "memory_cost_kib": 65536,
+          "salt_length": 16
+        }
+      }
+    ],
+    "argon2id": {
+      "iterations": 3,
+      "lanes": 4,
+      "memory_cost_kib": 65536,
+      "output_hex": "9222dde53d316c6332d1ac92a8156c037117480fba5b7fa19f2e173c1901f1fa",
+      "output_length_bytes": 32,
+      "salt_hex": "606162636465666768696a6b6c6d6e6f",
+      "version": 19,
+      "version_hex": "13"
+    },
+    "check_message": {
+      "challenge_hex": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf",
+      "label": "evermatter/lock/v1/password-check",
+      "message_hex": "657665726d61747465722f6c6f636b2f76312f70617373776f72642d636865636b00c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf6162636465666768696a6b6c6d6e6f7070617373776f72645f756e6c6f636b",
+      "operation": "password_unlock",
+      "signature_hex": "7e0c6a03fdeab980a31493e54a5e64a99ce739f9abaa8e1698082f555db9cfa415dd2b2e5dfae96ad604b1bd928bfcc9a89f6369c06cbd957be2d33e1c657304"
+    },
+    "check_public_key_hex": "60fd79cb7a028dfb54625bba70d0cb42e4c5063ff3919b92087631759e9e7935",
+    "check_seed_hex": "3eb5682a61a4100b2a0b0277d5503bc17d167b2df6d72bfe2872904592260290",
+    "compatibility_cases": [
+      {
+        "argon2id_output_hex": "f12de5f1e6d9233851e3440ec381d96d91010415768988447b5d50029f68f77f",
+        "check_public_key_hex": "bbc66615d156a96057bf8a80c6e259d82f79892d068c9ac9e127a01c22be5585",
+        "check_seed_hex": "041b0f62bc2f5ed40b110409f091f26f3f0e3d189e6c0153ef95f151b2f5c002",
+        "input": "neutral-test-\ufb01nal\u00a0phrase",
+        "must_differ_from_nfc": true,
+        "name": "compatibility_ligature_and_no_break_space",
+        "nfc_argon2id_output_hex": "6c65f78bb26bb23bc4607b049c2b6e7a3da0df084e81ec44244e852fa5de387d",
+        "nfc_input": "neutral-test-\ufb01nal\u00a0phrase",
+        "nfc_utf8_hex": "6e65757472616c2d746573742defac816e616cc2a0706872617365",
+        "normalised_input": "neutral-test-final phrase",
+        "normalised_utf8_hex": "6e65757472616c2d746573742d66696e616c20706872617365",
+        "wrap_key_hex": "aa7ff35e897a4d412a359884aee4031780edcad9a18fafbb0a2df88d49c72ef3"
+      }
+    ],
+    "composed_input": "neutral-test-passphrase-\u00e9",
+    "decomposed_input": "neutral-test-passphrase-e\u0301",
+    "normalisation": "NFKC, UTF-8, no trimming",
+    "normalised_input": "neutral-test-passphrase-\u00e9",
+    "normalised_utf8_hex": "6e65757472616c2d746573742d706173737068726173652dc3a9",
+    "refused_parameter_cases": [
+      {
+        "name": "memory_below_floor",
+        "parameters": {
+          "iterations": 3,
+          "lanes": 4,
+          "memory_cost_kib": 8192,
+          "output_length": 32,
+          "salt_length": 16,
+          "version": 19,
+          "version_hex": "13"
+        },
+        "reason": "memory_cost_kib must be from 65536 to 262144 KiB",
+        "refuse_before_deriving": true
+      },
+      {
+        "name": "memory_one_below_floor",
+        "parameters": {
+          "iterations": 3,
+          "lanes": 4,
+          "memory_cost_kib": 65535,
+          "output_length": 32,
+          "salt_length": 16,
+          "version": 19,
+          "version_hex": "13"
+        },
+        "reason": "memory_cost_kib must be from 65536 to 262144 KiB",
+        "refuse_before_deriving": true
+      },
+      {
+        "name": "memory_above_cap",
+        "parameters": {
+          "iterations": 3,
+          "lanes": 4,
+          "memory_cost_kib": 262145,
+          "output_length": 32,
+          "salt_length": 16,
+          "version": 19,
+          "version_hex": "13"
+        },
+        "reason": "memory_cost_kib must be from 65536 to 262144 KiB",
+        "refuse_before_deriving": true
+      },
+      {
+        "name": "iterations_below_floor_t1",
+        "parameters": {
+          "iterations": 1,
+          "lanes": 4,
+          "memory_cost_kib": 65536,
+          "output_length": 32,
+          "salt_length": 16,
+          "version": 19,
+          "version_hex": "13"
+        },
+        "reason": "iterations must be from 3 to 8",
+        "refuse_before_deriving": true
+      },
+      {
+        "name": "iterations_below_floor_t2",
+        "parameters": {
+          "iterations": 2,
+          "lanes": 4,
+          "memory_cost_kib": 65536,
+          "output_length": 32,
+          "salt_length": 16,
+          "version": 19,
+          "version_hex": "13"
+        },
+        "reason": "iterations must be from 3 to 8",
+        "refuse_before_deriving": true
+      },
+      {
+        "name": "iterations_above_cap_t9",
+        "parameters": {
+          "iterations": 9,
+          "lanes": 4,
+          "memory_cost_kib": 65536,
+          "output_length": 32,
+          "salt_length": 16,
+          "version": 19,
+          "version_hex": "13"
+        },
+        "reason": "iterations must be from 3 to 8",
+        "refuse_before_deriving": true
+      },
+      {
+        "name": "lanes_below_floor_p1",
+        "parameters": {
+          "iterations": 3,
+          "lanes": 1,
+          "memory_cost_kib": 65536,
+          "output_length": 32,
+          "salt_length": 16,
+          "version": 19,
+          "version_hex": "13"
+        },
+        "reason": "lanes must be from 4 to 8",
+        "refuse_before_deriving": true
+      },
+      {
+        "name": "lanes_below_floor_p3",
+        "parameters": {
+          "iterations": 3,
+          "lanes": 3,
+          "memory_cost_kib": 65536,
+          "output_length": 32,
+          "salt_length": 16,
+          "version": 19,
+          "version_hex": "13"
+        },
+        "reason": "lanes must be from 4 to 8",
+        "refuse_before_deriving": true
+      },
+      {
+        "name": "lanes_above_cap_p9",
+        "parameters": {
+          "iterations": 3,
+          "lanes": 9,
+          "memory_cost_kib": 65536,
+          "output_length": 32,
+          "salt_length": 16,
+          "version": 19,
+          "version_hex": "13"
+        },
+        "reason": "lanes must be from 4 to 8",
+        "refuse_before_deriving": true
+      },
+      {
+        "name": "memory_fractional",
+        "parameters": {
+          "iterations": 3,
+          "lanes": 4,
+          "memory_cost_kib": 65536.5,
+          "output_length": 32,
+          "salt_length": 16,
+          "version": 19,
+          "version_hex": "13"
+        },
+        "reason": "memory_cost_kib must be present as a whole number",
+        "refuse_before_deriving": true
+      },
+      {
+        "name": "iterations_fractional",
+        "parameters": {
+          "iterations": 3.5,
+          "lanes": 4,
+          "memory_cost_kib": 65536,
+          "output_length": 32,
+          "salt_length": 16,
+          "version": 19,
+          "version_hex": "13"
+        },
+        "reason": "iterations must be present as a whole number",
+        "refuse_before_deriving": true
+      },
+      {
+        "name": "lanes_fractional",
+        "parameters": {
+          "iterations": 3,
+          "lanes": 4.5,
+          "memory_cost_kib": 65536,
+          "output_length": 32,
+          "salt_length": 16,
+          "version": 19,
+          "version_hex": "13"
+        },
+        "reason": "lanes must be present as a whole number",
+        "refuse_before_deriving": true
+      },
+      {
+        "name": "memory_missing",
+        "parameters": {
+          "iterations": 3,
+          "lanes": 4,
+          "output_length": 32,
+          "salt_length": 16,
+          "version": 19,
+          "version_hex": "13"
+        },
+        "reason": "memory_cost_kib must be present as a whole number",
+        "refuse_before_deriving": true
+      },
+      {
+        "name": "iterations_missing",
+        "parameters": {
+          "lanes": 4,
+          "memory_cost_kib": 65536,
+          "output_length": 32,
+          "salt_length": 16,
+          "version": 19,
+          "version_hex": "13"
+        },
+        "reason": "iterations must be present as a whole number",
+        "refuse_before_deriving": true
+      },
+      {
+        "name": "lanes_missing",
+        "parameters": {
+          "iterations": 3,
+          "memory_cost_kib": 65536,
+          "output_length": 32,
+          "salt_length": 16,
+          "version": 19,
+          "version_hex": "13"
+        },
+        "reason": "lanes must be present as a whole number",
+        "refuse_before_deriving": true
+      },
+      {
+        "name": "memory_string",
+        "parameters": {
+          "iterations": 3,
+          "lanes": 4,
+          "memory_cost_kib": "65536",
+          "output_length": 32,
+          "salt_length": 16,
+          "version": 19,
+          "version_hex": "13"
+        },
+        "reason": "memory_cost_kib must be present as a whole number",
+        "refuse_before_deriving": true
+      },
+      {
+        "name": "iterations_string",
+        "parameters": {
+          "iterations": "3",
+          "lanes": 4,
+          "memory_cost_kib": 65536,
+          "output_length": 32,
+          "salt_length": 16,
+          "version": 19,
+          "version_hex": "13"
+        },
+        "reason": "iterations must be present as a whole number",
+        "refuse_before_deriving": true
+      },
+      {
+        "name": "lanes_string",
+        "parameters": {
+          "iterations": 3,
+          "lanes": "4",
+          "memory_cost_kib": 65536,
+          "output_length": 32,
+          "salt_length": 16,
+          "version": 19,
+          "version_hex": "13"
+        },
+        "reason": "lanes must be present as a whole number",
+        "refuse_before_deriving": true
+      },
+      {
+        "name": "salt_length_missing",
+        "parameters": {
+          "iterations": 3,
+          "lanes": 4,
+          "memory_cost_kib": 65536,
+          "output_length": 32,
+          "version": 19,
+          "version_hex": "13"
+        },
+        "reason": "salt length must be 16 bytes",
+        "refuse_before_deriving": true
+      },
+      {
+        "name": "obsolete_version",
+        "parameters": {
+          "iterations": 3,
+          "lanes": 4,
+          "memory_cost_kib": 65536,
+          "output_length": 32,
+          "salt_length": 16,
+          "version": 16,
+          "version_hex": "10"
+        },
+        "reason": "version must be 0x13",
+        "refuse_before_deriving": true
+      },
+      {
+        "name": "version_null",
+        "parameters": {
+          "iterations": 3,
+          "lanes": 4,
+          "memory_cost_kib": 65536,
+          "output_length": 32,
+          "salt_length": 16,
+          "version": null
+        },
+        "reason": "version must be 0x13",
+        "refuse_before_deriving": true
+      },
+      {
+        "name": "salt_length_15",
+        "parameters": {
+          "iterations": 3,
+          "lanes": 4,
+          "memory_cost_kib": 65536,
+          "output_length": 32,
+          "salt_length": 15,
+          "version": 19,
+          "version_hex": "13"
+        },
+        "reason": "salt length must be 16 bytes",
+        "refuse_before_deriving": true
+      },
+      {
+        "name": "salt_length_17",
+        "parameters": {
+          "iterations": 3,
+          "lanes": 4,
+          "memory_cost_kib": 65536,
+          "output_length": 32,
+          "salt_length": 17,
+          "version": 19,
+          "version_hex": "13"
+        },
+        "reason": "salt length must be 16 bytes",
+        "refuse_before_deriving": true
+      },
+      {
+        "name": "output_length_31",
+        "parameters": {
+          "iterations": 3,
+          "lanes": 4,
+          "memory_cost_kib": 65536,
+          "output_length": 31,
+          "salt_length": 16,
+          "version": 19,
+          "version_hex": "13"
+        },
+        "reason": "output length must be 32 bytes",
+        "refuse_before_deriving": true
+      },
+      {
+        "name": "output_length_33",
+        "parameters": {
+          "iterations": 3,
+          "lanes": 4,
+          "memory_cost_kib": 65536,
+          "output_length": 33,
+          "salt_length": 16,
+          "version": 19,
+          "version_hex": "13"
+        },
+        "reason": "output length must be 32 bytes",
+        "refuse_before_deriving": true
+      },
+      {
+        "name": "output_length_null",
+        "parameters": {
+          "iterations": 3,
+          "lanes": 4,
+          "memory_cost_kib": 65536,
+          "output_length": null,
+          "salt_length": 16,
+          "version": 19,
+          "version_hex": "13"
+        },
+        "reason": "output length must be 32 bytes",
+        "refuse_before_deriving": true
+      }
+    ],
+    "upper_bound_cases": [
+      {
+        "argon2id_output_hex": "6c15ab7b01fa8848e9a91e0503e790ffb39fef7cbe52795ffea382a20f52d23c",
+        "check_public_key_hex": "d764e4db30a8d98b8888d8f2b31840b9b53d7a0199b4a68abe9e052ecff94275",
+        "check_seed_hex": "33f309cf042228e5a320011640e6b62edf1d4efe289126bcace26b42ceeeb245",
+        "input": "neutral-test-passphrase-\u00e9",
+        "iterations": 8,
+        "lanes": 8,
+        "memory_cost_kib": 262144,
+        "must_accept": true,
+        "name": "upper_bound_m262144_t8_p8",
+        "normalised_input": "neutral-test-passphrase-\u00e9",
+        "normalised_utf8_hex": "6e65757472616c2d746573742d706173737068726173652dc3a9",
+        "output_length_bytes": 32,
+        "salt_hex": "606162636465666768696a6b6c6d6e6f",
+        "version": 19,
+        "version_hex": "13",
+        "wrap_key_hex": "ce9b208de6cfa3c29fa31c429149f93874ca09fbc91a748d452b8a46948461f3"
+      }
+    ],
+    "whitespace_cases": [
+      {
+        "argon2id_output_hex": "e111bac3d05a96dfe1139db8674d617ba0805fc83c20e5f4da7a20c6278b05ef",
+        "check_public_key_hex": "313e31dcb8bd8f1d3157208ee1250c45731dc8981e9c2c58a23c6b0016dd8b4f",
+        "check_seed_hex": "7a29b268056f82eba512b873b9c0d46440bdf2e5e3c5c03488afef02c75583c0",
+        "input": " neutral-test-passphrase-\u00e9",
+        "must_differ_from_trimmed": true,
+        "name": "leading_space",
+        "normalised_input": " neutral-test-passphrase-\u00e9",
+        "normalised_utf8_hex": "206e65757472616c2d746573742d706173737068726173652dc3a9",
+        "trimmed_argon2id_output_hex": "9222dde53d316c6332d1ac92a8156c037117480fba5b7fa19f2e173c1901f1fa",
+        "trimmed_check_seed_hex": "3eb5682a61a4100b2a0b0277d5503bc17d167b2df6d72bfe2872904592260290",
+        "trimmed_input": "neutral-test-passphrase-\u00e9",
+        "trimmed_wrap_key_hex": "b7f1a6f7ca734e8be7bc84fb81bc4aecbcfa8cb1201db5c4bf5c03076ca5b610",
+        "wrap_key_hex": "ad876294036c578a0d24048ae24c2c2aafbc5da426941faf1cd1e1431175b38e"
+      },
+      {
+        "argon2id_output_hex": "7037cc96273a1d2c01e5ab96a3136936e3c1b80831714435919d4d77b87ff1af",
+        "check_public_key_hex": "a2defca836b3eb5ec9000a30f6a6e494b9d1bc5b4ede71029aa1d63d81f13cf9",
+        "check_seed_hex": "3b75fd17f988decaa33f3a1910cdc0791df0feed3987d6b0e0198abd9257b72b",
+        "input": "neutral-test-passphrase-\u00e9\t",
+        "must_differ_from_trimmed": true,
+        "name": "trailing_tab",
+        "normalised_input": "neutral-test-passphrase-\u00e9\t",
+        "normalised_utf8_hex": "6e65757472616c2d746573742d706173737068726173652dc3a909",
+        "trimmed_argon2id_output_hex": "9222dde53d316c6332d1ac92a8156c037117480fba5b7fa19f2e173c1901f1fa",
+        "trimmed_check_seed_hex": "3eb5682a61a4100b2a0b0277d5503bc17d167b2df6d72bfe2872904592260290",
+        "trimmed_input": "neutral-test-passphrase-\u00e9",
+        "trimmed_wrap_key_hex": "b7f1a6f7ca734e8be7bc84fb81bc4aecbcfa8cb1201db5c4bf5c03076ca5b610",
+        "wrap_key_hex": "5e1105d408372f7d48d230c4f7ab26adc92ff8fa2d87ed86ff9d5dba639964d4"
+      },
+      {
+        "argon2id_output_hex": "8a1bafb4641e4f3c0ca84b10f6ecd2bec61d01d66e8d9aede7ab58499d42244e",
+        "check_public_key_hex": "d69aa4ac79eaad932d661dd73c295d8585dda27953527cd771001fee7aef79fc",
+        "check_seed_hex": "391d557685c6640f02faa4601200ae9c14d966731663949db5ac7f84e089c5d8",
+        "input": "\tneutral-test-passphrase-\u00e9 ",
+        "must_differ_from_trimmed": true,
+        "name": "leading_and_trailing_whitespace",
+        "normalised_input": "\tneutral-test-passphrase-\u00e9 ",
+        "normalised_utf8_hex": "096e65757472616c2d746573742d706173737068726173652dc3a920",
+        "trimmed_argon2id_output_hex": "9222dde53d316c6332d1ac92a8156c037117480fba5b7fa19f2e173c1901f1fa",
+        "trimmed_check_seed_hex": "3eb5682a61a4100b2a0b0277d5503bc17d167b2df6d72bfe2872904592260290",
+        "trimmed_input": "neutral-test-passphrase-\u00e9",
+        "trimmed_wrap_key_hex": "b7f1a6f7ca734e8be7bc84fb81bc4aecbcfa8cb1201db5c4bf5c03076ca5b610",
+        "wrap_key_hex": "217e6f073df21555d6566c4b04c6ff818811a72f6fa249cd211b56d85e953cb5"
+      }
+    ],
+    "wrap_key_hex": "b7f1a6f7ca734e8be7bc84fb81bc4aecbcfa8cb1201db5c4bf5c03076ca5b610"
+  },
+  "prf": {
+    "eval_first_hex": "657665726d61747465722f6c6f636b2f76312f7072662d6576616c00e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff",
+    "eval_first_length_bytes": 60,
+    "fixed_prf_output_hex": "404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f",
+    "label": "evermatter/lock/v1/prf-eval",
+    "output_length_bytes": 32,
+    "refused_output_cases": [
+      {
+        "length_bytes": 31,
+        "name": "thirty_one_bytes",
+        "output_hex": "404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e",
+        "reason": "PRF output must be 32 bytes",
+        "refuse_before_hkdf": true
+      },
+      {
+        "length_bytes": 33,
+        "name": "thirty_three_bytes",
+        "output_hex": "404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f00",
+        "reason": "PRF output must be 32 bytes",
+        "refuse_before_hkdf": true
+      },
+      {
+        "length_bytes": 0,
+        "name": "empty",
+        "output_hex": "",
+        "reason": "PRF output must be 32 bytes",
+        "refuse_before_hkdf": true
+      }
+    ],
+    "salt_hex": "e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff"
+  },
+  "root_derived_keys": {
+    "ceremony": {
+      "public_key_hex": "6ff1876aa20f78dd37e0253d14ae909df87b9032a390c6b324dbde07ebcb6cd1",
+      "seed_hex": "2a0502eae390e0b3c208e6b4dc4563f65692d46ec70aaf2b36e1bcc233acd1a4"
+    },
+    "content": {
+      "inner_layer_key_hex": "5c6e36a4c75ee8dd10d0b744e8f4a2b8be6bf30870837396bcc8258f93b5a776",
+      "inner_layer_passphrase": "5c6e36a4c75ee8dd10d0b744e8f4a2b8be6bf30870837396bcc8258f93b5a776",
+      "inner_layer_passphrase_trailing_newline": false,
+      "media_bundle_key_hex": "380c86976a42dd1a90d417585e8b44f2ede6d20b607c39223d44607e771de0eb"
+    },
+    "escrow": {
+      "age_identity": "AGE-SECRET-KEY-1C09YFTYTGPHEJ57F74XDTH9EZTD2JRZP554JKLVWGJ9M9S2AP8ESPTNT5Y",
+      "age_recipient": "age1d3ng276dzq3qhyrrpv9ma50f925jylp62l8anwqzn8qq2fugsqzqlgdtdt",
+      "scalar_hex": "c3ca44ac8b406f9953c9f54cd5dcb912daa90c41a52b2b7d8e448bb2c15d09f3",
+      "x25519_public_key_hex": "6c66857b4d10220b90630b0bbed1e92aa9227c3a57cfd9b80299c00527888004"
+    },
+    "key_check": {
+      "output_hex": "8db8e1dd96758b774c5c365042f31e01048251c5d7ae50298d4f6c8d3de9da1d",
+      "value_hex": "8db8e1dd96758b774c5c365042f31e01"
+    }
+  },
+  "version": 1,
+  "wrap_envelopes": {
+    "cases": {
+      "contact_code": {
+        "additional_data_hex": "657665726d61747465722f6c6f636b2f76312f777261702d6161640001636f6e746163745f636f6465006162636465666768696a6b6c6d6e6f7000000001",
+        "ciphertext_hex": "1addfd185e834b747272b8c7de6465062173c5cf1329ffe45bbcba5d101a450b",
+        "envelope_hex": "01d0d1d2d3d4d5d6d7d8d9dadb1addfd185e834b747272b8c7de6465062173c5cf1329ffe45bbcba5d101a450b1558c228638e4a6e0c8bd6485d7bbc0b",
+        "input_role": "real_code_bytes",
+        "key_input_hex": "101112131415161718191a1b1c1d1e1f",
+        "key_source": "decoded_contact_code",
+        "nonce_hex": "d0d1d2d3d4d5d6d7d8d9dadb",
+        "role": "purpose_specific_vector",
+        "tag_hex": "1558c228638e4a6e0c8bd6485d7bbc0b",
+        "wrap_key_hex": "f8c2b0ca67e69f916825f5b5bd0a9c010ed237338d2e565778242ccf708cc435",
+        "wrap_label": "evermatter/lock/v1/wrap/code"
+      },
+      "password": {
+        "additional_data_hex": "657665726d61747465722f6c6f636b2f76312f777261702d616164000170617373776f7264006162636465666768696a6b6c6d6e6f7000000001",
+        "ciphertext_hex": "aec2fcbdb026ca7cebfa7232a79b5c95dfee2a9abb9867be9246bf396a2112b2",
+        "envelope_hex": "01909192939495969798999a9baec2fcbdb026ca7cebfa7232a79b5c95dfee2a9abb9867be9246bf396a2112b274f9d4bc30a113e1cd7bb2a26bad35ef",
+        "input_role": "real_argon2id_output",
+        "key_input_hex": "9222dde53d316c6332d1ac92a8156c037117480fba5b7fa19f2e173c1901f1fa",
+        "key_source": "argon2id_output",
+        "nonce_hex": "909192939495969798999a9b",
+        "role": "purpose_specific_vector",
+        "tag_hex": "74f9d4bc30a113e1cd7bb2a26bad35ef",
+        "wrap_key_hex": "b7f1a6f7ca734e8be7bc84fb81bc4aecbcfa8cb1201db5c4bf5c03076ca5b610",
+        "wrap_label": "evermatter/lock/v1/wrap/password"
+      },
+      "prf_passkey": {
+        "additional_data_hex": "657665726d61747465722f6c6f636b2f76312f777261702d61616400017072665f706173736b6579006162636465666768696a6b6c6d6e6f7000000001",
+        "ciphertext_hex": "ed78f16218d45006708ee6cb1eea559b7d98f30886c44bc068e1c58b31ad11e9",
+        "envelope_hex": "01808182838485868788898a8bed78f16218d45006708ee6cb1eea559b7d98f30886c44bc068e1c58b31ad11e93564e1cdcf92f9ad263ae84a7d482939",
+        "input_role": "real_prf_output",
+        "key_input_hex": "404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f",
+        "key_source": "prf_output",
+        "nonce_hex": "808182838485868788898a8b",
+        "role": "purpose_specific_vector",
+        "tag_hex": "3564e1cdcf92f9ad263ae84a7d482939",
+        "wrap_key_hex": "8f01113cfa89b32acddf3f67207898a1596ecd809d9f39fc72b955f693b6c370",
+        "wrap_label": "evermatter/lock/v1/wrap/prf"
+      },
+      "recovery_code": {
+        "additional_data_hex": "657665726d61747465722f6c6f636b2f76312f777261702d61616400017265636f766572795f636f6465006162636465666768696a6b6c6d6e6f7000000001",
+        "ciphertext_hex": "9b5fb2b9b063e37d6ab1de7a3e0b463bea0c90690cf2d9b9adb3b5a545263bda",
+        "envelope_hex": "01707172737475767778797a7b9b5fb2b9b063e37d6ab1de7a3e0b463bea0c90690cf2d9b9adb3b5a545263bda5281e2139281a7070c1856d1f4e64a93",
+        "input_role": "real_code_bytes",
+        "key_input_hex": "000102030405060708090a0b0c0d0e0f",
+        "key_source": "decoded_recovery_code",
+        "nonce_hex": "707172737475767778797a7b",
+        "role": "purpose_specific_vector",
+        "tag_hex": "5281e2139281a7070c1856d1f4e64a93",
+        "wrap_key_hex": "22c3254ec7793c35576d85c3c3e318dca80ea2bfa37ea54ec1864766ba74f7d9",
+        "wrap_label": "evermatter/lock/v1/wrap/code"
+      }
+    },
+    "envelope_length_bytes": 61,
+    "format_byte_hex": "01",
+    "negative_cases": [
+      {
+        "additional_data_hex": "657665726d61747465722f6c6f636b2f76312f777261702d61616400017265636f766572795f636f64650062636465666768696a6b6c6d6e6f707100000001",
+        "base_purpose": "recovery_code",
+        "cell_id": "bcdefghijklmnopq",
+        "envelope_hex": "01707172737475767778797a7b9b5fb2b9b063e37d6ab1de7a3e0b463bea0c90690cf2d9b9adb3b5a545263bda5281e2139281a7070c1856d1f4e64a93",
+        "expected_failure_stage": "authentication",
+        "key_version": 1,
+        "name": "wrong_cell_id",
+        "purpose": "recovery_code",
+        "wrap_key_hex": "22c3254ec7793c35576d85c3c3e318dca80ea2bfa37ea54ec1864766ba74f7d9"
+      },
+      {
+        "additional_data_hex": "657665726d61747465722f6c6f636b2f76312f777261702d6161640001636f6e746163745f636f6465006162636465666768696a6b6c6d6e6f7000000001",
+        "base_purpose": "recovery_code",
+        "cell_id": "abcdefghijklmnop",
+        "envelope_hex": "01707172737475767778797a7b9b5fb2b9b063e37d6ab1de7a3e0b463bea0c90690cf2d9b9adb3b5a545263bda5281e2139281a7070c1856d1f4e64a93",
+        "expected_failure_stage": "authentication",
+        "key_version": 1,
+        "name": "wrong_purpose",
+        "purpose": "contact_code",
+        "wrap_key_hex": "22c3254ec7793c35576d85c3c3e318dca80ea2bfa37ea54ec1864766ba74f7d9"
+      },
+      {
+        "additional_data_hex": "657665726d61747465722f6c6f636b2f76312f777261702d61616400017265636f766572795f636f6465006162636465666768696a6b6c6d6e6f7000000002",
+        "base_purpose": "recovery_code",
+        "cell_id": "abcdefghijklmnop",
+        "envelope_hex": "01707172737475767778797a7b9b5fb2b9b063e37d6ab1de7a3e0b463bea0c90690cf2d9b9adb3b5a545263bda5281e2139281a7070c1856d1f4e64a93",
+        "expected_failure_stage": "authentication",
+        "key_version": 2,
+        "name": "wrong_version",
+        "purpose": "recovery_code",
+        "wrap_key_hex": "22c3254ec7793c35576d85c3c3e318dca80ea2bfa37ea54ec1864766ba74f7d9"
+      },
+      {
+        "additional_data_hex": "657665726d61747465722f6c6f636b2f76312f777261702d61616400017265636f766572795f636f6465006162636465666768696a6b6c6d6e6f7000000001",
+        "base_purpose": "recovery_code",
+        "cell_id": "abcdefghijklmnop",
+        "envelope_hex": "81707172737475767778797a7b9b5fb2b9b063e37d6ab1de7a3e0b463bea0c90690cf2d9b9adb3b5a545263bda5281e2139281a7070c1856d1f4e64a93",
+        "expected_failure_stage": "format_byte",
+        "key_version": 1,
+        "name": "flipped_format_byte",
+        "purpose": "recovery_code",
+        "wrap_key_hex": "22c3254ec7793c35576d85c3c3e318dca80ea2bfa37ea54ec1864766ba74f7d9"
+      },
+      {
+        "additional_data_hex": "657665726d61747465722f6c6f636b2f76312f777261702d61616400017265636f766572795f636f6465006162636465666768696a6b6c6d6e6f7000000001",
+        "base_purpose": "recovery_code",
+        "cell_id": "abcdefghijklmnop",
+        "envelope_hex": "01707172737475767778797a7b9b5fb2b9b063e37d6ab1de7a3e0b463bea0c90690cf2d9b9adb3b5a545263bda5281e2139281a7070c1856d1f4e64a",
+        "expected_failure_stage": "length",
+        "key_version": 1,
+        "name": "wrong_length",
+        "purpose": "recovery_code",
+        "wrap_key_hex": "22c3254ec7793c35576d85c3c3e318dca80ea2bfa37ea54ec1864766ba74f7d9"
+      }
+    ],
+    "plaintext_root_hex": "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+    "transport": {
+      "encoding": "unpadded base64url of the 61 envelope bytes",
+      "envelope_hex": "01707172737475767778797a7b9b5fb2b9b063e37d6ab1de7a3e0b463bea0c90690cf2d9b9adb3b5a545263bda5281e2139281a7070c1856d1f4e64a93",
+      "purpose": "recovery_code",
+      "refused_cases": [
+        {
+          "name": "padded_base64url",
+          "reason": "wrap transport must be unpadded base64url",
+          "refuse_before_decoding": true,
+          "transport": "AXBxcnN0dXZ3eHl6e5tfsrmwY-N9arHeej4LRjvqDJBpDPLZua2ztaVFJjvaUoHiE5KBpwcMGFbR9OZKkw=="
+        }
+      ],
+      "unpadded_base64url": "AXBxcnN0dXZ3eHl6e5tfsrmwY-N9arHeej4LRjvqDJBpDPLZua2ztaVFJjvaUoHiE5KBpwcMGFbR9OZKkw"
+    }
+  }
+}

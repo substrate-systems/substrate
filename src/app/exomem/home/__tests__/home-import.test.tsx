@@ -201,7 +201,13 @@ async function home(options: {
       dom.window.document.dispatchEvent(new dom.window.Event("visibilitychange"))
     );
   };
-  return { browser, text, button, until, click, choose, type, leftOut, show };
+  const link = (label: string) =>
+    [...dom.window.document.querySelectorAll("a")].find((element) => element.textContent === label);
+  const filedProgress = () =>
+    dom.window.document
+      .querySelector('[role="progressbar"][aria-label="Filed"]')
+      ?.getAttribute("aria-valuenow");
+  return { browser, text, button, link, until, click, choose, type, leftOut, show, filedProgress };
 }
 
 it("closing the dialog keeps the import running, and a pause shows how to resume", async () => {
@@ -233,6 +239,22 @@ it("closing the dialog keeps the import running, and a pause shows how to resume
   assert.equal(page.browser.files("exomem-import-uploads", "account-SYNTH1").size, 0);
 });
 
+it("the drop zone names the apps whose exports work and links to the docs steps, until something is chosen", async () => {
+  const api = importApiDouble(await identityToRecipient(await generateIdentity()));
+  const { EXPORT_GUIDE_HREF } = await import("../../docs/export-guide");
+  const page = await home({ api });
+  await page.click("Add files…");
+  assert.ok(
+    page.text().includes("Exports from ChatGPT, Claude, Evernote, Gmail and Google Photos"),
+    "the exports line"
+  );
+  assert.equal(page.link("How to export")?.getAttribute("href"), EXPORT_GUIDE_HREF);
+
+  await page.choose(photos(2), "Files to add");
+  await page.until(() => page.text().includes("2 files"), "the chosen files");
+  assert.equal(page.link("How to export"), undefined);
+});
+
 it("twelve photos from a phone's picker show twelve files and their total, and all twelve are sent", async () => {
   const api = importApiDouble(await identityToRecipient(await generateIdentity()));
   const page = await home({ api });
@@ -259,8 +281,6 @@ it("a labelled folder upload states the label and the device in the series file,
   await page.choose(folder("Workspace", 3), "Folder to add");
   await page.until(() => page.button("Encrypt and upload"), "the preflight");
   await page.type("Where is this from?", "Notion export");
-  // The label settles into the series file, and the preflight measures that archive again.
-  await act(() => new Promise((resolve) => setTimeout(resolve, 500)));
   await page.click("Encrypt and upload");
   await page.until(() => page.text().includes("Checking and staging your files."), "acceptance");
 
@@ -391,6 +411,16 @@ const parked = (stop: string, needs: unknown[]) => ({
   stop: { code: stop, reason: "The cell's own words for agents." },
   needs,
   person: [{ need: "free_space", text: "The cell's own words for agents." }],
+});
+
+it("the Filed progress bar excludes duplicates and files left out", async () => {
+  const api = importApiDouble(await identityToRecipient(await generateIdentity()));
+  staged(api);
+  api.answerFiling(() => ({ state: "live", filing: working }));
+  const page = await home({ api });
+  await page.click("Add files…");
+  await page.until(() => page.filedProgress() !== undefined, "the Filed progress bar");
+  assert.equal(page.filedProgress(), "30");
 });
 
 // The filing panel branches on the cell's state; each case is one answer and what it must show.
@@ -569,9 +599,9 @@ it("a hidden tab reads no filing until the person returns to it", async () => {
   api.answerFiling(() => ({ state: "live", filing: working }));
   const page = await home({ api, hidden: true });
   const filingReads = () =>
-    api.requests.filter(({ path }) => path.startsWith("/api/exomem/cloud/home/filing/")).length;
+    api.requests.filter(({ path }) => path.startsWith("/api/evermatter/cloud/home/filing/")).length;
   await page.until(
-    () => api.requests.some(({ path }) => path === "/api/exomem/cloud/imports"),
+    () => api.requests.some(({ path }) => path === "/api/evermatter/cloud/imports"),
     "the read that finds the staged import"
   );
   await act(() => new Promise((resolve) => setTimeout(resolve, 200)));
@@ -662,7 +692,7 @@ it("filing finishes without an assistant: the row and the dialog show the filed 
   assert.ok(!page.text().includes("Copy review instructions"));
   // Filing that has finished stops asking the cell, and a finished stage is not woken.
   const reads = api.requests.filter(({ path }) =>
-    path.startsWith("/api/exomem/cloud/home/filing/")
+    path.startsWith("/api/evermatter/cloud/home/filing/")
   );
   assert.ok(reads.length <= 2);
   assert.equal(wakes(api), 0);

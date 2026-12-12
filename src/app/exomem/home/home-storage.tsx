@@ -37,7 +37,7 @@ export function StorageDialog({
   const alive = useRef(true);
   const content = useRef<HTMLDivElement>(null);
   const id = useId();
-  const frameTarget = `exomem-storage-${id.replaceAll(":", "")}`;
+  const frameTarget = `evermatter-storage-${id.replaceAll(":", "")}`;
   const recoveryId =
     operation?.state === "payment_required" ? operation.recoveryTransactionId : null;
   const phase = operation?.state ?? (catalogue ? "pick" : "loading");
@@ -71,7 +71,7 @@ export function StorageDialog({
 
   const request = useCallback(
     async (body: Record<string, unknown>) => {
-      const result = storageReply.parse(await postPrivateJson("/api/exomem/storage", body));
+      const result = storageReply.parse(await postPrivateJson("/api/evermatter/storage", body));
       if (!alive.current) return null;
       if (result.ownerEmail !== undefined && result.ownerEmail !== email) {
         throw new HostedBrowserError(

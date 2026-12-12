@@ -2,7 +2,7 @@
 // engine repo's `modules/apps/` directory so it stays current as modules are added,
 // with a notable-apps fallback if GitHub is unreachable at build/revalidate time.
 
-const REPO = "Artexis10/endstate";
+const REPO = "substrate-systems/endstate";
 const APPS_PATH = "modules/apps";
 
 // Slugs that don't title-case cleanly. Everything else is derived from the slug.

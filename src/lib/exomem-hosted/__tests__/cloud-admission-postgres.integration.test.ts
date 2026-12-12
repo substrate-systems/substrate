@@ -102,6 +102,8 @@ async function resetFleet(): Promise<void> {
   await pool!.query("DELETE FROM exomem_invites");
   await pool!.query("DELETE FROM exomem_sessions");
   await pool!.query("DELETE FROM exomem_entitlements");
+  // Issued entries reference cells with ON DELETE RESTRICT.
+  await pool!.query("DELETE FROM exomem_cloud_issued_entries");
   await pool!.query("DELETE FROM exomem_cloud_cells");
   // Account blocks reference tenants with ON DELETE RESTRICT.
   await pool!.query("DELETE FROM exomem_oauth_account_blocks");

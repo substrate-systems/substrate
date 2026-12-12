@@ -1,5 +1,6 @@
 "use client";
 
+import { productHref } from "@/lib/exomem/product-href";
 import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { formatMoney, isExomemMoney, type ExomemMoney } from "@/lib/exomem/money";
 import { PENDING_TRANSACTION_KEY } from "@/components/PaddleTransactionOpener";
@@ -88,7 +89,7 @@ export function CheckoutInline({
   app?: string;
 }) {
   const id = useId();
-  const frameTarget = `exomem-checkout-${id.replaceAll(":", "")}`;
+  const frameTarget = `evermatter-checkout-${id.replaceAll(":", "")}`;
   const [checkout, setCheckout] = useState<InlineCheckoutState>({
     transactionId: null,
     phase: paidOnArrival ? "confirming" : "loading",
@@ -114,7 +115,7 @@ export function CheckoutInline({
   useEffect(() => {
     if (accountRejected || !tenantId) return;
     let current = true;
-    void getPrivateJson(`/api/exomem/account?tenantId=${encodeURIComponent(tenantId)}`)
+    void getPrivateJson(`/api/evermatter/account?tenantId=${encodeURIComponent(tenantId)}`)
       .then((result) => {
         const account = result.account as
           | { nextPaymentAt?: { value?: unknown }; nextPaymentAmount?: { value?: unknown } }
@@ -158,7 +159,7 @@ export function CheckoutInline({
     void (async () => {
       try {
         const result = await postPrivateJson(
-          "/api/exomem/billing/checkout",
+          "/api/evermatter/billing/checkout",
           returnedTransactionId ? { tenantId, transactionId: returnedTransactionId } : { tenantId }
         );
         validated = true;
@@ -242,16 +243,18 @@ export function CheckoutInline({
       try {
         // The owner-bound settlement validates the payment; readiness still comes from the cell controller.
         const settled = transactionId
-          ? await postPrivateJson("/api/exomem/billing/checkout", { tenantId, transactionId })
+          ? await postPrivateJson("/api/evermatter/billing/checkout", { tenantId, transactionId })
           : null;
         const status =
           !transactionId || settled?.state === "settled"
-            ? await getPrivateJson(`/api/exomem/status?tenantId=${encodeURIComponent(tenantId)}`)
+            ? await getPrivateJson(
+                `/api/evermatter/status?tenantId=${encodeURIComponent(tenantId)}`
+              )
             : null;
         if (!current) return;
         if ((status?.status as { state?: unknown } | undefined)?.state === "ready") {
           const account = await getPrivateJson(
-            `/api/exomem/account?tenantId=${encodeURIComponent(tenantId)}`
+            `/api/evermatter/account?tenantId=${encodeURIComponent(tenantId)}`
           );
           const date = (account?.account as { nextPaymentAt?: { value?: unknown } } | undefined)
             ?.nextPaymentAt?.value;
@@ -379,11 +382,11 @@ export function CheckoutInline({
           : "rest";
 
   return (
-    <main className={`brand-exomem ${styles.page}`} data-alive-surface>
+    <main className={`brand-evermatter ${styles.page}`} data-alive-surface>
       <FlowField kind={paying || paid ? "hold" : "quiet"} activity={activity} checkout />
       <header className={styles.header}>
         <a
-          href="/exomem/home"
+          href={productHref("/exomem/home")}
           className={styles.wordmark}
           aria-label="Evermatter home"
           data-graph-clear

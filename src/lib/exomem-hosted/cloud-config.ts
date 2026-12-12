@@ -4,6 +4,7 @@
  */
 
 import { createPrivateKey, type KeyObject } from "node:crypto";
+import { CLOUD_CELL_ID_PATTERN } from "../exomem/cloud-cell-id";
 import { cloudResourceListProblem, listedCloudResources } from "./cloud-resource-list";
 import { loggedOccurrence } from "./logged-occurrence";
 import { parseHostAuthority, withoutDnsRootDot } from "./public-origin";
@@ -27,7 +28,7 @@ export const CLOUD_SWEEP_PADDLE_BUDGET_MS = 5_000;
 
 export class ExomemCloudConfigurationError extends Error {
   constructor(readonly missing: readonly string[]) {
-    super(`Exomem Cloud configuration is incomplete: ${missing.join(", ")}`);
+    super(`Evermatter Cloud configuration is incomplete: ${missing.join(", ")}`);
     this.name = "ExomemCloudConfigurationError";
   }
 }
@@ -59,6 +60,13 @@ export type ExomemCloudConfig = ExomemCloudResource &
      * Absent leaves uploads off; enabling artifact transport alone never selects a cell.
      */
     uploadCells?: ReadonlySet<string>;
+    /**
+     * The gateway serves the resumable session routes
+     * (add-cloud-upload-sessions). The routes still need a cell selected for
+     * uploads above, so the flag alone changes nothing without the upload
+     * feature and its cell list.
+     */
+    uploadSessionsEnabled?: boolean;
     /** The gateway answers the Cloud transfer tools itself; off sends every call to the cell. */
     transferToolsEnabled?: boolean;
   }>;
@@ -223,6 +231,12 @@ export function loadExomemCloudConfig(env: EnvironmentSource = process.env): Exo
   const transportEnabled = transport === "1" || transport === "true";
   // Exactly "true" turns uploads on, the same reading as the transfer-tools switch.
   const uploadsEnabled = env.EXOMEM_CLOUD_UPLOAD_ENABLED?.trim().toLowerCase() === "true";
+  // The session routes read the same way (add-cloud-upload-sessions D4).
+  // The flag alone can serve nothing: every session route also needs an upload
+  // cell, so it never joins featureNeedsKey — that would only demand the key
+  // for a route that cannot answer.
+  const uploadSessionsEnabled =
+    env.EXOMEM_CLOUD_UPLOAD_SESSIONS_ENABLED?.trim().toLowerCase() === "true";
   // Loaded whenever it is set, so the gateway can sign a proof for every cell, not only the cells
   // that a feature selects.
   const featureNeedsKey = transportEnabled || uploadsEnabled;
@@ -233,6 +247,7 @@ export function loadExomemCloudConfig(env: EnvironmentSource = process.env): Exo
       ...resource,
       cellTokenKey,
       ...(artifactSigningKey ? { artifactSigningKey } : {}),
+      uploadSessionsEnabled,
       transferToolsEnabled,
     };
   }
@@ -254,6 +269,7 @@ export function loadExomemCloudConfig(env: EnvironmentSource = process.env): Exo
     artifactSigningKey,
     ...(artifactCells ? { artifactCells, artifactAllCells: allCells } : {}),
     ...(uploadCells ? { uploadCells } : {}),
+    uploadSessionsEnabled,
     transferToolsEnabled,
   };
 }
@@ -313,6 +329,32 @@ export function loadCloudGrantSigningKey(
 }
 
 /**
+ * The secret that authenticates the platform executor's request for a restore permission
+ * (contain-cloud-controller-compromise D4): at least 32 characters, held by the executor and the
+ * web app, never by the cell controller. The route signs with `EXOMEM_CLOUD_GRANT_SIGNING_KEY`.
+ *
+ * Absent, shorter or holding any character outside printable ASCII (a trailing newline, a BOM, a
+ * space), the route answers 404 and signs nothing. Neither side trims: JavaScript and Python do not
+ * agree on what whitespace is, so one side trimming would sign with a different key than the other.
+ * The executor applies the same rule at its startup (`cloud_executor_service.py`).
+ */
+const CLOUD_RESTORE_EXECUTOR_SECRET_ENV = "EXOMEM_CLOUD_RESTORE_EXECUTOR_SECRET";
+const RESTORE_EXECUTOR_SECRET_MIN_LENGTH = 32;
+// A shape check on a credential, not a reading of meaning: printable ASCII with no whitespace.
+const RESTORE_EXECUTOR_SECRET_SHAPE = /^[\x21-\x7e]+$/;
+
+export function loadCloudRestoreExecutorSecret(
+  env: EnvironmentSource = process.env
+): string | undefined {
+  const secret = env[CLOUD_RESTORE_EXECUTOR_SECRET_ENV];
+  return secret &&
+    secret.length >= RESTORE_EXECUTOR_SECRET_MIN_LENGTH &&
+    RESTORE_EXECUTOR_SECRET_SHAPE.test(secret)
+    ? secret
+    : undefined;
+}
+
+/**
  * The key that signs each cell's deletion grant (automate-cell-storage-deletion
  * D1): an Ed25519 private key in PEM form, apart from the operation grant key,
  * so the operator turns purges on independently of exports and imports. Only
@@ -344,7 +386,7 @@ function loadEd25519SigningKey(env: EnvironmentSource, variable: string): KeyObj
 }
 
 /** A Cloud cell ID: 16 lowercase base32 characters. */
-export const CLOUD_CELL_ID_PATTERN = /^[a-z2-7]{16}$/;
+export { CLOUD_CELL_ID_PATTERN };
 
 function cellIdList(env: EnvironmentSource, name: string): ReadonlySet<string> {
   let cells: unknown;
@@ -402,6 +444,32 @@ export function loadCloudCellImageRepositories(env: EnvironmentSource = process.
     throw new ExomemCloudConfigurationError(["EXOMEM_CLOUD_CELL_IMAGE_REPOSITORY_PREVIOUS"]);
   }
   return [loadCloudCellImageRepository(env), ...(previous ? [previous] : [])];
+}
+
+/**
+ * The staging endpoint that presigns every protected export link. It must name
+ * the same endpoint as the executor's `EXOMEM_EXECUTOR_STAGING_ENDPOINT`; unset
+ * or unusable refuses every protected link.
+ */
+export function loadCloudExportStagingHost(env: EnvironmentSource = process.env): string | null {
+  const raw = env.EXOMEM_CLOUD_EXPORT_STAGING_ENDPOINT?.trim();
+  if (!raw) return null;
+  try {
+    const endpoint = new URL(raw);
+    if (
+      endpoint.protocol !== "https:" ||
+      endpoint.username ||
+      endpoint.password ||
+      endpoint.pathname !== "/" ||
+      endpoint.search ||
+      endpoint.hash
+    ) {
+      return null;
+    }
+    return endpoint.host;
+  } catch {
+    return null;
+  }
 }
 
 /** The cell controller's default for `EXOMEM_EXPORT_TTL_HOURS`. */

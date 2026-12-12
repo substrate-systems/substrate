@@ -39,6 +39,8 @@ const PRIVATE_EXOMEM_PATHS = [
   "/exomem/delete",
   "/exomem/email-change",
   "/exomem/unsubscribe",
+  // The reset's cancel page takes the typed account email.
+  "/exomem/reset",
 ] as const;
 
 /** Exposed so the coverage test can compare against the routes on disk. */

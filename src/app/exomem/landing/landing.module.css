@@ -522,9 +522,11 @@
 }
 
 /* The board draws the two calls to action on one row, with a few pixels to spare in the 500 px
-   column. Wider glyphs, such as Windows at 150 %, take the row past the column, so it may run
-   into half the gap before the hero panel rather than wrap. A narrow desktop, whose column is
-   narrower, still wraps it rather than run it under the panel. */
+   column. The copy box (PipInstall.module.css) trims its padding and gap so that "pip install
+   evermatter" keeps those pixels in the 524 px row. Wider glyphs, such as Windows at 150 %, take
+   the row past the column, so it may run into half the gap before the hero panel rather than
+   wrap. A narrow desktop, whose column is narrower, still wraps it rather than run it under the
+   panel. */
 @media (min-width: 901px) and (min-height: 481px) {
   .heroCtas {
     width: calc(100% + var(--hero-gap) / 2);

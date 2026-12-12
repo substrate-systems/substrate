@@ -19,7 +19,7 @@ A signed-in owner session SHALL obtain a download ticket only for the serving ce
 #### Scenario: No session or a reviewer session
 
 - **WHEN** the request has no session or belongs to a reviewer session
-- **THEN** the app answers 401 for no session and 403 for a reviewer session, and mints no ticket
+- **THEN** the app answers 302 to sign-in on the sign-in origin for a request that has no session and carries `Sec-Fetch-Mode: navigate`, 401 for any other request without a session — including one whose browser sent no fetch metadata — and 403 for a reviewer session, and mints no ticket
 
 ### Requirement: The app admits a link from another origin only as a navigation
 
@@ -86,3 +86,26 @@ The gateway SHALL send `x-content-type-options: nosniff`, `referrer-policy: no-r
 
 - **WHEN** the cell serves an HTML original to a ticket request
 - **THEN** the gateway answers with `content-disposition: attachment` and the sandbox policy
+
+### Requirement: The download route answers where sign-in serves
+
+The app SHALL answer 307 to the same path and query on the origin where sign-in serves — the configured public base origin, never the product site's own while the two differ — when a request to the download route arrives on any other host, before any other check. The session cookie is host-only there, and a link in a chat history outlives a host move.
+
+#### Scenario: A stored link opens on another host
+
+- **WHEN** a request reaches the download route on a host that is not the sign-in origin's host
+- **THEN** the app answers 307 to the same path and query on the origin where sign-in serves
+
+### Requirement: The cell learns the person-facing origin from the gateway
+
+The gateway SHALL set `x-exomem-app-origin` to the person-facing origin on every MCP request it forwards to a cell, so the cell can name it in the person-facing links its replies carry. It SHALL refuse a request whose caller sent a header under that name.
+
+#### Scenario: The gateway sets the person-facing origin for the cell
+
+- **WHEN** the gateway forwards an MCP request to a cell
+- **THEN** it sets `x-exomem-app-origin` to the configured person-facing origin
+
+#### Scenario: A caller's copy of the header is refused
+
+- **WHEN** a request to the gateway carries `x-exomem-app-origin`
+- **THEN** the gateway refuses it with 400 and no request reaches a cell

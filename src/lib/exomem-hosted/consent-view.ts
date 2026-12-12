@@ -22,6 +22,8 @@ import {
 import { findOAuthClientIdentity, oauthClientDisplayName, redirectHost } from "./owner-apps";
 import { marketplaceReviewerAccessEnabled } from "./reviewer-access";
 import { tokenDigest } from "./security";
+import { findLiveRecoverySession } from "./sign-in-factor-cookies";
+import { publicScope } from "../exomem/oauth-scopes";
 
 /** The app a request is from, as the consent page names and draws it. */
 export type ConsentApp = {
@@ -115,7 +117,8 @@ export async function loadConsentView(
   return {
     step: consentStep(visitor),
     app,
-    scopes: continuation.scopes,
+    // The page shows what the app may do, under the Evermatter scope names on either path.
+    scopes: continuation.scopes.map((scope) => publicScope(scope)),
     signedInEmail: visitor?.email ?? null,
     alreadyConnected: visitor?.alreadyConnected ?? false,
     cellStarting: visitor?.cellStarting ?? false,
@@ -124,6 +127,20 @@ export async function loadConsentView(
     nonce,
     reviewerEnabled: reviewerSignInOffered(continuation.resource, env),
   };
+}
+
+/**
+ * Whether this browser holds a live recovery session for an account pending enrolment: the
+ * consent page then says "Sign in on Home to finish recovery" instead of offering sign-in, because
+ * the account's grants and tokens stay refused until a new factor. A storage failure answers false,
+ * so the page falls back to its signed-out view, as `visitorFor` does.
+ */
+export async function finishRecoveryFirst(recoverySessionCookie: string | undefined): Promise<boolean> {
+  try {
+    return (await findLiveRecoverySession(recoverySessionCookie)) !== null;
+  } catch {
+    return false;
+  }
 }
 
 /**

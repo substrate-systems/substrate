@@ -8,8 +8,17 @@ import {
   tokenDigest,
 } from "./security";
 import { redirectUriApproved } from "./oauth-client-admission";
+import { OAUTH_PATH, type OAuthPath } from "../exomem/oauth-paths";
+import {
+  advertisedScopes,
+  STORED_READ,
+  STORED_WRITE,
+  storedScope,
+  type StoredScope,
+} from "../exomem/oauth-scopes";
 
-const OAUTH_PATH = "/api/exomem/oauth";
+export { LEGACY_OAUTH_PATH, OAUTH_PATH, type OAuthPath } from "../exomem/oauth-paths";
+
 const AUTHORIZATION_CODE_TTL_MS = 5 * 60 * 1000;
 // One hour: parallel CLI sessions refresh on their own cadence, and revocation
 // still lands at once because every call checks the family and grant.
@@ -23,11 +32,10 @@ const PKCE_S256_CHALLENGE = /^[A-Za-z0-9_-]{43}$/;
 // One list, three places. The authorization-server document, the
 // protected-resource document and the bearer challenge each tell a client what
 // it may ask for, and they drifted: the resource document listed only the two
-// exomem scopes while the authorization server listed `offline_access` too.
+// read and write scopes while the authorization server listed `offline_access` too.
 // `refresh_allowed` is derived from the scope the client actually requests, so
 // that omission decided, silently, which clients got a refresh token.
-export const ADVERTISED_SCOPES = ["exomem.read", "exomem.write", "offline_access"] as const;
-const SUPPORTED_SCOPES = new Set<string>(ADVERTISED_SCOPES);
+// All three read `advertisedScopes`.
 
 export type OAuthClient = {
   clientId: string;
@@ -97,24 +105,38 @@ export type ValidAuthorizationRequest = {
   clientId: string;
   redirectUri: string;
   resource: string;
-  scopes: Array<"exomem.read" | "exomem.write">;
+  scopes: StoredScope[];
   offlineAccess: boolean;
   state: string;
   codeChallenge: string;
 };
 
+/**
+ * The check that refused an authorization request. A client sees only OAUTH_INVALID_REQUEST;
+ * the reason is for the operator's content-free event, so a refused connector can be told apart.
+ */
+export type AuthorizationRefusalReason =
+  | "resource"
+  | "redirect"
+  | "state"
+  | "pkce_method"
+  | "challenge"
+  | "scope";
+
 export class OAuthProtocolError extends Error {
   readonly code: "OAUTH_INVALID_REQUEST" | "OAUTH_INVALID_GRANT";
+  readonly reason: AuthorizationRefusalReason | null;
 
-  constructor(code: OAuthProtocolError["code"]) {
+  constructor(code: OAuthProtocolError["code"], reason: AuthorizationRefusalReason | null = null) {
     super(code);
     this.name = "OAuthProtocolError";
     this.code = code;
+    this.reason = reason;
   }
 }
 
-export function issuerUrl(baseUrl: string): string {
-  return `${parseExomemPublicBaseUrl(baseUrl)}${OAUTH_PATH}`;
+export function issuerUrl(baseUrl: string, path: OAuthPath = OAUTH_PATH): string {
+  return `${parseExomemPublicBaseUrl(baseUrl)}${path}`;
 }
 
 /**
@@ -123,9 +145,9 @@ export function issuerUrl(baseUrl: string): string {
  */
 export function buildAuthorizationServerMetadata(
   baseUrl: string,
-  options: { registrationEnabled?: boolean } = {}
+  options: { registrationEnabled?: boolean; path?: OAuthPath } = {}
 ): Record<string, unknown> {
-  const issuer = issuerUrl(baseUrl);
+  const issuer = issuerUrl(baseUrl, options.path);
   return {
     issuer,
     authorization_endpoint: `${issuer}/authorize`,
@@ -137,7 +159,7 @@ export function buildAuthorizationServerMetadata(
     code_challenge_methods_supported: ["S256"],
     client_id_metadata_document_supported: true,
     token_endpoint_auth_methods_supported: ["none"],
-    scopes_supported: [...ADVERTISED_SCOPES],
+    scopes_supported: advertisedScopes(options.path),
   };
 }
 
@@ -156,38 +178,35 @@ export function isPkceVerifier(value: string): boolean {
   return PKCE_VERIFIER.test(value);
 }
 
-function invalidRequest(): never {
-  throw new OAuthProtocolError("OAUTH_INVALID_REQUEST");
+function invalidRequest(reason: AuthorizationRefusalReason | null = null): never {
+  throw new OAuthProtocolError("OAUTH_INVALID_REQUEST", reason);
 }
 
 export function validateAuthorizationRequest(
   input: AuthorizationRequest
 ): ValidAuthorizationRequest {
-  if (
-    input.requestedResource !== input.resource ||
-    !redirectUriApproved(input.client.redirectUris, input.redirectUri) ||
-    !input.state ||
-    input.state.length > 2048 ||
-    input.codeChallengeMethod !== "S256" ||
-    !PKCE_S256_CHALLENGE.test(input.codeChallenge)
-  ) {
-    return invalidRequest();
-  }
-  const scopes = [...new Set(input.scope.split(" ").filter(Boolean))];
-  if (
-    scopes.length === 0 ||
-    scopes.some((scope) => !SUPPORTED_SCOPES.has(scope)) ||
-    !scopes.some((scope) => scope === "exomem.read" || scope === "exomem.write")
-  ) {
-    return invalidRequest();
+  // RFC 8707 section 2 lets a client omit `resource`; the grant then binds to the resource
+  // the caller resolved. Some MCP clients omit it. A named resource must match.
+  if (input.requestedResource != null && input.requestedResource !== input.resource)
+    return invalidRequest("resource");
+  if (!redirectUriApproved(input.client.redirectUris, input.redirectUri))
+    return invalidRequest("redirect");
+  if (!input.state || input.state.length > 2048) return invalidRequest("state");
+  if (input.codeChallengeMethod !== "S256") return invalidRequest("pkce_method");
+  if (!PKCE_S256_CHALLENGE.test(input.codeChallenge)) return invalidRequest("challenge");
+  // Either spelling of a scope maps to its stored form; an unknown scope refuses the request.
+  const requested = input.scope.split(" ").filter(Boolean).map(storedScope);
+  if (requested.some((scope) => scope === null)) return invalidRequest("scope");
+  const scopes = [...new Set(requested)];
+  if (!scopes.some((scope) => scope === STORED_READ || scope === STORED_WRITE)) {
+    return invalidRequest("scope");
   }
   return {
     clientId: input.client.clientId,
     redirectUri: input.redirectUri,
     resource: input.resource,
     scopes: scopes.filter(
-      (scope): scope is "exomem.read" | "exomem.write" =>
-        scope === "exomem.read" || scope === "exomem.write"
+      (scope): scope is StoredScope => scope === STORED_READ || scope === STORED_WRITE
     ),
     offlineAccess: scopes.includes("offline_access"),
     state: input.state,
@@ -232,7 +251,7 @@ export type AuthorizationCodeRecord = {
   clientId: string;
   redirectUri: string;
   resource: string;
-  scopes: Array<"exomem.read" | "exomem.write">;
+  scopes: StoredScope[];
   offlineAccess: boolean;
   codeChallenge: string;
   expiresAt: Date;
@@ -359,7 +378,7 @@ export async function rotateRefreshToken(
     }) => Promise<{
       clientId: string;
       resource: string;
-      scopes: Array<"exomem.read" | "exomem.write">;
+      scopes: StoredScope[];
     } | null>;
     now?: () => Date;
     randomBytes?: RandomBytesSource;
@@ -368,7 +387,7 @@ export async function rotateRefreshToken(
   OpaqueTokenMaterial & {
     clientId: string;
     resource: string;
-    scopes: Array<"exomem.read" | "exomem.write">;
+    scopes: StoredScope[];
   }
 > {
   const refreshDigest = tokenDigest(input.refreshToken);

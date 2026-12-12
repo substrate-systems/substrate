@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { clientNetworkKey } from "../oauth-http";
+import { clientNetworkKey, clientNetworkPrefixKey } from "../oauth-http";
 
 describe("clientNetworkKey", () => {
   it("keys an IPv6 caller by its /64, so one host cannot rotate through its own addresses", () => {
@@ -14,5 +14,25 @@ describe("clientNetworkKey", () => {
     assert.equal(clientNetworkKey("192.0.2.7"), "192.0.2.7");
     assert.notEqual(clientNetworkKey("::ffff:192.0.2.7"), clientNetworkKey("::ffff:192.0.2.8"));
     assert.equal(clientNetworkKey("unavailable"), "unavailable");
+  });
+});
+
+describe("clientNetworkPrefixKey", () => {
+  it("keys an IPv6 caller by its /48, so the /64s of one holder share a key", () => {
+    assert.equal(clientNetworkPrefixKey("2001:db8:1:2::1"), "2001:db8:1::/48");
+    assert.equal(
+      clientNetworkPrefixKey("2001:db8:1:2::1"),
+      clientNetworkPrefixKey("2001:0db8:1:ffff:0:0:0:9")
+    );
+    assert.notEqual(
+      clientNetworkPrefixKey("2001:db8:1:2::1"),
+      clientNetworkPrefixKey("2001:db8:2:2::1")
+    );
+  });
+
+  it("has no prefix for IPv4, an IPv4-mapped IPv6 address or a value that is not an address", () => {
+    assert.equal(clientNetworkPrefixKey("192.0.2.7"), null);
+    assert.equal(clientNetworkPrefixKey("::ffff:192.0.2.7"), null);
+    assert.equal(clientNetworkPrefixKey("unavailable"), null);
   });
 });

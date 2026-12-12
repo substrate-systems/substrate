@@ -3,7 +3,7 @@ import { cloudImportReply, type CloudImport } from "../exomem/cloud-import-contr
 import { ImportStop } from "./cloud-import-stop";
 import { csrfCookie, getPrivateJson, HostedBrowserError, postPrivateJson } from "./hosted-browser";
 
-const path = "/api/exomem/cloud/imports";
+const path = "/api/evermatter/cloud/imports";
 
 /** A stale page must not send its selected files under another tab's new account. */
 export function assertImportAccount(csrfToken: string) {
@@ -65,7 +65,10 @@ export async function readImportFiling(
   let reply: FilingView;
   try {
     reply = filingViewReply.parse(
-      await getPrivateJson(`/api/exomem/cloud/home/filing/${encodeURIComponent(importId)}`, signal)
+      await getPrivateJson(
+        `/api/evermatter/cloud/home/filing/${encodeURIComponent(importId)}`,
+        signal
+      )
     );
   } catch (error) {
     if (error instanceof HostedBrowserError && error.status === 404)
@@ -88,7 +91,7 @@ export async function wakeImportFiling(
   assertImportAccount(csrfToken);
   const reply = filingViewReply.parse(
     await postPrivateJson(
-      `/api/exomem/cloud/home/filing/${encodeURIComponent(importId)}`,
+      `/api/evermatter/cloud/home/filing/${encodeURIComponent(importId)}`,
       {},
       "POST",
       { csrfToken, signal }

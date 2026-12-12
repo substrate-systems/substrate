@@ -114,7 +114,8 @@ async function loadCell(
     JOIN exomem_users AS owner ON owner.id = tenant.owner_user_id
     JOIN exomem_entitlements AS entitlement ON entitlement.tenant_id = tenant.id
     WHERE tenant.owner_user_id = ${userId} AND tenant.id = ${tenantId}::uuid
-      AND tenant.status NOT IN ('deleted', 'deletion_pending') AND cell.desired_state <> 'deleted'
+      AND tenant.status NOT IN ('deleted', 'deletion_pending')
+      AND cell.cell_id = exomem_cloud_active_cell_id(tenant.id)
   `;
   if (!result.rows[0]) throw exomemErrors.entitlementDenied();
   return result.rows[0] as unknown as Cell;

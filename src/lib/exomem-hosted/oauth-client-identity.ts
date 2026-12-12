@@ -5,6 +5,7 @@
  * these, so each rule lives here once.
  */
 
+import { isPrivateUseSchemeRedirect } from "../exomem/oauth-redirect";
 import { clientPlatformName, type OAuthClientDisplayNameSource } from "./client-platforms";
 import { isLoopbackRedirectDestination } from "./oauth-client-admission";
 import type { OAuthClientContext } from "./oauth-client-context";
@@ -22,16 +23,23 @@ export type OAuthClientIdentity = {
   redirectUris: string[];
 };
 
-/** The host an authorization code sent to `redirectUri` reaches. */
+/**
+ * Where an authorization code sent to `redirectUri` goes: the host of a web redirect, and the
+ * scheme of a private-use scheme redirect. Such a redirect reaches whichever app on the computer
+ * owns the scheme, and the text after it names nothing: `xclaude://claude.ai/callback` goes to an
+ * app that owns `xclaude`, whatever it writes where a host would be.
+ */
 export function redirectHost(redirectUri: string): string {
   // Registration accepts only redirects that parse as URLs, so this cannot throw
   // for a stored client; a row that broke that invariant fails the read.
-  return new URL(redirectUri).hostname;
+  const url = new URL(redirectUri);
+  return isPrivateUseSchemeRedirect(url) ? url.protocol.slice(0, -1) : url.hostname;
 }
 
 /**
  * The name to show for a client: its stored name, else its platform's name,
- * else the host of `fallbackRedirectUri`.
+ * else the host of `fallbackRedirectUri`, or its scheme when that is a private-use scheme
+ * redirect, a name that carries the app's own claim (`displayNameClaimedByApp`).
  */
 export function oauthClientDisplayName(
   client: Pick<OAuthClientIdentity, "clientName" | "admissionMode" | "platform">,
@@ -46,7 +54,11 @@ export function oauthClientDisplayName(
   }
   const platformName = clientPlatformName(client.platform);
   if (platformName) return { displayName: platformName, displayNameSource: "platform" };
-  return { displayName: redirectHost(fallbackRedirectUri), displayNameSource: "redirect_host" };
+  const fromScheme = isPrivateUseSchemeRedirect(new URL(fallbackRedirectUri));
+  return {
+    displayName: redirectHost(fallbackRedirectUri),
+    displayNameSource: fromScheme ? "redirect_scheme" : "redirect_host",
+  };
 }
 
 /**

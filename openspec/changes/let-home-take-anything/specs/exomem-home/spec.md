@@ -9,6 +9,15 @@ Home's import SHALL accept one or more files, a folder, or zips, chosen by drag-
 - **WHEN** a person on a phone browser chooses twelve photos from the photo library
 - **THEN** the preflight shows twelve files and their total size, and the import sends them
 
+### Requirement: Home points to how to get an export
+
+Home's import drop zone SHALL show where to get an export from ChatGPT, Claude, Evernote, Gmail and Google Photos, and link to the docs section that gives each one's steps.
+
+#### Scenario: A person looks for an export
+
+- **WHEN** the import drop zone shows with nothing chosen
+- **THEN** it names the supported apps and links to the docs section on bringing exports
+
 ### Requirement: Home expands zips in the browser
 
 A file whose name ends in `.zip` SHALL be expanded in the browser into a folder named after the zip, streamed without loading the whole zip into memory. An entry that is encrypted or uses an unsupported compression method SHALL be left out and listed with its reason in the preflight. Other archive-like formats, such as `.docx` and `.epub`, SHALL be sent as files.

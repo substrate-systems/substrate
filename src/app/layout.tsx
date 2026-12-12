@@ -13,7 +13,7 @@ const inter = Inter({
   variable: "--font-inter",
 });
 
-// Exomem's mono-forward identity (see .brand-exomem in globals.css). Deliberately
+// Exomem's mono-forward identity (see .brand-evermatter in globals.css). Deliberately
 // IBM Plex Mono — distinct from Endstate's JetBrains Mono. Only /exomem consumes it.
 const plexMono = IBM_Plex_Mono({
   subsets: ["latin"],
@@ -75,14 +75,14 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    // The Exomem theme script below sets data-exomem and data-theme on <html> before
+    // The Exomem theme script below sets data-evermatter and data-theme on <html> before
     // React hydrates, so the server markup cannot match those two attributes.
     <html
       lang="en"
       className={`dark ${inter.variable} ${plexMono.variable}`}
       suppressHydrationWarning
       // The theme rule reads this to theme the product site's root pages (theme.ts).
-      data-exomem-product-host={productSiteHost() ?? undefined}
+      data-evermatter-product-host={productSiteHost() ?? undefined}
     >
       <head>
         {/* Before first paint: on Exomem pages only, apply the stored or device Exomem theme. */}

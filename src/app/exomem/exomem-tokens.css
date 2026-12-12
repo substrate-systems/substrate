@@ -8,20 +8,20 @@
    src/app/globals.css. This is the only Exomem file that may hold a raw colour; the OG image
    and emails read their literal values from it (src/lib/exomem/design-tokens.ts).
 
-   Scope: tokens apply inside `.brand-exomem`, and on <html> while it carries the Exomem
-   marker (`data-exomem`), which the root layout sets before first paint on /exomem/** only.
+   Scope: tokens apply inside `.brand-evermatter`, and on <html> while it carries the Exomem
+   marker (`data-evermatter`), which the root layout sets before first paint on /exomem/** only.
    The marker keeps the scrollbar and the page ground off the rest of substratesystems.io.
    Without a theme the tokens are dark. Light is equally canonical, switched by
    `data-theme="light"` on <html>, which follows the device until the person picks a theme
-   (remembered in localStorage "exomem-theme"). A `.brand-exomem` element can pin
+   (remembered in localStorage "evermatter-theme-choice"). A `.brand-evermatter` element can pin
    its own theme with `data-theme="light"` or `data-theme="dark"`.
 
    THE ONE HARD RULE (unchanged): amber lights only live, retrieved or current
    state — never decoration.
 ============================================================================= */
 
-.brand-exomem,
-:root[data-exomem] {
+.brand-evermatter,
+:root[data-evermatter] {
   /* grounds */
   --bg-base: #0a0908; /* page */
   --bg-panel: #100e0c; /* cards, panels, inputs on page */
@@ -127,10 +127,10 @@
   font-family: var(--font-sans-exo);
 }
 
-/* A `.brand-exomem` pinned to dark keeps the dark values inside a light page. */
-:root[data-exomem][data-theme="light"],
-:root[data-theme="light"] .brand-exomem:not([data-theme="dark"]),
-.brand-exomem[data-theme="light"] {
+/* A `.brand-evermatter` pinned to dark keeps the dark values inside a light page. */
+:root[data-evermatter][data-theme="light"],
+:root[data-theme="light"] .brand-evermatter:not([data-theme="dark"]),
+.brand-evermatter[data-theme="light"] {
   --bg-base: #faf8f4;
   --bg-panel: #ffffff;
   --bg-raised: #ffffff;
@@ -192,40 +192,40 @@
    :where() keeps the scoped rule as weak as the unscoped original, so .exo-hscroll wins.
 ----------------------------------------------------------------------------- */
 @supports not selector(::-webkit-scrollbar) {
-  :where(:root[data-exomem], :root[data-exomem] *) {
+  :where(:root[data-evermatter], :root[data-evermatter] *) {
     scrollbar-width: thin;
     scrollbar-color: rgba(var(--ink-rgb), 0.22) transparent;
   }
 }
-:root[data-exomem]::-webkit-scrollbar,
-:root[data-exomem] ::-webkit-scrollbar {
+:root[data-evermatter]::-webkit-scrollbar,
+:root[data-evermatter] ::-webkit-scrollbar {
   width: 12px;
   height: 12px;
 }
-:root[data-exomem]::-webkit-scrollbar-track,
-:root[data-exomem] ::-webkit-scrollbar-track,
-:root[data-exomem]::-webkit-scrollbar-corner,
-:root[data-exomem] ::-webkit-scrollbar-corner {
+:root[data-evermatter]::-webkit-scrollbar-track,
+:root[data-evermatter] ::-webkit-scrollbar-track,
+:root[data-evermatter]::-webkit-scrollbar-corner,
+:root[data-evermatter] ::-webkit-scrollbar-corner {
   background: transparent;
 }
-:root[data-exomem]::-webkit-scrollbar-thumb,
-:root[data-exomem] ::-webkit-scrollbar-thumb {
+:root[data-evermatter]::-webkit-scrollbar-thumb,
+:root[data-evermatter] ::-webkit-scrollbar-thumb {
   background-color: rgba(var(--ink-rgb), 0.16);
   border-radius: 12px;
   border: 4px solid transparent;
   background-clip: padding-box;
 }
-:root[data-exomem]:hover::-webkit-scrollbar-thumb,
-:root[data-exomem] :hover::-webkit-scrollbar-thumb {
+:root[data-evermatter]:hover::-webkit-scrollbar-thumb,
+:root[data-evermatter] :hover::-webkit-scrollbar-thumb {
   background-color: rgba(var(--ink-rgb), 0.26);
 }
-:root[data-exomem]::-webkit-scrollbar-thumb:hover,
-:root[data-exomem] ::-webkit-scrollbar-thumb:hover {
+:root[data-evermatter]::-webkit-scrollbar-thumb:hover,
+:root[data-evermatter] ::-webkit-scrollbar-thumb:hover {
   background-color: rgba(var(--ink-rgb), 0.42);
   border-width: 3px;
 }
-:root[data-exomem]::-webkit-scrollbar-thumb:active,
-:root[data-exomem] ::-webkit-scrollbar-thumb:active {
+:root[data-evermatter]::-webkit-scrollbar-thumb:active,
+:root[data-evermatter] ::-webkit-scrollbar-thumb:active {
   background-color: var(--exo-amber);
   border-width: 3px;
 }
@@ -240,10 +240,10 @@
 
 /* Keyboard focus: amber ring for keyboard users only. A control keeps its own corners while
    focused (the :where() radius loses to any component's); bare text gets a softened ring. */
-.brand-exomem :focus {
+.brand-evermatter :focus {
   outline: none;
 }
-.brand-exomem :focus-visible {
+.brand-evermatter :focus-visible {
   outline: 2px solid transparent;
   outline-offset: 2px;
   box-shadow:
@@ -251,11 +251,11 @@
     0 0 0 4px var(--exo-amber),
     0 0 0 7px var(--exo-focus-ring);
 }
-:where(.brand-exomem :focus-visible) {
+:where(.brand-evermatter :focus-visible) {
   border-radius: 2px;
 }
 
-.brand-exomem ::selection {
+.brand-evermatter ::selection {
   background: var(--selection-bg);
   color: var(--selection-fg);
 }
@@ -263,23 +263,23 @@
 @media (forced-colors: active) {
   /* The living graphs are aria-hidden decoration drawn in the palette, which system colours
      cannot follow; the text beside them carries their meaning. */
-  .brand-exomem [data-alive] {
+  .brand-evermatter [data-alive] {
     display: none;
   }
-  .brand-exomem button,
-  .brand-exomem [role="button"] {
+  .brand-evermatter button,
+  .brand-evermatter [role="button"] {
     border: 1px solid ButtonText !important;
   }
-  .brand-exomem input {
+  .brand-evermatter input {
     border: 1px solid FieldText !important;
   }
 }
 
 /* Reduced motion: every ambient and transition effect is off. */
 @media (prefers-reduced-motion: reduce) {
-  .brand-exomem *,
-  .brand-exomem *::before,
-  .brand-exomem *::after {
+  .brand-evermatter *,
+  .brand-evermatter *::before,
+  .brand-evermatter *::after {
     animation: none !important;
     transition: none !important;
   }
@@ -287,7 +287,7 @@
 
 /* Type renders as Claude Design draws it: the browser's own smoothing, not the site-wide
    `antialiased` (which thins text on macOS). */
-:root[data-exomem] body {
+:root[data-evermatter] body {
   -webkit-font-smoothing: auto;
   -moz-osx-font-smoothing: auto;
 }

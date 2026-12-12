@@ -22,12 +22,12 @@ export const startCopy = {
   web: {
     title: "Start with your email",
     lede: "Your Evermatter is tied to this email. New or returning, it’s the same step. No password.",
-    primary: "Email me a link",
+    primary: "Email me a code",
   },
   app: (app: string) => ({
     title: `Connect ${app} to your memory`,
     lede: "Sign in with the email your Evermatter is tied to. You’ll come straight back here.",
-    primary: "Email me a sign-in link",
+    primary: "Email me a sign-in code",
   }),
   emailLabel: "Email",
   reviewerLink: "App reviewer? Sign in here",
@@ -35,25 +35,48 @@ export const startCopy = {
 };
 
 export const sentCopy = {
-  title: "Check your email",
   /**
-   * The board says "We sent you a link." Every accepted request queues one email that says
-   * what happens next for that address (a sign-in link, a start link, a waitlist place, or a
-   * note about an invitation or a place already held), so the page claims an email but never
-   * what is in it, which would tell whose address it is (deviation (j)). A request over a rate limit
-   * queues none, and the page says so on its own step (`limitedCopy`).
+   * The board says "Check your email". The step is the same for every address and claims nothing
+   * about it: an owner, an admitted or an invited person gets a code, a person on the waitlist
+   * gets an email that says what happens next (deviation (j)). So the heading and the field's
+   * line stay true for every outcome.
    */
-  lede: (email: string) => `We sent an email to ${email}. It says what happens next.`,
-  /** The sign-in recovery page holds no address, so it names none. */
-  ledeWithoutAddress: "We sent an email. It says what happens next.",
+  title: "Check your email",
+  /** An app's sign-in names the app that waits for it. */
+  titleForApp: (app: string) => `Check your email to connect ${app}`,
+  /** Read before the drawn email's sender, which is a picture for everyone else. */
+  from: "Email from",
   sentTo: "Sent to",
+  change: "Change",
+  /** Shown once a minute has passed since the send, when the email may have gone to spam. */
   spam: "Nothing after a minute? Look in spam.",
-  openHere: "Open it in this browser and this tab moves on by itself.",
-  /** Only the requesting browser can resume an app's consent, so the app journey says so. */
-  openHereForApp: (app: string) => `Open it in this browser to finish connecting ${app}.`,
   resend: "Send again",
   resendIn: (wait: string) => `Send again ${wait}`,
   differentEmail: "Use a different email",
+};
+
+/**
+ * The code field on the steps that wait for the email. The code is the only way in, and it works
+ * only in the window that asked for it, so an app's own browser window finishes there too.
+ */
+export const codeCopy = {
+  label: "Sign-in code",
+  /** Under the empty field, and its description: true whether or not the email has a code. */
+  hint: "If your email has a code, type its six digits. The page goes on by itself.",
+  working: "Checking…",
+  /**
+   * Every refusal, whatever its cause: the server never says which part was wrong, and its try
+   * limit can be spent where this page did not count, so the line offers a new email too.
+   */
+  wrong: "That code didn’t work. Check it, or send a new one.",
+  /** No code can work in this window any more, so the next step is a new email. */
+  spent: {
+    expired: "This code has expired. Send a new one.",
+    tries: "Too many tries. Send a new code.",
+  },
+  /** After codes from two emails were refused: support can lift a lock that the page cannot see. */
+  stuck: "Codes from your emails keep failing?",
+  support: "Ask support to unlock sign-in",
 };
 
 /**
@@ -227,7 +250,7 @@ export const chooseCopy = {
  */
 const AT_LISTING: Partial<Record<PluginApp, string>> = {
   openai:
-    "ChatGPT opened in a new tab, at the plugin directory page for Evermatter (or Exomem). Press Connect.",
+    "ChatGPT opened in a new tab, at the plugin directory page for Evermatter. Press Connect.",
 };
 
 export const waitingCopy = {
@@ -235,8 +258,8 @@ export const waitingCopy = {
   /** Where the app's connector settings opened. */
   where: {
     claude:
-      "Claude opened in a new tab, at Settings, then Connectors. Find Evermatter (or Exomem) and press Connect.",
-    openai: "In ChatGPT, open the plugin directory. Find Evermatter (or Exomem) and press Connect.",
+      "Claude opened in a new tab, at Settings, then Connectors. Find Evermatter and press Connect.",
+    openai: "In ChatGPT, open the plugin directory. Find Evermatter and press Connect.",
   } satisfies Record<PluginApp, string>,
   atListing: AT_LISTING,
   then: (app: string) => `${app} then opens a page here to confirm.`,
@@ -407,6 +430,16 @@ export const unknownAppCopy = {
 };
 
 /**
+ * Where the authorization endpoint sends a request that failed before consent, for an app that
+ * opens by its own address scheme: the error would otherwise launch that app with no page here
+ * first. Not drawn by the board; listed for the owner's approval.
+ */
+export const cannotStartCopy = {
+  title: "That didn’t start",
+  lede: "Start again from the app.",
+};
+
+/**
  * Failures the boards do not draw. Each follows the board's own wording ("That
  * didn’t work.", "Try again in a minute.") and is listed for the owner's approval.
  * The failed bot check has its own wording: it says that no email was sent and why.
@@ -418,8 +451,12 @@ export const failureCopy = {
   /** The server refused an address the browser accepted; no email was sent. */
   invalidEmail: "Check the address. It doesn’t look like an email address.",
   generic: "That didn’t work. Try again in a minute.",
-  /** Unchanged from the page this journey replaces. */
-  linkUnusable: "That link has expired or was already used. Enter your email below for a new one.",
+  /**
+   * A sign-in link from an email sent before sign-in moved to codes. That email also carried a
+   * code, which still works in the window that asked for it, so the line points there first.
+   */
+  linkRetired:
+    "Sign-in links no longer work. Type the code from that email in the window where you asked for it, or enter your email for a new one.",
   /** Unchanged from the page this journey replaces. */
   invitationNotReady: "Your invitation is fine — Evermatter itself is not ready to open it yet.",
 };

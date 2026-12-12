@@ -53,6 +53,9 @@ before(() => {
       },
     },
   });
+  mock.module("@/lib/exomem-hosted/cloud-restore-requests", {
+    namedExports: { pruneExpiredRestorePreviews: async () => 1 },
+  });
   mock.module("@/lib/exomem-hosted/cloud-deletion-finish", {
     namedExports: {
       runBoundedCloudDeletionFinish: async () => {
@@ -77,7 +80,7 @@ before(() => {
       pruneExpiredOAuthState: async () => {
         oauthPruneCalls += 1;
         if (oauthPruneShouldFail) throw new Error("private oauth failure");
-        return { disabledCimd: 2, retired: { autoRegistered: 1, generic: 3 } };
+        return { disabledCimd: 2, retired: { autoRegistered: 1, generic: 3, unusedGeneric: 4 } };
       },
     },
   });
@@ -100,6 +103,16 @@ before(() => {
   });
   mock.module("@/lib/exomem-hosted/email-change", {
     namedExports: { pruneExpiredExomemEmailChanges: async () => 2 },
+  });
+  mock.module("@/lib/exomem-hosted/sign-in-factor-retention", {
+    namedExports: {
+      pruneExpiredSignInFactorState: async () => ({
+        usedChallenges: 4,
+        pendingSignIns: 3,
+        emailChecks: 2,
+        recoverySessions: 1,
+      }),
+    },
   });
   mock.module("@/lib/exomem-hosted/cloud-access-log", {
     namedExports: {
@@ -220,8 +233,14 @@ describe("GET /api/cron/exomem-reconcile", () => {
         deletionsFailed: 1,
         waitlistPromotion: { status: "ran", promoted: 2, settled: 1 },
         selfServePruned: { waitlistEntries: 3, startLinks: 4 },
+        restorePreviewsPruned: 1,
       },
-      oauth: { disabledCimd: 2, retiredAutoRegistered: 1, retiredGeneric: 3 },
+      oauth: {
+        disabledCimd: 2,
+        retiredAutoRegistered: 1,
+        retiredGeneric: 3,
+        retiredUnusedGeneric: 4,
+      },
       receiptContacts: {
         configured: true,
         attempted: 1,
@@ -233,6 +252,12 @@ describe("GET /api/cron/exomem-reconcile", () => {
       },
       emailChangesPruned: 2,
       accessLogAuthPruned: null,
+      signInFactorStatePruned: {
+        usedChallenges: 4,
+        pendingSignIns: 3,
+        emailChecks: 2,
+        recoverySessions: 1,
+      },
     });
   });
 

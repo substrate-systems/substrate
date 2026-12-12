@@ -17,6 +17,7 @@ WORKDIR /app
 COPY --from=production-dependencies --chown=1000:1000 /app/node_modules ./node_modules
 COPY --from=build --chown=1000:1000 /app/dist/exomem-gateway/ ./gateway/
 EXPOSE 8080
-ENV EXOMEM_GATEWAY_PORT=8080
+# adoptSettingAliases (src/exomem-gateway/env-aliases.ts) maps this to the EXOMEM_ name that index.ts reads.
+ENV EVERMATTER_GATEWAY_PORT=8080
 USER 1000:1000
 CMD ["node", "gateway/index.cjs"]

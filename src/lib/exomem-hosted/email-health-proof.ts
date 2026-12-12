@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { normalizeAccessEmail, requestStart } from "./access";
 import { createExomemWaitBudget } from "./db";
-import { dispatchExomemEmail } from "./email-outbox";
+import { dispatchExomemEmail, exomemEmailSendTier } from "./email-outbox";
 import { healthEmailOverdueSeconds, runFunctionalHealthCheck } from "./functional-health";
 import {
   readCanaryEmail,
@@ -160,7 +160,10 @@ async function proveSignIn(
   }
   if (!run.failure && judgement?.failure) run.failure = JUDGED_FAILURE_CODE[judgement.failure];
   if (!run.failure) {
-    const stall = await readEmailDeliveryStall(overdueSeconds);
+    const stall = await readEmailDeliveryStall(
+      overdueSeconds,
+      exomemEmailSendTier("whats_new_digest")
+    );
     if (stall.overdue || stall.failedRecently) run.failure = "EMAIL_DELIVERY_UNAVAILABLE";
   }
   return run;
@@ -184,7 +187,9 @@ async function proveSignIn(
  *    start that fails and a wait that hits its limit each fail with a code;
  * 3. fails when real traffic stalled: a queued email ready but unsent past
  *    `EXOMEM_HEALTH_EMAIL_OVERDUE_SECONDS`, or one that failed in the last hour
- *    for a reason other than the provider refusing it.
+ *    for a reason other than the provider refusing it. The monthly digest's
+ *    tier waits by design: its rows count as overdue only after 24 hours, and
+ *    its expired rows are not failures.
  *
  * Every database wait of the run has a limit, and the whole run stops at
  * `PROOF_DEADLINE_MS`. It waits for the transaction in flight to end, up to

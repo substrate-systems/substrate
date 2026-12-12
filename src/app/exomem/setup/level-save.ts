@@ -1,7 +1,7 @@
 "use client";
 
 // The joined step saves the level the person picks for an app without the plugin, with the
-// calls Home makes (GET and PUT /api/exomem/cloud/home/levels). A level belongs to a context,
+// calls Home makes (GET and PUT /api/evermatter/cloud/home/levels). A level belongs to a context,
 // every chat app or every coding agent, so the page says which. While the Home channel is
 // off, or the cell cannot take the level, the choice stays on screen and the page says it
 // is not saved; it never shows a save that did not happen. When a write's answer is lost,

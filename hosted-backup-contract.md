@@ -6,7 +6,7 @@
 
 > **This file is a mirror. Do not edit it directly.**
 > The canonical copy is `docs/contracts/hosted-backup-contract.md` in the
-> [`endstate`](https://github.com/Artexis10/endstate) engine repository. Change
+> [`endstate`](https://github.com/substrate-systems/endstate) engine repository. Change
 > that file first, then copy it here verbatim in the same change. This copy has
 > drifted three times — it sat at Schema 1.0 while this repository's code declared 2.0,
 > a parallel edit produced two self-consistent 2.1 documents that disagreed on wire
@@ -14,7 +14,7 @@
 > Editing here instead of there is how that happens.
 >
 > Check for drift (prints nothing when in sync):
-> `diff <(sed 7,18d hosted-backup-contract.md) <(gh api repos/Artexis10/endstate/contents/docs/contracts/hosted-backup-contract.md -H 'Accept: application/vnd.github.raw')`
+> `diff <(sed 7,18d hosted-backup-contract.md) <(gh api repos/substrate-systems/endstate/contents/docs/contracts/hosted-backup-contract.md -H 'Accept: application/vnd.github.raw')`
 
 This document is the canonical specification for Endstate Hosted Backup — the optional paid tier, publicly named Endstate Cloud, that allows users to upload encrypted profile backups to Endstate-operated infrastructure and restore Endstate-managed applications and supported non-secret settings on another supported Windows PC.
 

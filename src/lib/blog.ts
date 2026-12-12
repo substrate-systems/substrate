@@ -28,10 +28,18 @@ export type BlogFrontmatter = {
 
 const BLOG_REDIRECTS = {
   "set-up-new-windows-pc-fast": "/blog/new-windows-pc-setup-guide",
+  // The product's old name; published links and search results still carry these slugs.
+  "exomem-vs-claude-mem": "/blog/evermatter-vs-claude-mem",
+  "exomem-vs-mem0-letta-zep": "/blog/evermatter-vs-mem0-letta-zep",
 } as const;
 
 export function getBlogRedirect(slug: string): string | undefined {
   return BLOG_REDIRECTS[slug as keyof typeof BLOG_REDIRECTS];
+}
+
+/** Old slugs that redirect, so the static route still answers them once their post file is renamed. */
+export function getBlogRedirectSlugs(): string[] {
+  return Object.keys(BLOG_REDIRECTS);
 }
 
 export type BlogPost = {

@@ -25,11 +25,11 @@ before(async () => {
   });
   mock.module("@/lib/exomem-hosted/oauth-continuity", {
     namedExports: {
-      oauthContinuationToken: () => "current-transaction",
-      resolveOAuthContinuation: async () => (continuationValid ? {} : null),
-      validateOAuthContinuationNonce: ({ formNonce }: { formNonce: string }) =>
-        formNonce === "original-form-nonce",
-      oauthConsentPath: () => "/exomem/authorize?confirmation=current-request",
+      // The helper finds the browser's own app request for the nonce, or none.
+      oauthConsentPathForNonce: async (_request: Request, formNonce: string) =>
+        continuationValid && formNonce === "original-form-nonce"
+          ? "/exomem/authorize?confirmation=current-request"
+          : null,
     },
   });
 });

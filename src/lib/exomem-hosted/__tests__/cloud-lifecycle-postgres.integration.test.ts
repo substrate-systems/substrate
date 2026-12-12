@@ -133,6 +133,8 @@ async function resetFleet(): Promise<void> {
   await pool!.query("DELETE FROM exomem_invites");
   await pool!.query("DELETE FROM exomem_sessions");
   await pool!.query("DELETE FROM exomem_entitlements");
+  // Issued entries reference cells with ON DELETE RESTRICT.
+  await pool!.query("DELETE FROM exomem_cloud_issued_entries");
   await pool!.query("DELETE FROM exomem_cloud_cells");
   await pool!.query("DELETE FROM exomem_tenants");
   await pool!.query("DELETE FROM exomem_users");
@@ -1096,4 +1098,30 @@ describe("Exomem Cloud lifecycle reconciliation PostgreSQL integration", { skip:
     const readOnlyResult = await issueOAuthTokensFromCodeAtomic(readOnly.exchange);
     assert.ok(readOnlyResult, "a read_only Cloud tenant's code must still yield tokens");
   });
+  it("acts on the mapping's active cell during a re-key and deletes both rows for account deletion", async () => {
+    const { tenantId, cellId } = await seedTenant({ source: "complimentary", sourceState: "active", manuallySuspended: true, initialDesiredState: "running" });
+    const replacement = randomCloudCellId();
+    const client = await pool!.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query("UPDATE exomem_cloud_cells SET desired_state = 'read_only', rekey_prior_state = 'running', rekey_new_cell_id = $2, rekey_retry_at = now() + interval '15 minutes' WHERE cell_id = $1", [cellId, replacement]);
+      await client.query("INSERT INTO exomem_cloud_cells (cell_id, tenant_id, desired_state) VALUES ($1, $2, 'running')", [replacement, tenantId]);
+      await client.query("COMMIT");
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
+
+    assert.equal(await reconcileCloudCellDesiredState(tenantId), "stopped");
+    assert.equal((await cellState(cellId)).desiredState, "read_only");
+    assert.equal((await cellState(replacement)).desiredState, "running");
+
+    await pool!.query("UPDATE exomem_tenants SET status = 'deletion_pending' WHERE id = $1", [tenantId]);
+    assert.equal(await reconcileCloudCellDesiredState(tenantId), "deleted");
+    assert.equal((await cellState(cellId)).desiredState, "deleted");
+    assert.equal((await cellState(replacement)).desiredState, "deleted");
+  });
+
 });

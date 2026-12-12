@@ -227,7 +227,7 @@ describe("Endstate commercial pages", () => {
 
     assert.match(
       supportersPage,
-      /https:\/\/raw\.githubusercontent\.com\/Artexis10\/endstate\/main\/SUPPORTERS\.md/
+      /https:\/\/raw\.githubusercontent\.com\/substrate-systems\/endstate\/main\/SUPPORTERS\.md/
     );
     assert.match(supportersPage, /m && m\[1\]\.trim\(\)/);
 

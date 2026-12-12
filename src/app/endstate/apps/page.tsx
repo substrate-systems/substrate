@@ -76,7 +76,7 @@ export default async function AppsPage() {
         <p className="mt-4 max-w-2xl text-body-sm text-fg-tertiary">
           Don&rsquo;t see yours? Modules are community-driven and easy to add.{" "}
           <a
-            href="https://github.com/Artexis10/endstate"
+            href="https://github.com/substrate-systems/endstate"
             target="_blank"
             rel="noopener noreferrer"
             className="text-fg-secondary underline underline-offset-4 transition-colors duration-default hover:text-fg-primary"

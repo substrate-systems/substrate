@@ -5,6 +5,7 @@ import type { FieldKind } from "@/components/exomem/FlowField";
 import { CheckoutInline } from "@/components/exomem/CheckoutInline";
 import { appPagePathHere } from "@/lib/exomem-hosted/hosted-browser";
 import type { Known } from "@/lib/exomem-hosted/known";
+import { OAUTH_PATH } from "@/lib/exomem/oauth-paths";
 import { openBillingPortal, signOut } from "../_journey/account-actions";
 import {
   breakCopy,
@@ -29,6 +30,7 @@ import {
 } from "../_journey/parts";
 import { useReaderDate } from "../_journey/reader-date";
 import { StartFlow } from "../_journey/start-flow";
+import type { PasskeyAvailability } from "../_factors/availability";
 import styles from "../_journey/journey.module.css";
 import { offerInviter, type FriendOffer } from "../home/home-view";
 import { offersConnect, type ConsentScreen } from "./consent-screen";
@@ -68,6 +70,8 @@ type ConsentRequest = {
   confirmation: string;
   nonce: string;
   reviewerEnabled: boolean;
+  /** What passkeys the sign-in step may offer (`passkeyAvailability()`). */
+  passkeys: PasskeyAvailability;
   /** The app's own connector settings, for "Connect after all"; null when not known. */
   connectorSettingsUrl: string | null;
   account: AccountFacts;
@@ -256,7 +260,7 @@ function Consent({
     setPhase("connecting");
     let answer: { status: number; body: unknown };
     try {
-      answer = await postJson("/api/exomem/oauth/authorize/complete", { confirmation, nonce });
+      answer = await postJson(`${OAUTH_PATH}/authorize/complete`, { confirmation, nonce });
     } catch {
       // The request may have reached the server and connected the app; only the
       // answer was lost.
@@ -288,7 +292,7 @@ function Consent({
     setFailure(null);
     let answer: { status: number; body: unknown } | null = null;
     try {
-      answer = await postJson("/api/exomem/oauth/authorize/decline", {
+      answer = await postJson(`${OAUTH_PATH}/authorize/decline`, {
         confirmation,
         nonce,
         outcome: kind,
@@ -335,6 +339,7 @@ function Consent({
         reviewerEnabled={request.reviewerEnabled}
         statusPageUrl={statusPageUrl}
         frame={{ app: tile, footer }}
+        passkeys={request.passkeys}
         notice={
           current === "switched" && request.email
             ? { text: startCopy.switched(request.email), attention: false }
@@ -421,7 +426,7 @@ function Consent({
           </StepNotice>
           <form
             className={styles.form}
-            action="/api/exomem/oauth/authorize/complete"
+            action={`${OAUTH_PATH}/authorize/complete`}
             method="post"
             onSubmit={(event) => void connect(event)}
           >

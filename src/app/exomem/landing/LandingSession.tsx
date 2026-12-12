@@ -1,5 +1,6 @@
 "use client";
 
+import { productHref } from "@/lib/exomem/product-href";
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { ButtonLink } from "@/components/exomem/Button";
@@ -31,7 +32,7 @@ export function LandingSession({
         controller = current;
         const timeout = window.setTimeout(() => current.abort(), 10_000);
         requestTimeout = timeout;
-        void getPrivateJson("/api/exomem/access/session", current.signal)
+        void getPrivateJson("/api/evermatter/access/session", current.signal)
           .then(
             (result) => {
               if (!current.signal.aborted)
@@ -75,7 +76,7 @@ export function LandingAccountLink(
   props: { kind: "navigation"; className: string } | { kind: "action" }
 ) {
   const authenticated = useContext(Session);
-  const href = authenticated === true ? "/exomem/home" : "/exomem/sign-in";
+  const href = productHref(authenticated === true ? "/exomem/home" : "/exomem/sign-in");
   if (props.kind === "navigation") {
     const label =
       authenticated === true ? "Home" : authenticated === false ? "Sign in" : "Open Evermatter";

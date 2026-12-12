@@ -12,7 +12,7 @@ export const metadata: Metadata = {
 export default function AccessLogPage() {
   if (!accessLogEnabled()) notFound();
   return (
-    <main className={`${home.page} brand-exomem`}>
+    <main className={`${home.page} brand-evermatter`}>
       <AccessLogClient />
     </main>
   );

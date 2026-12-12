@@ -46,20 +46,24 @@ export function clientPlatformName(platform: string | null): string | null {
  * - `operator`: the operator registered the client and named it;
  * - `platform`: the product name of the client's platform;
  * - `client_metadata`: the name the client gives itself, which anyone can choose;
- * - `redirect_host`: the host the client's authorization codes are sent to.
+ * - `redirect_host`: the host the client's authorization codes are sent to;
+ * - `redirect_scheme`: the private-use scheme that a client on this computer receives its codes
+ *   under. Any app can register any scheme, so it is the app's own claim.
  */
 export type OAuthClientDisplayNameSource =
   | "operator"
   | "platform"
   | "client_metadata"
-  | "redirect_host";
+  | "redirect_host"
+  | "redirect_scheme";
 
 /**
  * Whether the name is the client's own claim, which whoever runs it can
  * choose, so the consent page and Home label it and show where its codes go.
  * A name Exomem vouches for (operator, platform) and a redirect-host fallback
- * are no claim, so they get no label.
+ * are no claim, so they get no label. A private-use scheme is a claim: nothing
+ * stops another app on the computer from using the scheme of the one it imitates.
  */
 export function displayNameClaimedByApp(source: OAuthClientDisplayNameSource): boolean {
-  return source === "client_metadata";
+  return source === "client_metadata" || source === "redirect_scheme";
 }

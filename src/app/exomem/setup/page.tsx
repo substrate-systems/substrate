@@ -13,8 +13,9 @@ import { exomemCheckoutPriceId } from "@/lib/exomem-hosted/paddle-config";
 import { appPagePathOn } from "@/lib/exomem-hosted/public-origin";
 import { marketplaceReviewerAccessEnabled } from "@/lib/exomem-hosted/reviewer-access";
 import { tokenDigest } from "@/lib/exomem-hosted/security";
-import { EXOMEM_SESSION_COOKIE } from "@/lib/exomem-hosted/sessions";
+import { renamedValue, SESSION_COOKIE } from "@/lib/exomem-hosted/renamed-cookies";
 import { statusPageUrl } from "@/lib/exomem-hosted/status-page-url";
+import { passkeyAvailability } from "../_factors/availability";
 import { CHECKOUT_RETURN_PARAM } from "@/lib/paddle-transaction-id";
 import SetupClient, { type SetupFacts } from "./setup-client";
 import { setupScreen } from "./setup-screen";
@@ -55,6 +56,7 @@ async function setupFacts(sessionCookie: string | undefined): Promise<SetupFacts
     },
     listings: { openai: CLIENT_PLATFORM_LISTING_URLS.openai },
     reviewerEnabled: marketplaceReviewerAccessEnabled(),
+    passkeys: passkeyAvailability(),
     priceId: exomemCheckoutPriceId(),
     friendOffer: account.plan.friendPrice,
     exportOffered: cloudExportsEnabled(),
@@ -70,7 +72,9 @@ export default async function SetupPage({
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const cookieStore = await cookies();
-  const facts = await setupFacts(cookieStore.get(EXOMEM_SESSION_COOKIE)?.value);
+  const facts = await setupFacts(
+    renamedValue(SESSION_COOKIE, (name) => cookieStore.get(name)?.value) ?? undefined
+  );
   if (!facts) redirect(appPagePathOn((await headers()).get("host"), "/exomem/sign-in"));
   const query = await searchParams;
   const returned = query._ptxn ?? query[CHECKOUT_RETURN_PARAM];

@@ -34,7 +34,7 @@ async function render(
   url = "http://localhost/exomem/setup"
 ) {
   const dom = new JSDOM(
-    '<!doctype html><html data-exomem data-theme="light"><body><div id="mount"></div></body></html>',
+    '<!doctype html><html data-evermatter data-theme="light"><body><div id="mount"></div></body></html>',
     { url }
   );
   const originals = new Map<string, PropertyDescriptor | undefined>();

@@ -1,9 +1,22 @@
 import { z } from "zod";
+import { cloudX25519Recipient } from "./cloud-age-recipient";
 
 const count = z.number().int().nonnegative().safe();
 
 /** S3's multipart protocol fixes this maximum number of numbered parts. */
 export const MAX_IMPORT_PARTS = 10_000;
+
+export const IMPORT_STORAGE_CHANGED = "IMPORT_STORAGE_CHANGED";
+export const CLOUD_IMPORT_RECIPIENT_PATH = "/import-recipient";
+export const cloudImportRecipientId = z.uuid().lowercase();
+const cloudImportRecipientReply = z.strictObject({
+  import_id: cloudImportRecipientId,
+  recipient: cloudX25519Recipient,
+});
+export const cloudImportRecipientBinding = cloudImportRecipientReply.extend({
+  storage_binding_id: z.uuid(),
+  registration_id: z.uuid(),
+});
 
 const importUploadPart = z.object({
   part_number: z.number().int().positive(),

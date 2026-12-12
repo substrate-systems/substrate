@@ -1,3 +1,4 @@
+import { productHref } from "@/lib/exomem/product-href";
 import Link from "next/link";
 import { INVOLVEMENT_LEVELS } from "@/components/exomem/involvement-levels";
 import { McpAddressCode } from "@/components/exomem/mcp-address";
@@ -8,6 +9,17 @@ import { cloudHomeChannelEnabled } from "@/lib/exomem-hosted/cloud-home-mcp";
 import { FIRST_FSL_RELEASE, SERVER_LICENCE_STATEMENT_URL } from "@/lib/exomem-hosted/source-offer";
 import { buildExomemMetadata } from "@/lib/exomem/metadata";
 import { ExomemPublicPage } from "../public-page";
+import { EXPORT_GUIDE_ID } from "./export-guide";
+
+/** Each vendor's own help page for getting the export; Evermatter writes no menu paths. */
+const EXPORT_HELP = {
+  chatgpt: "https://help.openai.com/en/articles/7260999-exporting-your-chatgpt-history-and-data",
+  claude: "https://support.claude.com/en/articles/9450526-how-can-i-export-my-claude-ai-data",
+  evernote:
+    "https://help.evernote.com/hc/en-us/articles/209005557-Export-Notes-and-Notebooks-as-ENEX-or-HTML",
+  takeout: "https://takeout.google.com",
+  takeoutHelp: "https://support.google.com/accounts/answer/3024190",
+};
 
 export const metadata = buildExomemMetadata({
   title: "Evermatter Cloud Documentation",
@@ -23,7 +35,7 @@ export default function ExomemDocsPage() {
   // Home shows the levels only while its channel flag is on (design row (u)).
   const levelsOnHome = cloudHomeChannelEnabled();
   const levels = INVOLVEMENT_LEVELS.map((level) => `“${level.label}”`).join(", ");
-  const home = <Link href="/exomem/home">Home</Link>;
+  const home = <Link href={productHref("/exomem/home")}>Home</Link>;
   const theAddress = address ? (
     <McpAddressCode address={address} />
   ) : (
@@ -32,10 +44,10 @@ export default function ExomemDocsPage() {
   return (
     <ExomemPublicPage title="Evermatter Cloud documentation" eyebrow="Connect and use Evermatter">
       <p>
-        Evermatter (formerly Exomem) is a knowledge base that your AI assistants share. Your
-        assistant uses it to find what you decided, the sources behind each decision, and what
-        changed since. It can also save new conclusions, sources and evidence, so that your next
-        conversation starts from them. Substrate Systems OÜ runs Evermatter Cloud.
+        Evermatter is a knowledge base that your AI assistants share. Your assistant uses it to find
+        what you decided, the sources behind each decision, and what changed since. It can also save
+        new conclusions, sources and evidence, so that your next conversation starts from them.
+        Substrate Systems OÜ runs Evermatter Cloud.
       </p>
       <p>
         This page tells you how to connect Evermatter Cloud to your assistant, what Evermatter can
@@ -45,8 +57,9 @@ export default function ExomemDocsPage() {
       <h2>Before you connect</h2>
       <ul>
         <li>
-          You need an Evermatter account. Start on the <Link href="/exomem">Evermatter page</Link>{" "}
-          with your email. Evermatter Cloud is a monthly subscription.
+          You need an Evermatter account. Start on the{" "}
+          <Link href={productHref("/exomem")}>Evermatter page</Link> with your email. Evermatter
+          Cloud is a monthly subscription.
         </li>
         <li>
           You need no API key. When you connect, your app opens an Evermatter sign-in page, and you
@@ -71,18 +84,14 @@ export default function ExomemDocsPage() {
       </p>
       <ol>
         <li>In Claude, open “Settings”, then “Connectors”.</li>
-        <li>If Evermatter (or Exomem) is in the list, select it.</li>
+        <li>If Evermatter is in the list, select it.</li>
         <li>
-          If neither Evermatter nor Exomem is in the list, select “Add custom connector”, and paste{" "}
-          {theAddress}.
+          If Evermatter is not in the list, select “Add custom connector”, and paste {theAddress}.
         </li>
         <li>Select “Connect”.</li>
         <li>Sign in to Evermatter with your email, and approve the connection.</li>
       </ol>
-      <p>
-        Claude now shows Evermatter (or Exomem) as connected, and you can use it in any
-        conversation.
-      </p>
+      <p>Claude now shows Evermatter as connected, and you can use it in any conversation.</p>
 
       <h2>Connect Claude Code</h2>
       <p>
@@ -98,11 +107,11 @@ export default function ExomemDocsPage() {
           Run <code>/plugin install evermatter@evermatter</code>.
         </li>
         <li>
-          Run <code>/mcp</code>, select <code>exomem</code>, and sign in.
+          Run <code>/mcp</code>, select <code>evermatter</code>, and sign in.
         </li>
       </ol>
       <p>
-        <code>/mcp</code> now shows <code>exomem</code> as connected.
+        <code>/mcp</code> now shows <code>evermatter</code> as connected.
       </p>
 
       <h2>Connect ChatGPT</h2>
@@ -110,7 +119,7 @@ export default function ExomemDocsPage() {
         <li>
           Open{" "}
           <a href={CLIENT_PLATFORM_LISTING_URLS.openai} target="_blank" rel="noreferrer">
-            Evermatter (or Exomem) in the ChatGPT plugin directory
+            Evermatter in the ChatGPT plugin directory
           </a>
           .
         </li>
@@ -118,8 +127,7 @@ export default function ExomemDocsPage() {
         <li>Sign in to Evermatter with your email, and approve the connection.</li>
       </ol>
       <p>
-        ChatGPT now shows Evermatter (or Exomem) as connected. Codex uses the same plugin from its
-        directory.
+        ChatGPT now shows Evermatter as connected. Codex uses the same plugin from its directory.
       </p>
 
       <h2>Connect another app</h2>
@@ -139,6 +147,59 @@ export default function ExomemDocsPage() {
         Your app now uses Evermatter. The instructions tell it when to search Evermatter and when to
         save to it.
       </p>
+
+      <h2 id={EXPORT_GUIDE_ID}>Bring your exports</h2>
+      <p>
+        On {home}, select “Add files”, then drop or choose the export file. Evermatter turns it into
+        pages in your knowledge base.
+      </p>
+      <ul>
+        <li>
+          <strong>ChatGPT:</strong> Ask ChatGPT for your data in{" "}
+          <a href={EXPORT_HELP.chatgpt} target="_blank" rel="noreferrer">
+            OpenAI’s export guide
+          </a>
+          . It emails you a download link that expires after 24 hours. Add the ZIP file as it is.
+          Evermatter makes one page for each conversation.
+        </li>
+        <li>
+          <strong>Claude:</strong> Ask Claude for your data in{" "}
+          <a href={EXPORT_HELP.claude} target="_blank" rel="noreferrer">
+            Anthropic’s export guide
+          </a>
+          . It emails you a download link that expires after 24 hours. Add the ZIP file as it is.
+          Evermatter makes one page for each conversation.
+        </li>
+        <li>
+          <strong>Evernote:</strong> In the Evernote app for Mac or Windows, export your notebook as
+          an <code>.enex</code> file, as{" "}
+          <a href={EXPORT_HELP.evernote} target="_blank" rel="noreferrer">
+            Evernote’s help page
+          </a>{" "}
+          describes. Add the file. Evermatter makes one page for each note.
+        </li>
+        <li>
+          <strong>Gmail:</strong> Use{" "}
+          <a href={EXPORT_HELP.takeout} target="_blank" rel="noreferrer">
+            Google Takeout
+          </a>
+          , choose only “Mail” and the <code>.zip</code> file type. Google’s archive holds an{" "}
+          <code>.mbox</code> file. Add the archive. Evermatter makes one page for each email and
+          leaves out Spam and Trash.
+        </li>
+        <li>
+          <strong>Google Photos:</strong> Use{" "}
+          <a href={EXPORT_HELP.takeout} target="_blank" rel="noreferrer">
+            Google Takeout
+          </a>{" "}
+          and choose “Google Photos” and the <code>.zip</code> file type;{" "}
+          <a href={EXPORT_HELP.takeoutHelp} target="_blank" rel="noreferrer">
+            Google’s help page
+          </a>{" "}
+          explains the steps. Add the archives Google gives you. Evermatter files your photos and
+          videos, and keeps the captions that you wrote in Google Photos.
+        </li>
+      </ul>
 
       <h2>What Evermatter reads and changes</h2>
       <ul>
@@ -169,8 +230,7 @@ export default function ExomemDocsPage() {
           Evermatter keeps the old version and marks it as replaced.
         </li>
         <li>
-          <strong>Imports:</strong> you can also add your own files with “Add files” on{" "}
-          {home}.
+          <strong>Imports:</strong> you can also add your own files with “Add files” on {home}.
         </li>
       </ul>
       <p>
@@ -200,8 +260,8 @@ export default function ExomemDocsPage() {
         <li>We do not use your content to train AI models.</li>
       </ul>
       <p>
-        The <Link href="/exomem/privacy">privacy policy</Link> gives the full details, including who
-        processes your data, who can access it, and how long we keep it.
+        The <Link href={productHref("/exomem/privacy")}>privacy policy</Link> gives the full
+        details, including who processes your data, who can access it, and how long we keep it.
       </p>
 
       <h2>Disconnect an app</h2>
@@ -229,7 +289,8 @@ export default function ExomemDocsPage() {
         </>
       ) : (
         <p>
-          To get a copy of your data, ask on the <Link href="/exomem/support">support page</Link>.
+          To get a copy of your data, ask on the{" "}
+          <Link href={productHref("/exomem/support")}>support page</Link>.
         </p>
       )}
 
@@ -249,12 +310,11 @@ export default function ExomemDocsPage() {
       <h2>Help</h2>
       <p>
         For setup, account or privacy questions, use the{" "}
-        <Link href="/exomem/support">support page</Link>.
+        <Link href={productHref("/exomem/support")}>support page</Link>.
       </p>
       <p>
-        Release {FIRST_FSL_RELEASE} renamed Exomem to Evermatter and changed the licence for the
-        server, CLI and container images to the{" "}
-        <a href={SERVER_LICENCE_STATEMENT_URL}>Functional Source License</a>.
+        Release {FIRST_FSL_RELEASE} changed the licence for the server, CLI and container images to
+        the <a href={SERVER_LICENCE_STATEMENT_URL}>Functional Source License</a>.
       </p>
     </ExomemPublicPage>
   );

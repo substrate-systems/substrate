@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { passkeyAvailability } from "../_factors/availability";
 import InviteClient from "./invite-client";
 
 export const dynamic = "force-dynamic";
@@ -11,5 +12,5 @@ export const metadata: Metadata = {
 };
 
 export default function InvitePage() {
-  return <InviteClient />;
+  return <InviteClient passkeysHere={passkeyAvailability().here} />;
 }

@@ -487,6 +487,7 @@ describe("Exomem email delivery evidence PostgreSQL integration", { skip: !datab
 
     it("matches the id the provider gave on acceptance, brackets and all, with its later event", async () => {
       const entry = await startSelfServeAtomic({
+        browserChallengeDigest: randomBytes(32),
         emailNormalized: `person-${randomUUID()}@example.com`,
         timeZone: null,
         mode: "waitlist",
@@ -872,7 +873,12 @@ describe("Exomem email delivery evidence PostgreSQL integration", { skip: !datab
       assert.equal(await runEmailHealthCheck(), true);
       // The canary is the oldest waiting entry; a real person waits behind it.
       const person = `person-${randomUUID()}@example.com`;
-      await startSelfServeAtomic({ emailNormalized: person, timeZone: null, mode: "waitlist" });
+      await startSelfServeAtomic({
+        browserChallengeDigest: randomBytes(32),
+        emailNormalized: person,
+        timeZone: null,
+        mode: "waitlist",
+      });
 
       const promotion = await promoteWaitlistedPeople();
       assert.deepEqual(promotion, { status: "ran", promoted: 1, settled: 0 });
@@ -914,6 +920,7 @@ describe("Exomem email delivery evidence PostgreSQL integration", { skip: !datab
       assert.equal(await runEmailHealthCheck(), true);
       const person = `person-${randomUUID()}@example.com`;
       const result = await startSelfServeAtomic({
+        browserChallengeDigest: randomBytes(32),
         emailNormalized: person,
         timeZone: null,
         mode: "open",
@@ -939,12 +946,18 @@ describe("Exomem email delivery evidence PostgreSQL integration", { skip: !datab
       assert.equal(await healthProof(), true);
     });
 
-    it("fails for an email that failed in the last hour, but not for one the provider refused", async () => {
+    it("fails for an email that failed in the last hour, but not for one the provider refused or whose code a newer request replaced", async () => {
       const refused = await insertPendingEmail({ notBeforeSecondsAgo: -3_600 });
       await pool!.query(
         `UPDATE exomem_email_outbox
          SET state = 'failed', payload_ciphertext = NULL, last_error_code = 'EMAIL_REFUSED', updated_at = now()
          WHERE id = $1`,
+        [refused]
+      );
+      assert.equal(await healthProof(), true);
+      // The person asked again before the start email went out: not a stall.
+      await pool!.query(
+        "UPDATE exomem_email_outbox SET last_error_code = 'EMAIL_CODE_REPLACED' WHERE id = $1",
         [refused]
       );
       assert.equal(await healthProof(), true);
@@ -958,6 +971,77 @@ describe("Exomem email delivery evidence PostgreSQL integration", { skip: !datab
         [refused]
       );
       assert.equal(await healthProof(), true);
+    });
+
+    async function insertWaitingDigest(): Promise<string> {
+      const { rows } = await pool!.query<{ id: string }>(
+        `INSERT INTO exomem_email_outbox
+           (kind, send_tier, dedupe_key, recipient, state, payload_ciphertext, not_before)
+         VALUES ('whats_new_digest', 2, $1, $2, 'pending', '{}'::jsonb, now() - interval '3 hours')
+         RETURNING id`,
+        [`test:${randomUUID()}`, `owner-${randomUUID()}@example.com`]
+      );
+      return rows[0]!.id;
+    }
+
+    it("ignores the monthly digest waiting for hours, but still fails for a sign-in link overdue as long", async () => {
+      // The daily limit lets digests wait behind every other kind for hours.
+      const digest = await insertWaitingDigest();
+      assert.equal(await healthProof(), true);
+      // A digest still waiting after a day is a stalled drain.
+      await pool!.query(
+        "UPDATE exomem_email_outbox SET not_before = now() - interval '25 hours' WHERE id = $1",
+        [digest]
+      );
+      assert.equal(await healthProof(), false);
+      await pool!.query(
+        "UPDATE exomem_email_outbox SET not_before = now() - interval '3 hours' WHERE id = $1",
+        [digest]
+      );
+      assert.equal(await healthProof(), true);
+      const owner = `owner-${randomUUID()}@example.com`;
+      const user = await pool!.query<{ id: string }>(
+        "INSERT INTO exomem_users (email, email_verified_at) VALUES ($1, now()) RETURNING id",
+        [owner]
+      );
+      await pool!.query(
+        "INSERT INTO exomem_tenants (owner_user_id, status, desired_state) VALUES ($1, 'active', 'running')",
+        [user.rows[0]!.id]
+      );
+      const link = await createMagicAccessToken({
+        emailNormalized: owner,
+        tokenDigest: randomBytes(32),
+        browserChallengeDigest: randomBytes(32),
+        expiresAt: new Date(Date.now() + 15 * 60_000),
+        deliverySecretCiphertext: {
+          version: 1,
+          algorithm: "A256GCM",
+          iv: "i",
+          ciphertext: "c",
+          tag: "t",
+        },
+      });
+      assert.ok(link);
+      await pool!.query(
+        "UPDATE exomem_access_delivery_outbox SET next_attempt_at = now() - interval '10 minutes' WHERE id = $1",
+        [link.deliveryId]
+      );
+      assert.equal(await healthProof(), false);
+    });
+
+    it("ignores a digest that expired unsent past its month, but not a digest that failed otherwise", async () => {
+      const digest = await insertWaitingDigest();
+      const failWith = (code: string) =>
+        pool!.query(
+          `UPDATE exomem_email_outbox
+           SET state = 'failed', payload_ciphertext = NULL, last_error_code = $1, updated_at = now()
+           WHERE id = $2`,
+          [code, digest]
+        );
+      await failWith("EMAIL_EXPIRED");
+      assert.equal(await healthProof(), true);
+      await failWith("EMAIL_DELIVERY_UNAVAILABLE");
+      assert.equal(await healthProof(), false);
     });
 
     it("fails for a sign-in link that failed for any reason except being used, replaced or expired", async () => {

@@ -14,7 +14,7 @@ an account.
 #### Scenario: Signed-out visitor
 
 - **WHEN** a visitor with no usable session opens the consent page for a live OAuth request
-- **THEN** the page leads with Sign in, which returns to the same consent page after the magic link
+- **THEN** the page leads with Sign in, which returns to the same consent page after the emailed code
 - **AND** it then offers "New here? Use your invitation", with a paste fallback
 - **AND** reviewer access sits last, behind a "Reviewing Exomem for a directory?" disclosure
 

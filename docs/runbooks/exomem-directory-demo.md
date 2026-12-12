@@ -2,7 +2,7 @@
 
 ## Current recording: 0.106.0
 
-`/exomem/directory-review-0.106.0.mp4` shows actual native Claude results from
+`/evermatter/directory-review-0.106.0.mp4` shows actual native Claude results from
 the dedicated synthetic reviewer workspace on Exomem 0.106.0. It recovers a
 saved project decision and episode, shows the Bootstrap → Activate Context →
 Ask Memory → Read Memory trace, and explains that an unshared laptop audio
@@ -23,7 +23,7 @@ for Hugo's review.
 
 ## Previous recording: 0.104.0
 
-`/exomem/directory-review-0.104.0.mp4` records native ChatGPT interactions with
+`/evermatter/directory-review-0.104.0.mp4` records native ChatGPT interactions with
 the dedicated synthetic reviewer workspace on Exomem 0.104.0. It shows an
 original attachment read with its byte count and hash, an explicit sample-note
 save, recovery of that conclusion in a fresh chat, and the explanation that
@@ -45,7 +45,7 @@ for Hugo's review.
 
 ## Previous recording: 0.102.5
 
-`/exomem/directory-review-0.102.5.mp4` is a short, silent recording of native
+`/evermatter/directory-review-0.102.5.mp4` is a short, silent recording of native
 ChatGPT results from the dedicated synthetic directory-review sample on Exomem
 Cloud 0.102.5. It shows an explicit synthetic save result and independent
 recovery of the new conclusion in a separate chat.

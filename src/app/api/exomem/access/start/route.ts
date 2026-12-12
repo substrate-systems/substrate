@@ -12,6 +12,7 @@ import {
 } from "@/lib/exomem-hosted/http";
 import { clientAddressKey } from "@/lib/exomem-hosted/rate-limit";
 import { validatePublicAccessRequest } from "@/lib/exomem-hosted/sessions";
+import { SIGN_IN_PROOF_HEADER, signInProofExempt } from "@/lib/exomem-hosted/sign-in-proof";
 import { normalizeTimeZone } from "@/lib/exomem-hosted/time-zone";
 import { verifyTurnstileToken } from "@/lib/exomem-hosted/turnstile";
 
@@ -30,7 +31,9 @@ const NO_STORE = { "cache-control": "no-store" } as const;
  * An `emailScheme` other than "dark" or "light" is unknown, not an error.
  *
  * - A missing, invalid or reused Turnstile token: 400 `challenge_failed`.
- *   That answer depends on the token only, never on the email.
+ *   That answer depends on the token only, never on the email, except for the
+ *   sign-in proof's configured test addresses with its secret, which skip the
+ *   check (sign-in-proof.ts).
  * - An address that is not shaped like an email address: 400 `invalid_email`,
  *   after the challenge. Its shape says nothing about any account, and the
  *   page must not claim an email was sent when none could be.
@@ -61,10 +64,22 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     }
 
     const networkKey = clientAddressKey(request);
-    const verdict = await verifyTurnstileToken({
-      token: fields.turnstileToken,
-      remoteIp: networkKey,
+    // The production sign-in proof skips the bot check for its own test addresses only, and only
+    // with its secret; every rate limit still applies (sign-in-proof.ts).
+    const exempt = signInProofExempt({
+      email: fields.email,
+      presentedSecret: request.headers.get(SIGN_IN_PROOF_HEADER),
     });
+    if (exempt) {
+      emitAccessEvent({
+        event: "access.start.challenge_exempted",
+        outcome: "succeeded",
+        requestId,
+      });
+    }
+    const verdict = exempt
+      ? "passed"
+      : await verifyTurnstileToken({ token: fields.turnstileToken, remoteIp: networkKey });
     if (verdict === "failed") {
       emitAccessEvent({ event: "access.start.challenge_failed", outcome: "denied", requestId });
       return NextResponse.json(
@@ -94,7 +109,6 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       emailScheme: exomemEmailScheme(fields.emailScheme),
       themeChoice: exomemThemeChoice(fields.themeChoice),
       requestId,
-      resend: false,
     });
     emitAccessEvent({ event: "access.start.accepted", outcome: "succeeded", requestId });
     return response;

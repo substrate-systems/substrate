@@ -34,7 +34,7 @@ On successful asset resolution, the system MUST respond with HTTP 302 and a `Loc
 
 #### Scenario: Redirect target is the GitHub CDN URL
 - **WHEN** an asset matching the requested format is found
-- **THEN** the response status is 302 and the `Location` header starts with `https://github.com/Artexis10/endstate-gui/releases/download/`
+- **THEN** the response status is 302 and the `Location` header starts with `https://github.com/substrate-systems/endstate-gui/releases/download/`
 
 ### Requirement: Upstream caching
 The system SHALL cache the GitHub release metadata fetch for 300 seconds using Next.js fetch revalidation.

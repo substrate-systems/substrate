@@ -37,8 +37,8 @@ const ENV_KEYS = [
   "CRON_SECRET",
   "EXOMEM_WHATS_NEW_GITHUB_API_URL",
   "EXOMEM_WHATS_NEW_GITHUB_TOKEN",
-  "ANTHROPIC_BASE_URL",
-  "ANTHROPIC_API_KEY",
+  "EXOMEM_WHATS_NEW_OPENROUTER_BASE_URL",
+  "EXOMEM_WHATS_NEW_OPENROUTER_API_KEY",
   "EXOMEM_WHATS_NEW_MODEL",
   "EXOMEM_WHATS_NEW_FIRST_MONTH",
 ] as const;
@@ -167,8 +167,8 @@ describe("the monthly selection, through the daily route", { skip: !databaseUrl 
     process.env.CRON_SECRET = CRON_SECRET;
     process.env.EXOMEM_WHATS_NEW_GITHUB_API_URL = github.origin;
     process.env.EXOMEM_WHATS_NEW_GITHUB_TOKEN = GITHUB_TOKEN;
-    process.env.ANTHROPIC_BASE_URL = model.origin;
-    delete process.env.ANTHROPIC_API_KEY;
+    process.env.EXOMEM_WHATS_NEW_OPENROUTER_BASE_URL = model.origin;
+    delete process.env.EXOMEM_WHATS_NEW_OPENROUTER_API_KEY;
     delete process.env.EXOMEM_WHATS_NEW_MODEL;
     database = await openIsolatedSchema("whats_new_route", databaseUrl!);
   });
@@ -291,7 +291,8 @@ describe("the monthly selection, through the daily route", { skip: !databaseUrl 
   });
 
   it("leaves the month waiting through an outage, after one retry", async () => {
-    process.env.ANTHROPIC_API_KEY = "test-key";
+    process.env.EXOMEM_WHATS_NEW_OPENROUTER_API_KEY = "test-key";
+    process.env.EXOMEM_WHATS_NEW_MODEL = "test-model";
     model.answers.push({ status: 500 }, { status: 529 });
     const run = await runRoute();
     assert.equal(run.body.state, "waiting_for_model");
@@ -299,14 +300,9 @@ describe("the monthly selection, through the daily route", { skip: !databaseUrl 
 
     assert.equal(model.requests.length, 2);
     const first = model.requests[0];
-    assert.equal(first.headers["x-api-key"], "test-key");
-    assert.equal(first.headers["anthropic-version"], "2026-10-21");
-    assert.equal(first.json.model, "claude-haiku-5-5");
-    assert.equal(
-      (first.json.output_config as { format: { type: string } }).format.type,
-      "json_schema"
-    );
-    assert.equal("temperature" in first.json, false);
+    assert.equal(first.headers.authorization, "Bearer test-key");
+    assert.equal(first.json.model, "test-model");
+    assert.equal((first.json.response_format as { type: string }).type, "json_schema");
     const prompt = JSON.stringify(first.json.messages);
     assert.ok(prompt.includes("Pinned memories stay at the top of search results."));
     for (const excluded of ["PRERELEASE NOTE", "DRAFT NOTE", "OLD NOTE"])
@@ -324,7 +320,7 @@ describe("the monthly selection, through the daily route", { skip: !databaseUrl 
     // The identity of the ranking: the configured name, the model the API reported, the prompt's hash.
     assert.deepEqual(
       [month.modelId, month.modelReported, month.promptVersion],
-      ["claude-haiku-5-5", "claude-haiku-5-5", WHATS_NEW_PROMPT_VERSION]
+      ["test-model", "test-model", WHATS_NEW_PROMPT_VERSION]
     );
     // Before the operator's own pick, neither the ranking nor an email built from it is on the page.
     assert.deepEqual(
@@ -439,9 +435,9 @@ describe("the monthly selection's branches", { skip: !databaseUrl }, () => {
     process.env.EXOMEM_WHATS_NEW_FIRST_MONTH = "2000-01";
     process.env.EXOMEM_WHATS_NEW_GITHUB_API_URL = github.origin;
     process.env.EXOMEM_WHATS_NEW_GITHUB_TOKEN = GITHUB_TOKEN;
-    process.env.ANTHROPIC_BASE_URL = model.origin;
-    process.env.ANTHROPIC_API_KEY = "test-key";
-    delete process.env.EXOMEM_WHATS_NEW_MODEL;
+    process.env.EXOMEM_WHATS_NEW_OPENROUTER_BASE_URL = model.origin;
+    process.env.EXOMEM_WHATS_NEW_OPENROUTER_API_KEY = "test-key";
+    process.env.EXOMEM_WHATS_NEW_MODEL = "test-model";
     database = await openIsolatedSchema("whats_new_branches", databaseUrl!);
   });
 
@@ -763,7 +759,7 @@ describe("the monthly selection's branches", { skip: !databaseUrl }, () => {
   describe("sending without approval", () => {
     const measuredMonths = ["2040-08", "2040-09", "2040-10"];
 
-    // The earlier months of this suite ran under the default model, and one of them scored 0; a
+    // The earlier months of this suite ran under the suite's first model, and one of those months missed every pick; a
     // model of its own starts this measurement at its first month.
     before(() => {
       process.env.EXOMEM_WHATS_NEW_MODEL = "model-a";

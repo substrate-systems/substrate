@@ -1,5 +1,6 @@
 import Link from "next/link";
 import Footer from "@/components/Footer";
+import { productPageUrl } from "@/lib/exomem/product-site";
 
 export default function NotFound() {
   return (
@@ -27,7 +28,7 @@ export default function NotFound() {
             Endstate
           </Link>
           <Link
-            href="/exomem"
+            href={productPageUrl("/exomem")}
             className="text-fg-secondary transition-colors duration-default hover:text-fg-primary"
           >
             Evermatter

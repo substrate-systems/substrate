@@ -1,0 +1,37 @@
+import { mock } from "node:test";
+import { createElement, type ReactNode } from "react";
+import { renderToString } from "react-dom/server";
+import { JSDOM } from "jsdom";
+
+let shellMocked = false;
+
+/**
+ * Renders the privacy page and returns the text of each heading, paragraph and list item, in
+ * order. The page shell and the link component are stood in for, since this runner loads no CSS
+ * or router. `exportsEnabled` sets the release flag that decides whether Home offers the export.
+ */
+export async function renderPrivacyBlocks(exportsEnabled: boolean): Promise<string[]> {
+  if (!shellMocked) {
+    mock.module("next/link", {
+      defaultExport: ({ children, href }: { children: ReactNode; href: string }) =>
+        createElement("a", { href }, children),
+    });
+    mock.module("../../public-page", {
+      namedExports: {
+        ExomemPublicPage: ({ children }: { children: ReactNode }) =>
+          createElement("main", null, children),
+      },
+    });
+    shellMocked = true;
+  }
+  const { default: ExomemPrivacyPage } = await import("../page");
+  const previous = process.env.EXOMEM_CLOUD_EXPORTS_ENABLED;
+  process.env.EXOMEM_CLOUD_EXPORTS_ENABLED = exportsEnabled ? "true" : "false";
+  try {
+    const { document } = new JSDOM(renderToString(createElement(ExomemPrivacyPage))).window;
+    return [...document.querySelectorAll("h2, p, li")].map((element) => element.textContent ?? "");
+  } finally {
+    if (previous === undefined) delete process.env.EXOMEM_CLOUD_EXPORTS_ENABLED;
+    else process.env.EXOMEM_CLOUD_EXPORTS_ENABLED = previous;
+  }
+}

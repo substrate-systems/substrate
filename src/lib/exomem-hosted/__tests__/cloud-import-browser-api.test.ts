@@ -77,9 +77,9 @@ test("a mutation binds its reply to the same import and keeps session credential
     value: { cookie: "exomem_csrf=synthetic-csrf" },
   });
   const receive: typeof fetch = async (input, init) => {
-    assert.equal(String(input), "/api/exomem/cloud/imports");
+    assert.equal(String(input), "/api/evermatter/cloud/imports");
     assert.equal(init?.credentials, "same-origin");
-    assert.equal(new Headers(init?.headers).get("x-exomem-csrf"), "synthetic-csrf");
+    assert.equal(new Headers(init?.headers).get("x-evermatter-csrf"), "synthetic-csrf");
     assert.equal(JSON.parse(String(init?.body)).import_id, importId);
     return Response.json({
       import: { ...status, import_id: "c64f5378-866f-4e5a-9006-acb21f24dc8a" },

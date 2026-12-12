@@ -19,28 +19,30 @@ const NOW = new Date("2026-10-12T09:00:00.000Z");
 const DAY = 86_400_000;
 
 describe("Exomem emails", () => {
-  it("keeps a sign-in token in the URL fragment, out of server logs and referrers", () => {
-    const token = Buffer.alloc(32, 0x61).toString("base64url");
-    const accessUrl = `https://substratesystems.io/exomem/sign-in#${token}`;
+  it("gives the sign-in code with its leading zero and no sign-in link, in the text and the HTML", () => {
     const rendered = renderExomemMagicLinkEmail({
-      accessUrl,
+      signInCode: "048913",
       expiresAt: new Date(NOW.getTime() + 15 * 60_000),
       now: NOW,
     });
-    assert.ok(rendered.htmlContent.includes(`href="${accessUrl}"`));
-    assert.ok(rendered.textContent.includes(accessUrl));
-    assert.equal(rendered.htmlContent.includes(`?token=${token}`), false);
+    for (const part of [rendered.textContent, rendered.htmlContent]) {
+      assert.ok(part.includes("048913"), "the code keeps its leading zero");
+      assert.equal(part.includes("/sign-in"), false, "no link to the sign-in page");
+    }
+    assert.ok(rendered.textContent.includes("Never share this code."));
   });
 
   it("builds a light email on light throughout, with dark only in its dark-scheme block", () => {
     // Gmail on the web reads the inline styles and shows the first image only. A light
     // base must put every light value there, and the dark values only in the block.
     const { dark, light } = exomemTokens();
-    const html = renderExomemMagicLinkEmail({
-      accessUrl: "https://substratesystems.io/exomem/sign-in#token",
-      expiresAt: new Date(NOW.getTime() + 15 * 60_000),
-      now: NOW,
+    const html = renderExomemReadyEmail({
       scheme: "light",
+      homeUrl: "https://substratesystems.io/exomem/home",
+      recipientName: "Alex",
+      connected: true,
+      billing: null,
+      timeZone: "Europe/Berlin",
     }).htmlContent;
     const [head, body] = html.split("</head>");
     const block = head.slice(head.indexOf(`@media ${exomemEmailSchemeQuery("dark")}`));
@@ -57,6 +59,51 @@ describe("Exomem emails", () => {
     assert.ok(body.slice(0, body.indexOf('.png"')).endsWith("-light"));
     assert.ok(block.includes(".x-img-light { display: none"), "the block hides the light image");
     assert.ok(head.includes('<meta name="color-scheme" content="light dark">'));
+  });
+
+  it("builds the sign-in email dark inline, with light only in its light-scheme block", () => {
+    // Gmail and Outlook for Windows read only the inline styles and recolour them in their own
+    // dark modes, but never an image. Dark inline styles and dark images survive both; light
+    // applies only where the client reads the block, and its images switch with the card.
+    const { dark, light } = exomemTokens();
+    const html = renderExomemMagicLinkEmail({
+      signInCode: "482913",
+      expiresAt: new Date(NOW.getTime() + 15 * 60_000),
+      now: NOW,
+    }).htmlContent;
+    const [head, body] = html.split("</head>");
+    const block = head.slice(head.indexOf(`@media ${exomemEmailSchemeQuery("light")}`));
+
+    assert.ok(block.length < head.length, "the email has a light-scheme block");
+    assert.equal(head.includes(exomemEmailSchemeQuery("dark")), false);
+    for (const name of ["--bg-frame", "--bg-base", "--fg-primary", "--fg-body"]) {
+      assert.notEqual(light[name], dark[name], name);
+      assert.ok(body.includes(dark[name]), `${name} is dark inline`);
+      assert.equal(body.includes(light[name]), false, `${name} is never light inline`);
+      assert.ok(block.includes(light[name]), `${name} is light in the block`);
+    }
+    assert.ok(body.slice(0, body.indexOf('.png"')).endsWith("-dark"));
+    assert.ok(block.includes(".x-img-dark { display: none"), "the block hides the dark image");
+    assert.ok(head.includes('<meta name="color-scheme" content="dark light">'));
+  });
+
+  it("gives the sign-in code as one unbroken run of digits in the subject, the HTML and the text", () => {
+    // Mail clients find a one-time code only as plain digits next to the word "code";
+    // a space, a split cell or an image between the digits hides it from them.
+    const email = renderExomemMagicLinkEmail({
+      signInCode: "482913",
+      expiresAt: new Date(NOW.getTime() + 15 * 60_000),
+      now: NOW,
+    });
+    assert.equal(email.subject, "482913 is your Evermatter code");
+    assert.ok(email.textContent.includes("Your sign-in code: 482913\n"));
+    const document = new JSDOM(email.htmlContent).window.document;
+    const holders = [...document.body.querySelectorAll("*")].filter(
+      (element) => element.children.length === 0 && element.textContent?.includes("482913")
+    );
+    assert.equal(holders.length, 1, "one element holds the code");
+    assert.equal(holders[0].textContent, "482913");
+    assert.ok(holders[0].previousElementSibling?.textContent?.includes("code"));
   });
 
   it("loads every image from a served file, the wordmark at half the pixels its PNG holds", () => {
@@ -237,9 +284,12 @@ describe("explicit account email theme", () => {
 
   for (const themeChoice of ["light", "dark"] as const) {
     it(`keeps an explicit ${themeChoice} email in that scheme without a device override`, () => {
-      const email = renderExomemMagicLinkEmail({
-        accessUrl: "https://example.test/sign-in",
-        expiresAt: new Date(Date.now() + 60_000),
+      const email = renderExomemConfirmNewEmailEmail({
+        confirmUrl: "https://example.test/exomem/email-change/confirm#token",
+        newEmail: "new@example.test",
+        expiresAt: new Date(NOW.getTime() + 60_000),
+        now: NOW,
+        timeZone: null,
         scheme: themeChoice === "light" ? "dark" : "light",
         themeChoice,
       });

@@ -1,0 +1,536 @@
+import assert from "node:assert/strict";
+import { after, afterEach, before, beforeEach, it, mock } from "node:test";
+import { JSDOM } from "jsdom";
+import { act, createElement, type ReactElement, type ReactNode } from "react";
+import type { Root } from "react-dom/client";
+import {
+  NO_KEYS_SIDE_RECORDS,
+  verifyCeremonyProof,
+  type CeremonyArguments,
+  type CeremonyProof,
+} from "@/lib/exomem-hosted/ceremony-proof";
+import type { ExomemSql } from "@/lib/exomem-hosted/db";
+import { HostedBrowserError } from "@/lib/exomem-hosted/hosted-browser";
+import { dayMonthTime } from "../../home/home-format";
+import { mintCodeWrap } from "../codes";
+import type { LockStatus, TenantLockWait } from "../lock-api";
+import { base64url, ceremonyPublicKey, keyCheckValue, newRoot } from "../lock-format";
+import type { LockedCellProof, LockedCellRefusal } from "../locked-cell";
+
+const CELL = "abcdefghijklmn23";
+const TENANT = "44444444-4444-4444-8444-444444444444";
+const SESSION = "55555555-5555-4555-8555-555555555555";
+const HOUR = 3_600_000;
+
+// One locked cell per test: a real root, its ceremony key and a recovery-code wrap, so the
+// unlock and the signature run the browser's own code and the server's own verification.
+type Cell = Awaited<ReturnType<typeof lockedCell>>;
+async function lockedCell() {
+  const root = newRoot();
+  const recovery = await mintCodeWrap({
+    kind: "recovery",
+    root,
+    cellId: CELL,
+    rootKeyVersion: 1,
+    tenantId: TENANT,
+    codeKeyVersion: 1,
+  });
+  const publicKey = Buffer.from(await ceremonyPublicKey(root, CELL, 1));
+  const used = new Set<string>();
+  // The challenge ledger's insert: the digest is the first value, and a reused one returns no row.
+  const tx: ExomemSql = async (_strings, ...values) => {
+    const digest = (values[0] as Buffer).toString("hex");
+    if (used.has(digest)) return { rows: [] };
+    used.add(digest);
+    return { rows: [{ challenge_digest: values[0] }] };
+  };
+  const records = {
+    ...NO_KEYS_SIDE_RECORDS,
+    ceremonyPublicKey: async (_tx: ExomemSql, cell: string) => (cell === CELL ? publicKey : null),
+  };
+  return {
+    recoveryCode: recovery.code,
+    wrap: recovery.wrap,
+    keyCheck: base64url(keyCheckValue(root, CELL, 1)),
+    verify<O extends "cancelLockWait" | "exportLockedCell" | "deleteLockedCell">(
+      op: O,
+      args: CeremonyArguments[O],
+      proof: CeremonyProof
+    ) {
+      return verifyCeremonyProof(tx, { op, args, sessionId: SESSION, cell: CELL, proof, records });
+    },
+  };
+}
+
+function lockedStatus(wait: TenantLockWait | null, waitHours: number | null = 168): LockStatus {
+  return {
+    cellId: CELL,
+    tenantId: TENANT,
+    ceremonyKeyRegistered: true,
+    enabled: true,
+    enabledAt: "2026-12-01T09:00:00.000Z",
+    rootKeyVersion: 1,
+    savedCodeConfirmed: true,
+    totpRequired: false,
+    totpLocked: false,
+    nextCodeKeyVersion: 2,
+    activeCodeKeys: [],
+    passwordPausedUntil: null,
+    passwordFloorGuesses: 1e10,
+    sessionId: SESSION,
+    serverNow: new Date().toISOString(),
+    readAt: Date.now(),
+    waitHours,
+    wait,
+    wraps: [
+      {
+        wrapId: "00000000-0000-4000-8000-000000000001",
+        method: "recovery_code",
+        createdAt: "2026-12-01T09:00:00.000Z",
+      },
+    ],
+  };
+}
+
+function waitOf(operation: TenantLockWait["operation"], state: TenantLockWait["state"]) {
+  return {
+    waitId: "66666666-6666-4666-8666-666666666666",
+    operation,
+    state,
+    requestedAt: "2026-12-03T08:15:00.000Z",
+    dueAt: "2026-12-10T08:15:00.000Z",
+    closesAt: "2026-12-17T08:15:00.000Z",
+  } satisfies TenantLockWait;
+}
+
+let cell: Cell;
+let reads: (() => Promise<LockStatus>)[];
+let lockApi: {
+  startLockWait: (input: { operation: string }) => Promise<TenantLockWait>;
+  cancelLockWait: (input: { proof: CeremonyProof }) => Promise<{ cancelled: boolean }>;
+};
+let proofsAsked: string[];
+
+before(() => {
+  for (const path of [
+    "../lock.module.css",
+    "../../../../components/exomem/phone.module.css",
+    "../../../../components/exomem/Button.module.css",
+    "../../../../components/exomem/Modal.module.css",
+    "../../../../components/exomem/TextField.module.css",
+    "../../../../components/exomem/Transitions.module.css",
+  ])
+    mock.module(path, { defaultExport: {} });
+  mock.module("../../home/home-chrome.tsx", {
+    namedExports: {
+      Section: ({ title, children }: { title: string; children?: ReactNode }) =>
+        createElement("section", null, createElement("h2", null, title), children),
+    },
+  });
+  mock.module("next/link", {
+    defaultExport: ({ children, href }: { children: ReactNode; href: string }) =>
+      createElement("a", { href }, children),
+  });
+  const unused = () => Promise.reject(new Error("not part of the wait"));
+  mock.module("../lock-api.ts", {
+    namedExports: {
+      HOME_WAIT_OPERATIONS: ["export", "delete"],
+      readLockStatus: () => {
+        const next = reads.shift();
+        assert.ok(next, "an unexpected lock status read");
+        return next();
+      },
+      unlockCodeWrap: (input: { kind: string }) => {
+        assert.equal(input.kind, "recovery");
+        return Promise.resolve({
+          wrapId: "00000000-0000-4000-8000-000000000001",
+          wrap: cell.wrap,
+          keyCheckValue: cell.keyCheck,
+          rootKeyVersion: 1,
+        });
+      },
+      startLockWait: (input: { operation: string }) => lockApi.startLockWait(input),
+      cancelLockWait: (input: { proof: CeremonyProof }) => lockApi.cancelLockWait(input),
+      issueLockChallenge: unused,
+      registerLockCeremonyKey: unused,
+      enableTenantLock: unused,
+      enrolLockWrap: unused,
+      removeLockWrap: unused,
+      passkeyEnrolmentCandidates: unused,
+      passkeyLockOptions: unused,
+      unlockWithPasskeyAssertion: unused,
+      issuePasswordUnlockChallenge: unused,
+      unlockWithPasswordCheck: unused,
+    },
+  });
+  // The factor checks have their own suites; here a check passes when the person clicks it.
+  mock.module("../../_factors/factor-flow.tsx", {
+    namedExports: {
+      ProofDialog: ({ need, onProved }: { need: string; onProved: () => void }) =>
+        createElement(
+          "button",
+          {
+            type: "button",
+            onClick: () => {
+              proofsAsked.push(need);
+              onProved();
+            },
+          },
+          `Pass the ${need} check`
+        ),
+    },
+  });
+  mock.module("../../_factors/factor-api.ts", {
+    namedExports: {
+      sendEmailCheck: unused,
+      passEmailCheck: unused,
+      readFactors: unused,
+      refusalCode: (error: unknown) => (error instanceof HostedBrowserError ? error.code : null),
+    },
+  });
+});
+after(() => mock.reset());
+beforeEach(async () => {
+  cell = await lockedCell();
+  reads = [];
+  proofsAsked = [];
+  lockApi = {
+    startLockWait: () => assert.fail("no request starts in this test"),
+    cancelLockWait: () => assert.fail("no request is cancelled in this test"),
+  };
+});
+
+let cleanup: (() => Promise<void>) | null = null;
+afterEach(async () => {
+  await cleanup?.();
+  cleanup = null;
+});
+
+async function mount(element: ReactElement) {
+  const dom = new JSDOM('<!doctype html><div id="mount"></div>', {
+    url: "http://localhost/exomem/home",
+  });
+  Object.assign(dom.window.HTMLDialogElement.prototype, {
+    showModal(this: HTMLDialogElement) {
+      this.setAttribute("open", "");
+    },
+    close(this: HTMLDialogElement) {
+      this.removeAttribute("open");
+    },
+  });
+  const originals = new Map<string, PropertyDescriptor | undefined>();
+  for (const [key, value] of Object.entries({
+    window: dom.window,
+    document: dom.window.document,
+    navigator: dom.window.navigator,
+    IS_REACT_ACT_ENVIRONMENT: true,
+  })) {
+    originals.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
+    Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
+  }
+  const { createRoot } = await import("react-dom/client");
+  const root: Root = createRoot(dom.window.document.getElementById("mount")!);
+  await act(async () => root.render(element));
+  cleanup = async () => {
+    await act(async () => root.unmount());
+    dom.window.close();
+    for (const [key, descriptor] of originals) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+  };
+
+  const text = () => dom.window.document.body.textContent ?? "";
+  const button = (label: string) => {
+    const buttons = [...dom.window.document.querySelectorAll("button")];
+    return (
+      buttons.find((element) => element.textContent === label) ??
+      buttons.find((element) => element.textContent?.startsWith(label))
+    );
+  };
+  // A fact row's value, read by its label, so a test checks what sits next to what.
+  const fact = (label: string) =>
+    [...dom.window.document.querySelectorAll("dt")].find((term) => term.textContent === label)
+      ?.nextElementSibling?.textContent ?? null;
+  const until = async (ready: () => unknown, what: string) => {
+    for (let waited = 0; waited < 10_000; waited += 25) {
+      if (ready()) return;
+      await act(() => new Promise((resolve) => setTimeout(resolve, 25)));
+    }
+    assert.fail(`waited for ${what}; the page said: ${text()}`);
+  };
+  const click = async (label: string) => {
+    await until(() => button(label), `the "${label}" button`);
+    await act(async () => button(label)!.click());
+  };
+  const type = async (label: string, value: string) => {
+    const field = [...dom.window.document.querySelectorAll("label")].find(
+      (element) => element.textContent === label
+    );
+    assert.ok(field, `the "${label}" field in: ${text()}`);
+    const input = dom.window.document.getElementById(field.htmlFor) as HTMLInputElement;
+    const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!;
+    await act(async () => {
+      setter.set!.call(input, value);
+      input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+    });
+  };
+  const submit = async (label: string) => {
+    await until(() => button(label), `the "${label}" submit`);
+    await act(async () => {
+      button(label)!
+        .closest("form")
+        ?.dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true }));
+    });
+  };
+  return { root, text, button, fact, until, click, type, submit };
+}
+
+async function lockSection(props: { revision?: number; onNoticesStale?: () => void } = {}) {
+  const { TenantLockHome } = await import("../lock-flow");
+  const element = (revision: number) =>
+    createElement(TenantLockHome, {
+      enabled: true,
+      email: "owner@example.com",
+      onSignedOut: () => assert.fail("the session stays valid"),
+      onNoticesStale: props.onNoticesStale,
+      revision,
+    });
+  const page = await mount(element(props.revision ?? 0));
+  return {
+    ...page,
+    rerender: (revision: number) => act(async () => page.root.render(element(revision))),
+  };
+}
+
+it("shows a waiting request's server dates and cancels it with an unlock the server verifies", async () => {
+  const wait = waitOf("export", "waiting");
+  reads = [async () => lockedStatus(wait), async () => lockedStatus(null)];
+  const cancels: CeremonyProof[] = [];
+  lockApi.cancelLockWait = async ({ proof }) => {
+    await cell.verify("cancelLockWait", {}, proof);
+    cancels.push(proof);
+    return { cancelled: true };
+  };
+  const page = await lockSection();
+  await page.until(() => page.fact("Request"), "the request card");
+  assert.equal(page.fact("Request"), "Export the vault");
+  assert.equal(page.fact("State"), "Waiting");
+  assert.equal(page.fact("Asked"), dayMonthTime(wait.requestedAt));
+  assert.equal(page.fact("Can run from"), dayMonthTime(wait.dueAt));
+  assert.equal(page.fact("Closes"), dayMonthTime(wait.closesAt));
+  assert.equal(page.fact("Use it from"), null, "a waiting request has nowhere to be used yet");
+
+  await page.click("Cancel the request");
+  await page.until(() => page.text().includes("Unlock to cancel the request"), "the unlock");
+  assert.equal(page.button("I lost every unlock method"), undefined, "one request at a time");
+  await page.click("Use the recovery code");
+  await page.type("Recovery or contact code", cell.recoveryCode);
+  await page.submit("Unlock");
+  await page.until(() => page.text().includes("Request cancelled."), "the cancel note");
+  assert.equal(cancels.length, 1);
+  assert.equal(page.fact("Request"), null, "the reread status has no request");
+});
+
+it("closes the unlock's method list on Cancel and leaves the request waiting", async () => {
+  reads = [async () => lockedStatus(waitOf("export", "waiting"))];
+  lockApi.cancelLockWait = async () => assert.fail("Cancel sends nothing");
+  const page = await lockSection();
+  await page.click("Cancel the request");
+  await page.until(() => page.text().includes("Unlock to cancel the request"), "the unlock");
+  await page.click("Cancel");
+  await page.until(
+    () => !page.text().includes("Unlock to cancel the request"),
+    "the dialog closed"
+  );
+  assert.equal(page.fact("State"), "Waiting");
+});
+
+it("signs the cancel on the server's clock when the device runs two minutes fast", async () => {
+  // The server's verification below reads `new Date()`, which keeps the real time.
+  const realNow = Date.now;
+  const fastClock = mock.method(Date, "now", () => realNow.call(Date) + 120_000);
+  try {
+    reads = [async () => lockedStatus(waitOf("export", "waiting")), async () => lockedStatus(null)];
+    lockApi.cancelLockWait = async ({ proof }) => {
+      await cell.verify("cancelLockWait", {}, proof);
+      return { cancelled: true };
+    };
+    const page = await lockSection();
+    await page.click("Cancel the request");
+    await page.click("Use the recovery code");
+    await page.type("Recovery or contact code", cell.recoveryCode);
+    await page.submit("Unlock");
+    await page.until(() => page.text().includes("Request cancelled."), "the cancel note");
+  } finally {
+    fastClock.mock.restore();
+  }
+});
+
+it("says nothing was waiting when the request ran before the cancel, and rereads the notices", async () => {
+  // Home read a matured request; by the cancel, someone holding the session had used it.
+  reads = [async () => lockedStatus(waitOf("export", "matured")), async () => lockedStatus(null)];
+  lockApi.cancelLockWait = async ({ proof }) => {
+    await cell.verify("cancelLockWait", {}, proof);
+    return { cancelled: false };
+  };
+  let noticeRereads = 0;
+  const page = await lockSection({ onNoticesStale: () => (noticeRereads += 1) });
+  await page.click("Cancel the request");
+  await page.click("Use the recovery code");
+  await page.type("Recovery or contact code", cell.recoveryCode);
+  await page.submit("Unlock");
+  await page.until(
+    () => page.text().includes("Nothing was waiting. Check your notices for what ran."),
+    "the note"
+  );
+  assert.equal(page.text().includes("Request cancelled."), false);
+  assert.equal(noticeRereads, 1);
+});
+
+it("names where a matured request is used, and Home's card offers no way to use it", async () => {
+  reads = [async () => lockedStatus(waitOf("export", "matured"))];
+  const page = await lockSection();
+  await page.until(() => page.fact("State"), "the request card");
+  assert.equal(page.fact("State"), "Can run now");
+  assert.equal(page.fact("Use it from"), "Export, on this page");
+  assert.equal(page.button("Use the request that waited"), undefined);
+  assert.ok(page.button("Cancel the request"));
+});
+
+it("marks the lock status as not current when a reread fails, keeping what it last read", async () => {
+  reads = [
+    async () => lockedStatus(waitOf("delete", "waiting")),
+    () => Promise.reject(new HostedBrowserError({ code: "UNAVAILABLE", message: "down" }, 503)),
+  ];
+  const page = await lockSection();
+  await page.until(() => page.fact("Request"), "the request card");
+  assert.equal(page.text().includes("Not current"), false);
+  await page.rerender(1);
+  await page.until(() => page.text().includes("Not current: the last read failed."), "the mark");
+  assert.equal(page.fact("Request"), "Delete the account");
+});
+
+it("states the lost path's terms, then starts the request once the emailed code passes", async () => {
+  const started = waitOf("delete", "waiting");
+  reads = [async () => lockedStatus(null), async () => lockedStatus(started)];
+  const starts: string[] = [];
+  lockApi.startLockWait = async ({ operation }) => {
+    starts.push(operation);
+    if (starts.length === 1)
+      throw new HostedBrowserError({ code: "EMAIL_CHECK_REQUIRED", message: "email" }, 403);
+    return started;
+  };
+  const page = await lockSection();
+  await page.click("Unlock…");
+  await page.click("I lost every unlock method");
+  const before = Date.now();
+  await page.click("Delete the account");
+  const after = Date.now();
+  assert.ok(
+    [before, after]
+      .map((now) => dayMonthTime(new Date(now + 168 * HOUR).toISOString()))
+      .includes(page.fact("Can run from")!),
+    `the wait's end follows the server's wait length: ${page.fact("Can run from")}`
+  );
+  assert.equal(page.fact("Cancelled by"), "Any unlock of this vault");
+  assert.equal(
+    page.fact("If the cell locks before it runs"),
+    "The request ends and the vault is lost"
+  );
+  assert.equal(page.fact("Sign-in factor lost, no code"), "The request can’t start and the vault is lost");
+
+  await page.click("Start the request");
+  await page.click("Pass the mailbox check");
+  await page.until(() => page.text().includes("Request started"), "the started request");
+  assert.deepEqual(starts, ["delete", "delete"]);
+  assert.deepEqual(proofsAsked, ["mailbox"]);
+  assert.equal(page.fact("Can run from"), dayMonthTime(started.dueAt));
+});
+
+it("says the wait's end is unknown when the server can't read its length", async () => {
+  const { LostDialog } = await import("../lock-flow");
+  const page = await mount(
+    createElement(LostDialog, {
+      status: lockedStatus(null, null),
+      operation: "export",
+      email: null,
+      onStarted: () => undefined,
+      onClose: () => undefined,
+      onSignedOut: () => undefined,
+    })
+  );
+  assert.equal(page.fact("Can run from"), "Unknown: the wait setting can’t be read");
+});
+
+async function gate(input: {
+  status: LockStatus;
+  run: (lock: LockedCellProof) => Promise<LockedCellRefusal>;
+}) {
+  const { LockedCellGate } = await import("../locked-cell");
+  return mount(
+    createElement(LockedCellGate<"exportLockedCell">, {
+      status: input.status,
+      operation: "exportLockedCell",
+      arguments: { exportId: EXPORT_ID, recipient: RECIPIENT, supersedesExportId: null },
+      email: "owner@example.com",
+      run: input.run,
+      onClose: () => undefined,
+      onSignedOut: () => assert.fail("the session stays valid"),
+    })
+  );
+}
+const EXPORT_ID = "77777777-7777-4777-8777-777777777777";
+const RECIPIENT = "age1examplerecipientforthegatetest";
+
+it("sends a locked cell's export with an unlock proof bound to its id and recipient", async () => {
+  const sent: LockedCellProof[] = [];
+  const page = await gate({
+    status: lockedStatus(null),
+    run: async (lock) => {
+      sent.push(lock);
+      return null;
+    },
+  });
+  await page.click("Use the recovery code");
+  await page.type("Recovery or contact code", cell.recoveryCode);
+  await page.submit("Unlock");
+  await page.until(() => sent.length === 1, "the export call");
+  assert.ok(sent[0]);
+  assert.equal("totpCode" in sent[0], false, "no app code when the account has no app");
+  await cell.verify(
+    "exportLockedCell",
+    { exportId: EXPORT_ID, recipient: RECIPIENT, supersedesExportId: null },
+    sent[0].proof
+  );
+});
+
+it("uses a matured export request without a proof, passing the checks it asks again", async () => {
+  const sent: LockedCellProof[] = [];
+  const wait = waitOf("export", "matured");
+  const page = await gate({
+    status: lockedStatus(wait),
+    run: async (lock) => {
+      sent.push(lock);
+      return sent.length === 1 ? { code: "FACTOR_CHECK_REQUIRED", text: "check" } : null;
+    },
+  });
+  await page.until(() => page.button("Use the request that waited"), "the use choice");
+  assert.ok(page.text().includes(`Closes ${dayMonthTime(wait.closesAt)}`));
+  assert.equal(page.button("I lost every unlock method"), undefined, "one request at a time");
+  await page.click("Use the request that waited");
+  await page.click("Pass the factor_check check");
+  await page.until(() => sent.length === 2, "the second call");
+  assert.deepEqual(sent, [null, null]);
+});
+
+it("leads an owner without a secret to the export request, not a choice of requests", async () => {
+  const page = await gate({
+    status: lockedStatus(null),
+    run: () => assert.fail("nothing is sent before a request matures"),
+  });
+  await page.click("I lost every unlock method");
+  await page.until(() => page.fact("Request"), "the request's terms");
+  assert.equal(page.fact("Request"), "Export the vault");
+  assert.equal(page.button("Delete the account"), undefined);
+});

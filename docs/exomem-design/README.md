@@ -16,7 +16,7 @@
 | --- | --- |
 | `README.md` | This file. Rules, system, surfaces, contracts, QA. |
 | `KICKOFF.md` | The prompt that starts the build in Claude Code. |
-| `system/tokens.css` | **Every colour** (dark + light), type families, radii, durations, easings, graph opacities, the scrollbar, focus ring, reduced motion. Extends `.brand-exomem` in `src/app/globals.css`. |
+| `system/tokens.css` | **Every colour** (dark + light), type families, radii, durations, easings, graph opacities, the scrollbar, focus ring, reduced motion. Extends `.brand-evermatter` in `src/app/globals.css`. |
 | `system/components.css` | Every class-based component style from the four product surfaces, verbatim from the boards, colours as tokens. Generated. |
 | `system/motion.css` | All 60 animations, verbatim, with the timing each element uses. Generated. |
 | `system/components.md` | The component inventory: exact specs and states for every control, container, brand element, graph element, reader block; every animation; the inline styles as built. |
@@ -49,7 +49,7 @@ How to read a `.dc.html`: markup inside `<x-dc>` uses `{{ holes }}`, `<sc-for li
 These came out of review. Breaking one is a bug, not a style choice.
 
 1. **Amber lights only live, retrieved or current state.** Never decoration, never a brand flourish. (Phosphor `#FFB000` dark, deep `#A86E00` light.)
-2. **The site follows the device's colour scheme until the person picks one; dark and light are equally canonical.** One subtle switch, site-wide (landing, flow, Home, viewer), remembered in `localStorage["exomem-theme"]`, applied as `data-theme` on `<html>` before first paint. Dark applies when the device says nothing. Emails use the scheme the person had on the site, and dark when that is unknown.
+2. **The site follows the device's colour scheme until the person picks one; dark and light are equally canonical.** One subtle switch, site-wide (landing, flow, Home, viewer), remembered in `localStorage["evermatter-theme-choice"]`, applied as `data-theme` on `<html>` before first paint. Dark applies when the device says nothing. Emails use the scheme the person had on the site, and dark when that is unknown.
 3. **Model every state.** Every button does something real. No dead buttons (e.g. "Not now" on the consent page leads to a modelled *declined* state).
 4. **Phone flow pages never scroll.** Each step fits one screen (layouts compute against the real screen height, 640–932 px). Home and the reader may scroll.
 5. **Every number is computed at render** — prices, dates, time limits, counts, sizes. Never hard-code "in 24 hours"; compute "kept 24 h, until 13 Oct, 14:20" in the reader's time zone.
@@ -68,7 +68,7 @@ These came out of review. Breaking one is a bug, not a style choice.
 
 ## 2. Design system (locked)
 
-Exomem is a sibling brand inside the Substrate system: it inherits Substrate's restraint and motion philosophy (`DESIGN_SYSTEM.md`) and overrides type, palette and accent within `.brand-exomem`.
+Exomem is a sibling brand inside the Substrate system: it inherits Substrate's restraint and motion philosophy (`DESIGN_SYSTEM.md`) and overrides type, palette and accent within `.brand-evermatter`.
 
 **The system is locked in code, not just described.** `system/tokens.css` holds every colour used anywhere in the design (each one in the boards maps to a token; near-duplicates were merged), `system/components.css` and `system/motion.css` hold every component style and animation verbatim, `system/components.md` is the inventory with exact specs and states, and the raw-colour lint fails the build on any raw colour. Adding a token, a component variant or an animation needs the product owner's yes. The tables below summarise; the files are the source of truth.
 
