@@ -116,6 +116,7 @@ export async function createLockTestContext(
   const scoped = new URL(databaseUrl);
   scoped.searchParams.set("options", `-c search_path=${schema},public`);
   await applyMigrations({ databaseUrl: scoped.toString() });
+  scoped.searchParams.set("application_name", schema);
   const pool = new Pool({ connectionString: scoped.toString(), max: 8 });
 
   async function interactiveTransaction<T>(callback: (tx: ExomemSql) => Promise<T>): Promise<T> {

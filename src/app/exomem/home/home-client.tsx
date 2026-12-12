@@ -255,8 +255,18 @@ export default function HomeClient({
   const [initialBrowserSession] = useState(() =>
     typeof document === "undefined" ? "" : csrfCookie()
   );
+  const [accountReloading, setAccountReloading] = useState(false);
   const accountChanged =
-    !signedOut && Boolean(browserSession && browserSession !== initialBrowserSession);
+    !signedOut &&
+    (accountReloading || Boolean(browserSession && browserSession !== initialBrowserSession));
+  const detectReplacementSession = useCallback(
+    (installed: string) => {
+      if (!installed || installed === initialBrowserSession) return false;
+      setAccountReloading(true);
+      return true;
+    },
+    [initialBrowserSession]
+  );
   useEffect(() => {
     // A new sign-in needs a fresh server gate and a fresh copy of every owner-scoped view.
     if (accountChanged) window.location.reload();
@@ -279,8 +289,9 @@ export default function HomeClient({
   const signOutResult = useRef<Promise<boolean> | null>(null);
   const goToSignIn = useCallback(async () => {
     // Wait for logout: late unauthorized reads redirect only when that logout failed.
-    if (!(await signOutResult.current)) window.location.replace(appPagePathHere("/exomem/sign-in"));
-  }, []);
+    if (!(await signOutResult.current) && !detectReplacementSession(csrfCookie()))
+      window.location.replace(appPagePathHere("/exomem/sign-in"));
+  }, [detectReplacementSession]);
   const [deleteStep, setDeleteStep] = useState<DeleteStep | null>(null);
   const [storageOpen, setStorageOpen] = useState(false);
   const [deleteMinutes, setDeleteMinutes] = useState<number | null>(null);
@@ -332,7 +343,7 @@ export default function HomeClient({
   const refreshStatus = useCallback(async (): Promise<StatusRead | null> => {
     return statusFlight.current(async () => {
       const requestedSession = csrfCookie();
-      if (requestedSession && requestedSession !== initialBrowserSession) return null;
+      if (detectReplacementSession(requestedSession)) return null;
       try {
         const next = await readStatus();
         if (requestedSession !== csrfCookie()) return null;
@@ -367,13 +378,13 @@ export default function HomeClient({
         return null;
       }
     });
-  }, [goToSignIn, initialBrowserSession]);
+  }, [goToSignIn, detectReplacementSession]);
 
   // A failed read keeps an account read before; with none, Home says it is unknown.
   const accountKnown = useRef(false);
   const refreshAccount = useCallback(async () => {
     const requestCsrf = csrfCookie();
-    if (requestCsrf && requestCsrf !== initialBrowserSession) return;
+    if (detectReplacementSession(requestCsrf)) return;
     try {
       const next = await readAccount();
       if (!mounted.current) return;
@@ -391,7 +402,7 @@ export default function HomeClient({
       if (error instanceof SignedOutError) goToSignIn();
       else if (mounted.current && !accountKnown.current) setAccountRead("failed");
     }
-  }, [goToSignIn, initialBrowserSession]);
+  }, [goToSignIn, detectReplacementSession]);
 
   const refreshEmailAccount = useCallback(() => {
     void refreshAccount();

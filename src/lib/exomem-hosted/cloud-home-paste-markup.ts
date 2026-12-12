@@ -13,10 +13,11 @@ export async function homePasteMarkup(text: string): Promise<MarkupCheck> {
   // Bound parser CPU and memory without holding a queue of owner text.
   if (activeChecks >= MAX_ACTIVE_CHECKS) return "busy";
   activeChecks += 1;
-  try {
-    return await new Promise<MarkupCheck>((resolve) => {
-      const deadline = performance.now() + MARKUP_CHECK_DEADLINE_MS;
-      const child = execFile(
+  return new Promise<MarkupCheck>((resolve) => {
+    const deadline = performance.now() + MARKUP_CHECK_DEADLINE_MS;
+    let child: ReturnType<typeof execFile>;
+    try {
+      child = execFile(
         process.execPath,
         [
           "--max-old-space-size=96",
@@ -39,11 +40,17 @@ export async function homePasteMarkup(text: string): Promise<MarkupCheck> {
           resolve(!error && result.success ? result.data : "unavailable");
         }
       );
-      // The callback reports failed startup and exit. A closed pipe must not crash the web process.
-      child.stdin?.on("error", () => {});
-      child.stdin?.end(text);
+    } catch {
+      activeChecks -= 1;
+      resolve("unavailable");
+      return;
+    }
+    // A signaling error can reach the callback before the child closes.
+    child.once("close", () => {
+      activeChecks -= 1;
     });
-  } finally {
-    activeChecks -= 1;
-  }
+    // The callback reports failed startup and exit. A closed pipe must not crash the web process.
+    child.stdin?.on("error", () => {});
+    child.stdin?.end(text);
+  });
 }

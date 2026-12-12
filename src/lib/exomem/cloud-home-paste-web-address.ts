@@ -1,17 +1,17 @@
 const HTTP_SCHEME = "https?:";
-const HTTP_ADDRESS = new RegExp(`${HTTP_SCHEME}\\S`, "i");
-const WEB_DESTINATION = new RegExp(`^(?:${HTTP_SCHEME}|//)`, "i");
-
-function stripUrlSeparators(text: string): string {
-  return text.replace(/[\t\n\r]/g, "");
-}
+const NETWORK_PATH = String.raw`[/\\]{2}`;
+const HTTP_ADDRESS = new RegExp(
+  String.raw`(?:^|[^\p{L}\p{N}+._-])${HTTP_SCHEME}\S|${HTTP_SCHEME}[\t\n\r]*${NETWORK_PATH}`,
+  "iu"
+);
+const WEB_DESTINATION = new RegExp(`^(?:${HTTP_SCHEME}|${NETWORK_PATH})`, "i");
 
 export function homePasteHasWebAddress(text: string): boolean {
-  // A scheme label followed by spaces can be prose. Browsers ignore tabs and line breaks.
-  return HTTP_ADDRESS.test(stripUrlSeparators(text));
+  // A shorthand URI needs a token boundary. An explicit network path also works across a break.
+  return HTTP_ADDRESS.test(text);
 }
 
 export function homePasteHasWebDestination(destination: string): boolean {
-  // An explicit Markdown destination can contain a scheme with no following characters.
-  return WEB_DESTINATION.test(stripUrlSeparators(destination).trimStart());
+  // Browsers ignore tabs and line breaks in URL targets and treat backslashes as URL separators.
+  return WEB_DESTINATION.test(destination.replace(/[\t\n\r]/g, "").trimStart());
 }

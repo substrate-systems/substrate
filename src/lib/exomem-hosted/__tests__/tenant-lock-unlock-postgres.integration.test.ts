@@ -571,8 +571,11 @@ describe("tenant lock unlock against real PostgreSQL", { skip: !DATABASE_URL }, 
       "SELECT count(*)::int AS n FROM exomem_email_outbox WHERE dedupe_key LIKE '%:app_locked:%'"
     );
     assert.equal(notices.rows[0].n, 1);
+    // Other integration suites share the database and can hold their own transactions open.
     const open = await ctx.pool.query(
-      "SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND state LIKE 'idle in transaction%'"
+      `SELECT count(*)::int AS n FROM pg_stat_activity
+       WHERE datname = current_database() AND application_name = current_setting('application_name')
+         AND state LIKE 'idle in transaction%'`
     );
     assert.equal(open.rows[0].n, 0);
   });

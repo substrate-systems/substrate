@@ -24,7 +24,7 @@ test("Home saves pasted text on the signed-in owner's cell and confirms reuse", 
   await expect(
     dialog.getByRole("button", { name: /Choose (files|photos or files)/ })
   ).toBeVisible();
-  const text = "HTTP: connection notes\nThe gate opened.";
+  const text = "HTTP: connection notes\nHTTPS:\nHTTP:\tConnection notes\nDraftHTTP:chapter notes.";
   const paste = dialog.getByRole("textbox", { name: "Paste text" });
   for (const receipt of ["Text saved.", "Text already saved."]) {
     await paste.fill(text);
@@ -56,17 +56,15 @@ test("the paste route rejects another tenant, failed CSRF, links and oversized t
     { text: "A passage", tenant_id: other.tenantId },
     { text: "https://example.test/reference" },
     { text: "See https://example.test/reference in this passage." },
+    { text: "https:\n//example.test/reference" },
     { text: "www.example.test/reference" },
     { text: "    www.example.test/reference" },
     { text: "    [reference](https&#58;//example.test/reference)" },
     { text: "[reference](https&#58;//example.test/reference)" },
+    { text: "[reference](/&#92;example.test/reference)" },
     { text: '<a href="https&#58;//example.test/reference">a link</a>' },
     { text: "\uD800" },
     { text: "é".repeat(8193) },
-    // Whether the parse times out depends on the machine. The inner link is unsafe in either case.
-    { text: "- ".repeat(8000) + "[reference](//example.test/reference)" },
-    { text: "> - ".repeat(4000) + "[reference](//example.test/reference)" },
-    { text: "[^a]: - ".repeat(2000) + "[reference](//example.test/reference)" },
   ]) {
     const response = await context.request.post(sourceRoute, { headers, data });
     expect(response.status()).toBe(400);
@@ -76,6 +74,17 @@ test("the paste route rejects another tenant, failed CSRF, links and oversized t
     data: { text: "A passage" },
   });
   expect(rejected.status()).toBe(403);
+  for (const prefix of ["- ".repeat(8000), "> - ".repeat(4000), "[^a]: - ".repeat(2000)]) {
+    // The checker can find the link, time out or exit early under resource pressure.
+    // Every outcome must refuse the request before the writer call.
+    const text = prefix + "[reference](//example.test/reference)";
+    const response = await context.request.post(sourceRoute, { headers, data: { text } });
+    expect([
+      "HOME_PASTE_MARKUP_UNSUPPORTED",
+      "HOME_PASTE_TOO_COMPLEX",
+      "HOME_PASTE_CHECK_UNAVAILABLE",
+    ]).toContain((await response.json()).error?.code);
+  }
   for (const tenantId of [owner.tenantId, other.tenantId]) {
     expect((await (await request.get(cellControl(tenantId))).json()).pasteCalls).toBeUndefined();
   }
