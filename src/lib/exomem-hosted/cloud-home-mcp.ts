@@ -1065,11 +1065,10 @@ const PastedSourceReceipt = z.object({
   }),
 });
 
-// These reasons come before the gateway forwards the call, so nothing reached the writer.
-// A cell refusal stays unknown: the writer also refuses with uncertain outcomes.
+// Only a refused token mint comes before the call. The gateway's CELL_NOT_READY also covers a
+// connection lost after the request was written, and a cell refusal can carry an uncertain
+// outcome, so both stay unknown.
 const PASTE_NOT_SENT: ReadonlySet<CloudHomeUnavailableReason> = new Set([
-  "CELL_STOPPED",
-  "CELL_NOT_READY",
   "HOME_CLIENT_DISABLED",
   "ACCOUNT_ACCESS_CLOSED",
 ]);
