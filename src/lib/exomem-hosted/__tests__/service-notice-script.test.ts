@@ -109,7 +109,7 @@ describe("closing the status issue", () => {
   it("closes the open issue with the operator's account", async () => {
     const { run, commands } = fakeGh({ open: [issue], closed: [] });
     const result = await closeIssueFor(incident, "A bad deploy.", "completed", run);
-    assert.deepEqual(result, { ref: "substrate-systems/exomem-status#42", alreadyClosed: false });
+    assert.deepEqual(result, { ref: "substrate-systems/evermatter-status#42", alreadyClosed: false });
     const close = commands.find((args) => args[1] === "close");
     assert.deepEqual(close?.slice(2, 3), ["42"]);
     assert.ok(close?.includes("A bad deploy."));
@@ -118,7 +118,7 @@ describe("closing the status issue", () => {
   it("comments on an issue the status monitor already closed, instead of failing", async () => {
     const { run, commands } = fakeGh({ open: [], closed: [issue] });
     const result = await closeIssueFor(incident, "A bad deploy.", "completed", run);
-    assert.deepEqual(result, { ref: "substrate-systems/exomem-status#42", alreadyClosed: true });
+    assert.deepEqual(result, { ref: "substrate-systems/evermatter-status#42", alreadyClosed: true });
     assert.equal(
       commands.some((args) => args[1] === "close"),
       false

@@ -25,7 +25,7 @@ import { parseArgs } from "node:util";
 import type { NoticeKind } from "../src/lib/exomem-hosted/service-notice-model";
 
 // The status repository is a third party's (GitHub's) place, so it is configuration.
-const DEFAULT_STATUS_REPO = "substrate-systems/exomem-status";
+const DEFAULT_STATUS_REPO = "substrate-systems/evermatter-status";
 const REQUEST_TIMEOUT_MS = 20_000;
 
 export type DescribedNotice = {

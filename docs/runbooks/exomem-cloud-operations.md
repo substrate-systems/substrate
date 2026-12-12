@@ -1988,7 +1988,7 @@ expected to be down. `--no-mirror` skips the status page.
 ### Configuration and grants
 
 - `EXOMEM_STATUS_REPO` names the status repository for the script. Default
-  `substrate-systems/exomem-status`.
+  `substrate-systems/evermatter-status`.
 - `exomem_gateway` has `SELECT` on `exomem_service_notices` and
   `exomem_service_notice_cells`, applied by `scripts/exomem-cloud-grants.sql`
   after each migration run.
