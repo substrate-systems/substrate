@@ -19,8 +19,9 @@ export function homePasteInputIssue(
   ) {
     return "too_large";
   }
-  // The writer accepts UTF-8 text. Only tab and line separators are useful control characters here.
-  if (hasLoneSurrogate(text) || /\p{Cc}/u.test(text.replace(/[\t\n\r]/g, ""))) return "invalid";
+  // The writer accepts UTF-8 text. Only tab, line and page separators are useful control characters
+  // here: slides paste line breaks as vertical tabs, and PDFs paste page breaks as form feeds.
+  if (hasLoneSurrogate(text) || /\p{Cc}/u.test(text.replace(/[\t\n\r\v\f]/g, ""))) return "invalid";
   if (homePasteHasWebAddress(text)) return "markup";
   return null;
 }

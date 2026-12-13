@@ -32,7 +32,13 @@ export async function homePasteMarkup(text: string): Promise<MarkupCheck> {
           maxBuffer: 64,
         },
         (error, stdout) => {
-          if ((error?.killed && error.signal === "SIGKILL") || performance.now() >= deadline) {
+          // V8 aborts at the heap cap above, so SIGABRT means the text was too large to parse,
+          // not that the checker is down.
+          if (
+            (error?.killed && error.signal === "SIGKILL") ||
+            error?.signal === "SIGABRT" ||
+            performance.now() >= deadline
+          ) {
             resolve("too_complex");
             return;
           }
