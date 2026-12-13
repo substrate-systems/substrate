@@ -234,7 +234,10 @@ export function createGatewayServer(options: GatewayServerOptions = {}): Server 
           .end(request.method === "GET" ? FAVICON : undefined);
         return;
       }
-      if (path === OPENAI_APPS_CHALLENGE_PATH && request.method === "GET") {
+      if (
+        path === OPENAI_APPS_CHALLENGE_PATH &&
+        (request.method === "GET" || request.method === "HEAD")
+      ) {
         await writeResponse(openAiAppsChallengeResponse(), response);
         return;
       }
