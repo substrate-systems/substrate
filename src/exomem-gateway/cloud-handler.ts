@@ -28,6 +28,7 @@ import {
   CLOUD_UPLOAD_SESSION_METHODS,
   CLOUD_UPLOAD_SESSION_REFUSAL_HEADER,
   CLOUD_UPLOAD_SESSION_SECRET_HEADER,
+  CLOUD_UPLOAD_SESSION_SENDER_METHODS,
   CLOUD_UPLOAD_SESSION_SENDER_PATH,
   CLOUD_UPLOAD_SESSIONS_PATH,
   CLOUD_UPLOAD_STATE_HEADER,
@@ -1265,7 +1266,9 @@ function forwardContentLength(request: Request, headers: Headers): void {
 }
 
 /**
- * The session routes answer 404 unless the flag is on and a cell is selected.
+ * All three session routes answer 404 unless the flag is on and a cell is
+ * selected: create (`/upload/sessions`), the sender (`/upload/sessions/sender`)
+ * and one session's own route (`/upload/sessions/{id}`).
  */
 function uploadSessionRoutesEnabled(
   config: ExomemCloudConfig,
@@ -1353,7 +1356,12 @@ function uploadSessionBusy(): Response {
   );
 }
 
-/** Fetch the sender using the same login and ticket the cell will check on create. */
+/**
+ * Fetch the sender for a client that holds a save's upload envelope. The
+ * gateway checks the envelope's login once, then reads the sender with an
+ * `upload-sender` proof that binds nothing and forwards no ticket, so no
+ * ticket and proof that could spend it travel on a read (D2).
+ */
 export async function handleCloudUploadSessionSenderRequest(
   request: Request,
   dependencies: CloudGatewayDependencies = {}
@@ -1363,8 +1371,11 @@ export async function handleCloudUploadSessionSenderRequest(
   if (!key || !uploadSessionRoutesEnabled(config, key)) {
     return new Response(null, { status: 404, headers: CACHE_HEADERS });
   }
-  if (request.method !== "GET") {
-    return new Response(null, { status: 405, headers: { ...CACHE_HEADERS, allow: "GET" } });
+  if (!CLOUD_UPLOAD_SESSION_SENDER_METHODS.includes(request.method)) {
+    return new Response(null, {
+      status: 405,
+      headers: { ...CACHE_HEADERS, allow: CLOUD_UPLOAD_SESSION_SENDER_METHODS.join(", ") },
+    });
   }
   if (hasForbiddenGatewayHeaders(request.headers)) {
     return errorResponse(400, "HOSTED_SELECTOR_REJECTED");
@@ -1377,12 +1388,11 @@ export async function handleCloudUploadSessionSenderRequest(
     dependencies.findLogin ?? findCloudOAuthLogin
   );
   if ("response" in admitted) return admitted.response;
-  const { ticket, login } = admitted;
+  const { login } = admitted;
   const traffic = await admitUploadSessionTraffic(login, dependencies);
   if ("response" in traffic) return traffic.response;
   try {
-    const headers = await cellUploadHeaders(login, key, config, { purpose: "upload", ticket });
-    setRenamed(headers, CLOUD_UPLOAD_TICKET_HEADER, ticket);
+    const headers = await cellUploadHeaders(login, key, config, { purpose: "upload-sender" });
     const called = await callUploadCell(
       request,
       login,
@@ -1399,11 +1409,11 @@ export async function handleCloudUploadSessionSenderRequest(
 }
 
 async function relayUploadSenderAnswer(upstream: Response): Promise<Response> {
+  // No ticket reaches the cell here, so its 401 refuses this gateway's proof, never the
+  // client's handoff: relaying its "handoff unusable" answer would make a client drop a live one.
   if (upstream.status === 401) {
-    const answer = await readCellUploadAnswerBytes(upstream);
-    return answer?.value.code === CELL_TICKET_REFUSAL
-      ? cellAnswerResponse(answer, 401, new Headers(CACHE_HEADERS))
-      : errorResponse(502, "CELL_AUTH_MISMATCH");
+    await upstream.body?.cancel().catch(() => undefined);
+    return errorResponse(502, "CELL_AUTH_MISMATCH");
   }
   const contentType = upstream.headers.get("content-type")?.split(";", 1)[0].trim().toLowerCase();
   if (upstream.status !== 200 || contentType !== "text/plain") {

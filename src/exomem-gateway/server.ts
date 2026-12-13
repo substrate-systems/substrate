@@ -249,7 +249,7 @@ export function createGatewayServer(options: GatewayServerOptions = {}): Server 
         response.writeHead(200, { ...CACHE_HEADERS, "content-type": "application/json" }).end(body);
         return;
       }
-      // The sender is a named route before the session-id prefix can take it.
+      // The upload and download handlers answer 404 themselves unless a cell is selected.
       const handle =
         cloudMcpPath &&
         path === cloudMcpPath &&
@@ -260,7 +260,8 @@ export function createGatewayServer(options: GatewayServerOptions = {}): Server 
             : // The session routes answer 404 themselves unless the flag is on.
               cloudMcpPath && path === CLOUD_UPLOAD_SESSIONS_PATH && request.method === "POST"
               ? handleCloudUploadSessionCreate
-              : cloudMcpPath && path === CLOUD_UPLOAD_SESSION_SENDER_PATH
+              : // The sender is a named route, so the session-id prefix below cannot take it.
+                cloudMcpPath && path === CLOUD_UPLOAD_SESSION_SENDER_PATH
                 ? handleCloudUploadSessionSender
                 : cloudMcpPath && path.startsWith(`${CLOUD_UPLOAD_SESSIONS_PATH}/`)
                   ? handleCloudUploadSession

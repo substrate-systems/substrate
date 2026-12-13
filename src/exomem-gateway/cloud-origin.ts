@@ -49,8 +49,9 @@ export const CLOUD_UPLOAD_TUS_RELAYED_HEADERS = [
   "location",
   "content-type",
 ];
-// The methods the contract's session route serves; create is POST-only.
+// The methods the contract's session and sender routes serve; create is POST-only.
 export const CLOUD_UPLOAD_SESSION_METHODS = ["HEAD", "PATCH", "GET", "DELETE"];
+export const CLOUD_UPLOAD_SESSION_SENDER_METHODS = ["GET"];
 // The cell answers an upload route with one small JSON object (`cell_answer_max_bytes`).
 export const CLOUD_UPLOAD_CELL_ANSWER_MAX_BYTES = 64 * 1024;
 // The wire contract (contracts/cloud-upload-sessions-v1.json) names two envelope
@@ -223,7 +224,9 @@ export async function signCloudUploadRoute(
 
 /**
  * Fresh origin for one forwarded request. An upload proof also names the
- * ticket it carries and a session proof the session. Download and import-recipient proofs each name one target.
+ * ticket it carries and a session proof the session. A sender proof names
+ * nothing: no proof that could spend a ticket travels on that read.
+ * Download and import-recipient proofs each name one target.
  * The payload field names are the wire contract's `proofs.purposes`.
  */
 export function signCloudOriginProof(
@@ -233,6 +236,7 @@ export function signCloudOriginProof(
     | { purpose: "mcp" }
     | { purpose: "upload"; ticket: string }
     | { purpose: "upload-session"; sessionId: string }
+    | { purpose: "upload-sender" }
     | { purpose: "download"; path: string }
     | {
         purpose: "import-recipient";
@@ -266,7 +270,8 @@ export function signCloudOriginProof(
         : {}),
     };
   } else {
-    payload = { purpose: "mcp" };
+    // `mcp` and `upload-sender` bind no target.
+    payload = { purpose: purpose.purpose };
   }
   return sign(payload, key, CLOUD_ORIGIN_AUDIENCE, login, ORIGIN_PROOF_TTL_SECONDS, now);
 }
