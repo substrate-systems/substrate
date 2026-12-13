@@ -71,7 +71,7 @@ export default function ExomemBenchmarksPage() {
       },
     },
     mainEntityOfPage: productPageUrl("/exomem/benchmarks"),
-    image: [`${siteConfig.url}/evermatter/og`],
+    image: [new URL("/evermatter/og", productPageUrl("/exomem/benchmarks")).toString()],
     isBasedOn: CONTRACT_URL,
   };
 
