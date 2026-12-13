@@ -46,6 +46,7 @@ export type FakeCellState = {
   pasteCalls?: string[];
   dropPasteReceipt?: boolean;
   pasteWarnings?: string[];
+  pasteWarningCount?: number;
   // Replaces the save_source answer, so a test can send Home a malformed or refused receipt.
   // null clears an override: JSON drops undefined, and /__control merges.
   pasteAnswer?: unknown;
@@ -140,7 +141,7 @@ export function startFakeCell(options: {
               state: reused ? "settled" : "committed",
               receipt_id: "fixture-receipt",
               path: "Knowledge Base/Sources/Pasted Text/fixture.md",
-              warnings_count: state.pasteWarnings?.length ?? 0,
+              warnings_count: state.pasteWarningCount ?? state.pasteWarnings?.length ?? 0,
             },
           },
         },

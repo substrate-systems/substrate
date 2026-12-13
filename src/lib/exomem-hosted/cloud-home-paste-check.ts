@@ -1,5 +1,6 @@
 import { stdin, stdout } from "node:process";
 import type { Root, RootContent } from "mdast";
+import { decodeString } from "micromark-util-decode-string";
 import {
   homePasteHasWebAddress,
   homePasteHasWebDestination,
@@ -7,6 +8,8 @@ import {
 import { parseExomemMarkdown } from "../exomem/markdown";
 
 function check(text: string) {
+  // Markdown leaves entity spellings in literal nodes. The writer still receives those bytes.
+  if (homePasteHasWebAddress(decodeString(text))) return "markup";
   const nodes: (Root | RootContent)[] = [parseExomemMarkdown(text)];
   while (nodes.length) {
     const node = nodes.pop();

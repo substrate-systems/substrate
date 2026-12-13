@@ -98,14 +98,15 @@ export function useHomePaste(session: string | null, available: boolean) {
       // can occur after the call.
       const refused = failure !== null && failure.status >= 400 && failure.status < 500;
       const text =
-        failure?.status === 429 || failure?.code === "HOME_PASTE_CHECK_UNAVAILABLE"
+        failure?.status === 429
           ? "Could not save. Wait a moment and try again."
           : failure?.status === 401 || failure?.code === "CSRF_REJECTED"
             ? "Not saved. Copy your text, then sign in again to save it."
             : failure?.code === "HOME_PASTE_MARKUP_UNSUPPORTED"
               ? INPUT_MESSAGES.markup
-              : failure?.code === "HOME_PASTE_TOO_COMPLEX"
-                ? "This text is too complex to check. Add it as a file."
+              : failure?.code === "HOME_PASTE_TOO_COMPLEX" ||
+                  failure?.code === "HOME_PASTE_CHECK_UNAVAILABLE"
+                ? "Could not check this text. Add it as a file."
                 : refused
                   ? "Not saved. Saving text is unavailable here. Add it as a file."
                   : UNCONFIRMED;
@@ -134,6 +135,10 @@ export function useHomePaste(session: string | null, available: boolean) {
 export type HomePaste = ReturnType<typeof useHomePaste>;
 
 export function HomePasteForm({ paste }: { paste: HomePaste }) {
+  const { warnings = [], warningCount = 0 } = paste.message ?? {};
+  const missingWarnings = warningCount - warnings.length;
+  const warningLabel = `Save warnings (${warningCount}${missingWarnings > 0 ? `, ${missingWarnings} unavailable` : ""})`;
+
   return (
     <form className={styles.content} onSubmit={(event) => void paste.save(event)}>
       <TextArea
@@ -165,19 +170,19 @@ export function HomePasteForm({ paste }: { paste: HomePaste }) {
           {paste.message.text}
         </p>
       )}
-      {paste.message && Boolean(paste.message.warningCount) && (
-        <details className={styles.text}>
-          <summary>Save warnings ({paste.message.warningCount})</summary>
-          <ul>
-            {paste.message.warnings?.map((warning, index) => (
-              <li key={index}>{warning}</li>
-            ))}
-            {(paste.message.warningCount ?? 0) > (paste.message.warnings?.length ?? 0) && (
-              <li>Other warning details are unavailable.</li>
-            )}
-          </ul>
-        </details>
-      )}
+      {warningCount > 0 &&
+        (warnings.length === 0 ? (
+          <p className={styles.text}>{warningLabel}</p>
+        ) : (
+          <details className={styles.text}>
+            <summary>{warningLabel}</summary>
+            <ul>
+              {warnings.map((warning, index) => (
+                <li key={index}>{warning}</li>
+              ))}
+            </ul>
+          </details>
+        ))}
     </form>
   );
 }

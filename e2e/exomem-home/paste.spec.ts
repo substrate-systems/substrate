@@ -37,10 +37,12 @@ test("Home saves pasted text on the signed-in owner's cell and confirms reuse", 
   expect((await ownCell.json()).pasteCalls).toEqual([text, text]);
   expect((await otherCell.json()).pasteCalls).toBeUndefined();
   const warning = "Removed a card number before saving.";
-  await request.post(cellControl(owner.tenantId), { data: { pasteWarnings: [warning] } });
+  await request.post(cellControl(owner.tenantId), {
+    data: { pasteWarnings: [warning], pasteWarningCount: 3 },
+  });
   await paste.fill("A new passage.");
   await dialog.getByRole("button", { name: "Save text" }).click();
-  await dialog.getByText("Save warnings (1)", { exact: true }).click();
+  await dialog.getByText("Save warnings (3, 2 unavailable)", { exact: true }).click();
   await expect(dialog.getByText(warning, { exact: true })).toBeVisible();
 });
 
@@ -61,6 +63,8 @@ test("the paste route rejects another tenant, failed CSRF, links and oversized t
     { text: "    www.example.test/reference" },
     { text: "    [reference](https&#58;//example.test/reference)" },
     { text: "[reference](https&#58;//example.test/reference)" },
+    { text: "`https&#58;//example.test/reference`" },
+    { text: "```\nhttps&colon;//example.test/reference\n```" },
     { text: "[reference](/&#92;example.test/reference)" },
     { text: '<a href="https&#58;//example.test/reference">a link</a>' },
     { text: "\uD800" },
@@ -74,11 +78,15 @@ test("the paste route rejects another tenant, failed CSRF, links and oversized t
     data: { text: "A passage" },
   });
   expect(rejected.status()).toBe(403);
+  await signIn(context, other);
   for (const prefix of ["- ".repeat(8000), "> - ".repeat(4000), "[^a]: - ".repeat(2000)]) {
     // The checker can find the link, time out or exit early under resource pressure.
     // Every outcome must refuse the request before the writer call.
     const text = prefix + "[reference](//example.test/reference)";
-    const response = await context.request.post(sourceRoute, { headers, data: { text } });
+    const response = await context.request.post(sourceRoute, {
+      headers: { ...headers, "x-exomem-csrf": other.csrf },
+      data: { text },
+    });
     expect([
       "HOME_PASTE_MARKUP_UNSUPPORTED",
       "HOME_PASTE_TOO_COMPLEX",
