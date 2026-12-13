@@ -121,7 +121,10 @@ async function handoffToken(ticketPrefix = "exomem-upload-resumable:"): Promise<
 function uploadRequest(token: string): Request {
   return new Request("http://gateway.invalid/upload", {
     method: "POST",
-    headers: { authorization: `Bearer ${token}`, "content-type": "multipart/form-data; boundary=x" },
+    headers: {
+      authorization: `Bearer ${token}`,
+      "content-type": "multipart/form-data; boundary=x",
+    },
     body: "--x--\r\n",
   });
 }
@@ -377,7 +380,8 @@ describe("Cloud upload sessions at the gateway", () => {
     const head = await handleCloudUploadSessionRequest(
       request,
       deps({
-        fetchCell: async () => new Response(null, { status: 200, headers: { "upload-offset": "0" } }),
+        fetchCell: async () =>
+          new Response(null, { status: 200, headers: { "upload-offset": "0" } }),
       })
     );
     assert.equal(head.status, 200);
@@ -394,7 +398,10 @@ describe("Cloud upload sessions at the gateway", () => {
         fetchCell: async (input, init) => {
           calls.push({ url: String(input), init });
           return new Response(sender, {
-            headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "max-age=3600" },
+            headers: {
+              "content-type": "text/plain; charset=utf-8",
+              "cache-control": "max-age=3600",
+            },
           });
         },
       })
@@ -407,7 +414,10 @@ describe("Cloud upload sessions at the gateway", () => {
     assert.equal(init?.redirect, "error");
     assert.equal(init?.body, undefined);
     const headers = new Headers(init?.headers);
-    assert.equal(headers.get("authorization"), `Bearer ${deriveCloudCellBearer(CELL_TOKEN_KEY, CELL)}`);
+    assert.equal(
+      headers.get("authorization"),
+      `Bearer ${deriveCloudCellBearer(CELL_TOKEN_KEY, CELL)}`
+    );
     assert.equal(headers.get("cookie"), null);
     // The sender's bytes do not depend on the ticket, so no ticket travels on this read.
     assert.equal(headers.get("x-exomem-cloud-upload-ticket"), null);
@@ -420,7 +430,10 @@ describe("Cloud upload sessions at the gateway", () => {
     assert.equal(payload.resource, RESOURCE);
     assert.deepEqual(
       Object.keys(payload).sort(),
-      [...CONTRACT.proofs.common_fields, ...CONTRACT.proofs.purposes["upload-sender"].fields].sort(),
+      [
+        ...CONTRACT.proofs.common_fields,
+        ...CONTRACT.proofs.purposes["upload-sender"].fields,
+      ].sort(),
       "the proof binds no ticket"
     );
 
@@ -452,6 +465,27 @@ describe("Cloud upload sessions at the gateway", () => {
     assert.deepEqual(await response.json(), { error: "CELL_AUTH_MISMATCH" });
   });
 
+  it("relays a busy sender answer with the cell's wait and answers any other cell failure as a gateway fault", async () => {
+    const cases: Array<[number, Record<string, string>, number, string | null]> = [
+      [429, { "retry-after": "7" }, 429, "7"],
+      [503, { "retry-after": "30" }, 503, "30"],
+      [500, {}, 502, null],
+      [418, { "retry-after": "7" }, 502, null],
+    ];
+    for (const [cellStatus, cellHeaders, status, retryAfter] of cases) {
+      const response = await handleCloudUploadSessionSenderRequest(
+        senderRequest(await handoffToken(SAVE_BOUND_TICKET_PREFIX)),
+        deps({
+          fetchCell: async () =>
+            Response.json({ code: "BUSY" }, { status: cellStatus, headers: cellHeaders }),
+        })
+      );
+      assert.equal(response.status, status, `cell ${cellStatus}`);
+      assert.equal(response.headers.get("retry-after"), retryAfter, `cell ${cellStatus}`);
+      assert.deepEqual(await response.json(), { error: "UPLOAD_SENDER_UNAVAILABLE" });
+    }
+  });
+
   it("refuses a session request whose capsule names another session, another cell, or a login that changed, before the cell", async () => {
     const { privateKey: otherKey } = generateKeyPairSync("ed25519");
     const cases: Array<[string, () => Promise<string>, Partial<CloudGatewayDependencies>, string]> =
@@ -463,7 +497,12 @@ describe("Cloud upload sessions at the gateway", () => {
           {},
           SESSION_ID,
         ],
-        ["a login whose admission failed", () => compositeSecret(), { findLogin: async () => null }, SESSION_ID],
+        [
+          "a login whose admission failed",
+          () => compositeSecret(),
+          { findLogin: async () => null },
+          SESSION_ID,
+        ],
         [
           "a moved login",
           () => compositeSecret(),
@@ -487,7 +526,9 @@ describe("Cloud upload sessions at the gateway", () => {
 
   it("marks the authority as ended on HEAD for a verified expired capsule", async () => {
     const capsule = await signCloudUploadSession(LOGIN, SESSION_ID, privateKey, 1_000);
-    const { request } = sessionRequest(`${Buffer.from(capsule, "ascii").toString("hex")}:${CELL_SECRET}`);
+    const { request } = sessionRequest(
+      `${Buffer.from(capsule, "ascii").toString("hex")}:${CELL_SECRET}`
+    );
     const response = await handleCloudUploadSessionRequest(
       request,
       deps({ findLogin: async () => assert.fail("an expired session cannot use a login") })
@@ -500,11 +541,14 @@ describe("Cloud upload sessions at the gateway", () => {
 
   it("marks the authority as ended on HEAD for a login confirmed ended by the gateway", async () => {
     const { request } = sessionRequest(await compositeSecret());
-    const response = await handleCloudUploadSessionRequest(request, deps({
-      findLogin: async () => null,
-      uploadLoginEnded: async ({ familyId, grantId, resource }) =>
-        familyId === LOGIN.familyId && grantId === LOGIN.grantId && resource === RESOURCE,
-    }));
+    const response = await handleCloudUploadSessionRequest(
+      request,
+      deps({
+        findLogin: async () => null,
+        uploadLoginEnded: async ({ familyId, grantId, resource }) =>
+          familyId === LOGIN.familyId && grantId === LOGIN.grantId && resource === RESOURCE,
+      })
+    );
     const refusal = CONTRACT.session_authority_ended;
     assert.equal(response.status, refusal.status);
     assert.equal(response.headers.get(refusal.header), refusal.code);
@@ -512,12 +556,16 @@ describe("Cloud upload sessions at the gateway", () => {
 
   it("keeps a temporary cell authentication failure separate from a dead session authority", async () => {
     const { request } = sessionRequest(await compositeSecret());
-    const response = await handleCloudUploadSessionRequest(request, deps({
-      fetchCell: async () => new Response(null, {
-        status: 401,
-        headers: { "evermatter-upload-refusal": "UPLOAD_SESSION_AUTHORITY_ENDED" },
-      }),
-    }));
+    const response = await handleCloudUploadSessionRequest(
+      request,
+      deps({
+        fetchCell: async () =>
+          new Response(null, {
+            status: 401,
+            headers: { "evermatter-upload-refusal": "UPLOAD_SESSION_AUTHORITY_ENDED" },
+          }),
+      })
+    );
     assert.equal(response.status, 502);
     assert.deepEqual(await response.json(), { error: "CELL_AUTH_MISMATCH" });
     assert.equal(response.headers.get("evermatter-upload-refusal"), null);
@@ -532,12 +580,16 @@ describe("Cloud upload sessions at the gateway", () => {
     ];
     for (const [status, mark] of cases) {
       const { request } = sessionRequest(await compositeSecret(), { method: "HEAD" });
-      const response = await handleCloudUploadSessionRequest(request, deps({
-        fetchCell: async () => new Response(null, {
-          status,
-          headers: { ...mark, "tus-resumable": "1.0.0" },
-        }),
-      }));
+      const response = await handleCloudUploadSessionRequest(
+        request,
+        deps({
+          fetchCell: async () =>
+            new Response(null, {
+              status,
+              headers: { ...mark, "tus-resumable": "1.0.0" },
+            }),
+        })
+      );
       const name = `${status} ${JSON.stringify(mark)}`;
       assert.equal(response.status, status, name);
       assert.equal(response.headers.get("tus-resumable"), "1.0.0", name);
@@ -560,30 +612,45 @@ describe("Cloud upload sessions at the gateway", () => {
       ["a retryable 503", 503, {}, 503],
       ["a 503 with the mark", 503, { [gone.cell_header]: gone.code }, 503],
       ["a 404 with another mark", 404, { [gone.cell_header]: "SOMETHING_ELSE" }, 404],
-      ["a 404 whose two spellings disagree", 404, {
-        [gone.cell_header]: gone.code,
-        [`evermatter-${gone.cell_header.slice("exomem-".length)}`]: "SOMETHING_ELSE",
-      }, 502],
+      [
+        "a 404 whose two spellings disagree",
+        404,
+        {
+          [gone.cell_header]: gone.code,
+          [`evermatter-${gone.cell_header.slice("exomem-".length)}`]: "SOMETHING_ELSE",
+        },
+        502,
+      ],
     ];
     for (const [name, status, mark, expected] of cases) {
       const { request } = sessionRequest(await compositeSecret(), { method: "HEAD" });
-      const response = await handleCloudUploadSessionRequest(request, deps({
-        fetchCell: async () => new Response(null, { status, headers: mark }),
-      }));
+      const response = await handleCloudUploadSessionRequest(
+        request,
+        deps({
+          fetchCell: async () => new Response(null, { status, headers: mark }),
+        })
+      );
       assert.equal(response.status, expected, name);
       assert.deepEqual(refusalHeadersOf(response), {}, name);
     }
   });
 
   it("never relays either refusal header from a cell on any upload route", async () => {
-    const answered = (status: number, body: BodyInit | null, headers: Record<string, string> = {}) =>
+    const answered = (
+      status: number,
+      body: BodyInit | null,
+      headers: Record<string, string> = {}
+    ) =>
       deps({
         fetchCell: async (_input, init) => {
           if (init?.body) await new Response(init.body as ReadableStream).arrayBuffer();
           return new Response(body, { status, headers: { ...CELL_REFUSAL_HEADERS, ...headers } });
         },
       });
-    const created = { location: `/upload/sessions/${SESSION_ID}`, "exomem-upload-secret": CELL_SECRET };
+    const created = {
+      location: `/upload/sessions/${SESSION_ID}`,
+      "exomem-upload-secret": CELL_SECRET,
+    };
     const cases: Array<[string, () => Promise<Response>, number]> = [
       [
         "/upload",
@@ -596,7 +663,11 @@ describe("Cloud upload sessions at the gateway", () => {
       ],
       [
         "a session create",
-        async () => handleCloudUploadSessionCreateRequest(createRequest(await handoffToken()), answered(201, null, created)),
+        async () =>
+          handleCloudUploadSessionCreateRequest(
+            createRequest(await handoffToken()),
+            answered(201, null, created)
+          ),
         201,
       ],
       [
@@ -604,7 +675,9 @@ describe("Cloud upload sessions at the gateway", () => {
         async () =>
           handleCloudUploadSessionCreateRequest(
             createRequest(await handoffToken()),
-            answered(404, '{"code":"UPLOAD_SESSION_NOT_FOUND"}', { "content-type": "application/json" })
+            answered(404, '{"code":"UPLOAD_SESSION_NOT_FOUND"}', {
+              "content-type": "application/json",
+            })
           ),
         404,
       ],
@@ -749,17 +822,20 @@ describe("Cloud upload sessions at the gateway", () => {
   it("binds a proof's payload keys to the contract's fields for the session purpose", async () => {
     let seen: string[] = [];
     const { request } = sessionRequest(await compositeSecret(), { method: "HEAD" });
-    await handleCloudUploadSessionRequest(request, deps({
-      fetchCell: async (_input, init) => {
-        const headers = new Headers(init?.headers);
-        const proof = await jwtVerify(headers.get("x-exomem-cloud-origin")!, publicKey, {
-          issuer: RESOURCE,
-          audience: "exomem-cloud-origin",
-        });
-        seen = Object.keys(proof.payload);
-        return new Response(null, { status: 204 });
-      },
-    }));
+    await handleCloudUploadSessionRequest(
+      request,
+      deps({
+        fetchCell: async (_input, init) => {
+          const headers = new Headers(init?.headers);
+          const proof = await jwtVerify(headers.get("x-exomem-cloud-origin")!, publicKey, {
+            issuer: RESOURCE,
+            audience: "exomem-cloud-origin",
+          });
+          seen = Object.keys(proof.payload);
+          return new Response(null, { status: 204 });
+        },
+      })
+    );
     assert.deepEqual(
       seen.sort(),
       [
@@ -886,10 +962,7 @@ describe("Cloud upload sessions at the gateway", () => {
     process.env.EXOMEM_TENANT_LOCK = "true";
     try {
       const answers = [
-        await handleCloudUploadSessionCreateRequest(
-          createRequest(await handoffToken()),
-          rekeying
-        ),
+        await handleCloudUploadSessionCreateRequest(createRequest(await handoffToken()), rekeying),
         await handleCloudUploadSessionRequest(
           sessionRequest(await compositeSecret(), {
             method: "PATCH",
@@ -961,7 +1034,12 @@ describe("Cloud upload sessions at the gateway", () => {
     assert.equal(envelopes.length, CONTRACT.envelopes.length);
     assert.deepEqual(
       new Map(envelopes.map(({ envelope, ticket }) => [envelope, ticket])),
-      new Map(CONTRACT.envelopes.map(({ envelope_prefix, ticket_prefix }) => [envelope_prefix, ticket_prefix]))
+      new Map(
+        CONTRACT.envelopes.map(({ envelope_prefix, ticket_prefix }) => [
+          envelope_prefix,
+          ticket_prefix,
+        ])
+      )
     );
     assert.equal(CLOUD_SESSION_ID_PATTERN.source, CONTRACT.session_id_pattern);
     assert.equal(CLOUD_UPLOAD_SESSIONS_PATH, CONTRACT.paths.create);
@@ -979,21 +1057,38 @@ describe("Cloud upload sessions at the gateway", () => {
       CLOUD_UPLOAD_SESSION_SECRET_HEADER.legacy,
       CONTRACT.headers.session_secret.toLowerCase()
     );
-    assert.equal(CLOUD_UPLOAD_SESSION_REFUSAL_HEADER.legacy, CONTRACT.session_authority_ended.header.toLowerCase());
+    assert.equal(
+      CLOUD_UPLOAD_SESSION_REFUSAL_HEADER.legacy,
+      CONTRACT.session_authority_ended.header.toLowerCase()
+    );
     assert.equal(CLOUD_UPLOAD_SESSION_AUTHORITY_ENDED, CONTRACT.session_authority_ended.code);
-    assert.equal(CLOUD_UPLOAD_SESSION_REFUSAL_HEADER.legacy, CONTRACT.session_gone.header.toLowerCase());
+    assert.equal(
+      CLOUD_UPLOAD_SESSION_REFUSAL_HEADER.legacy,
+      CONTRACT.session_gone.header.toLowerCase()
+    );
     assert.equal(CLOUD_UPLOAD_SESSION_GONE, CONTRACT.session_gone.code);
     assert.deepEqual(CLOUD_UPLOAD_SESSION_GONE_STATUSES, CONTRACT.session_gone.status);
-    assert.equal(CLOUD_UPLOAD_CELL_REFUSAL_HEADER.legacy, CONTRACT.headers.cell_refusal.toLowerCase());
-    assert.equal(CLOUD_UPLOAD_CELL_REFUSAL_HEADER.legacy, CONTRACT.session_gone.cell_header.toLowerCase());
+    assert.equal(
+      CLOUD_UPLOAD_CELL_REFUSAL_HEADER.legacy,
+      CONTRACT.headers.cell_refusal.toLowerCase()
+    );
+    assert.equal(
+      CLOUD_UPLOAD_CELL_REFUSAL_HEADER.legacy,
+      CONTRACT.session_gone.cell_header.toLowerCase()
+    );
     assert.equal(CLOUD_UPLOAD_STATE_HEADER.legacy, CONTRACT.relay.state_header.toLowerCase());
   });
 
   it("admits each envelope kind on exactly the routes the contract lists for it", async () => {
-    const routes: Record<string, (token: string, d: CloudGatewayDependencies) => Promise<Response>> = {
+    const routes: Record<
+      string,
+      (token: string, d: CloudGatewayDependencies) => Promise<Response>
+    > = {
       [CLOUD_UPLOAD_PATH]: (token, d) => handleCloudUploadRequest(uploadRequest(token), d),
-      [CLOUD_UPLOAD_SESSIONS_PATH]: (token, d) => handleCloudUploadSessionCreateRequest(createRequest(token), d),
-      [CLOUD_UPLOAD_SESSION_SENDER_PATH]: (token, d) => handleCloudUploadSessionSenderRequest(senderRequest(token), d),
+      [CLOUD_UPLOAD_SESSIONS_PATH]: (token, d) =>
+        handleCloudUploadSessionCreateRequest(createRequest(token), d),
+      [CLOUD_UPLOAD_SESSION_SENDER_PATH]: (token, d) =>
+        handleCloudUploadSessionSenderRequest(senderRequest(token), d),
     };
     assert.deepEqual(
       [...new Set(CONTRACT.envelopes.flatMap((envelope) => envelope.routes))].sort(),

@@ -388,7 +388,9 @@ export async function verifyCloudUploadSession(
   key: KeyObject,
   acceptedResources: readonly string[],
   now = nowSeconds()
-): Promise<{ state: "active"; session: CloudUploadSession } | { state: "expired"; sessionId: string }> {
+): Promise<
+  { state: "active"; session: CloudUploadSession } | { state: "expired"; sessionId: string }
+> {
   try {
     const resource = decodeJwt(capsule).iss;
     if (typeof resource !== "string" || !acceptedResources.includes(resource)) {
@@ -403,7 +405,8 @@ export async function verifyCloudUploadSession(
       currentDate: new Date(now * 1000),
     }).catch((error: unknown) => {
       // Only this error supplies a payload already authenticated by jwtVerify.
-      if (error instanceof errors.JWTExpired && error.claim === "exp") return { payload: error.payload };
+      if (error instanceof errors.JWTExpired && error.claim === "exp")
+        return { payload: error.payload };
       throw error;
     });
     const session = sessionCapsuleSchema.parse(payload);
@@ -434,7 +437,9 @@ export function parseCloudUploadAuthorization(
 ): CloudUploadHandoff {
   const value = /^Bearer (\S+)$/i.exec(header ?? "")?.[1];
   if (!value || value.length > CLOUD_UPLOAD_MAX_TOKEN_CHARS) throw new CloudUploadUnavailable();
-  const kind = kinds.find((candidate) => value.startsWith(CLOUD_UPLOAD_ENVELOPES[candidate].envelope));
+  const kind = kinds.find((candidate) =>
+    value.startsWith(CLOUD_UPLOAD_ENVELOPES[candidate].envelope)
+  );
   if (!kind) throw new CloudUploadUnavailable();
   const { envelope, ticket } = CLOUD_UPLOAD_ENVELOPES[kind];
   const parts = value.slice(envelope.length).split(":");

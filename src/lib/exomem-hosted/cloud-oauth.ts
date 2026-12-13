@@ -216,7 +216,9 @@ export async function cloudUploadLoginEnded(login: {
       WHERE family.id = ${login.familyId}::uuid
         AND family.grant_id = ${login.grantId}::uuid
         AND oauth_grant.resource = ${login.resource}
-        AND (family.revoked_at IS NOT NULL OR family.expires_at <= now() OR oauth_grant.revoked_at IS NOT NULL)
+        -- Ended is the negation of the live terms that findCloudOAuthAuthority's family and grant
+        -- joins require: change both together.
+        AND NOT (family.revoked_at IS NULL AND family.expires_at > now() AND oauth_grant.revoked_at IS NULL)
     ) AS ended
   `;
   return rows[0]?.ended === true;
@@ -319,6 +321,7 @@ async function findCloudOAuthAuthority(
     JOIN exomem_oauth_token_families AS family
       ON family.id = token.family_id
      AND family.grant_id = token.grant_id AND family.client_id = token.client_id
+     -- cloudUploadLoginEnded negates these live terms and the grant's: change both together.
      AND family.revoked_at IS NULL
      AND family.expires_at > now()
     JOIN exomem_oauth_grants AS oauth_grant
