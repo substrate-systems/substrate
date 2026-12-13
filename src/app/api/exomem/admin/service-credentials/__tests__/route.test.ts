@@ -10,6 +10,7 @@ let issued: Record<string, unknown> | null = null;
 let revokeCalls = 0;
 let nextRevokeResult = true;
 let nextList: unknown[] | null = [];
+let nextIssueError: Error | null = null;
 
 before(() => {
   process.env.EXOMEM_ADMIN_TOKEN = ADMIN_TOKEN;
@@ -17,6 +18,7 @@ before(() => {
     namedExports: {
       issueCloudServiceCredentialAtomic: async (input: Record<string, unknown>) => {
         issued = input;
+        if (nextIssueError) throw nextIssueError;
         return {
           credentialId: CREDENTIAL_ID,
           tenantId: TENANT_ID,
@@ -58,6 +60,7 @@ beforeEach(() => {
   revokeCalls = 0;
   nextRevokeResult = true;
   nextList = [];
+  nextIssueError = null;
 });
 
 function request(
@@ -108,6 +111,23 @@ describe("Exomem operator service credentials", () => {
     assert.equal(body.cellId, "aaaaaaaaaaaaaaaa");
     assert.equal(issued?.tenantId, TENANT_ID);
     assert.equal(issued?.principal, "service:creator-platform");
+  });
+
+  it("answers a retryable error with 503 and a Retry-After header, never a bare 500", async () => {
+    const { exomemErrors } = await import("@/lib/exomem-hosted/errors");
+    nextIssueError = exomemErrors.serviceCredentialRetry();
+    const { POST } = await import("../route");
+    const response = await POST(
+      request("POST", {
+        authorization: `Bearer ${ADMIN_TOKEN}`,
+        body: { tenantId: TENANT_ID, principal: "service:creator-platform" },
+      })
+    );
+    assert.equal(response.status, 503);
+    assert.equal(response.headers.get("retry-after"), "3");
+    const body = (await response.json()) as { error: { code: string; retryable: boolean } };
+    assert.equal(body.error.code, "SERVICE_CREDENTIAL_RETRY");
+    assert.equal(body.error.retryable, true);
   });
 
   it("enforces the service:<name> principal format", async () => {

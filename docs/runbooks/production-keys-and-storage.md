@@ -172,23 +172,56 @@ Each of these has bitten us in production at least once during hosted-backup rol
 **4. Asymmetric handling between paired endpoints.** When two endpoints implement opposite halves of the same protocol contract (upload mints URL → download fetches URL; encrypt → decrypt; write → read), an invariant on one side has to be honored on the other. Drift is invisible in unit tests that exercise each half in isolation. The hosted-backup contract uses `chunkIndex = -1` as the sentinel for the manifest blob in **both** the upload-URL response (`POST /api/backups/:id/versions`) and the download-URL request (`POST /api/backups/:id/versions/:vid/download-urls`); the upload side was correct from PR #2, but the download side validated all requested indices against the chunks table — where `-1` is by definition absent — and threw `NOT_FOUND` before ever reaching the manifest case. **When you find a sentinel value or magic-number convention in code, grep the codebase for every other place that value could appear and verify the symmetry.** Add an end-to-end test that round-trips through both endpoints with the sentinel.
 *(First seen: PR #7, `POST .../download-urls` with `chunkIndices: [-1]` returned `NOT_FOUND`, blocking the engine smoke test's pull half on a real prod backup `9e6f8cc9-…`/`910f3c00-…`. Push had worked because that path mints the manifest URL itself; download couldn't fetch what push had written.)*
 
-**5. Migrations auto-run on Vercel *production* deploys via `vercel-build`** (since 2026-05-27). `package.json`'s `vercel-build` script chains `scripts/vercel-maybe-migrate.ts` before `next build`. The migrate step checks `VERCEL_ENV` and only runs against the production database when `VERCEL_ENV === 'production'` — preview and development builds skip it. A failing migration aborts the build and the previous deploy stays live.
+**5. A protected GitHub job applies the migrations. The Vercel build never does.** The workflow `.github/workflows/migrate-database.yml` runs the job `migrate`. It starts on every push to `main` and by hand. It runs in the protected environment `production-schema`, whose branch rule accepts only `main`. That environment holds the schema-owner connection string as the secret `DATABASE_MIGRATION_URL`. No Vercel environment holds it.
 
-**Implications:**
+Whatever commit started a run, the job checks out the tip of `main` as it stands when the run starts, then does three things in order:
 
-- **Adding a migration: just merge.** When you add `migrations/00XX_*.sql` and a PR that depends on the schema in the same merge, the Vercel deploy of `main` applies the migration before serving traffic. No manual step needed for the happy path.
-- **Manual override:** set `SKIP_VERCEL_MIGRATE=1` in Vercel project env to disable temporarily (e.g. during incident response where a migration is hot-failing and you need the previous code path back up faster than a revert). Unset it once recovered.
-- **Manual application is still possible** for one-off backfills or pre-merge dry-runs:
+1. It applies the pending migrations, then `scripts/exomem-cloud-grants.sql`.
+2. It records a schema release for the tip in `schema_releases`, with status `released`.
+3. It records each earlier commit of the tip's history that has no row as `superseded`.
 
-  ```bash
-  vercel env pull .env.production.local --environment=production
-  npx tsx --env-file=.env.production.local scripts/migrate.ts --dry  # confirm pending
-  npx tsx --env-file=.env.production.local scripts/migrate.ts        # apply
-  rm .env.production.local                                            # wipe local credentials
-  ```
+Just before step 1, the job reads the tip once more. When `main` moved during the install, it applies nothing, and the run that the new push started applies the new tip. The concurrency group lets one run proceed at a time and never cancels a running one. It keeps only the newest waiting run, so a restart of an old run can replace the waiting run of a newer push. That run releases the newer tip.
 
-- **Preview deploys** still skip migrations entirely. If you need to test a migration's effect on a preview env, point that preview's `DATABASE_URL` at a separate, disposable database and apply via the manual `tsx --env-file=...` form above.
+**The build.** `package.json`'s `vercel-build` script runs `scripts/wait-for-schema-release.ts` before `next build`. A production build reads the row for its own commit through the web app's database role:
+
+- `released`: the build continues. When a newer release exists, the log says so.
+- `superseded`: the build fails at once. A newer commit carries the schema release.
+- No row, no table, or a refused select: the build polls every 10 seconds for up to 15 minutes, then fails. The merge commit's build starts before the job has created the table.
+
+A production build that carries no commit identifier fails. A failed build leaves the previous deployment serving. Preview and development builds neither migrate nor wait.
+
+**A job that fails.** Each migration runs in one transaction with a lock timeout of five seconds. A migration that meets its lock timeout, or a deadlock with a flow that writes in another order, fails the job and records no release. Nothing stays half applied, and the build fails after its wait.
+
+1. Open the failed run in the repository's "Actions" tab.
+2. Select "Re-run failed jobs". The job takes the tip of `main` again, whatever commit the failed run was for.
+3. Wait for the job to end. The expected result is a green run and a `released` row for the tip of `main`.
+4. If the merge commit's production build already failed, open it in Vercel and select "Redeploy". The expected result is a build that reads the `released` row and deploys.
+
+Step 4 is needed because nothing rebuilds a build that failed after its 15-minute wait.
+
+If the job fails twice at the same migration, read its log for the lock that timed out.
+Find the long transaction that holds that lock before you start the job again.
+
+**A manual run.** Use it when the runner cannot reach the database or GitHub Actions is down. It needs your own copy of the schema-owner connection string from your secret store, and the full hash of the commit to apply.
+
+1. Check out the tip of `main` in a clean working tree: `git fetch origin main && git checkout --detach origin/main`.
+2. Read the hash of that commit: `git rev-parse HEAD`. Use the full 40 characters below.
+3. Install the dependencies without install scripts: `npm ci --ignore-scripts`.
+4. Hold the connection string in this shell only: `read -rs DATABASE_MIGRATION_URL && export DATABASE_MIGRATION_URL`. Paste it, then press Enter.
+5. List the pending migrations: `npx tsx scripts/migrate.ts --dry`. The expected result is the list, and `[migrate] --dry: not applying`.
+6. Print the superseded commits: `scripts/schema-release-plan.sh`. The expected result is `apply=true`, `tip=` with the hash from step 2, and a `superseded=` list.
+7. Apply and record: `npx tsx scripts/migrate.ts --commit <hash> --superseded <list from step 6>`. The expected result is `[migrate] applying grants ... ok`, then `[migrate] recorded release <hash>` and the count of superseded commits.
+8. Clear the credential: `unset DATABASE_MIGRATION_URL`.
+
+Never write the connection string to a file, a Vercel variable or a shell history line. The build of a waiting merge commit continues within 10 seconds of step 7.
+
+**An incident that needs a build now.** Set `SKIP_SCHEMA_RELEASE_WAIT=1` in the Vercel Production environment to ship one build without the wait. The log of that build says that it skipped the check. The build then runs against whatever schema exists, so use it only when you know that the schema is compatible. Unset the variable once the incident ends.
+
+**Promotion, rollback and uploaded deployments** run no build, so none of them checks the schema release. `vercel-deployments.md` says what to check by hand.
+
+**Preview deploys.** To test a migration on a preview, point that preview's `DATABASE_URL` at a separate, disposable database. Apply the migrations with `scripts/migrate.ts` and that database's own connection string. Never point a preview at a database that holds production data.
 *(First seen: v2.0.0 cutover, migration `0011_recovery_tokens_used.sql` was caught pre-merge by manual review during the substrate→engine handoff. Repeated 2026-05-27 with `0015_account_sessions.sql` — engine v2.4.0 and gui-v2.7.0 / v2.8.0 all shipped before the migration was applied, and the new `/account/start` route 500'd at production until the manual migration ran. That incident motivated wiring the auto-migration into `vercel-build`.)*
+*(The protected migration job replaces that auto-migration. It still applies migrations on every merge, and it takes the schema-owner credential out of the build.)*
 
 ### Verify the bypass is wired (substrate-side, no engine needed)
 

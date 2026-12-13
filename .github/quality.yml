@@ -43,8 +43,9 @@ classes:
     - "content/*"
     - "public/*"
     - "ops/*" # the hosted scheduler's cron jobs
-    # Run by every production deploy (vercel-build) or by the gateway image build.
-    - "scripts/vercel-maybe-migrate.ts"
+    # Run by every production deploy (vercel-build), by the schema release job or by the gateway image build.
+    - "scripts/wait-for-schema-release.ts"
+    - "scripts/schema-release-plan.sh"
     - "scripts/migrate.ts"
     - "scripts/*.sql" # the database grants migrate.ts applies
     - "scripts/verify-exomem-gateway-bundle.mjs"
@@ -56,6 +57,7 @@ classes:
     - "scripts/strict-generation-visibility-cutover.ts"
     - "scripts/generate-jwt-keypair.ts" # `--commit` inserts the public key into signing_keys
     - ".github/workflows/publish-exomem-gateway.yml" # builds and publishes the gateway image
+    - ".github/workflows/migrate-database.yml" # applies the schema release to production
     - "instrumentation.ts"
     - "next.config.ts"
     - "tailwind.config.ts"

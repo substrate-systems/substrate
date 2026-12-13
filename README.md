@@ -124,14 +124,17 @@ For a new blog post, do nothing extra — drop a `.md` file in `content/blog/` w
 
 The substrate also serves as the auth issuer + metadata store + presigned-URL minter for **Endstate Hosted Backup v2**. Protocol locked in [`hosted-backup-contract.md`](./hosted-backup-contract.md) (OIDC discovery, EdDSA JWTs, Argon2id-derived `serverPassword + masterKey` split, R2 storage with 5-version retention).
 
-**Migrations.**
+**Local migrations.** Set `LOCAL_DATABASE_URL` to a disposable database before running these commands.
 
 ```bash
-npm run migrate         # apply pending migrations from migrations/*.sql
-npm run migrate:dry     # list pending migrations without applying
+env -u DATABASE_MIGRATION_URL DATABASE_URL="${LOCAL_DATABASE_URL:?}" npm run migrate:dry
+env -u DATABASE_MIGRATION_URL DATABASE_URL="${LOCAL_DATABASE_URL:?}" npm run migrate
 ```
 
-The runner auto-creates a `schema_migrations` tracking table on first invocation.
+The runner prefers `DATABASE_MIGRATION_URL` when both variables are set. The local commands clear it for each invocation. Applying migrations creates the tracking table if needed. The dry run only lists pending migrations.
+
+In production, a protected GitHub job (`.github/workflows/migrate-database.yml`) applies the migrations and the grants script for each commit that lands on `main`.
+It then records the commit's schema release. The production build reads its schema release and never migrates. [`docs/runbooks/production-keys-and-storage.md`](./docs/runbooks/production-keys-and-storage.md) describes the job and the manual run.
 
 **JWT signing key.** Generate the active EdDSA keypair (and optionally insert the public-key row into `signing_keys`):
 

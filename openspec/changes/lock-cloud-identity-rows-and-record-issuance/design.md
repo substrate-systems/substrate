@@ -2,15 +2,15 @@
 
 Substrate runs on four database roles. `substrate_owner` owns the schema and runs migrations. `substrate_app` is the web app's role. `exomem_gateway` and `exomem_cellctl` are the gateway's and the controller's roles. This document calls them the schema owner, the web app's role, the gateway's role and the controller's role.
 
-These facts were read from the code at commit `0319e15c`:
+These facts were read from the code at commit `0319e15c`. The facts about functions and recorded issuances were read again at commit `0374b9e9`:
 
 - `scripts/exomem-cloud-grants.sql` gives the web app's role select, insert, update and delete on every table in the schema, on every run. It grants no trigger right. It narrows only the Cloud cell, import, export and image tables. The gateway's role holds column-scoped select on the OAuth tables.
 - `scripts/migrate.ts` applies a second file afterwards, `scripts/exomem-cloud-access-grants.sql`. That file sets rights on the access tables only.
 - The gateway resolves a bearer in one statement (`findCloudOAuthAuthority`). It finds the token row by a plain SHA-256 digest of the secret. It takes the tenant and the user from the grant row, not from the token row.
-- No row is written when a credential is issued, apart from the credential row itself. No trigger fires on a token insert.
+- No row is written when a credential that the gateway admits is issued, apart from the credential row itself. No trigger fires on a token insert. Migration 0120 records each owner export, import operation grant and cell deletion that the control plane issues for a cell. Its `SECURITY DEFINER` trigger function `exomem_cloud_record_issuance` writes one row for each in `exomem_cloud_issued_entries`.
 - Three guards already fix columns on the tables of this change, for every role, the schema owner included. Each is a `BEFORE UPDATE` row trigger that runs on every update of its table. The candidate-lineage guard covers grants, codes, token families, access tokens and refresh tokens. The reviewer-purpose guard covers tenants and invites. The reviewer-credential lineage guard covers reviewer credentials.
-- The schema has one `SECURITY DEFINER` function, the health proof of migration 0070. That migration revokes its execute right from `PUBLIC`.
-- The health proof is also the only function that pins `search_path`, to `pg_catalog` alone. Every trigger function runs with the path of the session that fired it. Several name tables and functions without a schema. The function behind one column default calls a `pgcrypto` function, which lives in `public`.
+- The schema has eight `SECURITY DEFINER` functions. One is the health proof of migration 0070. The others come from migrations 0103, 0104, 0105, 0115 and 0120: they clear retired import recipients, read and prune restore requests, guard manual writer authority and export attempts, and record control-plane issuances. Each migration revokes their execute right from `PUBLIC`. None of them writes a table of this change.
+- Each of those eight functions pins `search_path` to `pg_catalog` alone and qualifies every name with its schema. Migrations 0103 and 0122 pin three trigger functions to `pg_catalog`, their schema and `pg_temp`. Every other trigger function runs with the path of the session that fired it. Several name tables and functions without a schema. The function behind one column default calls a `pgcrypto` function, which lives in `public`.
 - `vercel-build` runs `scripts/vercel-maybe-migrate.ts`, which applies migrations with the schema-owner credential and then the grants script. The release that is already serving meets the new schema while the build runs.
 - `scripts/migrate.ts` connects with `DATABASE_MIGRATION_URL`: the connection pooler's session-mode entry, with the schema owner's credential. This document calls that address the migration address.
 - No statement in `src` deletes a grant, client, tenant, user, service credential or reviewer credential. Every revocation statement keeps a time that is already set.
@@ -22,8 +22,8 @@ Load target: `openspec/project.md` records 10,000 tenants. Neither `docs/runbook
 
 **Goals**
 
-- The database records every credential that the web app issues for a cell, and the web app's role cannot alter the record.
-- The web app's role cannot change an existing credential row's identity, cannot revive a revoked credential, and cannot delete an identity row.
+- The database records every credential that the gateway admits from the web app (the five kinds in D1), and the web app's role cannot alter the record.
+- On the column-locked tables, the web app's role cannot change an existing credential row's identity or revive a revoked credential. It cannot delete an identity row.
 - These controls hold whatever select, insert, update, delete and truncate rights a grants script gives the web app's role.
 - No web deployment environment holds a credential that can remove those controls.
 - Every flow that exists today keeps working, on the release that serves during a deploy too.
@@ -51,7 +51,7 @@ The stated problem was OAuth tokens. The gateway admits five kinds of credential
 
 A lock on access tokens alone would leave three silent paths. The web app's role could insert a service credential for any tenant. It could rewrite a service credential's digest or tenant. It could sign a download ticket against any live Home token family, with no insert at all. The lock and the log therefore cover all five kinds, and D8 gives the download ticket a row.
 
-A refresh token never reaches the gateway. It is recorded and locked anyway, because the claim says "every credential" and the cost is one record for each rotation.
+A refresh token never reaches the gateway, but the web app exchanges it for an access token that the gateway admits. The claim lists it, and the cost is one record for each rotation.
 
 ### D2. Column rights deny the web app's role; guards hold when the rights fail
 
@@ -66,6 +66,7 @@ The grants script gives the web app's role these rights on every run:
 | `exomem_cloud_service_credentials` | `revoked_at`, `revoked_by_principal_digest` | both | removed |
 | `exomem_oauth_clients` | every column except `id` and `client_id` | none | removed |
 | `exomem_tenants` | every column except `owner_user_id` | none | removed |
+| `exomem_cloud_cells` | `desired_state`, `desired_image`, `storage_gib`, `cancellation_notice_sent_at`, `deletion_grant`; the grants script already gives exactly these | none | never held |
 | `exomem_users` | every column | none | removed |
 | `exomem_marketplace_reviewer_credentials` | every column | none | removed |
 
@@ -77,9 +78,9 @@ Column rights are the first control, because the database enforces them before a
 
 **Guards.** A guard is a trigger that refuses a statement unless the schema owner runs it. Guards do not depend on the grants script. They do three jobs:
 
-- **Fixed columns.** On a column-locked table, a guard refuses a change to any fixed column. On clients and tenants, it refuses a change to the columns that the table above excepts.
+- **Fixed columns.** On a column-locked table, a guard refuses a change to any fixed column. On clients and tenants, it refuses a change to the columns that the table above excepts. On cells, it refuses a change to `cell_id` or `tenant_id`, because the gateway reaches a cell through its tenant.
 - **One-way columns.** A guard refuses a change to a revocation or consumption value that is already set. Every revocation statement today either keeps the old value or filters on an empty one.
-- **Deletes.** On every table whose delete the table above removes, a guard refuses a delete and a truncate. A truncate that cascades from another table meets the same guard.
+- **Deletes.** On every table whose delete the table above removes or never held, a guard refuses a delete and a truncate. No flow deletes a cell row: a cell ends as `desired_state = 'deleted'`, and no role holds delete on cells. A truncate that cascades from another table meets the same guard.
 
 Every guard calls one function, built this way:
 
@@ -105,7 +106,7 @@ One generic guard that compares every column outside an allow-list was weighed. 
 
 **The schema owner is exempt** for two reasons. Its repairs, its test fixtures and its cascades must work: deleting a user removes that user's grants. It can also drop any trigger, so a guard against it would prevent nothing.
 
-The body of a `SECURITY DEFINER` function that the schema owner owns runs as the schema owner, so its statements pass every guard. Each such function is part of the lock. The schema has one today (Context), and it writes none of these tables. This change adds two, in D5 and D6. A test pins the full set. When the test fires wrongly, a migration that adds a legitimate definer function fails CI until its author adds the function to the set. The author pays one line, in review, and nothing reaches production.
+The body of a `SECURITY DEFINER` function that the schema owner owns runs as the schema owner, so its statements pass every guard. Each such function is part of the lock. The schema has eight today (Context), and none of them writes a table of this change. This change adds two, in D5 and D6. A test pins the full set. When the test fires wrongly, a migration that adds a legitimate definer function fails CI until its author adds the function to the set. The author pays one line, in review, and nothing reaches production.
 
 **The trigger right.** A trigger that a role attaches to a table runs inside every statement that touches the table. When that statement is a foreign-key action, or belongs to a definer function, a `BEFORE` trigger's code runs as the schema owner. So does every statement that the code runs. The trigger's function can live in the role's temporary schema. So a role that holds the trigger right on one table of the schema can run its own code as the schema owner. No guard holds against that.
 
@@ -120,12 +121,12 @@ An event trigger that refuses `CREATE TRIGGER` to other roles would hold without
 **The create right.** A role that can create a schema can also run its code as the schema owner, with no trigger right. It defines an operator in its own schema and puts that schema first on its path. It then deletes a row whose foreign-key action updates a table with an owner-owned `BEFORE` trigger. The trigger's function runs as the schema owner, and an unqualified operator in it resolves to the role's own. PostgreSQL never searches a temporary schema for operators or functions, so the route needs a real schema. The create right on the database gives one. Two things close it:
 
 - The first migration pins `search_path` on every function that the database can run as the schema owner for another role. These are the schema owner's trigger functions and `SECURITY DEFINER` functions in the schema, and each SQL or PL/pgSQL function in the schema that a constraint, a column default or an index calls. The set holds only functions that the schema owner owns and that belong to no extension: a C or internal function looks up no names, and the schema owner cannot alter an extension's functions. A function that one of them calls runs under its caller's path.
-  - A function that qualifies every name gets `pg_catalog, pg_temp`. That covers the health proof and every function of this change.
-  - Every other one gets `pg_catalog`, then those schemas of the migration's own path that the schema owner, the bootstrap superuser or `pg_database_owner` owns, then `pg_temp`. On PostgreSQL 15 and later `public` belongs to `pg_database_owner`, which stands for the database's owner. A schema that another role created therefore never enters a pin. Its body names schema objects without a schema, and one calls `pgcrypto` in `public`. Production's path is `public`; a test's is its own schema, then `public`. Each body therefore resolves as it does today, except that a temporary table can no longer shadow a table.
+  - A function that already sets `search_path` keeps its schemas, in their order. The migration appends `pg_temp` only when `pg_temp` is not already last. The function's own migration chose those schemas, and widening them would add a schema that the function never needed. The eight functions pinned to `pg_catalog` alone therefore get `pg_catalog, pg_temp`. The three trigger functions pinned to `pg_catalog`, their schema and `pg_temp` keep that pin. Every function of this change sets `pg_catalog, pg_temp` itself.
+  - A function with no `search_path` setting gets the general pin: `pg_catalog`, then every schema of the migration's own path, then `pg_temp`. Each of these bodies names schema objects without a schema, and one calls `pgcrypto` in `public`. Production's path is `public`; a test's is its own schema, then `public`. Each body therefore resolves as it does today, except that a temporary table can no longer shadow a table. A schema that another role owns would put that role's operators into a pin. The migration therefore checks each schema of its path first. The schema owner, the bootstrap superuser or `pg_database_owner` must own it. On PostgreSQL 15 and later `public` belongs to `pg_database_owner`, which stands for the database's owner. When the check fires wrongly, because the owner of a schema on the path is harmless, the migration raises an error that names each such schema and its owner, and it rolls back. The old schema keeps serving. The operator pays one failed migration job, until the schema's owner is changed or the schema leaves the migration role's path.
   - A test reads the catalog: each of those functions pins a path that starts with `pg_catalog` and ends with `pg_temp`. When the test fires wrongly, a migration that adds such a function fails CI until its author adds one `SET` clause. The author pays, and nothing reaches production.
 - The pinned path never names a schema that the role created, so the pin alone closes that route. It cannot close the route through a schema that the path names. The create right on the database also lets a role create a schema named after the schema owner, which the default path `"$user", public` searches first in the owner's own sessions. The rollout and the runbook's checks therefore read that no role other than a superuser, the schema owner or `pg_database_owner` holds a create right on the database or on a schema outside `pg_catalog` and `information_schema`, directly or through a membership, and list each schema that another role owns. Superusers hold every right, and each schema's owner holds the create right on it, so the read leaves those out.
 
-The SQL functions that the web app's queries call stay unpinned. They run with their caller's rights, and the planner no longer inlines a SQL function that pins its path. The one SQL function that a check constraint calls loses inlining; it runs once per written row, so the cost is negligible.
+The SQL functions that the web app's queries call stay unpinned. They run with their caller's rights, and the planner does not inline a SQL function that pins its path. Three SQL functions in the set lose inlining once pinned. Check constraints call `exomem_auth_methods_known` and `exomem_mcp_protocol_versions_are_valid` once per written row, so their cost is negligible. A partial index on clients calls `exomem_oauth_client_partition_of`, and the client admission queries call it too. It keeps its pin, because the index runs it for every role that writes a client row. Those queries now call it once for each row that they read, instead of inlining it.
 
 Insert rights stay whole-table. An insert is the recorded operation, so a narrower insert list would close nothing.
 
@@ -162,17 +163,19 @@ The existing test suites set up fixtures as the role that owns the schema, so th
 
 Two existing options were checked first. `exomem_audit_events` exists and has no writer. It describes operations, with an outcome and size buckets, and has no column for a credential, grant, token family or user. Its two indexes would also add work to every token insert. The `pgaudit` extension writes statements to the server's log file. That needs server-level installation, and a reader cannot query the file beside the rows it describes. A table with a trigger is the smaller mechanism.
 
+A third option was weighed and rejected for this change: recording at the gateway on each admission, a use log. It puts a write and a de-duplication on the gateway's hot path for every request. The issuance log and the ticket-row requirement already close the paths that this change targets. A use log is a later step for limit 9, which says that the log does not record use.
+
 One table, `exomem_cloud_issuance_log`, holds one record for each credential insert:
 
 | Column | Meaning |
 |---|---|
 | `id` | identity column, in insert order |
-| `recorded_at` | the database clock when the record was written |
+| `recorded_at` | the time the transaction started |
 | `credential_kind` | `access_token`, `refresh_token`, `token_family`, `service_credential` or `download_ticket` |
 | `credential_id` | the credential row's identifier |
 | `grant_id`, `family_id`, `client_id` | as the credential row names them, or read through its token family |
 | `tenant_id`, `user_id` | read from the grant, or from the service credential's own tenant |
-| `expires_at` | the credential's expiry, or empty when it has none |
+| `expires_at` | the credential's expiry. A service credential has none: its record stays empty while the credential is live, and takes the database clock's time when the credential ends (D6) |
 | `database_role` | the role that connected (`session_user`) |
 | `backfilled` | true only for a record that the migration wrote for an older row |
 
@@ -180,7 +183,7 @@ The five kinds are a closed set that this schema fixes: one for each table that 
 
 The five credential tables hold token families, access tokens, refresh tokens, service credentials and download tickets. An `AFTER INSERT` row trigger on each one calls one recording function. The schema owner owns it. It is `SECURITY DEFINER`, because it writes a table on which its caller holds nothing. It sets `search_path = pg_catalog, pg_temp`, qualifies every name with the schema, and is created through `current_schema()`. A temporary table cannot redirect its read of the grant or its write to the log.
 
-**The log refuses every other writer.** A guard on the log refuses an insert, update, delete and truncate unless the schema owner runs it. The recording function and the prune function run as the schema owner, so their writes pass. The web app's, the gateway's and the controller's roles also hold no right on the log. The migration revokes those rights in the transaction that creates the table, because default privileges would grant them. The grants script repeats the revoke on every run. The guard is what holds when an earlier grants script runs.
+**The log refuses every other writer.** A guard on the log refuses an insert, update, delete and truncate unless the schema owner runs it. The guard reads only the role, so it runs once for each statement, and a prune calls it once. The recording function and the prune function run as the schema owner, so their writes pass. The web app's, the gateway's and the controller's roles also hold no right on the log. The migration revokes those rights in the transaction that creates the table, because default privileges would grant them. The grants script repeats the revoke on every run. The guard is what holds when an earlier grants script runs.
 
 **Who may call the functions.** PostgreSQL gives `PUBLIC` the execute right on every new function. With it, any role could attach the recording function to a trigger on its own temporary table, and append records for rows that never existed. The migration therefore revokes execute from `PUBLIC` on every function that this change adds. The grants script repeats that on every run. Only the prune function is granted again, to the web app's role (D6). No role needs a grant on the recording function or on the guard function. PostgreSQL checks the execute right when a trigger is created, not when it fires.
 
@@ -189,30 +192,42 @@ Other points:
 - **No foreign keys.** A record outlives its credential row, and the insert stays cheap.
 - **Identifiers only.** The log holds no token, digest, secret, principal, path or address. It fits the content-free telemetry requirement of the OAuth spec.
 - **Tenant and user are copied.** The copy costs one primary-key read of a row that the same transaction has just touched. D12 uses it to read one tenant's records.
-- **Existing rows.** The migration writes one record for each credential row that already exists. Those records are marked `backfilled`. Their `recorded_at` is the migration's time, not the issuance time, and their database role is the schema owner.
+- **Existing rows.** The migration writes a record for each credential row whose record the prune would keep: the end that the recording function would write is empty, or is at most 90 days before the migration. A token that expired longer ago gets no record, because the prune would delete it at once, and a large old table would only lengthen the lock. Those records are marked `backfilled`. Their `recorded_at` is the migration's time, not the issuance time, and their database role is the schema owner.
 - **Order inside the migration.** The migration creates each recording trigger first and writes the older rows' records afterwards, in the same transaction. Creating the trigger locks the table against writes until the commit. No row can then land between the two steps without a record.
 
 **What the migrations lock.** Creating a trigger locks its table against inserts, updates and deletes until the commit. Reads continue, the gateway's lookups included. The change ships two migrations, so that the longer one locks fewer tables:
 
-- The first adds `schema_releases` and the guards, and pins the functions' paths. It locks users, tenants, reviewer credentials, clients, grants, token families, refresh tokens, access tokens and service credentials. It changes only the catalog, so it commits soon after it holds the last lock.
-- The second adds the log, the ticket table, the recording triggers and the records for existing rows. It locks token families, refresh tokens, access tokens and service credentials until it has written those records. Code exchange, refresh, the Home mint, token revocation, service credential requests and the maintenance wait for it. Its length grows with the count of live credential rows.
-- Each migration takes all its locks first, with one `LOCK TABLE` statement in the mode that creating a trigger takes. PostgreSQL takes them one at a time, in the order listed above. Admission writes users before tenants, and every revocation and issuance writes grants, then token families, then tokens, in that order. Two flows write in another order: cell deletion writes the OAuth tables, then tenants, then users, and deletion finish writes tenants before users. Either can deadlock with the first migration, and PostgreSQL then fails one of the two transactions. The reconcile job runs both flows every minute (`ops/exomem-hosted-schedules.json`), so a failed deletion step runs again a minute later. A deadlock fails the migration's job like a lock timeout does, and the operator starts the job again.
+- The first adds `schema_releases` and the guards, and pins the functions' paths. It locks users, tenants, cells, reviewer credentials, clients, grants, token families, refresh tokens, access tokens and service credentials. It changes only the catalog, so it commits soon after it holds the last lock.
+- The second adds the log, the ticket table, the recording triggers, the cell trigger of D6 and the records for existing rows. It locks cells, token families, refresh tokens, access tokens and service credentials until it has written those records. Code exchange, refresh, the Home mint, token revocation, service credential requests, cell changes and the maintenance wait for it. Its length grows with the rows that its backfill reads, which are the full token family, access token, refresh token and service credential tables, because no expiry index covers every retained row: the refresh token index covers only unconsumed rows. The rows that it writes add to that. The migration runs once, against today's data, so task 7.4's query counts the rows that each read scans, and the window and the go/no-go use that count.
+- Each migration takes all its locks first, with one `LOCK TABLE` statement in the mode that creating a trigger takes. PostgreSQL takes them one at a time, in the order listed above, and the second migration takes cells first: a cell's change writes the service credentials after it, through the trigger of D6. Admission writes users before tenants, and every revocation and issuance writes grants, then token families, then tokens, in that order. Three flows write in another order: cell deletion writes the OAuth tables, then tenants, then users, deletion finish writes tenants before users, and the lifecycle sweep writes a cell before its tenant. Any of them can deadlock with the first migration, and PostgreSQL then fails one of the two transactions. The reconcile job runs both flows every minute (`ops/exomem-hosted-schedules.json`), so a failed deletion step runs again a minute later. A deadlock fails the migration's job like a lock timeout does, and the operator starts the job again. A service credential request locks the tenant, then the cell through D6's trigger. That is the order of deletion finish, which waits for the request on the tenant, and the reverse of the lifecycle sweep. If the sweep and a request for the same tenant overlap, they can deadlock, and PostgreSQL fails one of them. The sweep runs again a minute later. A request that PostgreSQL fails answers 503 `SERVICE_CREDENTIAL_RETRY` with `Retry-After: 3`, and the operator sends it again.
 - Each migration sets a lock timeout of five seconds. Without one, its lock request would wait behind any long transaction, and every later write would wait behind the request. The timeout bounds each wait, not the migration. While the migration waits for one lock, it holds every lock that it took before, and new writes to the table it waits for queue behind its request. In the worst case, a write to users waits through all nine waits of the first migration, about 45 seconds, before that migration commits or fails. When a wait times out, the migration fails, the job fails, and a later run tries again.
 - If the second migration fails, the guards are in force without the log. No flow depends on the log, and a later run adds it.
 
 The recording fails closed: when the record cannot be written, the credential insert fails. This prevents a credential that exists with no record, which is the claim itself. When it fires wrongly, sign-in and Home fail for every user until the schema owner disables the trigger with one statement. The proof in `tasks.md` runs every flow through the trigger before release, and the runbook names that statement.
 
-### D6. Records are kept until 90 days after the credential expires
+### D6. Records are kept until 90 days after the credential expires or ends
 
-A record is deleted once its credential expired more than 90 days ago. A record with no expiry, which is a service credential's, is never deleted. A token family lives up to its session maximum, 365 days by default, so its record lives longer than that.
+The cutoff uses 90 elapsed days. A session's time zone does not change it.
+
+A record is deleted once its credential expired, or ended, more than 90 days ago. A token family and a service credential end when they are revoked or their row is deleted. The session policy sets the expiry: a token family lasts `EXOMEM_OAUTH_SESSION_MAX_DAYS` from sign-in, 365 days by default and at most 730 (`src/lib/exomem-hosted/oauth-session-policy.ts`). A refresh token lasts `EXOMEM_OAUTH_REFRESH_IDLE_DAYS`, 30 days by default and at most 90, and never past its family's expiry. An access token lasts one hour, also never past its family's expiry. The database bounds no expiry, so a role that writes a far expiry only lengthens retention.
+
+A service credential has no expiry. Its record has no end while the credential is live, and the prune never deletes it. When the credential is revoked, or its row is deleted, the recording function sets the record's end to the database clock's time. It runs from an update trigger on the revocation time and a delete trigger, and it sets a record's end once. The prune then deletes the record 90 days later. The function reads the clock, not the row's `revoked_at`. The web app's role writes that column, and a past time would bring the prune forward and erase the record of a credential that the role issued. The audit's credential index finds the record by kind and identifier. For a revoked credential that exists when the migration runs, the record's end is the migration's time.
+
+A token family's record holds the family's expiry from the insert. The same recording function moves it to the database clock's time when the family is revoked or its row is deleted, if that is earlier. An update trigger on the revocation time and a delete trigger run it, and a delete that an account's deletion cascades to runs it too. The function reads the clock, not the row's `revoked_at`, for the same reason as above. A revocation is one-way, and a revoked family cannot be used, so the web app's role cannot end a live family's record early. The same credential index finds the family's record. For a family that is revoked when the migration runs, the record's end is the migration's time, unless the family expired earlier. An access token's and a refresh token's record do not end early. Each keeps its own expiry.
+
+The end of a tenant's last cell that is not deleted revokes its service credentials, in the database. An `AFTER UPDATE` row trigger on the cells table fires when a cell's desired state becomes `deleted`, and an `AFTER DELETE` trigger fires when a row that is not yet deleted goes. Each first reads the tenant's cells that are not deleted. When one remains, it revokes nothing. Otherwise it sets `revoked_at` to the database clock on the tenant's unrevoked service credentials and leaves the revoking principal empty, because no operator revoked them. The recording function's trigger then ends each record. The database does this, not the web app's code, so the release that serves during a build, and an instant rollback to the release before this one, still end the credentials: no flow's SQL changes. A credential belongs to the tenant, so a live one would otherwise serve the tenant's next cell after re-admission, and its record would stay open and never be pruned. The trigger function runs with its caller's rights, not the schema owner's. Only the web app's role sets a cell's desired state, and it already holds update on the revocation column, so no grant changes. The gateway's role reads cells only, and the controller's role writes observed columns only, so neither fires it. The schema owner is the only role that can delete a cell row, so the delete trigger covers it. Since migration 0117, a re-key holds two cells that are not deleted for one tenant: the old cell, read-only and marked with the new cell's identifier, and the new cell. The cutover sets the old cell to deleted while the new one serves, and the credentials must keep serving the new cell. The trigger therefore uses the condition of the migration's one-time revoke below: the tenant has no cell other than deleted ones once the statement's change is in place. It reads the remaining cells with `FOR SHARE`. When two transactions delete a tenant's two cells at once, each waits for the other's row lock. PostgreSQL then fails one of them with a deadlock, and the other sees the committed state, so no credential stays live without a cell. The web app's role already holds update on the columns that the share lock needs. A second update, or a delete of a row that is already deleted, changes nothing. A `BEFORE INSERT` row trigger on the service credentials table closes the opposite order. Without it, a credential that commits just after the deletion's trigger ran would stay live and serve the tenant's next cell. The trigger reads the tenant's cell that is not deleted with `FOR SHARE`, and refuses the insert when none exists, with SQLSTATE `23503` and the constraint name `exomem_cloud_service_credentials_live_cell`. A deletion that starts after the insert waits for the inserting transaction to commit, and the deletion's own trigger then revokes the new credential. An insert that waits for a deletion finds the updated row, finds no live cell when the deletion commits, and is refused. The service credential request answers that refusal as `SERVICE_CREDENTIAL_TENANT_INELIGIBLE` (409), the answer for any tenant without a live cell. This trigger function also runs with its caller's rights. The web app's role is the only role that inserts credentials. It holds select on the cell and update on the columns that the share lock needs, so no grant changes. Both triggers take the cell's lock before the credential: the insert locks the cell's row before its own row exists, and the cell trigger writes the credentials after the cell row, as D5's order requires. Afterwards, a token family's record and a service credential's record last 90 days. The migration also revokes once, at its own time, every unrevoked service credential of a tenant that has no cell other than deleted ones, so the credentials of accounts that a release before this one deleted end too. No record stays open after that. An access token's record lasts until 90 days after its own expiry, which is an hour at most from its issue. A refresh token's record lasts until 90 days after its own expiry, which is the idle window at most from its issue: 30 days by default, at most 90. The longest window after deletion is therefore the refresh token's idle bound plus 90 days, which is 120 days by default and 180 at most. A download ticket's record lasts a day plus 90 days at most.
 
 The expiry is safe to key on. It is set at insert and is a fixed column afterwards. A credential cannot be used after its expiry, so no usable credential loses its record early.
 
-A prune function deletes the records. The schema owner owns it, and it is `SECURITY DEFINER` with the same `search_path` rule as the recording function. Only the web app's role holds its execute right. Each call deletes at most 10,000 records. The reconcile job calls it once a run, beside the OAuth maintenance. At one run a minute it can delete 14.4 million records a day. D7 estimates 1.5 million new records a day at the load target. A backlog from a week without the job clears in about a day.
+A prune function deletes the records. The schema owner owns it, and it is `SECURITY DEFINER` with the same `search_path` rule as the recording function. Of the roles granted the right to execute it, only the web app's role is one. Each call deletes at most 10,000 records. The reconcile job calls it once a run as a lane of its own, beside the OAuth maintenance. Another lane's failure does not stop it. A part of it that fails is reported as `null` and fails the job's response with `503`, which carries the counts. At one run a minute it can delete 14.4 million records a day. D7 estimates 1.5 million new records a day at the load target. A backlog from a week without the job clears in about a day.
 
 The web app's role may call the function at any time, and it still deletes only records past their retention. The 90 days is a constant inside the function, not a setting: changing it needs a migration, which is a public commit.
 
 A btree index on `expires_at` serves the prune. The alternatives were worse. A partitioned log would make every token insert depend on partition upkeep. A block-range index would go stale as long-lived token family records pin old ranges.
+
+The companion re-key plan must end a failed import's reserved cell by setting its desired state to `deleted`, not by deleting its row. The cells delete lock refuses a delete by every role except the schema owner, so a delete by the web app's role fails.
+
+Only a read-committed transaction may delete a live cell or set it to deleted. After waiting for issuance's cell lock, the revocation must see the newly committed credential. The web transaction already uses read committed. The database refuses a fixed-snapshot deletion rather than leave a credential live.
 
 ### D7. Cost on the hot path, at the load target
 
@@ -221,7 +236,7 @@ A Home tool call runs about seven statements today. One checks the cell before t
 This change adds work in two places. The token insert gains:
 
 - one read of the grant by primary key;
-- one log insert with three index entries (`id`, `expires_at`, and `tenant_id` with `id`);
+- one log insert with five index entries. The identity lookup and late-commit replay share the live insert;
 - one call of the log's guard.
 
 Each update of a column-locked table gains the evaluation of its guard's `WHEN` clause, which calls no function.
@@ -235,37 +250,38 @@ Volume, from constants in the code and one assumption:
 - A refresh token expires after its idle window, 30 days by default, so its record lives up to 120 days.
 - Assumption, not a recorded figure: each of 10,000 tenants keeps Home visible for one hour a day and runs two apps for eight hours.
 
-That gives about 1.5 million records a day: 1.2 million from Home and 0.3 million from apps. About 142 million sit inside the retention. A record with its three index entries takes roughly 250 bytes, so the log holds about 35 GB at the load target. Home's two-minute tokens are about three quarters of it. The row size is an estimate from the column list. Nothing here is measured, and the proof reports the measured size of a record.
+Use that traffic mix and the retention periods to size the representative
+dataset. Measure storage with the audit indexes before rollout.
 
 The log also costs outside the request:
 
-- Each record is written once and deleted once. At the load target that is about three million row changes a day in the write-ahead log.
+- Each record is written once and deleted once. Both writes contribute to the write-ahead log.
 - Each base backup grows by the log's size, and a restore takes longer in proportion.
 
 Proof, on a disposable PostgreSQL:
 
-- **Instrument.** `pgbench` runs the Home mint transaction's statements as a custom script, over generated data for 10,000 tenants. The same script runs with and without this change's triggers, five runs each, on the same machine and data.
-- **Size.** The log holds 10 million generated records. That is enough, because every insert lands at the right edge of an index, or at the right edge of one tenant's range. The pages that an insert touches stay in memory at any log size.
-- **Result.** The PR reports the median and the 95th percentile of the transaction's latency for both arms, and the write-ahead-log bytes for each mint. The median must rise by less than one millisecond.
-- **Plans.** `EXPLAIN (ANALYZE, BUFFERS)` of one prune call shows that it reads only the records it deletes. The same output for each read of D12 shows an index range and no full scan.
+- **Instrument.** `pgbench` runs the Home mint transaction's statements as a custom script, over generated data for 10,000 tenants. The same script runs with and without this change's triggers, five runs each, on the same machine and data. The script and the generator are not in this repository. They are kept with the private record of the run, together with its outputs, so a later change to the triggers or the guards reruns the proof with the same instrument.
+- **Size.** The instrument holds 10 million generated records. Its results describe that sample and the tested client count. Latency at the projected log size and concurrency remains unverified. The expiry index also holds credentials with different lifetimes and records whose expiry can change.
+- **Result.** The run's outputs are kept as a private record outside this repository, and task 5.8 states the outcome and the commit that the run measured. The median must rise by less than one millisecond.
+- **Plans.** Run `EXPLAIN (ANALYZE, BUFFERS)` on one prune and on each current D12 query. The prune should read only the records it deletes. Each D12 read must use a bounded range or lookup on the log. The credential check pages through the source tables by primary key, then probes the log's credential index for eligible rows.
 
 ### D8. A download ticket gets a stored row
 
 A download ticket is a signed message that names a token family, a grant and a path digest. The web app signs it with a key that the gateway shares. No row backs it. A compromised web app could sign a ticket against any tenant's live Home token family and leave no trace.
 
-The web app now stores one row for each ticket in `exomem_cloud_download_tickets`: an identifier, the token family, the grant, the path digest and the expiry. A recording trigger writes the issuance record.
+The web app now stores one row for each ticket in `exomem_cloud_download_tickets`: an identifier, the token family, the path digest and the expiry. A recording trigger writes the issuance record.
 
 - **Key.** A unique key covers the token family, the path digest and the expiry. The web app inserts with `ON CONFLICT DO NOTHING`. Two tickets with the same three values carry the same authority and share one row and one record.
 - **Rights.** The web app's role holds select, insert and delete. The gateway's role holds select. A guard refuses every update unless the schema owner runs it.
-- **No foreign key.** A row lives at most one day, and the gateway joins the token family when the ticket is used. The recording function reads the row's grant, so an insert that names no real grant fails.
-- **Prune.** The scheduled maintenance deletes a bounded batch of expired rows, through an index on the expiry.
+- **No foreign key, and no grant column.** A signed ticket can authorize a download for at most one day, and the gateway joins the token family when the ticket is used. The row names no grant, because nothing reads one: the gateway's lookup requires the ticket's token family to carry the grant that the signed ticket names. The recording function reads the grant, the tenant and the user through the family. An insert for a family that does not exist fails, because the recording fails closed. A role that can insert can name another tenant's family with that family's real grant, and the gateway then admits the ticket. That is issuance, which the log records and this change does not prevent (limit 1).
+- **Prune.** A new ticket looks up a bounded set of expired rows through the expiry index before trying any locks. It retires one available row and skips the cleanup if every candidate is locked. The scheduled job drains idle backlog and rows skipped during contention. If the recorder is disabled for emergency repairs, only the scheduled cleanup runs. An expired ticket cannot authorize a download while its row awaits deletion.
 
 The gateway checks the signature as today and then requires the matching unexpired row. The check is one more condition in the statement that already resolves the ticket's login. A media request therefore makes no extra round trip, and each byte-range request costs one more index probe. A test counts the statements of a download request before and after.
 
 The ticket format does not change. The row is found by the fields that the ticket already carries, so the gateway needs no new ticket version and the two releases need no flag:
 
 1. The web release stores rows. The gateway in service ignores them.
-2. The gateway release requires rows. It rolls at least one maximum ticket lifetime after the web release, which is one day.
+2. The gateway release requires rows. It rolls at least one maximum ticket lifetime after the web release, which is one day. Every gateway image built from `main` after the merge requires rows, so the hold covers every gateway roll in that day, not only the planned one.
 
 A rollback runs the other way. Once the gateway requires rows, the gateway rolls back before the web app does. A web release from before this change stores no row, and the newer gateway would refuse every download.
 
@@ -279,13 +295,14 @@ The download ticket's own requirements live in the active change `add-cloud-medi
 
 A new workflow runs on every push to `main` and by hand. It runs in a protected environment whose branch rule accepts only `main`. The schema-owner connection string is that environment's secret. The job:
 
-1. Checks that its commit is the tip of `main`. If it is not, the job applies nothing. It records the commit as superseded, unless the commit already has a row.
-2. Runs `scripts/migrate.ts`, which applies the pending migrations and then the grants script.
-3. Records a schema release for its commit. It records as superseded each commit between the previous schema release and its own that has no row.
+1. Checks out the tip of `main` as it stands when the run starts, whatever commit started the run, and installs its dependencies.
+2. Reads the tip once more, after the install and just before it applies. If `main` moved in between, the job applies nothing: the push that moved it started a run of its own, which applies the new tip.
+3. Runs `scripts/migrate.ts`, which applies the pending migrations and then the grants script.
+4. Records a schema release for the tip. It records as superseded the tip's first-parent ancestors, up to 100, that have no row. An ancestor that already has a row keeps it. A gap longer than 100 commits leaves its oldest commits without a row, and a build of one of them fails after its wait.
 
 `schema_releases` holds one row for each commit, with a status of `released` or `superseded`. A row is written once and never changes: the job inserts and never updates. A restarted run of a released commit therefore leaves it released. A guard refuses every write to the table unless the schema owner runs it, and the web app's role holds select only.
 
-A concurrency group lets one run proceed at a time and keeps only the newest waiting run. A dry run stays outside the group. It changes nothing, and inside the group it would displace the waiting run. The tip check stops a restarted old run from applying an older grants script.
+A concurrency group lets one run proceed at a time and keeps only the newest waiting run. A restart of an old run can therefore replace the waiting run of a newer push. That is safe because every run releases the tip, not its own commit: the replacing run releases the newer commit, and a build of that commit finds its row. A dry run stays outside the group. It changes nothing, and inside the group it would displace the waiting run. Releasing the tip stops a restarted old run from applying an older grants script. The rule needs a run for every push to `main`, so the trigger has no path filter, and a test holds that. The group's `queue: max` setting would keep every waiting run in order, but a burst of pushes would then run one install after another before the newest tip, and a full queue cancels the newest run. The single waiting slot with a tip that each run resolves loses no push and runs fewer installs.
 
 `scripts/migrate.ts` records a schema release only when its caller names a commit, as a full 40-character hash. The workflow names its own. A local run, the test job and the end-to-end job name none and record nothing. An operator's run by hand names the commit it applies.
 
@@ -296,7 +313,7 @@ A concurrency group lets one run proceed at a time and keeps only the newest wai
 - Every action is pinned to a commit, not to a tag.
 - The environment has no required reviewer. The operator already authorises each merge, and a second click would add a wait without a second person.
 
-Who starts a run does not matter. A run can only apply the tip of `main`: the branch rule refuses other branches, and the tip check refuses older commits. What matters is which code a run executes, and who can change the rules. A test holds the first rule below, and the rollout reads the others:
+Who starts a run does not matter. A run can only apply the tip of `main`: the branch rule refuses other branches, and the job checks out the tip whatever commit started it. What matters is which code a run executes, and who can change the rules. A test holds the first rule below, and the rollout reads the others:
 
 - **Only this workflow names the environment, and it starts only on a push to `main` or by hand.** A run that starts on `pull_request_target` or `workflow_run` carries `main` as its ref, so the branch rule accepts it. Such a run can check out a pull request's code. No workflow does so today, and a test that reads the workflow files keeps it so. When that test fires wrongly, a new workflow that needs the environment or another event fails CI until the test names it. Its author pays one reviewed edit.
 - **The ruleset on `main` names no bypass actor.** A bypass actor could push a commit that the merge queue never checked, and the job would run it with the credential.
@@ -316,7 +333,7 @@ The previous deployment keeps serving after a failed build, as it does today. A 
 
 **What the check proves.** It proves that the schema is at least as new as the build. It does not prove that the schema is not newer. A rebuild of an older released commit passes, and its log says that a newer schema release exists. D10's rule covers one release back; an older rebuild is the operator's decision.
 
-The check runs in every production build on the platform: a push, a redeploy and a deploy hook. It does not run for a deployment that was built elsewhere and uploaded, for a promotion, or for an instant rollback. None of those runs the build script. Each needs the platform's deploy credential or the operator's dashboard.
+The check runs in every production build on the platform: a push, a redeploy and a deploy hook. It does not run for a deployment that was built elsewhere and uploaded, for a promotion, or for an instant rollback. None of those runs the build script. Each needs the platform's deploy credential or the operator's dashboard. The runbook therefore asks the operator, before such a deployment serves, for a schema release of its commit or of a newer one, and for the compatibility check when the commit is older than the newest release.
 
 Alternatives:
 
@@ -333,7 +350,9 @@ The order for each commit is: migrations, grants, schema release, build, serve. 
 
 The release that is already serving meets the new schema and the new grants during the build. It also meets them after an instant rollback. So each migration and each grants change stays compatible with the previous release. That is today's unwritten rule, and it is now a requirement.
 
-This change obeys it. The lock changes no statement, so the previous release runs under the new rights and guards. The proof runs the flows as the web app's role for that reason. The recording triggers are invisible to callers. The ticket table exists before the web app writes to it, and the gateway requires it last.
+The previous release runs under the new rights and guards. The proof runs the existing flows as the web app's role. The ticket table exists before the web app writes to it, and the gateway requires it last.
+
+Service credential issuance is an operator action. Migration 0125 can refuse an ineligible cell or detect the lock conflict described in D5. The previous release can report either as HTTP 500. The new release reports the ineligible cell as 409 and the lock conflict as a retryable 503. Keep issuance paused while the previous release serves against 0125, during both rollout and instant rollback.
 
 ### D11. The schema-owner credential is removed, then rotated
 
@@ -343,11 +362,11 @@ Preview and development environments must hold no credential for the production 
 
 ### D12. Reading the log
 
-A log that nobody can read cheaply proves nothing. Two readers exist, and each one reads a bounded range.
+A log that nobody can read cheaply proves nothing. Two readers exist, and each one reads a bounded range of the log.
 
 **The audit role.** A new role, `substrate_audit`, reads the log without the schema-owner credential. It holds select on the log and on the columns that its checks compare, and no other right. The grants script grants this when the role exists, as it does for the gateway's role. The operator creates the role in the rollout.
 
-**The runbook's checks.** Each check that reads records takes a range of record identifiers and reads only that range, through the primary key. The checks are:
+**The runbook's checks.** Each log read uses a bounded range or an indexed lookup. The checks are:
 
 - credential rows created in the period that have no record;
 - records in the range whose database role is not the web app's role and that are not backfilled;
@@ -355,36 +374,39 @@ A log that nobody can read cheaply proves nothing. Two readers exist, and each o
 - triggers of this change that are missing or disabled;
 - roles other than the owner that hold the trigger right on a table in the schema;
 - roles that the web app's role is a member of;
+- rights that the web app's role holds on the log, `schema_releases`, ticket rows and, table-wide, the locked tables beyond what the grants script gives it;
 - create rights that a role other than a superuser, the schema owner or `pg_database_owner` holds on the database or on a schema outside `pg_catalog` and `information_schema`, and schemas that a role other than the schema owner, the bootstrap superuser or `pg_database_owner` owns.
 
-The first check reads the credential tables' rows of the same period. Those tables hold live rows only, so that read is bounded by the count of live credentials. The last four read the catalog.
+**Credential coverage.** The on-demand check reads one primary-key page from one credential table at a time. It applies the time window after taking the page, so a quiet interval does not make PostgreSQL scan past the page. A sweep checks rows with creation times at least an hour old. That closed cohort lets the primary-key cursor advance without a long-lived database snapshot. A transaction open for more than an hour or an explicitly backdated credential can fall outside this check. The next sweep repeats the last hour. The log lookup excludes records older than the credential. Reuse with the same creation time cannot be distinguished. The audit role's grants stay narrow. The owner reads the migration time once; the check clips its lower edge to that time and the retention floor and reports an unverified gap if retention overtook the checkpoint.
 
-**Late commits.** PostgreSQL assigns a record's identifier at insert, not at commit. A record can therefore commit after a check has read past its identifier. Each run starts one hour of records before the point where the previous run stopped, so the next run reads such a record. It finds that start by walking back through the primary key, so the read stays bounded. A record whose transaction stayed open for longer than that hour is missed by the range checks. The read of one tenant's records still returns it.
+**Recorded issuances.** The recorded-issuance checks use a separate numeric checkpoint and a fixed greatest identifier for the sweep. Each pass reads one new page through the primary key. It also checks identifiers at or below the checkpoint whose transaction-start time falls within the previous snapshot's replay window. The replay uses the partial time index and excludes the backfill. The backfill committed together and is covered by the new pages. Identifier order need not match transaction-start order. An uncommitted record therefore stays eligible for the next replay even if a later identifier has an earlier timestamp. The replay covers transactions open for up to one hour. Longer transactions can fall outside it. A checkpoint advances only after the queries succeed.
 
 **One tenant's records.** An index on `tenant_id` with `id` lists one tenant's issuances, newest first, a page at a time. That is the read for an incident and for an owner who asks who held access. Without the index, it would scan the whole log.
 
 ## What the claim does not cover
 
-The claim is: the database records every credential that the account service issues for a cell, in a log that the account service cannot alter. These limits belong beside it wherever it is published.
+The claim is: the database records every credential that the gateway admits from the account service, in a log that the account service cannot alter. Those credentials are OAuth access and refresh tokens, token families, service credentials and download tickets. These limits belong beside it wherever it is published.
 
 1. **Issuance itself, and moving an app.** The account service signs users in. It can sign in as any account and issue a credential. It can also hand a connected app a credential for another tenant: at the app's next refresh, or at once by replacing the app's token row (D3). The log records each such insert. It cannot tell one from the owner's own action, and the record does not name the app's owner.
-2. **Operation grants.** The account service signs export, import and deletion grants. Each is stored in its own row, not in this log. An export's grant is written once and the web app's role cannot change it. An import's and a deletion's grant is a column that the web app's role can update.
+2. **Operation grants.** The account service signs export, import and deletion grants. The issuance log does not record them. Migration 0120 records each owner export, import operation grant and cell deletion for its cell, in `exomem_cloud_issued_entries`, which the cell's access log lists. The grants script gives the web app's role select only on that table. No guard of this change covers it, and the schema owner can disable its triggers. The web app's role can insert an export row with its grant. It cannot delete that row, and it holds no update right on the grant column. It can update an import's grant column. It can write a cell's deletion grant once: the trigger of migration 0084 refuses to replace or clear a stored deletion grant.
 3. **Content that passes through the web app.** Home's viewer reads memory through the web app. The web app sees what an owner views there.
 4. **Cell images.** The account service's operator interface sets the image that a cell runs.
 5. **What a grant allows.** The account service can change a grant's scopes. It can change an app's stored attributes, such as its name, its redirect addresses and whether it is enabled. The grant's tenant, user and app stay fixed.
 6. **Suspension and blocks.** The account service sets a tenant's status and can add or remove an account block.
 7. **The schema owner, the trigger right and the create right.** Whoever holds the schema-owner credential, administers the database server, or lands a commit on `main` can change the lock and the log. So can a role that holds the trigger right on a table in the schema, or a create right on the database or on a schema (D2). So can an administrator of the repository: they can edit the protected environment or the ruleset and run code with the schema-owner credential without landing a commit. The rollout turns off the administrators' bypass of the environment's rules, which narrows that path but does not remove it. Each change through `main` is a public commit.
-8. **Old records.** A record is deleted 90 days after its credential expires.
+8. **Retention.** The log keeps a record until 90 days after its credential expires. A token family's record ends earlier when the family is revoked or its row is deleted. A service credential, which has no expiry, ends the same way. The session policy sets a token family's expiry: 365 days from sign-in by default, at most 730. It sets a refresh token's expiry from its idle window, 30 days by default, at most 90, never past its family's expiry. The database bounds no expiry, so a role that writes a far expiry only lengthens retention. Deleting an account's last cell that is not deleted revokes its service credentials in the database, so after the deletion a token family's record and a service credential's record last 90 days. The migration revokes the credentials of accounts that were deleted before it, so no record stays open. An access token's record and a refresh token's record last until 90 days after its own expiry. The longest window after deletion is the refresh token's idle bound plus 90 days: 120 days by default, 180 at most. No flow but the schema owner deletes a record, and deleting an account does not.
 9. **Use, revocation and deletion.** The log records issuance only. It does not say when a credential was used, revoked or deleted.
 10. **The gateway's own keys.** The gateway signs cell tokens and upload capsules with its own keys. In this repository only gateway code loads them. Other services may hold them, and this change does not record what they sign. The rollout checks that no web deployment environment holds those keys.
 11. **Credentials that the web app admits itself.** The web app issues and checks its own browser sessions. It does the same for the possession grants and sessions of the access record (`exomem_cloud_access_grants`, `exomem_cloud_access_sessions`). The gateway admits none of them, and the log records none.
+12. **Reviewer credentials.** The web app's role keeps update rights on every column of `exomem_marketplace_reviewer_credentials`. An existing guard fixes only its lineage columns: kind, candidate, assignment, assignment generation, staged client release and OAuth client. The role can therefore clear a reviewer credential's revocation time and revive it. The gateway then admits that credential's unrevoked families and tokens again. Their records exist from their inserts.
+13. **Detection is manual.** The operator runs the runbook's checks on demand. Nothing schedules them yet. The first check reads the five credential tables in full, because none has an index on `created_at`. Detecting a disabled recording trigger, a grant mismatch or a credential without a record is therefore best-effort until a scheduled job runs the checks. That job needs an index on `created_at` or a different first query, which is a later step.
 
 ## Risks / Trade-offs
 
 - **A flow that the inventory missed changes a fixed column.** → It fails in production from the merge, because the lock has no switch. The proof runs every flow in the inventory as the web app's role. The schema owner's emergency statement restores the flow, and a commit makes the fix durable.
 - **The recording trigger fails in production.** → Every token insert fails. The proof runs each insert path through the trigger, and the runbook names the statement that disables it. Disabling it suspends the claim, and the runbook says so.
-- **The second migration blocks writes to four tables while it writes the older rows' records.** → Token issue, refresh, the Home mint and revocation wait for that transaction (D5). Its length grows with the count of live credential rows. The rollout reads that count before the merge.
-- **A migration meets its lock timeout or a deadlock.** → The job fails and records no schema release, so the build does not deploy. The operator starts the job again.
+- **The second migration blocks writes to five tables while it writes the older rows' records.** → Token issue, refresh, the Home mint, revocation and cell changes wait for that transaction (D5). Its length grows with the rows that its backfill reads. The rollout reads that count before the merge, with the query of task 7.4.
+- **A migration meets its lock timeout or a deadlock.** → The job fails and records no schema release, so the build does not deploy. The operator starts the job again. If the production build already failed after its 15-minute wait, the operator redeploys it once the job is green, because nothing rebuilds it.
 - **A hand-typed grant gives a role the trigger right.** → The lock does not hold against that role until the grants script runs again. The runbook's checks list the grant.
 - **A hand-typed grant gives a role other than the owner a create right.** → The role may then reach code that runs as the schema owner (D2). The grants script does not revoke the right. The runbook's checks list the right and any schema the role created, and the operator revokes the right and drops the schema.
 - **The migration job cannot reach the database, or the CI service is down.** → Builds fail after the wait and the previous deployment serves. The operator runs `scripts/migrate.ts` by hand with the credential from the operator's secret store, which also records the schema release.
@@ -393,6 +415,7 @@ The claim is: the database records every credential that the account service iss
 - **The gateway release rolls too early.** → A ticket signed before the web release is refused for the rest of its life. The owner asks for the download again. The task states the wait.
 - **Each deploy waits for the migration job.** → A deploy takes longer by the job's run time. The job installs dependencies and connects once.
 - **The schema owner's exemption hides a broken flow in ordinary tests.** → Most suites run as the role that owns the schema, so a guard never refuses them. Only the suites that connect as the web app's role prove the flows.
+- **Nothing runs the D12 checks.** → The operator runs the runbook's checks on demand. Nothing schedules them yet, so detecting a disabled recording trigger, a grant mismatch or a credential without a record is best-effort until a scheduled job runs them. The first check reads the credential tables in full, so that job needs an index on `created_at` or a different first query. It is a later step.
 
 ## Migration Plan
 
@@ -401,15 +424,15 @@ The claim is: the database records every credential that the account service iss
 1. Before the merge, the operator creates the protected environment and its secret, and creates the audit role. The operator confirms that the job's runner can reach the migration address, and reads the repository settings and the database facts that the lock depends on.
 2. The operator approves the merge. The job applies the migrations and the grants. The lock and the log are in force from that moment, and the web app starts to store ticket rows.
 3. The operator reads the log and runs the flows once against production.
-4. The operator removes the schema-owner credential from every web deployment environment, rotates it, and checks the preview and development variables.
-5. The operator rolls the gateway release that requires ticket rows, at least one day after step 2.
+4. The operator removes the schema-owner credential from every web deployment environment, rotates it, and checks the preview and development variables. The operator then starts the migration job once more, not as a dry run, and reads the rights of the web app's role.
+5. The operator rolls no gateway image for at least one day after step 2. The operator then rolls the gateway release that requires ticket rows.
 6. The evidence goes to the owner of the privacy page text.
 
 Rollback:
 
 - **A flow fails under the lock.** The schema owner runs the emergency statement from the runbook. A commit then fixes the grants script or the guard.
 - **A revert before step 4.** The revert restores the build-time migration, and its build applies the earlier grants script. The web app's role regains update and delete on every table, the new ones included. It gains no trigger right, because that script grants none. The guards still refuse a change to a fixed or one-way column and a delete of an identity row. They also refuse every write to the log and to `schema_releases`, and every update of a ticket row. The migrations' tables and triggers stay.
-- **A rebuild of an earlier commit between steps 2 and 4.** It applies the earlier grants script in the same way. The next run of the migration job restores the rights. Step 4 follows step 2 closely for that reason.
+- **The earlier grants script returns between steps 2 and 4.** Two builds can apply it. The first is the in-flight production build of the commit before this change: it waits on the migration job's advisory lock, then applies the earlier grants script after the job's own. The second is a redeploy of an earlier commit. Each leaves the web app's role with the wide state, the log included. A dry run applies no grants. The non-dry run in step 4 (task 7.7) restores the narrow rights, and the runbook's check of the role's rights lists any that remain. Step 4 follows step 2 closely for that reason.
 - **After step 4.** The earlier build script cannot migrate. With no schema-owner connection string, it falls back to the web app's connection string, which holds no right on `schema_migrations`, and the build fails. A revert of this change is then a fix forward through the migration job. A promotion of an existing deployment still works, because it runs no build.
 - **The gateway.** Roll the gateway back to its previous image before the web app goes back past this change (D8).
 
@@ -417,5 +440,5 @@ Rollback:
 
 Each question has a default that this design already uses.
 
-1. **Retention.** The design keeps a record until 90 days after its credential expires. A longer period keeps evidence for longer. It also keeps a finer record of when each account was active, and costs storage in proportion. Home's two-minute tokens are about three quarters of the log, so their retention decides its size. The period becomes part of the public claim.
+1. **Retention.** The design keeps a record until 90 days after its credential expires or, for a service credential, ends. A longer period keeps evidence for longer. It also keeps a finer record of when each account was active, and costs storage in proportion. The period becomes part of the public claim. If size is the concern, the larger lever is the Home mint on every 30-second poll. The non-goals leave that mint out of this change, and a later change can take it. Cutting retention is not the cheaper fix: it removes evidence for every kind of credential, while changing the mint rate shrinks only Home's records.
 2. **The migration job's runner.** A hosted runner may not reach the migration address. The choice is then a runner inside the database's network, or opening the address to hosted runners. The first keeps the address closed. It adds a machine to maintain, and a runner group that only this workflow may use.
