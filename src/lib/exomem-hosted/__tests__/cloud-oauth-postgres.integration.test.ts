@@ -8,6 +8,7 @@ import {
   assertGrantOwnsCloudCell,
   assertPrincipalOwnsCloudCell,
   CloudPrincipalHasNoCellError,
+  cloudUploadLoginEnded,
   findCloudOAuthAccessToken,
   findCloudOAuthLogin,
   resolveApprovedCloudOAuthClient,
@@ -441,6 +442,7 @@ describe("Exomem Cloud OAuth admission PostgreSQL integration", { skip: !databas
     );
     const login = { familyId: token.rows[0]!.family_id, grantId: token.rows[0]!.grant_id };
     const current = () => findCloudOAuthLogin(login, [CLOUD_RESOURCE]);
+    const ended = () => cloudUploadLoginEnded({ ...login, resource: CLOUD_RESOURCE });
 
     await pool!.query(
       // A 15-minute token issued 20 minutes ago, as an upload long after the handoff would see.
@@ -455,6 +457,7 @@ describe("Exomem Cloud OAuth admission PostgreSQL integration", { skip: !databas
     assert.equal(found?.clientId, clientId);
     assert.equal(found?.cellDesiredState, "running");
     assert.equal("scopes" in found!, false);
+    assert.equal(await ended(), false, "an expired access token does not end its login");
 
     assert.equal(
       await findCloudOAuthLogin({ ...login, grantId: randomUUID() }, [CLOUD_RESOURCE]),
@@ -462,40 +465,54 @@ describe("Exomem Cloud OAuth admission PostgreSQL integration", { skip: !databas
     );
     assert.equal(await findCloudOAuthLogin(login, ["https://hosted.example.test/mcp"]), null);
 
-    const revocations: Array<[string, string, string]> = [
+    const revocations: Array<[string, string, string, boolean]> = [
       [
         "UPDATE exomem_oauth_token_families SET revoked_at = now() WHERE id = $1",
         "UPDATE exomem_oauth_token_families SET revoked_at = NULL WHERE id = $1",
         login.familyId,
+        true,
       ],
       [
         "UPDATE exomem_oauth_grants SET revoked_at = now() WHERE id = $1",
         "UPDATE exomem_oauth_grants SET revoked_at = NULL WHERE id = $1",
         login.grantId,
+        true,
       ],
       [
         `INSERT INTO exomem_oauth_account_blocks (owner_user_id, tenant_id, blocked_reason)
          SELECT owner_user_id, id, 'operator_revoked' FROM exomem_tenants WHERE id = $1`,
         "DELETE FROM exomem_oauth_account_blocks WHERE tenant_id = $1",
         tenantId,
+        false,
       ],
       [
         "UPDATE exomem_tenants SET status = 'deletion_pending' WHERE id = $1",
         "UPDATE exomem_tenants SET status = 'provisioning' WHERE id = $1",
         tenantId,
+        false,
       ],
       [
         "UPDATE exomem_oauth_clients SET enabled = false WHERE client_id = $1",
         "UPDATE exomem_oauth_clients SET enabled = true WHERE client_id = $1",
         clientId,
+        false,
       ],
     ];
-    for (const [revoke, restore, id] of revocations) {
+    for (const [revoke, restore, id, permanent] of revocations) {
       await pool!.query(revoke, [id]);
       assert.equal(await current(), null, revoke);
+      assert.equal(await ended(), permanent, revoke);
       await pool!.query(restore, [id]);
       assert.equal((await current())?.familyId, login.familyId, restore);
     }
+    await pool!.query(
+      `UPDATE exomem_oauth_token_families
+       SET created_at = now() - interval '20 minutes', expires_at = now() - interval '5 minutes'
+       WHERE id = $1`,
+      [login.familyId]
+    );
+    assert.equal(await ended(), true, "an expired family ends its login");
+    assert.equal(await cloudUploadLoginEnded({ ...login, grantId: randomUUID(), resource: CLOUD_RESOURCE }), false);
   });
 
   // The legacy path retires on this record (migration 0113): a legacy token call that goes

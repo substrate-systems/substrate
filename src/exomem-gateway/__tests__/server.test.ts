@@ -59,6 +59,7 @@ describe("standalone Exomem gateway adapter", () => {
       handleCloudMcp: async () =>
         new Response("streamed", { headers: { "mcp-session-id": "session" } }),
       handleCloudUpload: async () => new Response("held", { status: 201 }),
+      handleCloudUploadSessionSender: async () => new Response("#evermatter\n"),
       handleCloudDownload: async () => new Response("original", { status: 200 }),
     });
     const baseUrl = await listen(server);
@@ -78,6 +79,7 @@ describe("standalone Exomem gateway adapter", () => {
       assert.equal(upload.status, 201);
       assert.equal(upload.headers.get("cache-control"), "private, no-store, max-age=0");
       assert.equal((await fetch(`${baseUrl}/upload`)).status, 404);
+      assert.equal(await (await fetch(`${baseUrl}/upload/sessions/sender`)).text(), "#evermatter\n");
       assert.equal(await (await fetch(`${baseUrl}/download?path=a`)).text(), "original");
       assert.equal((await fetch(`${baseUrl}/download`, { method: "POST" })).status, 404);
     } finally {
@@ -122,6 +124,9 @@ describe("standalone Exomem gateway adapter", () => {
       assert.equal(response.status, 200);
       assert.match(response.headers.get("cache-control") ?? "", /no-store/i);
       assert.equal(await response.text(), "domain-proof-test-value");
+      const head = await fetch(`${baseUrl}/.well-known/openai-apps-challenge`, { method: "HEAD" });
+      assert.equal(head.status, 200);
+      assert.equal(await head.text(), "");
       delete process.env.OPENAI_APPS_CHALLENGE;
       assert.equal((await fetch(`${baseUrl}/.well-known/openai-apps-challenge`)).status, 404);
     } finally {

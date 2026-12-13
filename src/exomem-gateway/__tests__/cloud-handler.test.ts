@@ -249,7 +249,8 @@ describe("Cloud import recipient at the gateway", () => {
 type StandInCellBehavior =
   | { kind: "ok"; chunks: string[]; chunkDelayMs?: number }
   | { kind: "unauthorized" }
-  | { kind: "header-mismatch" };
+  | { kind: "header-mismatch" }
+  | { kind: "redirect"; location: string };
 
 type StandInCell = {
   server: Server;
@@ -272,6 +273,11 @@ async function startStandInCell(behavior: StandInCellBehavior): Promise<StandInC
     if (behavior.kind === "unauthorized") {
       res.writeHead(401, { "content-type": "application/json" });
       res.end(JSON.stringify({ error: "unauthorized" }));
+      return;
+    }
+    if (behavior.kind === "redirect") {
+      res.writeHead(307, { location: behavior.location });
+      res.end();
       return;
     }
     if (behavior.kind === "header-mismatch") {
@@ -1124,6 +1130,26 @@ describe("Exomem Cloud gateway handler", () => {
         assert.deepEqual(await response.json(), { error: "CELL_AUTH_MISMATCH" });
       } finally {
         await cell.close();
+      }
+    });
+
+    it("never follows a cell's redirect with the cell's bearer and proof", async () => {
+      const elsewhere = await startStandInCell({ kind: "ok", chunks: ["{}"] });
+      const cell = await startStandInCell({
+        kind: "redirect",
+        location: `http://127.0.0.1:${elsewhere.port}/mcp`,
+      });
+      try {
+        const response = await handleCloudMcpRequest(
+          postRequest({ bearer: CLIENT_BEARER, body: "{}" }),
+          baseDeps({ fetchCell: fetchCellAt(cell.port) })
+        );
+        assert.equal(response.status, 502);
+        assert.deepEqual(await response.json(), { error: "CELL_ANSWER_INVALID" });
+        assert.equal(elsewhere.requests.length, 0, "the redirect target received the request");
+      } finally {
+        await cell.close();
+        await elsewhere.close();
       }
     });
 

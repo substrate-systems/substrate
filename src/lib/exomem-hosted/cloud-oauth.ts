@@ -202,6 +202,28 @@ export async function findCloudOAuthLogin(
   return row ? cloudOAuthLogin(row) : null;
 }
 
+/** A terminal login state must have a matching family row. Failed admission can recover. */
+export async function cloudUploadLoginEnded(login: {
+  familyId: string;
+  grantId: string;
+  resource: string;
+}): Promise<boolean> {
+  const { rows } = await executeExomemSql`
+    SELECT EXISTS (
+      SELECT 1
+      FROM exomem_oauth_token_families AS family
+      JOIN exomem_oauth_grants AS oauth_grant ON oauth_grant.id = family.grant_id
+      WHERE family.id = ${login.familyId}::uuid
+        AND family.grant_id = ${login.grantId}::uuid
+        AND oauth_grant.resource = ${login.resource}
+        -- Ended is the negation of the live terms that findCloudOAuthAuthority's family and grant
+        -- joins require: change both together.
+        AND NOT (family.revoked_at IS NULL AND family.expires_at > now() AND oauth_grant.revoked_at IS NULL)
+    ) AS ended
+  `;
+  return rows[0]?.ended === true;
+}
+
 type CloudOAuthAuthorityRow = {
   family_id: string;
   grant_id: string;
@@ -299,6 +321,7 @@ async function findCloudOAuthAuthority(
     JOIN exomem_oauth_token_families AS family
       ON family.id = token.family_id
      AND family.grant_id = token.grant_id AND family.client_id = token.client_id
+     -- cloudUploadLoginEnded negates these live terms and the grant's: change both together.
      AND family.revoked_at IS NULL
      AND family.expires_at > now()
     JOIN exomem_oauth_grants AS oauth_grant

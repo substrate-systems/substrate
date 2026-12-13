@@ -16,6 +16,7 @@ import {
 } from "../../exomem-hosted/public-origin";
 import nextConfig from "../../../../next.config";
 import { PRODUCT_APP_PAGES, PRODUCT_PUBLIC_PAGES } from "../product-pages";
+import { buildExomemMetadata } from "../metadata";
 import { productHref } from "../product-href";
 import {
   appOriginOnHost,
@@ -384,5 +385,23 @@ describe("product site routing", () => {
       .map((entry) => entry.name)
       .sort();
     assert.deepEqual(folders, [...PRODUCT_PUBLIC_PAGES, ...PRODUCT_APP_PAGES].sort());
+  });
+});
+
+describe("link previews", () => {
+  it("resolve their images on the product site, not the company host", () => {
+    const before = process.env.EVERMATTER_SITE_ORIGIN;
+    process.env.EVERMATTER_SITE_ORIGIN = ON.EVERMATTER_SITE_ORIGIN;
+    try {
+      const metadata = buildExomemMetadata({
+        title: "Support",
+        description: "Help",
+        path: "/exomem/support",
+      });
+      assert.equal(metadata.metadataBase?.toString(), "https://evermatter.ai/");
+    } finally {
+      if (before === undefined) delete process.env.EVERMATTER_SITE_ORIGIN;
+      else process.env.EVERMATTER_SITE_ORIGIN = before;
+    }
   });
 });

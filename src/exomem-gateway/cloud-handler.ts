@@ -21,11 +21,18 @@ import {
   CLOUD_ORIGIN_HEADER,
   CLOUD_SESSION_ID_PATTERN,
   CLOUD_UPLOAD_CELL_ANSWER_MAX_BYTES,
+  CLOUD_UPLOAD_CELL_REFUSAL_HEADER,
   CLOUD_UPLOAD_PATCH_MAX_BYTES,
   CLOUD_UPLOAD_PATH,
   CLOUD_UPLOAD_ROUTE_HEADER,
+  CLOUD_UPLOAD_SESSION_AUTHORITY_ENDED,
+  CLOUD_UPLOAD_SESSION_GONE,
+  CLOUD_UPLOAD_SESSION_GONE_STATUSES,
   CLOUD_UPLOAD_SESSION_METHODS,
+  CLOUD_UPLOAD_SESSION_REFUSAL_HEADER,
   CLOUD_UPLOAD_SESSION_SECRET_HEADER,
+  CLOUD_UPLOAD_SESSION_SENDER_METHODS,
+  CLOUD_UPLOAD_SESSION_SENDER_PATH,
   CLOUD_UPLOAD_SESSIONS_PATH,
   CLOUD_UPLOAD_STATE_HEADER,
   CLOUD_UPLOAD_TICKET_HEADER,
@@ -44,7 +51,6 @@ import {
   type CloudOAuthOrigin,
   type CloudUploadEnvelopeKind,
   type CloudUploadRoute,
-  type CloudUploadSession,
 } from "./cloud-origin";
 import {
   CELL_REKEYING_CODE,
@@ -76,7 +82,7 @@ import {
   CLOUD_IMPORT_RECIPIENT_PATH,
   cloudImportRecipientId,
 } from "../lib/exomem/cloud-import-contract";
-import { readBoundedJsonRequest } from "../lib/exomem-hosted/bounded-json";
+import { readBoundedBytes, readBoundedJsonRequest } from "../lib/exomem-hosted/bounded-json";
 import { createExomemWaitBudget, executeExomemSql } from "../lib/exomem-hosted/db";
 import { deriveCloudCellBearer } from "../lib/exomem-hosted/cloud-cell-bearer";
 import { verifyDownloadTicket } from "../lib/exomem-hosted/cloud-download-ticket";
@@ -90,6 +96,7 @@ import { loggedOccurrence } from "../lib/exomem-hosted/logged-occurrence";
 import {
   APP_USE_WINDOW_SECONDS,
   cloudResourceIssuer,
+  cloudUploadLoginEnded,
   findCloudOAuthAccessToken,
   findCloudOAuthLogin,
   recordCloudAppUse,
@@ -522,6 +529,7 @@ export type CloudGatewayDependencies = {
   findAccessToken?: typeof findCloudOAuthAccessToken;
   findServiceCredential?: typeof findCloudServiceCredential;
   findLogin?: typeof findCloudOAuthLogin;
+  uploadLoginEnded?: typeof cloudUploadLoginEnded;
   recordAppUse?: typeof recordCloudAppUse;
   takeRateLimit?: typeof takeExomemRateLimit;
   fetchCell?: typeof fetch;
@@ -884,6 +892,8 @@ async function proxyToCell(
         headers: forwardHeaders,
         body,
         duplex: "half",
+        // The bearer and origin proof belong to this cell: a redirect is never followed.
+        redirect: "manual",
         signal: request.signal,
         dispatcher: upstreamSettings.dispatcher,
       } as RequestInit);
@@ -909,6 +919,10 @@ async function proxyToCell(
     }
   }
 
+  if (upstream.status >= 300 && upstream.status < 400) {
+    await upstream.body?.cancel().catch(() => undefined);
+    return errorResponse(502, "CELL_ANSWER_INVALID");
+  }
   if (upstream.status === 401) {
     await upstream.body?.cancel().catch(() => undefined);
     return errorResponse(502, "CELL_AUTH_MISMATCH");
@@ -960,6 +974,13 @@ async function proxyToCell(
 
 function uploadUnavailable(): Response {
   return errorResponse(401, "UPLOAD_HANDOFF_UNAVAILABLE");
+}
+
+/** HEAD has no body, and the session relay never copies this gateway-owned header. */
+function uploadSessionAuthorityEnded(): Response {
+  const headers = new Headers(CACHE_HEADERS);
+  setRenamed(headers, CLOUD_UPLOAD_SESSION_REFUSAL_HEADER, CLOUD_UPLOAD_SESSION_AUTHORITY_ENDED);
+  return Response.json({ error: CLOUD_UPLOAD_SESSION_AUTHORITY_ENDED }, { status: 401, headers });
 }
 
 function uploadRekeying(retryAt: string): Response {
@@ -1018,7 +1039,7 @@ export async function handleCloudUploadRequest(
   // 2–3. The capsule's signature, audience, issuer, lifetime and endpoint, then current
   // authority and write admission. A capsule that fails costs no query; a valid one costs
   // one indexed read, and its identity limit applies after.
-  const admitted = await admitCloudUploadEnvelope(request, "upload", config, key, findLogin);
+  const admitted = await admitCloudUploadEnvelope(request, ["upload"], config, key, findLogin);
   if ("response" in admitted) return admitted.response;
   const { ticket, route, login } = admitted;
   const declared = request.headers.get("content-length");
@@ -1131,6 +1152,8 @@ async function callUploadCell(
       headers,
       body: streamBody ? request.body : undefined,
       duplex: "half",
+      // Upload proofs and tickets may go only to the route selected by the gateway.
+      redirect: "error",
       signal: request.signal,
       dispatcher: (dependencies.upstream ?? gatewayCloudUpstream()).dispatcher,
     } as RequestInit);
@@ -1252,8 +1275,9 @@ function forwardContentLength(request: Request, headers: Headers): void {
 }
 
 /**
- * The existence gate all three session routes share (add-cloud-upload-sessions):
- * like `/upload`, they answer 404 unless the flag is on and a cell is selected.
+ * All three session routes answer 404 unless the flag is on and a cell is
+ * selected: create (`/upload/sessions`), the sender (`/upload/sessions/sender`)
+ * and one session's own route (`/upload/sessions/{id}`).
  */
 function uploadSessionRoutesEnabled(
   config: ExomemCloudConfig,
@@ -1283,12 +1307,12 @@ type AdmittedUploadEnvelope =
 
 /**
  * Steps 2–3 of the upload handoff route for any of the contract's envelope
- * kinds: the bearer envelope parses only as its own kind, its capsule verifies,
+ * kinds: the bearer envelope must be accepted by the route, its capsule verifies,
  * the login is rechecked as it is now, and only a running cell takes a write.
  */
 async function admitCloudUploadEnvelope(
   request: Request,
-  kind: CloudUploadEnvelopeKind,
+  kinds: readonly CloudUploadEnvelopeKind[],
   config: ExomemCloudConfig,
   key: KeyObject,
   findLogin: typeof findCloudOAuthLogin
@@ -1296,7 +1320,7 @@ async function admitCloudUploadEnvelope(
   let ticket: string;
   let route: CloudUploadRoute;
   try {
-    const handoff = parseCloudUploadAuthorization(request.headers.get("authorization"), kind);
+    const handoff = parseCloudUploadAuthorization(request.headers.get("authorization"), kinds);
     ticket = handoff.ticket;
     route = await verifyCloudUploadRoute(handoff.capsule, key, config.acceptedResources);
   } catch {
@@ -1342,8 +1366,102 @@ function uploadSessionBusy(): Response {
 }
 
 /**
+ * Fetch the sender for a client that holds a save's upload envelope. The
+ * gateway checks the envelope's login once, then reads the sender with an
+ * `upload-sender` proof that binds nothing and forwards no ticket, so no
+ * ticket and proof that could spend it travel on a read (D2).
+ */
+export async function handleCloudUploadSessionSenderRequest(
+  request: Request,
+  dependencies: CloudGatewayDependencies = {}
+): Promise<Response> {
+  const config = dependencies.config ?? loadExomemCloudConfig();
+  const key = config.artifactSigningKey;
+  if (!key || !uploadSessionRoutesEnabled(config, key)) {
+    return new Response(null, { status: 404, headers: CACHE_HEADERS });
+  }
+  if (!CLOUD_UPLOAD_SESSION_SENDER_METHODS.includes(request.method)) {
+    return new Response(null, {
+      status: 405,
+      headers: { ...CACHE_HEADERS, allow: CLOUD_UPLOAD_SESSION_SENDER_METHODS.join(", ") },
+    });
+  }
+  if (hasForbiddenGatewayHeaders(request.headers)) {
+    return errorResponse(400, "HOSTED_SELECTOR_REJECTED");
+  }
+  const admitted = await admitCloudUploadEnvelope(
+    request,
+    ["upload"],
+    config,
+    key,
+    dependencies.findLogin ?? findCloudOAuthLogin
+  );
+  if ("response" in admitted) return admitted.response;
+  const { login } = admitted;
+  const traffic = await admitUploadSessionTraffic(login, dependencies);
+  if ("response" in traffic) return traffic.response;
+  try {
+    const headers = await cellUploadHeaders(login, key, config, { purpose: "upload-sender" });
+    const called = await callUploadCell(
+      request,
+      login,
+      CLOUD_UPLOAD_SESSION_SENDER_PATH,
+      headers,
+      false,
+      dependencies
+    );
+    if ("response" in called) return called.response;
+    return await relayUploadSenderAnswer(called.upstream);
+  } finally {
+    traffic.release();
+  }
+}
+
+async function relayUploadSenderAnswer(upstream: Response): Promise<Response> {
+  // No ticket reaches the cell here, so its 401 refuses this gateway's proof, never the
+  // client's handoff: relaying its "handoff unusable" answer would make a client drop a live one.
+  if (upstream.status === 401) {
+    await upstream.body?.cancel().catch(() => undefined);
+    return errorResponse(502, "CELL_AUTH_MISMATCH");
+  }
+  const contentType = upstream.headers.get("content-type")?.split(";", 1)[0].trim().toLowerCase();
+  if (upstream.status !== 200 || contentType !== "text/plain") {
+    await upstream.body?.cancel().catch(() => undefined);
+    // Only "busy, try later" crosses, with the cell's own wait; any other
+    // cell failure is a fault behind this gateway.
+    if (upstream.status === 429 || upstream.status === 503) {
+      const retryAfter = upstream.headers.get("retry-after");
+      return Response.json(
+        { error: "UPLOAD_SENDER_UNAVAILABLE" },
+        {
+          status: upstream.status,
+          headers: {
+            ...CACHE_HEADERS,
+            ...(retryAfter === null ? {} : { "retry-after": retryAfter }),
+          },
+        }
+      );
+    }
+    return errorResponse(
+      502,
+      upstream.status >= 400 ? "UPLOAD_SENDER_UNAVAILABLE" : "CELL_ANSWER_INVALID"
+    );
+  }
+  try {
+    // The served line pins the sender's digest, so preserve the cell's exact bytes.
+    const bytes = await readBoundedBytes(upstream, CLOUD_UPLOAD_CELL_ANSWER_MAX_BYTES);
+    return new Response(new Uint8Array(bytes), {
+      headers: { ...CACHE_HEADERS, "content-type": "text/plain; charset=utf-8" },
+    });
+  } catch {
+    if (!upstream.body?.locked) await upstream.body?.cancel().catch(() => undefined);
+    return errorResponse(502, "CELL_ANSWER_INVALID");
+  }
+}
+
+/**
  * Session creation (add-cloud-upload-sessions D2). The caller holds only its
- * resumable handoff envelope; on the cell's 201 the gateway signs the session
+ * upload handoff envelope; on the cell's 201 the gateway signs the session
  * capsule and returns it joined with the cell's secret. Every check runs
  * before a body byte or a cell is contacted.
  */
@@ -1366,10 +1484,10 @@ export async function handleCloudUploadSessionCreateRequest(
     return errorResponse(400, "HOSTED_SELECTOR_REJECTED");
   }
 
-  // 2–3. The resumable envelope, then current authority: only a running cell creates.
+  // The cell checks the binding in the stored ticket before it spends an upload envelope.
   const admitted = await admitCloudUploadEnvelope(
     request,
-    "resumable",
+    ["resumable", "upload"],
     config,
     key as KeyObject,
     findLogin
@@ -1410,9 +1528,9 @@ async function relaySessionCreateToCell(
   dependencies: CloudGatewayDependencies,
   recheck: () => Promise<ActiveCloudOAuthLogin | null>
 ): Promise<Response> {
-  // The resumable ticket and a proof bound to it — none of the caller's own
-  // headers except the create's three tus fields. The cell serves no
-  // creation-with-upload, so the create carries no body.
+  // The caller's ticket, resumable or save-bound, and a proof bound to it —
+  // none of the caller's own headers except the create's three tus fields.
+  // The cell serves no creation-with-upload, so the create carries no body.
   const headers = await cellUploadHeaders(login, key, config, { purpose: "upload", ticket });
   setRenamed(headers, CLOUD_UPLOAD_TICKET_HEADER, ticket);
   for (const name of CREATE_RELAYED_HEADERS) {
@@ -1534,19 +1652,31 @@ export async function handleCloudUploadSessionRequest(
   }
 
   // 4. The capsule's signature, audience, issuer, lifetime and exact fields.
-  let session: CloudUploadSession;
+  let verified: Awaited<ReturnType<typeof verifyCloudUploadSession>>;
   try {
-    session = await verifyCloudUploadSession(capsule, key as KeyObject, config.acceptedResources);
+    verified = await verifyCloudUploadSession(capsule, key as KeyObject, config.acceptedResources);
   } catch {
     return uploadUnavailable();
   }
 
   // 5. The capsule governs this one session and no other path.
+  if (verified.state === "expired") {
+    return verified.sessionId === sessionId ? uploadSessionAuthorityEnded() : uploadUnavailable();
+  }
+  const { session } = verified;
   if (session.session_id !== sessionId) return uploadUnavailable();
 
   // 6. The login as it is now: same family, grant and cell, cell still selected.
   const login = await currentUploadLogin(session, config, findLogin);
-  if (!login) return uploadUnavailable();
+  if (!login) {
+    const loginEnded = dependencies.uploadLoginEnded ?? cloudUploadLoginEnded;
+    const ended = await loginEnded({
+      familyId: session.family_id,
+      grantId: session.grant_id,
+      resource: session.resource,
+    });
+    return ended ? uploadSessionAuthorityEnded() : uploadUnavailable();
+  }
   const refused = refuseUploadWrite(login);
   if (refused) return refused;
 
@@ -1641,9 +1771,21 @@ async function relaySessionToCell(
     const value = upstream.headers.get(name);
     if (value !== null) relayed.set(name, value);
   }
-  if (!relayRenamed(upstream.headers, relayed, CLOUD_UPLOAD_STATE_HEADER)) {
+  // The capsule is verified by now. The cell marks a 404 or 410 only when it knows this
+  // session is gone (D9): its bare 404 may be a session route that is switched off. A
+  // marked answer becomes this gateway's own terminal refusal; the mark never crosses.
+  const mark = CLOUD_UPLOAD_SESSION_GONE_STATUSES.includes(upstream.status)
+    ? readRenamed(upstream.headers, CLOUD_UPLOAD_CELL_REFUSAL_HEADER)
+    : null;
+  if (
+    mark === RENAMED_HEADER_CONFLICT ||
+    !relayRenamed(upstream.headers, relayed, CLOUD_UPLOAD_STATE_HEADER)
+  ) {
     await upstream.body?.cancel().catch(() => undefined);
     return errorResponse(502, "CELL_ANSWER_INVALID");
+  }
+  if (mark === CLOUD_UPLOAD_SESSION_GONE) {
+    setRenamed(relayed, CLOUD_UPLOAD_SESSION_REFUSAL_HEADER, CLOUD_UPLOAD_SESSION_GONE);
   }
   // The body streams through untouched: the contract relays it byte for byte.
   return new Response(upstream.body, { status: upstream.status, headers: relayed });
