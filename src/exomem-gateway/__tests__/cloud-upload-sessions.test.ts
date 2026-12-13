@@ -251,7 +251,7 @@ describe("Cloud upload sessions at the gateway", () => {
   it("creates the session in the namespace cellctl stored for the cell", async () => {
     let url = "";
     const response = await handleCloudUploadSessionCreateRequest(
-      createRequest(await handoffToken("resumable")),
+      createRequest(await handoffToken()),
       deps({
         findLogin: async () => ({ ...LOGIN, cellNamespace: `evm-cell-${CELL}` }),
         fetchCell: async (input) => {
