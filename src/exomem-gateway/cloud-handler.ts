@@ -21,10 +21,13 @@ import {
   CLOUD_ORIGIN_HEADER,
   CLOUD_SESSION_ID_PATTERN,
   CLOUD_UPLOAD_CELL_ANSWER_MAX_BYTES,
+  CLOUD_UPLOAD_CELL_REFUSAL_HEADER,
   CLOUD_UPLOAD_PATCH_MAX_BYTES,
   CLOUD_UPLOAD_PATH,
   CLOUD_UPLOAD_ROUTE_HEADER,
   CLOUD_UPLOAD_SESSION_AUTHORITY_ENDED,
+  CLOUD_UPLOAD_SESSION_GONE,
+  CLOUD_UPLOAD_SESSION_GONE_STATUSES,
   CLOUD_UPLOAD_SESSION_METHODS,
   CLOUD_UPLOAD_SESSION_REFUSAL_HEADER,
   CLOUD_UPLOAD_SESSION_SECRET_HEADER,
@@ -1746,9 +1749,21 @@ async function relaySessionToCell(
     const value = upstream.headers.get(name);
     if (value !== null) relayed.set(name, value);
   }
-  if (!relayRenamed(upstream.headers, relayed, CLOUD_UPLOAD_STATE_HEADER)) {
+  // The capsule is verified by now. The cell marks a 404 or 410 only when it knows this
+  // session is gone (D9): its bare 404 may be a session route that is switched off. A
+  // marked answer becomes this gateway's own terminal refusal; the mark never crosses.
+  const mark = CLOUD_UPLOAD_SESSION_GONE_STATUSES.includes(upstream.status)
+    ? readRenamed(upstream.headers, CLOUD_UPLOAD_CELL_REFUSAL_HEADER)
+    : null;
+  if (
+    mark === RENAMED_HEADER_CONFLICT ||
+    !relayRenamed(upstream.headers, relayed, CLOUD_UPLOAD_STATE_HEADER)
+  ) {
     await upstream.body?.cancel().catch(() => undefined);
     return errorResponse(502, "CELL_ANSWER_INVALID");
+  }
+  if (mark === CLOUD_UPLOAD_SESSION_GONE) {
+    setRenamed(relayed, CLOUD_UPLOAD_SESSION_REFUSAL_HEADER, CLOUD_UPLOAD_SESSION_GONE);
   }
   // The body streams through untouched: the contract relays it byte for byte.
   return new Response(upstream.body, { status: upstream.status, headers: relayed });

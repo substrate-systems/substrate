@@ -35,8 +35,16 @@ export const CLOUD_UPLOAD_SESSION_SENDER_PATH = `${CLOUD_UPLOAD_SESSIONS_PATH}/s
 // The wire contract's client-visible upload headers. Each is read under either
 // spelling and written under both, as the cell and the attach client already do.
 export const CLOUD_UPLOAD_SESSION_SECRET_HEADER = renamedBareHeader("exomem-upload-secret");
+// The gateway's own terminal refusal and its two codes (add-cloud-upload-sessions D9).
+// A client discards a kept upload only on these, so the gateway never copies the
+// header from a cell; it reads the cell's own mark from a separate header instead.
 export const CLOUD_UPLOAD_SESSION_REFUSAL_HEADER = renamedBareHeader("exomem-upload-refusal");
 export const CLOUD_UPLOAD_SESSION_AUTHORITY_ENDED = "UPLOAD_SESSION_AUTHORITY_ENDED";
+export const CLOUD_UPLOAD_SESSION_GONE = "UPLOAD_SESSION_GONE";
+export const CLOUD_UPLOAD_CELL_REFUSAL_HEADER = renamedBareHeader("exomem-upload-cell-refusal");
+// The statuses on which the cell's mark counts. Without the mark they prove nothing:
+// a cell whose session routes are off answers its framework's bare 404.
+export const CLOUD_UPLOAD_SESSION_GONE_STATUSES = [404, 410];
 export const CLOUD_UPLOAD_STATE_HEADER = renamedBareHeader("exomem-upload-state");
 // The contract's `tus_relayed` headers: the only ones a session request or
 // answer carries across the gateway either way.

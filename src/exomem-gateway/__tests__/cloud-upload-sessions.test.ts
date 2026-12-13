@@ -19,10 +19,13 @@ import {
 import {
   CLOUD_SESSION_ID_PATTERN,
   CLOUD_UPLOAD_CELL_ANSWER_MAX_BYTES,
+  CLOUD_UPLOAD_CELL_REFUSAL_HEADER,
   CLOUD_UPLOAD_ENVELOPES,
   CLOUD_UPLOAD_PATCH_MAX_BYTES,
   CLOUD_UPLOAD_PATH,
   CLOUD_UPLOAD_SESSION_AUTHORITY_ENDED,
+  CLOUD_UPLOAD_SESSION_GONE,
+  CLOUD_UPLOAD_SESSION_GONE_STATUSES,
   CLOUD_UPLOAD_SESSION_METHODS,
   CLOUD_UPLOAD_SESSION_REFUSAL_HEADER,
   CLOUD_UPLOAD_SESSION_SECRET_HEADER,
@@ -50,10 +53,11 @@ const CONTRACT = JSON.parse(
   };
   session_capsule: { audience: string; max_lifetime_seconds: number; fields: string[] };
   session_authority_ended: { status: number; header: string; code: string };
+  session_gone: { status: number[]; header: string; code: string; cell_header: string };
   limits: { patch_declared_body_max_bytes: number; cell_answer_max_bytes: number };
   paths: { create: string; sender: string; session: string };
   methods: { session: string[]; sender: string[] };
-  headers: { session_secret: string; tus_relayed: string[] };
+  headers: { session_secret: string; cell_refusal: string; tus_relayed: string[] };
   relay: { state_header: string };
 };
 
@@ -126,6 +130,24 @@ function senderRequest(token: string): Request {
   return new Request("http://gateway.invalid/upload/sessions/sender", {
     headers: { authorization: `Bearer ${token}`, cookie: "caller_cookie=secret" },
   });
+}
+
+/** Both of the D9 refusal headers under both spellings, as a misbehaving cell might send them. */
+const CELL_REFUSAL_HEADERS = {
+  "exomem-upload-refusal": "UPLOAD_SESSION_AUTHORITY_ENDED",
+  "evermatter-upload-refusal": "UPLOAD_SESSION_AUTHORITY_ENDED",
+  "exomem-upload-cell-refusal": "UPLOAD_SESSION_GONE",
+  "evermatter-upload-cell-refusal": "UPLOAD_SESSION_GONE",
+};
+
+/** Which of those four headers an answer carries, with their values. */
+function refusalHeadersOf(response: Response): Record<string, string> {
+  return Object.fromEntries(
+    Object.keys(CELL_REFUSAL_HEADERS).flatMap((name) => {
+      const value = response.headers.get(name);
+      return value === null ? [] : [[name, value]];
+    })
+  );
 }
 
 /** The composite secret a created session returns: hex capsule, then the cell's. */
@@ -501,18 +523,118 @@ describe("Cloud upload sessions at the gateway", () => {
     assert.equal(response.headers.get("evermatter-upload-refusal"), null);
   });
 
-  it("strips a refusal marker even from a cell response the gateway relays", async () => {
-    const { request } = sessionRequest(await compositeSecret());
-    const refusal = CONTRACT.session_authority_ended;
-    const response = await handleCloudUploadSessionRequest(request, deps({
-      fetchCell: async () => new Response(null, {
-        status: 404,
-        headers: { [refusal.header]: refusal.code, "tus-resumable": "1.0.0" },
-      }),
-    }));
-    assert.equal(response.status, 404);
-    assert.equal(response.headers.get("tus-resumable"), "1.0.0");
-    assert.equal(response.headers.get(refusal.header), null);
+  it("marks a session the cell itself reports gone, on HEAD, under either spelling of the cell's mark", async () => {
+    const gone = CONTRACT.session_gone;
+    const cases: Array<[number, Record<string, string>]> = [
+      [404, { [gone.cell_header]: gone.code }],
+      [404, { [`evermatter-${gone.cell_header.slice("exomem-".length)}`]: gone.code }],
+      [410, { [gone.cell_header]: gone.code }],
+    ];
+    for (const [status, mark] of cases) {
+      const { request } = sessionRequest(await compositeSecret(), { method: "HEAD" });
+      const response = await handleCloudUploadSessionRequest(request, deps({
+        fetchCell: async () => new Response(null, {
+          status,
+          headers: { ...mark, "tus-resumable": "1.0.0" },
+        }),
+      }));
+      const name = `${status} ${JSON.stringify(mark)}`;
+      assert.equal(response.status, status, name);
+      assert.equal(response.headers.get("tus-resumable"), "1.0.0", name);
+      // The gateway's own header, under both spellings; the cell's mark stays behind.
+      assert.deepEqual(
+        refusalHeadersOf(response),
+        { "exomem-upload-refusal": gone.code, "evermatter-upload-refusal": gone.code },
+        name
+      );
+    }
+  });
+
+  it("gives no terminal code to a session answer the cell did not mark as its own gone answer", async () => {
+    const gone = CONTRACT.session_gone;
+    const cases: Array<[string, number, Record<string, string>, number]> = [
+      // A cell whose session routes are off answers its framework's bare 404.
+      ["a bare 404", 404, {}, 404],
+      // Only the gateway writes its refusal header; a cell's copy of it is no mark.
+      ["a 404 carrying the gateway's header", 404, { [gone.header]: gone.code }, 404],
+      ["a retryable 503", 503, {}, 503],
+      ["a 503 with the mark", 503, { [gone.cell_header]: gone.code }, 503],
+      ["a 404 with another mark", 404, { [gone.cell_header]: "SOMETHING_ELSE" }, 404],
+      ["a 404 whose two spellings disagree", 404, {
+        [gone.cell_header]: gone.code,
+        [`evermatter-${gone.cell_header.slice("exomem-".length)}`]: "SOMETHING_ELSE",
+      }, 502],
+    ];
+    for (const [name, status, mark, expected] of cases) {
+      const { request } = sessionRequest(await compositeSecret(), { method: "HEAD" });
+      const response = await handleCloudUploadSessionRequest(request, deps({
+        fetchCell: async () => new Response(null, { status, headers: mark }),
+      }));
+      assert.equal(response.status, expected, name);
+      assert.deepEqual(refusalHeadersOf(response), {}, name);
+    }
+  });
+
+  it("never relays either refusal header from a cell on any upload route", async () => {
+    const answered = (status: number, body: BodyInit | null, headers: Record<string, string> = {}) =>
+      deps({
+        fetchCell: async (_input, init) => {
+          if (init?.body) await new Response(init.body as ReadableStream).arrayBuffer();
+          return new Response(body, { status, headers: { ...CELL_REFUSAL_HEADERS, ...headers } });
+        },
+      });
+    const created = { location: `/upload/sessions/${SESSION_ID}`, "exomem-upload-secret": CELL_SECRET };
+    const cases: Array<[string, () => Promise<Response>, number]> = [
+      [
+        "/upload",
+        async () =>
+          handleCloudUploadRequest(
+            uploadRequest(await handoffToken(SAVE_BOUND_TICKET_PREFIX)),
+            answered(201, '{"outcome":"saved"}', { "content-type": "application/json" })
+          ),
+        201,
+      ],
+      [
+        "a session create",
+        async () => handleCloudUploadSessionCreateRequest(createRequest(await handoffToken()), answered(201, null, created)),
+        201,
+      ],
+      [
+        "a refused session create",
+        async () =>
+          handleCloudUploadSessionCreateRequest(
+            createRequest(await handoffToken()),
+            answered(404, '{"code":"UPLOAD_SESSION_NOT_FOUND"}', { "content-type": "application/json" })
+          ),
+        404,
+      ],
+      [
+        "the sender",
+        async () =>
+          handleCloudUploadSessionSenderRequest(
+            senderRequest(await handoffToken(SAVE_BOUND_TICKET_PREFIX)),
+            answered(200, "#evermatter\n", { "content-type": "text/plain" })
+          ),
+        200,
+      ],
+      [
+        "a session part",
+        async () =>
+          handleCloudUploadSessionRequest(
+            sessionRequest(await compositeSecret(), {
+              method: "PATCH",
+              headers: { "content-type": "application/offset+octet-stream", "upload-offset": "0" },
+            }).request,
+            answered(204, null, { "upload-offset": "10" })
+          ),
+        204,
+      ],
+    ];
+    for (const [name, call, status] of cases) {
+      const response = await call();
+      assert.equal(response.status, status, name);
+      assert.deepEqual(refusalHeadersOf(response), {}, name);
+    }
   });
 
   it("refuses a malformed composite secret before the cell", async () => {
@@ -859,6 +981,11 @@ describe("Cloud upload sessions at the gateway", () => {
     );
     assert.equal(CLOUD_UPLOAD_SESSION_REFUSAL_HEADER.legacy, CONTRACT.session_authority_ended.header.toLowerCase());
     assert.equal(CLOUD_UPLOAD_SESSION_AUTHORITY_ENDED, CONTRACT.session_authority_ended.code);
+    assert.equal(CLOUD_UPLOAD_SESSION_REFUSAL_HEADER.legacy, CONTRACT.session_gone.header.toLowerCase());
+    assert.equal(CLOUD_UPLOAD_SESSION_GONE, CONTRACT.session_gone.code);
+    assert.deepEqual(CLOUD_UPLOAD_SESSION_GONE_STATUSES, CONTRACT.session_gone.status);
+    assert.equal(CLOUD_UPLOAD_CELL_REFUSAL_HEADER.legacy, CONTRACT.headers.cell_refusal.toLowerCase());
+    assert.equal(CLOUD_UPLOAD_CELL_REFUSAL_HEADER.legacy, CONTRACT.session_gone.cell_header.toLowerCase());
     assert.equal(CLOUD_UPLOAD_STATE_HEADER.legacy, CONTRACT.relay.state_header.toLowerCase());
   });
 
