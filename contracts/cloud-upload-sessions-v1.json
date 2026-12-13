@@ -3,11 +3,15 @@
   "version": 1,
   "paths": {
     "create": "/upload/sessions",
+    "sender": "/upload/sessions/sender",
     "session": "/upload/sessions/{id}"
   },
   "methods": {
     "create": [
       "POST"
+    ],
+    "sender": [
+      "GET"
     ],
     "session": [
       "HEAD",
@@ -22,6 +26,7 @@
     "route_capsule": "x-exomem-cloud-upload-route",
     "cell_ticket": "x-exomem-cloud-upload-ticket",
     "session_secret": "Exomem-Upload-Secret",
+    "cell_refusal": "Exomem-Upload-Cell-Refusal",
     "tus_relayed": [
       "Tus-Resumable",
       "Upload-Length",
@@ -39,8 +44,11 @@
       "envelope_prefix": "exomem-cloud-upload:v1:",
       "ticket_prefix": "exomem-upload:",
       "routes": [
-        "/upload"
-      ]
+        "/upload",
+        "/upload/sessions",
+        "/upload/sessions/sender"
+      ],
+      "note": "a save-bound one-request ticket also opens a session at create; the sender route admits the envelope with one login check and forwards no ticket"
     },
     {
       "envelope_prefix": "exomem-cloud-upload-resumable:v1:",
@@ -82,6 +90,12 @@
           "session_id"
         ],
         "binds": "the session id in the request path"
+      },
+      "upload-sender": {
+        "fields": [
+          "purpose"
+        ],
+        "binds": "nothing: the sender is the same for every ticket, so the gateway forwards no ticket and the cell reads none"
       }
     }
   },
@@ -113,7 +127,17 @@
     "status": 401,
     "header": "Exomem-Upload-Refusal",
     "code": "UPLOAD_SESSION_AUTHORITY_ENDED",
-    "rule": "The gateway emits this refusal for a verified expired capsule for the requested session or a matching login family or grant confirmed ended. The gateway never copies this header from a cell. On HEAD, the Cloud client discards the saved secret only for this refusal."
+    "rule": "The gateway emits this refusal for a verified expired capsule for the requested session or a matching login family or grant confirmed ended. The gateway never copies this header from a cell. On HEAD, the Cloud client discards the saved secret only for this refusal or session_gone."
+  },
+  "session_gone": {
+    "status": [
+      404,
+      410
+    ],
+    "header": "Exomem-Upload-Refusal",
+    "code": "UPLOAD_SESSION_GONE",
+    "cell_header": "Exomem-Upload-Cell-Refusal",
+    "rule": "The cell marks a 404 or 410 with cell_header set to this code only when it knows the session is gone: its record file does not exist, the session has expired, or the secret does not match. Any other failure to read the record answers a retryable 503 with no mark. After it verified the session's capsule, the gateway turns a marked answer into its own refusal with this code, in both spellings, and never relays cell_header. A bare 404 or 410 gets no refusal header. On either code a Cloud client discards its kept files and opens no new session."
   },
   "limits": {
     "patch_declared_body_max_bytes": 68157440,
@@ -139,7 +163,9 @@
     ],
     "state_header_rule": "passed through unchanged on every response of these routes",
     "body_rule": "the cell's JSON answer is relayed byte for byte, never re-serialized",
-    "content_length_rule": "the client's Content-Length is forwarded to the cell on /upload and on a session PATCH; create carries no body"
+    "content_length_rule": "the client's Content-Length is forwarded to the cell on /upload and on a session PATCH; create carries no body",
+    "sender_rule": "GET /upload/sessions/sender: the cell answers text/plain with Cache-Control: no-store; the gateway relays the bytes unchanged, because the client pins their SHA-256",
+    "cell_refusal_rule": "the gateway never relays the cell_refusal header, nor an Exomem-Upload-Refusal header from a cell"
   },
   "create_body": "none: the cell serves no creation-with-upload, so the gateway forwards no body on create"
 }
