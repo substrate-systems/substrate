@@ -267,7 +267,9 @@ export function createGatewayServer(options: GatewayServerOptions = {}): Server 
                   ? handleCloudUploadSession
                   : cloudMcpPath && path === CLOUD_DOWNLOAD_PATH && request.method === "GET"
                     ? handleCloudDownload
-                    : cloudMcpPath && path === CLOUD_IMPORT_RECIPIENT_PATH && request.method === "GET"
+                    : cloudMcpPath &&
+                        path === CLOUD_IMPORT_RECIPIENT_PATH &&
+                        request.method === "GET"
                       ? handleCloudImportRecipient
                       : // The discovery handler owns its 405.
                         cloudMcpPath && path === CLOUD_DISCOVERY_PATH

@@ -892,6 +892,8 @@ async function proxyToCell(
         headers: forwardHeaders,
         body,
         duplex: "half",
+        // The bearer and origin proof belong to this cell: a redirect is never followed.
+        redirect: "manual",
         signal: request.signal,
         dispatcher: upstreamSettings.dispatcher,
       } as RequestInit);
@@ -917,6 +919,10 @@ async function proxyToCell(
     }
   }
 
+  if (upstream.status >= 300 && upstream.status < 400) {
+    await upstream.body?.cancel().catch(() => undefined);
+    return errorResponse(502, "CELL_ANSWER_INVALID");
+  }
   if (upstream.status === 401) {
     await upstream.body?.cancel().catch(() => undefined);
     return errorResponse(502, "CELL_AUTH_MISMATCH");
@@ -1421,9 +1427,25 @@ async function relayUploadSenderAnswer(upstream: Response): Promise<Response> {
   const contentType = upstream.headers.get("content-type")?.split(";", 1)[0].trim().toLowerCase();
   if (upstream.status !== 200 || contentType !== "text/plain") {
     await upstream.body?.cancel().catch(() => undefined);
-    return upstream.status >= 400
-      ? errorResponse(upstream.status, "UPLOAD_SENDER_UNAVAILABLE")
-      : errorResponse(502, "CELL_ANSWER_INVALID");
+    // Only "busy, try later" crosses, with the cell's own wait; any other
+    // cell failure is a fault behind this gateway.
+    if (upstream.status === 429 || upstream.status === 503) {
+      const retryAfter = upstream.headers.get("retry-after");
+      return Response.json(
+        { error: "UPLOAD_SENDER_UNAVAILABLE" },
+        {
+          status: upstream.status,
+          headers: {
+            ...CACHE_HEADERS,
+            ...(retryAfter === null ? {} : { "retry-after": retryAfter }),
+          },
+        }
+      );
+    }
+    return errorResponse(
+      502,
+      upstream.status >= 400 ? "UPLOAD_SENDER_UNAVAILABLE" : "CELL_ANSWER_INVALID"
+    );
   }
   try {
     // The served line pins the sender's digest, so preserve the cell's exact bytes.
@@ -1506,9 +1528,9 @@ async function relaySessionCreateToCell(
   dependencies: CloudGatewayDependencies,
   recheck: () => Promise<ActiveCloudOAuthLogin | null>
 ): Promise<Response> {
-  // The resumable ticket and a proof bound to it — none of the caller's own
-  // headers except the create's three tus fields. The cell serves no
-  // creation-with-upload, so the create carries no body.
+  // The caller's ticket, resumable or save-bound, and a proof bound to it —
+  // none of the caller's own headers except the create's three tus fields.
+  // The cell serves no creation-with-upload, so the create carries no body.
   const headers = await cellUploadHeaders(login, key, config, { purpose: "upload", ticket });
   setRenamed(headers, CLOUD_UPLOAD_TICKET_HEADER, ticket);
   for (const name of CREATE_RELAYED_HEADERS) {
