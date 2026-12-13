@@ -4,7 +4,7 @@
 export const CLOUD_TRANSFER_TOOLS_SOURCE = {
   repo: "exomem",
   path: "tests/fixtures/mcp_cloud_only_tool_schemas.json",
-  commit: "ec33713a973147dfc07e3fdec30bdd47f60c84c8",
+  commit: "44074b99a3a89ee7a774890706f959c5bd8bcc04",
 } as const;
 
 export const CLOUD_TRANSFER_TOOLS = {

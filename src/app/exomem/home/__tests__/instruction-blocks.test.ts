@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { INVOLVEMENT_LEVELS } from "@/components/exomem/involvement-levels";
 import { INSTRUCTION_BLOCKS } from "../instruction-blocks.generated";
+import { extractBlocks } from "../../../../../scripts/sync-exomem-instruction-blocks.mjs";
 
 // The blocks are generated from the exomem repo's docs/prominence.md by
 // scripts/sync-exomem-instruction-blocks.mjs. Home and the journey copy them into
@@ -36,6 +37,42 @@ describe("each level hands over its own block from the Exomem doc", () => {
     assert.deepEqual(
       Object.keys(INSTRUCTION_BLOCKS).sort(),
       INVOLVEMENT_LEVELS.map((level) => level.key).sort()
+    );
+  });
+});
+
+describe("the sync refuses a fenced block it does not map", () => {
+  // On 13 Dec 2026 the doc gained two fenced instructions that the script skipped,
+  // and the weekly drift check stayed green. An unmapped block must fail instead.
+  const fence = (text: string) => "```\n" + text + "\n```\n";
+  const doc = (extra: string) =>
+    [
+      "## Copy-paste blocks\n",
+      "### The skills instruction — paste it first\n",
+      fence("skills"),
+      "### The learning instruction — paste it after\n",
+      fence("learning"),
+      ...["Maximal", "Balanced", "Light", "Off"].map((level) => `### ${level}\n\n${fence(level)}`),
+      extra,
+      "## Tuning without changing level\n",
+    ].join("\n");
+
+  it("reads every block the section holds", () => {
+    const blocks = extractBlocks(doc(""));
+    assert.deepEqual(Object.keys(blocks).sort(), [
+      "balanced",
+      "learning",
+      "light",
+      "maximal",
+      "off",
+      "skills",
+    ]);
+  });
+
+  it("fails on a new fenced block instead of skipping it", () => {
+    assert.throws(
+      () => extractBlocks(doc("### The planning instruction\n\n" + fence("plan"))),
+      /does not sync/
     );
   });
 });
