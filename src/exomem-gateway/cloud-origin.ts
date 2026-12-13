@@ -5,7 +5,7 @@
  */
 import { createHash, createPublicKey, type KeyObject } from "node:crypto";
 import { isIP } from "node:net";
-import { decodeJwt, jwtVerify, type JWTPayload } from "jose";
+import { decodeJwt, errors, jwtVerify, type JWTPayload } from "jose";
 import { z } from "zod";
 import { cloudImportRecipientBinding } from "../lib/exomem/cloud-import-contract";
 import type { ExomemCloudConfig } from "../lib/exomem-hosted/cloud-config";
@@ -31,9 +31,20 @@ export const CLOUD_DISCOVERY_PATH = "/.well-known/exomem-cell";
 // The resumable-session routes the gateway proxies
 // (add-cloud-upload-sessions); every path here is pinned by the wire contract.
 export const CLOUD_UPLOAD_SESSIONS_PATH = "/upload/sessions";
+export const CLOUD_UPLOAD_SESSION_SENDER_PATH = `${CLOUD_UPLOAD_SESSIONS_PATH}/sender`;
 // The wire contract's client-visible upload headers. Each is read under either
 // spelling and written under both, as the cell and the attach client already do.
 export const CLOUD_UPLOAD_SESSION_SECRET_HEADER = renamedBareHeader("exomem-upload-secret");
+// The gateway's own terminal refusal and its two codes (add-cloud-upload-sessions D9).
+// A client discards a kept upload only on these, so the gateway never copies the
+// header from a cell; it reads the cell's own mark from a separate header instead.
+export const CLOUD_UPLOAD_SESSION_REFUSAL_HEADER = renamedBareHeader("exomem-upload-refusal");
+export const CLOUD_UPLOAD_SESSION_AUTHORITY_ENDED = "UPLOAD_SESSION_AUTHORITY_ENDED";
+export const CLOUD_UPLOAD_SESSION_GONE = "UPLOAD_SESSION_GONE";
+export const CLOUD_UPLOAD_CELL_REFUSAL_HEADER = renamedBareHeader("exomem-upload-cell-refusal");
+// The statuses on which the cell's mark counts. Without the mark they prove nothing:
+// a cell whose session routes are off answers its framework's bare 404.
+export const CLOUD_UPLOAD_SESSION_GONE_STATUSES = [404, 410];
 export const CLOUD_UPLOAD_STATE_HEADER = renamedBareHeader("exomem-upload-state");
 // The contract's `tus_relayed` headers: the only ones a session request or
 // answer carries across the gateway either way.
@@ -46,14 +57,14 @@ export const CLOUD_UPLOAD_TUS_RELAYED_HEADERS = [
   "location",
   "content-type",
 ];
-// The methods the contract's session route serves; create is POST-only.
+// The methods the contract's session and sender routes serve; create is POST-only.
 export const CLOUD_UPLOAD_SESSION_METHODS = ["HEAD", "PATCH", "GET", "DELETE"];
+export const CLOUD_UPLOAD_SESSION_SENDER_METHODS = ["GET"];
 // The cell answers an upload route with one small JSON object (`cell_answer_max_bytes`).
 export const CLOUD_UPLOAD_CELL_ANSWER_MAX_BYTES = 64 * 1024;
 // The wire contract (contracts/cloud-upload-sessions-v1.json) names two envelope
-// kinds; each route accepts only its own, so a resumable ticket can never
-// spend on another route's authority.
-const CLOUD_UPLOAD_ENVELOPES = {
+// kinds. In particular, a resumable ticket can never spend on /upload.
+export const CLOUD_UPLOAD_ENVELOPES = {
   upload: { envelope: "exomem-cloud-upload:v1:", ticket: "exomem-upload:" },
   resumable: {
     envelope: "exomem-cloud-upload-resumable:v1:",
@@ -221,7 +232,9 @@ export async function signCloudUploadRoute(
 
 /**
  * Fresh origin for one forwarded request. An upload proof also names the
- * ticket it carries and a session proof the session. Download and import-recipient proofs each name one target.
+ * ticket it carries and a session proof the session. A sender proof names
+ * nothing: no proof that could spend a ticket travels on that read.
+ * Download and import-recipient proofs each name one target.
  * The payload field names are the wire contract's `proofs.purposes`.
  */
 export function signCloudOriginProof(
@@ -231,6 +244,7 @@ export function signCloudOriginProof(
     | { purpose: "mcp" }
     | { purpose: "upload"; ticket: string }
     | { purpose: "upload-session"; sessionId: string }
+    | { purpose: "upload-sender" }
     | { purpose: "download"; path: string }
     | {
         purpose: "import-recipient";
@@ -264,7 +278,8 @@ export function signCloudOriginProof(
         : {}),
     };
   } else {
-    payload = { purpose: "mcp" };
+    // `mcp` and `upload-sender` bind no target.
+    payload = { purpose: purpose.purpose };
   }
   return sign(payload, key, CLOUD_ORIGIN_AUDIENCE, login, ORIGIN_PROOF_TTL_SECONDS, now);
 }
@@ -365,15 +380,15 @@ export function signCloudUploadSession(
 
 /**
  * The session capsule a session request's composite secret carries: the same
- * checks the route capsule gets — signature, audience, issuer as an accepted
- * resource, a lifetime within the contract's bound, and exactly its fields.
+ * checks the route capsule gets, with an authenticated expiry result so a
+ * caller can retire a saved secret only when the gateway knows it expired.
  */
 export async function verifyCloudUploadSession(
   capsule: string,
   key: KeyObject,
   acceptedResources: readonly string[],
   now = nowSeconds()
-): Promise<CloudUploadSession> {
+): Promise<{ state: "active"; session: CloudUploadSession } | { state: "expired"; sessionId: string }> {
   try {
     const resource = decodeJwt(capsule).iss;
     if (typeof resource !== "string" || !acceptedResources.includes(resource)) {
@@ -386,6 +401,10 @@ export async function verifyCloudUploadSession(
       audience: CLOUD_UPLOAD_SESSION_AUDIENCE,
       requiredClaims: ["iat", "exp", "jti"],
       currentDate: new Date(now * 1000),
+    }).catch((error: unknown) => {
+      // Only this error supplies a payload already authenticated by jwtVerify.
+      if (error instanceof errors.JWTExpired && error.claim === "exp") return { payload: error.payload };
+      throw error;
     });
     const session = sessionCapsuleSchema.parse(payload);
     if (
@@ -395,36 +414,29 @@ export async function verifyCloudUploadSession(
     ) {
       throw new CloudUploadUnavailable();
     }
-    return session;
+    return session.exp <= now
+      ? { state: "expired", sessionId: session.session_id }
+      : { state: "active", session };
   } catch {
     throw new CloudUploadUnavailable();
   }
 }
 
-/** The handoff an upload's Authorization header carries; RFC 6750 schemes are case-insensitive. */
+/**
+ * Reads a case-insensitive Bearer scheme (RFC 6750) and splits the envelope
+ * into a prefix, a hex capsule and a nonce (contract `envelope_grammar`).
+ * Hex keeps the JWT intact through output scrubbing. Re-encoding checks
+ * that the decoded capsule is exactly what was signed.
+ */
 export function parseCloudUploadAuthorization(
   header: string | null,
-  kind: CloudUploadEnvelopeKind = "upload"
+  kinds: readonly CloudUploadEnvelopeKind[]
 ): CloudUploadHandoff {
-  const match = /^Bearer (\S+)$/i.exec(header ?? "");
-  if (!match) throw new CloudUploadUnavailable();
-  return parseCloudUploadEnvelope(match[1], kind);
-}
-
-/**
- * Splits `<envelope prefix><capsule as lowercase hex>:<ticket nonce>` for the
- * route's own envelope kind (contract `envelope_grammar`). Hex keeps the compact
- * JWT intact through output scrubbing; the bytes must re-encode to the same
- * hex, so a decoded capsule is exactly what was signed.
- */
-function parseCloudUploadEnvelope(
-  value: string,
-  kind: CloudUploadEnvelopeKind
-): CloudUploadHandoff {
+  const value = /^Bearer (\S+)$/i.exec(header ?? "")?.[1];
+  if (!value || value.length > CLOUD_UPLOAD_MAX_TOKEN_CHARS) throw new CloudUploadUnavailable();
+  const kind = kinds.find((candidate) => value.startsWith(CLOUD_UPLOAD_ENVELOPES[candidate].envelope));
+  if (!kind) throw new CloudUploadUnavailable();
   const { envelope, ticket } = CLOUD_UPLOAD_ENVELOPES[kind];
-  if (value.length > CLOUD_UPLOAD_MAX_TOKEN_CHARS || !value.startsWith(envelope)) {
-    throw new CloudUploadUnavailable();
-  }
   const parts = value.slice(envelope.length).split(":");
   if (parts.length !== 2 || !LOWER_HEX.test(parts[0]) || !SHA256_HEX.test(parts[1])) {
     throw new CloudUploadUnavailable();
