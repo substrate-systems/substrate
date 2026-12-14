@@ -3,18 +3,14 @@
 import { useMemo, type ReactNode } from "react";
 import { Fragment, jsx, jsxs } from "react/jsx-runtime";
 import { unified } from "unified";
-import remarkParse from "remark-parse";
-import remarkGfm from "remark-gfm";
 import remarkRehype from "remark-rehype";
 import rehypeReact from "rehype-react";
 import { toString } from "mdast-util-to-string";
-import type { Root } from "mdast";
-
-const parser = unified().use(remarkParse).use(remarkGfm);
+import { parseExomemMarkdown } from "@/lib/exomem/markdown";
 
 /** The note's own heading and first prose paragraph supply its reader and preview. */
 export function describeNote(body: string) {
-  const tree = parser.parse(body) as Root;
+  const tree = parseExomemMarkdown(body);
   const heading = tree.children.find((node) => node.type === "heading" && node.depth === 1);
   const paragraph = tree.children.find((node) => node.type === "paragraph");
   return {
@@ -60,7 +56,7 @@ export function NoteMarkdown({
     function Image({ alt }: { alt?: string }) {
       return alt ? <span>{alt}</span> : null;
     }
-    const tree = parser.parse(body) as Root;
+    const tree = parseExomemMarkdown(body);
     const first = tree.children[0];
     if (first?.type === "heading" && first.depth === 1 && toString(first).trim() === title.trim())
       tree.children.shift();

@@ -125,13 +125,16 @@ test("an account change refuses the old storage confirmation before billing", as
   const other = await payingOwner();
   const control = `${homeE2eEnvironment().controlUrl}/__paddle-control/${fixture.subscriptionId}`;
   await request.post(control, { data: { subscription: fixture.subscription } });
-  await request.post(
-    `${homeE2eEnvironment().controlUrl}/__paddle-control/${other.subscriptionId}`,
-    { data: { subscription: other.subscription } }
-  );
+  const otherControl = `${homeE2eEnvironment().controlUrl}/__paddle-control/${other.subscriptionId}`;
+  await request.post(otherControl, { data: { subscription: other.subscription } });
   await signIn(page.context(), fixture.owner);
   await page.goto("/exomem/home");
   await page.getByRole("button", { name: "Add storage", exact: true }).click();
+  const preview = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname === "/api/evermatter/storage" &&
+      response.request().postDataJSON()?.action === "preview"
+  );
   await page
     .getByRole("dialog")
     .getByRole("button", { name: "Check the price", exact: true })
@@ -139,12 +142,24 @@ test("an account change refuses the old storage confirmation before billing", as
   await expect(
     page.getByRole("button", { name: "Add 10 GB · €1.98 now", exact: true })
   ).toBeVisible();
+  const quoted = await preview;
+  const { tenantBinding } = quoted.request().postDataJSON();
+  const { operation } = await quoted.json();
   await signIn(page.context(), other.owner);
-  const refused = page.waitForResponse(
-    (response) => new URL(response.url()).pathname === "/api/evermatter/storage"
-  );
-  await page.getByRole("button", { name: "Add 10 GB · €1.98 now", exact: true }).click();
-  expect((await refused).status()).toBe(403);
-  await expect(page).toHaveURL(/\/exomem\/sign-in/);
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  const account = page.locator("section").filter({
+    has: page.getByRole("heading", { name: "Plan and account", exact: true }),
+  });
+  await expect(account.getByText(other.owner.email, { exact: true })).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  const refused = await page.request.post("/api/evermatter/storage", {
+    headers: {
+      origin: homeE2eEnvironment().baseUrl,
+      "x-exomem-csrf": other.owner.csrf,
+    },
+    data: { action: "confirm", tenantBinding, operationId: operation.id },
+  });
+  expect(refused.status()).toBe(403);
   expect((await (await request.get(control)).json()).updates ?? 0).toBe(0);
+  expect((await (await request.get(otherControl)).json()).updates ?? 0).toBe(0);
 });

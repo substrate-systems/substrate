@@ -156,7 +156,7 @@ jobs:
       # every spec in this run stubs the API routes it drives.
       - run: npm run build
       - name: Package the build for local browser acceptance
-        run: tar --exclude='.next/cache' -czf "$RUNNER_TEMP/next-build.tar.gz" .next
+        run: tar --exclude='.next/cache' -czf "$RUNNER_TEMP/next-build.tar.gz" .next dist/home-paste-check.mjs
       - uses: actions/upload-artifact@v4
         with:
           name: next-build

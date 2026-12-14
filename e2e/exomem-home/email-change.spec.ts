@@ -69,9 +69,7 @@ async function deliveredActions(owner: Owner, label: string): Promise<string[]> 
 async function passMailboxProof(page: Page, owner: Owner): Promise<void> {
   const proof = page.getByRole("dialog", { name: "Check your email" });
   await expect(proof).toBeVisible();
-  await expect(
-    proof.getByText(`sent a code to ${owner.email}`, { exact: false })
-  ).toBeVisible();
+  await expect(proof.getByText(`sent a code to ${owner.email}`, { exact: false })).toBeVisible();
   const delivered = await page.request.get("/api/cron/exomem-access-delivery", {
     headers: { authorization: `Bearer ${homeE2eEnvironment().schedulerSecret}` },
   });
@@ -390,7 +388,6 @@ test("a held account A response cannot replace an accepted account B view", asyn
   await page.evaluate(() => {
     const browser = window as typeof window & {
       __accountResponseHeld: () => Promise<void>;
-      __releaseAccountResponse?: () => void;
     };
     const nativeFetch = window.fetch.bind(window);
     let first = true;
@@ -405,8 +402,8 @@ test("a held account A response cannot replace an accepted account B view", asyn
       ) {
         first = false;
         const response = await nativeFetch(input, init);
-        await new Promise<void>((resolve) => {
-          browser.__releaseAccountResponse = resolve;
+        // The account switch must replace this document with its old response still held.
+        await new Promise<void>(() => {
           void browser.__accountResponseHeld();
         });
         return response;
@@ -417,16 +414,10 @@ test("a held account A response cannot replace an accepted account B view", asyn
   await page.clock.fastForward(31_000);
   await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
   await reached;
+  const reloaded = page.waitForEvent("framenavigated", (frame) => frame === page.mainFrame());
   await signIn(page.context(), other);
-  await page.clock.fastForward(31_000);
   await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
-  await expect(accountPanel(page).getByText(other.email, { exact: true })).toBeVisible();
-  await page.evaluate(async () => {
-    (window as typeof window & { __releaseAccountResponse: () => void }).__releaseAccountResponse();
-    await new Promise<void>((resolve) =>
-      requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
-    );
-  });
+  await reloaded;
   await expect(accountPanel(page).getByText(other.email, { exact: true })).toBeVisible();
   await expect(accountPanel(page).getByText(original.email, { exact: true })).toHaveCount(0);
   const account = await page.request.get("/api/evermatter/account");
@@ -460,11 +451,18 @@ test("the server rejects A's frozen nonce when B's cookies reach native fetch", 
   await page.exposeBinding("__emailChangePaused", () => {
     paused();
   });
+  let boundary: { originalHeader: boolean; changedCookie: boolean } | undefined;
+  await page.exposeBinding("__observeEmailChangeBoundary", (_, observed: typeof boundary) => {
+    boundary = observed;
+  });
   await page.evaluate(() => {
     const browser = window as typeof window & {
       __emailChangePaused: () => Promise<void>;
       __releaseEmailChange?: () => void;
-      __emailChangeBoundary?: { originalHeader: boolean; changedCookie: boolean };
+      __observeEmailChangeBoundary: (observed: {
+        originalHeader: boolean;
+        changedCookie: boolean;
+      }) => Promise<void>;
     };
     const nativeFetch = window.fetch.bind(window);
     const csrf = () =>
@@ -495,10 +493,10 @@ test("the server rejects A's frozen nonce when B's cookies reach native fetch", 
           void browser.__emailChangePaused();
         });
         // Only booleans leave this closure; nonce values never enter logs, storage or the DOM.
-        browser.__emailChangeBoundary = {
+        await browser.__observeEmailChangeBoundary({
           originalHeader,
           changedCookie: Boolean(csrf()) && csrf() !== originalCsrf,
-        };
+        });
       }
       return nativeFetch(input, init);
     };
@@ -517,16 +515,7 @@ test("the server rejects A's frozen nonce when B's cookies reach native fetch", 
   const response = await rejected;
   expect(response.status()).toBe(403);
   expect((await response.json()).error.code).toBe("CSRF_REJECTED");
-  expect(
-    await page.evaluate(
-      () =>
-        (
-          window as typeof window & {
-            __emailChangeBoundary: { originalHeader: boolean; changedCookie: boolean };
-          }
-        ).__emailChangeBoundary
-    )
-  ).toEqual({ originalHeader: true, changedCookie: true });
+  expect(boundary).toEqual({ originalHeader: true, changedCookie: true });
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(accountPanel(page).getByText(other.email, { exact: true })).toBeVisible();
   expect(await changeCounts(other)).toEqual(before);

@@ -2,13 +2,18 @@
 
 import { productHref } from "@/lib/exomem/product-href";
 import dynamic from "next/dynamic";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Button, ButtonLink } from "@/components/exomem/Button";
 import { Notice } from "@/components/exomem/Notice";
 import { StorageDialog } from "./home-storage";
 import { ImportDocuments } from "./home-import";
+import { HomePasteForm, useHomePaste } from "./home-paste";
 import { AccountEmailChange } from "./account-email-change";
-import { appPagePathHere, csrfCookie } from "@/lib/exomem-hosted/hosted-browser";
+import {
+  appPagePathHere,
+  csrfCookie,
+  EXOMEM_SIGN_IN_EVENT_KEY,
+} from "@/lib/exomem-hosted/hosted-browser";
 import { HOME_YOUR_DATA_ANCHOR } from "@/lib/exomem/home-anchors";
 import { CLOUD_ENCRYPTED_EXPORT_FORMAT } from "@/lib/exomem/cloud-export-contract";
 import {
@@ -113,6 +118,23 @@ const LockedCellGate = dynamic(() =>
 
 /** Home reads activity, and the status poll, this often while the tab is visible. */
 const REFRESH_MS = 30_000;
+function subscribeToBrowserSession(notify: () => void) {
+  const onSignIn = (event: StorageEvent) => {
+    if (event.key === EXOMEM_SIGN_IN_EVENT_KEY) notify();
+  };
+  window.addEventListener("storage", onSignIn);
+  window.addEventListener("focus", notify);
+  document.addEventListener("visibilitychange", notify);
+  return () => {
+    window.removeEventListener("storage", onSignIn);
+    window.removeEventListener("focus", notify);
+    document.removeEventListener("visibilitychange", notify);
+  };
+}
+
+function noBrowserSession() {
+  return "";
+}
 /** A pending download link is asked for again this many times, this far apart. */
 const LINK_ATTEMPTS = 3;
 const LINK_RETRY_MS = 2_000;
@@ -225,11 +247,51 @@ export default function HomeClient({
   const [pageMessage, setPageMessage] = useState<string | null>(null);
   const [signingOut, setSigningOut] = useState(false);
   const [signedOut, setSignedOut] = useState(false);
+  const browserSession = useSyncExternalStore(
+    subscribeToBrowserSession,
+    csrfCookie,
+    noBrowserSession
+  );
+  const [initialBrowserSession] = useState(() =>
+    typeof document === "undefined" ? "" : csrfCookie()
+  );
+  const [accountReloading, setAccountReloading] = useState(false);
+  const accountChanged =
+    !signedOut &&
+    (accountReloading || Boolean(browserSession && browserSession !== initialBrowserSession));
+  const detectReplacementSession = useCallback(
+    (installed: string) => {
+      if (!installed || installed === initialBrowserSession) return false;
+      setAccountReloading(true);
+      return true;
+    },
+    [initialBrowserSession]
+  );
+  useEffect(() => {
+    // A new sign-in needs a fresh server gate and a fresh copy of every owner-scoped view.
+    if (accountChanged) window.location.reload();
+  }, [accountChanged]);
+  const pasteSession =
+    channelOn &&
+    !signedOut &&
+    account?.kind === "owner" &&
+    browserSession &&
+    browserSession === accountSnapshot?.csrfToken
+      ? browserSession
+      : null;
+  const paste = useHomePaste(
+    pasteSession,
+    pasteSession !== null &&
+      !signingOut &&
+      status?.importAvailable === true &&
+      status.lifecycle.state === "ready"
+  );
   const signOutResult = useRef<Promise<boolean> | null>(null);
   const goToSignIn = useCallback(async () => {
     // Wait for logout: late unauthorized reads redirect only when that logout failed.
-    if (!(await signOutResult.current)) window.location.replace(appPagePathHere("/exomem/sign-in"));
-  }, []);
+    if (!(await signOutResult.current) && !detectReplacementSession(csrfCookie()))
+      window.location.replace(appPagePathHere("/exomem/sign-in"));
+  }, [detectReplacementSession]);
   const [deleteStep, setDeleteStep] = useState<DeleteStep | null>(null);
   const [storageOpen, setStorageOpen] = useState(false);
   const [deleteMinutes, setDeleteMinutes] = useState<number | null>(null);
@@ -280,8 +342,11 @@ export default function HomeClient({
 
   const refreshStatus = useCallback(async (): Promise<StatusRead | null> => {
     return statusFlight.current(async () => {
+      const requestedSession = csrfCookie();
+      if (detectReplacementSession(requestedSession)) return null;
       try {
         const next = await readStatus();
+        if (requestedSession !== csrfCookie()) return null;
         if (mounted.current) {
           lastStatusAt.current = Date.now();
           setLostAt(null);
@@ -290,6 +355,7 @@ export default function HomeClient({
         }
         return next;
       } catch (error) {
+        if (requestedSession !== csrfCookie()) return null;
         if (error instanceof SignedOutError) {
           goToSignIn();
           return null;
@@ -312,12 +378,13 @@ export default function HomeClient({
         return null;
       }
     });
-  }, [goToSignIn]);
+  }, [goToSignIn, detectReplacementSession]);
 
   // A failed read keeps an account read before; with none, Home says it is unknown.
   const accountKnown = useRef(false);
   const refreshAccount = useCallback(async () => {
     const requestCsrf = csrfCookie();
+    if (detectReplacementSession(requestCsrf)) return;
     try {
       const next = await readAccount();
       if (!mounted.current) return;
@@ -335,7 +402,7 @@ export default function HomeClient({
       if (error instanceof SignedOutError) goToSignIn();
       else if (mounted.current && !accountKnown.current) setAccountRead("failed");
     }
-  }, [goToSignIn]);
+  }, [goToSignIn, detectReplacementSession]);
 
   const refreshEmailAccount = useCallback(() => {
     void refreshAccount();
@@ -804,6 +871,8 @@ export default function HomeClient({
 
   // --- Render ---
 
+  if (accountChanged) return null;
+
   const reviewer = account?.kind === "reviewer";
   const shownEmail = account ? (reviewer ? "reviewer (sample account)" : account.email) : null;
   const header = (
@@ -881,6 +950,9 @@ export default function HomeClient({
           />
           {subscribe?.friendCard ? <PriceCard {...subscribe.friendCard} /> : null}
           {message}
+          {mode.kind === "preparing" && !signingOut && pasteSession && paste.hasDraft && (
+            <HomePasteForm paste={paste} />
+          )}
           {mode.kind === "subscribe" && (
             <div>
               <Button
@@ -1145,6 +1217,7 @@ export default function HomeClient({
                       csrfToken={accountSnapshot.csrfToken}
                       account={accountSnapshot.view.supportReference}
                       canStart={status?.importAvailable === true}
+                      paste={paste}
                       storage={status?.storage ?? null}
                       onAccountLost={goToSignIn}
                     />

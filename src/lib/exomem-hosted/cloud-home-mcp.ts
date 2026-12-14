@@ -11,8 +11,8 @@
  * Home calls only the cell's public tools: the `settings` operations of
  * `inspect_memory` and `manage_memory`, the `read_instructions` activity and
  * `whats_new` sections, and one import's filing through `inspect_memory`
- * `imports.status` and `manage_memory` `imports.file`. A cell refuses a name it
- * does not list.
+ * `imports.status` and `manage_memory` `imports.file`. Home saves pasted text
+ * through `save_source`. A cell refuses a name it does not list.
  * The viewer reuses the same transport for three fixed read operations.
  * Browser callers never choose a tool, tenant, gateway or cell.
  */
@@ -26,6 +26,12 @@ import {
   filingWakeCall,
   type FilingView,
 } from "../exomem/cloud-filing-contract";
+import {
+  HOME_PASTE_MAX_BYTES,
+  homePasteInputIssue,
+  HomePasteWarnings,
+  type HomePasteOutcome,
+} from "../exomem/cloud-home-paste-contract";
 import { loadExomemCloudResource, type EnvironmentSource } from "./cloud-config";
 import {
   isReleaseVersion,
@@ -34,6 +40,7 @@ import {
   selectWhatsNew,
   type WhatsNewRelease,
 } from "./cloud-home-whats-new";
+import { homePasteMarkup } from "./cloud-home-paste-markup";
 import {
   assertPrincipalOwnsCloudCell,
   CloudPrincipalHasNoCellError,
@@ -44,6 +51,7 @@ import { executeExomemSql, withExomemTransaction, type ExomemSql } from "./db";
 import { ERROR_CODE_FORMAT } from "./error-code-format";
 import { ExomemHostedError, exomemErrors, safeErrorResponse } from "./errors";
 import { readBoundedBytes, readBoundedJsonRequest } from "./http";
+import { EXOMEM_RATE_LIMITS, takeExomemRateLimit } from "./rate-limit";
 import { digestSecret, generateExternalToken, SensitiveSecret } from "./security";
 import {
   resolveExomemSession,
@@ -53,6 +61,9 @@ import {
 
 const CLOUD_HOME_TOKEN_TTL_SECONDS = 120;
 const CELL_CALL_TIMEOUT_MS = 5_000;
+// A Source save answers after its files commit, which takes longer than a read on a large vault.
+// Only the paste save waits this long; a slower answer is still "unknown" and is never retried.
+const CELL_SAVE_TIMEOUT_MS = 15_000;
 const MAX_CELL_ANSWER_BYTES = 256 * 1024;
 // MCP 2026-07-28 carries the protocol metadata in each request, so a stateless
 // call needs no `initialize` round trip first.
@@ -238,7 +249,17 @@ type HomeToolCall =
     }
   | { name: "read_instructions"; arguments: { profile: "compact"; section: BootstrapSection } }
   | ReturnType<typeof filingStatusCall>
-  | ReturnType<typeof filingWakeCall>;
+  | ReturnType<typeof filingWakeCall>
+  | {
+      name: "save_source";
+      arguments: {
+        title: string;
+        content: string;
+        source_kind: "pasted-text";
+        detail: "full";
+        options: { slug: string };
+      };
+    };
 
 // These names and argument shapes are the existing cell protocol, not a browser-selected proxy.
 export type CloudViewerToolCall =
@@ -303,13 +324,27 @@ export async function servingCell(
       AND tenant.status NOT IN ('deletion_pending', 'deleted')
     LIMIT 1
   `;
-  const row = rows[0] as { cell_id: string; desired_state: string; ready: boolean; rekey_new_cell_id: string | null; rekey_retry_at: Date | null } | undefined;
+  const row = rows[0] as
+    | {
+        cell_id: string;
+        desired_state: string;
+        ready: boolean;
+        rekey_new_cell_id: string | null;
+        rekey_retry_at: Date | null;
+      }
+    | undefined;
   if (!row) return unavailable("CELL_NOT_READY");
   if (row.desired_state !== "running" && row.desired_state !== "read_only") {
     return unavailable("CELL_STOPPED");
   }
   if (!row.ready) return unavailable("CELL_NOT_READY");
-  return { state: "serving", cellId: row.cell_id, desiredState: row.desired_state, rekeyNewCellId: row.rekey_new_cell_id, rekeyRetryAt: row.rekey_retry_at };
+  return {
+    state: "serving",
+    cellId: row.cell_id,
+    desiredState: row.desired_state,
+    rekeyNewCellId: row.rekey_new_cell_id,
+    rekeyRetryAt: row.rekey_retry_at,
+  };
 }
 
 /** Why the mint wrote no token; Home shows each as unavailable, never as an error. */
@@ -558,7 +593,8 @@ async function readCellAnswer(
 async function callHomeTool(
   principal: CloudHomePrincipal,
   call: HomeToolCall | CloudViewerToolCall,
-  dependencies: CloudHomeDependencies
+  dependencies: CloudHomeDependencies,
+  timeoutMs: number = CELL_CALL_TIMEOUT_MS
 ): Promise<CellAnswer> {
   const { mcpUrl, acceptedResources } = loadExomemCloudResource(dependencies.env);
   const minted = await mintHomeAccessToken(principal, mcpUrl, acceptedResources);
@@ -595,7 +631,7 @@ async function callHomeTool(
           },
         },
       }),
-      signal: AbortSignal.timeout(CELL_CALL_TIMEOUT_MS),
+      signal: AbortSignal.timeout(timeoutMs),
       // The bearer goes to the configured gateway and nowhere a redirect points.
       redirect: "error",
     });
@@ -724,7 +760,8 @@ async function writeCloudHomeLevel(
     // The cell refuses every writer while read-only; asking would only spend a call.
     return {
       kind: "refused",
-      code: tenantLockEnabled() && cell.rekeyNewCellId ? "CLOUD_CELL_REKEYING" : "CLOUD_CELL_READ_ONLY",
+      code:
+        tenantLockEnabled() && cell.rekeyNewCellId ? "CLOUD_CELL_REKEYING" : "CLOUD_CELL_READ_ONLY",
       current: await readCloudHomeLevels(principal, dependencies),
     };
   }
@@ -1003,6 +1040,126 @@ export async function handleCloudHomeFilingRequest(
     const parsed = ImportId.safeParse(importId);
     if (!parsed.success) throw exomemErrors.invalidRequest();
     return respond(await cloudHomeFiling(session, parsed.data, wake, dependencies));
+  } catch (error) {
+    return errorResponse(error);
+  }
+}
+
+const PasteBody = z.strictObject({ text: z.string().max(HOME_PASTE_MAX_BYTES) });
+// The writer's full detail carries canonical custody separately from graph sync.
+const PastedSourceReceipt = z.object({
+  id: z.string().min(1).max(128),
+  capture_outcome: z.literal("reused").optional(),
+  warnings: HomePasteWarnings.optional().catch(undefined),
+  source_projection: z.unknown().optional(),
+  diagnostics: z.object({
+    operational: z.object({
+      ok: z.literal(true),
+      terminal: z.literal(true),
+      state: z.enum(["committed", "settled"]),
+      mutated: z.boolean(),
+      receipt_id: z.string().min(1).max(128),
+      path: z.string().startsWith("Knowledge Base/Sources/").endsWith(".md"),
+      warnings_count: z.number().int().nonnegative(),
+    }),
+  }),
+});
+
+// Only a refused token mint comes before the call. The gateway's CELL_NOT_READY also covers a
+// connection lost after the request was written, and a cell refusal can carry an uncertain
+// outcome, so both stay unknown.
+const PASTE_NOT_SENT: ReadonlySet<CloudHomeUnavailableReason> = new Set([
+  "HOME_CLIENT_DISABLED",
+  "ACCOUNT_ACCESS_CLOSED",
+]);
+
+function pasteOutcome(answer: CellAnswer): HomePasteOutcome {
+  if (answer.kind === "unavailable" && PASTE_NOT_SENT.has(answer.view.reason)) {
+    return { state: "unavailable" };
+  }
+  if (answer.kind !== "result") return { state: "unknown" };
+  const receipt = PastedSourceReceipt.safeParse(answer.value);
+  if (!receipt.success || receipt.data.source_projection !== undefined) return { state: "unknown" };
+  const { state, mutated, warnings_count } = receipt.data.diagnostics.operational;
+  const warningSummary = { warnings: receipt.data.warnings ?? [], warningCount: warnings_count };
+  if (state === "committed" && mutated && receipt.data.capture_outcome === undefined) {
+    return { state: "saved", ...warningSummary };
+  }
+  if (state === "settled" && !mutated && receipt.data.capture_outcome === "reused") {
+    return { state: "already_saved", ...warningSummary };
+  }
+  return { state: "unknown" };
+}
+
+/** `POST /api/exomem/cloud/home/paste`: store one piece of text on the owner's cell. */
+export async function handleCloudHomePasteRequest(
+  request: Request,
+  dependencies: CloudHomeDependencies = {}
+): Promise<Response> {
+  try {
+    if (!cloudHomeChannelEnabled(dependencies.env)) throw homeChannelOff();
+    const session = await resolveExomemSession(request);
+    validateMutationRequest(request, session);
+    if (session.reviewerCredentialId) throw exomemErrors.entitlementDenied();
+    // JSON can encode one ASCII character as six bytes, plus the object wrapper.
+    const parsed = PasteBody.safeParse(
+      await readBoundedJsonRequest(request, HOME_PASTE_MAX_BYTES * 6 + 64)
+    );
+    if (!parsed.success) throw exomemErrors.invalidRequest();
+    const issue = homePasteInputIssue(parsed.data.text);
+    if (issue && issue !== "markup") throw exomemErrors.invalidRequest();
+    const cell = await servingCell(session);
+    if (cell.state !== "serving" || cell.desiredState !== "running") {
+      return respond({ state: "unavailable" } satisfies HomePasteOutcome);
+    }
+    if (!(await takeExomemRateLimit(EXOMEM_RATE_LIMITS.ownerHomePasteTenant, session.tenantId))) {
+      throw exomemErrors.rateLimited();
+    }
+    // The Source writer strips outer whitespace. Check and send the body it renders.
+    const text = parsed.data.text.trim();
+    const markup = issue === "markup" ? "markup" : await homePasteMarkup(text);
+    if (markup === "busy") throw exomemErrors.rateLimited();
+    if (markup === "unavailable") {
+      logUnavailable("save_source", "HOME_PASTE_CHECK_UNAVAILABLE");
+      throw new ExomemHostedError({
+        code: "HOME_PASTE_CHECK_UNAVAILABLE",
+        status: 503,
+        message: "the paste check is unavailable",
+        retryable: true,
+      });
+    }
+    if (markup === "markup") {
+      throw new ExomemHostedError({
+        code: "HOME_PASTE_MARKUP_UNSUPPORTED",
+        status: 400,
+        message: "this paste contains a web address or HTML",
+      });
+    }
+    if (markup === "too_complex") {
+      throw new ExomemHostedError({
+        code: "HOME_PASTE_TOO_COMPLEX",
+        status: 400,
+        message: "this paste is too complex to check",
+      });
+    }
+    const answer = await callHomeTool(
+      session,
+      {
+        name: "save_source",
+        // The route chooses the kind used by the Source registry. The text is never a title or path.
+        arguments: {
+          title: "Pasted text",
+          source_kind: "pasted-text",
+          content: text,
+          detail: "full",
+          // A fixed title does not need a same-day collision search.
+          options: { slug: `paste-${randomUUID()}` },
+        },
+      },
+      dependencies,
+      CELL_SAVE_TIMEOUT_MS
+    );
+    return respond(pasteOutcome(answer));
   } catch (error) {
     return errorResponse(error);
   }
