@@ -45,9 +45,10 @@ describe("the sync refuses a fenced block it does not map", () => {
   // On 13 Dec 2026 the doc gained two fenced instructions that the script skipped,
   // and the weekly drift check stayed green. An unmapped block must fail instead.
   const fence = (text: string) => "```\n" + text + "\n```\n";
-  const doc = (extra: string) =>
+  const doc = (extra: string, lead = "") =>
     [
       "## Copy-paste blocks\n",
+      lead,
       "### The skills instruction — paste it first\n",
       fence("skills"),
       "### The learning instruction — paste it after\n",
@@ -74,5 +75,17 @@ describe("the sync refuses a fenced block it does not map", () => {
       () => extractBlocks(doc("### The planning instruction\n\n" + fence("plan"))),
       /does not sync/
     );
+  });
+
+  it("fails on a fenced block anywhere else in the section", () => {
+    const cases = {
+      "before the first heading": doc("", fence("loose")),
+      // The section ends with "### Off" and its block, so this lands under that heading.
+      "a second block under a mapped heading": doc(fence("again")),
+      "under a lower heading": doc("#### An example\n\n" + fence("example")),
+    };
+    for (const [name, markdown] of Object.entries(cases)) {
+      assert.throws(() => extractBlocks(markdown), /does not sync|more than one/, name);
+    }
   });
 });

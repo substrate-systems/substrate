@@ -136,11 +136,10 @@ export default function ExomemDocsPage() {
         <li>Open the connector or MCP server settings of your app.</li>
         <li>Add a remote server with {theAddress}.</li>
         <li>Sign in to Evermatter with your email, and approve the connection.</li>
-        <li>On {home}, find “Add another app”, and select “Set up”.</li>
-        <li>Pick how much the app joins in, and select “Copy”.</li>
+        <li>On {home}, find “Instructions”, and select “Copy” in the row of your app.</li>
         <li>
-          Paste the text into the instructions of your app, or into its rules file, such as{" "}
-          <code>AGENTS.md</code>.
+          Paste the text where the row says: the instructions of your app, or its rules file, such
+          as <code>AGENTS.md</code>.
         </li>
       </ol>
       <p>

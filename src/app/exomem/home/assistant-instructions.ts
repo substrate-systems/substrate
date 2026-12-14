@@ -14,7 +14,6 @@ const Assistant = z
     context: z.enum(["conversation", "coding"]),
     where: z.array(z.string().min(1)).min(1).optional(),
     file: z.string().min(1).optional(),
-    setup: z.string().min(1).optional(),
     field_limit: z.number().int().positive().optional(),
   })
   .refine((assistant) => assistant.where || assistant.file, "an assistant needs a place");

@@ -89,26 +89,37 @@ export function extractBlocks(markdown) {
   );
   const section = children.slice(start + 1, end < 0 ? undefined : end);
 
+  // Every fence in the section must sit under a mapped ### heading, one per heading: a fence
+  // anywhere else is a block Home would never show, so it fails instead of being skipped.
   const blocks = {};
-  section.forEach((node, index) => {
-    if (node.type !== "heading" || node.depth !== 3) return;
-    const heading = textOf(node).trim();
-    const following = section.slice(index + 1);
-    const stop = following.findIndex((next) => next.type === "heading" && next.depth <= 3);
-    const fence = following
-      .slice(0, stop < 0 ? undefined : stop)
-      .find((next) => next.type === "code");
-    const key = keyOf(heading);
-    if (!fence) {
-      if (key)
-        throw new Error(`${DOC_PATH}: the "${heading}" heading is not followed by a fenced block`);
-      return;
+  const headings = [];
+  let heading = null;
+  for (const node of section) {
+    if (node.type === "heading") {
+      heading = { text: textOf(node).trim(), depth: node.depth };
+      if (node.depth === 3) headings.push(heading.text);
+      continue;
     }
+    if (node.type !== "code") continue;
+    const key = heading?.depth === 3 ? keyOf(heading.text) : null;
+    const where = heading ? `"${heading.text}"` : `"${SECTION}", before its first heading,`;
     if (!key)
-      throw new Error(`${DOC_PATH}: "${heading}" holds a fenced block this script does not sync`);
-    if (key in blocks) throw new Error(`${DOC_PATH} has two "${key}" headings`);
-    blocks[key] = fence.value;
-  });
+      throw new Error(`${DOC_PATH}: ${where} holds a fenced block this script does not sync`);
+    if (key in blocks) {
+      throw new Error(`${DOC_PATH}: "${key}" has more than one fenced block`);
+    }
+    blocks[key] = node.value;
+  }
+  const seen = new Set();
+  for (const text of headings) {
+    const key = keyOf(text);
+    if (!key) continue;
+    if (seen.has(key)) throw new Error(`${DOC_PATH} has two "${key}" headings`);
+    seen.add(key);
+    if (!(key in blocks)) {
+      throw new Error(`${DOC_PATH}: the "${text}" heading is not followed by a fenced block`);
+    }
+  }
 
   const missing = [...LEVELS, ...Object.keys(INSTRUCTIONS)].filter((key) => !blocks[key]);
   if (missing.length > 0) {

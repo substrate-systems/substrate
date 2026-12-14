@@ -9,7 +9,8 @@ type SegmentedSwitchProps<T extends string> = {
   label: string;
   /** The segments, in order (the involvement levels come from their own data). */
   options: readonly Option<T>[];
-  value: T;
+  /** Null: nothing is picked yet, so no segment is filled. */
+  value: T | null;
   onChange: (value: T) => void;
   /** What the selected segment does; its line keeps its height across segments. */
   description?: ReactNode;
