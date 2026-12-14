@@ -3,17 +3,16 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AddressField } from "@/components/exomem/AddressField";
 import { Button, ButtonLink } from "@/components/exomem/Button";
-import { SegmentedSwitch } from "@/components/exomem/SegmentedSwitch";
 import phone from "@/components/exomem/phone.module.css";
-import { INVOLVEMENT_LEVELS, involvementLevel } from "@/components/exomem/involvement-levels";
 import {
   CLIENT_PLATFORM_LISTING_URLS,
   CLIENT_PLATFORM_NAMES,
 } from "@/lib/exomem-hosted/client-platforms";
-import type { HomeApp, LevelKey } from "./home-api";
-import { count, type Clock } from "./home-format";
+import type { HomeApp } from "./home-api";
+import { type Clock } from "./home-format";
 import { appGlyph, appMeta, type AppContextOption } from "./home-view";
 import { Section } from "./home-chrome";
+import { HOME_INSTRUCTIONS_ANCHOR } from "@/lib/exomem/home-anchors";
 import styles from "./home.module.css";
 
 const COPIED_MS = 1800;
@@ -71,8 +70,6 @@ type AppsProps = {
   /** What each app row's "Joins in" offers: the level each kind of app gets. */
   contextOptions: AppContextOption[];
   connectorUrl: string | null;
-  /** The level the add-app instructions start on: the coding agents level when known. */
-  startLevel: LevelKey;
   /** A reviewer account: its apps joined during the review. */
   reviewer: boolean;
   clock: Clock;
@@ -248,7 +245,7 @@ function AppRow({
   );
 }
 
-function CopyLine({ text, value, label }: { text: string; value: string; label: string }) {
+export function CopyLine({ text, value, label }: { text: string; value: string; label: string }) {
   const [copied, setCopied] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(
@@ -289,14 +286,7 @@ function CopyLine({ text, value, label }: { text: string; value: string; label: 
   );
 }
 
-function AddAnotherApp({
-  connectorUrl,
-  startLevel,
-}: Pick<AppsProps, "connectorUrl" | "startLevel">) {
-  // The pick here only chooses which instructions to copy; it saves nothing.
-  const [level, setLevel] = useState<LevelKey>(startLevel);
-  const [showFull, setShowFull] = useState(false);
-  const chosen = involvementLevel(level);
+function AddAnotherApp({ connectorUrl }: Pick<AppsProps, "connectorUrl">) {
   return (
     <div className={styles.addPanel} id="home-add-app">
       {CLOUD_PLUGINS.map((plugin) => (
@@ -342,38 +332,14 @@ function AddAnotherApp({
       </div>
       <div className={styles.step}>
         <span className={styles.stepNumber}>2</span>
-        <span className={styles.stepTitle}>
-          Pick how much it joins in, then paste the instructions
-        </span>
+        <span className={styles.stepTitle}>Paste its instructions</span>
         <div className={styles.stepBody}>
-          <span className={styles.hintText}>
-            Each level has its own instructions; the text below changes with your pick. Paste it
-            into the app’s instructions, or its rules file (AGENTS.md).
-          </span>
-          <SegmentedSwitch
-            size="row"
-            label="Instructions for how much it joins in"
-            options={INVOLVEMENT_LEVELS.map((option) => ({
-              value: option.key,
-              label: option.label,
-            }))}
-            value={level}
-            onChange={setLevel}
-          />
-          <CopyLine
-            text={`${chosen.label} instructions · ${count(chosen.block.length)} characters`}
-            value={chosen.block}
-            label={`the ${chosen.label} instructions`}
-          />
-          <button
-            type="button"
+          <a
+            href={`#${HOME_INSTRUCTIONS_ANCHOR}`}
             className={`${styles.textToggle} ${phone.hitArea}`}
-            aria-expanded={showFull}
-            onClick={() => setShowFull(!showFull)}
           >
-            {showFull ? "Hide the full text" : "Read the full text"}
-          </button>
-          {showFull && <pre className={styles.fullText}>{chosen.block}</pre>}
+            Instructions for each app
+          </a>
         </div>
       </div>
     </div>
@@ -436,9 +402,7 @@ export function ConnectedApps(props: AppsProps) {
               {open ? "Close" : "Set up"}
             </Button>
           </div>
-          {open && (
-            <AddAnotherApp connectorUrl={props.connectorUrl} startLevel={props.startLevel} />
-          )}
+          {open && <AddAnotherApp connectorUrl={props.connectorUrl} />}
         </>
       )}
     </Section>

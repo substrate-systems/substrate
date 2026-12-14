@@ -1,4 +1,4 @@
-// Keeps two generated files in step with the Exomem repo.
+// Keeps two generated files and one copied file in step with the Exomem repo.
 //
 //   npm run sync:instruction-blocks -- <path-to-exomem-repo>
 //     Copies the assistant instruction blocks from docs/prominence.md into
@@ -6,12 +6,16 @@
 //     transfer tools' names, actions, input properties, required lists and defaults
 //     from tests/fixtures/mcp_cloud_only_tool_schemas.json
 //     into src/exomem-gateway/cloud-transfer-tools.generated.ts. Both record
-//     the Exomem commit they came from.
+//     the Exomem commit they came from. It also copies docs/assistant-instructions.json
+//     to src/app/exomem/home/assistant-instructions.json unchanged.
 //
 //   npm run sync:instruction-blocks -- --check <path-to-prominence.md> [<path-to-mcp_cloud_only_tool_schemas.json>]
 //     Compares each committed generated file with its source and exits 1 when
 //     any block, tool, action, input property, required list or default differs. The weekly drift workflow runs this
 //     against Exomem main.
+//
+// The skills and learning instructions are synced too: Home hands them out ahead of
+// the level block, and an unmapped fenced block in the doc fails both modes.
 //
 // Home hands these blocks to a Cloud user to paste into an assistant that has no
 // Exomem plugin. The doc warns that a shortened capture list silently drops
@@ -30,6 +34,12 @@ const OUTPUT_PATH = fileURLToPath(
   new URL("../src/app/exomem/home/instruction-blocks.generated.ts", import.meta.url)
 );
 const TOOLS_FIXTURE_PATH = "tests/fixtures/mcp_cloud_only_tool_schemas.json";
+// Where each assistant keeps the instructions, and what goes before the level block.
+// Copied byte for byte; Home parses it, and the drift workflow diffs the copy.
+const ASSISTANTS_PATH = "docs/assistant-instructions.json";
+const ASSISTANTS_OUTPUT_PATH = fileURLToPath(
+  new URL("../src/app/exomem/home/assistant-instructions.json", import.meta.url)
+);
 const TOOLS_OUTPUT_PATH = fileURLToPath(
   new URL("../src/exomem-gateway/cloud-transfer-tools.generated.ts", import.meta.url)
 );
@@ -37,6 +47,15 @@ const TOOLS_OUTPUT_PATH = fileURLToPath(
 // The four levels are a closed set that the doc's own level table fixes, so the
 // level word that starts each heading is a sound key. It is not free text.
 const LEVELS = ["off", "light", "balanced", "maximal"];
+
+// The instructions a person pastes ahead of the level block. The doc names each by
+// a fixed heading, the same names Evermatter's code gives them (SKILLS_INSTRUCTION,
+// LEARNING_INSTRUCTION), so the heading's opening words are a closed key, not prose.
+const INSTRUCTIONS = { skills: "The skills instruction", learning: "The learning instruction" };
+
+// Every fenced block in this section is text Home hands out. One this script does not
+// map is an error, never a skip: a skipped block is a text Home silently goes without.
+const SECTION = "Copy-paste blocks";
 
 // The Cloud gateway serves exactly these two Exomem commands from the control plane (the
 // registry's executor "control_plane"). The names select their fixture entries; the
@@ -52,27 +71,57 @@ function textOf(node) {
   return (node.children ?? []).map(textOf).join("");
 }
 
-function extractBlocks(markdown) {
+function keyOf(heading) {
+  const level = heading.split(/\s+/)[0].toLowerCase();
+  if (LEVELS.includes(level)) return level;
+  return Object.keys(INSTRUCTIONS).find((key) => heading.startsWith(INSTRUCTIONS[key])) ?? null;
+}
+
+// Returns the four level blocks and the instructions, each keyed as Home reads them.
+export function extractBlocks(markdown) {
   const { children } = unified().use(remarkParse).parse(markdown);
+  const start = children.findIndex(
+    (node) => node.type === "heading" && node.depth === 2 && textOf(node).trim() === SECTION
+  );
+  if (start < 0) throw new Error(`${DOC_PATH} has no "${SECTION}" section`);
+  const end = children.findIndex(
+    (node, index) => index > start && node.type === "heading" && node.depth <= 2
+  );
+  const section = children.slice(start + 1, end < 0 ? undefined : end);
+
+  // Every fence in the section must sit under a mapped ### heading, one per heading: a fence
+  // anywhere else is a block Home would never show, so it fails instead of being skipped.
   const blocks = {};
-
-  children.forEach((node, index) => {
-    if (node.type !== "heading" || node.depth !== 3) return;
-    const level = textOf(node).trim().split(/\s+/)[0].toLowerCase();
-    if (!LEVELS.includes(level)) return;
-    if (level in blocks) throw new Error(`${DOC_PATH} has two "${level}" level headings`);
-
-    for (const next of children.slice(index + 1)) {
-      if (next.type === "heading" && next.depth <= 3) break;
-      if (next.type === "code") {
-        blocks[level] = next.value;
-        return;
-      }
+  const headings = [];
+  let heading = null;
+  for (const node of section) {
+    if (node.type === "heading") {
+      heading = { text: textOf(node).trim(), depth: node.depth };
+      if (node.depth === 3) headings.push(heading.text);
+      continue;
     }
-    throw new Error(`${DOC_PATH}: the "${level}" heading is not followed by a fenced block`);
-  });
+    if (node.type !== "code") continue;
+    const key = heading?.depth === 3 ? keyOf(heading.text) : null;
+    const where = heading ? `"${heading.text}"` : `"${SECTION}", before its first heading,`;
+    if (!key)
+      throw new Error(`${DOC_PATH}: ${where} holds a fenced block this script does not sync`);
+    if (key in blocks) {
+      throw new Error(`${DOC_PATH}: "${key}" has more than one fenced block`);
+    }
+    blocks[key] = node.value;
+  }
+  const seen = new Set();
+  for (const text of headings) {
+    const key = keyOf(text);
+    if (!key) continue;
+    if (seen.has(key)) throw new Error(`${DOC_PATH} has two "${key}" headings`);
+    seen.add(key);
+    if (!(key in blocks)) {
+      throw new Error(`${DOC_PATH}: the "${text}" heading is not followed by a fenced block`);
+    }
+  }
 
-  const missing = LEVELS.filter((level) => !blocks[level]);
+  const missing = [...LEVELS, ...Object.keys(INSTRUCTIONS)].filter((key) => !blocks[key]);
   if (missing.length > 0) {
     throw new Error(`${DOC_PATH} has no block for: ${missing.join(", ")}`);
   }
@@ -139,6 +188,9 @@ function renderTransferTools(tools, commit) {
 
 function render(blocks, commit) {
   const entries = LEVELS.map((level) => `  ${level}: ${JSON.stringify(blocks[level])},`);
+  const instructions = Object.keys(INSTRUCTIONS).map(
+    (key) => `  ${key}: ${JSON.stringify(blocks[key])},`
+  );
   return [
     "// Generated by scripts/sync-exomem-instruction-blocks.mjs. Do not edit by hand.",
     "// Regenerate: npm run sync:instruction-blocks -- <path-to-exomem-repo>",
@@ -151,6 +203,10 @@ function render(blocks, commit) {
     "",
     "export const INSTRUCTION_BLOCKS = {",
     ...entries,
+    "} as const;",
+    "",
+    "export const INSTRUCTIONS = {",
+    ...instructions,
     "} as const;",
     "",
   ].join("\n");
@@ -169,6 +225,7 @@ async function sync(repo) {
   }
   const blocks = extractBlocks(git(repo, "show", `HEAD:${DOC_PATH}`));
   const tools = extractTransferTools(git(repo, "show", `HEAD:${TOOLS_FIXTURE_PATH}`));
+  writeFileSync(ASSISTANTS_OUTPUT_PATH, git(repo, "show", `HEAD:${ASSISTANTS_PATH}`));
   // Format with the repo's Prettier so `npm run format:check` accepts the files.
   for (const [path, text] of [
     [OUTPUT_PATH, render(blocks, commit)],
@@ -177,12 +234,14 @@ async function sync(repo) {
     const options = await resolveConfig(path);
     writeFileSync(path, await format(text, { ...options, filepath: path }));
   }
-  const lengths = LEVELS.map((level) => `${level}=${blocks[level].length}`).join(" ");
+  const lengths = Object.keys(blocks)
+    .map((key) => `${key}=${blocks[key].length}`)
+    .join(" ");
   const actions = TRANSFER_TOOLS.map(
     (name) => `${name}=${tools[name].actions.join("|")} (${tools[name].properties.join(",")})`
   ).join(" ");
   console.log(
-    `wrote ${OUTPUT_PATH}\n  wrote ${TOOLS_OUTPUT_PATH}\n  exomem ${commit}\n` +
+    `wrote ${OUTPUT_PATH}\n  wrote ${TOOLS_OUTPUT_PATH}\n  wrote ${ASSISTANTS_OUTPUT_PATH}\n  exomem ${commit}\n` +
       `  block lengths: ${lengths}\n  transfer tools: ${actions}`
   );
 }
@@ -217,10 +276,13 @@ async function checkTransferTools(fixtureFile) {
 async function checkBlocks(docFile) {
   const expected = extractBlocks(readFileSync(docFile, "utf8"));
   // Node 24 loads the .ts file by stripping its types, so no build step is needed.
-  const { INSTRUCTION_BLOCKS, INSTRUCTION_BLOCKS_SOURCE } = await import(
-    pathToFileURL(OUTPUT_PATH).href
-  );
-  const stale = LEVELS.filter((level) => INSTRUCTION_BLOCKS[level] !== expected[level]);
+  const {
+    INSTRUCTION_BLOCKS,
+    INSTRUCTIONS: COMMITTED,
+    INSTRUCTION_BLOCKS_SOURCE,
+  } = await import(pathToFileURL(OUTPUT_PATH).href);
+  const committed = { ...INSTRUCTION_BLOCKS, ...COMMITTED };
+  const stale = Object.keys(expected).filter((key) => committed[key] !== expected[key]);
   if (stale.length > 0) {
     throw new Error(
       `instruction blocks differ from ${docFile} for: ${stale.join(", ")}\n` +
@@ -253,7 +315,10 @@ async function main([first, second, third]) {
   );
 }
 
-main(process.argv.slice(2)).catch((error) => {
-  console.error(error instanceof Error ? error.message : error);
-  process.exit(1);
-});
+// Run only as a script, so a test can import extractBlocks.
+if (import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main(process.argv.slice(2)).catch((error) => {
+    console.error(error instanceof Error ? error.message : error);
+    process.exit(1);
+  });
+}
