@@ -64,6 +64,7 @@ import {
 } from "./home-dialogs";
 import type { Clock } from "./home-format";
 import { InvolvementLevels } from "./home-levels";
+import { Instructions } from "./home-instructions";
 import { WhatsNewDrawer, WhatsNewLine } from "./home-whats-new";
 import { createSingleFlight, type Lifecycle, nextStatusPollDelayMs } from "./home-state";
 import {
@@ -945,10 +946,6 @@ export default function HomeClient({
   const exportRow = exportState ? exportView(exportState, clock) : null;
   const levelState = levelsView(levels);
   const whatsNewSection = whatsNewView(whatsNew, clock);
-  const codingLevel =
-    levels && levels !== NOT_RELEASED && levels.state === "live"
-      ? levels.levels.coding.level
-      : "balanced";
   const bannerLabel = {
     fix_billing: consentCopy.readOnly.fixBilling,
     resubscribe: breakCopy.ended.resubscribe,
@@ -1124,11 +1121,11 @@ export default function HomeClient({
               onContext={onContext}
               contextOptions={appContextOptions(levelState)}
               connectorUrl={status?.connectorUrl ?? null}
-              startLevel={codingLevel}
               reviewer={reviewer}
               clock={clock}
               activeAppId={pulseApp?.id ?? null}
             />
+            <Instructions levels={levelState} />
             <InvolvementLevels
               view={levelState}
               appNames={appsByContext(apps, disconnected)}

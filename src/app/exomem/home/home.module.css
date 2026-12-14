@@ -432,6 +432,24 @@
   color: var(--fg-secondary);
 }
 
+/* An assistant's instructions: the place reads in full across the row, its copies under it. */
+.instructionRow {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+.instructionCopies {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+/* The count is the point of the line, so on a phone it wraps instead of being cut. */
+.instructionCopies .copyText {
+  padding: 6px 0;
+  white-space: normal;
+}
+
 .rowActions {
   display: flex;
   gap: 6px;
