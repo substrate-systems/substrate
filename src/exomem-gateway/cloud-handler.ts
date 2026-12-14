@@ -39,6 +39,7 @@ import {
   CLOUD_UPLOAD_TUS_RELAYED_HEADERS,
   cloudOAuthOrigin,
   cloudUploadEnabled,
+  cloudUploadsConfigured,
   parseCloudUploadAuthorization,
   parseCloudUploadSessionSecret,
   sameCloudOrigin,
@@ -1026,7 +1027,7 @@ export async function handleCloudUploadRequest(
   const key = config.artifactSigningKey;
 
   // 1. With no cell selected the route does not exist.
-  if (!key || !config.uploadCells?.size) {
+  if (!key || !cloudUploadsConfigured(config)) {
     return new Response(null, { status: 404, headers: CACHE_HEADERS });
   }
   if (request.method !== "POST") {
@@ -1283,7 +1284,7 @@ function uploadSessionRoutesEnabled(
   config: ExomemCloudConfig,
   key: KeyObject | undefined
 ): boolean {
-  return Boolean(key && config.uploadSessionsEnabled && config.uploadCells?.size);
+  return Boolean(key && config.uploadSessionsEnabled && cloudUploadsConfigured(config));
 }
 
 /**
@@ -1806,7 +1807,7 @@ export async function handleCloudDownloadRequest(
   const key = config.artifactSigningKey;
 
   // 1. With no cell selected the route does not exist; the cell serves it only for the same key.
-  if (!key || !config.uploadCells?.size) {
+  if (!key || !cloudUploadsConfigured(config)) {
     return new Response(null, { status: 404, headers: CACHE_HEADERS });
   }
   if (request.method !== "GET") {
