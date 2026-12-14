@@ -590,11 +590,7 @@ describe("Cloud upload handoff at the gateway", () => {
       assert.equal(cloudUploadsConfigured(config), false, nearMiss);
       assert.equal(cloudUploadEnabled(config, "bbbbbbbbbbbbbbbb"), false, nearMiss);
     }
-    const withoutUploads = loadExomemCloudConfig({
-      ...env,
-      EXOMEM_CLOUD_UPLOAD_ENABLED: "false",
-      EXOMEM_CLOUD_UPLOAD_ALL_CELLS: "true",
-    });
+  });
     assert.equal(cloudUploadsConfigured(withoutUploads), false);
   });
 
