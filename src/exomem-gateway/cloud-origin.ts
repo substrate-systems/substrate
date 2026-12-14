@@ -149,7 +149,14 @@ class CloudUploadUnavailable extends Error {
 
 /** Whether the gateway issues and accepts upload handoffs for this cell. */
 export function cloudUploadEnabled(config: ExomemCloudConfig, cellId: string): boolean {
-  return Boolean(config.artifactSigningKey && config.uploadCells?.has(cellId));
+  return Boolean(
+    config.artifactSigningKey && (config.uploadAllCells || config.uploadCells?.has(cellId))
+  );
+}
+
+/** Whether any cell is selected for uploads, so the upload and download routes exist at all. */
+export function cloudUploadsConfigured(config: ExomemCloudConfig): boolean {
+  return Boolean(config.uploadAllCells || config.uploadCells?.size);
 }
 
 export function cloudOAuthOrigin(login: ActiveCloudOAuthLogin): CloudOAuthOrigin {

@@ -61,6 +61,12 @@ export type ExomemCloudConfig = ExomemCloudResource &
      */
     uploadCells?: ReadonlySet<string>;
     /**
+     * Every cell is selected for uploads, downloads and the session routes' proofs, and
+     * `uploadCells` is ignored. It follows `artifactAllCells`: only the exact value "true"
+     * turns it on, and it needs uploads enabled.
+     */
+    uploadAllCells?: boolean;
+    /**
      * The gateway serves the resumable session routes
      * (add-cloud-upload-sessions). The routes still need a cell selected for
      * uploads above, so the flag alone changes nothing without the upload
@@ -255,6 +261,8 @@ export function loadExomemCloudConfig(env: EnvironmentSource = process.env): Exo
     ? cellIdList(env, "EXOMEM_CLOUD_ARTIFACT_CELL_IDS")
     : undefined;
   const uploadCells = uploadsEnabled ? cellIdList(env, "EXOMEM_CLOUD_UPLOAD_CELL_IDS") : undefined;
+  // Same reading as the artifact switch above: exactly "true", anything else is off and never throws.
+  const uploadAllCells = uploadsEnabled && env.EXOMEM_CLOUD_UPLOAD_ALL_CELLS === "true";
   // The deployment emits exactly "true" to select every cell, or leaves the
   // variable unset. Any other value reads as off, which is the safe direction
   // for a switch that widens fetch authority. It must not throw: the gateway
@@ -268,7 +276,7 @@ export function loadExomemCloudConfig(env: EnvironmentSource = process.env): Exo
     cellTokenKey,
     artifactSigningKey,
     ...(artifactCells ? { artifactCells, artifactAllCells: allCells } : {}),
-    ...(uploadCells ? { uploadCells } : {}),
+    ...(uploadCells ? { uploadCells, uploadAllCells } : {}),
     uploadSessionsEnabled,
     transferToolsEnabled,
   };

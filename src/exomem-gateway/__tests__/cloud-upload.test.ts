@@ -16,7 +16,12 @@ import {
   type CloudGatewayDependencies,
 } from "../cloud-handler";
 import { cloudArtifactTransportEnabled } from "../cloud-artifacts";
-import { CLOUD_UPLOAD_ENVELOPES, cloudUploadEnabled, signCloudUploadRoute } from "../cloud-origin";
+import {
+  CLOUD_UPLOAD_ENVELOPES,
+  cloudUploadEnabled,
+  cloudUploadsConfigured,
+  signCloudUploadRoute,
+} from "../cloud-origin";
 import { testUpstream } from "./upstream-fixture";
 
 // bridge-cloud-agent-uploads: the gateway half of the Cloud upload handoff.
@@ -564,6 +569,33 @@ describe("Cloud upload handoff at the gateway", () => {
       );
       assert.equal(warn.mock.callCount(), 0);
     });
+  });
+
+  it("selects every cell for uploads only for the exact value true, with the list ignored", () => {
+    // Catches a switch that reads as on for a near miss, which would widen upload authority to every tenant.
+    const pem = privateKey.export({ type: "pkcs8", format: "pem" }).toString();
+    const env = {
+      EXOMEM_CLOUD_MCP_URL: RESOURCE,
+      EXOMEM_CLOUD_MCP_PATH: CONFIG.mcpPath,
+      EXOMEM_CLOUD_CELL_TOKEN_KEY: CELL_TOKEN_KEY.toString("hex"),
+      EXOMEM_CLOUD_ARTIFACT_SIGNING_KEY: pem,
+      EXOMEM_CLOUD_UPLOAD_ENABLED: "true",
+      EXOMEM_CLOUD_UPLOAD_CELL_IDS: "[]",
+    };
+    const everywhere = loadExomemCloudConfig({ ...env, EXOMEM_CLOUD_UPLOAD_ALL_CELLS: "true" });
+    assert.equal(cloudUploadsConfigured(everywhere), true);
+    assert.equal(cloudUploadEnabled(everywhere, "bbbbbbbbbbbbbbbb"), true);
+    for (const nearMiss of ["True", "1", " true", ""]) {
+      const config = loadExomemCloudConfig({ ...env, EXOMEM_CLOUD_UPLOAD_ALL_CELLS: nearMiss });
+      assert.equal(cloudUploadsConfigured(config), false, nearMiss);
+      assert.equal(cloudUploadEnabled(config, "bbbbbbbbbbbbbbbb"), false, nearMiss);
+    }
+    const withoutUploads = loadExomemCloudConfig({
+      ...env,
+      EXOMEM_CLOUD_UPLOAD_ENABLED: "false",
+      EXOMEM_CLOUD_UPLOAD_ALL_CELLS: "true",
+    });
+    assert.equal(cloudUploadsConfigured(withoutUploads), false);
   });
 
   it("selects upload cells and artifact cells independently", () => {
