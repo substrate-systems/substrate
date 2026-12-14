@@ -1,0 +1,34 @@
+{
+  "$comment": "Where each assistant keeps the instructions from docs/prominence.md, and which instructions go before the level block. Evermatter Home reads this file to show the instructions. tests/test_prominence.py checks it against prominence.user_instruction() and the places named in docs/prominence.md.",
+  "before_level": {
+    "off": ["skills"],
+    "light": ["skills"],
+    "balanced": ["skills", "learning"],
+    "maximal": ["skills", "learning"]
+  },
+  "assistants": [
+    {
+      "name": "ChatGPT",
+      "context": "conversation",
+      "where": ["Settings", "Personalization", "Custom instructions", "Anything else ChatGPT should know?"],
+      "field_limit": 1500
+    },
+    {
+      "name": "Claude",
+      "context": "conversation",
+      "where": ["Settings", "Profile", "What personal preferences should Claude consider in responses?"]
+    },
+    {
+      "name": "Claude Code",
+      "context": "coding",
+      "file": "CLAUDE.md",
+      "setup": "evermatter setup"
+    },
+    {
+      "name": "Codex",
+      "context": "coding",
+      "file": "AGENTS.md",
+      "setup": "evermatter setup"
+    }
+  ]
+}

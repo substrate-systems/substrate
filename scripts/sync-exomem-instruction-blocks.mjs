@@ -1,4 +1,4 @@
-// Keeps two generated files in step with the Exomem repo.
+// Keeps two generated files and one copied file in step with the Exomem repo.
 //
 //   npm run sync:instruction-blocks -- <path-to-exomem-repo>
 //     Copies the assistant instruction blocks from docs/prominence.md into
@@ -6,7 +6,8 @@
 //     transfer tools' names, actions, input properties, required lists and defaults
 //     from tests/fixtures/mcp_cloud_only_tool_schemas.json
 //     into src/exomem-gateway/cloud-transfer-tools.generated.ts. Both record
-//     the Exomem commit they came from.
+//     the Exomem commit they came from. It also copies docs/assistant-instructions.json
+//     to src/app/exomem/home/assistant-instructions.json unchanged.
 //
 //   npm run sync:instruction-blocks -- --check <path-to-prominence.md> [<path-to-mcp_cloud_only_tool_schemas.json>]
 //     Compares each committed generated file with its source and exits 1 when
@@ -33,6 +34,12 @@ const OUTPUT_PATH = fileURLToPath(
   new URL("../src/app/exomem/home/instruction-blocks.generated.ts", import.meta.url)
 );
 const TOOLS_FIXTURE_PATH = "tests/fixtures/mcp_cloud_only_tool_schemas.json";
+// Where each assistant keeps the instructions, and what goes before the level block.
+// Copied byte for byte; Home parses it, and the drift workflow diffs the copy.
+const ASSISTANTS_PATH = "docs/assistant-instructions.json";
+const ASSISTANTS_OUTPUT_PATH = fileURLToPath(
+  new URL("../src/app/exomem/home/assistant-instructions.json", import.meta.url)
+);
 const TOOLS_OUTPUT_PATH = fileURLToPath(
   new URL("../src/exomem-gateway/cloud-transfer-tools.generated.ts", import.meta.url)
 );
@@ -207,6 +214,7 @@ async function sync(repo) {
   }
   const blocks = extractBlocks(git(repo, "show", `HEAD:${DOC_PATH}`));
   const tools = extractTransferTools(git(repo, "show", `HEAD:${TOOLS_FIXTURE_PATH}`));
+  writeFileSync(ASSISTANTS_OUTPUT_PATH, git(repo, "show", `HEAD:${ASSISTANTS_PATH}`));
   // Format with the repo's Prettier so `npm run format:check` accepts the files.
   for (const [path, text] of [
     [OUTPUT_PATH, render(blocks, commit)],
@@ -222,7 +230,7 @@ async function sync(repo) {
     (name) => `${name}=${tools[name].actions.join("|")} (${tools[name].properties.join(",")})`
   ).join(" ");
   console.log(
-    `wrote ${OUTPUT_PATH}\n  wrote ${TOOLS_OUTPUT_PATH}\n  exomem ${commit}\n` +
+    `wrote ${OUTPUT_PATH}\n  wrote ${TOOLS_OUTPUT_PATH}\n  wrote ${ASSISTANTS_OUTPUT_PATH}\n  exomem ${commit}\n` +
       `  block lengths: ${lengths}\n  transfer tools: ${actions}`
   );
 }

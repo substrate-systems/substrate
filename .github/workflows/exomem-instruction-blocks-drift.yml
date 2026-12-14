@@ -5,6 +5,8 @@ name: Exomem instruction blocks drift
 # the transfer tool contract (names, actions, input properties) the gateway compiles against. The failed
 # run is the signal; refresh both with
 # `npm run sync:instruction-blocks -- <path-to-exomem-repo>`.
+# Also fails when docs/assistant-instructions.json on Exomem main differs from
+# src/app/exomem/home/assistant-instructions.json; the same sync command refreshes it.
 # Also fails when docs/benchmarks.md on Exomem main differs from the copy the
 # landing's recall figures came from; refresh src/app/exomem/landing/recall-benchmarks.json.
 # Also fails when infra/contracts/cell-deletion-grants-v1.json on Exomem main differs from
@@ -35,6 +37,11 @@ jobs:
           curl -fsSL -o "$RUNNER_TEMP/prominence.md" https://raw.githubusercontent.com/substrate-systems/evermatter/main/docs/prominence.md
           curl -fsSL -o "$RUNNER_TEMP/mcp_cloud_only_tool_schemas.json" https://raw.githubusercontent.com/substrate-systems/evermatter/main/tests/fixtures/mcp_cloud_only_tool_schemas.json
       - run: node scripts/sync-exomem-instruction-blocks.mjs --check "$RUNNER_TEMP/prominence.md" "$RUNNER_TEMP/mcp_cloud_only_tool_schemas.json"
+      - name: Check the assistant instructions data
+        if: ${{ !cancelled() }}
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/assistant-instructions.json" https://raw.githubusercontent.com/substrate-systems/evermatter/main/docs/assistant-instructions.json
+          diff -u src/app/exomem/home/assistant-instructions.json "$RUNNER_TEMP/assistant-instructions.json"
       - name: Fetch the benchmark doc from Exomem main
         if: ${{ !cancelled() }}
         run: curl -fsSL -o "$RUNNER_TEMP/benchmarks.md" https://raw.githubusercontent.com/substrate-systems/evermatter/main/docs/benchmarks.md
