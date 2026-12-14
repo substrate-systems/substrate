@@ -24,7 +24,9 @@ test("Home saves pasted text on the signed-in owner's cell and confirms reuse", 
   await expect(
     dialog.getByRole("button", { name: /Choose (files|photos or files)/ })
   ).toBeVisible();
-  const text = "HTTP: connection notes\nHTTPS:\nHTTP:\tConnection notes\nDraftHTTP:chapter notes.";
+  // Slides paste line breaks as vertical tabs and PDFs paste page breaks as form feeds.
+  const text =
+    "HTTP: connection notes\nHTTPS:\nHTTP:\tConnection notes\nDraftHTTP:chapter notes.\vSlide two\fPage two";
   const paste = dialog.getByRole("textbox", { name: "Paste text" });
   for (const receipt of ["Text saved.", "Text already saved."]) {
     await paste.fill(text);

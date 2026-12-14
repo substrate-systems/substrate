@@ -7,6 +7,9 @@ import {
 } from "../exomem/cloud-home-paste-web-address";
 import { parseExomemMarkdown } from "../exomem/markdown";
 
+// Home refuses web addresses only while the Source writer cannot store them safely. When the writer
+// validates URLs itself, remove this checker with its build:home-paste-check script, its use in
+// dev:next, build and vercel-build, and its entry in the test workflow's next-build archive.
 function check(text: string) {
   // Markdown leaves entity spellings in literal nodes. The writer still receives those bytes.
   if (homePasteHasWebAddress(decodeString(text))) return "markup";
