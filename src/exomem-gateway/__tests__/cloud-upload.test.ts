@@ -591,8 +591,6 @@ describe("Cloud upload handoff at the gateway", () => {
       assert.equal(cloudUploadEnabled(config, "bbbbbbbbbbbbbbbb"), false, nearMiss);
     }
   });
-    assert.equal(cloudUploadsConfigured(withoutUploads), false);
-  });
 
   it("selects upload cells and artifact cells independently", () => {
     const pem = privateKey.export({ type: "pkcs8", format: "pem" }).toString();
