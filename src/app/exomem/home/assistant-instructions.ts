@@ -9,6 +9,7 @@ import { INSTRUCTION_BLOCKS, INSTRUCTIONS } from "./instruction-blocks.generated
 const Part = z.enum(["skills", "learning"]);
 const Assistant = z
   .object({
+    id: z.string().min(1),
     name: z.string().min(1),
     context: z.enum(["conversation", "coding"]),
     where: z.array(z.string().min(1)).min(1).optional(),
