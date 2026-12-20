@@ -101,3 +101,10 @@ duplicates:
   paths: ["src", "scripts", "e2e"]
 
 test_jobs: ["test", "onboarding end-to-end"]
+
+# Semgrep C6 gate (banned patterns): word lists, word regexes and regexes over SQL, HTML
+# or XML, on added lines in product code. An ERROR fails only on an added line; a
+# WARNING is listed for the reviewer. Tests and fixtures stay out: they hold word lists
+# on purpose.
+semgrep:
+  paths: ["src"]
