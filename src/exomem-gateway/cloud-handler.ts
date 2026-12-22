@@ -708,8 +708,6 @@ async function serveTransferTool(
   if (!call) return { prepared };
   const answer = await answerCloudTransferCall(call, {
     bearer,
-    // The address this client connected to, so transfer commands reach the same host.
-    mcpUrl: access.resource,
     publicBaseUrl: exomemPublicBaseUrlFromEnv,
     clientContext: access.client.clientContext,
     attachmentsEnabled: cloudArtifactTransportEnabled(config, access.cellId),

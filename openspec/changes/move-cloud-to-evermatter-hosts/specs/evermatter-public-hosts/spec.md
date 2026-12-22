@@ -158,7 +158,7 @@ The gateway's tool replies SHALL link Home on the product site's origin while
 #### Scenario: A Home link in a tool reply
 
 - **WHEN** the gateway's `EVERMATTER_SITE_ORIGIN` is `https://evermatter.ai` and a transfer reply links Home, before or after the switch
-- **THEN** the link is `https://evermatter.ai/home#your-data`, and the command in the same reply keeps the gateway's `--api-base-url`
+- **THEN** the link is `https://evermatter.ai/home#your-data`, and the reply carries no command
 
 ### Requirement: Checkouts and the start form survive the sign-in move
 

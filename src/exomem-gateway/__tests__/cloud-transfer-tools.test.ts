@@ -40,6 +40,11 @@ const CAPABILITY_MARKERS = [
   EXPORT_LINK,
   "download-signature",
   "archive_sha256",
+  // A reply names a route or a Home link, never a command for the agent to run.
+  "argv",
+  "uvx",
+  "--mcp-url",
+  "--api-base-url",
 ];
 
 const CONFIG: ExomemCloudConfig = {
@@ -255,23 +260,17 @@ describe("Cloud transfer tools in the gateway", () => {
       tool: "adoption_studio",
       arguments: { action: "start", path: `_Imports/${IMPORT_ID}` },
     });
-    assert.equal(result.export.state, "ready");
-    assert.deepEqual(result.export.download, {
-      home_url: `${PUBLIC_BASE}/exomem/home#your-data`,
-      cli_argv: [
-        "uvx",
-        "evermatter",
-        "cloud",
-        "export",
-        "--out",
-        "<directory>",
-        "--export-id",
-        EXPORT_ID,
-        "--mcp-url",
-        MCP_URL,
-        "--api-base-url",
-        PUBLIC_BASE,
-      ],
+    // Compared whole, so a command in any new field fails here.
+    assert.deepEqual(result.export, {
+      state: "ready",
+      export_id: EXPORT_ID,
+      requested_at: "2026-10-24T09:00:00Z",
+      ready_at: "2026-10-24T09:10:00Z",
+      expires_at: "2026-10-25T09:10:00Z",
+      archive_bytes: 4096,
+      error_code: null,
+      pauses_assistants: false,
+      download: { home_url: `${PUBLIC_BASE}/exomem/home#your-data` },
     });
     assertNoCapability(text);
 
@@ -289,7 +288,7 @@ describe("Cloud transfer tools in the gateway", () => {
 
   // move-cloud-to-evermatter-hosts D4: the product site's Home serves in either sign-in state,
   // while the web API keeps answering on the gateway's base.
-  it("links Home on the product site and keeps the web API and the command on the base", async () => {
+  it("links Home on the product site and keeps the web API on the base", async () => {
     const savedSite = process.env.EVERMATTER_SITE_ORIGIN;
     process.env.EVERMATTER_SITE_ORIGIN = "https://product.example.test";
     try {
@@ -306,7 +305,6 @@ describe("Cloud transfer tools in the gateway", () => {
       const download = result.export.download;
       assert.equal(result.import.observed_state, "done");
       assert.equal(download.home_url, "https://product.example.test/home#your-data");
-      assert.deepEqual(download.cli_argv.slice(-2), ["--api-base-url", PUBLIC_BASE]);
       for (const call of web.calls) assert.equal(call.url.startsWith(`${PUBLIC_BASE}/`), true);
     } finally {
       if (savedSite === undefined) delete process.env.EVERMATTER_SITE_ORIGIN;
@@ -501,10 +499,16 @@ describe("Cloud transfer tools in the gateway", () => {
         )
       ).text
     );
-    assert.deepEqual(
-      conversation.routes.map((route: { kind: string }) => route.kind),
-      ["browser", "cli"]
-    );
+    const home = { kind: "browser", home_url: `${PUBLIC_BASE}/exomem/home#your-data` };
+    // Compared whole, so a command in any new field fails here.
+    assert.deepEqual(Object.keys(conversation).sort(), [
+      "action",
+      "open_import",
+      "routes",
+      "success",
+    ]);
+    assert.deepEqual(conversation.routes, [home, { kind: "cli" }]);
+    assertNoCapability(JSON.stringify(conversation));
     assert.equal(conversation.open_import.import_id, IMPORT_ID);
 
     const coding = structured(
@@ -520,44 +524,16 @@ describe("Cloud transfer tools in the gateway", () => {
         )
       ).text
     );
-    assert.deepEqual(
-      coding.routes.map((route: { kind: string }) => route.kind),
-      ["cli", "browser", "attachments"]
-    );
-    const [cli, browser, attachments] = coding.routes;
-    assert.deepEqual(cli.argv_folder, [
-      "uvx",
-      "evermatter",
-      "cloud",
-      "import",
-      "<folder>",
-      "--mcp-url",
-      MCP_URL,
-      "--api-base-url",
-      PUBLIC_BASE,
+    assert.deepEqual(coding.routes, [
+      { kind: "cli" },
+      home,
+      {
+        kind: "attachments",
+        tools: ["save_source", "save_evidence"],
+        max_files: 8,
+        max_bytes: 100 * 1024 * 1024,
+      },
     ]);
-    assert.deepEqual(cli.argv_zip, [
-      "uvx",
-      "evermatter",
-      "cloud",
-      "import",
-      "<file.zip>",
-      "--scope",
-      "<scope>",
-      "--category",
-      "<category>",
-      "--mcp-url",
-      MCP_URL,
-      "--api-base-url",
-      PUBLIC_BASE,
-    ]);
-    assert.equal(browser.home_url, `${PUBLIC_BASE}/exomem/home#your-data`);
-    assert.deepEqual(attachments, {
-      kind: "attachments",
-      tools: ["save_source", "save_evidence"],
-      max_files: 8,
-      max_bytes: 100 * 1024 * 1024,
-    });
     assertNoCapability(JSON.stringify(coding));
   });
 
