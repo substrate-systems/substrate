@@ -260,9 +260,17 @@ describe("Cloud transfer tools in the gateway", () => {
       tool: "adoption_studio",
       arguments: { action: "start", path: `_Imports/${IMPORT_ID}` },
     });
-    assert.equal(result.export.state, "ready");
-    assert.deepEqual(result.export.download, {
-      home_url: `${PUBLIC_BASE}/exomem/home#your-data`,
+    // Compared whole, so a command in any new field fails here.
+    assert.deepEqual(result.export, {
+      state: "ready",
+      export_id: EXPORT_ID,
+      requested_at: "2026-10-24T09:00:00Z",
+      ready_at: "2026-10-24T09:10:00Z",
+      expires_at: "2026-10-25T09:10:00Z",
+      archive_bytes: 4096,
+      error_code: null,
+      pauses_assistants: false,
+      download: { home_url: `${PUBLIC_BASE}/exomem/home#your-data` },
     });
     assertNoCapability(text);
 
@@ -491,10 +499,16 @@ describe("Cloud transfer tools in the gateway", () => {
         )
       ).text
     );
-    assert.deepEqual(
-      conversation.routes.map((route: { kind: string }) => route.kind),
-      ["browser", "cli"]
-    );
+    const home = { kind: "browser", home_url: `${PUBLIC_BASE}/exomem/home#your-data` };
+    // Compared whole, so a command in any new field fails here.
+    assert.deepEqual(Object.keys(conversation).sort(), [
+      "action",
+      "open_import",
+      "routes",
+      "success",
+    ]);
+    assert.deepEqual(conversation.routes, [home, { kind: "cli" }]);
+    assertNoCapability(JSON.stringify(conversation));
     assert.equal(conversation.open_import.import_id, IMPORT_ID);
 
     const coding = structured(
@@ -510,19 +524,16 @@ describe("Cloud transfer tools in the gateway", () => {
         )
       ).text
     );
-    assert.deepEqual(
-      coding.routes.map((route: { kind: string }) => route.kind),
-      ["cli", "browser", "attachments"]
-    );
-    const [cli, browser, attachments] = coding.routes;
-    assert.deepEqual(cli, { kind: "cli" });
-    assert.equal(browser.home_url, `${PUBLIC_BASE}/exomem/home#your-data`);
-    assert.deepEqual(attachments, {
-      kind: "attachments",
-      tools: ["save_source", "save_evidence"],
-      max_files: 8,
-      max_bytes: 100 * 1024 * 1024,
-    });
+    assert.deepEqual(coding.routes, [
+      { kind: "cli" },
+      home,
+      {
+        kind: "attachments",
+        tools: ["save_source", "save_evidence"],
+        max_files: 8,
+        max_bytes: 100 * 1024 * 1024,
+      },
+    ]);
     assertNoCapability(JSON.stringify(coding));
   });
 
