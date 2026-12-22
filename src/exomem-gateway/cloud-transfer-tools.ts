@@ -33,8 +33,6 @@ const CONTROL_PLANE_TIMEOUT_MS = 8_000;
 const MAX_CONTROL_PLANE_ANSWER_BYTES = 1024 * 1024;
 const IMPORTS_PATH = "/api/exomem/cloud/imports";
 const EXPORTS_PATH = "/api/exomem/cloud/exports";
-// The `evermatter cloud` CLI's program name and subcommands, which the Exomem repo owns.
-const CLI_PREFIX = ["uvx", "evermatter", "cloud"] as const;
 
 type ToolName = keyof typeof CLOUD_TRANSFER_TOOLS;
 type JsonRpcId = string | number;
@@ -49,9 +47,8 @@ export type CloudTransferCall = { id: JsonRpcId; tool: ToolName; arguments: unkn
 export type CloudTransferEnvironment = {
   /** The caller's own access token: the only credential sent to the web API. */
   bearer: string;
-  mcpUrl: string;
   /**
-   * The web-API base for control-plane calls and the CLI's `--api-base-url`. The web API answers on
+   * The web-API base for control-plane calls. The web API answers on
    * both hosts and never redirects, so the company base stays valid until its host retires (D2).
    * Throws when the public base URL is not configured as an https origin.
    */
@@ -296,41 +293,14 @@ function exportView(summary: CloudExport, context: CloudTransferContext) {
   if (summary.state !== "ready") return view;
   return {
     ...view,
-    // The link itself is never in a tool result: the owner's CLI asks the web API for it.
-    download: {
-      home_url: homeUrl(context),
-      cli_argv: [
-        ...CLI_PREFIX,
-        "export",
-        "--out",
-        "<directory>",
-        "--export-id",
-        summary.export_id,
-        "--mcp-url",
-        context.mcpUrl,
-        "--api-base-url",
-        context.publicBaseUrl,
-      ],
-    },
+    // The link itself is never in a tool result: the owner downloads the archive from Home.
+    download: { home_url: homeUrl(context) },
   };
 }
 
 function importRoutes(context: CloudTransferContext) {
-  const connection = ["--mcp-url", context.mcpUrl, "--api-base-url", context.publicBaseUrl];
-  const cli = {
-    kind: "cli",
-    argv_folder: [...CLI_PREFIX, "import", "<folder>", ...connection],
-    argv_zip: [
-      ...CLI_PREFIX,
-      "import",
-      "<file.zip>",
-      "--scope",
-      "<scope>",
-      "--category",
-      "<category>",
-      ...connection,
-    ],
-  };
+  // A reply carries values, never a command: the skill names the pinned import command.
+  const cli = { kind: "cli" };
   const browser = { kind: "browser", home_url: homeUrl(context) };
   // A coding client runs the CLI on the owner's machine; a conversational one sends the owner to Home.
   const routes: object[] = context.clientContext === "coding" ? [cli, browser] : [browser, cli];
