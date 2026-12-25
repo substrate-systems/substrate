@@ -36,6 +36,7 @@ classes:
     - "contracts/bws-exomem-production-v1.json" # the operator's secret-binding check, run by hand
     - "contracts/cell-deletion-grants-v1.json" # tests read it, nothing ships it
     - "contracts/cloud-upload-sessions-v1.json" # tests read it, nothing ships it
+    - "contracts/cloud-download-ticket-v1.json" # tests read it, nothing ships it
   specs: ["openspec/*"]
   product:
     - "src/*"
