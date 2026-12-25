@@ -1,0 +1,29 @@
+## Context
+
+The wire contract is in the Evermatter repository, in `openspec/changes/fetch-cloud-originals-with-a-ticket/design.md`, section "Wire contract". It fixes the header, the payload, the key, the ticket, the order of checks, the errors and the lifetimes. That design also holds the threat analysis, the half-deployed states and the undo. When this text and that design differ, that design wins.
+
+## Decisions
+
+### D1. The gateway makes the ticket key with its artifact signing key
+
+Only the gateway holds `EXOMEM_CLOUD_ARTIFACT_SIGNING_KEY`. The web app also holds `EXOMEM_CONTROL_PLANE_KEY`, so a key derived from that one would let a compromised web app make agent tickets. The Evermatter design, D1, compares the choices.
+
+### D2. The key header has its own failure path
+
+`proxyToCell` signs the origin proof and the route capsule in one step, and a failure there drops both. The key header is made apart from them. A failure omits only the key header, so an upload or a save never fails because of this feature. The gateway makes a new header when it signs the proof again for a retry.
+
+### D3. The ticket's prefix picks the check
+
+`GET /download` looks at the bearer's prefix before it reads the bearer as an OAuth token. A bearer with the agent ticket's prefix never reaches the OAuth lookup. No other route knows the prefix, so their existing refusals apply.
+
+### D4. After admission, one path serves both tickets
+
+`serveDownloadForLogin` already does the login lookup, the tenant and cell comparison, the limits, the media pool and the relay. The agent ticket uses it with the browser ticket's settings, except one: a browser ticket needs the owner's first-party login, and an agent ticket admits the login of any client. The flag that is now named for the browser gets a name that fits both tickets. The response keeps the browser ticket's safety headers, which do an agent no harm.
+
+### D5. The agent ticket has no stored row
+
+`lock-cloud-identity-rows-and-record-issuance` requires a stored row for the ticket that the web app signs, because a compromised web app could sign one. The gateway makes the agent's ticket key itself, after it has authenticated a bearer. It needs no row, like the upload capsule. That change's requirement says "a ticket", so its text now names the browser ticket.
+
+## Undo
+
+Roll the gateway back. It sends no key header and answers 401 to an open ticket. No data or secret changes.

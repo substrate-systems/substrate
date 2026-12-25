@@ -2,7 +2,7 @@
 
 ### Requirement: The gateway admits a download ticket only with its stored row
 
-The web app SHALL store one row for each download ticket that it signs. The row SHALL name the ticket's token family, grant, path digest and expiry. The gateway SHALL refuse a ticket that has no matching unexpired row, whatever its signature says. The database SHALL refuse every update of a ticket row that the schema owner does not run. Every ticket row insert SHALL write an issuance record.
+The web app SHALL store one row for each download ticket that it signs. The row SHALL name the ticket's token family, grant, path digest and expiry. The gateway SHALL refuse such a ticket that has no matching unexpired row, whatever its signature says. This requirement covers only this browser ticket, not a ticket whose key the gateway makes itself. The database SHALL refuse every update of a ticket row that the schema owner does not run. Every ticket row insert SHALL write an issuance record.
 
 #### Scenario: A signed ticket has no row
 
