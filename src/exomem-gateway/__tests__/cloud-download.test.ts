@@ -1,12 +1,24 @@
 import assert from "node:assert/strict";
-import { createHash, generateKeyPairSync, randomUUID } from "node:crypto";
+import {
+  createHash,
+  createHmac,
+  createPublicKey,
+  generateKeyPairSync,
+  randomUUID,
+  sign,
+} from "node:crypto";
 import { once } from "node:events";
 import { connect } from "node:net";
-import { beforeEach, describe, it } from "node:test";
+import { afterEach, beforeEach, describe, it, mock } from "node:test";
+import { inspect } from "node:util";
 import { jwtVerify } from "jose";
 import { deriveCloudCellBearer } from "../../lib/exomem-hosted/cloud-cell-bearer";
 import type { ExomemCloudConfig } from "../../lib/exomem-hosted/cloud-config";
-import type { ActiveCloudOAuthAccessToken } from "../../lib/exomem-hosted/cloud-oauth";
+import type {
+  ActiveCloudOAuthAccessToken,
+  ActiveCloudOAuthLogin,
+} from "../../lib/exomem-hosted/cloud-oauth";
+import { EXOMEM_RATE_LIMITS } from "../../lib/exomem-hosted/rate-limit";
 import {
   downloadTicketLifetimeSeconds,
   signDownloadTicket,
@@ -20,6 +32,13 @@ import {
   type CloudGatewayDependencies,
 } from "../cloud-handler";
 import { createGatewayServer } from "../server";
+import {
+  DOWNLOAD_TICKET_CONTRACT,
+  EXAMPLE_CONFIG,
+  EXAMPLE_EXPIRES_AT,
+  EXAMPLE_LOGIN,
+  EXAMPLE_SIGNING_KEY,
+} from "./download-ticket-fixture";
 import { testUpstream } from "./upstream-fixture";
 
 // add-cloud-media-store: the gateway half of the exact-original download.
@@ -754,5 +773,415 @@ describe("Cloud download ticket at the gateway", () => {
       methods.forEach((name, index) => (console[name] = originals[index]));
     }
     assert.equal(lines.filter((line) => line.includes(token)).length, 0);
+  });
+});
+
+// fetch-cloud-originals-with-a-ticket: the same route for an agent's shell. The cell makes the
+// ticket from the key header (cloud-handler.test.ts); the contract's example names the login,
+// the path and the moment.
+describe("Agent download ticket at the gateway", () => {
+  const { example, key_label, ticket_prefix, max_ticket_chars } = DOWNLOAD_TICKET_CONTRACT;
+  const AGENT_ACCESS: ActiveCloudOAuthAccessToken = {
+    ...EXAMPLE_LOGIN,
+    scopes: ["exomem.read", "exomem.write"],
+  };
+  const CONTROL_PLANE_KEY = Buffer.alloc(32, 11);
+
+  beforeEach(() => {
+    resetCloudGatewayConcurrencyForTests();
+    mock.timers.enable({ apis: ["Date"], now: example.signed_at * 1000 });
+  });
+  afterEach(() => {
+    mock.timers.reset();
+    mock.restoreAll();
+  });
+
+  const macHex = (secret: Buffer, path: string) =>
+    createHmac("sha256", secret).update(path, "utf8").digest("hex");
+
+  /** The secret as the contract words it, so these tests never ask the code under test for it. */
+  function ticketKey(payload: string, signingKey = EXAMPLE_SIGNING_KEY): Buffer {
+    return sign(null, Buffer.from(`${key_label}\0${payload}`, "utf8"), signingKey);
+  }
+
+  function agentTicket(
+    payload = example.payload,
+    path = example.path,
+    secret = ticketKey(payload)
+  ): string {
+    const hex = Buffer.from(payload, "utf8").toString("hex");
+    return `${ticket_prefix}${hex}:${macHex(secret, path)}`;
+  }
+
+  const fetchAddress = new URL(example.fetch_url);
+
+  function agentRequest(
+    ticket = example.fetch_ticket,
+    search = fetchAddress.search,
+    headers: Record<string, string> = {}
+  ): Request {
+    return new Request(`http://gateway.invalid${fetchAddress.pathname}${search}`, {
+      headers: { authorization: `Bearer ${ticket}`, ...headers },
+    });
+  }
+
+  function agentDeps(overrides: Partial<CloudGatewayDependencies> = {}) {
+    return deps({
+      config: EXAMPLE_CONFIG,
+      controlPlaneKey: CONTROL_PLANE_KEY,
+      findAccessToken: async () => assert.fail("an agent ticket never reaches the bearer lookup"),
+      findLogin: async () => EXAMPLE_LOGIN,
+      ...overrides,
+    });
+  }
+
+  /** Dependencies that fail the test on a rate limit, a login lookup or a cell request. */
+  function untouched(name: string, overrides: Partial<CloudGatewayDependencies> = {}) {
+    return agentDeps({
+      takeRateLimit: async () => assert.fail(`${name}: the rate limit was taken`),
+      findLogin: async () => assert.fail(`${name}: the login was looked up`),
+      ...overrides,
+    });
+  }
+
+  async function refuses(
+    response: Response,
+    status: number,
+    error: string,
+    name: string
+  ): Promise<void> {
+    assert.equal(response.status, status, name);
+    assert.deepEqual(await response.json(), { error }, name);
+  }
+
+  it("serves the contract's ticket and path to a third-party login, and serves them again", async () => {
+    assert.equal(EXAMPLE_LOGIN.firstParty, false);
+    assert.equal(agentTicket(), example.fetch_ticket, "the tests make tickets as the cell does");
+    const selectors: unknown[] = [];
+    const limits: unknown[] = [];
+    const proofs = new Set<string>();
+    for (const range of ["bytes=0-3", "bytes=4-7"]) {
+      const response = await handleCloudDownloadRequest(
+        agentRequest(undefined, undefined, { range }),
+        agentDeps({
+          findLogin: async (selector, resources) => {
+            selectors.push([selector, resources]);
+            return EXAMPLE_LOGIN;
+          },
+          takeRateLimit: async (...limit) => {
+            limits.push(limit);
+            return true;
+          },
+          fetchCell: async (input, init) => {
+            const url = new URL(String(input));
+            assert.deepEqual([...url.searchParams], [["path", example.path]]);
+            const headers = new Headers(init?.headers);
+            assert.equal(headers.get("range"), range);
+            assert.equal(
+              headers.get("authorization"),
+              `Bearer ${deriveCloudCellBearer(EXAMPLE_CONFIG.cellTokenKey, EXAMPLE_LOGIN.cellId)}`
+            );
+            for (const [name, value] of headers) {
+              assert.equal(value.includes(ticket_prefix), false, `${name} carries the ticket`);
+            }
+            proofs.add(headers.get("x-evermatter-cloud-origin")!);
+            return new Response("menu", {
+              status: 206,
+              headers: { "content-type": "text/plain", "x-evermatter-sha256": "ab".repeat(32) },
+            });
+          },
+        })
+      );
+      assert.equal(response.status, 206, range);
+      assert.equal(await response.text(), "menu");
+      assert.equal(response.headers.get("x-evermatter-sha256"), "ab".repeat(32));
+      assert.equal(response.headers.get("cache-control"), "no-store");
+      assert.equal(response.headers.get("content-disposition"), "attachment");
+      assert.equal(response.headers.get("content-security-policy"), "sandbox");
+    }
+    const { familyId, grantId, tenantId } = EXAMPLE_LOGIN;
+    const selected = [{ familyId, grantId }, EXAMPLE_CONFIG.acceptedResources];
+    assert.deepEqual(selectors, [selected, selected]);
+    // The browser's downloads take this limit too, so the two kinds share one budget.
+    const limit = [EXOMEM_RATE_LIMITS.mcpIdentity, `${tenantId}:media-download`];
+    assert.deepEqual(limits, [limit, limit]);
+    assert.equal(proofs.size, 2, "each GET gets its own proof");
+    for (const token of proofs) {
+      const proof = await jwtVerify(token, createPublicKey(EXAMPLE_SIGNING_KEY), {
+        issuer: example.resource,
+        audience: "exomem-cloud-origin",
+        currentDate: new Date(example.signed_at * 1000),
+      });
+      assert.equal(proof.payload.purpose, "download");
+      assert.equal(
+        proof.payload.target_sha256,
+        createHash("sha256").update(example.path, "utf8").digest("hex")
+      );
+    }
+  });
+
+  it("refuses a ticket that is forged, altered, too long or for another path before any lookup", async () => {
+    const claims = JSON.parse(example.payload) as Record<string, unknown>;
+    const { exp, ...noEnd } = claims;
+    const altered = (payload: string) =>
+      agentTicket(payload, example.path, ticketKey(example.payload));
+    const oneByte = example.payload.replace(String(exp), String(EXAMPLE_EXPIRES_AT + 1));
+    assert.notEqual(oneByte, example.payload);
+    // Genuine in every other way: the padding is JSON white space, and the key covers it.
+    const long = agentTicket(example.payload + " ".repeat(max_ticket_chars / 2));
+    assert.ok(long.length > max_ticket_chars);
+    const cases: Array<[string, string]> = [
+      ["a MAC of zeros", `${example.fetch_ticket.slice(0, -64)}${"0".repeat(64)}`],
+      ["one payload byte altered", altered(oneByte)],
+      ["another cell in the payload", altered(example.payload.replace(EXAMPLE_LOGIN.cellId, CELL))],
+      ["too long", long],
+      ["for another path", agentTicket(example.payload, "Knowledge Base/other.txt")],
+      [
+        "for the percent-encoded path",
+        agentTicket(example.payload, encodeURIComponent(example.path)),
+      ],
+      [
+        "another Ed25519 key",
+        agentTicket(example.payload, example.path, ticketKey(example.payload, privateKey)),
+      ],
+      ["the control-plane key", agentTicket(example.payload, example.path, CONTROL_PLANE_KEY)],
+      [
+        "a ticket key made from the control-plane key",
+        agentTicket(
+          example.payload,
+          example.path,
+          createHmac("sha256", CONTROL_PLANE_KEY)
+            .update(`${key_label}\0${example.payload}`)
+            .digest()
+        ),
+      ],
+      [
+        "a ticket key with no label",
+        agentTicket(
+          example.payload,
+          example.path,
+          sign(null, Buffer.from(example.payload), EXAMPLE_SIGNING_KEY)
+        ),
+      ],
+      ["a sixth field", agentTicket(JSON.stringify({ ...claims, path: example.path }))],
+      ["no end", agentTicket(JSON.stringify(noEnd))],
+      ["an end that is text", agentTicket(JSON.stringify({ ...claims, exp: String(exp) }))],
+      ["a payload that is not JSON", agentTicket("not json")],
+      [
+        "hexadecimal in capitals",
+        `${ticket_prefix}${example.fetch_ticket.slice(ticket_prefix.length).toUpperCase()}`,
+      ],
+      ["a third part", `${example.fetch_ticket}:${"0".repeat(64)}`],
+      ["no MAC", example.fetch_ticket.slice(0, -65)],
+      ["a prefix alone", ticket_prefix],
+    ];
+    for (const [name, ticket] of cases) {
+      const response = await handleCloudDownloadRequest(agentRequest(ticket), untouched(name));
+      await refuses(response, 401, "DOWNLOAD_TICKET_INVALID", name);
+    }
+    const moved = await handleCloudDownloadRequest(
+      agentRequest(undefined, `?${new URLSearchParams({ path: "Knowledge Base/other.txt" })}`),
+      untouched("the ticket on another path")
+    );
+    await refuses(moved, 401, "DOWNLOAD_TICKET_INVALID", "the ticket on another path");
+  });
+
+  it("serves a ticket until its end and refuses it from that second on, before any lookup", async () => {
+    mock.timers.setTime((EXAMPLE_EXPIRES_AT - 1) * 1000);
+    const last = await handleCloudDownloadRequest(
+      agentRequest(),
+      agentDeps({ fetchCell: async () => new Response("menu") })
+    );
+    assert.equal(last.status, 200);
+    await last.text();
+    mock.timers.setTime(EXAMPLE_EXPIRES_AT * 1000);
+    const expired = await handleCloudDownloadRequest(agentRequest(), untouched("expired"));
+    await refuses(expired, 401, "DOWNLOAD_TICKET_INVALID", "expired");
+  });
+
+  it("needs one path and no browser ticket beside it", async () => {
+    const both = new URLSearchParams({ path: example.path, ticket: "x" });
+    const twice = new URLSearchParams([
+      ["path", example.path],
+      ["path", example.path],
+    ]);
+    const cases: Array<[string, string, string]> = [
+      ["a browser ticket beside it", `?${both}`, "AMBIGUOUS_CREDENTIAL"],
+      [
+        "an agent ticket in both places",
+        `?${new URLSearchParams({ path: example.path, ticket: example.fetch_ticket })}`,
+        "AMBIGUOUS_CREDENTIAL",
+      ],
+      ["no path", "", "PATH_REQUIRED"],
+      ["an empty path", "?path=", "PATH_REQUIRED"],
+      ["two paths", `?${twice}`, "PATH_REQUIRED"],
+    ];
+    for (const [name, search, error] of cases) {
+      const response = await handleCloudDownloadRequest(
+        agentRequest(undefined, search),
+        untouched(name)
+      );
+      await refuses(response, 400, error, name);
+    }
+  });
+
+  it("stops at the login: revoked, or another tenant's or cell's than the ticket's", async () => {
+    const cases: Array<[string, ActiveCloudOAuthLogin | null]> = [
+      ["revoked, blocked or deleting", null],
+      ["another tenant", { ...EXAMPLE_LOGIN, tenantId: ACCESS.tenantId.replace("6f", "7a") }],
+      ["another cell", { ...EXAMPLE_LOGIN, cellId: CELL }],
+    ];
+    for (const [name, login] of cases) {
+      const response = await handleCloudDownloadRequest(
+        agentRequest(),
+        agentDeps({ findLogin: async () => login })
+      );
+      await refuses(response, 401, "DOWNLOAD_TICKET_INVALID", name);
+    }
+  });
+
+  it("works in its own place only, as the browser's ticket does", async () => {
+    const noCredential = agentDeps({
+      findAccessToken: async () => null,
+      findServiceCredential: async () => null,
+      findLogin: async () => assert.fail("no login may be looked up"),
+    });
+    const authorization = `Bearer ${example.fetch_ticket}`;
+    const mcp = await handleCloudMcpRequest(
+      new Request("http://gateway.invalid/mcp", {
+        method: "POST",
+        headers: { authorization, "content-type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+      }),
+      noCredential
+    );
+    await refuses(mcp, 401, "ACCESS_TOKEN_INVALID", "/mcp");
+    const upload = await handleCloudUploadRequest(
+      new Request("http://gateway.invalid/upload", {
+        method: "POST",
+        headers: { authorization },
+        body: "bytes",
+      }),
+      noCredential
+    );
+    await refuses(upload, 401, "UPLOAD_HANDOFF_UNAVAILABLE", "/upload");
+
+    const inQuery = new URLSearchParams({ path: example.path, ticket: example.fetch_ticket });
+    const asBrowser = await handleCloudDownloadRequest(
+      new Request(`http://gateway.invalid/download?${inQuery}`),
+      noCredential
+    );
+    await refuses(asBrowser, 401, "DOWNLOAD_TICKET_INVALID", "an agent ticket in the address");
+
+    const { tenantId, cellId, familyId, grantId } = EXAMPLE_LOGIN;
+    const browserTicket = signDownloadTicket(
+      { tenantId, cellId, familyId, grantId, path: example.path },
+      CONTROL_PLANE_KEY
+    );
+    const asAgent = await handleCloudDownloadRequest(agentRequest(browserTicket), noCredential);
+    await refuses(asAgent, 401, "ACCESS_TOKEN_INVALID", "a browser ticket as a bearer");
+  });
+
+  it("checks uploads, then the rate limit, then the login, then the cell's state", async () => {
+    const uploadsOff = await handleCloudDownloadRequest(
+      agentRequest(),
+      untouched("uploads off", { config: { ...EXAMPLE_CONFIG, uploadCells: new Set([CELL]) } })
+    );
+    await refuses(uploadsOff, 404, "NOT_FOUND", "uploads off");
+
+    const limited = await handleCloudDownloadRequest(
+      agentRequest(),
+      untouched("limited", { takeRateLimit: async () => false })
+    );
+    await refuses(limited, 429, "RATE_LIMITED", "limited");
+
+    const stopped = { ...EXAMPLE_LOGIN, cellDesiredState: "stopped" as const };
+    const notReady = await handleCloudDownloadRequest(
+      agentRequest(),
+      agentDeps({ findLogin: async () => stopped })
+    );
+    await refuses(notReady, 503, "CELL_NOT_READY", "a stopped cell");
+    const notItsLogin = await handleCloudDownloadRequest(
+      agentRequest(),
+      agentDeps({ findLogin: async () => ({ ...stopped, cellId: CELL }) })
+    );
+    await refuses(notItsLogin, 401, "DOWNLOAD_TICKET_INVALID", "the login is checked first");
+  });
+
+  it("waits for a media slot, which MCP calls never need", async () => {
+    const open = await handleCloudDownloadRequest(
+      agentRequest(),
+      agentDeps({
+        maxMediaDownloads: 1,
+        fetchCell: async () => new Response(new ReadableStream({ pull: () => undefined })),
+      })
+    );
+    assert.equal(open.status, 200);
+
+    const full = await handleCloudDownloadRequest(
+      agentRequest(),
+      agentDeps({
+        maxMediaDownloads: 1,
+        findLogin: async () => assert.fail("a full pool looks up no login"),
+      })
+    );
+    assert.match(full.headers.get("retry-after") ?? "", /^\d+$/);
+    await refuses(full, 429, "RATE_LIMITED", "a full pool");
+
+    const mcp = await handleCloudMcpRequest(
+      new Request(`http://gateway.invalid${EXAMPLE_CONFIG.mcpPath}`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${"a".repeat(43)}`, "content-type": "application/json" },
+        body: "{}",
+      }),
+      deps({
+        config: EXAMPLE_CONFIG,
+        findAccessToken: async () => AGENT_ACCESS,
+        recordAppUse: async () => undefined,
+        serviceNoticeHeader: async () => null,
+        fetchCell: async () => new Response("served"),
+      })
+    );
+    assert.equal(await mcp.text(), "served");
+
+    await open.body?.cancel();
+    const after = await handleCloudDownloadRequest(
+      agentRequest(),
+      agentDeps({ maxMediaDownloads: 1, fetchCell: async () => new Response("menu") })
+    );
+    assert.equal(after.status, 200, "a finished download gives its slot back");
+    await after.text();
+  });
+
+  it("never writes the ticket or its key to a log", async () => {
+    const lines: string[] = [];
+    for (const level of ["log", "info", "warn", "error", "debug"] as const) {
+      mock.method(console, level, (...args: unknown[]) => {
+        lines.push(inspect(args, { depth: null, maxStringLength: null, showHidden: true }));
+      });
+    }
+    const send = async (overrides: Partial<CloudGatewayDependencies>, search?: string) => {
+      const response = await handleCloudDownloadRequest(
+        agentRequest(undefined, search),
+        agentDeps(overrides)
+      );
+      await response.text();
+      return response.status;
+    };
+    assert.equal(await send({ fetchCell: async () => new Response("menu") }), 200);
+    assert.equal(await send({}, "?path=other"), 401);
+    assert.equal(await send({ findLogin: async () => null }), 401);
+    const failing = async () => {
+      throw new Error(`connect refused for ${example.fetch_ticket}`);
+    };
+    assert.equal(await send({ fetchCell: failing }), 503);
+    // This refusal logs a line of its own, so the capture is known to work.
+    const badNamespace = { ...EXAMPLE_LOGIN, cellNamespace: `evm-cell-${CELL}` };
+    assert.equal(await send({ findLogin: async () => badNamespace }), 500);
+
+    assert.ok(lines.length > 0, "the console capture recorded nothing");
+    for (const secret of [example.mac_hex, example.key_hex, example.fetch_ticket]) {
+      assert.equal(lines.filter((line) => line.includes(secret)).length, 0);
+    }
   });
 });

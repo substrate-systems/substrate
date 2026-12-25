@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { createHash, createHmac, generateKeyPairSync, verify } from "node:crypto";
+import crypto, { createHash, createHmac, generateKeyPairSync, verify } from "node:crypto";
 import { once } from "node:events";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { afterEach, beforeEach, describe, it, mock } from "node:test";
+import { inspect } from "node:util";
 import { decodeJwt, jwtVerify, SignJWT } from "jose";
 import { deriveCloudCellBearer } from "../../lib/exomem-hosted/cloud-cell-bearer";
 import {
@@ -23,6 +24,14 @@ import {
   resetCloudGatewayConcurrencyForTests,
   type CloudGatewayDependencies,
 } from "../cloud-handler";
+import { CLOUD_DOWNLOAD_KEY_HEADER, signCloudDownloadKey } from "../cloud-origin";
+import {
+  DOWNLOAD_TICKET_CONTRACT,
+  EXAMPLE_CONFIG,
+  EXAMPLE_EXPIRES_AT,
+  EXAMPLE_LOGIN,
+  EXAMPLE_SIGNING_KEY,
+} from "./download-ticket-fixture";
 import { testUpstream } from "./upstream-fixture";
 
 // Task 3.6: the gateway Cloud handler (design D3), against a small real HTTP
@@ -2817,5 +2826,191 @@ describe("re-keying cell saves", () => {
     );
     assert.equal(response.status, 200);
     assert.equal(await response.text(), body);
+  });
+});
+
+// fetch-cloud-originals-with-a-ticket: the key from which a cell makes its agent's download
+// tickets. The cell half is proved in the Evermatter repository, against the same contract.
+describe("Cloud download ticket key", () => {
+  const { example } = DOWNLOAD_TICKET_CONTRACT;
+  const EXAMPLE_ACCESS: ActiveCloudOAuthAccessToken = {
+    ...EXAMPLE_LOGIN,
+    scopes: ["exomem.read", "exomem.write"],
+  };
+
+  beforeEach(() => {
+    resetCloudGatewayConcurrencyForTests();
+    mock.timers.enable({ apis: ["Date"], now: example.signed_at * 1000 });
+  });
+  afterEach(() => {
+    mock.timers.reset();
+    mock.restoreAll();
+  });
+
+  /** The headers that reach the cell for one /mcp request, whose answer must be the cell's. */
+  async function forwarded(
+    overrides: Partial<CloudGatewayDependencies> = {},
+    request = postRequest({ bearer: CLIENT_BEARER, body: "{}" })
+  ): Promise<Headers> {
+    let headers: Headers | undefined;
+    const response = await handleCloudMcpRequest(
+      request,
+      baseDeps({
+        config: EXAMPLE_CONFIG,
+        findAccessToken: async () => EXAMPLE_ACCESS,
+        fetchCell: async (_url, init) => {
+          headers = new Headers(init?.headers);
+          return new Response("ok");
+        },
+        ...overrides,
+      })
+    );
+    assert.equal(await response.text(), "ok");
+    assert.ok(headers);
+    return headers;
+  }
+
+  it("makes the contract's header from the contract's key and login", () => {
+    assert.equal(CLOUD_DOWNLOAD_KEY_HEADER, DOWNLOAD_TICKET_CONTRACT.key_header);
+    const header = signCloudDownloadKey(EXAMPLE_LOGIN, EXAMPLE_SIGNING_KEY, example.signed_at);
+    assert.equal(header, example.header_value);
+    const payload = JSON.parse(Buffer.from(header.split(":")[0]!, "hex").toString("utf8"));
+    assert.deepEqual(Object.keys(payload), DOWNLOAD_TICKET_CONTRACT.payload_fields);
+    assert.equal(payload.exp - example.signed_at, DOWNLOAD_TICKET_CONTRACT.lifetime_seconds);
+  });
+
+  it("goes with each request of an OAuth login to a cell with uploads on, for the proof's login", async () => {
+    for (const method of ["POST", "DELETE"]) {
+      const headers = await forwarded(
+        {},
+        postRequest({
+          bearer: CLIENT_BEARER,
+          method,
+          body: method === "POST" ? "{}" : undefined,
+        })
+      );
+      const header = headers.get(CLOUD_DOWNLOAD_KEY_HEADER);
+      assert.equal(header, example.header_value, method);
+      // No released cell reads an older spelling, so there is none to send.
+      assert.equal(headers.get("x-exomem-cloud-download-key"), null, method);
+      const proof = decodeJwt(headers.get("x-exomem-cloud-origin")!);
+      const payload = JSON.parse(Buffer.from(header!.split(":")[0]!, "hex").toString("utf8"));
+      for (const field of ["tenant_id", "cell_id", "grant_id", "family_id"]) {
+        assert.equal(payload[field], proof[field], `${method} ${field}`);
+      }
+    }
+  });
+
+  it("never goes with a service credential, to a cell with uploads off, or without a signing key", async () => {
+    const service = await forwarded(
+      {
+        config: { ...EXAMPLE_CONFIG, uploadAllCells: true },
+        findServiceCredential: async () => SERVICE_ACCESS,
+      },
+      postRequest({ bearer: SERVICE_BEARER, body: "{}" })
+    );
+    assert.ok(service.get("x-exomem-cloud-origin"), "the service request carries its proof");
+    assert.equal(service.get(CLOUD_DOWNLOAD_KEY_HEADER), null);
+
+    const uploadsOff = await forwarded({
+      config: { ...EXAMPLE_CONFIG, uploadCells: new Set([TEST_CELL_ID]) },
+    });
+    assert.ok(uploadsOff.get("x-exomem-cloud-origin"), "the request carries its proof");
+    assert.equal(uploadsOff.get(CLOUD_DOWNLOAD_KEY_HEADER), null);
+
+    const unsigned = await forwarded({
+      config: { ...EXAMPLE_CONFIG, artifactSigningKey: undefined },
+    });
+    assert.equal(unsigned.get(CLOUD_DOWNLOAD_KEY_HEADER), null);
+  });
+
+  it("costs the request nothing else when it cannot be made", async () => {
+    const warn = mock.method(console, "warn", () => undefined);
+    // The JWT proofs are signed through Web Crypto, so only the ticket key meets this failure.
+    const sign = mock.method(crypto, "sign", () => {
+      throw new Error("the ticket key could not be signed");
+    });
+    const headers = await forwarded();
+    assert.equal(sign.mock.callCount(), 1);
+    assert.equal(headers.get(CLOUD_DOWNLOAD_KEY_HEADER), null);
+    assert.equal(decodeJwt(headers.get("x-evermatter-cloud-origin")!).purpose, "mcp");
+    assert.equal(
+      decodeJwt(headers.get("x-evermatter-cloud-upload-route")!).upload_url,
+      "https://cloud.example/upload"
+    );
+    assert.deepEqual(
+      warn.mock.calls.map((call) => call.arguments),
+      [[{ event: "exomem_cloud_gateway_download_key_unsigned" }]]
+    );
+  });
+
+  it("is made again for a retry after a hold, with a later end", async () => {
+    // The hold only asks whether this port accepts a connection.
+    const cell = await startStandInCell({ kind: "ok", chunks: [] });
+    const sent: string[] = [];
+    try {
+      const response = await handleCloudMcpRequest(
+        postRequest({ bearer: CLIENT_BEARER, body: "{}" }),
+        baseDeps({
+          config: EXAMPLE_CONFIG,
+          findAccessToken: async () => EXAMPLE_ACCESS,
+          upstream: testUpstream({ EXOMEM_CLOUD_HOLD_BUDGET_SECONDS: "10" }),
+          cellOrigin: () => `http://127.0.0.1:${cell.port}`,
+          fetchCell: async (_url, init) => {
+            sent.push(new Headers(init?.headers).get(CLOUD_DOWNLOAD_KEY_HEADER)!);
+            if (sent.length > 1) return new Response("ok");
+            // The same second would give the same header, so the clock moves while it waits.
+            mock.timers.tick(30_000);
+            throw Object.assign(new TypeError("fetch failed"), {
+              cause: { code: "ECONNREFUSED" },
+            });
+          },
+        })
+      );
+      assert.equal(await response.text(), "ok");
+    } finally {
+      await cell.close();
+    }
+    assert.equal(sent.length, 2);
+    const ends = sent.map(
+      (header) => JSON.parse(Buffer.from(header.split(":")[0]!, "hex").toString("utf8")).exp
+    );
+    assert.deepEqual(ends, [EXAMPLE_EXPIRES_AT, EXAMPLE_EXPIRES_AT + 30]);
+  });
+
+  it("never stands in a log", async () => {
+    const lines: string[] = [];
+    for (const level of ["log", "info", "warn", "error", "debug"] as const) {
+      mock.method(console, level, (...args: unknown[]) => {
+        lines.push(inspect(args, { depth: null, maxStringLength: null, showHidden: true }));
+      });
+    }
+    // A failed note logs a line, so the capture below is known to work.
+    const recordAppUse = async () => {
+      throw Object.assign(new Error("permission denied"), { code: "42501" });
+    };
+    await forwarded({ recordAppUse });
+    const send = (overrides: Partial<CloudGatewayDependencies>) =>
+      handleCloudMcpRequest(
+        postRequest({ bearer: CLIENT_BEARER, body: "{}" }),
+        baseDeps({
+          config: EXAMPLE_CONFIG,
+          findAccessToken: async () => EXAMPLE_ACCESS,
+          ...overrides,
+        })
+      );
+    const refused = await send({ fetchCell: async () => new Response(null, { status: 401 }) });
+    assert.equal(refused.status, 502);
+    const failed = await send({
+      fetchCell: async (_url, init) => {
+        throw new Error(
+          `cell failed with ${new Headers(init?.headers).get(CLOUD_DOWNLOAD_KEY_HEADER)}`
+        );
+      },
+    });
+    assert.equal(failed.status, 503);
+
+    assert.ok(lines.length > 0, "the console capture recorded nothing");
+    assert.equal(lines.filter((line) => line.includes(example.key_hex)).length, 0);
   });
 });

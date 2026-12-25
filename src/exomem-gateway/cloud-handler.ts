@@ -17,6 +17,7 @@ import {
 } from "./cloud-artifacts";
 import {
   CLOUD_DISCOVERY_PATH,
+  CLOUD_DOWNLOAD_KEY_HEADER,
   CLOUD_DOWNLOAD_PATH,
   CLOUD_ORIGIN_HEADER,
   CLOUD_SESSION_ID_PATTERN,
@@ -37,15 +38,18 @@ import {
   CLOUD_UPLOAD_STATE_HEADER,
   CLOUD_UPLOAD_TICKET_HEADER,
   CLOUD_UPLOAD_TUS_RELAYED_HEADERS,
+  cloudDownloadTicketIn,
   cloudOAuthOrigin,
   cloudUploadEnabled,
   cloudUploadsConfigured,
   parseCloudUploadAuthorization,
   parseCloudUploadSessionSecret,
   sameCloudOrigin,
+  signCloudDownloadKey,
   signCloudOriginProof,
   signCloudUploadRoute,
   signCloudUploadSession,
+  verifyCloudDownloadTicket,
   verifyCloudUploadRoute,
   verifyCloudUploadSession,
   verifyImportRecipientReply,
@@ -86,7 +90,10 @@ import {
 import { readBoundedBytes, readBoundedJsonRequest } from "../lib/exomem-hosted/bounded-json";
 import { createExomemWaitBudget, executeExomemSql } from "../lib/exomem-hosted/db";
 import { deriveCloudCellBearer } from "../lib/exomem-hosted/cloud-cell-bearer";
-import { verifyDownloadTicket } from "../lib/exomem-hosted/cloud-download-ticket";
+import {
+  verifyDownloadTicket,
+  type DownloadTicketClaims,
+} from "../lib/exomem-hosted/cloud-download-ticket";
 import {
   CLOUD_CELL_ID_PATTERN,
   cloudResourceForHost,
@@ -212,7 +219,7 @@ const CELL_TICKET_REFUSAL = "UPLOAD_HANDOFF_UNAVAILABLE";
 
 type ConcurrencyPool = { active: number; byIdentity: Map<string, number> };
 const cloudCallPool: ConcurrencyPool = { active: 0, byIdentity: new Map() };
-// A browser's media stream holds its slot until the body ends, up to the server's
+// A download on a ticket holds its slot until the body ends, up to the server's
 // fifteen-minute bound. It counts apart, so a few viewers never refuse every tenant's MCP calls.
 const mediaDownloadPool: ConcurrencyPool = { active: 0, byIdentity: new Map() };
 // Session parts hold their slot the same way. They count apart
@@ -220,7 +227,7 @@ const mediaDownloadPool: ConcurrencyPool = { active: 0, byIdentity: new Map() };
 const uploadSessionPool: ConcurrencyPool = { active: 0, byIdentity: new Map() };
 
 /**
- * The most browser media downloads this process streams at once, from
+ * The most downloads on a ticket this process streams at once, from
  * `EXOMEM_GATEWAY_MAX_MEDIA_DOWNLOADS` (default 16). An unusable value throws
  * at start, as the server's own in-flight cap does.
  */
@@ -547,7 +554,7 @@ export type CloudGatewayDependencies = {
   serviceNoticeHeader?: (cellId: string) => Promise<string | null>;
   /** The key a download ticket's MAC uses; the gateway reads `EXOMEM_CONTROL_PLANE_KEY`. */
   controlPlaneKey?: Buffer;
-  /** The browser media pool's size; the gateway reads `EXOMEM_GATEWAY_MAX_MEDIA_DOWNLOADS`. */
+  /** The media pool's size; the gateway reads `EXOMEM_GATEWAY_MAX_MEDIA_DOWNLOADS`. */
   maxMediaDownloads?: number;
   /** The upload session pool's size; the gateway reads `EXOMEM_GATEWAY_MAX_UPLOAD_SESSIONS`. */
   maxUploadSessions?: number;
@@ -842,22 +849,26 @@ async function proxyToCell(
     request.method === "DELETE" ? undefined : read ? read.body : request.body;
   // contain-cloud-controller-compromise D1: with the signing key set, every cell learns which
   // login sent this request. Only a cell selected for uploads also gets the route capsule that
-  // its upload handoff carries (bridge-cloud-agent-uploads). The proofs and a file grant live
-  // 60 s (an acquire grant 15 min), so they are signed before each connect attempt: a hold can
-  // outlast them, and a retry with expired proofs reads as bearer-only.
+  // its upload handoff carries (bridge-cloud-agent-uploads) and the key that makes its download
+  // tickets (fetch-cloud-originals-with-a-ticket). The proofs and a file grant live 60 s (an
+  // acquire grant and the key 15 min), so they are signed before each connect attempt: a hold
+  // can outlast them, and a retry with expired proofs reads as bearer-only.
   const signProofs = async () => {
     const key = config.artifactSigningKey;
     if (!key) return;
+    // Review B2: a service credential cannot redeem the upload handoff at
+    // the control plane, so it is never signed the route capsule — its call
+    // carries the origin proof alone, like a cell not selected for uploads.
+    // It never gets the download ticket key either.
+    const signsForUploads =
+      cloudUploadEnabled(config, access.cellId) && !isServiceCredentialAccess(access);
     try {
       setRenamed(
         forwardHeaders,
         CLOUD_ORIGIN_HEADER,
         await signCloudOriginProof(access, key, { purpose: "mcp" })
       );
-      // Review B2: a service credential cannot redeem the upload handoff at
-      // the control plane, so it is never signed the route capsule — its call
-      // carries the origin proof alone, like a cell not selected for uploads.
-      if (cloudUploadEnabled(config, access.cellId) && !isServiceCredentialAccess(access)) {
+      if (signsForUploads) {
         setRenamed(
           forwardHeaders,
           CLOUD_UPLOAD_ROUTE_HEADER,
@@ -870,6 +881,16 @@ async function proxyToCell(
       deleteRenamed(forwardHeaders, CLOUD_ORIGIN_HEADER);
       deleteRenamed(forwardHeaders, CLOUD_UPLOAD_ROUTE_HEADER);
       console.warn({ event: "exomem_cloud_gateway_upload_origin_unsigned" });
+    }
+    if (signsForUploads) {
+      // Made apart from the proofs above: a failure here costs the agent its download
+      // ticket and nothing else (fetch-cloud-originals-with-a-ticket D2).
+      try {
+        forwardHeaders.set(CLOUD_DOWNLOAD_KEY_HEADER, signCloudDownloadKey(access, key));
+      } catch {
+        forwardHeaders.delete(CLOUD_DOWNLOAD_KEY_HEADER);
+        console.warn({ event: "exomem_cloud_gateway_download_key_unsigned" });
+      }
     }
     if (inspectArtifacts && request.method === "POST") {
       const grant = read?.inspected ? cloudArtifactGrant(read.inspected, access.cellId, key) : null;
@@ -1792,8 +1813,10 @@ async function relaySessionToCell(
 
 /**
  * The exact-original download route (add-cloud-media-store). The caller holds
- * its OAuth access token, as on the MCP route, or, from a signed-in browser, a
- * download ticket that the app minted for this path (add-cloud-media-access).
+ * its OAuth access token, as on the MCP route; or, from a signed-in browser, a
+ * download ticket that the app minted for this path (add-cloud-media-access);
+ * or, from an agent's shell, a ticket that its own cell made for this path
+ * (fetch-cloud-originals-with-a-ticket).
  * Every check below runs before the cell is contacted; each GET, range
  * requests included, gets its own proof.
  */
@@ -1819,8 +1842,15 @@ export async function handleCloudDownloadRequest(
   const requestUrl = new URL(request.url);
   const tickets = requestUrl.searchParams.getAll("ticket");
   if (tickets.length > 0) {
-    return forBrowser(
-      await serveTicketDownload(request, requestUrl, tickets, config, dependencies)
+    return forTicket(
+      await serveBrowserTicket(request, requestUrl, tickets, key, config, dependencies)
+    );
+  }
+  // 2b. An agent's ticket is a bearer, told apart by its prefix before the OAuth lookup.
+  const agentTicket = cloudDownloadTicketIn(request.headers.get("authorization"));
+  if (agentTicket !== null) {
+    return forTicket(
+      await serveAgentTicket(request, requestUrl, agentTicket, key, config, dependencies)
     );
   }
 
@@ -1836,11 +1866,10 @@ export async function handleCloudDownloadRequest(
   const { access } = admitted;
 
   // 3. The one query parameter, decoded once; the proof binds exactly this value.
-  const paths = requestUrl.searchParams.getAll("path");
-  if (paths.length !== 1 || paths[0] === "") return errorResponse(400, "PATH_REQUIRED");
-  const path = paths[0];
+  const path = requestedPath(requestUrl);
+  if (path === null) return errorResponse(400, "PATH_REQUIRED");
 
-  // 4. The rest is the ticket branch's too: the identity's limits, then the login as it is now.
+  // 4. The rest is the ticket branches' too: the identity's limits, then the login as it is now.
   return serveDownloadForLogin(
     request,
     path,
@@ -1990,57 +2019,87 @@ export async function handleCloudImportRecipientRequest(
   }
 }
 
+/** The route's one `path`, decoded; null when it is missing, empty or repeated. */
+function requestedPath(url: URL): string | null {
+  const paths = url.searchParams.getAll("path");
+  return paths.length === 1 && paths[0] !== "" ? paths[0] : null;
+}
+
 /**
- * The ticket branch of the download route. The ticket is the whole credential
+ * The browser branch of the download route. The ticket is the whole credential
  * and names a tenant, a cell, the owner's Home login and this exact path. It
  * is checked without a login lookup or a cell request first; then the login is
  * resolved as it is now, which is where a revoked grant, a blocked owner or a
  * deleting account ends it, and the same per-request limits apply as on the
  * OAuth branch.
  */
-async function serveTicketDownload(
+async function serveBrowserTicket(
   request: Request,
   url: URL,
   tickets: string[],
+  key: KeyObject,
   config: ExomemCloudConfig,
   dependencies: CloudGatewayDependencies
 ): Promise<Response> {
-  const key = config.artifactSigningKey as KeyObject;
-
   // A ticket in the URL plus a bearer is two answers to "who is asking".
   if (request.headers.has("authorization")) return errorResponse(400, "AMBIGUOUS_CREDENTIAL");
-  const paths = url.searchParams.getAll("path");
-  if (tickets.length !== 1 || paths.length !== 1 || paths[0] === "") {
-    return errorResponse(400, "PATH_REQUIRED");
-  }
-  const path = paths[0];
+  const path = requestedPath(url);
+  if (tickets.length !== 1 || path === null) return errorResponse(400, "PATH_REQUIRED");
 
   const claims = verifyDownloadTicket(
     tickets[0],
     path,
     dependencies.controlPlaneKey ?? controlPlaneKeyFromEnv()
   );
-  if (!claims) return errorResponse(401, "DOWNLOAD_TICKET_INVALID");
+  if (!claims) return downloadTicketInvalid();
 
-  return serveDownloadForLogin(
-    request,
-    path,
-    {
-      cellId: claims.cellId,
-      // Its own identity, so a long download never spends the Home channel's MCP bucket or slots.
-      identityKey: `${claims.tenantId}:media-download`,
-      selector: { familyId: claims.familyId, grantId: claims.grantId },
-      // Only the app mints a ticket, and only from the owner's first-party login
-      // of this tenant and cell. Anything else is refused whatever its MAC says.
-      accepts: (login) =>
-        login.firstParty && login.tenantId === claims.tenantId && login.cellId === claims.cellId,
-      refuse: () => errorResponse(401, "DOWNLOAD_TICKET_INVALID"),
-      browser: true,
-    },
-    key,
-    config,
-    dependencies
-  );
+  // Only the app mints this ticket, and only from the owner's first-party login
+  // of this tenant and cell. Anything else is refused whatever its MAC says.
+  const caller = ticketCaller(claims, (login) => login.firstParty);
+  return serveDownloadForLogin(request, path, caller, key, config, dependencies);
+}
+
+/**
+ * The agent branch of the download route. The cell made the ticket for this exact path with
+ * the key that the gateway sent it for one login. It is checked without a login lookup, a rate
+ * limit or a cell request first; then the login ends it as it ends a browser's ticket.
+ */
+async function serveAgentTicket(
+  request: Request,
+  url: URL,
+  ticket: string,
+  key: KeyObject,
+  config: ExomemCloudConfig,
+  dependencies: CloudGatewayDependencies
+): Promise<Response> {
+  const path = requestedPath(url);
+  if (path === null) return errorResponse(400, "PATH_REQUIRED");
+  const claims = verifyCloudDownloadTicket(ticket, path, key);
+  if (!claims) return downloadTicketInvalid();
+  // An agent's login is a third-party login, so any client's current login will do.
+  const caller = ticketCaller(claims, () => true);
+  return serveDownloadForLogin(request, path, caller, key, config, dependencies);
+}
+
+function downloadTicketInvalid(): Response {
+  return errorResponse(401, "DOWNLOAD_TICKET_INVALID");
+}
+
+/** What a verified ticket of either kind may use: the login it names, on that login's own cell. */
+function ticketCaller(
+  claims: DownloadTicketClaims,
+  acceptsClient: (login: ActiveCloudOAuthLogin) => boolean
+): DownloadCaller {
+  return {
+    cellId: claims.cellId,
+    // Its own identity, so a long download never spends the Home channel's MCP bucket or slots.
+    identityKey: `${claims.tenantId}:media-download`,
+    selector: { familyId: claims.familyId, grantId: claims.grantId },
+    accepts: (login) =>
+      acceptsClient(login) && login.tenantId === claims.tenantId && login.cellId === claims.cellId,
+    refuse: downloadTicketInvalid,
+    ticket: true,
+  };
 }
 
 type DownloadCaller = {
@@ -2050,12 +2109,12 @@ type DownloadCaller = {
   /** Whether the login, as it is now, is the one this credential may use. */
   accepts(login: ActiveCloudOAuthLogin): boolean;
   refuse(): Response;
-  /** A browser's ticket: the stream counts in the media pool and is served as a download. */
-  browser?: boolean;
+  /** A ticket of either kind: the stream counts in the media pool and is served as a download. */
+  ticket?: boolean;
 };
 
 /**
- * What both download credentials share once the caller is identified: a selected
+ * What every download credential shares once the caller is identified: a selected
  * cell, the identity's rate limit and slot, the login as it is now, the cell's
  * state, and the relay with the slot held until the body ends. One function, so
  * the OAuth and ticket branches cannot drift apart.
@@ -2075,7 +2134,7 @@ async function serveDownloadForLogin(
   if (!(await takeRateLimit(EXOMEM_RATE_LIMITS.mcpIdentity, caller.identityKey))) {
     return errorResponse(429, "RATE_LIMITED");
   }
-  const release = caller.browser
+  const release = caller.ticket
     ? acquireCloudConcurrency(
         caller.identityKey,
         mediaDownloadPool,
@@ -2083,7 +2142,7 @@ async function serveDownloadForLogin(
       )
     : acquireCloudConcurrency(caller.identityKey);
   if (!release) {
-    return caller.browser
+    return caller.ticket
       ? Response.json(
           { error: "RATE_LIMITED" },
           {
@@ -2095,7 +2154,7 @@ async function serveDownloadForLogin(
   }
   // The media pool bounds these streams, so they leave the server's in-flight count (cap
   // shared with MCP) rather than fill it for as long as a viewer keeps watching.
-  if (caller.browser) dependencies.serverSlot?.release();
+  if (caller.ticket) dependencies.serverSlot?.release();
   try {
     const login = await findLogin(caller.selector, config.acceptedResources);
     if (!login || !caller.accepts(login)) {
@@ -2114,7 +2173,7 @@ async function serveDownloadForLogin(
     }
     return releaseConcurrencyWhenBodyEnds(
       await relayDownloadFromCell(request, login, path, key, config, dependencies, {
-        browser: caller.browser,
+        ticket: caller.ticket,
       }),
       release
     );
@@ -2125,11 +2184,12 @@ async function serveDownloadForLogin(
 }
 
 /**
- * What every answer to a browser's ticket carries: the browser may not guess a
- * type for the owner's file, the ticket in the address it came from never leaves
- * in a Referer, and a sandboxed document runs with none of this origin's rights.
+ * What every answer to a ticket carries. The headers are for a browser, and do an
+ * agent no harm: the browser may not guess a type for the owner's file, the ticket
+ * in the address it came from never leaves in a Referer, and a sandboxed document
+ * runs with none of this origin's rights.
  */
-function forBrowser(response: Response): Response {
+function forTicket(response: Response): Response {
   response.headers.set("x-content-type-options", "nosniff");
   response.headers.set("referrer-policy", "no-referrer");
   response.headers.set("content-security-policy", "sandbox");
@@ -2158,7 +2218,7 @@ async function relayDownloadFromCell(
   key: KeyObject,
   config: ExomemCloudConfig,
   dependencies: CloudGatewayDependencies,
-  options: { browser?: boolean } = {}
+  options: { ticket?: boolean } = {}
 ): Promise<Response> {
   const fetchCell = dependencies.fetchCell ?? defaultFetchCell;
   const origin = cellOriginFor(dependencies, login);
@@ -2219,7 +2279,7 @@ async function relayDownloadFromCell(
     }
     if (value !== null) setRenamed(relayed, name, value);
   }
-  if (options.browser) {
+  if (options.ticket) {
     const disposition = browserDisposition(
       relayed.get("content-type"),
       relayed.get("content-disposition")
