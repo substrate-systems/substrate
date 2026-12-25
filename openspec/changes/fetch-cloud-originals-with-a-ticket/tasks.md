@@ -2,22 +2,22 @@ One build lane does sections 1 to 4. The end-to-end check is in section 5 of the
 
 ## 1. Shared contract
 
-- [ ] 1.1 Copy `infra/contracts/cloud-download-ticket-v1.json` from the Evermatter change to `contracts/`, byte for byte. Add it to `.github/quality.yml` beside the other contracts and to the drift workflow. Verify: the gateway test of 2.1 loads it, and the workflow compares it with Evermatter's copy.
+- [x] 1.1 Copy `infra/contracts/cloud-download-ticket-v1.json` from the Evermatter change to `contracts/`, byte for byte. Add it to `.github/quality.yml` beside the other contracts and to the drift workflow. Verify: the gateway test of 2.1 loads it, and the workflow compares it with Evermatter's copy.
 
 ## 2. Key header
 
-- [ ] 2.1 Make the header in `cloud-origin.ts`. Verify: the fixture's key and payload give the fixture's header value.
-- [ ] 2.2 Send it from `proxyToCell`, with its own failure path. Verify in `cloud-handler.test.ts`: an OAuth login on a cell with uploads on gets it; a service credential and a cell with uploads off do not; a failure to make it leaves the origin proof and the route capsule in place; a retry after a hold carries a new one, whose `exp` is later. That test advances the clock between the two sends, because the same second gives the same header.
-- [ ] 2.3 Refuse a caller's copy. Verify in `forbidden-headers.test.ts`: the header under either spelling answers 400, and no request reaches a cell.
+- [x] 2.1 Make the header in `cloud-origin.ts`. Verify: the fixture's key and payload give the fixture's header value.
+- [x] 2.2 Send it from `proxyToCell`, with its own failure path. Verify in `cloud-handler.test.ts`: an OAuth login on a cell with uploads on gets it; a service credential and a cell with uploads off do not; a failure to make it leaves the origin proof and the route capsule in place; a retry after a hold carries a new one, whose `exp` is later. That test advances the clock between the two sends, because the same second gives the same header.
+- [x] 2.3 Refuse a caller's copy. Verify in `forbidden-headers.test.ts`: the header under either spelling answers 400, and no request reaches a cell.
 
 ## 3. Ticket on `/download`
 
-- [ ] 3.1 Admit the ticket by its prefix, before the OAuth check. Verify in `cloud-download.test.ts`, with a login that has `firstParty: false`: the fixture's ticket and path reach the cell with a path-bound proof, a repeat works, and the OAuth token and the browser ticket behave as before.
-- [ ] 3.2 Refuse a bad ticket early. Verify: a ticket that is forged, altered in one payload byte, expired, too long, for another path, or signed with the control-plane key answers 401 with no login lookup and no cell call. A request that also has `?ticket=` answers 400.
-- [ ] 3.3 Check the live login. Verify: a revoked login, and a payload whose tenant or cell is not the login's, answer 401 with no cell call.
-- [ ] 3.4 Keep the credentials apart. Verify: an agent ticket on `/mcp` and `/upload`, an agent ticket in `?ticket=`, and a browser ticket in `Authorization` are each refused, with no cell call.
-- [ ] 3.5 Keep the order of the existing checks. Verify: a cell with uploads off answers 404 before the rate limit; a refused rate limit and a full media pool each answer 429 with no login lookup, the pool with `Retry-After`; an MCP call is still served while the pool is full; a cell that is not ready answers 503 after the login check.
-- [ ] 3.6 Keep the ticket and the key out of logs. Verify: neither value stands in the captured logs of a good request, a refusal and a cell failure.
+- [x] 3.1 Admit the ticket by its prefix, before the OAuth check. Verify in `cloud-download.test.ts`, with a login that has `firstParty: false`: the fixture's ticket and path reach the cell with a path-bound proof, a repeat works, and the OAuth token and the browser ticket behave as before.
+- [x] 3.2 Refuse a bad ticket early. Verify: a ticket that is forged, altered in one payload byte, expired, too long, for another path, or signed with the control-plane key answers 401 with no login lookup and no cell call. A request that also has `?ticket=` answers 400.
+- [x] 3.3 Check the live login. Verify: a revoked login, and a payload whose tenant or cell is not the login's, answer 401 with no cell call.
+- [x] 3.4 Keep the credentials apart. Verify: an agent ticket on `/mcp` and `/upload`, an agent ticket in `?ticket=`, and a browser ticket in `Authorization` are each refused, with no cell call.
+- [x] 3.5 Keep the order of the existing checks. Verify: a cell with uploads off answers 404 before the rate limit; a refused rate limit and a full media pool each answer 429 with no login lookup, the pool with `Retry-After`; an MCP call is still served while the pool is full; a cell that is not ready answers 503 after the login check.
+- [x] 3.6 Keep the ticket and the key out of logs. Verify: neither value stands in the captured logs of a good request, a refusal and a cell failure.
 
 ## 4. Delivery
 
