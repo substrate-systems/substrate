@@ -539,10 +539,7 @@ describe("Exomem account facts on PostgreSQL", { skip: !databaseUrl }, () => {
     const owner = await insertTenant();
     const proposed = `refused-${randomUUID()}@example.test`;
     await assert.rejects(
-      requestExomemEmailChange(
-        { ...owner, id: randomUUID(), reviewerCredentialId: randomUUID() },
-        proposed
-      ),
+      requestExomemEmailChange({ ...owner, id: randomUUID(), reviewerCredentialId: randomUUID() }, proposed),
       { code: "EXOMEM_ENTITLEMENT_DENIED" }
     );
     await pool.query(
@@ -550,10 +547,7 @@ describe("Exomem account facts on PostgreSQL", { skip: !databaseUrl }, () => {
       [owner.tenantId]
     );
     await assert.rejects(
-      requestExomemEmailChange(
-        { ...owner, id: randomUUID(), reviewerCredentialId: null },
-        proposed
-      ),
+      requestExomemEmailChange({ ...owner, id: randomUUID(), reviewerCredentialId: null }, proposed),
       { code: "EXOMEM_SESSION_INVALID" }
     );
     assert.deepEqual(
@@ -572,10 +566,9 @@ describe("Exomem account facts on PostgreSQL", { skip: !databaseUrl }, () => {
   it("confirms a new canonical address while keeping the session and other product's identity", async () => {
     const owner = await insertTenant();
     // The other product keeps its own identity row under the same id and address.
-    await pool.query(
-      "INSERT INTO users (id, email) SELECT id, email FROM exomem_users WHERE id = $1",
-      [owner.userId]
-    );
+    await pool.query("INSERT INTO users (id, email) SELECT id, email FROM exomem_users WHERE id = $1", [
+      owner.userId,
+    ]);
     const before = (await pool.query("SELECT * FROM users WHERE id = $1", [owner.userId])).rows;
     const sessionDigest = randomBytes(32);
     await pool.query(

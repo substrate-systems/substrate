@@ -683,6 +683,11 @@ describe("plan and storage", () => {
     const plan = planView("on", cancelled, portal, clock);
     assert.equal(plan.name, "Exomem · monthly");
     assert.equal(plan.meta, "ends 31 October");
+    assert.equal(
+      planView("readonly", cancelled, portal, clock).meta,
+      "payment failed · retrying · ends 31 October"
+    );
+    assert.equal(planView("readonly", account(), portal, clock).meta, "payment failed · retrying");
     assert.deepEqual(plan.action, { label: "Manage billing", kind: "portal" });
   });
 
