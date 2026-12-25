@@ -20,6 +20,7 @@ function paidRow(overrides: Partial<ExomemAccountRow> = {}): ExomemAccountRow {
     priceId: "pri_monthly_example",
     priceName: "Monthly",
     nextBilledAt: new Date("2026-11-01T09:00:00.000Z"),
+    scheduledCancelAt: null,
     discountId: null,
     graceStartedAt: null,
     reviewerExpiresAt: null,
@@ -108,6 +109,46 @@ describe("Exomem account view", () => {
     assert.deepEqual(view.nextPaymentAt, { value: null, reason: "not_reported" });
     assert.deepEqual(view.plan.name, { value: null, reason: "not_reported" });
   });
+
+  // Paddle's sequence when an owner cancels in the portal: the plan runs to the end of the
+  // paid period, then it is cancelled. Keeping the plan clears the scheduled date again.
+  const ends = new Date("2026-11-01T09:00:00.000Z");
+  for (const [name, row, nextPayment, endsAt, endedAt] of [
+    [
+      "a running plan",
+      {},
+      { value: ends.toISOString(), reason: null },
+      { value: null, reason: "not_ending" },
+      { value: null, reason: "not_ended" },
+    ],
+    [
+      "a cancelled plan that still runs",
+      { nextBilledAt: null, scheduledCancelAt: ends },
+      { value: null, reason: "ending" },
+      { value: ends.toISOString(), reason: null },
+      { value: null, reason: "not_ended" },
+    ],
+    [
+      "a cancelled plan that ended",
+      {
+        nextBilledAt: null,
+        scheduledCancelAt: ends,
+        sourceState: "cancelled",
+        effectiveState: "cancelled",
+        sourceOccurredAt: ends,
+      },
+      { value: null, reason: "ended" },
+      { value: null, reason: "not_ending" },
+      { value: ends.toISOString(), reason: null },
+    ],
+  ] as const) {
+    it(`names the next payment, the end to come and the end that came of ${name}`, () => {
+      const view = buildExomemAccountView(paidRow(row), owner);
+      assert.deepEqual(view.nextPaymentAt, nextPayment);
+      assert.deepEqual(view.endsAt, endsAt);
+      assert.deepEqual(view.endedAt, endedAt);
+    });
+  }
 
   for (const [dunningDays, expected] of [
     ["14", { value: "2026-10-16T10:00:00.000Z", reason: null }],

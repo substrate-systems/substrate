@@ -839,6 +839,10 @@ function nextPayment(account: HomeAccount, clock: Clock): string | null {
       return "paused";
     case "ended":
       return "ended";
+    case "ending":
+      return account.endsAt.value
+        ? `ends ${dayMonth(account.endsAt.value, clock.timeZone)}`
+        : "ending";
     case "not_reported":
       return "next payment not reported yet";
     default:

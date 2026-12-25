@@ -222,9 +222,11 @@ export function paddleSubscriptionFacts(
     priceName: item?.priceName ?? null,
     nextBilledAt: providerTimestamp(data.next_billed_at),
     discountId: isRecord(data.discount) ? nonEmptyString(data.discount.id) : null,
-    scheduledChangeAt: isRecord(data.scheduled_change)
-      ? providerTimestamp(data.scheduled_change.effective_at)
-      : null,
+    // Only a cancellation: Home reads this as the day access ends.
+    scheduledChangeAt:
+      isRecord(data.scheduled_change) && data.scheduled_change.action === "cancel"
+        ? providerTimestamp(data.scheduled_change.effective_at)
+        : null,
   };
 }
 

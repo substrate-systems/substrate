@@ -1487,6 +1487,10 @@ ID. It activates the subscription as Paddle reports it and records no friend
 offer from it. Compare the subscription's price and discount in the Paddle
 dashboard with the tenant's checkout, and correct the subscription there.
 
+Never add a trial period to the friend price in Paddle. A trial charges
+nothing at checkout, and the web app refuses a friend checkout that charges
+nothing with `EXOMEM_FRIEND_DISCOUNT_INVALID`, so no friend could subscribe.
+
 ### Remove a friend price
 
 A tenant's friend offer makes every later checkout carry the friend discount.
