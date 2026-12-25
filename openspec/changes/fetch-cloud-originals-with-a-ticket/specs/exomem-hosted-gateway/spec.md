@@ -40,7 +40,12 @@ The gateway SHALL verify an agent ticket's shape, expiry and binding to the exac
 
 ### Requirement: An agent ticket lives only as long as its login
 
-After an agent ticket verifies, the gateway SHALL require that its login is current and that the login's tenant and cell equal the ticket's. It SHALL accept the login of any client, not only the owner's first-party login. A refusal SHALL be 401 `DOWNLOAD_TICKET_INVALID`. An admitted request SHALL use the media pool and the per-request checks of the browser ticket.
+After an agent ticket verifies, the gateway SHALL require that its login is current and that the login's tenant and cell equal the ticket's. It SHALL accept the login of any client, not only the owner's first-party login. A refusal SHALL be 401 `DOWNLOAD_TICKET_INVALID`.
+
+#### Scenario: A third-party login's ticket is admitted
+
+- **WHEN** a valid agent ticket belongs to a current login of a third-party client
+- **THEN** the gateway serves the original
 
 #### Scenario: The person disconnects the app
 
@@ -51,6 +56,20 @@ After an agent ticket verifies, the gateway SHALL require that its login is curr
 
 - **WHEN** the current login's tenant or cell differs from the ticket's
 - **THEN** the gateway answers 401 and does not contact the cell
+
+### Requirement: An agent ticket passes the browser ticket's per-request checks
+
+After an agent ticket verifies, the gateway SHALL check in this order: the cell has uploads on, the rate limit, the media pool, the live login, the cell's state.
+
+#### Scenario: The cell has uploads off
+
+- **WHEN** a valid agent ticket names a cell whose uploads are off
+- **THEN** the gateway answers 404 `NOT_FOUND` with no login lookup
+
+#### Scenario: The media pool is full for an agent
+
+- **WHEN** a valid agent ticket arrives while every media slot is held
+- **THEN** the gateway answers 429 with `Retry-After` and makes no login lookup
 
 ### Requirement: Each download credential works only in its own place
 

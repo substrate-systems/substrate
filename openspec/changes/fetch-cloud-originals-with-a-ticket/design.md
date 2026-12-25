@@ -18,7 +18,7 @@ Only the gateway holds `EXOMEM_CLOUD_ARTIFACT_SIGNING_KEY`. The web app also hol
 
 ### D4. After admission, one path serves both tickets
 
-`serveDownloadForLogin` already does the login lookup, the tenant and cell comparison, the limits, the media pool and the relay. The agent ticket uses it with the browser ticket's settings, except one: a browser ticket needs the owner's first-party login, and an agent ticket admits the login of any client. The flag that is now named for the browser gets a name that fits both tickets. The response keeps the browser ticket's safety headers, which do an agent no harm.
+`serveDownloadForLogin` already checks, in this order, that the cell has uploads on (404 `NOT_FOUND`), the rate limit, the media pool, the live login with its tenant and cell, and the cell's state. Then it relays. These are steps 7 to 11 of the contract, so the order does not change. The agent ticket uses it with the browser ticket's settings, except one: a browser ticket needs the owner's first-party login, and an agent ticket admits the login of any client, because an agent's login is a third-party login. The flag that is now named for the browser gets a name that fits both tickets. The response keeps the browser ticket's safety headers, which do an agent no harm.
 
 ### D5. The agent ticket has no stored row
 
