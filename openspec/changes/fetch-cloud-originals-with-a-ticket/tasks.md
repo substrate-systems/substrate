@@ -23,6 +23,6 @@ One build lane does sections 1 to 4. The end-to-end check is in section 5 of the
 
 - [ ] 4.1 Run the gates: strict OpenSpec validation and the changed test files. Verify: each passes in the pull request.
 - [ ] 4.2 Get a blind review and a second blind pass for credentials. Verify: no open finding.
-- [ ] 4.3 Rehearse before any deployment. Run the built gateway on loopback with its own database and test keys, before a cell built from the Evermatter branch. Verify: a third-party login's `download_files` call returns `fetch`, the packaged block gets the file with the reply's SHA-256, and the ticket answers 401 after that login is revoked.
+- [ ] 4.3 Rehearse before any deployment. Run the built gateway on loopback with its own database and test keys, before a cell built from the Evermatter branch. A host alias on the container or the existing `infra/cloud-rehearsal` resolves the cell's in-cluster name; no setting that overrides the cell address is added. Verify: a third-party login's `download_files` call returns `fetch`, the packaged block gets the file with the reply's SHA-256, and the ticket answers 401 after that login is revoked.
 - [ ] 4.4 Release the gateway before any cell release that reads the header. Verify: the released gateway serves an MCP call, a browser download and an upload on the canary cell.
 - [ ] 4.5 Sync the delta and archive this change after the two changes that the proposal names. Verify: strict validation passes after the archive.
