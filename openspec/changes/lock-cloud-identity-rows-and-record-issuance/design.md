@@ -249,7 +249,9 @@ Proof, on a disposable PostgreSQL:
 - **Result.** The PR reports the median and the 95th percentile of the transaction's latency for both arms, and the write-ahead-log bytes for each mint. The median must rise by less than one millisecond.
 - **Plans.** `EXPLAIN (ANALYZE, BUFFERS)` of one prune call shows that it reads only the records it deletes. The same output for each read of D12 shows an index range and no full scan.
 
-### D8. A download ticket gets a stored row
+### D8. A browser's download ticket gets a stored row
+
+In this change, a download ticket is the browser's ticket, which the web app signs. An agent's download ticket (`fetch-cloud-originals-with-a-ticket`) needs no row, so the check must not refuse it where the two share code.
 
 A download ticket is a signed message that names a token family, a grant and a path digest. The web app signs it with a key that the gateway shares. No row backs it. A compromised web app could sign a ticket against any tenant's live Home token family and leave no trace.
 

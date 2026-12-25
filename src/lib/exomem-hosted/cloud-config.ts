@@ -287,7 +287,8 @@ let unusableArtifactKeyLoads = 0;
 
 /**
  * The gateway's request-signing key: one Ed25519 key for origin proofs, artifact grants and
- * upload routes, each with its own audience. Unset or blank is absent.
+ * upload routes, each with its own audience, and for the secrets behind agent download
+ * tickets, under their own label. Unset or blank is absent.
  *
  * A value that is set and is not an Ed25519 private key fails the configuration when a feature
  * needs the key. Otherwise it reads as unset and logs the variable name only, on the 1st, 2nd,
