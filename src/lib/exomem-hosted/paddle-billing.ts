@@ -382,6 +382,7 @@ export async function createExomemCheckout(
   }
   // A friend price or discount made free in the dashboard is not sold. When
   // this fires wrongly, friend checkouts fail until the operator fixes Paddle.
+  // A free trial on the friend price also totals 0 today, so it stops every friend checkout here.
   if (
     options.friendPrice === true &&
     chargesNothing(safeObject(safeObject(data?.details)?.totals)?.total)

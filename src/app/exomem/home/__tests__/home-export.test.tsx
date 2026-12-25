@@ -85,6 +85,7 @@ const OWNER = {
   nextPaymentAt: { value: "2026-10-31T09:00:00Z", reason: null },
   nextPaymentAmount: { value: null, reason: "not_reported" },
   readOnlyUntil: { value: null, reason: "not_past_due" },
+  endsAt: { value: null, reason: "not_ending" },
   endedAt: { value: null, reason: "not_ended" },
   keptUntil: { value: null, reason: "not_ended" },
   reviewerEndsAt: { value: null, reason: "not_reviewer" },

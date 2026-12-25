@@ -54,6 +54,8 @@ export type ExomemAccountView = {
     | "dunning_window_unconfigured"
     | "dunning_window_invalid"
   >;
+  /** When a running subscription ends, once its cancellation is scheduled. */
+  endsAt: Known<string, "not_ending">;
   /** When the subscription ended: Paddle's cancellation, which the kept window counts from. */
   endedAt: Known<string, EndedUnknown>;
   keptUntil: Known<string, EndedUnknown>;
@@ -62,7 +64,7 @@ export type ExomemAccountView = {
   monthlyUpdateEmail: MonthlyUpdateEmailView | null;
 };
 
-type NoNextPayment = "complimentary" | "no_subscription" | "ended" | "paused";
+type NoNextPayment = "complimentary" | "no_subscription" | "ended" | "ending" | "paused";
 
 type EndedUnknown = "complimentary" | "suspended" | "not_ended" | "not_reported";
 
@@ -84,6 +86,8 @@ export type ExomemAccountRow = {
   priceId: string | null;
   priceName: string | null;
   nextBilledAt: Date | null;
+  /** The date of a scheduled cancellation; Paddle clears it when the owner keeps the plan. */
+  scheduledCancelAt: Date | null;
   discountId: string | null;
   graceStartedAt: Date | null;
   reviewerExpiresAt: Date | null;
@@ -142,7 +146,14 @@ function noNextPayment(row: ExomemAccountRow): NoNextPayment | null {
   if (row.sourceState === "cancelled") return "ended";
   if (row.sourceState === "paused") return "paused";
   if (!row.subscriptionRef) return "no_subscription";
+  if (row.scheduledCancelAt) return "ending";
   return null;
+}
+
+function endsAt(row: ExomemAccountRow): ExomemAccountView["endsAt"] {
+  return noNextPayment(row) === "ending" && row.scheduledCancelAt
+    ? known(row.scheduledCancelAt.toISOString())
+    : unknown("not_ending");
 }
 
 function nextPaymentAt(row: ExomemAccountRow): ExomemAccountView["nextPaymentAt"] {
@@ -236,6 +247,7 @@ export function buildExomemAccountView(
     nextPaymentAt: nextPaymentAt(row),
     nextPaymentAmount: none ? unknown(none) : (options.nextPaymentAmount ?? unknown("unavailable")),
     readOnlyUntil: readOnlyUntil(row, environment),
+    endsAt: endsAt(row),
     endedAt: endedAt(row),
     keptUntil: keptUntil(row),
     reviewerEndsAt: !options.reviewer
@@ -276,6 +288,7 @@ export async function loadExomemAccountView(
            entitlement.provider_price_id,
            entitlement.provider_price_name,
            entitlement.provider_next_billed_at,
+           entitlement.provider_scheduled_change_at,
            entitlement.provider_discount_id,
            entitlement.grace_started_at,
            credential.expires_at AS reviewer_expires_at,
@@ -316,6 +329,7 @@ export async function loadExomemAccountView(
     priceId: textOrNull(row.provider_price_id),
     priceName: textOrNull(row.provider_price_name),
     nextBilledAt: dateOrNull(row.provider_next_billed_at),
+    scheduledCancelAt: dateOrNull(row.provider_scheduled_change_at),
     discountId: textOrNull(row.provider_discount_id),
     graceStartedAt: dateOrNull(row.grace_started_at),
     reviewerExpiresAt: dateOrNull(row.reviewer_expires_at),
