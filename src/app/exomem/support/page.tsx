@@ -75,12 +75,9 @@ export default function ExomemSupportPage() {
       </p>
       <p>
         For every other notice, we first check that it is substantiated. If it is, we write to the
-        account holder. Where Evermatter can remove the item on its own, we ask the holder to do
-        that within 72 hours. An item under Sources or Evidence can&apos;t be removed on its own
-        yet. For such an item, and if the holder does not act in time, we stop access to the account
-        where the law requires it, until the item can be removed. We send the holder a statement of
-        reasons. We then tell the sender our decision and how to contest it: reply to the contact
-        address, or go to court.
+        account holder and ask them to remove the item. If they do not, we decide what the law
+        requires, and tell them why. We then tell the sender our decision and how to contest it:
+        reply to the contact address, or go to court.
       </p>
     </ExomemPublicPage>
   );
