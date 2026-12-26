@@ -535,14 +535,17 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
         await holder.query("SELECT pg_advisory_xact_lock(hashtext('exomem-hosted-alpha-cohort'))");
         const waiting = exchange(code);
         await waitUntilBlocked("exomem-hosted-alpha-cohort");
-        await pool.query(
-          "UPDATE exomem_oauth_authorization_codes SET expires_at = clock_timestamp() WHERE code_digest = $1",
+        const expired = await pool.query(
+          "UPDATE exomem_oauth_authorization_codes SET expires_at = clock_timestamp() WHERE code_digest = $1 AND consumed_at IS NULL",
           [code.codeDigest]
         );
+        assert.equal(expired.rowCount, 1);
         await addPasskey(current, codeKeyPair("recovery").input);
         await holder.query("COMMIT");
         assert.equal(await waiting, null);
       } finally {
+        // Without an open transaction this only warns; after a failure it frees the exchange.
+        await holder.query("ROLLBACK");
         holder.release();
       }
     });

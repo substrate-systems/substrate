@@ -53,7 +53,33 @@ async function owner(cell: string) {
     "INSERT INTO exomem_cloud_cells(cell_id,tenant_id,desired_state) VALUES($1,$2,'running')",
     [cell, tenant]
   );
-  return { user, tenant, cell };
+  const session = generateExternalToken();
+  const csrf = generateExternalToken();
+  const sessionId = (
+    await pool.query(
+      "INSERT INTO exomem_sessions(user_id,tenant_id,session_digest,csrf_digest,expires_at) VALUES($1,$2,$3,$4,now()+interval '1 hour') RETURNING id",
+      [user, tenant, digestSecret(session), digestSecret(csrf)]
+    )
+  ).rows[0].id;
+  return {
+    user,
+    tenant,
+    cell,
+    session,
+    csrf,
+    principal: { userId: user, tenantId: tenant, sessionId },
+  };
+}
+async function waitUntilBlocked(fragment: string): Promise<void> {
+  for (let waited = 0; ; waited += 1) {
+    const { rows } = await pool.query(
+      "SELECT count(*)::int AS n FROM pg_stat_activity WHERE wait_event_type='Lock' AND query LIKE $1",
+      [`%${fragment}%`]
+    );
+    if (rows[0].n > 0) return;
+    assert.ok(waited < 1000, `${fragment} waits on a lock`);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
 }
 const RESOURCE = "https://cloud.example.test/mcp/v1";
 function signingKey(): string {
@@ -67,12 +93,6 @@ async function issuingOwner() {
   await pool.query(
     "UPDATE exomem_cloud_cells SET ready=true,observed_state='running',observed_image=$2 WHERE cell_id=$1",
     [who.cell, `registry.example.test/exomem@sha256:${"a".repeat(64)}`]
-  );
-  const session = generateExternalToken();
-  const csrf = generateExternalToken();
-  await pool.query(
-    "INSERT INTO exomem_sessions(user_id,tenant_id,session_digest,csrf_digest,expires_at) VALUES($1,$2,$3,$4,now()+interval '1 hour')",
-    [who.user, who.tenant, digestSecret(session), digestSecret(csrf)]
   );
   const scopes = ["exomem.read", "exomem.write"];
   const client = (
@@ -95,7 +115,7 @@ async function issuingOwner() {
     "INSERT INTO exomem_oauth_access_tokens(access_digest,grant_id,family_id,client_id,resource,scopes,expires_at) VALUES($1,$2,$3,$4,$5,$6,now()+interval '1 hour')",
     [digestSecret(bearer), grant, family, client, RESOURCE, scopes]
   );
-  return { ...who, session, csrf, bearer };
+  return { ...who, bearer };
 }
 function importRequest(bearer: string, action: string, body: unknown, id?: string) {
   return new Request(`https://app.example.test/api/exomem/cloud/imports${id ? `/${id}` : ""}`, {
@@ -183,7 +203,7 @@ describe("retained access log PostgreSQL workflow", { skip: !databaseUrl }, () =
   it("fresh recovery after erasure reads only the old cell and cannot become an ordinary session after readmission", async () => {
     const a = await owner("aaaaaaaaaaaaaaaa"),
       b = await owner("bbbbbbbbbbbbbbbb");
-    const code = await issueLogRecovery(a.user, a.tenant, a.cell);
+    const code = await issueLogRecovery(a.principal, a.cell);
     const receipt = (
       await pool.query(
         "INSERT INTO exomem_cloud_access_receipts(bucket_id,object_key,version_id,provider_at,processed_at) VALUES('bucket','access/events','exact-version',now(),now()) RETURNING id"
@@ -283,12 +303,12 @@ describe("retained access log PostgreSQL workflow", { skip: !databaseUrl }, () =
     const who = await issuingOwner();
     process.env.EXOMEM_CLOUD_MCP_URL = RESOURCE;
     process.env.EXOMEM_CLOUD_MCP_PATH = new URL(RESOURCE).pathname;
-    const issue = (headers: Record<string, string>) =>
+    const issue = (headers: Record<string, string>, body = JSON.stringify({ cellId: who.cell })) =>
       handleAccessLogRequest(
         new Request("http://app.example.test/api/evermatter/cloud/access-log/recovery", {
           method: "POST",
           headers: { host: "app.example.test", "content-type": "application/json", ...headers },
-          body: JSON.stringify({ cellId: who.cell }),
+          body,
         }),
         "issue"
       );
@@ -305,16 +325,37 @@ describe("retained access log PostgreSQL workflow", { skip: !databaseUrl }, () =
       const refused = await issue({ authorization: `Bearer ${who.bearer}` });
       assert.equal(refused.status, 403);
       assert.equal((await refused.json()).error.code, "ACCESS_LOG_BROWSER_REQUIRED");
+      const unreadable = await issue({ authorization: `Bearer ${who.bearer}` }, "");
+      assert.equal(unreadable.status, 403, "an app is refused before its body is read");
       assert.equal(await codes(), 0);
 
-      const issued = await issue({
+      const browser = {
         origin: "http://app.example.test",
         cookie: `exomem_session=${who.session}; exomem_csrf=${who.csrf}`,
         "x-exomem-csrf": who.csrf,
-      });
+      };
+      const issued = await issue(browser);
       assert.equal(issued.status, 200);
       assert.equal(typeof (await issued.json()).code, "string");
       assert.equal(await codes(), 1);
+
+      // A change that ends the session holds the tenant row, as adding a first factor does.
+      const holder = await pool.connect();
+      try {
+        await holder.query("BEGIN");
+        await holder.query("SELECT id FROM exomem_tenants WHERE id=$1 FOR UPDATE", [who.tenant]);
+        const waiting = issue(browser);
+        await waitUntilBlocked("exomem:issue-access-log-code-lock");
+        await holder.query("UPDATE exomem_sessions SET revoked_at=now() WHERE id=$1", [
+          who.principal.sessionId,
+        ]);
+        await holder.query("COMMIT");
+        assert.equal((await waiting).status, 401);
+      } finally {
+        await holder.query("ROLLBACK");
+        holder.release();
+      }
+      assert.equal(await codes(), 1, "an ended session writes no code");
     } finally {
       delete process.env.EXOMEM_CLOUD_MCP_URL;
       delete process.env.EXOMEM_CLOUD_MCP_PATH;
@@ -323,7 +364,7 @@ describe("retained access log PostgreSQL workflow", { skip: !databaseUrl }, () =
 
   it("invalid or replayed browser challenges do not exchange a code or create product authority", async () => {
     const a = await owner("dddddddddddddddd");
-    const code = await issueLogRecovery(a.user, a.tenant, a.cell);
+    const code = await issueLogRecovery(a.principal, a.cell);
     const result = await handleAccessLogRequest(
       post(
         "/api/exomem/cloud/access-log/recover",
@@ -364,7 +405,7 @@ describe("retained access log PostgreSQL workflow", { skip: !databaseUrl }, () =
       ).rows[0].count,
       1
     );
-    await assert.rejects(issueLogRecovery(a.user, a.tenant, "bbbbbbbbbbbbbbbb"));
+    await assert.rejects(issueLogRecovery(a.principal, "bbbbbbbbbbbbbbbb"));
   });
 
   it("lists what the control plane issued for a cell to that cell's log only, without any grant", async () => {
@@ -494,7 +535,7 @@ describe("retained access log PostgreSQL workflow", { skip: !databaseUrl }, () =
       assert.notEqual((await ownerLog(a.session, `?cellId=${b.cell}`)).status, 200);
 
       // A's cell is deleted, with its grant signed in the deleting transaction.
-      const code = await issueLogRecovery(a.user, a.tenant, a.cell);
+      const code = await issueLogRecovery(a.principal, a.cell);
       await withExomemTransaction(async (tx) => {
         await tx`UPDATE exomem_cloud_cells SET desired_state='deleted' WHERE cell_id=${a.cell}`;
         await recordCellDeletionGrant(tx, a.cell, {
