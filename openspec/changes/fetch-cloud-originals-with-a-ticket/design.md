@@ -6,7 +6,7 @@ The wire contract is in the Evermatter repository, in `openspec/changes/fetch-cl
 
 ### D1. The gateway makes the ticket key with its artifact signing key
 
-Only the gateway holds `EXOMEM_CLOUD_ARTIFACT_SIGNING_KEY`. The web app also holds `EXOMEM_CONTROL_PLANE_KEY`, so a key derived from that one would let a compromised web app make agent tickets. The Evermatter design, D1, compares the choices.
+Only the gateway holds `EXOMEM_CLOUD_ARTIFACT_SIGNING_KEY`. The web app also holds `EXOMEM_CONTROL_PLANE_KEY`, and only the gateway should make agent tickets. The Evermatter design, D1, compares the choices.
 
 ### D2. The key header has its own failure path
 
@@ -22,7 +22,7 @@ Only the gateway holds `EXOMEM_CLOUD_ARTIFACT_SIGNING_KEY`. The web app also hol
 
 ### D5. The agent ticket has no stored row
 
-`lock-cloud-identity-rows-and-record-issuance` requires a stored row for the ticket that the web app signs, because a compromised web app could sign one. The gateway makes the agent's ticket key itself, after it has authenticated a bearer. It needs no row, like the upload capsule. That change's requirement says "a ticket", so its text now names the browser ticket.
+`lock-cloud-identity-rows-and-record-issuance` requires a stored row for the ticket that the web app signs. The gateway makes the agent's ticket key itself, after it has authenticated a bearer. It needs no row, like the upload capsule. That change's requirement says "a ticket", so its text now names the browser ticket.
 
 ## Undo
 

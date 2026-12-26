@@ -4,7 +4,7 @@ Each customer can use up to half of the shared slots in a gateway process across
 
 ## What Changes
 
-- Keep four slots per app and sixteen per process. Eight slots per customer let two apps use all four slots each and leave half the process free for other customers. We accept that two busy customers can fill one process.
+- Keep four slots per app and sixteen per process. Eight slots per customer let two apps use all four slots each and leave half the process free for other customers. The process limit applies to all customers together.
 - Give clients 120 seconds in total to send an MCP request body. Ordinary calls are well below the 1 MiB inspection limit. The gateway streams larger bodies, and files use the upload route. At about 70 kbit/s, 1 MiB takes 120 seconds. Leave the time for tool calls and replies unchanged.
 
 ## Capabilities
