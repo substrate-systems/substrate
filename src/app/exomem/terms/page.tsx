@@ -83,12 +83,14 @@ export default function ExomemTermsPage() {
         to the Estonian Police and Border Guard Board when that state is unclear.
       </p>
       <p>
-        For every other substantiated notice that content is illegal or breaches these terms, we ask
-        the account holder to remove the item within 72 hours. If the holder does not act in that
-        time, we delete the item. The account holder receives a statement of reasons and can reply
-        or object through the contact address below, or go to court. The{" "}
-        <Link href={productHref("/exomem/support")}>support page</Link> explains how to report
-        content and how we handle a notice.
+        For every other substantiated notice that content is illegal or breaches these terms, we
+        write to the account holder. Where Evermatter can remove the item on its own, we ask the
+        holder to do that within 72 hours. An item under Sources or Evidence can&apos;t be removed
+        on its own yet. For such an item, and if the holder does not act in time, we stop access to
+        the account where the law requires it, until the item can be removed. The account holder
+        receives a statement of reasons and can reply or object through the contact address below,
+        or go to court. The <Link href={productHref("/exomem/support")}>support page</Link> explains
+        how to report content and how we handle a notice.
       </p>
 
       <h2>Points of contact under the Digital Services Act</h2>

@@ -70,7 +70,7 @@ describe("Exomem marketplace public surface", () => {
     assert.match(boundary, /an export is a plain ZIP/i);
     assert.doesNotMatch(boundary, /(unreadable|inaccessible) to (us|operators?)/i);
     // Stored originals are deleted by the system (cloud-cell-storage-deletion), so no manual step is
-    // promised, and the backups' EU region is not claimed for them.
+    // promised, and they are not described as backups.
     assert.match(boundary, /delete the stored copies with no manual step/i);
     assert.doesNotMatch(boundary, /operator-run/i);
     // The retired keys survive in database backups until those expire, so "unreadable" is conditional.
@@ -78,9 +78,13 @@ describe("Exomem marketplace public surface", () => {
       boundary,
       /unreadable without keys that survive only in encrypted database backups until they expire/i
     );
+    // Each kind of file at Backblaze is named with its place and its encryption: the places are
+    // deployment values, so one sentence for all of them can be true for some and false for others.
+    assert.match(boundary, /nightly backups of your cell in the United States/i);
+    assert.match(boundary, /An export is encrypted only by Backblaze/i);
     assert.match(
       boundary,
-      /encrypted backups, held in its EU region, and separately for stored originals/i
+      /account database, and stored originals .{0,60}are held in Backblaze(&apos;|')s EU region/i
     );
     assert.doesNotMatch(boundary, /Neon for PostgreSQL|Cloudflare for protected networking/i);
     assert.doesNotMatch(privacy, /Hosted/);
