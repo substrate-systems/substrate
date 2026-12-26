@@ -61,7 +61,7 @@ export function PostHogProvider({ children }: { children: React.ReactNode }) {
       // Same-origin ingest. Hitting the PostHog host directly gets blocked by
       // the ad blockers and DNS filters common among Windows power users, which
       // is precisely the audience being measured — the loss is silent and
-      // biased, not random. The /ingest rewrites live in next.config.ts.
+      // biased, not random. src/app/ingest/[...path]/route.ts serves /ingest.
       api_host: "/ingest",
       // Without this, links in the PostHog UI point at /ingest instead of the app.
       ui_host: POSTHOG_HOST,
