@@ -531,6 +531,7 @@ endpoint's `400` or `401`. Every value lives in
 | Rule                            | Counts                                             | Limit                              |
 | ------------------------------- | -------------------------------------------------- | ---------------------------------- |
 | `oauthAuthorizeIp`              | every `/authorize` request of one network address  | 60 in 10 minutes                   |
+| `oauthAuthorizeIpv6Prefix`      | every `/authorize` request of one IPv6 /48         | 500 in 10 minutes                  |
 | `oauthClientRegisterIp`         | every dynamic registration of one network address  | 500 in 10 minutes                  |
 | `oauthClientRegisterIpv6Prefix` | every dynamic registration of one IPv6 /48         | 5,000 in 10 minutes                |
 | `oauthTokenIp`                  | every token request, before the form is read       | 6,000 a minute per network address |

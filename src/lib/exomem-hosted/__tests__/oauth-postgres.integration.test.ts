@@ -366,6 +366,54 @@ describe("OAuth admission PostgreSQL integration", { skip: !databaseUrl, concurr
     );
   });
 
+  // The requests go through the route and the real rate-limit store, 50 from each /64 so that no
+  // /64 meets its own limit.
+  it("holds the pending authorizations of one /48 to its limit, and still admits another network", async () => {
+    await seedClient();
+    const savedKey = process.env.EXOMEM_CONTROL_PLANE_KEY;
+    const savedBase = process.env.EXOMEM_PUBLIC_BASE_URL;
+    process.env.EXOMEM_CONTROL_PLANE_KEY = Buffer.alloc(32, 7).toString("base64url");
+    process.env.EXOMEM_PUBLIC_BASE_URL = "https://app.example.test";
+    try {
+      const { GET } = await import("@/app/api/exomem/oauth/authorize/route");
+      const authorize = async (address: string) => {
+        const query = new URLSearchParams({
+          response_type: "code",
+          client_id: clientId,
+          redirect_uri: "https://client.example.test/callback",
+          resource,
+          scope: "exomem.read exomem.write offline_access",
+          state: "client-state",
+          code_challenge: randomBytes(32).toString("base64url"),
+          code_challenge_method: "S256",
+        });
+        const response = await GET(
+          new Request(`https://app.example.test/api/exomem/oauth/authorize?${query}`, {
+            headers: { "x-forwarded-for": address },
+          })
+        );
+        return response.status;
+      };
+      const statuses: number[] = [];
+      for (let host = 0; host < 11; host += 1) {
+        const batch = Array.from({ length: 50 }, (_, index) =>
+          authorize(`2001:db8:48:${(host + 1).toString(16)}::${(index + 1).toString(16)}`)
+        );
+        statuses.push(...(await Promise.all(batch)));
+      }
+      assert.equal(statuses.filter((status) => status === 303).length, 500);
+      assert.equal(statuses.filter((status) => status === 429).length, 50);
+      assert.equal(await authorize("2001:db8:49:1::1"), 303);
+      assert.equal(await authorize("198.51.100.20"), 303);
+    } finally {
+      await pool!.query("DELETE FROM exomem_oauth_authorization_transactions WHERE consumed_at IS NULL");
+      if (savedKey === undefined) delete process.env.EXOMEM_CONTROL_PLANE_KEY;
+      else process.env.EXOMEM_CONTROL_PLANE_KEY = savedKey;
+      if (savedBase === undefined) delete process.env.EXOMEM_PUBLIC_BASE_URL;
+      else process.env.EXOMEM_PUBLIC_BASE_URL = savedBase;
+    }
+  });
+
   it("does not consume a code when its resource binding is wrong", async () => {
     const internal = await seedClient();
     const fixture = await seedAuthorizationCode(internal, 110, true);

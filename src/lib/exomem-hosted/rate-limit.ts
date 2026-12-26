@@ -126,6 +126,19 @@ export const EXOMEM_RATE_LIMITS = {
     limit: 60,
     windowSeconds: 10 * 60,
   },
+  // The same requests, keyed by the /48 of an IPv6 address and taken after the /64 key (never for
+  // IPv4). Every admitted request writes one pending row that lives for 10 minutes, and all networks
+  // share one table of 2,000 pending rows (`MAX_PENDING_OAUTH_AUTHORIZATIONS`). The window is as long
+  // as a row lives, so a /48 holds 500 pending rows in one window and at most 1,000 across the turn
+  // of two: half the table. 500 in 10 minutes is 72,000 a day, seven times the load target (10,000
+  // tenants) arriving in one day, so a company or a carrier's subscribers behind one /48 do not
+  // meet it. It counts requests, not live rows: one that is approved, or refused after this check,
+  // stays counted until the window ends.
+  oauthAuthorizeIpv6Prefix: {
+    scope: "exomem:oauth-authorize:ipv6-48",
+    limit: 500,
+    windowSeconds: 10 * 60,
+  },
   // First-authorization CIMD registration is an unauthenticated write that also
   // drives an outbound fetch, so it is bounded far tighter than authorization
   // itself. A real user registers once per connector, not repeatedly.
