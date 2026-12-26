@@ -3,7 +3,7 @@
 ### Requirement: Customers share gateway slots across apps
 
 The shared Cloud pool SHALL allow 16 calls per process, eight per tenant and four per app within a tenant.
-The gateway SHALL rate limit each app within its tenant and return HTTP 429 with `RATE_LIMITED` when a slot limit is reached.
+A slot limit SHALL leave the rate limits as they are. The gateway SHALL return HTTP 429 with `RATE_LIMITED` when a slot limit is reached.
 It SHALL release slots when replies end, fail or are cancelled.
 
 #### Scenario: Routes share a pool

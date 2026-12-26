@@ -2003,12 +2003,12 @@ export async function handleCloudImportRecipientRequest(
     if (!parsed.success) return errorResponse(400, "IMPORT_REQUEST_INVALID");
     if (access.cellDesiredState !== "running") return errorResponse(503, "CELL_NOT_READY");
 
-    const identity = `${access.tenantId}:${access.clientId}`;
+    const identity = access.tenantId;
     const takeRateLimit = dependencies.takeRateLimit ?? takeExomemRateLimit;
     if (!(await budget.run(() => takeRateLimit(EXOMEM_RATE_LIMITS.mcpIdentity, identity)))) {
       return errorResponse(429, "RATE_LIMITED");
     }
-    release = acquireCloudConcurrency(identity, access.tenantId);
+    release = acquireCloudConcurrency(`${identity}:${access.clientId}`, access.tenantId);
     if (!release) return errorResponse(429, "RATE_LIMITED");
     const findTarget = dependencies.findImportServingTarget ?? findImportServingTarget;
     const target = await budget.run(() => findTarget(access, parsed.data));

@@ -1171,7 +1171,7 @@ describe("Exomem Cloud gateway handler", () => {
       for (const response of [...open.slice(3), ...replacements]) await response.body!.cancel();
     });
 
-    it("counts every shared route against the same customer and rates each app separately", async () => {
+    it("counts every shared route against the same customer and keeps each route's rate limit", async () => {
       const deps = baseDeps({ fetchCell: async () => new Response(new ReadableStream()) });
       const open = await Promise.all(
         Array.from({ length: 8 }, (_, i) =>
@@ -1217,7 +1217,9 @@ describe("Exomem Cloud gateway handler", () => {
         handleCloudUploadRequest(upload, otherApp),
       ]);
       for (const response of replies) assert.equal(response.status, 429);
-      assert.deepEqual(keys, Array(4).fill(`${EXAMPLE_LOGIN.tenantId}:${EXAMPLE_LOGIN.clientId}`));
+      const app = `${EXAMPLE_LOGIN.tenantId}:${EXAMPLE_LOGIN.clientId}`;
+      // The import recipient's rate counts per customer.
+      assert.deepEqual(keys.sort(), [EXAMPLE_LOGIN.tenantId, app, app, app]);
       for (const response of open) await response.body!.cancel();
     });
 
