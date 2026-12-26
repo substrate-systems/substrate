@@ -319,6 +319,26 @@ describe("product site routing", () => {
     }
   });
 
+  it("tells browsers to show every app page only as a page of its own, in both its forms", async () => {
+    const rules = await nextConfig.headers!();
+    const framing = (path: string) =>
+      rules
+        .filter((rule) => getPathMatch(rule.source, { strict: true })(path))
+        .flatMap((rule) => rule.headers)
+        .filter((header) => header.key === "Content-Security-Policy" || header.key === "X-Frame-Options")
+        .map((header) => `${header.key}: ${header.value}`)
+        .sort();
+    const own = ["Content-Security-Policy: frame-ancestors 'none'", "X-Frame-Options: DENY"];
+    for (const page of PRODUCT_APP_PAGES) {
+      for (const path of [`/exomem/${page}`, `/${page}`, `/exomem/${page}/deeper/still`, `/${page}/deeper`]) {
+        assert.deepEqual(framing(path), own, path);
+      }
+    }
+    for (const path of ["/", "/exomem", "/docs", "/exomem/docs", "/blog/home", "/homepage", "/api/exomem/account"]) {
+      assert.deepEqual(framing(path), [], path);
+    }
+  });
+
   it("refuses a public base URL that is not a bare HTTPS origin", () => {
     assert.throws(() =>
       productSiteRoutes({ ...ON, EXOMEM_PUBLIC_BASE_URL: "https://evermatter.ai/app" })

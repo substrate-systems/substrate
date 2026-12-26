@@ -11,3 +11,9 @@ The authorize route takes a second fixed-window limit for an IPv6 caller, keyed 
 ### The owner's browser session issues an access-log code
 
 The `issue` action accepts the same principals as the other owner routes: a browser session, or the token of a connected app. No shipped tool and no documented flow issues a code with a token; the access log page is the only caller. The action therefore checks that the principal is a session, as the export routes do for their owner-only steps. The refusal has its own error code, which names the page that makes a code.
+
+### App pages are not shown inside other pages
+
+`next.config.ts` sends `Content-Security-Policy: frame-ancestors 'none'` for every page in `PRODUCT_APP_PAGES`, under `/exomem/` and at the root. `X-Frame-Options: DENY` says the same to a browser without `frame-ancestors`. The rules read the page list, so a new app page gets the headers without another edit.
+
+The email previews keep working: they load their content through `srcdoc` inside an app page and do not load an app page. The public pages, the blog, the API and the files keep their headers.
