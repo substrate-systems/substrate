@@ -2,21 +2,6 @@
 
 ## MODIFIED Requirements
 
-### Requirement: Account-to-cell mapping is authoritative and unambiguous
-
-A tenant SHALL have at most one non-deleted Cloud cell, except that an active re-key can have a marked source and one replacement. During re-key the mapping SHALL resolve to the marked source until cutover. Tenant and cell IDs MUST be opaque server-generated values that public callers cannot choose.
-
-#### Scenario: Ready tenant resolves its cell
-
-- **WHEN** an authenticated principal's tenant has one non-deleted cell row
-- **THEN** the control plane resolves that exact cell and its desired state
-
-#### Scenario: Mapping is absent or ambiguous
-
-- **WHEN** the tenant has no non-deleted cell, or a write would introduce a second live cell outside re-key
-- **THEN** resolution fails closed with a stable content-free error, or the database refuses the write
-- **AND** no historical, neighboring, or default cell is selected
-
 ### Requirement: Exomem deletion is complete, product scoped, and externally verified
 
 Exomem SHALL require fresh single-use owner confirmation or an eligible assisted commitment. Both SHALL use one atomic gate that respects legal preservation, revokes Exomem access, and queues cell deletion. The tenant SHALL stay `deletion_pending` until billing is settled and the account is scrubbed. Shared identity and Endstate data MUST remain intact.

@@ -36,7 +36,7 @@ The runbook SHALL direct an owner who can finish deletion in Home to Home. For a
 
 ### Requirement: The owner can end an assisted deletion case
 
-The service SHALL send notice with an objection link to the address on file and the verified reply address. Assisted deletion MUST wait seven days after acceptance at the reply address and a recorded attempt to the address on file. A bounce at the reply address MUST hold the case; one at the address on file MUST NOT. A signed-in owner or link holder SHALL be able to end the case under the commit lock. A link MUST grant only that objection.
+The service SHALL send notice with an objection link to the address on file and the verified reply address. A signed-in owner or link holder SHALL be able to end the case under the commit lock. A link MUST grant only that objection. An admission SHALL have at most one open assisted case. An objection or a changed account address MUST end it.
 
 #### Scenario: The objection wins the lock
 
@@ -44,20 +44,34 @@ The service SHALL send notice with an objection link to the address on file and 
 - **THEN** the service ends the case and refuses commitment, including after seven days
 - **AND** opening or replaying the link cannot sign in or delete the account
 
-#### Scenario: The reply address bounces after acceptance
+#### Scenario: The account address changes during the wait
 
-- **WHEN** a bounce is reported for the reply address before commitment
-- **THEN** the service refuses commitment until a newly verified reply address has had its own seven days
+- **WHEN** the account address changes while an assisted case is open
+- **THEN** the case ends, and a new case needs new notices and its own waiting period
+
+### Requirement: The waiting period rests on delivered notices
+
+Assisted deletion MUST wait seven days after the provider accepted the reply notice with a message ID, and accepted or permanently refused the notice to the address on file. Any other failure MUST keep the clock stopped. A failed delivery at the reply address before commitment MUST hold the case; one at the address on file MUST NOT. A case MUST end 30 days after its clock started.
+
+#### Scenario: The provider is unavailable
+
+- **WHEN** the notice to the address on file fails through an outage or a rejected request that does not concern the address
+- **THEN** the seven days do not start, and the operator sees which notice is missing
+
+#### Scenario: Delivery to the reply address fails after acceptance
+
+- **WHEN** the provider reports a failed delivery at the reply address before commitment
+- **THEN** the case keeps that event and the service refuses commitment until a newly verified reply address has had its own seven days
 
 #### Scenario: The verified case is committed
 
 - **WHEN** seven days have elapsed and the operator confirms the same eligible account and case by hand
 - **THEN** the service enters the shared deletion gate at most once
-- **AND** a provider bounce at the address on file does not prevent commitment
+- **AND** a failed delivery at the address on file does not prevent commitment
 
 ### Requirement: A legal case stops new account serving
 
-The service SHALL record and enforce each legal stop across the account. MCP, discovery, uploads, media ticket issue and redemption, service credentials, and direct OAuth export and import requests SHALL check the same stop and return `503 CELL_NOT_READY`. In-flight calls MAY finish. A stop SHALL prevent re-key cutover and retirement while its marked source remains read-only.
+The service SHALL record and enforce each legal stop across the account. MCP, discovery, uploads, media ticket issue and redemption, service credentials, and direct OAuth export and import requests SHALL check the same stop and return `503 CELL_NOT_READY`. In-flight calls MAY finish. The service MUST refuse to stop an account whose cell carries a re-key marker.
 
 #### Scenario: An assistant is still connected
 
@@ -71,8 +85,8 @@ The service SHALL record and enforce each legal stop across the account. MCP, di
 
 #### Scenario: A legal stop overlaps re-key
 
-- **WHEN** a marked source and a replacement exist at stop
-- **THEN** the account gate stops serving and the re-key cannot cut over or retire either cell until the last stop is lifted
+- **WHEN** the operator tries to stop an account whose cell carries a re-key marker
+- **THEN** the service changes nothing and tells the operator why
 
 ### Requirement: The owner can understand and challenge a stop
 
@@ -85,17 +99,17 @@ Home and one queued email per stop SHALL show the operator's reason, legal groun
 
 ### Requirement: Home export follows case disclosure restrictions
 
-Home SHALL allow the usual owner export, including applicable Tenant Lock proof, unless an active case bars disclosure. A bar SHALL stop new packing and link delivery at once. Enforcement SHALL stay pending until storage refuses new requests on every issued link, and unverified while that time is unknown. Stored versions follow normal expiry unless subject to legal preservation, which the operator MUST handle separately.
+Home SHALL allow the usual owner export, including applicable Tenant Lock proof, unless an active case bars disclosure. A bar SHALL refuse new export requests and stop link delivery at once. Queued packing MAY finish undelivered. Enforcement SHALL stay pending until storage refuses new requests on every issued link, and unverified while that time is unknown. Stored versions follow normal expiry unless subject to legal preservation, which the operator MUST handle separately.
 
 #### Scenario: A legal stop bars an already requested export
 
 - **WHEN** a case bars disclosure while an export is queued or a direct URL is still valid
-- **THEN** no new packing, publication, or link delivery starts
+- **THEN** Home accepts no new export request and returns no link, including for a link request that was already waiting
 - **AND** storage refuses new requests on the existing URL by the reported time
 
 ### Requirement: A stop preserves the account until lift
 
-An active legal stop SHALL prevent unpaid expiry, cancellation expiry, and re-admission. The service SHALL refuse to open or reopen checkout, keep billing management and the return from a finished checkout, and retain payment events for projection at lift. When the last stop lifts, a cancelled account SHALL get a fresh full cancellation window. A preservation restriction SHALL bar both deletion routes under the lock they share.
+An active legal stop SHALL prevent unpaid expiry, cancellation expiry, and re-admission. The service SHALL refuse to open or reopen checkout, keep billing management and the return from a finished checkout, and retain payment events for projection at lift. When the last stop lifts, a cancelled account SHALL get a fresh full cancellation window and an unpaid account a fresh full unpaid hold. A preservation restriction SHALL bar both deletion routes under the lock they share.
 
 #### Scenario: A stop or replacement admission wins an unpaid expiry race
 

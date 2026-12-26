@@ -16,7 +16,7 @@ Token use and refresh SHALL enforce the current grant, token family, account blo
 
 - **WHEN** a manual suspension or a revoked complimentary entitlement denies the tenant
 - **THEN** the gateway answers `503` `CELL_NOT_READY` without contacting any cell
-- **AND** the cell becomes `stopped` unless it is the marked re-key source, which stays `read_only` behind the account fence
+- **AND** the cell's desired state becomes `stopped`
 
 #### Scenario: Tenant is deleted
 
