@@ -23,11 +23,11 @@ For an unlocked owner who cannot sign in, or who can but cannot finish deletion 
 The seven days start when both of these are recorded, at the later time:
 
 - The provider accepted the reply notice and gave a message ID. Acceptance without an ID starts nothing, because no later bounce could be matched to it.
-- The provider accepted the notice to the address on file, or permanently refused that address. An outage, a retry, or a request that the provider rejects for another reason keeps the clock stopped. The operator sees which notice is missing.
+- The provider accepted the notice to the address on file, or permanently refused that address. An outage, a retry, a refusal that does not clearly name the address, or a later `error` event keeps or puts the clock on hold. The operator sees which notice is missing.
 
-A failed delivery is any stored `soft_bounce`, `hard_bounce`, `blocked`, `invalid_email`, or `error` event. The webhook copies such an event for a case notice into the case, because provider events are pruned. The commit also reads the stored events, for one that arrived before the message ID was recorded. At the reply address it holds the case until a newly verified reply address has had its own seven days. At the address on file it leaves the clock in force. An event that arrives after commit is recorded and changes nothing.
+A failed delivery is any stored `soft_bounce`, `hard_bounce`, `blocked`, `invalid_email`, or `error` event. The webhook copies such an event for a case notice into the case, because provider events are pruned. The commit also reads the stored events, for one that arrived before the message ID was recorded. At the reply address it holds the case until a newly verified reply address has had its own seven days. A `delivered` event that follows a `soft_bounce` clears it. At the address on file, a failed delivery other than `error` leaves the clock in force. An event that arrives after commit is recorded and changes nothing.
 
-An admission has at most one open assisted case. An objection or a change of the account address ends it. It also ends 30 days after its clock started, so an old approval cannot be used. A new case needs new notices and its own seven days.
+An admission has at most one open assisted case. An objection or a change of the account address ends it. The operator can withdraw a case, for example one opened by mistake. A case also ends 30 days after its clock started, so an old approval cannot be used. A new case needs new notices and its own seven days.
 
 A signed-in owner can object in Home. Each notice opens a single-action objection page. The link authorises only that case's objection. A deliberate POST consumes it or accepts the owner's session, ends the case, and records the result under the commit lock. A retry or email preview cannot create a new decision.
 

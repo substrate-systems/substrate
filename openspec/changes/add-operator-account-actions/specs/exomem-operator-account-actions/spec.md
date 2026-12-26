@@ -36,7 +36,7 @@ The runbook SHALL direct an owner who can finish deletion in Home to Home. For a
 
 ### Requirement: The owner can end an assisted deletion case
 
-The service SHALL send notice with an objection link to the address on file and the verified reply address. A signed-in owner or link holder SHALL be able to end the case under the commit lock. A link MUST grant only that objection. An admission SHALL have at most one open assisted case. An objection or a changed account address MUST end it.
+The service SHALL send notice with an objection link to the address on file and the verified reply address. A signed-in owner or link holder SHALL be able to end the case under the commit lock. A link MUST grant only that objection. An admission SHALL have at most one open assisted case. An objection, a changed account address or the operator's withdrawal MUST end it.
 
 #### Scenario: The objection wins the lock
 
@@ -55,8 +55,8 @@ Assisted deletion MUST wait seven days after the provider accepted the reply not
 
 #### Scenario: The provider is unavailable
 
-- **WHEN** the notice to the address on file fails through an outage or a rejected request that does not concern the address
-- **THEN** the seven days do not start, and the operator sees which notice is missing
+- **WHEN** the notice to the address on file fails through an outage, a provider error, or a refusal that does not clearly name the address
+- **THEN** the seven days do not run, and the operator sees which notice is missing
 
 #### Scenario: Delivery to the reply address fails after acceptance
 

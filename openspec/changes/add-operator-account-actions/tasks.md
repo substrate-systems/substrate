@@ -4,7 +4,7 @@
 
 - [ ] 1.1 Add the private case table, admin route, and CLI preview and commit. Test authority, a named-address mismatch with and without checked evidence, retargeting, admission and generation changes, and exact retries.
 - [ ] 1.2 Document recovery first, what evidence is insufficient, the Tenant Lock refusal and its uncovered case. Test an owner who can sign in but not delete, inconclusive evidence, reply verification, both notices, a provider outage, acceptance without a message ID, a failed delivery at each address, and the last commit date.
-- [ ] 1.3 Add the Home banner and objection action plus the link in both notices. Test deliberate submission, token scope, single use, both outcomes of the objection/commit race, a second open case, and an address change during the wait.
+- [ ] 1.3 Add the Home banner and objection action plus the link in both notices. Test deliberate submission, token scope, single use, both outcomes of the objection/commit race, a second open case, a withdrawn case, and an address change during the wait.
 - [ ] 1.4 Reuse the deletion gate. Test owner and operator commitment, concurrent retries, cell removal during Paddle failure, exact billing proof, and completion copy and recipients.
 - [ ] 1.5 Run the assisted deletion drill below before enabling the script's deletion action.
 
