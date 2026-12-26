@@ -5,5 +5,5 @@
 
 ## 2. Bound the time to receive an MCP body
 
-- [x] 2.1 Test stalled bodies with and without inspection, long calls and slow replies.
-- [x] 2.2 Stop incomplete requests after 30 seconds and return the slot.
+- [x] 2.1 Test incomplete bodies with and without inspection, early replies, long calls and slow replies.
+- [x] 2.2 Stop incomplete requests after 120 seconds and return the slot unless the cell has already replied.

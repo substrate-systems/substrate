@@ -202,7 +202,9 @@ const RELAYED_DOWNLOAD_HEADERS: ReadonlyArray<string | RenamedHeader> = [
 const MAX_CLOUD_CONCURRENCY = 16;
 const MAX_CLOUD_IDENTITY_CONCURRENCY = 4;
 const MAX_CLOUD_TENANT_CONCURRENCY = 8;
-const MCP_BODY_TIMEOUT_MS = 30_000;
+// Ordinary MCP calls are well below the 1 MiB inspection limit. The gateway streams
+// larger bodies, and files use the upload route. At about 70 kbit/s, 1 MiB takes 120 seconds.
+const MCP_BODY_TIMEOUT_MS = 120_000;
 const DEFAULT_MAX_MEDIA_DOWNLOADS = 16;
 const DEFAULT_MAX_UPLOAD_SESSIONS = 16;
 const MEDIA_POOL_RETRY_AFTER_SECONDS = 30;
@@ -630,7 +632,7 @@ async function authenticateCloudBearer(
 
 /**
  * Inspection can hand a partially read stream to the cell. Keep one deadline
- * across both readers and disarm it at EOF, before the cell starts a long call.
+ * across both readers and stop it when the body ends or the cell replies early.
  */
 async function receiveMcpBody(
   request: Request,

@@ -1891,7 +1891,7 @@ describe("Cloud artifact fetch authority", () => {
   });
 
   for (const inspect of [true, false]) {
-    it(`ends a stalled MCP body at 30 seconds ${inspect ? "including inspection" : "without inspection"} and frees its slot`, async (context) => {
+    it(`ends an incomplete MCP body at 120 seconds ${inspect ? "including inspection" : "without inspection"} and frees its slot`, async (context) => {
       context.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
       let source!: ReadableStreamDefaultController<Uint8Array>;
       let cancelled = false;
@@ -1922,8 +1922,8 @@ describe("Cloud artifact fetch authority", () => {
       context.mock.timers.tick(5001);
       await new Promise<void>((resolve) => setImmediate(resolve));
       assert.ok(signal);
+      context.mock.timers.tick(120_000 - 5001 - 1);
       source.enqueue(new TextEncoder().encode("{"));
-      context.mock.timers.tick(24_998);
       await new Promise<void>((resolve) => setImmediate(resolve));
       assert.equal(signal.aborted, false);
       context.mock.timers.tick(1);
@@ -1945,6 +1945,31 @@ describe("Cloud artifact fetch authority", () => {
     });
   }
 
+  it("stops the MCP body deadline when the cell replies early", async (context) => {
+    context.mock.timers.enable({ apis: ["setTimeout"] });
+    const body = new TransformStream<Uint8Array, Uint8Array>();
+    const request = new Request("http://gateway.invalid/mcp", {
+      method: "POST",
+      headers: { authorization: `Bearer ${CLIENT_BEARER}` },
+      body: body.readable,
+      duplex: "half",
+    } as RequestInit);
+    let signal!: AbortSignal;
+    const response = await handleCloudMcpRequest(
+      request,
+      baseDeps({
+        fetchCell: async (_url, init) => {
+          signal = init!.signal!;
+          return new Response("early reply");
+        },
+      })
+    );
+    context.mock.timers.tick(120_001);
+    assert.equal(signal.aborted, false);
+    assert.equal(await response.text(), "early reply");
+    await body.writable.close();
+  });
+
   it("stops the MCP deadline at the end of the body before a long call and a slow reply", async (context) => {
     context.mock.timers.enable({ apis: ["setTimeout"] });
     const answer = Promise.withResolvers<Response>();
@@ -1960,7 +1985,7 @@ describe("Cloud artifact fetch authority", () => {
       })
     );
     const signal = await received.promise;
-    context.mock.timers.tick(60_000);
+    context.mock.timers.tick(120_001);
     assert.equal(signal.aborted, false);
     let stream!: ReadableStreamDefaultController<Uint8Array>;
     answer.resolve(
@@ -1973,7 +1998,7 @@ describe("Cloud artifact fetch authority", () => {
       )
     );
     const response = await pending;
-    context.mock.timers.tick(60_000);
+    context.mock.timers.tick(120_001);
     assert.equal(signal.aborted, false);
     stream.enqueue(new TextEncoder().encode("ok"));
     stream.close();

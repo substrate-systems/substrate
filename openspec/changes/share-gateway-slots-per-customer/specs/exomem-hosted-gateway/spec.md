@@ -3,8 +3,8 @@
 ### Requirement: Customers share gateway slots across apps
 
 The shared Cloud pool SHALL allow 16 calls per process, eight per tenant and four per app within a tenant.
-A slot limit SHALL leave the rate limits as they are. The gateway SHALL return HTTP 429 with `RATE_LIMITED` when a slot limit is reached.
-It SHALL release slots when replies end, fail or are cancelled.
+A slot limit SHALL leave the rate limits as they are. The shared pool SHALL return HTTP 429 with `RATE_LIMITED` when a call exceeds a slot limit.
+The gateway SHALL release slots when replies end, fail or are cancelled.
 
 #### Scenario: Routes share a pool
 
@@ -16,24 +16,37 @@ It SHALL release slots when replies end, fail or are cancelled.
 
 - **WHEN** four apps of one tenant each have two calls open and the rest of the pool is free
 - **THEN** the gateway refuses a ninth call from that tenant and admits a call from another tenant
+- **AND** the caller may retry after HTTP 429 even though the reply has no `Retry-After` header
+
+#### Scenario: The server reaches its process limit first
+
+- **WHEN** a call arrives while the server is at its process limit
+- **THEN** the server returns HTTP 503 without `Retry-After` before the shared pool checks the call
+- **AND** the caller may retry
 
 #### Scenario: A held call returns
 
 - **WHEN** a call waits for its cell to accept connections
-- **THEN** it gives back its slots and must meet all the limits again before it retries
+- **THEN** it gives back its slots and must meet the slot limits again before it retries
+- **AND** the gateway does not count the call against its rate limits a second time
 
 ### Requirement: The gateway bounds the time to receive an MCP body
 
-The gateway SHALL allow 30 seconds from the start of an MCP request to receive its body, including inspection and forwarding.
-If the body remains incomplete, the gateway SHALL abort any upstream request, release the slot and return HTTP 408 with `REQUEST_BODY_UNAVAILABLE`.
-This deadline SHALL end when the gateway receives the complete body.
+The gateway SHALL allow 120 seconds in total from the start of an MCP request to receive its body, including inspection and forwarding.
+The deadline SHALL end when the gateway receives the complete body or the cell replies, whichever comes first.
+If the deadline expires, the gateway SHALL abort any upstream request, release the slot and return HTTP 408 with `REQUEST_BODY_UNAVAILABLE` even if bytes still arrive.
 
 #### Scenario: Inspection gives way to streaming
 
-- **WHEN** inspection stops after five seconds and bytes still arrive at the 30-second deadline
+- **WHEN** inspection stops after five seconds and bytes still arrive at the 120-second deadline
 - **THEN** the gateway ends the request at that deadline even if it just received a byte
+
+#### Scenario: The cell replies early
+
+- **WHEN** the cell replies before the gateway receives the complete MCP body
+- **THEN** the gateway ends the body deadline and lets the reply stream continue
 
 #### Scenario: A tool takes longer than the body deadline
 
-- **WHEN** the body arrives in time and the cell takes more than 30 seconds to reply
+- **WHEN** the body arrives in time and the cell takes more than 120 seconds to reply
 - **THEN** the body deadline leaves the call and its reply stream open

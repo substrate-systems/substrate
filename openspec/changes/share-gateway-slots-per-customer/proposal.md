@@ -1,11 +1,11 @@
 ## Why
 
-A customer with several apps can use every shared slot in a gateway process. An unfinished MCP request can keep a slot while the gateway waits for more bytes.
+Each customer can use up to half of the shared slots in a gateway process across all their apps.
 
 ## What Changes
 
-- Share eight slots per customer across all apps. Keep four slots per app and sixteen per process.
-- Give clients 30 seconds to send an MCP request body. Leave the time for tool calls and replies unchanged.
+- Keep four slots per app and sixteen per process. Eight slots per customer let two apps use all four slots each and leave half the process free for other customers. We accept that two busy customers can fill one process.
+- Give clients 120 seconds in total to send an MCP request body. Ordinary calls are well below the 1 MiB inspection limit. The gateway streams larger bodies, and files use the upload route. At about 70 kbit/s, 1 MiB takes 120 seconds. Leave the time for tool calls and replies unchanged.
 
 ## Capabilities
 
@@ -15,4 +15,6 @@ A customer with several apps can use every shared slot in a gateway process. An 
 
 ## Impact
 
-The Cloud gateway can return HTTP 429 for a busy customer and HTTP 408 for an incomplete MCP body. Ticket downloads and upload sessions keep their own pools.
+The shared pool returns HTTP 429 with `RATE_LIMITED` when a call exceeds a slot limit. If the server reaches its process limit first, it returns HTTP 503. The caller may retry after either reply. Neither reply includes `Retry-After`.
+
+The gateway returns HTTP 408 if the MCP body deadline expires. Ticket downloads and upload sessions keep their own pools.
