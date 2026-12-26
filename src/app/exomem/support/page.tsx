@@ -74,10 +74,10 @@ export default function ExomemSupportPage() {
         report to the police.
       </p>
       <p>
-        For every other notice, we first check that it is substantiated. If it is, we ask the
-        account holder to remove the item within 72 hours. If the holder does not act within that
-        time, we delete that one item and send the holder a statement of reasons. We then tell the
-        sender our decision and how to contest it: reply to the contact address, or go to court.
+        For every other notice, we first check that it is substantiated. If it is, we write to the
+        account holder and ask them to remove the item. If they do not, we decide what the law and
+        our terms require, and tell them why in a statement of reasons. We then tell the sender our
+        decision and how to contest it: reply to the contact address, or go to court.
       </p>
     </ExomemPublicPage>
   );
