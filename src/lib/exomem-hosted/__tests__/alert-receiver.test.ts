@@ -767,16 +767,16 @@ describe("evaluateKeyWatcherHeartbeat", () => {
     assert.match(sent[0].subject, /FIRING: KEY_WATCHER_STALE \(b2-key-watcher\)/);
   });
 
-  it("raises KEY_WATCHER_STALE after two missed hourly runs", async () => {
+  it("raises KEY_WATCHER_STALE after a day without a run", async () => {
     process.env.EXOMEM_KEY_WATCHER_ALERT_TOKEN_SHA256 = WATCHER_DIGEST;
-    heartbeatAgeSeconds = 2 * 60 * 60 + 1;
+    heartbeatAgeSeconds = 24 * 60 * 60 + 1;
     const result = await receiver.evaluateKeyWatcherHeartbeat(NOW);
     assert.equal(result.enabled && result.stale, true);
   });
 
-  it("records a clear while runs keep arriving", async () => {
+  it("records a clear while runs keep arriving, also late ones", async () => {
     process.env.EXOMEM_KEY_WATCHER_ALERT_TOKEN_SHA256 = WATCHER_DIGEST;
-    heartbeatAgeSeconds = 30 * 60;
+    heartbeatAgeSeconds = 23 * 60 * 60;
     const result = await receiver.evaluateKeyWatcherHeartbeat(NOW);
     assert.ok(result.enabled);
     assert.equal(result.stale, false);
