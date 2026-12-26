@@ -61,9 +61,9 @@ export async function pruneAccessLogAuth() {
 }
 
 /**
- * Mint while ordinary owner authority exists; deletion never depends on saving this code. The tenant
- * row comes first, as in every change that ends the account's sessions, so the code is written before
- * the session ends or not at all.
+ * Mint while ordinary owner authority exists; deletion never depends on saving this code. The locked
+ * session row makes the code precede the session's end, or refuses it. The tenant row comes first, as
+ * in a change of the sign-in factors, so the two cannot deadlock.
  */
 export async function issueLogRecovery(
   owner: { userId: string; tenantId: string; sessionId: string },
@@ -77,6 +77,7 @@ export async function issueLogRecovery(
       SELECT id FROM exomem_tenants WHERE id=${owner.tenantId}::uuid FOR KEY SHARE
     `;
     return tx`
+      /* exomem:issue-access-log-code */
       INSERT INTO exomem_cloud_access_grants(owner_user_id,tenant_id,cell_id,code_digest,expires_at)
       SELECT tenant.owner_user_id,tenant.id,cell.cell_id,${tokenDigest(code)},${expiresAt.toISOString()}::timestamptz
       FROM exomem_tenants tenant JOIN exomem_cloud_cells cell ON cell.tenant_id=tenant.id
@@ -86,6 +87,7 @@ export async function issueLogRecovery(
         AND cell.cell_id=${cellId} AND cell.desired_state<>'deleted'
         AND session.id=${owner.sessionId}::uuid AND session.revoked_at IS NULL
         AND session.expires_at>clock_timestamp()
+      FOR SHARE OF session
       RETURNING cell_id
     `;
   });

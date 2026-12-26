@@ -8,7 +8,7 @@ An office behind one IPv4 address or one IPv6 /64 shares the existing limit of 6
 
 ### The owner's browser session issues an access-log code
 
-The `issue` action takes only the owner's browser session, as the export routes do for their owner-only steps. The access log page is its only caller. The code is written in one step with a check that the session is still open, under the account row that a change ending the session also holds. The refusal has its own error code, which names the page that makes a code.
+The `issue` action takes only the owner's browser session, as the export routes do for their owner-only steps. The access log page is its only caller. The code is written in one step with a check that the session is still open, and the session row stays locked for that step. The refusal has its own error code, which names the page that makes a code.
 
 ### Pages are not shown inside other pages
 

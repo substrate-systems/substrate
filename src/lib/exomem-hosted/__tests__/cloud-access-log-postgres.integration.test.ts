@@ -339,23 +339,38 @@ describe("retained access log PostgreSQL workflow", { skip: !databaseUrl }, () =
       assert.equal(typeof (await issued.json()).code, "string");
       assert.equal(await codes(), 1);
 
-      // A change that ends the session holds the tenant row, as adding a first factor does.
-      const holder = await pool.connect();
-      try {
-        await holder.query("BEGIN");
-        await holder.query("SELECT id FROM exomem_tenants WHERE id=$1 FOR UPDATE", [who.tenant]);
-        const waiting = issue(browser);
-        await waitUntilBlocked("exomem:issue-access-log-code-lock");
-        await holder.query("UPDATE exomem_sessions SET revoked_at=now() WHERE id=$1", [
+      // Adding a first factor holds the tenant row before it ends the session; signing out only
+      // changes the session.
+      const lockTenant = "SELECT id FROM exomem_tenants WHERE id=$1 FOR UPDATE";
+      const endSession = (client: PoolClient) =>
+        client.query("UPDATE exomem_sessions SET revoked_at=now() WHERE id=$1", [
           who.principal.sessionId,
         ]);
-        await holder.query("COMMIT");
-        assert.equal((await waiting).status, 401);
-      } finally {
-        await holder.query("ROLLBACK");
-        holder.release();
+      for (const blockedAt of [
+        "exomem:issue-access-log-code-lock",
+        "exomem:issue-access-log-code */",
+      ]) {
+        await pool.query("UPDATE exomem_sessions SET revoked_at=NULL WHERE id=$1", [
+          who.principal.sessionId,
+        ]);
+        const holder = await pool.connect();
+        let waiting: ReturnType<typeof issue> | undefined;
+        try {
+          await holder.query("BEGIN");
+          if (blockedAt.endsWith("-lock")) await holder.query(lockTenant, [who.tenant]);
+          else await endSession(holder);
+          waiting = issue(browser);
+          await waitUntilBlocked(blockedAt);
+          if (blockedAt.endsWith("-lock")) await endSession(holder);
+          await holder.query("COMMIT");
+          assert.equal((await waiting).status, 401);
+        } finally {
+          // Closing the connection frees the waiting request, whatever failed.
+          holder.release(true);
+          await waiting?.catch(() => undefined);
+        }
+        assert.equal(await codes(), 1, "an ended session writes no code");
       }
-      assert.equal(await codes(), 1, "an ended session writes no code");
     } finally {
       delete process.env.EXOMEM_CLOUD_MCP_URL;
       delete process.env.EXOMEM_CLOUD_MCP_PATH;
