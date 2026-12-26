@@ -28,7 +28,7 @@ The gateway SHALL release slots when replies end, fail or are cancelled.
 
 - **WHEN** a client sends a request on a connection before the reply to its earlier request has ended
 - **THEN** the later request takes no slot and reaches no lookup and no cell
-- **AND** after the earlier reply it receives HTTP 503 and the connection closes
+- **AND** after the earlier reply it receives HTTP 503
 
 #### Scenario: A held call returns
 

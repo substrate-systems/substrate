@@ -314,7 +314,7 @@ export function createGatewayServer(options: GatewayServerOptions = {}): Server 
       // A response without a socket waits behind another reply on its connection. It would hold slots
       // that it cannot use, and Node reports neither its end nor the client's.
       if (!response.socket) {
-        response.writeHead(503, { ...CACHE_HEADERS, connection: "close" }).end();
+        response.writeHead(503, CACHE_HEADERS).end();
         return;
       }
       if (state.draining || inflight >= maxInflight) {

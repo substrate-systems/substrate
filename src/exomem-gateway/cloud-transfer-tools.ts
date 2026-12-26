@@ -354,7 +354,8 @@ async function callWeb(
       redirect: "error",
     });
   } catch {
-    unavailable(tool, "transport");
+    // A caller who left says nothing about the web API.
+    if (!context.signal.aborted) unavailable(tool, "transport");
     return null;
   }
   if (response.status >= 500) {

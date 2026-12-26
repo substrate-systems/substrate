@@ -377,13 +377,14 @@ describe("standalone Exomem gateway adapter", () => {
       try {
         const answer = readAll(socket);
         const whole = "POST /mcp HTTP/1.1\r\nHost: gateway\r\nContent-Length: 0\r\n\r\n";
-        socket.write(`${whole}${whole}${whole}${unfinished}`);
+        socket.write(`${whole}${whole}${whole}${whole}`);
         await waitFor(() => calls === 1, "the first request to start");
         // The waiting requests take no slot: the other one is still free.
         const other = await fetch(`${base}/mcp`, { method: "POST", body: "{}" });
         assert.equal(`${other.status} ${await other.text()}`, "200 served");
         first.resolve(new Response("first"));
-        assert.match(await answer, /^HTTP\/1\.1 200 [^]*first[^]*HTTP\/1\.1 503 /);
+        socket.end();
+        assert.match(await answer, /^HTTP\/1\.1 200 [^]*first(?:[^]*HTTP\/1\.1 503 ){3}/);
         assert.equal(calls, 2, "no waiting request reaches a handler");
       } finally {
         socket.destroy();
