@@ -132,19 +132,20 @@ export default function ExomemPrivacyPage() {
         required by applicable data-protection law.
       </p>
       <p>
-        Backblaze holds the backups of your cell in the United States. They are encrypted on our
-        servers before they are sent, with a password that Backblaze does not have. Files that you
-        import or export through Home are held there too, for a short time. An import is encrypted
-        in your browser before it is uploaded. An export is encrypted only by Backblaze, on its own
-        disks. It is deleted after {exportTtlHours} hours, or earlier when a newer export replaces
-        it. The backups of the account database are held in Backblaze&apos;s EU region. Stored
-        originals, where your cell uses the media store, are held at Backblaze too. Both are
-        encrypted before they are sent. Backblaze is certified under the EU-U.S. Data Privacy
-        Framework, and its data processing agreement contains the EU standard contractual clauses.
+        Backblaze holds the backups of your cell in the United States, or in its EU region if your
+        cell was made before 11 November 2026. They are encrypted on our servers before they are
+        sent, with a password that Backblaze does not have. Files that you import or export through
+        Home are held in the United States for a short time. An import is encrypted in your browser
+        before it is uploaded. An export is encrypted only by Backblaze, on its own disks. It is
+        deleted after {exportTtlHours} hours, or earlier when a newer export replaces it. The
+        backups of the account database are held in Backblaze&apos;s EU region. Stored originals,
+        where your cell uses the media store, are held at Backblaze too. Both are encrypted before
+        they are sent. Backblaze is certified under the EU-U.S. Data Privacy Framework, and its data
+        processing agreement contains the EU standard contractual clauses.
       </p>
       <p>
-        From 11 November to 26 December 2026 this page said that all encrypted backups were held in
-        the EU. That was wrong.
+        Until 26 December 2026 this page said that all encrypted backups were held in the EU. That
+        was wrong for cells made since 11 November 2026.
       </p>
       <p>
         Turnstile checks technical signals such as your IP address, browser information and
