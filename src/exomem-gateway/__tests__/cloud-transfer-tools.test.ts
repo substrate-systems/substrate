@@ -312,6 +312,25 @@ describe("Cloud transfer tools in the gateway", () => {
     }
   });
 
+  it("ends its web calls when the caller leaves", async () => {
+    const caller = new AbortController();
+    const signals: AbortSignal[] = [];
+    const pending = handleCloudMcpRequest(
+      new Request(gatewayRequest(rpc("call-1", "observe_transfer", {})), { signal: caller.signal }),
+      deps({
+        fetchControlPlane: (async (_input: RequestInfo | URL, init?: RequestInit) => {
+          const signal = init?.signal as AbortSignal;
+          signals.push(signal);
+          caller.abort();
+          signal.throwIfAborted();
+          return json({});
+        }) as typeof fetch,
+      })
+    );
+    await pending;
+    assert.ok(signals.length > 0 && signals.every((signal) => signal.aborted));
+  });
+
   it("refuses a malformed id or an unknown key before any web call", async () => {
     const web = webApi({});
     const dependencies = deps({ fetchControlPlane: web.fetchControlPlane });

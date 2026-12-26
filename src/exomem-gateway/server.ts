@@ -119,21 +119,14 @@ function requestFromNode(request: IncomingMessage, signal: AbortSignal): Request
   } as RequestInit);
 }
 
-/** No connection is left to answer. A response that waited behind another one never had a socket,
- * so Node does not mark it destroyed and an answer to it would stay queued for ever. */
-function connectionGone(target: ServerResponse, signal?: AbortSignal): boolean {
-  return target.destroyed || (signal?.aborted === true && !target.socket);
-}
-
 async function writeResponse(
   response: Response,
   target: ServerResponse,
-  signal?: AbortSignal,
   onHeadersWritten?: () => void
 ): Promise<void> {
   // The client may have gone while the handler waited, or its body deadline has already
   // answered it. Piping would then never settle and the caller would keep its slots.
-  if (connectionGone(target, signal) || target.headersSent) {
+  if (target.destroyed || target.headersSent) {
     await response.body?.cancel().catch(() => undefined);
     return;
   }
@@ -188,12 +181,6 @@ function limitRequestBody(
   return setTimeout(() => {
     if (request.complete || response.headersSent || response.destroyed) return;
     onExpired();
-    // A pipelined request whose turn to answer has not come has no socket yet. Its 408 would wait
-    // behind the earlier reply, so the connection ends instead.
-    if (!response.socket) {
-      request.destroy();
-      return;
-    }
     response
       .writeHead(408, {
         ...CACHE_HEADERS,
@@ -253,7 +240,6 @@ export function createGatewayServer(options: GatewayServerOptions = {}): Server 
   const server = createServer(async (request, response) => {
     let counted = false;
     let abort: AbortController | undefined;
-    let cancel: (() => void) | undefined;
     let downloadTotalTimer: NodeJS.Timeout | undefined;
     let bodyTimer: NodeJS.Timeout | undefined;
     let boundedDownload = false;
@@ -325,6 +311,12 @@ export function createGatewayServer(options: GatewayServerOptions = {}): Server 
         response.writeHead(404, CACHE_HEADERS).end();
         return;
       }
+      // A response without a socket waits behind another reply on its connection. It would hold slots
+      // that it cannot use, and Node reports neither its end nor the client's.
+      if (!response.socket) {
+        response.writeHead(503, { ...CACHE_HEADERS, connection: "close" }).end();
+        return;
+      }
       if (state.draining || inflight >= maxInflight) {
         response.writeHead(503, CACHE_HEADERS).end();
         return;
@@ -334,7 +326,7 @@ export function createGatewayServer(options: GatewayServerOptions = {}): Server 
       const controller = new AbortController();
       abort = controller;
       state.aborts.add(controller);
-      cancel = () => controller.abort();
+      const cancel = () => controller.abort();
       if (handle === handleCloudDownload) {
         // Destroying the response runs the close path below, which releases both slots.
         boundedDownload = true;
@@ -343,8 +335,6 @@ export function createGatewayServer(options: GatewayServerOptions = {}): Server 
           response.destroy();
         }, downloadTotalMs);
       }
-      // Neither event below fires for a request that was read in full and waits behind another reply.
-      request.socket.once("close", cancel);
       request.once("aborted", cancel);
       response.once("close", cancel);
       // A held request gives this slot back while it waits for its cell (D5).
@@ -373,14 +363,13 @@ export function createGatewayServer(options: GatewayServerOptions = {}): Server 
       await writeResponse(
         await handle(requestFromNode(request, controller.signal), { serverSlot }),
         response,
-        controller.signal,
         () => {
           if (boundedDownload) response.setTimeout(downloadIdleMs, () => response.destroy());
         }
       );
     } catch (error) {
       // The client has left or already has its whole answer.
-      if (response.writableEnded || connectionGone(response, abort?.signal)) return;
+      if (response.writableEnded || response.destroyed) return;
       if (!response.headersSent)
         response
           .writeHead(error instanceof InvalidNodeRequestError ? 400 : 503, CACHE_HEADERS)
@@ -392,7 +381,6 @@ export function createGatewayServer(options: GatewayServerOptions = {}): Server 
       if (boundedDownload) response.setTimeout(0);
       if (counted) inflight -= 1;
       if (abort) state.aborts.delete(abort);
-      if (cancel) request.socket.off("close", cancel);
     }
   });
   // Node's 300 s default would cut a 100 MiB upload slower than about 2.8 Mbit/s.

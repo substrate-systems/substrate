@@ -24,6 +24,12 @@ The gateway SHALL release slots when replies end, fail or are cancelled.
 - **THEN** the server returns HTTP 503 without `Retry-After` before the shared pool checks the call
 - **AND** the caller may retry
 
+#### Scenario: A request waits behind an earlier reply
+
+- **WHEN** a client sends a request on a connection before the reply to its earlier request has ended
+- **THEN** the later request takes no slot and reaches no lookup and no cell
+- **AND** after the earlier reply it receives HTTP 503 and the connection closes
+
 #### Scenario: A held call returns
 
 - **WHEN** a call waits for its cell to accept connections
@@ -50,11 +56,6 @@ If the deadline expires, the gateway SHALL return HTTP 408 with `REQUEST_BODY_UN
 
 - **WHEN** the deadline expires while the gateway still waits for a lookup
 - **THEN** the client receives HTTP 408 and the server slot is free before the lookup settles
-
-#### Scenario: The answer would wait behind an earlier reply
-
-- **WHEN** the deadline expires for a request that waits behind another reply on the same connection
-- **THEN** the gateway closes the connection without an answer, and both requests end
 
 #### Scenario: A tool takes longer than the body deadline
 

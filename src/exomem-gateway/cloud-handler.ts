@@ -746,6 +746,7 @@ async function serveTransferTool(
     clientContext: access.client.clientContext,
     attachmentsEnabled: cloudArtifactTransportEnabled(config, access.cellId),
     fetchControlPlane,
+    signal: request.signal,
   });
   return { response: Response.json(answer, { headers: CACHE_HEADERS }) };
 }

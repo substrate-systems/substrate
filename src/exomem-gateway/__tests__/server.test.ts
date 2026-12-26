@@ -361,64 +361,53 @@ describe("standalone Exomem gateway adapter", () => {
       );
     });
 
-    for (const [name, second] of [
-      ["whose second body stays unfinished behind the first", unfinished],
-      [
-        "that its client closes after two whole requests",
-        "POST /mcp HTTP/1.1\r\nHost: gateway\r\nContent-Length: 2\r\n\r\n{}",
-      ],
-    ] as const) {
-      it(`ends both requests of a connection ${name}`, async () => {
-        const lookups = [Promise.withResolvers<Response>(), Promise.withResolvers<Response>()];
-        const signals: AbortSignal[] = [];
-        const server = createGatewayServer({
-          maxInflight: 2,
-          mcpBodyMs: 150,
-          handleCloudMcp: async (request) => {
-            signals.push(request.signal);
-            return lookups[signals.length - 1]?.promise ?? new Response("served");
-          },
-        });
-        const base = await listen(server);
-        const socket = await connectedSocket(Number(new URL(base).port));
-        try {
-          const answer = readAll(socket);
-          socket.write(`POST /mcp HTTP/1.1\r\nHost: gateway\r\nContent-Length: 0\r\n\r\n${second}`);
-          if (second !== unfinished) {
-            await waitFor(() => signals.length === 2, "both requests to start");
-            socket.destroy();
-          }
-          assert.equal(await answer, "");
-          await waitFor(
-            () => signals.length === 2 && signals.every((s) => s.aborted),
-            "both to end"
-          );
-
-          // Both lookups are still waiting, and both slots are free.
-          const next = await Promise.all(
-            [0, 1].map(async () => {
-              const reply = await fetch(`${base}/mcp`, { method: "POST", body: "{}" });
-              return `${reply.status} ${await reply.text()}`;
-            })
-          );
-          assert.deepEqual(next, ["200 served", "200 served"]);
-
-          // A late answer is thrown away, not queued for a connection that is gone.
-          let cancelled = 0;
-          for (const lookup of lookups) {
-            lookup.resolve(
-              new Response(new ReadableStream({ cancel: () => void (cancelled += 1) }))
-            );
-          }
-          await waitFor(() => cancelled === 2, "both late answers to be cancelled");
-        } finally {
-          socket.destroy();
-          server.closeAllConnections();
-          server.close();
-          await once(server, "close");
-        }
+    it("refuses a request that waits behind another reply on its connection", async () => {
+      const first = Promise.withResolvers<Response>();
+      let calls = 0;
+      const server = createGatewayServer({
+        maxInflight: 2,
+        mcpBodyMs: 150,
+        handleCloudMcp: async () => {
+          calls += 1;
+          return calls === 1 ? first.promise : new Response("served");
+        },
       });
-    }
+      const base = await listen(server);
+      const socket = await connectedSocket(Number(new URL(base).port));
+      try {
+        const answer = readAll(socket);
+        const whole = "POST /mcp HTTP/1.1\r\nHost: gateway\r\nContent-Length: 0\r\n\r\n";
+        socket.write(`${whole}${whole}${whole}${unfinished}`);
+        await waitFor(() => calls === 1, "the first request to start");
+        // The waiting requests take no slot: the other one is still free.
+        const other = await fetch(`${base}/mcp`, { method: "POST", body: "{}" });
+        assert.equal(`${other.status} ${await other.text()}`, "200 served");
+        first.resolve(new Response("first"));
+        assert.match(await answer, /^HTTP\/1\.1 200 [^]*first[^]*HTTP\/1\.1 503 /);
+        assert.equal(calls, 2, "no waiting request reaches a handler");
+      } finally {
+        socket.destroy();
+        server.closeAllConnections();
+        server.close();
+        await once(server, "close");
+      }
+    });
+
+    it("serves one request after another on a kept connection", async () => {
+      await withGateway(
+        async () => new Response("x".repeat(3_000_000)),
+        async (_baseUrl, socket) => {
+          let received = "";
+          socket.setEncoding("latin1").on("data", (chunk: string) => void (received += chunk));
+          for (let turn = 1; turn <= 20; turn += 1) {
+            socket.write("POST /mcp HTTP/1.1\r\nHost: gateway\r\nContent-Length: 0\r\n\r\n");
+            await waitFor(() => received.endsWith("\r\n0\r\n\r\n"), `reply ${turn}`);
+            assert.match(received, /^HTTP\/1\.1 200 /);
+            received = "";
+          }
+        }
+      );
+    });
 
     it("leaves a request alone once its whole body has arrived, read or not", async () => {
       await withGateway(
