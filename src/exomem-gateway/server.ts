@@ -253,6 +253,7 @@ export function createGatewayServer(options: GatewayServerOptions = {}): Server 
   const server = createServer(async (request, response) => {
     let counted = false;
     let abort: AbortController | undefined;
+    let cancel: (() => void) | undefined;
     let downloadTotalTimer: NodeJS.Timeout | undefined;
     let bodyTimer: NodeJS.Timeout | undefined;
     let boundedDownload = false;
@@ -333,7 +334,7 @@ export function createGatewayServer(options: GatewayServerOptions = {}): Server 
       const controller = new AbortController();
       abort = controller;
       state.aborts.add(controller);
-      const cancel = () => controller.abort();
+      cancel = () => controller.abort();
       if (handle === handleCloudDownload) {
         // Destroying the response runs the close path below, which releases both slots.
         boundedDownload = true;
@@ -342,6 +343,8 @@ export function createGatewayServer(options: GatewayServerOptions = {}): Server 
           response.destroy();
         }, downloadTotalMs);
       }
+      // Neither event below fires for a request that was read in full and waits behind another reply.
+      request.socket.once("close", cancel);
       request.once("aborted", cancel);
       response.once("close", cancel);
       // A held request gives this slot back while it waits for its cell (D5).
@@ -389,6 +392,7 @@ export function createGatewayServer(options: GatewayServerOptions = {}): Server 
       if (boundedDownload) response.setTimeout(0);
       if (counted) inflight -= 1;
       if (abort) state.aborts.delete(abort);
+      if (cancel) request.socket.off("close", cancel);
     }
   });
   // Node's 300 s default would cut a 100 MiB upload slower than about 2.8 Mbit/s.

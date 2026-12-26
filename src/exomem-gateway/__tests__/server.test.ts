@@ -361,49 +361,64 @@ describe("standalone Exomem gateway adapter", () => {
       );
     });
 
-    it("ends both requests of a connection whose second body stays unfinished behind the first", async () => {
-      const lookups = [Promise.withResolvers<Response>(), Promise.withResolvers<Response>()];
-      const signals: AbortSignal[] = [];
-      const server = createGatewayServer({
-        maxInflight: 2,
-        mcpBodyMs: 150,
-        handleCloudMcp: async (request) => {
-          signals.push(request.signal);
-          return lookups[signals.length - 1]?.promise ?? new Response("served");
-        },
-      });
-      const base = await listen(server);
-      const socket = await connectedSocket(Number(new URL(base).port));
-      try {
-        const answer = readAll(socket);
-        socket.write(
-          `POST /mcp HTTP/1.1\r\nHost: gateway\r\nContent-Length: 0\r\n\r\n${unfinished}`
-        );
-        assert.equal(await answer, "");
-        await waitFor(() => signals.length === 2 && signals.every((s) => s.aborted), "both to end");
+    for (const [name, second] of [
+      ["whose second body stays unfinished behind the first", unfinished],
+      [
+        "that its client closes after two whole requests",
+        "POST /mcp HTTP/1.1\r\nHost: gateway\r\nContent-Length: 2\r\n\r\n{}",
+      ],
+    ] as const) {
+      it(`ends both requests of a connection ${name}`, async () => {
+        const lookups = [Promise.withResolvers<Response>(), Promise.withResolvers<Response>()];
+        const signals: AbortSignal[] = [];
+        const server = createGatewayServer({
+          maxInflight: 2,
+          mcpBodyMs: 150,
+          handleCloudMcp: async (request) => {
+            signals.push(request.signal);
+            return lookups[signals.length - 1]?.promise ?? new Response("served");
+          },
+        });
+        const base = await listen(server);
+        const socket = await connectedSocket(Number(new URL(base).port));
+        try {
+          const answer = readAll(socket);
+          socket.write(`POST /mcp HTTP/1.1\r\nHost: gateway\r\nContent-Length: 0\r\n\r\n${second}`);
+          if (second !== unfinished) {
+            await waitFor(() => signals.length === 2, "both requests to start");
+            socket.destroy();
+          }
+          assert.equal(await answer, "");
+          await waitFor(
+            () => signals.length === 2 && signals.every((s) => s.aborted),
+            "both to end"
+          );
 
-        // Both lookups are still waiting, and both slots are free.
-        const next = await Promise.all(
-          [0, 1].map(async () => {
-            const reply = await fetch(`${base}/mcp`, { method: "POST", body: "{}" });
-            return `${reply.status} ${await reply.text()}`;
-          })
-        );
-        assert.deepEqual(next, ["200 served", "200 served"]);
+          // Both lookups are still waiting, and both slots are free.
+          const next = await Promise.all(
+            [0, 1].map(async () => {
+              const reply = await fetch(`${base}/mcp`, { method: "POST", body: "{}" });
+              return `${reply.status} ${await reply.text()}`;
+            })
+          );
+          assert.deepEqual(next, ["200 served", "200 served"]);
 
-        // A late answer is thrown away, not queued for a connection that is gone.
-        let cancelled = 0;
-        for (const lookup of lookups) {
-          lookup.resolve(new Response(new ReadableStream({ cancel: () => void (cancelled += 1) })));
+          // A late answer is thrown away, not queued for a connection that is gone.
+          let cancelled = 0;
+          for (const lookup of lookups) {
+            lookup.resolve(
+              new Response(new ReadableStream({ cancel: () => void (cancelled += 1) }))
+            );
+          }
+          await waitFor(() => cancelled === 2, "both late answers to be cancelled");
+        } finally {
+          socket.destroy();
+          server.closeAllConnections();
+          server.close();
+          await once(server, "close");
         }
-        await waitFor(() => cancelled === 2, "both late answers to be cancelled");
-      } finally {
-        socket.destroy();
-        server.closeAllConnections();
-        server.close();
-        await once(server, "close");
-      }
-    });
+      });
+    }
 
     it("leaves a request alone once its whole body has arrived, read or not", async () => {
       await withGateway(

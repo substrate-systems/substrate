@@ -934,6 +934,7 @@ async function proxyToCell(
   let upstream: Response;
   while (true) {
     await signProofs();
+    if (request.signal.aborted) return callerLeft();
     try {
       upstream = await fetchCell(new URL("/mcp", origin).toString(), {
         method: request.method,
