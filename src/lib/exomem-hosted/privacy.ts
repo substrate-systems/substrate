@@ -51,11 +51,12 @@ export const privateExomemPaths: readonly string[] = PRIVATE_EXOMEM_PATHS;
  * identifier as page text.
  *
  * These are deliberately *not* added to `PRIVATE_EXOMEM_PATHS`. Analytics stays
- * on here — pageviews and the deliberate events these pages fire are audited to
- * carry no secret, and the claim page's handoff events are the only measurement
- * of whether that flow works at all. What is turned off is `autocapture`, which
- * records `$el_text` for clicked elements and is the one mechanism that could
- * lift a rendered value without anyone choosing to send it.
+ * on here. The filters below reduce the claim page's address to its route, the
+ * deliberate events these pages fire are audited to carry no secret, and the
+ * claim page's handoff events are the only measurement of whether that flow
+ * works at all. What is turned off is `autocapture`, which records `$el_text`
+ * for clicked elements and is the one mechanism that could lift a rendered
+ * value without anyone choosing to send it.
  *
  * - `/endstate/claim/*` renders a live claim token (a credential).
  * - `/account` renders the account holder's email address.
@@ -134,8 +135,36 @@ export function shouldReloadAnalyticsDocument(
   return analyticsMounted && value !== null && isPrivateExomemPath(value);
 }
 
+/** The segment that differs per visit. The SDK copies the page's address into many properties. */
+const CLAIM_PAGE = /(\/endstate\/claim\/)[^/?#\s"'<>,]+/g;
+
+/** The value with every claim page address reduced to its route, or the same value when it has none. */
+function withClaimRoute<T>(value: T): T {
+  if (typeof value === "string") return value.replace(CLAIM_PAGE, "$1[token]") as T;
+  if (Array.isArray(value)) {
+    const items = value.map(withClaimRoute);
+    return items.some((item, index) => item !== value[index]) ? (items as T) : value;
+  }
+  // A date or another class instance holds no address.
+  if (
+    value === null ||
+    typeof value !== "object" ||
+    Object.getPrototypeOf(value) !== Object.prototype
+  ) {
+    return value;
+  }
+  // A heatmap event keys its data by address.
+  let changed = false;
+  const entries = Object.entries(value).map(([key, item]) => {
+    const entry = [withClaimRoute(key), withClaimRoute(item)] as const;
+    changed ||= entry[0] !== key || entry[1] !== item;
+    return entry;
+  });
+  return changed ? (Object.fromEntries(entries) as T) : value;
+}
+
 export function filterVercelAnalyticsEvent<T extends VercelAnalyticsEvent>(event: T): T | null {
-  return isPrivateExomemPath(event.url) ? null : event;
+  return isPrivateExomemPath(event.url) ? null : withClaimRoute(event);
 }
 
 export function filterPostHogCapture<T extends PostHogCapture>(
@@ -144,5 +173,7 @@ export function filterPostHogCapture<T extends PostHogCapture>(
 ): T | null {
   if (!capture || isPrivateExomemPath(currentUrl)) return null;
   const eventUrl = capture.properties?.$current_url;
-  return typeof eventUrl === "string" && isPrivateExomemPath(eventUrl) ? null : capture;
+  return typeof eventUrl === "string" && isPrivateExomemPath(eventUrl)
+    ? null
+    : withClaimRoute(capture);
 }

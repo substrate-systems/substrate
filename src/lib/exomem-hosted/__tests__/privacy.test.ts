@@ -63,3 +63,48 @@ test("public analytics events pass through unchanged", () => {
   };
   assert.equal(filterPostHogCapture(capture, "https://example.test/exomem"), capture);
 });
+
+test("events from the claim page carry its route", () => {
+  const page = "https://example.test/endstate/claim/made-up-token_1";
+  const shown = "https://example.test/endstate/claim/[token]";
+  const sentAt = new Date(0);
+  const capture = {
+    event: "$pageview",
+    timestamp: sentAt,
+    properties: {
+      $current_url: `${page}?utm_source=mail#top`,
+      $pathname: "/endstate/claim/made-up-token_1",
+      $session_entry_url: page,
+      $exception_list: [{ value: `failed at ${page}, retry`, frames: [{ filename: page }] }],
+      $heatmap_data: { [page]: [{ x: 1 }] },
+      count: 3,
+    },
+    $set_once: { $initial_current_url: page },
+  };
+  const before = structuredClone(capture);
+
+  const sent = filterPostHogCapture(capture, page);
+  assert.deepEqual(sent, {
+    event: "$pageview",
+    timestamp: sentAt,
+    properties: {
+      $current_url: `${shown}?utm_source=mail#top`,
+      $pathname: "/endstate/claim/[token]",
+      $session_entry_url: shown,
+      $exception_list: [{ value: `failed at ${shown}, retry`, frames: [{ filename: shown }] }],
+      $heatmap_data: { [shown]: [{ x: 1 }] },
+      count: 3,
+    },
+    $set_once: { $initial_current_url: shown },
+  });
+  assert.deepEqual(capture, before);
+  // A later page still remembers where the session started.
+  assert.doesNotMatch(
+    JSON.stringify(filterPostHogCapture(capture, "https://example.test/")),
+    /made-up-token/
+  );
+  assert.deepEqual(filterVercelAnalyticsEvent({ type: "pageview", url: page }), {
+    type: "pageview",
+    url: shown,
+  });
+});
