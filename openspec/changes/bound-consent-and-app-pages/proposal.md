@@ -8,7 +8,7 @@ Consent, sign-in, Home and the other app pages are pages of their own. No page o
 
 ## What Changes
 
-- The authorize route also limits an IPv6 caller by its /48, after the /64 limit and before it writes a pending row. The limit keeps one /48 to at most half of the shared pending rows. An IPv4 address keeps its own limit.
+- The authorize route also limits an IPv6 caller by its /48, after the /64 limit and before it writes a pending row. Networks that share a /48 share a limit of 500 starts per fixed 10-minute window. An IPv4 address keeps its own limit.
 - Only the owner's browser session issues an access-log code. An app's token gets `403 ACCESS_LOG_BROWSER_REQUIRED`.
 - Every app page tells the browser not to show it inside another page, under `/exomem/` and at the product site's root.
 

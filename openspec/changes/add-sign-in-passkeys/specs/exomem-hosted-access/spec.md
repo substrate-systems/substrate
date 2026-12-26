@@ -482,11 +482,11 @@ On an account with a passkey or an authenticator app, adding or removing a facto
 
 ### Requirement: A first factor keeps only the session that added it
 
-The transaction that saves an account's first passkey or authenticator app SHALL end every other owner session of the account, and each app authorization that such a session approved and the app has not exchanged for tokens. It SHALL keep the session that added the factor, every connected app's grant and tokens, and access-log sessions. A further factor SHALL end no session. Home and the change's email SHALL say that other browsers were signed out.
+A first factor takes an account from no factor to one, even after removal or reset. The transaction SHALL keep only the ordinary owner session that adds it. It SHALL end each unexchanged app authorization unless that session's approval is on record. Recovery replaces the recovery session with an owner session. Connected apps SHALL keep their grants and tokens. Access-log sessions SHALL stay. A further factor SHALL end no session. Home and the email SHALL say that other browsers were signed out.
 
 #### Scenario: Two browsers and a first passkey
 
-- **WHEN** an owner is signed in on two browsers and adds the account's first passkey or authenticator app on one of them
+- **WHEN** an owner is signed in on two browsers and adds the account's first factor on one of them
 - **THEN** that browser stays signed in and the other one must sign in again with the factor
 - **AND** Home says "Other browsers are signed out." and the email says so too
 
@@ -495,6 +495,13 @@ The transaction that saves an account's first passkey or authenticator app SHALL
 - **WHEN** the other browser approves an app after the first factor is saved, or approved it before and the app has not exchanged its code
 - **THEN** the app receives no tokens from that approval
 - **AND** apps that were already connected stay connected
+
+#### Scenario: The approving session is no longer on record
+
+- **GIVEN** an owner session approved an app and the system has since deleted the pending row
+- **WHEN** that session adds a first factor before the app exchanges its code
+- **THEN** the app receives no tokens for that code
+- **AND** the app asks for consent again
 
 #### Scenario: Two sessions add a first factor at the same time
 

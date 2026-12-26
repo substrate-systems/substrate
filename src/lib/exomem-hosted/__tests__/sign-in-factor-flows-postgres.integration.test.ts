@@ -513,6 +513,35 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
       });
     }
 
+    it("keeps only the session that adds a factor after the owner removes the last one", async () => {
+      const original = await ownerSession(["email_code"]);
+      const { passkeyId } = await addPasskey(original, codeKeyPair("recovery").input);
+      await keysSide.removePasskey(original, passkeyId, { proof: null });
+      const current = await ownerSession(["email_code"]);
+      assert.ok(await live(original));
+
+      await addApp(current, null);
+
+      assert.deepEqual([await live(current), await live(original)], [true, false]);
+    });
+
+    it("requires fresh consent when the approving session is no longer on record", async () => {
+      const current = await ownerSession(["email_code"]);
+      const pending = await pendingConsent();
+      const code = await consent(current, pending);
+      assert.ok(code.attached);
+      const pruned = await pool.query(
+        "DELETE FROM exomem_oauth_authorization_transactions WHERE transaction_digest = $1",
+        [pending.transactionDigest]
+      );
+      assert.equal(pruned.rowCount, 1);
+
+      await addPasskey(current, codeKeyPair("recovery").input);
+
+      assert.equal(await exchange(code), null);
+      assert.ok(await exchange(await consent(current)));
+    });
+
     it("keeps every session when a further factor is added", async () => {
       const first = await ownerSession(["email_code"]);
       await addPasskey(first, codeKeyPair("recovery").input);

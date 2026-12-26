@@ -530,8 +530,8 @@ endpoint's `400` or `401`. Every value lives in
 
 | Rule                            | Counts                                             | Limit                              |
 | ------------------------------- | -------------------------------------------------- | ---------------------------------- |
-| `oauthAuthorizeIp`              | every `/authorize` request of one network address  | 60 in 10 minutes                   |
-| `oauthAuthorizeIpv6Prefix`      | every `/authorize` request of one IPv6 /48         | 500 in 10 minutes                  |
+| `oauthAuthorizeIp`              | `/authorize` starts per IPv4 address or IPv6 /64   | 60 in 10 minutes                   |
+| `oauthAuthorizeIpv6Prefix`      | `/authorize` starts per /48 after the /64 check    | 500 in 10 minutes                  |
 | `oauthClientRegisterIp`         | every dynamic registration of one network address  | 500 in 10 minutes                  |
 | `oauthClientRegisterIpv6Prefix` | every dynamic registration of one IPv6 /48         | 5,000 in 10 minutes                |
 | `oauthTokenIp`                  | every token request, before the form is read       | 6,000 a minute per network address |
@@ -541,6 +541,10 @@ endpoint's `400` or `401`. Every value lives in
 | `signInCodeFailureAccount`      | wrong codes for one owner's account                | 20 a day                           |
 | `signInCodeFailureEmail`        | wrong codes for one new person's email address     | 20 a day                           |
 | `signInCodeFailureNetwork`      | wrong sign-in codes from one network address       | 50 an hour                         |
+
+An office behind one IPv4 address or IPv6 /64 shares the first limit. Networks
+in one IPv6 /48 also share the second limit. Retries count. If the route refuses
+a start, the person can try again after the window ends.
 
 No authorize or token limit keys on a client ID: it is public, so such a limit
 would let anyone lock every user of an assistant out. One limit does key on a
