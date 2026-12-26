@@ -1018,6 +1018,7 @@ describe("Exomem Cloud gateway handler", () => {
           "cache-control": "public, max-age=3600",
           "set-cookie": "leak=me",
           "x-cell-debug": "internal-detail",
+          "x-evermatter-cloud-download-key": "cell-echo",
         });
         res.end('{"ok":true}');
       });
@@ -1037,6 +1038,7 @@ describe("Exomem Cloud gateway handler", () => {
         assert.equal(response.headers.get("cache-control"), "private, no-store");
         assert.equal(response.headers.get("set-cookie"), null);
         assert.equal(response.headers.get("x-cell-debug"), null);
+        assert.equal(response.headers.get("x-evermatter-cloud-download-key"), null);
       } finally {
         server.close();
         await once(server, "close");
@@ -1888,121 +1890,6 @@ describe("Cloud artifact fetch authority", () => {
     );
     assert.equal(await response.text(), "ok");
     assert.equal(grant, null);
-  });
-
-  for (const inspect of [true, false]) {
-    it(`ends an incomplete MCP body at 120 seconds ${inspect ? "including inspection" : "without inspection"} and frees its slot`, async (context) => {
-      context.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
-      let source!: ReadableStreamDefaultController<Uint8Array>;
-      let cancelled = false;
-      const request = new Request("http://gateway.invalid/mcp", {
-        method: "POST",
-        headers: { authorization: `Bearer ${CLIENT_BEARER}` },
-        body: new ReadableStream<Uint8Array>({
-          start(controller) {
-            source = controller;
-          },
-          cancel() {
-            cancelled = true;
-          },
-        }),
-        duplex: "half",
-      } as RequestInit);
-      let signal: AbortSignal | undefined;
-      const deps = baseDeps({
-        config: { ...TEST_CONFIG, transferToolsEnabled: inspect },
-        fetchCell: async (_url, init) => {
-          signal = init!.signal!;
-          await new Response(init!.body).text();
-          return new Response("ok");
-        },
-      });
-      const pending = handleCloudMcpRequest(request, deps);
-      await new Promise<void>((resolve) => setImmediate(resolve));
-      context.mock.timers.tick(5001);
-      await new Promise<void>((resolve) => setImmediate(resolve));
-      assert.ok(signal);
-      context.mock.timers.tick(120_000 - 5001 - 1);
-      source.enqueue(new TextEncoder().encode("{"));
-      await new Promise<void>((resolve) => setImmediate(resolve));
-      assert.equal(signal.aborted, false);
-      context.mock.timers.tick(1);
-      await new Promise<void>((resolve) => setImmediate(resolve));
-      assert.equal(signal.aborted, true);
-      assert.equal(cancelled, true);
-      const response = await pending;
-      assert.equal(response.status, 408);
-      const open = await Promise.all(
-        Array.from({ length: 4 }, () =>
-          handleCloudMcpRequest(postRequest({ bearer: CLIENT_BEARER, body: "{}" }), deps)
-        )
-      );
-      for (const reply of open) {
-        assert.equal(reply.status, 200);
-        await reply.body!.cancel();
-      }
-      assert.deepEqual(await response.json(), { error: "REQUEST_BODY_UNAVAILABLE" });
-    });
-  }
-
-  it("stops the MCP body deadline when the cell replies early", async (context) => {
-    context.mock.timers.enable({ apis: ["setTimeout"] });
-    const body = new TransformStream<Uint8Array, Uint8Array>();
-    const request = new Request("http://gateway.invalid/mcp", {
-      method: "POST",
-      headers: { authorization: `Bearer ${CLIENT_BEARER}` },
-      body: body.readable,
-      duplex: "half",
-    } as RequestInit);
-    let signal!: AbortSignal;
-    const response = await handleCloudMcpRequest(
-      request,
-      baseDeps({
-        fetchCell: async (_url, init) => {
-          signal = init!.signal!;
-          return new Response("early reply");
-        },
-      })
-    );
-    context.mock.timers.tick(120_001);
-    assert.equal(signal.aborted, false);
-    assert.equal(await response.text(), "early reply");
-    await body.writable.close();
-  });
-
-  it("stops the MCP deadline at the end of the body before a long call and a slow reply", async (context) => {
-    context.mock.timers.enable({ apis: ["setTimeout"] });
-    const answer = Promise.withResolvers<Response>();
-    const received = Promise.withResolvers<AbortSignal>();
-    const pending = handleCloudMcpRequest(
-      postRequest({ bearer: CLIENT_BEARER, body: "{}" }),
-      baseDeps({
-        fetchCell: async (_url, init) => {
-          await new Response(init!.body).text();
-          received.resolve(init!.signal!);
-          return answer.promise;
-        },
-      })
-    );
-    const signal = await received.promise;
-    context.mock.timers.tick(120_001);
-    assert.equal(signal.aborted, false);
-    let stream!: ReadableStreamDefaultController<Uint8Array>;
-    answer.resolve(
-      new Response(
-        new ReadableStream({
-          start(controller) {
-            stream = controller;
-          },
-        })
-      )
-    );
-    const response = await pending;
-    context.mock.timers.tick(120_001);
-    assert.equal(signal.aborted, false);
-    stream.enqueue(new TextEncoder().encode("ok"));
-    stream.close();
-    assert.equal(await response.text(), "ok");
   });
 
   it("passes a slow request through once without losing its outstanding read", async (context) => {

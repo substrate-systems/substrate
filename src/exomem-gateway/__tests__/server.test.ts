@@ -79,7 +79,10 @@ describe("standalone Exomem gateway adapter", () => {
       assert.equal(upload.status, 201);
       assert.equal(upload.headers.get("cache-control"), "private, no-store, max-age=0");
       assert.equal((await fetch(`${baseUrl}/upload`)).status, 404);
-      assert.equal(await (await fetch(`${baseUrl}/upload/sessions/sender`)).text(), "#evermatter\n");
+      assert.equal(
+        await (await fetch(`${baseUrl}/upload/sessions/sender`)).text(),
+        "#evermatter\n"
+      );
       assert.equal(await (await fetch(`${baseUrl}/download?path=a`)).text(), "original");
       assert.equal((await fetch(`${baseUrl}/download`, { method: "POST" })).status, 404);
     } finally {
@@ -266,6 +269,121 @@ describe("standalone Exomem gateway adapter", () => {
     await draining;
     assert.ok(Date.now() - started < 500, "drain must not outlive its deadline");
     await assert.rejects(active.text());
+  });
+
+  describe("the time to send an MCP body", () => {
+    const unfinished = "POST /mcp HTTP/1.1\r\nHost: gateway\r\nContent-Length: 10\r\n\r\n{";
+
+    async function withGateway(
+      handleCloudMcp: NonNullable<Parameters<typeof createGatewayServer>[0]>["handleCloudMcp"],
+      run: (baseUrl: string, socket: Awaited<ReturnType<typeof connectedSocket>>) => Promise<void>
+    ) {
+      const server = createGatewayServer({ maxInflight: 1, mcpBodyMs: 150, handleCloudMcp });
+      const baseUrl = await listen(server);
+      const socket = await connectedSocket(Number(new URL(baseUrl).port));
+      try {
+        await run(baseUrl, socket);
+      } finally {
+        socket.destroy();
+        server.closeAllConnections();
+        server.close();
+        await once(server, "close");
+      }
+    }
+
+    async function readAll(socket: Awaited<ReturnType<typeof connectedSocket>>): Promise<string> {
+      let output = "";
+      socket.on("data", (chunk) => {
+        output += chunk.toString();
+      });
+      await once(socket, "close");
+      return output;
+    }
+
+    it("tells the client 408, ends the cell's request and frees the slot", async () => {
+      let signal: AbortSignal | undefined;
+      await withGateway(
+        async (request) => {
+          if (signal) return new Response("next");
+          signal = request.signal;
+          await request.text();
+          return new Response("never");
+        },
+        async (baseUrl, socket) => {
+          const answer = readAll(socket);
+          socket.write(unfinished);
+          const text = await answer;
+          assert.match(text, /^HTTP\/1\.1 408 /);
+          assert.match(text, /connection: close/i);
+          assert.match(text, /\{"error":"REQUEST_BODY_UNAVAILABLE"\}/);
+          await waitFor(() => signal?.aborted === true, "the request to be aborted");
+          const next = await fetch(`${baseUrl}/mcp`, { method: "POST", body: "{}" });
+          assert.equal(await next.text(), "next");
+        }
+      );
+    });
+
+    it("ends an unfinished request that is still waiting to be admitted", async () => {
+      const lookup = Promise.withResolvers<void>();
+      let cancelled = false;
+      let calls = 0;
+      await withGateway(
+        async () => {
+          calls += 1;
+          if (calls > 1) return new Response("next");
+          await lookup.promise;
+          return new Response(new ReadableStream({ cancel: () => void (cancelled = true) }));
+        },
+        async (baseUrl, socket) => {
+          const answer = readAll(socket);
+          socket.write(unfinished);
+          assert.match(await answer, /^HTTP\/1\.1 408 /);
+          const next = await fetch(`${baseUrl}/mcp`, { method: "POST", body: "{}" });
+          assert.equal(await next.text(), "next", "the slot is free before the lookup settles");
+          lookup.resolve();
+          await waitFor(() => cancelled, "the late reply to be cancelled");
+        }
+      );
+    });
+
+    it("leaves a request alone once its whole body has arrived, read or not", async () => {
+      await withGateway(
+        async () => {
+          await new Promise((resolve) => setTimeout(resolve, 400));
+          return new Response("slow tool");
+        },
+        async (baseUrl) => {
+          const response = await fetch(`${baseUrl}/mcp`, { method: "POST", body: "{}" });
+          assert.equal(response.status, 200);
+          assert.equal(await response.text(), "slow tool");
+        }
+      );
+    });
+
+    it("leaves a reply that has started alone", async () => {
+      await withGateway(
+        async () =>
+          new Response(
+            new ReadableStream({
+              async start(controller) {
+                controller.enqueue(new TextEncoder().encode("early "));
+                await new Promise((resolve) => setTimeout(resolve, 400));
+                controller.enqueue(new TextEncoder().encode("reply"));
+                controller.close();
+              },
+            })
+          ),
+        async (_baseUrl, socket) => {
+          let output = "";
+          socket.on("data", (chunk) => {
+            output += chunk.toString();
+          });
+          socket.write(unfinished);
+          await waitFor(() => output.includes("reply"), "the whole reply");
+          assert.match(output, /^HTTP\/1\.1 200 /);
+        }
+      );
+    });
   });
 
   it("gives a slow 100 MiB upload the full 900 s instead of Node's 300 s default", () => {

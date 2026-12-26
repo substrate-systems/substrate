@@ -1131,6 +1131,36 @@ describe("Agent download ticket at the gateway", () => {
     assert.match(full.headers.get("retry-after") ?? "", /^\d+$/);
     await refuses(full, 429, "RATE_LIMITED", "a full pool");
 
+    // The owner's browser and the owner's agent share the pool.
+    const browserTicket = signDownloadTicket(
+      {
+        tenantId: EXAMPLE_LOGIN.tenantId,
+        cellId: EXAMPLE_LOGIN.cellId,
+        familyId: EXAMPLE_LOGIN.familyId,
+        grantId: EXAMPLE_LOGIN.grantId,
+        path: "a.mp4",
+      },
+      CONTROL_PLANE_KEY
+    );
+    const seek = () =>
+      handleCloudDownloadRequest(
+        new Request(
+          `http://gateway.invalid/download?${new URLSearchParams({ path: "a.mp4", ticket: browserTicket })}`,
+          { headers: { range: "bytes=2-5" } }
+        ),
+        agentDeps({
+          maxMediaDownloads: 1,
+          findLogin: async () => ({
+            ...EXAMPLE_LOGIN,
+            clientId: "exomem-home",
+            firstParty: true,
+            client: { ...EXAMPLE_LOGIN.client, admissionMode: "first_party" },
+          }),
+          fetchCell: async () => new Response("cdef", { status: 206 }),
+        })
+      );
+    await refuses(await seek(), 429, "RATE_LIMITED", "a browser seek while an agent downloads");
+
     const mcp = await handleCloudMcpRequest(
       new Request(`http://gateway.invalid${EXAMPLE_CONFIG.mcpPath}`, {
         method: "POST",
@@ -1148,12 +1178,39 @@ describe("Agent download ticket at the gateway", () => {
     assert.equal(await mcp.text(), "served");
 
     await open.body?.cancel();
+    const served = await seek();
+    assert.equal(served.status, 206, "the browser gets the slot that the agent gave back");
+    await served.text();
     const after = await handleCloudDownloadRequest(
       agentRequest(),
       agentDeps({ maxMediaDownloads: 1, fetchCell: async () => new Response("menu") })
     );
     assert.equal(after.status, 200, "a finished download gives its slot back");
     await after.text();
+  });
+
+  it("gives the media slot back when the caller leaves during the login lookup", async () => {
+    const caller = new AbortController();
+    const looking = Promise.withResolvers<void>();
+    const left = handleCloudDownloadRequest(
+      new Request(agentRequest(), { signal: caller.signal }),
+      agentDeps({
+        maxMediaDownloads: 1,
+        findLogin: () => {
+          looking.resolve();
+          return new Promise(() => undefined);
+        },
+        fetchCell: async () => assert.fail("a caller who left reaches no cell"),
+      })
+    );
+    await looking.promise;
+    caller.abort();
+    await assert.rejects(left);
+    const next = await handleCloudDownloadRequest(
+      agentRequest(),
+      agentDeps({ maxMediaDownloads: 1, fetchCell: async () => new Response("menu") })
+    );
+    assert.equal(await next.text(), "menu");
   });
 
   it("never writes the ticket or its key to a log", async () => {

@@ -68,6 +68,7 @@ export type GatewayServerOptions = {
   maxInflight?: number;
   downloadIdleMs?: number;
   downloadTotalMs?: number;
+  mcpBodyMs?: number;
 };
 
 export function validateGatewayEnvironment(
@@ -123,9 +124,9 @@ async function writeResponse(
   target: ServerResponse,
   onHeadersWritten?: () => void
 ): Promise<void> {
-  // The client may have gone while the handler waited. Its close event has fired, so
-  // piping would never settle and the caller would keep its slots.
-  if (target.destroyed) {
+  // The client may have gone while the handler waited, or its body deadline has already
+  // answered it. Piping would then never settle and the caller would keep its slots.
+  if (target.destroyed || target.headersSent) {
     await response.body?.cancel().catch(() => undefined);
     return;
   }
@@ -163,6 +164,32 @@ async function writeResponse(
 }
 
 const UPLOAD_REQUEST_TIMEOUT_MS = 900_000;
+const MCP_BODY_TIMEOUT_MS = 120_000;
+
+/**
+ * Answers 408 and closes the connection when the client has not finished sending its
+ * request in time. The clock belongs here: only the HTTP parser knows that the whole
+ * body has arrived, whatever the handler has read of it. Closing the connection fires
+ * the response's close event, which aborts the handler and its cell request.
+ */
+function limitRequestBody(
+  request: IncomingMessage,
+  response: ServerResponse,
+  milliseconds: number,
+  onExpired: () => void
+): NodeJS.Timeout {
+  return setTimeout(() => {
+    if (request.complete || response.headersSent || response.destroyed) return;
+    response
+      .writeHead(408, {
+        ...CACHE_HEADERS,
+        connection: "close",
+        "content-type": "application/json",
+      })
+      .end(JSON.stringify({ error: "REQUEST_BODY_UNAVAILABLE" }));
+    onExpired();
+  }, milliseconds);
+}
 
 function boundedMilliseconds(value: number, name: string): number {
   if (!Number.isInteger(value) || value < 1 || value > 3_600_000) {
@@ -207,12 +234,14 @@ export function createGatewayServer(options: GatewayServerOptions = {}): Server 
     options.downloadTotalMs ?? Number(process.env.EXOMEM_GATEWAY_DOWNLOAD_TOTAL_MS ?? 900_000),
     "EXOMEM_GATEWAY_DOWNLOAD_TOTAL_MS"
   );
+  const mcpBodyMs = boundedMilliseconds(options.mcpBodyMs ?? MCP_BODY_TIMEOUT_MS, "mcpBodyMs");
   let inflight = 0;
   const state: GatewayServerState = { draining: false, aborts: new Set() };
   const server = createServer(async (request, response) => {
     let counted = false;
     let abort: AbortController | undefined;
     let downloadTotalTimer: NodeJS.Timeout | undefined;
+    let bodyTimer: NodeJS.Timeout | undefined;
     let boundedDownload = false;
     try {
       const path = new URL(request.url ?? "/", "http://gateway.invalid").pathname;
@@ -318,6 +347,9 @@ export function createGatewayServer(options: GatewayServerOptions = {}): Server 
           return true;
         },
       };
+      if (handle === handleCloudMcp && request.method === "POST") {
+        bodyTimer = limitRequestBody(request, response, mcpBodyMs, serverSlot.release);
+      }
       // The idle bound starts at the headers, so a slow staging or hydration is
       // bounded by the total cap alone.
       await writeResponse(
@@ -335,6 +367,7 @@ export function createGatewayServer(options: GatewayServerOptions = {}): Server 
       else response.destroy();
     } finally {
       clearTimeout(downloadTotalTimer);
+      clearTimeout(bodyTimer);
       if (boundedDownload) response.setTimeout(0);
       if (counted) inflight -= 1;
       if (abort) state.aborts.delete(abort);

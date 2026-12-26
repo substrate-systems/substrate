@@ -204,7 +204,6 @@ const MAX_CLOUD_IDENTITY_CONCURRENCY = 4;
 const MAX_CLOUD_TENANT_CONCURRENCY = 8;
 // Ordinary MCP calls are well below the 1 MiB inspection limit. The gateway streams
 // larger bodies, and files use the upload route. At about 70 kbit/s, 1 MiB takes 120 seconds.
-const MCP_BODY_TIMEOUT_MS = 120_000;
 const DEFAULT_MAX_MEDIA_DOWNLOADS = 16;
 const DEFAULT_MAX_UPLOAD_SESSIONS = 16;
 const MEDIA_POOL_RETRY_AFTER_SECONDS = 30;
@@ -631,37 +630,6 @@ async function authenticateCloudBearer(
 }
 
 /**
- * Inspection can hand a partially read stream to the cell. Keep one deadline
- * across both readers and stop it when the body ends or the cell replies early.
- */
-async function receiveMcpBody(
-  request: Request,
-  deadline: number,
-  serve: (request: Request) => Promise<Response>
-): Promise<Response | null> {
-  if (request.method !== "POST" || !request.body) return serve(request);
-  const remaining = deadline - Date.now();
-  if (remaining <= 0) return null;
-  const stop = new AbortController();
-  const signal = AbortSignal.any([request.signal, stop.signal]);
-  const timeout = Promise.withResolvers<null>();
-  const timer = setTimeout(() => {
-    timeout.resolve(null);
-    stop.abort();
-  }, remaining);
-  try {
-    const body = request.body.pipeThrough(
-      new TransformStream<Uint8Array, Uint8Array>({ flush: () => clearTimeout(timer) }),
-      { signal }
-    );
-    const bounded = new Request(request, { body, signal, duplex: "half" } as RequestInit);
-    return await Promise.race([serve(bounded), timeout.promise]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-/**
  * D3's pass-through. Every branch below is numbered in the order it runs.
  * D3 lists the same steps with the IP limit before the token lookup; the
  * Home channel's first-party exemption (launch-exomem-cloud-web) moved it.
@@ -670,7 +638,6 @@ export async function handleCloudMcpRequest(
   request: Request,
   dependencies: CloudGatewayDependencies = {}
 ): Promise<Response> {
-  const bodyDeadline = Date.now() + MCP_BODY_TIMEOUT_MS;
   const config = dependencies.config ?? loadExomemCloudConfig();
   const takeRateLimit = dependencies.takeRateLimit ?? takeExomemRateLimit;
 
@@ -730,12 +697,7 @@ export async function handleCloudMcpRequest(
     return proxyToCell(request, access, config, dependencies, slot, prepared);
   };
   try {
-    const response = await receiveMcpBody(request, bodyDeadline, serve);
-    if (!response) {
-      slot.release();
-      return errorResponse(408, "REQUEST_BODY_UNAVAILABLE");
-    }
-    return releaseConcurrencyWhenBodyEnds(response, slot.release);
+    return releaseConcurrencyWhenBodyEnds(await serve(request), slot.release);
   } catch (error) {
     slot.release();
     throw error;
@@ -2171,6 +2133,19 @@ type DownloadCaller = {
   ticket?: boolean;
 };
 
+/** Stops waiting when the caller is gone, so a slow lookup cannot keep the caller's slots. */
+async function whileConnected<T>(signal: AbortSignal, work: Promise<T>): Promise<T> {
+  const gone = Promise.withResolvers<never>();
+  const leave = () => gone.reject(signal.reason);
+  signal.addEventListener("abort", leave, { once: true });
+  if (signal.aborted) leave();
+  try {
+    return await Promise.race([work, gone.promise]);
+  } finally {
+    signal.removeEventListener("abort", leave);
+  }
+}
+
 /**
  * What every download credential shares once the caller is identified: a selected
  * cell, the identity's rate limit and slot, the login as it is now, the cell's
@@ -2214,7 +2189,10 @@ async function serveDownloadForLogin(
   // shared with MCP) rather than fill it for as long as a viewer keeps watching.
   if (caller.ticket) dependencies.serverSlot?.release();
   try {
-    const login = await findLogin(caller.selector, config.acceptedResources);
+    const login = await whileConnected(
+      request.signal,
+      findLogin(caller.selector, config.acceptedResources)
+    );
     if (!login || !caller.accepts(login)) {
       release();
       return caller.refuse();
