@@ -505,6 +505,9 @@ describe("Cloud download ticket at the gateway", () => {
 
   it("refuses a ticket that is expired, for another path, forged or the wrong shape before any lookup or cell contact", async () => {
     const issuedLongAgo = Math.floor(Date.now() / 1000) - downloadTicketLifetimeSeconds() - 5;
+    // The last character can hold unused bits, so change one inside the signature.
+    const valid = ticket();
+    const tampered = `${valid.slice(0, -5)}${valid.at(-5) === "A" ? "B" : "A"}${valid.slice(-4)}`;
     const cases: Array<[string, Request]> = [
       ["expired", ticketRequest(ticket({ now: issuedLongAgo }))],
       ["another path", ticketRequest(ticket({}, "Recordings/other.mp4"))],
@@ -512,7 +515,7 @@ describe("Cloud download ticket at the gateway", () => {
         "wrong key",
         ticketRequest(signDownloadTicket({ ...CLAIMS, path: PATH }, Buffer.alloc(32, 12))),
       ],
-      ["tampered", ticketRequest(`${ticket().slice(0, -2)}AA`)],
+      ["tampered", ticketRequest(tampered)],
       ["not a ticket", ticketRequest("x")],
     ];
     for (const [name, request] of cases) {
