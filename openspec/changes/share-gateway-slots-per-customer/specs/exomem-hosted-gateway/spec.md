@@ -33,8 +33,8 @@ The gateway SHALL release slots when replies end, fail or are cancelled.
 ### Requirement: The gateway bounds the time to receive an MCP body
 
 The gateway SHALL allow 120 seconds in total from the start of an MCP request to receive its body, including inspection and forwarding.
-The deadline SHALL end when the gateway receives the complete body or starts its reply, whichever comes first. A body that has arrived counts as received even if nothing has read it yet.
-If the deadline expires, the gateway SHALL return HTTP 408 with `REQUEST_BODY_UNAVAILABLE`, close the connection, abort any upstream request and release the slots, even if bytes still arrive or the call still waits for admission.
+The deadline SHALL end when the complete body has arrived, read or not, or when the gateway starts its reply.
+If the deadline expires, the gateway SHALL return HTTP 408 with `REQUEST_BODY_UNAVAILABLE`, close the connection, abort any upstream request and release the slots.
 
 #### Scenario: Inspection gives way to streaming
 
