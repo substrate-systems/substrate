@@ -85,8 +85,8 @@ export default function ExomemTermsPage() {
       <p>
         For every other substantiated notice that content is illegal or breaches these terms, we
         write to the account holder and ask them to remove the item. If they do not, we decide what
-        the law requires, and tell them why. The account holder can reply or object through the
-        contact address below, or go to court. The{" "}
+        the law requires, and tell them why in a statement of reasons. The account holder can reply
+        or object through the contact address below, or go to court. The{" "}
         <Link href={productHref("/exomem/support")}>support page</Link> explains how to report
         content and how we handle a notice.
       </p>
