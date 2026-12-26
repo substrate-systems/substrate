@@ -39,6 +39,10 @@ describe("PostHog privacy configuration", () => {
     );
   });
 
+  it("asks for no feature flags, because that request skips the filter", () => {
+    assert.match(providers, /advanced_disable_feature_flags:\s*true/);
+  });
+
   it("keeps ingestion same-origin so ad blockers do not bias the data", () => {
     // Loss to blockers is silent and biased, not random: it skews hardest among
     // Windows power users, which is precisely the Endstate audience.

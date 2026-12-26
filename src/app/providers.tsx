@@ -79,6 +79,8 @@ export function PostHogProvider({ children }: { children: React.ReactNode }) {
       capture_performance: true,
       capture_exceptions: true,
       person_profiles: "identified_only",
+      // The site evaluates no feature flags, and that request does not pass through before_send.
+      advanced_disable_feature_flags: true,
       before_send: (capture) => filterPostHogCapture(capture, window.location.href),
     });
     postHogInitialized = true;
