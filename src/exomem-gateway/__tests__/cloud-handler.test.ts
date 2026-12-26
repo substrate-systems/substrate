@@ -19,12 +19,18 @@ import type { ActiveCloudServiceCredential } from "../../lib/exomem-hosted/cloud
 import {
   buildCloudProtectedResourceMetadata,
   handleCloudDiscoveryRequest,
+  handleCloudDownloadRequest,
   handleCloudImportRecipientRequest,
   handleCloudMcpRequest,
+  handleCloudUploadRequest,
   resetCloudGatewayConcurrencyForTests,
   type CloudGatewayDependencies,
 } from "../cloud-handler";
-import { CLOUD_DOWNLOAD_KEY_HEADER, signCloudDownloadKey } from "../cloud-origin";
+import {
+  CLOUD_DOWNLOAD_KEY_HEADER,
+  signCloudDownloadKey,
+  signCloudUploadRoute,
+} from "../cloud-origin";
 import {
   DOWNLOAD_TICKET_CONTRACT,
   EXAMPLE_CONFIG,
@@ -1093,7 +1099,7 @@ describe("Exomem Cloud gateway handler", () => {
           })) as typeof fetch,
       });
 
-      // Saturate this identity's four per-tenant concurrency slots. Each call
+      // Saturate this app's four slots. Each call
       // returns as soon as headers arrive — the bodies stay open.
       const inFlight = await Promise.all(
         Array.from({ length: 4 }, () =>
@@ -1126,6 +1132,127 @@ describe("Exomem Cloud gateway handler", () => {
       );
       assert.equal(sixth.status, 200, "slots must be free again once the bodies actually ended");
       await sixth.body?.cancel();
+    });
+
+    it("shares eight slots across four apps and returns each slot when the reply ends, fails or is cancelled", async () => {
+      const streams: ReadableStreamDefaultController<Uint8Array>[] = [];
+      const deps = baseDeps({
+        fetchCell: async () =>
+          new Response(
+            new ReadableStream<Uint8Array>({
+              start(controller) {
+                streams.push(controller);
+              },
+            })
+          ),
+      });
+      const call = (app: number, tenantId = VALID_ACCESS.tenantId) =>
+        handleCloudMcpRequest(postRequest({ bearer: CLIENT_BEARER, body: "{}" }), {
+          ...deps,
+          findAccessToken: async () => ({ ...VALID_ACCESS, tenantId, clientId: `app-${app}` }),
+        });
+      const open = await Promise.all(Array.from({ length: 8 }, (_, i) => call(i % 4)));
+      for (const response of open) assert.equal(response.status, 200);
+      const neighbour = await call(0, "another-tenant");
+      assert.equal(neighbour.status, 200);
+      await neighbour.body!.cancel();
+      const ninth = await call(0);
+      assert.equal(ninth.status, 429);
+      assert.deepEqual(await ninth.json(), { error: "RATE_LIMITED" });
+
+      streams[0].close();
+      await open[0].text();
+      streams[1].error(new Error("reply interrupted"));
+      await assert.rejects(open[1].text(), /reply interrupted/);
+      await open[2].body!.cancel();
+      const replacements = await Promise.all([call(0), call(1), call(2)]);
+      for (const response of replacements) assert.equal(response.status, 200);
+      assert.equal((await call(3)).status, 429);
+      for (const response of [...open.slice(3), ...replacements]) await response.body!.cancel();
+    });
+
+    it("counts every shared route against the same customer and rates each app separately", async () => {
+      const deps = baseDeps({ fetchCell: async () => new Response(new ReadableStream()) });
+      const open = await Promise.all(
+        Array.from({ length: 8 }, (_, i) =>
+          handleCloudMcpRequest(postRequest({ bearer: CLIENT_BEARER, body: "{}" }), {
+            ...deps,
+            findAccessToken: async () => ({
+              ...VALID_ACCESS,
+              tenantId: EXAMPLE_LOGIN.tenantId,
+              clientId: `app-${i}`,
+            }),
+          })
+        )
+      );
+      for (const response of open) assert.equal(response.status, 200);
+      const keys: string[] = [];
+      const otherApp = baseDeps({
+        config: EXAMPLE_CONFIG,
+        findAccessToken: async () => ({ ...EXAMPLE_LOGIN, scopes: VALID_ACCESS.scopes }),
+        findLogin: async () => EXAMPLE_LOGIN,
+        takeRateLimit: async (_rule, key) => {
+          keys.push(key);
+          return true;
+        },
+        findImportServingTarget: async () => undefined,
+        fetchCell: async () => assert.fail("a full pool should refuse the call before forwarding"),
+      });
+      const headers = { authorization: `Bearer ${CLIENT_BEARER}` };
+      const get = (path: string) => new Request(`http://gateway.invalid/${path}`, { headers });
+      const capsule = await signCloudUploadRoute(EXAMPLE_LOGIN, EXAMPLE_SIGNING_KEY);
+      const upload = new Request("http://gateway.invalid/upload", {
+        method: "POST",
+        headers: {
+          authorization: `Bearer exomem-cloud-upload:v1:${Buffer.from(capsule, "ascii").toString("hex")}:${"ab".repeat(32)}`,
+        },
+      });
+      const replies = await Promise.all([
+        handleCloudDiscoveryRequest(get(".well-known/exomem-cell"), otherApp),
+        handleCloudDownloadRequest(get("download?path=example.txt"), otherApp),
+        handleCloudImportRecipientRequest(
+          get("import-recipient?import_id=1d4f6a2e-5b3c-4e7d-8f9a-0b1c2d3e4f5a"),
+          otherApp
+        ),
+        handleCloudUploadRequest(upload, otherApp),
+      ]);
+      for (const response of replies) assert.equal(response.status, 429);
+      assert.deepEqual(keys, Array(4).fill(`${EXAMPLE_LOGIN.tenantId}:${EXAMPLE_LOGIN.clientId}`));
+      for (const response of open) await response.body!.cancel();
+    });
+
+    it("returns the customer slot during a hold and checks it again before retrying", async () => {
+      const cell = await startStandInCell({ kind: "ok", chunks: [] });
+      const left = Promise.withResolvers<void>();
+      let attempts = 0;
+      const deps = baseDeps({ fetchCell: async () => new Response(new ReadableStream()) });
+      const call = (index: number) =>
+        handleCloudMcpRequest(postRequest({ bearer: CLIENT_BEARER, body: "{}" }), {
+          ...deps,
+          findAccessToken: async () => ({ ...VALID_ACCESS, clientId: `other-${index % 2}` }),
+        });
+      try {
+        const held = handleCloudMcpRequest(postRequest({ bearer: CLIENT_BEARER, body: "{}" }), {
+          ...deps,
+          upstream: testUpstream({ EXOMEM_CLOUD_HOLD_BUDGET_SECONDS: "10" }),
+          cellOrigin: () => `http://127.0.0.1:${cell.port}`,
+          serverSlot: { release: left.resolve, take: () => true },
+          fetchCell: async () => {
+            if (++attempts > 1) return new Response("ok");
+            throw Object.assign(new TypeError("fetch failed"), { cause: { code: "ECONNREFUSED" } });
+          },
+        });
+        await left.promise;
+        const open = await Promise.all(Array.from({ length: 8 }, (_, i) => call(i)));
+        for (const response of open) assert.equal(response.status, 200);
+        assert.equal((await held).status, 429);
+        for (const response of open) await response.body!.cancel();
+        const next = await call(0);
+        assert.equal(next.status, 200);
+        await next.body!.cancel();
+      } finally {
+        await cell.close();
+      }
     });
 
     it("answers CELL_AUTH_MISMATCH on a cell 401 and never relays its body", async () => {
@@ -1759,6 +1886,96 @@ describe("Cloud artifact fetch authority", () => {
     );
     assert.equal(await response.text(), "ok");
     assert.equal(grant, null);
+  });
+
+  for (const inspect of [true, false]) {
+    it(`ends a stalled MCP body at 30 seconds ${inspect ? "including inspection" : "without inspection"} and frees its slot`, async (context) => {
+      context.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
+      let source!: ReadableStreamDefaultController<Uint8Array>;
+      let cancelled = false;
+      const request = new Request("http://gateway.invalid/mcp", {
+        method: "POST",
+        headers: { authorization: `Bearer ${CLIENT_BEARER}` },
+        body: new ReadableStream<Uint8Array>({
+          start(controller) {
+            source = controller;
+          },
+          cancel() {
+            cancelled = true;
+          },
+        }),
+        duplex: "half",
+      } as RequestInit);
+      let signal: AbortSignal | undefined;
+      const deps = baseDeps({
+        config: { ...TEST_CONFIG, transferToolsEnabled: inspect },
+        fetchCell: async (_url, init) => {
+          signal = init!.signal!;
+          await new Response(init!.body).text();
+          return new Response("ok");
+        },
+      });
+      const pending = handleCloudMcpRequest(request, deps);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      context.mock.timers.tick(5001);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      assert.ok(signal);
+      source.enqueue(new TextEncoder().encode("{"));
+      context.mock.timers.tick(24_998);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      assert.equal(signal.aborted, false);
+      context.mock.timers.tick(1);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      assert.equal(signal.aborted, true);
+      assert.equal(cancelled, true);
+      const response = await pending;
+      assert.equal(response.status, 408);
+      const open = await Promise.all(
+        Array.from({ length: 4 }, () =>
+          handleCloudMcpRequest(postRequest({ bearer: CLIENT_BEARER, body: "{}" }), deps)
+        )
+      );
+      for (const reply of open) {
+        assert.equal(reply.status, 200);
+        await reply.body!.cancel();
+      }
+      assert.deepEqual(await response.json(), { error: "REQUEST_BODY_UNAVAILABLE" });
+    });
+  }
+
+  it("stops the MCP deadline at the end of the body before a long call and a slow reply", async (context) => {
+    context.mock.timers.enable({ apis: ["setTimeout"] });
+    const answer = Promise.withResolvers<Response>();
+    const received = Promise.withResolvers<AbortSignal>();
+    const pending = handleCloudMcpRequest(
+      postRequest({ bearer: CLIENT_BEARER, body: "{}" }),
+      baseDeps({
+        fetchCell: async (_url, init) => {
+          await new Response(init!.body).text();
+          received.resolve(init!.signal!);
+          return answer.promise;
+        },
+      })
+    );
+    const signal = await received.promise;
+    context.mock.timers.tick(60_000);
+    assert.equal(signal.aborted, false);
+    let stream!: ReadableStreamDefaultController<Uint8Array>;
+    answer.resolve(
+      new Response(
+        new ReadableStream({
+          start(controller) {
+            stream = controller;
+          },
+        })
+      )
+    );
+    const response = await pending;
+    context.mock.timers.tick(60_000);
+    assert.equal(signal.aborted, false);
+    stream.enqueue(new TextEncoder().encode("ok"));
+    stream.close();
+    assert.equal(await response.text(), "ok");
   });
 
   it("passes a slow request through once without losing its outstanding read", async (context) => {
