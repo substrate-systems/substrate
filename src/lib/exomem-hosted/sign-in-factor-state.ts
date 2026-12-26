@@ -337,7 +337,7 @@ export async function recordFactorCheck(tx: ExomemSql, sessionId: string, method
 }
 
 /**
- * Ends the account's owner sessions except `sessionId`, and every app authorization that no app has
+ * Ends the account's owner sessions except `sessionId`, and every approved app authorization that no app has
  * exchanged yet. Connected apps keep their grants and tokens. The caller holds the tenant row, which
  * a consent and a code exchange take first and then read the session or the code again, so either
  * one finishes before this change or sees it.

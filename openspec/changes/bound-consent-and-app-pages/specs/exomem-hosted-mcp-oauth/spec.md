@@ -2,7 +2,7 @@
 
 ### Requirement: Authorization requests are limited by network
 
-The authorize route SHALL allow at most 60 starts per IPv4 address or IPv6 /64 in each fixed 10-minute window. For IPv6, the route SHALL then allow at most 500 starts per /48 in that window. An IPv4 caller SHALL meet only its address limit. The route SHALL count retries and check each applicable limit before it writes a pending authorization.
+The authorize route SHALL allow at most 60 starts per IPv4 address or IPv6 /64 in each fixed 10-minute window. For IPv6, the route SHALL then allow at most 500 starts per /48 in its own fixed 10-minute window. An IPv4 caller SHALL meet only its address limit. The route SHALL count retries and check each applicable limit before it writes a pending authorization.
 
 #### Scenario: An office reaches its address limit
 

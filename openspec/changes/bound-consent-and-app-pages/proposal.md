@@ -1,10 +1,10 @@
 ## Why
 
-An app starts a connection at the authorize route. The route limits starts per address, and per /64 for IPv6. The register route also limits the /48 that a network holds. The authorize route should follow the same rule.
+An app starts a connection at the authorize route. The register and authorize routes follow one rule: a limit per IPv4 address or IPv6 /64, and a wider one per IPv6 /48.
 
-An access-log code opens the owner's log without a sign-in for as long as it lasts. The owner makes one on the access log page and saves it. An app has no use for that action.
+The owner makes an access-log code on the access log page and saves it. Only the owner's browser session makes one.
 
-Every page of the site is a page of its own. No page of the product shows one inside another page, and the response should say so to the browser.
+Every page of the site is a page of its own, and its response says so to the browser.
 
 ## What Changes
 
