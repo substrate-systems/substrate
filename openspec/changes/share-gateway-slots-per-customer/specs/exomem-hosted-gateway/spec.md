@@ -51,6 +51,11 @@ If the deadline expires, the gateway SHALL return HTTP 408 with `REQUEST_BODY_UN
 - **WHEN** the deadline expires while the gateway still waits for a lookup
 - **THEN** the client receives HTTP 408 and the server slot is free before the lookup settles
 
+#### Scenario: The answer would wait behind an earlier reply
+
+- **WHEN** the deadline expires for a request that waits behind another reply on the same connection
+- **THEN** the gateway closes the connection without an answer, and both requests end
+
 #### Scenario: A tool takes longer than the body deadline
 
 - **WHEN** the body arrives in time and the cell takes more than 120 seconds to reply

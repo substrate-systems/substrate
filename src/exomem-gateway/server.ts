@@ -180,6 +180,13 @@ function limitRequestBody(
 ): NodeJS.Timeout {
   return setTimeout(() => {
     if (request.complete || response.headersSent || response.destroyed) return;
+    onExpired();
+    // A pipelined request whose turn to answer has not come has no socket yet. Its 408 would wait
+    // behind the earlier reply, so the connection ends instead.
+    if (!response.socket) {
+      request.destroy();
+      return;
+    }
     response
       .writeHead(408, {
         ...CACHE_HEADERS,
@@ -187,7 +194,6 @@ function limitRequestBody(
         "content-type": "application/json",
       })
       .end(JSON.stringify({ error: "REQUEST_BODY_UNAVAILABLE" }));
-    onExpired();
   }, milliseconds);
 }
 
@@ -360,6 +366,8 @@ export function createGatewayServer(options: GatewayServerOptions = {}): Server 
         }
       );
     } catch (error) {
+      // The client has left or already has its whole answer.
+      if (response.destroyed || response.writableEnded) return;
       if (!response.headersSent)
         response
           .writeHead(error instanceof InvalidNodeRequestError ? 400 : 503, CACHE_HEADERS)

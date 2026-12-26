@@ -1892,6 +1892,61 @@ describe("Cloud artifact fetch authority", () => {
     assert.equal(grant, null);
   });
 
+  it("does nothing more for a caller who left, and gives the slot back at once", async () => {
+    const caller = () => {
+      const left = new AbortController();
+      const sent = new Request(postRequest({ bearer: CLIENT_BEARER, body: "{}" }), {
+        signal: left.signal,
+      });
+      return { left, sent };
+    };
+
+    const during = caller();
+    const lookup = Promise.withResolvers<typeof VALID_ACCESS>();
+    const admission = handleCloudMcpRequest(
+      during.sent,
+      baseDeps({
+        findAccessToken: () => lookup.promise,
+        takeRateLimit: async (_policy, key) => {
+          assert.notEqual(key, `${VALID_ACCESS.tenantId}:${VALID_ACCESS.clientId}`);
+          return true;
+        },
+      })
+    );
+    during.left.abort();
+    lookup.resolve(VALID_ACCESS);
+    assert.equal((await admission).status, 408);
+
+    // Four calls per app: each leaves while the gateway waits with its slot.
+    const notice = Promise.withResolvers<null>();
+    const pendings: Promise<Response>[] = [];
+    for (let call = 0; call < 4; call += 1) {
+      const { left, sent } = caller();
+      const waiting = Promise.withResolvers<void>();
+      pendings.push(
+        handleCloudMcpRequest(
+          sent,
+          baseDeps({
+            serviceNoticeHeader: () => {
+              waiting.resolve();
+              return notice.promise;
+            },
+            fetchCell: async () => assert.fail("a caller who left reaches no cell"),
+          })
+        )
+      );
+      await waiting.promise;
+      left.abort();
+    }
+    const next = await handleCloudMcpRequest(
+      postRequest({ bearer: CLIENT_BEARER, body: "{}" }),
+      baseDeps({ fetchCell: async () => new Response("served") })
+    );
+    assert.equal(await next.text(), "served");
+    notice.resolve(null);
+    for (const pending of pendings) assert.equal((await pending).status, 408);
+  });
+
   it("passes a slow request through once without losing its outstanding read", async (context) => {
     context.mock.timers.enable({ apis: ["setTimeout"] });
     const { privateKey } = generateKeyPairSync("ed25519");

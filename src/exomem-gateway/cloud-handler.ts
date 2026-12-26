@@ -452,6 +452,11 @@ function errorResponse(status: number, code: string): Response {
   return Response.json({ error: code }, { status, headers: CACHE_HEADERS });
 }
 
+/** The answer for a caller who is gone. Only the log and the tests see it. */
+function callerLeft(): Response {
+  return errorResponse(408, "REQUEST_BODY_UNAVAILABLE");
+}
+
 /**
  * Design D4's mark: access the service-credential lookup resolved rather than
  * the OAuth one (add-cloud-service-credentials D2). A resolved service
@@ -660,6 +665,8 @@ export async function handleCloudMcpRequest(
     serviceCredentials: true,
   });
   if ("response" in admitted) return admitted.response;
+  // A caller who left during a wait spends no rate, takes no slot and reaches no cell.
+  if (request.signal.aborted) return callerLeft();
   const { access, bearer } = admitted;
 
   // 5. Identity rate limit and concurrency guard.
@@ -667,6 +674,7 @@ export async function handleCloudMcpRequest(
   if (!(await takeRateLimit(EXOMEM_RATE_LIMITS.mcpIdentity, identityKey))) {
     return errorResponse(429, "RATE_LIMITED");
   }
+  if (request.signal.aborted) return callerLeft();
 
   const slot = takeInflightSlot(identityKey, access.tenantId, dependencies.serverSlot);
   if (!slot) return errorResponse(429, "RATE_LIMITED");
@@ -696,6 +704,8 @@ export async function handleCloudMcpRequest(
     }
     return proxyToCell(request, access, config, dependencies, slot, prepared);
   };
+  // The slot returns when the caller leaves, also while a lookup below is still waiting.
+  request.signal.addEventListener("abort", slot.release, { once: true });
   try {
     return releaseConcurrencyWhenBodyEnds(await serve(request), slot.release);
   } catch (error) {
@@ -842,6 +852,7 @@ async function proxyToCell(
   } catch {
     serviceNotice = accountNotice;
   }
+  if (request.signal.aborted) return callerLeft();
   if (serviceNotice === null) deleteRenamed(forwardHeaders, CELL_NOTICE_HEADER);
   else setRenamed(forwardHeaders, CELL_NOTICE_HEADER, serviceNotice);
   // D5: with the hold on, every body is prepared through the one capped
@@ -2133,14 +2144,16 @@ type DownloadCaller = {
   ticket?: boolean;
 };
 
-/** Stops waiting when the caller is gone, so a slow lookup cannot keep the caller's slots. */
-async function whileConnected<T>(signal: AbortSignal, work: Promise<T>): Promise<T> {
+/** Stops waiting when the caller is gone, so slow work cannot keep the caller's slots or lead to more. */
+async function whileConnected<T>(signal: AbortSignal, start: () => Promise<T>): Promise<T> {
+  signal.throwIfAborted();
   const gone = Promise.withResolvers<never>();
   const leave = () => gone.reject(signal.reason);
   signal.addEventListener("abort", leave, { once: true });
-  if (signal.aborted) leave();
   try {
-    return await Promise.race([work, gone.promise]);
+    const result = await Promise.race([start(), gone.promise]);
+    signal.throwIfAborted();
+    return result;
   } finally {
     signal.removeEventListener("abort", leave);
   }
@@ -2189,8 +2202,7 @@ async function serveDownloadForLogin(
   // shared with MCP) rather than fill it for as long as a viewer keeps watching.
   if (caller.ticket) dependencies.serverSlot?.release();
   try {
-    const login = await whileConnected(
-      request.signal,
+    const login = await whileConnected(request.signal, () =>
       findLogin(caller.selector, config.acceptedResources)
     );
     if (!login || !caller.accepts(login)) {

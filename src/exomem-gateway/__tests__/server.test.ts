@@ -346,6 +346,50 @@ describe("standalone Exomem gateway adapter", () => {
       );
     });
 
+    it("delivers the 408 when the handler fails right after it", async () => {
+      await withGateway(
+        (request) =>
+          new Promise((_resolve, reject) => {
+            request.signal.addEventListener("abort", () => reject(new Error("gone")));
+            setTimeout(() => reject(new Error("lookup failed")), 151);
+          }),
+        async (_baseUrl, socket) => {
+          const answer = readAll(socket);
+          socket.write(unfinished);
+          assert.match(await answer, /^HTTP\/1\.1 408 [^]*REQUEST_BODY_UNAVAILABLE/);
+        }
+      );
+    });
+
+    it("ends the connection when the unfinished request waits behind another reply", async () => {
+      const signals: AbortSignal[] = [];
+      const server = createGatewayServer({
+        maxInflight: 2,
+        mcpBodyMs: 150,
+        handleCloudMcp: async (request) => {
+          signals.push(request.signal);
+          return signals.length === 1
+            ? new Response(new ReadableStream({ start: (c) => c.enqueue(new Uint8Array(1)) }))
+            : new Response(await request.text());
+        },
+      });
+      const socket = await connectedSocket(Number(new URL(await listen(server)).port));
+      try {
+        const answer = readAll(socket);
+        socket.write(
+          `POST /mcp HTTP/1.1\r\nHost: gateway\r\nContent-Length: 0\r\n\r\n${unfinished}`
+        );
+        await answer;
+        assert.equal(signals.length, 2);
+        await waitFor(() => signals.every((signal) => signal.aborted), "both requests to end");
+      } finally {
+        socket.destroy();
+        server.closeAllConnections();
+        server.close();
+        await once(server, "close");
+      }
+    });
+
     it("leaves a request alone once its whole body has arrived, read or not", async () => {
       await withGateway(
         async () => {
