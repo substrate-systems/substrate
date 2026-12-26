@@ -379,6 +379,13 @@ export const exomemErrors = {
       status: 403,
       message: "A locked Evermatter can be exported only from Home in your browser.",
     }),
+  /** An access-log code was asked for with an app's token instead of the owner's browser session. */
+  accessLogBrowserRequired: () =>
+    new ExomemHostedError({
+      code: "ACCESS_LOG_BROWSER_REQUIRED",
+      status: 403,
+      message: "An access-log code can be made only on the access log page in your browser.",
+    }),
   /** An export or deletion of a locked cell came with neither an unlock nor a request that waited. */
   tenantLockUnlockRequired: () =>
     new ExomemHostedError({

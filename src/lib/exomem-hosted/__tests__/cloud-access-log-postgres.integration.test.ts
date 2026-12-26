@@ -279,6 +279,48 @@ describe("retained access log PostgreSQL workflow", { skip: !databaseUrl }, () =
     assert.equal((await handleAccessLogRequest(request, "read")).status, 401);
   });
 
+  it("issues an access-log code to the owner's browser session, and refuses an app's token", async () => {
+    const who = await issuingOwner();
+    process.env.EXOMEM_CLOUD_MCP_URL = RESOURCE;
+    process.env.EXOMEM_CLOUD_MCP_PATH = new URL(RESOURCE).pathname;
+    const issue = (headers: Record<string, string>) =>
+      handleAccessLogRequest(
+        new Request("http://app.example.test/api/evermatter/cloud/access-log/recovery", {
+          method: "POST",
+          headers: { host: "app.example.test", "content-type": "application/json", ...headers },
+          body: JSON.stringify({ cellId: who.cell }),
+        }),
+        "issue"
+      );
+    const codes = async () =>
+      Number(
+        (
+          await pool.query(
+            "SELECT count(*) AS n FROM exomem_cloud_access_grants WHERE tenant_id=$1",
+            [who.tenant]
+          )
+        ).rows[0].n
+      );
+    try {
+      const refused = await issue({ authorization: `Bearer ${who.bearer}` });
+      assert.equal(refused.status, 403);
+      assert.equal((await refused.json()).error.code, "ACCESS_LOG_BROWSER_REQUIRED");
+      assert.equal(await codes(), 0);
+
+      const issued = await issue({
+        origin: "http://app.example.test",
+        cookie: `exomem_session=${who.session}; exomem_csrf=${who.csrf}`,
+        "x-exomem-csrf": who.csrf,
+      });
+      assert.equal(issued.status, 200);
+      assert.equal(typeof (await issued.json()).code, "string");
+      assert.equal(await codes(), 1);
+    } finally {
+      delete process.env.EXOMEM_CLOUD_MCP_URL;
+      delete process.env.EXOMEM_CLOUD_MCP_PATH;
+    }
+  });
+
   it("invalid or replayed browser challenges do not exchange a code or create product authority", async () => {
     const a = await owner("dddddddddddddddd");
     const code = await issueLogRecovery(a.user, a.tenant, a.cell);

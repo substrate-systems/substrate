@@ -327,6 +327,9 @@ export async function handleAccessLogRequest(
     await pruneAccessLogAuth();
     if (action === "issue") {
       const principal = await resolveCloudOwnerPrincipal(request);
+      // The code opens the log without a sign-in for as long as it lasts, so it is the owner's to
+      // make and save, not an app's.
+      if (principal.via !== "session") throw exomemErrors.accessLogBrowserRequired();
       const body = (await readBoundedJsonRequest(request, 2048)) as { cellId?: unknown };
       if (typeof body?.cellId !== "string") throw exomemErrors.invalidRequest();
       return NextResponse.json(
