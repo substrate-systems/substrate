@@ -43,6 +43,10 @@ describe("PostHog privacy configuration", () => {
     assert.match(providers, /advanced_disable_feature_flags:\s*true/);
   });
 
+  it("sends no dead click events, because they skip the autocapture ignore list", () => {
+    assert.match(providers, /capture_dead_clicks:\s*false/);
+  });
+
   it("keeps ingestion same-origin so ad blockers do not bias the data", () => {
     // Loss to blockers is silent and biased, not random: it skews hardest among
     // Windows power users, which is precisely the Endstate audience.

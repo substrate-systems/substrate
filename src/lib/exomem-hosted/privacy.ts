@@ -145,14 +145,7 @@ function withClaimRoute<T>(value: T): T {
     const items = value.map(withClaimRoute);
     return items.some((item, index) => item !== value[index]) ? (items as T) : value;
   }
-  // A date or another class instance holds no address.
-  if (
-    value === null ||
-    typeof value !== "object" ||
-    Object.getPrototypeOf(value) !== Object.prototype
-  ) {
-    return value;
-  }
+  if (value === null || typeof value !== "object" || value instanceof Date) return value;
   // A heatmap event keys its data by address.
   let changed = false;
   const entries = Object.entries(value).map(([key, item]) => {

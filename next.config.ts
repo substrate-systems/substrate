@@ -69,6 +69,11 @@ const nextConfig: NextConfig = {
       // In their route form and in the root form the product site serves them at.
       { source: `/exomem/${appPage}/:path*`, headers: ownPageHeaders },
       { source: `/${appPage}/:path*`, headers: ownPageHeaders },
+      // The claim page's address is for its reader only, so no request names it as the referrer.
+      {
+        source: "/endstate/claim/:path+",
+        headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
+      },
       // The operator page in its route form and in the root form the product site serves it at.
       { source: "/exomem/operator", headers: privateHeaders },
       { source: "/operator", headers: privateHeaders },
