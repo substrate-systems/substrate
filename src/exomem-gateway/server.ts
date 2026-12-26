@@ -119,14 +119,21 @@ function requestFromNode(request: IncomingMessage, signal: AbortSignal): Request
   } as RequestInit);
 }
 
+/** No connection is left to answer. A response that waited behind another one never had a socket,
+ * so Node does not mark it destroyed and an answer to it would stay queued for ever. */
+function connectionGone(target: ServerResponse, signal?: AbortSignal): boolean {
+  return target.destroyed || (signal?.aborted === true && !target.socket);
+}
+
 async function writeResponse(
   response: Response,
   target: ServerResponse,
+  signal?: AbortSignal,
   onHeadersWritten?: () => void
 ): Promise<void> {
   // The client may have gone while the handler waited, or its body deadline has already
   // answered it. Piping would then never settle and the caller would keep its slots.
-  if (target.destroyed || target.headersSent) {
+  if (connectionGone(target, signal) || target.headersSent) {
     await response.body?.cancel().catch(() => undefined);
     return;
   }
@@ -347,12 +354,14 @@ export function createGatewayServer(options: GatewayServerOptions = {}): Server 
         // An admitted request finishes during a drain; only new requests are refused.
         take: () => {
           if (counted) return true;
-          if (inflight >= maxInflight) return false;
+          if (controller.signal.aborted || inflight >= maxInflight) return false;
           inflight += 1;
           counted = true;
           return true;
         },
       };
+      // A handler that still waits for a lookup must not keep the slot of a caller who left.
+      controller.signal.addEventListener("abort", serverSlot.release, { once: true });
       if (handle === handleCloudMcp && request.method === "POST") {
         bodyTimer = limitRequestBody(request, response, mcpBodyMs, serverSlot.release);
       }
@@ -361,13 +370,14 @@ export function createGatewayServer(options: GatewayServerOptions = {}): Server 
       await writeResponse(
         await handle(requestFromNode(request, controller.signal), { serverSlot }),
         response,
+        controller.signal,
         () => {
           if (boundedDownload) response.setTimeout(downloadIdleMs, () => response.destroy());
         }
       );
     } catch (error) {
       // The client has left or already has its whole answer.
-      if (response.destroyed || response.writableEnded) return;
+      if (response.writableEnded || connectionGone(response, abort?.signal)) return;
       if (!response.headersSent)
         response
           .writeHead(error instanceof InvalidNodeRequestError ? 400 : 503, CACHE_HEADERS)
