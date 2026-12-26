@@ -480,6 +480,33 @@ On an account with a passkey or an authenticator app, adding or removing a facto
 - **WHEN** an owner removes the account's only passkey and has no authenticator app
 - **THEN** Home warns that the emailed code alone will sign in, and removes it only after the owner confirms
 
+### Requirement: A first factor keeps only the session that added it
+
+The transaction that saves an account's first passkey or authenticator app SHALL end every other owner session of the account, and each app authorization that such a session approved and the app has not exchanged for tokens. It SHALL keep the session that added the factor, every connected app's grant and tokens, and access-log sessions. A further factor SHALL end no session. Home and the change's email SHALL say that other browsers were signed out.
+
+#### Scenario: Two browsers and a first passkey
+
+- **WHEN** an owner is signed in on two browsers and adds the account's first passkey or authenticator app on one of them
+- **THEN** that browser stays signed in and the other one must sign in again with the factor
+- **AND** Home says "Other browsers are signed out." and the email says so too
+
+#### Scenario: An app waits for consent in the other browser
+
+- **WHEN** the other browser approves an app after the first factor is saved, or approved it before and the app has not exchanged its code
+- **THEN** the app receives no tokens from that approval
+- **AND** apps that were already connected stay connected
+
+#### Scenario: Two sessions add a first factor at the same time
+
+- **WHEN** two sessions of an account without a factor each save one at the same time
+- **THEN** one is saved and its session stays signed in
+- **AND** the other session is ended and its factor is not saved
+
+#### Scenario: A second factor
+
+- **WHEN** an owner whose account holds a passkey adds an authenticator app
+- **THEN** every session of the account stays signed in
+
 ### Requirement: Sign-in serves the tenant lock's ceremonies
 
 Under an owner session, sign-in SHALL offer the tenant lock: finding and listing passkeys with their status, revoking one, completing a re-key by revoking every passkey except the kept ones and replacing every code key, changing code keys, checking an authenticator-app code, the email check and how the session authenticated. A change SHALL need a ceremony proof, and a revoked passkey keeps its key wrap. The lock's turn-on SHALL need a passed email check, never the session's own sign-in.

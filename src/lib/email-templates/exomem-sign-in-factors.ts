@@ -76,7 +76,7 @@ export function isSignInFactorNoticeChange(value: unknown): value is SignInFacto
 export function renderExomemSignInFactorNoticeEmail(input: {
   change: SignInFactorNoticeChange;
   factorName: string | null;
-  /** The first factor of an account without one: whoever added it now controls sign-in. */
+  /** The first factor of an account without one: it ended every other session, and whoever added it now controls sign-in. */
   firstFactor: boolean;
   /** For a recovery: the apps it disconnected, and whether there were more than the list names. */
   disconnectedApps?: { names: (string | null)[]; more: boolean } | null;
@@ -99,6 +99,7 @@ export function renderExomemSignInFactorNoticeEmail(input: {
     headline: copy.subject,
     body: [
       copy.sentence(input.factorName),
+      ...(input.firstFactor ? ["Other browsers were signed out."] : []),
       ...disconnectedAppsLines(input.disconnectedApps ?? null),
       `When: ${emailDateTime(input.occurredAt, input.timeZone)}.`,
       notYou,

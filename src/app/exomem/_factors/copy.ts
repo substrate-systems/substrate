@@ -246,6 +246,8 @@ export const flowCopy = {
   securityKeyTitle: "Add a security key",
   securityKeyWorking: "Tap your security key…",
   duplicate: "This device already holds a passkey for your account.",
+  // After a first factor, which ends the account's other sessions.
+  othersSignedOut: "Other browsers are signed out.",
   addedTitle: "Passkey added",
   securityKeyAddedTitle: "Security key added",
   nameLabel: "Name",

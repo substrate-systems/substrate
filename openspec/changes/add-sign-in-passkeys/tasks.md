@@ -38,6 +38,7 @@
 - [x] 5.6 Add `exomem_recovery_sessions` with its own cookie; serve only Home's recovery view, factor enrolment and sign-out; require a mailbox proof, and a code-key signature when a code key is active; end pending enrolment at the first new factor, clearing it before inserting an owner session whose methods name the factor
 - [x] 5.7 Make the shared tenant predicate refuse a tenant pending enrolment, and show "Sign in on Home to finish recovery" on the consent page meanwhile; prove the token and service-credential lookups with a PostgreSQL test that runs them as `exomem_gateway` with the grant from 1.1
 - [x] 5.8 Gate an email change on an account without a factor behind a passed email check; the session's own sign-in never replaces it, and without it the address does not change
+- [x] 5.9 End the account's other owner sessions, and the unexchanged app authorizations they approved, in the transaction that saves a first factor; say so on Home and in the change's email
 
 ## 6. Interface for the tenant lock
 

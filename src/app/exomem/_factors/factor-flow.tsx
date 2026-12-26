@@ -58,6 +58,7 @@ import {
 } from "./factor-api";
 import {
   codeProofNeeded,
+  hasFactor,
   isLastFactor,
   nextCodeKeyVersion,
   proofNeeded,
@@ -109,9 +110,9 @@ type Step =
   | { kind: "working" }
   | { kind: "unlock" }
   | { kind: "app"; enrolment: AppEnrolment }
-  | { kind: "named"; passkeyId: string; passkeyKind: PasskeyKind }
+  | { kind: "named"; passkeyId: string; passkeyKind: PasskeyKind; firstFactor: boolean }
   | { kind: "rename" }
-  | { kind: "app_added" }
+  | { kind: "app_added"; firstFactor: boolean }
   | { kind: "failed"; message: string; retry: boolean };
 
 const NOTHING_SETTLED: Settled = {
@@ -404,8 +405,15 @@ export function FactorFlow({
               savePasskey({ response, kind: task.kind, recoveryCodeKey: key });
             const done = now.codeKey ? await withFreeVersion(save, now.codeKey) : await save(null);
             if (done.recovered) return onRecovered();
+            // Read before the card is: the new card already holds this passkey.
+            const firstFactor = !hasFactor(latest.current.card);
             await onChanged();
-            setStep({ kind: "named", passkeyId: done.passkeyId, passkeyKind: task.kind });
+            setStep({
+              kind: "named",
+              passkeyId: done.passkeyId,
+              passkeyKind: task.kind,
+              firstFactor,
+            });
           } catch (error) {
             // The authenticator now holds a passkey the server never saved: tell its provider.
             if (options.rp.id) signalUnknownCredential(options.rp.id, response.id);
@@ -619,8 +627,9 @@ export function FactorFlow({
                 onRecovered();
                 return "done";
               }
+              const firstFactor = !hasFactor(latest.current.card);
               await onChanged();
-              setStep({ kind: "app_added" });
+              setStep({ kind: "app_added", firstFactor });
               return "done";
             } catch (error) {
               const refused = refusalCode(error);
@@ -700,9 +709,15 @@ export function FactorFlow({
       break;
   }
 
+  const firstFactorAdded = (step.kind === "named" || step.kind === "app_added") && step.firstFactor;
   return (
     <Modal open onClose={onClose} title={title} width={420} placement="top" phoneFullWidth>
       <div ref={body} className={styles.dialogBody}>
+        {firstFactorAdded ? (
+          <p className={home.dialogText} role="status">
+            {flowCopy.othersSignedOut}
+          </p>
+        ) : null}
         {content}
       </div>
     </Modal>

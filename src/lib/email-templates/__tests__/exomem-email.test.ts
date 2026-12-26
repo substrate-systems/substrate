@@ -14,6 +14,7 @@ import {
   renderExomemReadyEmail,
   renderExomemSubscriptionEndedEmail,
 } from "../exomem-lifecycle";
+import { renderExomemSignInFactorNoticeEmail } from "../exomem-sign-in-factors";
 
 const NOW = new Date("2026-10-12T09:00:00.000Z");
 const DAY = 86_400_000;
@@ -280,6 +281,20 @@ describe("explicit account email theme", () => {
     assert.equal(explicit.htmlContent.includes("prefers-color-scheme"), false);
     assert.ok(auto.htmlContent.includes(exomemEmailSchemeQuery("dark")));
     assert.equal(auto.htmlContent.includes(exomemEmailSchemeQuery("light")), false);
+  });
+
+  it("says in the notice of a first sign-in factor, and only there, that other browsers were signed out", () => {
+    const notice = (firstFactor: boolean) =>
+      renderExomemSignInFactorNoticeEmail({
+        change: "passkey_added",
+        factorName: "Laptop",
+        firstFactor,
+        occurredAt: NOW,
+        homeUrl: "https://example.test/home",
+        timeZone: null,
+      }).textContent;
+    assert.match(notice(true), /Other browsers were signed out\./);
+    assert.doesNotMatch(notice(false), /signed out/);
   });
 
   for (const themeChoice of ["light", "dark"] as const) {

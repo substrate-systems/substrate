@@ -32,6 +32,7 @@ import {
   signInWithPasskey,
 } from "../passkeys";
 import { clientNetworkKey } from "../oauth-http";
+import { attachExistingOwnerAuthorizationAtomic, issueOAuthTokensFromCodeAtomic } from "../oauth-store";
 import { SIGN_IN_RESET_BLOCK_MS } from "../../exomem/access-limits";
 import { recoverWithCode, recoveryChallenge } from "../recovery";
 import { acknowledgeRecovery, dismissFactorRecommendation, readSecurityCard } from "../security-card";
@@ -416,6 +417,168 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
       await assert.rejects(enrolAuthenticatorApp(actor, SETTINGS_OFF, RING), { code: "NOT_FOUND" });
       await addApp(actor, codeKeyPair("recovery").input);
       assert.equal(await count("SELECT count(*)::int AS n FROM exomem_email_changes"), 0);
+    });
+  });
+
+  describe("the owner sessions around a first factor", () => {
+    const resource = "https://example.test/mcp";
+    const redirectUri = "http://127.0.0.1/callback";
+
+    before(() => {
+      process.env.EXOMEM_CLOUD_MCP_URL = resource;
+      process.env.EXOMEM_CLOUD_MCP_PATH = "/mcp";
+    });
+
+    after(() => {
+      delete process.env.EXOMEM_CLOUD_MCP_URL;
+      delete process.env.EXOMEM_CLOUD_MCP_PATH;
+    });
+
+    beforeEach(async () => {
+      await pool.query(
+        `INSERT INTO exomem_entitlements (tenant_id, source, source_state, effective_state)
+         VALUES ($1, 'complimentary', 'active', 'active')`,
+        [TENANT]
+      );
+      await pool.query("INSERT INTO exomem_cloud_cells (cell_id, tenant_id, desired_state) VALUES ('flowscellccccccc', $1, 'running')", [TENANT]);
+    });
+
+    /** An app's authorization that waits for the owner's consent. */
+    async function pendingConsent(): Promise<{ transactionDigest: Buffer; pkceChallenge: string }> {
+      const transactionDigest = randomBytes(32);
+      const pkceChallenge = b64url(randomBytes(32));
+      await pool.query(
+        `INSERT INTO exomem_oauth_authorization_transactions (
+           transaction_digest, client_id, redirect_uri, resource, requested_scopes, state_digest,
+           state_envelope, form_nonce_digest, continuation_binding, pkce_challenge, expires_at
+         ) SELECT $1, id, $2, $3, ARRAY['exomem.read', 'offline_access'], $4, '{}'::jsonb, $5, $6, $7, now() + interval '10 minutes'
+           FROM exomem_oauth_clients WHERE client_id = 'exomem-cloud-cli'`,
+        [transactionDigest, redirectUri, resource, randomBytes(32), randomBytes(32), randomBytes(32), pkceChallenge]
+      );
+      return { transactionDigest, pkceChallenge };
+    }
+
+    async function consent(actor: FactorActor & { kind: "owner" }, waiting?: Awaited<ReturnType<typeof pendingConsent>>) {
+      const { transactionDigest, pkceChallenge } = waiting ?? (await pendingConsent());
+      const codeDigest = randomBytes(32);
+      const attached = await attachExistingOwnerAuthorizationAtomic({
+        sessionId: actor.sessionId,
+        transactionDigest,
+        codeDigest,
+        codeExpiresAt: new Date(Date.now() + 60_000),
+      });
+      return { attached, codeDigest, pkceChallenge };
+    }
+
+    const exchange = (code: { codeDigest: Buffer; pkceChallenge: string }, accessDigest = randomBytes(32)) =>
+      issueOAuthTokensFromCodeAtomic({
+        codeDigest: code.codeDigest,
+        clientId: "exomem-cloud-cli",
+        redirectUri,
+        resource,
+        pkceChallenge: code.pkceChallenge,
+        refreshDigest: randomBytes(32),
+        accessDigest,
+        accessExpiresAt: new Date(Date.now() + 60_000),
+      });
+
+    async function addPasskey(actor: FactorActor, recoveryCodeKey: CodeKeyInput | null, passkey = new SoftwarePasskey()) {
+      const options = await passkeyRegistrationOptions(actor, "passkey", SETTINGS_ON);
+      return registerPasskey(actor, { response: passkey.register(options), name: "Laptop", kind: "passkey", recoveryCodeKey }, SETTINGS_ON);
+    }
+
+    const live = async (actor: FactorActor & { kind: "owner" }) =>
+      (await count("SELECT count(*)::int AS n FROM exomem_sessions WHERE id = $1 AND revoked_at IS NULL", [actor.sessionId])) === 1;
+
+    for (const [name, add] of [
+      ["passkey", addPasskey],
+      ["authenticator app", addApp],
+    ] as const) {
+      it(`keeps only the current session when the first factor is the ${name}, and the authorizations it approved`, async () => {
+        const current = await ownerSession(["email_code"]);
+        const other = await ownerSession(["email_code"]);
+        const connectedAccess = randomBytes(32);
+        assert.ok(await exchange(await consent(other), connectedAccess), "an app the other session connected earlier");
+        const otherCode = await consent(other);
+        const currentCode = await consent(current);
+        assert.ok(otherCode.attached && currentCode.attached);
+
+        await add(current, codeKeyPair("recovery").input);
+
+        assert.deepEqual([await live(current), await live(other)], [true, false]);
+        assert.equal((await consent(other)).attached, null, "an ended session approves nothing");
+        assert.equal(await exchange(otherCode), null, "an ended session's authorization does not complete");
+        assert.ok(await exchange(currentCode), "the current session's authorization completes");
+        assert.ok(await findCloudOAuthAccessToken(connectedAccess, [resource]), "a connected app stays connected");
+      });
+    }
+
+    it("keeps every session when a further factor is added", async () => {
+      const first = await ownerSession(["email_code"]);
+      await addPasskey(first, codeKeyPair("recovery").input);
+      const second = await ownerSession(["email_code", "passkey"]);
+      const secondCode = await consent(second);
+      await addApp(first, null);
+      assert.deepEqual([await live(first), await live(second)], [true, true]);
+      assert.ok(await exchange(secondCode));
+    });
+
+    it("lets one of two sessions add the first factor at the same time, and keeps that one", async () => {
+      const passkeySession = await ownerSession(["email_code"]);
+      const appSession = await ownerSession(["email_code"]);
+      const enrolled = await enrolAuthenticatorApp(appSession, SETTINGS_ON, RING);
+      const passkey = new SoftwarePasskey();
+      const registration = passkey.register(await passkeyRegistrationOptions(passkeySession, "passkey", SETTINGS_ON));
+      const outcomes = await Promise.allSettled([
+        registerPasskey(
+          passkeySession,
+          { response: registration, name: "Laptop", kind: "passkey", recoveryCodeKey: codeKeyPair("recovery").input },
+          SETTINGS_ON
+        ),
+        keysSide.confirmAuthenticatorApp(
+          appSession,
+          { code: appCode(enrolled.secretText), authenticatorId: enrolled.authenticatorId, recoveryCodeKey: codeKeyPair("recovery").input, proof: null },
+          SETTINGS_ON,
+          RING
+        ),
+      ]);
+      const codes = outcomes.map((outcome) => (outcome.status === "rejected" ? (outcome.reason as { code?: string }).code : "ok"));
+      assert.deepEqual([...codes].sort(), ["EXOMEM_SESSION_INVALID", "ok"]);
+      assert.deepEqual([await live(passkeySession), await live(appSession)], codes.map((code) => code === "ok"));
+    });
+
+    it("refuses a consent that waited while another session added the first factor", async () => {
+      const current = await ownerSession(["email_code"]);
+      const other = await ownerSession(["email_code"]);
+      const waiting = await pendingConsent();
+      const passkey = new SoftwarePasskey();
+      const registration = passkey.register(await passkeyRegistrationOptions(current, "passkey", SETTINGS_ON));
+      const holding = await pool.connect();
+      try {
+        await holding.query("BEGIN");
+        await holding.query("SELECT id FROM exomem_tenants WHERE id = $1 FOR UPDATE", [TENANT]);
+        const blocked = async (n: number) => {
+          for (let waited = 0; (await count("SELECT count(*)::int AS n FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND datname = current_database()")) < n; waited += 1) {
+            assert.ok(waited < 1000, `${n} statements wait on a lock`);
+            await new Promise((resolve) => setTimeout(resolve, 10));
+          }
+        };
+        const registering = registerPasskey(
+          current,
+          { response: registration, name: "Laptop", kind: "passkey", recoveryCodeKey: codeKeyPair("recovery").input },
+          SETTINGS_ON
+        );
+        await blocked(1);
+        const consenting = consent(other, waiting);
+        await blocked(2);
+        await holding.query("COMMIT");
+        await registering;
+        assert.equal((await consenting).attached, null);
+      } finally {
+        await holding.query("ROLLBACK").catch(() => undefined);
+        holding.release();
+      }
+      assert.equal(await count("SELECT count(*)::int AS n FROM exomem_oauth_grants WHERE revoked_at IS NULL"), 0);
     });
   });
 
@@ -1483,12 +1646,9 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
     });
 
     it("cancels by a factor check in the session, and only that — the mailbox alone cancels nothing", async () => {
-      // Home's waiting card offers a factor check, which cancels by trigger. Both sessions
-      // exist before the factor — the second-factor trigger refuses an email-only session
-      // once it does — and the app is enrolled under a separate session so `fresh` keeps
-      // `email_code` alone: a session that proved only the mailbox holds nothing a check
-      // could prove.
-      const fresh = await ownerSession(["email_code"]);
+      // Home's waiting card offers a factor check, which cancels by trigger. The first factor
+      // ended the session that had proved only the mailbox, so only the factor's session sees it.
+      const mailboxOnly = await ownerSession(["email_code"]);
       const factorHolder = await ownerSession(["email_code"]);
       const { secretText } = await addApp(factorHolder, codeKeyPair("recovery").input);
       const pending = await openPending();
@@ -1498,13 +1658,8 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
         settings: RESET_ON,
         records: WIRED,
       });
-      // Both sessions see the waiting reset; only the factor check stops it.
-      assert.equal((await readSecurityCard(fresh)).card.reset?.state, "waiting");
+      await assert.rejects(readSecurityCard(mailboxOnly), { code: "EXOMEM_SESSION_INVALID" });
       assert.equal((await readSecurityCard(factorHolder)).card.reset?.state, "waiting");
-      assert.deepEqual(
-        (await pool.query<{ methods: string[] }>("SELECT auth_methods AS methods FROM exomem_sessions WHERE id = $1", [fresh.sessionId])).rows[0]!.methods,
-        ["email_code"]
-      );
 
       await checkAppInSession(factorHolder, appCode(secretText, 1), RING);
       const cancelled = await resetRow(started.resetId);
