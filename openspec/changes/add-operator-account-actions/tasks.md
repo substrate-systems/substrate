@@ -1,40 +1,37 @@
 # Tasks
 
-## 1. Operator account panel and case records
+## 1. Ship assisted deletion
 
-- [ ] 1.1 Add exact lookup, preview, confirmation, and private audit events. Test authority, stale previews, retries, and two neighbouring tenants.
-- [ ] 1.2 Add retention and delivery tracking. Test case proof after scrub, scheduled expiry, and safe request logs.
+- [ ] 1.1 Add the private case table, admin route, and CLI preview and commit. Test authority, named-address mismatch, retargeting, admission and generation changes, and exact retries.
+- [ ] 1.2 Document recovery first and Tenant Lock refusal. Test factor presence, inconclusive evidence, reply verification, both notices, acceptance timing, and primary-address bounce.
+- [ ] 1.3 Add the Home banner and objection action plus the notice link. Test deliberate submission, token scope, single use, and both outcomes of the objection/commit race.
+- [ ] 1.4 Reuse the deletion gate. Test owner and operator commitment, concurrent retries, cell removal during Paddle failure, exact billing proof, and completion copy and recipients.
+- [ ] 1.5 Run the assisted deletion drill below before enabling the script's deletion action.
 
-## 2. Assisted deletion
+## 2. Ship legal stops and lifts
 
-- [ ] 2.1 Verify the owner and send the objection notice. Test lost mailboxes, unverified contacts, bounces, objections, and attempt expiry.
-- [ ] 2.2 Share the irreversible deletion gate. Test self-service, Tenant Lock, preservation, concurrent commits, and Paddle retry without duplicate deletion.
-- [ ] 2.3 Correct completion copy in the shared delivery. Test active removal, known and unknown backup expiry, and recipient binding.
+- [ ] 2.1 Add legal cases, multi-case ownership, and lift. Test legacy suspension, stale case revision, re-key lock order, preservation, and entitlement recomputation.
+- [ ] 2.2 Gate serving, transfers, discovery, media tickets, service credentials, and direct OAuth export. Test existing and replacement admissions and the cut-off for in-flight calls.
+- [ ] 2.3 Gate Home export packing, publication, and links. Test default and barred Home export, locked and legacy archives, and the expiry bound of pre-issued URLs.
+- [ ] 2.4 Claim unpaid expiry under lock and recheck after Paddle. Test both race outcomes, replacement admissions, and no-billing-reference claims. Test cancellation expiry and re-admission during a stop.
+- [ ] 2.5 Gate checkout, return, and binding. Test late payment, a full new cancellation window at last lift, notices, and billing management.
+- [ ] 2.6 Add the Home statement, email, and private objection outcome. Test required notice facts, withholding, and two overlapping legal grounds.
+- [ ] 2.7 Run the legal stop drill below before enabling the stop and lift actions.
 
-## 3. Legal stops
+## Sandbox drills
 
-- [ ] 3.1 Apply and lift the stop under lifecycle locks. Test OAuth, service credentials, admission, re-key, and delayed reconciliation.
-- [ ] 3.2 Gate export delivery. Test Home export on a stopped cell, locked and legacy archives, and pre-issued download refusal.
-- [ ] 3.3 Preserve billing management and pause retention. Test cancellation before and during a stop, repeated stops, and lift with changed entitlement.
-- [ ] 3.4 Add the Home statement, email, review reminder, and objection outcome. Test notice restrictions, receipt retries, and the published support wording.
+Use disposable accounts, sandbox Paddle, a mail sink, and isolated controller and storage credentials. Verify the configuration cannot reach production. Keep one neighbouring tenant untouched in each drill.
 
-## 4. Isolated acceptance
+### Assisted deletion
 
-- [ ] 4.1 Prove the admin response budget on generated data. Record p95 and check that work stays bounded to the selected account.
-- [ ] 4.2 Run each drill below with real sandbox clients. Record the observed results and evidence for the service owner before enabling the actions.
+1. Preview a sandbox account with an unusable mailbox and verify the reply address.
+2. Start the case and object once. Check Home, notice acceptance, and the refused commit.
+3. Open a fresh case. Advance the test clock seven days, commit, and replay the action.
+4. Verify cell removal, Paddle cancellation, account closure, receipt at the verified reply address, and the neighbouring tenant.
 
-Use disposable tenants, isolated storage and controller credentials, Paddle sandbox, and a mail sink. Verify that every integration rejects production destinations. Keep a second tenant as an untouched control.
+### Legal stop
 
-### Assisted deletion drill
-
-1. Request deletion for a sandbox Paddle tenant with no access to the primary mailbox. Verify the enrolled factor and alternate contact.
-2. Record an objection, then confirm that the commit is refused and access still works. Reopen with a fresh verified request.
-3. Advance the test clock past the new notice period. Commit once and replay it. Check the deletion gate and the adjacent tenant.
-4. Verify Paddle cancellation, the cell grant, controller and storage evidence, account scrub, and completion notice. Treat unobserved provider expiry as pending.
-
-### Legal stop drill
-
-1. Stop another sandbox tenant with a connected assistant. Verify the statement in Home and email, and refusal in the assistant.
-2. Export through Home. Apply a disclosure restriction and retry the issued download. Verify blocked export and preserved data.
-3. Object through support, cancel through the Paddle portal, and advance across the former expiry. Verify no deletion grant.
-4. Lift after human review. Verify the outcome notice, the resumed export window, and the latest billing state. Check the adjacent tenant.
+1. Stop a sandbox tenant with a connected assistant. Check refusal, the Home reason, and the notice.
+2. Export through Home, then apply a second case that bars export. Verify that packing and link delivery stop.
+3. Check both kinds of pre-issued URLs after their stated expiry. Submit an objection and record the outcome.
+4. Cancel in Paddle, check both lifts and the fresh retention window, and verify the neighbouring tenant.

@@ -2,25 +2,28 @@
 
 ## Why
 
-The operator needs to honour a verified deletion request when the owner cannot use the account mailbox. The operator also needs to enforce a lawful whole-account restriction and give the owner a way to challenge it.
+The service needs to honour verified deletion requests from owners who cannot sign in. The operator also needs to enforce a lawful whole-account restriction and give the owner a way to challenge it.
 
 ## What Changes
 
-- Add one account panel to the operator page for assisted deletion, legal stops, and lifting a stop.
-- Give assisted deletion a notice and objection period before it enters the existing Cloud deletion flow.
-- Keep Home available during a legal stop. Let the owner export through Home when the legal basis permits it.
-- Record decisions, notices, and outcomes without storing vault contents. This change covers whole accounts and human decisions.
+- Give the operator one script and admin API for previewing and confirming one account action.
+- Start with self-service recovery. If that cannot restore access, allow operator-assisted deletion after a seven-day objection period.
+- Put whole-account legal stops and lifts under private case records. Keep Home and permitted exports available.
+- Ship assisted deletion and legal stops separately. Item-level action and automated decisions are outside scope.
 
 ## Capabilities
 
 ### New Capabilities
 
-- `exomem-operator-account-actions` covers account selection, assisted deletion, legal stops, and case records.
+- `exomem-operator-account-actions` covers target confirmation, assisted deletion, legal stops, and case records.
 
 ### Modified Capabilities
 
-- `exomem-tenant-control-plane` accepts verified operator authorisation at the same deletion boundary as owner confirmation.
+- `exomem-tenant-control-plane` shares the deletion gate and defines mapping during a re-key.
+- `exomem-hosted-entitlements` distinguishes cell removal from the billing checkpoint for account closure.
+- `exomem-hosted-mcp-oauth` preserves account-wide refusal during a re-key.
+- `exomem-home` offers objections to assisted deletion and applies case restrictions to export.
 
 ## Impact
 
-Operator page and admin API, account notice email, Home, the Cloud gateway and export delivery, and the tenant lifecycle. Paddle termination stays in the existing deletion flow. Item-level action and automated decisions are outside scope.
+Operator script and API, Home and account notices, Cloud serving and export boundaries, the tenant lifecycle, and Paddle checkout and settlement.

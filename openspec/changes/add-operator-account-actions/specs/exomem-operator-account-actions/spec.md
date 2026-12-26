@@ -8,98 +8,110 @@ Let the operator act on verified deletion requests and lawful whole-account rest
 
 ### Requirement: The operator confirms one Cloud account
 
-The operator page and admin API SHALL require operator authority. Each action SHALL use an exact Cloud account preview and a confirmation bound to its tenant, owner, admission, action, and current case. The service MUST reject stale or mismatched confirmations and return the prior outcome on an exact retry.
+The admin API and CLI SHALL preview one exact account and show factor presence. A commit SHALL match the previewed tenant, owner, admission, cell generation, case revision, action, and retyped address. It MUST record the request or order reference and named address, plus how it links to the account if different. Stale or mismatched commits MUST be refused.
 
-#### Scenario: An account changes after preview
+#### Scenario: An account or its authority differs from the preview
 
-- **WHEN** the owner address or admission changes before confirmation
-- **THEN** the action changes neither that account nor another account, and the operator must preview again
+- **WHEN** ownership, admission, address, cell generation, or case revision changes, or the named address differs without a recorded link
+- **THEN** the commit changes no account
 
 #### Scenario: A caller has a deployment or customer credential
 
-- **WHEN** the caller previews or confirms an operator account action
+- **WHEN** the caller requests an operator preview or commit
 - **THEN** the service denies it without disclosing account details
 
-### Requirement: The operator verifies an assisted deletion request
+### Requirement: Assisted deletion follows recovery and verification
 
-The operator SHALL record the explicit request, account-bound proof method and outcome, verification time, and case reference. When mailbox access is lost, the operator SHALL require independent evidence that verifies the owner. Missing or conflicting proof MUST keep deletion unapproved. Tenant Lock authorisation MUST still apply.
+The runbook SHALL direct an owner who can sign in to Home. Otherwise the operator SHALL record the explicit request, account-bound evidence checks, and an independently verified reply address. Inconclusive proof MUST keep deletion unapproved. The assisted route MUST refuse Tenant Lock and direct the operator to individual support.
 
-#### Scenario: The owner has lost the mailbox
+#### Scenario: An owner has lost their mailbox
 
-- **WHEN** the owner verifies their enrolled factor without relying on the mailbox and requests deletion of the previewed account
-- **THEN** the operator can record verified authority and start the notice period
+- **WHEN** the owner can still sign in using a passkey
+- **THEN** the runbook directs them to change their address or delete through Home
 
-#### Scenario: The requester knows the address but cannot prove ownership
+#### Scenario: The target uses Tenant Lock
 
-- **WHEN** the operator cannot verify the requester or obtain the required Tenant Lock authorisation
-- **THEN** the account does not enter deletion
+- **WHEN** the operator attempts assisted deletion for a locked account
+- **THEN** the service gives a clear refusal and the runbook directs support to the existing recovery and owner ceremony paths
 
-### Requirement: Assisted deletion has a reversible notice period
+### Requirement: The owner can end an assisted deletion case
 
-The service SHALL notify the address on file and give the owner at least 72 hours after notice acceptance to object. If that mailbox is unavailable, the service SHALL also notify an independently verified contact and measure the window from acceptance there. An objection SHALL hold the case. An operator MUST explicitly commit after the window and recheck authority and legal holds.
+The service SHALL queue notice to the address on file and the verified reply address. Nothing may enter assisted deletion until seven days after provider acceptance at the reply address. A bounce at the address on file MUST NOT stop that clock. A signed-in owner or the holder of its single-use objection link SHALL be able to end the case under the same lock as commit. The link MUST grant only that objection.
 
-#### Scenario: An objection reaches the service before commitment
+#### Scenario: The objection wins the lock
 
-- **WHEN** the owner objects while the case is open, including after the window ends
-- **THEN** the operator records the objection and the case cannot enter deletion unless a fresh verified request starts a new window
+- **WHEN** a signed-in owner or the link holder objects before an assisted commit wins the case lock
+- **THEN** the service ends the case and refuses commitment, including after seven days
+- **AND** opening or replaying the link cannot sign in or delete the account
 
 #### Scenario: The verified case is committed
 
-- **WHEN** the notice window has elapsed, the case is clear, and the operator confirms the same account
-- **THEN** the shared deletion flow accepts the case at most once and reports deletion pending until its checks pass
+- **WHEN** seven days have elapsed and the operator confirms the same eligible account and case by hand
+- **THEN** the service enters the shared deletion gate at most once
+- **AND** a provider bounce at the address on file does not prevent commitment
 
-### Requirement: A legal stop blocks whole-account service
+### Requirement: A legal case stops new account serving
 
-The operator SHALL record the authority, reason, review date, and scope of any disclosure or preservation restriction. A stop SHALL deny serving across all of the account's cells and connected credentials. Normal owner sign-in and Home SHALL remain available for status, support, and permitted account actions.
+The service SHALL record and enforce each legal stop across the account. MCP, discovery, uploads, media ticket issue and redemption, service credentials, and direct OAuth export requests SHALL check the same stop and return `503 CELL_NOT_READY`. In-flight calls MAY finish. A stop SHALL prevent re-key cutover and retirement while its marked source remains read-only.
 
 #### Scenario: An assistant is still connected
 
-- **WHEN** a stopped account's assistant tries to reach Cloud with a previously valid credential
-- **THEN** Cloud denies access before reading cell data and directs the owner to Home where disclosure is lawful
+- **WHEN** an assistant uses any previously valid credential after a stop commits
+- **THEN** the service refuses it before serving new data or intercepting a transfer tool
 
-### Requirement: A stop controls whether the owner can export
+#### Scenario: A legal stop overlaps re-key
 
-During a stop the owner SHALL retain the existing authenticated Home export when disclosure is permitted, including applicable Tenant Lock proof. When disclosure is barred, the service SHALL block requests, packing, and downloads, including previously issued links. The operator view SHALL distinguish a requested stop from verified enforcement.
-
-#### Scenario: The legal basis permits disclosure
-
-- **WHEN** the signed-in owner requests and downloads a permitted export
-- **THEN** the owner receives the existing export without enabling assistant access or ordinary writes
-
-#### Scenario: An export was open when disclosure became barred
-
-- **WHEN** the owner retries a download or a worker finishes a previously queued export
-- **THEN** the service delivers no archive and preserves material covered by a preservation requirement
+- **WHEN** a marked source and a replacement exist at stop
+- **THEN** the account gate stops serving and the re-key cannot cut over or retire either cell until the last stop is lifted
 
 ### Requirement: The owner can understand and challenge a stop
 
-Where lawful, Home and account email SHALL give the action, its scope and timing, a specific reason and legal basis, a case reference, and how to object. The operator SHALL record and review objections and notify the owner of the outcome. If disclosure is restricted, the service SHALL show and send only what is permitted and review the restriction on its recorded date.
+Home and one queued email per stop SHALL show the operator's reason, legal ground, and how to object by mail. The reason SHALL include any required facts, scope, timing, and redress. When disclosure is lawfully withheld, both SHALL show only stopped status and how to reach support. The operator SHALL record objections and outcomes privately.
 
-#### Scenario: A reason cannot be disclosed yet
+#### Scenario: One reason is withheld
 
-- **WHEN** disclosure restrictions prevent the service from giving the full reason
-- **THEN** the service gives only the permitted status and remedy, records the deferral, and gives the reason when authorised
+- **WHEN** a stop is marked withheld
+- **THEN** Home and the email omit its reason and legal ground and give the support contact
 
-### Requirement: A stop neither starts nor consumes deletion time
+### Requirement: Home export follows case disclosure restrictions
 
-The service SHALL leave the Paddle subscription and source state under their normal controls, keep billing management available, and refuse new checkout during a stop. A stop SHALL pause automatic deletion eligibility. On lift, the latest entitlement SHALL govern access and any applicable retention window SHALL resume with its unused time. A preservation requirement SHALL block explicit deletion.
+Home SHALL allow the usual owner export, including applicable Tenant Lock proof, unless an active case bars disclosure. A bar SHALL stop new packing and link delivery at once. Enforcement stays pending through the longest valid issued link. Stored versions follow normal expiry unless subject to legal preservation, which the operator MUST handle separately.
 
-#### Scenario: Paddle cancels while a stop is active
+#### Scenario: A legal stop bars an already requested export
 
-- **WHEN** Paddle confirms cancellation during a stop, then the operator lifts the stop
-- **THEN** the owner enters the usual cancellation export window with its full duration and the stop has issued no deletion grant
+- **WHEN** a case bars disclosure while an export is queued or a direct URL is still valid
+- **THEN** no new packing, publication, or link delivery starts
+- **AND** the existing URL expires at the provider by the reported time
 
-#### Scenario: The provider state changes and an older stop is lifted
+### Requirement: A stop preserves the account until lift
 
-- **WHEN** the operator retries a lift after its stop was replaced
-- **THEN** the newer stop stays in force
-- **AND** lifting the matching stop uses the latest provider state and does not restore expired or revoked credentials
+An active legal stop SHALL prevent unpaid expiry, cancellation expiry, and re-admission. The service SHALL refuse new, resumed, and resubscription checkout, keep billing management, and retain payment events for projection at lift. When the last stop lifts, a cancelled account SHALL get a fresh full cancellation window. A preservation restriction SHALL bar explicit deletion.
+
+#### Scenario: A stop or replacement admission wins an unpaid expiry race
+
+- **WHEN** the worker returns from Paddle with a claim for a cell whose admission, fingerprint, or eligibility changed
+- **THEN** it grants no deletion and reports that expiry did not apply
+
+#### Scenario: Paddle settles while stopped
+
+- **WHEN** an issued checkout settles during a stop
+- **THEN** the service records payment and keeps the account stopped until the last lift
+- **AND** the service derives access from the latest billing state at lift
+
+### Requirement: Lifting a stop removes only that legal ground
+
+Lift SHALL confirm the current revision of one active case. It MUST leave all other active stops and pre-existing independent manual suspension in force. After the last legal stop lifts the service SHALL recalculate access from current entitlement without reviving an old credential or a deleted cell.
+
+#### Scenario: Two orders apply to one account
+
+- **WHEN** the operator lifts one of two active stops
+- **THEN** the other still stops serving and any disclosure bar it owns still applies
 
 ### Requirement: Account actions leave a limited private record
 
-The service SHALL keep durable case events for authority, target, operator principal, timestamps, decisions, notices, objections, and outcome. Access and retention SHALL be restricted to operational, legal, and deletion-proof needs. The record MUST exclude memory contents, proof secrets, and copies of identity documents.
+One restricted case table SHALL keep append-only events for target, authority reference, operator principal, notices, objections, decisions, and outcomes. Evidence stays in the private case channel. Exact retries SHALL return the recorded outcome.
 
 #### Scenario: An assisted deletion removes the account
 
-- **WHEN** the normal Cloud scrub completes
-- **THEN** the restricted case history retains only the minimum proof needed to account for the action
+- **WHEN** the Cloud account scrub completes
+- **THEN** the minimal case history survives and contains no vault content, proof secret, or evidence copy
