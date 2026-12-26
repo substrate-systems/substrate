@@ -80,11 +80,11 @@ describe("Exomem marketplace public surface", () => {
     );
     // Each kind of file at Backblaze is named with its place and its encryption: the places are
     // deployment values, so one sentence for all of them can be true for some and false for others.
-    assert.match(boundary, /nightly backups of your cell in the United States/i);
+    assert.match(boundary, /backups of your cell in the United States/i);
     assert.match(boundary, /An export is encrypted only by Backblaze/i);
     assert.match(
       boundary,
-      /account database, and stored originals .{0,60}are held in Backblaze(&apos;|')s EU region/i
+      /backups of the account database are held in Backblaze(&apos;|')s EU region/i
     );
     assert.doesNotMatch(boundary, /Neon for PostgreSQL|Cloudflare for protected networking/i);
     assert.doesNotMatch(privacy, /Hosted/);

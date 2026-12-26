@@ -27,7 +27,7 @@ export default function ExomemPrivacyPage() {
   // page is static, so it reads the flag at build, and a flag change takes a deploy.
   const exportOffered = cloudExportsEnabled();
   return (
-    <ExomemPublicPage title="Evermatter Cloud privacy" eyebrow="Revised 8 December 2026">
+    <ExomemPublicPage title="Evermatter Cloud privacy" eyebrow="Revised 26 December 2026">
       <p>
         This policy covers the Evermatter Cloud service and its public product, account, OAuth, and
         support pages. The data controller is Substrate Systems OÜ (Estonian registry code
@@ -132,15 +132,15 @@ export default function ExomemPrivacyPage() {
         required by applicable data-protection law.
       </p>
       <p>
-        Backblaze holds the nightly backups of your cell in the United States. They are encrypted on
-        our servers before they are sent, with a password that Backblaze does not have. Files that
-        you import or export through Home are held there too, for a short time. An import is
-        encrypted in your browser before it is uploaded. An export is encrypted only by Backblaze,
-        on its own disks. It is deleted after 24 hours, or earlier when a newer export replaces it.
-        The backups of the account database, and stored originals where your cell uses the media
-        store, are held in Backblaze&apos;s EU region. Both are encrypted before they are sent.
-        Backblaze is certified under the EU-U.S. Data Privacy Framework, and its data processing
-        agreement contains the EU standard contractual clauses.
+        Backblaze holds the backups of your cell in the United States. They are encrypted on our
+        servers before they are sent, with a password that Backblaze does not have. Files that you
+        import or export through Home are held there too, for a short time. An import is encrypted
+        in your browser before it is uploaded. An export is encrypted only by Backblaze, on its own
+        disks. It is deleted after {exportTtlHours} hours, or earlier when a newer export replaces
+        it. The backups of the account database are held in Backblaze&apos;s EU region. Stored
+        originals, where your cell uses the media store, are held at Backblaze too. Both are
+        encrypted before they are sent. Backblaze is certified under the EU-U.S. Data Privacy
+        Framework, and its data processing agreement contains the EU standard contractual clauses.
       </p>
       <p>
         From 11 November to 26 December 2026 this page said that all encrypted backups were held in

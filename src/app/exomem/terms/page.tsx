@@ -12,7 +12,7 @@ export const metadata = buildExomemMetadata({
 
 export default function ExomemTermsPage() {
   return (
-    <ExomemPublicPage title="Evermatter Cloud terms" eyebrow="Revised 7 December 2026">
+    <ExomemPublicPage title="Evermatter Cloud terms" eyebrow="Revised 26 December 2026">
       <p>
         These terms are an agreement between you and Substrate Systems OÜ (Estonian registry code
         17394552), Siidisaba tn 13/2-14, 11311 Tallinn, Estonia, for Evermatter Cloud. They apply
@@ -85,8 +85,8 @@ export default function ExomemTermsPage() {
       <p>
         For every other substantiated notice that content is illegal or breaches these terms, we
         write to the account holder and ask them to remove the item. If they do not, we decide what
-        the law requires, and tell them why in a statement of reasons. The account holder can reply
-        or object through the contact address below, or go to court. The{" "}
+        the law and these terms require, and tell them why in a statement of reasons. The account
+        holder can reply or object through the contact address below, or go to court. The{" "}
         <Link href={productHref("/exomem/support")}>support page</Link> explains how to report
         content and how we handle a notice.
       </p>
