@@ -2,20 +2,20 @@
 
 ## 1. Ship assisted deletion
 
-- [ ] 1.1 Add the private case table, admin route, and CLI preview and commit. Test authority, named-address mismatch, retargeting, admission and generation changes, and exact retries.
-- [ ] 1.2 Document recovery first and Tenant Lock refusal. Test factor presence, inconclusive evidence, reply verification, both notices, acceptance timing, and primary-address bounce.
-- [ ] 1.3 Add the Home banner and objection action plus the notice link. Test deliberate submission, token scope, single use, and both outcomes of the objection/commit race.
+- [ ] 1.1 Add the private case table, admin route, and CLI preview and commit. Test authority, a named-address mismatch with and without checked evidence, retargeting, admission and generation changes, and exact retries.
+- [ ] 1.2 Document recovery first, what evidence is insufficient, the Tenant Lock refusal and its uncovered case. Test an owner who can sign in but not delete, inconclusive evidence, reply verification, both notices, the start of the seven days, and a bounce at each address.
+- [ ] 1.3 Add the Home banner and objection action plus the link in both notices. Test deliberate submission, token scope, single use, and both outcomes of the objection/commit race.
 - [ ] 1.4 Reuse the deletion gate. Test owner and operator commitment, concurrent retries, cell removal during Paddle failure, exact billing proof, and completion copy and recipients.
 - [ ] 1.5 Run the assisted deletion drill below before enabling the script's deletion action.
 
 ## 2. Ship legal stops and lifts
 
-- [ ] 2.1 Add legal cases, multi-case ownership, and lift. Test legacy suspension, stale case revision, re-key lock order, preservation, and entitlement recomputation.
-- [ ] 2.2 Gate serving, transfers, discovery, media tickets, service credentials, and direct OAuth export. Test existing and replacement admissions and the cut-off for in-flight calls.
-- [ ] 2.3 Gate Home export packing, publication, and links. Test default and barred Home export, locked and legacy archives, and the expiry bound of pre-issued URLs.
+- [ ] 2.1 Add legal cases, multi-case ownership, and lift. Test legacy suspension, preservation against both deletion routes in both orders, stale case revision, re-key lock order, preservation, and entitlement recomputation.
+- [ ] 2.2 Gate serving, transfers, discovery, media tickets, service credentials, and direct OAuth export and import. Test existing and replacement admissions and the cut-off for in-flight calls.
+- [ ] 2.3 Gate Home export packing, publication, and links. Test default and barred Home export, locked and legacy archives, and the signed expiry bound of pre-issued URLs.
 - [ ] 2.4 Claim unpaid expiry under lock and recheck after Paddle. Test both race outcomes, replacement admissions, and no-billing-reference claims. Test cancellation expiry and re-admission during a stop.
 - [ ] 2.5 Gate checkout, return, and binding. Test late payment, a full new cancellation window at last lift, notices, and billing management.
-- [ ] 2.6 Add the Home statement, email, and private objection outcome. Test required notice facts, withholding, and two overlapping legal grounds.
+- [ ] 2.6 Add the Home statement, email, and private objection outcome. Test required notice facts, the reply with the outcome, withholding, and two overlapping legal grounds.
 - [ ] 2.7 Run the legal stop drill below before enabling the stop and lift actions.
 
 ## Sandbox drills

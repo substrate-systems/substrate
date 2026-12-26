@@ -22,6 +22,7 @@ The service needs to honour verified deletion requests from owners who cannot si
 - `exomem-tenant-control-plane` shares the deletion gate and defines mapping during a re-key.
 - `exomem-hosted-entitlements` distinguishes cell removal from the billing checkpoint for account closure.
 - `exomem-hosted-mcp-oauth` preserves account-wide refusal during a re-key.
+- `exomem-cloud-service-credentials` answers `503` for discovery during a stop.
 - `exomem-home` offers objections to assisted deletion and applies case restrictions to export.
 
 ## Impact
