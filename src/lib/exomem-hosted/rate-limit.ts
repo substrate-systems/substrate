@@ -126,8 +126,7 @@ export const EXOMEM_RATE_LIMITS = {
     windowSeconds: 10 * 60,
   },
   // Networks in one IPv6 /48 share 500 starts per window. Only requests that pass the /64
-  // check count here. The aim is about half of the shared pending rows for one /48.
-  // Each row's lifetime starts after the route counts the request, so the exact share can vary.
+  // check count here.
   oauthAuthorizeIpv6Prefix: {
     scope: "exomem:oauth-authorize:ipv6-48",
     limit: 500,

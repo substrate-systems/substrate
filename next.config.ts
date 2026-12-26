@@ -1,6 +1,5 @@
 import type { NextConfig } from "next";
 import { assertCloudResourceList } from "./src/lib/exomem-hosted/cloud-resource-list";
-import { PRODUCT_APP_PAGES } from "./src/lib/exomem/product-pages";
 import { productPagesAtRoot, productSiteRoutes } from "./src/lib/exomem/product-site";
 
 // A bad accepted-resource list fails the build rather than narrowing what the Cloud accepts.
@@ -58,17 +57,15 @@ const nextConfig: NextConfig = {
       { key: "X-Robots-Tag", value: "noindex, nofollow, noarchive" },
       { key: "Referrer-Policy", value: "no-referrer" },
     ];
-    // Consent, sign-in, Home and the other app pages show only as pages of their own, never inside
-    // another page. X-Frame-Options says the same to a browser without frame-ancestors.
+    // Every page shows only as a page of its own, never inside another page. In-page navigation goes
+    // from a public page to an app page without a new document, so the rule covers both.
+    // X-Frame-Options says the same to a browser without frame-ancestors.
     const ownPageHeaders = [
       { key: "Content-Security-Policy", value: "frame-ancestors 'none'" },
       { key: "X-Frame-Options", value: "DENY" },
     ];
-    const appPage = `:page(${PRODUCT_APP_PAGES.join("|")})`;
     return [
-      // In their route form and in the root form the product site serves them at.
-      { source: `/exomem/${appPage}/:path*`, headers: ownPageHeaders },
-      { source: `/${appPage}/:path*`, headers: ownPageHeaders },
+      { source: "/(.*)", headers: ownPageHeaders },
       // The claim page's address is for its reader only, so no request names it as the referrer.
       {
         source: "/endstate/claim/:path+",

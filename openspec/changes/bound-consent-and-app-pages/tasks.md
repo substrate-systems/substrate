@@ -8,8 +8,8 @@
 - [x] 2.1 Refuse an app's token for the `issue` action with an error that names the page, and write no code
 - [x] 2.2 Test that the owner's browser session still gets a code
 
-## 3. App pages as pages of their own
+## 3. Pages of their own
 
-- [x] 3.1 Send `frame-ancestors 'none'` and `X-Frame-Options: DENY` for every app page in both its forms
-- [x] 3.2 Test every app page, a page below it, and that the public pages and the API keep their headers
-- [x] 3.3 Read the headers from a running server
+- [x] 3.1 Send `frame-ancestors 'none'` and `X-Frame-Options: DENY` with every page
+- [x] 3.2 Test every app page in both its forms, a page below it, the public pages and an encoded address
+- [ ] 3.3 Read the headers from a running server

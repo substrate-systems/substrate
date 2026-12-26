@@ -482,7 +482,7 @@ On an account with a passkey or an authenticator app, adding or removing a facto
 
 ### Requirement: A first factor keeps only the session that added it
 
-A first factor takes an account from no factor to one, even after removal or reset. The transaction SHALL keep only the ordinary owner session that adds it. It SHALL end each unexchanged app authorization unless that session's approval is on record. Recovery replaces the recovery session with an owner session. Connected apps SHALL keep their grants and tokens. Access-log sessions SHALL stay. A further factor SHALL end no session. Home and the email SHALL say that other browsers were signed out.
+A first factor takes an account from no factor to one, even after removal or reset. The transaction SHALL keep only the ordinary owner session that adds it, and SHALL end every app authorization that no app has exchanged. Recovery replaces the recovery session with an owner session. Connected apps, access-log codes and access-log sessions SHALL stay. A further factor SHALL end no session. Unless the factor comes from recovery, Home and the email SHALL say that other browsers were signed out.
 
 #### Scenario: Two browsers and a first passkey
 
@@ -496,10 +496,9 @@ A first factor takes an account from no factor to one, even after removal or res
 - **THEN** the app receives no tokens from that approval
 - **AND** apps that were already connected stay connected
 
-#### Scenario: The approving session is no longer on record
+#### Scenario: The same browser approved an app just before
 
-- **GIVEN** an owner session approved an app and the system has since deleted the pending row
-- **WHEN** that session adds a first factor before the app exchanges its code
+- **WHEN** an owner session approves an app and adds the first factor before the app exchanges its code
 - **THEN** the app receives no tokens for that code
 - **AND** the app asks for consent again
 

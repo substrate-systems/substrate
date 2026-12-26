@@ -43,7 +43,7 @@ describe("PostHog privacy configuration", () => {
     assert.match(providers, /advanced_disable_feature_flags:\s*true/);
   });
 
-  it("sends no dead click events, because they skip the autocapture ignore list", () => {
+  it("sends no dead click events, so page text stays with its reader", () => {
     assert.match(providers, /capture_dead_clicks:\s*false/);
   });
 

@@ -14,16 +14,16 @@ The service SHALL issue an access-log code only to the owner's signed-in browser
 - **WHEN** a request to issue a code carries a connected app's token
 - **THEN** the service answers 403 `ACCESS_LOG_BROWSER_REQUIRED` and writes no code
 
-### Requirement: An app page shows only as a page of its own
+### Requirement: A page shows only as a page of its own
 
-Every app page SHALL tell the browser not to show it inside another page, through `Content-Security-Policy: frame-ancestors 'none'` and `X-Frame-Options: DENY`. This SHALL hold for the page and every page below it, under `/exomem/` and at the product site's root. The public product pages SHALL NOT send these headers.
+Every page of the site SHALL tell the browser not to show it inside another page, through `Content-Security-Policy: frame-ancestors 'none'` and `X-Frame-Options: DENY`.
 
-#### Scenario: A browser opens the consent page
+#### Scenario: A browser opens an app page
 
-- **WHEN** a browser asks for the consent page, sign-in, Home or another app page, in either form
+- **WHEN** a browser asks for the consent page, sign-in, Home or another app page, under `/exomem/` or at the product site's root
 - **THEN** the response carries both headers
 
 #### Scenario: A browser opens a public page
 
 - **WHEN** a browser asks for the product's landing page or its documentation
-- **THEN** the response carries neither header
+- **THEN** the response carries both headers

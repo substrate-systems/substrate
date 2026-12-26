@@ -494,7 +494,7 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
       ["passkey", addPasskey],
       ["authenticator app", addApp],
     ] as const) {
-      it(`keeps only the current session when the first factor is the ${name}, and the authorizations it approved`, async () => {
+      it(`keeps only the current session when the first factor is the ${name}, and ends authorizations no app has exchanged`, async () => {
         const current = await ownerSession(["email_code"]);
         const other = await ownerSession(["email_code"]);
         const connectedAccess = randomBytes(32);
@@ -508,7 +508,8 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
         assert.deepEqual([await live(current), await live(other)], [true, false]);
         assert.equal((await consent(other)).attached, null, "an ended session approves nothing");
         assert.equal(await exchange(otherCode), null, "an ended session's authorization does not complete");
-        assert.ok(await exchange(currentCode), "the current session's authorization completes");
+        assert.equal(await exchange(currentCode), null, "nor does one the current session approved before");
+        assert.ok(await exchange(await consent(current)), "the current session approves the app again");
         assert.ok(await findCloudOAuthAccessToken(connectedAccess, [resource]), "a connected app stays connected");
       });
     }
@@ -525,21 +526,25 @@ describe("sign-in factor flows against real PostgreSQL", { skip: !DATABASE_URL }
       assert.deepEqual([await live(current), await live(original)], [true, false]);
     });
 
-    it("requires fresh consent when the approving session is no longer on record", async () => {
+    it("ends an authorization whose code expires while its exchange waits", async () => {
       const current = await ownerSession(["email_code"]);
-      const pending = await pendingConsent();
-      const code = await consent(current, pending);
-      assert.ok(code.attached);
-      const pruned = await pool.query(
-        "DELETE FROM exomem_oauth_authorization_transactions WHERE transaction_digest = $1",
-        [pending.transactionDigest]
-      );
-      assert.equal(pruned.rowCount, 1);
-
-      await addPasskey(current, codeKeyPair("recovery").input);
-
-      assert.equal(await exchange(code), null);
-      assert.ok(await exchange(await consent(current)));
+      const code = await consent(current);
+      const holder = await pool.connect();
+      try {
+        await holder.query("BEGIN");
+        await holder.query("SELECT pg_advisory_xact_lock(hashtext('exomem-hosted-alpha-cohort'))");
+        const waiting = exchange(code);
+        await waitUntilBlocked("exomem-hosted-alpha-cohort");
+        await pool.query(
+          "UPDATE exomem_oauth_authorization_codes SET expires_at = clock_timestamp() WHERE code_digest = $1",
+          [code.codeDigest]
+        );
+        await addPasskey(current, codeKeyPair("recovery").input);
+        await holder.query("COMMIT");
+        assert.equal(await waiting, null);
+      } finally {
+        holder.release();
+      }
     });
 
     it("keeps every session when a further factor is added", async () => {

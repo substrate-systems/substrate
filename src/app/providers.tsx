@@ -81,7 +81,7 @@ export function PostHogProvider({ children }: { children: React.ReactNode }) {
       person_profiles: "identified_only",
       // The site evaluates no feature flags, and that request does not pass through before_send.
       advanced_disable_feature_flags: true,
-      // Dead click events hold the clicked element's text on every page, whatever the ignore list says.
+      // The text of a page stays with its reader, so the SDK sends no dead click events.
       capture_dead_clicks: false,
       before_send: (capture) => filterPostHogCapture(capture, window.location.href),
     });

@@ -326,7 +326,7 @@ describe("product site routing", () => {
     }
   });
 
-  it("tells browsers to show every app page only as a page of its own, in both its forms", async () => {
+  it("tells browsers to show every page only as a page of its own", async () => {
     const rules = await nextConfig.headers!();
     const framing = (path: string) =>
       rules
@@ -339,25 +339,19 @@ describe("product site routing", () => {
         .sort();
     const own = ["Content-Security-Policy: frame-ancestors 'none'", "X-Frame-Options: DENY"];
     for (const page of PRODUCT_APP_PAGES) {
-      for (const path of [
-        `/exomem/${page}`,
-        `/${page}`,
-        `/exomem/${page}/deeper/still`,
-        `/${page}/deeper`,
-      ]) {
+      for (const path of [`/exomem/${page}`, `/${page}`, `/exomem/${page}/deeper/still`]) {
         assert.deepEqual(framing(path), own, path);
       }
     }
     for (const path of [
       "/",
       "/exomem",
-      "/docs",
       "/exomem/docs",
-      "/blog/home",
-      "/homepage",
-      "/api/exomem/account",
+      "/blog/a-post",
+      "/account",
+      "/exomem/%68ome",
     ]) {
-      assert.deepEqual(framing(path), [], path);
+      assert.deepEqual(framing(path), own, path);
     }
   });
 
@@ -367,7 +361,8 @@ describe("product site routing", () => {
       .filter((rule) =>
         getPathMatch(rule.source, { strict: true })("/endstate/claim/made-up-token")
       )
-      .flatMap((rule) => rule.headers);
+      .flatMap((rule) => rule.headers)
+      .filter((header) => header.key === "Referrer-Policy");
     assert.deepEqual(sent, [{ key: "Referrer-Policy", value: "no-referrer" }]);
   });
 

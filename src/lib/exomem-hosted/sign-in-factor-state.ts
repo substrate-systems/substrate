@@ -337,10 +337,10 @@ export async function recordFactorCheck(tx: ExomemSql, sessionId: string, method
 }
 
 /**
- * Ends the account's owner sessions except `sessionId`, with the app authorizations they approved
- * that no app has exchanged yet. Connected apps keep their grants and tokens. The caller holds the
- * tenant row, which a consent and a code exchange take first and then read the session or the code
- * again, so either one finishes before this change or sees it.
+ * Ends the account's owner sessions except `sessionId`, and every app authorization that no app has
+ * exchanged yet. Connected apps keep their grants and tokens. The caller holds the tenant row, which
+ * a consent and a code exchange take first and then read the session or the code again, so either
+ * one finishes before this change or sees it.
  */
 async function keepOnlySession(tx: ExomemSql, tenantId: string, sessionId: string | null): Promise<void> {
   await tx`
@@ -349,21 +349,14 @@ async function keepOnlySession(tx: ExomemSql, tenantId: string, sessionId: strin
     WHERE tenant_id = ${tenantId}::uuid AND revoked_at IS NULL
       AND id IS DISTINCT FROM ${sessionId}::uuid
   `;
-  // A code has no link to its session. The consent writes the code and consumes its transaction in
-  // one database transaction, so the two share that transaction's time as well as client and PKCE.
+  // Expired codes too: an exchange that waits for the tenant row compares the expiry with the time it
+  // began.
   await tx`
     /* exomem:first-factor-end-other-authorizations */
     UPDATE exomem_oauth_authorization_codes AS code SET consumed_at = now()
     FROM exomem_oauth_grants AS oauth_grant
     WHERE oauth_grant.id = code.grant_id AND oauth_grant.tenant_id = ${tenantId}::uuid
-      AND code.consumed_at IS NULL AND code.expires_at > now()
-      AND NOT EXISTS (
-        SELECT 1 FROM exomem_oauth_authorization_transactions AS consent
-        WHERE consent.redeemed_session_id = ${sessionId}::uuid
-          AND consent.client_id = code.client_id
-          AND consent.pkce_challenge = code.pkce_challenge
-          AND consent.consumed_at = code.created_at
-      )
+      AND code.consumed_at IS NULL
   `;
 }
 
