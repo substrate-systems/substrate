@@ -16,4 +16,4 @@ The `issue` action takes only the owner's browser session, as the export routes 
 
 **Alternative: only the app pages.** A link from a public page to an app page can open it in the same document, and the browser then applies the headers of the public page. So both kinds need the headers.
 
-The email previews keep working: they load their content through `srcdoc` and do not load a page. No page of the product or of a partner shows one of these pages inside its own.
+The email previews keep working: they load their content through `srcdoc` and do not load a page. No page of the product shows one of these pages inside its own. An outside tool that shows the site in a frame, such as a heatmap viewer, cannot do so.
