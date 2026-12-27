@@ -24,7 +24,7 @@ The account service stays the sign-in provider, so it can still issue a credenti
 
 - `exomem-hosted-mcp-oauth`: OAuth identity fields are unchangeable once written, and the web app's role holds only the rights its flows need. Only the schema owner can attach a trigger. Every issued credential is recorded in a log that only the schema owner can write.
 - `exomem-cloud-service-credentials`: a service credential row is unchangeable, and its creation is recorded.
-- `exomem-hosted-gateway`: the gateway admits a download ticket only with its stored row.
+- `exomem-hosted-gateway`: the gateway admits a browser's download ticket only with its stored row.
 
 ## Impact
 

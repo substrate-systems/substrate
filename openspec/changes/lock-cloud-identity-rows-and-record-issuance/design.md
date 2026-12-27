@@ -37,9 +37,9 @@ Load target: `openspec/project.md` records 10,000 tenants. Neither `docs/runbook
 
 ## Decisions
 
-### D1. The lock and the log cover everything the gateway admits
+### D1. The lock and the log cover every credential that the account service issues for the gateway
 
-The stated problem was OAuth tokens. The gateway admits five kinds of credential, and each one reaches a tenant through rows that the web app's role can write today:
+The stated problem was OAuth tokens. The account service issues five kinds of credential that the gateway admits, and each one reaches a tenant through rows that the web app's role can write today:
 
 | Credential | What the gateway reads | How it reaches the tenant |
 |---|---|---|
@@ -253,7 +253,7 @@ Proof, on a disposable PostgreSQL:
 
 In this change, a download ticket is the browser's ticket, which the web app signs. An agent's download ticket (`fetch-cloud-originals-with-a-ticket`) needs no row, so the check must not refuse it where the two share code.
 
-A download ticket is a signed message that names a token family, a grant and a path digest. The web app signs it with a key that the gateway shares. No row backs it. A compromised web app could sign a ticket against any tenant's live Home token family and leave no trace.
+A download ticket is a signed message that names a token family, a grant and a path digest. The web app signs it with a key that the gateway shares.
 
 The web app now stores one row for each ticket in `exomem_cloud_download_tickets`: an identifier, the token family, the grant, the path digest and the expiry. A recording trigger writes the issuance record.
 
@@ -378,7 +378,7 @@ The claim is: the database records every credential that the account service iss
 7. **The schema owner, the trigger right and the create right.** Whoever holds the schema-owner credential, administers the database server, or lands a commit on `main` can change the lock and the log. So can a role that holds the trigger right on a table in the schema, or a create right on the database or on a schema (D2). So can an administrator of the repository: they can edit the protected environment or the ruleset and run code with the schema-owner credential without landing a commit. The rollout turns off the administrators' bypass of the environment's rules, which narrows that path but does not remove it. Each change through `main` is a public commit.
 8. **Old records.** A record is deleted 90 days after its credential expires.
 9. **Use, revocation and deletion.** The log records issuance only. It does not say when a credential was used, revoked or deleted.
-10. **The gateway's own keys.** The gateway signs cell tokens and upload capsules with its own keys. In this repository only gateway code loads them. Other services may hold them, and this change does not record what they sign. The rollout checks that no web deployment environment holds those keys.
+10. **The gateway's own keys.** The gateway signs cell tokens, upload capsules and the keys of agent download tickets with its own keys. In this repository only gateway code loads them. Other services may hold them, and this change does not record what they sign. The rollout checks that no web deployment environment holds those keys.
 11. **Credentials that the web app admits itself.** The web app issues and checks its own browser sessions. It does the same for the possession grants and sessions of the access record (`exomem_cloud_access_grants`, `exomem_cloud_access_sessions`). The gateway admits none of them, and the log records none.
 
 ## Risks / Trade-offs

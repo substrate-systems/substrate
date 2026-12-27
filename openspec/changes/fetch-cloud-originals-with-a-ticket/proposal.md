@@ -1,6 +1,6 @@
 ## Why
 
-An assistant on Evermatter Cloud cannot fetch a saved original without a browser sign-in. The gateway's `/download` admits only an OAuth access token, which the assistant's shell does not hold, or the web app's browser ticket.
+An assistant with a shell cannot fetch a saved original from Evermatter Cloud without a browser sign-in. An assistant without a shell keeps the link that it gives the person today. The gateway's `/download` admits only an OAuth access token, which the assistant's shell does not hold, or the web app's browser ticket.
 
 The Evermatter change `fetch-cloud-originals-with-a-ticket` lets a cell hand the assistant a short-lived ticket for one file. This change is the gateway's part.
 
@@ -8,7 +8,7 @@ The Evermatter change `fetch-cloud-originals-with-a-ticket` lets a cell hand the
 
 - The gateway sends a ticket key with each MCP request of an OAuth login that it forwards to a cell with uploads on.
 - `GET /download` admits an agent ticket in the `Authorization` header, beside the OAuth token and the browser ticket.
-- An agent ticket takes the browser ticket's checks after admission: the live login, the rate limit, the media pool and the cell state.
+- An agent ticket takes the browser ticket's checks after admission: the live login, the rate limit, the media pool and the cell state. Agents have four media slots and a rate limit of their own per customer, beside the browser's.
 - The gateway's tests and the drift workflow cover the shared fixture `cloud-download-ticket-v1.json`.
 
 The wire contract has one home: `openspec/changes/fetch-cloud-originals-with-a-ticket/design.md` in the Evermatter repository. This change does not repeat it.

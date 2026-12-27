@@ -905,8 +905,8 @@ describe("Agent download ticket at the gateway", () => {
     const { familyId, grantId, tenantId } = EXAMPLE_LOGIN;
     const selected = [{ familyId, grantId }, EXAMPLE_CONFIG.acceptedResources];
     assert.deepEqual(selectors, [selected, selected]);
-    // The browser's downloads take this limit too, so the two kinds share one budget.
-    const limit = [EXOMEM_RATE_LIMITS.mcpIdentity, `${tenantId}:media-download`];
+    // The browser's downloads spend `media-download`, so agents never use up the owner's budget.
+    const limit = [EXOMEM_RATE_LIMITS.mcpIdentity, `${tenantId}:agent-download`];
     assert.deepEqual(limits, [limit, limit]);
     assert.equal(proofs.size, 2, "each GET gets its own proof");
     for (const token of proofs) {
@@ -1131,7 +1131,7 @@ describe("Agent download ticket at the gateway", () => {
     assert.match(full.headers.get("retry-after") ?? "", /^\d+$/);
     await refuses(full, 429, "RATE_LIMITED", "a full pool");
 
-    // The owner's browser and the owner's agent share the pool.
+    // The process's pool holds both kinds.
     const browserTicket = signDownloadTicket(
       {
         tenantId: EXAMPLE_LOGIN.tenantId,
@@ -1142,14 +1142,14 @@ describe("Agent download ticket at the gateway", () => {
       },
       CONTROL_PLANE_KEY
     );
-    const seek = () =>
+    const seek = (maxMediaDownloads: number) =>
       handleCloudDownloadRequest(
         new Request(
           `http://gateway.invalid/download?${new URLSearchParams({ path: "a.mp4", ticket: browserTicket })}`,
           { headers: { range: "bytes=2-5" } }
         ),
         agentDeps({
-          maxMediaDownloads: 1,
+          maxMediaDownloads,
           findLogin: async () => ({
             ...EXAMPLE_LOGIN,
             clientId: "exomem-home",
@@ -1159,7 +1159,7 @@ describe("Agent download ticket at the gateway", () => {
           fetchCell: async () => new Response("cdef", { status: 206 }),
         })
       );
-    await refuses(await seek(), 429, "RATE_LIMITED", "a browser seek while an agent downloads");
+    await refuses(await seek(1), 429, "RATE_LIMITED", "a browser seek while an agent downloads");
 
     const mcp = await handleCloudMcpRequest(
       new Request(`http://gateway.invalid${EXAMPLE_CONFIG.mcpPath}`, {
@@ -1178,7 +1178,7 @@ describe("Agent download ticket at the gateway", () => {
     assert.equal(await mcp.text(), "served");
 
     await open.body?.cancel();
-    const served = await seek();
+    const served = await seek(1);
     assert.equal(served.status, 206, "the browser gets the slot that the agent gave back");
     await served.text();
     const after = await handleCloudDownloadRequest(
@@ -1187,6 +1187,23 @@ describe("Agent download ticket at the gateway", () => {
     );
     assert.equal(after.status, 200, "a finished download gives its slot back");
     await after.text();
+
+    // One customer's agents hold their four slots. The owner still seeks in the browser.
+    const stream = () =>
+      handleCloudDownloadRequest(
+        agentRequest(),
+        agentDeps({
+          maxMediaDownloads: 16,
+          fetchCell: async () => new Response(new ReadableStream({ pull: () => undefined })),
+        })
+      );
+    const held = [await stream(), await stream(), await stream(), await stream()];
+    assert.deepEqual(held.map((response) => response.status), [200, 200, 200, 200]);
+    await refuses(await stream(), 429, "RATE_LIMITED", "a fifth agent download");
+    const watching = await seek(16);
+    assert.equal(watching.status, 206, "agents never take the browser's slots");
+    await watching.text();
+    await Promise.all(held.map((response) => response.body?.cancel()));
   });
 
   it("gives the media slot back when the caller leaves during the login lookup", async () => {

@@ -2086,7 +2086,7 @@ async function serveBrowserTicket(
 
   // Only the app mints this ticket, and only from the owner's first-party login
   // of this tenant and cell. Anything else is refused whatever its MAC says.
-  const caller = ticketCaller(claims, (login) => login.firstParty);
+  const caller = ticketCaller(claims, "media-download", (login) => login.firstParty);
   return serveDownloadForLogin(request, path, caller, key, config, dependencies);
 }
 
@@ -2108,7 +2108,7 @@ async function serveAgentTicket(
   const claims = verifyCloudDownloadTicket(ticket, path, key);
   if (!claims) return downloadTicketInvalid();
   // An agent's login is a third-party login, so any client's current login will do.
-  const caller = ticketCaller(claims, () => true);
+  const caller = ticketCaller(claims, "agent-download", () => true);
   return serveDownloadForLogin(request, path, caller, key, config, dependencies);
 }
 
@@ -2119,13 +2119,15 @@ function downloadTicketInvalid(): Response {
 /** What a verified ticket of either kind may use: the login it names, on that login's own cell. */
 function ticketCaller(
   claims: DownloadTicketClaims,
+  budget: "media-download" | "agent-download",
   acceptsClient: (login: ActiveCloudOAuthLogin) => boolean
 ): DownloadCaller {
   return {
     cellId: claims.cellId,
     tenantId: claims.tenantId,
-    // Its own identity, so a long download never spends the Home channel's MCP bucket or slots.
-    identityKey: `${claims.tenantId}:media-download`,
+    // Its own identity, so a long download never spends the Home channel's MCP bucket or slots, and
+    // agents that download never take the slots of the owner who watches in the browser.
+    identityKey: `${claims.tenantId}:${budget}`,
     selector: { familyId: claims.familyId, grantId: claims.grantId },
     accepts: (login) =>
       acceptsClient(login) && login.tenantId === claims.tenantId && login.cellId === claims.cellId,

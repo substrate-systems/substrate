@@ -60,6 +60,7 @@ After an agent ticket verifies, the gateway SHALL require that its login is curr
 ### Requirement: An agent ticket passes the browser ticket's per-request checks
 
 After an agent ticket verifies, the gateway SHALL check in this order: the cell has uploads on, the rate limit, the media pool, the live login, the cell's state.
+The gateway SHALL allow each customer four agent downloads and four browser downloads at once in the media pool, and SHALL count the rate limit of each kind on its own.
 
 #### Scenario: The cell has uploads off
 
@@ -70,6 +71,12 @@ After an agent ticket verifies, the gateway SHALL check in this order: the cell 
 
 - **WHEN** a valid agent ticket arrives while every media slot is held
 - **THEN** the gateway answers 429 with `Retry-After` and makes no login lookup
+
+#### Scenario: Agents hold all their slots
+
+- **WHEN** a customer's agents hold four downloads and media slots are free
+- **THEN** a fifth agent download gets 429 with `Retry-After`
+- **AND** a browser ticket of the same customer is still served
 
 ### Requirement: Each download credential works only in its own place
 
