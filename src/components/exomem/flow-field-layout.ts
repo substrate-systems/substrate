@@ -51,8 +51,8 @@ function seg(a: Point & { r: number }, b: Point & { r: number }, gap: number) {
   };
 }
 
-/** The board's web: this many notes on a laptop, and as close together on a wider window. */
-const LAPTOP = { width: 1280, notes: 96, hubs: 9, room: 6400 };
+/** The board's web, and the room that each of its notes has in a high window, for a wider one. */
+const BOARD = { width: 1280, notes: 96, hubs: 9, room: 7600 };
 /** The points that fly to the notes are more than this (point-field/engine.ts). */
 const MOST_NOTES = 320;
 
@@ -83,9 +83,9 @@ export function buildFieldLayout(
   const free = vw * vh - (box.x1 - box.x0) * Math.max(0, box.y1 - box.y0);
   const count = phone
     ? 44
-    : vw > LAPTOP.width
-      ? Math.min(MOST_NOTES, Math.max(LAPTOP.notes, Math.round(free / LAPTOP.room)))
-      : LAPTOP.notes;
+    : vw > BOARD.width
+      ? Math.min(MOST_NOTES, Math.max(BOARD.notes, Math.round(free / BOARD.room)))
+      : BOARD.notes;
   const minD = phone ? 34 : 46;
   const pts: Point[] = [];
   for (let tries = 0; pts.length < count && tries < 40000; tries++) {
@@ -148,7 +148,7 @@ export function buildFieldLayout(
     degree
       .map((d, i) => [i, d])
       .sort((a, b) => b[1] - a[1])
-      .slice(0, phone ? 5 : Math.round((LAPTOP.hubs * count) / LAPTOP.notes))
+      .slice(0, phone ? 5 : Math.round((BOARD.hubs * count) / BOARD.notes))
       .map((a) => a[0])
   );
   const base = links.map(() => rnd() < 0.34);

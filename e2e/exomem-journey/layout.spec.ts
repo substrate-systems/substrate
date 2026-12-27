@@ -752,7 +752,7 @@ for (const step of STEPS) {
   });
 }
 
-test("a wide window keeps a laptop's sizes, with the web up behind the header", async ({
+test("a wide window gets a wider web and no larger page, up behind the header", async ({
   page,
   context,
 }) => {
@@ -761,7 +761,7 @@ test("a wide window keeps a laptop's sizes, with the web up behind the header", 
   await signedIn(context, "ready");
   await page.goto("/exomem/setup");
   const title = page.locator("main h1");
-  await expect(title).toHaveCSS("font-size", "32px");
+  await expect(title).toHaveCSS("font-size", "38px");
   await expect
     .poll(async () => {
       const [logo, theme] = await page
@@ -781,7 +781,7 @@ test("a wide window keeps a laptop's sizes, with the web up behind the header", 
             box.top < part.bottom + 10;
           return {
             behindHeader: shown.some((box) => box.bottom < 88),
-            // The largest note of the design is 9 px, and the web is drawn 1.2 times as large.
+            // The largest note of the design is 9 px, and it grows to 1.25 times that.
             large: shown.filter((box) => box.width > 11.5).length,
             nearControls: shown.filter((box) => near(box, logo) || near(box, theme)).length,
           };

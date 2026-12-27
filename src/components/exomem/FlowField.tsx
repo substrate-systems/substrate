@@ -39,12 +39,12 @@ const GROWN_MAX = 14;
 const WAVE_MS = 2300;
 /** Notes and links keep this far from the page's text, sideways and up or down (px). */
 const CLEAR = { x: 30, y: 16 };
-/** On a wide window the web goes up behind the header, whose parts get more room. */
+/** Over the web, which goes up behind them, the header's parts get more room. */
 const HEADER = "[data-field-header]";
 const HEADER_CLEAR = { x: 44, y: 26 };
 /** The web is drawn for a window this wide, and no larger than this: a wider one gets more notes. */
 const WEB_WIDTH = { phone: 390, desktop: 1280 };
-const MOST_SCALE = 1.2;
+const MOST_SCALE = 1.34;
 // The Journey board's reach (Journey-Page.dc.html: webTick(), onTap()).
 /** How much larger than its note a halo is. */
 const HALO = 2.2;
