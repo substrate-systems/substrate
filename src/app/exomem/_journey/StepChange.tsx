@@ -9,6 +9,8 @@ export const STEP_GOES = { duration: 130, easing: "ease-out" };
 const COMES = { duration: 420, easing: "cubic-bezier(0.2, 0.7, 0.2, 1)" };
 const BETWEEN = 45;
 const RISE = "translateY(10px)";
+/** By then a step has come in, also one that comes with its page. */
+const IN_AFTER_MS = 700;
 /** A page scrolled further than this goes back to its top with the next step. */
 const SCROLLED = 40;
 
@@ -55,9 +57,10 @@ export class StepChange extends Component<{ stepKey: string; children: ReactNode
     // In development React rehearses a new part's end: what it left is then the step that shows.
     const old = left?.step === this.step.current ? null : left;
     left = null;
+    const step = this.step.current!;
+    this.holdPointer(step);
     // The first step of a page is there at once.
     if (!old && !this.waits) return;
-    const step = this.step.current!;
     this.waits = !step.childElementCount;
     if (!step.animate) return;
     if (scrollY > SCROLLED) scrollTo({ top: 0, behavior: "instant" });
@@ -75,6 +78,21 @@ export class StepChange extends Component<{ stepKey: string; children: ReactNode
         { ...COMES, delay: gone + index * BETWEEN, fill: "backwards" }
       )
     );
+  }
+
+  /**
+   * The second click of a double click must not press what now stands where the button was. It goes
+   * through to the ground, which must not take the focus out of the new step's field.
+   */
+  private holdPointer(step: HTMLElement) {
+    const ground = step.parentElement!;
+    const keepFocus = (event: Event) => event.preventDefault();
+    step.style.pointerEvents = "none";
+    ground.addEventListener("mousedown", keepFocus);
+    setTimeout(() => {
+      step.style.removeProperty("pointer-events");
+      ground.removeEventListener("mousedown", keepFocus);
+    }, IN_AFTER_MS);
   }
 
   private fade({ step, box }: Left) {

@@ -73,3 +73,33 @@ test("the rest of a double press on the landing does not load sign-in again", as
   await expect.poll(() => asked).toEqual(["somebody@example.test"]);
   expect(page.url()).toMatch(/\/exomem\/sign-in$/);
 });
+
+// The code step comes where the form's button was. Catches the second click of a double click that
+// opens the inbox in a new tab, or that takes the focus out of the field for the code.
+test("the code step takes no click before it has come in", async ({ page }) => {
+  await page.goto("/exomem/sign-in");
+  await page.getByLabel(startCopy.emailLabel).fill("somebody@gmail.com");
+  const inbox = "Open Gmail ↗";
+  const second = page.evaluate(
+    (inbox) =>
+      new Promise((resolve) =>
+        new MutationObserver((_, watch) => {
+          const link = [...document.querySelectorAll("main a")].find(
+            ({ textContent }) => textContent!.trim() === inbox
+          );
+          if (!link) return;
+          watch.disconnect();
+          link.scrollIntoView({ block: "center", behavior: "instant" });
+          const { x, y, width, height } = link.getBoundingClientRect();
+          const pressed = document.elementFromPoint(x + width / 2, y + height / 2)!;
+          const press = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+          resolve({ inbox: link.contains(pressed), takesFocus: pressed.dispatchEvent(press) });
+        }).observe(document.body, { childList: true, subtree: true })
+      ),
+    inbox
+  );
+  await page.getByRole("button", { name: startCopy.web.primary }).click();
+  expect(await second).toEqual({ inbox: false, takesFocus: false });
+  // Only looks whether a click would reach it, and waits until one does.
+  await page.getByRole("link", { name: inbox }).click({ trial: true });
+});
