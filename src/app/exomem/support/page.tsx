@@ -21,7 +21,7 @@ const SUMMARY: readonly SummaryPoint[] = [
     detail: "Leave out notes, tokens and invite links",
   },
   { picture: "shield", title: "A security problem", detail: "By email, never in public" },
-  { picture: "flag", title: "Something illegal", detail: "Tell us where it is, and why" },
+  { picture: "flag", title: "Something illegal", detail: "What to send is under Report content" },
 ];
 
 export default function ExomemSupportPage() {
