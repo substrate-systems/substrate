@@ -4,7 +4,6 @@
  * the product or about a person.
  */
 
-/** The apps the examples speak in. */
 /** The drawn chats: Claude, and one app without a name, as OpenAI allows no drawn ChatGPT chat. */
 export type DemoApp = "claude-ai" | "another";
 export const DEMO_APPS: Record<DemoApp, { name: string; inText: string }> = {
