@@ -56,7 +56,7 @@ function ThemeGlyph({ choice }: { choice: ExomemThemeChoice }) {
       {choice === "auto" ? (
         <>
           <circle cx="7.5" cy="7.5" r="6" fill="none" stroke="currentColor" strokeWidth="1.425" />
-          <path d="M7.5 1.50 A6.00 6.00 0 0 0 7.5 13.50 Z" fill="currentColor" />
+          <path d="M7.5 1.50 A6.00 6.00 0 0 1 7.5 13.50 Z" fill="currentColor" />
         </>
       ) : choice === "dark" ? (
         <path
