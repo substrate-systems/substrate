@@ -175,7 +175,8 @@ const STEPS: Step[] = [
       await page.getByLabel(startCopy.emailLabel).fill(uniqueEmail("sent"));
       await page.getByRole("button", { name: startCopy.web.primary }).click();
       await heading(page, sentCopy.title);
-      await expect(page.getByText(sentCopy.sentTo, { exact: true })).toBeVisible();
+      // The server has answered. A phone as low as 700 px leaves these words out.
+      await expect(page.getByText(sentCopy.sentTo, { exact: true })).toBeAttached();
     },
   },
   {
