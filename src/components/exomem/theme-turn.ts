@@ -135,6 +135,11 @@ function phoneFilm(from: Point): (t: number) => string {
       } else lines.push({ left: r.left, right: r.right, top: r.top, bottom: r.bottom });
     }
   }
+  // A drawing this wide and low is lettering, as the wordmark is.
+  for (const drawn of document.querySelectorAll("svg")) {
+    const r = drawn.getBoundingClientRect();
+    if (inside(r) && r.width > 60 && r.width > 3 * r.height && visible(drawn)) lines.unshift(r);
+  }
   for (const r of lines.slice(0, 34))
     add(
       { left: r.left - 6, right: r.right + 6, top: r.top - 1, bottom: r.bottom + 1 },
