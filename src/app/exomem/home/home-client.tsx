@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 import { Button, ButtonLink } from "@/components/exomem/Button";
 import { Notice } from "@/components/exomem/Notice";
 import { ImportDocuments } from "./home-import";
+import { HomeListening } from "./home-listening";
 import { HomePasteForm } from "./home-paste";
 import { appPagePathHere } from "@/lib/exomem-hosted/hosted-browser";
 import type { BillingControl } from "./home-reads";
@@ -69,6 +70,8 @@ export default function HomeClient() {
     statusPageUrl,
     storageOffered = false,
     openStorage,
+    channelOn,
+    owner,
     accessLogOffered = false,
     account,
     status,
@@ -523,7 +526,18 @@ export default function HomeClient() {
             />
             <div className={styles.dataSection}>
               <YourData
-                importControl={<ImportDocuments />}
+                importControl={
+                  <>
+                    <ImportDocuments />
+                    {channelOn && owner && (
+                      <HomeListening
+                        key={owner.csrfToken}
+                        csrfToken={owner.csrfToken}
+                        onSignedOut={goToSignIn}
+                      />
+                    )}
+                  </>
+                }
                 {...exportControls}
                 deletion={account?.kind ?? null}
                 onDelete={() => setDeleteStep("ask")}
