@@ -2099,6 +2099,15 @@ describe("Cloud acquire grant", () => {
     });
   }
 
+  it("reads an argument of another operation as absent when it is null, as the cell does", async () => {
+    const [{ arguments: list, list_sha256 }] = LISTS;
+    const grant = await forwardedGrant("manage_memory", {
+      operation: "records.deliver_list",
+      arguments: { ...list, schedule: null, collection: null },
+    });
+    assert.equal(claimsOf(grant!).list_sha256, list_sha256);
+  });
+
   it("binds the last of two equal keys, as the cell reads them", async () => {
     const [{ arguments: list, list_sha256 }] = LISTS;
     const twice = JSON.stringify(list).replace("{", '{"title":"Another list",');

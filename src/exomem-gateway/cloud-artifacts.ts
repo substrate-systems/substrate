@@ -234,7 +234,9 @@ function listDigest(args: Record<string, unknown>): string | null {
   const names = (value: unknown) =>
     optional(value) || (Array.isArray(value) && value.every((name) => text(name)));
   const { connection, title, rows } = args;
-  if (!only(args, LIST_KEYS) || !object(connection) || !only(connection, LIST_CONNECTION_KEYS))
+  // The cell reads an argument that is null as absent, but only at this level.
+  const given = Object.fromEntries(Object.entries(args).filter(([, value]) => value !== null));
+  if (!only(given, LIST_KEYS) || !object(connection) || !only(connection, LIST_CONNECTION_KEYS))
     return null;
   const { provider, destination, description } = connection;
   if (!text(provider) || !text(title) || !optional(destination) || !optional(description))
