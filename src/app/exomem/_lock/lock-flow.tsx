@@ -1680,15 +1680,21 @@ function ManageDialog({
     if (signal.aborted) return;
     setMode("list");
     if (outcome === "saved") return;
-    const active =
-      minted &&
-      fresh?.activeCodeKeys.some(
+    if (!fresh) return setMessage(lockCopy.lostReply);
+    if (!minted) {
+      // Every saved method has a new wrap, also one that replaces another.
+      const wraps = (read: LockStatus) => read.wraps.map((wrap) => wrap.wrapId).sort();
+      if (wraps(fresh).join() === wraps(status).join()) setMessage(lockCopy.failed);
+      return;
+    }
+    const active = (code: CodeKeyInput) =>
+      fresh.activeCodeKeys.some(
         (key) =>
-          key.kind === minted.kind &&
-          key.version === minted.version &&
-          key.publicKey === minted.publicKey
+          key.kind === code.kind && key.version === code.version && key.publicKey === code.publicKey
       );
-    if (!active) setMessage(lockCopy.lostReply);
+    if (active(minted)) return;
+    const old = status.activeCodeKeys.find((key) => key.kind === minted.kind);
+    setMessage(old && active(old) ? lockCopy.newCodeNotConfirmed : lockCopy.failed);
   }
 
   return (

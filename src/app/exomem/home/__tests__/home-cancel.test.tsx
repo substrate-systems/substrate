@@ -244,10 +244,23 @@ for (const method of ["password", "passkey", "code", "remove"]) {
   }
 }
 
-for (const method of ["password", "passkey", "code", "other code", "remove"]) {
-  it(`a lost Manage ${method} reply checks the lock and returns to the list`, async () => {
+const oldCode = { kind: "recovery", version: 1, publicKey: "ef".repeat(32) };
+const otherCode = { ...replacement, publicKey: "cd".repeat(32) };
+// What the reread shows after the reply is lost, and what the list then says; null is no message.
+for (const [method, outcome, change, message] of [
+  ["password", "is unchanged", {}, lockCopy.failed],
+  ["passkey", "is unchanged", {}, lockCopy.failed],
+  ["remove", "is unchanged", {}, lockCopy.failed],
+  ["remove", "has the change", { wraps: [] }, null],
+  ["code", "has the change", { activeCodeKeys: [replacement] }, null],
+  ["code", "is unchanged", {}, lockCopy.newCodeNotConfirmed],
+  ["code", "has another new code", { activeCodeKeys: [otherCode] }, lockCopy.failed],
+  ["code", "can’t be read", null, lockCopy.lostReply],
+] as const) {
+  it(`a lost Manage ${method} reply returns to the list when the lock ${outcome}`, async () => {
     const request = lock + (method === "remove" ? "/wraps/remove" : "/wraps");
-    const page = await open();
+    const before = { ...status, activeCodeKeys: [oldCode] };
+    const page = await open(before);
     const answer = page.pause(request);
     prepare.resolve();
     sign.resolve();
@@ -257,11 +270,10 @@ for (const method of ["password", "passkey", "code", "other code", "remove"]) {
     await answer(new TypeError("lost reply"));
     assert.ok(page.requests.slice(page.requests.indexOf(request)).includes(lock));
     assert.ok(!page.button(lockCopy.confirm));
-    const active =
-      method === "other code" ? { ...replacement, publicKey: "cd".repeat(32) } : replacement;
-    await reread(success({ ...status, activeCodeKeys: [active], nextCodeKeyVersion: 3 }));
+    await reread(change ? success({ ...before, ...change }) : Response.json({}, { status: 503 }));
     assert.ok(page.button(lockCopy.replaceRecovery));
-    assert.equal(page.text().includes(lockCopy.lostReply), method !== "code");
+    for (const text of [lockCopy.lostReply, lockCopy.failed, lockCopy.newCodeNotConfirmed])
+      assert.equal(page.text().includes(text), text === message, text);
     assert.equal(page.posts.filter((path) => path === request).length, 1);
   });
 }

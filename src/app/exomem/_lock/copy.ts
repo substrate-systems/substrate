@@ -146,6 +146,7 @@ export const lockCopy = {
   codeReplaceConfirm: (kind: "recovery" | "contact") =>
     kind === "recovery" ? "Type the new recovery code" : "Type the new contact code",
   codeSavedContinue: "I saved the new code",
+  newCodeNotConfirmed: "The new code was not confirmed. Keep the old one.",
   addMethodFailed: "The unlock method could not be added. Try again.",
   removeLastUnlock:
     "A locked vault needs at least one working unlock method. Add another before removing this one.",
