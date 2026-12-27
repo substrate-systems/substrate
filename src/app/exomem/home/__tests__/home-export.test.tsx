@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { it } from "node:test";
 import { act } from "react";
 import { FACTORS, LAPTOP, home, type LockedRoutes, NONE, protectedExport } from "./home-fixture";
+import { FACTORS, home, NONE, protectedExport } from "./home-fixture";
 import {
   NO_KEYS_SIDE_RECORDS,
   verifyCeremonyProof,
@@ -9,9 +10,9 @@ import {
   type CeremonyProof,
 } from "../../../../lib/exomem-hosted/ceremony-proof";
 import type { ExomemSql } from "../../../../lib/exomem-hosted/db";
-import { mintCodeWrap } from "../../_lock/codes";
+import { LOCK_CELL, LOCK_SESSION, lockedCellRoutes } from "./home-lock-fixture";
 import { lockCopy } from "../../_lock/copy";
-import { base64url, ceremonyPublicKey, keyCheckValue, newRoot } from "../../_lock/lock-format";
+import { ceremonyPublicKey } from "../../_lock/lock-format";
 
 const PACKING_COPY =
   "Packing your notes and files… Your assistants are back in a few minutes. We’ll email you when it’s ready.";
@@ -119,82 +120,27 @@ it("a stale predecessor conflict refreshes Home to the export now packing, witho
 });
 
 it("a locked cell's export posts an unlock proof that the server verifies against the posted id and recipient", async () => {
-  const cellId = "abcdefghijklmn23";
-  const tenantId = "44444444-4444-4444-8444-444444444444";
-  const sessionId = "55555555-5555-4555-8555-555555555555";
-  const root = newRoot();
-  const recovery = await mintCodeWrap({
-    kind: "recovery",
-    root,
-    cellId,
-    rootKeyVersion: 1,
-    tenantId,
-    codeKeyVersion: 1,
-  });
-  const page = await home(NONE, {
-    status: {
-      cellId,
-      tenantId,
-      ceremonyKeyRegistered: true,
-      enabled: true,
-      enabledAt: "2026-10-01T09:00:00Z",
-      rootKeyVersion: 1,
-      savedCodeConfirmed: true,
-      totpRequired: false,
-      totpLocked: false,
-      nextCodeKeyVersion: 2,
-      activeCodeKeys: [],
-      passwordPausedUntil: null,
-      passwordFloorGuesses: 1e10,
-      sessionId,
-      serverNow: new Date().toISOString(),
-      readAt: Date.now(),
-      waitHours: 168,
-      wait: null,
-      wraps: [
-        {
-          wrapId: "00000000-0000-4000-8000-000000000001",
-          method: "recovery_code",
-          createdAt: "2026-10-01T09:00:00Z",
-        },
-      ],
-    },
-    codeWrap: {
-      wrapId: "00000000-0000-4000-8000-000000000001",
-      wrap: recovery.wrap,
-      keyCheckValue: base64url(keyCheckValue(root, cellId, 1)),
-      rootKeyVersion: 1,
-    },
-  });
+  const { root, routes, recoveryCode } = await lockedCellRoutes();
+  const page = await home(NONE, routes);
   await page.click("Export");
   await page.click("Use the recovery code");
-  await page.type("Recovery or contact code", recovery.code);
+  await page.type("Recovery or contact code", recoveryCode);
   await page.submit("Unlock");
   await page.until(() => page.api.exportPosts.length === 1, "the export request");
   await page.until(() => page.text().includes(PACKING_COPY), "the packing state");
 
   const { body } = page.api.exportPosts[0];
   assert.ok(!("totpCode" in body), "no app code when the account has no app");
-  const publicKey = Buffer.from(await ceremonyPublicKey(root, cellId, 1));
-  // The challenge ledger's insert answers one row: this proof is the cell's first.
-  const tx: ExomemSql = async (_strings, ...values) => ({
-    rows: [{ challenge_digest: values[0] }],
-  });
-  await verifyCeremonyProof(tx, {
-    op: "exportLockedCell",
-    args: {
+  await serverAccepts(
+    root,
+    "exportLockedCell",
+    {
       exportId: String(body.export_id),
       recipient: String(body.recipient),
       supersedesExportId: null,
     },
-    sessionId,
-    cell: cellId,
-    proof: body.proof as never,
-    records: {
-      ...NO_KEYS_SIDE_RECORDS,
-      ceremonyPublicKey: async (_tx, cell) => (cell === cellId ? publicKey : null),
-    },
-  });
+    body.proof
+  );
   assert.deepEqual(page.api.unexpected, []);
 });
 
@@ -224,60 +170,27 @@ it("the factors card warns an app-only owner with the lock on that losing the ap
 const LOCK_CELL = "abcdefghijklmn23";
 const LOCK_TENANT = "44444444-4444-4444-8444-444444444444";
 const LOCK_SESSION = "55555555-5555-4555-8555-555555555555";
+const LAPTOP = {
+  id: "11111111-1111-4111-8111-111111111111",
+  credentialId: "AQIDBAUGBwgJCgsMDQ4PEA",
+  name: "Laptop",
+  attachment: "platform",
+  transports: ["internal"],
+  aaguid: "00000000-0000-0000-0000-000000000000",
+  backupEligible: false,
+  backedUp: false,
+  userVerified: true,
+  prfEnabled: false,
+  createdAt: "2026-01-01T00:00:00Z",
+  lastUsedAt: null,
+  status: { state: "active" },
+};
 const ACTIVE_APP = {
   id: "app-1",
   state: "active",
   createdAt: "2026-01-01T00:00:00Z",
   confirmedAt: "2026-01-01T00:00:00Z",
 };
-
-async function lockedCellRoutes() {
-  const root = newRoot();
-  const recovery = await mintCodeWrap({
-    kind: "recovery",
-    root,
-    cellId: LOCK_CELL,
-    rootKeyVersion: 1,
-    tenantId: LOCK_TENANT,
-    codeKeyVersion: 1,
-  });
-  const routes: LockedRoutes = {
-    status: {
-      cellId: LOCK_CELL,
-      tenantId: LOCK_TENANT,
-      ceremonyKeyRegistered: true,
-      enabled: true,
-      enabledAt: "2026-10-01T09:00:00Z",
-      rootKeyVersion: 1,
-      savedCodeConfirmed: true,
-      totpRequired: false,
-      totpLocked: false,
-      nextCodeKeyVersion: 2,
-      activeCodeKeys: [],
-      passwordPausedUntil: null,
-      passwordFloorGuesses: 1e10,
-      sessionId: LOCK_SESSION,
-      serverNow: new Date().toISOString(),
-      readAt: Date.now(),
-      waitHours: 168,
-      wait: null,
-      wraps: [
-        {
-          wrapId: "00000000-0000-4000-8000-000000000001",
-          method: "recovery_code",
-          createdAt: "2026-10-01T09:00:00Z",
-        },
-      ],
-    },
-    codeWrap: {
-      wrapId: "00000000-0000-4000-8000-000000000001",
-      wrap: recovery.wrap,
-      keyCheckValue: base64url(keyCheckValue(root, LOCK_CELL, 1)),
-      rootKeyVersion: 1,
-    },
-  };
-  return { root, recoveryCode: recovery.code, routes };
-}
 
 /** The server's own verification of a posted proof against the cell's ceremony key. */
 async function serverAccepts<O extends "revokePasskey" | "removeApp" | "exportLockedCell">(
