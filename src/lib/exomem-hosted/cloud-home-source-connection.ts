@@ -62,7 +62,10 @@ const CANNOT_START = {
 
 type SourceStart = Awaited<ReturnType<typeof startSourceRefresh>>;
 
-/** What a refusal comes to. No refusal clears by itself, so each one ends the connection. */
+/** The platform turned the source off, for this cell or for all: the one refusal that clears without the person. */
+const SOURCE_OFF = "CONNECTED_SOURCE_OFF";
+
+/** What a refusal comes to when it leaves no connection. */
 function blockedBy(code: string): { state: SourceConnectionBlocked } {
   return {
     state: Object.hasOwn(CANNOT_START, code)
@@ -73,7 +76,7 @@ function blockedBy(code: string): { state: SourceConnectionBlocked } {
 
 function connectedOutcome(
   connection: SourceConnectionView,
-  start: Exclude<SourceStart, { kind: "refused" }>
+  start: Exclude<SourceStart, { kind: "refused" }> | { kind: "off" }
 ): SourceConnectionOutcome {
   return { state: "connected", connection, fetch: start.kind };
 }
@@ -223,12 +226,16 @@ async function connect(
     };
   }
   const start = await startSourceRefresh(session, dependencies);
+  const connection = connectedView(check.account, made.expiresAt, true);
   if (start.kind === "refused") {
+    if (made.renewed && start.code === SOURCE_OFF) {
+      return connectedOutcome(connection, { kind: "off" });
+    }
     if (made.renewed) await endSourceConnection(session.tenantId);
     else await discardSourceConnection(session.tenantId, made.id);
     return blockedBy(start.code);
   }
-  return connectedOutcome(connectedView(check.account, made.expiresAt, true), start);
+  return connectedOutcome(connection, start);
 }
 
 async function startAgain(
@@ -242,6 +249,7 @@ async function startAgain(
   if (connection.state !== "connected") return { state: "not_connected" };
   const start = await startSourceRefresh(session, dependencies);
   if (start.kind === "refused") {
+    if (start.code === SOURCE_OFF) return connectedOutcome(connection, { kind: "off" });
     await endSourceConnection(session.tenantId);
     return blockedBy(start.code);
   }

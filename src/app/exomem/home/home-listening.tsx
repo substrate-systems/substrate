@@ -61,7 +61,11 @@ function blockedBy(state: string): NonNullable<Message> | null {
   return Object.hasOwn(BLOCKED, state) ? BLOCKED[state as SourceConnectionBlocked] : null;
 }
 
+const OFF = {
+  text: "Evermatter has paused fetching from ListenBrainz for now. You are still connected. When it is back, choose Start again.",
+};
 const CONNECTED = {
+  off: OFF,
   started: { text: `Connected. Your newest plays are on their way. ${OLDER_PLAYS}` },
   waits: {
     text: "Connected. Your memory is stopped or read-only right now, so the first fetch waits. When it runs again, choose Start again.",
@@ -72,6 +76,7 @@ const CONNECTED = {
   },
 };
 const STARTED = {
+  off: OFF,
   started: { text: "Started. New plays are on their way." },
   waits: {
     text: "Your memory is stopped or read-only right now, so the fetch waits. When it runs again, choose Start again.",

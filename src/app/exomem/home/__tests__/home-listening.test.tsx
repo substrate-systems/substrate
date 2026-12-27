@@ -17,7 +17,7 @@ function connected(account = "invented-listener", more: Record<string, unknown> 
     ...more,
   };
 }
-const made = (fetch: "started" | "waits" | "not_started") => ({
+const made = (fetch: "started" | "waits" | "not_started" | "off") => ({
   state: "connected",
   connection: connected(),
   fetch,
@@ -138,6 +138,15 @@ describe("Home's listening history", () => {
       });
     }
   }
+
+  it("says that fetching is paused, and that the person is still connected", async () => {
+    const page = await listening([{ body: connected() }], [{ body: made("off") }]);
+    await page.shows("Listening history");
+    await page.click("Start again");
+    await page.shows("has paused fetching from ListenBrainz");
+    await page.shows("connected as invented-listener");
+    assert.doesNotMatch(page.text(), /nothing is connected|in a minute/i);
+  });
 
   it("asks about a new account name, and sends the question back only on a yes", async () => {
     const question = {

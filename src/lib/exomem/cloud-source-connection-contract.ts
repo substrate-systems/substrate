@@ -40,8 +40,11 @@ export const SourceConnectionOutcome = z.discriminatedUnion("state", [
   z.object({
     state: z.literal("connected"),
     connection: SourceConnectionView,
-    /** `waits` while the cell is stopped or read-only; `not_started` when another try can help. */
-    fetch: z.enum(["started", "waits", "not_started"]),
+    /**
+     * `waits` while the cell is stopped or read-only; `not_started` when another try can help;
+     * `off` when the platform turned the source off after the person had connected.
+     */
+    fetch: z.enum(["started", "waits", "not_started", "off"]),
   }),
   /** The last connection names another account, and nothing was made. */
   z.object({

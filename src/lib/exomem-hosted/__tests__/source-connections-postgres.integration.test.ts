@@ -711,7 +711,7 @@ describe("Source connections PostgreSQL boundary", { skip: !databaseUrl }, () =>
       ["A_CODE_OF_A_LATER_CELL", "refused"],
       ["constructor", "refused"],
     ]) {
-      it(`leaves no live connection after ${code}, on connect and on a later start`, async () => {
+      it(`leaves no live connection after ${code}`, async () => {
         const who = await owner();
         const { fetchCell } = refusing(code);
         const { fetchProvider } = named("first-name");
@@ -719,6 +719,7 @@ describe("Source connections PostgreSQL boundary", { skip: !databaseUrl }, () =>
         const answer = await home(who, connecting, { fetchProvider, fetchCell });
         assert.deepEqual(answer.body, { state });
         assert.deepEqual(await rows(who), []);
+        if (code === "CONNECTED_SOURCE_OFF") return;
 
         await connect(who, "first-name");
         const started = await home(who, { action: "start" }, { fetchCell });
@@ -726,6 +727,20 @@ describe("Source connections PostgreSQL boundary", { skip: !databaseUrl }, () =>
         assert.equal(await findSourceConnectionIdentifier(who.tenantId), null);
       });
     }
+
+    it("keeps a connection that was there before the platform turned the source off", async () => {
+      const who = await owner();
+      await connect(who, "first-name");
+      const identifier = await findSourceConnectionIdentifier(who.tenantId);
+      const { fetchCell } = refusing("CONNECTED_SOURCE_OFF");
+      const { fetchProvider } = named("first-name");
+      for (const change of [{ action: "start" }, { action: "connect", token: TOKEN }]) {
+        const answer = await home(who, change, { fetchProvider, fetchCell });
+        assert.equal(answer.body.state, "connected", answer.text);
+        assert.equal(answer.body.fetch, "off");
+        assert.equal(await findSourceConnectionIdentifier(who.tenantId), identifier);
+      }
+    });
   });
 
   describe("reading and disconnecting", () => {
