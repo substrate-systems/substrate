@@ -210,6 +210,8 @@ All auth endpoints rate-limited at the substrate edge. Rate limits are documente
 
 The server stores `Argon2id(serverPassword, server_salt)`, the user's `salt`, the `kdfParams`, the `wrappedDEK`, and the recovery key materials. The server never sees the user's passphrase or `masterKey`.
 
+**Refusal:** `409` with `EMAIL_TAKEN` when the email has an account. A `4xx` with an error code in its body, here and at `/api/auth/claim` (the end of a sign-up that began with a purchase), means that this request stored no credentials. The client then deletes the recovery file that it wrote for the attempt. After it stored credentials, a server answers with `2xx` or `5xx`. After every answer other than such a refusal, and after none, the account can exist, so the client keeps the file and names it.
+
 ### POST /api/auth/login (step 1: pre-handshake)
 
 **Request:** `{ "email": "user@example.com" }`
@@ -296,9 +298,9 @@ See Section 5. Recovery key is not involved.
 4. Server returns `{ recoveryToken, recoveryKeyWrappedDEK, ttlSeconds }`. The `recoveryToken` is single-use, audience-bound, and is the bearer credential for finalize. `ttlSeconds` is currently `600` (10 minutes); the server is authoritative for expiry but clients may surface this hint to the user.
 5. Client unwraps DEK with `recoveryKey` (using `recoveryKeyWrappedDEK`).
 6. User is prompted to set a new passphrase.
-7. Client generates a fresh 16-byte salt, derives new `serverPassword` and `masterKey` from the new passphrase + fresh salt, re-wraps the DEK as `newWrappedDEK`, and posts to `POST /api/auth/recover/finalize` with:
+7. Client derives new `serverPassword` and `masterKey` from the new passphrase and the account's existing salt and kdfParams (from pre-handshake), re-wraps the DEK as `newWrappedDEK`, and posts to `POST /api/auth/recover/finalize` with:
    - Header: `Authorization: Bearer <recoveryToken>`
-   - Body: `{ newServerPassword, newSalt, newKdfParams, newWrappedDEK }`
+   - Body: `{ newServerPassword, newSalt, newKdfParams, newWrappedDEK }`. `newSalt` and `newKdfParams` repeat the account's present values: `recoveryKeyVerifier` and `recoveryKeyWrappedDEK` depend on them and are not renewed here, so the recovery key keeps working after a recovery. Older clients sent a fresh salt. For an account that such a client recovered, the recovery key has no effect until new recovery material is stored.
 8. Server verifies the bearer token, atomically updates password hash and wrappedDEK, **invalidates the recoveryToken** (replays return `RECOVERY_TOKEN_EXPIRED`), and returns `{ userId, accessToken, refreshToken, subscriptionStatus }`.
 
 **Recovery token semantics.** The token is single-use: a successful finalize burns it. Replays return `RECOVERY_TOKEN_EXPIRED`. The `ttlSeconds` field is advisory — the server is authoritative for expiry — but lets clients show the user a sensible "you have N minutes" hint without parsing the JWT. The token's audience claim is distinct from the access-token audience, preventing cross-use.
@@ -498,6 +500,12 @@ or retains the new target and removes the old tree when both exist. Journal
 paths are restricted to validated siblings of the target; links, special tar
 entries, and traversal paths are rejected before any local write.
 
+A backup can hold names that another system does not have (`a:b.txt` on Windows), or
+not beside each other (`Notes` and `notes` where a disk does not tell them apart). The
+client leaves such files out, writes the others, and names the missing ones
+(`backup pull` returns them in `leftOut`). When it could write no file at all, the pull
+fails and the present target stays.
+
 After the last blob is stored, a client whose create response has
 `requiresCommit: true` commits the version (§7). That call is what makes that
 generation durable. An absent or `false` field selects the documented legacy
@@ -634,10 +642,13 @@ self-hosted server may support the same additive capability under its own explic
 rollout control.
 
 Automatic scheduled delivery persists an existing `backupId`, operation ID and
-the encrypted create payload before the first create POST. If that capability
-is absent it records legacy create-started before the POST and never repeats an
-ambiguous request; definite pre-mutation failures such as subscription denial
-clear that marker. A first scheduled backup never calls `POST /api/backups`:
+the encrypted create payload before the first create POST. If a valid discovery
+document lacks that capability it records legacy create-started before the POST
+and never repeats an ambiguous request; definite pre-mutation failures such as
+subscription denial clear that marker. A failed discovery is not an absent
+capability: the delivery ends with the discovery error, records and sends
+nothing, and the next run tries the same queue item again, under its persisted
+operation ID when it has one. A first scheduled backup never calls `POST /api/backups`:
 the user must save the first version manually, yielding `BACKUP_SETUP_REQUIRED`.
 An ambiguous legacy create yields `BACKUP_UPLOAD_UNCERTAIN` / scheduled outcome
 `upload_uncertain`; the queue remains truthful and automatic retry is suppressed.
@@ -887,7 +898,9 @@ A schema bump triggers the breaking-change protocol from Section 11.
 
 ## Changelog
 
+- **2026-12-28 — refusal of a sign-up** (no wire change; Schema Version stays `2.1`). §5: `EMAIL_TAKEN`, and what a refusal at sign-up and claim means for the recovery file of the client.
 - **2026-12-27 — subscription records** (no wire change; Schema Version stays `2.1`). §10: one record per Paddle subscription, how the person's state is derived from them, when grace and retention start, and the question to Paddle before backups are purged. How an event finds its account when several share a Paddle customer. §12: account deletion cancels every subscription of the person that still runs. §5: refresh, reuse, logout and recovery take effect one at a time per person; logout ends the whole sign-in.
+- **2026-12-27 — recovery keeps the salt** (no wire change; Schema Version stays `2.1`). §6: a client sends the account's present salt and KDF parameters when it finishes a recovery, so that the same recovery key works again. §8: a client leaves out files whose names its system does not have, and names them.
 - **2026-10-03 — documentation reconciliation** (no wire change; Schema Version stays `2.1`). The canonical file and the substrate mirror had drifted; both were checked against the server and engine code and merged. Added or corrected: full `GET /api/account/me` response shape including `retentionEndsAt`; create-version `operationId` / `alreadyCommitted` and the replay, fence and error semantics (§7); server-side staging-URL signing and the 2.0/absent/malformed vs 2.1+ negotiation table (§7); every-version-starts-pending in §8, the Release-A migration bridge, and quota reservation counting pending generations; the replay-capability rollout flag (§9).
 - **2026-08-08 — v2.1** (additive; minor bump).
   - **§7 API surface.** New endpoint `POST /api/backups/:backupId/versions/:versionId/commit`. Idempotent; sets `committed_at` only after R2 verifies the manifest and all expected chunks. Every new generation begins pending; `X-Endstate-API-Version` selects explicit client commit (2.1+) or bounded server reconciliation (older callers). `X-Endstate-Operation-ID` is the stable create-retry identity. `X-Endstate-API-Version` is now a request header as well as a response header.
