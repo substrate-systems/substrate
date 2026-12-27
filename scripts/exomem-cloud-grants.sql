@@ -878,6 +878,11 @@ BEGIN
       GRANT SELECT (tenant_id, provider, identifier, expires_at, ended_at)
         ON exomem_source_connections TO exomem_gateway;
     END IF;
+    -- Migration 0127 too: before it signs a playlist for Soundiiz, the gateway reads whether the
+    -- person turned that on. Only Home turns it on or off.
+    IF to_regclass('exomem_destination_switches') IS NOT NULL THEN
+      GRANT SELECT (tenant_id, provider) ON exomem_destination_switches TO exomem_gateway;
+    END IF;
   END IF;
 END
 $$;

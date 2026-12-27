@@ -2009,6 +2009,30 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
     );
   });
 
+  it("lets the gateway read whether a service is on, and never change it", async () => {
+    await gatewayPool!.query(
+      `SELECT 1 FROM exomem_destination_switches
+       WHERE tenant_id = gen_random_uuid() AND provider = 'soundiiz'`
+    );
+    for (const statement of [
+      "SELECT turned_on_at FROM exomem_destination_switches LIMIT 0",
+      "INSERT INTO exomem_destination_switches (tenant_id, provider) VALUES (gen_random_uuid(), 'soundiiz')",
+      "UPDATE exomem_destination_switches SET provider = 'soundiiz'",
+      "DELETE FROM exomem_destination_switches",
+    ]) {
+      await assert.rejects(gatewayPool!.query(statement), { code: "42501" }, statement);
+    }
+    await assert.rejects(
+      cellctlPool!.query("SELECT tenant_id FROM exomem_destination_switches LIMIT 0"),
+      { code: "42501" }
+    );
+    assert.deepEqual(
+      (await tablePrivileges("substrate_app", ["exomem_destination_switches"]))
+        .exomem_destination_switches,
+      { select: true, insert: true, update: true, delete: true }
+    );
+  });
+
   it("lets exomem_gateway read only C1 routing columns, read/write rate-limit buckets, and nothing schema-wide", async () => {
     const tenantId = await newTenant();
     const id = cellId("k");

@@ -1,8 +1,9 @@
 -- Connections of a person's source accounts, such as ListenBrainz, to their Evermatter Cloud
 -- (change `connect-listenbrainz-on-cloud`, D1 and D2). Home makes a row after one check of the
--- provider's token, and the token is never stored.
+-- provider's token, and the token is never stored. The second table holds the services that a
+-- person turned on in Home, such as Soundiiz, which need no account of theirs.
 --
--- Additive: the code before this change neither reads nor writes the table.
+-- Additive: the code before this change neither reads nor writes the tables.
 
 CREATE TABLE exomem_source_connections (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -32,3 +33,12 @@ CREATE UNIQUE INDEX exomem_source_connections_open_idx
 -- The last connection, live or ended.
 CREATE INDEX exomem_source_connections_last_idx
   ON exomem_source_connections (tenant_id, provider, created_at DESC);
+
+-- A row means that the person turned on sending to this service. Turning it off deletes the row, so
+-- no row is off, and everyone starts there.
+CREATE TABLE exomem_destination_switches (
+  tenant_id uuid NOT NULL REFERENCES exomem_tenants(id) ON DELETE CASCADE,
+  provider text NOT NULL CHECK (provider IN ('soundiiz')),
+  turned_on_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (tenant_id, provider)
+);

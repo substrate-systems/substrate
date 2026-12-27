@@ -313,6 +313,7 @@ async function scrubCloudTenant(proof: BillingDeletionTarget): Promise<boolean> 
     await tx`DELETE FROM exomem_code_keys WHERE tenant_id = ${tenantId}::uuid`;
     await tx`DELETE FROM exomem_sign_in_resets WHERE tenant_id = ${tenantId}::uuid`;
     await tx`DELETE FROM exomem_source_connections WHERE tenant_id = ${tenantId}::uuid`;
+    await tx`DELETE FROM exomem_destination_switches WHERE tenant_id = ${tenantId}::uuid`;
     await tx`DELETE FROM exomem_access_tokens WHERE tenant_id = ${tenantId}::uuid`;
     await tx`DELETE FROM exomem_transfer_grants WHERE tenant_id = ${tenantId}::uuid`;
     // The webhook ledger keeps each event's dedupe row, unlinked from the
