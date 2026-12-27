@@ -254,6 +254,8 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   }
 
   if (result.kind === "unknown_user") {
+    // Paddle delivers it again, so an event that overtook the first one of its
+    // subscription still lands. It stops after 60 attempts, about two days.
     return retryableFailure(event, eventAttempt, "PADDLE_USER_UNRESOLVED");
   }
   if (result.kind === "ignored") {

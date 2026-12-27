@@ -52,10 +52,10 @@ function setup(
         state.cascadedUserIds.push(userId);
         return 1;
       },
-      onlyOwnSubscriptions: async (_userId: string, found: unknown[]) =>
-        found.filter(
-          (s) => (s as { paddleSubscriptionId: string }).paddleSubscriptionId !== "sub_other"
-        ),
+      splitByOwner: async (_userId: string, found: Array<{ paddleSubscriptionId: string }>) => ({
+        own: found.filter((s) => s.paddleSubscriptionId !== "sub_other"),
+        unowned: found.filter((s) => s.paddleSubscriptionId === "sub_other"),
+      }),
       getPaddleIdentities: async () => ({
         subscriptions: state.running,
         running: state.running,

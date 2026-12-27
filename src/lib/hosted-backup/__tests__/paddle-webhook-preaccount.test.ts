@@ -151,8 +151,9 @@ function setupMocks(
           ev.lastErrorCode = null;
         }
       },
-      findUserIdByPaddleCustomerId: async (cid: string) =>
-        state.customerIdToUserId.get(cid) ?? null,
+      findUserIdByPaddleSubscriptionId: async () => null,
+      findUserIdsByPaddleCustomerId: async (cid: string) =>
+        [state.customerIdToUserId.get(cid)].filter(Boolean),
       upsertSubscription: async (p: {
         userId: string;
         paddleSubscriptionId: string;

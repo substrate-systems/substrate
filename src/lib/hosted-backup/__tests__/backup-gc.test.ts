@@ -21,7 +21,7 @@ type GcState = {
   softDeletedVersionIds: string[];
   staleUncommittedVersions: Array<{ id: string; manifest_object_key: string }>;
   cancelledExpiry: Record<
-    "graceExpired" | "downgraded" | "prefixesEnqueued" | "kept" | "unanswered",
+    "graceExpired" | "downgraded" | "prefixesEnqueued" | "kept" | "unanswered" | "failed",
     number
   >;
   cancelledExpiryAsks: unknown;
@@ -41,6 +41,7 @@ const NOTHING_EXPIRED = {
   prefixesEnqueued: 0,
   kept: 0,
   unanswered: 0,
+  failed: 0,
 };
 const askPaddle = async () => [];
 
@@ -388,6 +389,14 @@ describe("backup-gc — Pass G (post-cancellation purge)", () => {
     assert.equal(state.cancelledExpiryAsks, askPaddle);
     assert.equal(body.cancelledSubscriptionsKept, 2);
     assert.equal(body.cancelledSubscriptionsExpired, 0);
+    assert.equal(body.errorCount, 1);
+  });
+
+  it("reports how many people failed", async () => {
+    setup({ cancelledExpiry: { ...NOTHING_EXPIRED, downgraded: 2, failed: 1 } });
+    const body = await (await runGc()).json();
+    assert.equal(body.cancelledSubscriptionsFailed, 1);
+    assert.equal(body.cancelledSubscriptionsExpired, 2);
     assert.equal(body.errorCount, 1);
   });
 

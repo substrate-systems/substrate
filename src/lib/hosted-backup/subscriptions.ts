@@ -7,7 +7,8 @@
  */
 
 import {
-  findUserIdByPaddleCustomerId,
+  findUserIdByPaddleSubscriptionId,
+  findUserIdsByPaddleCustomerId,
   upsertSubscription,
   type RunningSubscription,
   type SubscriptionRow,
@@ -122,7 +123,7 @@ function extractPlan(data: PaddleSubscriptionEventData | undefined): string | nu
  *
  * `opts.resolveByEmail`, when provided, is used as a final-fallback
  * resolution for first-subscription events that carry no
- * custom_data.user_id and whose customer_id has no prior subscription row.
+ * custom_data.user_id and that our records assign to no single account.
  * This is how the unauthenticated marketing-page checkout (no auth on
  * /endstate, no user_id in Paddle's custom_data) gets attached to a real
  * user_id — the route handler closes over fetchPaddleCustomerEmail +
@@ -143,14 +144,25 @@ export async function applyPaddleEvent(
 
   // Resolve user. Prefer the GUI-supplied custom_data (or legacy passthrough)
   // so the very first subscription.created can land — at that point the
-  // subscriptions row does not yet exist, so a paddle_customer_id lookup
-  // would fail. Fall back to the lookup for events that originated from
-  // outside our checkout flow (e.g. a Paddle-dashboard-initiated change).
+  // subscriptions row does not yet exist, so a lookup would fail. An event
+  // without one (bought on the public page, say) belongs to the account its
+  // subscription is on record for. Its customer decides only while a single
+  // account has that customer: two can share one, and then no one is guessed.
   const directUserId = extractUserIdFromEvent(event.data);
   const anonymousBootstrap = !directUserId && ANONYMOUS_BOOTSTRAP_EVENTS.has(event.event_type);
   let userId = directUserId;
   if (!userId) {
-    userId = await findUserIdByPaddleCustomerId(customerId);
+    userId = await findUserIdByPaddleSubscriptionId(subscriptionId);
+  }
+  if (!userId) {
+    const accounts = await findUserIdsByPaddleCustomerId(customerId);
+    if (accounts.length === 1) userId = accounts[0];
+    else if (accounts.length > 1) {
+      console.warn("[hosted-backup paddle webhook] customer of several accounts, none taken", {
+        event_id: event.event_id,
+        event_type: event.event_type,
+      });
+    }
   }
   let preAccountFlow: { resolvedByEmail: true; isNewPreAccount: boolean } | undefined;
   if (!userId && anonymousBootstrap && opts?.resolveByEmail) {
@@ -166,7 +178,7 @@ export async function applyPaddleEvent(
   }
 
   // A prior failed attempt may already have upserted the subscription, so a
-  // retry resolves through paddle_customer_id instead of email. Preserve the
+  // retry resolves through that record instead of email. Preserve the
   // onboarding signal for the same anonymous first-event shape.
   if (anonymousBootstrap && !preAccountFlow) {
     preAccountFlow = { resolvedByEmail: true, isNewPreAccount: false };

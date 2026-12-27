@@ -70,13 +70,6 @@ function makeInMemoryStore() {
         }
         return null;
       },
-      revokeRefreshToken: async (id: string): Promise<void> => {
-        for (const row of rows.values()) {
-          if (row.id === id && row.revoked_at === null) {
-            row.revoked_at = new Date().toISOString();
-          }
-        }
-      },
       revokeRefreshChain: async (chainId: string): Promise<void> => {
         for (const row of rows.values()) {
           if (row.chain_id === chainId && row.revoked_at === null) {

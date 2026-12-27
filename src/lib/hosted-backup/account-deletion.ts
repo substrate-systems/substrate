@@ -14,10 +14,10 @@ import { createHash } from "node:crypto";
 import {
   getPaddleIdentities,
   insertAccountDeletionAudit,
-  onlyOwnSubscriptions,
   deleteUserCascade,
   enqueuePaddleCancellationTombstone,
   markPaddleCancellationAttempt,
+  splitByOwner,
 } from "./db";
 import { cancelPaddleSubscription, findRunningSubscriptions } from "./subscriptions";
 import { userPrefix } from "./r2";
@@ -37,10 +37,16 @@ export async function deleteAccount(userId: string): Promise<DeleteAccountResult
   // runs before deleting the only billing mapping. A persistence failure is
   // unsafe: abort rather than leave an uncancellable provider subscription with
   // no local identity. Paddle may know one that no event told us about; without
-  // an answer the known ones have to do.
+  // an answer the known ones have to do. One that may be another account's is
+  // left running: cancelling it would end what someone else pays for.
   const known = await getPaddleIdentities(userId);
-  const found = await onlyOwnSubscriptions(userId, (await findRunningSubscriptions(known)) ?? []);
-  const running = new Set([...known.running, ...found.map((sub) => sub.paddleSubscriptionId)]);
+  const found = await splitByOwner(userId, (await findRunningSubscriptions(known)) ?? []);
+  if (found.unowned.length > 0) {
+    console.warn("[hosted-backup deleteAccount] not cancelled, the owner is not certain", {
+      subscriptions: found.unowned.map((sub) => sub.paddleSubscriptionId),
+    });
+  }
+  const running = new Set([...known.running, ...found.own.map((sub) => sub.paddleSubscriptionId)]);
   const obligations: Array<{ tombstoneId: string; paddleSubscriptionId: string }> = [];
   for (const paddleSubscriptionId of running) {
     const tombstoneId = await enqueuePaddleCancellationTombstone({

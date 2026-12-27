@@ -7,6 +7,10 @@
 -- Additive: nothing is copied and nothing that serves today reads or writes
 -- this table. A person's present row becomes the record of its own
 -- subscription when their next event arrives, so no one changes state here.
+--
+-- After a rollback, empty this table before the new code runs again: the old
+-- code writes only the person's row, so a record can have missed the end of a
+-- subscription that the row no longer shows.
 
 CREATE TABLE paddle_subscriptions (
   user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,

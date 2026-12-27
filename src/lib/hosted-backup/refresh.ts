@@ -25,7 +25,6 @@ type Store = {
   findRefreshTokenByHash: typeof defaultStore.findRefreshTokenByHash;
   getChainRoot: typeof defaultStore.getChainRoot;
   rotateRefreshTokenRow: typeof defaultStore.rotateRefreshTokenRow;
-  revokeRefreshToken: typeof defaultStore.revokeRefreshToken;
   revokeRefreshChain: typeof defaultStore.revokeRefreshChain;
 };
 let store: Store = defaultStore;
@@ -112,14 +111,18 @@ export async function rotateRefreshToken(
   return { token: newToken, expiresAt: newExpiresAt, row };
 }
 
-/** Idempotent logout: revokes the presented token if it exists and is unrevoked. */
+/**
+ * Idempotent logout: ends the sign-in of the presented token, its whole chain.
+ * A refresh during or just before the logout has already replaced that token,
+ * and its successor must not outlive the logout.
+ */
 export async function revokeRefreshTokenByValue(
   presentedToken: string,
 ): Promise<void> {
   const presentedHash = hashToken(presentedToken);
   const presented = await store.findRefreshTokenByHash(presentedHash);
-  if (presented && presented.revoked_at === null) {
-    await store.revokeRefreshToken(presented.id);
+  if (presented) {
+    await store.revokeRefreshChain(presented.chain_id);
   }
 }
 

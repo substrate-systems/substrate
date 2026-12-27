@@ -25,15 +25,19 @@ import {
   claimSubscriptionOnboardingDelivery,
   deleteUserCascade,
   expireCancelledSubscriptions,
-  findUserIdByPaddleCustomerId,
   getPaddleIdentities,
   getSubscriptionStatus,
-  onlyOwnSubscriptions,
   recoverFinalizeAtomic,
   type HostedBackupSql,
 } from "../db";
-import { issueFreshChain, rotateRefreshToken } from "../refresh";
-import { applyPaddleEvent, findRunningSubscriptions } from "../subscriptions";
+import { deleteAccount } from "../account-deletion";
+import { issueFreshChain, revokeRefreshTokenByValue, rotateRefreshToken } from "../refresh";
+import {
+  applyPaddleEvent,
+  findRunningSubscriptions,
+  type EmailResolver,
+  type PaddleSubscriptionEvent,
+} from "../subscriptions";
 import { ensureExomemPostgresTestExtensions } from "../../exomem-hosted/__tests__/postgres-test-extensions";
 
 const DATABASE_URL = process.env.EXOMEM_TEST_DATABASE_URL;
@@ -47,6 +51,7 @@ const MIGRATIONS = [
   "0007_backup_chunks.sql",
   "0008_subscriptions.sql",
   "0009_paddle_webhook_events.sql",
+  "0010_audit_log_account_deletions.sql",
   "0011_recovery_tokens_used.sql",
   "0012_subscriptions_plan.sql",
   "0013_subscriptions_status_paused.sql",
@@ -146,38 +151,63 @@ async function person(): Promise<Person> {
   return { userId: rows[0].id, tag };
 }
 
-/** One provider event: subscription `A` or `B` of a person, `at` days ago. */
+/** One provider event: subscription `A`, `B` or `C` of a person, `at` days ago. */
 type Event = {
-  sub: "A" | "B";
+  sub: "A" | "B" | "C";
   type: string;
   at: number;
   status?: string;
   endsAt?: number;
   id?: string;
+  /** Bought on the public page: Paddle does not say for which account. */
+  noUserId?: boolean;
+  /** Paid under the provider customer of this person. */
+  customerOf?: Person;
 };
 
 const subId = (p: Person, sub: string) => `sub_${sub}_${p.tag}`;
 
+const providerEvent = (p: Person, event: Event): PaddleSubscriptionEvent => ({
+  event_id: event.id ?? `evt_${randomUUID()}`,
+  event_type: `subscription.${event.type}`,
+  occurred_at: daysAgo(event.at).toISOString(),
+  data: {
+    id: subId(p, event.sub),
+    customer_id: `ctm_${(event.customerOf ?? p).tag}`,
+    status: event.status,
+    custom_data: event.noUserId ? null : { user_id: p.userId },
+    scheduled_change:
+      event.endsAt === undefined
+        ? null
+        : { action: "cancel", effective_at: daysAgo(event.endsAt).toISOString() },
+    items: [{ price: { id: PRICE } }],
+  },
+});
+
 async function deliver(p: Person, ...events: Event[]): Promise<void> {
   for (const event of events) {
-    const result = await applyPaddleEvent({
-      event_id: event.id ?? `evt_${randomUUID()}`,
-      event_type: `subscription.${event.type}`,
-      occurred_at: daysAgo(event.at).toISOString(),
-      data: {
-        id: subId(p, event.sub),
-        customer_id: `ctm_${p.tag}`,
-        status: event.status,
-        custom_data: { user_id: p.userId },
-        scheduled_change:
-          event.endsAt === undefined
-            ? null
-            : { action: "cancel", effective_at: daysAgo(event.endsAt).toISOString() },
-        items: [{ price: { id: PRICE } }],
-      },
-    });
+    const result = await applyPaddleEvent(providerEvent(p, event));
     assert.equal(result.kind, "applied");
   }
+}
+
+/** A person's row as code from before the records wrote it: subscription `A`, no record. */
+async function rowWithoutRecord(p: Person, status: string, at: number, customerOf = p) {
+  await pool!.query(
+    `INSERT INTO subscriptions (
+       user_id, paddle_subscription_id, paddle_customer_id, status, grace_started_at,
+       cancel_started_at, provider_event_occurred_at, provider_event_id
+     ) VALUES ($1, $2, $3, $4, $5, $6, $7, 'evt_1')`,
+    [
+      p.userId,
+      subId(p, "A"),
+      `ctm_${customerOf.tag}`,
+      status,
+      status === "grace" ? daysAgo(at) : null,
+      status === "cancelled" ? daysAgo(at) : null,
+      daysAgo(at),
+    ]
+  );
 }
 
 type StoredRow = {
@@ -597,7 +627,11 @@ describe("hosted-backup subscription records (Postgres)", { skip: !DATABASE_URL 
       "UPDATE paddle_subscriptions SET paddle_customer_id = $2 WHERE paddle_subscription_id = $1",
       [subId(p, "B"), `ctm_other_${p.tag}`]
     );
-    assert.equal(await findUserIdByPaddleCustomerId(`ctm_other_${p.tag}`), p.userId);
+    // Neither the subscription nor its account is named in the event.
+    const unnamed = providerEvent(p, { sub: "C", type: "paused", at: 5, noUserId: true });
+    unnamed.data!.customer_id = `ctm_other_${p.tag}`;
+    const result = await applyPaddleEvent(unnamed);
+    assert.equal(result.kind === "applied" && result.userId, p.userId);
 
     const someoneElse = await person();
     await assert.rejects(
@@ -605,6 +639,62 @@ describe("hosted-backup subscription records (Postgres)", { skip: !DATABASE_URL 
       { code: "23505" }
     );
     assert.equal(await getSubscriptionStatus(p.userId), "active");
+  });
+
+  describe("two accounts with one provider customer", () => {
+    /**
+     * `first` bought A on the public page; `second` then bought B in the app
+     * and paid with the address, so the customer, of `first`.
+     */
+    async function sharing(recorded: boolean) {
+      const first = await person();
+      const second = await person();
+      if (recorded) await deliver(first, { sub: "A", type: "past_due", at: 20 });
+      else await rowWithoutRecord(first, "grace", 20);
+      await deliver(second, { sub: "B", type: "created", at: 15, customerOf: first });
+      return { first, second };
+    }
+    const ofSecond = { sub: "B", status: "active", grace: null, ended: null };
+
+    it("files an event without a user id by its subscription, not by its customer", async () => {
+      for (const recorded of [false, true]) {
+        const { first, second } = await sharing(recorded);
+        await deliver(first, { sub: "A", ...renewal, at: 10, noUserId: true });
+        assert.deepEqual(await standing(first), { ...ofSecond, sub: "A" }, "who pays has access");
+        assert.deepEqual(await standing(second), ofSecond);
+
+        await deliver(first, { sub: "A", type: "canceled", at: 5, noUserId: true });
+        const { status, ended } = await standing(first);
+        assert.deepEqual([status, ended], ["cancelled", 5], "who has ended has no access");
+        assert.deepEqual(await standing(second), ofSecond);
+        assert.deepEqual((await getPaddleIdentities(second.userId)).subscriptions, [
+          subId(second, "B"),
+        ]);
+        await deliver(first, { sub: "B", type: "created", at: 1 });
+        assert.equal(await getSubscriptionStatus(first.userId), "active", "can buy again");
+      }
+    });
+
+    it("guesses no one for an unknown subscription, and says so", async (t) => {
+      const warn = t.mock.method(console, "warn", () => {});
+      const { first, second } = await sharing(false);
+      const before = [await standing(first), await standing(second)];
+      const unknown = providerEvent(first, { sub: "C", ...renewal, at: 3, noUserId: true });
+      assert.deepEqual(await applyPaddleEvent(unknown), { kind: "unknown_user" });
+      assert.equal(warn.mock.callCount(), 1);
+      assert.match(String(warn.mock.calls[0].arguments[0]), /several accounts/);
+      assert.deepEqual([await standing(first), await standing(second)], before);
+
+      // A purchase on the public page belongs to the address it was paid with.
+      const resolveByEmail: EmailResolver = async () => ({ userId: first.userId, isNew: false });
+      const bought = await applyPaddleEvent(
+        providerEvent(first, { sub: "C", type: "created", at: 2, noUserId: true }),
+        { resolveByEmail }
+      );
+      assert.equal(bought.kind === "applied" && bought.userId, first.userId);
+      assert.deepEqual(await standing(first), { ...ofSecond, sub: "C" });
+      assert.deepEqual(await standing(second), ofSecond);
+    });
   });
 
   it("delivers the first mail of a second subscription that does not hold the row", async () => {
@@ -688,6 +778,7 @@ describe("hosted-backup subscription records (Postgres)", { skip: !DATABASE_URL 
         prefixesEnqueued: 1,
         kept: 0,
         unanswered: 0,
+        failed: 0,
       });
       assert.deepEqual(requests.sort(), ["GET /subscriptions", "GET /subscriptions/:id"]);
       assert.equal(await backupsOf(p), 0);
@@ -765,28 +856,122 @@ describe("hosted-backup subscription records (Postgres)", { skip: !DATABASE_URL 
       assert.equal(await backupsOf(p), 0);
     });
 
-    it("leaves the subscription of another account of the same customer where it is", async () => {
+    it("deletes them although a subscription of another account of the customer runs", async () => {
       const p = await lapsed();
-      const other = { ...(await person()), tag: p.tag };
-      await deliver(other, { sub: "B", ...renewal, at: 20 });
-      const later = await person();
+      const other = await person();
+      await deliver(other, { sub: "B", ...renewal, at: 20, customerOf: p });
+      const { kept, downgraded } = await clean(
+        paddle({
+          subscriptions: { [subId(p, "A")]: entity(p, "A", "canceled") },
+          list: [entity(other, "B", "active", { customer_id: `ctm_${p.tag}` })],
+        })
+      );
+      assert.equal(await backupsOf(p), 0);
+      assert.deepEqual([kept, downgraded], [0, 1]);
+      assert.equal(await getSubscriptionStatus(other.userId), "active");
+    });
+
+    it("keeps them for one without an owner on record, and files it for no one", async () => {
+      const p = await lapsed();
+      const other = await person();
+      await deliver(other, { sub: "B", ...renewal, at: 20, customerOf: p });
+      for (const unowned of [{}, { custom_data: { user_id: randomUUID() } }]) {
+        const { kept, downgraded } = await clean(
+          paddle({
+            subscriptions: { [subId(p, "A")]: entity(p, "A", "canceled") },
+            list: [entity(p, "C", "active", unowned)],
+          })
+        );
+        assert.equal(await backupsOf(p), 1);
+        assert.deepEqual([kept, downgraded], [1, 0]);
+        assert.equal((await stored(p)).paddle_subscription_id, subId(p, "A"));
+        assert.equal(await getSubscriptionStatus(p.userId), "none");
+      }
+    });
+
+    it("goes on with the others when one person fails, and counts the failure", async (t) => {
+      t.mock.method(console, "error", () => {});
+      const taken = async (status: string, at: number) => {
+        // The subscription of this person's row is on record as someone else's.
+        const q = await person();
+        await rowWithoutRecord(q, status, at);
+        await deliver(
+          { ...(await person()), tag: q.tag },
+          { sub: "B", type: "created", at: 90 },
+          { sub: "A", type: "paused", at: 80 }
+        );
+        return q;
+      };
+
+      for (const [status, at] of [
+        ["grace", 31],
+        ["cancelled", 45],
+      ] as const) {
+        const p = await lapsed();
+        const q = await taken(status, at);
+        await addBackup(q);
+        const result = await expireCancelledSubscriptions({
+          limit: 25,
+          findRunning: async () => [],
+        });
+        assert.deepEqual([result.failed, result.downgraded], [1, 1], status);
+        assert.deepEqual([await backupsOf(p), await backupsOf(q)], [0, 1], status);
+      }
+
+      const p = await lapsed();
+      const q = await person();
+      await rowWithoutRecord(q, "cancelled", 45);
+      const result = await expireCancelledSubscriptions({
+        limit: 25,
+        findRunning: async (known) => {
+          if (known.subscriptions.includes(subId(q, "A"))) throw new Error("unexpected");
+          return [];
+        },
+      });
+      assert.deepEqual([result.failed, result.downgraded], [1, 1], "while asking");
+      assert.equal(await backupsOf(p), 0);
+    });
+
+    it("cancels on account deletion what is the person's own, and nothing unclear", async (t) => {
+      const warn = t.mock.method(console, "warn", () => {});
+      const first = await person();
+      const second = await person();
+      await rowWithoutRecord(first, "active", 20);
+      await deliver(second, { sub: "B", type: "created", at: 15, customerOf: first });
+
+      const customer = { customer_id: `ctm_${first.tag}` };
       const list = [
-        entity(p, "B", "active"),
-        entity(p, "C", "active", { custom_data: { user_id: later.userId } }),
+        entity(first, "A", "active"),
+        entity(first, "C", "active"),
+        entity(second, "B", "active", customer),
+        entity(second, "C", "active", { ...customer, custom_data: { user_id: second.userId } }),
       ];
-      const request = paddle({
-        subscriptions: { [subId(p, "A")]: entity(p, "A", "canceled") },
+      const answer = paddle({
+        subscriptions: Object.fromEntries(list.map((data) => [data.id as string, data])),
         list,
       });
-      const { kept, downgraded, unanswered } = await clean(request);
-      assert.equal(await backupsOf(p), 1);
-      assert.deepEqual([kept, downgraded, unanswered], [1, 0, 0]);
-      assert.equal((await stored(p)).paddle_subscription_id, subId(p, "A"));
-      assert.equal(await getSubscriptionStatus(other.userId), "active");
+      const cancelled: string[] = [];
+      process.env.PADDLE_API_KEY = "example";
+      t.after(() => delete process.env.PADDLE_API_KEY);
+      t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+        const { pathname, search } = new URL(url);
+        if (init.method !== "POST") return answer(pathname + search, init);
+        cancelled.push(pathname.split("/")[2]);
+        return Response.json({});
+      });
 
-      const found = await findRunningSubscriptions(await getPaddleIdentities(p.userId), request);
-      assert.equal(found?.length, 2);
-      assert.deepEqual(await onlyOwnSubscriptions(p.userId, found!), []);
+      await deleteAccount(second.userId);
+      assert.deepEqual(cancelled.sort(), [subId(second, "B"), subId(second, "C")].sort());
+      assert.equal(await count("FROM users WHERE id = $1", second.userId), 0);
+      assert.equal(await getSubscriptionStatus(first.userId), "active");
+      assert.equal(warn.mock.callCount(), 1);
+      assert.ok(JSON.stringify(warn.mock.calls[0].arguments).includes(subId(first, "C")));
+
+      // The customer is now theirs alone, and so is what runs under it.
+      cancelled.length = 0;
+      list.splice(2);
+      await deleteAccount(first.userId);
+      assert.deepEqual(cancelled.sort(), [subId(first, "A"), subId(first, "C")].sort());
     });
 
     it("keeps them when an event restores access after the provider was asked", async () => {
@@ -826,14 +1011,7 @@ describe("hosted-backup subscription records (Postgres)", { skip: !DATABASE_URL 
     it("remembers that a subscription whose grace ran out is unpaid, not ended", async () => {
       const p = await lapsed();
       const q = await person();
-      // A row from before the records.
-      await pool!.query(
-        `INSERT INTO subscriptions (
-           user_id, paddle_subscription_id, paddle_customer_id, status, grace_started_at,
-           provider_event_occurred_at, provider_event_id
-         ) VALUES ($1, $2, $3, 'grace', $4, $4, 'evt_1')`,
-        [q.userId, subId(q, "A"), `ctm_${q.tag}`, daysAgo(31)]
-      );
+      await rowWithoutRecord(q, "grace", 31);
       assert.equal((await clean(async () => Promise.reject(new Error("offline")))).graceExpired, 1);
       assert.deepEqual(await standing(q), { sub: "A", status: "cancelled", grace: 31, ended: 1 });
       assert.deepEqual((await getPaddleIdentities(q.userId)).running, [subId(q, "A")]);
@@ -969,6 +1147,24 @@ describe("hosted-backup refresh tokens (Postgres)", { skip: !DATABASE_URL }, () 
     );
     assert.deepEqual(outcome, ["ok", "REFRESH_REUSE_DETECTED"]);
     assert.equal(await liveTokens(p), 0);
+  });
+
+  it("ends the whole sign-in on logout, also during or just after a rotation", async () => {
+    const p = await person();
+    const otherDevice = await issueFreshChain(p.userId);
+    const during = await issueFreshChain(p.userId);
+    const outcome = await overlapping(
+      () => rotateRefreshToken(during.token),
+      () => revokeRefreshTokenByValue(during.token)
+    );
+    assert.deepEqual(outcome, ["ok", "ok"]);
+    assert.equal(await liveTokens(p), 1, "during");
+
+    const justBefore = await issueFreshChain(p.userId);
+    await rotateRefreshToken(justBefore.token);
+    await revokeRefreshTokenByValue(justBefore.token);
+    assert.equal(await liveTokens(p), 1, "just after");
+    await rotateRefreshToken(otherDevice.token);
   });
 
   it("leaves no live token when an account is recovered during a rotation", async () => {

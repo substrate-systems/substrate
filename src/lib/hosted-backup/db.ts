@@ -339,21 +339,6 @@ export async function rotateRefreshTokenRow(params: {
   return (rows[0] as RefreshTokenRow | undefined) ?? null;
 }
 
-export async function revokeRefreshToken(id: string): Promise<void> {
-  await pgTransaction((tx) => [
-    tx`
-      SELECT 1 FROM users
-      WHERE id = (SELECT user_id FROM refresh_tokens WHERE id = ${id})
-      FOR NO KEY UPDATE
-    `,
-    tx`
-      UPDATE refresh_tokens
-      SET revoked_at = now()
-      WHERE id = ${id} AND revoked_at IS NULL
-    `,
-  ]);
-}
-
 export async function revokeRefreshChain(chainId: string): Promise<void> {
   await pgTransaction((tx) => [
     tx`
@@ -549,16 +534,30 @@ export async function getSubscriptionByUserId(userId: string): Promise<Subscript
   return (rows[0] as SubscriptionRow | undefined) ?? null;
 }
 
-export async function findUserIdByPaddleCustomerId(
-  paddleCustomerId: string
+/** The account that a provider subscription is on record for. */
+export async function findUserIdByPaddleSubscriptionId(
+  paddleSubscriptionId: string
 ): Promise<string | null> {
   const { rows } = await sql`
-    SELECT user_id FROM paddle_subscriptions WHERE paddle_customer_id = ${paddleCustomerId}
+    SELECT user_id, 1 AS source FROM paddle_subscriptions
+    WHERE paddle_subscription_id = ${paddleSubscriptionId}
     UNION ALL
-    SELECT user_id FROM subscriptions WHERE paddle_customer_id = ${paddleCustomerId}
+    SELECT user_id, 2 FROM subscriptions
+    WHERE paddle_subscription_id = ${paddleSubscriptionId}
+    ORDER BY source
     LIMIT 1
   `;
   return (rows[0] as { user_id: string } | undefined)?.user_id ?? null;
+}
+
+/** Every account that a provider customer is on record for: more than one can share it. */
+export async function findUserIdsByPaddleCustomerId(paddleCustomerId: string): Promise<string[]> {
+  const { rows } = await sql`
+    SELECT user_id FROM paddle_subscriptions WHERE paddle_customer_id = ${paddleCustomerId}
+    UNION
+    SELECT user_id FROM subscriptions WHERE paddle_customer_id = ${paddleCustomerId}
+  `;
+  return (rows as Array<{ user_id: string }>).map((row) => row.user_id);
 }
 
 /**
@@ -601,26 +600,44 @@ export type SubscriptionUpdate = {
 export type RunningSubscription = SubscriptionUpdate & { boughtFor: string | null };
 
 /**
- * Two accounts can share one provider customer. Leaves out what was bought for,
- * or is recorded for, another account than this one.
+ * Sorts what runs under a person's provider customers by whose it is. Two
+ * accounts can share one customer, so in this order: the account it is on
+ * record for, the account the provider names, and the customer's account when
+ * there is only one. What is on record for another account is in neither list;
+ * `unowned` is what none of the three settles.
  */
-export async function onlyOwnSubscriptions(
+export async function splitByOwner(
   userId: string,
   found: RunningSubscription[]
-): Promise<SubscriptionUpdate[]> {
-  if (found.length === 0) return [];
+): Promise<{ own: SubscriptionUpdate[]; unowned: SubscriptionUpdate[] }> {
+  const own: SubscriptionUpdate[] = [];
+  const unowned: SubscriptionUpdate[] = [];
+  if (found.length === 0) return { own, unowned };
   const ids = found.map((subscription) => subscription.paddleSubscriptionId);
+  const customers = found.map((subscription) => subscription.paddleCustomerId);
   const { rows } = await sql`
-    SELECT paddle_subscription_id AS id FROM paddle_subscriptions
-    WHERE paddle_subscription_id = ANY(${ids}::text[]) AND user_id <> ${userId}
-    UNION
-    SELECT paddle_subscription_id FROM subscriptions
-    WHERE paddle_subscription_id = ANY(${ids}::text[]) AND user_id <> ${userId}
+    SELECT user_id, paddle_subscription_id AS id, paddle_customer_id AS customer, 1 AS source
+    FROM paddle_subscriptions
+    WHERE paddle_subscription_id = ANY(${ids}::text[])
+       OR paddle_customer_id = ANY(${customers}::text[])
+    UNION ALL
+    SELECT user_id, paddle_subscription_id, paddle_customer_id, 2
+    FROM subscriptions
+    WHERE paddle_subscription_id = ANY(${ids}::text[])
+       OR paddle_customer_id = ANY(${customers}::text[])
+    ORDER BY source
   `;
-  const others = new Set((rows as Array<{ id: string }>).map((row) => row.id));
-  return found
-    .filter(({ boughtFor }) => boughtFor === null || boughtFor === userId)
-    .filter(({ paddleSubscriptionId }) => !others.has(paddleSubscriptionId));
+  const known = rows as Array<{ user_id: string; id: string | null; customer: string | null }>;
+  for (const { boughtFor, ...subscription } of found) {
+    const record = known.find((row) => row.id === subscription.paddleSubscriptionId);
+    const owner = record?.user_id ?? boughtFor;
+    const shared = known.some(
+      (row) => row.customer === subscription.paddleCustomerId && row.user_id !== userId
+    );
+    if (owner === userId || (owner === null && !shared)) own.push(subscription);
+    else if (!record) unowned.push(subscription);
+  }
+  return { own, unowned };
 }
 
 /**
@@ -2212,8 +2229,13 @@ export async function quarantineLegacyVersion(versionId: string, error: string):
  * `findRunning` first asks the provider what still runs for the person:
  *
  * - nothing runs: the data goes, unless an event changed the state meanwhile;
- * - something runs: nothing is deleted and its record takes the answer;
+ * - something runs: nothing is deleted and its record takes the answer. What
+ *   is on record for another account of the same customer does not count; what
+ *   is on record for no one does, and stays on record for no one;
  * - null, no usable answer: nothing is deleted and the next run asks again.
+ *
+ * An error is one person's: it is counted in `failed` and the next one's turn
+ * comes.
  */
 export async function expireCancelledSubscriptions(params: {
   limit: number;
@@ -2224,37 +2246,56 @@ export async function expireCancelledSubscriptions(params: {
   prefixesEnqueued: number;
   kept: number;
   unanswered: number;
+  failed: number;
 }> {
+  const result = {
+    graceExpired: 0,
+    downgraded: 0,
+    prefixesEnqueued: 0,
+    kept: 0,
+    unanswered: 0,
+    failed: 0,
+  };
+  const forOne = async (step: () => Promise<void>): Promise<void> => {
+    try {
+      await step();
+    } catch (err) {
+      result.failed += 1;
+      console.error("[hosted-backup cancelled purge] one person failed:", err);
+    }
+  };
+
+  // Both lists are in no fixed order, so that people who fail or whom the
+  // provider gives no answer for cannot hold up everyone behind them.
   const { rows: unpaid } = await sql`
     SELECT user_id
     FROM subscriptions
     WHERE status = 'grace'
       AND grace_started_at < now() - (${GRACE_WINDOW_DAYS} || ' days')::interval
-    ORDER BY grace_started_at ASC
+    ORDER BY random()
     LIMIT ${params.limit}
   `;
-  let graceExpired = 0;
   for (const { user_id } of unpaid as Array<{ user_id: string }>) {
-    // The record keeps that it is unpaid: the provider may still be billing it.
-    // Another subscription of the person can now be their best one.
-    const results = await pgTransaction((tx) => [
-      lockPerson(tx, user_id),
-      adoptSubscriptionRow(tx, user_id),
-      tx`
-        UPDATE subscriptions
-        SET status = 'cancelled',
-            cancel_started_at = grace_started_at + (${GRACE_WINDOW_DAYS} || ' days')::interval,
-            updated_at = now()
-        WHERE user_id = ${user_id} AND status = 'grace'
-          AND grace_started_at < now() - (${GRACE_WINDOW_DAYS} || ' days')::interval
-      `,
-      deriveSubscriptionRow(tx, user_id),
-    ]);
-    graceExpired += results[2].rowCount ?? 0;
+    await forOne(async () => {
+      // The record keeps that it is unpaid: the provider may still be billing it.
+      // Another subscription of the person can now be their best one.
+      const results = await pgTransaction((tx) => [
+        lockPerson(tx, user_id),
+        adoptSubscriptionRow(tx, user_id),
+        tx`
+          UPDATE subscriptions
+          SET status = 'cancelled',
+              cancel_started_at = grace_started_at + (${GRACE_WINDOW_DAYS} || ' days')::interval,
+              updated_at = now()
+          WHERE user_id = ${user_id} AND status = 'grace'
+            AND grace_started_at < now() - (${GRACE_WINDOW_DAYS} || ' days')::interval
+        `,
+        deriveSubscriptionRow(tx, user_id),
+      ]);
+      result.graceExpired += results[2].rowCount ?? 0;
+    });
   }
 
-  // In no fixed order, so that people the provider gives no answer for cannot
-  // hold up everyone behind them.
   const { rows: expired } = await sql`
     SELECT user_id
     FROM subscriptions
@@ -2264,33 +2305,28 @@ export async function expireCancelledSubscriptions(params: {
     ORDER BY random()
     LIMIT ${params.limit}
   `;
-  const answers = await Promise.all(
-    (expired as Array<{ user_id: string }>).map(async ({ user_id }) => ({
-      userId: user_id,
-      running: await params.findRunning(await getPaddleIdentities(user_id)),
-    }))
+  const people = (expired as Array<{ user_id: string }>).map((row) => row.user_id);
+  const answers = await Promise.allSettled(
+    people.map(async (userId) => params.findRunning(await getPaddleIdentities(userId)))
   );
-
-  const result = {
-    graceExpired,
-    downgraded: 0,
-    prefixesEnqueued: 0,
-    kept: 0,
-    unanswered: 0,
-  };
-  for (const { userId, running } of answers) {
-    if (running === null) {
-      result.unanswered += 1;
-    } else if (running.length > 0) {
-      for (const update of await onlyOwnSubscriptions(userId, running)) {
-        await upsertSubscription({ ...update, userId });
+  for (const [index, answer] of answers.entries()) {
+    const userId = people[index];
+    await forOne(async () => {
+      if (answer.status === "rejected") throw answer.reason;
+      if (answer.value === null) {
+        result.unanswered += 1;
+        return;
       }
-      result.kept += 1;
-    } else {
+      const { own, unowned } = await splitByOwner(userId, answer.value);
+      if (own.length + unowned.length > 0) {
+        for (const update of own) await upsertSubscription({ ...update, userId });
+        result.kept += 1;
+        return;
+      }
       const purged = await purgeCancelledPerson(userId);
       result.downgraded += purged.downgraded;
       result.prefixesEnqueued += purged.prefixesEnqueued;
-    }
+    });
   }
   return result;
 }

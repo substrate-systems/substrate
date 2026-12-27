@@ -256,6 +256,7 @@ export async function GET(req: NextRequest) {
   let graceSubscriptionsCancelled = 0;
   let cancelledPrefixesEnqueued = 0;
   let cancelledSubscriptionsKept = 0;
+  let cancelledSubscriptionsFailed = 0;
   try {
     const expired = await expireCancelledSubscriptions({
       limit: CANCELLED_EXPIRIES_PER_RUN,
@@ -265,8 +266,12 @@ export async function GET(req: NextRequest) {
     cancelledSubscriptionsExpired = expired.downgraded;
     cancelledPrefixesEnqueued = expired.prefixesEnqueued;
     cancelledSubscriptionsKept = expired.kept;
+    cancelledSubscriptionsFailed = expired.failed;
     if (expired.unanswered > 0) {
       fail("pass G", new Error(`no answer from Paddle for ${expired.unanswered}, nothing deleted`));
+    }
+    if (expired.failed > 0) {
+      fail("pass G", new Error(`${expired.failed} people failed, the others were done`));
     }
   } catch (err) {
     fail("pass G", err);
@@ -311,6 +316,7 @@ export async function GET(req: NextRequest) {
       graceSubscriptionsCancelled,
       cancelledPrefixesEnqueued,
       cancelledSubscriptionsKept,
+      cancelledSubscriptionsFailed,
       rateLimitEventsPruned,
       alertsNotified: alerts.notified,
       alertBacklogPending: alerts.pending,
@@ -335,6 +341,7 @@ export async function GET(req: NextRequest) {
     graceSubscriptionsCancelled,
     cancelledPrefixesEnqueued,
     cancelledSubscriptionsKept,
+    cancelledSubscriptionsFailed,
     rateLimitEventsPruned,
     alertsNotified: alerts.notified,
     alertBacklogPending: alerts.pending,

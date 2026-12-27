@@ -242,7 +242,7 @@ Presenting a token that was already used revokes its whole chain. Everything tha
 
 **Response:** `{ "ok": true }`
 
-Invalidates the refresh token. Access tokens expire on their own; the server does not maintain an access-token blocklist.
+Ends the sign-in of the refresh token: its whole chain is revoked, also when the token was already replaced by a refresh. Other sign-ins stay. Access tokens expire on their own; the server does not maintain an access-token blocklist.
 
 ### POST /api/auth/recover
 
@@ -701,6 +701,7 @@ A person can hold more than one Paddle subscription for a while, for example whe
 - A record follows the events of its own subscription only, newest first by Paddle's `occurred_at`, then by event id. An older event never changes a record's state, however late or often it is delivered.
 - The best record decides: `active`, then `grace` that still runs, then `paused`, then `cancelled`. Between two of the same kind, the one that ends later decides.
 - When every subscription has ended, `cancel_started_at` is the latest of the ends, by Paddle's time, not the time an event arrived.
+- An event belongs to the account that Paddle names in it. Without a name it belongs to the account its subscription is on record for. An unknown subscription belongs to the account of its Paddle customer, but only while a single account has that customer: accounts can share one, and then none is chosen. A first event is then resolved by the customer's email; any other is answered as a failure and logged.
 
 The transitions below are those of one subscription.
 
@@ -740,14 +741,14 @@ Blobs are purged 30 days after entering `cancelled` — the end of the cancellat
 
 1. Day 0: `subscription.canceled` → state `cancelled`, `cancel_started_at` set. Reads and restores continue to work; writes are blocked.
 2. Days 1–30: unchanged. The user can re-subscribe at any point and keep all data.
-3. Day 30: the backend asks Paddle whether a subscription of this person is active, trialing, past due or paused, by every known subscription and customer. Only when none is: `cancelled → none`, and blob purge is scheduled for each deleted backup's R2 prefix. When one is, nothing is deleted and its record takes Paddle's answer. Without a complete answer nothing is deleted, and the next daily run asks again.
+3. Day 30: the backend asks Paddle whether a subscription of this person is active, trialing, past due or paused, by every known subscription and customer. Only when none is: `cancelled → none`, and blob purge is scheduled for each deleted backup's R2 prefix. When one is, nothing is deleted and its record takes Paddle's answer. One that is on record for another account of the same customer does not count; one that is on record for no account does. Without a complete answer nothing is deleted, and the next daily run asks again.
 4. After purge: all versions of all backups are unrecoverable, including any uncommitted ones.
 
 The user's account row survives the purge. They can re-subscribe at any time and start backing up again, but data from before the purge is gone. This is documented in Terms.
 
 ### Webhook reliability
 
-- Paddle retries webhooks on any non-2xx response
+- Paddle retries webhooks on any non-2xx response: on a live account up to 60 attempts over about two days, then no more. The state of a subscription that stays unresolved is therefore not updated
 - The webhook handler is idempotent on `event_id` (Paddle's deduplication key)
 - Out-of-order delivery is handled per subscription, by Paddle's event time and not by arrival (see "One record per subscription")
 
@@ -809,7 +810,7 @@ A user can delete their account at any time. Deletion is hard-delete by default;
 
 - All rows in `users`, `sessions`, `subscriptions`, `backups`, `backup_versions` for the userId
 - All R2 objects under `users/<userId>/`
-- Every Paddle subscription of the person that still runs cancelled
+- Every Paddle subscription of the person that still runs is cancelled. One that is on record for no account, and that Paddle does not name this person for, is left running and logged while another account has the same Paddle customer
 
 ### What is retained
 
@@ -886,7 +887,7 @@ A schema bump triggers the breaking-change protocol from Section 11.
 
 ## Changelog
 
-- **2026-12-27 — subscription records** (no wire change; Schema Version stays `2.1`). §10: one record per Paddle subscription, how the person's state is derived from them, when grace and retention start, and the question to Paddle before backups are purged. §12: account deletion cancels every subscription that still runs. §5: refresh, reuse and recovery take effect one at a time per person.
+- **2026-12-27 — subscription records** (no wire change; Schema Version stays `2.1`). §10: one record per Paddle subscription, how the person's state is derived from them, when grace and retention start, and the question to Paddle before backups are purged. How an event finds its account when several share a Paddle customer. §12: account deletion cancels every subscription of the person that still runs. §5: refresh, reuse, logout and recovery take effect one at a time per person; logout ends the whole sign-in.
 - **2026-10-03 — documentation reconciliation** (no wire change; Schema Version stays `2.1`). The canonical file and the substrate mirror had drifted; both were checked against the server and engine code and merged. Added or corrected: full `GET /api/account/me` response shape including `retentionEndsAt`; create-version `operationId` / `alreadyCommitted` and the replay, fence and error semantics (§7); server-side staging-URL signing and the 2.0/absent/malformed vs 2.1+ negotiation table (§7); every-version-starts-pending in §8, the Release-A migration bridge, and quota reservation counting pending generations; the replay-capability rollout flag (§9).
 - **2026-08-08 — v2.1** (additive; minor bump).
   - **§7 API surface.** New endpoint `POST /api/backups/:backupId/versions/:versionId/commit`. Idempotent; sets `committed_at` only after R2 verifies the manifest and all expected chunks. Every new generation begins pending; `X-Endstate-API-Version` selects explicit client commit (2.1+) or bounded server reconciliation (older callers). `X-Endstate-Operation-ID` is the stable create-retry identity. `X-Endstate-API-Version` is now a request header as well as a response header.
