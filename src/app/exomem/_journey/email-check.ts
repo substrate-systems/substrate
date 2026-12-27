@@ -20,8 +20,9 @@ const MISTYPED: Partial<Record<string, string>> = {
   "icoud.com": "icloud.com",
 };
 
-/** What a browser takes before the @ of an email field. */
-const NAME = /^[\w.!#$%&'*+/=?^`{|}~-]+$/;
+/** The longest address, and the letters before its @, that the server takes (access.ts). */
+const LONGEST = 254;
+const NAME = /^[\w.!#$%*+/=?^{|}~-]+$/;
 /**
  * One part of a domain, as a browser's email field takes it. Letters outside a-z are welcome: some
  * browsers show them to the page as they are, others in their xn-- form.
@@ -36,6 +37,7 @@ export function checkEmail(typed: string): EmailCheck {
   const email = typed.trim();
   const at = email.indexOf("@");
   if (!email) return wrong(emailCheckCopy.empty);
+  if (email.length > LONGEST) return wrong(failureCopy.invalidEmail);
   if (at < 0) return wrong(emailCheckCopy.noAt);
   if (at === 0) return wrong(emailCheckCopy.noName);
   const domain = email.slice(at + 1);

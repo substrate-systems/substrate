@@ -25,16 +25,20 @@ it("names what is wrong with an address", () => {
     ["some body@example.com", failureCopy.invalidEmail],
     ["somebody@exam ple.com", failureCopy.invalidEmail],
     ["somebody@example..com", failureCopy.invalidEmail],
+    // The server refuses these too.
+    ["o'body@example.com", failureCopy.invalidEmail],
+    [`${"a".repeat(243)}@example.com`, failureCopy.invalidEmail],
   ])
     assert.deepEqual(checkEmail(typed), { ok: false, message }, typed);
 });
 
 // The page gets these letters as they are in some browsers and as xn-- in others.
-it("accepts every address that can exist, with letters outside a-z too", () => {
+it("accepts every address that the server takes, with letters outside a-z too", () => {
   for (const typed of [
     " somebody@example.com ",
     "some.body+tag@mail.example.co.uk",
-    "o'body_1@example.museum",
+    `${"a".repeat(242)}@example.com`,
+    "o-body_1@example.museum",
     "somebody@õun.example",
     "somebody@bücher.example",
     "somebody@xn--bcher-kva.example",

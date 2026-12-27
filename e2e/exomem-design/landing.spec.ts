@@ -85,9 +85,12 @@ test("the line under the email field answers a pause, and its suggestion works b
   await expect(field).toHaveValue("somebody@gmail.com");
   await expect(field).toBeFocused();
 
-  // The address that was held back once goes through as typed.
+  // A double press is held back whole; a later one sends the address as typed.
   await field.fill("somebody@example.con");
   await field.press("Enter");
+  await field.press("Enter");
+  await page.waitForTimeout(700);
+  expect(new URL(page.url()).pathname).toBe("/exomem");
   await expect(page).toHaveURL(/\/exomem\/sign-in$/);
   await expect(page.getByLabel("Email", { exact: true })).toHaveValue("somebody@example.con");
 });

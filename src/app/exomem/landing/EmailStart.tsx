@@ -19,6 +19,8 @@ const FIELD_WIDTH = 400;
 const SETTLED_MS = 480;
 /** How long the typing rests before the line under the field speaks up. */
 const PAUSE_MS = 450;
+/** A second press this soon after a suggestion comes before anyone could read it. */
+const READ_MS = 500;
 
 /** The line under the field. It keeps its words while it fades, so `on` says whether it counts. */
 type Line = { on: boolean; wrong?: string; suggestion?: string };
@@ -40,11 +42,14 @@ export function EmailStart() {
   const settle = useRef(0);
   const pause = useRef(0);
   const held = useRef<string>(undefined);
+  const heldAt = useRef(0);
   const lineId = useId();
   // A session read that is under way must not close the field under the person's hands.
   const shown = open && authenticated !== true;
 
   useEffect(() => {
+    // Some browsers fill a field again after Back or a reload.
+    if (input.current) input.current.value = "";
     // Back from the sign-in page can show this page as it was left, with the address in its field.
     const cameBack = (event: PageTransitionEvent) => {
       if (!event.persisted) return;
@@ -119,7 +124,8 @@ export function EmailStart() {
     const field = input.current!;
     field.value = field.value.trim();
     check(true);
-    const answer = submitEmail(field.value, held.current);
+    const tooSoon = event.timeStamp - heldAt.current < READ_MS;
+    const answer = submitEmail(field.value, tooSoon ? undefined : held.current);
     if (answer === "refuse") {
       nod(event.currentTarget);
       field.focus();
@@ -127,6 +133,7 @@ export function EmailStart() {
     }
     if (answer === "hold") {
       held.current = field.value;
+      heldAt.current = event.timeStamp;
       return;
     }
     handOverAddress(field.value);

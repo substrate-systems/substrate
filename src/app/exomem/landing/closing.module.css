@@ -238,6 +238,15 @@ div.endActions {
     padding: 10px 0 12px 74px;
   }
 
+  /* Room for a suggested address on a row of its own, above the next step. */
+  .stepAction {
+    transition: padding-bottom 0.26s var(--ease-settle);
+  }
+
+  .stepAction:has([role="status"] > :not([inert]) > button) {
+    padding-bottom: 24px;
+  }
+
   .step:not(:last-child)::after {
     top: 54px;
     right: auto;
