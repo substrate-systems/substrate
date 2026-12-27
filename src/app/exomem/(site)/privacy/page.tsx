@@ -72,6 +72,12 @@ export default function ExomemPrivacyPage() {
             a transcript provider; it never keeps the video or its audio.
           </li>
           <li>
+            <strong>Listening history:</strong> when you connect ListenBrainz in Home, the name of
+            that ListenBrainz account, the dates of the connection, an earlier account name that you
+            confirm, and the plays that Cloud then saves in your account. We do not keep the
+            ListenBrainz token that you enter.
+          </li>
+          <li>
             <strong>Operations and security data:</strong> timestamps, coarse counts and sizes, a
             per-tenant quiet hour derived from those counts to schedule maintenance, client/protocol
             version, opaque request and resource identifiers, rate-limit records, service health,
@@ -149,6 +155,19 @@ export default function ExomemPrivacyPage() {
           provider processes those prompts and results under its own terms and privacy policy;
           disconnecting the client revokes its future Evermatter access but does not delete data
           already handled by that provider.
+        </p>
+        <p>
+          ListenBrainz is a public listening history, run by the MetaBrainz Foundation. Evermatter
+          sends it nothing about you until connecting it is turned on for your account and you
+          connect it in Home. Our servers then send it the token that you enter, to check whose
+          account it is. After that they send only the name of that account, with how many plays to
+          list and from what time, to read its public plays: when you connect, every few hours on a
+          schedule, and when you, or an AI client acting for you, ask for a refresh. We add nothing
+          that names your Evermatter account. This stops within five minutes when you disconnect
+          ListenBrainz in Home, when the connection runs out after one year, or when your account is
+          deleted. A new token at ListenBrainz does not stop it. We keep the account name and the
+          dates until your Evermatter account is deleted. ListenBrainz handles what it receives
+          under MetaBrainz&apos;s own <a href="https://metabrainz.org/privacy">privacy policy</a>.
         </p>
         <p>
           We use service providers only as needed to operate Evermatter: Vercel for the public web,

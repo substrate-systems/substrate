@@ -117,6 +117,29 @@ describe("Exomem marketplace public surface", () => {
     assert.match(privacy, /notice record.*for 3 years/);
   });
 
+  it("names ListenBrainz with what it gets, from whom, when it starts and what ends it", async () => {
+    const blocks = await renderPrivacyBlocks(true);
+
+    const recipient = blocks.find((text) => text.startsWith("ListenBrainz is"));
+    assert.ok(recipient);
+    assert.match(recipient, /MetaBrainz Foundation/);
+    assert.match(
+      recipient,
+      /nothing about you until .* turned on for your account and you connect it in Home/
+    );
+    assert.match(
+      recipient,
+      /Our servers then send it the token that you enter, to check whose account/
+    );
+    assert.match(recipient, /After that they send only the name of that account/);
+    assert.match(recipient, /when you connect, every few hours on a schedule/);
+    assert.match(recipient, /when you, or an AI client acting for you, ask for a refresh/);
+    assert.match(recipient, /stops within five minutes when you disconnect/);
+    assert.match(recipient, /runs out after one year/);
+    assert.match(recipient, /new token at ListenBrainz does not stop it/);
+    assert.ok(blocks.some((text) => /We do not keep the ListenBrainz token/.test(text)));
+  });
+
   // The support page publishes the Article 16 notice route: its four fields, the statement of
   // reasons and the urgent police path.
   it("publishes the notice route, its fields and the police path", () => {
