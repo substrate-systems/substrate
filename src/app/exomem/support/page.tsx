@@ -52,7 +52,7 @@ export default function ExomemSupportPage() {
       <Section
         id="before-writing"
         title="Before writing"
-        gist="Say which app, what time, and the error code. That is enough to start."
+        gist="Say which app, what time, and the error code."
       >
         <p>
           Confirm that you are using the approved client entry and have completed the OAuth sign-in.
@@ -78,11 +78,7 @@ export default function ExomemSupportPage() {
         </p>
       </Section>
 
-      <Section
-        id="report-content"
-        title="Report content"
-        gist="Say what it is, where it is and why. We confirm that we got it."
-      >
+      <Section id="report-content" title="Report content">
         <p>
           Evermatter Cloud is a hosting service: it publishes nothing, and every saved item stays
           private to the account that saved it. To report content you believe is illegal under

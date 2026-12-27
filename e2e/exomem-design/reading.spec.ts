@@ -81,6 +81,16 @@ test("the docs search reads the page's own text", async ({ page }) => {
   await search.fill("takeout");
   await expect(section(page, "Bring your exports")).toBeVisible();
   await expect(page.locator("main section[id]:visible")).toHaveCount(1);
+  await expect(page.getByRole("status").filter({ hasText: "1 section found" })).toBeVisible();
+  // The page writes curly quotes; a keyboard types straight ones.
+  await search.fill('"add custom connector"');
+  await expect(section(page, "Connect Claude")).toBeVisible();
+
+  // Back, or an address with a section in it, ends the search.
+  await search.fill("takeout");
+  await page.evaluate(() => (location.hash = "#delete"));
+  await expect(search).toHaveValue("");
+  await expect(page.locator("#delete")).toBeInViewport();
 
   await search.fill("nothing says this");
   await expect(page.getByRole("status").filter({ hasText: "Nothing in the docs" })).toBeVisible();

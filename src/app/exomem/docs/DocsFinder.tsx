@@ -64,8 +64,10 @@ export function DocsFinder({ children }: { children: ReactNode }) {
   useEffect(() => {
     const follow = () => {
       const id = location.hash.slice(1);
-      if (!isAppSection(id)) return;
-      setChosen(id);
+      if (!document.getElementById(id)?.matches("[data-away]")) return;
+      setQuery("");
+      setFound(null);
+      if (isAppSection(id)) setChosen(id);
       requestAnimationFrame(() => document.getElementById(id)?.scrollIntoView());
     };
     follow();
@@ -87,33 +89,40 @@ export function DocsFinder({ children }: { children: ReactNode }) {
   );
 }
 
-const plain = (text: string) => text.toLowerCase().replace(/[‘’]/g, "'");
+const plain = (text: string) => text.toLowerCase().replace(/[‘’]/g, "'").replace(/[“”]/g, '"');
 
 export function DocsSearch() {
-  const { query, search } = useDocs();
+  const { query, matches, search } = useDocs();
   return (
-    <label className={`${styles.search} ph-no-capture`}>
-      <svg viewBox="0 0 18 18" aria-hidden="true">
-        <circle cx="8" cy="8" r="5" />
-        <path d="M12 12l3.5 3.5" />
-      </svg>
-      <input
-        type="search"
-        value={query}
-        autoComplete="off"
-        placeholder="Find in docs"
-        aria-label="Find in docs"
-        onChange={(event) =>
-          search(event.currentTarget.value, event.currentTarget.closest("main")!)
-        }
-      />
-    </label>
+    <>
+      <label className={`${styles.search} ph-no-capture`}>
+        <svg viewBox="0 0 18 18" aria-hidden="true">
+          <circle cx="8" cy="8" r="5" />
+          <path d="M12 12l3.5 3.5" />
+        </svg>
+        <input
+          type="search"
+          value={query}
+          autoComplete="off"
+          placeholder="Find in docs"
+          aria-label="Find in docs"
+          onChange={(event) =>
+            search(event.currentTarget.value, event.currentTarget.closest("main")!)
+          }
+        />
+      </label>
+      <p className={styles.found} role="status">
+        {matches === 0 && `Nothing in the docs for “${query.trim()}”.`}
+        {matches === 1 && "1 section found"}
+        {matches !== null && matches > 1 && `${matches} sections found`}
+      </p>
+    </>
   );
 }
 
 /** The address to connect with, when this deployment has one, and the apps to connect. */
 export function DocsStart({ address }: { address: string | null }) {
-  const { chosen, query, matches } = useDocs();
+  const { chosen } = useDocs();
   const { reveal } = useContext(FinderContext)!;
   const tiles = useRef<HTMLUListElement>(null);
 
@@ -156,9 +165,6 @@ export function DocsStart({ address }: { address: string | null }) {
           </li>
         ))}
       </ul>
-      <p className={styles.found} role="status">
-        {matches === 0 && `Nothing in the docs for “${query.trim()}”.`}
-      </p>
     </>
   );
 }

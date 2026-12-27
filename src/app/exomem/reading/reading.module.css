@@ -276,7 +276,10 @@
 
 /* Without scripts a page cannot bring back what it puts away, so then it shows everything. */
 @media (scripting: enabled) {
-  .content > section[data-away] {
+  .content > section[data-away=""],
+  /* If the scripts never arrive, a link to the section still shows it. */
+    .content
+    > section[data-away="until-asked"]:not(:target) {
     display: none;
   }
 }
