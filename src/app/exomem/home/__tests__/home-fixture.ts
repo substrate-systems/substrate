@@ -342,17 +342,22 @@ export async function home(
   const { createRoot } = await import("react-dom/client");
   const { default: HomeClient } = await import("../home-client");
   const root: Root = createRoot(dom.window.document.getElementById("mount")!);
-  await act(async () =>
-    root.render(
-      createElement(HomeClient, {
-        priceId: null,
-        exportOffered: true,
-        channelOn: options.channelOn ?? false,
-        storageOffered: options.storageOffered,
-        statusPageUrl: "https://status.example.test",
-      })
-    )
-  );
+  const { HomeProvider } = await import("../home-provider");
+  const show = async (visible: boolean) => {
+    await act(async () =>
+      root.render(
+        createElement(HomeProvider, {
+          priceId: null,
+          exportOffered: true,
+          channelOn: options.channelOn ?? false,
+          storageOffered: options.storageOffered,
+          statusPageUrl: "https://status.example.test",
+          children: visible ? createElement(HomeClient) : null,
+        })
+      )
+    );
+  };
+  await show(true);
   cleanup = async () => {
     await act(async () => root.unmount());
     dom.window.close();
@@ -406,6 +411,7 @@ export async function home(
     api,
     browser,
     requests,
+    show,
     dom,
     text,
     button,

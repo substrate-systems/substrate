@@ -1,0 +1,169 @@
+"use client";
+
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
+import {
+  appPagePathHere,
+  csrfCookie,
+  EXOMEM_SIGN_IN_EVENT_KEY,
+} from "@/lib/exomem-hosted/hosted-browser";
+import { PENDING_TRANSACTION_KEY } from "@/components/PaddleTransactionOpener";
+import { signOut } from "./home-api";
+import { SignedOutDialog } from "./home-dialogs";
+import { useHomeReads } from "./home-reads";
+
+function subscribeToBrowserSession(notify: () => void) {
+  const onSignIn = (event: StorageEvent) => {
+    if (event.key === EXOMEM_SIGN_IN_EVENT_KEY) notify();
+  };
+  window.addEventListener("storage", onSignIn);
+  window.addEventListener("focus", notify);
+  document.addEventListener("visibilitychange", notify);
+  return () => {
+    window.removeEventListener("storage", onSignIn);
+    window.removeEventListener("focus", notify);
+    document.removeEventListener("visibilitychange", notify);
+  };
+}
+
+function noBrowserSession() {
+  return "";
+}
+
+type HomeOptions = {
+  priceId: string | null;
+  /** Whether Home offers an export: the export flag (design.md deviation (s)). */
+  exportOffered: boolean;
+  /**
+   * The Home channel's release flag. Off, its levels and activity routes answer 404, so
+   * Home asks neither and leaves both out (design.md deviation (u)).
+   */
+  channelOn: boolean;
+  /** "Status page ↗" on the trouble notice: always offered, `statusPageUrl()` supplies the address. */
+  statusPageUrl: string;
+  storageOffered?: boolean;
+  accessLogOffered?: boolean;
+  viewerOffered?: boolean;
+};
+
+const HomeContext = createContext<ReturnType<typeof useHomeWork> | null>(null);
+
+export function useHome() {
+  const home = useContext(HomeContext);
+  if (!home) throw new Error("Home needs a HomeProvider");
+  return home;
+}
+
+export function HomeProvider({ children, ...options }: HomeOptions & { children: ReactNode }) {
+  const browserSession = useSyncExternalStore(
+    subscribeToBrowserSession,
+    csrfCookie,
+    noBrowserSession
+  );
+  const [initialBrowserSession] = useState(() =>
+    typeof document === "undefined" ? "" : csrfCookie()
+  );
+  const [accountReloading, setAccountReloading] = useState(false);
+  const accountChanged =
+    accountReloading || Boolean(browserSession && browserSession !== initialBrowserSession);
+  const detectReplacementSession = useCallback(
+    (installed: string) => {
+      if (!installed || installed === initialBrowserSession) return false;
+      setAccountReloading(true);
+      return true;
+    },
+    [initialBrowserSession]
+  );
+  useEffect(() => {
+    // A new sign-in needs a fresh server gate and a fresh copy of every owner-scoped view.
+    if (accountChanged) window.location.reload();
+  }, [accountChanged]);
+  useEffect(() => {
+    try {
+      const returned = window.sessionStorage.getItem(PENDING_TRANSACTION_KEY);
+      if (returned)
+        window.location.replace(
+          appPagePathHere(`/exomem/setup?_ptxn=${encodeURIComponent(returned)}`)
+        );
+    } catch {
+      /* The URL return works when browser storage is unavailable. */
+    }
+  }, []);
+
+  if (accountChanged) return null;
+  return (
+    <HomeSession
+      options={options}
+      browserSession={browserSession}
+      detectReplacementSession={detectReplacementSession}
+    >
+      {children}
+    </HomeSession>
+  );
+}
+
+type Session = {
+  options: HomeOptions;
+  browserSession: string;
+  detectReplacementSession: (installed: string) => boolean;
+};
+
+function useHomeWork({ options, browserSession, detectReplacementSession }: Session) {
+  const [pageMessage, setPageMessage] = useState<string | null>(null);
+  const [signingOut, setSigningOut] = useState(false);
+  const [signedOut, setSignedOut] = useState(false);
+  const signOutResult = useRef<Promise<boolean> | null>(null);
+  const goToSignIn = useCallback(async () => {
+    // Wait for logout: late unauthorized reads redirect only when that logout failed.
+    if (!(await signOutResult.current) && !detectReplacementSession(csrfCookie()))
+      window.location.replace(appPagePathHere("/exomem/sign-in"));
+  }, [detectReplacementSession]);
+  async function onSignOut() {
+    if (signingOut) return;
+    setSigningOut(true);
+    setPageMessage(null);
+    const result = signOut().catch(() => false);
+    signOutResult.current = result;
+    const ok = await result;
+    setSigningOut(false);
+    if (ok) {
+      setSignedOut(true);
+    } else {
+      signOutResult.current = null;
+      setPageMessage("We could not sign you out. Your session is still active. Try again.");
+    }
+  }
+
+  const reads = useHomeReads(options.channelOn, signedOut, goToSignIn, detectReplacementSession);
+  return {
+    ...options,
+    ...reads,
+    browserSession,
+    goToSignIn,
+    signingOut,
+    signedOut,
+    onSignOut,
+    pageMessage,
+  };
+}
+
+function HomeSession({ children, ...session }: Session & { children: ReactNode }) {
+  const home = useHomeWork(session);
+  return (
+    <HomeContext.Provider value={home}>
+      {children}
+      <SignedOutDialog
+        open={home.signedOut}
+        onDone={() => window.location.replace(appPagePathHere("/exomem"))}
+      />
+    </HomeContext.Provider>
+  );
+}

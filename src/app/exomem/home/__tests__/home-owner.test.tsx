@@ -10,6 +10,10 @@ const RELEASES = "/api/evermatter/cloud/home/whats-new";
 it("Home reads activity on the visible interval and leaves release notes alone", async (t) => {
   t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now: Date.now() });
   const page = await home(NONE, undefined, undefined, undefined, { channelOn: true });
+  await page.show(false);
+  assert.ok(!page.text().includes("Connected apps"));
+  await page.show(true);
+  assert.ok(page.text().includes("Connected apps"));
   const count = (path: string) => page.requests.filter((entry) => entry === path).length;
   assert.equal(count(STATUS), 1);
   assert.equal(count(LIVE), 1);
@@ -28,6 +32,9 @@ it("sign-out stops reads and keeps its confirmation through a poll and a tab ret
   const page = await home(NONE, undefined, undefined, undefined, { channelOn: true });
   await page.click("Sign out");
   const calls = page.requests.length;
+  await page.show(false);
+  assert.match(document.querySelector("dialog[open] h2")?.textContent ?? "", /Signed out/);
+  await page.show(true);
   await act(async () => {
     t.mock.timers.tick(61_000);
     document.dispatchEvent(new page.dom.window.Event("visibilitychange"));
@@ -44,4 +51,15 @@ it("closing the import keeps the pasted draft", async () => {
   await page.click("Close");
   await page.click("Add…");
   assert.equal(document.querySelector("textarea")?.value, "An unfinished note");
+});
+
+it("a late read detects a new session even before a tab event", async () => {
+  const apps = Promise.withResolvers<Response>();
+  const page = await home(NONE, undefined, undefined, undefined, {
+    intercept: (path) => (path === "/api/evermatter/apps" ? apps.promise : undefined),
+  });
+  assert.ok(page.text().includes("Connected apps"));
+  document.cookie = "exomem_csrf=replacement";
+  await act(async () => apps.resolve(Response.json({ apps: [] })));
+  assert.equal(page.text(), "");
 });

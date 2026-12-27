@@ -9,6 +9,7 @@ import { appPagePathOn } from "@/lib/exomem-hosted/public-origin";
 import { statusPageUrl } from "@/lib/exomem-hosted/status-page-url";
 import { homeSession } from "../_factors/home-session";
 import { RecoveryHome } from "../_factors/recovery-home";
+import { HomeProvider } from "./home-provider";
 import HomeClient from "./home-client";
 import styles from "./home.module.css";
 
@@ -42,7 +43,7 @@ export default async function ExomemHomePage({
   }
   return (
     <main className={`${styles.page} brand-evermatter`} data-alive-surface>
-      <HomeClient
+      <HomeProvider
         priceId={exomemCheckoutPriceId()}
         exportOffered={cloudExportsEnabled()}
         accessLogOffered={process.env.EXOMEM_CLOUD_ACCESS_LOG_ENABLED === "true"}
@@ -50,7 +51,9 @@ export default async function ExomemHomePage({
         storageOffered={process.env.EXOMEM_CLOUD_STORAGE_ENABLED === "true"}
         statusPageUrl={statusPageUrl()}
         viewerOffered={cloudViewerEnabled()}
-      />
+      >
+        <HomeClient />
+      </HomeProvider>
     </main>
   );
 }
