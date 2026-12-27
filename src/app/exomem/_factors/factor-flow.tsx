@@ -253,8 +253,11 @@ export function FactorFlow({
   passkeysOffered: boolean;
   /** The tenant lock is on: removing a passkey or the app needs the cell's proof. */
   lockOn: boolean;
-  /** Reads the card again after a change; resolves with the new card, or null when the read failed. */
-  onChanged: () => Promise<SecurityCard | null>;
+  /**
+   * Reads the card again after a change; resolves with the new card, or null when the read failed.
+   * After an "open" outcome the server may still save the change, so the card can lack it.
+   */
+  onChanged: (outcome?: "settled" | "open") => Promise<SecurityCard | null>;
   /** A recovery session's first factor created an owner session. */
   onRecovered: () => void;
   onClose: () => void;
@@ -403,23 +406,30 @@ export function FactorFlow({
           const response = await register(options);
           const save = (key: CodeKeyInput | null) =>
             savePasskey({ response, kind: task.kind, recoveryCodeKey: key });
-          const done = await (
-            now.codeKey ? withFreeVersion(save, now.codeKey) : save(null)
-          ).catch((error: unknown) => {
-            // The server refused the passkey that the authenticator now holds: tell its provider.
-            // After a lost reply or a server fault the server may hold it, so the provider keeps it.
-            if (options.rp.id && serverRefused(error)) {
-              signalUnknownCredential(options.rp.id, response.id);
-            }
-            throw error;
-          });
-          if (done.recovered) return onRecovered();
-          // Read before the card is: the new card already holds this passkey.
           const firstFactor = !hasFactor(latest.current.card);
+          let passkeyId: string;
+          try {
+            const done = await (now.codeKey ? withFreeVersion(save, now.codeKey) : save(null));
+            if (done.recovered) return onRecovered();
+            passkeyId = done.passkeyId;
+          } catch (error) {
+            // The reply does not settle whether the server holds the passkey: it can get lost, and a
+            // browser can send a finished save again. The card does.
+            const refused = serverRefused(error);
+            const fresh = await onChanged(refused ? "settled" : "open");
+            const saved = fresh?.passkeys.find((key) => key.credentialId === response.id);
+            if (!saved) {
+              if (fresh && refused && options.rp.id) {
+                signalUnknownCredential(options.rp.id, response.id);
+              }
+              throw error;
+            }
+            passkeyId = saved.id;
+          }
           await onChanged();
           setStep({
             kind: "named",
-            passkeyId: done.passkeyId,
+            passkeyId,
             passkeyKind: task.kind,
             firstFactor,
           });
