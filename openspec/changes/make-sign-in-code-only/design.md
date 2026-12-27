@@ -15,7 +15,7 @@ The facts this change rests on, with where each lives in the repository:
 - The outbox expires a row at its own `expires_at`, cancels a row whose `stillHolds` check returns nothing at claim, and retries a refused send until the row expires (`email-outbox.ts`).
 - Operator routes under `/api/exomem/admin/` take `EXOMEM_ADMIN_TOKEN` through `requireRateLimitedExomemOperator` (`operator-admin.ts`).
 - Before this change, the link path had its own route (`magic-link/redeem`) with an email-confirmation branch for another browser, a recovery receipt that could name an expired or used link, and a resend route for that page (`magic-link/recover`).
-- The start page's waiting step checks `/api/exomem/access/session` when it opens, when another tab announces a sign-in (`storage` event) and when the tab regains focus. It never polls on a timer.
+- The start page's waiting step checks `/api/exomem/access/session` once the server has answered, when another tab announces a sign-in (`storage` event) and when the tab regains focus. It never polls on a timer.
 
 ## Decisions
 

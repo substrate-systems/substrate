@@ -347,9 +347,14 @@ The step that waits for the email SHALL draw six slots over one native text inpu
 
 #### Scenario: Nothing was sent
 
-- **WHEN** the bot check fails, a limit refuses the request or the server cannot be reached
+- **WHEN** the step has just opened with the press, and the bot check fails, the server refuses the address, a limit refuses the request or the server cannot be reached
 - **THEN** the step gives way to the one for that outcome, with the address kept
 - **AND** no line has said that an email was sent
+
+#### Scenario: The bot check fails after "Send again"
+
+- **WHEN** the person asks for a new email from the code step and the bot check fails
+- **THEN** the step stays open and says that no email was sent
 
 #### Scenario: Reduced motion
 
