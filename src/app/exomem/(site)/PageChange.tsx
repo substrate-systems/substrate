@@ -65,7 +65,7 @@ export class PageChange extends Component<Props> {
     window.removeEventListener("scroll", this.scrolled);
     window.removeEventListener("hashchange", this.jumped);
     window.removeEventListener("popstate", this.travel, { capture: true });
-    if (this.leaving) this.leaving.onfinish = null;
+    this.letGo();
   }
 
   private readonly scrolled = () => {
@@ -127,7 +127,14 @@ export class PageChange extends Component<Props> {
     if (from) continueFrom(from);
   }
 
+  /** The page that goes no longer brings the next one. */
+  private letGo() {
+    if (this.leaving) this.leaving.onfinish = this.leaving.oncancel = null;
+    this.leaving = null;
+  }
+
   private leave({ parts, opacity, scrolled }: Left) {
+    this.letGo();
     const going = this.going.current!;
     this.stood = this.stands;
     going.style.paddingTop = `${this.props.header.current!.offsetHeight}px`;
@@ -142,7 +149,8 @@ export class PageChange extends Component<Props> {
     this.leaving = going
       .querySelector("main")!
       .animate([{ opacity }, { opacity: 0 }], { ...GOES, fill: "forwards" });
-    this.leaving.onfinish = () => this.arrive();
+    // A fade that something cancels must not leave the new page hidden.
+    this.leaving.onfinish = this.leaving.oncancel = () => this.arrive();
     this.keepHeader();
   }
 
@@ -152,7 +160,7 @@ export class PageChange extends Component<Props> {
   }
 
   private arrive() {
-    this.leaving = null;
+    this.letGo();
     this.going.current!.replaceChildren();
     this.props.header.current!.style.removeProperty("translate");
     const place = this.place.current!;
