@@ -3,13 +3,12 @@
 import { useCallback, useLayoutEffect, useRef, type ReactNode } from "react";
 import { FlowField, type FieldKind } from "@/components/exomem/FlowField";
 import { PairedTiles } from "@/components/exomem/PairedTiles";
-import phone from "@/components/exomem/phone.module.css";
 import { CLIENT_PLATFORM_GLYPHS } from "@/lib/exomem-hosted/client-platforms";
 import { productHref } from "@/lib/exomem/product-href";
 import base from "../landing/base.module.css";
 import { JourneyHeader } from "./JourneyHeader";
-import { sourceCopy } from "./copy";
 import { RequestLine } from "./RequestLine";
+import { SourceLink } from "./SourceLink";
 import styles from "./journey.module.css";
 
 /** The design's step change: the tile glides to its new place and size. */
@@ -219,17 +218,7 @@ export function JourneyPage({
       </div>
       <div className={styles.foot} data-field-content>
         {app?.requestFrom ? <RequestLine from={app.requestFrom} /> : null}
-        {sourcePage === null ? null : (
-          <a
-            className={`${styles.source} ${phone.hitArea}`}
-            href={sourcePage}
-            target="_blank"
-            rel="noopener noreferrer"
-            data-field-clear
-          >
-            {sourceCopy.title}
-          </a>
-        )}
+        {sourcePage === null ? null : <SourceLink href={sourcePage} />}
       </div>
       <div ref={status} className={styles.status} role="status" aria-live="polite" aria-atomic />
     </main>
