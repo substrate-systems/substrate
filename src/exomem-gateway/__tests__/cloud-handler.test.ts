@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { createHash, createHmac, generateKeyPairSync, verify } from "node:crypto";
+import crypto, { createHash, createHmac, generateKeyPairSync, verify } from "node:crypto";
 import { once } from "node:events";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { afterEach, beforeEach, describe, it, mock } from "node:test";
+import { inspect } from "node:util";
 import { decodeJwt, jwtVerify, SignJWT } from "jose";
 import { deriveCloudCellBearer } from "../../lib/exomem-hosted/cloud-cell-bearer";
 import {
@@ -18,11 +19,25 @@ import type { ActiveCloudServiceCredential } from "../../lib/exomem-hosted/cloud
 import {
   buildCloudProtectedResourceMetadata,
   handleCloudDiscoveryRequest,
+  handleCloudDownloadRequest,
   handleCloudImportRecipientRequest,
   handleCloudMcpRequest,
+  handleCloudUploadRequest,
   resetCloudGatewayConcurrencyForTests,
   type CloudGatewayDependencies,
 } from "../cloud-handler";
+import {
+  CLOUD_DOWNLOAD_KEY_HEADER,
+  signCloudDownloadKey,
+  signCloudUploadRoute,
+} from "../cloud-origin";
+import {
+  DOWNLOAD_TICKET_CONTRACT,
+  EXAMPLE_CONFIG,
+  EXAMPLE_EXPIRES_AT,
+  EXAMPLE_LOGIN,
+  EXAMPLE_SIGNING_KEY,
+} from "./download-ticket-fixture";
 import { testUpstream } from "./upstream-fixture";
 
 // Task 3.6: the gateway Cloud handler (design D3), against a small real HTTP
@@ -1003,6 +1018,7 @@ describe("Exomem Cloud gateway handler", () => {
           "cache-control": "public, max-age=3600",
           "set-cookie": "leak=me",
           "x-cell-debug": "internal-detail",
+          "x-evermatter-cloud-download-key": "cell-echo",
         });
         res.end('{"ok":true}');
       });
@@ -1022,6 +1038,7 @@ describe("Exomem Cloud gateway handler", () => {
         assert.equal(response.headers.get("cache-control"), "private, no-store");
         assert.equal(response.headers.get("set-cookie"), null);
         assert.equal(response.headers.get("x-cell-debug"), null);
+        assert.equal(response.headers.get("x-evermatter-cloud-download-key"), null);
       } finally {
         server.close();
         await once(server, "close");
@@ -1084,7 +1101,7 @@ describe("Exomem Cloud gateway handler", () => {
           })) as typeof fetch,
       });
 
-      // Saturate this identity's four per-tenant concurrency slots. Each call
+      // Saturate this app's four slots. Each call
       // returns as soon as headers arrive — the bodies stay open.
       const inFlight = await Promise.all(
         Array.from({ length: 4 }, () =>
@@ -1117,6 +1134,129 @@ describe("Exomem Cloud gateway handler", () => {
       );
       assert.equal(sixth.status, 200, "slots must be free again once the bodies actually ended");
       await sixth.body?.cancel();
+    });
+
+    it("shares eight slots across four apps and returns each slot when the reply ends, fails or is cancelled", async () => {
+      const streams: ReadableStreamDefaultController<Uint8Array>[] = [];
+      const deps = baseDeps({
+        fetchCell: async () =>
+          new Response(
+            new ReadableStream<Uint8Array>({
+              start(controller) {
+                streams.push(controller);
+              },
+            })
+          ),
+      });
+      const call = (app: number, tenantId = VALID_ACCESS.tenantId) =>
+        handleCloudMcpRequest(postRequest({ bearer: CLIENT_BEARER, body: "{}" }), {
+          ...deps,
+          findAccessToken: async () => ({ ...VALID_ACCESS, tenantId, clientId: `app-${app}` }),
+        });
+      const open = await Promise.all(Array.from({ length: 8 }, (_, i) => call(i % 4)));
+      for (const response of open) assert.equal(response.status, 200);
+      const neighbour = await call(0, "another-tenant");
+      assert.equal(neighbour.status, 200);
+      await neighbour.body!.cancel();
+      const ninth = await call(0);
+      assert.equal(ninth.status, 429);
+      assert.deepEqual(await ninth.json(), { error: "RATE_LIMITED" });
+
+      streams[0].close();
+      await open[0].text();
+      streams[1].error(new Error("reply interrupted"));
+      await assert.rejects(open[1].text(), /reply interrupted/);
+      await open[2].body!.cancel();
+      const replacements = await Promise.all([call(0), call(1), call(2)]);
+      for (const response of replacements) assert.equal(response.status, 200);
+      assert.equal((await call(3)).status, 429);
+      for (const response of [...open.slice(3), ...replacements]) await response.body!.cancel();
+    });
+
+    it("counts every shared route against the same customer and keeps each route's rate limit", async () => {
+      const deps = baseDeps({ fetchCell: async () => new Response(new ReadableStream()) });
+      const open = await Promise.all(
+        Array.from({ length: 8 }, (_, i) =>
+          handleCloudMcpRequest(postRequest({ bearer: CLIENT_BEARER, body: "{}" }), {
+            ...deps,
+            findAccessToken: async () => ({
+              ...VALID_ACCESS,
+              tenantId: EXAMPLE_LOGIN.tenantId,
+              clientId: `app-${i}`,
+            }),
+          })
+        )
+      );
+      for (const response of open) assert.equal(response.status, 200);
+      const keys: string[] = [];
+      const otherApp = baseDeps({
+        config: EXAMPLE_CONFIG,
+        findAccessToken: async () => ({ ...EXAMPLE_LOGIN, scopes: VALID_ACCESS.scopes }),
+        findLogin: async () => EXAMPLE_LOGIN,
+        takeRateLimit: async (_rule, key) => {
+          keys.push(key);
+          return true;
+        },
+        findImportServingTarget: async () => undefined,
+        fetchCell: async () => assert.fail("a full pool should refuse the call before forwarding"),
+      });
+      const headers = { authorization: `Bearer ${CLIENT_BEARER}` };
+      const get = (path: string) => new Request(`http://gateway.invalid/${path}`, { headers });
+      const capsule = await signCloudUploadRoute(EXAMPLE_LOGIN, EXAMPLE_SIGNING_KEY);
+      const upload = new Request("http://gateway.invalid/upload", {
+        method: "POST",
+        headers: {
+          authorization: `Bearer exomem-cloud-upload:v1:${Buffer.from(capsule, "ascii").toString("hex")}:${"ab".repeat(32)}`,
+        },
+      });
+      const replies = await Promise.all([
+        handleCloudDiscoveryRequest(get(".well-known/exomem-cell"), otherApp),
+        handleCloudDownloadRequest(get("download?path=example.txt"), otherApp),
+        handleCloudImportRecipientRequest(
+          get("import-recipient?import_id=1d4f6a2e-5b3c-4e7d-8f9a-0b1c2d3e4f5a"),
+          otherApp
+        ),
+        handleCloudUploadRequest(upload, otherApp),
+      ]);
+      for (const response of replies) assert.equal(response.status, 429);
+      const app = `${EXAMPLE_LOGIN.tenantId}:${EXAMPLE_LOGIN.clientId}`;
+      // The import recipient's rate counts per customer.
+      assert.deepEqual(keys.sort(), [EXAMPLE_LOGIN.tenantId, app, app, app]);
+      for (const response of open) await response.body!.cancel();
+    });
+
+    it("returns the customer slot during a hold and checks it again before retrying", async () => {
+      const cell = await startStandInCell({ kind: "ok", chunks: [] });
+      const left = Promise.withResolvers<void>();
+      let attempts = 0;
+      const deps = baseDeps({ fetchCell: async () => new Response(new ReadableStream()) });
+      const call = (index: number) =>
+        handleCloudMcpRequest(postRequest({ bearer: CLIENT_BEARER, body: "{}" }), {
+          ...deps,
+          findAccessToken: async () => ({ ...VALID_ACCESS, clientId: `other-${index % 2}` }),
+        });
+      try {
+        const held = handleCloudMcpRequest(postRequest({ bearer: CLIENT_BEARER, body: "{}" }), {
+          ...deps,
+          upstream: testUpstream({ EXOMEM_CLOUD_HOLD_BUDGET_SECONDS: "10" }),
+          cellOrigin: () => `http://127.0.0.1:${cell.port}`,
+          serverSlot: { release: left.resolve, take: () => true },
+          fetchCell: async () => {
+            if (++attempts > 1) return new Response("ok");
+            throw Object.assign(new TypeError("fetch failed"), { cause: { code: "ECONNREFUSED" } });
+          },
+        });
+        await left.promise;
+        const open = await Promise.all(Array.from({ length: 8 }, (_, i) => call(i)));
+        for (const response of open) assert.equal(response.status, 200);
+        assert.equal((await held).status, 429);
+        for (const response of open) await response.body!.cancel();
+        const next = await call(0);
+        assert.equal(next.status, 200);
+        await next.body!.cancel();
+      } finally {
+        await cell.close();
+      }
     });
 
     it("answers CELL_AUTH_MISMATCH on a cell 401 and never relays its body", async () => {
@@ -1750,6 +1890,61 @@ describe("Cloud artifact fetch authority", () => {
     );
     assert.equal(await response.text(), "ok");
     assert.equal(grant, null);
+  });
+
+  it("does nothing more for a caller who left, and gives the slot back at once", async () => {
+    const caller = () => {
+      const left = new AbortController();
+      const sent = new Request(postRequest({ bearer: CLIENT_BEARER, body: "{}" }), {
+        signal: left.signal,
+      });
+      return { left, sent };
+    };
+
+    const during = caller();
+    const lookup = Promise.withResolvers<typeof VALID_ACCESS>();
+    const admission = handleCloudMcpRequest(
+      during.sent,
+      baseDeps({
+        findAccessToken: () => lookup.promise,
+        takeRateLimit: async (_policy, key) => {
+          assert.notEqual(key, `${VALID_ACCESS.tenantId}:${VALID_ACCESS.clientId}`);
+          return true;
+        },
+      })
+    );
+    during.left.abort();
+    lookup.resolve(VALID_ACCESS);
+    assert.equal((await admission).status, 408);
+
+    // Four calls per app: each leaves while the gateway waits with its slot.
+    const notice = Promise.withResolvers<null>();
+    const pendings: Promise<Response>[] = [];
+    for (let call = 0; call < 4; call += 1) {
+      const { left, sent } = caller();
+      const waiting = Promise.withResolvers<void>();
+      pendings.push(
+        handleCloudMcpRequest(
+          sent,
+          baseDeps({
+            serviceNoticeHeader: () => {
+              waiting.resolve();
+              return notice.promise;
+            },
+            fetchCell: async () => assert.fail("a caller who left reaches no cell"),
+          })
+        )
+      );
+      await waiting.promise;
+      left.abort();
+    }
+    const next = await handleCloudMcpRequest(
+      postRequest({ bearer: CLIENT_BEARER, body: "{}" }),
+      baseDeps({ fetchCell: async () => new Response("served") })
+    );
+    assert.equal(await next.text(), "served");
+    notice.resolve(null);
+    for (const pending of pendings) assert.equal((await pending).status, 408);
   });
 
   it("passes a slow request through once without losing its outstanding read", async (context) => {
@@ -2817,5 +3012,191 @@ describe("re-keying cell saves", () => {
     );
     assert.equal(response.status, 200);
     assert.equal(await response.text(), body);
+  });
+});
+
+// fetch-cloud-originals-with-a-ticket: the key from which a cell makes its agent's download
+// tickets. The cell half is proved in the Evermatter repository, against the same contract.
+describe("Cloud download ticket key", () => {
+  const { example } = DOWNLOAD_TICKET_CONTRACT;
+  const EXAMPLE_ACCESS: ActiveCloudOAuthAccessToken = {
+    ...EXAMPLE_LOGIN,
+    scopes: ["exomem.read", "exomem.write"],
+  };
+
+  beforeEach(() => {
+    resetCloudGatewayConcurrencyForTests();
+    mock.timers.enable({ apis: ["Date"], now: example.signed_at * 1000 });
+  });
+  afterEach(() => {
+    mock.timers.reset();
+    mock.restoreAll();
+  });
+
+  /** The headers that reach the cell for one /mcp request, whose answer must be the cell's. */
+  async function forwarded(
+    overrides: Partial<CloudGatewayDependencies> = {},
+    request = postRequest({ bearer: CLIENT_BEARER, body: "{}" })
+  ): Promise<Headers> {
+    let headers: Headers | undefined;
+    const response = await handleCloudMcpRequest(
+      request,
+      baseDeps({
+        config: EXAMPLE_CONFIG,
+        findAccessToken: async () => EXAMPLE_ACCESS,
+        fetchCell: async (_url, init) => {
+          headers = new Headers(init?.headers);
+          return new Response("ok");
+        },
+        ...overrides,
+      })
+    );
+    assert.equal(await response.text(), "ok");
+    assert.ok(headers);
+    return headers;
+  }
+
+  it("makes the contract's header from the contract's key and login", () => {
+    assert.equal(CLOUD_DOWNLOAD_KEY_HEADER, DOWNLOAD_TICKET_CONTRACT.key_header);
+    const header = signCloudDownloadKey(EXAMPLE_LOGIN, EXAMPLE_SIGNING_KEY, example.signed_at);
+    assert.equal(header, example.header_value);
+    const payload = JSON.parse(Buffer.from(header.split(":")[0]!, "hex").toString("utf8"));
+    assert.deepEqual(Object.keys(payload), DOWNLOAD_TICKET_CONTRACT.payload_fields);
+    assert.equal(payload.exp - example.signed_at, DOWNLOAD_TICKET_CONTRACT.lifetime_seconds);
+  });
+
+  it("goes with each request of an OAuth login to a cell with uploads on, for the proof's login", async () => {
+    for (const method of ["POST", "DELETE"]) {
+      const headers = await forwarded(
+        {},
+        postRequest({
+          bearer: CLIENT_BEARER,
+          method,
+          body: method === "POST" ? "{}" : undefined,
+        })
+      );
+      const header = headers.get(CLOUD_DOWNLOAD_KEY_HEADER);
+      assert.equal(header, example.header_value, method);
+      // No released cell reads an older spelling, so there is none to send.
+      assert.equal(headers.get("x-exomem-cloud-download-key"), null, method);
+      const proof = decodeJwt(headers.get("x-exomem-cloud-origin")!);
+      const payload = JSON.parse(Buffer.from(header!.split(":")[0]!, "hex").toString("utf8"));
+      for (const field of ["tenant_id", "cell_id", "grant_id", "family_id"]) {
+        assert.equal(payload[field], proof[field], `${method} ${field}`);
+      }
+    }
+  });
+
+  it("never goes with a service credential, to a cell with uploads off, or without a signing key", async () => {
+    const service = await forwarded(
+      {
+        config: { ...EXAMPLE_CONFIG, uploadAllCells: true },
+        findServiceCredential: async () => SERVICE_ACCESS,
+      },
+      postRequest({ bearer: SERVICE_BEARER, body: "{}" })
+    );
+    assert.ok(service.get("x-exomem-cloud-origin"), "the service request carries its proof");
+    assert.equal(service.get(CLOUD_DOWNLOAD_KEY_HEADER), null);
+
+    const uploadsOff = await forwarded({
+      config: { ...EXAMPLE_CONFIG, uploadCells: new Set([TEST_CELL_ID]) },
+    });
+    assert.ok(uploadsOff.get("x-exomem-cloud-origin"), "the request carries its proof");
+    assert.equal(uploadsOff.get(CLOUD_DOWNLOAD_KEY_HEADER), null);
+
+    const unsigned = await forwarded({
+      config: { ...EXAMPLE_CONFIG, artifactSigningKey: undefined },
+    });
+    assert.equal(unsigned.get(CLOUD_DOWNLOAD_KEY_HEADER), null);
+  });
+
+  it("costs the request nothing else when it cannot be made", async () => {
+    const warn = mock.method(console, "warn", () => undefined);
+    // The JWT proofs are signed through Web Crypto, so only the ticket key meets this failure.
+    const sign = mock.method(crypto, "sign", () => {
+      throw new Error("the ticket key could not be signed");
+    });
+    const headers = await forwarded();
+    assert.equal(sign.mock.callCount(), 1);
+    assert.equal(headers.get(CLOUD_DOWNLOAD_KEY_HEADER), null);
+    assert.equal(decodeJwt(headers.get("x-evermatter-cloud-origin")!).purpose, "mcp");
+    assert.equal(
+      decodeJwt(headers.get("x-evermatter-cloud-upload-route")!).upload_url,
+      "https://cloud.example/upload"
+    );
+    assert.deepEqual(
+      warn.mock.calls.map((call) => call.arguments),
+      [[{ event: "exomem_cloud_gateway_download_key_unsigned" }]]
+    );
+  });
+
+  it("is made again for a retry after a hold, with a later end", async () => {
+    // The hold only asks whether this port accepts a connection.
+    const cell = await startStandInCell({ kind: "ok", chunks: [] });
+    const sent: string[] = [];
+    try {
+      const response = await handleCloudMcpRequest(
+        postRequest({ bearer: CLIENT_BEARER, body: "{}" }),
+        baseDeps({
+          config: EXAMPLE_CONFIG,
+          findAccessToken: async () => EXAMPLE_ACCESS,
+          upstream: testUpstream({ EXOMEM_CLOUD_HOLD_BUDGET_SECONDS: "10" }),
+          cellOrigin: () => `http://127.0.0.1:${cell.port}`,
+          fetchCell: async (_url, init) => {
+            sent.push(new Headers(init?.headers).get(CLOUD_DOWNLOAD_KEY_HEADER)!);
+            if (sent.length > 1) return new Response("ok");
+            // The same second would give the same header, so the clock moves while it waits.
+            mock.timers.tick(30_000);
+            throw Object.assign(new TypeError("fetch failed"), {
+              cause: { code: "ECONNREFUSED" },
+            });
+          },
+        })
+      );
+      assert.equal(await response.text(), "ok");
+    } finally {
+      await cell.close();
+    }
+    assert.equal(sent.length, 2);
+    const ends = sent.map(
+      (header) => JSON.parse(Buffer.from(header.split(":")[0]!, "hex").toString("utf8")).exp
+    );
+    assert.deepEqual(ends, [EXAMPLE_EXPIRES_AT, EXAMPLE_EXPIRES_AT + 30]);
+  });
+
+  it("never stands in a log", async () => {
+    const lines: string[] = [];
+    for (const level of ["log", "info", "warn", "error", "debug"] as const) {
+      mock.method(console, level, (...args: unknown[]) => {
+        lines.push(inspect(args, { depth: null, maxStringLength: null, showHidden: true }));
+      });
+    }
+    // A failed note logs a line, so the capture below is known to work.
+    const recordAppUse = async () => {
+      throw Object.assign(new Error("permission denied"), { code: "42501" });
+    };
+    await forwarded({ recordAppUse });
+    const send = (overrides: Partial<CloudGatewayDependencies>) =>
+      handleCloudMcpRequest(
+        postRequest({ bearer: CLIENT_BEARER, body: "{}" }),
+        baseDeps({
+          config: EXAMPLE_CONFIG,
+          findAccessToken: async () => EXAMPLE_ACCESS,
+          ...overrides,
+        })
+      );
+    const refused = await send({ fetchCell: async () => new Response(null, { status: 401 }) });
+    assert.equal(refused.status, 502);
+    const failed = await send({
+      fetchCell: async (_url, init) => {
+        throw new Error(
+          `cell failed with ${new Headers(init?.headers).get(CLOUD_DOWNLOAD_KEY_HEADER)}`
+        );
+      },
+    });
+    assert.equal(failed.status, 503);
+
+    assert.ok(lines.length > 0, "the console capture recorded nothing");
+    assert.equal(lines.filter((line) => line.includes(example.key_hex)).length, 0);
   });
 });

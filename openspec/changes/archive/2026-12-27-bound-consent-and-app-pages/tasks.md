@@ -12,4 +12,4 @@
 
 - [x] 3.1 Send `frame-ancestors 'none'` and `X-Frame-Options: DENY` with every page
 - [x] 3.2 Test every app page in both its forms, a page below it, the public pages and an encoded address
-- [ ] 3.3 Read the headers from a running server
+- [x] 3.3 Read the headers from a running server

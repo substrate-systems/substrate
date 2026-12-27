@@ -57,6 +57,8 @@ export type CloudTransferEnvironment = {
   /** Whether the gateway signs artifact grants for the caller's cell. */
   attachmentsEnabled: boolean;
   fetchControlPlane: typeof fetch;
+  /** Ends the call when its caller leaves. */
+  signal: AbortSignal;
 };
 
 type CloudTransferContext = Omit<CloudTransferEnvironment, "publicBaseUrl"> & {
@@ -347,12 +349,13 @@ async function callWeb(
       method,
       headers,
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-      signal: AbortSignal.timeout(CONTROL_PLANE_TIMEOUT_MS),
+      signal: AbortSignal.any([context.signal, AbortSignal.timeout(CONTROL_PLANE_TIMEOUT_MS)]),
       // The bearer goes to the configured web origin and nowhere a redirect points.
       redirect: "error",
     });
   } catch {
-    unavailable(tool, "transport");
+    // A caller who left says nothing about the web API.
+    if (!context.signal.aborted) unavailable(tool, "transport");
     return null;
   }
   if (response.status >= 500) {

@@ -218,10 +218,9 @@ export async function holdForCell(input: {
       } catch {
         return "left";
       }
-      if (await cellAccepts(origin, upstream.connectTimeoutMs, signal)) {
-        return input.inflight.retake() ? "accepted" : "busy";
-      }
+      const accepts = await cellAccepts(origin, upstream.connectTimeoutMs, signal);
       if (signal.aborted) return "left";
+      if (accepts) return input.inflight.retake() ? "accepted" : "busy";
     }
   } finally {
     releaseHold();
