@@ -310,9 +310,12 @@ test("a second click counts while the first page still goes, and so does Back", 
     );
   const title = page.locator(`main:not(${LEAVING}) h1`);
   await page.goto("/exomem");
+  const header = await page.getByRole("banner").elementHandle();
   await leaveAnd("Privacy");
   await expect(page).toHaveURL(/\/privacy$/);
   await expect(title).toHaveText("Privacy");
+  // The same document: a link that the browser opened by itself would load a new one.
+  expect(await header!.evaluate((element) => element.isConnected)).toBe(true);
   await page.goBack();
   await expect(title).toHaveText("Terms");
   await page.goBack();
@@ -323,6 +326,22 @@ test("a second click counts while the first page still goes, and so does Back", 
   await expect(title).toHaveText(HEADINGS[0]);
   await expect(page.locator("main")).toHaveCount(1);
   await expect(page.locator("main")).toHaveCSS("opacity", "1");
+});
+
+test("a link to a part of another page opens there, and the keyboard goes on from there", async ({
+  page,
+}) => {
+  await page.goto("/exomem/docs");
+  const banner = page.getByRole("banner");
+  const menu = banner.getByRole("button", { name: "Menu" });
+  if (await menu.isVisible()) await menu.press("Enter");
+  await banner.getByRole("link", { name: "Your data", exact: true }).press("Enter");
+  const part = page.locator("#yours");
+  await expect(part).toBeFocused();
+  await expect(part.getByRole("heading").first()).toBeInViewport();
+  // The browser would ring the whole part after a key.
+  await expect(part).toHaveCSS("outline-style", "none");
+  await expect(part).toHaveCSS("box-shadow", "none");
 });
 
 test("links to the parts of the page before this one land on the part that says the same", async ({
