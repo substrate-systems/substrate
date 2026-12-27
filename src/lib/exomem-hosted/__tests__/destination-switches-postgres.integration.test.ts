@@ -271,10 +271,20 @@ describe("Soundiiz switch PostgreSQL boundary", { skip: !databaseUrl }, () => {
     });
     try {
       assert.equal((await home(who)).status, 500);
-      await assert.rejects(gatewaySoundiizIsOn(who.tenantId), /database down/);
     } finally {
       __setExomemSqlForTests(working);
       silent.mock.restore();
     }
+    // The gateway reads over a connection of its own with a time limit, so the table itself is held.
+    const holder = await pool.connect();
+    try {
+      await holder.query("BEGIN");
+      await holder.query("LOCK TABLE exomem_destination_switches IN ACCESS EXCLUSIVE MODE");
+      await assert.rejects(gatewaySoundiizIsOn(who.tenantId));
+    } finally {
+      await holder.query("ROLLBACK");
+      holder.release();
+    }
+    assert.equal(await gatewaySoundiizIsOn(who.tenantId), true);
   });
 });
