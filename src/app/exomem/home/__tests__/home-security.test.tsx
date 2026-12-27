@@ -59,6 +59,31 @@ it("removing a passkey returns focus to Sign-in when its Remove button goes away
   assert.equal(document.activeElement?.textContent, "Sign-in");
 });
 
+it("a lost reply to removing the app closes the dialog when the reread finds no app", async () => {
+  const factors = {
+    ...FACTORS,
+    factorsOn: true,
+    card: {
+      ...FACTORS.card,
+      authenticatorApp: app as typeof app | null,
+      factorCheckedAt: new Date().toISOString(),
+    },
+  };
+  const page = await home(NONE, undefined, factors);
+  page.api.answerFactorDelete(() => {
+    factors.card.authenticatorApp = null;
+    throw new TypeError("lost reply");
+  });
+  await page.click("Remove");
+  await pressInDialog(document.querySelector("dialog[open]")!, "Remove");
+  assert.deepEqual(
+    page.api.factorDeletes.map((sent) => sent.path),
+    [factorsPath + "/app"]
+  );
+  assert.ok(!document.querySelector("dialog[open]"));
+  assert.ok(document.querySelector('button[aria-label="Add an authenticator app"]'));
+});
+
 for (const recovered of [false, true]) {
   const close = recovered ? "Done" : "Not now";
   it(`${close} dismisses the ${recovered ? "recovery" : "sign-in"} notice and returns focus to Home`, async (t) => {

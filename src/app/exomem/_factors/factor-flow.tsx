@@ -390,16 +390,19 @@ export function FactorFlow({
   /** Removes the task's passkey or app, with the cell's proof and app codes under the lock. */
   async function removeWith(lock: LockedFactorProof | null) {
     removalSent.current = true;
-    if (task.op === "remove_passkey") {
-      try {
-        await removePasskey(task.passkey.id, lock);
-      } catch (error) {
-        if (serverRefused(error)) throw error;
-        const fresh = await onChanged("open");
-        if (fresh && !fresh.passkeys.some((key) => key.id === task.passkey.id)) return onClose();
-        return setStep({ kind: "failed", message: lockCopy.lostReply, retry: !!fresh });
-      }
-    } else await removeApp(lock);
+    try {
+      if (task.op === "remove_passkey") await removePasskey(task.passkey.id, lock);
+      else await removeApp(lock);
+    } catch (error) {
+      if (serverRefused(error)) throw error;
+      const fresh = await onChanged("open");
+      const kept =
+        task.op === "remove_passkey"
+          ? fresh?.passkeys.some((key) => key.id === task.passkey.id)
+          : fresh?.authenticatorApp;
+      if (fresh && !kept) return onClose();
+      return setStep({ kind: "failed", message: lockCopy.lostReply, retry: !!fresh });
+    }
     await finish(false);
     onClose();
   }
