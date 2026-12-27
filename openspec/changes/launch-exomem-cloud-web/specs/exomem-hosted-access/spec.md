@@ -111,7 +111,7 @@ The public landing SHALL remain cacheable without account data. Its account link
 
 - **WHEN** the session read confirms an absent or expired session
 - **THEN** the navigation shows "Sign in" and leads to the existing sign-in route
-- **AND** the account buttons show "Start with your email" and open an email field that leads there; without JavaScript they are links to that route
+- **AND** the account buttons show "Start with your email" and open an email field that leads there
 
 #### Scenario: The session state is unknown
 
@@ -121,18 +121,19 @@ The public landing SHALL remain cacheable without account data. Its account link
 
 ### Requirement: The landing hands an email address to sign-in once
 
-The landing SHALL pass a typed address to the sign-in page only through the storage of the same tab. The full address MUST NOT appear in a URL. The sign-in page SHALL remove the address when it reads it, and SHALL request at most one code with it, under the same challenge and limits as an address typed there. It MUST ignore an address that is older than two minutes. An app's consent page MUST NOT read it.
+The landing SHALL pass a typed address to the sign-in page only through the storage of the same tab. This hand-over MUST NOT put the address in a URL. The sign-in page SHALL remove the address when it reads it, and SHALL by itself request at most one code with it, under the same challenge and limits as an address typed there. It MUST ignore an address that is older than two minutes. An app's consent page MUST NOT read it.
 
 #### Scenario: The sign-in page opens within two minutes
 
 - **WHEN** a signed-out visitor submits an address on the landing and the sign-in page opens in the same tab
-- **THEN** the sign-in page requests one code for that address without another click
-- **AND** a reload does not request another code
+- **THEN** the sign-in page requests one code for that address by itself
+- **AND** the visitor acts only when the challenge asks for it
+- **AND** a reload does not request another code by itself
 
 #### Scenario: The address is old
 
 - **WHEN** the sign-in page opens more than two minutes after the address was submitted
-- **THEN** it removes the address, sends nothing and shows the empty form
+- **THEN** it removes the address, sends nothing, and opens as it does without an address
 
 #### Scenario: The browser is signed in or opened an old sign-in link
 
