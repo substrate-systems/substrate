@@ -24,6 +24,7 @@ import {
   HostedBrowserError,
   postPrivateJson,
 } from "@/lib/exomem-hosted/hosted-browser";
+import { LOCK_REQUEST_MS, postLockChange } from "./lock-request";
 
 export type { LockAppCodes, TenantLockWait, TenantLockWaitOperation };
 
@@ -86,7 +87,10 @@ export type ServedLockWrap = {
 };
 
 export async function readLockStatus(): Promise<LockStatus> {
-  const status = (await getPrivateJson(ROOT)) as Omit<LockStatus, "readAt">;
+  const status = (await getPrivateJson(ROOT, AbortSignal.timeout(LOCK_REQUEST_MS))) as Omit<
+    LockStatus,
+    "readAt"
+  >;
   return { ...status, readAt: Date.now() };
 }
 
@@ -142,7 +146,7 @@ export async function enableTenantLock(
     proof: CeremonyProof;
   } & LockAppCodes
 ): Promise<{ statement: string; generation: number; expiresAt: string }> {
-  return (await postPrivateJson(`${ROOT}/enable`, input)) as {
+  return (await postLockChange(`${ROOT}/enable`, input)) as {
     statement: string;
     generation: number;
     expiresAt: string;
@@ -158,7 +162,7 @@ export async function enrolLockWrap(
     proof: CeremonyProof;
   } & LockAppCodes
 ): Promise<{ wrapId: string }> {
-  const body = await postPrivateJson(`${ROOT}/wraps`, {
+  const body = await postLockChange(`${ROOT}/wraps`, {
     cellId: input.cellId,
     ...input.arguments,
     savedCodeConfirmed: input.savedCodeConfirmed,
@@ -177,7 +181,7 @@ export async function removeLockWrap(
     proof: CeremonyProof;
   } & LockAppCodes
 ): Promise<void> {
-  await postPrivateJson(`${ROOT}/wraps/remove`, input);
+  await postLockChange(`${ROOT}/wraps/remove`, input);
 }
 
 export async function passkeyEnrolmentCandidates(input: {
@@ -240,14 +244,14 @@ export async function unlockWithPasswordCheck(
 export async function startLockWait(input: {
   operation: TenantLockWaitOperation;
 }): Promise<TenantLockWait> {
-  const body = await postPrivateJson(`${ROOT}/wait`, input);
+  const body = await postLockChange(`${ROOT}/wait`, input);
   return body.wait as TenantLockWait;
 }
 
 export async function cancelLockWait(input: {
   proof: CeremonyProof;
 }): Promise<{ cancelled: boolean }> {
-  const body = await postPrivateJson(`${ROOT}/wait/cancel`, input);
+  const body = await postLockChange(`${ROOT}/wait/cancel`, input);
   return { cancelled: body.cancelled === true };
 }
 

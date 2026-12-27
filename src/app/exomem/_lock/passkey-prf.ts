@@ -157,15 +157,33 @@ type PrfAssertion = {
   response: AuthenticationResponseJSON;
 };
 
+function promptSignal(dialog?: AbortSignal): AbortSignal {
+  const browser = WebAuthnAbortService.createNewAbortSignal();
+  if (!dialog) return browser;
+  if (typeof AbortSignal.any === "function") return AbortSignal.any([browser, dialog]);
+
+  // Older browsers must still stop the prompt on close or when another ceremony starts.
+  if (dialog.aborted) return dialog;
+  const prompt = new AbortController();
+  for (const source of [browser, dialog]) {
+    source.addEventListener("abort", () => prompt.abort(source.reason), {
+      once: true,
+      signal: prompt.signal,
+    });
+  }
+  return prompt.signal;
+}
+
 async function evaluatePrfAssertion(
   optionsJSON: PublicKeyCredentialRequestOptionsJSON,
-  evalInput?: Uint8Array
+  evalInput?: Uint8Array,
+  signal?: AbortSignal
 ): Promise<PasskeyPrfResult<PrfAssertion>> {
   if (!browserSupportsWebAuthn()) throw new Error("WebAuthn is not supported in this browser");
   const publicKey = requestOptionsWithPrfBytes(optionsJSON, evalInput);
   const credential = (await navigator.credentials.get({
     publicKey,
-    signal: WebAuthnAbortService.createNewAbortSignal(),
+    signal: promptSignal(signal),
   })) as PublicKeyCredential | null;
   if (!credential) return refused("prf_missing");
   // Both enrolment assertions need the user-verified flag (bit 2 of the authenticator data's flags);
@@ -200,10 +218,13 @@ export type UnlockedPasskeyWrap = {
 
 /** Unlocks the cell root with one passkey PRF assertion; the PRF output never leaves this page. */
 export async function unlockPasskeyWrap(
-  input: { cellId: string } & LockAppCodes
+  input: { cellId: string } & LockAppCodes,
+  signal?: AbortSignal
 ): Promise<PasskeyPrfResult<UnlockedPasskeyWrap>> {
   const options = await passkeyLockOptions({ cellId: input.cellId, purpose: "unlock" });
-  const assertion = await evaluatePrfAssertion(options);
+  signal?.throwIfAborted();
+  const assertion = await evaluatePrfAssertion(options, undefined, signal);
+  signal?.throwIfAborted();
   if (!assertion.ok) return assertion;
 
   const served = await unlockWithPasskeyAssertion({
@@ -212,6 +233,7 @@ export async function unlockPasskeyWrap(
     totpCode: input.totpCode,
     nextTotpCode: input.nextTotpCode,
   });
+  signal?.throwIfAborted();
   const root = await openCheckedWrap({
     purpose: "prf_passkey",
     ikm: assertion.value.prfOutput,
@@ -242,12 +264,15 @@ export type EnrolledPasskeyWrap = {
  * The enrolment double-unlock: two independent fresh assertions prove the same PRF output before
  * the caller signs and submits the wrap. Nothing is submitted here.
  */
-export async function enrolPasskeyWrap(input: {
-  credentialId: string;
-  root: Uint8Array;
-  cellId: string;
-  version: number;
-}): Promise<PasskeyPrfResult<EnrolledPasskeyWrap>> {
+export async function enrolPasskeyWrap(
+  input: {
+    credentialId: string;
+    root: Uint8Array;
+    cellId: string;
+    version: number;
+  },
+  signal?: AbortSignal
+): Promise<PasskeyPrfResult<EnrolledPasskeyWrap>> {
   const salt = crypto.getRandomValues(new Uint8Array(32));
   const evalInput = prfEvalInput(salt);
   const firstOptions = await passkeyLockOptions({
@@ -255,7 +280,9 @@ export async function enrolPasskeyWrap(input: {
     purpose: "enrol",
     credentialId: input.credentialId,
   });
-  const first = await evaluatePrfAssertion(firstOptions, evalInput);
+  signal?.throwIfAborted();
+  const first = await evaluatePrfAssertion(firstOptions, evalInput, signal);
+  signal?.throwIfAborted();
   if (!first.ok) return first;
   if (first.value.credentialId !== input.credentialId) return refused("credential_mismatch");
 
@@ -267,12 +294,15 @@ export async function enrolPasskeyWrap(input: {
     version: input.version,
   });
 
+  signal?.throwIfAborted();
   const secondOptions = await passkeyLockOptions({
     cellId: input.cellId,
     purpose: "enrol",
     credentialId: input.credentialId,
   });
-  const second = await evaluatePrfAssertion(secondOptions, evalInput);
+  signal?.throwIfAborted();
+  const second = await evaluatePrfAssertion(secondOptions, evalInput, signal);
+  signal?.throwIfAborted();
   if (!second.ok) return second;
   if (second.value.credentialId !== input.credentialId) return refused("credential_mismatch");
   const opened = await openCheckedWrap({

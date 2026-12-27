@@ -10,8 +10,15 @@ type Holder = readonly [HeldRoot | null, (held: HeldRoot | null) => void];
 const HeldRootContext = createContext<Holder | null>(null);
 
 /** One unlock for all of Home: the lock section and the sign-in factor removals share it. */
-export function HeldRootProvider({ children }: { children: ReactNode }) {
+export function HeldRootProvider({
+  children,
+  active = true,
+}: {
+  children: ReactNode;
+  active?: boolean;
+}) {
   const holder = useState<HeldRoot | null>(null);
+  if (!active && holder[0]) holder[1](null);
   return <HeldRootContext.Provider value={holder}>{children}</HeldRootContext.Provider>;
 }
 

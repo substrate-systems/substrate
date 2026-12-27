@@ -1,0 +1,357 @@
+"use client";
+
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
+import {
+  appPagePathHere,
+  csrfCookie,
+  EXOMEM_SIGN_IN_EVENT_KEY,
+} from "@/lib/exomem-hosted/hosted-browser";
+import { PENDING_TRANSACTION_KEY } from "@/components/PaddleTransactionOpener";
+import { signOut } from "./home-api";
+import { useAccountEmailChange } from "./account-email-change";
+import { StorageDialog } from "./home-storage";
+import { SignedOutDialog } from "./home-dialogs";
+import { HomeHeader, HomeWeb } from "./home-chrome";
+import { ImportProvider } from "./home-import";
+import { useHomePaste } from "./home-paste";
+import { activityEventKey } from "./home-activity";
+import { usePaddlePricePreview } from "@/lib/paddle";
+import { HOME_YOUR_DATA_ANCHOR } from "@/lib/exomem/home-anchors";
+import { isLive, showsUsualPrice } from "./home-view";
+import { useHomeExport } from "./home-export";
+import { useHomeFactors } from "../_factors/home-factors";
+import { HeldRootProvider } from "../_lock/held-root";
+import { useHomeReads } from "./home-reads";
+
+function subscribeToBrowserSession(notify: () => void) {
+  const onSignIn = (event: StorageEvent) => {
+    if (event.key === EXOMEM_SIGN_IN_EVENT_KEY) notify();
+  };
+  window.addEventListener("storage", onSignIn);
+  window.addEventListener("focus", notify);
+  document.addEventListener("visibilitychange", notify);
+  return () => {
+    window.removeEventListener("storage", onSignIn);
+    window.removeEventListener("focus", notify);
+    document.removeEventListener("visibilitychange", notify);
+  };
+}
+
+function noBrowserSession() {
+  return "";
+}
+
+type HomeOptions = {
+  priceId: string | null;
+  /** Whether Home offers an export: the export flag (design.md deviation (s)). */
+  exportOffered: boolean;
+  /**
+   * The Home channel's release flag. Off, its levels and activity routes answer 404, so
+   * Home asks neither and leaves both out (design.md deviation (u)).
+   */
+  channelOn: boolean;
+  /** "Status page ↗" on the trouble notice: always offered, `statusPageUrl()` supplies the address. */
+  statusPageUrl: string;
+  storageOffered?: boolean;
+  accessLogOffered?: boolean;
+  viewerOffered?: boolean;
+};
+
+const HomeContext = createContext<ReturnType<typeof useHomeWork> | null>(null);
+
+export function useHome() {
+  const home = useContext(HomeContext);
+  if (!home) throw new Error("Home needs a HomeProvider");
+  return home;
+}
+
+export function HomeProvider({ children, ...options }: HomeOptions & { children: ReactNode }) {
+  const browserSession = useSyncExternalStore(
+    subscribeToBrowserSession,
+    csrfCookie,
+    noBrowserSession
+  );
+  const [initialBrowserSession] = useState(() =>
+    typeof document === "undefined" ? "" : csrfCookie()
+  );
+  const [accountReloading, setAccountReloading] = useState(false);
+  const [signedOut, setSignedOut] = useState(false);
+  const accountChanged =
+    !signedOut &&
+    (accountReloading || Boolean(browserSession && browserSession !== initialBrowserSession));
+  const detectReplacementSession = useCallback(
+    (installed: string) => {
+      if (!installed || installed === initialBrowserSession) return false;
+      setAccountReloading(true);
+      return true;
+    },
+    [initialBrowserSession]
+  );
+  useEffect(() => {
+    // A new sign-in needs a fresh server gate and a fresh copy of every owner-scoped view.
+    if (accountChanged) window.location.reload();
+  }, [accountChanged]);
+  if (accountChanged) return null;
+  return (
+    <HomeSession
+      options={options}
+      signedOut={signedOut}
+      setSignedOut={setSignedOut}
+      browserSession={browserSession}
+      detectReplacementSession={detectReplacementSession}
+    >
+      {children}
+    </HomeSession>
+  );
+}
+
+type Session = {
+  options: HomeOptions;
+  signedOut: boolean;
+  setSignedOut: (value: boolean) => void;
+  browserSession: string;
+  detectReplacementSession: (installed: string) => boolean;
+};
+
+function useHomeWork({
+  options,
+  browserSession,
+  detectReplacementSession,
+  signedOut,
+  setSignedOut,
+}: Session) {
+  const [pageMessage, setPageMessage] = useState<string | null>(null);
+  const [signingOut, setSigningOut] = useState(false);
+  const signOutResult = useRef<Promise<boolean> | null>(null);
+  const goToSignIn = useCallback(async () => {
+    // Wait for logout: late unauthorized reads redirect only when that logout failed.
+    if (!(await signOutResult.current) && !detectReplacementSession(csrfCookie()))
+      window.location.replace(appPagePathHere("/exomem/sign-in"));
+  }, [detectReplacementSession]);
+  async function onSignOut() {
+    if (signingOut) return;
+    setSigningOut(true);
+    setPageMessage(null);
+    const result = signOut().catch(() => false);
+    signOutResult.current = result;
+    const ok = await result;
+    setSigningOut(false);
+    if (ok) {
+      setSignedOut(true);
+    } else {
+      signOutResult.current = null;
+      setPageMessage("We could not sign you out. Your session is still active. Try again.");
+    }
+  }
+
+  useEffect(() => {
+    try {
+      const returned = window.sessionStorage.getItem(PENDING_TRANSACTION_KEY);
+      if (returned)
+        window.location.replace(
+          appPagePathHere(`/exomem/setup?_ptxn=${encodeURIComponent(returned)}`)
+        );
+    } catch {
+      /* The URL return works when browser storage is unavailable. */
+    }
+  }, []);
+
+  const reads = useHomeReads(options.channelOn, signedOut, goToSignIn, detectReplacementSession);
+  const {
+    account,
+    accountSnapshot,
+    status,
+    mode,
+    lostAt,
+    apps,
+    disconnected,
+    activityPulse,
+    activityReadFailed,
+  } = reads;
+  const friendOffer = account?.plan.friendPrice ?? null;
+  // Paddle is asked for the usual price only while Home asks an owner without a friend
+  // offer to subscribe.
+  const price = usePaddlePricePreview(
+    !signedOut && mode.kind === "subscribe" && showsUsualPrice(friendOffer) ? options.priceId : null
+  );
+  // The target may mount after the first read. Returning to it must not replay the jump.
+  const anchorHandled = useRef(false);
+  const scrollToData = useCallback(() => {
+    if (!reads.inHome || !reads.firstFullRead || anchorHandled.current) return;
+    anchorHandled.current = true;
+    if (window.location.hash === `#${HOME_YOUR_DATA_ANCHOR}`) {
+      document.getElementById(HOME_YOUR_DATA_ANCHOR)?.scrollIntoView();
+    }
+  }, [reads.inHome, reads.firstFullRead]);
+
+  const pasteSession =
+    options.channelOn &&
+    !signedOut &&
+    account?.kind === "owner" &&
+    browserSession &&
+    browserSession === accountSnapshot?.csrfToken
+      ? browserSession
+      : null;
+  const paste = useHomePaste(
+    pasteSession,
+    pasteSession !== null &&
+      !signingOut &&
+      status?.importAvailable === true &&
+      status.lifecycle.state === "ready"
+  );
+  const owner =
+    reads.inHome && !signedOut && !signingOut && account?.kind === "owner" ? accountSnapshot : null;
+  const emailChange = useAccountEmailChange(owner, reads.refreshAccount);
+  const [lockRevision, setLockRevision] = useState(0);
+  const onLockStale = () => setLockRevision((revision) => revision + 1);
+  const { controls: exportControls, dialogs: exportDialogs } = useHomeExport(
+    reads,
+    goToSignIn,
+    onLockStale
+  );
+  const factors = useHomeFactors({
+    enabled: account?.kind === "owner" && !signedOut && !signingOut,
+    email: account?.kind === "owner" ? account.email : null,
+    onSignedOut: goToSignIn,
+    onLockStale,
+  });
+  const [storageOpen, setStorageOpen] = useState(false);
+  const reviewer = account?.kind === "reviewer";
+  const shownEmail = account ? (reviewer ? "reviewer (sample account)" : account.email) : null;
+  const live = lostAt === null && mode.kind === "home" && isLive(mode.variant);
+  const pulseAppIndex = activityPulse?.app_id
+    ? (apps?.findIndex((app) => app.id === activityPulse.app_id) ?? -1)
+    : -1;
+  const pulseApp =
+    live &&
+    !activityReadFailed &&
+    pulseAppIndex >= 0 &&
+    apps &&
+    !disconnected.has(apps[pulseAppIndex].id)
+      ? apps[pulseAppIndex]
+      : null;
+  return {
+    ...options,
+    price,
+    friendOffer,
+    scrollToData,
+    factors,
+    lockRevision,
+    exportControls,
+    exportDialogs,
+    emailChange,
+    owner,
+    storageOpen,
+    openStorage: () => setStorageOpen(true),
+    closeStorage() {
+      setStorageOpen(false);
+      void reads.refreshStatus();
+      void reads.refreshAccount();
+    },
+    paste,
+    pasteSession,
+    shownEmail,
+    reviewer,
+    live,
+    pulseApp,
+    pulseAppIndex,
+    ...reads,
+    goToSignIn,
+    signingOut,
+    signedOut,
+    onSignOut,
+    pageMessage,
+  };
+}
+
+function HomeSession({ children, ...session }: Session & { children: ReactNode }) {
+  const home = useHomeWork(session);
+  const {
+    account,
+    live,
+    inHome,
+    lostAt,
+    activityReadFailed,
+    activityPulse,
+    pulseAppIndex,
+    pulseApp,
+    apps,
+    shownEmail,
+    onSignOut,
+    signingOut,
+  } = home;
+  const body = (
+    <>
+      <ImportProvider
+        owner={
+          home.owner && {
+            csrfToken: home.owner.csrfToken,
+            account: home.owner.view.supportReference,
+            canStart: home.status?.importAvailable === true,
+            paste: home.paste,
+            storage: home.status?.storage ?? null,
+            onAccountLost: home.goToSignIn,
+          }
+        }
+      >
+        {children}
+      </ImportProvider>
+      {home.emailChange?.dialog}
+      <SignedOutDialog
+        open={home.signedOut}
+        onDone={() => window.location.replace(appPagePathHere("/exomem"))}
+      />
+      {inHome && !home.signedOut && home.exportDialogs}
+      {inHome && home.factors.dialog}
+      {inHome && !home.signedOut && home.storageOpen && account?.kind === "owner" && (
+        <StorageDialog
+          key={account.email}
+          email={account.email}
+          onClose={home.closeStorage}
+          isCurrent={home.isCurrent}
+          onAccountLost={home.goToSignIn}
+        />
+      )}
+    </>
+  );
+  return (
+    <HomeContext.Provider value={home}>
+      <HomeWeb
+        live={live}
+        lost={inHome && lostAt !== null}
+        activity={
+          inHome && !activityReadFailed && activityPulse
+            ? {
+                kind: activityPulse.action === "saved" ? "save" : "recall",
+                key: activityEventKey(activityPulse),
+                ...(pulseApp ? { from: pulseAppIndex, of: apps!.length } : {}),
+              }
+            : undefined
+        }
+      />
+      <HomeHeader
+        email={shownEmail}
+        onSignOut={() => void onSignOut()}
+        signingOut={signingOut}
+        live={live}
+        activityKey={
+          lostAt === null && !activityReadFailed && activityPulse
+            ? activityEventKey(activityPulse)
+            : undefined
+        }
+      />
+
+      {/* Keep the pages mounted, but drop the held key when the owner leaves Home. */}
+      <HeldRootProvider active={inHome && !home.signedOut}>{body}</HeldRootProvider>
+    </HomeContext.Provider>
+  );
+}

@@ -41,22 +41,24 @@ function deliveryText(state: string | undefined): string {
   }
 }
 
-export function AccountEmailChange({
-  account,
-  csrfToken,
-  onAccountChanged,
-  onAccountRefresh,
-}: {
-  account: HomeAccount;
-  csrfToken: string;
-  onAccountChanged: () => void;
-  onAccountRefresh: () => void;
-}) {
+export function useAccountEmailChange(
+  owner: { view: HomeAccount; csrfToken: string } | null,
+  refreshAccount: () => void
+) {
+  const account = owner?.view;
+  const csrfToken = owner?.csrfToken;
+  const [email, setEmail] = useState(account?.email);
   const [binding, setBinding] = useState<FormAccount | null>(null);
   const [view, setView] = useState<HomeEmailChange | null>(null);
   const [readFailed, setReadFailed] = useState(false);
-  const alive = useRef(false);
-  const reading = useRef(false);
+  // A confirmed change replaces only this address's form and poll, never an upload.
+  if (email !== account?.email) {
+    setEmail(account?.email);
+    setBinding(null);
+    setView(null);
+    setReadFailed(false);
+  }
+  const reading = useRef<symbol | null>(null);
   const hadPending = useRef(false);
   const queuedRequest = useRef<string | null>(null);
   const nextPollAt = useRef(0);
@@ -65,8 +67,8 @@ export function AccountEmailChange({
     queuedRequest.current = null;
     setBinding(null);
     setView(null);
-    onAccountChanged();
-  }, [onAccountChanged]);
+    refreshAccount();
+  }, [refreshAccount]);
 
   const refresh = useCallback(async () => {
     if (!csrfToken || csrfToken !== csrfCookie()) {
@@ -74,11 +76,12 @@ export function AccountEmailChange({
       return;
     }
     if (reading.current) return;
-    reading.current = true;
+    const request = Symbol();
+    reading.current = request;
     const trackedRequest = queuedRequest.current;
     try {
       const next = await readEmailChange();
-      if (!alive.current) return;
+      if (reading.current !== request) return;
       if (csrfToken !== csrfCookie()) {
         accountChanged();
         return;
@@ -92,28 +95,32 @@ export function AccountEmailChange({
       if (trackedRequest !== null && next.pending?.requestId !== trackedRequest) {
         queuedRequest.current = null;
         setBinding(null);
-        onAccountRefresh();
-      } else if (hadPending.current && !next.pending) onAccountRefresh();
+        refreshAccount();
+      } else if (hadPending.current && !next.pending) refreshAccount();
       hadPending.current = next.pending !== null;
       setView(next);
       setReadFailed(false);
       nextPollAt.current =
         Date.now() + (next.pending || next.receipts?.state === "pending" ? 3_000 : 30_000);
     } catch (error) {
-      if (!alive.current) return;
+      if (reading.current !== request) return;
       if (csrfToken !== csrfCookie()) accountChanged();
       else if (trackedRequest !== queuedRequest.current) return;
       else if (error instanceof SignedOutError) accountChanged();
       else setReadFailed(true);
     } finally {
-      reading.current = false;
+      if (reading.current === request) reading.current = null;
     }
-  }, [csrfToken, accountChanged, onAccountRefresh]);
+  }, [csrfToken, accountChanged, refreshAccount]);
 
   useEffect(() => {
-    alive.current = true;
+    if (!csrfToken || !email) return;
+    let active = true;
+    hadPending.current = false;
+    queuedRequest.current = null;
+    nextPollAt.current = 0;
     queueMicrotask(() => {
-      if (alive.current) void refresh();
+      if (active) void refresh();
     });
     const poll = () => {
       if (document.visibilityState !== "visible") return;
@@ -130,130 +137,126 @@ export function AccountEmailChange({
     window.addEventListener("focus", onVisible);
     document.addEventListener("visibilitychange", onVisible);
     return () => {
-      alive.current = false;
+      active = false;
+      reading.current = null;
       window.clearInterval(timer);
       window.removeEventListener("focus", onVisible);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [refresh, csrfToken, accountChanged]);
+  }, [refresh, email, csrfToken, accountChanged]);
 
+  if (!account || !csrfToken) return null;
   const pending = view?.pending;
   const receipts = view?.receipts;
   const receiptTrouble = receipts?.state === "conflict" || receipts?.state === "failed";
 
   function open() {
-    if (!csrfToken || csrfToken !== csrfCookie()) {
+    if (!account || !csrfToken || csrfToken !== csrfCookie()) {
       accountChanged();
       return;
     }
-    // Freeze both values once. An accepted new session remounts this component and discards the draft.
+    // Bind the draft to the address and session that opened it.
     setBinding({ email: account.email, csrfToken });
   }
 
-  return (
-    <>
-      {/* The email row and its status lines share one rule under them. */}
-      <div className={home.rowGroup}>
-        <div className={home.row}>
-          <div className={home.rowText}>
-            <span className={home.rowTitle}>Email</span>
-            <span className={home.rowMeta}>{account.email}</span>
-          </div>
-          <Button size="detail" onClick={open}>
-            Change…
-          </Button>
+  const row = (
+    <div className={home.rowGroup}>
+      <div className={home.row}>
+        <div className={home.rowText}>
+          <span className={home.rowTitle}>Email</span>
+          <span className={home.rowMeta}>{account.email}</span>
         </div>
-        {(view === null || readFailed || pending || receipts?.state || receipts?.available) && (
-          <div className={home.inlineStatus} role="status">
-            {view === null && !readFailed && (
-              <p className={styles.status}>Checking email status…</p>
-            )}
-            {readFailed && (
-              <p className={styles.status}>
-                Email status couldn’t be refreshed.
-                {view ? " Showing the last check." : " Try again in a moment."}
-              </p>
-            )}
-            {pending && (
-              <p className={styles.status}>
-                Change pending: {pending.proposedEmail}. Links expire{" "}
-                {dayMonthTime(pending.expiresAt)}. Nothing changes until the new address confirms.
-              </p>
-            )}
-            {pending && (
-              <p className={styles.status}>
-                Confirmation: {deliveryText(pending.delivery?.email_change_confirmation)}. Notice to
-                your current inbox: {deliveryText(pending.delivery?.email_change_cancellation)}.
-              </p>
-            )}
-            {receipts?.state === "pending" && (
-              <p className={styles.status}>
-                {receipts.available
-                  ? "Paddle’s receipt address update is pending."
-                  : "The receipt update is waiting for a billing customer."}
-              </p>
-            )}
-            {receipts?.state === "conflict" && (
-              <p className={styles.status}>
-                Paddle refused the receipt address because another customer uses it. Your Evermatter
-                email change still stands.
-              </p>
-            )}
-            {receipts?.state === "failed" && (
-              <p className={styles.status}>
-                Paddle couldn’t update the receipt address. Your Evermatter email change still
-                stands.
-              </p>
-            )}
-            {receipts && (receipts.state !== null || receipts.available) && (
-              <p className={styles.status}>
-                {receipts.knownEmail &&
-                receipts.observedAt &&
-                receipts.observationSource === "paddle_customer" ? (
-                  <>
-                    {receipts.state === "synchronized"
-                      ? "Receipt address verified"
-                      : "Last known receipt address"}
-                    : {receipts.knownEmail}. Checked with Paddle {dayMonthTime(receipts.observedAt)}
-                    .
-                  </>
-                ) : (
-                  "Receipt address not yet verified with Paddle."
-                )}
-              </p>
-            )}
-            {receiptTrouble && (
-              <p className={styles.status}>
-                Choose another address, or{" "}
-                <a className={home.inlineButton} href={productHref("/exomem/support")}>
-                  write to support
-                </a>{" "}
-                and quote <span className={styles.identifier}>{account.supportReference}</span>.
-              </p>
-            )}
-          </div>
-        )}
+        <Button size="detail" onClick={open}>
+          Change…
+        </Button>
       </div>
-      {binding && (
-        <EmailChangeDialog
-          binding={binding}
-          supportReference={account.supportReference}
-          view={view}
-          readFailed={readFailed}
-          onQueued={(requestId) => {
-            queuedRequest.current = requestId;
-            nextPollAt.current = 0;
-            void refresh();
-          }}
-          onClose={() => {
-            queuedRequest.current = null;
-            setBinding(null);
-          }}
-          onAccountChanged={accountChanged}
-        />
+      {(view === null || readFailed || pending || receipts?.state || receipts?.available) && (
+        <div className={home.inlineStatus} role="status">
+          {view === null && !readFailed && <p className={styles.status}>Checking email status…</p>}
+          {readFailed && (
+            <p className={styles.status}>
+              Email status couldn’t be refreshed.
+              {view ? " Showing the last check." : " Try again in a moment."}
+            </p>
+          )}
+          {pending && (
+            <p className={styles.status}>
+              Change pending: {pending.proposedEmail}. Links expire{" "}
+              {dayMonthTime(pending.expiresAt)}. Nothing changes until the new address confirms.
+            </p>
+          )}
+          {pending && (
+            <p className={styles.status}>
+              Confirmation: {deliveryText(pending.delivery?.email_change_confirmation)}. Notice to
+              your current inbox: {deliveryText(pending.delivery?.email_change_cancellation)}.
+            </p>
+          )}
+          {receipts?.state === "pending" && (
+            <p className={styles.status}>
+              {receipts.available
+                ? "Paddle’s receipt address update is pending."
+                : "The receipt update is waiting for a billing customer."}
+            </p>
+          )}
+          {receipts?.state === "conflict" && (
+            <p className={styles.status}>
+              Paddle refused the receipt address because another customer uses it. Your Evermatter
+              email change still stands.
+            </p>
+          )}
+          {receipts?.state === "failed" && (
+            <p className={styles.status}>
+              Paddle couldn’t update the receipt address. Your Evermatter email change still stands.
+            </p>
+          )}
+          {receipts && (receipts.state !== null || receipts.available) && (
+            <p className={styles.status}>
+              {receipts.knownEmail &&
+              receipts.observedAt &&
+              receipts.observationSource === "paddle_customer" ? (
+                <>
+                  {receipts.state === "synchronized"
+                    ? "Receipt address verified"
+                    : "Last known receipt address"}
+                  : {receipts.knownEmail}. Checked with Paddle {dayMonthTime(receipts.observedAt)}.
+                </>
+              ) : (
+                "Receipt address not yet verified with Paddle."
+              )}
+            </p>
+          )}
+          {receiptTrouble && (
+            <p className={styles.status}>
+              Choose another address, or{" "}
+              <a className={home.inlineButton} href={productHref("/exomem/support")}>
+                write to support
+              </a>{" "}
+              and quote <span className={styles.identifier}>{account.supportReference}</span>.
+            </p>
+          )}
+        </div>
       )}
-    </>
+    </div>
   );
+  const dialog = binding && (
+    <EmailChangeDialog
+      binding={binding}
+      supportReference={account.supportReference}
+      view={view}
+      readFailed={readFailed}
+      onQueued={(requestId) => {
+        queuedRequest.current = requestId;
+        nextPollAt.current = 0;
+        void refresh();
+      }}
+      onClose={() => {
+        queuedRequest.current = null;
+        setBinding(null);
+      }}
+      onAccountChanged={accountChanged}
+    />
+  );
+  return { row, dialog };
 }
 
 function EmailChangeDialog({

@@ -7,9 +7,11 @@ import {
   appPagePathHere,
   friendlyHostedError,
   HostedBrowserError,
-  postPrivateJson,
+  csrfCookie,
   takeFragmentToken,
 } from "@/lib/exomem-hosted/hosted-browser";
+import { lostReply, postLockChange } from "../_lock/lock-request";
+import { readStatus, SignedOutError } from "../home/home-api";
 import { lockCopy } from "../_lock/copy";
 import { readLockedCell, type LockStatus } from "../_lock/lock-api";
 import type { LockedCellProof, LockedCellRefusal } from "../_lock/locked-cell";
@@ -27,7 +29,7 @@ const LockedCellGate = dynamic(() =>
   import("../_lock/locked-cell").then((module) => module.LockedCellGate)
 );
 
-type State = "checking" | "ready" | "deleting" | "pending" | "error";
+type State = "checking" | "ready" | "deleting" | "pending" | "signed-out" | "error";
 
 const TITLE = "Delete your Evermatter?";
 const LINK_SPENT = "This deletion link is incomplete or has expired.";
@@ -58,6 +60,29 @@ export default function DeleteClient() {
     });
   }, []);
 
+  async function sendDeletion(lock: LockedCellProof) {
+    const csrf = csrfCookie();
+    try {
+      // Deletion can make several consecutive calls to the billing provider.
+      await postLockChange(
+        "/api/evermatter/deletion/confirm",
+        { token: tokenRef.current, ...lock },
+        60_000
+      );
+    } catch (error) {
+      if (lostReply(error) && csrfCookie() === csrf) {
+        // Deletion revokes the session, but a sign-in can also end for other reasons.
+        void readStatus().catch((reason) => {
+          if (!(reason instanceof SignedOutError) || csrfCookie() !== csrf) return;
+          tokenRef.current = null;
+          setGate(null);
+          setState("signed-out");
+        });
+      }
+      throw error;
+    }
+  }
+
   async function confirm() {
     if (!tokenRef.current || state !== "ready") return;
     setState("deleting");
@@ -74,14 +99,16 @@ export default function DeleteClient() {
       return;
     }
     try {
-      await postPrivateJson("/api/evermatter/deletion/confirm", { token: tokenRef.current });
+      await sendDeletion(null);
       tokenRef.current = null;
       setState("pending");
     } catch (error) {
       setMessage(
         error instanceof HostedBrowserError && error.status === 401
           ? SIGN_IN_FIRST
-          : friendlyHostedError(error)
+          : lostReply(error)
+            ? lockCopy.lostReply
+            : friendlyHostedError(error)
       );
       setState("error");
     }
@@ -90,10 +117,7 @@ export default function DeleteClient() {
   // A refusal rolls the confirmation back, so the gate can retry with the same token.
   async function runLockedDelete(lock: LockedCellProof): Promise<LockedCellRefusal> {
     try {
-      await postPrivateJson("/api/evermatter/deletion/confirm", {
-        token: tokenRef.current,
-        ...lock,
-      });
+      await sendDeletion(lock);
       tokenRef.current = null;
       setGate(null);
       setState("pending");
@@ -104,7 +128,7 @@ export default function DeleteClient() {
       }
       return {
         code: error instanceof HostedBrowserError ? error.code : null,
-        text: friendlyHostedError(error),
+        text: lostReply(error) ? lockCopy.lostReply : friendlyHostedError(error),
       };
     }
   }
@@ -114,9 +138,15 @@ export default function DeleteClient() {
     <>
       <JourneyPage
         kind="stop"
-        stepKey={state === "pending" || state === "error" ? state : "confirm"}
+        stepKey={
+          state === "pending" || state === "signed-out" || state === "error" ? state : "confirm"
+        }
         // An answer to the person's press takes the focus that the pressed button had.
-        focusHeading={state === "pending" || (state === "error" && message !== LINK_SPENT)}
+        focusHeading={
+          state === "pending" ||
+          state === "signed-out" ||
+          (state === "error" && message !== LINK_SPENT)
+        }
       >
         {state === "pending" ? (
           <>
@@ -130,6 +160,15 @@ export default function DeleteClient() {
                 ["Kept", "Your shared Substrate identity and any other product"],
               ]}
             />
+          </>
+        ) : state === "signed-out" ? (
+          <>
+            <StepHeading title="Check whether deletion started" />
+            <StepNotice attention announce>
+              Your sign-in has ended. Deletion may have started. If it has, we email you when it is
+              finished.
+            </StepNotice>
+            <StepLink href={productHref("/exomem/sign-in")}>Sign in again to check</StepLink>
           </>
         ) : state === "error" ? (
           <>

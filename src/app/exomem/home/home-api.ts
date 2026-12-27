@@ -42,6 +42,7 @@ import {
   OAUTH_CLIENT_CONTEXTS,
   type OAuthClientContext,
 } from "@/lib/exomem-hosted/oauth-client-context";
+import { LOCK_REQUEST_MS } from "../_lock/lock-request";
 import { type Lifecycle, parseCloudConnectorUrl, parseLifecycleResponse } from "./home-state";
 import {
   CLOUD_ENCRYPTED_EXPORT_FORMAT,
@@ -87,9 +88,9 @@ function isKnown(value: unknown): boolean {
   );
 }
 
-async function read(path: string): Promise<Record<string, unknown>> {
+async function read(path: string, signal?: AbortSignal): Promise<Record<string, unknown>> {
   try {
-    return await getPrivateJson(path);
+    return await getPrivateJson(path, signal);
   } catch (error) {
     if (error instanceof HostedBrowserError && error.status === 401) throw new SignedOutError();
     throw error;
@@ -101,12 +102,14 @@ async function send(
   method: "POST" | "PUT",
   path: string,
   body: Record<string, unknown>,
-  ownerCsrf?: string
+  ownerCsrf?: string,
+  signal?: AbortSignal
 ): Promise<{ status: number; body: Record<string, unknown> | null; date: string | null }> {
   const csrf = csrfCookie();
   if (ownerCsrf !== undefined && (!ownerCsrf || csrf !== ownerCsrf))
     throw new ExportAccountChangedError();
   const response = await fetch(path, {
+    signal,
     method,
     headers: { "content-type": "application/json", ...csrfHeaders(csrf) },
     body: JSON.stringify(body),
@@ -118,6 +121,7 @@ async function send(
   try {
     parsed = await response.json();
   } catch {
+    signal?.throwIfAborted();
     parsed = null;
   }
   if (ownerCsrf !== undefined && csrfCookie() !== ownerCsrf) throw new ExportAccountChangedError();
@@ -245,7 +249,7 @@ function parseLockNotices(value: unknown): LockNotice[] {
 }
 
 export async function readStatus(): Promise<StatusRead> {
-  const response = await read("/api/evermatter/status");
+  const response = await read("/api/evermatter/status", AbortSignal.timeout(LOCK_REQUEST_MS));
   const lifecycle = parseLifecycleResponse(response);
   if (!lifecycle) throw new Error("invalid status");
   return {
@@ -386,16 +390,19 @@ export async function requestEmailChange(
   return { requestId: response.requestId, expiresAt: response.expiresAt };
 }
 
-/** Turns the monthly update email on or off, or dismisses Home's invitation to it. `false` when the server did not take it. */
+/** The setting the server saved, including whether the invitation still applies. */
 export async function saveMonthlyUpdateEmail(
   change: { enabled: boolean } | { dismissInvitation: true }
-): Promise<boolean> {
+): Promise<HomeAccount["monthlyUpdateEmail"]> {
   const { status, body } = await send(
     "PUT",
     "/api/evermatter/account/monthly-update-email",
     change
   );
-  return status >= 200 && status < 300 && body?.success === true;
+  if (status < 200 || status >= 300 || body?.success !== true) return null;
+  const saved = record(body.monthlyUpdateEmail);
+  if (typeof saved?.enabled !== "boolean" || typeof saved.invited !== "boolean") return null;
+  return { enabled: saved.enabled, invited: saved.invited };
 }
 
 /** Opens Paddle checkout or the customer portal; resolves with the address to go to. */
@@ -630,7 +637,8 @@ export async function startExport(
       ...(protection ? { format: CLOUD_ENCRYPTED_EXPORT_FORMAT, ...protection } : {}),
       ...lock,
     },
-    ownerCsrf
+    ownerCsrf,
+    AbortSignal.timeout(LOCK_REQUEST_MS)
   );
   if (status === 200 || status === 201) {
     const summary = parseExport(body?.export);
