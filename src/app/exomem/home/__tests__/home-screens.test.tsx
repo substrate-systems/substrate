@@ -251,7 +251,7 @@ it("the storage warning and plan both open a usable choice of extra space", asyn
     await act(async () => button.click());
     assert.ok(document.querySelector('dialog[open] input[type="radio"]'));
     assert.ok(page.button("Check the price"));
-    const cancel = [...document.querySelectorAll("dialog[open] button")].find(
+    const cancel = [...document.querySelectorAll<HTMLButtonElement>("dialog[open] button")].find(
       (button) => button.textContent === "Cancel"
     );
     assert.ok(cancel);
