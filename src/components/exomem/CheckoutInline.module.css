@@ -48,10 +48,13 @@
 }
 
 .heading p {
-  max-width: 29em;
+  /* It can name an app by its own words: a long word wraps, and stacked accents are cut. */
+  max-width: min(29em, 100%);
   color: var(--fg-secondary);
   font-size: 17px;
   line-height: 27px;
+  clip-path: inset(-10px);
+  overflow-wrap: anywhere;
   text-wrap: pretty;
 }
 
