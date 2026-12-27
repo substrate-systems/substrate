@@ -43,19 +43,24 @@ export class PageChange extends Component<Props> {
   private stood = 0;
   /** The address of the page that shows. */
   private path = "";
+  /** What the router keeps in the history for the page that shows. */
+  private entry: unknown = null;
   /** Set by Back and Forward to another page, until that page is there. */
   private travelled: { path: string; drawn: boolean } | null = null;
 
   componentDidMount() {
     this.stands = scrollY;
     this.path = location.pathname;
+    this.entry = history.state;
     window.addEventListener("scroll", this.scrolled, { passive: true });
+    window.addEventListener("hashchange", this.jumped);
     // Before the router's own listener, after which the new page is there.
     window.addEventListener("popstate", this.travel, { capture: true });
   }
 
   componentWillUnmount() {
     window.removeEventListener("scroll", this.scrolled);
+    window.removeEventListener("hashchange", this.jumped);
     window.removeEventListener("popstate", this.travel, { capture: true });
     if (this.leaving) this.leaving.onfinish = null;
   }
@@ -63,6 +68,14 @@ export class PageChange extends Component<Props> {
   private readonly scrolled = () => {
     this.stands = scrollY;
     if (this.leaving) this.keepHeader();
+  };
+
+  /**
+   * A plain link to a part of the page is the browser's own jump, whose place in the history holds
+   * nothing for the router: on the way back to it from another page, only the address would change.
+   */
+  private readonly jumped = () => {
+    if (history.state === null) history.replaceState(this.entry, "");
   };
 
   private readonly travel = (event: PopStateEvent) => {
@@ -89,6 +102,7 @@ export class PageChange extends Component<Props> {
   }
 
   componentDidUpdate(before: Props, _state: unknown, left: Left | null) {
+    this.entry = history.state ?? this.entry;
     if (before.page === this.props.page) return;
     // On Back and Forward the browser finds the place by itself.
     if (this.travelled?.path !== location.pathname) this.start();

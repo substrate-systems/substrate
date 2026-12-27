@@ -184,6 +184,19 @@ test("a link in the list of contents glides to its section, and Back does not", 
   expect(await places(() => link.click())).toBe(1);
 });
 
+// The browser's own jump leaves an entry in the history that the router does not know.
+test("Back leads to the page again after a press in its contents", async ({ page, isMobile }) => {
+  test.skip(isMobile, "The phone layout has no list of contents.");
+  await page.goto("/exomem/privacy");
+  const title = page.getByRole("heading", { level: 1 });
+  await contents(page).getByRole("link").nth(3).click();
+  await expect(page).toHaveURL(/\/privacy#/);
+  await page.getByRole("contentinfo").getByRole("link", { name: "Terms", exact: true }).click();
+  await expect(title).toHaveText("Terms");
+  await page.goBack();
+  await expect(title).toHaveText("Privacy");
+});
+
 // An endless movement that nobody sees still costs a phone its battery.
 test("nothing moves on a page that is being read", async ({ page }) => {
   await page.goto("/exomem/terms");
