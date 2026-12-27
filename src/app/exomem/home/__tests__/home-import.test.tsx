@@ -135,17 +135,19 @@ async function home(options: {
   dom.window.document.cookie = "exomem_csrf=synthetic";
   // React DOM reads the browser it runs in when it loads, so it loads after the globals.
   const { createRoot } = await import("react-dom/client");
-  const { ImportDocuments } = await import("../home-import");
+  const { ImportDocuments, ImportProvider } = await import("../home-import");
   const root: Root = createRoot(dom.window.document.getElementById("mount")!);
   await act(async () =>
     root.render(
-      createElement(ImportDocuments, {
-        csrfToken: "synthetic",
-        account: "SYNTH1",
-        canStart: true,
-        storage: null,
-        onAccountLost: () => assert.fail("the account stays signed in"),
-      })
+      <ImportProvider
+        csrfToken="synthetic"
+        account="SYNTH1"
+        canStart
+        storage={null}
+        onAccountLost={() => assert.fail("the account stays signed in")}
+      >
+        <ImportDocuments />
+      </ImportProvider>
     )
   );
   cleanup = async () => {

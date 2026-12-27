@@ -288,6 +288,8 @@ export async function home(
   const requests: string[] = [];
   const receive: typeof fetch = (input, init) => {
     requests.push(String(input));
+    const reply = options.intercept?.(String(input), init);
+    if (reply) return reply;
     if (
       options.channelOn &&
       String(input) === "/api/evermatter/access/logout" &&
@@ -300,7 +302,7 @@ export async function home(
       init?.method === "GET"
     )
       return Promise.resolve(Response.json({}, { status: 404 }));
-    return options.intercept?.(String(input), init) ?? api.receive(input, init);
+    return api.receive(input, init);
   };
   const originals = new Map<string, PropertyDescriptor | undefined>();
   const globals: Record<string, unknown> = {
@@ -346,14 +348,15 @@ export async function home(
   const show = async (visible: boolean) => {
     await act(async () =>
       root.render(
-        createElement(HomeProvider, {
-          priceId: null,
-          exportOffered: true,
-          channelOn: options.channelOn ?? false,
-          storageOffered: options.storageOffered,
-          statusPageUrl: "https://status.example.test",
-          children: visible ? createElement(HomeClient) : null,
-        })
+        <HomeProvider
+          priceId={null}
+          exportOffered
+          channelOn={options.channelOn ?? false}
+          storageOffered={options.storageOffered}
+          statusPageUrl="https://status.example.test"
+        >
+          {visible ? <HomeClient /> : null}
+        </HomeProvider>
       )
     );
   };

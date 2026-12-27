@@ -2,14 +2,12 @@
 
 import { productHref } from "@/lib/exomem/product-href";
 import dynamic from "next/dynamic";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { Button, ButtonLink } from "@/components/exomem/Button";
 import { Notice } from "@/components/exomem/Notice";
 import { ImportDocuments } from "./home-import";
 import { HomePasteForm } from "./home-paste";
 import { appPagePathHere } from "@/lib/exomem-hosted/hosted-browser";
-import { HOME_YOUR_DATA_ANCHOR } from "@/lib/exomem/home-anchors";
-import { usePaddlePricePreview } from "@/lib/paddle";
 import { useHome } from "./home-provider";
 import {
   billingDestination,
@@ -50,7 +48,6 @@ import {
   liveLine,
   notices,
   planView,
-  showsUsualPrice,
   statusCopy,
   storageView,
   subscribeView,
@@ -66,21 +63,20 @@ type BillingControl = "subscribe" | "banner" | "plan";
 
 export default function HomeClient() {
   const {
-    priceId,
+    friendOffer,
+    price,
     exportOffered,
     statusPageUrl,
     storageOffered = false,
     openStorage,
     accessLogOffered = false,
     account,
-    accountSnapshot,
     status,
     factors,
     lockRevision,
     exportControls,
     lifecycle,
     mode,
-    inHome,
     billing,
     apps,
     setApps,
@@ -104,7 +100,7 @@ export default function HomeClient() {
     statusRetryAt,
     activityReadFailed,
     isCurrent,
-    firstFullRead,
+    scrollToData,
     refreshAccount,
     refreshStatus,
     emailChange,
@@ -130,23 +126,7 @@ export default function HomeClient() {
   const [deleteStep, setDeleteStep] = useState<DeleteStep | null>(null);
   const [deleteMinutes, setDeleteMinutes] = useState<number | null>(null);
   const [referenceCopied, setReferenceCopied] = useState(false);
-  const friendOffer = account?.plan.friendPrice ?? null;
-  // Paddle is asked for the usual price only while Home asks an owner without a friend
-  // offer to subscribe.
-  const price = usePaddlePricePreview(
-    mode.kind === "subscribe" && showsUsualPrice(friendOffer) ? priceId : null
-  );
-  // A link to "Your data" arrives before Home draws that section, so the browser finds no target
-  // at load. Apps, levels, activity and the notes then push the section down, so scroll there
-  // once, after their first read, and never again.
-  const anchorHandled = useRef(false);
-  useEffect(() => {
-    if (!inHome || !firstFullRead || anchorHandled.current) return;
-    anchorHandled.current = true;
-    if (window.location.hash === `#${HOME_YOUR_DATA_ANCHOR}`) {
-      document.getElementById(HOME_YOUR_DATA_ANCHOR)?.scrollIntoView();
-    }
-  }, [inHome, firstFullRead]);
+  useEffect(scrollToData, [scrollToData]);
 
   async function onBilling(kind: "portal" | "checkout", control: BillingControl) {
     if (kind === "checkout") {
@@ -544,19 +524,7 @@ export default function HomeClient() {
             />
             <div className={styles.dataSection}>
               <YourData
-                importControl={
-                  !signedOut && !signingOut && account?.kind === "owner" && accountSnapshot ? (
-                    <ImportDocuments
-                      key={accountSnapshot.csrfToken}
-                      csrfToken={accountSnapshot.csrfToken}
-                      account={accountSnapshot.view.supportReference}
-                      canStart={status?.importAvailable === true}
-                      paste={paste}
-                      storage={status?.storage ?? null}
-                      onAccountLost={goToSignIn}
-                    />
-                  ) : undefined
-                }
+                importControl={<ImportDocuments />}
                 {...exportControls}
                 deletion={account?.kind ?? null}
                 onDelete={() => setDeleteStep("ask")}

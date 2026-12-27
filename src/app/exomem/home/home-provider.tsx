@@ -21,9 +21,12 @@ import { useAccountEmailChange } from "./account-email-change";
 import { StorageDialog } from "./home-storage";
 import { SignedOutDialog } from "./home-dialogs";
 import { HomeHeader, HomeWeb } from "./home-chrome";
+import { ImportProvider } from "./home-import";
 import { useHomePaste } from "./home-paste";
 import { activityEventKey } from "./home-activity";
-import { isLive } from "./home-view";
+import { usePaddlePricePreview } from "@/lib/paddle";
+import { HOME_YOUR_DATA_ANCHOR } from "@/lib/exomem/home-anchors";
+import { isLive, showsUsualPrice } from "./home-view";
 import { useHomeExport } from "./home-export";
 import { useHomeFactors } from "../_factors/home-factors";
 import { HeldRootProvider } from "../_lock/held-root";
@@ -163,6 +166,22 @@ function useHomeWork({ options, browserSession, detectReplacementSession }: Sess
     activityPulse,
     activityReadFailed,
   } = reads;
+  const friendOffer = account?.plan.friendPrice ?? null;
+  // Paddle is asked for the usual price only while Home asks an owner without a friend
+  // offer to subscribe.
+  const price = usePaddlePricePreview(
+    !signedOut && mode.kind === "subscribe" && showsUsualPrice(friendOffer) ? options.priceId : null
+  );
+  // The target may mount after the first read. Returning to it must not replay the jump.
+  const anchorHandled = useRef(false);
+  const scrollToData = useCallback(() => {
+    if (!reads.inHome || !reads.firstFullRead || anchorHandled.current) return;
+    anchorHandled.current = true;
+    if (window.location.hash === `#${HOME_YOUR_DATA_ANCHOR}`) {
+      document.getElementById(HOME_YOUR_DATA_ANCHOR)?.scrollIntoView();
+    }
+  }, [reads.inHome, reads.firstFullRead]);
+
   const pasteSession =
     options.channelOn &&
     !signedOut &&
@@ -211,6 +230,9 @@ function useHomeWork({ options, browserSession, detectReplacementSession }: Sess
       : null;
   return {
     ...options,
+    price,
+    friendOffer,
+    scrollToData,
     factors,
     lockRevision,
     exportControls,
@@ -258,7 +280,21 @@ function HomeSession({ children, ...session }: Session & { children: ReactNode }
   } = home;
   const body = (
     <>
-      {children}
+      {home.owner ? (
+        <ImportProvider
+          key={home.owner.csrfToken}
+          csrfToken={home.owner.csrfToken}
+          account={home.owner.view.supportReference}
+          canStart={home.status?.importAvailable === true}
+          paste={home.paste}
+          storage={home.status?.storage ?? null}
+          onAccountLost={home.goToSignIn}
+        >
+          {children}
+        </ImportProvider>
+      ) : (
+        children
+      )}
       {home.emailChange?.dialog}
       <SignedOutDialog
         open={home.signedOut}

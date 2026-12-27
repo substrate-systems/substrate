@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { act } from "react";
+import { generateIdentity, identityToRecipient } from "age-encryption";
+import { importApiDouble } from "../../../../lib/exomem-hosted/__tests__/browser-import-doubles";
 import { home, NONE } from "./home-fixture";
 
 const STATUS = "/api/evermatter/status";
@@ -66,7 +68,7 @@ it("a late read detects a new session even before a tab event", async () => {
   assert.equal(page.text(), "");
 });
 
-it("a storage quote survives a page change and confirms the same operation once", async () => {
+async function quotedStorage() {
   const tenantBinding = crypto.randomUUID();
   const pack = { quantity: 1, addedBytes: 10_000_000_000, targetBytes: 20_000_000_000 };
   const money = { amount: "198", currencyCode: "EUR" };
@@ -110,6 +112,11 @@ it("a storage quote survives a page change and confirms the same operation once"
   await page.click("Add storage");
   await page.click("Check the price");
   assert.ok(page.text().includes("Due now"));
+  return { page, requests, tenantBinding, pack, operation };
+}
+
+it("a storage quote survives a page change and confirms the same operation once", async () => {
+  const { page, requests, tenantBinding, pack, operation } = await quotedStorage();
   await page.show(false);
   await page.show(true);
   await page.click("Add 10 GB · €1.98 now");
@@ -175,4 +182,118 @@ it("a sign-in in another tab discards the email draft and its pending reply", as
   );
   assert.equal(page.text(), "");
   assert.equal(page.requests.length, calls);
+});
+
+it("a replacement session discards the quote before confirmation", async () => {
+  const { page, requests } = await quotedStorage();
+  document.cookie = "exomem_csrf=replacement";
+  await act(async () => document.dispatchEvent(new page.dom.window.Event("visibilitychange")));
+  assert.equal(document.querySelector("dialog"), null);
+  assert.ok(!requests.some(({ action }) => action === "confirm"));
+});
+
+async function heldUpload() {
+  const api = importApiDouble(await identityToRecipient(await generateIdentity()), 1 << 20);
+  const release = api.holdParts();
+  const page = await home(NONE, undefined, undefined, undefined, {
+    channelOn: true,
+    intercept(path, init) {
+      if (
+        path.startsWith("/api/evermatter/cloud/imports") ||
+        path.startsWith("https://storage.example.test/")
+      )
+        return api.receive(path, init);
+    },
+  });
+  await page.click("Add…");
+  await page.type("Paste text", "An unsaved draft");
+  const input = document.querySelector<HTMLInputElement>('input[aria-label="Files to add"]')!;
+  Object.defineProperty(input, "files", { value: [new File(["A synthetic note."], "note.md")] });
+  await act(async () =>
+    input.dispatchEvent(new page.dom.window.Event("change", { bubbles: true }))
+  );
+  await page.click("Encrypt and upload");
+  await page.until(() => page.text().includes("Uploading the encrypted copy…"), "the upload");
+  await page.click("Close");
+  const [id] = api.rows.keys();
+  return { page, api, id, release };
+}
+
+it("the same upload finishes with the page unmounted and returns with the draft", async () => {
+  const { page, api, id, release } = await heldUpload();
+  await page.show(false);
+  assert.equal(page.button("Add…"), undefined);
+  const leaving = new page.dom.window.Event("beforeunload", { cancelable: true });
+  window.dispatchEvent(leaving);
+  assert.ok(leaving.defaultPrevented);
+  release();
+  await page.until(() => api.rows.get(id)?.requested_state === "uploaded", "upload completion");
+  await page.show(true);
+  await page.click("Add…");
+  await page.until(
+    () => page.text().includes("Checking and staging your files."),
+    "the same upload"
+  );
+  assert.equal(document.querySelector("textarea")?.value, "An unsaved draft");
+  assert.deepEqual([...api.rows.keys()], [id]);
+  assert.equal(api.parts.length, 1);
+});
+
+it("switching accounts drops the files and draft, aborts the upload and removes its leave prompt", async () => {
+  const { page, api, id, release } = await heldUpload();
+  document.cookie = "exomem_csrf=replacement";
+  await act(async () => window.dispatchEvent(new page.dom.window.Event("focus")));
+  await act(async () => release());
+  const leaving = new page.dom.window.Event("beforeunload", { cancelable: true });
+  window.dispatchEvent(leaving);
+  assert.ok(!leaving.defaultPrevented);
+  assert.equal(page.text(), "");
+  assert.equal(api.rows.get(id)?.requested_state, "requested");
+  assert.equal(api.parts.length, 0);
+});
+
+it("a failed refresh while away keeps the last reliable figures on return", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now: Date.now() });
+  let offline = false;
+  const page = await home(NONE, undefined, undefined, undefined, {
+    channelOn: true,
+    intercept(path) {
+      if (offline && path === STATUS) return Promise.reject(new Error("offline"));
+      if (path === LIVE) {
+        const now = new Date().toISOString();
+        return Promise.resolve(
+          Response.json(
+            offline
+              ? { state: "unavailable", reason: "CELL_UNREACHABLE" }
+              : { state: "live", events: [], since: now, as_of: now, note_count: 42 }
+          )
+        );
+      }
+    },
+  });
+  assert.match(page.text(), /42 notes/);
+  await page.show(false);
+  offline = true;
+  await act(async () => t.mock.timers.tick(30_000));
+  await page.show(true);
+  assert.match(page.text(), /Showing what you saw at/);
+  assert.match(page.text(), /42 notes/);
+});
+
+it("a link to Your data scrolls once, even when the page comes back", async () => {
+  const apps = Promise.withResolvers<Response>();
+  const page = await home(NONE, undefined, undefined, undefined, {
+    intercept: (path) => (path === "/api/evermatter/apps" ? apps.promise : undefined),
+  });
+  const targets: string[] = [];
+  page.dom.window.HTMLElement.prototype.scrollIntoView = function () {
+    targets.push(this.id);
+  };
+  window.history.replaceState(null, "", "#your-data");
+  await page.show(false);
+  await act(async () => apps.resolve(Response.json({ apps: [] })));
+  await page.show(true);
+  await page.show(false);
+  await page.show(true);
+  assert.deepEqual(targets, ["your-data"]);
 });

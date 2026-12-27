@@ -1,6 +1,15 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { Button } from "@/components/exomem/Button";
 import { Modal } from "@/components/exomem/Modal";
 import {
@@ -170,7 +179,14 @@ function pausedText(stop: Extract<Stop, { kind: "paused" }>): string {
     : "Paused. Encryption starts again from the beginning when you resume.";
 }
 
-export function ImportDocuments({
+const ImportRow = createContext<ReactNode>(null);
+
+export function ImportDocuments() {
+  return useContext(ImportRow);
+}
+
+export function ImportProvider({
+  children,
   csrfToken,
   account,
   canStart,
@@ -178,6 +194,7 @@ export function ImportDocuments({
   storage,
   onAccountLost,
 }: {
+  children: ReactNode;
   csrfToken: string;
   /** The account's stable key; its kept copies live in a folder of their own. */
   account: string;
@@ -227,7 +244,7 @@ export function ImportDocuments({
     mounted.current = true;
     return () => {
       mounted.current = false;
-      // Unmounting pauses: the import ID names the kept ciphertext, so the next mount resumes.
+      // Leaving the account pauses the upload. A page change leaves this owner mounted.
       upload.current?.pause();
     };
   }, []);
@@ -785,26 +802,27 @@ export function ImportDocuments({
                 : null;
   const showPaste = paste?.available || paste?.hasDraft;
   const addTitle = showPaste ? "Add to Evermatter" : "Add files";
+  const row = (canStart || paste?.hasDraft || operation !== null || readMessage !== null) && (
+    <div className={styles.row}>
+      <div className={styles.rowText}>
+        <span className={styles.rowTitle}>{addTitle}</span>
+        <span className={styles.rowBody}>
+          {rowStatus ??
+            (canStart
+              ? paste?.available
+                ? "Text, photos, files, folders or zips"
+                : "Photos, files, folders or zips"
+              : "Check status or finish cleanup.")}
+        </span>
+      </div>
+      <Button size="account" onClick={() => setOpen(true)}>
+        {canStart ? (showPaste ? "Add…" : "Add files…") : "Status…"}
+      </Button>
+    </div>
+  );
   return (
     <>
-      {(canStart || paste?.hasDraft || operation !== null || readMessage !== null) && (
-        <div className={styles.row}>
-          <div className={styles.rowText}>
-            <span className={styles.rowTitle}>{addTitle}</span>
-            <span className={styles.rowBody}>
-              {rowStatus ??
-                (canStart
-                  ? paste?.available
-                    ? "Text, photos, files, folders or zips"
-                    : "Photos, files, folders or zips"
-                  : "Check status or finish cleanup.")}
-            </span>
-          </div>
-          <Button size="account" onClick={() => setOpen(true)}>
-            {canStart ? (showPaste ? "Add…" : "Add files…") : "Status…"}
-          </Button>
-        </div>
-      )}
+      <ImportRow.Provider value={row}>{children}</ImportRow.Provider>
       {open && (
         <Modal
           open
@@ -812,7 +830,7 @@ export function ImportDocuments({
           width={420}
           phoneFullWidth
           placement="top"
-          // Closing only hides the dialog: the work continues and the row above shows it.
+          // Closing only hides the dialog: the work continues and the row shows it.
           onClose={() => setOpen(false)}
         >
           <div className={dialog.content}>
@@ -883,7 +901,10 @@ export function ImportDocuments({
                 <p className={dialog.text} role="alert">
                   {displayStop.text} {NEXT_STEP[displayStop.next]}
                 </p>
-                <ImportReference importId={displayStop.importId} code={displayStop.code ?? undefined} />
+                <ImportReference
+                  importId={displayStop.importId}
+                  code={displayStop.code ?? undefined}
+                />
               </>
             )}
             {resumable && (
