@@ -66,7 +66,7 @@ The server keeps one refusal, so it never says whether an account exists or what
 - **Too many tries.** The server compares at most five tries of one code. After five refusals of its own, the page stops sending and says so.
 - **Wrong code.** Any other refusal: "That code didn't work. Check it, or send a new one." The page cannot know when the server's cap was reached by tries it did not count, so the line always offers a new code.
 
-In the first two cases the slots lock, "Send again" becomes the step's main action and takes the focus. While its countdown runs the button stays focusable (`aria-disabled`) and does nothing. A refusal whose answer never arrived says "That didn't work. Try again in a minute." and does not count as a try.
+In the first two cases the field goes away, "Send again" becomes the step's main action and takes the focus. While its countdown runs the button stays focusable (`aria-disabled`) and does nothing. A refusal whose answer never arrived says "That didn't work. Try again in a minute." and does not count as a try.
 
 ### 7. A browser that holds a valid device cookie has budgets of its own
 
@@ -111,7 +111,7 @@ What remains:
 The step had a lede that hedged ("It says what happens next"), a card with two notes, a free-text field and a Continue button. It now leads with the field:
 
 1. The heading: "Check your email", or "Check your email to connect {app}" for an assistant's sign-in. The paired tiles above it already draw the assistant's glyph.
-2. The sender as an inbox lists it: the Evermatter mark, the sender name and address from `EXOMEM_SENDER`. Screen readers hear it as "Email from Evermatter". The subject differs by outcome (a code, or a waitlist place), so the drawing shows only what every email shares.
+2. The sender, in a line under the code: "The email is from {address}.", with the address from `EXOMEM_SENDER`. The subject differs by outcome (a code, or a waitlist place), so the line names only what every email shares.
 3. Six slots in two groups of three, over one native input. The input carries the accessible name "Sign-in code", `autocomplete="one-time-code"`, `inputmode="numeric"` and takes the focus when the step opens. It keeps digits only, so a pasted "418 290" fills all six. The step sends the code when the sixth digit lands.
 4. One line under the slots, which is also the field's description: "If your email has a code, type its six digits. The page goes on by itself." while the field waits; then "Checking…", or the error from decision 6. It is announced through the page's live region.
 5. "Sent to {address}" with Change.

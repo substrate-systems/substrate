@@ -226,12 +226,14 @@ An app opens the authorization page in one of these windows:
 - **A system web view** on a phone (`ASWebAuthenticationSession`, Android Custom Tabs or AuthTab). passkeys.dev lists WebAuthn as available.
 - **An embedded web view** (`WKWebView`, Android `WebView`, Windows). WebAuthn is missing or limited to the app's own domains.
 
-The page detects WebAuthn with `getClientCapabilities`. When a ceremony fails with `NotAllowedError` or cannot run, the second step offers, in this order:
+The page detects WebAuthn with `getClientCapabilities`. When a ceremony fails with `NotAllowedError`, the second step offers, in this order:
 
 1. "Use a passkey on another device", which runs the ceremony with the `hybrid` hint (a QR code);
 2. a line suggesting another browser on this device;
 3. the authenticator app, when the account has one;
 4. last, "Recover with a recovery code", marked as removing every passkey, the authenticator app and every app connection.
+
+In a window that cannot use passkeys, the first offer falls away: the step says so and names another browser instead, because a passkey on another device also needs a window that can use passkeys.
 
 Verified so far: nothing on a real host. Task 9.8 records each named app's window.
 
