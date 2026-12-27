@@ -29,15 +29,20 @@ export function markAnalyticsReady(): void {
  * address on to it.
  *
  * `opt_out_capturing()` would not do: the browser remembers it for later visits, and the queue
- * still goes out. The SDK captures and sends only while `__loaded` is set. Vercel's script asks our
- * filter before each event, and the filters in privacy.ts now drop every one.
+ * still goes out. The SDK captures and sends only while `__loaded` is set, so that goes first: a
+ * fault in the rest neither lets the queue out nor stops the sign-in. Vercel's script asks our filter
+ * before each event, and the filters in privacy.ts now drop every one.
  */
 export function switchAnalyticsOff(): void {
   stopAnalyticsInThisDocument();
   if (!initialised) return;
   initialised = false;
-  posthog.set_config({ autocapture: false, disable_external_dependency_loading: true });
   posthog.__loaded = false;
+  try {
+    posthog.set_config({ autocapture: false, disable_external_dependency_loading: true });
+  } catch (err) {
+    console.error("[analytics] switch_off_failed", { error: String(err) });
+  }
 }
 
 export function capture(event: AnalyticsEventName, properties?: Record<string, unknown>): void {
