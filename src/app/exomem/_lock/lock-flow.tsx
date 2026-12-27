@@ -1004,8 +1004,14 @@ export function UnlockDialog({
                   !signal.aborted &&
                   current?.cellId === status.cellId &&
                   current.sessionId === status.sessionId
-                )
+                ) {
                   onWaitRead?.(current);
+                  // Leave the message alone when another try has replaced it.
+                  if (current.wait)
+                    setMessage((shown) =>
+                      shown === lockCopy.lostReply ? lockCopy.cancelFailed : shown
+                    );
+                }
               },
               () => {}
             );
@@ -1992,7 +1998,7 @@ export function TenantLockHome({
     try {
       const status = await readLockStatus();
       setRead({ state: "ready", status, stale: false });
-      setWaitNote((note) => (note === "unknown" ? "none" : note));
+      setWaitNote((note) => (note !== "unknown" ? note : status.wait ? "failed" : "none"));
       return status;
     } catch (error) {
       if (

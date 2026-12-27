@@ -576,3 +576,22 @@ it("the locked card clears the lost cancellation warning when the status read su
   assert.ok(!page.button(lockCopy.cancelWait));
   assert.ok(!page.text().includes(lockCopy.lostReply));
 });
+
+for (const place of ["dialog", "card"]) {
+  it(`the ${place} says that the request wasn’t cancelled when it is still live after a lost reply`, async () => {
+    const cancel = Promise.withResolvers<Response>();
+    const page = await openGate("wait", false, true, (path) =>
+      path === CANCEL ? cancel.promise : undefined
+    );
+    await page.unlock();
+    await page.until(() => page.requests.includes(CANCEL), "the cancellation");
+    if (place === "card") await page.escape();
+    const reread = page.pause(LOCK);
+    await act(async () => cancel.reject(new TypeError("offline")));
+    assert.ok(page.text().includes(lockCopy.lostReply));
+    await reread(Response.json(page.status));
+    assert.equal(!!document.querySelector("dialog[open]"), place === "dialog");
+    assert.ok(page.text().includes(lockCopy.cancelFailed));
+    assert.ok(!page.text().includes(lockCopy.lostReply));
+  });
+}
