@@ -98,11 +98,18 @@ export function isSensitiveTextPath(value: string): boolean {
   return SENSITIVE_TEXT_PATHS.some((prefix) => path === prefix || path.startsWith(`${prefix}/`));
 }
 
+/** Decoded, as the router reads it: it opens sign-in for `/exomem/sign%2Din` too. */
 function pathname(value: string): string | null {
+  let path: string;
   try {
-    return new URL(value, "https://privacy.invalid").pathname;
+    path = new URL(value, "https://privacy.invalid").pathname;
   } catch {
     return null;
+  }
+  try {
+    return decodeURIComponent(path);
+  } catch {
+    return path;
   }
 }
 

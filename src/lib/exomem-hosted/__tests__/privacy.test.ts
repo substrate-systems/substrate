@@ -44,6 +44,19 @@ test("only the sign-in page stays in a document that had analytics", () => {
   }
 });
 
+// The router opens a page also when its address writes a letter as a code. Catches a private page that
+// keeps analytics because of that, and an address with a broken code that stops the check.
+test("a private page is known by its address in any spelling", () => {
+  for (const address of ["/exomem/sign%2Din", "/sign%2din", "https://evermatter.ai/%73ign-in/"]) {
+    assert.equal(isPrivateExomemPath(address), true, address);
+    assert.equal(isSignInPath(address), true, address);
+    assert.equal(shouldMountAnalytics(address), false, address);
+  }
+  assert.equal(isPrivateExomemPath("/exomem/%68ome/memory"), true);
+  assert.equal(isPrivateExomemPath("/exomem/home/%zz"), true);
+  assert.equal(isPrivateExomemPath("/exomem/%zz"), false);
+});
+
 test("Vercel and PostHog filters drop private events", () => {
   const viewerCapture = {
     event: "$autocapture",
