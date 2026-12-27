@@ -110,10 +110,13 @@ export function useHomeFactors({
   const card = factors?.card ?? null;
   const open = (next: FactorTask) => setTask(next);
 
-  const afterChange = async () => {
+  const afterChange = async (outcome: "settled" | "open" = "settled") => {
+    // A read that began before the change can miss it.
+    await reading.current;
     const next = await refresh();
-    // Tells the passkey provider which passkeys still sign in, once the route names them.
-    if (next && factors?.webauthn) {
+    // Tells the passkey provider which passkeys still sign in, once the route names them. The
+    // provider can hide a passkey that the list lacks, so a save that may still land sends none.
+    if (next && factors?.webauthn && outcome === "settled") {
       signalAcceptedCredentials(
         factors.webauthn.rpId,
         factors.webauthn.userHandle,
