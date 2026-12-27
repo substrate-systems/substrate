@@ -346,6 +346,34 @@ describe("standalone Exomem gateway adapter", () => {
       );
     });
 
+    it("refuses new requests while too many callers left with their lookups still running", async () => {
+      const lookup = Promise.withResolvers<void>();
+      let calls = 0;
+      await withGateway(
+        async () => {
+          calls += 1;
+          if (calls <= 4) await lookup.promise;
+          return new Response("served");
+        },
+        async (baseUrl) => {
+          for (let left = 1; left <= 4; left += 1) {
+            const leaving = await connectedSocket(Number(new URL(baseUrl).port));
+            leaving.write("POST /mcp HTTP/1.1\r\nHost: gateway\r\nContent-Length: 0\r\n\r\n");
+            await waitFor(() => calls === left, `lookup ${left} to start`);
+            leaving.destroy();
+            // The slot is free again once the server has seen the caller leave.
+            await new Promise((resolve) => setTimeout(resolve, 30));
+          }
+          const post = () => fetch(`${baseUrl}/mcp`, { method: "POST", body: "{}" });
+          assert.equal((await post()).status, 503);
+          assert.equal(calls, 4, "the refused request starts no lookup");
+          lookup.resolve();
+          await new Promise((resolve) => setTimeout(resolve, 30));
+          assert.equal(await (await post()).text(), "served");
+        }
+      );
+    });
+
     it("delivers the 408 when the handler fails right after it", async () => {
       await withGateway(
         (request) =>

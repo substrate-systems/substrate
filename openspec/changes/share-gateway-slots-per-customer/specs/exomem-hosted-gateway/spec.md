@@ -61,3 +61,13 @@ If the deadline expires, the gateway SHALL return HTTP 408 with `REQUEST_BODY_UN
 
 - **WHEN** the body arrives in time and the cell takes more than 120 seconds to reply
 - **THEN** the body deadline leaves the call and its reply stream open
+
+### Requirement: Callers who leave cannot pile up lookups
+
+A request SHALL give back its server slot when its caller leaves. The gateway SHALL count each such request until the work that it started ends, and SHALL answer new requests with HTTP 503 while that count is at four times the number of server slots or above.
+
+#### Scenario: Many callers leave during slow lookups
+
+- **WHEN** that many callers have left and their lookups still run
+- **THEN** a new request receives HTTP 503 and starts no lookup
+- **AND** the gateway serves requests again once those lookups end

@@ -165,6 +165,9 @@ async function writeResponse(
 
 const UPLOAD_REQUEST_TIMEOUT_MS = 900_000;
 const MCP_BODY_TIMEOUT_MS = 120_000;
+// A caller who leaves frees the server slot at once, while the lookup it started may still run or wait
+// for a database connection. New requests stop at this many such leftovers per server slot.
+const ABANDONED_PER_SLOT = 4;
 
 /**
  * Answers 408 and closes the connection when the client has not finished sending its
@@ -236,9 +239,12 @@ export function createGatewayServer(options: GatewayServerOptions = {}): Server 
   );
   const mcpBodyMs = boundedMilliseconds(options.mcpBodyMs ?? MCP_BODY_TIMEOUT_MS, "mcpBodyMs");
   let inflight = 0;
+  let abandoned = 0;
   const state: GatewayServerState = { draining: false, aborts: new Set() };
   const server = createServer(async (request, response) => {
     let counted = false;
+    let settled = false;
+    let left = false;
     let abort: AbortController | undefined;
     let downloadTotalTimer: NodeJS.Timeout | undefined;
     let bodyTimer: NodeJS.Timeout | undefined;
@@ -317,7 +323,11 @@ export function createGatewayServer(options: GatewayServerOptions = {}): Server 
         response.writeHead(503, CACHE_HEADERS).end();
         return;
       }
-      if (state.draining || inflight >= maxInflight) {
+      if (
+        state.draining ||
+        inflight >= maxInflight ||
+        abandoned >= maxInflight * ABANDONED_PER_SLOT
+      ) {
         response.writeHead(503, CACHE_HEADERS).end();
         return;
       }
@@ -354,7 +364,16 @@ export function createGatewayServer(options: GatewayServerOptions = {}): Server 
         },
       };
       // A handler that still waits for a lookup must not keep the slot of a caller who left.
-      controller.signal.addEventListener("abort", serverSlot.release, { once: true });
+      controller.signal.addEventListener(
+        "abort",
+        () => {
+          serverSlot.release();
+          if (settled) return;
+          left = true;
+          abandoned += 1;
+        },
+        { once: true }
+      );
       if (handle === handleCloudMcp && request.method === "POST") {
         bodyTimer = limitRequestBody(request, response, mcpBodyMs, serverSlot.release);
       }
@@ -376,6 +395,8 @@ export function createGatewayServer(options: GatewayServerOptions = {}): Server 
           .end();
       else response.destroy();
     } finally {
+      settled = true;
+      if (left) abandoned -= 1;
       clearTimeout(downloadTotalTimer);
       clearTimeout(bodyTimer);
       if (boundedDownload) response.setTimeout(0);
