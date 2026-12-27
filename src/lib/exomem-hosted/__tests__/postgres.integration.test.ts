@@ -22,6 +22,7 @@ import {
   recordExomemCheckoutTransaction,
   redeemMagicAccessTokenAtomic,
   releaseMagicLinkDelivery,
+  revokeExomemSession,
   takeRateLimit,
   type ExomemSql,
 } from "../db";
@@ -1251,5 +1252,120 @@ describe("real PostgreSQL hosted contracts", { skip: !DATABASE_URL }, () => {
       desired_state: "deleted",
       fence_generation: "2",
     });
+  });
+
+  // The event is signed by Paddle, but its product, user and tenant ids are text that a checkout
+  // carries. Only the transaction recorded for this tenant proves that this tenant paid.
+  it("gives no access for an event that names another purchase or another owner", async () => {
+    await pool.query("INSERT INTO exomem_users (id, email) VALUES ($1, $2)", [USER, "owner@example.com"]);
+    await pool.query(
+      `INSERT INTO exomem_tenants (id, owner_user_id, status, desired_state)
+       VALUES ($1, $2, 'active', 'running')`,
+      [TENANT, USER]
+    );
+    await pool.query(
+      `INSERT INTO exomem_entitlements (
+         tenant_id, source, source_state, effective_state,
+         capabilities, resource_limits, provider_environment, provider_transaction_ref
+       ) VALUES ($1, 'paddle', 'awaiting_checkout', 'suspended', '[]', '{}', 'sandbox', $2)`,
+      [TENANT, "txn_own"]
+    );
+    const store = createSqlExomemPaddleEventStore(taggedSql(pool) as ExomemPaddleSql);
+    const otherPurchase = paidActivationApplication({
+      eventId: "evt_other_purchase",
+      transactionId: "txn_other",
+    });
+    const ownPurchase = paidActivationApplication({
+      eventId: "evt_other_owner",
+      transactionId: "txn_own",
+    });
+    const otherOwner = {
+      ...ownPurchase,
+      correlation: { ...ownPurchase.correlation, userId: randomUUID() },
+    };
+
+    for (const event of [otherPurchase, otherOwner]) {
+      assert.deepEqual(await store.applyVerifiedEventAndMarkProcessedAtomically(event), {
+        outcome: "ignored",
+      });
+    }
+    const entitlement = await pool.query(
+      `SELECT source_state, effective_state, capabilities, provider_subscription_ref
+         FROM exomem_entitlements WHERE tenant_id = $1`,
+      [TENANT]
+    );
+    assert.deepEqual(entitlement.rows, [
+      {
+        source_state: "awaiting_checkout",
+        effective_state: "suspended",
+        capabilities: [],
+        provider_subscription_ref: null,
+      },
+    ]);
+  });
+
+  it("deletes nothing for an expired link or for another signed-in person", async () => {
+    const stranger = { userId: randomUUID(), tenantId: randomUUID() };
+    const owner = { userId: USER, tenantId: TENANT };
+    for (const [index, person] of [owner, stranger].entries()) {
+      await pool.query("INSERT INTO exomem_users (id, email) VALUES ($1, $2)", [
+        person.userId,
+        `person-${index}@example.com`,
+      ]);
+      await pool.query(
+        `INSERT INTO exomem_tenants (id, owner_user_id, status, desired_state)
+         VALUES ($1, $2, 'active', 'running')`,
+        [person.tenantId, person.userId]
+      );
+    }
+    const tokenDigest = randomBytes(32);
+    assert.ok(
+      await createDeletionConfirmationToken({
+        ...owner,
+        tokenDigest,
+        expiresAt: new Date(Date.now() + 15 * 60_000),
+      })
+    );
+
+    assert.equal(await consumeDeletionConfirmationAtomic({ ...stranger, tokenDigest }), false);
+    await pool.query(
+      `UPDATE exomem_access_tokens
+          SET created_at = now() - interval '1 hour', expires_at = now() - interval '1 second'
+        WHERE token_digest = $1`,
+      [tokenDigest]
+    );
+    assert.equal(await consumeDeletionConfirmationAtomic({ ...owner, tokenDigest }), false);
+
+    const tenants = await pool.query("SELECT DISTINCT status, desired_state FROM exomem_tenants");
+    assert.deepEqual(tenants.rows, [{ status: "active", desired_state: "running" }]);
+  });
+
+  it("ends a session on sign-out or expiry and leaves the person's other device signed in", async () => {
+    await pool.query("INSERT INTO exomem_users (id, email) VALUES ($1, $2)", [USER, "owner@example.com"]);
+    await pool.query(
+      `INSERT INTO exomem_tenants (id, owner_user_id, status, desired_state)
+       VALUES ($1, $2, 'active', 'running')`,
+      [TENANT, USER]
+    );
+    const signIn = async (createdAgo: string, endsIn: string) => {
+      const digest = randomBytes(32);
+      await pool.query(
+        `INSERT INTO exomem_sessions (user_id, tenant_id, session_digest, csrf_digest, created_at, expires_at)
+         VALUES ($1, $2, $3, $4, now() - $5::interval, now() + $6::interval)`,
+        [USER, TENANT, digest, randomBytes(32), createdAgo, endsIn]
+      );
+      return digest;
+    };
+    const signedOut = await signIn("1 minute", "1 hour");
+    const otherDevice = await signIn("1 minute", "1 hour");
+    const expired = await signIn("1 hour", "-1 second");
+
+    const session = await findExomemSessionByDigest(signedOut);
+    assert.ok(session);
+    await revokeExomemSession(session.id);
+
+    assert.equal(await findExomemSessionByDigest(signedOut), null);
+    assert.equal(await findExomemSessionByDigest(expired), null);
+    assert.ok(await findExomemSessionByDigest(otherDevice));
   });
 });

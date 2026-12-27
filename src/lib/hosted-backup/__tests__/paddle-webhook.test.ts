@@ -161,6 +161,22 @@ describe("Paddle webhook signature path", () => {
     const res = await POST(req as unknown as import("next/server").NextRequest);
     assert.equal(res.status, 401);
   });
+
+  // A captured delivery keeps a valid signature for ever; only its age stops a replay.
+  it("refuses a correctly signed delivery outside the five-minute window, old or future", async () => {
+    setupDbMocks();
+    const { POST } = await import("../../../app/api/webhooks/paddle/route");
+    const now = Math.floor(Date.now() / 1000);
+    const body = { event_id: "evt_replay", event_type: "transaction.completed" };
+    const deliver = async (ts: number) => {
+      const req = makeReq(body, signedHeader(JSON.stringify(body), ts));
+      return (await POST(req as unknown as import("next/server").NextRequest)).status;
+    };
+
+    assert.deepEqual([await deliver(now - 360), await deliver(now + 360)], [401, 401]);
+    assert.equal(state.freshInserts, 0);
+    assert.equal(await deliver(now - 60), 200, "a delivery inside the window is accepted");
+  });
 });
 
 describe("Paddle webhook idempotency", () => {
