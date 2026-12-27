@@ -36,8 +36,10 @@ export function browserStorageDouble(quota = 1e12) {
             },
           });
           return Object.assign(stream, {
-            async write(chunk: Uint8Array) {
-              pending.push(Uint8Array.from(chunk));
+            async write(chunk: Uint8Array | string) {
+              pending.push(
+                typeof chunk === "string" ? new TextEncoder().encode(chunk) : Uint8Array.from(chunk)
+              );
             },
             async close() {
               folder.files.set(file, pending);
