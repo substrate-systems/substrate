@@ -82,7 +82,7 @@ async function withPage(
   options: Parameters<typeof openPage>[0],
   test: (page: ReturnType<typeof openPage>) => Promise<void>
 ) {
-  mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"] });
   const page = openPage(options);
   try {
     await test(page);
@@ -239,6 +239,30 @@ it("gives up a check that hangs, starts a new one for the next press, and waits 
     await pass(60_000);
     widget().options.callback("clicked");
     assert.equal(await token, "clicked", "a person may take their time");
+  }));
+
+/** Puts the page behind another one, or in front again. */
+function show(visible: boolean) {
+  const value = visible ? "visible" : "hidden";
+  Object.defineProperty(document, "visibilityState", { configurable: true, value });
+}
+
+// Catches a person who looks at another tab during the check, and comes back to a refusal.
+it("counts only the time in which the page shows", () =>
+  withPage({ answers: false }, async ({ check, widget }) => {
+    const token = check.token();
+    await settled();
+    await pass(29_000);
+    show(false);
+    await pass(60_000);
+    show(true);
+    widget().options.callback("after a look elsewhere");
+    assert.equal(await token, "after a look elsewhere");
+
+    const refused = assert.rejects(check.token(), ChallengeError);
+    await settled();
+    await pass(30_000);
+    await refused;
   }));
 
 // Catches a click that Cloudflare waits for where nobody can see it, and a check that shows itself

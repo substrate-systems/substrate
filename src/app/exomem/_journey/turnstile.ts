@@ -96,8 +96,8 @@ export class ChallengeError extends Error {}
 
 /** Cloudflare's tokens work for five minutes; one this old is not worth a request. */
 const TOKEN_LIFE_MS = 4.5 * 60_000;
-/** A check answers within seconds, or asks for a click. One that does neither for this long hangs. */
-const ANSWER_WITHIN_MS = 30_000;
+/** A check answers within seconds, or asks for a click. One that does neither for so many hangs. */
+const ANSWER_WITHIN_S = 30;
 
 /** Where the check runs until it wants a person: in the page, and in nobody's way. */
 function outOfSight(): HTMLElement {
@@ -121,6 +121,8 @@ export class BotCheck {
   private wantsPerson = false;
   /** Counts the checks that were started. */
   private started = 0;
+  /** The seconds for which the running check has been silent, with the page in view. */
+  private silent = 0;
   private waiting: { resolve: (token: string) => void; reject: (e: Error) => void } | null = null;
   /** The open step's place for a check that wants a click. */
   private place: HTMLElement | null = null;
@@ -211,10 +213,15 @@ export class BotCheck {
 
   private start(api: TurnstileApi) {
     const started = ++this.started;
-    setTimeout(() => {
-      if (this.running && !this.wantsPerson && this.started === started)
-        this.fail("challenge took too long");
-    }, ANSWER_WITHIN_MS);
+    this.silent = 0;
+    const clock = setInterval(() => {
+      if (!this.running || this.wantsPerson || this.started !== started)
+        return clearInterval(clock);
+      // A browser holds up a page that nobody sees, and Cloudflare's script with it.
+      if (document.visibilityState !== "visible") return;
+      this.silent += 1;
+      if (this.silent >= ANSWER_WITHIN_S) this.fail("challenge took too long");
+    }, 1_000);
     api.execute(this.widget!.id);
   }
 
