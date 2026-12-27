@@ -73,6 +73,11 @@ export function refusalCode(error: unknown): string | null {
   return error instanceof HostedBrowserError ? error.code : null;
 }
 
+/** Whether the server refused the request. A lost reply or a server fault leaves the outcome open. */
+export function serverRefused(error: unknown): boolean {
+  return error instanceof HostedBrowserError && error.status < 500;
+}
+
 // --- Home ---
 
 export type FactorsRead = {

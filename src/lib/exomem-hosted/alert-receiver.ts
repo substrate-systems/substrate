@@ -38,8 +38,7 @@ export const CLOUD_DEPLOY_JOB = "cloud-deploy";
  * delivered marker the redundancy check keeps every later one silent. */
 export const KEY_WATCHER_RUN_ALERT = "KEY_WATCHER_RUN";
 export const KEY_WATCHER_STALE_ALERT = "KEY_WATCHER_STALE";
-/** The watcher is scheduled hourly, but the runner often starts it many hours late or skips runs.
- * A day without a run means it stopped. */
+/** The watcher is scheduled hourly. A day without a run means it stopped. */
 const KEY_WATCHER_STALE_AFTER_SECONDS = 24 * 60 * 60;
 const ALERT_RECIPIENT_VARIABLE = "EXOMEM_HOSTED_ALERT_RECIPIENT";
 const DEFAULT_ALERT_RECIPIENT = "founder@substratesystems.io";
