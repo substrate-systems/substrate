@@ -95,7 +95,8 @@ async function openLanding(page: Page) {
 /** From sign-in back to the landing and on to Terms, all in one document, and then out of it. */
 async function goBackAndOn(page: Page, sameDocument: () => Promise<boolean>) {
   await page.goBack();
-  await expect(page.locator("#start")).toBeAttached();
+  // One landing, and not also the one that still goes: the way in may not have ended yet.
+  await expect(page.locator("#start")).toHaveCount(1);
   await page.getByRole("contentinfo").getByRole("link", { name: "Terms", exact: true }).click();
   await expect(page).toHaveURL(/\/terms$/);
   expect(await sameDocument(), "one document").toBe(true);

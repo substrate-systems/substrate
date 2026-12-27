@@ -147,7 +147,8 @@ test("one field takes the code while a step that has one replaces another", asyn
   await page.goto("/exomem/sign-in");
   await page.getByLabel(startCopy.emailLabel).fill("somebody@example.test");
   await page.getByRole("button", { name: startCopy.web.primary }).click();
-  await expect(page.getByText(sentCopy.sentTo, { exact: true })).toBeVisible();
+  // The label does not show on a low phone, but it says that the server has answered.
+  await expect(page.getByText(sentCopy.sentTo, { exact: true })).toBeAttached();
   const change = page.evaluate(
     () =>
       new Promise((resolve) =>
