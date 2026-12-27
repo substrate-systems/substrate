@@ -194,11 +194,9 @@ export class PointField {
       this.drawings.delete(drawing);
       this.scenes.delete(drawing);
       if (drawing.element) this.sizes.unobserve(drawing.element);
-      if (this.current === drawing) {
-        this.current = null;
-        // They fly to and from its cards.
-        this.flights = [];
-      }
+      // They fly to and from the cards of the page, which go with its drawings.
+      this.flights = [];
+      if (this.current === drawing) this.current = null;
       this.wake();
     };
   }
