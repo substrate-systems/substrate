@@ -150,6 +150,8 @@ export function EmailStart() {
       className={`${styles.start} ${shown ? styles.open : ""}`}
       onBlur={(event) => {
         if (event.currentTarget.contains(event.relatedTarget)) return;
+        // Another window has the focus, for example to copy the address from.
+        if (event.currentTarget.contains(document.activeElement)) return;
         if (open && !input.current?.value.trim()) close();
       }}
       onKeyDown={(event) => {

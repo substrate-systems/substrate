@@ -115,9 +115,11 @@ test("the phone menu fades as it closes, and is out of reach at once", async ({ 
   );
   // Runs after the listener is there.
   await nav.evaluate(() => undefined);
+  await link.focus();
   await page.keyboard.press("Escape");
   expect(await closing).toBe(true);
   await expect(nav).toBeHidden();
+  await expect(menu).toBeFocused();
 
   await page.emulateMedia({ reducedMotion: "reduce" });
   await menu.click();

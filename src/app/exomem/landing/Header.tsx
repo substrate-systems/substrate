@@ -20,6 +20,7 @@ const CLOSING_MS = 170;
 
 export function Header() {
   const header = useRef<HTMLElement>(null);
+  const menuButton = useRef<HTMLButtonElement>(null);
   const [menu, setMenu] = useState<"closed" | "open" | "closing">("closed");
   const open = menu === "open";
 
@@ -39,7 +40,11 @@ export function Header() {
     const away = (event: Event) => {
       if (!header.current!.contains(event.target as Node)) close();
     };
-    const escape = (event: KeyboardEvent) => event.key === "Escape" && close();
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      if (document.activeElement?.closest("#landing-nav")) menuButton.current!.focus();
+      close();
+    };
     document.addEventListener("click", away);
     document.addEventListener("keydown", escape);
     return () => {
@@ -80,6 +85,7 @@ export function Header() {
         </div>
         <LandingAccountLink className={styles.account} />
         <button
+          ref={menuButton}
           type="button"
           className={styles.menu}
           aria-label="Menu"

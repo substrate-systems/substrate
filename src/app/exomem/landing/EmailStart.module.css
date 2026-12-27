@@ -139,12 +139,20 @@
 }
 
 .line button {
+  position: relative;
   min-height: 28px;
   color: var(--fg-primary);
   text-align: left;
   text-decoration: underline;
   text-underline-offset: 4px;
   cursor: pointer;
+}
+
+/* 40 px to tap, with the text where the design draws it. */
+.line button::after {
+  position: absolute;
+  inset: -6px 0;
+  content: "";
 }
 
 .refused {
