@@ -563,7 +563,8 @@ it("leaves the step to the person's own retry while that runs", async () => {
     assert.equal(start.page().includes("Trying again in"), false, "no countdown runs");
     // Words in its place, so that the button under the line holds still.
     assert.ok(start.page().includes("Trying again now."), start.page());
-    await pass(20);
+    // Longer than the first wait of the countdown, and shorter than the 15 s that a request gets.
+    await pass(12);
     assert.equal(start.healthChecks(), 0);
     assert.ok(start.page().includes("We can’t reach Evermatter"), start.page());
     release();
