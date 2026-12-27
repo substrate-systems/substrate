@@ -452,10 +452,8 @@ function StartSteps({
     }
   }
 
-  const sendHanded = useEffectEvent(() => {
-    clearCodeStep();
-    void send();
-  });
+  // The stored code step stays until a new code replaces it: a refused request leaves the old code good.
+  const sendHanded = useEffectEvent(() => void send());
   useEffect(() => {
     if (!handedAddress) return;
     // A turn later: an effect that React only rehearses then sends nothing.

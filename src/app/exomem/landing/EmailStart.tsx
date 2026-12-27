@@ -35,7 +35,21 @@ export function EmailStart() {
   // A session read that is under way must not close the field under the person's hands.
   const shown = open && authenticated !== true;
 
-  useEffect(() => () => window.clearTimeout(settle.current), []);
+  useEffect(() => {
+    // Back from the sign-in page can show this page as it was left, with the address in its field.
+    const cameBack = (event: PageTransitionEvent) => {
+      if (!event.persisted) return;
+      if (input.current) input.current.value = "";
+      if (box.current) box.current.style.width = "";
+      setOpen(false);
+      setRefused(false);
+    };
+    window.addEventListener("pageshow", cameBack);
+    return () => {
+      window.removeEventListener("pageshow", cameBack);
+      window.clearTimeout(settle.current);
+    };
+  }, []);
 
   function openField(event: MouseEvent) {
     const modified = event.metaKey || event.ctrlKey || event.shiftKey || event.altKey;
@@ -84,7 +98,7 @@ export function EmailStart() {
   return (
     <span
       ref={box}
-      className={`${styles.start} ${shown ? styles.open : ""} ph-no-capture`}
+      className={`${styles.start} ${shown ? styles.open : ""}`}
       onBlur={(event) => {
         if (event.currentTarget.contains(event.relatedTarget)) return;
         if (open && !input.current?.value.trim()) close();
@@ -100,7 +114,7 @@ export function EmailStart() {
         <OneLabel labels={[START, HOME, OPEN]} label={label} />
       </a>
       <form
-        className={styles.form}
+        className={`${styles.form} ph-no-capture`}
         action={productHref("/exomem/sign-in")}
         onSubmit={submit}
         noValidate

@@ -4,7 +4,10 @@
  * analytics. The sign-in page takes it once and asks for the code with it.
  */
 const KEY = "evermatter-start-address";
-/** An address left behind by a page that never opened must not send an email much later. */
+/**
+ * An address left behind by a page that never opened must not send an email much later. It stays
+ * in this tab's storage until the sign-in page opens or the tab closes.
+ */
 const LIFE_MS = 2 * 60_000;
 
 export function handOverAddress(email: string): void {

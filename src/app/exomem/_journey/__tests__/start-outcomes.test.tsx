@@ -421,6 +421,38 @@ it("asks for one code for an address from the landing page, and for none on a re
   }
 });
 
+// The server keeps the earlier code good when it refuses a request, so the tab must keep its step.
+it("a refused address from the landing page leaves the earlier code step for a reload", async () => {
+  const refused = { status: 202, body: { ...SENT.body, limitedBy: "browser" } };
+  const start = await open(refused, async () => {
+    const { handOverAddress } = await import("../start-handover");
+    const { saveCodeStep } = await import("../code-step-store");
+    const { default: SignInClient } = await import("../../sign-in/sign-in-client");
+    const now = Date.now();
+    saveCodeStep({
+      email: "earlier@example.com",
+      sentAt: now,
+      retryAt: now,
+      formNonce: null,
+      tries: 0,
+    });
+    handOverAddress("typed@example.com");
+    return createElement(SignInClient, { ...FLOW, existingSessionDestination: null });
+  });
+  try {
+    await start.settle();
+    assert.deepEqual(start.addressesSent(), ["typed@example.com"]);
+    assert.ok(start.page().includes(limitedCopy.title.browser), start.page());
+
+    await start.reload();
+    await start.settle();
+    assert.deepEqual(start.addressesSent(), ["typed@example.com"]);
+    assert.ok(start.page().includes("earlier@example.com"), start.page());
+  } finally {
+    await start.close();
+  }
+});
+
 it("an app's consent page sends nothing for an address from the landing page", async () => {
   const start = await open(SENT, async () => {
     const { handOverAddress } = await import("../start-handover");
