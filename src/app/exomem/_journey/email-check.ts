@@ -1,9 +1,7 @@
 import { emailCheckCopy, failureCopy } from "./copy";
 
 /** `suggestion` is the address that was probably meant, when a well-known ending is mistyped. */
-type EmailCheck =
-  | { ok: false; message: string }
-  | { ok: true; suggestion: string | undefined };
+type EmailCheck = { ok: false; message: string } | { ok: true; suggestion: string | undefined };
 
 const MISTYPED: Partial<Record<string, string>> = {
   "gmial.com": "gmail.com",
