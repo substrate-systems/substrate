@@ -295,7 +295,8 @@ test("a second click counts while the first page still goes, and so does Back", 
             if (!old) return;
             watch.disconnect();
             // Held, so that a slow machine does not end it first.
-            const [fade] = old.getAnimations();
+            // An entrance of the page itself can still be there, before the fade.
+            const fade = old.getAnimations().at(-1)!;
             fade.pause();
             setTimeout(() => {
               if (then === "back") history.back();
@@ -320,6 +321,9 @@ test("a second click counts while the first page still goes, and so does Back", 
   await expect(title).toHaveText("Terms");
   await page.goBack();
   await expect(title).toHaveText(HEADINGS[0]);
+
+  // The way back has ended, so that the next page to leave is the landing.
+  await expect(page.locator("main")).toHaveCount(1);
 
   await leaveAnd("back");
   await expect(page).toHaveURL(/\/exomem$/);
