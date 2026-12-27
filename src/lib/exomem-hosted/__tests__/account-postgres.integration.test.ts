@@ -383,7 +383,6 @@ describe("Exomem account facts on PostgreSQL", { skip: !databaseUrl }, () => {
       status: "active",
       nextBilledAt: "2026-11-01T09:00:00Z",
       discountId: FRIEND_DISCOUNT,
-      scheduledChangeAt: "2026-11-01T09:00:00Z",
     });
 
     assert.deepEqual(await dispatch(event), { kind: "handled", outcome: "applied" });
@@ -392,7 +391,7 @@ describe("Exomem account facts on PostgreSQL", { skip: !databaseUrl }, () => {
     assert.equal(stored.provider_price_name, "Monthly");
     assert.equal(stored.provider_next_billed_at.toISOString(), "2026-11-01T09:00:00.000Z");
     assert.equal(stored.provider_discount_id, FRIEND_DISCOUNT);
-    assert.equal(stored.provider_scheduled_change_at.toISOString(), "2026-11-01T09:00:00.000Z");
+    assert.equal(stored.provider_scheduled_change_at, null);
 
     const view = await account(tenant);
     assert.deepEqual(view.plan.name, { value: "Monthly", reason: null });
@@ -405,6 +404,46 @@ describe("Exomem account facts on PostgreSQL", { skip: !databaseUrl }, () => {
     (redelivered.data as Record<string, unknown>).next_billed_at = "2027-01-01T00:00:00Z";
     assert.deepEqual(await dispatch(redelivered), { kind: "handled", outcome: "duplicate" });
     assert.deepEqual(await entitlementFacts(tenant.tenantId), stored);
+  });
+
+  it("shows when a cancelled plan ends, and its next payment again once the owner keeps it", async () => {
+    const tenant = await insertPaddleTenant("active");
+    // In the portal, a cancellation takes the next billing date away and schedules the end.
+    const cancelled = subscriptionEvent(tenant, {
+      occurredAt: "2026-10-05T09:00:00Z",
+      status: "active",
+      scheduledChangeAt: "2026-11-01T09:00:00Z",
+    });
+    assert.deepEqual(await dispatch(cancelled), { kind: "handled", outcome: "applied" });
+    const ending = await account(tenant);
+    assert.deepEqual(ending.nextPaymentAt, { value: null, reason: "ending" });
+    assert.deepEqual(ending.endsAt, { value: "2026-11-01T09:00:00.000Z", reason: null });
+
+    const kept = subscriptionEvent(tenant, {
+      occurredAt: "2026-10-06T09:00:00Z",
+      status: "active",
+      nextBilledAt: "2026-11-01T09:00:00Z",
+    });
+    assert.deepEqual(await dispatch(kept), { kind: "handled", outcome: "applied" });
+    const renewed = await account(tenant);
+    assert.deepEqual(renewed.nextPaymentAt, { value: "2026-11-01T09:00:00.000Z", reason: null });
+    assert.deepEqual(renewed.endsAt, { value: null, reason: "not_ending" });
+
+    const again = subscriptionEvent(tenant, {
+      occurredAt: "2026-10-07T09:00:00Z",
+      status: "active",
+      scheduledChangeAt: "2026-11-01T09:00:00Z",
+    });
+    await dispatch(again);
+    const expired = subscriptionEvent(tenant, {
+      occurredAt: "2026-11-01T09:01:00Z",
+      status: "canceled",
+    });
+    assert.deepEqual(await dispatch(expired), { kind: "handled", outcome: "applied" });
+    const ended = await account(tenant);
+    assert.deepEqual(ended.nextPaymentAt, { value: null, reason: "ended" });
+    assert.deepEqual(ended.endsAt, { value: null, reason: "not_ending" });
+    assert.deepEqual(ended.endedAt, { value: "2026-11-01T09:01:00.000Z", reason: null });
   });
 
   it("starts the read-only period at the first past_due event, keeps it through later ones, and clears it on recovery", async () => {
