@@ -14,6 +14,8 @@ import {
   CloudArtifactBodyError,
   cloudArtifactGrant,
   cloudArtifactTransportEnabled,
+  cloudToolCall,
+  deliversToSoundiiz,
   readCloudArtifactBody,
 } from "./cloud-artifacts";
 import {
@@ -66,6 +68,7 @@ import {
   rekeyingEventStream,
   rekeyReplyBody,
 } from "./cloud-rekey-reply";
+import { readSoundiizSwitch } from "./cloud-soundiiz-switch";
 import { answerCloudTransferCall, parseCloudTransferCall } from "./cloud-transfer-tools";
 import {
   gatewayCloudUpstream,
@@ -99,8 +102,10 @@ import {
   CLOUD_CELL_ID_PATTERN,
   cloudResourceForHost,
   loadExomemCloudConfig,
+  soundiizOffered,
   type ExomemCloudConfig,
 } from "../lib/exomem-hosted/cloud-config";
+import { gatewaySoundiizIsOn } from "../lib/exomem-hosted/destination-switches";
 import { loggedOccurrence } from "../lib/exomem-hosted/logged-occurrence";
 import {
   APP_USE_WINDOW_SECONDS,
@@ -579,6 +584,10 @@ export type CloudGatewayDependencies = {
   serviceNoticeHeader?: (cellId: string) => Promise<string | null>;
   /** The identifier of a tenant's live source connection, or null; a test injects its own. */
   findSourceConnection?: (tenantId: string) => Promise<string | null>;
+  /** Whether the setting names this cell for Soundiiz; a test injects its own. */
+  soundiizOffered?: (cellId: string) => boolean;
+  /** Whether the tenant's Soundiiz switch is on; it throws when it cannot tell. */
+  soundiizIsOn?: (tenantId: string) => Promise<boolean>;
   /** The key a download ticket's MAC uses; the gateway reads `EXOMEM_CONTROL_PLANE_KEY`. */
   controlPlaneKey?: Buffer;
   /** The media pool's size; the gateway reads `EXOMEM_GATEWAY_MAX_MEDIA_DOWNLOADS`. */
@@ -914,6 +923,17 @@ async function proxyToCell(
   } else {
     deleteRenamed(forwardHeaders, CELL_SOURCE_CONNECTION_HEADER);
   }
+  // Parsed once, so the switch below and the signature read the same call. Without a grant the cell
+  // answers that sending is not available, as for a cell that the setting does not name.
+  const call =
+    inspectArtifacts && request.method === "POST" && read?.inspected
+      ? cloudToolCall(read.inspected)
+      : null;
+  const asksForSoundiiz =
+    call !== null &&
+    deliversToSoundiiz(call) &&
+    (dependencies.soundiizOffered ?? soundiizOffered)(access.cellId);
+  let soundiizOn = false;
   // contain-cloud-controller-compromise D1: with the signing key set, every cell learns which
   // login sent this request. Only a cell selected for uploads also gets the route capsule that
   // its upload handoff carries (bridge-cloud-agent-uploads) and the key that makes its download
@@ -960,7 +980,7 @@ async function proxyToCell(
       }
     }
     if (inspectArtifacts && request.method === "POST") {
-      const grant = read?.inspected ? cloudArtifactGrant(read.inspected, access.cellId, key) : null;
+      const grant = call ? cloudArtifactGrant(call, access.cellId, key, soundiizOn) : null;
       if (grant) setRenamed(forwardHeaders, CELL_ARTIFACT_GRANT_HEADER, grant);
       else deleteRenamed(forwardHeaders, CELL_ARTIFACT_GRANT_HEADER);
     }
@@ -972,6 +992,17 @@ async function proxyToCell(
   let deadline: number | undefined;
   let upstream: Response;
   while (true) {
+    // Read before each attempt, so that turning it off also stops a call that is held.
+    if (asksForSoundiiz) {
+      const held = await readSoundiizSwitch(
+        call,
+        access.tenantId,
+        dependencies.soundiizIsOn ?? gatewaySoundiizIsOn
+      );
+      if (request.signal.aborted) return callerLeft();
+      if (!held.on && held.answer) return Response.json(held.answer, { headers: CACHE_HEADERS });
+      soundiizOn = held.on;
+    }
     await signProofs();
     if (request.signal.aborted) return callerLeft();
     try {

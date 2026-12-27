@@ -2,11 +2,9 @@
  * The services that a person turned on in Home for sending, such as Soundiiz. A row means "on", so
  * everyone starts with them off. Only Home writes here; the gateway reads before it signs.
  */
+import { SOUNDIIZ } from "../exomem/cloud-source-connection-contract";
 import { executeExomemSql } from "./db";
 import { gatewayLookup } from "./source-connections";
-
-/** The one service with a switch. Its name is the cell's registry key. */
-export const SOUNDIIZ = "soundiiz";
 
 export async function soundiizIsOn(tenantId: string): Promise<boolean> {
   const { rows } = await executeExomemSql`

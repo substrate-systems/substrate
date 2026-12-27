@@ -1,5 +1,6 @@
 /** Private, exact-handle download authority; never changes public tool arguments. */
 import { createHash, randomUUID, sign, type KeyObject } from "node:crypto";
+import { SOUNDIIZ } from "../lib/exomem/cloud-source-connection-contract";
 import type { ExomemCloudConfig } from "../lib/exomem-hosted/cloud-config";
 
 /** The one prepared-body cap: artifact inspection, transfer tools and the gateway hold (D5) share it. */
@@ -194,8 +195,10 @@ function asksToFetchLink(args: Record<string, unknown>): boolean {
   return !absent(args.url) && blankContent && noFiles && emptyOptions;
 }
 
-/** The tool name and arguments of a `tools/call`; null for any other message. */
-function toolCall(body: Uint8Array): { tool: string; args: Record<string, unknown> } | null {
+export type CloudToolCall = { id: unknown; tool: string; args: Record<string, unknown> };
+
+/** The id, tool name and arguments of a `tools/call`; null for any other message. */
+export function cloudToolCall(body: Uint8Array): CloudToolCall | null {
   let call: unknown;
   try {
     call = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(body));
@@ -204,7 +207,7 @@ function toolCall(body: Uint8Array): { tool: string; args: Record<string, unknow
   }
   if (!object(call) || call.method !== "tools/call" || !object(call.params)) return null;
   const { name, arguments: args } = call.params;
-  return typeof name === "string" && object(args) ? { tool: name, args } : null;
+  return typeof name === "string" && object(args) ? { id: call.id, tool: name, args } : null;
 }
 
 const SOURCE_REFRESH_OPERATION = "records.refresh_source";
@@ -220,15 +223,12 @@ const SOURCE_REFRESH_OPERATION = "records.refresh_source";
 export function asksForSourceRefresh(body: Uint8Array): boolean {
   const bytes = Buffer.from(body.buffer, body.byteOffset, body.byteLength);
   if (!bytes.includes(SOURCE_REFRESH_OPERATION)) return false;
-  const call = toolCall(body);
+  const call = cloudToolCall(body);
   return call?.tool === "manage_memory" && call.args.operation === SOURCE_REFRESH_OPERATION;
 }
 
 /** The arguments of a list delivery; null for any other call. The cell also reads them as JSON text. */
-function listDeliveryArguments(
-  tool: unknown,
-  args: Record<string, unknown>
-): Record<string, unknown> | null {
+function listDeliveryArguments({ tool, args }: CloudToolCall): Record<string, unknown> | null {
   if (tool !== "manage_memory" || args.operation !== `records.${CLOUD_LIST_OPERATION}`) return null;
   let given = args.arguments;
   if (typeof given === "string") {
@@ -239,6 +239,12 @@ function listDeliveryArguments(
     }
   }
   return object(given) ? given : null;
+}
+
+/** Whether the call sends a list to Soundiiz, the one provider that a list can go to. */
+export function deliversToSoundiiz(call: CloudToolCall): boolean {
+  const connection = listDeliveryArguments(call)?.connection;
+  return object(connection) && connection.provider === SOUNDIIZ;
 }
 
 const LIST_KEYS: ReadonlySet<string> = new Set(["connection", "title", "rows"]);
@@ -282,13 +288,21 @@ function listDigest(args: Record<string, unknown>): string | null {
   return createHash("sha256").update(JSON.stringify(list), "utf8").digest("hex");
 }
 
-/** OAuth cell identity, not MCP headers or caller-selected routing, owns this grant. */
-export function cloudArtifactGrant(body: Uint8Array, cell: string, key: KeyObject): string | null {
-  const call = toolCall(body);
-  if (!call) return null;
+/**
+ * OAuth cell identity, not MCP headers or caller-selected routing, owns this grant. A list is signed
+ * only for Soundiiz and only when `soundiizOn` says that the person's switch, read for this same
+ * parsed call, is on.
+ */
+export function cloudArtifactGrant(
+  call: CloudToolCall,
+  cell: string,
+  key: KeyObject,
+  soundiizOn: boolean
+): string | null {
   const { tool: operation, args } = call;
-  const delivery = listDeliveryArguments(operation, args);
+  const delivery = listDeliveryArguments(call);
   if (delivery) {
+    if (!soundiizOn || !deliversToSoundiiz(call)) return null;
     const digest = listDigest(delivery);
     if (digest === null) return null;
     const issued = Date.now();

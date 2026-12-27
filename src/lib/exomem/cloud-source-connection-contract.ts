@@ -3,6 +3,9 @@ import { z } from "zod";
 /** The longest token that Home sends on; a ListenBrainz token is much shorter. */
 export const SOURCE_TOKEN_MAX_LENGTH = 256;
 
+/** The one service with an on/off switch in Home. Its name is the cell's registry key. */
+export const SOUNDIIZ = "soundiiz";
+
 /** Whether the person turned on sending playlists to Soundiiz: what Home reads, and what a change answers. */
 export const SoundiizSwitch = z.object({ state: z.enum(["on", "off"]) });
 export type SoundiizSwitch = z.infer<typeof SoundiizSwitch>;
