@@ -207,13 +207,21 @@ function toolCall(body: Uint8Array): { tool: string; args: Record<string, unknow
   return typeof name === "string" && object(args) ? { tool: name, args } : null;
 }
 
+const SOURCE_REFRESH_OPERATION = "records.refresh_source";
+
 /**
  * Whether the call asks the cell to refresh a connected source. The operation alone decides: its
  * own arguments, an object or JSON text, choose nothing here, and the cell explains a bad one.
+ *
+ * Only a body that holds the operation's name is parsed, so other calls cost one search of their
+ * bytes. JSON may write the name with escapes. Such a call gets no header, and the cell then
+ * answers that it could not check the connection, which is safe.
  */
 export function asksForSourceRefresh(body: Uint8Array): boolean {
+  const bytes = Buffer.from(body.buffer, body.byteOffset, body.byteLength);
+  if (!bytes.includes(SOURCE_REFRESH_OPERATION)) return false;
   const call = toolCall(body);
-  return call?.tool === "manage_memory" && call.args.operation === "records.refresh_source";
+  return call?.tool === "manage_memory" && call.args.operation === SOURCE_REFRESH_OPERATION;
 }
 
 /** The arguments of a list delivery; null for any other call. The cell also reads them as JSON text. */

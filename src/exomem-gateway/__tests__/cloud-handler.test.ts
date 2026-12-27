@@ -2059,6 +2059,15 @@ describe("Cloud source connection header", () => {
     }
   });
 
+  it("sends no header when the operation's name is escaped, so the cell says it could not check", async () => {
+    const escaped = call("manage_memory", REFRESH).replace(
+      "refresh_source",
+      "refresh\\u005fsource"
+    );
+    assert.equal(JSON.parse(escaped).params.arguments.operation, REFRESH.operation);
+    assert.deepEqual(await forwarded(escaped), { header: null, renamed: null, lookups: [] });
+  });
+
   it("says none for a person without a live connection", async () => {
     const { header } = await forwarded(call("manage_memory", REFRESH), async () => null);
     assert.equal(header, "none");
