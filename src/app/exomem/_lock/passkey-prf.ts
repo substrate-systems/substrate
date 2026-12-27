@@ -159,13 +159,18 @@ type PrfAssertion = {
 
 async function evaluatePrfAssertion(
   optionsJSON: PublicKeyCredentialRequestOptionsJSON,
-  evalInput?: Uint8Array
+  evalInput?: Uint8Array,
+  signal?: AbortSignal
 ): Promise<PasskeyPrfResult<PrfAssertion>> {
   if (!browserSupportsWebAuthn()) throw new Error("WebAuthn is not supported in this browser");
   const publicKey = requestOptionsWithPrfBytes(optionsJSON, evalInput);
+  const browserSignal = WebAuthnAbortService.createNewAbortSignal();
   const credential = (await navigator.credentials.get({
     publicKey,
-    signal: WebAuthnAbortService.createNewAbortSignal(),
+    signal:
+      signal && typeof AbortSignal.any === "function"
+        ? AbortSignal.any([browserSignal, signal])
+        : browserSignal,
   })) as PublicKeyCredential | null;
   if (!credential) return refused("prf_missing");
   // Both enrolment assertions need the user-verified flag (bit 2 of the authenticator data's flags);
@@ -200,10 +205,13 @@ export type UnlockedPasskeyWrap = {
 
 /** Unlocks the cell root with one passkey PRF assertion; the PRF output never leaves this page. */
 export async function unlockPasskeyWrap(
-  input: { cellId: string } & LockAppCodes
+  input: { cellId: string } & LockAppCodes,
+  signal?: AbortSignal
 ): Promise<PasskeyPrfResult<UnlockedPasskeyWrap>> {
   const options = await passkeyLockOptions({ cellId: input.cellId, purpose: "unlock" });
-  const assertion = await evaluatePrfAssertion(options);
+  signal?.throwIfAborted();
+  const assertion = await evaluatePrfAssertion(options, undefined, signal);
+  signal?.throwIfAborted();
   if (!assertion.ok) return assertion;
 
   const served = await unlockWithPasskeyAssertion({
@@ -212,6 +220,7 @@ export async function unlockPasskeyWrap(
     totpCode: input.totpCode,
     nextTotpCode: input.nextTotpCode,
   });
+  signal?.throwIfAborted();
   const root = await openCheckedWrap({
     purpose: "prf_passkey",
     ikm: assertion.value.prfOutput,

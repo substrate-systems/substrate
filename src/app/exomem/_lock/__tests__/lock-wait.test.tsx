@@ -111,6 +111,7 @@ let lockApi: {
   unlockCodeWrap: (input: { kind: string } & LockAppCodes) => Promise<unknown>;
 };
 let proofsAsked: string[];
+let pendingCheck: Promise<void> | undefined;
 
 before(() => {
   for (const path of [
@@ -159,18 +160,29 @@ before(() => {
   // The factor checks have their own suites; here a check passes when the person clicks it.
   mock.module("../../_factors/factor-flow.tsx", {
     namedExports: {
-      ProofDialog: ({ need, onProved }: { need: string; onProved: () => void }) =>
-        createElement(
-          "button",
-          {
-            type: "button",
-            onClick: () => {
+      ProofDialog: ({
+        need,
+        onProved,
+        onClose,
+      }: {
+        need: string;
+        onProved: () => void;
+        onClose: () => void;
+      }) => (
+        <>
+          <button
+            type="button"
+            onClick={async () => {
               proofsAsked.push(need);
+              await pendingCheck;
               onProved();
-            },
-          },
-          `Pass the ${need} check`
-        ),
+            }}
+          >{`Pass the ${need} check`}</button>
+          <button type="button" onClick={onClose}>
+            Cancel check
+          </button>
+        </>
+      ),
     },
   });
   mock.module("../../_factors/factor-api.ts", {
@@ -187,6 +199,7 @@ beforeEach(async () => {
   cell = await lockedCell();
   reads = [];
   proofsAsked = [];
+  pendingCheck = undefined;
   lockApi = {
     startLockWait: () => assert.fail("no request starts in this test"),
     cancelLockWait: () => assert.fail("no request is cancelled in this test"),
@@ -444,7 +457,10 @@ it("states the lost path's terms, then starts the request once the emailed code 
     page.fact("If the cell locks before it runs"),
     "The request ends and the vault is lost"
   );
-  assert.equal(page.fact("Sign-in factor lost, no code"), "The request can’t start and the vault is lost");
+  assert.equal(
+    page.fact("Sign-in factor lost, no code"),
+    "The request can’t start and the vault is lost"
+  );
 
   await page.click("Start the request");
   await page.click("Pass the mailbox check");
@@ -675,4 +691,90 @@ it("leads an owner without a secret to the export request, not a choice of reque
   await page.until(() => page.fact("Request"), "the request's terms");
   assert.equal(page.fact("Request"), "Export the vault");
   assert.equal(page.button("Delete the account"), undefined);
+});
+
+it("a late factor check cannot use a request after Cancel", async () => {
+  const answer = Promise.withResolvers<void>();
+  pendingCheck = answer.promise;
+  let calls = 0;
+  const page = await gate({
+    status: lockedStatus(waitOf("export", "matured")),
+    run: async () => (++calls === 1 ? { code: "FACTOR_CHECK_REQUIRED", text: "check" } : null),
+  });
+  await page.click("Use the request that waited");
+  await page.click("Pass the factor_check check");
+  await page.click("Cancel check");
+  await act(async () => answer.resolve());
+  assert.equal(calls, 1);
+});
+
+it("a late email check cannot start a wait after Cancel", async () => {
+  const answer = Promise.withResolvers<void>();
+  pendingCheck = answer.promise;
+  let calls = 0;
+  lockApi.startLockWait = async () => {
+    if (++calls === 1)
+      throw new HostedBrowserError({ code: "EMAIL_CHECK_REQUIRED", message: "email" }, 403);
+    return waitOf("export", "waiting");
+  };
+  const page = await gate({ status: lockedStatus(null), run: () => assert.fail("no export") });
+  await page.click("I lost every unlock method");
+  await page.click("Start the request");
+  await page.click("Pass the mailbox check");
+  await page.click("Cancel check");
+  await act(async () => answer.resolve());
+  assert.equal(calls, 1);
+});
+
+it("Back waits for a sent request before showing its outcome", async () => {
+  const answer = Promise.withResolvers<TenantLockWait>();
+  lockApi.startLockWait = () => answer.promise;
+  reads = [async () => lockedStatus(null), async () => lockedStatus(waitOf("delete", "waiting"))];
+  const page = await lockSection();
+  await page.click("Unlock…");
+  await page.click("I lost every unlock method");
+  await page.click("Delete the account");
+  await page.click("Start the request");
+  await page.click("Back");
+  assert.ok(page.button("Starting…"));
+  await act(async () => answer.resolve(waitOf("delete", "waiting")));
+  assert.match(page.text(), /Request started/);
+});
+
+it("Escape waits for a signed deletion to finish", async () => {
+  const { LockedCellGate } = await import("../locked-cell");
+  const answer = Promise.withResolvers<LockedCellRefusal>();
+  const calls: LockedCellProof[] = [];
+  let closed = false;
+  const page = await mount(
+    <LockedCellGate
+      status={lockedStatus(null)}
+      operation="deleteLockedCell"
+      arguments={{}}
+      email={null}
+      run={async (lock) => {
+        calls.push(lock);
+        return answer.promise;
+      }}
+      onClose={() => {
+        closed = true;
+      }}
+      onSignedOut={() => assert.fail("the session stays valid")}
+    />
+  );
+  await page.click("Use the recovery code");
+  await page.type("Recovery or contact code", cell.recoveryCode);
+  await page.submit("Unlock");
+  await page.until(() => calls.length, "the deletion");
+  await act(async () => {
+    document
+      .querySelector("dialog[open]")!
+      .dispatchEvent(new window.Event("cancel", { cancelable: true }));
+  });
+  assert.equal(closed, false);
+  await act(async () => answer.resolve({ code: null, text: "Deletion refused" }));
+  assert.match(page.text(), /Deletion refused/);
+  assert.equal(calls.length, 1);
+  assert.ok(calls[0]);
+  await cell.verify("deleteLockedCell", {}, calls[0].proof);
 });

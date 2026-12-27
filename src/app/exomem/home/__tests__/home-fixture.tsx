@@ -81,6 +81,22 @@ export const OWNER = {
   monthlyUpdateEmail: { enabled: false, invited: false },
 };
 
+export const LAPTOP = {
+  id: "11111111-1111-4111-8111-111111111111",
+  credentialId: "AQIDBAUGBwgJCgsMDQ4PEA",
+  name: "Laptop",
+  attachment: "platform",
+  transports: ["internal"],
+  aaguid: "00000000-0000-0000-0000-000000000000",
+  backupEligible: false,
+  backedUp: false,
+  userVerified: true,
+  prfEnabled: false,
+  createdAt: "2026-01-01T00:00:00Z",
+  lastUsedAt: null,
+  status: { state: "active" },
+};
+
 export const FACTORS = {
   success: true,
   tenantId: null,
@@ -251,12 +267,13 @@ export async function home(
   options: {
     channelOn?: boolean;
     extra?: ReactNode;
+    standalone?: { url: string; page: ReactNode };
     storageOffered?: boolean;
     intercept?: (input: string, init?: RequestInit) => Promise<Response> | undefined;
   } = {}
 ) {
   const dom = new JSDOM('<!doctype html><div id="mount"></div>', {
-    url: "http://localhost/exomem/home",
+    url: options.standalone?.url ?? "http://localhost/exomem/home",
   });
   Object.assign(dom.window.HTMLDialogElement.prototype, {
     showModal(this: HTMLDialogElement) {
@@ -347,6 +364,11 @@ export async function home(
   const root: Root = createRoot(dom.window.document.getElementById("mount")!);
   const { HomeProvider } = await import("../home-provider");
   const show = async (visible: boolean) => {
+    if (options.standalone) {
+      const { page } = options.standalone;
+      await act(async () => root.render(visible ? page : null));
+      return;
+    }
     await act(async () =>
       root.render(
         <HomeProvider

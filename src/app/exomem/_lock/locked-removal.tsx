@@ -10,6 +10,7 @@ import { useHeldRoot, type HeldRoot } from "./held-root";
 import { readLockStatus, type LockAppCodes, type LockStatus } from "./lock-api";
 import { ceremonySeed } from "./lock-format";
 import { errorCode, StatusMessage, TotpGate, UnlockDialog, useAppCodes } from "./lock-flow";
+import { useLockGate } from "./use-lock-gate";
 import styles from "./lock.module.css";
 
 /** The sign-in factor changes that need the cell's proof while the lock is on. */
@@ -88,6 +89,7 @@ export function LockedFactorGate({
   // The unlock passed the app's check here, which lifts a locked app's lock.
   const [unlockedHere, setUnlockedHere] = useState(false);
   const started = useRef(false);
+  const gate = useLockGate(() => onStopped("cancelled"));
 
   useEffect(() => {
     if (started.current) return;
@@ -95,10 +97,11 @@ export function LockedFactorGate({
     void (async () => {
       try {
         const read = await readLockStatus();
+        if (!gate.active()) return;
         setStatus(read);
         if (held && held.cellId === read.cellId) opening(read, held);
       } catch (error) {
-        onStopped("failed", error);
+        if (gate.active()) onStopped("failed", error);
       }
     })();
     // One status read per gate; the parent mounts a new gate to try again.
@@ -107,7 +110,10 @@ export function LockedFactorGate({
 
   function opening(read: LockStatus, key: HeldRoot) {
     setOpened(key);
-    if (!ceremony) return onHeld?.();
+    if (!ceremony) {
+      hold(key);
+      return onHeld?.();
+    }
     // Without an app code to ask for, the unlock was the confirmation: send at once.
     if (!read.totpRequired) void send(read, key, {});
   }
@@ -120,40 +126,35 @@ export function LockedFactorGate({
     if (!ceremony || !run) return null;
     try {
       const proof = await signFactorCeremony(ceremony, read, key);
-      await run(read.totpRequired ? { proof, ...codes } : { proof });
+      await gate.send(() => {
+        // Until the removal is sent, cancelling must discard a key unlocked just for it.
+        hold(key);
+        return run(read.totpRequired ? { proof, ...codes } : { proof });
+      });
       return null;
     } catch (error) {
+      if (!gate.active()) return null;
       if (read.totpRequired && appRefusal(errorCode(error))) return errorCode(error);
       onStopped("failed", error, refusalCopy(errorCode(error)));
       return null;
     }
   }
 
-  if (!status) {
-    return (
-      <Modal open title={title} onClose={() => onStopped("cancelled")} width={420} placement="top">
-        <div className={styles.dialogBody}>
-          <p className={styles.status} role="status">
-            {lockCopy.working}
-          </p>
-        </div>
-      </Modal>
-    );
-  }
-  if (opened && ceremony && status.totpRequired) {
+  if (opened && ceremony && status?.totpRequired) {
     return (
       <AppCodeStep
         status={unlockedHere ? { ...status, totpLocked: false } : status}
         title={title}
         action={action ?? lockCopy.continue}
+        sent={gate.sent}
         send={(codes) => send(status, opened, codes)}
-        onClose={() => onStopped("cancelled")}
+        onClose={gate.close}
       />
     );
   }
-  if (opened) {
+  if (!status || opened) {
     return (
-      <Modal open title={title} onClose={() => onStopped("cancelled")} width={420} placement="top">
+      <Modal open title={title} onClose={gate.close} width={420} placement="top">
         <div className={styles.dialogBody}>
           <p className={styles.status} role="status">
             {lockCopy.working}
@@ -168,11 +169,10 @@ export function LockedFactorGate({
       title={title}
       onUnlocked={(root, version) => {
         const key = { cellId: status.cellId, root, version };
-        hold(key);
         setUnlockedHere(true);
         opening(status, key);
       }}
-      onClose={() => onStopped("cancelled")}
+      onClose={gate.close}
     />
   );
 }
@@ -186,11 +186,13 @@ function AppCodeStep({
   title,
   action,
   send,
+  sent,
   onClose,
 }: {
   status: LockStatus;
   title: string;
   action: string;
+  sent: boolean;
   send: (codes: LockAppCodes) => Promise<string | null>;
   onClose: () => void;
 }) {
@@ -219,7 +221,7 @@ function AppCodeStep({
           <Button variant="primary" size="dialog" type="submit" working={busy}>
             {busy ? lockCopy.working : action}
           </Button>
-          <Button variant="ghost" size="dialog" onClick={onClose}>
+          <Button variant="ghost" size="dialog" onClick={onClose} disabled={sent}>
             {lockCopy.cancel}
           </Button>
         </div>

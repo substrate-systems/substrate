@@ -1,0 +1,327 @@
+import assert from "node:assert/strict";
+import { before, beforeEach, it, mock } from "node:test";
+import { act } from "react";
+import { lockCopy } from "../../_lock/copy";
+import { FACTORS, LAPTOP, NONE, home } from "./home-fixture";
+
+// Pause the browser at each boundary. The export and wait suites verify the real signatures.
+const root = new Uint8Array(32);
+let signature: Promise<void> | undefined;
+let signatures: string[];
+let passkey: Promise<void> | undefined;
+before(() => {
+  mock.module("../../delete/delete.module.css", { defaultExport: {} });
+  mock.module("../../_lock/ceremony.ts", {
+    namedExports: {
+      signChosenCeremonyProof: async ({ operation }: { operation: string }) => {
+        signatures.push(operation);
+        await signature;
+        return { signature: "signed" };
+      },
+    },
+  });
+  mock.module("../../_lock/codes.ts", { namedExports: { openCodeWrap: async () => root } });
+  mock.module("../../_lock/password.ts", {
+    namedExports: {
+      preparePasswordUnlock: async () => ({ signature: "checked", open: async () => root }),
+    },
+  });
+  mock.module("../../_lock/passkey-prf.ts", {
+    namedExports: {
+      unlockPasskeyWrap: async () => {
+        await passkey;
+        return { ok: true, value: { root, rootKeyVersion: 1 } };
+      },
+    },
+  });
+});
+beforeEach(() => {
+  signatures = [];
+  signature = undefined;
+  passkey = undefined;
+});
+
+const LOCK = "/api/exomem/cloud/lock";
+const CODE = LOCK + "/unlock/code";
+const PASSWORD = LOCK + "/unlock/password";
+const REMOVE = "/api/evermatter/access/factors/passkeys/" + LAPTOP.id;
+const DELETE = "/api/evermatter/deletion/confirm";
+const EXPORT = "/api/evermatter/cloud/exports";
+const CANCEL = LOCK + "/wait/cancel";
+const wrap = () => Response.json({ success: true, rootKeyVersion: 1 });
+type Action = "delete" | "remove" | "export" | "wait" | "unlock";
+async function openGate(action: Action, app = false, waiting = action === "wait") {
+  const status = {
+    cellId: "abcdefghijklmn23",
+    enabled: true,
+    rootKeyVersion: 1,
+    wraps: ["password", "recovery_code", "prf_passkey"].map((method) => ({ method })),
+    totpRequired: app,
+    wait: waiting
+      ? {
+          operation: "export",
+          state: "waiting",
+          requestedAt: "2026-01-01",
+          dueAt: "2026-01-08",
+          closesAt: "2026-01-15",
+        }
+      : null,
+  };
+  const DeleteClient =
+    action === "delete" ? (await import("../../delete/delete-client")).default : null;
+  const pending = new Map<string, Promise<Response>>();
+  const page = await home(
+    NONE,
+    { status, codeWrap: { rootKeyVersion: 1 } },
+    {
+      ...FACTORS,
+      card: { ...FACTORS.card, passkeys: [LAPTOP] },
+      factorsOn: true,
+      passkeysOffered: true,
+      lockOn: true,
+    },
+    undefined,
+    {
+      standalone: DeleteClient
+        ? { page: <DeleteClient />, url: "https://app.example.test/exomem/delete#token" }
+        : undefined,
+      intercept(path) {
+        if (path === PASSWORD + "/challenge" && !pending.has(path))
+          return Promise.resolve(Response.json({ success: true, challenge: "challenge" }));
+        if (path === PASSWORD && !pending.has(path)) return Promise.resolve(wrap());
+        return pending.get(path);
+      },
+    }
+  );
+  const pause = (path: string) => {
+    const reply = Promise.withResolvers<Response>();
+    pending.set(path, reply.promise);
+    return async (response: Response) => {
+      pending.delete(path);
+      await act(async () => reply.resolve(response));
+    };
+  };
+  const escape = async () => {
+    const dialog = document.querySelector("dialog[open]");
+    assert.ok(dialog);
+    await act(async () => {
+      dialog.dispatchEvent(new window.Event("cancel", { cancelable: true }));
+    });
+  };
+  async function cancel() {
+    const button = [...document.querySelectorAll<HTMLButtonElement>("dialog[open] button")].find(
+      (button) => button.textContent === "Cancel"
+    );
+    assert.ok(button);
+    await act(async () => button.click());
+  }
+  async function remove() {
+    await page.click("Remove");
+    const confirm = [...document.querySelectorAll<HTMLButtonElement>("dialog[open] button")].find(
+      (button) => button.textContent === "Remove"
+    );
+    assert.ok(confirm);
+    await act(async () => confirm.click());
+  }
+  async function unlock() {
+    await page.click(lockCopy.useRecoveryCode);
+    await page.type(lockCopy.codeUnlockLabel, "code");
+    if (app) await page.type("Authenticator app code", "111111");
+    await page.submit(lockCopy.unlockAction);
+  }
+  if (action === "delete") await page.click(lockCopy.gateAction.delete);
+  else {
+    await page.until(() => page.button(waiting ? lockCopy.cancelWait : "Unlock…"), "the lock");
+    if (action === "remove") await remove();
+    else
+      await page.click(
+        action === "export" ? "Export" : action === "wait" ? lockCopy.cancelWait : "Unlock…"
+      );
+  }
+  await page.until(() => page.button(lockCopy.useRecoveryCode), "the unlock choices");
+  return { ...page, pause, escape, cancel, unlock, remove, status };
+}
+
+const requests = { delete: DELETE, remove: REMOVE, export: EXPORT, wait: CANCEL };
+for (const action of ["remove", "export", "delete", "wait"] as const) {
+  const request = requests[action];
+  it(`Escape before the unlock answer stops ${action} and keeps no key`, async () => {
+    const page = await openGate(action);
+    const answer = page.pause(CODE);
+    await page.unlock();
+    assert.ok(page.requests.includes(CODE));
+    await page.escape();
+    await answer(wrap());
+    assert.ok(!page.requests.includes(request));
+    assert.deepEqual(signatures, []);
+    assert.ok(!page.text().includes(lockCopy.unlockedBody));
+    if (action === "remove") assert.match(page.text(), /Nothing was removed/);
+  });
+
+  it(`Escape during signing stops ${action} and keeps no new key`, async () => {
+    const page = await openGate(action);
+    const proof = Promise.withResolvers<void>();
+    signature = proof.promise;
+    await page.unlock();
+    await page.until(() => signatures.length, "signing");
+    await page.escape();
+    await act(async () => proof.resolve());
+    assert.ok(!page.requests.includes(request));
+    assert.ok(!page.text().includes(lockCopy.unlockedBody));
+  });
+
+  it(`Escape after sending ${action} waits for the result of the single request`, async () => {
+    const page = await openGate(action);
+    const answer = page.pause(request);
+    await page.unlock();
+    await page.until(() => page.requests.includes(request), "the request");
+    await page.escape();
+    assert.ok(document.querySelector("dialog[open]"));
+    assert.doesNotMatch(page.text(), /Nothing was removed/);
+    if (action === "export") {
+      await answer(
+        Response.json(
+          { success: false, error: { code: "REQUEST_FAILED", message: "failed" } },
+          { status: 503 }
+        )
+      );
+      assert.match(page.text(), /That didn’t finish/);
+      await page.escape();
+    } else {
+      await answer(Response.json({ success: true, cancelled: true }));
+      if (action === "wait") assert.match(page.text(), /Request cancelled/);
+      if (action === "delete") assert.match(page.text(), /Deletion is in progress/);
+    }
+    assert.ok(!document.querySelector("dialog[open]"));
+    assert.equal(page.requests.filter((path) => path === request).length, 1);
+  });
+}
+
+it("leaving the lock page during an unlock cannot fill Home’s shared key", async () => {
+  const page = await openGate("unlock");
+  const answer = page.pause(CODE);
+  await page.unlock();
+  await page.show(false);
+  await answer(wrap());
+  await page.show(true);
+  await page.until(
+    () => page.button("Unlock…") || page.text().includes(lockCopy.unlockedBody),
+    "the lock"
+  );
+  assert.ok(page.button("Unlock…"));
+});
+
+it("a late status read cannot remove a passkey after cancelling with a held key", async () => {
+  const page = await openGate("unlock");
+  await page.unlock();
+  await page.until(() => page.text().includes(lockCopy.unlockedBody), "the held key");
+  const answer = page.pause(LOCK);
+  const reads = page.requests.length;
+  await page.remove();
+  await page.until(() => page.requests.slice(reads).includes(LOCK), "the removal status read");
+  await page.escape();
+  assert.match(page.text(), /Nothing was removed/);
+  await answer(Response.json({ success: true, ...page.status }));
+  assert.match(page.text(), /Nothing was removed/);
+  assert.deepEqual(signatures, []);
+  assert.ok(!page.requests.includes(REMOVE));
+  assert.ok(page.text().includes(lockCopy.unlockedBody));
+});
+
+it("cancelling the app code step discards a key unlocked only for removal", async () => {
+  const page = await openGate("remove", true);
+  await page.unlock();
+  await page.until(
+    () => document.querySelector("dialog[open] form button")?.textContent === "Remove",
+    "the next code"
+  );
+  await page.cancel();
+  assert.match(page.text(), /Nothing was removed/);
+  assert.ok(!page.requests.includes(REMOVE));
+  assert.ok(page.button("Unlock…"));
+});
+
+it("Back lets the password finish once and ignores the earlier code answer", async () => {
+  const page = await openGate("export");
+  const first = page.pause(CODE);
+  await page.unlock();
+  await page.click(lockCopy.back);
+  await page.click(lockCopy.usePassword);
+  await page.type(lockCopy.passwordUnlockLabel, "password");
+  const second = page.pause(PASSWORD);
+  assert.ok(page.button(lockCopy.unlockAction));
+  await page.submit(lockCopy.unlockAction);
+  await first(wrap());
+  assert.deepEqual(signatures, []);
+  await second(wrap());
+  await page.until(() => page.api.exportPosts.length, "the password export");
+  assert.deepEqual(signatures, ["exportLockedCell"]);
+  assert.equal(page.api.exportPosts.length, 1);
+});
+
+it("closing while a password challenge is away stops the password check", async () => {
+  const page = await openGate("export");
+  const answer = page.pause(PASSWORD + "/challenge");
+  await page.click(lockCopy.usePassword);
+  await page.type(lockCopy.passwordUnlockLabel, "password");
+  await page.submit(lockCopy.unlockAction);
+  await page.escape();
+  await answer(Response.json({ success: true, challenge: "challenge" }));
+  assert.ok(!page.requests.includes(PASSWORD));
+  assert.ok(!page.requests.includes(EXPORT));
+});
+
+it("Cancel ignores a passkey answer that arrives after the dialog closes", async () => {
+  const page = await openGate("remove");
+  const answer = Promise.withResolvers<void>();
+  passkey = answer.promise;
+  await page.click(lockCopy.usePasskey);
+  await page.cancel();
+  await act(async () => answer.resolve());
+  assert.deepEqual(signatures, []);
+  assert.ok(page.button("Unlock…"));
+  assert.ok(!page.requests.includes(REMOVE));
+});
+
+it("Escape before a password answer keeps the vault locked", async () => {
+  const page = await openGate("unlock");
+  const answer = page.pause(PASSWORD);
+  await page.click(lockCopy.usePassword);
+  await page.type(lockCopy.passwordUnlockLabel, "password");
+  await page.submit(lockCopy.unlockAction);
+  assert.ok(page.requests.includes(PASSWORD));
+  await page.escape();
+  await answer(wrap());
+  assert.ok(page.button("Unlock…"));
+});
+
+it("Cancel after sending the app code waits for the removal answer", async () => {
+  const page = await openGate("remove", true);
+  const answer = page.pause(REMOVE);
+  await page.unlock();
+  await page.type("Authenticator app code", "222222");
+  const form = document.querySelector("dialog[open] form")!;
+  await act(async () => {
+    form.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+  });
+  await page.until(() => page.requests.includes(REMOVE), "the removal request");
+  await page.cancel();
+  assert.doesNotMatch(page.text(), /Nothing was removed/);
+  await answer(Response.json({ success: true }));
+  assert.ok(!document.querySelector("dialog[open]"));
+  assert.equal(page.requests.filter((path) => path === REMOVE).length, 1);
+});
+
+it("closing while a wait is being cancelled stops the subsequent removal", async () => {
+  const page = await openGate("remove", false, true);
+  const answer = page.pause(CANCEL);
+  await page.unlock();
+  await page.until(() => page.requests.includes(CANCEL), "the cancellation of the wait");
+  await page.escape();
+  assert.ok(document.querySelector("dialog[open]"));
+  await answer(Response.json({ success: true, cancelled: true }));
+  assert.ok(!page.requests.includes(REMOVE));
+  assert.deepEqual(signatures, ["cancelLockWait"]);
+  assert.match(page.text(), /Nothing was removed/);
+  assert.ok(!page.text().includes(lockCopy.unlockedBody));
+});

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { act } from "react";
-import { FACTORS, home, type LockedRoutes, NONE, protectedExport } from "./home-fixture";
+import { FACTORS, LAPTOP, home, type LockedRoutes, NONE, protectedExport } from "./home-fixture";
 import {
   NO_KEYS_SIDE_RECORDS,
   verifyCeremonyProof,
@@ -224,21 +224,6 @@ it("the factors card warns an app-only owner with the lock on that losing the ap
 const LOCK_CELL = "abcdefghijklmn23";
 const LOCK_TENANT = "44444444-4444-4444-8444-444444444444";
 const LOCK_SESSION = "55555555-5555-4555-8555-555555555555";
-const LAPTOP = {
-  id: "11111111-1111-4111-8111-111111111111",
-  credentialId: "AQIDBAUGBwgJCgsMDQ4PEA",
-  name: "Laptop",
-  attachment: "platform",
-  transports: ["internal"],
-  aaguid: "00000000-0000-0000-0000-000000000000",
-  backupEligible: false,
-  backedUp: false,
-  userVerified: true,
-  prfEnabled: false,
-  createdAt: "2026-01-01T00:00:00Z",
-  lastUsedAt: null,
-  status: { state: "active" },
-};
 const ACTIVE_APP = {
   id: "app-1",
   state: "active",
@@ -569,4 +554,52 @@ it("a replacement session cannot finish an export waiting for unlock", async () 
   assert.ok(document.querySelector("dialog") === null);
   assert.deepEqual(page.api.exportPosts, []);
   assert.equal(page.api.codeUnlocks(), 0);
+});
+
+it("Cancel dismisses the browser passkey prompt and ignores a late credential", async (t) => {
+  const cell = await lockedCellRoutes();
+  cell.routes.status.wraps = [{ method: "prf_passkey" }];
+  const page = await home(NONE, cell.routes, undefined, undefined, {
+    intercept: (path) =>
+      path.endsWith("/unlock/passkey/options")
+        ? Promise.resolve(Response.json({ success: true, options: { challenge: "Y2hhbGxlbmdl" } }))
+        : undefined,
+  });
+  const original = Object.getOwnPropertyDescriptor(globalThis, "PublicKeyCredential");
+  Object.defineProperty(globalThis, "PublicKeyCredential", { configurable: true, value: class {} });
+  t.after(() => {
+    if (original) Object.defineProperty(globalThis, "PublicKeyCredential", original);
+    else Reflect.deleteProperty(globalThis, "PublicKeyCredential");
+  });
+  const answer = Promise.withResolvers<unknown>();
+  const signals: AbortSignal[] = [];
+  Object.assign(navigator, {
+    credentials: {
+      get({ signal }: { signal: AbortSignal }) {
+        signals.push(signal);
+        return answer.promise;
+      },
+    },
+  });
+  await page.click("Unlock…");
+  await page.click(lockCopy.usePasskey);
+  await page.until(() => signals.length, "the browser prompt");
+  await clickInDialog(page, "Cancel");
+  const data = new Uint8Array(37);
+  data[32] = 4;
+  await act(async () =>
+    answer.resolve({
+      id: "AQ",
+      type: "public-key",
+      rawId: data.buffer,
+      response: {
+        authenticatorData: data.buffer,
+        clientDataJSON: data.buffer,
+        signature: data.buffer,
+      },
+      getClientExtensionResults: () => ({ prf: { results: { first: new Uint8Array(32) } } }),
+    })
+  );
+  assert.ok(!page.requests.some((path) => path.endsWith("/unlock/passkey")));
+  assert.ok(signals[0].aborted);
 });
