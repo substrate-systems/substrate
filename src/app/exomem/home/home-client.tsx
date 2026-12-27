@@ -7,7 +7,6 @@ import { Button, ButtonLink } from "@/components/exomem/Button";
 import { Notice } from "@/components/exomem/Notice";
 import { ImportDocuments } from "./home-import";
 import { HomePasteForm } from "./home-paste";
-import { AccountEmailChange } from "./account-email-change";
 import { appPagePathHere } from "@/lib/exomem-hosted/hosted-browser";
 import { HOME_YOUR_DATA_ANCHOR } from "@/lib/exomem/home-anchors";
 import { CLOUD_ENCRYPTED_EXPORT_FORMAT } from "@/lib/exomem/cloud-export-contract";
@@ -137,7 +136,7 @@ export default function HomeClient() {
     firstFullRead,
     refreshAccount,
     refreshStatus,
-    refreshEmailAccount,
+    emailChange,
     lockNoticeDismissed,
     paste,
     pasteSession,
@@ -843,17 +842,7 @@ export default function HomeClient() {
               plan={planView(variant, account, billing, clock)}
               storage={storage}
               email={shownEmail}
-              emailControl={
-                !signedOut && !signingOut && account?.kind === "owner" && accountSnapshot ? (
-                  <AccountEmailChange
-                    key={`${accountSnapshot.csrfToken}:${account.email}`}
-                    account={account}
-                    csrfToken={accountSnapshot.csrfToken}
-                    onAccountChanged={refreshEmailAccount}
-                    onAccountRefresh={refreshEmailAccount}
-                  />
-                ) : undefined
-              }
+              emailControl={emailChange?.row}
               monthlyUpdateControl={
                 !signedOut && !signingOut && account?.monthlyUpdateEmail ? (
                   <MonthlyUpdateEmail

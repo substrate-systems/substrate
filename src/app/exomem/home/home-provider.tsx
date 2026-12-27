@@ -17,6 +17,7 @@ import {
 } from "@/lib/exomem-hosted/hosted-browser";
 import { PENDING_TRANSACTION_KEY } from "@/components/PaddleTransactionOpener";
 import { signOut } from "./home-api";
+import { useAccountEmailChange } from "./account-email-change";
 import { StorageDialog } from "./home-storage";
 import { SignedOutDialog } from "./home-dialogs";
 import { HomeHeader, HomeWeb } from "./home-chrome";
@@ -174,6 +175,9 @@ function useHomeWork({ options, browserSession, detectReplacementSession }: Sess
       status?.importAvailable === true &&
       status.lifecycle.state === "ready"
   );
+  const owner =
+    reads.inHome && !signedOut && !signingOut && account?.kind === "owner" ? accountSnapshot : null;
+  const emailChange = useAccountEmailChange(owner, reads.refreshAccount);
   const [storageOpen, setStorageOpen] = useState(false);
   const reviewer = account?.kind === "reviewer";
   const shownEmail = account ? (reviewer ? "reviewer (sample account)" : account.email) : null;
@@ -191,6 +195,8 @@ function useHomeWork({ options, browserSession, detectReplacementSession }: Sess
       : null;
   return {
     ...options,
+    emailChange,
+    owner,
     storageOpen,
     openStorage: () => setStorageOpen(true),
     closeStorage() {
@@ -258,6 +264,7 @@ function HomeSession({ children, ...session }: Session & { children: ReactNode }
       />
 
       {children}
+      {home.emailChange?.dialog}
       <SignedOutDialog
         open={home.signedOut}
         onDone={() => window.location.replace(appPagePathHere("/exomem"))}

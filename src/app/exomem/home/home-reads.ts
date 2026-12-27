@@ -161,10 +161,6 @@ export function useHomeReads(
     }
   }, [current, goToSignIn, detectReplacementSession]);
 
-  const refreshEmailAccount = useCallback(() => {
-    void refreshAccount();
-  }, [refreshAccount]);
-
   const refreshApps = useCallback(async () => {
     if (!current()) return;
     try {
@@ -336,7 +332,6 @@ export function useHomeReads(
     firstFullRead,
     refreshStatus,
     refreshAccount,
-    refreshEmailAccount,
     lockNoticeDismissed,
     isCurrent: current,
   };

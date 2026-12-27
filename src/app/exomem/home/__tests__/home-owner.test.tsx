@@ -120,3 +120,59 @@ it("a storage quote survives a page change and confirms the same operation once"
     { action: "confirm", tenantBinding, operationId: operation.id },
   ]);
 });
+
+it("the email draft and its status poll continue while the page is away", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now: Date.now() });
+  const page = await home(NONE);
+  const reads = () =>
+    page.requests.filter((path) => path === "/api/evermatter/account/email-change");
+  await page.click("Change…");
+  await page.type("New email", "new@example.test");
+  assert.equal(reads().length, 1);
+  await page.show(false);
+  await act(async () => t.mock.timers.tick(30_000));
+  assert.equal(reads().length, 2);
+  await page.show(true);
+  assert.equal(reads().length, 2);
+  assert.equal(
+    document.querySelector<HTMLInputElement>('dialog[open] input[type="email"]')?.value,
+    "new@example.test"
+  );
+});
+
+it("a sign-in in another tab discards the email draft and its pending reply", async () => {
+  const reply = Promise.withResolvers<Response>();
+  const page = await home(NONE, undefined, undefined, undefined, {
+    intercept(path, init) {
+      if (path === "/api/evermatter/account/email-change" && init?.method === "POST")
+        return reply.promise;
+    },
+  });
+  await page.click("Change…");
+  await page.type("New email", "draft@example.test");
+  await page.submit("Send the links");
+  assert.ok(page.text().includes("Queuing the links…"));
+  document.cookie = "exomem_csrf=replacement";
+  await act(async () =>
+    window.dispatchEvent(
+      new page.dom.window.StorageEvent("storage", {
+        key: "evermatter-access-session",
+      })
+    )
+  );
+  assert.equal(document.querySelector("dialog"), null);
+  const calls = page.requests.length;
+  await act(async () =>
+    reply.resolve(
+      Response.json({
+        success: true,
+        state: "pending",
+        delivery: "queued",
+        requestId: "previous",
+        expiresAt: new Date().toISOString(),
+      })
+    )
+  );
+  assert.equal(page.text(), "");
+  assert.equal(page.requests.length, calls);
+});
