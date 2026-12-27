@@ -83,6 +83,8 @@ export interface Drawing {
    * block fills the screen, and moves it with the page the rest of the time.
    */
   readonly sticksIn?: HTMLElement;
+  /** The drawing has no room at this window size, so its part of the page goes without. */
+  readonly away?: boolean;
   /** Solid drawings are made of the points themselves: flat, golden, and warm on a light ground. */
   readonly solid?: boolean;
   /** The pointer's light walks over the points. */

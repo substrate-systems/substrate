@@ -107,6 +107,39 @@ test("fits the screen without sideways scrolling", async ({ page }) => {
   }
 });
 
+test("no chat is cut off, and the year shows, in a small window", async ({ page }) => {
+  await page.goto("/exomem");
+  // Phones upright with their browser bars, phones on their side, 200% zoom, short PC windows.
+  for (const [width, height] of [
+    [320, 568],
+    [360, 560],
+    [375, 553],
+    [390, 664],
+    [412, 701],
+    [667, 375],
+    [844, 390],
+    [720, 450],
+    [960, 600],
+    [1280, 600],
+    [1920, 700],
+  ]) {
+    await page.setViewportSize({ width, height });
+    const cut = await page.locator("#talk article:not(:last-child)").evaluateAll((chats) =>
+      chats.map((chat) => {
+        const said = chat.children[1] as HTMLElement;
+        const answer = said.lastElementChild as HTMLElement;
+        const below = answer.offsetTop + answer.offsetHeight - said.offsetTop - said.offsetHeight;
+        return Math.max(0, below);
+      })
+    );
+    expect(cut, `${width} × ${height}`).toEqual(cut.map(() => 0));
+    if (height < 500) {
+      await expect(page.locator("#talk").getByText("9 June").last()).toBeVisible();
+      await expect(page.locator("#year").getByText("I locked myself out!")).toBeVisible();
+    }
+  }
+});
+
 test("holds still under reduced motion and still reads", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/exomem");

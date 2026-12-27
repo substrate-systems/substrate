@@ -203,8 +203,9 @@ test("a returning landing tab rechecks an expired session and a later sign-in", 
   await expect(page.getByRole("link", { name: "Go to Home", exact: true }).first()).toBeVisible();
 });
 
-test("an address typed on the landing gets one code, and a corrected one gets its own", async ({
+test("an address typed on the landing gets one code, and a corrected one replaces it", async ({
   page,
+  context,
 }) => {
   const starts: string[] = [];
   page.on("request", (request) => {
@@ -216,21 +217,27 @@ test("an address typed on the landing gets one code, and a corrected one gets it
     await page.getByRole("link", { name: "Start with your email", exact: true }).first().click();
     await page.getByRole("textbox", { name: "Your email" }).fill(email);
     await page.keyboard.press("Enter");
-    await expect(page.getByRole("heading", { name: sentCopy.title })).toBeVisible();
-    await expect(page.getByText(email)).toBeVisible();
+    await expect(page).toHaveURL(/\/exomem\/sign-in$/);
   };
 
+  // One browser gets one email a minute whatever the address, so the page says that it sent none.
   const mistyped = uniqueEmail("landing-mistyped");
   await typeOnLanding(mistyped);
-  await expect(page).toHaveURL(/\/exomem\/sign-in$/);
+  await expect(page.getByRole("heading", { name: sentCopy.title })).toBeVisible();
+  const corrected = uniqueEmail("landing-corrected");
+  await typeOnLanding(corrected);
+  await expect(page.getByRole("heading", { name: limitedCopy.title.browser })).toBeVisible();
+  expect(starts).toEqual([mistyped, corrected]);
+
+  // The same person a minute later, in a browser without that wait.
+  await context.clearCookies();
+  await typeOnLanding(corrected);
+  await expect(page.getByRole("heading", { name: sentCopy.title })).toBeVisible();
+  await expect(page.getByText(corrected)).toBeVisible();
   await page.reload();
   await expect(page.getByRole("heading", { name: sentCopy.title })).toBeVisible();
-  expect(starts).toEqual([mistyped]);
-
-  const email = uniqueEmail("landing-corrected");
-  await typeOnLanding(email);
-  expect(starts).toEqual([mistyped, email]);
-  await typeCode(page, await startCodeFor(email));
+  expect(starts).toEqual([mistyped, corrected, corrected]);
+  await typeCode(page, await startCodeFor(corrected));
   await expect(page).not.toHaveURL(/\/exomem\/sign-in$/);
 });
 

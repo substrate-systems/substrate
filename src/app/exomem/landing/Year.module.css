@@ -168,7 +168,8 @@
   }
 }
 
-@media (scripting: none) {
+/* As for the chats: without scripts, and in a window too small to hold the whole year. */
+@media (scripting: none), (max-height: 529px), (max-width: 339px) {
   .run,
   .stage {
     position: static;
@@ -179,6 +180,12 @@
     display: block;
   }
 
+  .line {
+    height: 240px;
+  }
+}
+
+@media (scripting: none) {
   .line {
     display: none;
   }

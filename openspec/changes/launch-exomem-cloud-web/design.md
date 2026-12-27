@@ -14,6 +14,8 @@ The interactive map and Home constellation card are deferred together. The right
 Other signed-in pages keep their current boards where the canon leaves a shared frame undecided.
 The landing follows round 58 (`docs/exomem-design/reference/pages/evermatter-landing.html`): one canvas draws every picture, and the header, sections and footer are that page's own.
 Its people, places and records are invented examples, and nothing a visitor types into its demo leaves the page.
+The address typed into “Start with your email” goes to the sign-in page through the tab's own storage, never in a URL. That page takes it once, asks for its code at once, and keeps every limit on sign-in emails: a corrected address within the same minute is told to wait. An app's consent page never reads it.
+Where a window is too small to hold the chats or the year (a phone on its side, 200% zoom), they stand in the page one after another instead of staying on the screen.
 Phone flow columns centre between the 84 px header clearance and 150 px bottom band. Desktop columns centre in the full viewport.
 Tall states preserve header and origin clearance when those bands cannot contain the complete column without scrolling.
 

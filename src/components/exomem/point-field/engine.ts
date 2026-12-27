@@ -436,6 +436,7 @@ export class PointField {
     let best = this.rest;
     let bestSeen = 0;
     for (const drawing of this.drawings) {
+      if (drawing.away) continue;
       const box = drawing.element!.getBoundingClientRect();
       const seen = Math.min(box.bottom, this.height) - Math.max(box.top, 0);
       if (seen > Math.min(this.height * 0.2, box.height * 0.45) && seen > bestSeen) {

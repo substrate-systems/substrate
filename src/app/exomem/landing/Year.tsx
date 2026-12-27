@@ -18,6 +18,7 @@ const EVENTS = YEAR.map((event) => ({
 
 export function Year() {
   const run = useRef<HTMLDivElement>(null);
+  const stage = useRef<HTMLDivElement>(null);
   const line = useRef<HTMLDivElement>(null);
   const talk = useRef<HTMLDivElement>(null);
   const field = usePointField();
@@ -28,6 +29,7 @@ export function Year() {
   const drawingRef = useDrawing((field) =>
     timeline(field, {
       element: line.current!,
+      stage: stage.current!,
       sticksIn: run.current!,
       events: EVENTS,
       chosen: asked,
@@ -101,7 +103,7 @@ export function Year() {
   return (
     <section id="year" className={base.section}>
       <div ref={run} className={styles.run}>
-        <div className={styles.stage}>
+        <div ref={stage} className={styles.stage}>
           <div className={base.width}>
             <h2 className={base.title}>
               A year of small things,

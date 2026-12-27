@@ -5,6 +5,7 @@ import { AppMark } from "@/components/exomem/AppMark";
 import { DotE } from "@/components/exomem/DotE";
 import { useDrawing, usePointField } from "@/components/exomem/point-field/PointFieldProvider";
 import { clamp01 } from "@/components/exomem/point-field/math";
+import { sticks } from "@/components/exomem/point-field/sticks";
 import { topics, type Topics } from "@/components/exomem/point-field/drawings/topics";
 import { CLIENT_FAMILY_NAMES } from "@/lib/exomem-hosted/client-platforms";
 import base from "./base.module.css";
@@ -51,6 +52,12 @@ export function Chats() {
     let shown = 0;
 
     return field.follow(() => {
+      if (!sticks(stage.current!)) {
+        // The chats stand one after another, all of them readable.
+        for (const card of cards) card.removeAttribute("style");
+        away = true;
+        return false;
+      }
       const box = section.current!.getBoundingClientRect();
       const { height } = field;
       if (box.top > height * 1.2 || box.bottom < -height * 0.2) {
@@ -134,6 +141,7 @@ export function Chats() {
 
   /** A keyboard reaches the visitor's own chat before the page has scrolled to it. */
   function comeToOwn() {
+    if (!sticks(stage.current!)) return;
     const { top, height } = section.current!.getBoundingClientRect();
     const end = scrollY + top + height - innerHeight;
     if (Math.abs(end - scrollY) > innerHeight * 0.4) scrollTo({ top: end, behavior: "instant" });

@@ -37,31 +37,6 @@
   font-weight: 500;
 }
 
-/* The landing's calls to action ("Start with your email", Landing-Page board): Plex Mono
-   13.5 / 500, padding 13 20 around the label (12 19 inside the 1 px border), r 8, the line
-   height the board's buttons have; on a phone a full-width 52 px block, r 10, 14.5
-   (R20-Mobile). */
-.landing {
-  height: auto;
-  max-width: 100%;
-  padding: 12px 19px;
-  border-radius: 8px;
-  font-size: 13.5px;
-  font-weight: 500;
-  line-height: normal;
-  white-space: normal;
-}
-
-@media (max-width: 640px), (max-height: 480px) {
-  .landing {
-    width: 100%;
-    min-height: 52px;
-    padding: 12px 20px;
-    border-radius: 10px;
-    font-size: 14.5px;
-  }
-}
-
 /* A link drawn as a button (ButtonLink): centred like a button's label, never underlined. */
 .link {
   display: inline-flex;

@@ -1,6 +1,7 @@
 import type { PointField } from "../engine";
 import { blankTargets, clamp01, farthest, nearestLinks, seeded } from "../math";
 import type { Drawing, Link } from "../types";
+import { sticks } from "../sticks";
 import { drift } from "./drift";
 
 /** Four topics of four names each: the first name of a topic is its middle. */
@@ -74,6 +75,9 @@ export function topics(
   const drawing: Topics = {
     element: options.element,
     sticksIn: options.sticksIn,
+    get away() {
+      return !sticks(options.element);
+    },
     pointerLights: true,
     names: options.names.map((names) => [...names]),
     kept: options.names.map(() => false),

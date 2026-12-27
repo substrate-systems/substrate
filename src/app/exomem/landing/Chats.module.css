@@ -333,12 +333,79 @@
   }
 }
 
-/* Without scripts nothing moves the chats, so they stand one after another. */
-@media (scripting: none) {
+/* A window with less height, such as a phone's with its browser bars: the cards take more of it
+   and set their parts closer, so that the longest chat still fits. */
+@media (max-height: 700px), (max-width: 699px) and (max-height: 740px) {
+  .head {
+    height: 48px;
+  }
+
+  .said {
+    gap: 11px;
+    padding-block: 12px 4px;
+  }
+
+  .compose {
+    height: 48px;
+    margin-bottom: 8px;
+    padding-right: 1px;
+  }
+}
+
+@media (min-width: 700px) and (max-width: 1179px) and (max-height: 760px) {
+  .when {
+    translate: 0 -5svh;
+  }
+
+  .stack {
+    top: 32svh;
+    height: 66svh;
+  }
+}
+
+@media (min-width: 1900px) and (max-height: 740px) {
+  .stack {
+    width: 720px;
+    height: 70svh;
+  }
+
+  .said {
+    font-size: 19px;
+  }
+}
+
+/* Lower still: the message box of a chat that only shows goes; the visitor's own keeps it. */
+@media (max-height: 629px), (max-width: 699px) and (max-height: 660px) {
+  .compose:not(.live) {
+    display: none;
+  }
+}
+
+@media (max-width: 699px) and (max-height: 600px) {
+  .stack {
+    top: 30svh;
+    height: 68svh;
+  }
+
+  .when {
+    translate: 0 -7svh;
+  }
+
+  .said {
+    gap: 9px;
+    padding-top: 8px;
+    font-size: 16px;
+  }
+}
+
+/* Without scripts nothing moves the chats, and a small window (a phone on its side, a page at
+   200% zoom) would cut them off: there they stand one after another. */
+@media (scripting: none), (max-height: 529px), (max-width: 339px) {
   .talk,
   .stage {
     position: static;
     height: auto;
+    overflow: visible;
   }
 
   .stack {
@@ -360,7 +427,31 @@
     transform: none;
   }
 
-  .when,
+  .when {
+    display: none;
+  }
+
+  .chat .date {
+    position: static;
+    width: auto;
+    height: auto;
+    margin: 0;
+    clip-path: none;
+    color: var(--fg-secondary);
+    font: 14px/20px var(--font-mono-exo);
+    white-space: normal;
+  }
+
+  .said {
+    padding-bottom: 24px;
+  }
+
+  .own {
+    min-height: 190px;
+  }
+}
+
+@media (scripting: none) {
   .chat:last-child {
     display: none;
   }

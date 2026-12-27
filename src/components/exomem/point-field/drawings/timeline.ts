@@ -1,5 +1,6 @@
 import { rgba, type PointField } from "../engine";
 import { blankTargets, clamp01, easeInOut, TAU } from "../math";
+import { sticks } from "../sticks";
 import type { Drawing } from "../types";
 
 export type TimelineEvent = {
@@ -32,6 +33,8 @@ export function timeline(
   field: PointField,
   options: {
     element: HTMLElement;
+    /** What stays on the screen while `sticksIn` scrolls; where it does not, the line is run. */
+    stage: HTMLElement;
     sticksIn: HTMLElement;
     events: readonly TimelineEvent[];
     chosen: number;
@@ -56,7 +59,9 @@ export function timeline(
 
   const drawing: Timeline = {
     element,
-    sticksIn: options.sticksIn,
+    get sticksIn() {
+      return sticks(options.stage) ? options.sticksIn : undefined;
+    },
     chosen: options.chosen,
     hovered: -1,
     lay(width, height) {
@@ -76,12 +81,13 @@ export function timeline(
     },
     live({ targets, time }) {
       const box = options.sticksIn.getBoundingClientRect();
-      const { height: windowHeight, reduced } = field;
+      const { height: windowHeight } = field;
+      const run = field.reduced || !drawing.sticksIn;
       const progress = phone
         ? clamp01((windowHeight * 0.62 - box.top) / (box.height - windowHeight * 0.38))
         : clamp01(-box.top / (box.height - windowHeight));
-      along = reduced ? 1 : clamp01(progress / (phone ? 0.66 : 0.6));
-      const end = reduced || progress > (phone ? 0.7 : 0.64);
+      along = run ? 1 : clamp01(progress / (phone ? 0.66 : 0.6));
+      const end = run || progress > (phone ? 0.7 : 0.64);
       if (end !== ended) {
         ended = end;
         if (end) endedAt = time;
