@@ -34,6 +34,19 @@ export const startCopy = {
   switched: (email: string) => `Signed out of ${email}. Enter the email you want to use.`,
 };
 
+/** The line under an email field (email-check.ts), verbatim from the landing page's design. */
+export const emailCheckCopy = {
+  empty: "Type your email.",
+  noAt: "An address needs an @.",
+  noName: "The name before the @ is missing.",
+  manyAts: "One @ is enough.",
+  noDomain: "Add what comes after the @.",
+  noEnding: "Add the ending, such as .com.",
+  wrongEnding: "That ending is not right.",
+  /** The suggested address follows, as a button that fills the field. */
+  didYouMean: "Did you mean",
+};
+
 export const sentCopy = {
   /**
    * The board says "Check your email". The step is the same for every address and claims nothing

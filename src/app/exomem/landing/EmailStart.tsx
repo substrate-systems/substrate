@@ -3,7 +3,8 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type MouseEvent } from "react";
 import { flushSync } from "react-dom";
 import { productHref } from "@/lib/exomem/product-href";
-import { failureCopy } from "../_journey/copy";
+import { emailCheckCopy } from "../_journey/copy";
+import { checkEmail, submitEmail } from "../_journey/email-check";
 import { handOverAddress } from "../_journey/start-handover";
 import base from "./base.module.css";
 import styles from "./EmailStart.module.css";
@@ -16,6 +17,12 @@ const OPEN = "Open Evermatter";
 const FIELD_WIDTH = 400;
 /** The width animation, after which the button is free to size itself again. */
 const SETTLED_MS = 480;
+/** How long the typing rests before the line under the field speaks up. */
+const PAUSE_MS = 450;
+
+/** The line under the field. It keeps its words while it fades, so `on` says whether it counts. */
+type Line = { on: boolean; wrong?: string; suggestion?: string };
+const NO_LINE: Line = { on: false };
 
 /**
  * "Start with your email": the button opens into the field. The address goes to the sign-in page
@@ -26,12 +33,14 @@ const SETTLED_MS = 480;
 export function EmailStart() {
   const { authenticated, href } = useLandingAccount();
   const [open, setOpen] = useState(false);
-  const [refused, setRefused] = useState(false);
+  const [line, setLine] = useState(NO_LINE);
   const box = useRef<HTMLSpanElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const closedWidth = useRef(0);
   const settle = useRef(0);
-  const message = useId();
+  const pause = useRef(0);
+  const held = useRef<string>(undefined);
+  const lineId = useId();
   // A session read that is under way must not close the field under the person's hands.
   const shown = open && authenticated !== true;
 
@@ -42,14 +51,41 @@ export function EmailStart() {
       if (input.current) input.current.value = "";
       if (box.current) box.current.style.width = "";
       setOpen(false);
-      setRefused(false);
+      forgetLine();
     };
     window.addEventListener("pageshow", cameBack);
     return () => {
       window.removeEventListener("pageshow", cameBack);
       window.clearTimeout(settle.current);
+      window.clearTimeout(pause.current);
     };
   }, []);
+
+  function forgetLine() {
+    window.clearTimeout(pause.current);
+    held.current = undefined;
+    setLine(NO_LINE);
+  }
+
+  /** Good news and a change of what is wrong show at once; what is new waits for a pause. */
+  function check(now: boolean) {
+    window.clearTimeout(pause.current);
+    const typed = input.current!.value;
+    const result = checkEmail(typed);
+    const wrong = !result.ok && (now || typed.trim()) ? result.message : undefined;
+    const suggestion = result.ok ? result.suggestion : undefined;
+    const show = () => setLine({ on: true, wrong, suggestion });
+    if (!wrong && !suggestion) return setLine((before) => ({ ...before, on: false }));
+    if (now || (wrong && line.on && line.wrong)) return show();
+    if (suggestion !== line.suggestion) setLine((before) => ({ ...before, on: false }));
+    pause.current = window.setTimeout(show, PAUSE_MS);
+  }
+
+  function takeSuggestion() {
+    input.current!.value = line.suggestion!;
+    input.current!.focus();
+    check(true);
+  }
 
   function openField(event: MouseEvent) {
     const modified = event.metaKey || event.ctrlKey || event.shiftKey || event.altKey;
@@ -70,7 +106,7 @@ export function EmailStart() {
 
   function close() {
     setOpen(false);
-    setRefused(false);
+    forgetLine();
     const element = box.current;
     if (!element) return;
     element.style.width = `${closedWidth.current}px`;
@@ -82,10 +118,15 @@ export function EmailStart() {
     event.preventDefault();
     const field = input.current!;
     field.value = field.value.trim();
-    if (!event.currentTarget.checkValidity()) {
-      setRefused(true);
+    check(true);
+    const answer = submitEmail(field.value, held.current);
+    if (answer === "refuse") {
       nod(event.currentTarget);
       field.focus();
+      return;
+    }
+    if (answer === "hold") {
+      held.current = field.value;
       return;
     }
     handOverAddress(field.value);
@@ -94,6 +135,7 @@ export function EmailStart() {
     window.location.assign(productHref("/exomem/sign-in"));
   }
 
+  const wrong = line.on && line.wrong !== undefined;
   const label = authenticated === true ? HOME : authenticated === false ? START : OPEN;
   return (
     <span
@@ -122,25 +164,40 @@ export function EmailStart() {
         {/* Without a name, so that a browser that submits the form itself puts no address in the URL. */}
         <input
           ref={input}
-          onChange={() => setRefused(false)}
+          onChange={() => check(false)}
           type="email"
           required
-          pattern="[^\s@]+@[^\s@]+\.[^\s@]+"
           autoComplete="email"
           placeholder="you@example.com"
           aria-label="Your email"
-          aria-invalid={refused || undefined}
-          aria-describedby={refused ? message : undefined}
+          aria-invalid={wrong || undefined}
+          aria-describedby={line.on ? lineId : undefined}
         />
         <button className={base.iconButton} aria-label="Email me a code">
           <svg viewBox="0 0 22 22" aria-hidden="true">
             <path d="M4.5 11h13M12 5.5l5.5 5.5-5.5 5.5" />
           </svg>
         </button>
+        {/* Inside the form: it can show the address, which no analytics may capture. */}
+        <p id={lineId} role="status" className={styles.line}>
+          <span className={line.on ? styles.on : undefined} inert={!line.on}>
+            {line.wrong}
+            {line.suggestion && (
+              <>
+                {emailCheckCopy.didYouMean}{" "}
+                <button
+                  type="button"
+                  // The field keeps the focus, and a phone its keyboard.
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={takeSuggestion}
+                >
+                  {line.suggestion}
+                </button>
+              </>
+            )}
+          </span>
+        </p>
       </form>
-      <span id={message} role="status" className={styles.message}>
-        {refused ? failureCopy.invalidEmail : ""}
-      </span>
     </span>
   );
 }

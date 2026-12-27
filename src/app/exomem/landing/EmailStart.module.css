@@ -9,15 +9,8 @@
   transition: width 0.46s cubic-bezier(0.2, 0.7, 0.2, 1);
 }
 
-.start > :not(.message) {
+.start > * {
   grid-area: 1 / 1;
-}
-
-.message:not(:empty) {
-  padding: 10px 2px 0;
-  color: var(--fg-primary);
-  font-size: 15px;
-  line-height: 22px;
 }
 
 .button {
@@ -61,6 +54,7 @@
 }
 
 .form {
+  position: relative;
   display: flex;
   align-items: center;
   width: 100%;
@@ -112,6 +106,47 @@
   transition: opacity 0.25s 0.06s;
 }
 
+.form:has([aria-invalid="true"]) {
+  border-style: dashed;
+}
+
+/* Over the page below, so that nothing moves when it comes and goes. */
+.line {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 20px;
+  right: 0;
+  color: var(--fg-secondary);
+  font-size: 14px;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+
+.line > span {
+  display: block;
+  opacity: 0;
+  transform: translateY(-4px);
+  transition:
+    opacity 0.18s,
+    transform 0.22s var(--ease-settle);
+}
+
+.line > .on {
+  opacity: 1;
+  transform: none;
+  pointer-events: auto;
+}
+
+.line button {
+  min-height: 28px;
+  color: var(--fg-primary);
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  cursor: pointer;
+}
+
 .refused {
   animation: nod 0.36s;
 }
@@ -135,6 +170,17 @@
 @media (hover: none), (pointer: coarse) {
   .button:active {
     opacity: 0.86;
+  }
+}
+
+/* The line takes the place of the words under the field. */
+@media (max-width: 820px) {
+  .start + * {
+    transition: opacity 0.2s;
+  }
+
+  .start:has(.on) + * {
+    opacity: 0;
   }
 }
 
