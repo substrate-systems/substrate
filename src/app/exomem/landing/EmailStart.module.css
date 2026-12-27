@@ -181,6 +181,8 @@
 
   .start:has(.on) + * {
     opacity: 0;
+    /* It lies over the line, and must not take a tap meant for the suggestion. */
+    pointer-events: none;
   }
 }
 

@@ -75,11 +75,18 @@ test("the line under the email field answers a pause, and its suggestion works b
   await page.keyboard.press("Enter");
   await expect(field).toHaveValue("somebody@example.com");
   await expect(field).toBeFocused();
-  await expect(suggestion).toHaveCount(0);
+  // The line keeps its words while it fades, out of reach and no longer the field's description.
+  await expect(field).not.toHaveAttribute("aria-describedby");
+  await expect(page.locator("[inert]").filter({ has: suggestion }).first()).toBeAttached();
 
+  // A tap takes it too, and the field stays open.
+  await field.fill("somebody@gmial.com");
+  await page.getByRole("button", { name: "somebody@gmail.com" }).click();
+  await expect(field).toHaveValue("somebody@gmail.com");
+  await expect(field).toBeFocused();
+
+  // The address that was held back once goes through as typed.
   await field.fill("somebody@example.con");
-  await field.press("Enter");
-  await expect(suggestion).toBeVisible();
   await field.press("Enter");
   await expect(page).toHaveURL(/\/exomem\/sign-in$/);
   await expect(page.getByLabel("Email", { exact: true })).toHaveValue("somebody@example.con");
