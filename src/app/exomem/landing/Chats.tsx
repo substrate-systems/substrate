@@ -190,7 +190,7 @@ export function Chats() {
 function ChatHead({ app }: { app: DemoApp }) {
   return (
     <header className={styles.head}>
-      <AppMark app={app} />
+      <AppMark app={app} inChat />
       <b>{DEMO_APPS[app].name}</b>
       <span className={styles.connected}>
         <DotE />

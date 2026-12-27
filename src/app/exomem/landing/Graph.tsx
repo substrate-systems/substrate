@@ -185,7 +185,7 @@ export function Graph() {
       >
         <div className={styles.under}>
           <div className={styles.answer} data-shown={shown ? "" : undefined}>
-            {question ? <AppMark app={question.app} /> : <DotE />}
+            {question ? <AppMark app={question.app} inChat /> : <DotE />}
             <p aria-live="polite">
               {shown && "thinking" in shown && shown.thinking && (
                 <span className={styles.thinking} />

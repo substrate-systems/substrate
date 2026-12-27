@@ -96,7 +96,7 @@ describe("Exomem marketplace public surface", () => {
     assert.match(privacy, /legitimate interests/i);
     assert.match(privacy, /Estonian Data Protection Inspectorate/i);
     assert.doesNotMatch(privacy, /Draft|Owner review required/i);
-    assert.match(support, /founder@substratesystems\.io/);
+    assert.match(support, /email <ContactAddress \/> with/);
   });
 
   // The terms carry the DSA points of contact: the Article 11 contact with its accepted

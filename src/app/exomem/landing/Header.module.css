@@ -47,6 +47,10 @@
   transition: transform 0.3s var(--ease-settle);
 }
 
+.nav a[aria-current]::after {
+  transform: none;
+}
+
 .theme {
   display: grid;
   flex: none;

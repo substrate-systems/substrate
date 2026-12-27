@@ -1,4 +1,4 @@
-/* Three steps, whose data it is, running it yourself, the end and the footer. */
+/* Three steps, whose data it is, running it yourself and the end. */
 .start {
   position: relative;
   padding-top: clamp(50px, 6vw, 90px);
@@ -153,30 +153,6 @@ div.endActions {
   margin-top: 38px;
 }
 
-.footer {
-  position: relative;
-  z-index: 1;
-  padding: 110px 0 60px;
-}
-
-.footer > div {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 28px;
-  color: var(--fg-secondary);
-  font-size: 16px;
-}
-
-.footer nav {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 28px;
-}
-
-.copyright {
-  margin-left: auto;
-}
-
 @media (hover: none), (pointer: coarse) {
   .step::before,
   .owned b {
@@ -213,18 +189,6 @@ div.endActions {
 }
 
 @media (max-width: 699px) {
-  /* Rows of 40 px to tap, with the text where the design draws it. */
-  .footer nav {
-    row-gap: 15px;
-    margin-block: -6.5px;
-  }
-
-  .footer nav a {
-    display: inline-flex;
-    align-items: center;
-    min-height: 40px;
-  }
-
   .start {
     padding-top: 92px;
   }
@@ -275,11 +239,6 @@ div.endActions {
   div.endActions {
     display: grid;
     justify-content: stretch;
-  }
-
-  .copyright {
-    width: 100%;
-    margin: 0;
   }
 }
 

@@ -21,7 +21,14 @@ const Field = createContext<PointField | null>(null);
  * Gives a page its one canvas. The parent must be positioned and as high as the page; its content
  * goes on top with a z-index of 1. The parts of the page add their drawings with `useDrawing`.
  */
-export function PointFieldProvider({ children }: { children: ReactNode }) {
+export function PointFieldProvider({
+  still = false,
+  children,
+}: {
+  /** A page for reading: what is drawn in its margins stands still. */
+  still?: boolean;
+  children: ReactNode;
+}) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const layer = useRef<HTMLDivElement>(null);
   const [field, setField] = useState<PointField | null>(null);
@@ -37,7 +44,7 @@ export function PointFieldProvider({ children }: { children: ReactNode }) {
     const start = () => {
       leaveTurn();
       current?.destroy();
-      current = new PointField(canvas.current!, layer.current!, edges);
+      current = new PointField(canvas.current!, layer.current!, edges, still);
       leaveTurn = joinThemeTurn(current);
       setField(current);
     };
@@ -51,7 +58,7 @@ export function PointFieldProvider({ children }: { children: ReactNode }) {
       current?.destroy();
     };
     return () => stop.current();
-  }, []);
+  }, [still]);
 
   return (
     <Field.Provider value={field}>

@@ -291,3 +291,9 @@
   -webkit-font-smoothing: auto;
   -moz-osx-font-smoothing: auto;
 }
+
+/* globals.css scrolls smoothly: a new page would glide up to its top, and Back down to its place.
+   What should glide here asks for it by itself. */
+:root[data-evermatter] {
+  scroll-behavior: auto;
+}
