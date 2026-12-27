@@ -56,7 +56,7 @@ export function AppSays({
 }) {
   return (
     <div className={`${styles.app} ${className}`}>
-      <AppMark app={app} />
+      <AppMark app={app} inChat />
       <div>{children}</div>
     </div>
   );
