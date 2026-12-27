@@ -23,6 +23,7 @@ const productPages: Record<ProductPublicPage, Omit<Route, "path">> = {
   privacy: { changeFrequency: "yearly", priority: 0.3 },
   terms: { changeFrequency: "yearly", priority: 0.3 },
   support: { changeFrequency: "monthly", priority: 0.4 },
+  source: { changeFrequency: "yearly", priority: 0.2 },
 };
 
 const staticRoutes: Route[] = [

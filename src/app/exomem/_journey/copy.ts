@@ -511,6 +511,12 @@ export const failureCopy = {
 /** A date the account does not know yet (Known with a reason), in a sentence that needs one. */
 export const unknownDate = "a date not known yet";
 
+export const sourceCopy = {
+  title: "Source code",
+  description:
+    "The two repositories that make up Evermatter, the licence of each, and the terms in plain words.",
+} as const;
+
 export const notFoundCopy = {
   tab: "Page not found",
   title: "This page isn’t here",
