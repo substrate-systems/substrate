@@ -107,9 +107,13 @@ export async function switchTheme(page: Page, theme: "light" | "dark") {
   const ground = computedColour(exomemTokens()[theme]["--bg-base"]);
   await expect
     .poll(() =>
-      page.evaluate(
-        () => getComputedStyle(document.querySelector("main") ?? document.body).backgroundColor
-      )
+      page.evaluate(() => {
+        // The pages of the public site stand on a ground that is not their own.
+        let part: Element = document.querySelector("main") ?? document.body;
+        const colour = () => getComputedStyle(part).backgroundColor;
+        while (colour() === "rgba(0, 0, 0, 0)" && part.parentElement) part = part.parentElement;
+        return colour();
+      })
     )
     .toBe(ground);
 }
