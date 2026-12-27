@@ -4,6 +4,8 @@ import { loadExportTtlHours } from "@/lib/exomem-hosted/cloud-config";
 import { cloudExportsEnabled } from "@/lib/exomem-hosted/cloud-exports";
 import { buildExomemMetadata } from "@/lib/exomem/metadata";
 import { ExomemPublicPage } from "../public-page";
+import { ContactAddress } from "../reading/ContactAddress";
+import { Section } from "../reading/Section";
 import { slotText, type ClaimFacts, type ClaimSlot } from "./claims";
 
 export const metadata = buildExomemMetadata({
@@ -27,200 +29,219 @@ export default function ExomemPrivacyPage() {
   // page is static, so it reads the flag at build, and a flag change takes a deploy.
   const exportOffered = cloudExportsEnabled();
   return (
-    <ExomemPublicPage title="Evermatter Cloud privacy" eyebrow="Revised 26 December 2026">
-      <p>
-        This policy covers the Evermatter Cloud service and its public product, account, OAuth, and
-        support pages. The data controller is Substrate Systems OÜ (Estonian registry code
-        17394552), Siidisaba tn 13/2-14, 11311 Tallinn, Estonia. Privacy questions and rights
-        requests can be sent to{" "}
-        <a href="mailto:founder@substratesystems.io">founder@substratesystems.io</a>.
-      </p>
+    <ExomemPublicPage
+      page="/exomem/privacy"
+      title="Evermatter Cloud privacy"
+      note="Revised 26 December 2026"
+      drawing={{ picture: "house" }}
+      start={
+        <div data-prose>
+          <p>
+            This policy covers the Evermatter Cloud service and its public product, account, OAuth,
+            and support pages. The data controller is Substrate Systems OÜ (Estonian registry code
+            17394552), Siidisaba tn 13/2-14, 11311 Tallinn, Estonia. Privacy questions and rights
+            requests can be sent to <ContactAddress />.
+          </p>
+        </div>
+      }
+    >
+      <Section id="data" title="Data we process">
+        <ul>
+          <li>
+            <strong>Account and authorization data:</strong> email address, invitation and consent
+            state, client registration metadata, session and OAuth token digests, and account
+            status. Ordinary Cloud sign-in is passwordless. Directory reviewers use dedicated
+            credentials for a separate sample account; the authentication database stores a password
+            hash, not the raw password.
+          </li>
+          <li>
+            <strong>Your knowledge store:</strong> Markdown, media, links, metadata, searches, and
+            changes you send through an authorized Evermatter client. Search indexes and caches are
+            derived from this content. Stored originals, such as recordings, videos, and large
+            files, may sit in a separate encrypted object store instead of on your cell&apos;s disk
+            (see the security boundary below).
+          </li>
+          <li>
+            <strong>Saved links and fetched pages:</strong> when you, or an AI client acting for
+            you, ask Cloud to save a link, Cloud fetches that one public page, document or audio
+            file and stores it in your account only. The fetch respects the site&apos;s robots.txt,
+            names itself in its User-Agent, sends no login or cookies, and never gets past a paywall
+            or a bot check. Where a site reserves text and data mining, Cloud keeps only the link.
+            For a YouTube video, Cloud may keep the video&apos;s existing captions, obtained through
+            a transcript provider; it never keeps the video or its audio.
+          </li>
+          <li>
+            <strong>Operations and security data:</strong> timestamps, coarse counts and sizes, a
+            per-tenant quiet hour derived from those counts to schedule maintenance, client/protocol
+            version, opaque request and resource identifiers, rate-limit records, service health,
+            and security events.
+            {loggingText === null ? null : ` ${loggingText}`}
+          </li>
+          <li>
+            <strong>Billing data:</strong> Paddle customer, transaction, subscription, product, and
+            status identifiers. Paddle handles payment-card details; Evermatter does not receive
+            them.
+          </li>
+          <li>
+            <strong>Support data:</strong> messages and content-free diagnostics you choose to send
+            us. Please do not send knowledge content, tokens, invite links, or screenshots
+            containing them.
+          </li>
+        </ul>
+      </Section>
 
-      <h2>Data we process</h2>
-      <ul>
-        <li>
-          <strong>Account and authorization data:</strong> email address, invitation and consent
-          state, client registration metadata, session and OAuth token digests, and account status.
-          Ordinary Cloud sign-in is passwordless. Directory reviewers use dedicated credentials for
-          a separate sample account; the authentication database stores a password hash, not the raw
-          password.
-        </li>
-        <li>
-          <strong>Your knowledge store:</strong> Markdown, media, links, metadata, searches, and
-          changes you send through an authorized Evermatter client. Search indexes and caches are
-          derived from this content. Stored originals, such as recordings, videos, and large files,
-          may sit in a separate encrypted object store instead of on your cell&apos;s disk (see the
-          security boundary below).
-        </li>
-        <li>
-          <strong>Saved links and fetched pages:</strong> when you, or an AI client acting for you,
-          ask Cloud to save a link, Cloud fetches that one public page, document or audio file and
-          stores it in your account only. The fetch respects the site&apos;s robots.txt, names
-          itself in its User-Agent, sends no login or cookies, and never gets past a paywall or a
-          bot check. Where a site reserves text and data mining, Cloud keeps only the link. For a
-          YouTube video, Cloud may keep the video&apos;s existing captions, obtained through a
-          transcript provider; it never keeps the video or its audio.
-        </li>
-        <li>
-          <strong>Operations and security data:</strong> timestamps, coarse counts and sizes, a
-          per-tenant quiet hour derived from those counts to schedule maintenance, client/protocol
-          version, opaque request and resource identifiers, rate-limit records, service health, and
-          security events.
-          {loggingText === null ? null : ` ${loggingText}`}
-        </li>
-        <li>
-          <strong>Billing data:</strong> Paddle customer, transaction, subscription, product, and
-          status identifiers. Paddle handles payment-card details; Evermatter does not receive them.
-        </li>
-        <li>
-          <strong>Support data:</strong> messages and content-free diagnostics you choose to send
-          us. Please do not send knowledge content, tokens, invite links, or screenshots containing
-          them.
-        </li>
-      </ul>
-
-      <h2>People named in content you save</h2>
-      <p>
-        Pages and documents that a person saves can contain information about other people. We store
-        that information only in the saving person&apos;s private account and do not publish it. It
-        reaches only the service providers listed on this page and the clients the account holder
-        connects. We keep it while the account holder keeps the saved item, including in their
-        Trash; after the account is deleted, copies expire on the schedule under &ldquo;Retention,
-        export, and deletion&rdquo; below. Our lawful basis is legitimate interest (GDPR Article
-        6(1)(f)): the account holder&apos;s interest in keeping a private copy of what they read. A
-        person named in saved content can ask for its erasure through the contact address above.
-        They can also object to this processing under GDPR Article 21 through the same address. This
-        section is the information we provide under GDPR Article 14(5)(b).
-      </p>
-
-      <h2>Purposes and legal bases</h2>
-      <p>
-        We process account and knowledge-store data to provide the service you request and perform
-        our agreement with you. We process limited security, reliability, support, and abuse data
-        for our legitimate interests in operating and protecting Evermatter and its users. We
-        process billing and business records where necessary for our agreement and legal
-        obligations. If we ask for optional consent, you can withdraw it without affecting earlier
-        lawful processing.
-      </p>
-
-      <h2>The security boundary</h2>
-      <Claims slot="boundary-storage-and-transport" facts={facts} />
-      <Claims slot="boundary-plaintext-and-keys" facts={facts} />
-      <Claims slot="boundary-stored-originals" facts={facts} />
-      <Claims slot="boundary-operator-access" facts={facts} />
-      <Claims slot="boundary-tenant-lock" facts={facts} />
-
-      <h2>AI clients and service providers</h2>
-      <p>
-        When you connect Claude, ChatGPT, Codex, or another MCP client, that client sends authorized
-        tool requests to Evermatter and receives the requested results. The client provider
-        processes those prompts and results under its own terms and privacy policy; disconnecting
-        the client revokes its future Evermatter access but does not delete data already handled by
-        that provider.
-      </p>
-      <p>
-        We use service providers only as needed to operate Evermatter: Vercel for the public web,
-        sign-in and account service, including the content that Home shows you when you browse or
-        ask your memory there; Hetzner for the servers in Germany that run your cell, hold its
-        encrypted storage, and host the account database; Backblaze for backups, imports, exports
-        and stored originals, as described below; Cloudflare for DNS and Turnstile bot protection;
-        Brevo for transactional email; and Paddle as merchant of record. Until 10 October 2026, Neon
-        also held a frozen copy of the account database from before it moved to our own servers;
-        that copy is now deleted. The public site may use privacy-filtered Vercel/PostHog analytics;
-        Evermatter account identifiers, email, knowledge content, tokens, and private routes are
-        filtered from those events. Providers may process data outside the EEA under the safeguards
-        required by applicable data-protection law.
-      </p>
-      <p>
-        Backblaze holds the backups of your cell in the United States, or in its EU region if your
-        cell was made before 11 November 2026. They are encrypted on our servers before they are
-        sent, with a password that Backblaze does not have. Files that you import or export through
-        Home are held in the United States for a short time. An import is encrypted in your browser
-        before it is uploaded. An export is encrypted only by Backblaze, on its own disks. It is
-        deleted after {exportTtlHours} hours, or earlier when a newer export replaces it. The
-        backups of the account database are held in Backblaze&apos;s EU region. Stored originals,
-        where your cell uses the media store, are held at Backblaze too. Both are encrypted before
-        they are sent. Backblaze is certified under the EU-U.S. Data Privacy Framework, and its data
-        processing agreement contains the EU standard contractual clauses.
-      </p>
-      <p>
-        Until 26 December 2026 this page said that all encrypted backups were held in the EU. That
-        was wrong for cells made since 11 November 2026.
-      </p>
-      <p>
-        Turnstile checks technical signals such as your IP address, browser information and
-        connection characteristics to protect the start form from automated abuse. Our server sends
-        Cloudflare the challenge token and your IP address to verify the check. Cloudflare acts as
-        our processor for that protection and as an independent controller when it uses these
-        signals to improve Turnstile. We do not send your knowledge content to Turnstile. See{" "}
-        <a href="https://www.cloudflare.com/turnstile-privacy-policy/">
-          Cloudflare&apos;s Turnstile privacy policy
-        </a>{" "}
-        for its data practices.
-      </p>
-
-      <h2>Retention, export, and deletion</h2>
-      {exportOffered ? (
-        <Claims
-          slot="export"
-          facts={facts}
-          lead="Your canonical knowledge content remains yours and is kept while your Cloud account is active."
-        />
-      ) : (
+      <Section id="people-named" title="People named in content you save">
         <p>
-          Your canonical knowledge content remains yours and is kept while your Cloud account is
-          active. For an export, use the address on the{" "}
-          <Link href={productHref("/exomem/support")}>support page</Link>, which takes privacy,
-          export, and deletion requests.
+          Pages and documents that a person saves can contain information about other people. We
+          store that information only in the saving person&apos;s private account and do not publish
+          it. It reaches only the service providers listed on this page and the clients the account
+          holder connects. We keep it while the account holder keeps the saved item, including in
+          their Trash; after the account is deleted, copies expire on the schedule under
+          &ldquo;Retention, export, and deletion&rdquo; below. Our lawful basis is legitimate
+          interest (GDPR Article 6(1)(f)): the account holder&apos;s interest in keeping a private
+          copy of what they read. A person named in saved content can ask for its erasure through
+          the contact address above. They can also object to this processing under GDPR Article 21
+          through the same address. This section is the information we provide under GDPR Article
+          14(5)(b).
         </p>
-      )}
-      <Claims slot="deletion" facts={facts} />
-      <p>
-        An item you delete moves to your cell&apos;s Trash, where you can restore it. Nothing
-        empties the Trash on a schedule: it stays until your account is deleted.
-      </p>
-      <p>
-        When you ask to start Evermatter, we keep your email address with your place on the waitlist
-        or with your start link. If you do not open an account, we delete it 180 days after your
-        last request or after your last start link expires, whichever is later. We keep the address
-        and content of each email we send you for 30 days after we send it or stop trying, and then
-        we remove them.
-      </p>
-      <p>
-        When we handle a notice of illegal content, we keep the notice record—who reported what, the
-        decision, and its dates—for 3 years, and then delete it. Our bases are our legal obligation
-        under the Digital Services Act (GDPR Article 6(1)(c)) and our legitimate interest in
-        defending claims (Article 6(1)(f)).
-      </p>
+      </Section>
 
-      <h2 id="monthly-update-email">Monthly update email</h2>
-      <p>
-        Once a month we may email the owner of an account about the changes in Evermatter that they
-        are most likely to notice. It uses your email address, your email display settings and which
-        release your cell runs, so that it lists only changes your cell already has. A new account
-        gets it unless the owner opts out at signup. An account opened before this email existed
-        gets it only if the owner, or the operator at the owner&apos;s request, turns it on. You can
-        turn it off on Home, under &quot;Monthly update email&quot;, or with the one-click
-        unsubscribe link in each email. Reviewer accounts never get it.
-      </p>
+      <Section id="purposes" title="Purposes and legal bases">
+        <p>
+          We process account and knowledge-store data to provide the service you request and perform
+          our agreement with you. We process limited security, reliability, support, and abuse data
+          for our legitimate interests in operating and protecting Evermatter and its users. We
+          process billing and business records where necessary for our agreement and legal
+          obligations. If we ask for optional consent, you can withdraw it without affecting earlier
+          lawful processing.
+        </p>
+      </Section>
 
-      <h2>Your choices and rights</h2>
-      <p>
-        Depending on applicable law, you can ask to access, correct, delete, restrict, or receive a
-        portable copy of your personal data, and object to processing based on legitimate interests.
-        You can withdraw consent where processing relies on it. We do not use Evermatter data for
-        solely automated decisions with legal or similarly significant effects. You may also
-        complain to the Estonian Data Protection Inspectorate or your local supervisory authority.
-      </p>
+      <Section id="security-boundary" title="The security boundary">
+        <Claims slot="boundary-storage-and-transport" facts={facts} />
+        <Claims slot="boundary-plaintext-and-keys" facts={facts} />
+        <Claims slot="boundary-stored-originals" facts={facts} />
+        <Claims slot="boundary-operator-access" facts={facts} />
+        <Claims slot="boundary-tenant-lock" facts={facts} />
+      </Section>
 
-      <h2>Changes and contact</h2>
-      <p>
-        We will update the revision date when this policy changes and give appropriate notice of a
-        material change. Contact{" "}
-        <a href="mailto:founder@substratesystems.io">founder@substratesystems.io</a> or see the{" "}
-        <Link href={productHref("/exomem/support")}>support page</Link> for help with privacy,
-        export, or deletion.
-      </p>
+      <Section id="providers" title="AI clients and service providers">
+        <p>
+          When you connect Claude, ChatGPT, Codex, or another MCP client, that client sends
+          authorized tool requests to Evermatter and receives the requested results. The client
+          provider processes those prompts and results under its own terms and privacy policy;
+          disconnecting the client revokes its future Evermatter access but does not delete data
+          already handled by that provider.
+        </p>
+        <p>
+          We use service providers only as needed to operate Evermatter: Vercel for the public web,
+          sign-in and account service, including the content that Home shows you when you browse or
+          ask your memory there; Hetzner for the servers in Germany that run your cell, hold its
+          encrypted storage, and host the account database; Backblaze for backups, imports, exports
+          and stored originals, as described below; Cloudflare for DNS and Turnstile bot protection;
+          Brevo for transactional email; and Paddle as merchant of record. Until 10 October 2026,
+          Neon also held a frozen copy of the account database from before it moved to our own
+          servers; that copy is now deleted. The public site may use privacy-filtered Vercel/PostHog
+          analytics; Evermatter account identifiers, email, knowledge content, tokens, and private
+          routes are filtered from those events. Providers may process data outside the EEA under
+          the safeguards required by applicable data-protection law.
+        </p>
+        <p>
+          Backblaze holds the backups of your cell in the United States, or in its EU region if your
+          cell was made before 11 November 2026. They are encrypted on our servers before they are
+          sent, with a password that Backblaze does not have. Files that you import or export
+          through Home are held in the United States for a short time. An import is encrypted in
+          your browser before it is uploaded. An export is encrypted only by Backblaze, on its own
+          disks. It is deleted after {exportTtlHours} hours, or earlier when a newer export replaces
+          it. The backups of the account database are held in Backblaze&apos;s EU region. Stored
+          originals, where your cell uses the media store, are held at Backblaze too. Both are
+          encrypted before they are sent. Backblaze is certified under the EU-U.S. Data Privacy
+          Framework, and its data processing agreement contains the EU standard contractual clauses.
+        </p>
+        <p>
+          Until 26 December 2026 this page said that all encrypted backups were held in the EU. That
+          was wrong for cells made since 11 November 2026.
+        </p>
+        <p>
+          Turnstile checks technical signals such as your IP address, browser information and
+          connection characteristics to protect the start form from automated abuse. Our server
+          sends Cloudflare the challenge token and your IP address to verify the check. Cloudflare
+          acts as our processor for that protection and as an independent controller when it uses
+          these signals to improve Turnstile. We do not send your knowledge content to Turnstile.
+          See{" "}
+          <a href="https://www.cloudflare.com/turnstile-privacy-policy/">
+            Cloudflare&apos;s Turnstile privacy policy
+          </a>{" "}
+          for its data practices.
+        </p>
+      </Section>
+
+      <Section id="retention" title="Retention, export, and deletion">
+        {exportOffered ? (
+          <Claims
+            slot="export"
+            facts={facts}
+            lead="Your canonical knowledge content remains yours and is kept while your Cloud account is active."
+          />
+        ) : (
+          <p>
+            Your canonical knowledge content remains yours and is kept while your Cloud account is
+            active. For an export, use the address on the{" "}
+            <Link href={productHref("/exomem/support")}>support page</Link>, which takes privacy,
+            export, and deletion requests.
+          </p>
+        )}
+        <Claims slot="deletion" facts={facts} />
+        <p>
+          An item you delete moves to your cell&apos;s Trash, where you can restore it. Nothing
+          empties the Trash on a schedule: it stays until your account is deleted.
+        </p>
+        <p>
+          When you ask to start Evermatter, we keep your email address with your place on the
+          waitlist or with your start link. If you do not open an account, we delete it 180 days
+          after your last request or after your last start link expires, whichever is later. We keep
+          the address and content of each email we send you for 30 days after we send it or stop
+          trying, and then we remove them.
+        </p>
+        <p>
+          When we handle a notice of illegal content, we keep the notice record—who reported what,
+          the decision, and its dates—for 3 years, and then delete it. Our bases are our legal
+          obligation under the Digital Services Act (GDPR Article 6(1)(c)) and our legitimate
+          interest in defending claims (Article 6(1)(f)).
+        </p>
+      </Section>
+
+      <Section id="monthly-update-email" title="Monthly update email">
+        <p>
+          Once a month we may email the owner of an account about the changes in Evermatter that
+          they are most likely to notice. It uses your email address, your email display settings
+          and which release your cell runs, so that it lists only changes your cell already has. A
+          new account gets it unless the owner opts out at signup. An account opened before this
+          email existed gets it only if the owner, or the operator at the owner&apos;s request,
+          turns it on. You can turn it off on Home, under &quot;Monthly update email&quot;, or with
+          the one-click unsubscribe link in each email. Reviewer accounts never get it.
+        </p>
+      </Section>
+
+      <Section id="rights" title="Your choices and rights">
+        <p>
+          Depending on applicable law, you can ask to access, correct, delete, restrict, or receive
+          a portable copy of your personal data, and object to processing based on legitimate
+          interests. You can withdraw consent where processing relies on it. We do not use
+          Evermatter data for solely automated decisions with legal or similarly significant
+          effects. You may also complain to the Estonian Data Protection Inspectorate or your local
+          supervisory authority.
+        </p>
+      </Section>
+
+      <Section id="changes" title="Changes and contact">
+        <p>
+          We will update the revision date when this policy changes and give appropriate notice of a
+          material change. Contact <ContactAddress /> or see the{" "}
+          <Link href={productHref("/exomem/support")}>support page</Link> for help with privacy,
+          export, or deletion.
+        </p>
+      </Section>
     </ExomemPublicPage>
   );
 }

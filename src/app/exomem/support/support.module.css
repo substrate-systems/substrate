@@ -1,0 +1,50 @@
+.write {
+  display: flex;
+  gap: 12px;
+  max-width: 620px;
+  margin-bottom: 26px;
+}
+
+.write > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+
+.button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  height: 58px;
+  padding: 0 28px;
+  border-radius: 15px;
+  background: var(--fg-primary);
+  color: var(--bg-base);
+  font-weight: 500;
+  transition:
+    background 0.2s,
+    transform 0.2s;
+}
+
+.button:active {
+  transform: scale(0.98);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .button:hover {
+    background: var(--fg-body);
+  }
+}
+
+@media (max-width: 699px) {
+  .write {
+    display: grid;
+  }
+}
+
+/* Without scripts it has nowhere to lead; the address beside it is there to copy by hand. */
+@media (scripting: none) {
+  .button {
+    display: none;
+  }
+}

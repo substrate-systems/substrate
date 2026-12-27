@@ -1,14 +1,16 @@
 import type { PointField } from "../engine";
 import { blankTargets } from "../math";
 import type { Drawing } from "../types";
+import { marginWeb, webSize } from "./edges";
 
 /** A picture for the points to form: an icon's path in a 24 by 24 box, or a short word. */
 export type Shape = { path: string } | { text: string };
 
 export type ShapeDrawing = Drawing & {
-  show(shape: Shape): void;
-  /** Where a finger has moved the picture to. */
-  offset: number;
+  /** `force` is how hard the points shake on the way to the next picture. */
+  show(shape: Shape, force?: number): void;
+  /** The picture goes with a finger that has moved this far. */
+  drag(dx: number): void;
   /** Brings the next picture in from the side that the finger came from. */
   arrive(direction: 1 | -1, moved: number): void;
 };
@@ -48,22 +50,30 @@ function dotsOf(shape: Shape, most: number, font: string, phone: boolean): Dots 
 /** The points draw a picture, and shake themselves into the next one. */
 export function shape(
   field: PointField,
-  options: { element: HTMLElement; first: Shape }
+  options: {
+    element: HTMLElement;
+    first: Shape;
+    /** At the top of a page for reading: the web in the page's margins stays, beside the picture. */
+    besideWeb?: boolean;
+  }
 ): ShapeDrawing {
   const { phone, count } = field;
+  const web = options.besideWeb ? webSize(field) : 0;
   let shown = options.first;
+  let dragged = 0;
   const drawing: ShapeDrawing = {
     element: options.element,
     solid: true,
     pointerLights: true,
     pointerPushes: true,
-    offset: 0,
-    shift: () => ({ x: drawing.offset, alpha: 1 }),
+    enough: options.besideWeb ? 60 : undefined,
+    shift: () => ({ x: dragged, alpha: 1 }),
     lay(width, height) {
       const font = getComputedStyle(options.element).getPropertyValue("--font-mono-exo");
-      const dots = dotsOf(shown, count - 6, font, phone);
-      const unit = Math.min((width - 10) / dots.width, (height - 10) / dots.height);
-      const left = "text" in shown ? 0 : (width - dots.width * unit) / 2;
+      const dots = dotsOf(shown, count - Math.max(web, 6), font, phone);
+      const room = web ? 0 : 10;
+      const unit = Math.min((width - room) / dots.width, (height - room) / dots.height);
+      const left = "text" in shown && !web ? 0 : (width - dots.width * unit) / 2;
       const top = (height - dots.height * unit) / 2;
       const { light } = field.palette;
       // Shuffled, so that neighbours in the picture do not travel side by side.
@@ -71,27 +81,40 @@ export function shape(
         .map((place, i) => ({ place, order: Math.sin(i * 91.7) }))
         .sort((a, b) => a.order - b.order)
         .map(({ place }) => place);
-      const targets = blankTargets(count);
+      const beside = web ? marginWeb(field, field.width, field.height) : null;
+      const targets = beside?.targets ?? blankTargets(count);
+      const box = options.element.getBoundingClientRect();
       targets.forEach((target, i) => {
-        const used = i < places.length;
-        const [x, y] = places[used ? i : i % places.length] ?? [0, 0];
+        if (i < web) {
+          // The web has its place in the first window of the page, whatever is scrolled now.
+          target.x -= box.left;
+          target.y -= box.top + scrollY;
+          return;
+        }
+        const n = i - web;
+        const used = n < places.length;
+        const [x, y] = places[used ? n : n % places.length] ?? [0, 0];
         target.x = left + (x + 0.5) * unit;
         target.y = top + (y + 0.5) * unit;
         target.radius = used ? unit * (light ? 0.41 : 0.36) : 0.5;
         target.alpha = used ? 1 : 0;
-        target.lit = used && i % (light ? 17 : 23) === 0 ? 1 : 0;
+        target.lit = used && n % (light ? 17 : 23) === 0 ? 1 : 0;
       });
-      return { targets, links: [], reach: 1 };
+      return { targets, links: beside?.links ?? [], reach: beside?.reach ?? 1 };
     },
-    show(next) {
+    show(next, force = 26) {
       shown = next;
       field.relay(drawing);
-      if (field.shows(drawing)) field.scatter(26);
+      if (field.shows(drawing)) field.scatter(force, web);
+    },
+    drag(dx) {
+      dragged = dx;
+      field.wake();
     },
     arrive(direction, moved) {
       if (field.reduced) return;
       const way = direction * Math.min(field.width * 0.9, Math.abs(moved) + field.width * 0.45);
-      for (const point of field.points) {
+      for (const point of field.points.slice(web)) {
         point.x += way;
         point.alpha *= 0.15;
         point.vx = -direction * 4;

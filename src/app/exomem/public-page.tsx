@@ -1,99 +1,74 @@
-import { productHref } from "@/lib/exomem/product-href";
 import type { ReactNode } from "react";
 import Link from "next/link";
-import { ThemeToggle } from "@/components/exomem/ThemeToggle";
+import { PointFieldProvider } from "@/components/exomem/point-field/PointFieldProvider";
+import { productHref } from "@/lib/exomem/product-href";
+import base from "./landing/base.module.css";
+import { Footer } from "./landing/Footer";
+import { Header } from "./landing/Header";
+import { LandingSession } from "./landing/LandingSession";
+import { Contents } from "./reading/Contents";
+import { Opening, type OpeningDrawing } from "./reading/Opening";
+import styles from "./reading/reading.module.css";
+import { chaptersOf } from "./reading/Section";
 
+/** The ground, the header and the foot of a public page. `page` is its route path. */
+export function ExomemPublicFrame({ page, children }: { page: string; children: ReactNode }) {
+  return (
+    <LandingSession className={`brand-evermatter ${base.page}`}>
+      <PointFieldProvider still>
+        <Header page={page} />
+        <main className={base.above}>
+          <div className={base.width}>{children}</div>
+        </main>
+        <Footer>
+          <Link href={productHref("/exomem/benchmarks")} className={base.link}>
+            Benchmarks
+          </Link>
+        </Footer>
+      </PointFieldProvider>
+    </LandingSession>
+  );
+}
+
+/**
+ * A public page for reading. Its text is made of `Section`s, which are its direct children; the
+ * list of contents beside the text comes from them.
+ */
 export function ExomemPublicPage({
+  page,
   title,
-  eyebrow,
+  note,
+  drawing,
+  search,
+  start,
   children,
 }: {
+  page: string;
   title: string;
-  eyebrow: string;
+  /** One line under the title: the date of the last revision, or who the page is for. */
+  note: string;
+  drawing: OpeningDrawing;
+  /** Above the list of contents. */
+  search?: ReactNode;
+  /** Before the first section. */
+  start: ReactNode;
   children: ReactNode;
 }) {
   return (
-    <main
-      className="brand-evermatter"
-      style={{ minHeight: "100vh", padding: "48px clamp(20px, 5vw, 48px) 80px" }}
-    >
-      <article style={{ maxWidth: "46rem", margin: "0 auto" }}>
-        <span style={{ float: "right" }}>
-          <ThemeToggle align="end" />
-        </span>
-        <Link
-          href={productHref("/exomem")}
-          className="exo-link-ts"
-          style={{ fontFamily: "var(--font-mono-exo)", fontSize: "12px" }}
-        >
-          ← Evermatter
-        </Link>
-        <p
-          style={{
-            margin: "48px 0 0",
-            fontFamily: "var(--font-mono-exo)",
-            fontSize: "11px",
-            letterSpacing: "0.16em",
-            textTransform: "uppercase",
-            color: "var(--fg-tertiary)",
-          }}
-        >
-          {eyebrow}
-        </p>
-        <h1
-          style={{
-            margin: "18px 0 32px",
-            fontFamily: "var(--font-mono-exo)",
-            fontSize: "clamp(2rem, 5vw, 3rem)",
-            letterSpacing: "-0.04em",
-          }}
-        >
-          {title}
-        </h1>
-        <div
-          className="exo-prose"
-          style={{
-            color: "var(--fg-secondary)",
-            fontSize: "1rem",
-            fontWeight: 300,
-            lineHeight: 1.75,
-          }}
-        >
-          {children}
+    <ExomemPublicFrame page={page}>
+      <div className={styles.main}>
+        <Opening title={title} note={note} {...drawing} />
+        <div className={styles.columns}>
+          <div className={styles.aside}>
+            {search}
+            <Contents chapters={chaptersOf(children)} />
+          </div>
+          <div className={styles.content}>
+            <div>{start}</div>
+            {children}
+          </div>
         </div>
-        <nav
-          aria-label="Evermatter information"
-          style={{
-            display: "flex",
-            flexWrap: "wrap",
-            gap: "12px 24px",
-            marginTop: "48px",
-            paddingTop: "24px",
-            borderTop: "1px solid var(--exo-rule)",
-            fontFamily: "var(--font-mono-exo)",
-            fontSize: "12px",
-          }}
-        >
-          <Link href={productHref("/exomem/setup")} className="exo-link-ts">
-            Setup
-          </Link>
-          <Link href={productHref("/exomem/docs")} className="exo-link-ts">
-            Docs
-          </Link>
-          <Link href={productHref("/exomem/benchmarks")} className="exo-link-ts">
-            Benchmarks
-          </Link>
-          <Link href={productHref("/exomem/privacy")} className="exo-link-ts">
-            Privacy
-          </Link>
-          <Link href={productHref("/exomem/terms")} className="exo-link-ts">
-            Terms
-          </Link>
-          <Link href={productHref("/exomem/support")} className="exo-link-ts">
-            Support
-          </Link>
-        </nav>
-      </article>
-    </main>
+      </div>
+    </ExomemPublicFrame>
   );
 }

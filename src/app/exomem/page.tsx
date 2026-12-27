@@ -21,6 +21,7 @@ import { CopyLine } from "./landing/CopyLine";
 import { Does } from "./landing/Does";
 import { EmailStart } from "./landing/EmailStart";
 import { End } from "./landing/End";
+import { Footer } from "./landing/Footer";
 import { Graph } from "./landing/Graph";
 import { Header } from "./landing/Header";
 import { Hero } from "./landing/Hero";
@@ -234,30 +235,7 @@ export default function ExomemPage() {
           </section>
           <End />
         </main>
-        <footer className={closing.footer}>
-          <div className={base.width}>
-            <nav aria-label="Evermatter pages">
-              <Link href={productHref("/exomem/docs")} className={base.link}>
-                Docs
-              </Link>
-              <Link href={productHref("/exomem/privacy")} className={base.link}>
-                Privacy
-              </Link>
-              <Link href={productHref("/exomem/terms")} className={base.link}>
-                Terms
-              </Link>
-              <Link href={productHref("/exomem/support")} className={base.link}>
-                Support
-              </Link>
-              <a href={GITHUB} {...external} className={base.link}>
-                GitHub
-              </a>
-            </nav>
-            <span className={`${base.mono} ${closing.copyright}`}>
-              © {new Date().getFullYear()} Substrate Systems OÜ
-            </span>
-          </div>
-        </footer>
+        <Footer />
       </PointFieldProvider>
     </LandingSession>
   );

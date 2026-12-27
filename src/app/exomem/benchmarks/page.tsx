@@ -2,8 +2,9 @@ import { productHref } from "@/lib/exomem/product-href";
 import Link from "next/link";
 import { siteConfig } from "@/lib/seo";
 import { buildExomemMetadata } from "@/lib/exomem/metadata";
-import { ExomemPublicPage } from "../public-page";
 import { productPageUrl } from "@/lib/exomem/product-site";
+import { ExomemPublicFrame } from "../public-page";
+import styles from "./benchmarks.module.css";
 
 export const metadata = buildExomemMetadata({
   title: "How Evermatter Benchmarks Memory Systems",
@@ -81,99 +82,97 @@ export default function ExomemBenchmarksPage() {
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(articleJsonLd) }}
       />
-      <ExomemPublicPage
-        title="How we benchmark memory systems"
-        eyebrow="Benchmark fairness contract"
-      >
-        <p>
-          Almost every benchmark comparing AI memory systems is published by one of the
-          products being compared, and configured by them too. That is not usually fraud. It
-          is that tuning your own system well and a competitor&rsquo;s system adequately is
-          the natural outcome of knowing one of them properly.
-        </p>
-        <p>
-          This page is the set of rules Evermatter commits to <em>before</em> publishing any
-          comparative number. It is deliberately published ahead of results, because rules
-          announced after the fact are worth very little.
-        </p>
+      <ExomemPublicFrame page="/exomem/benchmarks">
+        <div className={styles.page}>
+          <p className={styles.about}>Benchmark fairness contract</p>
+          <h1>How we benchmark memory systems</h1>
+          <p>
+            Almost every benchmark comparing AI memory systems is published by one of the products
+            being compared, and configured by them too. That is not usually fraud. It is that tuning
+            your own system well and a competitor&rsquo;s system adequately is the natural outcome
+            of knowing one of them properly.
+          </p>
+          <p>
+            This page is the set of rules Evermatter commits to <em>before</em> publishing any
+            comparative number. It is deliberately published ahead of results, because rules
+            announced after the fact are worth very little.
+          </p>
 
-        <h2>Why this exists</h2>
-        <p>
-          On 31 July 2026 this project published head-to-head findings against Basic Memory.
-          On 8 August an independent adversarial review rejected them, and on 9 August every
-          cross-product figure in that document was withdrawn — not caveated, withdrawn.
-        </p>
-        <p>The defects ran in both directions, including ones that flattered us:</p>
-        <ul>
-          <li>
-            The competitor&rsquo;s vector index was never built, so every figure recorded
-            for it before that date measured a system that was not working.
-          </li>
-          <li>
-            After that was fixed, the harness was found feeding the competitor hundreds of
-            oracle-normalised fact lines phrased in the query&rsquo;s own vocabulary — an
-            advantage no real deployment would have.
-          </li>
-          <li>
-            Knowledge time was never transmitted to either system, provenance and abstention were
-            authored by the shared answerer rather than by the products, and the run profile
-            de-tuned Evermatter&rsquo;s own defaults.
-          </li>
-        </ul>
-        <p>
-          Findings about Evermatter alone survived that review — the product defects it exposed were
-          real, and were fixed. The comparisons did not survive, and no replacement has been
-          published yet. This contract exists so that the defect class that produced them is
-          structurally impossible rather than merely discouraged.
-        </p>
-
-        <h2>The one-line rule</h2>
-        <p>
-          <strong>
-            Competitor-side configuration is competitor-authored, or it does not run.
-          </strong>
-        </p>
-
-        <h2>What that means in practice</h2>
-        {/* An ordered list, not h3 blocks: `exo-prose` styles direct children only, so
-            wrapped headings render as undifferentiated body text. These are numbered
-            rules in the source contract, so a list is also the more accurate shape. */}
-        <ol>
-          {rules.map((rule) => (
-            <li key={rule.title}>
-              <strong>{rule.title}.</strong> {rule.body}
+          <h2>Why this exists</h2>
+          <p>
+            On 31 July 2026 this project published head-to-head findings against Basic Memory. On 8
+            August an independent adversarial review rejected them, and on 9 August every
+            cross-product figure in that document was withdrawn — not caveated, withdrawn.
+          </p>
+          <p>The defects ran in both directions, including ones that flattered us:</p>
+          <ul>
+            <li>
+              The competitor&rsquo;s vector index was never built, so every figure recorded for it
+              before that date measured a system that was not working.
             </li>
-          ))}
-        </ol>
+            <li>
+              After that was fixed, the harness was found feeding the competitor hundreds of
+              oracle-normalised fact lines phrased in the query&rsquo;s own vocabulary — an
+              advantage no real deployment would have.
+            </li>
+            <li>
+              Knowledge time was never transmitted to either system, provenance and abstention were
+              authored by the shared answerer rather than by the products, and the run profile
+              de-tuned Evermatter&rsquo;s own defaults.
+            </li>
+          </ul>
+          <p>
+            Findings about Evermatter alone survived that review — the product defects it exposed
+            were real, and were fixed. The comparisons did not survive, and no replacement has been
+            published yet. This contract exists so that the defect class that produced them is
+            structurally impossible rather than merely discouraged.
+          </p>
 
-        <h2>What is not here yet</h2>
-        <p>
-          Results. The comparative programme is being rebuilt under these rules, and
-          publishing numbers before that work is finished would repeat exactly the mistake
-          this page documents. When comparative figures appear, they will arrive with the
-          per-row fairness matrix — configuration provenance, who authored each knob,
-          enumerated asymmetries and the direction each one favours, readiness evidence,
-          version and dataset pins, and any measurement that was blocked, with the reason.
-        </p>
-        <p>
-          The full contract, including the reviewer&rsquo;s checklist of what to attack
-          first, is maintained in the public repository and is the normative version of
-          this page.
-        </p>
-        <p>
-          <a href={CONTRACT_URL} target="_blank" rel="noopener noreferrer">
-            Read the full fairness contract on GitHub ↗
-          </a>
-        </p>
-        <p>
-          Evermatter itself is a source-available, MCP-native memory server over a Markdown vault you
-          own — see <Link href={productHref("/exomem")}>the product page</Link>, or the honest comparisons
-          with{" "}
-          <Link href="/blog/evermatter-vs-mem0-letta-zep">mem0, Letta, Zep and Basic Memory</Link>{" "}
-          and <Link href="/blog/evermatter-vs-claude-mem">claude-mem</Link>, which are written
-          from published behaviour rather than from benchmark runs.
-        </p>
-      </ExomemPublicPage>
+          <h2>The one-line rule</h2>
+          <p>
+            <strong>
+              Competitor-side configuration is competitor-authored, or it does not run.
+            </strong>
+          </p>
+
+          <h2>What that means in practice</h2>
+          {/* An ordered list, not h3 blocks: these are numbered rules in the source contract. */}
+          <ol>
+            {rules.map((rule) => (
+              <li key={rule.title}>
+                <strong>{rule.title}.</strong> {rule.body}
+              </li>
+            ))}
+          </ol>
+
+          <h2>What is not here yet</h2>
+          <p>
+            Results. The comparative programme is being rebuilt under these rules, and publishing
+            numbers before that work is finished would repeat exactly the mistake this page
+            documents. When comparative figures appear, they will arrive with the per-row fairness
+            matrix — configuration provenance, who authored each knob, enumerated asymmetries and
+            the direction each one favours, readiness evidence, version and dataset pins, and any
+            measurement that was blocked, with the reason.
+          </p>
+          <p>
+            The full contract, including the reviewer&rsquo;s checklist of what to attack first, is
+            maintained in the public repository and is the normative version of this page.
+          </p>
+          <p>
+            <a href={CONTRACT_URL} target="_blank" rel="noopener noreferrer">
+              Read the full fairness contract on GitHub ↗
+            </a>
+          </p>
+          <p>
+            Evermatter itself is a source-available, MCP-native memory server over a Markdown vault
+            you own — see <Link href={productHref("/exomem")}>the product page</Link>, or the honest
+            comparisons with{" "}
+            <Link href="/blog/evermatter-vs-mem0-letta-zep">mem0, Letta, Zep and Basic Memory</Link>{" "}
+            and <Link href="/blog/evermatter-vs-claude-mem">claude-mem</Link>, which are written
+            from published behaviour rather than from benchmark runs.
+          </p>
+        </div>
+      </ExomemPublicFrame>
     </>
   );
 }
