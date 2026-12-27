@@ -1983,6 +1983,7 @@ export function TenantLockHome({
     try {
       const status = await readLockStatus();
       setRead({ state: "ready", status, stale: false });
+      setWaitNote((note) => (note === "unknown" ? "none" : note));
       return status;
     } catch (error) {
       if (

@@ -555,3 +555,20 @@ for (const [action, request] of [
     assert.equal(page.requests.filter((path) => path === request).length, 1);
   });
 }
+
+it("the locked card clears the lost cancellation warning when the status read succeeds", async () => {
+  const cancel = Promise.withResolvers<Response>();
+  const page = await openGate("wait", false, true, (path) =>
+    path === CANCEL ? cancel.promise : undefined
+  );
+  await page.unlock();
+  await page.until(() => page.requests.includes(CANCEL), "the cancellation");
+  await page.escape();
+  const reread = page.pause(LOCK);
+  await act(async () => cancel.reject(new TypeError("offline")));
+  assert.ok(!document.querySelector("dialog[open]"));
+  assert.ok(page.text().includes(lockCopy.lostReply));
+  await reread(Response.json({ ...page.status, wait: null }));
+  assert.ok(!page.button(lockCopy.cancelWait));
+  assert.ok(!page.text().includes(lockCopy.lostReply));
+});
