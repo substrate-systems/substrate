@@ -211,7 +211,6 @@ export async function createCloudReviewerOAuthSessionAtomic(input: {
           AND (transaction.reviewer_credential_id IS NULL OR transaction.reviewer_credential_id = credential.id)
           AND client.enabled = true
           AND client.redirect_uris_digest = digest(convert_to(client.redirect_uris::text, 'utf8'), 'sha256')
-          AND transaction.redirect_uri IN (SELECT jsonb_array_elements_text(client.redirect_uris))
           -- No arm for uncertified clients: their platform is NULL, which the
           -- reviewer check reads as any provider, so an uncertified client could
           -- redeem a credential. p_allow_uncertified = false keeps the rule
