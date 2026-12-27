@@ -27,7 +27,6 @@ const SUMMARY: readonly SummaryPoint[] = [
 export default function ExomemSupportPage() {
   return (
     <ExomemPublicPage
-      page="/exomem/support"
       title="Evermatter Cloud support"
       note="Subscriber support"
       drawing={{ summary: SUMMARY }}

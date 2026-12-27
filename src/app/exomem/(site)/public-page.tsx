@@ -1,32 +1,26 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
-import { PointFieldProvider } from "@/components/exomem/point-field/PointFieldProvider";
 import { productHref } from "@/lib/exomem/product-href";
 import base from "../landing/base.module.css";
 import { Footer } from "../landing/Footer";
-import { Header } from "../landing/Header";
-import { LandingSession } from "../landing/LandingSession";
 import { Contents } from "../reading/Contents";
 import { Opening, type OpeningDrawing } from "../reading/Opening";
 import styles from "../reading/reading.module.css";
 import { chaptersOf } from "../reading/Section";
 
-/** The ground, the header and the foot of a public page. `page` is its route path. */
-export function ExomemPublicFrame({ page, children }: { page: string; children: ReactNode }) {
+/** The text and the foot of a public page; layout.tsx has what stands around them. */
+export function ExomemPublicFrame({ children }: { children: ReactNode }) {
   return (
-    <LandingSession className={`brand-evermatter ${base.page}`}>
-      <PointFieldProvider still>
-        <Header page={page} />
-        <main className={base.above}>
-          <div className={base.width}>{children}</div>
-        </main>
-        <Footer>
-          <Link href={productHref("/exomem/benchmarks")} className={base.link}>
-            Benchmarks
-          </Link>
-        </Footer>
-      </PointFieldProvider>
-    </LandingSession>
+    <>
+      <main className={base.above}>
+        <div className={base.width}>{children}</div>
+      </main>
+      <Footer>
+        <Link href={productHref("/exomem/benchmarks")} className={base.link}>
+          Benchmarks
+        </Link>
+      </Footer>
+    </>
   );
 }
 
@@ -35,7 +29,6 @@ export function ExomemPublicFrame({ page, children }: { page: string; children: 
  * list of contents beside the text comes from them.
  */
 export function ExomemPublicPage({
-  page,
   title,
   note,
   drawing,
@@ -43,7 +36,6 @@ export function ExomemPublicPage({
   start,
   children,
 }: {
-  page: string;
   title: string;
   /** One line under the title: the date of the last revision, or who the page is for. */
   note: string;
@@ -55,7 +47,7 @@ export function ExomemPublicPage({
   children: ReactNode;
 }) {
   return (
-    <ExomemPublicFrame page={page}>
+    <ExomemPublicFrame>
       <div className={styles.main}>
         <Opening title={title} note={note} {...drawing} />
         <div className={styles.columns}>

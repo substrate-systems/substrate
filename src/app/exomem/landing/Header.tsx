@@ -1,11 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState, type MouseEvent } from "react";
+import { useEffect, useRef, useState, type MouseEvent, type RefObject } from "react";
 import { ThemeToggle } from "@/components/exomem/ThemeToggle";
 import { Wordmark } from "@/components/exomem/Wordmark";
 import { productHref } from "@/lib/exomem/product-href";
 import base from "./base.module.css";
+import { continueFrom } from "./continue-from";
 import styles from "./Header.module.css";
 import { LandingAccountLink } from "./LandingSession";
 
@@ -18,9 +19,14 @@ const SECTIONS = [
 /** The fade of the menu as it closes (Header.module.css). */
 const CLOSING_MS = 170;
 
-/** `page` is the route path of the page it stands on, when that is not the landing itself. */
-export function Header({ page }: { page?: string }) {
-  const header = useRef<HTMLElement>(null);
+/** `page` is the page that it stands over, or null for the landing. */
+export function Header({
+  ref: header,
+  page,
+}: {
+  ref: RefObject<HTMLElement | null>;
+  page: string | null;
+}) {
   const menuButton = useRef<HTMLButtonElement>(null);
   const [menu, setMenu] = useState<"closed" | "open" | "closing">("closed");
   const open = menu === "open";
@@ -52,7 +58,7 @@ export function Header({ page }: { page?: string }) {
       document.removeEventListener("click", away);
       document.removeEventListener("keydown", escape);
     };
-  }, [open]);
+  }, [open, header]);
 
   function go(event: MouseEvent, id: string) {
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -64,7 +70,7 @@ export function Header({ page }: { page?: string }) {
   return (
     <header ref={header} className={styles.header}>
       <div className={`${base.width} ${styles.row}`}>
-        <Link href={productHref("/exomem")} className={styles.logo}>
+        <Link href={productHref("/exomem")} className={styles.logo} onClick={close}>
           <Wordmark />
         </Link>
         <nav
@@ -76,7 +82,7 @@ export function Header({ page }: { page?: string }) {
         >
           {SECTIONS.map(({ id, label }) =>
             page ? (
-              <Link key={id} href={productHref(`/exomem#${id}`)}>
+              <Link key={id} href={productHref(`/exomem#${id}`)} onClick={close}>
                 {label}
               </Link>
             ) : (
@@ -87,7 +93,7 @@ export function Header({ page }: { page?: string }) {
           )}
           <Link
             href={productHref("/exomem/docs")}
-            aria-current={page === "/exomem/docs" ? "page" : undefined}
+            aria-current={page === "docs" ? "page" : undefined}
             onClick={close}
           >
             Docs
@@ -115,10 +121,7 @@ export function Header({ page }: { page?: string }) {
   );
 }
 
-/**
- * Goes to a section. On a phone a long way is a short fade instead of a race past every drawing.
- * The keyboard goes on from the section, as it does after a plain fragment link.
- */
+/** Goes to a section. On a phone a long way is a short fade instead of a race past every drawing. */
 async function jumpTo(section: HTMLElement) {
   const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
   const phone = matchMedia("(max-width: 699px)").matches;
@@ -142,6 +145,5 @@ async function jumpTo(section: HTMLElement) {
       { duration: 420, easing: "cubic-bezier(.2,.7,.2,1)" }
     );
   }
-  section.tabIndex = -1;
-  section.focus({ preventScroll: true });
+  continueFrom(section);
 }

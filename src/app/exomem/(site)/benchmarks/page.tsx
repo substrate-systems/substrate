@@ -82,7 +82,7 @@ export default function ExomemBenchmarksPage() {
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(articleJsonLd) }}
       />
-      <ExomemPublicFrame page="/exomem/benchmarks">
+      <ExomemPublicFrame>
         <div className={styles.page}>
           <p className={styles.about}>Benchmark fairness contract</p>
           <h1>How we benchmark memory systems</h1>

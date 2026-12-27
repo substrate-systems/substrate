@@ -30,7 +30,6 @@ export default function ExomemPrivacyPage() {
   const exportOffered = cloudExportsEnabled();
   return (
     <ExomemPublicPage
-      page="/exomem/privacy"
       title="Evermatter Cloud privacy"
       note="Revised 26 December 2026"
       drawing={{ picture: "house" }}

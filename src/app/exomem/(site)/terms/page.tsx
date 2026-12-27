@@ -15,7 +15,6 @@ export const metadata = buildExomemMetadata({
 export default function ExomemTermsPage() {
   return (
     <ExomemPublicPage
-      page="/exomem/terms"
       title="Evermatter Cloud terms"
       note="Revised 26 December 2026"
       drawing={{ picture: "calendar" }}

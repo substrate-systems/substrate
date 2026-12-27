@@ -2,7 +2,7 @@
 // both themes runs for /exomem in foundation.spec.ts, and the address on its way to a real code in
 // exomem-journey/flows.spec.ts; this spec covers what a visitor does on the landing itself.
 
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { emailCheckCopy } from "../../src/app/exomem/_journey/copy";
 import { runningAnimations } from "./accessibility";
 
@@ -194,6 +194,133 @@ test("another page opens at its top and Back returns to the place, without a gli
   const returned = positions();
   await page.goBack();
   expect(await returned).toEqual([left]);
+
+  // From a place where the top of the new text shows already, which the router takes for the top.
+  await page.goForward();
+  await expect(page).toHaveURL(/\/terms$/);
+  await page.evaluate(() => scrollTo({ top: 40, behavior: "instant" }));
+  const home = positions();
+  await page.getByRole("banner").getByRole("link", { name: "Evermatter" }).dispatchEvent("click");
+  expect(await home).toEqual([0]);
+});
+
+/** The page that goes, for as long as it goes. */
+const LEAVING = "[aria-hidden] > main";
+
+/** What moves while one page changes to another, from just before the change to its end. */
+const change = (page: Page, link: Locator) =>
+  link.evaluate(
+    (element: HTMLElement, leaving) =>
+      new Promise<Record<"goes" | "comes", unknown> & { waits: string }>((resolve) => {
+        const motion = (main: Element | null) =>
+          main?.getAnimations().map((animation) => {
+            const { duration, easing } = animation.effect!.getTiming();
+            return { duration, easing, title: main.querySelector("h1")!.textContent!.trim() };
+          });
+        let goes: unknown;
+        let waits = "";
+        new MutationObserver((_, watch) => {
+          const old = document.querySelector(leaving);
+          if (old && !goes) {
+            goes = motion(old);
+            waits = getComputedStyle(document.querySelector(`main:not(${leaving})`)!).opacity;
+          } else if (!old && goes) {
+            watch.disconnect();
+            // The new page's own movement begins in the same turn.
+            resolve({ goes, waits, comes: motion(document.querySelector("main")) });
+          }
+        }).observe(document.body, { childList: true, subtree: true });
+        element.click();
+      }),
+    LEAVING
+  );
+
+test("one page goes before the next one comes, under the same header and points", async ({
+  page,
+}) => {
+  await page.goto("/exomem");
+  const header = await page.getByRole("banner").elementHandle();
+  const canvas = await page.locator("canvas").first().elementHandle();
+  const footer = page.getByRole("contentinfo");
+  const goes = { duration: 150, easing: "ease-out" };
+  const comes = { duration: 460, easing: "cubic-bezier(0.2, 0.7, 0.2, 1)" };
+
+  expect(await change(page, footer.getByRole("link", { name: "Terms", exact: true }))).toEqual({
+    goes: [{ ...goes, title: HEADINGS[0] }],
+    waits: "0",
+    comes: [{ ...comes, title: "Evermatter Cloud terms" }],
+  });
+  await expect(page.locator("main")).toHaveCount(1);
+  await expect(page.locator("main")).toBeFocused();
+  await page.goBack();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(HEADINGS[0]);
+  await expect(page.locator("main")).toHaveCount(1);
+  expect(await header!.evaluate((element) => element.isConnected)).toBe(true);
+  expect(await canvas!.evaluate((element) => element.isConnected)).toBe(true);
+});
+
+test("under reduced motion one page takes the place of the other at once", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/exomem");
+  // Read in the turn in which the new page is there.
+  const swapped = page.evaluate(
+    () =>
+      new Promise((resolve) =>
+        new MutationObserver((_, watch) => {
+          if (!location.pathname.endsWith("/terms")) return;
+          watch.disconnect();
+          resolve([document.querySelectorAll("main").length, document.getAnimations().length]);
+        }).observe(document.body, { childList: true, subtree: true })
+      )
+  );
+  await page.getByRole("contentinfo").getByRole("link", { name: "Terms", exact: true }).click();
+  expect(await swapped).toEqual([1, 0]);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Evermatter Cloud terms");
+});
+
+test("a second click counts while the first page still goes, and so does Back", async ({
+  page,
+}) => {
+  /** Leaves for Terms, and does `then` while the page that is left still goes. */
+  const leaveAnd = (then: "Privacy" | "back") =>
+    page.evaluate(
+      ([leaving, then]) => {
+        const link = (root: ParentNode, name: string) =>
+          [...root.querySelectorAll<HTMLElement>("footer a")].find(
+            ({ textContent }) => textContent!.trim() === name
+          )!;
+        new MutationObserver((_, watch) => {
+          const old = document.querySelector(leaving);
+          if (!old) return;
+          watch.disconnect();
+          // Held, so that a slow machine does not end it first.
+          const [fade] = old.getAnimations();
+          fade.pause();
+          setTimeout(() => {
+            if (then === "back") history.back();
+            else link(old.parentElement!, then).click();
+            fade.play();
+          }, 100);
+        }).observe(document.body, { childList: true, subtree: true });
+        link(document, "Terms").click();
+      },
+      [LEAVING, then] as const
+    );
+  const title = page.locator(`main:not(${LEAVING}) h1`);
+  await page.goto("/exomem");
+  await leaveAnd("Privacy");
+  await expect(page).toHaveURL(/\/privacy$/);
+  await expect(title).toHaveText("Evermatter Cloud privacy");
+  await page.goBack();
+  await expect(title).toHaveText("Evermatter Cloud terms");
+  await page.goBack();
+  await expect(title).toHaveText(HEADINGS[0]);
+
+  await leaveAnd("back");
+  await expect(page.locator(LEAVING)).toHaveCount(0);
+  await expect(page).toHaveURL(/\/exomem$/);
+  await expect(title).toHaveText(HEADINGS[0]);
+  await expect(page.locator("main")).toHaveCSS("opacity", "1");
 });
 
 test("links to the parts of the page before this one land on the part that says the same", async ({

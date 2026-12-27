@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type PointerEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from "react";
 import { DotE } from "@/components/exomem/DotE";
 import { useDrawing, usePointField } from "@/components/exomem/point-field/PointFieldProvider";
 import { sideBySide } from "@/components/exomem/point-field/drawings/side-by-side";
@@ -47,7 +47,7 @@ export function SameQuestion() {
     })
   );
   // The drawing moves with the cards for as long as they move.
-  useEffect(() => field?.follow(() => moving.current), [field]);
+  useLayoutEffect(() => field?.follow(() => moving.current), [field]);
 
   function show(index: number) {
     setShown(({ round }) => ({ index, round: round + 1 }));
