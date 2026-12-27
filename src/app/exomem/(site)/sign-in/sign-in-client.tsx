@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { appPagePathHere, takeFragmentToken } from "@/lib/exomem-hosted/hosted-browser";
+import { isSignInPath } from "@/lib/exomem-hosted/privacy";
 import { failureCopy } from "../../_journey/copy";
 import { JourneyPage } from "../../_journey/JourneyPage";
 import { StartFlow } from "../../_journey/start-flow";
@@ -39,8 +40,11 @@ export default function SignInClient({
   return <SignIn {...page} />;
 }
 
-/** Whether the address bar holds a retired link's token. */
-const linkOpened = () => window.location.hash.length > 1;
+/**
+ * Whether the address bar holds a retired link's token. The router writes the address only once the
+ * page is there: while it renders after another page, the fragment can name a part of that one.
+ */
+const linkOpened = () => isSignInPath(window.location.pathname) && window.location.hash.length > 1;
 
 function SignIn(page: SignInProps) {
   // A link pasted into the open tab changes only the fragment; the form starts again with the notice.
