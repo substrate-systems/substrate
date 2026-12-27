@@ -48,7 +48,7 @@ function access(tenantId: string, cellId: string): ActiveCloudOAuthAccessToken {
       redirectUris: ["https://chat.example.test/oauth/callback"],
     },
     firstParty: false,
-  reset: null,
+    reset: null,
   };
 }
 
@@ -221,6 +221,46 @@ describe("Cloud gateway hold and upstream timeouts (D5)", () => {
     assert.equal(header, `v1.${"d".repeat(43)}`);
     assert.equal(lookups, 1);
     await restarted;
+  });
+
+  it("sends no playlist that waits for the cell when the person turns Soundiiz off", async () => {
+    const cell = await stoppedCell();
+    const settings = upstream({
+      EXOMEM_CLOUD_HOLD_BUDGET_SECONDS: "10",
+      EXOMEM_CLOUD_HOLD_INTERVAL_MS: "100",
+      EXOMEM_CLOUD_HOLD_JITTER_MS: "10",
+    });
+    const body = JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: {
+        name: "manage_memory",
+        arguments: {
+          operation: "records.deliver_list",
+          arguments: {
+            connection: { provider: "soundiiz" },
+            title: "Evening",
+            rows: [{ title: "Paper Lanterns" }],
+          },
+        },
+      },
+    });
+    let reads = 0;
+    const response = await handleCloudMcpRequest(mcpRequest(body), {
+      ...deps(TENANT_A, cell.port, settings),
+      config: {
+        ...CONFIG,
+        artifactSigningKey: generateKeyPairSync("ed25519").privateKey,
+        artifactCells: new Set(["aaaaaaaaaaaaaaaa"]),
+      },
+      soundiizOffered: () => true,
+      soundiizIsOn: async () => ++reads < 3,
+    });
+    const answer = await response.text();
+    assert.match(answer, /CONNECTED_SOURCE_NOT_TURNED_ON/);
+    assert.equal(reads, 3, "the switch is read again before each try");
+    assert.deepEqual(cell.received, []);
   });
 
   it("never retries a request after the cell read its first byte", async () => {

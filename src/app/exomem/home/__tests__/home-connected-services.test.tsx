@@ -82,10 +82,24 @@ describe("Home's connected services", () => {
     await page.shown();
     assert.equal(page.state(), "false");
     assert.match(page.control()!.textContent!, /Off\. Soundiiz copies playlists to services/);
-    assert.match(page.control()!.textContent!, /its title, description and tracks, and nothing/);
+    assert.match(
+      page.control()!.textContent!,
+      /its title, description and tracks\. We add nothing that names you/
+    );
     await page.press();
     await page.until(() => page.state() === "true", "the switch on");
     assert.match(page.control()!.textContent!, /On\. Soundiiz copies playlists/);
+    assert.deepEqual(page.posts, [{ on: true }]);
+  });
+
+  it("sends one change for a double click", async () => {
+    const page = await services([OFF], [ON]);
+    await page.shown();
+    await act(async () => {
+      page.control()!.click();
+      page.control()!.click();
+    });
+    await page.until(() => page.state() === "true", "the switch on");
     assert.deepEqual(page.posts, [{ on: true }]);
   });
 

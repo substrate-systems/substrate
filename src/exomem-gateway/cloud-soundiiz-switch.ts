@@ -32,7 +32,7 @@ export async function readSoundiizSwitch(
     );
     error = {
       code: "CONNECTED_SOURCE_NOT_TURNED_ON",
-      message: `Sending playlists to Soundiiz is off for this memory, so nothing was sent. The owner can turn it on in Home: ${home}. Only they can do that, signed in there.`,
+      message: `Sending playlists to Soundiiz is off for this memory, so nothing was sent. Only the owner of this memory can turn it on, signed in to Home: ${home}`,
       remediation: "see_message",
     };
   } catch {

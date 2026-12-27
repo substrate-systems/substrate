@@ -9,7 +9,7 @@ import { HomeListening } from "./home-listening";
 import styles from "./home.module.css";
 
 const SENDS =
-  "Soundiiz copies playlists to services such as Spotify, TIDAL or Qobuz. While this is on, a playlist goes to Soundiiz when you ask your AI app to send it. Soundiiz gets its title, description and tracks, and nothing that names you.";
+  "Soundiiz copies playlists to services such as Spotify, TIDAL or Qobuz. While this is on, a playlist goes to Soundiiz when you ask your AI app to send it. Soundiiz gets its title, description and tracks. We add nothing that names you.";
 const NOT_CHANGED = "That did not work, so nothing changed. Try again.";
 const UNCONFIRMED =
   "We could not confirm that change. The switch shows what we last knew. Try again.";
