@@ -7,6 +7,7 @@ import { ExomemPublicPage } from "../public-page";
 import { ContactAddress } from "../../reading/ContactAddress";
 import { Section } from "../../reading/Section";
 import { slotText, type ClaimFacts, type ClaimSlot } from "./claims";
+import { gist, PRIVACY_SUMMARY, PROVIDERS } from "./summary";
 
 export const metadata = buildExomemMetadata({
   title: "Evermatter Cloud Privacy Policy",
@@ -32,7 +33,7 @@ export default function ExomemPrivacyPage() {
     <ExomemPublicPage
       title="Evermatter Cloud privacy"
       note="Revised 26 December 2026"
-      drawing={{ picture: "house" }}
+      drawing={{ summary: PRIVACY_SUMMARY }}
       start={
         <div data-prose>
           <p>
@@ -44,7 +45,7 @@ export default function ExomemPrivacyPage() {
         </div>
       }
     >
-      <Section id="data" title="Data we process">
+      <Section id="data" title="Data we process" gist={gist("data")}>
         <ul>
           <li>
             <strong>Account and authorization data:</strong> email address, invitation and consent
@@ -89,7 +90,11 @@ export default function ExomemPrivacyPage() {
         </ul>
       </Section>
 
-      <Section id="people-named" title="People named in content you save">
+      <Section
+        id="people-named"
+        title="People named in content you save"
+        gist={gist("peopleNamed")}
+      >
         <p>
           Pages and documents that a person saves can contain information about other people. We
           store that information only in the saving person&apos;s private account and do not publish
@@ -105,7 +110,7 @@ export default function ExomemPrivacyPage() {
         </p>
       </Section>
 
-      <Section id="purposes" title="Purposes and legal bases">
+      <Section id="purposes" title="Purposes and legal bases" gist={gist("purposes")}>
         <p>
           We process account and knowledge-store data to provide the service you request and perform
           our agreement with you. We process limited security, reliability, support, and abuse data
@@ -116,7 +121,7 @@ export default function ExomemPrivacyPage() {
         </p>
       </Section>
 
-      <Section id="security-boundary" title="The security boundary">
+      <Section id="security-boundary" title="The security boundary" gist={gist("boundary")}>
         <Claims slot="boundary-storage-and-transport" facts={facts} />
         <Claims slot="boundary-plaintext-and-keys" facts={facts} />
         <Claims slot="boundary-stored-originals" facts={facts} />
@@ -124,7 +129,18 @@ export default function ExomemPrivacyPage() {
         <Claims slot="boundary-tenant-lock" facts={facts} />
       </Section>
 
-      <Section id="providers" title="AI clients and service providers">
+      <Section id="providers" title="AI clients and service providers" gist={gist("providers")}>
+        <table>
+          <tbody>
+            {PROVIDERS.map(({ name, does, where }) => (
+              <tr key={name}>
+                <th scope="row">{name}</th>
+                <td>{does}</td>
+                <td>{where}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
         <p>
           When you connect Claude, ChatGPT, Codex, or another MCP client, that client sends
           authorized tool requests to Evermatter and receives the requested results. The client
@@ -175,7 +191,7 @@ export default function ExomemPrivacyPage() {
         </p>
       </Section>
 
-      <Section id="retention" title="Retention, export, and deletion">
+      <Section id="retention" title="Retention, export, and deletion" gist={gist("retention")}>
         {exportOffered ? (
           <Claims
             slot="export"
@@ -210,7 +226,7 @@ export default function ExomemPrivacyPage() {
         </p>
       </Section>
 
-      <Section id="monthly-update-email" title="Monthly update email">
+      <Section id="monthly-update-email" title="Monthly update email" gist={gist("monthlyEmail")}>
         <p>
           Once a month we may email the owner of an account about the changes in Evermatter that
           they are most likely to notice. It uses your email address, your email display settings
@@ -222,7 +238,7 @@ export default function ExomemPrivacyPage() {
         </p>
       </Section>
 
-      <Section id="rights" title="Your choices and rights">
+      <Section id="rights" title="Your choices and rights" gist={gist("rights")}>
         <p>
           Depending on applicable law, you can ask to access, correct, delete, restrict, or receive
           a portable copy of your personal data, and object to processing based on legitimate
@@ -233,7 +249,7 @@ export default function ExomemPrivacyPage() {
         </p>
       </Section>
 
-      <Section id="changes" title="Changes and contact">
+      <Section id="changes" title="Changes and contact" gist={gist("changes")}>
         <p>
           We will update the revision date when this policy changes and give appropriate notice of a
           material change. Contact <ContactAddress /> or see the{" "}
