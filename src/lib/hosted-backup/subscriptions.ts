@@ -6,8 +6,15 @@
  * here.
  */
 
-import { findUserIdByPaddleCustomerId, upsertSubscription, type SubscriptionRow } from "./db";
-import { paddleFetch, assertOk } from "./paddle-client";
+import {
+  findUserIdByPaddleSubscriptionId,
+  findUserIdsByPaddleCustomerId,
+  upsertSubscription,
+  type RunningSubscription,
+  type SubscriptionRow,
+  type SubscriptionUpdate,
+} from "./db";
+import { PaddleApiError, assertOk, paddleFetch } from "./paddle-client";
 import type { SubscriptionStatus } from "./types";
 
 type PaddleSubscriptionEventData = {
@@ -19,7 +26,7 @@ type PaddleSubscriptionEventData = {
     starts_at?: string;
     ends_at?: string;
   } | null;
-  canceled_at?: string;
+  canceled_at?: string | null;
   scheduled_change?: { effective_at?: string; action?: string } | null;
   /**
    * `user_id` is set server-side by /api/billing/checkout and is what resolves
@@ -30,7 +37,8 @@ type PaddleSubscriptionEventData = {
    */
   custom_data?: { user_id?: string; ph_distinct_id?: string } | null;
   passthrough?: string | { user_id?: string } | null;
-  items?: Array<{ price?: { id?: string } }>;
+  updated_at?: string;
+  items?: Array<{ price?: { id?: string; product_id?: string } }>;
 };
 
 export type PaddleSubscriptionEvent = {
@@ -115,7 +123,7 @@ function extractPlan(data: PaddleSubscriptionEventData | undefined): string | nu
  *
  * `opts.resolveByEmail`, when provided, is used as a final-fallback
  * resolution for first-subscription events that carry no
- * custom_data.user_id and whose customer_id has no prior subscription row.
+ * custom_data.user_id and that our records assign to no single account.
  * This is how the unauthenticated marketing-page checkout (no auth on
  * /endstate, no user_id in Paddle's custom_data) gets attached to a real
  * user_id — the route handler closes over fetchPaddleCustomerEmail +
@@ -136,14 +144,25 @@ export async function applyPaddleEvent(
 
   // Resolve user. Prefer the GUI-supplied custom_data (or legacy passthrough)
   // so the very first subscription.created can land — at that point the
-  // subscriptions row does not yet exist, so a paddle_customer_id lookup
-  // would fail. Fall back to the lookup for events that originated from
-  // outside our checkout flow (e.g. a Paddle-dashboard-initiated change).
+  // subscriptions row does not yet exist, so a lookup would fail. An event
+  // without one (bought on the public page, say) belongs to the account its
+  // subscription is on record for. Its customer decides only while a single
+  // account has that customer: two can share one, and then no one is guessed.
   const directUserId = extractUserIdFromEvent(event.data);
   const anonymousBootstrap = !directUserId && ANONYMOUS_BOOTSTRAP_EVENTS.has(event.event_type);
   let userId = directUserId;
   if (!userId) {
-    userId = await findUserIdByPaddleCustomerId(customerId);
+    userId = await findUserIdByPaddleSubscriptionId(subscriptionId);
+  }
+  if (!userId) {
+    const accounts = await findUserIdsByPaddleCustomerId(customerId);
+    if (accounts.length === 1) userId = accounts[0];
+    else if (accounts.length > 1) {
+      console.warn("[hosted-backup paddle webhook] customer of several accounts, none taken", {
+        event_id: event.event_id,
+        event_type: event.event_type,
+      });
+    }
   }
   let preAccountFlow: { resolvedByEmail: true; isNewPreAccount: boolean } | undefined;
   if (!userId && anonymousBootstrap && opts?.resolveByEmail) {
@@ -159,136 +178,198 @@ export async function applyPaddleEvent(
   }
 
   // A prior failed attempt may already have upserted the subscription, so a
-  // retry resolves through paddle_customer_id instead of email. Preserve the
+  // retry resolves through that record instead of email. Preserve the
   // onboarding signal for the same anonymous first-event shape.
   if (anonymousBootstrap && !preAccountFlow) {
     preAccountFlow = { resolvedByEmail: true, isNewPreAccount: false };
   }
 
-  const transition = mapEventToStatus(event);
-  if (!transition) {
+  const update = subscriptionUpdate(event);
+  if (!update) {
     return {
       kind: "ignored",
       reason: `event ${event.event_type} did not map to a transition`,
     };
   }
-
-  await upsertSubscription({
-    userId,
-    paddleSubscriptionId: subscriptionId,
-    paddleCustomerId: customerId,
-    status: transition.status,
-    plan: extractPlan(event.data),
-    graceStartedAt: transition.graceStartedAt,
-    cancelStartedAt: transition.cancelStartedAt,
-    currentPeriodEnd: transition.currentPeriodEnd,
-    scheduledCancelAt: transition.scheduledCancelAt,
-    providerEventOccurredAt: event.occurred_at ? new Date(event.occurred_at) : new Date(),
-    providerEventId: event.event_id,
-  });
+  await upsertSubscription({ ...update, userId });
 
   const result: ApplyResult = preAccountFlow
-    ? { kind: "applied", userId, status: transition.status, preAccountFlow }
-    : { kind: "applied", userId, status: transition.status };
+    ? { kind: "applied", userId, status: update.status, preAccountFlow }
+    : { kind: "applied", userId, status: update.status };
   return result;
 }
 
-type Transition = {
-  status: SubscriptionStatus;
-  graceStartedAt: Date | null;
-  cancelStartedAt: Date | null;
-  currentPeriodEnd: Date | null;
-  scheduledCancelAt: Date | null;
+/** What an event says about its subscription; null when it maps to no state of ours. */
+function subscriptionUpdate(event: PaddleSubscriptionEvent): SubscriptionUpdate | null {
+  const subscriptionId = event.data?.id;
+  const customerId = event.data?.customer_id;
+  const transition = mapEventToStatus(event);
+  if (!subscriptionId || !customerId || !transition) return null;
+  return {
+    paddleSubscriptionId: subscriptionId,
+    paddleCustomerId: customerId,
+    plan: extractPlan(event.data),
+    providerEventOccurredAt: eventTime(event),
+    providerEventId: event.event_id,
+    ...transition,
+  };
+}
+
+function eventTime(event: PaddleSubscriptionEvent): Date {
+  return event.occurred_at ? new Date(event.occurred_at) : new Date();
+}
+
+type Transition = Pick<
+  SubscriptionUpdate,
+  "status" | "cancelStartedAt" | "currentPeriodEnd" | "scheduledCancelAt"
+>;
+
+const STATUS_BY_EVENT: Partial<Record<string, SubscriptionUpdate["status"]>> = {
+  "subscription.created": "active",
+  "subscription.activated": "active",
+  "subscription.resumed": "active",
+  "subscription.past_due": "grace",
+  "subscription.paused": "paused",
+  "subscription.canceled": "cancelled",
+};
+
+// `subscription.updated` carries Paddle's canonical state in its status field.
+const STATUS_BY_PADDLE_STATUS: Partial<Record<string, SubscriptionUpdate["status"]>> = {
+  active: "active",
+  trialing: "active",
+  past_due: "grace",
+  paused: "paused",
+  canceled: "cancelled",
 };
 
 function mapEventToStatus(event: PaddleSubscriptionEvent): Transition | null {
-  const now = new Date();
-  const periodEndValue = event.data?.current_billing_period?.ends_at ?? event.data?.next_billed_at;
-  const periodEnd = periodEndValue ? new Date(periodEndValue) : null;
-  const scheduledCancelAt =
-    event.data?.scheduled_change?.action === "cancel" && event.data.scheduled_change.effective_at
-      ? new Date(event.data.scheduled_change.effective_at)
-      : null;
-  switch (event.event_type) {
-    case "subscription.created":
-    case "subscription.activated":
-    case "subscription.resumed":
-      return {
-        status: "active",
-        graceStartedAt: null,
-        cancelStartedAt: null,
-        currentPeriodEnd: periodEnd,
-        scheduledCancelAt,
-      };
-    case "subscription.past_due":
-      return {
-        status: "grace",
-        graceStartedAt: now,
-        cancelStartedAt: null,
-        currentPeriodEnd: periodEnd,
-        scheduledCancelAt,
-      };
-    case "subscription.paused":
-      return {
-        status: "paused",
-        graceStartedAt: null,
-        cancelStartedAt: null,
-        currentPeriodEnd: periodEnd,
-        scheduledCancelAt,
-      };
-    case "subscription.canceled":
-      // Paddle's spelling, one l. Internal: cancelled, two l's.
-      return {
-        status: "cancelled",
-        graceStartedAt: null,
-        cancelStartedAt: event.data?.canceled_at ? new Date(event.data.canceled_at) : now,
-        currentPeriodEnd: periodEnd,
-        scheduledCancelAt: null,
-      };
-    case "subscription.updated": {
-      // Paddle's status field carries the canonical state; map it.
-      const paddleStatus = event.data?.status;
-      if (paddleStatus === "active") {
-        return {
-          status: "active",
-          graceStartedAt: null,
-          cancelStartedAt: null,
-          currentPeriodEnd: periodEnd,
-          scheduledCancelAt,
-        };
+  const { data } = event;
+  const status =
+    event.event_type === "subscription.updated"
+      ? STATUS_BY_PADDLE_STATUS[data?.status ?? ""]
+      : STATUS_BY_EVENT[event.event_type];
+  if (!status) return null;
+  const periodEnd = data?.current_billing_period?.ends_at ?? data?.next_billed_at;
+  const change = status === "cancelled" ? null : data?.scheduled_change;
+  return {
+    status,
+    cancelStartedAt:
+      status !== "cancelled"
+        ? null
+        : data?.canceled_at
+          ? new Date(data.canceled_at)
+          : eventTime(event),
+    currentPeriodEnd: periodEnd ? new Date(periodEnd) : null,
+    scheduledCancelAt:
+      change?.action === "cancel" && change.effective_at ? new Date(change.effective_at) : null,
+  };
+}
+
+/** Whether an event or a subscription read from Paddle is for a Hosted Backup price. */
+export function hostedBackupPriceClassification(data: PaddleSubscriptionEventData | undefined): {
+  configured: boolean;
+  matches: boolean;
+} {
+  const configuredPriceIds = new Set(
+    [
+      process.env.PADDLE_PRICE_ID_HOSTED_BACKUP,
+      process.env.NEXT_PUBLIC_PADDLE_PRICE_ID_HOSTED_BACKUP_MONTHLY,
+      process.env.NEXT_PUBLIC_PADDLE_PRICE_ID_HOSTED_BACKUP_YEARLY,
+    ].filter((value): value is string => Boolean(value))
+  );
+  const eventPriceIds = (data?.items ?? [])
+    .map((item) => item.price?.id)
+    .filter((value): value is string => Boolean(value));
+  return {
+    configured: configuredPriceIds.size > 0,
+    matches: eventPriceIds.some((priceId) => configuredPriceIds.has(priceId)),
+  };
+}
+
+const RUNNING_PADDLE_STATUSES = ["active", "trialing", "past_due", "paused"];
+const PADDLE_READ_TIMEOUT_MS = 5_000;
+
+/**
+ * Asks Paddle which Hosted Backup subscriptions of a person still run: each
+ * known one by its id, and all of the known customers' for one that no event
+ * told us about. Reads only.
+ *
+ * Returns null, never an empty list, unless every answer is complete and
+ * certain. A 404 is no answer: the id can belong to the other Paddle
+ * environment. Nor is a price that is neither ours nor the sibling product's.
+ */
+export async function findRunningSubscriptions(
+  known: { subscriptions: string[]; customers: string[] },
+  request: typeof paddleFetch = paddleFetch
+): Promise<RunningSubscription[] | null> {
+  const read = async (path: string): Promise<{ data?: unknown; meta?: unknown }> => {
+    const res = await request(path, { signal: AbortSignal.timeout(PADDLE_READ_TIMEOUT_MS) });
+    await assertOk(res);
+    return (await res.json()) as { data?: unknown; meta?: unknown };
+  };
+  try {
+    const running = new Map<string, RunningSubscription>();
+    const add = (data: PaddleSubscriptionEventData) => {
+      const update = subscriptionUpdate({
+        event_id: "",
+        event_type: "subscription.updated",
+        occurred_at: data.updated_at,
+        data,
+      });
+      if (!update || !data.updated_at || Number.isNaN(Date.parse(data.updated_at))) {
+        throw new Error("PADDLE_SUBSCRIPTION_UNREADABLE");
       }
-      if (paddleStatus === "past_due") {
-        return {
-          status: "grace",
-          graceStartedAt: now,
-          cancelStartedAt: null,
-          currentPeriodEnd: periodEnd,
-          scheduledCancelAt,
-        };
+      if (update.status !== "cancelled") {
+        running.set(update.paddleSubscriptionId, {
+          ...update,
+          boughtFor: extractUserIdFromEvent(data),
+        });
       }
-      if (paddleStatus === "paused") {
-        return {
-          status: "paused",
-          graceStartedAt: null,
-          cancelStartedAt: null,
-          currentPeriodEnd: periodEnd,
-          scheduledCancelAt,
-        };
-      }
-      if (paddleStatus === "canceled") {
-        return {
-          status: "cancelled",
-          graceStartedAt: null,
-          cancelStartedAt: now,
-          currentPeriodEnd: periodEnd,
-          scheduledCancelAt: null,
-        };
-      }
-      return null;
-    }
-    default:
-      return null;
+    };
+    await Promise.all([
+      ...known.subscriptions.map(async (id) => {
+        const data = (await read(`/subscriptions/${encodeURIComponent(id)}`))
+          .data as PaddleSubscriptionEventData;
+        if (data?.id !== id) throw new Error("PADDLE_SUBSCRIPTION_MISMATCH");
+        add(data);
+      }),
+      ...known.customers.map(async (customerId) => {
+        const query = new URLSearchParams({
+          customer_id: customerId,
+          status: RUNNING_PADDLE_STATUSES.join(","),
+          per_page: "200",
+        });
+        const body = await read(`/subscriptions?${query}`);
+        const more = (body.meta as { pagination?: { has_more?: unknown } } | undefined)?.pagination
+          ?.has_more;
+        if (!Array.isArray(body.data) || more !== false) {
+          throw new Error("PADDLE_SUBSCRIPTION_LIST_INCOMPLETE");
+        }
+        for (const data of body.data as PaddleSubscriptionEventData[]) {
+          if (known.subscriptions.includes(data.id ?? "")) continue;
+          if (hostedBackupPriceClassification(data).matches) add(data);
+          else if (!isSiblingProduct(data)) throw new Error("PADDLE_SUBSCRIPTION_PRICE_UNKNOWN");
+        }
+      }),
+    ]);
+    return [...running.values()];
+  } catch (err) {
+    console.error("[hosted-backup paddle read] no usable answer", {
+      code:
+        err instanceof PaddleApiError
+          ? `PADDLE_${err.status}`
+          : err instanceof Error && err.message.startsWith("PADDLE_")
+            ? err.message
+            : "PADDLE_READ_FAILED",
+    });
+    return null;
   }
+}
+
+/** The same Paddle account and customers also serve the sibling product. */
+function isSiblingProduct(data: PaddleSubscriptionEventData): boolean {
+  const sibling = process.env.EXOMEM_PADDLE_PRODUCT_ID;
+  return Boolean(sibling && data.items?.some((item) => item.price?.product_id === sibling));
 }
 
 /**

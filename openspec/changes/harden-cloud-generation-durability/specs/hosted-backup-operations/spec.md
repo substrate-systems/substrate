@@ -350,6 +350,27 @@ accounts.
 - **WHEN** the GC run executes again
 - **THEN** no further rows are downgraded and no further prefixes are enqueued
 
+### Requirement: Paddle is asked before the purge
+
+Before it deletes a cancelled person's backups, the `backup-gc` cron SHALL ask
+Paddle, read only, whether a subscription of the person is active, trialing,
+past due or paused, by every known subscription and customer. It SHALL delete
+only on a complete answer that none is.
+
+#### Scenario: a subscription still runs at Paddle
+
+- **GIVEN** a stored cancellation past the window and a subscription of the
+  same customer that is active at Paddle
+- **WHEN** the GC run executes
+- **THEN** nothing is deleted
+- **AND** the stored status takes Paddle's answer
+
+#### Scenario: Paddle gives no complete answer
+
+- **GIVEN** a stored cancellation past the window
+- **WHEN** the GC run executes and Paddle does not answer completely
+- **THEN** nothing is deleted, the run reports it and the next run asks again
+
 ### Requirement: Subscription grace lasts 30 days
 
 The past-due grace window SHALL be 30 days, matching contract §10 and the

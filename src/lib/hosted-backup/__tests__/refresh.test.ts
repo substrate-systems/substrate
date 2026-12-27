@@ -14,30 +14,50 @@ type Row = RefreshTokenRow;
 function makeInMemoryStore() {
   const rows = new Map<string, Row>();
   const byHashKey = (h: Uint8Array) => Buffer.from(h).toString('hex');
+  const insert = (params: {
+    userId: string;
+    chainId: string;
+    parentId: string | null;
+    tokenHash: Uint8Array;
+    expiresAt: Date;
+  }): Row => {
+    const row: Row = {
+      id: randomUUID(),
+      user_id: params.userId,
+      chain_id: params.chainId,
+      parent_id: params.parentId,
+      token_hash: params.tokenHash,
+      issued_at: new Date().toISOString(),
+      expires_at: params.expiresAt.toISOString(),
+      revoked_at: null,
+    };
+    rows.set(byHashKey(params.tokenHash), row);
+    return row;
+  };
 
   return {
     rows,
     store: {
-      insertRefreshToken: async (params: {
-        userId: string;
-        chainId: string;
-        parentId: string | null;
+      insertRefreshToken: async (
+        params: Parameters<typeof insert>[0],
+      ): Promise<Row> => insert(params),
+      rotateRefreshTokenRow: async (params: {
+        presentedId: string;
         tokenHash: Uint8Array;
         expiresAt: Date;
-      }): Promise<Row> => {
-        const id = randomUUID();
-        const row: Row = {
-          id,
-          user_id: params.userId,
-          chain_id: params.chainId,
-          parent_id: params.parentId,
-          token_hash: params.tokenHash,
-          issued_at: new Date().toISOString(),
-          expires_at: params.expiresAt.toISOString(),
-          revoked_at: null,
-        };
-        rows.set(byHashKey(params.tokenHash), row);
-        return row;
+      }): Promise<Row | null> => {
+        const spent = [...rows.values()].find(
+          (row) => row.id === params.presentedId && row.revoked_at === null,
+        );
+        if (!spent) return null;
+        spent.revoked_at = new Date().toISOString();
+        return insert({
+          userId: spent.user_id,
+          chainId: spent.chain_id,
+          parentId: spent.id,
+          tokenHash: params.tokenHash,
+          expiresAt: params.expiresAt,
+        });
       },
       findRefreshTokenByHash: async (
         tokenHash: Uint8Array,
@@ -49,13 +69,6 @@ function makeInMemoryStore() {
           if (row.chain_id === chainId && row.parent_id === null) return row;
         }
         return null;
-      },
-      revokeRefreshToken: async (id: string): Promise<void> => {
-        for (const row of rows.values()) {
-          if (row.id === id && row.revoked_at === null) {
-            row.revoked_at = new Date().toISOString();
-          }
-        }
       },
       revokeRefreshChain: async (chainId: string): Promise<void> => {
         for (const row of rows.values()) {

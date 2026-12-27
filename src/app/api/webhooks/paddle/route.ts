@@ -19,6 +19,7 @@ import {
 } from "@/lib/hosted-backup/db";
 import {
   applyPaddleEvent,
+  hostedBackupPriceClassification,
   isHandledEvent,
   type EmailResolver,
   type PaddleSubscriptionEvent,
@@ -95,26 +96,6 @@ async function retryableFailure(
     });
   }
   return ok({ success: false, error: { code } }, 503);
-}
-
-function hostedBackupPriceClassification(event: PaddleSubscriptionEvent): {
-  configured: boolean;
-  matches: boolean;
-} {
-  const configuredPriceIds = new Set(
-    [
-      process.env.PADDLE_PRICE_ID_HOSTED_BACKUP,
-      process.env.NEXT_PUBLIC_PADDLE_PRICE_ID_HOSTED_BACKUP_MONTHLY,
-      process.env.NEXT_PUBLIC_PADDLE_PRICE_ID_HOSTED_BACKUP_YEARLY,
-    ].filter((value): value is string => Boolean(value))
-  );
-  const eventPriceIds = (event.data?.items ?? [])
-    .map((item) => item.price?.id)
-    .filter((value): value is string => Boolean(value));
-  return {
-    configured: configuredPriceIds.size > 0,
-    matches: eventPriceIds.some((priceId) => configuredPriceIds.has(priceId)),
-  };
 }
 
 export async function POST(req: NextRequest): Promise<NextResponse> {
@@ -210,7 +191,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   }
 
   if (isHandledEvent(event.event_type)) {
-    const classification = hostedBackupPriceClassification(event);
+    const classification = hostedBackupPriceClassification(event.data);
     if (!classification.configured) {
       console.error("[hosted-backup paddle webhook] price configuration missing", {
         event_id: event.event_id,
@@ -273,6 +254,8 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   }
 
   if (result.kind === "unknown_user") {
+    // Paddle delivers it again, so an event that overtook the first one of its
+    // subscription still lands. It stops after 60 attempts, about two days.
     return retryableFailure(event, eventAttempt, "PADDLE_USER_UNRESOLVED");
   }
   if (result.kind === "ignored") {

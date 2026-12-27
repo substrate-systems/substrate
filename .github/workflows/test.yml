@@ -61,6 +61,7 @@ jobs:
         run: >-
           node --import tsx --experimental-test-module-mocks --test
           src/lib/hosted-backup/__tests__/version-commit-postgres.integration.test.ts
+          src/lib/hosted-backup/__tests__/subscription-events-postgres.integration.test.ts
           src/lib/db/__tests__/pg-sql-driver.integration.test.ts
       - name: Exomem Cloud control plane PostgreSQL authority (schema, grants, admission, OAuth, Home channel, exports, lifecycle, deletion, release)
         env:

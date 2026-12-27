@@ -20,7 +20,11 @@ type GcState = {
   stampedVersionIds: string[];
   softDeletedVersionIds: string[];
   staleUncommittedVersions: Array<{ id: string; manifest_object_key: string }>;
-  cancelledExpiry: { graceExpired: number; downgraded: number; prefixesEnqueued: number };
+  cancelledExpiry: Record<
+    "graceExpired" | "downgraded" | "prefixesEnqueued" | "kept" | "unanswered" | "failed",
+    number
+  >;
+  cancelledExpiryAsks: unknown;
   cancelledExpiryThrows: boolean;
   rateLimitPruned: number;
   r2DeletedKeys: string[][];
@@ -30,6 +34,16 @@ type GcState = {
   r2ListPagesByPrefix: Record<string, string[][]>;
   headStateByKey: Record<string, "present" | "absent" | "throw">;
 };
+
+const NOTHING_EXPIRED = {
+  graceExpired: 0,
+  downgraded: 0,
+  prefixesEnqueued: 0,
+  kept: 0,
+  unanswered: 0,
+  failed: 0,
+};
+const askPaddle = async () => [];
 
 let state: GcState;
 
@@ -45,7 +59,8 @@ function setup(overrides: Partial<GcState> = {}) {
     stampedVersionIds: [],
     softDeletedVersionIds: [],
     staleUncommittedVersions: [],
-    cancelledExpiry: { graceExpired: 0, downgraded: 0, prefixesEnqueued: 0 },
+    cancelledExpiry: NOTHING_EXPIRED,
+    cancelledExpiryAsks: undefined,
     cancelledExpiryThrows: false,
     rateLimitPruned: 0,
     r2DeletedKeys: [],
@@ -82,7 +97,8 @@ function setup(overrides: Partial<GcState> = {}) {
       findLegacyUnverifiedVersions: async () => [],
       publishVerifiedLegacyVersion: async () => false,
       markLegacyVerificationFailed: async () => undefined,
-      expireCancelledSubscriptions: async () => {
+      expireCancelledSubscriptions: async (params: { findRunning: unknown }) => {
+        state.cancelledExpiryAsks = params.findRunning;
         if (state.cancelledExpiryThrows) {
           throw new Error("simulated cancellation-expiry failure");
         }
@@ -91,6 +107,8 @@ function setup(overrides: Partial<GcState> = {}) {
       deleteRateLimitEventsBefore: async () => state.rateLimitPruned,
     },
   });
+
+  mock.module("../subscriptions", { namedExports: { findRunningSubscriptions: askPaddle } });
 
   mock.module("../r2", {
     namedExports: {
@@ -354,13 +372,32 @@ describe("backup-gc — Pass F (stale uncommitted versions)", () => {
 
 describe("backup-gc — Pass G (post-cancellation purge)", () => {
   it("reports downgraded subscribers and the prefixes enqueued for purge", async () => {
-    setup({ cancelledExpiry: { graceExpired: 1, downgraded: 3, prefixesEnqueued: 2 } });
+    setup({
+      cancelledExpiry: { ...NOTHING_EXPIRED, graceExpired: 1, downgraded: 3, prefixesEnqueued: 2 },
+    });
     const res = await runGc();
     const body = await res.json();
     assert.equal(body.cancelledSubscriptionsExpired, 3);
     assert.equal(body.graceSubscriptionsCancelled, 1);
     assert.equal(body.cancelledPrefixesEnqueued, 2);
     assert.equal(body.errorCount, 0);
+  });
+
+  it("asks Paddle, and reports who was kept and that an answer was missing", async () => {
+    setup({ cancelledExpiry: { ...NOTHING_EXPIRED, kept: 2, unanswered: 1 } });
+    const body = await (await runGc()).json();
+    assert.equal(state.cancelledExpiryAsks, askPaddle);
+    assert.equal(body.cancelledSubscriptionsKept, 2);
+    assert.equal(body.cancelledSubscriptionsExpired, 0);
+    assert.equal(body.errorCount, 1);
+  });
+
+  it("reports how many people failed", async () => {
+    setup({ cancelledExpiry: { ...NOTHING_EXPIRED, downgraded: 2, failed: 1 } });
+    const body = await (await runGc()).json();
+    assert.equal(body.cancelledSubscriptionsFailed, 1);
+    assert.equal(body.cancelledSubscriptionsExpired, 2);
+    assert.equal(body.errorCount, 1);
   });
 
   it("counts a failure and leaves the rest of the run intact", async () => {

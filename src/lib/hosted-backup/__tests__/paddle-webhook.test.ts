@@ -104,8 +104,9 @@ function setupDbMocks(options: { customerIdToUserId?: Record<string, string> } =
           ev.leased = false;
         }
       },
-      findUserIdByPaddleCustomerId: async (cid: string) =>
-        state.customerIdToUserId.get(cid) ?? null,
+      findUserIdByPaddleSubscriptionId: async () => null,
+      findUserIdsByPaddleCustomerId: async (cid: string) =>
+        [state.customerIdToUserId.get(cid)].filter(Boolean),
       upsertSubscription: async (params: {
         userId: string;
         paddleSubscriptionId: string;

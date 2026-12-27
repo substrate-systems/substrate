@@ -13,10 +13,9 @@ type DeletionState = {
   paddleCancelOk: boolean;
   tombstoneFails: boolean;
   completedTombstones: string[];
-  subscriptionForUser: {
-    paddle_subscription_id: string | null;
-    status: string;
-  } | null;
+  cancelled: string[];
+  running: string[];
+  found: string[] | null;
 };
 
 let state: DeletionState;
@@ -25,6 +24,8 @@ function setup(
   opts: {
     paddleCancelOk?: boolean;
     hasSubscription?: boolean;
+    running?: string[];
+    found?: string[] | null;
     tombstoneFails?: boolean;
   } = {}
 ) {
@@ -35,9 +36,9 @@ function setup(
     paddleCancelOk: opts.paddleCancelOk ?? true,
     tombstoneFails: opts.tombstoneFails ?? false,
     completedTombstones: [],
-    subscriptionForUser: opts.hasSubscription
-      ? { paddle_subscription_id: "sub_xx", status: "active" }
-      : null,
+    cancelled: [],
+    running: opts.running ?? (opts.hasSubscription ? ["sub_xx"] : []),
+    found: opts.found === undefined ? [] : opts.found,
   };
   mock.module("../db", {
     namedExports: {
@@ -51,10 +52,18 @@ function setup(
         state.cascadedUserIds.push(userId);
         return 1;
       },
-      getSubscriptionByUserId: async () => state.subscriptionForUser,
-      enqueuePaddleCancellationTombstone: async () => {
+      splitByOwner: async (_userId: string, found: Array<{ paddleSubscriptionId: string }>) => ({
+        own: found.filter((s) => s.paddleSubscriptionId !== "sub_other"),
+        unowned: found.filter((s) => s.paddleSubscriptionId === "sub_other"),
+      }),
+      getPaddleIdentities: async () => ({
+        subscriptions: state.running,
+        running: state.running,
+        customers: [],
+      }),
+      enqueuePaddleCancellationTombstone: async (p: { paddleSubscriptionId: string }) => {
         if (state.tombstoneFails) throw new Error("tombstone write failed");
-        return "tombstone_xx";
+        return p.paddleSubscriptionId.replace("sub", "tombstone");
       },
       markPaddleCancellationAttempt: async (id: string, cancelled: boolean) => {
         if (cancelled) state.completedTombstones.push(id);
@@ -63,9 +72,12 @@ function setup(
   });
   mock.module("../subscriptions", {
     namedExports: {
-      cancelPaddleSubscription: async () => {
+      findRunningSubscriptions: async () =>
+        state.found && state.found.map((id) => ({ paddleSubscriptionId: id })),
+      cancelPaddleSubscription: async (id: string) => {
         state.paddleCancelCalled = true;
-        return state.paddleCancelOk;
+        state.cancelled.push(id);
+        return state.paddleCancelOk && id !== "sub_refused";
       },
     },
   });
@@ -120,6 +132,25 @@ describe("deleteAccount", () => {
 
     assert.equal(result.paddleCancelled, true);
     assert.deepEqual(state.completedTombstones, ["tombstone_xx"]);
+  });
+
+  it("cancels every running subscription, also one that only Paddle knows", async () => {
+    setup({ running: ["sub_a", "sub_b"], found: ["sub_b", "sub_c", "sub_other"] });
+    const { deleteAccount } = await import("../account-deletion");
+    const result = await deleteAccount("user-three");
+    assert.deepEqual(state.cancelled, ["sub_a", "sub_b", "sub_c"]);
+    assert.deepEqual(state.completedTombstones, ["tombstone_a", "tombstone_b", "tombstone_c"]);
+    assert.equal(result.paddleCancelled, true);
+  });
+
+  it("cancels the known ones when Paddle does not answer, and reports one it refused", async () => {
+    setup({ running: ["sub_refused", "sub_b"], found: null });
+    const { deleteAccount } = await import("../account-deletion");
+    const result = await deleteAccount("user-silence");
+    assert.deepEqual(state.cancelled, ["sub_refused", "sub_b"]);
+    assert.deepEqual(state.completedTombstones, ["tombstone_b"], "the refused one stays open");
+    assert.equal(result.paddleCancelled, false);
+    assert.equal(result.deleted, true);
   });
 
   it("does not delete the account when the cancellation tombstone cannot be persisted", async () => {
