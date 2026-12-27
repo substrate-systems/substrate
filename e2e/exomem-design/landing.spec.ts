@@ -3,7 +3,7 @@
 // exomem-journey/flows.spec.ts; this spec covers what a visitor does on the landing itself.
 
 import { expect, test, type Page } from "@playwright/test";
-import { failureCopy } from "../../src/app/exomem/_journey/copy";
+import { emailCheckCopy } from "../../src/app/exomem/_journey/copy";
 import { runningAnimations } from "./accessibility";
 
 const HEADINGS = [
@@ -38,7 +38,8 @@ test("every way in leads to the sign-in page, and keeps the address out of its U
   await expect(field).toBeFocused();
   await field.fill("somebody@example");
   await field.press("Enter");
-  await expect(page.getByText(failureCopy.invalidEmail)).toBeVisible();
+  await expect(field).toHaveAccessibleDescription(emailCheckCopy.noEnding);
+  await expect(field).toHaveAttribute("aria-invalid", "true");
   await expect(field).toBeFocused();
   expect(new URL(page.url()).pathname).toBe("/exomem");
 
@@ -49,6 +50,74 @@ test("every way in leads to the sign-in page, and keeps the address out of its U
   await expect(page).toHaveURL(/\/exomem\/sign-in$/);
   await expect(page.getByLabel("Email", { exact: true })).toHaveValue("somebody@example.test");
   expect(requested.filter((url) => url.includes("somebody"))).toEqual([]);
+});
+
+test("the line under the email field answers a pause, and its suggestion works by keyboard", async ({
+  page,
+}) => {
+  await page.goto("/exomem");
+  await starts(page).first().click();
+  const field = page.getByRole("textbox", { name: "Your email" });
+  await field.pressSequentially("somebody@example");
+  await expect(field).toHaveAttribute("aria-invalid", "true");
+  await field.pressSequentially(".con");
+  await expect(field).not.toHaveAttribute("aria-invalid");
+  const suggestion = page.getByRole("button", { name: "somebody@example.com" });
+  await expect(suggestion).toBeVisible();
+
+  // Holds back the first submit, and stays in reach of the keyboard.
+  await field.press("Enter");
+  await expect(suggestion).toBeVisible();
+  expect(new URL(page.url()).pathname).toBe("/exomem");
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Tab");
+  await expect(suggestion).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(field).toHaveValue("somebody@example.com");
+  await expect(field).toBeFocused();
+  await expect(suggestion).toHaveCount(0);
+
+  await field.fill("somebody@example.con");
+  await field.press("Enter");
+  await expect(suggestion).toBeVisible();
+  await field.press("Enter");
+  await expect(page).toHaveURL(/\/exomem\/sign-in$/);
+  await expect(page.getByLabel("Email", { exact: true })).toHaveValue("somebody@example.con");
+});
+
+test("the phone menu fades as it closes, and is out of reach at once", async ({ page }) => {
+  test.skip((page.viewportSize()?.width ?? 0) > 820, "phones only");
+  await page.goto("/exomem");
+  const menu = page.getByRole("button", { name: "Menu" });
+  const nav = page.locator("#landing-nav");
+  const link = nav.getByRole("link", { name: "Docs" });
+  await menu.click();
+  await expect(link).toBeVisible();
+  const closing = nav.evaluate(
+    (element: HTMLElement) =>
+      new Promise((resolve) =>
+        element.addEventListener("animationstart", ({ animationName }) => {
+          if (/close/.test(animationName)) resolve(element.inert);
+        })
+      )
+  );
+  // Runs after the listener is there.
+  await nav.evaluate(() => undefined);
+  await page.keyboard.press("Escape");
+  expect(await closing).toBe(true);
+  await expect(nav).toBeHidden();
+
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await menu.click();
+  await expect(link).toBeVisible();
+  // Read in the same turn as the click, so that a fade would still show.
+  expect(
+    await menu.evaluate(async (button: HTMLElement) => {
+      button.click();
+      await Promise.resolve();
+      return getComputedStyle(document.getElementById("landing-nav")!).display;
+    })
+  ).toBe("none");
 });
 
 test("an unavailable session read keeps a neutral entry link usable", async ({ page }) => {
