@@ -30,6 +30,7 @@ before(() => {
     ["../FlowField", "FlowField"],
     ["../Mark", "Mark"],
     ["../../../app/exomem/_journey/JourneyHeader", "JourneyHeader"],
+    ["../../../app/exomem/_journey/RequestLine", "RequestLine"],
   ])
     mock.module(path, { namedExports: { [name]: () => null } });
   mock.module("../../PaddleTransactionOpener", {

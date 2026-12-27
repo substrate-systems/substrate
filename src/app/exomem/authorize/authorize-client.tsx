@@ -6,7 +6,7 @@ import { CheckoutInline } from "@/components/exomem/CheckoutInline";
 import { appPagePathHere } from "@/lib/exomem-hosted/hosted-browser";
 import type { Known } from "@/lib/exomem-hosted/known";
 import { OAUTH_PATH } from "@/lib/exomem/oauth-paths";
-import { openBillingPortal, signOut } from "../_journey/account-actions";
+import { openBillingPortal, signOut, useCameBack } from "../_journey/account-actions";
 import {
   breakCopy,
   consentCopy,
@@ -233,6 +233,7 @@ function Consent({
     motion.current[state]?.();
     delete motion.current[state];
   }, []);
+  useCameBack(() => setBusy((now) => (now === "billing" ? null : now)));
   const readOnlyUntil = useReaderDate(account.readOnlyUntil);
   const keptUntil = useReaderDate(account.keptUntil);
 
@@ -353,6 +354,7 @@ function Consent({
     return (
       <CheckoutInline
         app={name}
+        requestFrom={tile.requestFrom}
         email={request.email}
         tenantId={request.account.tenantId}
         inviter={inviter}

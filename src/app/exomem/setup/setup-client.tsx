@@ -6,7 +6,7 @@ import type { FieldKind } from "@/components/exomem/FlowField";
 import { CLIENT_PLATFORM_NAMES } from "@/lib/exomem-hosted/client-platforms";
 import { appPagePathHere, getPrivateJson } from "@/lib/exomem-hosted/hosted-browser";
 import type { Known } from "@/lib/exomem-hosted/known";
-import { openBillingPortal, signOut } from "../_journey/account-actions";
+import { openBillingPortal, signOut, useCameBack } from "../_journey/account-actions";
 import {
   breakCopy,
   chooseCopy,
@@ -177,6 +177,7 @@ export default function SetupClient({
   const [connected, setConnected] = useState<Set<string>>(new Set());
   const [failure, setFailure] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  useCameBack(() => setBusy(false));
   const [returnHandled, setReturnHandled] = useState(false);
   const keptUntil = useReaderDate(facts.keptUntil);
 

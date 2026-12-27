@@ -453,6 +453,8 @@ it("leaves the step to the person's own retry while that runs", async () => {
     start.recover({ status: 202, body: { retryAfterSeconds: 59, limitedBy: null } });
     await tryNow();
     assert.equal(start.page().includes("Trying again in"), false, "no countdown runs");
+    // Words in its place, so that the button under the line holds still.
+    assert.ok(start.page().includes("Trying again now."), start.page());
     await pass(20);
     assert.equal(start.healthChecks(), 0);
     assert.ok(start.page().includes("We can’t reach Evermatter"), start.page());

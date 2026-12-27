@@ -547,7 +547,8 @@ function StartSteps({
           ) : null}
           {online ? (
             <StepNote>
-              {sending ? null : `Trying again in ${retryIn}\u00a0s. `}
+              {/* Both take as many lines, so the button holds still under a press. */}
+              {sending ? "Trying again now. " : `Trying again in ${retryIn}\u00a0s. `}
               If it keeps happening, our status page says why.
             </StepNote>
           ) : (

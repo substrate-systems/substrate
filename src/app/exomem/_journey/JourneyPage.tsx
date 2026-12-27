@@ -5,9 +5,9 @@ import { FlowField, type FieldKind } from "@/components/exomem/FlowField";
 import { PairedTiles } from "@/components/exomem/PairedTiles";
 import { SourceOffer } from "@/components/exomem/SourceOffer";
 import { CLIENT_PLATFORM_GLYPHS } from "@/lib/exomem-hosted/client-platforms";
-import { consentCopy } from "./copy";
 import base from "../landing/base.module.css";
 import { JourneyHeader } from "./JourneyHeader";
+import { RequestLine } from "./RequestLine";
 import styles from "./journey.module.css";
 
 /** The design's step change: the tile glides to its new place and size. */
@@ -213,11 +213,7 @@ export function JourneyPage({
         </div>
       </div>
       <div className={styles.foot} data-field-content>
-        {app?.requestFrom ? (
-          <p className={styles.request} data-field-clear>
-            {consentCopy.requestFrom(app.requestFrom)}
-          </p>
-        ) : null}
+        {app?.requestFrom ? <RequestLine from={app.requestFrom} /> : null}
         <SourceOffer pinned />
       </div>
       <div ref={status} className={styles.status} role="status" aria-live="polite" aria-atomic />

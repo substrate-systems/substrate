@@ -11,6 +11,7 @@ import {
   settledCheckoutDestination,
 } from "@/lib/exomem-hosted/hosted-browser";
 import { JourneyHeader } from "@/app/exomem/_journey/JourneyHeader";
+import { RequestLine } from "@/app/exomem/_journey/RequestLine";
 import base from "@/app/exomem/landing/base.module.css";
 import { openInlineTransactionCheckout } from "@/lib/paddle";
 import { CHECKOUT_RETURN_PARAM } from "@/lib/paddle-transaction-id";
@@ -74,6 +75,7 @@ export function CheckoutInline({
   returnedTransactionId,
   exportOffered,
   app,
+  requestFrom,
 }: {
   email: string;
   tenantId: string | null;
@@ -86,6 +88,8 @@ export function CheckoutInline({
   returnedTransactionId?: string;
   /** The assistant whose live consent flow resumes after payment. */
   app?: string;
+  /** Where that assistant's request comes from. */
+  requestFrom?: string;
 }) {
   const id = useId();
   const frameTarget = `evermatter-checkout-${id.replaceAll(":", "")}`;
@@ -639,6 +643,11 @@ export function CheckoutInline({
           </div>
         </div>
       </section>
+      {requestFrom ? (
+        <div className={styles.foot} data-field-content>
+          <RequestLine from={requestFrom} />
+        </div>
+      ) : null}
       <p className={styles.announcement} role="status" aria-live="polite">
         {status}
       </p>

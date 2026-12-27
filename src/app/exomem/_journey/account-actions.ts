@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 import {
   HostedBrowserError,
   postPrivateJson,
@@ -93,6 +93,21 @@ export async function openBillingPortal(): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+/**
+ * Runs when the browser shows this page again as it was left, from its back cache: a button that
+ * led to Paddle would still wait for the page to go.
+ */
+export function useCameBack(run: () => void) {
+  const again = useEffectEvent(run);
+  useEffect(() => {
+    const cameBack = (event: PageTransitionEvent) => {
+      if (event.persisted) again();
+    };
+    window.addEventListener("pageshow", cameBack);
+    return () => window.removeEventListener("pageshow", cameBack);
+  }, []);
 }
 
 /** Ends this browser's session, for "Switch account". */

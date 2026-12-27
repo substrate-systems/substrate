@@ -16,14 +16,7 @@ before(() => {
     for (const file of readdirSync(new URL(folder, SRC), { recursive: true }) as string[])
       if (file.endsWith(".module.css"))
         mock.module(new URL(folder + file, SRC).href, { defaultExport: {} });
-  for (const name of [
-    "FlowField",
-    "PairedTiles",
-    "Wordmark",
-    "ThemeToggle",
-    "Mark",
-    "CheckoutInline",
-  ])
+  for (const name of ["FlowField", "PairedTiles", "Wordmark", "ThemeToggle", "Mark"])
     mock.module(`../../../../components/exomem/${name}`, { namedExports: { [name]: () => null } });
 });
 after(() => mock.reset());
@@ -92,6 +85,9 @@ async function open(
     url: "http://localhost/exomem/authorize",
     pretendToBeVisual: true,
   });
+  Object.assign(dom.window, {
+    matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+  });
   const originals = new Map<string, PropertyDescriptor | undefined>();
   const posts: { path: string; body: Record<string, unknown> }[] = [];
   for (const [key, value] of Object.entries({
@@ -114,6 +110,13 @@ async function open(
   return {
     posts,
     page: () => document.querySelector("main")!.textContent ?? "",
+    button: (name: string) =>
+      [...document.querySelectorAll("button")].find((button) => button.textContent === name)!,
+    /** The browser shows the page again: `persisted` says as it was left, from its back cache. */
+    showAgain: (persisted: boolean) =>
+      act(async () => {
+        dom.window.dispatchEvent(new dom.window.PageTransitionEvent("pageshow", { persisted }));
+      }),
     /** The card's lines about the app, by their names. */
     origin: () =>
       [...document.querySelectorAll("main dl dt")].map((name) => [
@@ -147,6 +150,7 @@ it("says on every step where the request comes from, whoever vouches for the app
     "again",
     "preparing",
     "readonly",
+    "subscribe",
     "ended",
     "paused",
     "suspended",
@@ -275,5 +279,24 @@ it("runs one of Not now and Fix billing, whichever was pressed first", async () 
     } finally {
       await step.close();
     }
+  }
+});
+
+// Catches buttons that stay dead when Back from Paddle shows the page as it was left.
+it("takes a press again when the browser brings the page back from Paddle", async () => {
+  const { fixBilling } = consentCopy.readOnly;
+  const step = await open("readonly", LOCAL, {
+    // An address on this page, so that the test's browser can follow it.
+    answer: () => new Response(JSON.stringify({ success: true, portalUrl: "#portal" })),
+  });
+  try {
+    await step.press(fixBilling);
+    assert.equal(step.button(consentCopy.notNow).disabled, true, "the page is about to go");
+    await step.showAgain(true);
+    assert.equal(step.button(consentCopy.notNow).disabled, false);
+    await step.press(consentCopy.notNow);
+    assert.equal(step.posts.length, 2);
+  } finally {
+    await step.close();
   }
 });
