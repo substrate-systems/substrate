@@ -49,10 +49,25 @@ const ENV = {
   EXOMEM_CLOUD_EXPORTS_ENABLED: "true",
   EXOMEM_CLOUD_EXPORT_STAGING_ENDPOINT: "https://objects.example.test",
 };
-const LEVELS = {
-  coding: { level: "balanced", source: "default" },
-  conversation: { level: "balanced", source: "default" },
-};
+/**
+ * The parts of a real `memory_settings` reply that Home reads, in the shape that a cell of
+ * v0.262.0 gives a caller it answers in the conversation context.
+ */
+const memorySettings = (levels: { coding: string; conversation: string }) => ({
+  settings: [
+    {
+      name: "involvement",
+      value: levels.conversation,
+      meaning: "text",
+      choices: { off: "text", light: "text", balanced: "text", maximal: "text" },
+      applies: "conversation",
+      other_context: { coding: levels.coding },
+    },
+    { name: "notices", value: {}, applies: "every context" },
+  ],
+});
+const SETTINGS = memorySettings({ coding: "balanced", conversation: "balanced" });
+const REVISION = "coding=balanced;conversation=balanced";
 let pool: Pool;
 let schema: string;
 
@@ -777,7 +792,7 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
     it("mints a token that the gateway routes only to the session's own cell, for 120 seconds", async () => {
       const alice = await owner();
       const bob = await owner();
-      const cell = fakeCell(() => ({ revision: "r1", levels: LEVELS }));
+      const cell = fakeCell(() => SETTINGS);
 
       assert.equal((await getLevels(alice, cell.fetchCell)).status, 200);
       assert.equal((await getLevels(bob, cell.fetchCell)).status, 200);
@@ -808,7 +823,7 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
     it("lets the gateway refuse a Home token minted before an account block or a started deletion", async () => {
       const blocked = await owner();
       const deleting = await owner();
-      const cell = fakeCell(() => ({ revision: "r1", levels: LEVELS }));
+      const cell = fakeCell(() => SETTINGS);
       await getLevels(blocked, cell.fetchCell);
       await getLevels(deleting, cell.fetchCell);
       const [blockedCall, deletingCall] = cell.calls;
@@ -853,7 +868,7 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
          FROM exomem_oauth_clients WHERE admission_mode = 'first_party' RETURNING id`,
         [alice.userId, alice.tenantId, RESOURCE, credential.rows[0].id]
       );
-      const cell = fakeCell(() => ({ revision: "r1", levels: LEVELS }));
+      const cell = fakeCell(() => SETTINGS);
 
       assert.equal((await getLevels(alice, cell.fetchCell)).status, 200);
       assert.equal(cell.calls[0]!.routedCellId, alice.cellId);
@@ -918,7 +933,7 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
         accessIssuedSecondsAgo: 60,
       });
       assert.ok(await findCloudOAuthAccessToken(digestSecret(liveLineage.access), [RESOURCE]));
-      const cell = fakeCell(() => ({ revision: "r1", levels: LEVELS }));
+      const cell = fakeCell(() => SETTINGS);
 
       assert.equal((await getLevels(refreshable, cell.fetchCell)).status, 200);
       assert.equal((await getLevels(live, cell.fetchCell)).status, 200);
@@ -1063,57 +1078,85 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
       assert.equal(minted.rows[0].tokens, 0);
     });
 
-    it("writes a level with the revision it read, and answers a stale revision with the current levels", async () => {
+    it("writes a level over the levels it read, and answers a stale revision with the current levels", async () => {
       const alice = await owner();
-      let stored = { revision: "r1", conversation: "balanced" };
+      const stored = { coding: "off", conversation: "balanced" };
       const cell = fakeCell((call) => {
-        const { operation, arguments: args } = call.arguments as {
-          operation: string;
-          arguments: Record<string, string>;
+        const { change, reset, context } = call.arguments as {
+          change?: { involvement: string };
+          reset?: string[];
+          context?: keyof typeof stored;
         };
-        if (operation === "settings.set") {
-          if (args.expected_revision !== stored.revision) {
-            // The public door's refusal envelope carries no `success` field.
-            return { error: { code: "PREFERENCE_CONFLICT", message: "Preference changed." } };
-          }
-          stored = { revision: "r2", conversation: args.prominence! };
-        }
-        return {
-          revision: stored.revision,
-          levels: {
-            ...LEVELS,
-            conversation: { level: stored.conversation, source: "preference:context" },
-          },
-        };
+        if (change) stored[context!] = change.involvement;
+        if (reset) stored[context!] = "maximal";
+        return memorySettings(stored);
+      });
+      const shown = await json(await getLevels(alice, cell.fetchCell));
+      assert.deepEqual(shown, {
+        state: "live",
+        revision: "coding=off;conversation=balanced",
+        writable: true,
+        locked_by: null,
+        levels: { coding: { level: "off" }, conversation: { level: "balanced" } },
       });
 
       const written = await putLevel(alice, cell.fetchCell, {
         context: "conversation",
         level: "light",
-        expected_revision: "r1",
+        expected_revision: shown.revision,
       });
       assert.equal(written.status, 200);
       const view = await json(written);
-      assert.equal(view.revision, "r2");
-      assert.deepEqual((view.levels as typeof LEVELS).conversation, {
-        level: "light",
-        source: "preference:context",
-      });
-      assert.equal(cell.calls[0]!.tool, "manage_memory");
-      assert.deepEqual(cell.calls[0]!.arguments, {
-        operation: "settings.set",
-        arguments: { prominence: "light", expected_revision: "r1", context: "conversation" },
-      });
+      assert.equal(view.revision, "coding=off;conversation=light");
+      assert.deepEqual(view.levels, { coding: { level: "off" }, conversation: { level: "light" } });
+      assert.deepEqual(
+        cell.calls.map((call) => [call.tool, call.arguments]),
+        [
+          ["memory_settings", {}],
+          ["memory_settings", {}],
+          ["memory_settings", { change: { involvement: "light" }, context: "conversation" }],
+        ]
+      );
 
       const stale = await putLevel(alice, cell.fetchCell, {
         context: "conversation",
         level: "off",
-        expected_revision: "r1",
+        expected_revision: shown.revision,
       });
       assert.equal(stale.status, 409);
       const refusal = await json(stale);
       assert.equal((refusal.error as { code: string }).code, "PREFERENCE_CONFLICT");
-      assert.equal((refusal.current as { revision: string }).revision, "r2");
+      assert.equal((refusal.current as { revision: string }).revision, view.revision);
+      assert.equal(stored.conversation, "light", "a stale write changes nothing");
+
+      const cleared = await putLevel(alice, cell.fetchCell, {
+        context: "conversation",
+        level: null,
+        expected_revision: view.revision,
+      });
+      assert.equal(cleared.status, 200);
+      assert.deepEqual(cell.calls.at(-1)!.arguments, {
+        reset: ["involvement"],
+        context: "conversation",
+      });
+    });
+
+    it("reads the levels also when the cell answers in the coding context", async () => {
+      const alice = await owner();
+      const cell = fakeCell(() => ({
+        settings: [
+          {
+            name: "involvement",
+            value: "light",
+            applies: "coding",
+            other_context: { conversation: "maximal" },
+          },
+        ],
+      }));
+      assert.deepEqual((await json(await getLevels(alice, cell.fetchCell))).levels, {
+        coding: { level: "light" },
+        conversation: { level: "maximal" },
+      });
     });
 
     it("reads the cell's answer from an event stream, the way the cell's transport sends it", async () => {
@@ -1125,7 +1168,7 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
           id,
           result: {
             isError: false,
-            structuredContent: { revision: "r7", levels: LEVELS },
+            structuredContent: SETTINGS,
             content: [],
           },
         };
@@ -1144,12 +1187,12 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
 
       const shown = await json(await getLevels(alice, cell.fetchCell));
       assert.equal(shown.state, "live");
-      assert.equal(shown.revision, "r7");
+      assert.equal(shown.revision, REVISION);
     });
 
     it("refuses a level write on a read-only cell before calling the cell, and shows the switch locked", async () => {
       const alice = await owner({ desired: "read_only" });
-      const cell = fakeCell(() => ({ revision: "r1", levels: LEVELS }));
+      const cell = fakeCell(() => SETTINGS);
 
       const shown = await json(await getLevels(alice, cell.fetchCell));
       assert.equal(shown.writable, false);
@@ -1157,42 +1200,33 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
       const refused = await putLevel(alice, cell.fetchCell, {
         context: "coding",
         level: null,
-        expected_revision: "r1",
+        expected_revision: REVISION,
       });
       assert.equal(refused.status, 409);
       assert.equal(((await json(refused)).error as { code: string }).code, "CLOUD_CELL_READ_ONLY");
       assert.equal(
-        cell.calls.some((call) => call.tool !== "inspect_memory"),
+        cell.calls.some((call) => Object.keys(call.arguments as object).length > 0),
         false,
         "a read-only cell receives no level write"
       );
     });
 
-    it("shows an operator override as locked and passes its refusal on as 409", async () => {
+    it("passes the refusal of an operator override on as 409, with the levels in use", async () => {
       const alice = await owner();
       const cell = fakeCell((call) =>
-        call.tool === "manage_memory"
+        "change" in (call.arguments as object)
           ? { error: { code: "PREFERENCE_OPERATOR_OVERRIDE" } }
-          : {
-              revision: "r1",
-              levels: {
-                coding: { level: "off", source: "env" },
-                conversation: { level: "off", source: "env" },
-              },
-            }
+          : SETTINGS
       );
-      const shown = await json(await getLevels(alice, cell.fetchCell));
-      assert.equal(shown.locked_by, "operator");
       const refused = await putLevel(alice, cell.fetchCell, {
         context: "coding",
         level: "maximal",
-        expected_revision: "r1",
+        expected_revision: REVISION,
       });
       assert.equal(refused.status, 409);
-      assert.equal(
-        ((await json(refused)).error as { code: string }).code,
-        "PREFERENCE_OPERATOR_OVERRIDE"
-      );
+      const refusal = await json(refused);
+      assert.equal((refusal.error as { code: string }).code, "PREFERENCE_OPERATOR_OVERRIDE");
+      assert.equal((refusal.current as { revision: string }).revision, REVISION);
     });
 
     it("passes only content-free activity and valid actor IDs, and keeps a zero note count", async () => {
@@ -1259,7 +1293,7 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
               id: JSON.parse(call.rawBody).id,
               result: { isError: true, content: [{ type: "text", text: "unknown section" }] },
             })
-          : { revision: "r1" }
+          : { settings: [{ name: "notices", value: {} }] }
       );
       const live = await handleCloudHomeLiveRequest(
         browserRequest(alice, "GET", "/api/exomem/cloud/home/live"),
@@ -1281,7 +1315,7 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
       const refusedWrite = await putLevel(alice, silent, {
         context: "coding",
         level: "light",
-        expected_revision: "r1",
+        expected_revision: REVISION,
       });
       assert.equal(refusedWrite.status, 503);
     });

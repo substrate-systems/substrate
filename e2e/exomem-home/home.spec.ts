@@ -419,7 +419,7 @@ test("a level set on Home reaches the cell and is still set after a reload", asy
   await chat.getByRole("button", { name: "Light" }).click();
 
   await expect(chat.getByRole("button", { name: "Light" })).toHaveAttribute("aria-pressed", "true");
-  expect((await cellState(owner)).levels.conversation.level).toBe("light");
+  expect((await cellState(owner)).levels.conversation).toBe("light");
   await page.reload();
   await expect(chat.getByRole("button", { name: "Light" })).toHaveAttribute("aria-pressed", "true");
 });
@@ -494,20 +494,14 @@ test("a level changed elsewhere meets a conflict, and Home shows the level in us
     "aria-pressed",
     "true"
   );
-  // The assistant sets coding agents to Off while this page still shows the old revision.
-  await setCell(owner, {
-    revision: 5,
-    levels: {
-      coding: { level: "off", source: "preference:context" },
-      conversation: { level: "maximal", source: "default" },
-    },
-  });
+  // The assistant sets coding agents to Off while this page still shows the old level.
+  await setCell(owner, { levels: { coding: "off", conversation: "maximal" } });
 
   await coding.getByRole("button", { name: "Maximal" }).click();
 
   await expect(coding.getByRole("button", { name: "Off" })).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByText("This changed elsewhere a moment ago.")).toBeVisible();
-  expect((await cellState(owner)).levels.coding.level).toBe("off");
+  expect((await cellState(owner)).levels.coding).toBe("off");
 });
 
 test("an export packs, becomes ready, and Download follows a fresh link", async ({ page }) => {

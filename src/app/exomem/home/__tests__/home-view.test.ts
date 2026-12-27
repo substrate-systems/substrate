@@ -1003,22 +1003,15 @@ describe("involvement levels", () => {
     });
   });
 
-  it("locks the switch while read-only or fixed by an operator", () => {
-    const live = (locked_by: "read_only" | "operator") =>
-      levelsView({
-        state: "live",
-        revision: "7",
-        writable: false,
-        locked_by,
-        levels: {
-          coding: { level: "balanced", source: "default" },
-          conversation: { level: "maximal", source: "env" },
-        },
-      });
-    for (const lock of ["read_only", "operator"] as const) {
-      const view = live(lock);
-      assert.ok(view.state === "live" && view.lockedText, `${lock} must lock the switch`);
-    }
+  it("locks the switch while read-only", () => {
+    const view = levelsView({
+      state: "live",
+      revision: "7",
+      writable: false,
+      locked_by: "read_only",
+      levels: { coding: { level: "balanced" }, conversation: { level: "maximal" } },
+    });
+    assert.ok(view.state === "live" && view.lockedText);
   });
 
   it("leaves the section out while the Home channel is not released", () => {
@@ -1032,8 +1025,8 @@ describe("involvement levels", () => {
       writable: true,
       locked_by: null,
       levels: {
-        coding: { level: "light", source: "env" },
-        conversation: { level: "balanced", source: "default" },
+        coding: { level: "light" },
+        conversation: { level: "balanced" },
       },
     });
     assert.deepEqual(appContextOptions(view), [

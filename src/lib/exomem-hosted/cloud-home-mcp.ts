@@ -8,8 +8,7 @@
  * logged. The gateway's own lookup re-checks revocation, account blocks and
  * deletion when the token arrives (`findCloudOAuthAccessToken`).
  *
- * Home calls only the cell's public tools: the `settings` operations of
- * `inspect_memory` and `manage_memory`, the `read_instructions` activity and
+ * Home calls only the cell's public tools: `memory_settings`, the `read_instructions` activity and
  * `whats_new` sections, and one import's filing through `inspect_memory`
  * `imports.status` and `manage_memory` `imports.file`. Home saves pasted text
  * through `save_source`. A cell refuses a name it does not list.
@@ -72,23 +71,19 @@ const HOME_CLIENT_INFO = { name: "exomem-cloud-home", version: "1" };
 // D2's Cloud scope pair: the gateway refuses a token without both.
 const HOME_SCOPES = [...REQUIRED_CLOUD_SCOPES];
 
-// The cell's closed enums for `configure_memory` (prominence levels, contexts
-// and the precedence step that decided a level).
+// The cell's closed enums for the involvement setting of `memory_settings`.
 const Level = z.enum(["off", "light", "balanced", "maximal"]);
 const Context = z.enum(["coding", "conversation"]);
-const LevelSource = z.enum([
-  "env",
-  "preference:context",
-  "preference",
-  "config",
-  "preference:unavailable",
-  "default",
-]);
-const ContextLevel = z.object({ level: Level, source: LevelSource });
-const ConfigureMemoryAnswer = z.object({
-  revision: z.string().min(1).max(128),
-  levels: z.object({ coding: ContextLevel, conversation: ContextLevel }),
+// `value` is the level of the context that `applies`; `other_context` holds the levels of the others.
+const InvolvementSetting = z.object({
+  name: z.literal("involvement"),
+  value: Level,
+  applies: Context,
+  other_context: z.partialRecord(Context, Level),
 });
+const MemorySettingsAnswer = z.object({ settings: z.array(z.unknown()) });
+const Levels = z.object({ coding: Level, conversation: Level });
+type Levels = z.infer<typeof Levels>;
 
 /**
  * The client families an activity event can name. This is the cell's closed
@@ -188,8 +183,8 @@ export type CloudHomeLiveLevels = {
   state: "live";
   revision: string;
   writable: boolean;
-  locked_by: null | "read_only" | "operator";
-  levels: z.infer<typeof ConfigureMemoryAnswer>["levels"];
+  locked_by: null | "read_only";
+  levels: Record<CloudHomeContext, { level: CloudHomeLevel }>;
 };
 export type CloudHomeLevelsView = CloudHomeLiveLevels | CloudHomeUnavailable;
 export type CloudHomeActivityView =
@@ -227,25 +222,13 @@ export type CloudHomeDependencies = {
 
 type BootstrapSection = "activity" | "whats_new";
 
-type LevelsTool = "inspect_memory" | "manage_memory";
-
 type HomeToolCall =
-  | { name: "inspect_memory"; arguments: { operation: "settings.inspect"; arguments: object } }
   | {
-      name: "manage_memory";
+      name: "memory_settings";
       arguments:
-        | {
-            operation: "settings.set";
-            arguments: {
-              prominence: CloudHomeLevel;
-              expected_revision: string;
-              context: CloudHomeContext;
-            };
-          }
-        | {
-            operation: "settings.clear";
-            arguments: { context: CloudHomeContext; expected_revision: string };
-          };
+        | Record<string, never>
+        | { change: { involvement: CloudHomeLevel }; context: CloudHomeContext }
+        | { reset: ["involvement"]; context: CloudHomeContext };
     }
   | { name: "read_instructions"; arguments: { profile: "compact"; section: BootstrapSection } }
   | ReturnType<typeof filingStatusCall>
@@ -695,37 +678,52 @@ export async function callCloudViewerTool(
   return callHomeTool(principal, call, dependencies);
 }
 
-function liveLevels(
-  value: unknown,
-  desiredState: ServingCell["desiredState"]
-): CloudHomeLiveLevels | null {
-  const parsed = ConfigureMemoryAnswer.safeParse(value);
-  if (!parsed.success) return null;
-  const { revision, levels } = parsed.data;
-  // `env` is the cell's operator override, which refuses every other value.
-  const lockedBy =
-    desiredState === "read_only"
-      ? "read_only"
-      : levels.coding.source === "env" || levels.conversation.source === "env"
-        ? "operator"
-        : null;
-  return { state: "live", revision, writable: lockedBy === null, locked_by: lockedBy, levels };
+/** Both levels from a `memory_settings` reply, or null when it holds no readable involvement setting. */
+function involvementLevels(value: unknown): Levels | null {
+  const answer = MemorySettingsAnswer.safeParse(value);
+  if (!answer.success) return null;
+  for (const setting of answer.data.settings) {
+    const involvement = InvolvementSetting.safeParse(setting);
+    if (!involvement.success) continue;
+    const { applies, value: level, other_context } = involvement.data;
+    return Levels.safeParse({ ...other_context, [applies]: level }).data ?? null;
+  }
+  return null;
+}
+
+/**
+ * The cell keeps no revision for a caller without a session, so the shown levels name themselves.
+ * A write compares this name with the levels it finds.
+ */
+function levelsRevision({ coding, conversation }: Levels): string {
+  return `coding=${coding};conversation=${conversation}`;
 }
 
 function levelsFromAnswer(
-  tool: LevelsTool,
   answer: CellAnswer,
   desiredState: ServingCell["desiredState"]
 ): CloudHomeLevelsView {
   if (answer.kind === "result") {
-    const view = liveLevels(answer.value, desiredState);
-    if (view) return view;
-    logUnavailable(tool, "CELL_OUTDATED", "levels_shape");
+    const levels = involvementLevels(answer.value);
+    if (levels) {
+      const readOnly = desiredState === "read_only";
+      return {
+        state: "live",
+        revision: levelsRevision(levels),
+        writable: !readOnly,
+        locked_by: readOnly ? "read_only" : null,
+        levels: {
+          coding: { level: levels.coding },
+          conversation: { level: levels.conversation },
+        },
+      };
+    }
+    logUnavailable("memory_settings", "CELL_OUTDATED", "levels_shape");
     return unavailable("CELL_OUTDATED");
   }
   if (answer.kind === "refused") {
     logUnavailable(
-      tool,
+      "memory_settings",
       "CELL_UNREACHABLE",
       ERROR_CODE_FORMAT.test(answer.code) ? answer.code : "refused"
     );
@@ -742,13 +740,13 @@ async function readCloudHomeLevels(
   if (cell.state !== "serving") return cell;
   const answer = await callHomeTool(
     principal,
-    { name: "inspect_memory", arguments: { operation: "settings.inspect", arguments: {} } },
+    { name: "memory_settings", arguments: {} },
     dependencies
   );
-  return levelsFromAnswer("inspect_memory", answer, cell.desiredState);
+  return levelsFromAnswer(answer, cell.desiredState);
 }
 
-/** Sets (`level`) or clears (`null`) one context's level, compare-and-set on `expectedRevision`. */
+/** Sets (`level`) or clears (`null`) one context's level, unless the levels are no longer those of `expectedRevision`. */
 async function writeCloudHomeLevel(
   principal: CloudHomePrincipal,
   change: { context: CloudHomeContext; level: CloudHomeLevel | null; expectedRevision: string },
@@ -765,24 +763,18 @@ async function writeCloudHomeLevel(
       current: await readCloudHomeLevels(principal, dependencies),
     };
   }
+  const current = await readCloudHomeLevels(principal, dependencies);
+  if (current.state !== "live") return { kind: "unavailable", view: current };
+  if (current.revision !== change.expectedRevision)
+    return { kind: "refused", code: "PREFERENCE_CONFLICT", current };
   const answer = await callHomeTool(
     principal,
     {
-      name: "manage_memory",
+      name: "memory_settings",
       arguments:
         change.level === null
-          ? {
-              operation: "settings.clear",
-              arguments: { context: change.context, expected_revision: change.expectedRevision },
-            }
-          : {
-              operation: "settings.set",
-              arguments: {
-                prominence: change.level,
-                expected_revision: change.expectedRevision,
-                context: change.context,
-              },
-            },
+          ? { reset: ["involvement"], context: change.context }
+          : { change: { involvement: change.level }, context: change.context },
     },
     dependencies
   );
@@ -793,7 +785,7 @@ async function writeCloudHomeLevel(
       current: await readCloudHomeLevels(principal, dependencies),
     };
   }
-  const view = levelsFromAnswer("manage_memory", answer, cell.desiredState);
+  const view = levelsFromAnswer(answer, cell.desiredState);
   return view.state === "live" ? { kind: "written", view } : { kind: "unavailable", view };
 }
 

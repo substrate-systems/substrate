@@ -647,7 +647,7 @@ export type LevelsView =
       state: "live";
       revision: string;
       lockedText: string | null;
-      rows: { context: LevelContext; title: string; level: LevelKey; isDefault: boolean }[];
+      rows: { context: LevelContext; title: string; level: LevelKey }[];
     };
 
 const LEVELS_UNREADABLE = "Levels can’t be read right now. Try again in a minute.";
@@ -678,13 +678,10 @@ export function levelsView(levels: HomeLevels | typeof NOT_RELEASED | null): Lev
     lockedText:
       levels.locked_by === "read_only"
         ? "Levels can’t change while Evermatter is read-only."
-        : levels.locked_by === "operator"
-          ? "An operator setting fixes these levels."
-          : null,
+        : null,
     rows: LEVEL_ROWS.map((row) => ({
       ...row,
       level: levels.levels[row.context].level,
-      isDefault: levels.levels[row.context].source === "default",
     })),
   };
 }
