@@ -50,6 +50,20 @@ type Step = {
   tall?: boolean;
 };
 
+/** Steps that a phone of 390 × 844 scrolls to the foot of, and why. Every other step fits it. */
+const TALL_ON_PHONE: Record<string, string> = {
+  "reviewer-failed": "two fields, a sentence under them and a way back",
+  "consent-reviewer": "two fields, a sentence under them and a way back",
+  "invite-friend": "the inviter's note, the price and the choice of a monthly email",
+  "setup-choose": "three apps, the way to Home and the signed-in line",
+  "setup-joined-without-plugin": "the levels and the instructions to paste",
+  "consent-connect": "the permissions with the app's origin, two actions and the signed-in line",
+  "consent-preparing": "the permissions with the app's origin, two actions and the signed-in line",
+  "consent-read-only": "the permissions, what read-only means, and three actions",
+  "consent-read-only-longest-email": "the permissions, what read-only means, and three actions",
+  "consent-long-name": "the longest name an app may have stands in the title and in the card",
+};
+
 const heading = (page: Page, name: string) =>
   expect(page.getByRole("heading", { name })).toBeVisible();
 
@@ -341,6 +355,16 @@ const STEPS: Step[] = [
       await signedIn(context, "ready");
       await page.goto("/exomem/setup");
       await heading(page, chooseCopy.title);
+      // A phone draws a sign for what each choice does; its words stay in the button's name.
+      for (const name of ["Claude", "ChatGPT"])
+        await expect(
+          page.getByRole("button", { name: new RegExp(`^${name}.*${chooseCopy.open(name)}`) })
+        ).toBeVisible();
+      await expect(
+        page.getByRole("button", {
+          name: new RegExp(`^${chooseCopy.other.name}.*${chooseCopy.other.cta}`),
+        })
+      ).toBeVisible();
     },
   },
   {
@@ -654,10 +678,12 @@ for (const step of STEPS) {
     expect(overflow.across).toBe(0);
     const viewport = page.viewportSize()!;
     const checkout = (await page.locator("[data-checkout-panel]").count()) > 0;
-    // A phone may scroll to the foot. A desktop shows every step whole, or at least its actions.
+    // A desktop shows every step whole, or at least its actions; a phone shows all but the
+    // steps in the list above whole.
     const phone = viewport.width < 700;
+    if (viewport.height >= 844 && !checkout && !(phone ? TALL_ON_PHONE[step.name] : step.tall))
+      expect(overflow.down).toBe(0);
     if (viewport.height >= 844 && !phone && !checkout) {
-      if (!step.tall) expect(overflow.down).toBe(0);
       for (const action of await page.locator('[class*="actions"]').getByRole("button").all()) {
         const box = (await action.boundingBox())!;
         expect(box.y + box.height).toBeLessThanOrEqual(viewport.height);
