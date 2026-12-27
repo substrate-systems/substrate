@@ -1,6 +1,6 @@
 "use client";
 
-import { useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 
 // Cloudflare Turnstile for "Start with your email": a Managed widget that stays
 // invisible (appearance "interaction-only") unless Cloudflare wants a person to
@@ -21,6 +21,8 @@ type RenderOptions = {
   execution: "execute";
   theme: "light" | "dark";
   size: "flexible";
+  "refresh-expired": "never";
+  "refresh-timeout": "never";
   callback: (token: string) => void;
   "error-callback": () => void;
   "expired-callback": () => void;
@@ -104,8 +106,9 @@ function outOfSight(): HTMLElement {
 
 /**
  * The bot check of this document. It outlives the page and the step: it starts when a person
- * touches an email field, on the landing too, and the token is usually there when they send. A
- * check that wants a click moves into the step that waits for it, and only then.
+ * touches an email field, on the landing too, and the token is usually there when they send. While a
+ * field or a step can still send, a token that is too old is replaced. A check that wants a click
+ * moves into the step that waits for it, and only then.
  */
 export class BotCheck {
   private widget: { api: TurnstileApi; id: string; host: HTMLElement } | null = null;
@@ -117,9 +120,17 @@ export class BotCheck {
   /** The open step's place for a check that wants a click. */
   private place: HTMLElement | null = null;
   private asks = false;
+  /** How many open fields and steps can send an email now. */
+  private users = 0;
   private readonly listeners = new Set<() => void>();
 
   constructor(private readonly siteKey: string | null) {}
+
+  /** An open field or step can send an email, until it calls the returned function. */
+  readonly use = () => {
+    this.users += 1;
+    return () => void (this.users -= 1);
+  };
 
   /** Gets a token ready, unless one is or a check runs. */
   prepare() {
@@ -238,6 +249,9 @@ export class BotCheck {
       execution: "execute",
       theme,
       size: "flexible",
+      // By default Cloudflare's script starts again by itself, on every page and without an end.
+      "refresh-expired": "never",
+      "refresh-timeout": "never",
       callback: live((token: string) => {
         this.running = false;
         // What a person pressed is done with; the next check runs out of sight again.
@@ -249,8 +263,8 @@ export class BotCheck {
       "timeout-callback": live(() => this.fail("challenge timed out")),
       "expired-callback": live(() => {
         this.ready = null;
-        // A tab in the background gets its next token when somebody asks for it.
-        if (document.visibilityState === "visible") this.prepare();
+        // Else the next token comes when somebody asks for it.
+        if (this.users && document.visibilityState === "visible") this.prepare();
       }),
       "before-interactive-callback": live(() => {
         this.wantsPerson = true;
@@ -267,8 +281,12 @@ export const botCheck = new BotCheck(
   process.env.NEXT_PUBLIC_EXOMEM_TURNSTILE_SITE_KEY?.trim() || null
 );
 
-/** The place for the check in a step that sends an email, and whether it waits for a click there. */
-export function useBotCheck() {
+/**
+ * The place for the check in a step that sends an email, and whether it waits for a click there.
+ * `sends`: the step that shows can send one.
+ */
+export function useBotCheck(sends: boolean) {
+  useEffect(() => (sends ? botCheck.use() : undefined), [sends]);
   const asking = useSyncExternalStore(botCheck.subscribe, botCheck.asking, () => false);
   return { place: botCheck.offer, asking };
 }

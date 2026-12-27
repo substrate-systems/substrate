@@ -148,6 +148,7 @@ it("a script that arrives after it was given up is used, with one widget", () =>
 
 it("a token is ready before the press, works once, and is replaced when it is too old", () =>
   withPage({}, async ({ check, issued, widget }) => {
+    check.use();
     check.prepare();
     check.prepare();
     await settled();
@@ -165,6 +166,27 @@ it("a token is ready before the press, works once, and is replaced when it is to
     // A computer that slept wakes with an old token, and Cloudflare has not said so yet.
     mock.timers.setTime(Date.now() + 5 * 60_000);
     assert.equal(await check.token(), "provider-token-6");
+  }));
+
+// Catches a visitor who touched the field once, and whose browser is checked again every few minutes
+// for as long as the site is open.
+it("replaces a token that is too old only while a field or a step can use it", () =>
+  withPage({}, async ({ check, issued, widget }) => {
+    const expire = async () => {
+      widget().options["expired-callback"]();
+      await settled();
+    };
+    const leave = check.use();
+    check.prepare();
+    await settled();
+    await expire();
+    assert.equal(issued(), 2);
+
+    leave();
+    await expire();
+    assert.equal(issued(), 2);
+    assert.equal(widget().options["refresh-expired"], "never", "nor by Cloudflare's script");
+    assert.equal(await check.token(), "provider-token-3", "a press still gets one");
   }));
 
 it("reports a provider that fails to start, instead of an endless wait, and allows a retry", () =>

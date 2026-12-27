@@ -214,7 +214,7 @@ function StartSteps({
   const [now, setNow] = useState(restored?.sentAt ?? 0);
   const resendButton = useRef<HTMLButtonElement>(null);
   // It takes room only while Cloudflare wants a click.
-  const { place, asking } = useBotCheck();
+  const { place, asking } = useBotCheck(step !== "reviewer" && step !== "second");
   const challenge = (
     <div className={asking ? styles.challengeShown : styles.challenge}>
       {asking ? <StepNote announce>{sentCopy.oneClick}</StepNote> : null}

@@ -5,6 +5,8 @@ import { act, createElement, type ComponentProps } from "react";
 
 /** The addresses that the router was asked to open. */
 let opened: string[] = [];
+/** How many fields say that they can use a bot check. */
+let checksUsed = 0;
 
 before(() => {
   for (const path of ["../EmailStart.module.css", "../base.module.css"])
@@ -20,7 +22,17 @@ before(() => {
     },
   });
   mock.module("../../../../lib/analytics", { namedExports: { switchAnalyticsOff: () => {} } });
-  mock.module("../../_journey/turnstile", { namedExports: { botCheck: { prepare: () => {} } } });
+  mock.module("../../_journey/turnstile", {
+    namedExports: {
+      botCheck: {
+        prepare: () => {},
+        use: () => {
+          checksUsed += 1;
+          return () => void (checksUsed -= 1);
+        },
+      },
+    },
+  });
 });
 after(() => mock.reset());
 
@@ -62,6 +74,8 @@ async function openLanding() {
   );
   return {
     openField: () => settle(() => window.document.querySelector("a")!.click()),
+    /** Leaves the empty field, which closes it. */
+    leaveField: () => settle(() => window.document.querySelector("input")!.blur()),
     /** Types an address and presses "Email me a code". */
     async send(address: string) {
       window.document.querySelector("input")!.value = address;
@@ -99,4 +113,20 @@ it("goes to the sign-in page once for a double press, and again after a way back
   } finally {
     await landing.close();
   }
+});
+
+// Catches a visitor who touched the field once and whose bot check goes on through every page.
+it("uses the bot check only while the field is open", async () => {
+  const landing = await openLanding();
+  try {
+    assert.equal(checksUsed, 0);
+    await landing.openField();
+    assert.equal(checksUsed, 1);
+    await landing.leaveField();
+    assert.equal(checksUsed, 0);
+    await landing.openField();
+  } finally {
+    await landing.close();
+  }
+  assert.equal(checksUsed, 0, "the page has gone");
 });

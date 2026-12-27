@@ -50,6 +50,8 @@ export function EmailStart() {
   // A session read that is under way must not close the field under the person's hands.
   const shown = open && authenticated !== true;
 
+  useEffect(() => (shown ? botCheck.use() : undefined), [shown]);
+
   const forgetLine = useEffectEvent(() => email.forget());
   useEffect(() => {
     // Some browsers fill a field again after Back or a reload.
