@@ -241,6 +241,32 @@ it("gives up a check that hangs, starts a new one for the next press, and waits 
     assert.equal(await token, "clicked", "a person may take their time");
   }));
 
+// Catches a press that waits out a check that hung before it, and then is refused.
+it("starts a new check for a press when the running one has been silent for long", () =>
+  withPage({ answers: false }, async ({ check, provider, rendered, widget }) => {
+    let started = 0;
+    provider.execute = () => void (started += 1);
+    check.prepare();
+    await settled();
+    await pass(9_000);
+    let token = check.token();
+    await settled();
+    assert.equal(started, 1, "a check that is only slow may answer yet");
+    widget().options.callback("slow");
+    assert.equal(await token, "slow");
+
+    check.prepare();
+    await settled();
+    await pass(10_000);
+    token = check.token();
+    await settled();
+    assert.equal(started, 3);
+    await pass(29_000);
+    widget().options.callback("new");
+    assert.equal(await token, "new", "the new one has its whole time");
+    assert.equal(rendered(), 1);
+  }));
+
 /** Puts the page behind another one, or in front again. */
 function show(visible: boolean) {
   const value = visible ? "visible" : "hidden";

@@ -98,6 +98,8 @@ export class ChallengeError extends Error {}
 const TOKEN_LIFE_MS = 4.5 * 60_000;
 /** A check answers within seconds, or asks for a click. One that does neither for so many hangs. */
 const ANSWER_WITHIN_S = 30;
+/** A slow phone answers by then. A press after it does not wait for the same check, but starts anew. */
+const SLOW_S = 10;
 
 /** Where the check runs until it wants a person: in the page, and in nobody's way. */
 function outOfSight(): HTMLElement {
@@ -156,8 +158,8 @@ export class BotCheck {
     this.settle(new ChallengeError("another request came"));
     return new Promise((resolve, reject) => {
       this.waiting = { resolve, reject };
-      if (!this.running) void this.run();
-      else if (this.wantsPerson) this.show();
+      if (this.running && this.wantsPerson) this.show();
+      else if (!this.running || this.silent >= SLOW_S) void this.run();
     });
   }
 
