@@ -50,7 +50,10 @@ type Step = {
   tall?: boolean;
 };
 
-/** Steps that a phone of 390 × 844 scrolls to the foot of, and why. Every other step fits it. */
+/**
+ * Steps that a phone of 390 × 844 scrolls to the foot of, and why. Every other step fits it;
+ * "invite-covered" fits it with about 1 px to spare, so one more line there needs a place here.
+ */
 const TALL_ON_PHONE: Record<string, string> = {
   "reviewer-failed": "two fields, a sentence under them and a way back",
   "consent-reviewer": "two fields, a sentence under them and a way back",
@@ -182,7 +185,9 @@ const STEPS: Step[] = [
     },
   },
   {
+    // Two fields, the failure over them, and a sentence and a way back under them.
     name: "reviewer-failed",
+    tall: true,
     open: async (page) => {
       await page.goto("/exomem/sign-in");
       await page.getByRole("button", { name: startCopy.reviewerLink }).click();
@@ -210,8 +215,10 @@ const STEPS: Step[] = [
   },
   {
     // A friend's invitation with their note. Paddle has no credentials here, so the
-    // amount says it shows at checkout.
+    // amount says it shows at checkout. The note, the price and the choice of a monthly
+    // email together are taller than a laptop's window.
     name: "invite-friend",
+    tall: true,
     open: async (page) => {
       const { link } = await seedInvitation({
         email: uniqueEmail("friend"),
@@ -468,6 +475,9 @@ const STEPS: Step[] = [
     open: async (page, context) => {
       await consentFor(page, context, "unpaid");
       await heading(page, subscribeCopy.title);
+      await expect(
+        page.getByText(consentCopy.requestFrom("claude-app.example.test"), { exact: true })
+      ).toBeVisible();
     },
   },
   {
@@ -555,8 +565,10 @@ const STEPS: Step[] = [
     },
   },
   {
-    // The longest name an app may give itself, as one word: it wraps, whole, on a phone.
+    // The longest name an app may give itself, as one word: it wraps, whole, on a phone. It
+    // takes several lines in the title and in the card on every size.
     name: "consent-long-name",
+    tall: true,
     open: async (page, context) => {
       await signedIn(context, "ready");
       const client = await seedClient({
