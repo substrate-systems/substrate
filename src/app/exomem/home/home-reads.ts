@@ -332,6 +332,17 @@ export function useHomeReads(
     firstFullRead,
     refreshStatus,
     refreshAccount,
+    monthlyUpdateSaved(saved?: HomeAccount["monthlyUpdateEmail"]) {
+      // Keep the confirmed setting even if the account reread fails.
+      if (saved) {
+        setAccountSnapshot((snapshot) =>
+          snapshot?.view.monthlyUpdateEmail
+            ? { ...snapshot, view: { ...snapshot.view, monthlyUpdateEmail: saved } }
+            : snapshot
+        );
+      }
+      return refreshAccount();
+    },
     lockNoticeDismissed,
     isCurrent: current,
   };

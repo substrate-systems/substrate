@@ -101,7 +101,7 @@ export default function HomeClient() {
     activityReadFailed,
     isCurrent,
     scrollToData,
-    refreshAccount,
+    monthlyUpdateSaved,
     refreshStatus,
     emailChange,
     lockNoticeDismissed,
@@ -546,7 +546,7 @@ export default function HomeClient() {
                 !signedOut && !signingOut && account?.monthlyUpdateEmail ? (
                   <MonthlyUpdateEmail
                     view={account.monthlyUpdateEmail}
-                    onSaved={() => void refreshAccount()}
+                    onSaved={monthlyUpdateSaved}
                   />
                 ) : undefined
               }

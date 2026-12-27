@@ -386,16 +386,19 @@ export async function requestEmailChange(
   return { requestId: response.requestId, expiresAt: response.expiresAt };
 }
 
-/** Turns the monthly update email on or off, or dismisses Home's invitation to it. `false` when the server did not take it. */
+/** The setting the server saved, including whether the invitation still applies. */
 export async function saveMonthlyUpdateEmail(
   change: { enabled: boolean } | { dismissInvitation: true }
-): Promise<boolean> {
+): Promise<HomeAccount["monthlyUpdateEmail"]> {
   const { status, body } = await send(
     "PUT",
     "/api/evermatter/account/monthly-update-email",
     change
   );
-  return status >= 200 && status < 300 && body?.success === true;
+  if (status < 200 || status >= 300 || body?.success !== true) return null;
+  const saved = record(body.monthlyUpdateEmail);
+  if (typeof saved?.enabled !== "boolean" || typeof saved.invited !== "boolean") return null;
+  return { enabled: saved.enabled, invited: saved.invited };
 }
 
 /** Opens Paddle checkout or the customer portal; resolves with the address to go to. */
