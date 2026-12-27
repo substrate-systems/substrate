@@ -450,7 +450,7 @@ for (const [way, leave] of [
 
 // Catches a person who types the code of the email that the dropped request still brought, and only
 // reads that it is wrong.
-it("says that no code works after a dropped request, until an email goes out again", async () => {
+it("says what to do if a code fails after a dropped request, until an email goes out", async () => {
   const answer = { status: 202, body: { retryAfterSeconds: 59, limitedBy: "browser" } };
   const start = await open(answer, webFlow);
   try {
@@ -460,7 +460,7 @@ it("says that no code works after a dropped request, until an email goes out aga
     release();
     await start.submit("person@example.com");
     await start.settle();
-    assert.ok(start.page().includes(limitedCopy.ledeCodeLost.browser), start.page());
+    assert.ok(start.page().includes(limitedCopy.ledeCodeInDoubt.browser), start.page());
 
     await press(sentCopy.differentEmail);
     start.recover({ status: 202, body: { retryAfterSeconds: 59 } });
@@ -473,7 +473,7 @@ it("says that no code works after a dropped request, until an email goes out aga
     await start.submit("person@example.com");
     await start.settle();
     assert.ok(start.page().includes(limitedCopy.lede.browser), start.page());
-    assert.equal(start.page().includes(limitedCopy.ledeCodeLost.browser), false, start.page());
+    assert.equal(start.page().includes(limitedCopy.ledeCodeInDoubt.browser), false, start.page());
   } finally {
     await start.close();
   }

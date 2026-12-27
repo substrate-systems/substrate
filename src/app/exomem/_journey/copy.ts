@@ -116,15 +116,16 @@ export const limitedCopy = {
     ip: "Too many requests from your network, so we didn’t send an email.",
   } satisfies Record<StartLimit, string>,
   /**
-   * After a request that got no answer: an email may be there, and this browser has no cookie for
-   * its code. The next request that a limit lets through brings one.
+   * After a request that got no answer: the page cannot know whether it arrived. If it did, the
+   * code of its email lacks the cookie that the answer brings, and an earlier code is spent. If it
+   * did not, an earlier code still works.
    */
-  ledeCodeLost: {
+  ledeCodeInDoubt: {
     address:
-      "This address was asked for several times this hour, so we didn’t send another. No code works here until you send again.",
+      "This address was asked for several times this hour, so we didn’t send another. If the code from your latest email doesn’t work here, send again when you can.",
     browser:
-      "You asked a moment ago, so we didn’t send this one. No code works here until you send again.",
-    ip: "Too many requests from your network, so we didn’t send an email. No code works here until you send again.",
+      "You asked a moment ago, so we didn’t send this one. If the code from your latest email doesn’t work here, send again when you can.",
+    ip: "Too many requests from your network, so we didn’t send an email. If the code from your latest email doesn’t work here, send again when you can.",
   } satisfies Record<StartLimit, string>,
   /** `when` is a duration in words (`waitInWords`), never a clock reading that could be mistaken for a time of day. */
   wait: (when: string) => `You can ask again ${when}.`,
