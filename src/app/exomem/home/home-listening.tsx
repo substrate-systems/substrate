@@ -27,6 +27,9 @@ const UNCONFIRMED = "We could not confirm that. Try again.";
 const AFTER_MOVE =
   "Listening history starts after your vault’s move. Your token is fine, and nothing is " +
   "connected yet. Connect ListenBrainz here once the move is done.";
+const TITLE_TAKEN =
+  "You already have a list named Music Plays, and your plays need that name. Rename your list, " +
+  "then connect ListenBrainz again. Your token is fine, and nothing is connected yet.";
 const OLDER_PLAYS = "For older plays, add your ListenBrainz export to Evermatter as a file.";
 
 type Question = Extract<SourceConnectionOutcome, { state: "question" }>;
@@ -131,9 +134,10 @@ export function HomeListening({
         );
         return;
       case "after_move":
+      case "title_taken":
         close();
         setView({ state: "not_connected" });
-        setMessage({ text: AFTER_MOVE });
+        setMessage({ text: result.state === "after_move" ? AFTER_MOVE : TITLE_TAKEN });
         return;
       case "token_refused":
         setStep("form");
@@ -169,9 +173,9 @@ export function HomeListening({
           ? { text: "Started. New plays are on their way." }
           : { text: "The fetch has not started. Try again in a minute.", error: true }
       );
-    } else if (result.state === "after_move") {
+    } else if (result.state === "after_move" || result.state === "title_taken") {
       setView({ state: "not_connected" });
-      setMessage({ text: AFTER_MOVE });
+      setMessage({ text: result.state === "after_move" ? AFTER_MOVE : TITLE_TAKEN });
     } else if (result.state === "not_connected") {
       setMessage({ text: "This connection has ended. Connect again to go on.", error: true });
       await refresh();

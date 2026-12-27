@@ -38,6 +38,8 @@ export const SourceConnectionOutcome = z.discriminatedUnion("state", [
   z.object({ state: z.literal("no_answer") }),
   /** The vault still keeps its collections as files; no connection is left. */
   z.object({ state: z.literal("after_move") }),
+  /** A collection of the person's own, kept as files, has the title; no connection is left. */
+  z.object({ state: z.literal("title_taken") }),
   z.object({ state: z.literal("not_connected") }),
 ]);
 export type SourceConnectionOutcome = z.infer<typeof SourceConnectionOutcome>;

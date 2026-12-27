@@ -37,6 +37,29 @@
       "operation": "records.refresh_source",
       "arguments": { "connection": { "provider": "listenbrainz" }, "schedule": {} }
     },
-    "meaning": "store the connection and a schedule that is due now, and answer before any fetch"
+    "meaning": "store the connection and a schedule that is due now, and answer before any fetch",
+    "repeat": "the same call again is safe: it makes the schedule due now again and keeps the cadence that it has",
+    "answers": {
+      "schedule saved": {
+        "outcome": "scheduled",
+        "meaning": "the connection and its schedule are stored, and the first fetch starts within minutes"
+      },
+      "nothing stored, call again": {
+        "outcome": "retry_later",
+        "meaning": "the header said unknown, or the cell was busy"
+      },
+      "the vault still keeps files": {
+        "error": { "code": "CONNECTED_SOURCE_NEEDS_STORE" },
+        "meaning": "nothing is stored; the source can start after the vault's move, and the person has nothing to do for it"
+      },
+      "a file collection has the title": {
+        "error": { "code": "CONNECTED_SOURCE_TITLE_TAKEN" },
+        "meaning": "nothing is stored; the person renames their collection named as the source's, then starts again"
+      },
+      "every other refusal": {
+        "error": { "code": "<code>" },
+        "meaning": "nothing is stored; CONNECTED_SOURCE_NOT_CONNECTED, CONNECTED_SOURCE_ACCOUNT_CHANGED, CONNECTED_SOURCE_OFF and COLLECTION_AMBIGUOUS are the expected ones"
+      }
+    }
   }
 }

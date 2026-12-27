@@ -118,6 +118,16 @@ describe("Home's listening history", () => {
     assert.ok(page.button("Connect…"));
   });
 
+  it("names the list that has the title, and what to do about it", async () => {
+    const page = await listening([{ body: DISCONNECTED }], [{ body: { state: "title_taken" } }]);
+    await page.shows("Listening history");
+    await page.enter();
+    await page.shows("You already have a list named Music Plays");
+    await page.shows("Rename your list");
+    assert.ok(!page.text().includes("connected as"));
+    assert.ok(page.button("Connect…"));
+  });
+
   it("asks about a new account name, and sends the question back only on a yes", async () => {
     const question = {
       state: "question",

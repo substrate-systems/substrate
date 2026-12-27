@@ -45,8 +45,19 @@ const USER_AGENT = `Evermatter-Home/1 (${CONTACT.name}@${CONTACT.host})`;
 const PROVIDER_TIMEOUT_MS = 8_000;
 const MAX_PROVIDER_ANSWER_BYTES = 16 * 1024;
 const EXPIRES_SOON_MS = 30 * 24 * 60 * 60 * 1000;
-/** The cell's code for a vault whose collections are still files: it stored nothing. */
-const NEEDS_STORE = "CONNECTED_SOURCE_NEEDS_STORE";
+/** The refusals that a person must know before a fetch can ever start. The cell stored nothing. */
+const CANNOT_START = {
+  /** The vault still keeps its collections as files. */
+  CONNECTED_SOURCE_NEEDS_STORE: "after_move",
+  /** A collection of the person's own, kept as files, has the title that the plays need. */
+  CONNECTED_SOURCE_TITLE_TAKEN: "title_taken",
+} as const;
+
+function cannotStart(start: Awaited<ReturnType<typeof startSourceRefresh>>) {
+  return start.kind === "refused" && Object.hasOwn(CANNOT_START, start.code)
+    ? { state: CANNOT_START[start.code as keyof typeof CANNOT_START] }
+    : null;
+}
 
 /** A header value that a token can be: visible ASCII without a space. */
 const TOKEN_SHAPE = /^[\x21-\x7e]+$/;
@@ -193,9 +204,10 @@ async function connect(
     };
   }
   const start = await startSourceRefresh(session, dependencies);
-  if (start.kind === "refused" && start.code === NEEDS_STORE) {
+  const blocked = cannotStart(start);
+  if (blocked) {
     await discardSourceConnection(session.tenantId, made.id);
-    return { state: "after_move" };
+    return blocked;
   }
   return {
     state: "connected",
@@ -214,9 +226,10 @@ async function startAgain(
   const connection = await readView(session.tenantId, true);
   if (connection.state !== "connected") return { state: "not_connected" };
   const start = await startSourceRefresh(session, dependencies);
-  if (start.kind === "refused" && start.code === NEEDS_STORE) {
+  const blocked = cannotStart(start);
+  if (blocked) {
     await endSourceConnection(session.tenantId);
-    return { state: "after_move" };
+    return blocked;
   }
   return { state: "connected", connection, fetchStarted: start.kind === "started" };
 }

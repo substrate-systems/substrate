@@ -521,6 +521,19 @@ describe("Source connections PostgreSQL boundary", { skip: !databaseUrl }, () =>
       assert.equal((await connect(who, "second-name")).body.state, "connected");
     });
 
+    it("leaves no connection behind when the person's own list has the title", async () => {
+      const who = await owner();
+      const { fetchCell } = cell(() => ({
+        success: false,
+        error: { code: "CONNECTED_SOURCE_TITLE_TAKEN" },
+      }));
+      const { fetchProvider } = named("first-name");
+      const connected = { action: "connect", token: TOKEN };
+      const answer = await home(who, connected, { fetchProvider, fetchCell });
+      assert.deepEqual(answer.body, { state: "title_taken" });
+      assert.deepEqual(await rows(who), []);
+    });
+
     it("ends the connection when the vault keeps files at a later start", async () => {
       const who = await owner();
       await connect(who, "invented-listener");
