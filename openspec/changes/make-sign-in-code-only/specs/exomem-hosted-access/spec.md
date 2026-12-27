@@ -336,8 +336,20 @@ The step that waits for the email SHALL draw six slots over one native text inpu
 
 #### Scenario: Waiting for the email
 
-- **WHEN** a minute has passed since the request and the code can still work
-- **THEN** the step adds one line that says to look in spam
+- **WHEN** the step waits for a code
+- **THEN** one line under the field says to look in spam if nothing has come after a minute
+
+#### Scenario: The step opens before the email is sent
+
+- **WHEN** a person submits a valid address
+- **THEN** the step opens at once and says that it sends, until the server has answered
+- **AND** a code typed meanwhile is sent once the server has accepted the request
+
+#### Scenario: Nothing was sent
+
+- **WHEN** the bot check fails, a limit refuses the request or the server cannot be reached
+- **THEN** the step gives way to the one for that outcome, with the address kept
+- **AND** no line has said that an email was sent
 
 #### Scenario: Reduced motion
 
@@ -346,7 +358,7 @@ The step that waits for the email SHALL draw six slots over one native text inpu
 
 ### Requirement: The code step is true for every outcome
 
-The step SHALL be the same for every address and SHALL claim nothing that only some outcomes make true: its heading asks the person to check their email, the line about the email names only the sender that every outcome shares, and the field's line says what to do if the email has a code. The field's description SHALL say that it takes six digits and goes on by itself.
+The step SHALL be the same for every address and SHALL claim nothing that only some outcomes make true: its heading asks the person to check their email, and its lines say where the email goes and where to look for it.
 
 #### Scenario: An address on the waitlist
 
