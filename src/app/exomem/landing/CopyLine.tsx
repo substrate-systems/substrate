@@ -10,10 +10,13 @@ const SAYS_MS = 1600;
 export function CopyLine({
   label,
   text,
+  what = text,
   children = text,
 }: {
-  label: string;
+  label?: string;
   text: string;
+  /** What the button says it copies, where the text itself must not stand in the page's code. */
+  what?: string;
   /** How the text shows, when it may wrap at certain places. */
   children?: ReactNode;
 }) {
@@ -41,11 +44,11 @@ export function CopyLine({
 
   return (
     <div className={styles.item}>
-      <p className={`${base.mono} ${styles.label}`}>{label}</p>
+      {label && <p className={`${base.mono} ${styles.label}`}>{label}</p>}
       <button
         type="button"
         className={styles.copy}
-        aria-label={`Copy ${text}`}
+        aria-label={`Copy ${what}`}
         data-done={state === "Copied" ? "" : undefined}
         onClick={copy}
       >

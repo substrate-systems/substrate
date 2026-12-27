@@ -18,7 +18,8 @@ const SECTIONS = [
 /** The fade of the menu as it closes (Header.module.css). */
 const CLOSING_MS = 170;
 
-export function Header() {
+/** `page` is the route path of the page it stands on, when that is not the landing itself. */
+export function Header({ page }: { page?: string }) {
   const header = useRef<HTMLElement>(null);
   const menuButton = useRef<HTMLButtonElement>(null);
   const [menu, setMenu] = useState<"closed" | "open" | "closing">("closed");
@@ -73,12 +74,23 @@ export function Header() {
           data-menu={menu}
           inert={menu === "closing"}
         >
-          {SECTIONS.map(({ id, label }) => (
-            <a key={id} href={`#${id}`} onClick={(event) => go(event, id)}>
-              {label}
-            </a>
-          ))}
-          <Link href={productHref("/exomem/docs")}>Docs</Link>
+          {SECTIONS.map(({ id, label }) =>
+            page ? (
+              <Link key={id} href={productHref(`/exomem#${id}`)}>
+                {label}
+              </Link>
+            ) : (
+              <a key={id} href={`#${id}`} onClick={(event) => go(event, id)}>
+                {label}
+              </a>
+            )
+          )}
+          <Link
+            href={productHref("/exomem/docs")}
+            aria-current={page === "/exomem/docs" ? "page" : undefined}
+          >
+            Docs
+          </Link>
         </nav>
         <div className={styles.theme}>
           <ThemeToggle align="end" turn />

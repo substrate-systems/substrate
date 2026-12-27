@@ -1,0 +1,42 @@
+.footer {
+  position: relative;
+  z-index: 1;
+  padding: 110px 0 60px;
+}
+
+.footer > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 28px;
+  color: var(--fg-secondary);
+  font-size: 16px;
+}
+
+.footer nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 28px;
+}
+
+.copyright {
+  margin-left: auto;
+}
+
+@media (max-width: 699px) {
+  /* Rows of 40 px to tap, with the text where the design draws it. */
+  .footer nav {
+    row-gap: 15px;
+    margin-block: -6.5px;
+  }
+
+  .footer nav a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 40px;
+  }
+
+  .copyright {
+    width: 100%;
+    margin: 0;
+  }
+}

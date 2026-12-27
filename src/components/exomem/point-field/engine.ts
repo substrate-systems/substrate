@@ -92,7 +92,9 @@ export class PointField {
     /** The page-high element that holds the canvas. */
     private readonly layer: HTMLElement,
     /** Makes the drawing for the parts of the page that have none of their own. */
-    rest: (field: PointField) => Drawing
+    rest: (field: PointField) => Drawing,
+    /** A page for reading: that drawing is painted once, and neither scrolling nor the pointer moves it. */
+    private readonly still = false
   ) {
     const ctx = canvas.getContext("2d");
     if (!ctx) throw new Error("This browser has no 2D canvas.");
@@ -127,7 +129,7 @@ export class PointField {
       target.addEventListener(type, run as EventListener, { passive: true });
       this.cleanup.push(() => target.removeEventListener(type, run as EventListener));
     };
-    listen(window, "scroll", this.wake);
+    listen(window, "scroll", this.stir);
     listen(window, "resize", () => this.resize());
     listen(window, "pageshow", this.wake);
     listen(window, "focus", this.wake);
@@ -138,12 +140,12 @@ export class PointField {
       this.pointer.x = event.clientX;
       this.pointer.y = event.clientY;
       this.pointer.inside = true;
-      this.wake();
+      this.stir();
     });
     listen(document.documentElement, "pointerleave", () => {
       if (this.touch) return;
       this.pointer.inside = false;
-      this.wake();
+      this.stir();
     });
     const finger = (event: TouchEvent) => {
       const touch = event.touches[0];
@@ -152,11 +154,11 @@ export class PointField {
       this.pointer.x = this.walk.x = touch.clientX;
       this.pointer.y = this.walk.y = touch.clientY;
       this.pointer.inside = true;
-      this.wake();
+      this.stir();
     };
     const lifted = (event: TouchEvent) => {
       if (!event.touches.length) this.finger = -performance.now();
-      this.wake();
+      this.stir();
     };
     listen(window, "touchstart", finger);
     listen(window, "touchmove", finger);
@@ -214,6 +216,12 @@ export class PointField {
   readonly wake = () => {
     if (this.request || this.held || document.hidden) return;
     this.request = requestAnimationFrame(this.frame);
+  };
+
+  /** The page or the pointer moved; that is nothing to a page that stands still. */
+  private readonly stir = () => {
+    if (this.still && this.current === this.rest && this.pick() === this.rest) return;
+    this.wake();
   };
 
   /** Lays the drawing out again: its content changed, not its size. */
@@ -282,11 +290,11 @@ export class PointField {
     this.wake();
   }
 
-  /** Shakes every point, so that a new picture forms out of the old one. */
-  scatter(force: number) {
+  /** Shakes the points from `first` on, so that a new picture forms out of the old one. */
+  scatter(force: number, first = 0) {
     if (this.reduced) return;
     const { next } = this.random;
-    for (const point of this.points) {
+    for (const point of this.points.slice(first)) {
       point.vx += (next() - 0.5) * force;
       point.vy += (next() - 0.5) * force;
     }
@@ -453,7 +461,8 @@ export class PointField {
       if (drawing.away) continue;
       const box = drawing.element!.getBoundingClientRect();
       const seen = Math.min(box.bottom, this.height) - Math.max(box.top, 0);
-      if (seen > Math.min(this.height * 0.2, box.height * 0.45) && seen > bestSeen) {
+      const enough = drawing.enough ?? Math.min(this.height * 0.2, box.height * 0.45);
+      if (seen > enough && seen > bestSeen) {
         bestSeen = seen;
         best = drawing;
       }
@@ -632,7 +641,9 @@ export class PointField {
       point.x += point.vx;
       point.y += point.vy;
       point.radius += (target.radius - point.radius) * 0.1;
-      point.alpha += (target.alpha - point.alpha) * 0.085;
+      // On a page for reading a point that goes out does so where it is, not on its way over the text.
+      const pace = this.still && target.alpha === 0 ? 0.3 : 0.085;
+      point.alpha += (target.alpha - point.alpha) * pace;
       point.lit += (lit - point.lit) * 0.1;
       if (point.alpha > 0.01 || target.alpha > 0.01)
         speed = Math.max(
@@ -666,8 +677,8 @@ export class PointField {
     drawing.under?.(frame);
 
     /* the pointer's light */
-    const lightGoal =
-      pointer.inside && (drawing.pointerLights || (!drawing.element && !this.inPage)) ? 1 : 0;
+    const overRest = !drawing.element && !this.inPage && !this.still;
+    const lightGoal = pointer.inside && (drawing.pointerLights || overRest) ? 1 : 0;
     const pushGoal = pointer.inside && drawing.pointerPushes ? 1 : 0;
     const quick = this.reduced ? 1 : 0;
     pointer.light += (lightGoal - pointer.light) * (quick || 0.08);

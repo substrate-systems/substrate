@@ -85,6 +85,8 @@ export interface Drawing {
   readonly sticksIn?: HTMLElement;
   /** The drawing has no room at this window size, so its part of the page goes without. */
   readonly away?: boolean;
+  /** The drawing takes the points once more than this of its height shows, in px. */
+  readonly enough?: number;
   /** Solid drawings are made of the points themselves: flat, golden, and warm on a light ground. */
   readonly solid?: boolean;
   /** The pointer's light walks over the points. */
