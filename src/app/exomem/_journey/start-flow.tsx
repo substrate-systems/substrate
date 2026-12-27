@@ -82,8 +82,14 @@ type StartFlowProps = {
 };
 
 type StartOutcome =
-  | { kind: "sent"; retryAfterSeconds: number; limitedBy: StartLimit | null }
+  | { kind: "sent"; retryAfterSeconds: number; limitedBy: StartLimit | null; codeLost: boolean }
   | { kind: "challenge_failed" | "invalid_email" | "failed" };
+
+/**
+ * The last request got no answer: the person went on without it, or it took too long. The server
+ * may have sent its email all the same, and only the answer brings the cookie that the code needs.
+ */
+let codeLost = false;
 
 /**
  * POST /api/evermatter/access/start. Every request that passes the challenge answers the
@@ -117,6 +123,7 @@ async function requestStart(
     });
     body = await response.json().catch(() => null);
   } catch {
+    codeLost = true;
     return { kind: "failed" };
   } finally {
     time.done();
@@ -127,12 +134,10 @@ async function requestStart(
     Number.isInteger(body.retryAfterSeconds) &&
     body.retryAfterSeconds >= 0
   ) {
-    return {
-      kind: "sent",
-      retryAfterSeconds: body.retryAfterSeconds,
-      // The limit that refused the request, or null when an email was queued for it.
-      limitedBy: START_LIMITS.find((limit) => limit === body.limitedBy) ?? null,
-    };
+    // The limit that refused the request, or null when an email was queued for it.
+    const limitedBy = START_LIMITS.find((limit) => limit === body.limitedBy) ?? null;
+    if (!limitedBy) codeLost = false;
+    return { kind: "sent", retryAfterSeconds: body.retryAfterSeconds, limitedBy, codeLost };
   }
   if (response.status === 400 && body?.error === "challenge_failed") {
     return { kind: "challenge_failed" };
@@ -209,8 +214,8 @@ function StartSteps({
   // The code step opens with the press, and the server has not said yet that an email goes out.
   const opening = step === "sent" && sentAt === null;
   const [spent, setSpent] = useState<SpentCode | null>(null);
-  // The limit that refused the last request; read only on the limited step.
-  const [limitedBy, setLimitedBy] = useState<StartLimit>("address");
+  // Why the last request sent nothing, and what to do; read only on the limited step.
+  const [limited, setLimited] = useState({ title: "", lede: "" });
   // The countdown's clock; the timer below moves it to the present within a second.
   const [now, setNow] = useState(restored?.sentAt ?? 0);
   const resendButton = useRef<HTMLButtonElement>(null);
@@ -459,7 +464,10 @@ function StartSteps({
       }
       setShownNotice(null);
       setFocusStep(true);
-      if (outcome.limitedBy) setLimitedBy(outcome.limitedBy);
+      if (outcome.limitedBy) {
+        const lede = outcome.codeLost ? limitedCopy.ledeCodeLost : limitedCopy.lede;
+        setLimited({ title: limitedCopy.title[outcome.limitedBy], lede: lede[outcome.limitedBy] });
+      }
       setStep(outcome.limitedBy ? "limited" : "sent");
       return;
     }
@@ -579,7 +587,7 @@ function StartSteps({
         </>
       ) : step === "limited" ? (
         <>
-          <StepHeading title={limitedCopy.title[limitedBy]} lede={limitedCopy.lede[limitedBy]} />
+          <StepHeading title={limited.title} lede={limited.lede} />
           {failure ? (
             <StepNotice attention announce>
               {failureCopy[failure]}

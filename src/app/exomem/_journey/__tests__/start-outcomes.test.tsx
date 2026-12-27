@@ -398,12 +398,11 @@ it("goes back to the form, with the address and the reason, when the bot check w
   }
 });
 
-const change = () =>
+const press = (label: string) =>
   act(async () =>
-    [...document.querySelectorAll("button")]
-      .find((button) => button.textContent === sentCopy.change)!
-      .click()
+    [...document.querySelectorAll("button")].find((button) => button.textContent === label)!.click()
   );
+const change = () => press(sentCopy.change);
 
 it("stays with the address when the person changes it before the server has answered", async () => {
   const start = await open({ status: 202, body: { retryAfterSeconds: 59 } }, webFlow);
@@ -448,6 +447,37 @@ for (const [way, leave] of [
     }
   });
 }
+
+// Catches a person who types the code of the email that the dropped request still brought, and only
+// reads that it is wrong.
+it("says that no code works after a dropped request, until an email goes out again", async () => {
+  const answer = { status: 202, body: { retryAfterSeconds: 59, limitedBy: "browser" } };
+  const start = await open(answer, webFlow);
+  try {
+    const release = start.hold();
+    await start.submit("typo@example.com");
+    await change();
+    release();
+    await start.submit("person@example.com");
+    await start.settle();
+    assert.ok(start.page().includes(limitedCopy.ledeCodeLost.browser), start.page());
+
+    await press(sentCopy.differentEmail);
+    start.recover({ status: 202, body: { retryAfterSeconds: 59 } });
+    await start.submit("person@example.com");
+    await start.settle();
+    assert.ok(start.page().includes(sentCopy.sentTo), start.page());
+
+    await change();
+    start.recover({ status: 202, body: { retryAfterSeconds: 59, limitedBy: "browser" } });
+    await start.submit("person@example.com");
+    await start.settle();
+    assert.ok(start.page().includes(limitedCopy.lede.browser), start.page());
+    assert.equal(start.page().includes(limitedCopy.ledeCodeLost.browser), false, start.page());
+  } finally {
+    await start.close();
+  }
+});
 
 /** The unreachable step, with its clock in the test's hands. */
 async function unreachable(
