@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { act } from "react";
+import { cardCopy, flowCopy } from "../../_factors/copy";
 import { FACTORS, home, nextFrame, NONE } from "./home-fixture";
 
 const app = {
@@ -83,6 +84,45 @@ it("a lost reply to removing the app closes the dialog when the reread finds no 
   assert.ok(!document.querySelector("dialog[open]"));
   assert.ok(document.querySelector('button[aria-label="Add an authenticator app"]'));
 });
+
+for (const saved of [true, false]) {
+  it(`after a server fault, a new recovery code ${saved ? "on the card closes" : "missing from the card keeps"} the dialog`, async () => {
+    const code = { id: "old", kind: "recovery", version: 1, createdAt: app.createdAt };
+    const factors = {
+      ...FACTORS,
+      factorsOn: true,
+      tenantId: "22222222-2222-4222-8222-222222222222",
+      card: {
+        ...FACTORS.card,
+        codeKeys: [code],
+        highestCodeKeyVersion: 1,
+        mailboxProofUntil: new Date(Date.now() + 600_000).toISOString(),
+      },
+    };
+    let sent = 0;
+    const page = await home(NONE, undefined, factors, undefined, {
+      intercept(path, init) {
+        if (path !== factorsPath + "/code-keys" || init?.method !== "PUT") return;
+        sent += 1;
+        if (saved) factors.card.codeKeys = [{ ...code, id: "new", version: 2 }];
+        return Promise.resolve(Response.json({ success: false }, { status: 502 }));
+      },
+    });
+    await page.click(cardCopy.replace);
+    await pressInDialog(document.querySelector("dialog[open]")!, cardCopy.replace);
+    const minted = document.querySelector('dialog[open] [role="group"] p')!.textContent!;
+    await page.click(flowCopy.saved);
+    await page.type(flowCopy.typeBackLabel("recovery"), minted);
+    await page.submit(flowCopy.continue);
+    await page.until(
+      () => !document.querySelector("dialog[open]") || page.button(flowCopy.tryAgain),
+      "the outcome"
+    );
+    assert.equal(sent, 1);
+    assert.equal(!!document.querySelector("dialog[open]"), !saved);
+    assert.equal(page.text().includes(flowCopy.failed), !saved);
+  });
+}
 
 for (const recovered of [false, true]) {
   const close = recovered ? "Done" : "Not now";

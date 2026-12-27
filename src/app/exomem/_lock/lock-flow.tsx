@@ -588,7 +588,8 @@ export function SetupDialog({
           // The lock can be on although the reply never arrived.
           setMessage(lockCopy.lostReply);
           const fresh = await onDone();
-          if (signal.aborted || !fresh?.enabled) return;
+          if (signal.aborted || !fresh) return;
+          if (!fresh.enabled) return setMessage(lockCopy.failed);
         }
         setStep("done");
       },
@@ -1869,10 +1870,10 @@ export function LostDialog({
         if (
           !signal.aborted &&
           current?.cellId === status.cellId &&
-          current.sessionId === status.sessionId &&
-          current.wait?.operation === operation
+          current.sessionId === status.sessionId
         ) {
-          setStarted(current.wait);
+          if (current.wait?.operation === operation) setStarted(current.wait);
+          else setMessage(lockCopy.failed);
         }
         return;
       }

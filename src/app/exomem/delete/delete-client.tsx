@@ -45,6 +45,7 @@ export default function DeleteClient() {
   const [gate, setGate] = useState<LockStatus | null>(null);
   // The CSRF token of the sign-in that sent a deletion without an answer; null when there is none.
   const lostSession = useRef<string | null>(null);
+  const sends = useRef(0);
   const [rereading, setRereading] = useState(false);
 
   useEffect(() => {
@@ -75,36 +76,33 @@ export default function DeleteClient() {
     }
   }
 
-  /** Whether the sign-in that sent a deletion without an answer still works. */
-  async function readAfterLostReply(): Promise<boolean> {
+  /** Reads whether the sign-in that sent a deletion without an answer still works, and says so. */
+  async function readAfterLostReply() {
+    const sent = sends.current;
     const read = await readStatus().then(
       () => "live",
       (reason) => (reason instanceof SignedOutError ? "ended" : "unread")
     );
-    // A retry can have succeeded, and so spent the token, while this read was away.
-    if (!tokenRef.current) return false;
-    if (read === "unread") {
-      setGate(null);
-      setState("unread");
-      return false;
-    }
+    // A retry sent while this read was away gives its own answer.
+    if (!tokenRef.current || sends.current !== sent) return;
+    setGate(null);
+    if (read === "unread") return setState("unread");
     // Another account's sign-in says nothing about this deletion.
-    if (read === "live" && csrfCookie() === lostSession.current) return true;
-    signInEnded();
-    return false;
+    if (read === "ended" || csrfCookie() !== lostSession.current) return signInEnded();
+    // A deletion ends the sign-in in the same step, so the person can try again.
+    setMessage(lockCopy.failed);
+    setState("ready");
   }
 
   async function readAgain() {
     setRereading(true);
-    if (await readAfterLostReply()) {
-      setMessage(lockCopy.failed);
-      setState("ready");
-    }
+    await readAfterLostReply();
     setRereading(false);
   }
 
   async function sendDeletion(lock: LockedCellProof) {
     const csrf = csrfCookie();
+    sends.current += 1;
     try {
       // Deletion can make several consecutive calls to the billing provider.
       await postLockChange(

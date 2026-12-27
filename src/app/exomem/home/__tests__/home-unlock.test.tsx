@@ -605,9 +605,10 @@ it("a retry after a lost deletion reply says that deletion may have started when
           Response.json({ error: { code: "EXOMEM_SESSION_INVALID" } }, { status: 401 })
         );
   });
+  // The retry goes out while the reread is still away.
+  page.pause("/api/evermatter/status");
   await page.unlock();
   await page.until(() => page.text().includes(lockCopy.lostReply), "the lost reply");
-  assert.ok(page.requests.includes("/api/evermatter/status"), "the read finds a live sign-in");
   const form = document.querySelector("dialog[open] form")!;
   await act(async () => {
     form.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));

@@ -14,6 +14,7 @@ import { Button } from "@/components/exomem/Button";
 import { CodeSlots } from "@/components/exomem/CodeSlots";
 import { Modal } from "@/components/exomem/Modal";
 import { TextField } from "@/components/exomem/TextField";
+import { serverRefused } from "@/lib/exomem-hosted/hosted-browser";
 import type { PasskeyView } from "@/lib/exomem-hosted/passkeys";
 import type { CeremonyProof } from "@/lib/exomem/ceremony-protocol";
 import { lockCopy } from "../_lock/copy";
@@ -43,7 +44,6 @@ import {
   proveCodeInRecovery,
   recoverySessionChallenge,
   refusalCode,
-  serverRefused,
   registrationOptions,
   removeApp,
   removePasskey,
@@ -387,24 +387,50 @@ export function FactorFlow({
     await onChanged();
   }
 
-  /** Removes the task's passkey or app, with the cell's proof and app codes under the lock. */
-  async function removeWith(lock: LockedFactorProof | null) {
-    removalSent.current = true;
+  /** Sends a change. When the reply leaves the outcome open, the card tells whether it was made. */
+  async function change(send: () => Promise<void>, made: (fresh: SecurityCard) => boolean) {
     try {
-      if (task.op === "remove_passkey") await removePasskey(task.passkey.id, lock);
-      else await removeApp(lock);
+      await send();
     } catch (error) {
       if (serverRefused(error)) throw error;
       const fresh = await onChanged("open");
-      const kept =
-        task.op === "remove_passkey"
-          ? fresh?.passkeys.some((key) => key.id === task.passkey.id)
-          : fresh?.authenticatorApp;
-      if (fresh && !kept) return onClose();
-      return setStep({ kind: "failed", message: lockCopy.lostReply, retry: !!fresh });
+      if (fresh && made(fresh)) return onClose();
+      const message = fresh ? flowCopy.failed : lockCopy.lostReply;
+      return setStep({ kind: "failed", message, retry: !!fresh });
     }
     await finish(false);
     onClose();
+  }
+
+  /** Removes the task's passkey or app, with the cell's proof and app codes under the lock. */
+  async function removeWith(lock: LockedFactorProof | null) {
+    removalSent.current = true;
+    if (task.op === "remove_passkey") {
+      const { id } = task.passkey;
+      await change(
+        () => removePasskey(id, lock),
+        (fresh) => !fresh.passkeys.some((key) => key.id === id)
+      );
+    } else {
+      await change(
+        () => removeApp(lock),
+        (fresh) => !fresh.authenticatorApp
+      );
+    }
+  }
+
+  /** Saves the minted code. The card holds no public key, so its kind and version name it. */
+  async function saveCode(send: (key: CodeKeyInput) => Promise<void>) {
+    let sent = latest.current.settled.codeKey!;
+    await change(
+      () =>
+        withFreeVersion((key) => {
+          sent = key;
+          return send(key);
+        }, sent),
+      (fresh) =>
+        fresh.codeKeys.some((key) => key.kind === sent.kind && key.version === sent.version)
+    );
   }
 
   /**
@@ -479,17 +505,14 @@ export function FactorFlow({
         case "remove_app":
           return await removeWith(null);
         case "replace_recovery":
-          await withFreeVersion((key) => replaceCodeKeys([key]), now.codeKey!);
-          await finish(false);
-          return onClose();
+          return await saveCode((key) => replaceCodeKeys([key]));
         case "add_contact":
-          await withFreeVersion((key) => addCodeKey(key), now.codeKey!);
-          await finish(false);
-          return onClose();
+          return await saveCode(addCodeKey);
         case "remove_contact":
-          await revokeCodeKey(task.codeKeyId);
-          await finish(false);
-          return onClose();
+          return await change(
+            () => revokeCodeKey(task.codeKeyId),
+            (fresh) => !fresh.codeKeys.some((key) => key.id === task.codeKeyId)
+          );
         case "rename_passkey":
           return;
       }

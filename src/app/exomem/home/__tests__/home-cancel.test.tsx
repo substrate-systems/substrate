@@ -329,6 +329,7 @@ it("Escape waits for a sent enable request but a timeout releases the dialog", a
   assert.ok(page.posts.includes(lock + "/enable"));
   await escape();
   assert.ok(document.querySelector("dialog[open]"));
+  page.pause(lock);
   await act(async () => deadline.abort(new DOMException("Timed out", "TimeoutError")));
   assert.ok(page.text().includes(lockCopy.lostReply));
   await escape();
@@ -358,6 +359,21 @@ for (const read of ["finishes setup", "fails"]) {
     await onClose(success({ ...status, wait: null }));
     assert.ok(page.button(lockCopy.unlock));
     assert.ok(!page.button(lockCopy.start));
+  });
+}
+
+for (const on of [true, false]) {
+  it(`after a server fault, enabling says what the reread shows: the lock is ${on ? "on" : "off"}`, async () => {
+    const page = await finalStep();
+    const answer = page.pause(lock + "/enable");
+    await page.submit(lockCopy.emailCheck);
+    const reread = page.pause(lock);
+    await answer(Response.json({ error: { code: "INTERNAL_ERROR" } }, { status: 500 }));
+    await reread(success({ ...status, enabled: on, wait: null }));
+    const shown = document.querySelector("dialog[open]")!.textContent!;
+    assert.equal(shown.includes(lockCopy.enabledBody), on);
+    assert.equal(shown.includes(lockCopy.failed), !on);
+    assert.ok(!shown.includes(lockCopy.lostReply));
   });
 }
 

@@ -148,3 +148,28 @@ for (const [signIn, status, title] of [
       await page.close();
     }
   });
+
+// Catches a server fault shown as a plain error, although the deletion may have been saved.
+for (const [signIn, status, title, said] of [
+  ["has ended", 401, "Your sign-in has ended", /Deletion may have started/],
+  ["still works", 200, "Delete your Evermatter?", /That didn’t finish. Try again./],
+] as const)
+  it(`says what the reread shows after a server fault; the sign-in ${signIn}`, async () => {
+    const page = await confirmDeletion({
+      [LOCK]: NOT_LOCKED,
+      "/api/evermatter/deletion/confirm": {
+        status: 500,
+        body: { error: { code: "INTERNAL_ERROR", message: "unexpected server error" } },
+      },
+      "/api/evermatter/status": {
+        status,
+        body: { status: { state: "ready", code: "CELL_READY", retryable: false } },
+      },
+    });
+    try {
+      assert.equal(document.querySelector("h1")!.textContent, title);
+      assert.match(document.body.textContent!, said);
+    } finally {
+      await page.close();
+    }
+  });
