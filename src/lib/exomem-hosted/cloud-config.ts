@@ -414,6 +414,31 @@ function cellIdList(env: EnvironmentSource, name: string): ReadonlySet<string> {
   return new Set(cells as string[]);
 }
 
+const SOURCE_CONNECTION_CELLS_ENV = "EXOMEM_CLOUD_SOURCE_CONNECTION_CELL_IDS";
+
+/**
+ * Whether Home offers to connect a source account to the person on this cell: exactly `true` in
+ * `EXOMEM_CLOUD_SOURCE_CONNECTION_ALL_CELLS`, or the cell in the JSON array
+ * `EXOMEM_CLOUD_SOURCE_CONNECTION_CELL_IDS`. Unset is off. A list that cannot be read is off too
+ * and logged by name only, because Home must not fail on it.
+ */
+export function sourceConnectionsOffered(
+  cellId: string,
+  env: EnvironmentSource = process.env
+): boolean {
+  if (env.EXOMEM_CLOUD_SOURCE_CONNECTION_ALL_CELLS === "true") return true;
+  if (!env[SOURCE_CONNECTION_CELLS_ENV]?.trim()) return false;
+  try {
+    return cellIdList(env, SOURCE_CONNECTION_CELLS_ENV).has(cellId);
+  } catch {
+    console.warn({
+      event: "exomem_source_connection_cells_invalid",
+      variable: SOURCE_CONNECTION_CELLS_ENV,
+    });
+    return false;
+  }
+}
+
 /** A lowercase registry path with an optional `:port` on the host; no tag and no `@digest`. */
 const CELL_IMAGE_REPOSITORY_PATTERN = /^[a-z0-9._-]+(:[0-9]+)?(\/[a-z0-9._-]+)*$/;
 
