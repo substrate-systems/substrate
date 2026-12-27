@@ -200,6 +200,27 @@ it("reports a provider that fails to start, instead of an endless wait, and allo
     assert.equal(await check.token(), "provider-token-1");
   }));
 
+// Catches a check that never answers: it goes along from the landing into sign-in, and every press
+// there waits for the same one.
+it("gives up a check that hangs, starts a new one for the next press, and waits for a click", () =>
+  withPage({ answers: false }, async ({ check, provider, widget }) => {
+    check.prepare();
+    await settled();
+    const refused = assert.rejects(check.token(), ChallengeError);
+    await pass(30_000);
+    await refused;
+
+    let started = 0;
+    provider.execute = () => void (started += 1);
+    const token = check.token();
+    await settled();
+    assert.equal(started, 1);
+    widget().options["before-interactive-callback"]();
+    await pass(60_000);
+    widget().options.callback("clicked");
+    assert.equal(await token, "clicked", "a person may take their time");
+  }));
+
 // Catches a click that Cloudflare waits for where nobody can see it, and a check that shows itself
 // to a person who has sent nothing yet.
 it("a check that wants a click shows in the step that waits for it, and only then", () =>

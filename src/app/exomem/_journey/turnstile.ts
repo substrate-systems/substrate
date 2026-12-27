@@ -95,6 +95,8 @@ export class ChallengeError extends Error {}
 
 /** Cloudflare's tokens work for five minutes; one this old is not worth a request. */
 const TOKEN_LIFE_MS = 4.5 * 60_000;
+/** A check answers within seconds, or asks for a click. One that does neither for this long hangs. */
+const ANSWER_WITHIN_MS = 30_000;
 
 /** Where the check runs until it wants a person: in the page, and in nobody's way. */
 function outOfSight(): HTMLElement {
@@ -116,6 +118,8 @@ export class BotCheck {
   /** From the load of the script to the answer. */
   private running = false;
   private wantsPerson = false;
+  /** Counts the checks that were started. */
+  private started = 0;
   private waiting: { resolve: (token: string) => void; reject: (e: Error) => void } | null = null;
   /** The open step's place for a check that wants a click. */
   private place: HTMLElement | null = null;
@@ -198,10 +202,19 @@ export class BotCheck {
       // A token works once, and the widget gives the next one only after a reset.
       if (this.widget) api.reset(this.widget.id);
       else this.render(api, outOfSight());
-      api.execute(this.widget!.id);
+      this.start(api);
     } catch {
       this.fail("challenge unavailable");
     }
+  }
+
+  private start(api: TurnstileApi) {
+    const started = ++this.started;
+    setTimeout(() => {
+      if (this.running && !this.wantsPerson && this.started === started)
+        this.fail("challenge took too long");
+    }, ANSWER_WITHIN_MS);
+    api.execute(this.widget!.id);
   }
 
   private fail(why: string) {
@@ -218,7 +231,8 @@ export class BotCheck {
     this.remove();
     try {
       this.render(widget.api, place);
-      widget.api.execute(this.widget!.id);
+      this.wantsPerson = false;
+      this.start(widget.api);
     } catch {
       this.fail("challenge unavailable");
     }
