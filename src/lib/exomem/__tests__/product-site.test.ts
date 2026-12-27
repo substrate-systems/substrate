@@ -20,6 +20,7 @@ import { buildExomemMetadata } from "../metadata";
 import { productHref } from "../product-href";
 import {
   appOriginOnHost,
+  notFoundLinks,
   productNotFoundRewrites,
   productPagesAtRoot,
   productPageUrl,
@@ -474,6 +475,22 @@ describe("a wrong address", () => {
     assert.equal(path(resolve(rules, "evermatter.ai", "/nothing/here")), PAGE);
     assert.equal(resolve(rules, "substratesystems.io", "/nothing"), null);
     assert.equal(resolve(productNotFoundRewrites({}), "evermatter.ai", "/nothing"), null);
+  });
+
+  // Catches "Go to Home" that opens the company's page: an address with a dot is not redirected, so
+  // the page stands on the host where it was asked for.
+  it("leads to the product, also from the company's host", () => {
+    const asked = { host: "substratesystems.io", url: "/exomem/nothing.txt" };
+    assert.deepEqual(follow(SWITCHED, asked.host, asked.url), { ...asked, hops: 0 });
+    assert.equal(path(resolve(productNotFoundRewrites(SWITCHED), asked.host, asked.url)), PAGE);
+    assert.deepEqual(notFoundLinks(SWITCHED), {
+      home: "https://evermatter.ai/home",
+      main: "https://evermatter.ai/",
+    });
+    for (const env of [{}, ON])
+      assert.deepEqual(notFoundLinks(env), { home: "/exomem/home", main: "/exomem" });
+    assert.equal(follow(ON, asked.host, "/exomem").host, "evermatter.ai");
+    assert.equal(follow(ON, "evermatter.ai", "/exomem/home").host, "substratesystems.io");
   });
 
   it("leaves a missing API, asset or well-known route to its own answer", () => {

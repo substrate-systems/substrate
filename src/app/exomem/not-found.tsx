@@ -1,5 +1,5 @@
 import { ButtonLink } from "@/components/exomem/Button";
-import { productHref } from "@/lib/exomem/product-href";
+import { notFoundLinks } from "@/lib/exomem/product-site";
 import { JourneyPage } from "./_journey/JourneyPage";
 import { notFoundCopy } from "./_journey/copy";
 import styles from "./_journey/journey.module.css";
@@ -8,18 +8,19 @@ import { WearTheme } from "./wear-theme";
 
 /** Evermatter's own "page not found"; every other site here keeps src/app/not-found.tsx. */
 export default function ExomemNotFound() {
+  const { home, main } = notFoundLinks();
   return (
     <>
       <WearTheme />
-      <JourneyPage kind="stop" stepKey="not-found">
+      <JourneyPage kind="stop" stepKey="not-found" mainPage={main}>
         <StepHeading title={notFoundCopy.title} />
         <div className={styles.actions}>
           <div className={styles.primary}>
-            <ButtonLink variant="primary" size="step" href={productHref("/exomem/home")}>
+            <ButtonLink variant="primary" size="step" href={home}>
               {notFoundCopy.home}
             </ButtonLink>
           </div>
-          <StepLink href={productHref("/exomem")}>{notFoundCopy.main}</StepLink>
+          <StepLink href={main}>{notFoundCopy.main}</StepLink>
         </div>
       </JourneyPage>
     </>

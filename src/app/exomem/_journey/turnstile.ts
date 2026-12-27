@@ -137,6 +137,9 @@ export function useTurnstile(siteKey: string | null) {
       cached.current = null;
       running.current = false;
       loadAgain.current = null;
+      // The check of the element that goes away can no longer answer.
+      waiting.current?.reject(new ChallengeError("challenge removed"));
+      waiting.current = null;
       if (widget.current) {
         widget.current.api.remove(widget.current.id);
         widget.current = null;

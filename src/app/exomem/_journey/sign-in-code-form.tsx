@@ -3,6 +3,7 @@
 import { productHref } from "@/lib/exomem/product-href";
 import { useEffect, useId, useState } from "react";
 import { CodeSlots } from "@/components/exomem/CodeSlots";
+import phone from "@/components/exomem/phone.module.css";
 import { FORMER_COOKIE_PATHS, moveFormerCookies } from "@/lib/exomem-hosted/hosted-browser";
 import { OWNER_SIGN_IN_TTL_MS, SIGN_IN_CODE_MAX_ATTEMPTS } from "@/lib/exomem/access-limits";
 import { currentExomemTheme, currentExomemThemeChoice } from "@/lib/exomem/theme";
@@ -16,7 +17,7 @@ import {
 } from "./code-step-store";
 import { codeCopy, failureCopy } from "./copy";
 import styles from "./journey.module.css";
-import { StepLink, StepNotice } from "./parts";
+import { StepNotice } from "./parts";
 
 /** Why no code can work in this window any more. */
 export type SpentCode = "expired" | "tries";
@@ -210,9 +211,14 @@ export function SignInCode({
         <p id={helpId} className={styles.codeLine}>
           {codeCopy.stuck}{" "}
           <span className={styles.nowrap}>
-            <StepLink href={productHref("/exomem/support")} newTab>
+            <a
+              className={`${styles.inlineButton} ${phone.hitArea}`}
+              href={productHref("/exomem/support")}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
               {codeCopy.support}
-            </StepLink>
+            </a>
           </span>
         </p>
       ) : null}

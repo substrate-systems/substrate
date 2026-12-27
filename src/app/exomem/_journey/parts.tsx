@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "@/components/exomem/Button";
 import { STORED_READ, STORED_WRITE, storedScope } from "@/lib/exomem/oauth-scopes";
 import { Notice } from "@/components/exomem/Notice";
@@ -11,16 +11,7 @@ import {
   involvementLevel,
   type InvolvementLevelKey,
 } from "@/components/exomem/involvement-levels";
-import {
-  breakCopy,
-  claimCopy,
-  consentCopy,
-  joinedCopy,
-  returnsToCopy,
-  sentCopy,
-  signedInCopy,
-  vouchedCopy,
-} from "./copy";
+import { breakCopy, consentCopy, joinedCopy, sentCopy, signedInCopy } from "./copy";
 import phone from "@/components/exomem/phone.module.css";
 import styles from "./journey.module.css";
 
@@ -378,6 +369,16 @@ export function SentLine({ email, onChange }: { email: string; onChange: () => v
   );
 }
 
+/** A host too long for its line breaks after a dot where it can. */
+function Host({ name }: { name: string }) {
+  return name.split(/(?<=\.)/).map((label, index) => (
+    <Fragment key={index}>
+      {index > 0 ? <wbr /> : null}
+      {label}
+    </Fragment>
+  ));
+}
+
 /**
  * What the app may do, from the scopes the request names (the read and the write
  * scope, the OAuth server's documented scope set). Read-only accounts keep
@@ -386,15 +387,18 @@ export function SentLine({ email, onChange }: { email: string; onChange: () => v
 export function ScopesCard({
   scopes,
   readOnly,
-  claim,
+  destination,
+  claimedName,
   vouchedHost,
 }: {
   scopes: string[];
   readOnly: boolean;
-  /** A name that the app gave itself, and the host that gets the answer; null is this computer. */
-  claim?: { name: string; returnsTo: string | null } | null;
+  /** Where the answer goes: the one fact about the app that it cannot make up. */
+  destination: string;
+  /** The app's name when it is the app's own claim. */
+  claimedName: string | null;
   /** A CIMD client's verified host: what Exomem actually vouched for. */
-  vouchedHost?: string | null;
+  vouchedHost: string | null;
 }) {
   // Either spelling of a scope names the same permission.
   const named = new Set(scopes.map(storedScope));
@@ -408,20 +412,30 @@ export function ScopesCard({
       {read ? <ScopeLine text={copy.why} /> : null}
       <li className={styles.scopeFootnote}>
         {copy.footnote}
-        {claim ? (
-          <>
-            <br />
-            <span>{claimCopy(claim.name)}</span>
-            <br />
-            <span>{returnsToCopy(claim.returnsTo)}</span>
-          </>
-        ) : null}
-        {vouchedHost ? (
-          <>
-            <br />
-            <span>{vouchedCopy(vouchedHost)}</span>
-          </>
-        ) : null}
+        {/* Each value stays in a box of its own, so that a name made to read like the next line,
+            or to draw over it, stays a name. */}
+        <dl className={styles.origin}>
+          <dt>{consentCopy.origin.destination}</dt>
+          <dd>
+            <Host name={destination} />
+          </dd>
+          {claimedName === null ? null : (
+            <>
+              <dt>{consentCopy.origin.claimedName}</dt>
+              <dd>
+                <bdi>“{claimedName}”</bdi>
+              </dd>
+            </>
+          )}
+          {vouchedHost === null ? null : (
+            <>
+              <dt>{consentCopy.origin.vouchedHost}</dt>
+              <dd>
+                <Host name={vouchedHost} />
+              </dd>
+            </>
+          )}
+        </dl>
       </li>
     </ul>
   );
@@ -442,6 +456,8 @@ export type Choice = {
   also: string;
   glyph: string;
   cta: string;
+  /** What a tap does, for a phone, which has no room for the words of `cta`. */
+  sign?: { mark: string; phoneOnly: boolean };
   /** Already connected to this Exomem. */
   current: boolean;
   onPick: () => void;
@@ -462,7 +478,15 @@ export function ChoiceList({ choices }: { choices: Choice[] }) {
           <span
             className={choice.current ? `${styles.choiceCta} ${styles.current}` : styles.choiceCta}
           >
-            {choice.cta}
+            <span className={choice.sign ? styles.choiceWords : undefined}>{choice.cta}</span>
+            {choice.sign ? (
+              <span
+                className={choice.sign.phoneOnly ? styles.phoneOnly : undefined}
+                aria-hidden="true"
+              >
+                {` ${choice.sign.mark}`}
+              </span>
+            ) : null}
           </span>
         </button>
       ))}

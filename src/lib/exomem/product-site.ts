@@ -205,6 +205,15 @@ export function productSiteRoutes(env: Env = process.env): {
 const NOT_FOUND_PAGE = "/exomem/page-not-found";
 
 /**
+ * Where that page leads: Home, and the product's main page. It also stands on the company's host,
+ * for a wrong address under /exomem, where a root form ("/home") would name the company's page.
+ */
+export function notFoundLinks(env: Env = process.env): { home: string; main: string } {
+  if (!productPagesAtRoot(env)) return { home: "/exomem/home", main: "/exomem" };
+  return { home: productPageUrl("/exomem/home", env), main: productPageUrl("/exomem", env) };
+}
+
+/**
  * The rewrites that run once no route has matched: a wrong address under /exomem, and any on the
  * product site's own host, shows Evermatter's "page not found". The company site keeps its own.
  */

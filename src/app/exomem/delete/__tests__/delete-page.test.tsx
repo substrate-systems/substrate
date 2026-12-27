@@ -1,0 +1,117 @@
+import assert from "node:assert/strict";
+import { readdirSync } from "node:fs";
+import { after, before, it, mock } from "node:test";
+import { JSDOM } from "jsdom";
+import { act, createElement } from "react";
+
+// The page the deletion email opens. This runner loads no CSS, so stylesheets are stood in for,
+// and so are the drawings and the unlock dialog, which has its own tests.
+const SRC = new URL("../../../../", import.meta.url);
+before(() => {
+  for (const folder of ["app/exomem/", "components/exomem/"])
+    for (const file of readdirSync(new URL(folder, SRC), { recursive: true }) as string[])
+      if (file.endsWith(".module.css"))
+        mock.module(new URL(folder + file, SRC).href, { defaultExport: {} });
+  for (const name of ["FlowField", "PairedTiles", "Wordmark", "ThemeToggle", "Mark"])
+    mock.module(`../../../../components/exomem/${name}`, { namedExports: { [name]: () => null } });
+  mock.module("next/dynamic", {
+    defaultExport: () => () => createElement("div", { id: "unlock-dialog" }),
+  });
+});
+after(() => mock.reset());
+
+/** Opens the link of a deletion email and confirms; `answers` are the server's, by path. */
+async function confirmDeletion(answers: Record<string, { status: number; body: unknown }>) {
+  const dom = new JSDOM('<!doctype html><div id="mount"></div>', {
+    url: `http://localhost/exomem/delete#token=${"a".repeat(43)}`,
+    pretendToBeVisual: true,
+  });
+  const originals = new Map<string, PropertyDescriptor | undefined>();
+  for (const [key, value] of Object.entries({
+    window: dom.window,
+    document: dom.window.document,
+    MutationObserver: dom.window.MutationObserver,
+    IS_REACT_ACT_ENVIRONMENT: true,
+    fetch: async (url: string) => {
+      const answer = answers[new URL(String(url), "http://localhost").pathname];
+      return new Response(JSON.stringify(answer?.body ?? {}), { status: answer?.status ?? 503 });
+    },
+  })) {
+    originals.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
+    Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
+  }
+  const { createRoot } = await import("react-dom/client");
+  const { default: DeleteClient } = await import("../delete-client");
+  const root = createRoot(document.getElementById("mount")!);
+  await act(async () => root.render(createElement(DeleteClient)));
+  await act(async () => {
+    const button = [...document.querySelectorAll("button")].find((candidate) =>
+      candidate.textContent?.startsWith("Permanently delete")
+    )!;
+    button.focus();
+    button.click();
+    for (let turn = 0; turn < 20; turn += 1) await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  return {
+    async close() {
+      await act(async () => root.unmount());
+      dom.window.close();
+      for (const [key, descriptor] of originals) {
+        if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+        else Reflect.deleteProperty(globalThis, key);
+      }
+    },
+  };
+}
+
+const LOCK = "/api/exomem/cloud/lock";
+const NOT_LOCKED = { status: 404, body: { error: { code: "NOT_FOUND", message: "none" } } };
+
+// Catches a refused confirmation that takes the pressed button away and leaves the focus nowhere.
+it("takes the focus to the title when the confirmation is refused", async () => {
+  const page = await confirmDeletion({
+    [LOCK]: NOT_LOCKED,
+    "/api/evermatter/deletion/confirm": {
+      status: 401,
+      body: { error: { code: "AUTHENTICATION_REQUIRED", message: "Sign in first." } },
+    },
+  });
+  try {
+    assert.ok(document.body.textContent!.includes("request a fresh deletion email"));
+    assert.equal(document.activeElement, document.querySelector("h1"));
+  } finally {
+    await page.close();
+  }
+});
+
+// Catches an unlock dialog without Evermatter's focus ring, which its page's class gives.
+it("draws the unlock dialog in Evermatter's own colours", async () => {
+  const page = await confirmDeletion({
+    [LOCK]: {
+      status: 200,
+      body: {
+        success: true,
+        cellId: "cell",
+        tenantId: "tenant",
+        ceremonyKeyRegistered: true,
+        enabled: true,
+        enabledAt: null,
+        rootKeyVersion: 1,
+        savedCodeConfirmed: true,
+        totpRequired: false,
+        totpLocked: false,
+        nextCodeKeyVersion: 1,
+        activeCodeKeys: [],
+        passwordPausedUntil: null,
+        passwordFloorGuesses: 1,
+        sessionId: "session",
+        serverNow: "2027-01-01T00:00:00.000Z",
+      },
+    },
+  });
+  try {
+    assert.ok(document.querySelector(".brand-evermatter #unlock-dialog"), document.body.innerHTML);
+  } finally {
+    await page.close();
+  }
+});

@@ -62,6 +62,13 @@
   max-width: 100%;
 }
 
+/* A name that an app gave itself can be a letter under a tower of accents: whatever part of a
+   step holds it cuts what would draw over the parts around it. */
+.step > *,
+.title {
+  clip-path: inset(-10px);
+}
+
 .heading {
   display: grid;
   justify-items: center;
@@ -341,6 +348,20 @@
   border-top: 1px solid var(--exo-rule);
   color: var(--fg-secondary);
   font-size: 15px;
+}
+
+/* Where the answer goes, then what the app calls itself. */
+.origin {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 2px 14px;
+  margin-top: 7px;
+  line-height: 23px;
+}
+
+.origin dd {
+  overflow: hidden;
+  color: var(--fg-primary);
   overflow-wrap: anywhere;
 }
 
@@ -406,6 +427,10 @@
   flex: none;
   color: var(--fg-secondary);
   font: 14px/20px var(--font-mono-exo);
+}
+
+.choiceWords {
+  white-space: nowrap;
 }
 
 /* An app that is connected already: current state, so amber. */
@@ -512,7 +537,7 @@
   text-align: center;
 }
 
-/* The instructions to paste, by their name; the text itself scrolls in place. */
+/* The instructions to paste, by their name, with the start of their text, which fades out. */
 .block {
   display: grid;
   gap: 12px;
@@ -630,6 +655,19 @@
   padding-bottom: 14px;
 }
 
+/* Where an app's request comes from. A host can be 253 characters in one word. */
+.request {
+  align-self: center;
+  max-width: calc(100% - 2 * var(--page-margin));
+  margin-bottom: 4px;
+  overflow: hidden;
+  color: var(--fg-secondary);
+  font: 14.5px/23px var(--font-mono-exo);
+  overflow-wrap: anywhere;
+  text-align: center;
+  text-wrap: balance;
+}
+
 /* Text for screen readers only. */
 .status {
   position: absolute;
@@ -684,8 +722,13 @@
     line-height: 25px;
   }
 
-  .choiceCta:not(.current) {
-    display: none;
+  /* The design leaves these words out; a screen reader keeps them, and the sign stays. */
+  .choiceWords {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
 
   .foot {
@@ -693,8 +736,9 @@
   }
 }
 
-/* The header names the account on every width; only some steps on a desktop repeat it. */
-@media (min-width: 700px) {
+/* The header names the account on every width; only some steps on a desktop repeat it. A phone
+   on its side is not a desktop. */
+@media (min-width: 700px) and (min-height: 481px) {
   .phoneOnly {
     display: none;
   }
@@ -744,6 +788,7 @@
 
   .email,
   .note,
+  .request,
   .signedIn,
   .statusLine,
   .codeLine:not(.codeLineAlert),

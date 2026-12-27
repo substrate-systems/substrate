@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useId, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { Button } from "@/components/exomem/Button";
 import { CodeSlots } from "@/components/exomem/CodeSlots";
 import { TextField } from "@/components/exomem/TextField";
@@ -128,7 +128,6 @@ export function SecondStep({
       kind={screen.kind === "reading" ? "hold" : stopped ? "stop" : "live"}
       stepKey={`second-${screen.kind}`}
       app={app}
-      nameApp
       focusHeading={screen.kind !== "reading"}
       announceKey={announce}
     >
@@ -565,6 +564,9 @@ function RecoverWithCode({
   );
 }
 
+/** A press this soon after the reset step appears comes before anyone could read it. */
+const READ_MS = 500;
+
 /**
  * "Lost everything?": the seven-day reset of add-sign-in-reset. `view.reset` names the state the
  * step read — startable, waiting, due or blocked — and a start or finish refreshes it.
@@ -583,6 +585,14 @@ function ResetScreen({
   const [working, setWorking] = useState(false);
   const [line, setLine] = useState<string | null>(null);
   const reset = view.reset;
+  // The second click of a double click on "Lost everything?" can land on a button here.
+  const openedAt = useRef(Infinity);
+  useEffect(() => {
+    openedAt.current = performance.now();
+  }, []);
+  const deliberate = (act: () => void) => () => {
+    if (performance.now() - openedAt.current >= READ_MS) act();
+  };
 
   async function start() {
     if (working) return;
@@ -657,9 +667,9 @@ function ResetScreen({
           primary={{
             label: working ? resetStepCopy.finishing : resetStepCopy.finish,
             working,
-            onClick: () => void finish(),
+            onClick: deliberate(() => void finish()),
           }}
-          secondary={{ label: resetStepCopy.back, onClick: onBack }}
+          secondary={{ label: resetStepCopy.back, onClick: deliberate(onBack) }}
         />
       </>
     );
@@ -684,11 +694,11 @@ function ResetScreen({
             ? {
                 label: working ? resetStepCopy.starting : resetStepCopy.start,
                 working,
-                onClick: () => void start(),
+                onClick: deliberate(() => void start()),
               }
             : undefined
         }
-        secondary={{ label: resetStepCopy.back, onClick: onBack }}
+        secondary={{ label: resetStepCopy.back, onClick: deliberate(onBack) }}
       />
     </>
   );

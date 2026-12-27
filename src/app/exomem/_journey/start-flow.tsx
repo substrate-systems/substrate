@@ -16,6 +16,7 @@ import {
   FORMER_COOKIE_PATHS,
   moveFormerCookies,
 } from "@/lib/exomem-hosted/hosted-browser";
+import { EXOMEM_SENDER } from "@/lib/exomem-hosted/mail-sender";
 import { START_LIMITS, type StartLimit } from "@/lib/exomem/access-limits";
 import { inboxProvider, inboxProviderForDomain, inboxUrl, phoneMailApp } from "@/lib/exomem/inbox";
 import { currentExomemTheme, currentExomemThemeChoice } from "@/lib/exomem/theme";
@@ -64,6 +65,9 @@ type StartContext =
   | { kind: "web" }
   /** An app's consent page: the reviewer sign-in binds to its request with the form nonce. */
   | { kind: "app"; app: string; nonce: string; requestLife: string };
+
+/** The unreachable step's first wait before it reads the server again, in seconds. */
+const FIRST_WAIT = 8;
 
 /** Configuration: Cloudflare's test site key locally and in tests, the real one in production. */
 const SITE_KEY = process.env.NEXT_PUBLIC_EXOMEM_TURNSTILE_SITE_KEY?.trim() || null;
@@ -186,8 +190,7 @@ function StartSteps({
     "form" | "sent" | "limited" | "reviewer" | "unreachable" | "second"
   >(restored ? "sent" : "form");
   const online = useOnline();
-  const [retryIn, setRetryIn] = useState(8);
-  const [retryAttempt, setRetryAttempt] = useState(0);
+  const [retryIn, setRetryIn] = useState(FIRST_WAIT);
   // A restored code step takes the focus as a fresh one does, so typing goes straight to the field.
   const [focusStep, setFocusStep] = useState(focusHeading || restored !== null);
   const [email, setEmail] = useState(restored?.email ?? handedAddress ?? "");
@@ -352,10 +355,11 @@ function StartSteps({
     };
   }, [step, sentEmail, formNonce, sentVersion]);
   useEffect(() => {
-    if (step !== "unreachable") return;
+    // While the person's own retry runs, its answer decides the step.
+    if (step !== "unreachable" || sending) return;
     let active = true;
     let timer = 0;
-    let delay = 8;
+    let delay = FIRST_WAIT;
     let remaining = delay;
     const tick = async () => {
       remaining -= 1;
@@ -384,8 +388,9 @@ function StartSteps({
       }
     };
     timer = window.setTimeout(tick, 1000);
-    // A connection that comes back is worth a read at once, not at the end of a long wait.
+    // A connection that comes back is worth a read at once, and short waits again if it fails.
     const back = () => {
+      delay = FIRST_WAIT;
       remaining = 1;
     };
     window.addEventListener("online", back);
@@ -394,7 +399,7 @@ function StartSteps({
       window.clearTimeout(timer);
       window.removeEventListener("online", back);
     };
-  }, [step, retryAttempt]);
+  }, [step, sending]);
   useEffect(() => {
     if (sentAt === null) return;
     const timer = window.setTimeout(
@@ -403,7 +408,7 @@ function StartSteps({
     );
     return () => window.clearTimeout(timer);
   }, [sentAt]);
-  // Once no code can work here, the field locks and the focus moves to the way on: a new email.
+  // Once no code can work here, the field goes and the focus moves to the way on: a new email.
   useEffect(() => {
     if (spent !== null) resendButton.current?.focus();
   }, [spent]);
@@ -418,6 +423,7 @@ function StartSteps({
     const version = ++requestVersion.current;
     const address = email;
     setSending(true);
+    setRetryIn(FIRST_WAIT);
     discoverInbox(address);
     let outcome: StartOutcome;
     try {
@@ -455,8 +461,7 @@ function StartSteps({
     }
     // Both steps hold the widget, so retry failures can keep the control focused.
     if (outcome.kind === "failed") {
-      setRetryIn(8);
-      setRetryAttempt((attempt) => attempt + 1);
+      setFailure(null);
       setFocusStep(true);
       setStep("unreachable");
     } else {
@@ -493,8 +498,11 @@ function StartSteps({
     formNonce: formNonce ?? null,
   });
 
-  /** What stopped the last attempt to sign in, for the notice over the field. */
-  const trouble = failure === "challenge" ? failureCopy.challenge : passkey.message;
+  /**
+   * What stopped the last attempt to sign in, for the notice over the field. Asking for an email
+   * clears what a passkey said, so a passkey that says something came last.
+   */
+  const trouble = passkey.message ?? (failure === "challenge" ? failureCopy.challenge : null);
 
   if (step === "second") {
     return <SecondStep passkeysHere={passkeys.here} app={frame.app} onRestart={changeAddress} />;
@@ -519,8 +527,6 @@ function StartSteps({
       kind={step === "unreachable" ? "stop" : "live"}
       app={frame.app}
       stepKey={step}
-      // The other steps name the app in their title.
-      nameApp={step === "limited" || step === "unreachable"}
       focusHeading={focusStep}
     >
       {step === "unreachable" ? (
@@ -534,11 +540,15 @@ function StartSteps({
             }
           />
           {challenge}
+          {failure ? (
+            <StepNotice attention announce>
+              {failureCopy[failure]}
+            </StepNotice>
+          ) : null}
           {online ? (
             <StepNote>
-              Trying again in {retryIn}
-              {"\u00a0"}s.
-              {" If it keeps happening, our status page says why."}
+              {sending ? null : `Trying again in ${retryIn}\u00a0s. `}
+              If it keeps happening, our status page says why.
             </StepNote>
           ) : (
             <WaitNote>{offlineCopy.waiting}</WaitNote>
@@ -602,7 +612,12 @@ function StartSteps({
             onSecondStep={() => setStep("second")}
           />
           {challenge}
-          {late && spent === null ? <StepNote>{sentCopy.spam}</StepNote> : null}
+          {spent === null ? (
+            <StepNote>
+              {sentCopy.from(EXOMEM_SENDER.senderEmail)}
+              {late ? ` ${sentCopy.spam}` : null}
+            </StepNote>
+          ) : null}
           {failure ? (
             <StepNotice attention announce>
               {failureCopy[failure]}
@@ -624,7 +639,7 @@ function StartSteps({
               </div>
             ) : null}
             <div className={styles.primary}>
-              {/* After the field locks, the button takes the focus, so it stays focusable while
+              {/* Once the field is gone, the button takes the focus, so it stays focusable while
                   its countdown runs and does nothing until it ends. */}
               <Button
                 ref={resendButton}
@@ -667,7 +682,10 @@ function StartSteps({
               setFailure(null);
               void startChallenge();
             }}
-            onSubmit={() => void send()}
+            onSubmit={() => {
+              passkey.clearMessage();
+              void send();
+            }}
             refused={failure === "invalidEmail"}
             // With passkeys on, the field's autofill also lists saved passkeys (decision 2).
             autoComplete={passkey.offered ? "username webauthn" : "email"}
@@ -684,7 +702,10 @@ function StartSteps({
                 <Button
                   size="step"
                   working={passkey.working}
-                  onClick={() => void passkey.signInWithButton()}
+                  onClick={() => {
+                    setFailure(null);
+                    void passkey.signInWithButton();
+                  }}
                 >
                   {passkey.working ? passkeySignInCopy.working : passkeySignInCopy.button}
                 </Button>
@@ -772,14 +793,7 @@ function ReviewerSignIn({
       ? reviewerCopy.failedInApp(context.app, context.requestLife)
       : reviewerCopy.failedOnWeb;
   return (
-    <JourneyPage
-      kind="live"
-      app={frame.app}
-      stepKey="reviewer"
-      nameApp
-      focusHeading
-      announceKey={failures}
-    >
+    <JourneyPage kind="live" app={frame.app} stepKey="reviewer" focusHeading announceKey={failures}>
       <StepHeading title={reviewerCopy.title} lede={reviewerCopy.lede} />
       {/* The notice stays until the next answer, so the fields hold still. */}
       <StepNotice attention announce visible={failed} id={failureId}>

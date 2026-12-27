@@ -552,7 +552,7 @@ When an app opened the consent page, "Not now" and "Keep it as it is" SHALL end 
 
 ### Requirement: The consent page shows where the code goes
 
-The consent page SHALL always show where the authorization code goes: the host of the redirect address, or "this computer" when the redirect is a loopback address. A web request footer SHALL show only the redirect host. A loopback footer SHALL show the app name and "this computer". Before requesting consent, the page SHALL label a name that the client declares as app-supplied beside the requested permissions, for a web app and for a local app. A name that Exomem supplies, or a host shown in place of a name, SHALL carry no label. The system MUST store a client name only when the client declares one.
+The consent page SHALL always show where the authorization code goes: the host of the redirect address, or "this computer" when the redirect is a loopback address. A web request footer SHALL show only the redirect host. A loopback footer SHALL show the app name and "this computer". A private-use scheme names no host, so for such a redirect the page SHALL say that the code goes to an app on the device, and SHALL name the scheme as a scheme. Before requesting consent, the page SHALL label a name that the client declares as app-supplied beside the requested permissions, for a web app and for a local app. A name that Exomem supplies, or a host shown in place of a name, SHALL carry no label. The system MUST store a client name only when the client declares one.
 
 #### Scenario: Web client declares a name
 
@@ -564,6 +564,11 @@ The consent page SHALL always show where the authorization code goes: the host o
 - **WHEN** a client with a loopback redirect and a declared name opens the consent page
 - **THEN** the footer shows the declared app name and "this computer"
 - **AND** the permissions show the declared name labelled as app-supplied
+
+#### Scenario: Private-use scheme
+
+- **WHEN** a client whose redirect is a private-use scheme, such as `claude.ai:/callback`, opens the consent page
+- **THEN** the footer and the permissions show "an app on this device" with the scheme named as a scheme, and never the scheme alone as if it were a host
 
 #### Scenario: Expired request navigation
 

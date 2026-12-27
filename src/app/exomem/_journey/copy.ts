@@ -64,6 +64,8 @@ export const sentCopy = {
   titleForApp: (app: string) => `Check your email to connect ${app}`,
   sentTo: "Sent to",
   change: "Change",
+  /** The sender is the one thing that every email shares, so the line is true for each outcome. */
+  from: (sender: string) => `The email is from ${sender}.`,
   /** Shown once a minute has passed since the send, when the email may have gone to spam. */
   spam: "Nothing after a minute? Look in spam.",
   resend: "Send again",
@@ -250,7 +252,7 @@ export const chooseCopy = {
     claude: { also: "also Claude Code, Desktop and Cowork", glyph: "C" },
     openai: { also: "also Codex", glyph: "G" },
   } satisfies Record<PluginApp, { also: string; glyph: string }>,
-  open: (app: string) => `Open ${app} ↗`,
+  open: (app: string) => `Open ${app}`,
   connected: "connected ✓",
   other: {
     name: "Another app",
@@ -341,9 +343,39 @@ export const consentCopy = {
         : "Your last payment failed. Evermatter is read-only while Paddle retries. We don’t know when retries will end; the subscription ends after that.",
     fixBilling: "Fix billing",
   },
-  /** On a step whose own words do not name the app. */
-  requestFrom: (app: string) => `Request from ${app}`,
+  /** At the foot of every step of an app's request. */
+  requestFrom: (origin: string) => `Request from ${origin}`,
+  /** The names of the card's lines about the app: where the answer goes comes first. */
+  origin: {
+    destination: "Sends you back to",
+    /** A name that Evermatter does not vouch for (deviation (i) in the change's design). */
+    claimedName: "App-supplied name",
+    /** A CIMD app: the host its client document came from, which Evermatter did verify. */
+    vouchedHost: "Verified host",
+  },
 };
+
+/** An app that asks to connect, and where the answer to its request goes. */
+export type RequestOrigin = {
+  displayName: string;
+  loopback: boolean;
+  /** A host, or the scheme of an app on this device (`ownScheme`). */
+  redirectHost: string;
+  ownScheme: boolean;
+};
+
+/**
+ * Where the answer goes, which the app cannot make up. A scheme says that it is one: an app may
+ * own any, and `claude.ai:` must not read as a web address.
+ */
+export function destinationCopy(app: RequestOrigin): string {
+  if (app.loopback) return "this computer";
+  return app.ownScheme ? `an app on this device (scheme “${app.redirectHost}:”)` : app.redirectHost;
+}
+
+/** The same for the foot, where an app on this computer goes by its name too. */
+export const requestOriginCopy = (app: RequestOrigin): string =>
+  app.loopback ? `${app.displayName} on ${destinationCopy(app)}` : destinationCopy(app);
 
 export const handbackCopy = {
   title: "Connected.",
@@ -475,25 +507,6 @@ export const failureCopy = {
   /** Unchanged from the page this journey replaces. */
   invitationNotReady: "Your invitation is fine — Evermatter itself is not ready to open it yet.",
 };
-
-/**
- * Beside where a request's answer goes, for an app whose name Exomem does not vouch
- * for (deviation (i) in the change's design, approved 2026-10-16).
- */
-export const claimCopy = (name: string) => `App-supplied name: “${name}”`;
-
-/**
- * Beside the name claim: where the answer goes, which the app cannot make up. Null is an app on
- * this computer.
- */
-export const returnsToCopy = (host: string | null) =>
-  `Sends you back to: ${host === null ? "this computer" : `“${host}”`}`;
-
-/**
- * Beside the name claim, for a CIMD app: the host its client document was
- * fetched from. That host is what Exomem verified; the app's own name is not.
- */
-export const vouchedCopy = (host: string) => `Verified host: “${host}”`;
 
 /** A date the account does not know yet (Known with a reason), in a sentence that needs one. */
 export const unknownDate = "a date not known yet";

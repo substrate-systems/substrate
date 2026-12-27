@@ -4,7 +4,15 @@ import { JSDOM } from "jsdom";
 import { act, createElement, StrictMode, type ReactElement, type ReactNode } from "react";
 import { EXOMEM_SIGN_IN_EVENT_KEY } from "@/lib/exomem-hosted/hosted-browser";
 import { OWNER_SIGN_IN_TTL_MS, SIGN_IN_CODE_MAX_ATTEMPTS } from "@/lib/exomem/access-limits";
-import { codeCopy, failureCopy, limitedCopy, sentCopy } from "../copy";
+import {
+  codeCopy,
+  emailCheckCopy,
+  failureCopy,
+  limitedCopy,
+  offlineCopy,
+  sentCopy,
+  startCopy,
+} from "../copy";
 
 // The start flow runs for real against a stubbed /api/evermatter/access/start. Stylesheets, the drawn
 // field, tiles, wordmark and theme control are stood in for, since this runner loads no CSS.
@@ -83,6 +91,9 @@ async function open(answer: Answer, makeFlow: () => Promise<ReactElement>) {
   });
   const originals = new Map<string, PropertyDescriptor | undefined>();
   let sessionChecks = 0;
+  let healthChecks = 0;
+  let healthy = false;
+  let held: Promise<void> | undefined;
   const codesTried: string[] = [];
   const addressesSent: string[] = [];
   for (const [key, value] of Object.entries({
@@ -93,12 +104,17 @@ async function open(answer: Answer, makeFlow: () => Promise<ReactElement>) {
     fetch: async (url: string, init?: RequestInit) => {
       if (String(url).endsWith("/api/evermatter/access/start")) {
         addressesSent.push(JSON.parse(String(init?.body)).email);
+        await held;
         return new Response(JSON.stringify(answer.body), { status: answer.status });
       }
       if (String(url).endsWith("/api/evermatter/access/session")) sessionChecks += 1;
       if (String(url).endsWith("/api/evermatter/access/magic-link/code")) {
         codesTried.push(JSON.parse(String(init?.body)).code);
         return new Response(JSON.stringify({ status: "code_refused" }), { status: 401 });
+      }
+      if (String(url).endsWith("/healthz")) {
+        healthChecks += 1;
+        return new Response(JSON.stringify({ ok: healthy }), { status: healthy ? 200 : 503 });
       }
       return new Response("{}", { status: 404 });
     },
@@ -119,7 +135,20 @@ async function open(answer: Answer, makeFlow: () => Promise<ReactElement>) {
       for (let step = 0; step < 5; step += 1)
         await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
     },
-    async submit(address: string) {
+    healthChecks: () => healthChecks,
+    /** What the server answers from now on, to the page's own read and to a request for an email. */
+    recover(next: Answer) {
+      healthy = true;
+      Object.assign(answer, next);
+    },
+    /** Keeps every request for an email waiting until the returned function runs. */
+    hold() {
+      let release = () => {};
+      held = new Promise((resolve) => (release = resolve));
+      return release;
+    },
+    /** Types an address without sending it. */
+    async type(address: string) {
       const input = document.querySelector<HTMLInputElement>('input[name="email"]')!;
       await act(async () => {
         Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!.call(
@@ -128,12 +157,19 @@ async function open(answer: Answer, makeFlow: () => Promise<ReactElement>) {
         );
         input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
       });
+    },
+    async submit(address: string) {
+      await this.type(address);
+      await this.send();
+    },
+    /** Presses the form's button, or Enter in its field. */
+    async send() {
       await act(async () => {
         document.querySelector("form")!.requestSubmit();
         await new Promise((resolve) => setTimeout(resolve, 0));
       });
     },
-    input: () => document.querySelector('input[name="email"]'),
+    input: () => document.querySelector<HTMLInputElement>('input[name="email"]'),
     codeInput: () => document.querySelector<HTMLInputElement>('input[name="code"]'),
     focused: () => document.activeElement,
     sessionChecks: () => sessionChecks,
@@ -234,6 +270,198 @@ it("puts the cursor back in the address field when the server cannot use the add
   }
 });
 
+/** The words that the address field is described by, or null while it is taken as right. */
+function fieldSays(start: Awaited<ReturnType<typeof open>>): string | null {
+  const field = start.input()!;
+  const line = document.getElementById(field.getAttribute("aria-describedby") ?? "");
+  assert.equal(
+    field.getAttribute("aria-invalid") === "true",
+    line !== null,
+    "marked and described"
+  );
+  return line?.textContent ?? null;
+}
+
+// Catches an address that the page knows is wrong and still sends, or refuses without a word.
+it("says what is wrong with an address, puts the cursor in it, and sends nothing", async () => {
+  const start = await open({ status: 202, body: { retryAfterSeconds: 59 } }, webFlow);
+  try {
+    for (const [address, words] of [
+      ["", emailCheckCopy.empty],
+      ["person", emailCheckCopy.noAt],
+      ["person@example", emailCheckCopy.noEnding],
+    ] as const) {
+      await start.submit(address);
+      assert.equal(fieldSays(start), words);
+      assert.equal(start.focused(), start.input());
+    }
+    assert.deepEqual(start.addressesSent(), []);
+    await start.type("person@example.com");
+    assert.equal(start.input()!.getAttribute("aria-invalid"), null, "good news shows at once");
+  } finally {
+    await start.close();
+  }
+});
+
+// Catches a shake without words: the browser's own check knows more than ours.
+it("says so too when only the browser refuses the address", async () => {
+  const start = await open({ status: 202, body: { retryAfterSeconds: 59 } }, webFlow);
+  try {
+    Object.assign(start.input()!, { checkValidity: () => false });
+    await start.submit("person@example.com");
+    assert.equal(fieldSays(start), failureCopy.invalidEmail);
+    assert.equal(start.focused(), start.input());
+    assert.deepEqual(start.addressesSent(), []);
+  } finally {
+    await start.close();
+  }
+});
+
+// Catches a suggestion that nobody could read before a double click sent the mistyped address, and
+// one that keeps a person from an address that is right after all.
+it("holds back an address that looks mistyped, and sends it on the press after the person read why", async () => {
+  const start = await open(
+    { status: 202, body: { retryAfterSeconds: 59, limitedBy: null } },
+    webFlow
+  );
+  try {
+    await start.submit("person@gmial.com");
+    assert.ok(start.page().includes("person@gmail.com"), start.page());
+    assert.equal(start.input()!.getAttribute("aria-invalid"), null, "a guess is not a fault");
+    await start.send();
+    assert.deepEqual(start.addressesSent(), [], "the second click of a double click sends nothing");
+    await new Promise((resolve) => setTimeout(resolve, 550));
+    await start.send();
+    assert.deepEqual(start.addressesSent(), ["person@gmial.com"]);
+  } finally {
+    await start.close();
+  }
+});
+
+it("takes the address it suggests, and sends that one", async () => {
+  const start = await open(
+    { status: 202, body: { retryAfterSeconds: 59, limitedBy: null } },
+    webFlow
+  );
+  try {
+    await start.submit("person@gmial.com");
+    const suggestion = [...document.querySelectorAll("form button")].find(
+      (button) => button.textContent === "person@gmail.com"
+    ) as HTMLElement;
+    await act(async () => suggestion.click());
+    assert.equal(start.input()!.value, "person@gmail.com");
+    assert.equal(start.focused(), start.input());
+    await start.send();
+    assert.deepEqual(start.addressesSent(), ["person@gmail.com"]);
+  } finally {
+    await start.close();
+  }
+});
+
+// Catches the words about spam with no sender to look for.
+it("names the sender on the code step", async () => {
+  const start = await submitAddress({
+    status: 202,
+    body: { retryAfterSeconds: 59, limitedBy: null },
+  });
+  try {
+    assert.ok(start.page().includes(sentCopy.from("hello@evermatter.ai")), start.page());
+  } finally {
+    await start.close();
+  }
+});
+
+/** The unreachable step, with its clock in the test's hands. */
+async function unreachable(
+  test: (
+    start: Awaited<ReturnType<typeof open>>,
+    pass: (seconds: number) => Promise<void>
+  ) => Promise<void>
+) {
+  Object.defineProperty(navigator, "onLine", { configurable: true, value: true });
+  const start = await submitAddress({ status: 503, body: {} });
+  // Each second the step sets its next timer, so the clock goes on second by second.
+  const pass = async (seconds: number) => {
+    for (let second = 0; second < seconds; second += 1)
+      await act(async () => {
+        mock.timers.tick(1000);
+        for (let turn = 0; turn < 5; turn += 1)
+          await new Promise((resolve) => setImmediate(resolve));
+      });
+  };
+  try {
+    await test(start, pass);
+  } finally {
+    mock.timers.reset();
+    Reflect.deleteProperty(navigator, "onLine");
+    await start.close();
+  }
+}
+
+async function tryNow() {
+  await act(async () => {
+    [...document.querySelectorAll("button")]
+      .find((button) => button.textContent === "Try now")!
+      .click();
+    for (let turn = 0; turn < 5; turn += 1) await new Promise((resolve) => setImmediate(resolve));
+  });
+}
+
+/** Reports the connection as the browser does. */
+async function connection(online: boolean) {
+  Object.defineProperty(navigator, "onLine", { configurable: true, value: online });
+  await act(async () => {
+    window.dispatchEvent(new window.Event(online ? "online" : "offline"));
+  });
+}
+
+// Catches a wait that stays a minute long after the connection is back, because one read failed.
+it("says that the browser is offline, and reads the server soon and often once it is back", async () => {
+  await unreachable(async (start, pass) => {
+    await connection(false);
+    assert.ok(start.page().includes(offlineCopy.title), start.page());
+    assert.ok(start.page().includes(offlineCopy.waiting), start.page());
+    assert.equal(start.page().includes("Trying again in"), false, start.page());
+    await connection(true);
+    assert.ok(start.page().includes("Trying again in"), start.page());
+
+    // The step's timers ran on the real clock until here; the person's next failed try restarts them.
+    mock.timers.enable({ apis: ["setTimeout"] });
+    await tryNow();
+    const first = start.healthChecks();
+    await pass(8 + 16);
+    assert.equal(start.healthChecks() - first, 2, "the waits grow");
+    await connection(true);
+    await pass(1);
+    assert.equal(start.healthChecks() - first, 3, "a connection that comes back is read at once");
+    await pass(16);
+    assert.equal(start.healthChecks() - first, 4, "and the waits start again");
+    start.recover({ status: 202, body: { retryAfterSeconds: 59, limitedBy: null } });
+    await connection(true);
+    await pass(1);
+    assert.ok(start.page().includes(startCopy.web.title), start.page());
+    assert.equal(start.input()!.value, "person@example.com");
+  });
+});
+
+// Catches a page that goes back to the form while the person's own retry still runs, which leaves
+// the bot check without its place and the retry without an answer.
+it("leaves the step to the person's own retry while that runs", async () => {
+  await unreachable(async (start, pass) => {
+    mock.timers.enable({ apis: ["setTimeout"] });
+    const release = start.hold();
+    start.recover({ status: 202, body: { retryAfterSeconds: 59, limitedBy: null } });
+    await tryNow();
+    assert.equal(start.page().includes("Trying again in"), false, "no countdown runs");
+    await pass(20);
+    assert.equal(start.healthChecks(), 0);
+    assert.ok(start.page().includes("We can’t reach Evermatter"), start.page());
+    release();
+    await pass(1);
+    assert.ok(start.page().includes(sentCopy.title), start.page());
+  });
+});
+
 // A "check your email" tab left open asked the server every 3 seconds, about 21,500 billed
 // calls a day. Only a sign-in in this browser moves the tab on, so it asks when the step opens,
 // when another tab announces a sign-in, and when the person comes back to it.
@@ -314,7 +542,11 @@ it("names support once codes from two emails were refused, and not after one", a
     );
     assert.equal(support?.getAttribute("href"), "/exomem/support");
     assert.ok(
-      start.codeInput()?.getAttribute("aria-describedby")?.includes(support!.parentElement!.id),
+      start
+        .codeInput()
+        ?.getAttribute("aria-describedby")
+        ?.split(" ")
+        .includes(support!.closest("p")!.id),
       "the field's description includes the support line"
     );
   } finally {

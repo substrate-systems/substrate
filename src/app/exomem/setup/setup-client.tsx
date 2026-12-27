@@ -368,6 +368,7 @@ export default function SetupClient({
           also: chooseCopy.rows[platform].also,
           glyph: chooseCopy.rows[platform].glyph,
           cta: isConnected ? chooseCopy.connected : chooseCopy.open(name),
+          sign: isConnected ? undefined : { mark: "↗", phoneOnly: false },
           current: isConnected,
           onPick: () => {
             setFocusHeading(true);
@@ -389,6 +390,7 @@ export default function SetupClient({
       choices.push({
         key: "other",
         ...chooseCopy.other,
+        sign: { mark: "→", phoneOnly: true },
         current: false,
         onPick: () => {
           setFocusHeading(true);

@@ -1135,6 +1135,7 @@ describe(
             platform: "openai",
             loopback: false,
             redirectHost: new URL(impostor.redirectUri).hostname,
+            ownScheme: false,
             // An allowlisted platform already vouches for this client; the
             // verified-host line is reserved for unlisted lane-admitted hosts.
             vouchedHost: null,
@@ -1158,6 +1159,22 @@ describe(
           } finally {
             await pool!.query("UPDATE exomem_oauth_generic_client_lane SET enabled = false");
           }
+        });
+
+        // A private-use scheme names no host: any app on the device can own `claude.ai:`.
+        it("tells the consent page that a private-use redirect holds a scheme", async () => {
+          const request = await startAuthorization(
+            await newPinnedClient({ redirectUri: "xclaude://claude.ai/callback" })
+          );
+          const view = await loadConsentView({
+            confirmation: confirmationOf(request.transaction),
+            transactionCookie: request.transaction,
+            formNonceCookie: request.formNonce,
+            sessionCookie: undefined,
+          });
+          assert.notEqual(view.step, "expired");
+          const { app } = view as Exclude<typeof view, { step: "expired" }>;
+          assert.deepEqual([app.redirectHost, app.ownScheme], ["xclaude", true]);
         });
       });
     });

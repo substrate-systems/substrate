@@ -16,7 +16,13 @@ const GLIDE = { duration: 480, easing: "cubic-bezier(0.2, 0.7, 0.2, 1)" };
 let tileWas: { x: number; y: number; width: number; beside: string | null } | null = null;
 
 /** The app tile: its glyph is a mark, not a logo, and its name is the tile's title. */
-export type AppTile = { name: string; glyph: ReactNode; glyphSize: number };
+export type AppTile = {
+  name: string;
+  glyph: ReactNode;
+  glyphSize: number;
+  /** An app that asks to connect: where its request comes from, which its name cannot say. */
+  requestFrom?: string;
+};
 
 /** The tile for an app, from its platform and where its codes go (the board's APPS). */
 export function appTile(app: { displayName: string; platform: string | null; loopback: boolean }) {
@@ -49,8 +55,8 @@ type JourneyPageProps = {
   headerEmail?: string | null;
   /** Signed in, the wordmark goes to Home, also on a step that names no account. */
   signedIn?: boolean;
-  /** The step's own words do not name the app that asks, so a line under them does. */
-  nameApp?: boolean;
+  /** Signed out, where the wordmark leads, for a page that can stand on another site's host. */
+  mainPage?: string;
   /** Changes when the flow shows a new step. */
   stepKey: string;
   /** A person started this transition; initial loading leaves focus alone. */
@@ -67,7 +73,7 @@ export function JourneyPage({
   app,
   headerEmail,
   signedIn = !!headerEmail,
-  nameApp = false,
+  mainPage,
   stepKey,
   focusHeading = false,
   announceKey = 0,
@@ -189,7 +195,7 @@ export function JourneyPage({
   return (
     <main className={`${base.page} ${styles.page} brand-evermatter`} data-alive-surface>
       <FlowField kind={kind} onLit={onPairMotionComplete ? fieldLit : undefined} />
-      <JourneyHeader signedIn={signedIn} email={headerEmail} />
+      <JourneyHeader signedIn={signedIn} email={headerEmail} mainPage={mainPage} />
       <div className={styles.center} data-field-content>
         <div className={styles.column}>
           <div ref={tiles} data-field-clear>
@@ -202,14 +208,16 @@ export function JourneyPage({
           <div ref={content} className={styles.content}>
             <div key={stepKey} className={styles.step} data-field-lines>
               {children}
-              {nameApp && app ? (
-                <p className={styles.note}>{consentCopy.requestFrom(app.name)}</p>
-              ) : null}
             </div>
           </div>
         </div>
       </div>
       <div className={styles.foot} data-field-content>
+        {app?.requestFrom ? (
+          <p className={styles.request} data-field-clear>
+            {consentCopy.requestFrom(app.requestFrom)}
+          </p>
+        ) : null}
         <SourceOffer pinned />
       </div>
       <div ref={status} className={styles.status} role="status" aria-live="polite" aria-atomic />

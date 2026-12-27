@@ -10,13 +10,16 @@ import { openBillingPortal, signOut } from "../_journey/account-actions";
 import {
   breakCopy,
   consentCopy,
+  destinationCopy,
   failureCopy,
   handbackCopy,
+  requestOriginCopy,
   startCopy,
+  type RequestOrigin,
   UNNAMED_APP,
 } from "../_journey/copy";
 import { returnToWebApp, tellLoopbackApp } from "../_journey/handback";
-import { appTile, JourneyPage } from "../_journey/JourneyPage";
+import { appTile, JourneyPage, type AppTile } from "../_journey/JourneyPage";
 import {
   DoneLine,
   EndedActions,
@@ -47,13 +50,10 @@ export type AccountFacts = {
   checkoutAvailable: boolean;
 };
 
-export type RequestApp = {
-  displayName: string;
+export type RequestApp = RequestOrigin & {
   /** The name is the app's own claim (`displayNameClaimedByApp`), so it carries a label. */
   nameClaimedByApp: boolean;
   platform: string | null;
-  loopback: boolean;
-  redirectHost: string;
   /** A CIMD client's verified host, shown beside its name claim; null otherwise. */
   vouchedHost: string | null;
 };
@@ -62,6 +62,8 @@ type ConsentRequest = {
   app: RequestApp;
   scopes: string[];
   email: string | null;
+  /** The app holds a live grant: Connect replaces it, and saying no leaves it as it is. */
+  alreadyConnected: boolean;
   confirmation: string;
   nonce: string;
   reviewerEnabled: boolean;
@@ -144,6 +146,11 @@ async function postJson(path: string, body: Record<string, unknown>) {
   return { status: response.status, body: (await response.json().catch(() => null)) as unknown };
 }
 
+/** The tile of the app that asks: every step of its request says where the request is from. */
+function requestTile(app: RequestApp): AppTile {
+  return { ...appTile(app), requestFrom: requestOriginCopy(app) };
+}
+
 /**
  * Whether the answer proves that nothing changed. Only a 400 does: the complete route
  * sends every 400 before any write, and a 400 from anything in between means the
@@ -181,7 +188,11 @@ export default function AuthorizeClient({
 }) {
   if (!request) {
     return (
-      <JourneyPage kind="stop" app={expiredApp ? appTile(expiredApp) : undefined} stepKey="expired">
+      <JourneyPage
+        kind="stop"
+        app={expiredApp ? requestTile(expiredApp) : undefined}
+        stepKey="expired"
+      >
         <StepHeading
           title={breakCopy.expired.title}
           lede={breakCopy.expired.lede(requestLife, expiredApp?.displayName ?? UNNAMED_APP)}
@@ -304,6 +315,7 @@ function Consent({
   }
 
   async function fixBilling() {
+    if (busy) return;
     setBusy("billing");
     if (!(await openBillingPortal())) {
       setBusy(null);
@@ -317,11 +329,7 @@ function Consent({
     else setFailure(failureCopy.generic);
   }
 
-  const tile = appTile(app);
-  // A name that the app gave itself stands beside the place that gets the answer.
-  const claim = app.nameClaimedByApp
-    ? { name: app.displayName, returnsTo: app.loopback ? null : app.redirectHost }
-    : null;
+  const tile = requestTile(app);
 
   if (current === "signedout" || current === "switched") {
     return (
@@ -368,6 +376,16 @@ function Consent({
     onClick: () => window.location.assign(appPagePathHere("/exomem/home")),
   };
 
+  const scopesCard = (readOnly: boolean) => (
+    <ScopesCard
+      scopes={request.scopes}
+      readOnly={readOnly}
+      destination={destinationCopy(app)}
+      claimedName={app.nameClaimedByApp ? app.displayName : null}
+      vouchedHost={app.vouchedHost}
+    />
+  );
+
   let body;
   switch (current) {
     case "expired":
@@ -383,11 +401,12 @@ function Consent({
     case "preparing":
     case "readonly":
     case "connecting": {
-      const again = current === "again";
+      const again = request.alreadyConnected;
       const readOnly = current === "readonly";
       const notNow = {
         label: again ? consentCopy.again.keep : consentCopy.notNow,
         working: busy === "kept" || busy === "declined",
+        disabled: busy === "billing",
         onClick: () => void decline(again ? "kept" : "declined"),
       };
       body = (
@@ -412,12 +431,7 @@ function Consent({
               )}
             </StepNotice>
           ) : null}
-          <ScopesCard
-            scopes={request.scopes}
-            readOnly={readOnly}
-            claim={claim}
-            vouchedHost={app.vouchedHost}
-          />
+          {scopesCard(readOnly)}
           <StepNotice attention announce visible={!!failure}>
             {failure ?? failureCopy.generic}
           </StepNotice>
@@ -450,6 +464,7 @@ function Consent({
                         label: consentCopy.readOnly.fixBilling,
                         bordered: true,
                         working: busy === "billing",
+                        disabled: busy === "kept" || busy === "declined",
                         onClick: () => void fixBilling(),
                       }
                     : notNow
@@ -469,12 +484,7 @@ function Consent({
             lede={breakCopy.connectError.lede(name)}
           />
           <StepNote>{breakCopy.connectError.notice}</StepNote>
-          <ScopesCard
-            scopes={request.scopes}
-            readOnly={false}
-            claim={claim}
-            vouchedHost={app.vouchedHost}
-          />
+          {scopesCard(false)}
           <StepActions
             primary={{ label: breakCopy.connectError.retry, onClick: () => void connect() }}
             secondary={{
@@ -623,12 +633,13 @@ function Consent({
   return (
     <JourneyPage
       focusHeading={focusHeading}
-      kind={KIND[current]}
+      // A read-only account can hold a live grant for this app too.
+      kind={
+        request.alreadyConnected && offersConnect(current as ConsentScreen) ? "done" : KIND[current]
+      }
       app={tile}
       headerEmail={shownAccount}
       signedIn={!!signedIn}
-      // Every other step names the app itself.
-      nameApp={current === "ended" && !account.checkoutAvailable}
       onPairMotionComplete={onPairMotionComplete}
       // Connect, its variants and Connecting… are one step whose button changes.
       stepKey={

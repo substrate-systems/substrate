@@ -23,6 +23,7 @@ import { findOAuthClientIdentity, oauthClientDisplayName, redirectHost } from ".
 import { marketplaceReviewerAccessEnabled } from "./reviewer-access";
 import { tokenDigest } from "./security";
 import { findLiveRecoverySession } from "./sign-in-factor-cookies";
+import { isPrivateUseSchemeRedirect } from "../exomem/oauth-redirect";
 import { publicScope } from "../exomem/oauth-scopes";
 
 /** The app a request is from, as the consent page names and draws it. */
@@ -33,8 +34,10 @@ export type ConsentApp = {
   platform: string | null;
   /** The request's redirect is loopback: the code goes to this computer. */
   loopback: boolean;
-  /** The host this request's authorization code would be sent to. */
+  /** The host this request's authorization code would be sent to, or the scheme (`ownScheme`). */
   redirectHost: string;
+  /** The code goes to whichever app on the device owns the redirect's private-use scheme. */
+  ownScheme: boolean;
   /**
    * For a CIMD client on an unlisted host (no known platform), the verified
    * host its client document was fetched from (the client_id URL's host): the
@@ -108,6 +111,7 @@ export async function loadConsentView(
     platform: client.platform,
     loopback,
     redirectHost: redirectHost(continuation.redirectUri),
+    ownScheme: isPrivateUseSchemeRedirect(new URL(continuation.redirectUri)),
     vouchedHost:
       client.admissionMode === "cimd" && client.platform === null ? client.cimdHost : null,
   };

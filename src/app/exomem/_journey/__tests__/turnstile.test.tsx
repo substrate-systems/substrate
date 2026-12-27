@@ -144,6 +144,19 @@ it("a form that is gone gets no widget from a later try", () =>
     assert.equal(rendered(), 0);
   }));
 
+it("a press is refused when the check it waits for goes away", { timeout: 1000 }, async () => {
+  const { challenge, provider, close } = await mountChallenge();
+  try {
+    provider.execute = () => {};
+    const refused = assert.rejects(challenge.token(), ChallengeError);
+    await settled();
+    await act(async () => challenge.mount(null));
+    await refused;
+  } finally {
+    await close();
+  }
+});
+
 it("prepares a token before submit and replaces it when a slow typist's token expires", async () => {
   const { challenge, issued, expire, close } = await mountChallenge();
   try {

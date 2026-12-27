@@ -115,7 +115,8 @@ export default function DeleteClient() {
       <JourneyPage
         kind="stop"
         stepKey={state === "pending" || state === "error" ? state : "confirm"}
-        focusHeading={state === "pending"}
+        // An answer to the person's press takes the focus that the pressed button had.
+        focusHeading={state === "pending" || (state === "error" && message !== LINK_SPENT)}
       >
         {state === "pending" ? (
           <>
@@ -174,19 +175,22 @@ export default function DeleteClient() {
         )}
       </JourneyPage>
       {gate ? (
-        <LockedCellGate
-          status={gate}
-          operation="deleteLockedCell"
-          arguments={{}}
-          email={null}
-          run={runLockedDelete}
-          onClose={() => setGate(null)}
-          onSignedOut={() => {
-            setGate(null);
-            setMessage(SIGN_IN_FIRST);
-            setState("error");
-          }}
-        />
+        // The dialog takes Evermatter's colours and focus ring from this class.
+        <div className="brand-evermatter">
+          <LockedCellGate
+            status={gate}
+            operation="deleteLockedCell"
+            arguments={{}}
+            email={null}
+            run={runLockedDelete}
+            onClose={() => setGate(null)}
+            onSignedOut={() => {
+              setGate(null);
+              setMessage(SIGN_IN_FIRST);
+              setState("error");
+            }}
+          />
+        </div>
       ) : null}
     </>
   );

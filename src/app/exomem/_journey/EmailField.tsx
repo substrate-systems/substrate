@@ -40,7 +40,9 @@ export function EmailField({
     event.preventDefault();
     const answer = check.submit(value, event.timeStamp);
     if (answer === "hold") return;
-    if (answer === "refuse" || !field().checkValidity()) {
+    const unknownToBrowser = answer === "send" && !field().checkValidity();
+    if (unknownToBrowser) check.refuse();
+    if (answer === "refuse" || unknownToBrowser) {
       nod(event.currentTarget, styles.refused);
       field().focus();
       return;

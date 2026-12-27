@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { emailCheckCopy } from "./copy";
+import { emailCheckCopy, failureCopy } from "./copy";
 import { checkEmail, submitEmail } from "./email-check";
 
 /** How long the typing rests before the line under the field speaks up. */
@@ -47,6 +47,11 @@ export function useEmailCheck(write: (email: string) => void) {
       const suggestion = line.suggestion!;
       write(suggestion);
       check(suggestion, true);
+    },
+    /** The browser itself refuses an address that this check takes. */
+    refuse() {
+      window.clearTimeout(pause.current);
+      setLine({ on: true, wrong: failureCopy.invalidEmail });
     },
     /** `at` is the time stamp of the submit event. */
     submit(typed: string, at: number) {
