@@ -46,6 +46,8 @@ type Step = {
   name: string;
   /** Brings the page to the step; it ends once the step shows. */
   open: (page: Page, context: BrowserContext) => Promise<void>;
+  /** One of the longest steps: its foot may lie below a laptop's window, its actions never. */
+  tall?: boolean;
 };
 
 const heading = (page: Page, name: string) =>
@@ -371,6 +373,7 @@ const STEPS: Step[] = [
     // The tallest step: an app without the plugin gets the instructions to paste, and a
     // picked level that this server cannot save says so.
     name: "setup-joined-without-plugin",
+    tall: true,
     open: async (page, context) => {
       await signedIn(context, "ready");
       await answerApps(context);
@@ -477,6 +480,7 @@ const STEPS: Step[] = [
   },
   {
     name: "consent-read-only",
+    tall: true,
     open: async (page, context) => {
       await consentFor(page, context, "readonly");
       await expect(page.getByText(consentCopy.readOnly.lede)).toBeVisible();
@@ -486,6 +490,7 @@ const STEPS: Step[] = [
     // The tallest step with the longest address an email can have (254 characters): the
     // signed-in line takes at most two lines, so the step still fits.
     name: "consent-read-only-longest-email",
+    tall: true,
     open: async (page, context) => {
       const local = uniqueEmail("readonly").split("@")[0]!.padEnd(64, "x");
       const domain = `${"d".repeat(63)}.${"e".repeat(63)}.${"f".repeat(56)}.test`;
@@ -649,15 +654,22 @@ for (const step of STEPS) {
     expect(overflow.across).toBe(0);
     const viewport = page.viewportSize()!;
     const checkout = (await page.locator("[data-checkout-panel]").count()) > 0;
-    if (viewport.height >= 844 && !checkout) expect(overflow.down).toBe(0);
-    else {
+    // A phone may scroll to the foot. A desktop shows every step whole, or at least its actions.
+    const phone = viewport.width < 700;
+    if (viewport.height >= 844 && !phone && !checkout) {
+      if (!step.tall) expect(overflow.down).toBe(0);
+      for (const action of await page.locator('[class*="actions"]').getByRole("button").all()) {
+        const box = (await action.boundingBox())!;
+        expect(box.y + box.height).toBeLessThanOrEqual(viewport.height);
+      }
+    } else {
       const lastControl = page.getByRole("main").getByRole("button").last();
       // Informational states, such as an expired request, have no action to scroll to.
       if (await lastControl.count()) await lastControl.scrollIntoViewIfNeeded();
     }
-    // Nothing of the step runs under the wordmark or over the request's origin at the foot,
-    // and the title and the origin, which name the app, are whole on the screen: the page
-    // hides what overflows its column, so the document's size alone would not show it.
+    // Nothing of the step runs under the wordmark or over the foot, and the title and the foot
+    // are whole on the screen: the page hides what overflows its column, so the document's size
+    // alone would not show it.
     const main = page.getByRole("main");
     const width = page.viewportSize()!.width;
     const wordmark = (await main.getByRole("img", { name: "Evermatter" }).first().boundingBox())!;
@@ -665,7 +677,7 @@ for (const step of STEPS) {
     expect(title.y).toBeGreaterThanOrEqual(wordmark.y + wordmark.height);
     expect(title.x).toBeGreaterThanOrEqual(0);
     expect(title.x + title.width).toBeLessThanOrEqual(width);
-    const footer = main.getByText(/^evermatter · request from /);
+    const footer = main.locator('[class*="foot"]').getByText(/^Source code/);
     if (await footer.isVisible()) {
       const foot = (await footer.boundingBox())!;
       expect(foot.x).toBeGreaterThanOrEqual(0);

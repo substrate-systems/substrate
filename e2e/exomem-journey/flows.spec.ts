@@ -11,6 +11,7 @@ import {
   breakCopy,
   chooseCopy,
   claimCopy,
+  returnsToCopy,
   codeCopy,
   consentCopy,
   failureCopy,
@@ -679,7 +680,7 @@ test("an app that names itself is shown with where its answer goes", async ({ pa
 
   await expect(page.getByRole("heading", { name: consentCopy.title("Claude") })).toBeVisible();
   await expect(
-    page.getByText(consentCopy.footer("lookalike.example.test"), { exact: true })
+    page.getByText(returnsToCopy("lookalike.example.test"), { exact: true })
   ).toBeVisible();
   await expect(page.getByText(claimCopy("Claude"), { exact: true })).toBeVisible();
 });

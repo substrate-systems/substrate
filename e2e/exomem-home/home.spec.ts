@@ -632,9 +632,10 @@ test("Delete emails a link, and the link deletes only after the owner confirms",
 
   await page.getByRole("button", { name: "Permanently delete my Evermatter" }).click();
 
-  await expect(page.getByRole("status")).toContainText(
-    "Your shared Substrate identity and any other product remain untouched."
-  );
+  await expect(page.getByRole("heading", { name: "Deletion is in progress" })).toBeFocused();
+  await expect(
+    page.getByText("Your shared Substrate identity and any other product", { exact: true })
+  ).toBeVisible();
   // A complimentary account has no billing to cancel, so deletion may already be finished.
   expect(["deletion_pending", "deleted"]).toContain(await tenantStatus(owner));
 });
