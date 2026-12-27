@@ -174,6 +174,7 @@ async function startAuthorization(client: Client): Promise<Authorization> {
     state,
     codeChallenge: challenge,
     offlineAccess: true,
+    network: "192.0.2.1",
   });
   assert.ok(started, "the authorization request is created");
   return { ...started, state, challenge };
@@ -1050,6 +1051,7 @@ describe(
             state: `state-${randomUUID()}`,
             codeChallenge: `challenge-${randomUUID()}`,
             offlineAccess: true,
+            network: "192.0.2.1",
           });
           assert.equal(started, null);
 

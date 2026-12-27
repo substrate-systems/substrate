@@ -16,8 +16,8 @@ test("each assistant's Copy hands over its whole paste, and Add another app link
 
   const section = page.locator("section#instructions");
   const claude = ASSISTANTS.find((assistant) => assistant.id === "claude-ai")!;
-  // No saved level: chat apps get Evermatter's default, which the row names.
-  await expect(section.getByText(/Settings → Profile .* · Maximal · default$/)).toBeVisible();
+  // No saved level: chat apps get the level that the memory server answers.
+  await expect(section.getByText(/Settings → Profile .* · Maximal$/)).toBeVisible();
   await section.getByRole("button", { name: "Copy the Claude instructions" }).click();
   await expect(
     section.getByRole("button", { name: "Copied: the Claude instructions" })

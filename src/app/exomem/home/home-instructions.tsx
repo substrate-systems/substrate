@@ -25,7 +25,7 @@ function savedLevel(levels: LevelsView, context: LevelContext): Level | null {
     levels.state === "live" ? levels.rows.find((known) => known.context === context) : null;
   if (!row) return null;
   const label = involvementLevel(row.level).label;
-  return { key: row.level, note: row.isDefault ? `${label} · default` : label };
+  return { key: row.level, note: label };
 }
 
 function place(assistant: Assistant, fields: number) {

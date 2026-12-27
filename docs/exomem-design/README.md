@@ -334,7 +334,7 @@ Generated from `Journey-Page.dc.html` → `copy()`. "web" = started on our site;
 | `paused` | subscription paused | app | **Your subscription is paused** — Your memory is kept and readable. Resume it to connect Claude. | Resume subscription / Export your memory |
 | `suspended` | account suspended | web | **This Exomem is suspended** — It can’t connect to your assistant while it’s suspended. Your memory is safe, and you can still export it. <br>Notice: Write to support and quote EX-7Q4M. We’ll tell you why it was suspended and what happens next. | Contact support / Export your memory |
 | `suspended` | account suspended | app | **This Exomem is suspended** — It can’t connect to Claude while it’s suspended. Your memory is safe, and you can still export it. <br>Notice: Write to support and quote EX-7Q4M. We’ll tell you why it was suspended and what happens next. | Contact support / Export your memory |
-| `expired` | OAuth request expired | app | **This request has expired** — Connection requests last 10 minutes. Start again from Claude, and it will bring you back here. | — |
+| `expired` | OAuth request expired | app | **This request has ended** — Connection requests last up to 10 minutes. Start again from Claude, and it will bring you back here. | — |
 | `connecting` | after Connect | app | **Connect Claude to your memory** — Everything you’ve kept, available in every session. | Connecting… |
 | `handback` | connected, returning to the app | app | **Connected.** — Taking you back to Claude… <br>_If nothing happens, return to Claude. It’s connected._ | — |
 | `declined` | Not now from inside an app | app | **Claude isn’t connected** — Nothing was shared. We told Claude you said no. You can close this tab. | Connect after all |

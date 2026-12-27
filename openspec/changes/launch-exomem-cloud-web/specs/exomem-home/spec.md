@@ -239,7 +239,7 @@ When an export will stop a cell that serves assistants, which is a running or re
 
 ### Requirement: Levels on Home read and write the same store the assistant uses
 
-Home SHALL show the level for each context (chat apps and coding agents) and SHALL let the owner change it. Home SHALL read and write the same preference as the assistant's settings operations, for the owner audience. A write SHALL carry the revision it read, and the system SHALL refuse a stale revision with the current state. Home SHALL show an operator override and SHALL NOT overwrite it. When the cell is unavailable, Home SHALL say so and SHALL offer no switch.
+Home SHALL show the level for each context (chat apps and coding agents) and SHALL let the owner change it. Home SHALL use the same preference as the assistant's `memory_settings` tool, for the owner audience. A write SHALL name the levels that the owner saw, and SHALL be refused with the current state when Home reads other levels before it writes. Home SHALL NOT overwrite an operator override. When the cell is unavailable, Home SHALL say so and SHALL offer no switch.
 
 #### Scenario: Owner sets a level on Home
 
@@ -251,9 +251,9 @@ Home SHALL show the level for each context (chat apps and coding agents) and SHA
 - **WHEN** an assistant sets coding agents to Off
 - **THEN** Home shows Off on its next load
 
-#### Scenario: Stale revision
+#### Scenario: Levels changed since the owner saw them
 
-- **WHEN** a write carries an older revision than the stored one
+- **WHEN** a write names other levels than the ones that the system reads before it writes
 - **THEN** the system answers 409 `PREFERENCE_CONFLICT` with the current state
 
 #### Scenario: Cell is read-only
@@ -264,7 +264,7 @@ Home SHALL show the level for each context (chat apps and coding agents) and SHA
 #### Scenario: Operator override
 
 - **WHEN** an operator override is set for a context
-- **THEN** Home shows the override and a write answers 409 `PREFERENCE_OPERATOR_OVERRIDE`
+- **THEN** a write answers 409 `PREFERENCE_OPERATOR_OVERRIDE` and the level stays as it is
 
 #### Scenario: Cell cannot answer
 

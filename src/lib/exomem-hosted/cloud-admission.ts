@@ -811,7 +811,7 @@ export async function admitFirstCloudOAuthInviteAtomic(input: {
       await consumeCloudOAuthInvite(tx, invite, owner.id, tenantId, session.id);
       const consumedTransaction = await tx`
         UPDATE exomem_oauth_authorization_transactions
-        SET consumed_at = now(), redeemed_session_id = ${session.id}::uuid
+        SET consumed_at = now(), network_digest = NULL, redeemed_session_id = ${session.id}::uuid
         WHERE id = ${authorization.id}::uuid AND consumed_at IS NULL
         RETURNING id
       `;

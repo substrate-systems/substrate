@@ -38,7 +38,7 @@ import {
   validateOAuthContinuationNonce,
 } from "../oauth-continuity";
 import { oauthClientConfigSha256 } from "../oauth-client-admission";
-import { EXOMEM_RATE_LIMITS } from "../rate-limit";
+import { EXOMEM_RATE_LIMITS, pendingAuthorizationNetworkDigest } from "../rate-limit";
 import { decryptSecret, type SecretEnvelope } from "../security";
 import { requestExomemEmailChange, completeExomemEmailChange } from "../email-change";
 import {
@@ -1227,6 +1227,7 @@ describe("OAuth admission PostgreSQL integration", { skip: !databaseUrl, concurr
           state: "native-loopback-state",
           codeChallenge: "native-loopback-challenge",
           offlineAccess: true,
+          network: "192.0.2.1",
         });
         assert.ok(continuation);
         assert.ok(
@@ -2098,6 +2099,7 @@ describe("OAuth admission PostgreSQL integration", { skip: !databaseUrl, concurr
       scopes: ["exomem.read", "exomem.write", "offline_access"],
       pkceChallenge: "challenge",
       expiresAt: new Date(Date.now() + 600_000),
+      networkDigest: randomBytes(32),
     });
     return created ? transactionDigest : null;
   }
@@ -2252,6 +2254,13 @@ describe("OAuth admission PostgreSQL integration", { skip: !databaseUrl, concurr
           await admitInvitee(await seedComplimentaryInvite(), inviteNow),
           "invite admission must admit"
         );
+        const named = await pool!.query<{ used: number; pending: number }>(
+          `SELECT count(*) FILTER (WHERE transaction_digest IN ($1, $2))::int AS used,
+                  count(*) FILTER (WHERE transaction_digest = $3)::int AS pending
+           FROM exomem_oauth_authorization_transactions WHERE network_digest IS NOT NULL`,
+          [consentNow, inviteNow, consentLater]
+        );
+        assert.deepEqual(named.rows[0], { used: 0, pending: 1 }, "a used request names no network");
         const firstRefresh = randomBytes(32);
         const firstAccess = randomBytes(32);
         assert.ok(await exchange(codeNow, firstRefresh, firstAccess), "token exchange must admit");
@@ -2514,6 +2523,149 @@ describe("OAuth admission PostgreSQL integration", { skip: !databaseUrl, concurr
     }
   });
 
+  it("gives a new start the oldest place of the busiest network when every place is taken", async () => {
+    const previousKey = process.env.EXOMEM_CONTROL_PLANE_KEY;
+    process.env.EXOMEM_CONTROL_PLANE_KEY = Buffer.alloc(32, 7).toString("base64url");
+    await seedClient();
+    const pending = async () => {
+      const { rows } = await pool!.query<{ network: string | null; places: number }>(
+        `SELECT encode(network_digest, 'hex') AS network, count(*)::int AS places
+       FROM exomem_oauth_authorization_transactions
+       WHERE consumed_at IS NULL AND expires_at > now() GROUP BY network_digest`
+      );
+      return new Map(rows.map((row) => [row.network, row.places]));
+    };
+    const fill = (network: string | null, places: number, firstExpiry: string) =>
+      pool!.query(
+        `INSERT INTO exomem_oauth_authorization_transactions (
+         transaction_digest, client_id, redirect_uri, resource, requested_scopes, state_digest,
+         state_envelope, form_nonce_digest, continuation_binding, pkce_challenge, expires_at,
+         network_digest)
+       SELECT digest(gen_random_uuid()::text, 'sha256'), client.id, 'https://client.example.test/callback',
+         $2, ARRAY['exomem.read'], digest('s', 'sha256'), '{}'::jsonb, digest('n', 'sha256'),
+         digest('b', 'sha256'), 'challenge', now() + $5::interval + step * interval '1 millisecond', $4
+       FROM exomem_oauth_clients AS client, generate_series(1, $3::int) AS step
+       WHERE client.client_id = $1`,
+        [
+          clientId,
+          resource,
+          places,
+          network && pendingAuthorizationNetworkDigest(network),
+          firstExpiry,
+        ]
+      );
+    const start = (network: string) =>
+      createOAuthContinuation({
+        clientId,
+        redirectUri: "https://client.example.test/callback",
+        resource,
+        scopes: ["exomem.read"],
+        state: "full-table-state",
+        codeChallenge: "full-table-challenge",
+        offlineAccess: true,
+        network,
+      });
+    const key = (network: string) => pendingAuthorizationNetworkDigest(network).toString("hex");
+    const clear = () => pool!.query("DELETE FROM exomem_oauth_authorization_transactions");
+    try {
+      await clear();
+      await fill("quiet", 1, "1 minute");
+      await fill("busy", 1200, "5 minutes");
+      await fill("second", 799, "2 minutes");
+      const oldest = await pool!.query<{ id: string }>(
+        `SELECT id FROM exomem_oauth_authorization_transactions WHERE network_digest = $1
+       ORDER BY expires_at LIMIT 2`,
+        [pendingAuthorizationNetworkDigest("busy")]
+      );
+
+      // A client that is switched off gets no place, and ends nobody's request.
+      await pool!.query("UPDATE exomem_oauth_clients SET enabled = false WHERE client_id = $1", [
+        clientId,
+      ]);
+      assert.equal(await start("newcomer"), null);
+      await pool!.query("UPDATE exomem_oauth_clients SET enabled = true WHERE client_id = $1", [
+        clientId,
+      ]);
+      assert.equal([...(await pending()).values()].reduce((sum, places) => sum + places), 2000);
+
+      const started = await start("newcomer");
+      assert.equal(started?.displaced, true, "a full table still takes a network with no place");
+      assert.deepEqual(
+        await pending(),
+        new Map([
+          [key("quiet"), 1],
+          [key("busy"), 1199],
+          [key("second"), 799],
+          [key("newcomer"), 1],
+        ])
+      );
+
+      // A consent under way holds its row: the next oldest place goes instead.
+      const holder = await pool!.connect();
+      try {
+        await holder.query("BEGIN");
+        await holder.query(
+          "SELECT id FROM exomem_oauth_authorization_transactions WHERE id = $1 FOR UPDATE",
+          [oldest.rows[1].id]
+        );
+        assert.ok(await start("busy"), "the busiest network takes its own place");
+      } finally {
+        await holder.query("ROLLBACK");
+        holder.release();
+      }
+      assert.equal((await pending()).get(key("busy")), 1199);
+      const kept = await pool!.query(
+        "SELECT id FROM exomem_oauth_authorization_transactions WHERE id = ANY($1)",
+        [oldest.rows.map((row) => row.id)]
+      );
+      assert.deepEqual(kept.rows, [{ id: oldest.rows[1].id }]);
+
+      // With one place for each network the oldest goes, and a start that finds it held takes the next.
+      await clear();
+      await fill(null, 2000, "5 minutes");
+      const single = await pool!.query<{ id: string; expires_at: Date }>(
+        `UPDATE exomem_oauth_authorization_transactions SET network_digest = digest(id::text, 'sha256')
+       RETURNING id, expires_at`
+      );
+      assert.equal(single.rowCount, 2000);
+      const byAge = single.rows
+        .sort((one, other) => one.expires_at.getTime() - other.expires_at.getTime())
+        .map((row) => row.id);
+      const first = await pool!.connect();
+      try {
+        await first.query("BEGIN");
+        await first.query(
+          `SELECT id FROM exomem_oauth_authorization_transactions
+         ORDER BY expires_at LIMIT 3 FOR UPDATE`
+        );
+        assert.ok(await start("newcomer"));
+        assert.ok(await start("second newcomer"));
+      } finally {
+        await first.query("ROLLBACK");
+        first.release();
+      }
+      const left = await pool!.query<{ id: string }>(
+        "SELECT id FROM exomem_oauth_authorization_transactions WHERE id = ANY($1)",
+        [byAge]
+      );
+      const stayed = new Set(left.rows.map((row) => row.id));
+      assert.deepEqual(
+        byAge.filter((id) => !stayed.has(id)),
+        byAge.slice(3, 5),
+        "the oldest two that nobody holds"
+      );
+
+      // Rows from before the column name no network, so a table full of them refuses, as before.
+      await clear();
+      await fill(null, 2000, "5 minutes");
+      assert.equal(await start("newcomer"), null);
+    } finally {
+      await clear();
+      if (previousKey === undefined) delete process.env.EXOMEM_CONTROL_PLANE_KEY;
+      else process.env.EXOMEM_CONTROL_PLANE_KEY = previousKey;
+    }
+  });
+
   async function runContinuationRoundTrip(): Promise<void> {
     await seedClient();
     const redirectUri = "https://client.example.test/callback";
@@ -2525,6 +2677,7 @@ describe("OAuth admission PostgreSQL integration", { skip: !databaseUrl, concurr
       state: "continuity-integration-state",
       codeChallenge: "continuity-integration-challenge",
       offlineAccess: true,
+      network: "192.0.2.1",
     });
     assert.ok(created, "the continuation must mint");
 
@@ -2562,6 +2715,7 @@ describe("OAuth admission PostgreSQL integration", { skip: !databaseUrl, concurr
       state: "continuity-integration-state-other",
       codeChallenge: "continuity-integration-challenge",
       offlineAccess: true,
+      network: "192.0.2.1",
     });
     assert.ok(other, "the second continuation must mint");
     assert.equal(
