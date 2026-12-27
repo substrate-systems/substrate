@@ -79,6 +79,8 @@ export class PointField {
   private held = false;
   private pinned = false;
   private still = false;
+  /** The last frame has shown points. */
+  paints = false;
   private readonly cleanup: (() => void)[] = [];
   private readonly sizes: ResizeObserver;
 
@@ -227,6 +229,7 @@ export class PointField {
 
   /** The page or the pointer moved; that is nothing to a page that stands still. */
   private readonly stir = () => {
+    if (this.current?.pageDraws) return;
     if (this.still && this.current === this.rest && this.pick() === this.rest) return;
     this.wake();
   };
@@ -312,6 +315,7 @@ export class PointField {
 
   /** Where the visible points are: x, y and radius. */
   visiblePoints(): [number, number, number][] {
+    if (!this.paints) return [];
     return this.points
       .filter((point) => point.alpha > 0.12 && point.radius > 1.3)
       .map((point) => [point.x, point.y, point.radius]);
@@ -320,7 +324,7 @@ export class PointField {
   /** The lines that show between those points: the x and y of both ends. */
   visibleLines(): [number, number, number, number][] {
     const reach = this.current && this.scenes.get(this.current)?.layout.reach;
-    if (!reach) return [];
+    if (!reach || !this.paints) return [];
     const lines: [number, number, number, number][] = [];
     for (const link of this.links.values()) {
       const a = this.points[link.a];
@@ -350,6 +354,17 @@ export class PointField {
   release() {
     this.held = false;
     this.wake();
+  }
+
+  /** Shows the points again where the page has drawn them by itself, to fly on from there. */
+  takeBack() {
+    const drawing = this.current;
+    if (!drawing?.pageDraws) return;
+    const now = performance.now();
+    this.scenes.delete(drawing);
+    this.paint(now);
+    drawing.giveBack?.();
+    this.paint(now);
   }
 
   /** Keeps the picture where it stands in the window, whatever the page does, until `unpin()`. */
@@ -631,20 +646,24 @@ export class PointField {
     ctx.globalAlpha = shift.alpha;
 
     /* where every point is now */
+    const placed = this.reduced || drawing.pageDraws;
+    this.paints = false;
     let speed = 0;
     for (let i = 0; i < this.count; i++) {
       const point = points[i];
       const target = targets[i];
       point.y += scrolled;
       point.x += slid;
-      if (point.leavesAt > time) {
+      if (point.alpha > 0.015) this.paints = true;
+      if (point.leavesAt > time && !placed) {
         busy = true;
         continue;
       }
       const lit = point.litUntil > time ? 1 : target.lit;
-      if (this.reduced) {
+      if (placed) {
         point.x = left + target.x;
         point.y = top + target.y;
+        point.vx = point.vy = 0;
         point.radius = target.radius;
         point.alpha = target.alpha;
         point.lit = lit;
@@ -686,6 +705,11 @@ export class PointField {
         );
     }
     busy = speed > STILL || busy;
+    if (drawing.pageDraws) {
+      this.paints = false;
+      for (const link of this.links.values()) link.value = link.goal;
+      return false;
+    }
 
     /* a faint warm light behind a solid drawing on a light ground */
     const warm = palette.light && drawing.solid ? 1 : 0;
