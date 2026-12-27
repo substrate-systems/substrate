@@ -26,13 +26,18 @@ test("the start form loads the real bot check for everyone else", async ({ page 
   // The coded sign-in below skips the bot check; this keeps the check itself under the daily proof.
   // It renders the real widget and submits nothing.
   await page.goto("/sign-in/");
+  // The script loads once the person begins with the field.
+  await page.getByLabel(startCopy.emailLabel).fill("someone@example.com");
   // Cloudflare's script defines window.turnstile; nothing in this test stubs it.
   await expect
-    .poll(() =>
-      page.evaluate(() => typeof (window as { turnstile?: { render?: unknown } }).turnstile?.render)
+    .poll(
+      () =>
+        page.evaluate(
+          () => typeof (window as { turnstile?: { render?: unknown } }).turnstile?.render
+        ),
+      { timeout: 15_000 }
     )
     .toBe("function");
-  await page.getByLabel(startCopy.emailLabel).fill("someone@example.com");
   // The widget's frame sits in a closed shadow root, so the page's frames are the place to look.
   await expect
     .poll(
