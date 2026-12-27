@@ -24,6 +24,9 @@ import { HomeHeader, HomeWeb } from "./home-chrome";
 import { useHomePaste } from "./home-paste";
 import { activityEventKey } from "./home-activity";
 import { isLive } from "./home-view";
+import { useHomeExport } from "./home-export";
+import { useHomeFactors } from "../_factors/home-factors";
+import { HeldRootProvider } from "../_lock/held-root";
 import { useHomeReads } from "./home-reads";
 
 function subscribeToBrowserSession(notify: () => void) {
@@ -178,6 +181,19 @@ function useHomeWork({ options, browserSession, detectReplacementSession }: Sess
   const owner =
     reads.inHome && !signedOut && !signingOut && account?.kind === "owner" ? accountSnapshot : null;
   const emailChange = useAccountEmailChange(owner, reads.refreshAccount);
+  const [lockRevision, setLockRevision] = useState(0);
+  const onLockStale = () => setLockRevision((revision) => revision + 1);
+  const { controls: exportControls, dialogs: exportDialogs } = useHomeExport(
+    reads,
+    goToSignIn,
+    onLockStale
+  );
+  const factors = useHomeFactors({
+    enabled: account?.kind === "owner" && !signedOut && !signingOut,
+    email: account?.kind === "owner" ? account.email : null,
+    onSignedOut: goToSignIn,
+    onLockStale,
+  });
   const [storageOpen, setStorageOpen] = useState(false);
   const reviewer = account?.kind === "reviewer";
   const shownEmail = account ? (reviewer ? "reviewer (sample account)" : account.email) : null;
@@ -195,6 +211,10 @@ function useHomeWork({ options, browserSession, detectReplacementSession }: Sess
       : null;
   return {
     ...options,
+    factors,
+    lockRevision,
+    exportControls,
+    exportDialogs,
     emailChange,
     owner,
     storageOpen,
@@ -236,6 +256,27 @@ function HomeSession({ children, ...session }: Session & { children: ReactNode }
     onSignOut,
     signingOut,
   } = home;
+  const body = (
+    <>
+      {children}
+      {home.emailChange?.dialog}
+      <SignedOutDialog
+        open={home.signedOut}
+        onDone={() => window.location.replace(appPagePathHere("/exomem"))}
+      />
+      {!home.signedOut && home.exportDialogs}
+      {inHome && home.factors.dialog}
+      {inHome && !home.signedOut && home.storageOpen && account?.kind === "owner" && (
+        <StorageDialog
+          key={account.email}
+          email={account.email}
+          onClose={home.closeStorage}
+          isCurrent={home.isCurrent}
+          onAccountLost={home.goToSignIn}
+        />
+      )}
+    </>
+  );
   return (
     <HomeContext.Provider value={home}>
       <HomeWeb
@@ -263,21 +304,7 @@ function HomeSession({ children, ...session }: Session & { children: ReactNode }
         }
       />
 
-      {children}
-      {home.emailChange?.dialog}
-      <SignedOutDialog
-        open={home.signedOut}
-        onDone={() => window.location.replace(appPagePathHere("/exomem"))}
-      />
-      {inHome && !home.signedOut && home.storageOpen && account?.kind === "owner" && (
-        <StorageDialog
-          key={account.email}
-          email={account.email}
-          onClose={home.closeStorage}
-          isCurrent={home.isCurrent}
-          onAccountLost={home.goToSignIn}
-        />
-      )}
+      {inHome && !home.signedOut ? <HeldRootProvider>{body}</HeldRootProvider> : body}
     </HomeContext.Provider>
   );
 }

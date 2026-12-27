@@ -294,8 +294,8 @@ async function lockedCellRoutes() {
   return { root, recoveryCode: recovery.code, routes };
 }
 
-/** The server's own verification of a posted removal proof against the cell's ceremony key. */
-async function serverAccepts<O extends "revokePasskey" | "removeApp">(
+/** The server's own verification of a posted proof against the cell's ceremony key. */
+async function serverAccepts<O extends "revokePasskey" | "removeApp" | "exportLockedCell">(
   root: Uint8Array,
   op: O,
   args: CeremonyArguments[O],
@@ -524,4 +524,49 @@ it("with the lock off, a passkey's Remove sends no proof and asks for no unlock"
     { path: `/api/evermatter/access/factors/passkeys/${LAPTOP.id}`, body: undefined },
   ]);
   assert.equal(page.text().includes("Use the recovery code"), false);
+});
+
+it("the held root and the export's own unlock survive a change of page", async () => {
+  const cell = await lockedCellRoutes();
+  const page = await home(NONE, cell.routes);
+  await page.click("Unlock…");
+  await page.click("Use the recovery code");
+  await page.type("Recovery or contact code", cell.recoveryCode);
+  await page.submit("Unlock");
+  await page.until(() => !page.button("Unlock…"), "the unlocked lock section");
+  await page.show(false);
+  await page.show(true);
+  await page.until(() => page.text().includes(lockCopy.unlockedBody), "the held root");
+
+  await page.click("Export");
+  await page.click("Use the recovery code");
+  await page.type("Recovery or contact code", cell.recoveryCode);
+  await page.show(false);
+  await page.show(true);
+  await page.submit("Unlock");
+  await page.until(() => page.api.exportPosts.length === 1, "the export request");
+  const { body } = page.api.exportPosts[0];
+  await serverAccepts(
+    cell.root,
+    "exportLockedCell",
+    {
+      exportId: String(body.export_id),
+      recipient: String(body.recipient),
+      supersedesExportId: null,
+    },
+    body.proof
+  );
+});
+
+it("a replacement session cannot finish an export waiting for unlock", async () => {
+  const cell = await lockedCellRoutes();
+  const page = await home(NONE, cell.routes);
+  await page.click("Export");
+  await page.click("Use the recovery code");
+  await page.type("Recovery or contact code", cell.recoveryCode);
+  document.cookie = "exomem_csrf=replacement";
+  await act(async () => window.dispatchEvent(new page.dom.window.Event("focus")));
+  assert.equal(document.querySelector("dialog"), null);
+  assert.deepEqual(page.api.exportPosts, []);
+  assert.equal(page.api.codeUnlocks(), 0);
 });
