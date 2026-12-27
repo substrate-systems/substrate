@@ -354,10 +354,11 @@ describe("retained access log PostgreSQL workflow", { skip: !databaseUrl }, () =
         "recover"
       );
       assert.equal(opened.status, 200);
-      const readWithFirst = () =>
+      const logCookie = opened.headers.get("set-cookie")!.split(";", 1)[0];
+      const readWithFirst = (cookie = logCookie) =>
         handleAccessLogRequest(
           new Request("http://app.example.test/api/evermatter/cloud/access-log", {
-            headers: { cookie: opened.headers.get("set-cookie")!.split(";", 1)[0] },
+            headers: { cookie },
           }),
           "read"
         );
@@ -377,6 +378,8 @@ describe("retained access log PostgreSQL workflow", { skip: !databaseUrl }, () =
       );
       const second = await (await issue(browser)).json();
       assert.equal((await readWithFirst()).status, 401);
+      const signedIn = await readWithFirst(`${logCookie}; ${browser.cookie}`);
+      assert.equal(signedIn.status, 200, "the ended log session does not keep the owner out");
       const live = await pool.query(
         `SELECT code_digest FROM exomem_cloud_access_grants
          WHERE revoked_at IS NULL AND code_digest = ANY($1)`,

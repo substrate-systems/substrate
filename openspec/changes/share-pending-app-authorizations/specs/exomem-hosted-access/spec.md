@@ -14,3 +14,8 @@ When the service issues an access-log code, it SHALL end every earlier code for 
 
 - **WHEN** two requests of one owner make a code at the same time
 - **THEN** exactly one of the two codes stays valid
+
+#### Scenario: The owner's browser still holds an ended log session
+
+- **WHEN** a signed-in owner reads their log in a browser that holds the cookie of an ended log session
+- **THEN** the service reads the log through the owner's own session

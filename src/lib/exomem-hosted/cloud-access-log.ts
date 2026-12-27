@@ -133,22 +133,24 @@ async function logScope(
   const restricted = renamedValue(ACCESS_LOG_SESSION_COOKIE, (name) => cookieValue(request, name));
   if (restricted && !request.headers.has("authorization")) {
     const digest = tokenDigest(restricted);
-    if (!digest) throw exomemErrors.sessionInvalid();
     const { rows } = await sql`
       SELECT grant_row.cell_id,grant_row.tenant_id FROM exomem_cloud_access_sessions session
       JOIN exomem_cloud_access_grants grant_row ON grant_row.id=session.grant_id
       WHERE session.session_digest=${digest} AND session.revoked_at IS NULL AND session.expires_at>now()
         AND grant_row.revoked_at IS NULL AND grant_row.expires_at>now()
     `;
-    if (!rows.length) throw exomemErrors.sessionInvalid();
-    const requestedCell = new URL(request.url).searchParams.get("cellId");
-    if (requestedCell !== null && requestedCell !== rows[0].cell_id)
-      throw exomemErrors.sessionInvalid();
-    return {
-      cellId: String(rows[0].cell_id),
-      tenantId: String(rows[0].tenant_id),
-      restricted: true,
-    };
+    // A new code ends the log sessions of the earlier ones. A cookie left from such a session must
+    // not keep a signed-in owner out of their own log, so the request goes on to the owner check.
+    if (rows.length) {
+      const requestedCell = new URL(request.url).searchParams.get("cellId");
+      if (requestedCell !== null && requestedCell !== rows[0].cell_id)
+        throw exomemErrors.sessionInvalid();
+      return {
+        cellId: String(rows[0].cell_id),
+        tenantId: String(rows[0].tenant_id),
+        restricted: true,
+      };
+    }
   }
   const principal = await resolveCloudOwnerPrincipal(request);
   const requestedCell = new URL(request.url).searchParams.get("cellId");

@@ -79,7 +79,7 @@ export async function createOAuthContinuation(input: {
   offlineAccess: boolean;
   /** The caller's network, from `clientNetworkPrefixKey` or `clientNetworkKey`. */
   network: string;
-}): Promise<{ transaction: string; formNonce: string } | null> {
+}): Promise<{ transaction: string; formNonce: string; displaced: boolean } | null> {
   const transaction = generateExternalToken();
   const formNonce = generateExternalToken();
   const expiresAt = new Date(Date.now() + OAUTH_TRANSACTION_TTL_MS);
@@ -123,7 +123,7 @@ export async function createOAuthContinuation(input: {
     expiresAt,
     networkDigest: pendingAuthorizationNetworkDigest(input.network),
   });
-  return created ? { transaction, formNonce } : null;
+  return created ? { transaction, formNonce, displaced: created.displaced } : null;
 }
 
 const CONTINUATION_COOKIE_OPTIONS = {

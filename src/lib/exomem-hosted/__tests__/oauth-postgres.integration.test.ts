@@ -2578,7 +2578,18 @@ describe("OAuth admission PostgreSQL integration", { skip: !databaseUrl, concurr
         [pendingAuthorizationNetworkDigest("busy")]
       );
 
-      assert.ok(await start("newcomer"), "a full table still takes a network with no place");
+      // A client that is switched off gets no place, and ends nobody's request.
+      await pool!.query("UPDATE exomem_oauth_clients SET enabled = false WHERE client_id = $1", [
+        clientId,
+      ]);
+      assert.equal(await start("newcomer"), null);
+      await pool!.query("UPDATE exomem_oauth_clients SET enabled = true WHERE client_id = $1", [
+        clientId,
+      ]);
+      assert.equal([...(await pending()).values()].reduce((sum, places) => sum + places), 2000);
+
+      const started = await start("newcomer");
+      assert.equal(started?.displaced, true, "a full table still takes a network with no place");
       assert.deepEqual(
         await pending(),
         new Map([

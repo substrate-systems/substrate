@@ -71,6 +71,8 @@ function emitAuthorizeEvent(input: {
   reason: AuthorizeRefusalReason | null;
   client: ApprovedOAuthContinuationClient | null;
   query: URLSearchParams | null;
+  /** Every place was taken, so this start ended the oldest request of the busiest network. */
+  displacedPending?: boolean;
 }): void {
   const scope = input.query?.get("scope") ?? "";
   emitAccessEvent({
@@ -87,6 +89,7 @@ function emitAuthorizeEvent(input: {
     resourcePresent: input.query?.has("resource") ?? false,
     scopePresent: scope !== "",
     offlineAccessPresent: scope.split(" ").includes("offline_access"),
+    ...(input.displacedPending ? { displacedPending: true } : {}),
   });
 }
 
@@ -376,7 +379,12 @@ export async function GET(request: Request): Promise<NextResponse> {
       refuse("no_place");
       return authorizationError(callback.redirectUri, callback.state, "temporarily_unavailable");
     }
-    emitAuthorizeEvent({ reason: null, client, query });
+    emitAuthorizeEvent({
+      reason: null,
+      client,
+      query,
+      displacedPending: transaction.displaced,
+    });
     const response = NextResponse.redirect(
       exomemPublicPageUrl(oauthConsentPath(transaction.transaction)),
       303
