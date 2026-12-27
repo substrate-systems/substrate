@@ -2,7 +2,7 @@ import { mock } from "node:test";
 import { createElement, type ReactNode } from "react";
 import { renderToString } from "react-dom/server";
 import { JSDOM } from "jsdom";
-import type { SummaryPoint } from "../../reading/Opening";
+import type { SummaryPoint } from "../../../reading/Opening";
 
 let shellMocked = false;
 
