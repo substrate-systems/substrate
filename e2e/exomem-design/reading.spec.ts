@@ -1,0 +1,106 @@
+// The public pages for reading: Docs, Privacy, Terms, Support and Benchmarks. What they say is
+// covered by the tests beside them; this spec covers what only a browser can show.
+
+import { expect, test, type Page } from "@playwright/test";
+import { CONTACT } from "../../src/lib/exomem/contact";
+import { blockingViolations, storeTheme } from "./accessibility";
+
+const PAGES = ["docs", "privacy", "terms", "support", "benchmarks"];
+const ADDRESS = `${CONTACT.name}@${CONTACT.host}`;
+
+const contents = (page: Page) => page.getByRole("navigation", { name: "Contents" });
+const apps = (page: Page) => page.getByRole("list", { name: "Your app" });
+const section = (page: Page, name: string) =>
+  page.locator("section", { has: page.getByRole("heading", { name, exact: true }) });
+
+for (const name of PAGES) {
+  test(`${name}: the code of the page holds no email address`, async ({ request }) => {
+    const html = await (await request.get(`/exomem/${name}`)).text();
+    expect(html.match(/[\w.+-]+(@|%40|&#64;|\\u0040)[\w-]+\.[a-z]{2,}/gi) ?? []).toEqual([]);
+  });
+
+  for (const theme of ["light", "dark"] as const)
+    test(`${name}: accessible in ${theme}, and never wider than the window`, async ({ page }) => {
+      await storeTheme(page, theme);
+      const drawn = page.viewportSize()!;
+      // 820 px is where the list of contents leaves the side of the text.
+      for (const size of [{ ...drawn, width: 820 }, drawn]) {
+        await page.setViewportSize(size);
+        await page.goto(`/exomem/${name}`);
+        await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+        const over = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+        expect(over).toBeLessThanOrEqual(0);
+      }
+      expect(await blockingViolations(page)).toEqual([]);
+    });
+}
+
+test("the email address is a link for a person, and readable without scripts", async ({
+  page,
+  browser,
+}) => {
+  await page.goto("/exomem/terms");
+  await expect(page.getByRole("link", { name: ADDRESS }).first()).toHaveAttribute(
+    "href",
+    `mailto:${ADDRESS}`
+  );
+  await page.goto("/exomem/support");
+  await expect(page.getByRole("link", { name: "Write an email" })).toHaveAttribute(
+    "href",
+    `mailto:${ADDRESS}`
+  );
+
+  const context = await browser.newContext({ javaScriptEnabled: false });
+  const bare = await context.newPage();
+  await bare.goto(page.url());
+  expect(await bare.locator("main").innerText()).toContain(ADDRESS);
+  await expect(bare.getByText("Write an email")).toBeHidden();
+  await context.close();
+});
+
+test("docs shows the steps for the chosen app", async ({ page }) => {
+  await page.goto("/exomem/docs");
+  const claude = section(page, "Connect Claude");
+  const chatgpt = section(page, "Connect ChatGPT");
+  await expect(chatgpt).toBeHidden();
+  await apps(page)
+    .getByRole("link", { name: /ChatGPT/ })
+    .click();
+  await expect(chatgpt).toBeVisible();
+  await expect(claude).toBeHidden();
+  await expect(page).toHaveURL(/#connect-chatgpt$/);
+
+  await page.goto("/exomem/docs#connect-claude-code");
+  await expect(section(page, "Connect Claude Code")).toBeInViewport();
+});
+
+test("the docs search reads the page's own text", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/exomem/docs");
+  const search = page.getByRole("searchbox", { name: "Find in docs" });
+  await search.fill("takeout");
+  await expect(section(page, "Bring your exports")).toBeVisible();
+  await expect(page.locator("main section[id]:visible")).toHaveCount(1);
+
+  await search.fill("nothing says this");
+  await expect(page.getByRole("status").filter({ hasText: "Nothing in the docs" })).toBeVisible();
+
+  // An app and the list of contents both end the search.
+  await apps(page).getByRole("link", { name: "Another app" }).click();
+  await expect(search).toHaveValue("");
+  await expect(section(page, "Connect another app")).toBeVisible();
+  await search.fill("takeout");
+  await contents(page).getByRole("link", { name: "Connect ChatGPT" }).click();
+  await expect(search).toHaveValue("");
+  await expect(section(page, "Connect ChatGPT")).toBeInViewport();
+});
+
+test("docs shows every section without scripts", async ({ browser }) => {
+  const context = await browser.newContext({ javaScriptEnabled: false });
+  const page = await context.newPage();
+  await page.goto("/exomem/docs");
+  for (const name of ["Connect Claude", "Connect ChatGPT", "Connect another app"])
+    await expect(section(page, name)).toBeVisible();
+  await expect(page.getByRole("searchbox", { name: "Find in docs" })).toBeHidden();
+  await context.close();
+});
