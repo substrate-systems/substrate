@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { Button } from "@/components/exomem/Button";
 import { Modal } from "@/components/exomem/Modal";
 import { TextField } from "@/components/exomem/TextField";
@@ -93,9 +93,12 @@ const STARTED = {
 export function HomeListening({
   csrfToken,
   onSignedOut,
+  onShown,
 }: {
   csrfToken: string;
   onSignedOut: () => void;
+  /** Says whether the row shows, so the heading over the services shows only with a row. */
+  onShown: (shown: boolean) => void;
 }) {
   const [view, setView] = useState<Read | null>(null);
   const [step, setStep] = useState<Step>(null);
@@ -128,6 +131,8 @@ export function HomeListening({
     void refresh();
   }, [refresh]);
 
+  const shows = view !== null && view !== NOT_RELEASED;
+  useLayoutEffect(() => onShown(shows), [shows, onShown]);
   if (view === null || view === NOT_RELEASED) return null;
 
   function open(next: Step) {

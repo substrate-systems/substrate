@@ -17,6 +17,7 @@ import type {
 import type { CloudExportSummary } from "@/lib/exomem-hosted/cloud-exports";
 import type { CeremonyProof } from "@/lib/exomem/ceremony-protocol";
 import {
+  SoundiizSwitch,
   SourceConnectionOutcome,
   SourceConnectionView,
 } from "@/lib/exomem/cloud-source-connection-contract";
@@ -649,6 +650,35 @@ export async function changeSourceConnection(
   if (status === 429) return { state: "rate_limited" };
   const outcome = SourceConnectionOutcome.safeParse(body);
   return status === 200 && outcome.success ? outcome.data : { state: "failed" };
+}
+
+// --- Sending playlists to Soundiiz ---
+
+const SOUNDIIZ_PATH = "/api/evermatter/cloud/home/soundiiz";
+
+export function readSoundiiz(): Promise<SoundiizSwitch | typeof UNREACHABLE | typeof NOT_RELEASED> {
+  return readChannel(SOUNDIIZ_PATH, (value) => SoundiizSwitch.safeParse(value).data ?? null);
+}
+
+/** Turns it on or off; null is every answer that does not confirm a state, a lost one too. */
+export async function changeSoundiiz(
+  on: boolean,
+  ownerCsrf: string
+): Promise<SoundiizSwitch | null> {
+  try {
+    const { status, body } = await send(
+      "POST",
+      SOUNDIIZ_PATH,
+      { on },
+      ownerCsrf,
+      // Outlasts the route's own limit, so its answer arrives first.
+      AbortSignal.timeout(20_000)
+    );
+    return status === 200 ? (SoundiizSwitch.safeParse(body).data ?? null) : null;
+  } catch (error) {
+    if (error instanceof SignedOutError) throw error;
+    return null;
+  }
 }
 
 // --- Export ---

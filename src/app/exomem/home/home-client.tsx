@@ -6,7 +6,6 @@ import { useEffect, useState } from "react";
 import { Button, ButtonLink } from "@/components/exomem/Button";
 import { Notice } from "@/components/exomem/Notice";
 import { ImportDocuments } from "./home-import";
-import { HomeListening } from "./home-listening";
 import { HomePasteForm } from "./home-paste";
 import { appPagePathHere } from "@/lib/exomem-hosted/hosted-browser";
 import type { BillingControl } from "./home-reads";
@@ -32,6 +31,7 @@ import { StatusBlock } from "./home-chrome";
 import { DeleteDialog, type DeleteStep } from "./home-dialogs";
 import { InvolvementLevels } from "./home-levels";
 import { Instructions } from "./home-instructions";
+import { HomeConnectedServices } from "./home-connected-services";
 import { WhatsNewDrawer, WhatsNewLine } from "./home-whats-new";
 import {
   activityFacts,
@@ -530,7 +530,7 @@ export default function HomeClient() {
                   <>
                     <ImportDocuments />
                     {channelOn && owner && (
-                      <HomeListening
+                      <HomeConnectedServices
                         key={owner.csrfToken}
                         csrfToken={owner.csrfToken}
                         onSignedOut={goToSignIn}
