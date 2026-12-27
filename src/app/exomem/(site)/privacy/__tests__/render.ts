@@ -2,12 +2,13 @@ import { mock } from "node:test";
 import { createElement, type ReactNode } from "react";
 import { renderToString } from "react-dom/server";
 import { JSDOM } from "jsdom";
+import type { SummaryPoint } from "../../reading/Opening";
 
 let shellMocked = false;
 
 /**
  * Renders the privacy page and returns the text of each heading, paragraph and list item, in
- * order, as a person sees it. The page shell and the link component are stood in for, since this
+ * order, as a person sees it, after the points of the summary. The page shell and the link component are stood in for, since this
  * runner loads no CSS or router. `exportsEnabled` sets the release flag that decides whether Home offers the export.
  */
 export async function renderPrivacyBlocks(exportsEnabled: boolean): Promise<string[]> {
@@ -18,8 +19,24 @@ export async function renderPrivacyBlocks(exportsEnabled: boolean): Promise<stri
     });
     mock.module("../../public-page", {
       namedExports: {
-        ExomemPublicPage: ({ start, children }: { start: ReactNode; children: ReactNode }) =>
-          createElement("main", null, start, children),
+        ExomemPublicPage: ({
+          drawing,
+          start,
+          children,
+        }: {
+          drawing: { summary: readonly SummaryPoint[] };
+          start: ReactNode;
+          children: ReactNode;
+        }) =>
+          createElement(
+            "main",
+            null,
+            drawing.summary.map(({ title, detail }) =>
+              createElement("p", { key: title }, title, ": ", detail)
+            ),
+            start,
+            children
+          ),
       },
     });
     shellMocked = true;
