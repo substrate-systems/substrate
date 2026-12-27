@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { after, afterEach, before, mock } from "node:test";
+import { after, afterEach, before, mock, type TestContext } from "node:test";
 import { JSDOM } from "jsdom";
 import { act, createElement, type ReactNode } from "react";
 import type { Root } from "react-dom/client";
@@ -58,6 +58,18 @@ afterEach(async () => {
   await cleanup?.();
   cleanup = null;
 });
+
+// JSDOM does not run frames. Advance the frame that rescues focus after React removes a control.
+export function nextFrame(t: TestContext) {
+  const frames: FrameRequestCallback[] = [];
+  t.mock.method(globalThis, "requestAnimationFrame", (frame: FrameRequestCallback) =>
+    frames.push(frame)
+  );
+  return async () =>
+    act(async () => {
+      for (const frame of frames.splice(0)) frame(performance.now());
+    });
+}
 
 export const BILLING = { source: "paddle", checkoutAvailable: true, portalAvailable: true };
 

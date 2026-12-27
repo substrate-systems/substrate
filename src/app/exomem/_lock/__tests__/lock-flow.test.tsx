@@ -341,6 +341,7 @@ afterEach(async () => {
 async function home() {
   const dom = new JSDOM('<!doctype html><div id="mount"></div>', {
     url: "http://localhost/exomem/home",
+    pretendToBeVisual: true,
   });
   Object.assign(dom.window.HTMLDialogElement.prototype, {
     showModal(this: HTMLDialogElement) {
@@ -355,6 +356,8 @@ async function home() {
     window: dom.window,
     document: dom.window.document,
     navigator: dom.window.navigator,
+    HTMLElement: dom.window.HTMLElement,
+    requestAnimationFrame: dom.window.requestAnimationFrame.bind(dom.window),
     IS_REACT_ACT_ENVIRONMENT: true,
   })) {
     originals.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
@@ -458,6 +461,7 @@ it("signs the setup proofs on the server's clock when the device runs two minute
 it("enrols a password unlock end to end, unlocks with it, and refuses removal of the last unlock method", async () => {
   const page = await home();
   await page.until(() => page.button("Set up the lock"), "the setup button");
+  page.button("Set up the lock")!.focus();
   await page.click("Set up the lock");
   await page.click("I understand the vault can be lost");
   await page.until(() => page.recoveryCode(), "the minted recovery code");
@@ -502,8 +506,12 @@ it("enrols a password unlock end to end, unlocks with it, and refuses removal of
   assert.deepEqual(emailCodes, ["123456"]);
   assert.equal(api.state.enabled, true);
 
+  page.button("Done")!.focus();
   await page.click("Done");
   await page.until(() => page.button("Unlock…"), "the locked section");
+  await new Promise(requestAnimationFrame);
+  assert.equal(document.activeElement?.tagName, "BUTTON");
+  assert.ok(document.activeElement === page.button("Unlock…"));
   await page.click("Unlock…");
   await page.click("Use a password");
   await page.type("Unlock password", PASSWORD);

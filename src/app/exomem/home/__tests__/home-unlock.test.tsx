@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { before, beforeEach, it, mock } from "node:test";
 import { act } from "react";
 import { lockCopy } from "../../_lock/copy";
-import { FACTORS, LAPTOP, NONE, home } from "./home-fixture";
+import { FACTORS, LAPTOP, NONE, home, nextFrame } from "./home-fixture";
 
 // Pause the browser at each boundary. The export and wait suites verify the real signatures.
 const root = new Uint8Array(32);
@@ -132,6 +132,7 @@ async function openGate(action: Action, app = false, waiting = action === "wait"
   if (action === "delete") await page.click(lockCopy.gateAction.delete);
   else {
     await page.until(() => page.button(waiting ? lockCopy.cancelWait : "Unlock…"), "the lock");
+    if (action === "unlock") page.button(lockCopy.unlock)!.focus();
     if (action === "remove") await remove();
     else
       await page.click(
@@ -196,6 +197,16 @@ for (const action of ["remove", "export", "delete", "wait"] as const) {
     assert.equal(page.requests.filter((path) => path === request).length, 1);
   });
 }
+
+it("unlocking directly moves focus from Unlock to Manage", async (t) => {
+  const page = await openGate("unlock");
+  const frame = nextFrame(t);
+  await page.unlock();
+  await frame();
+  assert.ok(!page.button(lockCopy.unlock));
+  assert.equal(document.activeElement?.tagName, "BUTTON");
+  assert.ok(document.activeElement === page.button(lockCopy.manage));
+});
 
 it("leaving the lock page during an unlock cannot fill Home’s shared key", async () => {
   const page = await openGate("unlock");

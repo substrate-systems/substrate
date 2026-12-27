@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { it, type TestContext } from "node:test";
+import { it } from "node:test";
 import { act } from "react";
-import { FACTORS, home, NONE } from "./home-fixture";
+import { FACTORS, home, nextFrame, NONE } from "./home-fixture";
 
 const app = {
   id: "app",
@@ -10,18 +10,6 @@ const app = {
   confirmedAt: "2026-01-01T00:00:00Z",
 };
 const factorsPath = "/api/evermatter/access/factors";
-
-// JSDOM does not run frames. Advance the frame that rescues focus after React removes a control.
-function nextFrame(t: TestContext) {
-  const frames: FrameRequestCallback[] = [];
-  t.mock.method(globalThis, "requestAnimationFrame", (frame: FrameRequestCallback) =>
-    frames.push(frame)
-  );
-  return async () =>
-    act(async () => {
-      for (const frame of frames.splice(0)) frame(performance.now());
-    });
-}
 
 async function pressInDialog(dialog: Element, label: string) {
   const button = [...dialog.querySelectorAll("button")].find(
@@ -132,7 +120,7 @@ for (const [state, label] of [
   ["waiting", "Check a factor"],
   ["cancelled", "Allow a reset again"],
 ]) {
-  it(`${label} checks the app and refreshes the reset notice without a passkey`, async () => {
+  it(`${label} checks the app and refreshes the reset notice without a passkey`, async (t) => {
     const date = new Date().toISOString();
     const cancelled = {
       state: "cancelled",
@@ -166,6 +154,7 @@ for (const [state, label] of [
         },
       }
     );
+    const frame = nextFrame(t);
     const opener = page.button(label);
     assert.ok(opener);
     opener.focus();
@@ -189,5 +178,9 @@ for (const [state, label] of [
       state === "waiting" ? [{ code: "123456" }] : [{ code: "123456" }, "allow"]
     );
     assert.equal(Boolean(page.button("Allow a reset again")), state === "waiting");
+    if (state === "cancelled") {
+      await frame();
+      assert.equal(document.activeElement?.tagName, "H1");
+    }
   });
 }

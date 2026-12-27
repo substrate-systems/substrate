@@ -165,7 +165,8 @@ export function useHomeFactors({
     setResetRefused(false);
     try {
       await allowSignInReset();
-      await refresh();
+      const next = await refresh();
+      if (next && !next.reset) keepFocus(() => document.querySelector("main h1"));
     } catch {
       // A refused lift keeps the block — and says so; the next read still says blocked.
       setResetRefused(true);
@@ -186,7 +187,9 @@ export function useHomeFactors({
           </div>
         }
       >
-        {factors?.lockOn ? resetCardCopy.waitingLocked : resetCardCopy.waiting(dayMonth(card.reset.dueAt))}
+        {factors?.lockOn
+          ? resetCardCopy.waitingLocked
+          : resetCardCopy.waiting(dayMonth(card.reset.dueAt))}
         {resetRefused ? ` ${resetCardCopy.refused}` : null}
       </Notice>
     ) : card?.reset?.state === "cancelled" ? (
@@ -196,7 +199,12 @@ export function useHomeFactors({
         action={
           hasFactor(card) ? (
             <div className={home.noticeActions}>
-              <Button size="detail" variant="primary" working={allowingReset} onClick={() => setResetCheckOpen("allow")}>
+              <Button
+                size="detail"
+                variant="primary"
+                working={allowingReset}
+                onClick={() => setResetCheckOpen("allow")}
+              >
                 {allowingReset ? resetCardCopy.allowing : resetCardCopy.allow}
               </Button>
             </div>
@@ -297,7 +305,12 @@ export function useHomeFactors({
         </div>
       </Section>
     ) : card && factors && (factors.factorsOn || hasFactor(card) || card.codeKeys.length > 0) ? (
-      <SignInSection card={card} passkeysOffered={factors.passkeysOffered} resetAvailable={factors.resetAvailable} onOpen={open} />
+      <SignInSection
+        card={card}
+        passkeysOffered={factors.passkeysOffered}
+        resetAvailable={factors.resetAvailable}
+        onOpen={open}
+      />
     ) : null;
 
   const dialog =

@@ -228,6 +228,7 @@ afterEach(async () => {
 async function mount(element: ReactElement) {
   const dom = new JSDOM('<!doctype html><div id="mount"></div>', {
     url: "http://localhost/exomem/home",
+    pretendToBeVisual: true,
   });
   Object.assign(dom.window.HTMLDialogElement.prototype, {
     showModal(this: HTMLDialogElement) {
@@ -242,6 +243,8 @@ async function mount(element: ReactElement) {
     window: dom.window,
     document: dom.window.document,
     navigator: dom.window.navigator,
+    HTMLElement: dom.window.HTMLElement,
+    requestAnimationFrame: dom.window.requestAnimationFrame.bind(dom.window),
     IS_REACT_ACT_ENVIRONMENT: true,
   })) {
     originals.set(key, Object.getOwnPropertyDescriptor(globalThis, key));

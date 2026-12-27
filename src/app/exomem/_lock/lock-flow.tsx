@@ -26,6 +26,7 @@ import type { LockNotice } from "../home/home-api";
 import { dayMonthTime } from "../home/home-format";
 import { passEmailCheck, readFactors, refusalCode, sendEmailCheck } from "../_factors/factor-api";
 import { ProofDialog } from "../_factors/factor-flow";
+import { focusAfterRender } from "../_factors/focus";
 import {
   serverSeconds,
   signCeremonyProof,
@@ -1848,6 +1849,8 @@ export function TenantLockHome({
   const [read, setRead] = useState<Read>({ state: "loading" });
   const [dialog, setDialog] = useState<"setup" | "unlock" | "manage" | "lost" | null>(null);
   const [manageAfterUnlock, setManageAfterUnlock] = useState(false);
+  const unlockButton = useRef<HTMLButtonElement>(null);
+  const manageButton = useRef<HTMLButtonElement>(null);
   const [held, hold] = useHeldRoot();
   const [cancelling, setCancelling] = useState(false);
   const [waitNote, setWaitNote] = useState<WaitCancel>("none");
@@ -1957,11 +1960,16 @@ export function TenantLockHome({
             </div>
             <div className={styles.actions}>
               {!unlocked ? (
-                <Button size="detail" variant="primary" onClick={() => setDialog("unlock")}>
+                <Button
+                  ref={unlockButton}
+                  size="detail"
+                  variant="primary"
+                  onClick={() => setDialog("unlock")}
+                >
                   {lockCopy.unlock}
                 </Button>
               ) : null}
-              <Button size="detail" onClick={openManage}>
+              <Button ref={manageButton} size="detail" onClick={openManage}>
                 {lockCopy.manage}
               </Button>
             </div>
@@ -2014,7 +2022,10 @@ export function TenantLockHome({
           onDone={async () => {
             await refresh();
           }}
-          onClose={() => setDialog(null)}
+          onClose={() => {
+            setDialog(null);
+            if (status.enabled) focusAfterRender(() => unlockButton.current);
+          }}
         />
       ) : null}
       {dialog === "unlock" && status ? (
@@ -2024,6 +2035,7 @@ export function TenantLockHome({
           onUnlocked={(root, version, waitCancel) => {
             hold({ cellId: status.cellId, root, version });
             setDialog(manageAfterUnlock ? "manage" : null);
+            if (!manageAfterUnlock) focusAfterRender(() => manageButton.current);
             setManageAfterUnlock(false);
             waitCancelAnswered(waitCancel);
             // A locked app's pair just lifted its lock, so the status must say so before Manage.
