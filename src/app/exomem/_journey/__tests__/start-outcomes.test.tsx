@@ -90,6 +90,7 @@ async function open(answer: Answer, makeFlow: () => Promise<ReactElement>) {
   let held: Promise<void> | undefined;
   const codesTried: string[] = [];
   const addressesSent: string[] = [];
+  const addressesDropped: string[] = [];
   for (const [key, value] of Object.entries({
     window: dom.window,
     document: dom.window.document,
@@ -97,8 +98,16 @@ async function open(answer: Answer, makeFlow: () => Promise<ReactElement>) {
     IS_REACT_ACT_ENVIRONMENT: true,
     fetch: async (url: string, init?: RequestInit) => {
       if (String(url).endsWith("/api/evermatter/access/start")) {
-        addressesSent.push(JSON.parse(String(init?.body)).email);
-        await held;
+        const { email } = JSON.parse(String(init?.body));
+        const signal = init!.signal!;
+        addressesSent.push(email);
+        const dropped = new Promise((_, reject) =>
+          signal.addEventListener("abort", () => reject(signal.reason))
+        );
+        await Promise.race([held, dropped]).catch((reason) => {
+          addressesDropped.push(email);
+          throw reason;
+        });
         return new Response(JSON.stringify(answer.body), { status: answer.status });
       }
       if (String(url).endsWith("/api/evermatter/access/session")) sessionChecks += 1;
@@ -169,6 +178,8 @@ async function open(answer: Answer, makeFlow: () => Promise<ReactElement>) {
     sessionChecks: () => sessionChecks,
     codesTried: () => codesTried,
     addressesSent: () => addressesSent,
+    /** The addresses whose request the page ended before its answer. */
+    addressesDropped: () => addressesDropped,
     /** Types into the code slots' one field, as a keyboard, a paste or autofill does. */
     async typeCode(value: string) {
       const field = document.querySelector<HTMLInputElement>('input[name="code"]')!;
@@ -387,16 +398,19 @@ it("goes back to the form, with the address and the reason, when the bot check w
   }
 });
 
+const change = () =>
+  act(async () =>
+    [...document.querySelectorAll("button")]
+      .find((button) => button.textContent === sentCopy.change)!
+      .click()
+  );
+
 it("stays with the address when the person changes it before the server has answered", async () => {
   const start = await open({ status: 202, body: { retryAfterSeconds: 59 } }, webFlow);
   try {
     const release = start.hold();
     await start.submit("person@example.com");
-    await act(async () =>
-      [...document.querySelectorAll("button")]
-        .find((button) => button.textContent === sentCopy.change)!
-        .click()
-    );
+    await change();
     release();
     await start.settle();
     assert.equal(start.focused(), start.input());
@@ -405,6 +419,35 @@ it("stays with the address when the person changes it before the server has answ
     await start.close();
   }
 });
+
+// Catches a late answer for the earlier address: its cookie would replace the one that the newer
+// email's code needs. Also a step that then says that nothing was sent, which nobody can know.
+for (const [way, leave] of [
+  ["changes the address", change],
+  ["leaves the page", (start: Awaited<ReturnType<typeof open>>) => start.reload()],
+] as const) {
+  it(`drops the request, and says nothing of it, when the person ${way} during the send`, async () => {
+    const start = await open({ status: 202, body: { retryAfterSeconds: 59 } }, webFlow);
+    try {
+      const release = start.hold();
+      await start.submit("typo@example.com");
+      await leave(start);
+      await start.settle();
+      assert.deepEqual(start.addressesDropped(), ["typo@example.com"]);
+      assert.equal(start.page().includes(failureCopy.challenge), false, start.page());
+      assert.ok(start.page().includes(startCopy.web.lede), start.page());
+
+      release();
+      await start.submit("person@example.com");
+      await start.settle();
+      assert.ok(start.page().includes(sentCopy.sentTo), start.page());
+      assert.deepEqual(start.addressesDropped(), ["typo@example.com"]);
+      assert.deepEqual(start.addressesSent(), ["typo@example.com", "person@example.com"]);
+    } finally {
+      await start.close();
+    }
+  });
+}
 
 /** The unreachable step, with its clock in the test's hands. */
 async function unreachable(

@@ -89,7 +89,11 @@ type StartOutcome =
  * same 202, so the page never learns, and never says, whether the address has an
  * account. Only the challenge and the address's own shape can fail visibly.
  */
-async function requestStart(email: string, turnstileToken: string): Promise<StartOutcome> {
+async function requestStart(
+  email: string,
+  turnstileToken: string,
+  dropped: AbortSignal
+): Promise<StartOutcome> {
   let response: Response;
   try {
     await moveFormerCookies(FORMER_COOKIE_PATHS.signIn);
@@ -106,7 +110,7 @@ async function requestStart(email: string, turnstileToken: string): Promise<Star
       }),
       credentials: "same-origin",
       cache: "no-store",
-      signal: AbortSignal.timeout(15_000),
+      signal: AbortSignal.any([dropped, AbortSignal.timeout(15_000)]),
     });
   } catch {
     return { kind: "failed" };
@@ -189,6 +193,8 @@ function StartSteps({
     id: string | null;
   } | null>(null);
   const requestVersion = useRef(0);
+  /** The request for an email that runs. Nobody waits for a dropped one, so nothing is said of it. */
+  const request = useRef<AbortController | null>(null);
   const discovery = useRef<AbortController | null>(null);
   const [sentVersion, setSentVersion] = useState(0);
   const form = useRef<HTMLFormElement>(null);
@@ -246,6 +252,7 @@ function StartSteps({
   useEffect(
     () => () => {
       requestVersion.current += 1;
+      request.current?.abort();
       discovery.current?.abort();
     },
     []
@@ -421,7 +428,9 @@ function StartSteps({
     try {
       const token = await botCheck.token();
       if (version !== requestVersion.current) return;
-      outcome = await requestStart(address, token);
+      const controller = new AbortController();
+      request.current = controller;
+      outcome = await requestStart(address, token, controller.signal);
     } catch (error) {
       outcome = { kind: error instanceof ChallengeError ? "challenge_failed" : "failed" };
     }
@@ -482,6 +491,8 @@ function StartSteps({
   function changeAddress() {
     clearCodeStep();
     requestVersion.current += 1;
+    // Its late answer would replace the cookie that the code of the next email needs.
+    request.current?.abort();
     focusEmail.current = true;
     setSending(false);
     setFailure(null);
