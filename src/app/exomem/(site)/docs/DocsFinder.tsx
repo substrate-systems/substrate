@@ -12,8 +12,8 @@ import {
 import { flushSync } from "react-dom";
 import { AppMark } from "@/components/exomem/AppMark";
 import { McpAddressCode } from "@/components/exomem/mcp-address";
-import { CopyLine } from "../landing/CopyLine";
-import { FinderContext } from "../reading/finder-context";
+import { CopyLine } from "../../landing/CopyLine";
+import { FinderContext } from "../../reading/finder-context";
 import { DOCS_APPS } from "./apps";
 import styles from "./docs.module.css";
 

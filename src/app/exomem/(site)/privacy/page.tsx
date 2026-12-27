@@ -4,8 +4,8 @@ import { loadExportTtlHours } from "@/lib/exomem-hosted/cloud-config";
 import { cloudExportsEnabled } from "@/lib/exomem-hosted/cloud-exports";
 import { buildExomemMetadata } from "@/lib/exomem/metadata";
 import { ExomemPublicPage } from "../public-page";
-import { ContactAddress } from "../reading/ContactAddress";
-import { Section } from "../reading/Section";
+import { ContactAddress } from "../../reading/ContactAddress";
+import { Section } from "../../reading/Section";
 import { slotText, type ClaimFacts, type ClaimSlot } from "./claims";
 
 export const metadata = buildExomemMetadata({

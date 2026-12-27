@@ -259,7 +259,7 @@
   overflow-wrap: anywhere;
 }
 
-/* An address that a press copies (../docs/CopyCode.tsx). */
+/* An address that a press copies (../(site)/docs/CopyCode.tsx). */
 .content [data-prose] [data-copies] code {
   border: 1px solid var(--exo-border-input);
   background: var(--bg-elevated);

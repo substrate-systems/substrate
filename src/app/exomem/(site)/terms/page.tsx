@@ -2,8 +2,8 @@ import { productHref } from "@/lib/exomem/product-href";
 import Link from "next/link";
 import { buildExomemMetadata } from "@/lib/exomem/metadata";
 import { ExomemPublicPage } from "../public-page";
-import { ContactAddress } from "../reading/ContactAddress";
-import { Section } from "../reading/Section";
+import { ContactAddress } from "../../reading/ContactAddress";
+import { Section } from "../../reading/Section";
 
 export const metadata = buildExomemMetadata({
   title: "Evermatter Cloud Terms of Service",

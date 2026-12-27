@@ -9,7 +9,7 @@ import { cloudHomeChannelEnabled } from "@/lib/exomem-hosted/cloud-home-mcp";
 import { FIRST_FSL_RELEASE, SERVER_LICENCE_STATEMENT_URL } from "@/lib/exomem-hosted/source-offer";
 import { buildExomemMetadata } from "@/lib/exomem/metadata";
 import { ExomemPublicPage } from "../public-page";
-import { Section } from "../reading/Section";
+import { Section } from "../../reading/Section";
 import { CONNECT } from "./apps";
 import { CopyCode } from "./CopyCode";
 import { DocsFinder, DocsSearch, DocsStart } from "./DocsFinder";

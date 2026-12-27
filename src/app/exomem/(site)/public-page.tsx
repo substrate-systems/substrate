@@ -2,14 +2,14 @@ import type { ReactNode } from "react";
 import Link from "next/link";
 import { PointFieldProvider } from "@/components/exomem/point-field/PointFieldProvider";
 import { productHref } from "@/lib/exomem/product-href";
-import base from "./landing/base.module.css";
-import { Footer } from "./landing/Footer";
-import { Header } from "./landing/Header";
-import { LandingSession } from "./landing/LandingSession";
-import { Contents } from "./reading/Contents";
-import { Opening, type OpeningDrawing } from "./reading/Opening";
-import styles from "./reading/reading.module.css";
-import { chaptersOf } from "./reading/Section";
+import base from "../landing/base.module.css";
+import { Footer } from "../landing/Footer";
+import { Header } from "../landing/Header";
+import { LandingSession } from "../landing/LandingSession";
+import { Contents } from "../reading/Contents";
+import { Opening, type OpeningDrawing } from "../reading/Opening";
+import styles from "../reading/reading.module.css";
+import { chaptersOf } from "../reading/Section";
 
 /** The ground, the header and the foot of a public page. `page` is its route path. */
 export function ExomemPublicFrame({ page, children }: { page: string; children: ReactNode }) {

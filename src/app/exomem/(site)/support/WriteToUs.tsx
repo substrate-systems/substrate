@@ -1,8 +1,8 @@
 "use client";
 
-import { CopyLine } from "../landing/CopyLine";
-import { EmailAddress } from "../reading/EmailAddress";
-import { useHydrated } from "../reading/use-hydrated";
+import { CopyLine } from "../../landing/CopyLine";
+import { EmailAddress } from "../../reading/EmailAddress";
+import { useHydrated } from "../../reading/use-hydrated";
 import styles from "./support.module.css";
 
 /** The address to copy, and a button that opens the visitor's own mail program with it. */

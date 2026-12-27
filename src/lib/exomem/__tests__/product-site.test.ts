@@ -445,9 +445,11 @@ describe("product site routing", () => {
       readdirSync(dir, { withFileTypes: true }).some(
         (entry) => entry.isDirectory() && hasPage(path.join(dir, entry.name))
       );
-    const folders = readdirSync(root, { withFileTypes: true })
-      .filter((entry) => entry.isDirectory() && !entry.name.startsWith("_"))
-      .filter((entry) => hasPage(path.join(root, entry.name)))
+    // The pages under one header stand in a route group, which no address shows.
+    const folders = [root, path.join(root, "(site)")]
+      .flatMap((dir) => readdirSync(dir, { withFileTypes: true }))
+      .filter((entry) => entry.isDirectory() && !/^[_(]/.test(entry.name))
+      .filter((entry) => hasPage(path.join(entry.parentPath, entry.name)))
       .map((entry) => entry.name)
       // Every wrong address shows it, so it has none of its own.
       .filter((name) => name !== "page-not-found")

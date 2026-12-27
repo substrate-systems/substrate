@@ -1,8 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import base from "../landing/base.module.css";
-import { useHydrated } from "../reading/use-hydrated";
+import base from "../../landing/base.module.css";
+import { useHydrated } from "../../reading/use-hydrated";
 
 const SAYS_MS = 1600;
 
