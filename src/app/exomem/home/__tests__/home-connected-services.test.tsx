@@ -139,7 +139,8 @@ describe("Home's connected services", () => {
     await page.shown();
     await page.press();
     await page.until(() => page.state() === "true", "the switch on");
-    assert.ok(!page.text().includes("Try again"));
+    assert.doesNotMatch(page.text(), /nothing changed|could not confirm that change/);
+    assert.deepEqual(page.posts, [{ on: true }]);
   });
 
   it("keeps the last state it knew, and says so, when nothing can be read any more", async () => {
