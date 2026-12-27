@@ -42,6 +42,7 @@ import {
   type StoredCodeStep,
 } from "./code-step-store";
 import { SignInCode, type SpentCode } from "./sign-in-code-form";
+import { endsWithin } from "./ends-within";
 import { botCheck, ChallengeError, useBotCheck } from "./turnstile";
 import { useHydrated } from "./use-hydrated";
 import { useOnline } from "./use-online";
@@ -95,8 +96,10 @@ async function requestStart(
   dropped: AbortSignal
 ): Promise<StartOutcome> {
   let response: Response;
+  let body: { error?: unknown; retryAfterSeconds?: unknown; limitedBy?: unknown } | null;
+  await moveFormerCookies(FORMER_COOKIE_PATHS.signIn);
+  const time = endsWithin(15_000, dropped);
   try {
-    await moveFormerCookies(FORMER_COOKIE_PATHS.signIn);
     response = await fetch("/api/evermatter/access/start", {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -110,16 +113,14 @@ async function requestStart(
       }),
       credentials: "same-origin",
       cache: "no-store",
-      signal: AbortSignal.any([dropped, AbortSignal.timeout(15_000)]),
+      signal: time.signal,
     });
+    body = await response.json().catch(() => null);
   } catch {
     return { kind: "failed" };
+  } finally {
+    time.done();
   }
-  const body = (await response.json().catch(() => null)) as {
-    error?: unknown;
-    retryAfterSeconds?: unknown;
-    limitedBy?: unknown;
-  } | null;
   if (
     response.status === 202 &&
     typeof body?.retryAfterSeconds === "number" &&
@@ -301,6 +302,7 @@ function StartSteps({
         return;
       }
       checking = true;
+      const time = endsWithin(10_000, controller.signal);
       try {
         const response = await fetch("/api/evermatter/access/session", {
           method: "POST",
@@ -308,7 +310,7 @@ function StartSteps({
           body: JSON.stringify({ expectedEmail: sentEmail, ...(formNonce ? { formNonce } : {}) }),
           credentials: "same-origin",
           cache: "no-store",
-          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]),
+          signal: time.signal,
         });
         const body = response.ok ? await response.json() : null;
         if (
@@ -322,6 +324,7 @@ function StartSteps({
       } catch {
         /* A later authoritative read can recover a missed tab notification. */
       } finally {
+        time.done();
         checking = false;
       }
       if (again) {

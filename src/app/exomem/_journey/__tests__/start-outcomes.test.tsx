@@ -571,6 +571,26 @@ it("asks whether the person signed in only on those events, never on a timer", a
   }
 });
 
+// Safari 16.4, Chrome 111 and Firefox 111 have no AbortSignal.any. Catches a use of it that ends the
+// request for an email before it leaves, or the check for a sign-in without a word.
+it("sends, and checks for a sign-in, in a browser without AbortSignal.any", async () => {
+  const any = Object.getOwnPropertyDescriptor(AbortSignal, "any")!;
+  Reflect.deleteProperty(AbortSignal, "any");
+  try {
+    const start = await submitAddress({ status: 202, body: { retryAfterSeconds: 59 } });
+    try {
+      await start.settle();
+      assert.deepEqual(start.addressesSent(), ["person@example.com"]);
+      assert.ok(start.page().includes(sentCopy.sentTo), start.page());
+      assert.equal(start.sessionChecks(), 1);
+    } finally {
+      await start.close();
+    }
+  } finally {
+    Object.defineProperty(AbortSignal, "any", any);
+  }
+});
+
 // Catches a code step that waits for a button that is no longer there, a refusal that leaves the
 // wrong digits in the slots, and a page that lets a sixth try run when no code can work.
 it("sends the code on the sixth digit, clears a refused one, and stops after the last try", async () => {
