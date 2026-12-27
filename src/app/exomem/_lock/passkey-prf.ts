@@ -157,6 +157,23 @@ type PrfAssertion = {
   response: AuthenticationResponseJSON;
 };
 
+function promptSignal(dialog?: AbortSignal): AbortSignal {
+  const browser = WebAuthnAbortService.createNewAbortSignal();
+  if (!dialog) return browser;
+  if (typeof AbortSignal.any === "function") return AbortSignal.any([browser, dialog]);
+
+  // Older browsers must still stop the prompt on close or when another ceremony starts.
+  if (dialog.aborted) return dialog;
+  const prompt = new AbortController();
+  for (const source of [browser, dialog]) {
+    source.addEventListener("abort", () => prompt.abort(source.reason), {
+      once: true,
+      signal: prompt.signal,
+    });
+  }
+  return prompt.signal;
+}
+
 async function evaluatePrfAssertion(
   optionsJSON: PublicKeyCredentialRequestOptionsJSON,
   evalInput?: Uint8Array,
@@ -164,13 +181,9 @@ async function evaluatePrfAssertion(
 ): Promise<PasskeyPrfResult<PrfAssertion>> {
   if (!browserSupportsWebAuthn()) throw new Error("WebAuthn is not supported in this browser");
   const publicKey = requestOptionsWithPrfBytes(optionsJSON, evalInput);
-  const browserSignal = WebAuthnAbortService.createNewAbortSignal();
   const credential = (await navigator.credentials.get({
     publicKey,
-    signal:
-      signal && typeof AbortSignal.any === "function"
-        ? AbortSignal.any([browserSignal, signal])
-        : browserSignal,
+    signal: promptSignal(signal),
   })) as PublicKeyCredential | null;
   if (!credential) return refused("prf_missing");
   // Both enrolment assertions need the user-verified flag (bit 2 of the authenticator data's flags);
