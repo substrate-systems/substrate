@@ -100,7 +100,7 @@ const WAVE = (() => {
 })();
 
 /** For later: Evermatter does not listen to voice notes and meetings yet. */
-export function VoiceTile() {
+function VoiceTile() {
   return (
     <Tile small title="Remembers what was said" detail="voice notes and meetings, to the second">
       <div className={`${styles.picture} ${styles.voice}`}>
