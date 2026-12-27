@@ -165,7 +165,8 @@ export default function DeleteClient() {
           <>
             <StepHeading title="Check whether deletion started" />
             <StepNotice attention announce>
-              Your sign-in has ended. Deletion may have started.
+              Your sign-in has ended. Deletion may have started. If it has, we email you when it is
+              finished.
             </StepNotice>
             <StepLink href={productHref("/exomem/sign-in")}>Sign in again to check</StepLink>
           </>
