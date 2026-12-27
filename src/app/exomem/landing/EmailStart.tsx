@@ -57,6 +57,7 @@ export function EmailStart() {
     // Back from the sign-in page can show this page as it was left, with the address in its field.
     const cameBack = (event: PageTransitionEvent) => {
       if (!event.persisted) return;
+      going.current = false;
       if (input.current) input.current.value = "";
       if (box.current) box.current.style.width = "";
       setOpen(false);
