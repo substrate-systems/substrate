@@ -281,29 +281,31 @@ test("under reduced motion one page takes the place of the other at once", async
 test("a second click counts while the first page still goes, and so does Back", async ({
   page,
 }) => {
-  /** Leaves for Terms, and does `then` while the page that is left still goes. */
+  /** Leaves for Terms, does `then` while the page that is left still goes, and ends when it has gone. */
   const leaveAnd = (then: "Privacy" | "back") =>
     page.evaluate(
-      ([leaving, then]) => {
-        const link = (root: ParentNode, name: string) =>
-          [...root.querySelectorAll<HTMLElement>("footer a")].find(
-            ({ textContent }) => textContent!.trim() === name
-          )!;
-        new MutationObserver((_, watch) => {
-          const old = document.querySelector(leaving);
-          if (!old) return;
-          watch.disconnect();
-          // Held, so that a slow machine does not end it first.
-          const [fade] = old.getAnimations();
-          fade.pause();
-          setTimeout(() => {
-            if (then === "back") history.back();
-            else link(old.parentElement!, then).click();
-            fade.play();
-          }, 100);
-        }).observe(document.body, { childList: true, subtree: true });
-        link(document, "Terms").click();
-      },
+      ([leaving, then]) =>
+        new Promise<void>((resolve) => {
+          const link = (root: ParentNode, name: string) =>
+            [...root.querySelectorAll<HTMLElement>("footer a")].find(
+              ({ textContent }) => textContent!.trim() === name
+            )!;
+          new MutationObserver((_, watch) => {
+            const old = document.querySelector(leaving);
+            if (!old) return;
+            watch.disconnect();
+            // Held, so that a slow machine does not end it first.
+            const [fade] = old.getAnimations();
+            fade.pause();
+            setTimeout(() => {
+              if (then === "back") history.back();
+              else link(old.parentElement!, then).click();
+              fade.addEventListener("finish", () => resolve());
+              fade.play();
+            }, 100);
+          }).observe(document.body, { childList: true, subtree: true });
+          link(document, "Terms").click();
+        }),
       [LEAVING, then] as const
     );
   const title = page.locator(`main:not(${LEAVING}) h1`);
@@ -317,9 +319,9 @@ test("a second click counts while the first page still goes, and so does Back", 
   await expect(title).toHaveText(HEADINGS[0]);
 
   await leaveAnd("back");
-  await expect(page.locator(LEAVING)).toHaveCount(0);
   await expect(page).toHaveURL(/\/exomem$/);
   await expect(title).toHaveText(HEADINGS[0]);
+  await expect(page.locator("main")).toHaveCount(1);
   await expect(page.locator("main")).toHaveCSS("opacity", "1");
 });
 
