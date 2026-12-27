@@ -2,6 +2,7 @@
 
 import { Component, createRef, type ReactNode, type RefObject } from "react";
 import type { PointField } from "@/components/exomem/point-field/engine";
+import { holdPointer } from "../_journey/hold-pointer";
 import { continueFrom } from "../landing/continue-from";
 import { finishEntrances } from "../landing/finish-entrances";
 import styles from "./PageChange.module.css";
@@ -117,6 +118,9 @@ export class PageChange extends Component<Props> {
     if (this.travelled?.path !== location.pathname) this.start();
     this.travelled = null;
     this.path = location.pathname;
+    // The first step of a flow page comes where a part of the old page stood.
+    const step = this.place.current!.querySelector<HTMLElement>("[data-step]");
+    if (step) holdPointer(step);
     if (left) this.leave(left);
     else if (!this.leaving) this.props.onShown(this.props.page);
   }

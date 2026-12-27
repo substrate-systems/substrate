@@ -43,7 +43,7 @@ test("the header opens the form from a part of the docs, without a word on old l
 
 // React lets go of a page that leaves in two steps. Catches a press that falls between them: the
 // browser would send the form itself and load sign-in anew, without the address, or give the focus
-// to the button that goes.
+// to the button that goes. Also a press that reaches the step which has only begun to come.
 test("the rest of a double press on the landing does not load sign-in again", async ({ page }) => {
   await page.goto("/exomem");
   await page.getByRole("link", { name: "Start with your email" }).first().click();
@@ -62,16 +62,41 @@ test("the rest of a double press on the landing does not load sign-in again", as
           let loads = true;
           addEventListener("submit", (event) => (loads = !event.defaultPrevented), { once: true });
           input.form!.requestSubmit();
-          resolve({ takesFocus, loads });
+          const step = document.querySelector("[data-step]")!;
+          resolve({ takesFocus, loads, step: getComputedStyle(step).pointerEvents });
         }).observe(document.body, { childList: true, subtree: true })
       ),
     "[aria-hidden] > main"
   );
   await field.press("Enter");
-  expect(await second).toEqual({ takesFocus: false, loads: false });
+  expect(await second).toEqual({ takesFocus: false, loads: false, step: "none" });
   await expect(page.getByLabel(codeCopy.label)).toBeFocused();
   await expect.poll(() => asked).toEqual(["somebody@example.test"]);
   expect(page.url()).toMatch(/\/exomem\/sign-in$/);
+});
+
+// Catches a field that takes no click at first, in a page that the browser opens and nobody can have
+// pressed twice.
+test("the email field takes a click as soon as it stands", async ({ page }) => {
+  await page.addInitScript(() =>
+    Object.assign(window, {
+      firstPress: new Promise((resolve) =>
+        new MutationObserver((_, watch) => {
+          const field = document.querySelector('main input[name="email"]');
+          if (!field) return;
+          watch.disconnect();
+          field.scrollIntoView({ block: "center", behavior: "instant" });
+          const { x, y, width, height } = field.getBoundingClientRect();
+          const pressed = document.elementFromPoint(x + width / 2, y + height / 2)!;
+          const press = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+          resolve({ field: pressed === field, takesFocus: pressed.dispatchEvent(press) });
+        }).observe(document, { childList: true, subtree: true })
+      ),
+    })
+  );
+  await page.goto("/exomem/sign-in");
+  const first = await page.evaluate(() => Reflect.get(window, "firstPress"));
+  expect(first).toEqual({ field: true, takesFocus: true });
 });
 
 // The code step comes where the form's button was. Catches the second click of a double click that
