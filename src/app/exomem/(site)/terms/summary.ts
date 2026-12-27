@@ -16,7 +16,7 @@ export const GIST = {
   eligibility: "You need an email address, and you must be 18 or older.",
   service:
     "We run a private knowledge store for you. We work with care, but promise no fixed uptime.",
-  yourData: "What you save stays yours. We may only handle it to run and protect the service.",
+  yourData: "What is yours stays yours. We may only handle it to run and protect the service.",
   savedContent: "When you ask us to save a link, make sure you may keep what is behind it.",
   acceptableUse: "Do not break the law, harm people, or try to get around the limits.",
   notices: "A person reads every report and decides. We use no automated tools for that.",
