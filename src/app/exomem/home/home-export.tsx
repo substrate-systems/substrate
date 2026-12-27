@@ -21,6 +21,7 @@ import {
 import { ReplaceExportDialog } from "./home-dialogs";
 import type { useHomeReads } from "./home-reads";
 import { exportPredecessor, exportRefusalText, exportView } from "./home-view";
+import { lostReply } from "../_lock/lock-request";
 import { lockCopy } from "../_lock/copy";
 import { readLockedCell, type LockStatus } from "../_lock/lock-api";
 import type { LockedCellProof, LockedCellRefusal } from "../_lock/locked-cell";
@@ -151,7 +152,10 @@ export function useHomeExport(
     } catch (error) {
       if (error instanceof SignedOutError) goToSignIn();
       else if (error instanceof ExportAccountChangedError) setExportMessage(EXPORT_ACCOUNT_CHANGED);
-      else setExportMessage(exportRefusalText("FAILED", null, { now: Date.now() }));
+      else if (lostReply(error) && isCurrent()) {
+        setExportMessage(lockCopy.lostReply);
+        void refreshStatus();
+      } else setExportMessage(exportRefusalText("FAILED", null, { now: Date.now() }));
     } finally {
       if (isCurrent()) setExportBusy(false);
     }
@@ -181,6 +185,10 @@ export function useHomeExport(
       if (error instanceof SignedOutError) void goToSignIn();
       if (error instanceof ExportAccountChangedError)
         return { code: null, text: EXPORT_ACCOUNT_CHANGED };
+      if (lostReply(error) && isCurrent()) {
+        void refreshStatus();
+        return { code: null, text: lockCopy.lostReply };
+      }
       return { code: null, text: lockCopy.failed };
     }
   }

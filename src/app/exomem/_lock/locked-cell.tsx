@@ -4,13 +4,13 @@ import { useState, type FormEvent } from "react";
 import { Button } from "@/components/exomem/Button";
 import { Modal } from "@/components/exomem/Modal";
 import type { CeremonyArguments, CeremonyProof } from "@/lib/exomem/ceremony-protocol";
+import { ProofDialog } from "../_factors/factor-flow";
 import { dayMonthTime } from "../home/home-format";
 import { signChosenCeremonyProof } from "./ceremony";
 import { lockCopy, refusalCopy } from "./copy";
 import type { HomeWaitOperation, LockAppCodes, LockStatus } from "./lock-api";
 import { ceremonySeed } from "./lock-format";
 import {
-  LockProofDialog,
   LostDialog,
   StatusMessage,
   TotpGate,
@@ -119,7 +119,7 @@ export function LockedCellGate<O extends GatedOperation>({
 
   if (proofNeed) {
     return (
-      <LockProofDialog
+      <ProofDialog
         need={proofNeed}
         email={email}
         onProved={() => {
@@ -180,6 +180,7 @@ export function LockedCellGate<O extends GatedOperation>({
     <UnlockDialog
       status={{ ...status, wait }}
       title={lockCopy.gateTitle[request]}
+      onWaitRead={(current) => setWait(current.wait)}
       onUnlocked={(root, version, waitCancel) => {
         // Either way no request is live any more: it was cancelled, or it ran or ended first.
         if (waitCancel === "cancelled" || waitCancel === "nothingLive") setWait(null);
@@ -193,22 +194,28 @@ export function LockedCellGate<O extends GatedOperation>({
       onLost={wait ? undefined : () => setStep("lost")}
       onClose={gate.close}
     >
-      {usable ? (
-        <button
-          type="button"
-          className={styles.choice}
-          disabled={busy}
-          onClick={() => void send(null)}
-        >
-          <span className={styles.choiceName}>{lockCopy.useWaited}</span>
-          <span className={styles.choiceDetail}>
-            {lockCopy.waitedCloses(dayMonthTime(usable.closesAt))}
-          </span>
-        </button>
-      ) : wait ? (
-        <WaitFacts wait={wait} />
-      ) : null}
-      {usable ? <StatusMessage message={message} /> : null}
+      {(unlocking) => (
+        <>
+          {usable ? (
+            !unlocking && (
+              <button
+                type="button"
+                className={styles.choice}
+                disabled={busy}
+                onClick={() => void send(null)}
+              >
+                <span className={styles.choiceName}>{lockCopy.useWaited}</span>
+                <span className={styles.choiceDetail}>
+                  {lockCopy.waitedCloses(dayMonthTime(usable.closesAt))}
+                </span>
+              </button>
+            )
+          ) : wait ? (
+            <WaitFacts wait={wait} />
+          ) : null}
+          {usable ? <StatusMessage message={message} /> : null}
+        </>
+      )}
     </UnlockDialog>
   );
 }

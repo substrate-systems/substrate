@@ -50,13 +50,19 @@ const EXPORT = "/api/evermatter/cloud/exports";
 const CANCEL = LOCK + "/wait/cancel";
 const wrap = () => Response.json({ success: true, rootKeyVersion: 1 });
 type Action = "delete" | "remove" | "export" | "wait" | "unlock";
-async function openGate(action: Action, app = false, waiting = action === "wait") {
+async function openGate(
+  action: Action,
+  app = false,
+  waiting = action === "wait",
+  intercept?: (path: string, init?: RequestInit) => Promise<Response> | undefined
+) {
   const status = {
     cellId: "abcdefghijklmn23",
     enabled: true,
     rootKeyVersion: 1,
     wraps: ["password", "recovery_code", "prf_passkey"].map((method) => ({ method })),
     totpRequired: app,
+    waitHours: 168,
     wait: waiting
       ? {
           operation: "export",
@@ -85,7 +91,9 @@ async function openGate(action: Action, app = false, waiting = action === "wait"
       standalone: DeleteClient
         ? { page: <DeleteClient />, url: "https://app.example.test/exomem/delete#token" }
         : undefined,
-      intercept(path) {
+      intercept(path, init) {
+        const response = intercept?.(path, init);
+        if (response) return response;
         if (path === PASSWORD + "/challenge" && !pending.has(path))
           return Promise.resolve(Response.json({ success: true, challenge: "challenge" }));
         if (path === PASSWORD && !pending.has(path)) return Promise.resolve(wrap());
@@ -336,3 +344,153 @@ it("closing while a wait is being cancelled stops the subsequent removal", async
   assert.match(page.text(), /Nothing was removed/);
   assert.ok(!page.text().includes(lockCopy.unlockedBody));
 });
+
+it("ending Home discards the export dialog and its unlocked key", async (t) => {
+  let ended = false;
+  const page = await openGate("export", true, false, (path) => {
+    if (ended && path === "/api/evermatter/status")
+      return Promise.resolve(
+        Response.json({
+          status: { state: "deletion_pending", code: "CLOSING", retryable: false },
+          export: NONE,
+        })
+      );
+  });
+  await page.unlock();
+  await page.until(() => page.button(lockCopy.gateAction.export), "the app code");
+  ended = true;
+  const now = Date.now();
+  t.mock.method(Date, "now", () => now + 40_000);
+  await act(async () => {
+    document.dispatchEvent(new window.Event("visibilitychange"));
+  });
+  await page.until(() => page.text().includes("Closing your"), "deletion");
+  assert.ok(!document.querySelector("dialog[open]"));
+  assert.ok(!page.requests.includes(EXPORT));
+});
+
+it("a native close while sending keeps the refusal visible and Cancel working", async () => {
+  const page = await openGate("export", true);
+  const answer = page.pause(EXPORT);
+  await page.unlock();
+  await page.type("Authenticator app code", "222222");
+  await page.submit(lockCopy.gateAction.export);
+  await page.until(() => page.requests.includes(EXPORT), "the export");
+  await page.escape();
+  const dialog = document.querySelector<HTMLDialogElement>("dialog[open]")!;
+  await act(async () => {
+    dialog.close();
+    dialog.dispatchEvent(new window.Event("close"));
+  });
+  await answer(
+    Response.json({ success: false, error: { code: "REQUEST_FAILED" } }, { status: 503 })
+  );
+  assert.match(document.querySelector("dialog[open]")?.textContent ?? "", /That didn’t finish/);
+  await page.cancel();
+  assert.ok(!document.querySelector("dialog[open]"));
+});
+
+it("a passkey prompt leaves the running wait's details in view", async () => {
+  const page = await openGate("export", false, true);
+  const answer = Promise.withResolvers<void>();
+  passkey = answer.promise;
+  await page.click(lockCopy.usePasskey);
+  assert.ok(document.querySelector("dialog[open]")?.textContent?.includes(lockCopy.factCloses));
+  await page.cancel();
+  await act(async () => answer.resolve());
+  assert.ok(!page.requests.includes(EXPORT));
+});
+
+for (const [action, request] of [
+  ["export", EXPORT],
+  ["delete", DELETE],
+  ["start", LOCK + "/wait"],
+  ["wait", CANCEL],
+] as const) {
+  it(`a lost ${action} reply releases the dialog and rereads the outcome`, async (t) => {
+    const deadlines = new Map<AbortSignal, AbortController>();
+    t.mock.method(AbortSignal, "timeout", (ms: number) => {
+      const controller = new AbortController();
+      assert.ok(ms > 0);
+      deadlines.set(controller.signal, controller);
+      return controller.signal;
+    });
+    let signal: AbortSignal | undefined;
+    const page = await openGate(
+      action === "start" ? "export" : action,
+      false,
+      action === "wait",
+      (path, init) => {
+        if (path !== request) return;
+        signal = init?.signal ?? undefined;
+        return new Promise<Response>((_, reject) => {
+          signal?.addEventListener("abort", () => reject(signal?.reason));
+        });
+      }
+    );
+    if (action === "start") {
+      await page.click(lockCopy.lostAll);
+      await page.click(lockCopy.startWait);
+    } else await page.unlock();
+    await page.until(() => page.requests.includes(request), "the request");
+    const status = action === "start" || action === "wait" ? LOCK : "/api/evermatter/status";
+    const reread = page.pause(status);
+    const count = page.requests.length;
+    const timer = signal && deadlines.get(signal);
+    assert.ok(timer, "the request needs a timeout");
+    await act(async () => timer.abort(new DOMException("Timed out", "TimeoutError")));
+    await page.until(
+      () => page.requests.slice(count).includes(status),
+      "a fresh read after the timeout"
+    );
+    assert.match(page.text(), /Can’t reach Evermatter/);
+    assert.doesNotMatch(page.text(), /wasn’t cancelled|Nothing was waiting/);
+    // The change can have succeeded even though its reply never arrived.
+    if (action === "start") {
+      await reread(
+        Response.json({
+          ...page.status,
+          wait: {
+            operation: "export",
+            state: "waiting",
+            requestedAt: "2026-01-01",
+            dueAt: "2026-01-08",
+            closesAt: "2026-01-15",
+          },
+        })
+      );
+      assert.ok(page.text().includes(lockCopy.waitStarted));
+    } else {
+      await page.escape();
+      if (action === "delete") {
+        await reread(
+          Response.json({
+            status: { state: "deletion_pending", code: "CLOSING", retryable: false },
+          })
+        );
+        assert.match(page.text(), /Deletion is in progress/);
+      } else if (action === "wait") {
+        await reread(Response.json({ ...page.status, wait: null }));
+        assert.ok(!page.button(lockCopy.cancelWait));
+        assert.ok(page.button(lockCopy.unlock));
+      } else {
+        await reread(
+          Response.json({
+            status: { state: "ready", code: "CELL_READY", retryable: false },
+            export: {
+              ...NONE,
+              state: "packing",
+              export_id: "export",
+              format: "age-v1",
+              requested_at: "2026-01-01",
+            },
+          })
+        );
+        assert.ok(page.button("Preparing…"));
+      }
+    }
+    if (action === "start") await page.escape();
+    assert.ok(!document.querySelector("dialog[open]"));
+    assert.equal(page.requests.filter((path) => path === request).length, 1);
+  });
+}

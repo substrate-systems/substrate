@@ -30,6 +30,7 @@ export const lockCopy = {
   download: "Download",
   working: "Working…",
   failed: "That didn’t finish. Try again.",
+  lostReply: "Can’t reach Evermatter. Check the status before trying again.",
   retryAction: "Try again",
 
   warningTitle: "Before you lock your vault",

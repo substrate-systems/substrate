@@ -7,9 +7,11 @@ import {
   appPagePathHere,
   friendlyHostedError,
   HostedBrowserError,
-  postPrivateJson,
+  csrfCookie,
   takeFragmentToken,
 } from "@/lib/exomem-hosted/hosted-browser";
+import { lostReply, postLockChange } from "../_lock/lock-request";
+import { readStatus } from "../home/home-api";
 import { lockCopy } from "../_lock/copy";
 import { readLockedCell, type LockStatus } from "../_lock/lock-api";
 import type { LockedCellProof, LockedCellRefusal } from "../_lock/locked-cell";
@@ -58,6 +60,32 @@ export default function DeleteClient() {
     });
   }, []);
 
+  async function sendDeletion(lock: LockedCellProof) {
+    const csrf = csrfCookie();
+    try {
+      // Deletion can make several consecutive calls to the billing provider.
+      await postLockChange(
+        "/api/evermatter/deletion/confirm",
+        { token: tokenRef.current, ...lock },
+        60_000
+      );
+    } catch (error) {
+      if (lostReply(error) && csrfCookie() === csrf) {
+        // A lost response can also mean the session ended. Only a status read can confirm deletion.
+        void readStatus().then(
+          ({ lifecycle }) => {
+            if (csrfCookie() !== csrf || lifecycle.state !== "deletion_pending") return;
+            tokenRef.current = null;
+            setGate(null);
+            setState("pending");
+          },
+          () => {}
+        );
+      }
+      throw error;
+    }
+  }
+
   async function confirm() {
     if (!tokenRef.current || state !== "ready") return;
     setState("deleting");
@@ -74,14 +102,16 @@ export default function DeleteClient() {
       return;
     }
     try {
-      await postPrivateJson("/api/evermatter/deletion/confirm", { token: tokenRef.current });
+      await sendDeletion(null);
       tokenRef.current = null;
       setState("pending");
     } catch (error) {
       setMessage(
         error instanceof HostedBrowserError && error.status === 401
           ? SIGN_IN_FIRST
-          : friendlyHostedError(error)
+          : lostReply(error)
+            ? lockCopy.lostReply
+            : friendlyHostedError(error)
       );
       setState("error");
     }
@@ -90,10 +120,7 @@ export default function DeleteClient() {
   // A refusal rolls the confirmation back, so the gate can retry with the same token.
   async function runLockedDelete(lock: LockedCellProof): Promise<LockedCellRefusal> {
     try {
-      await postPrivateJson("/api/evermatter/deletion/confirm", {
-        token: tokenRef.current,
-        ...lock,
-      });
+      await sendDeletion(lock);
       tokenRef.current = null;
       setGate(null);
       setState("pending");
@@ -104,7 +131,7 @@ export default function DeleteClient() {
       }
       return {
         code: error instanceof HostedBrowserError ? error.code : null,
-        text: friendlyHostedError(error),
+        text: lostReply(error) ? lockCopy.lostReply : friendlyHostedError(error),
       };
     }
   }

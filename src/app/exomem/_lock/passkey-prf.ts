@@ -251,12 +251,15 @@ export type EnrolledPasskeyWrap = {
  * The enrolment double-unlock: two independent fresh assertions prove the same PRF output before
  * the caller signs and submits the wrap. Nothing is submitted here.
  */
-export async function enrolPasskeyWrap(input: {
-  credentialId: string;
-  root: Uint8Array;
-  cellId: string;
-  version: number;
-}): Promise<PasskeyPrfResult<EnrolledPasskeyWrap>> {
+export async function enrolPasskeyWrap(
+  input: {
+    credentialId: string;
+    root: Uint8Array;
+    cellId: string;
+    version: number;
+  },
+  signal?: AbortSignal
+): Promise<PasskeyPrfResult<EnrolledPasskeyWrap>> {
   const salt = crypto.getRandomValues(new Uint8Array(32));
   const evalInput = prfEvalInput(salt);
   const firstOptions = await passkeyLockOptions({
@@ -264,7 +267,9 @@ export async function enrolPasskeyWrap(input: {
     purpose: "enrol",
     credentialId: input.credentialId,
   });
-  const first = await evaluatePrfAssertion(firstOptions, evalInput);
+  signal?.throwIfAborted();
+  const first = await evaluatePrfAssertion(firstOptions, evalInput, signal);
+  signal?.throwIfAborted();
   if (!first.ok) return first;
   if (first.value.credentialId !== input.credentialId) return refused("credential_mismatch");
 
@@ -276,12 +281,15 @@ export async function enrolPasskeyWrap(input: {
     version: input.version,
   });
 
+  signal?.throwIfAborted();
   const secondOptions = await passkeyLockOptions({
     cellId: input.cellId,
     purpose: "enrol",
     credentialId: input.credentialId,
   });
-  const second = await evaluatePrfAssertion(secondOptions, evalInput);
+  signal?.throwIfAborted();
+  const second = await evaluatePrfAssertion(secondOptions, evalInput, signal);
+  signal?.throwIfAborted();
   if (!second.ok) return second;
   if (second.value.credentialId !== input.credentialId) return refused("credential_mismatch");
   const opened = await openCheckedWrap({

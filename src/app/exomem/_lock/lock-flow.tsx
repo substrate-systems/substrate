@@ -1,14 +1,6 @@
 "use client";
 
-import {
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-  type ComponentProps,
-  type FormEvent,
-  type ReactNode,
-} from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Button } from "@/components/exomem/Button";
 import { Modal } from "@/components/exomem/Modal";
 import { TextField } from "@/components/exomem/TextField";
@@ -72,6 +64,7 @@ import {
 } from "./lock-api";
 import { enrolPasskeyWrap, unlockPasskeyWrap } from "./passkey-prf";
 import { enrolPassword, passwordStrength, preparePasswordUnlock } from "./password";
+import { lostReply } from "./lock-request";
 import { useLockGate } from "./use-lock-gate";
 import { useHeldRoot } from "./held-root";
 import styles from "./lock.module.css";
@@ -119,6 +112,7 @@ export function errorCode(error: unknown): string | null {
 }
 
 export function errorText(error: unknown, fallback = lockCopy.failed): string {
+  if (lostReply(error)) return lockCopy.lostReply;
   const mapped = refusalCopy(errorCode(error));
   if (mapped) return mapped;
   if (errorCode(error) === "TENANT_LOCK_PASSWORD_PAUSED") return lockCopy.unlockPaused(null);
@@ -126,18 +120,22 @@ export function errorText(error: unknown, fallback = lockCopy.failed): string {
   return fallback;
 }
 
+type LockGate = ReturnType<typeof useLockGate>;
+
 async function proofFor<O extends LockCeremonyOperation>(input: {
   cellId: string;
   operation: O;
   arguments: CeremonyArguments[O];
   seed: Uint8Array;
   clock: Pick<LockStatus, "serverNow" | "readAt">;
+  signal?: AbortSignal;
 }): Promise<CeremonyProof> {
   const issued = await issueLockChallenge({
     cellId: input.cellId,
     operation: input.operation,
     arguments: input.arguments,
   });
+  input.signal?.throwIfAborted();
   return signCeremonyProof({
     operation: input.operation,
     arguments: input.arguments,
@@ -157,24 +155,32 @@ async function submitWrap(
     savedCodeConfirmed?: boolean;
     response?: AuthenticationResponseJSON | null;
     clock: Pick<LockStatus, "serverNow" | "readAt">;
+    gate?: LockGate;
   } & LockAppCodes
 ): Promise<void> {
+  const { gate } = input;
+  const signal = gate?.signal();
   const proof = await proofFor({
     cellId: input.cellId,
     operation: "enrolLockWrap",
     arguments: input.arguments,
     seed: input.seed,
     clock: input.clock,
+    signal,
   });
-  await enrolLockWrap({
-    cellId: input.cellId,
-    arguments: input.arguments,
-    savedCodeConfirmed: input.savedCodeConfirmed === true,
-    response: input.response ?? null,
-    proof,
-    totpCode: input.totpCode,
-    nextTotpCode: input.nextTotpCode,
-  });
+  signal?.throwIfAborted();
+  const send = () =>
+    enrolLockWrap({
+      cellId: input.cellId,
+      arguments: input.arguments,
+      savedCodeConfirmed: input.savedCodeConfirmed === true,
+      response: input.response ?? null,
+      proof,
+      totpCode: input.totpCode,
+      nextTotpCode: input.nextTotpCode,
+    });
+  if (gate) await gate.send(send);
+  else await send();
 }
 
 function passkeyCandidate(
@@ -307,6 +313,7 @@ export function SetupDialog({
   onDone: () => Promise<void>;
   onClose: () => void;
 }) {
+  const gate = useLockGate(onClose);
   const interrupted = status.ceremonyKeyRegistered && !status.enabled && status.wraps.length > 0;
   const [step, setStep] = useState<SetupStep>(interrupted ? "restart" : "warning");
   const [setup, setSetup] = useState<Setup | null>(null);
@@ -594,7 +601,7 @@ export function SetupDialog({
                       : lockCopy.enabledTitle;
 
   return (
-    <Modal open title={title} onClose={onClose} width={420} placement="top">
+    <Modal open title={title} onClose={gate.close} width={420} placement="top">
       <div className={styles.dialogBody}>
         {step === "restart" ? (
           <>
@@ -718,6 +725,7 @@ export function SetupDialog({
 
         {step === "contact" && setup ? (
           <ManageCode
+            gate={gate}
             kind="contact"
             status={{ ...status, nextCodeKeyVersion: status.nextCodeKeyVersion + 1 }}
             root={setup.root}
@@ -889,9 +897,9 @@ async function cancelWaitWithRoot(
 
 /**
  * What an unlock did to the live request: none was shown, it was cancelled, the server found none
- * still live (it ran or ended first), or the cancel failed.
+ * still live (it ran or ended first), the cancel failed or its reply went missing.
  */
-export type WaitCancel = "none" | "cancelled" | "nothingLive" | "failed";
+export type WaitCancel = "none" | "cancelled" | "nothingLive" | "failed" | "unknown";
 
 /**
  * The unlock choices. `onLost` adds the path for an owner without any secret; `children` adds a
@@ -903,6 +911,8 @@ export function UnlockDialog({
   onClose,
   title = lockCopy.unlockTitle,
   onLost,
+  refreshWait = readLockStatus,
+  onWaitRead,
   children,
 }: {
   status: LockStatus;
@@ -910,7 +920,9 @@ export function UnlockDialog({
   onClose: (waitCancel?: WaitCancel) => void;
   title?: string;
   onLost?: () => void;
-  children?: ReactNode;
+  refreshWait?: () => Promise<LockStatus | null>;
+  onWaitRead?: (current: LockStatus) => void;
+  children?: (unlocking: boolean) => ReactNode;
 }) {
   const [method, setMethod] = useState<"password" | "recovery_code" | "contact_code" | null>(null);
   const [secret, setSecret] = useState("");
@@ -961,7 +973,25 @@ export function UnlockDialog({
             signal.throwIfAborted();
             return gate.send(() => cancelLockWait(input));
           });
-        } catch {
+        } catch (error) {
+          if (signal.aborted) return;
+          if (lostReply(error)) {
+            // The wait may have ended. Never continue into a second change on a missing reply.
+            void refreshWait().then(
+              (current) => {
+                if (
+                  !signal.aborted &&
+                  current?.cellId === status.cellId &&
+                  current.sessionId === status.sessionId
+                )
+                  onWaitRead?.(current);
+              },
+              () => {}
+            );
+            if (closeAfterWait.current) onClose("unknown");
+            else setMessage(lockCopy.lostReply);
+            return;
+          }
           outcome = "failed";
         }
       }
@@ -1064,7 +1094,7 @@ export function UnlockDialog({
                   <span className={styles.choiceName}>{lockCopy.useContactCode}</span>
                 </button>
               ) : null}
-              {!busy && children}
+              {children?.(busy)}
               {onLost ? (
                 <button
                   type="button"
@@ -1130,6 +1160,7 @@ function ManagePassword({
   root,
   version,
   email,
+  gate,
   onDone,
   onCancel,
 }: {
@@ -1137,6 +1168,7 @@ function ManagePassword({
   root: Uint8Array;
   version: number;
   email: string | null;
+  gate: LockGate;
   onDone: () => Promise<void>;
   onCancel: () => void;
 }) {
@@ -1148,6 +1180,7 @@ function ManagePassword({
 
   async function submit(event: FormEvent) {
     event.preventDefault();
+    if (busy) return;
     if (password !== again) {
       setMessage(lockCopy.passwordMismatch);
       return;
@@ -1157,10 +1190,12 @@ function ManagePassword({
       setMessage(lockCopy.passwordWeak);
       return;
     }
+    const signal = gate.signal();
     setBusy(true);
     setMessage(null);
     try {
       const enrolled = await enrolPassword({ password, root, cellId: status.cellId, version });
+      signal.throwIfAborted();
       const args: CeremonyArguments["enrolLockWrap"] = {
         method: "password",
         wrap: enrolled.wrap,
@@ -1181,14 +1216,17 @@ function ManagePassword({
         seed: ceremonySeed(root, status.cellId, version),
         arguments: args,
         ...appCodes.sent(),
+        gate,
       });
+      if (signal.aborted) return;
       appCodes.passed();
       await onDone();
     } catch (error) {
+      if (signal.aborted) return;
       appCodes.refused(errorCode(error));
       setMessage(errorText(error, lockCopy.addMethodFailed));
     } finally {
-      setBusy(false);
+      if (!signal.aborted) setBusy(false);
     }
   }
 
@@ -1216,7 +1254,7 @@ function ManagePassword({
         <Button variant="primary" size="dialog" type="submit" working={busy}>
           {busy ? lockCopy.passwordSetting : lockCopy.passwordSet}
         </Button>
-        <Button variant="ghost" size="dialog" onClick={onCancel}>
+        <Button variant="ghost" size="dialog" onClick={onCancel} disabled={gate.sent}>
           {lockCopy.back}
         </Button>
       </div>
@@ -1228,12 +1266,14 @@ function ManagePasskey({
   status,
   root,
   version,
+  gate,
   onDone,
   onCancel,
 }: {
   status: LockStatus;
   root: Uint8Array;
   version: number;
+  gate: LockGate;
   onDone: () => Promise<void>;
   onCancel: () => void;
 }) {
@@ -1263,15 +1303,20 @@ function ManagePasskey({
 
   async function enrol(passkey: PasskeyView) {
     if (busy) return;
+    const signal = gate.signal();
     setBusy(true);
     setMessage(null);
     try {
-      const enrolled = await enrolPasskeyWrap({
-        credentialId: passkey.credentialId,
-        root,
-        cellId: status.cellId,
-        version,
-      });
+      const enrolled = await enrolPasskeyWrap(
+        {
+          credentialId: passkey.credentialId,
+          root,
+          cellId: status.cellId,
+          version,
+        },
+        signal
+      );
+      signal.throwIfAborted();
       if (!enrolled.ok) {
         setMessage(lockCopy.passkeyFailed);
         return;
@@ -1291,14 +1336,17 @@ function ManagePasskey({
         arguments: args,
         response: enrolled.value.response,
         ...appCodes.sent(),
+        gate,
       });
+      if (signal.aborted) return;
       appCodes.passed();
       await onDone();
     } catch (error) {
+      if (signal.aborted) return;
       appCodes.refused(errorCode(error));
       setMessage(errorText(error, lockCopy.addMethodFailed));
     } finally {
-      setBusy(false);
+      if (!signal.aborted) setBusy(false);
     }
   }
 
@@ -1329,7 +1377,7 @@ function ManagePasskey({
       <TotpGate status={status} codes={appCodes} />
       <StatusMessage message={message ?? (busy ? lockCopy.passkeyWorking : null)} />
       <div className={styles.dialogActions}>
-        <Button variant="ghost" size="dialog" onClick={onCancel}>
+        <Button variant="ghost" size="dialog" onClick={onCancel} disabled={gate.sent}>
           {lockCopy.back}
         </Button>
       </div>
@@ -1343,6 +1391,7 @@ function ManageCode({
   root,
   version,
   email,
+  gate,
   onDone,
   onCancel,
 }: {
@@ -1351,6 +1400,7 @@ function ManageCode({
   root: Uint8Array;
   version: number;
   email: string | null;
+  gate: LockGate;
   onDone: (codeKey: CodeKeyInput) => Promise<void>;
   onCancel?: () => void;
 }) {
@@ -1386,6 +1436,7 @@ function ManageCode({
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (!minted || busy) return;
+    const signal = gate.signal();
     setBusy(true);
     setMessage(null);
     try {
@@ -1399,6 +1450,7 @@ function ManageCode({
         tenantId: status.tenantId,
         codeKey: minted.codeKey,
       });
+      signal.throwIfAborted();
       if (!matches) {
         setMessage(lockCopy.confirmWrong);
         return;
@@ -1418,14 +1470,17 @@ function ManageCode({
         arguments: args,
         savedCodeConfirmed: kind === "recovery",
         ...appCodes.sent(),
+        gate,
       });
+      if (signal.aborted) return;
       appCodes.passed();
       await onDone(minted.codeKey);
     } catch (error) {
+      if (signal.aborted) return;
       appCodes.refused(errorCode(error));
       setMessage(errorText(error));
     } finally {
-      setBusy(false);
+      if (!signal.aborted) setBusy(false);
     }
   }
 
@@ -1457,7 +1512,7 @@ function ManageCode({
             {lockCopy.codeSavedContinue}
           </Button>
           {onCancel ? (
-            <Button variant="ghost" size="dialog" onClick={onCancel}>
+            <Button variant="ghost" size="dialog" onClick={onCancel} disabled={gate.sent}>
               {lockCopy.back}
             </Button>
           ) : null}
@@ -1498,7 +1553,17 @@ function ManageCode({
           {busy ? lockCopy.confirming : lockCopy.confirm}
         </Button>
         {onCancel ? (
-          <Button variant="ghost" size="dialog" onClick={() => setConfirming(false)}>
+          <Button
+            variant="ghost"
+            size="dialog"
+            disabled={gate.sent}
+            onClick={() => {
+              if (gate.restart()) {
+                setBusy(false);
+                setConfirming(false);
+              }
+            }}
+          >
             {lockCopy.back}
           </Button>
         ) : null}
@@ -1522,6 +1587,7 @@ function ManageDialog({
   onChanged: () => Promise<void>;
   onClose: () => void;
 }) {
+  const gate = useLockGate(onClose);
   const [busyWrap, setBusyWrap] = useState<string | null>(null);
   const appCodes = useAppCodes(status);
   const [message, setMessage] = useState<string | null>(null);
@@ -1532,6 +1598,7 @@ function ManageDialog({
 
   async function remove(wrapId: string) {
     if (busyWrap) return;
+    const signal = gate.signal();
     setBusyWrap(wrapId);
     setMessage(null);
     try {
@@ -1542,25 +1609,43 @@ function ManageDialog({
         arguments: args,
         seed,
         clock: status,
+        signal,
       });
-      await removeLockWrap({
-        cellId: status.cellId,
-        wrapId,
-        proof,
-        ...appCodes.sent(),
-      });
+      if (signal.aborted) return;
+      await gate.send(() =>
+        removeLockWrap({
+          cellId: status.cellId,
+          wrapId,
+          proof,
+          ...appCodes.sent(),
+        })
+      );
+      if (signal.aborted) return;
       appCodes.passed();
       await onChanged();
     } catch (error) {
+      if (signal.aborted) return;
       appCodes.refused(errorCode(error));
       setMessage(errorText(error));
     } finally {
-      setBusyWrap(null);
+      if (!signal.aborted) setBusyWrap(null);
     }
   }
 
+  function choose(next: typeof mode) {
+    if (!gate.restart()) return;
+    setBusyWrap(null);
+    setMessage(null);
+    setMode(next);
+  }
+  async function done() {
+    const signal = gate.signal();
+    await onChanged();
+    if (!signal.aborted) choose("list");
+  }
+
   return (
-    <Modal open title={lockCopy.manageTitle} onClose={onClose} width={420} placement="top">
+    <Modal open title={lockCopy.manageTitle} onClose={gate.close} width={420} placement="top">
       <div className={styles.dialogBody}>
         {mode === "password" ? (
           <ManagePassword
@@ -1568,22 +1653,18 @@ function ManageDialog({
             root={root}
             version={version}
             email={email}
-            onDone={async () => {
-              await onChanged();
-              setMode("list");
-            }}
-            onCancel={() => setMode("list")}
+            gate={gate}
+            onDone={done}
+            onCancel={() => choose("list")}
           />
         ) : mode === "passkey" ? (
           <ManagePasskey
             status={status}
             root={root}
             version={version}
-            onDone={async () => {
-              await onChanged();
-              setMode("list");
-            }}
-            onCancel={() => setMode("list")}
+            gate={gate}
+            onDone={done}
+            onCancel={() => choose("list")}
           />
         ) : mode === "recovery" || mode === "contact" ? (
           <ManageCode
@@ -1592,11 +1673,9 @@ function ManageDialog({
             root={root}
             version={version}
             email={email}
-            onDone={async () => {
-              await onChanged();
-              setMode("list");
-            }}
-            onCancel={() => setMode("list")}
+            gate={gate}
+            onDone={done}
+            onCancel={() => choose("list")}
           />
         ) : (
           <>
@@ -1630,22 +1709,22 @@ function ManageDialog({
             </div>
             <TotpGate status={status} codes={appCodes} />
             <div className={styles.methodList}>
-              <Button size="detail" onClick={() => setMode("password")}>
+              <Button size="detail" disabled={gate.sent} onClick={() => choose("password")}>
                 {lockCopy.addPassword}
               </Button>
-              <Button size="detail" onClick={() => setMode("passkey")}>
+              <Button size="detail" disabled={gate.sent} onClick={() => choose("passkey")}>
                 {lockCopy.addPasskey}
               </Button>
-              <Button size="detail" onClick={() => setMode("recovery")}>
+              <Button size="detail" disabled={gate.sent} onClick={() => choose("recovery")}>
                 {lockCopy.replaceRecovery}
               </Button>
-              <Button size="detail" onClick={() => setMode("contact")}>
+              <Button size="detail" disabled={gate.sent} onClick={() => choose("contact")}>
                 {lockCopy.replaceContact}
               </Button>
             </div>
             <StatusMessage message={message} />
             <div className={styles.dialogActions}>
-              <Button variant="primary" size="dialog" onClick={onClose}>
+              <Button variant="primary" size="dialog" onClick={gate.close} disabled={gate.sent}>
                 {lockCopy.done}
               </Button>
             </div>
@@ -1683,24 +1762,6 @@ export function WaitFacts({ wait }: { wait: TenantLockWait }) {
   );
 }
 
-// A closed check must not retry the request when its answer arrives.
-export function LockProofDialog({
-  onProved,
-  onClose,
-  ...props
-}: ComponentProps<typeof ProofDialog>) {
-  const gate = useLockGate(onClose);
-  return (
-    <ProofDialog
-      {...props}
-      onClose={gate.close}
-      onProved={() => {
-        if (gate.active()) onProved();
-      }}
-    />
-  );
-}
-
 /**
  * The path for an owner without any unlock secret: it states what the request costs, then starts
  * it, passing the emailed code and the passkey or app check the server asks for on the way.
@@ -1710,6 +1771,7 @@ export function LostDialog({
   operation: fixed,
   email,
   onStarted,
+  refreshWait = readLockStatus,
   onClose,
   onSignedOut,
 }: {
@@ -1717,6 +1779,7 @@ export function LostDialog({
   operation?: HomeWaitOperation;
   email: string | null;
   onStarted: (wait: TenantLockWait) => void;
+  refreshWait?: () => Promise<LockStatus | null>;
   onClose: () => void;
   onSignedOut: () => void;
 }) {
@@ -1732,7 +1795,8 @@ export function LostDialog({
       : dayMonthTime(new Date(openedAt + status.waitHours * 3_600_000).toISOString());
 
   async function start() {
-    if (!operation) return;
+    if (!operation || !gate.restart()) return;
+    const signal = gate.signal();
     setMessage(null);
     try {
       const wait = await gate.send(() => startLockWait({ operation }));
@@ -1740,6 +1804,20 @@ export function LostDialog({
       setStarted(wait);
       onStarted(wait);
     } catch (error) {
+      if (!gate.active()) return;
+      if (lostReply(error)) {
+        setMessage(lockCopy.lostReply);
+        const current = await refreshWait().catch(() => null);
+        if (
+          !signal.aborted &&
+          current?.cellId === status.cellId &&
+          current.sessionId === status.sessionId &&
+          current.wait?.operation === operation
+        ) {
+          setStarted(current.wait);
+        }
+        return;
+      }
       const code = errorCode(error);
       if (code === "FACTOR_CHECK_REQUIRED") setProof("factor_check");
       else if (code === "EMAIL_CHECK_REQUIRED") setProof("mailbox");
@@ -1750,7 +1828,7 @@ export function LostDialog({
 
   if (proof) {
     return (
-      <LockProofDialog
+      <ProofDialog
         need={proof}
         email={email}
         onProved={() => {
@@ -1815,7 +1893,16 @@ export function LostDialog({
                 variant="ghost"
                 size="dialog"
                 disabled={gate.sent}
-                onClick={fixed ? gate.close : () => setOperation(null)}
+                onClick={
+                  fixed
+                    ? gate.close
+                    : () => {
+                        if (gate.restart()) {
+                          setOperation(null);
+                          setMessage(null);
+                        }
+                      }
+                }
               >
                 {fixed ? lockCopy.cancel : lockCopy.back}
               </Button>
@@ -1913,7 +2000,7 @@ export function TenantLockHome({
       outcome = await cancelWaitWithRoot(status, unlocked.root, unlocked.version);
     } catch (error) {
       if (errorCode(error) === "EXOMEM_SESSION_INVALID") onSignedOut();
-      outcome = "failed";
+      outcome = lostReply(error) ? "unknown" : "failed";
     }
     setCancelling(false);
     waitCancelAnswered(outcome);
@@ -1994,7 +2081,9 @@ export function TenantLockHome({
                 ? lockCopy.waitCancelled
                 : waitNote === "nothingLive"
                   ? lockCopy.nothingWaiting
-                  : lockCopy.cancelFailed}
+                  : waitNote === "unknown"
+                    ? lockCopy.lostReply
+                    : lockCopy.cancelFailed}
             </p>
           )}
         </>
@@ -2041,13 +2130,14 @@ export function TenantLockHome({
             // A locked app's pair just lifted its lock, so the status must say so before Manage.
             if (waitCancel !== "none" || status.totpLocked) void refresh();
           }}
+          refreshWait={refresh}
           onLost={status.wait ? undefined : () => setDialog("lost")}
           onClose={(outcome) => {
             setDialog(null);
             setManageAfterUnlock(false);
             if (outcome) {
               waitCancelAnswered(outcome);
-              void refresh();
+              if (outcome !== "unknown") void refresh();
             }
           }}
         />
@@ -2056,6 +2146,7 @@ export function TenantLockHome({
         <LostDialog
           status={status}
           email={email}
+          refreshWait={refresh}
           onStarted={() => {
             setWaitNote("none");
             void refresh();

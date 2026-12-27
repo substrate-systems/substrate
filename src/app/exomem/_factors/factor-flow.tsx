@@ -16,6 +16,7 @@ import { Modal } from "@/components/exomem/Modal";
 import { TextField } from "@/components/exomem/TextField";
 import type { PasskeyView } from "@/lib/exomem-hosted/passkeys";
 import type { CeremonyProof } from "@/lib/exomem/ceremony-protocol";
+import { useLockGate } from "../_lock/use-lock-gate";
 import { useHeldRoot } from "../_lock/held-root";
 import type { FactorCeremony, LockedFactorProof } from "../_lock/locked-removal";
 import home from "../home/home.module.css";
@@ -266,6 +267,7 @@ export function FactorFlow({
 }) {
   const [step, setStep] = useState<Step>(() => nextStep(task, card, NOTHING_SETTLED, lockOn));
   const [held] = useHeldRoot();
+  const gate = useLockGate(onClose);
   const ran = useRef(false);
   // What the person settled lives in a ref: each change of it also sets the step, which renders.
   const latest = useRef({ settled: NOTHING_SETTLED, card });
@@ -399,9 +401,11 @@ export function FactorFlow({
   async function addAppProof(authenticatorId: string): Promise<CeremonyProof | null | "unheld"> {
     if (!lockedAdd(task, latest.current.card, latest.current.settled, lockOn)) return null;
     const { signWithHeldRoot } = await import("../_lock/locked-removal");
+    if (!gate.active()) return "unheld";
     const proof = await signWithHeldRoot(
       { operation: "addApp", arguments: { authenticatorId } },
-      held
+      held,
+      gate.signal()
     );
     if (proof) return proof;
     settle({ unlocked: false });
@@ -648,14 +652,12 @@ export function FactorFlow({
             try {
               const authenticatorId = step.enrolment.authenticatorId;
               const proof = await addAppProof(authenticatorId);
-              if (proof === "unheld") return "done";
+              if (!gate.active() || proof === "unheld") return "done";
               const codeKey = latest.current.settled.codeKey;
-              const done = codeKey
-                ? await withFreeVersion(
-                    (key) => confirmApp(authenticatorId, code, key, proof),
-                    codeKey
-                  )
-                : await confirmApp(authenticatorId, code, null, proof);
+              const confirm = (key: CodeKeyInput | null) =>
+                gate.send(() => confirmApp(authenticatorId, code, key, proof));
+              const done = codeKey ? await withFreeVersion(confirm, codeKey) : await confirm(null);
+              if (!done || !gate.active()) return "done";
               if (done.recovered) {
                 onRecovered();
                 return "done";
@@ -665,6 +667,7 @@ export function FactorFlow({
               setStep({ kind: "app_added", firstFactor });
               return "done";
             } catch (error) {
+              if (!gate.active()) return "done";
               // The confirmation that lost its reply can have ended the recovery.
               if (recovering.current && !serverRefused(error)) {
                 if ((await readOutcome("open")).home) {
@@ -690,7 +693,8 @@ export function FactorFlow({
             }
           }}
           onRestart={() => setStep({ kind: "working" })}
-          onCancel={onClose}
+          onCancel={gate.close}
+          sent={gate.sent}
         />
       );
       break;
@@ -751,7 +755,7 @@ export function FactorFlow({
 
   const firstFactorAdded = (step.kind === "named" || step.kind === "app_added") && step.firstFactor;
   return (
-    <Modal open onClose={onClose} title={title} width={420} placement="top" phoneFullWidth>
+    <Modal open onClose={gate.close} title={title} width={420} placement="top" phoneFullWidth>
       <div ref={body} className={styles.dialogBody}>
         {firstFactorAdded ? (
           <p className={home.dialogText} role="status">
@@ -1292,10 +1296,12 @@ function AppStep({
   enrolment,
   onConfirm,
   onRestart,
+  sent,
   onCancel,
 }: {
   enrolment: AppEnrolment;
   onConfirm: (code: string) => Promise<"done" | "wrong" | "expired">;
+  sent: boolean;
   onRestart: () => void;
   onCancel: () => void;
 }) {
@@ -1371,7 +1377,7 @@ function AppStep({
             {flowCopy.tryAgain}
           </Button>
         ) : null}
-        <Button variant="ghost" size="dialog" onClick={onCancel}>
+        <Button variant="ghost" size="dialog" disabled={sent} onClick={onCancel}>
           {flowCopy.cancel}
         </Button>
       </div>
@@ -1468,6 +1474,10 @@ export function ProofDialog({
   onClose: () => void;
   onSignedOut: () => void;
 }) {
+  const gate = useLockGate(onClose);
+  function proved() {
+    if (gate.active()) onProved();
+  }
   const [card, setCard] = useState<
     { card: SecurityCard; passkeysOffered: boolean } | "failed" | null
   >(null);
@@ -1488,7 +1498,7 @@ export function ProofDialog({
   return (
     <Modal
       open
-      onClose={onClose}
+      onClose={gate.close}
       title={need === "factor_check" ? flowCopy.checkTitle : flowCopy.emailTitle}
       width={420}
       placement="top"
@@ -1498,8 +1508,8 @@ export function ProofDialog({
         {need === "mailbox" ? (
           <MailboxStep
             email={email}
-            onPassed={onProved}
-            onCancel={onClose}
+            onPassed={proved}
+            onCancel={gate.close}
             onSignedOut={onSignedOut}
           />
         ) : card === "failed" ? (
@@ -1508,7 +1518,7 @@ export function ProofDialog({
               {flowCopy.failed}
             </p>
             <div className={styles.dialogActions}>
-              <Button variant="ghost" size="dialog" onClick={onClose}>
+              <Button variant="ghost" size="dialog" onClick={gate.close}>
                 {flowCopy.cancel}
               </Button>
             </div>
@@ -1517,8 +1527,8 @@ export function ProofDialog({
           <CheckStep
             card={card.card}
             passkeysOffered={card.passkeysOffered}
-            onChecked={onProved}
-            onCancel={onClose}
+            onChecked={proved}
+            onCancel={gate.close}
             onSignedOut={onSignedOut}
           />
         ) : (

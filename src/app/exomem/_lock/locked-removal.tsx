@@ -42,9 +42,11 @@ function signFactorCeremony(ceremony: FactorCeremony, status: LockStatus, key: H
  */
 export async function signWithHeldRoot(
   ceremony: FactorCeremony,
-  held: HeldRoot | null
+  held: HeldRoot | null,
+  signal: AbortSignal
 ): Promise<CeremonyProof | null> {
   const status = await readLockStatus();
+  signal.throwIfAborted();
   if (!held || held.cellId !== status.cellId) return null;
   return signFactorCeremony(ceremony, status, held);
 }
@@ -167,6 +169,7 @@ export function LockedFactorGate({
     <UnlockDialog
       status={status}
       title={title}
+      onWaitRead={setStatus}
       onUnlocked={(root, version) => {
         const key = { cellId: status.cellId, root, version };
         setUnlockedHere(true);

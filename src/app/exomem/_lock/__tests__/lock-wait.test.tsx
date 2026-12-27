@@ -116,6 +116,9 @@ let pendingCheck: Promise<void> | undefined;
 before(() => {
   for (const path of [
     "../lock.module.css",
+    "../../_factors/factors.module.css",
+    "../../home/home.module.css",
+    "../../../../components/exomem/CodeSlots.module.css",
     "../../../../components/exomem/phone.module.css",
     "../../../../components/exomem/Button.module.css",
     "../../../../components/exomem/Modal.module.css",
@@ -157,39 +160,19 @@ before(() => {
       unlockWithPasswordCheck: unused,
     },
   });
-  // The factor checks have their own suites; here a check passes when the person clicks it.
-  mock.module("../../_factors/factor-flow.tsx", {
-    namedExports: {
-      ProofDialog: ({
-        need,
-        onProved,
-        onClose,
-      }: {
-        need: string;
-        onProved: () => void;
-        onClose: () => void;
-      }) => (
-        <>
-          <button
-            type="button"
-            onClick={async () => {
-              proofsAsked.push(need);
-              await pendingCheck;
-              onProved();
-            }}
-          >{`Pass the ${need} check`}</button>
-          <button type="button" onClick={onClose}>
-            Cancel check
-          </button>
-        </>
-      ),
-    },
-  });
+  // Keep the proof dialog mounted for real. Its answer can arrive after Cancel.
   mock.module("../../_factors/factor-api.ts", {
     namedExports: {
-      sendEmailCheck: unused,
-      passEmailCheck: unused,
-      readFactors: unused,
+      sendEmailCheck: async () => ({}),
+      passEmailCheck: async () => {
+        proofsAsked.push("mailbox");
+        await pendingCheck;
+      },
+      checkApp: async () => {
+        proofsAsked.push("factor_check");
+        await pendingCheck;
+      },
+      readFactors: async () => ({ card: { passkeys: [], authenticatorApp: { state: "active" } } }),
       refusalCode: (error: unknown) => (error instanceof HostedBrowserError ? error.code : null),
     },
   });
@@ -305,7 +288,20 @@ async function mount(element: ReactElement) {
         ?.dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true }));
     });
   };
-  return { root, text, button, fact, until, click, type, submit };
+  async function check(name: string) {
+    const input = document.querySelector<HTMLInputElement>(`dialog[open] input[name="${name}"]`);
+    assert.ok(input);
+    const setter = Object.getOwnPropertyDescriptor(
+      dom.window.HTMLInputElement.prototype,
+      "value"
+    )!.set!;
+    await act(async () => {
+      setter.call(input, "123456");
+      input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+    });
+    assert.equal(proofsAsked.length, 1);
+  }
+  return { root, text, button, fact, until, click, type, submit, check };
 }
 
 async function lockSection(props: { revision?: number; onNoticesStale?: () => void } = {}) {
@@ -466,7 +462,7 @@ it("states the lost path's terms, then starts the request once the emailed code 
   );
 
   await page.click("Start the request");
-  await page.click("Pass the mailbox check");
+  await page.check("email-check-code");
   await page.until(() => page.text().includes("Request started"), "the started request");
   assert.deepEqual(starts, ["delete", "delete"]);
   assert.deepEqual(proofsAsked, ["mailbox"]);
@@ -680,7 +676,7 @@ it("uses a matured export request without a proof, passing the checks it asks ag
   assert.ok(page.text().includes(`Closes ${dayMonthTime(wait.closesAt)}`));
   assert.equal(page.button("I lost every unlock method"), undefined, "one request at a time");
   await page.click("Use the request that waited");
-  await page.click("Pass the factor_check check");
+  await page.check("authenticator-code");
   await page.until(() => sent.length === 2, "the second call");
   assert.deepEqual(sent, [null, null]);
 });
@@ -705,8 +701,8 @@ it("a late factor check cannot use a request after Cancel", async () => {
     run: async () => (++calls === 1 ? { code: "FACTOR_CHECK_REQUIRED", text: "check" } : null),
   });
   await page.click("Use the request that waited");
-  await page.click("Pass the factor_check check");
-  await page.click("Cancel check");
+  await page.check("authenticator-code");
+  await page.click("Cancel");
   await act(async () => answer.resolve());
   assert.equal(calls, 1);
 });
@@ -723,8 +719,8 @@ it("a late email check cannot start a wait after Cancel", async () => {
   const page = await gate({ status: lockedStatus(null), run: () => assert.fail("no export") });
   await page.click("I lost every unlock method");
   await page.click("Start the request");
-  await page.click("Pass the mailbox check");
-  await page.click("Cancel check");
+  await page.check("email-check-code");
+  await page.click("Cancel");
   await act(async () => answer.resolve());
   assert.equal(calls, 1);
 });

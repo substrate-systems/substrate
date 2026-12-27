@@ -57,6 +57,10 @@ export function Modal({
       ref={ref}
       className={`${styles.modal} ${WIDTH_CLASS[width]} ${phoneFullWidth ? styles.phoneFullWidth : ""} ${placement === "top" ? styles.top : ""}`}
       aria-labelledby={titleId}
+      onClose={(event) => {
+        // A second Escape can close the native dialog even when the caller still needs it.
+        if (open && !event.currentTarget.open) event.currentTarget.showModal();
+      }}
       onCancel={(event) => {
         // Esc: the caller decides what closing means for its current step.
         event.preventDefault();

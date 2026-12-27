@@ -310,7 +310,7 @@ function HomeSession({ children, ...session }: Session & { children: ReactNode }
         open={home.signedOut}
         onDone={() => window.location.replace(appPagePathHere("/exomem"))}
       />
-      {!home.signedOut && home.exportDialogs}
+      {inHome && !home.signedOut && home.exportDialogs}
       {inHome && home.factors.dialog}
       {inHome && !home.signedOut && home.storageOpen && account?.kind === "owner" && (
         <StorageDialog
