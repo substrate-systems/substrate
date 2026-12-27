@@ -50,7 +50,7 @@ export default function ExomemDocsPage() {
   return (
     <DocsFinder>
       <ExomemPublicPage
-        title="Evermatter Cloud documentation"
+        title="How to connect Evermatter"
         note="Connect and use Evermatter"
         drawing={{ picture: "plug" }}
         search={<DocsSearch />}
