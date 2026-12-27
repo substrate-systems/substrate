@@ -5,16 +5,24 @@ export type AppFamily = "claude-ai" | "chatgpt" | "claude-code";
 
 /**
  * An app's own sign beside its name. It is a letter and not the vendor's logo: the public brand
- * rules of OpenAI and Anthropic ask for their permission before a site shows one.
+ * rules of OpenAI and Anthropic ask for their permission before a site shows one. An app without a
+ * name gets "AI".
  */
-export function AppMark({ app, className = "" }: { app: AppFamily; className?: string }) {
+export function AppMark({
+  app,
+  className = "",
+}: {
+  app: AppFamily | "another";
+  className?: string;
+}) {
+  const named = app !== "another";
   return (
     <span
-      className={`${styles.mark} ${className}`}
-      title={CLIENT_FAMILY_NAMES[app]}
+      className={`${styles.mark} ${named ? "" : styles.plain} ${className}`}
+      title={named ? CLIENT_FAMILY_NAMES[app] : undefined}
       aria-hidden="true"
     >
-      {CLIENT_FAMILY_GLYPHS[app]}
+      {named ? CLIENT_FAMILY_GLYPHS[app] : "AI"}
     </span>
   );
 }

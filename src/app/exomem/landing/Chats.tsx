@@ -7,12 +7,11 @@ import { useDrawing, usePointField } from "@/components/exomem/point-field/Point
 import { clamp01 } from "@/components/exomem/point-field/math";
 import { sticks } from "@/components/exomem/point-field/sticks";
 import { topics, type Topics } from "@/components/exomem/point-field/drawings/topics";
-import { CLIENT_FAMILY_NAMES } from "@/lib/exomem-hosted/client-platforms";
 import base from "./base.module.css";
 import styles from "./Chats.module.css";
 import { namesIn } from "./own-words";
 import { AppSays, MemoryNote, YouSay } from "./said";
-import { dateOf, TOPICS, type Chat, type DemoApp } from "./story";
+import { dateOf, DEMO_APPS, TOPICS, type Chat, type DemoApp } from "./story";
 
 const CHATS = TOPICS.flatMap(({ told, asked }) => [told, asked]);
 /** The visitor's own chat comes after the others. */
@@ -174,7 +173,7 @@ export function Chats() {
                 </AppSays>
               </div>
               <div className={styles.compose} aria-hidden="true">
-                <span>Message {CLIENT_FAMILY_NAMES[chat.app]}</span>
+                <span>Message {DEMO_APPS[chat.app].inText}</span>
                 <span className={styles.send}>
                   <UpArrow />
                 </span>
@@ -192,7 +191,7 @@ function ChatHead({ app }: { app: DemoApp }) {
   return (
     <header className={styles.head}>
       <AppMark app={app} />
-      <b>{CLIENT_FAMILY_NAMES[app]}</b>
+      <b>{DEMO_APPS[app].name}</b>
       <span className={styles.connected}>
         <DotE />
         <span>
@@ -352,8 +351,8 @@ function OwnChat({
           ref={input}
           maxLength={90}
           autoComplete="off"
-          placeholder={`Message ${CLIENT_FAMILY_NAMES[app]}`}
-          aria-label={`Try it: tell ${CLIENT_FAMILY_NAMES[app]} something`}
+          placeholder={`Message ${DEMO_APPS[app].inText}`}
+          aria-label={`Try it: tell ${DEMO_APPS[app].inText} something`}
         />
         <button className={base.iconButton} aria-label="Send">
           <UpArrow />

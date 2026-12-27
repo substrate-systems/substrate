@@ -4,12 +4,11 @@ import { useEffect, useRef, useState, type PointerEvent } from "react";
 import { DotE } from "@/components/exomem/DotE";
 import { useDrawing, usePointField } from "@/components/exomem/point-field/PointFieldProvider";
 import { sideBySide } from "@/components/exomem/point-field/drawings/side-by-side";
-import { CLIENT_FAMILY_NAMES } from "@/lib/exomem-hosted/client-platforms";
 import base from "./base.module.css";
 import { centreInRow } from "./centre-in-row";
 import { YouSay, Words } from "./said";
 import styles from "./SameQuestion.module.css";
-import { SAME_QUESTIONS, type SameQuestion as Question } from "./story";
+import { DEMO_APPS, SAME_QUESTIONS, type SameQuestion as Question } from "./story";
 import { swipeEnds } from "./swipe";
 import { useSeen } from "./use-seen";
 
@@ -17,7 +16,7 @@ const SETTLE = { duration: 300, easing: "cubic-bezier(.2,.8,.2,1)" };
 const STILL = { x: 0, alpha: 1 };
 
 const sourceOf = ({ from }: Question) =>
-  `You said it on ${from.date}, in ${CLIENT_FAMILY_NAMES[from.app]}`;
+  `You said it on ${from.date}, in ${DEMO_APPS[from.app].inText}`;
 
 export function SameQuestion() {
   const compare = useRef<HTMLDivElement>(null);

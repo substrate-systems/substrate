@@ -12,3 +12,7 @@
   font: 500 13px/1 var(--font-mono-exo);
   letter-spacing: 0;
 }
+
+.plain {
+  font-size: 12px;
+}

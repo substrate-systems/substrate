@@ -5,7 +5,12 @@
  */
 
 /** The apps the examples speak in. */
-export type DemoApp = "claude-ai" | "chatgpt";
+/** The drawn chats: Claude, and one app without a name, as OpenAI allows no drawn ChatGPT chat. */
+export type DemoApp = "claude-ai" | "another";
+export const DEMO_APPS: Record<DemoApp, { name: string; inText: string }> = {
+  "claude-ai": { name: "Claude", inText: "Claude" },
+  another: { name: "Your other AI app", inText: "your other AI app" },
+};
 
 export type Chat = {
   app: DemoApp;
@@ -66,7 +71,7 @@ export const TOPICS: { names: string[]; told: Chat; asked: Chat }[] = [
       answer: "Noted. That puts it at the top of the 31 you have tasted.",
     },
     asked: {
-      app: "chatgpt",
+      app: "another",
       when: "20 August",
       later: "six months later, in another app",
       you: "Which beans do I order again?",
@@ -102,7 +107,7 @@ export const SAME_QUESTIONS: SameQuestion[] = [
     question: "What size boots do I get Leo?",
     without: "How old is he? Measure his foot and compare it with a size chart.",
     with: "He was a 34 in November, so go for a 35.",
-    from: { name: "Leo", date: "6 November", app: "chatgpt" },
+    from: { name: "Leo", date: "6 November", app: "another" },
     names: ["Leo", "Size 34", "Swims", "Birthday in May"],
   },
   {
@@ -565,7 +570,7 @@ export const GRAPH_QUESTIONS: GraphQuestion[] = [
   },
   {
     question: "What do I fix before winter?",
-    app: "chatgpt",
+    app: "another",
     path: [
       [11, 12],
       [12, 13],
