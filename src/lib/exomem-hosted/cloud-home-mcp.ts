@@ -227,28 +227,16 @@ type HomeToolCall =
   | {
       name: "memory_settings";
       arguments:
-<<<<<<< HEAD
-        | {
-            operation: "settings.set";
-            arguments: {
-              prominence: CloudHomeLevel;
-              expected_revision: string;
-              context: CloudHomeContext;
-            };
-          }
-        | {
-            operation: "settings.clear";
-            arguments: { context: CloudHomeContext; expected_revision: string };
-          }
-        | {
-            operation: "records.refresh_source";
-            arguments: { connection: { provider: typeof SOURCE_PROVIDER }; schedule: object };
-          };
-=======
         | Record<string, never>
         | { change: { involvement: CloudHomeLevel }; context: CloudHomeContext }
         | { reset: ["involvement"]; context: CloudHomeContext };
->>>>>>> origin/main
+    }
+  | {
+      name: "manage_memory";
+      arguments: {
+        operation: "records.refresh_source";
+        arguments: { connection: { provider: typeof SOURCE_PROVIDER }; schedule: object };
+      };
     }
   | { name: "read_instructions"; arguments: { profile: "compact"; section: BootstrapSection } }
   | ReturnType<typeof filingStatusCall>
