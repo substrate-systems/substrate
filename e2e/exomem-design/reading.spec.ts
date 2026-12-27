@@ -105,6 +105,39 @@ test("the docs search reads the page's own text", async ({ page }) => {
   await expect(section(page, "Connect ChatGPT")).toBeInViewport();
 });
 
+test("a link in the list of contents glides to its section, and Back does not", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  /** How many places the page passes on its way, and that it came to rest. */
+  const places = async (move: () => Promise<unknown>) => {
+    const seen = page.evaluate(
+      () =>
+        new Promise<number>((resolve) => {
+          const passed = new Set<number>();
+          let rest = 0;
+          let last = scrollY;
+          const look = () => {
+            rest = passed.size && scrollY === last ? rest + 1 : 0;
+            if (scrollY !== last) passed.add((last = scrollY));
+            if (rest < 15) requestAnimationFrame(look);
+            else resolve(passed.size);
+          };
+          look();
+        })
+    );
+    await move();
+    return seen;
+  };
+  await page.goto("/exomem/terms");
+  const link = contents(page).getByRole("link").last();
+  expect(await places(() => link.click())).toBeGreaterThan(5);
+  expect(await places(() => page.goBack())).toBe(1);
+
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  expect(await places(() => link.click())).toBe(1);
+});
+
 test("docs shows every section without scripts", async ({ browser }) => {
   const context = await browser.newContext({ javaScriptEnabled: false });
   const page = await context.newPage();

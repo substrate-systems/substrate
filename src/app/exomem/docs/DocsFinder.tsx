@@ -133,9 +133,10 @@ export function DocsStart({ address }: { address: string | null }) {
     history.replaceState(null, "", `#${section}`);
     // The steps stand under the tiles; where they begin too low to be seen, the page moves up.
     const steps = document.getElementById(section)!;
+    const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
     if (steps.getBoundingClientRect().top > innerHeight * 0.72)
-      tiles.current!.scrollIntoView({ block: "start" });
-    if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+      tiles.current!.scrollIntoView({ block: "start", behavior: still ? "auto" : "smooth" });
+    if (still) return;
     steps.animate([{ opacity: 0.2, transform: "translateY(8px)" }, {}], {
       duration: 320,
       easing: "ease-out",

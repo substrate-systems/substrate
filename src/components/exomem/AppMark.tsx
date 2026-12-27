@@ -6,8 +6,8 @@ export type AppFamily = "claude-ai" | "chatgpt" | "claude-code";
 /**
  * An app's own sign beside its name. It is a letter and not the vendor's logo: the public brand
  * rules of OpenAI and Anthropic ask for their permission before a site shows one. An app without a
- * name gets "AI", and so does each app in a chat: its name stands beside it, and the letter would
- * read as a logo that failed to load. Where apps stand side by side, the letters tell them apart.
+ * name gets "AI", and so does each app in a chat, where a lone letter reads as a logo that failed
+ * to load. Where apps stand side by side, the letters tell them apart.
  */
 export function AppMark({
   app,
