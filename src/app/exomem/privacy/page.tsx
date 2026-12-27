@@ -33,7 +33,7 @@ export default function ExomemPrivacyPage() {
     <ExomemPublicPage
       page="/exomem/privacy"
       title="Privacy"
-      note="Revised 26 December 2026"
+      note="Revised 27 December 2026"
       drawing={{ summary: PRIVACY_SUMMARY }}
       start={
         <div data-prose>
@@ -120,6 +120,7 @@ export default function ExomemPrivacyPage() {
           obligations. If we ask for optional consent, you can withdraw it without affecting earlier
           lawful processing.
         </p>
+        <p>We do not use your content to train AI models.</p>
       </Section>
 
       <Section id="security-boundary" title="The security boundary" gist={gist("boundary")}>

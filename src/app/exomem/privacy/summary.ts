@@ -26,9 +26,9 @@ const POINTS: readonly Short<SummaryPoint>[] = [
   },
   {
     says: {
-      picture: "plug",
-      title: "Your AI app has its own terms",
-      detail: "What you send through it follows them",
+      picture: "cap",
+      title: "Never used for training",
+      detail: "We do not train AI models on it",
     },
   },
   {
