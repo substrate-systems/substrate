@@ -1,6 +1,4 @@
 .form {
-  --challenge-gap: 18px;
-
   display: grid;
   width: 100%;
   text-align: left;

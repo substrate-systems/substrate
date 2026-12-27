@@ -9,22 +9,26 @@ import {
   type FormEvent,
   type MouseEvent,
 } from "react";
+import { useRouter } from "next/navigation";
 import { flushSync } from "react-dom";
 import { switchAnalyticsOff } from "@/lib/analytics";
 import { productHref } from "@/lib/exomem/product-href";
 import { handOverAddress } from "../_journey/start-handover";
+import { botCheck } from "../_journey/turnstile";
 import { EmailCheckWords, nod, useEmailCheck } from "../_journey/use-email-check";
 import base from "./base.module.css";
 import styles from "./EmailStart.module.css";
-import { OneLabel, useLandingAccount } from "./LandingSession";
+import { EntryLink, OneLabel, useLandingAccount } from "./LandingSession";
 
 const START = "Start with your email";
 const HOME = "Go to Home";
 const OPEN = "Open Evermatter";
+const SIGN_IN = productHref("/exomem/sign-in");
 /** The width the field opens to, where there is room. */
 const FIELD_WIDTH = 400;
 /** The width animation, after which the button is free to size itself again. */
 const SETTLED_MS = 480;
+
 /**
  * "Start with your email": the button opens into the field. The address goes to the sign-in page
  * through this tab's storage, and that page sends the code (_journey/start-handover.ts). For a
@@ -32,7 +36,9 @@ const SETTLED_MS = 480;
  * JavaScript.
  */
 export function EmailStart() {
-  const { authenticated, href } = useLandingAccount();
+  const authenticated = useLandingAccount();
+  const router = useRouter();
+  const going = useRef(false);
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLSpanElement>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -108,9 +114,9 @@ export function EmailStart() {
     // No analytics from here on: before the address goes anywhere.
     switchAnalyticsOff();
     handOverAddress(field.value);
-    // A whole page load: the sign-in page would reload itself to leave the analytics of this page
-    // behind (privacy-safe-analytics.tsx), and could then ask for a second email.
-    window.location.assign(productHref("/exomem/sign-in"));
+    if (going.current) return;
+    going.current = true;
+    router.push(SIGN_IN);
   }
 
   const label = authenticated === true ? HOME : authenticated === false ? START : OPEN;
@@ -131,18 +137,21 @@ export function EmailStart() {
         box.current?.querySelector("a")?.focus();
       }}
     >
-      <a href={href} className={styles.button} onClick={openField}>
+      {/* Once the field is open, the step after it is fetched while the address is typed. */}
+      <EntryLink soon={shown} className={styles.button} onClick={openField}>
         <OneLabel labels={[START, HOME, OPEN]} label={label} />
-      </a>
+      </EntryLink>
       <form
         className={`${styles.form} ph-no-capture`}
-        action={productHref("/exomem/sign-in")}
+        action={SIGN_IN}
         onSubmit={submit}
         noValidate
       >
         {/* Without a name, so that a browser that submits the form itself puts no address in the URL. */}
         <input
           ref={input}
+          // Nothing of Cloudflare's loads for a visitor who leaves the field alone.
+          onFocus={() => botCheck.prepare()}
           onChange={(event) => email.check(event.target.value)}
           type="email"
           required

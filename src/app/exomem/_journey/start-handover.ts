@@ -1,7 +1,8 @@
 /**
  * The address a person typed on the landing page, on its way to the sign-in page of this tab.
  * It travels in sessionStorage and never in a URL, so it reaches no log, no history and no
- * analytics. The sign-in page takes it once and asks for the code with it.
+ * analytics. The sign-in page reads it for its first picture, and then takes it once and asks for
+ * the code with it.
  */
 const KEY = "evermatter-start-address";
 /**
@@ -18,11 +19,18 @@ export function handOverAddress(email: string): void {
   }
 }
 
-/** Takes the address that was handed over a moment ago, or null. It is gone afterwards. */
-export function takeHandedOverAddress(): string | null {
+export function forgetHandedOverAddress(): void {
+  try {
+    window.sessionStorage.removeItem(KEY);
+  } catch {
+    /* Nothing to forget. */
+  }
+}
+
+/** The address that was handed over a moment ago, or null. */
+export function handedOverAddress(): string | null {
   try {
     const raw = window.sessionStorage.getItem(KEY);
-    window.sessionStorage.removeItem(KEY);
     const value = JSON.parse(raw ?? "null") as {
       email?: unknown;
       at?: unknown;

@@ -1,11 +1,15 @@
 "use client";
 
 import { productHref } from "@/lib/exomem/product-href";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useEffectEvent, useId, useState } from "react";
 import { CodeSlots } from "@/components/exomem/CodeSlots";
 import phone from "@/components/exomem/phone.module.css";
 import { FORMER_COOKIE_PATHS, moveFormerCookies } from "@/lib/exomem-hosted/hosted-browser";
-import { OWNER_SIGN_IN_TTL_MS, SIGN_IN_CODE_MAX_ATTEMPTS } from "@/lib/exomem/access-limits";
+import {
+  OWNER_SIGN_IN_TTL_MS,
+  SIGN_IN_CODE_DIGITS,
+  SIGN_IN_CODE_MAX_ATTEMPTS,
+} from "@/lib/exomem/access-limits";
 import { currentExomemTheme, currentExomemThemeChoice } from "@/lib/exomem/theme";
 import { followSignIn } from "../_factors/follow";
 import {
@@ -45,11 +49,17 @@ type Phase =
  */
 export function SignInCode({
   formNonce,
+  waiting = false,
+  hint,
   sentAt,
   onSpent,
   onSecondStep,
 }: {
   formNonce?: string;
+  /** The email is still being sent: a code typed now waits for that. */
+  waiting?: boolean;
+  /** Under the empty field. */
+  hint?: string;
   /** When this window's request was sent (ms), or null when the page does not know it. */
   sentAt: number | null;
   /** Tells the step that the person needs a new email to go on. */
@@ -88,8 +98,15 @@ export function SignInCode({
     return () => window.clearTimeout(timer);
   }, [sentAt]);
 
+  const typedEarly = useEffectEvent(() => {
+    if (code.length === SIGN_IN_CODE_DIGITS) void submit(code);
+  });
+  useEffect(() => {
+    if (!waiting) typedEarly();
+  }, [waiting]);
+
   async function submit(digits: string) {
-    if (phase.kind === "checking" || phase.kind === "spent") return;
+    if (waiting || phase.kind === "checking" || phase.kind === "spent") return;
     // A tab that slept in the background can wake after its timer was due: check before sending.
     if (expired()) {
       spendExpired();
@@ -163,8 +180,6 @@ export function SignInCode({
     );
   }
 
-  // Idle, the line says what the field takes; it is the field's description too, so a screen
-  // reader hears it with the field.
   const line =
     phase.kind === "refused"
       ? phase.message
@@ -172,7 +187,9 @@ export function SignInCode({
         ? codeCopy.spent[phase.why]
         : phase.kind === "checking"
           ? codeCopy.working
-          : codeCopy.hint;
+          : hint;
+  // A screen reader hears what happened to a code with the field, and not the hint.
+  const describedBy = [phase.kind !== "idle" && lineId, stuck && helpId].filter(Boolean).join(" ");
   return (
     <div className={styles.code}>
       {phase.kind === "spent" ? (
@@ -191,20 +208,22 @@ export function SignInCode({
             }}
             onComplete={(digits) => void submit(digits)}
             state={phase.kind}
-            describedBy={stuck ? `${lineId} ${helpId}` : lineId}
+            describedBy={describedBy || undefined}
             stepFocus
           />
-          <p
-            id={lineId}
-            className={
-              phase.kind === "refused"
-                ? `${styles.codeLine} ${styles.codeLineAlert}`
-                : styles.codeLine
-            }
-            data-step-status
-          >
-            {line}
-          </p>
+          {line ? (
+            <p
+              id={lineId}
+              className={
+                phase.kind === "refused"
+                  ? `${styles.codeLine} ${styles.codeLineAlert}`
+                  : styles.codeLine
+              }
+              data-step-status={phase.kind !== "idle" || undefined}
+            >
+              {line}
+            </p>
+          ) : null}
         </>
       )}
       {stuck ? (

@@ -3,6 +3,7 @@
 import { Component, createRef, type MouseEvent, type ReactNode, type RefObject } from "react";
 import type { PointField } from "@/components/exomem/point-field/engine";
 import { continueFrom } from "../landing/continue-from";
+import { finishEntrances } from "../landing/finish-entrances";
 import styles from "./PageChange.module.css";
 
 /** The old text goes, and then the new one comes and rises. */
@@ -17,6 +18,8 @@ type Props = {
   field: PointField | null;
   /** Opens an address of this site. */
   open(href: string): void;
+  /** The page has taken the old one's place. */
+  onShown(page: string | null): void;
   children: ReactNode;
 };
 /** What a page leaves behind for the moment in which it goes. */
@@ -92,6 +95,7 @@ export class PageChange extends Component<Props> {
     const place = this.place.current!;
     const main = place.querySelector("main");
     if (!main) return null;
+    this.props.field?.takeBack();
     return {
       parts: [...place.children].filter((part) => part.tagName !== "SCRIPT"),
       opacity: getComputedStyle(main).opacity,
@@ -109,6 +113,7 @@ export class PageChange extends Component<Props> {
     this.travelled = null;
     this.path = location.pathname;
     if (left) this.leave(left);
+    else if (!this.leaving) this.props.onShown(this.props.page);
   }
 
   /** The new page opens at its top, or at the part that its address names. */
@@ -116,6 +121,8 @@ export class PageChange extends Component<Props> {
     const part = location.hash && document.getElementById(location.hash.slice(1));
     // The router leaves the page where it is when the top of the new text would show already.
     if (!part) scrollTo({ top: 0, behavior: "instant" });
+    // A step puts the focus where the person goes on typing.
+    if (!part && this.place.current!.contains(document.activeElement)) return;
     const from = part || this.place.current!.querySelector("main");
     if (from) continueFrom(from);
   }
@@ -128,12 +135,7 @@ export class PageChange extends Component<Props> {
     // An element that moves loses its place and begins the entrances of its styles again.
     going.scrollTop = this.stood;
     for (const [part, x, y] of scrolled) part.scrollTo({ left: x, top: y, behavior: "instant" });
-    for (const animation of going.getAnimations({ subtree: true }))
-      if (
-        animation instanceof CSSAnimation &&
-        Number.isFinite(animation.effect!.getComputedTiming().endTime)
-      )
-        animation.finish();
+    finishEntrances(going);
     this.place.current!.toggleAttribute("data-waiting", true);
     this.props.field?.pin();
     // Only the text goes. The foot stands until the new page comes, as in the design.
@@ -163,6 +165,7 @@ export class PageChange extends Component<Props> {
       COMES
     );
     this.props.field?.unpin();
+    this.props.onShown(this.props.page);
   }
 
   /** React no longer listens to the page that goes, and a second click must still count. */
@@ -180,7 +183,14 @@ export class PageChange extends Component<Props> {
         <div ref={this.place} className={styles.place}>
           {this.props.children}
         </div>
-        <div ref={this.going} className={styles.going} aria-hidden="true" onClick={this.follow} />
+        <div
+          ref={this.going}
+          className={styles.going}
+          aria-hidden="true"
+          onClick={this.follow}
+          // The second half of a double press on the landing's email field.
+          onSubmit={(event) => event.preventDefault()}
+        />
       </>
     );
   }

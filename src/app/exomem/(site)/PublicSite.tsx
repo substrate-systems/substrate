@@ -1,11 +1,12 @@
 "use client";
 
-import { useRef, type ReactNode } from "react";
+import { useCallback, useRef, useState, type ReactNode } from "react";
 import { useRouter, useSelectedLayoutSegment } from "next/navigation";
 import {
   PointFieldProvider,
   usePointField,
 } from "@/components/exomem/point-field/PointFieldProvider";
+import { InSite } from "../_journey/in-site";
 import { Header } from "../landing/Header";
 import { PageChange } from "./PageChange";
 
@@ -15,7 +16,9 @@ export function PublicSite({ children }: { children: ReactNode }) {
   const page = useSelectedLayoutSegment();
   return (
     <PointFieldProvider still={page !== null}>
-      <Pages page={page}>{children}</Pages>
+      <InSite value>
+        <Pages page={page}>{children}</Pages>
+      </InSite>
     </PointFieldProvider>
   );
 }
@@ -24,10 +27,19 @@ function Pages({ page, children }: { page: string | null; children: ReactNode })
   const header = useRef<HTMLElement>(null);
   const field = usePointField();
   const router = useRouter();
+  // The page that the header stands over: the old one until its text has gone.
+  const [shown, setShown] = useState(page);
+  const show = useCallback((page: string | null) => setShown(page), []);
   return (
     <>
-      <Header ref={header} page={page} />
-      <PageChange page={page} header={header} field={field} open={(href) => router.push(href)}>
+      <Header ref={header} page={page} bare={shown === "sign-in"} />
+      <PageChange
+        page={page}
+        header={header}
+        field={field}
+        open={(href) => router.push(href)}
+        onShown={show}
+      >
         {children}
       </PageChange>
     </>

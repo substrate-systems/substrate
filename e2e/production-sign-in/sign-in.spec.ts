@@ -82,7 +82,7 @@ test.describe.serial("sign-in with an emailed code", () => {
     await page.getByLabel(startCopy.emailLabel).fill(address);
     await page.getByRole("button", { name: startCopy.web.primary }).click();
     await expect(
-      page.getByRole("heading", { name: sentCopy.title }),
+      page.getByText(sentCopy.sentTo, { exact: true }),
       "The start form sent nothing: check the site's sign-in proof settings and this run's secret."
     ).toBeVisible({ timeout: 30_000 });
     code = await waitForCode(since);

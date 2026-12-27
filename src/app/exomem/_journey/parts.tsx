@@ -354,13 +354,24 @@ export function DoneLine({ children }: { children: ReactNode }) {
   );
 }
 
-/** Where the email went, with the way back to another address. */
-export function SentLine({ email, onChange }: { email: string; onChange: () => void }) {
+/** Where the email goes or went, with the way back to another address. */
+export function SentLine({
+  email,
+  sending,
+  onChange,
+}: {
+  email: string;
+  /** The server has not answered yet, so nothing was sent for certain. */
+  sending: boolean;
+  onChange: () => void;
+}) {
   return (
     <div className={`${styles.panel} ${styles.sent}`}>
-      <span className={styles.sentLabel}>{sentCopy.sentTo}</span>
-      <span className={styles.sentAddress} title={email}>
-        {email}
+      <span className={styles.sentWhere} data-step-status>
+        <span className={styles.sentLabel}>{sending ? sentCopy.sendingTo : sentCopy.sentTo}</span>{" "}
+        <span className={styles.sentAddress} title={email}>
+          {email}
+        </span>
       </span>
       <button type="button" className={styles.sentChange} onClick={onChange}>
         {sentCopy.change}

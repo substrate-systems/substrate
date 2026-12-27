@@ -19,13 +19,8 @@ before(() => {
   mock.module("../turnstile", {
     namedExports: {
       ChallengeError: class ChallengeError extends Error {},
-      useTurnstile: () => ({
-        mount: () => {},
-        token: async () => "token",
-        reset: () => {},
-        start: async () => {},
-        asking: false,
-      }),
+      botCheck: { prepare() {}, token: async () => "token" },
+      useBotCheck: () => ({ place: () => {}, asking: false }),
     },
   });
   mock.module("../../_factors/passkey-sign-in", {

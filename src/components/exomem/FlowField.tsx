@@ -14,6 +14,8 @@ import { useAliveGraph, type AliveEvent } from "./AliveGraph";
 import { TAP_MOUSE_QUIET_MS, TAP_MS } from "./alive-engine";
 import { buildFieldLayout } from "./flow-field-layout";
 import phoneStyles from "./phone.module.css";
+import { FlowWebDrawing } from "./point-field/drawings/flow-web";
+import { usePointField } from "./point-field/PointFieldProvider";
 import { joinThemeTurn } from "./theme-turn";
 import styles from "./FlowField.module.css";
 
@@ -153,6 +155,33 @@ export function FlowField({
     walk.current = { focus: -1, prev: -1 };
   }, [layout]);
 
+  // In the public site this web takes the place of the points that fly here from the page before,
+  // once they have arrived, and gives them back to the page that comes after.
+  const field = usePointField();
+  const web = useRef<FlowWebDrawing | null>(null);
+  const awayLinks = useRef(new Set<number>());
+  useLayoutEffect(() => {
+    const element = host.current;
+    if (!field || !element || !layout) return;
+    const drawing = new FlowWebDrawing(
+      field,
+      element,
+      () => ({
+        layout,
+        hides: (note) => away.current.has(note),
+        hidesLink: (link) => awayLinks.current.has(link),
+        grown: grown.current,
+      }),
+      (stands) => element.toggleAttribute("data-arriving", !stands)
+    );
+    web.current = drawing;
+    const remove = field.add(drawing);
+    return () => {
+      web.current = null;
+      remove();
+    };
+  }, [field, layout]);
+
   // Notes and links under the page's text go, whole. The text moves and changes with every step.
   const away = useRef(new Set<number>());
   useLayoutEffect(() => {
@@ -166,7 +195,8 @@ export function FlowField({
       frame = 0;
       const area = element.getBoundingClientRect();
       const scale = area.width / layout.vw;
-      const boxes = [...surface.querySelectorAll(OCCUPIED)]
+      const parts = [...surface.querySelectorAll(OCCUPIED)];
+      const boxes = parts
         .map((part) => part.getBoundingClientRect())
         .filter((box) => box.width && box.height)
         .map((box) => ({
@@ -179,13 +209,23 @@ export function FlowField({
         boxes.some((b) => x > b.left && x < b.right && y > b.top && y < b.bottom);
       away.current = new Set(layout.nodes.flatMap((n, i) => (under(n.x, n.y) ? [i] : [])));
       nodes.forEach((node, i) => mark(node, "data-away", away.current.has(i) ? "" : null));
+      awayLinks.current = new Set();
       layout.edges.forEach((e, k) => {
         const [a, b] = [layout.nodes[e.i], layout.nodes[e.j]];
         let crossed = away.current.has(e.i) || away.current.has(e.j);
         for (let step = 1; step < 12 && !crossed; step++)
           crossed = under(a.x + ((b.x - a.x) * step) / 12, a.y + ((b.y - a.y) * step) / 12);
+        if (crossed) awayLinks.current.add(k);
         mark(edges[k], "data-away", crossed ? "" : null);
       });
+      if (web.current && !web.current.pageDraws) field?.relay(web.current);
+      // A part that still comes in is measured again where it stops.
+      const coming = parts.flatMap((part) =>
+        [...part.getAnimations(), ...(part.closest("main")?.getAnimations() ?? [])].filter(
+          (animation) => animation.playState !== "finished"
+        )
+      );
+      if (coming.length) void Promise.allSettled(coming.map((each) => each.finished)).then(soon);
     };
     const soon = () => {
       if (!frame) frame = requestAnimationFrame(clear);
@@ -207,7 +247,7 @@ export function FlowField({
       changes.disconnect();
       resizes.disconnect();
     };
-  }, [layout, svg]);
+  }, [field, layout, svg]);
 
   useEffect(() => {
     const element = svg.current;
@@ -222,12 +262,14 @@ export function FlowField({
     return joinThemeTurn({
       canvas: element,
       visiblePoints: () => {
+        if (host.current?.hasAttribute("data-arriving")) return [];
         const { x, y, scale } = place();
         return layout.nodes
           .filter((_, i) => !away.current.has(i))
           .map((n) => [x(n.x), y(n.y), n.r * scale]);
       },
       visibleLines: () => {
+        if (host.current?.hasAttribute("data-arriving")) return [];
         const { x, y } = place();
         const edges = element.querySelectorAll("[data-edge]");
         return layout.edges

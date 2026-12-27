@@ -13,6 +13,20 @@
   min-height: 100svh;
 }
 
+/* Under the site's own header, which is as high as this page's. */
+.inSite {
+  --field-top: 0;
+
+  position: relative;
+  min-height: calc(100svh - var(--header-height));
+}
+
+.text {
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
+}
+
 .header {
   width: 100%;
   padding-inline: var(--page-margin);
@@ -47,7 +61,15 @@
 }
 
 .content {
+  position: relative;
   width: 100%;
+}
+
+/* The step that goes, where it stood. */
+.stepGoing {
+  position: absolute;
+  top: 0;
+  left: 0;
 }
 
 .step {
@@ -161,8 +183,9 @@
 }
 
 .challengeShown {
+  display: grid;
+  gap: 14px;
   width: 100%;
-  margin-top: var(--challenge-gap, 0);
 }
 
 .actions {
@@ -267,6 +290,10 @@
   align-items: center;
   gap: 14px;
   font-size: 16px;
+}
+
+.sentWhere {
+  display: contents;
 }
 
 .sentLabel {
@@ -618,7 +645,7 @@
 /* The code: its label where the step has one, the slots, and one line that says what happened. */
 .code {
   display: grid;
-  gap: 10px;
+  gap: 14px;
   width: 100%;
   text-align: left;
 }

@@ -175,6 +175,7 @@ const STEPS: Step[] = [
       await page.getByLabel(startCopy.emailLabel).fill(uniqueEmail("sent"));
       await page.getByRole("button", { name: startCopy.web.primary }).click();
       await heading(page, sentCopy.title);
+      await expect(page.getByText(sentCopy.sentTo, { exact: true })).toBeVisible();
     },
   },
   {

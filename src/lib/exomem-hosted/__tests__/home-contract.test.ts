@@ -11,7 +11,7 @@ describe("private Exomem Home contract", () => {
   it("keeps every token-bearing and authenticated page dynamic and noindex", () => {
     for (const path of [
       "src/app/exomem/invite/page.tsx",
-      "src/app/exomem/sign-in/page.tsx",
+      "src/app/exomem/(site)/sign-in/page.tsx",
       "src/app/exomem/home/page.tsx",
       "src/app/exomem/delete/page.tsx",
     ]) {
@@ -29,7 +29,7 @@ describe("private Exomem Home contract", () => {
     assert.match(browser, /window\.history\.replaceState/);
     for (const path of [
       "src/app/exomem/invite/invite-client.tsx",
-      "src/app/exomem/sign-in/sign-in-client.tsx",
+      "src/app/exomem/(site)/sign-in/sign-in-client.tsx",
       "src/app/exomem/delete/delete-client.tsx",
     ]) {
       assert.match(source(path), /takeFragmentToken\(\)/);

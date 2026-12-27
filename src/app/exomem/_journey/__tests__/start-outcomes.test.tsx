@@ -48,13 +48,8 @@ before(() => {
   mock.module("../turnstile", {
     namedExports: {
       ChallengeError: class ChallengeError extends Error {},
-      useTurnstile: () => ({
-        mount: () => {},
-        token: async () => "token",
-        reset: () => {},
-        start: async () => {},
-        asking: false,
-      }),
+      botCheck: { prepare() {}, token: async () => "token" },
+      useBotCheck: () => ({ place: () => {}, asking: false }),
     },
   });
 });
@@ -357,14 +352,55 @@ it("takes the address it suggests, and sends that one", async () => {
   }
 });
 
-// Catches the words about spam with no sender to look for.
-it("names the sender on the code step", async () => {
-  const start = await submitAddress({
-    status: 202,
-    body: { retryAfterSeconds: 59, limitedBy: null },
-  });
+// Catches a step that waits for the server, one that says "Sent" before it is, and a code typed
+// early that is lost or goes out before its email.
+it("opens the code step with the press, and says that it sends until the server has answered", async () => {
+  const start = await open({ status: 202, body: { retryAfterSeconds: 59 } }, webFlow);
   try {
-    assert.ok(start.page().includes(sentCopy.from("hello@evermatter.ai")), start.page());
+    const release = start.hold();
+    await start.submit("person@example.com");
+    assert.equal(start.focused(), start.codeInput());
+    assert.ok(start.page().includes(sentCopy.sendingTo), start.page());
+    assert.ok(start.page().includes(sentCopy.sending), start.page());
+    assert.equal(start.page().includes(sentCopy.sentTo), false, start.page());
+    await start.typeCode("418290");
+    assert.deepEqual(start.codesTried(), []);
+
+    release();
+    await start.settle();
+    assert.ok(start.page().includes(sentCopy.sentTo), start.page());
+    assert.deepEqual(start.codesTried(), ["418290"]);
+    assert.deepEqual(start.addressesSent(), ["person@example.com"]);
+  } finally {
+    await start.close();
+  }
+});
+
+it("goes back to the form, with the address and the reason, when the bot check was refused", async () => {
+  const start = await submitAddress({ status: 400, body: { error: "challenge_failed" } });
+  try {
+    assert.equal(start.input()?.value, "person@example.com");
+    assert.ok(start.page().includes(failureCopy.challenge), start.page());
+    assert.equal(start.focused()?.textContent, startCopy.web.title);
+  } finally {
+    await start.close();
+  }
+});
+
+it("stays with the address when the person changes it before the server has answered", async () => {
+  const start = await open({ status: 202, body: { retryAfterSeconds: 59 } }, webFlow);
+  try {
+    const release = start.hold();
+    await start.submit("person@example.com");
+    await act(async () =>
+      [...document.querySelectorAll("button")]
+        .find((button) => button.textContent === sentCopy.change)!
+        .click()
+    );
+    release();
+    await start.settle();
+    assert.equal(start.focused(), start.input());
+    assert.equal(start.input()!.value, "person@example.com");
   } finally {
     await start.close();
   }
@@ -629,7 +665,7 @@ it("asks for one code for an address from the landing page, and for none on a re
   const start = await open(SENT, async () => {
     const { handOverAddress } = await import("../start-handover");
     const { saveCodeStep } = await import("../code-step-store");
-    const { default: SignInClient } = await import("../../sign-in/sign-in-client");
+    const { default: SignInClient } = await import("../../(site)/sign-in/sign-in-client");
     const now = Date.now();
     saveCodeStep({
       email: "earlier@example.com",
@@ -663,7 +699,7 @@ it("a refused address from the landing page leaves the earlier code step for a r
   const start = await open(refused, async () => {
     const { handOverAddress } = await import("../start-handover");
     const { saveCodeStep } = await import("../code-step-store");
-    const { default: SignInClient } = await import("../../sign-in/sign-in-client");
+    const { default: SignInClient } = await import("../../(site)/sign-in/sign-in-client");
     const now = Date.now();
     saveCodeStep({
       email: "earlier@example.com",
@@ -693,7 +729,7 @@ it("an address from the landing page that is over two minutes old sends nothing 
   const key = "evermatter-start-address";
   const start = await open(SENT, async () => {
     const { handOverAddress } = await import("../start-handover");
-    const { default: SignInClient } = await import("../../sign-in/sign-in-client");
+    const { default: SignInClient } = await import("../../(site)/sign-in/sign-in-client");
     handOverAddress("typed@example.com");
     const kept = JSON.parse(window.sessionStorage.getItem(key) ?? "null") as { at: number };
     window.sessionStorage.setItem(key, JSON.stringify({ ...kept, at: kept.at - 121_000 }));
