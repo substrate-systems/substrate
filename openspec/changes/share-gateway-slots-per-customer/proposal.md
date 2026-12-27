@@ -17,4 +17,4 @@ Each customer can use up to half of the shared slots in a gateway process across
 
 The shared pool returns HTTP 429 with `RATE_LIMITED` when a call exceeds a slot limit. If the server reaches its process limit first, it returns HTTP 503. The caller may retry after either reply. Neither reply includes `Retry-After`.
 
-The gateway returns HTTP 408 if the MCP body deadline expires. Ticket downloads and upload sessions keep their own pools, where a customer's browser and agents have four download slots each.
+The gateway returns HTTP 408 if the MCP body deadline expires. Ticket downloads and upload sessions keep their own pools, where a customer's browser has four download slots and all of the customer's agents share four more.

@@ -70,7 +70,7 @@ The gateway SHALL accept a ticket on `GET /download` as an alternative to the OA
 
 ### Requirement: Media downloads have their own concurrency pool
 
-The gateway SHALL give media downloads a per-process pool of their own, set by `EXOMEM_GATEWAY_MAX_MEDIA_DOWNLOADS` with a default of 16. It SHALL keep the per-tenant slot cap, and SHALL answer 429 with a Retry-After header when the pool is full. A full media pool SHALL NOT refuse an MCP call.
+The gateway SHALL give media downloads a per-process pool of their own, set by `EXOMEM_GATEWAY_MAX_MEDIA_DOWNLOADS` with a default of 16. It SHALL give the browser at most four of these slots per tenant, and SHALL answer 429 with a Retry-After header when the pool is full. A full media pool SHALL NOT refuse an MCP call.
 
 #### Scenario: The media pool is full
 

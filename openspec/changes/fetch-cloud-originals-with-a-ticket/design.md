@@ -21,7 +21,7 @@ Only the gateway holds `EXOMEM_CLOUD_ARTIFACT_SIGNING_KEY`. The web app also hol
 `serveDownloadForLogin` already checks, in this order, that the cell has uploads on (404 `NOT_FOUND`), the rate limit, the media pool, the live login with its tenant and cell, and the cell's state. Then it relays. These are steps 7 to 11 of the contract, so the order does not change. The agent ticket uses it with the browser ticket's settings, except two:
 
 - **Login.** A browser ticket needs the owner's first-party login. An agent ticket admits the login of any client, because an agent's login is a third-party login.
-- **Budget.** Each kind has its own four slots and its own rate limit per customer. So agents that download never stop the owner who watches a file in the browser. All of a customer's apps share the four agent slots: one app that holds them makes the others wait, and the reply says when to retry. A customer can hold eight of the sixteen media slots, the same half as in the shared pool.
+- **Budget.** Each kind has its own four slots and its own rate limit per customer. So a customer's agents never take the browser's four slots. All of a customer's apps share the four agent slots: one app that holds them makes the others wait, and the reply says when to retry. A customer can hold eight media slots, half of the default sixteen, as in the shared pool. The process limit still applies to all customers together.
 
  The flag that is now named for the browser gets a name that fits both tickets. The response keeps the browser ticket's safety headers, which do an agent no harm.
 
