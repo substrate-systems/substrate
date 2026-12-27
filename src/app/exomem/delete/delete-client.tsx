@@ -172,12 +172,11 @@ export default function DeleteClient() {
           </>
         ) : state === "signed-out" ? (
           <>
-            <StepHeading title="Check whether deletion started" />
+            {/* No sign-in link: an account in deletion gets no sign-in code. */}
+            <StepHeading title="Your sign-in has ended" />
             <StepNotice attention announce>
-              Your sign-in has ended. Deletion may have started. If it has, we email you when it is
-              finished.
+              Deletion may have started. If it has, we email you when it is finished.
             </StepNotice>
-            <StepLink href={productHref("/exomem/sign-in")}>Sign in again to check</StepLink>
           </>
         ) : state === "error" ? (
           <>

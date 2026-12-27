@@ -529,10 +529,8 @@ for (const [action, request] of [
         await reread(Response.json({ error: { code: "EXOMEM_SESSION_INVALID" } }, { status: 401 }));
         assert.match(page.text(), /sign-in has ended/i);
         assert.match(page.text(), /deletion may have started/i);
-        assert.match(
-          document.querySelector('a[href$="/sign-in"]')?.textContent ?? "",
-          /sign in again to check/i
-        );
+        assert.match(page.text(), /we email you when it is finished/i);
+        assert.ok(!document.querySelector('a[href$="/sign-in"]'), "a sign-in shows nothing");
         assert.doesNotMatch(page.text(), /Deletion is in progress|Keep my Evermatter/);
       } else if (action === "wait") {
         await reread(Response.json({ ...page.status, wait: null }));
