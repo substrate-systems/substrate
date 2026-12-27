@@ -121,7 +121,7 @@ The public landing SHALL remain cacheable without account data. Its account link
 
 #### Scenario: A later session read is pending
 
-- **WHEN** the visitor goes to another public page, or returns to the tab, after a session read has answered
+- **WHEN** a session read has answered, and the visitor goes to another public page, which starts no read, or returns to the tab, which starts one
 - **THEN** the links keep showing that answer until the next read ends
 - **AND** they then show what that read says, also when the visitor has signed in or out in between
 
