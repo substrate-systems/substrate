@@ -121,14 +121,17 @@ export default function HomeClient() {
   const [billingBusy, setBillingBusy] = useState(false);
   const [billingError, setBillingError] = useState<{
     control: BillingControl;
-    text: string;
+    billing: typeof billing;
   } | null>(null);
+  // A fresh account read replaces the billing view, even if a previous request fails late.
+  const failedControl = billingError?.billing === billing ? billingError.control : null;
   const [deleteStep, setDeleteStep] = useState<DeleteStep | null>(null);
   const [deleteMinutes, setDeleteMinutes] = useState<number | null>(null);
   const [referenceCopied, setReferenceCopied] = useState(false);
   useEffect(scrollToData, [scrollToData]);
 
   async function onBilling(kind: "portal" | "checkout", control: BillingControl) {
+    setBillingError(null);
     if (kind === "checkout") {
       window.location.assign(appPagePathHere("/exomem/setup"));
       return;
@@ -141,10 +144,10 @@ export default function HomeClient() {
         window.location.assign(destination);
         return;
       }
-      setBillingError({ control, text: BILLING_FAILED });
+      setBillingError({ control, billing });
     } catch (error) {
       if (error instanceof SignedOutError) goToSignIn();
-      else setBillingError({ control, text: BILLING_FAILED });
+      else setBillingError({ control, billing });
     } finally {
       if (isCurrent()) setBillingBusy(false);
     }
@@ -297,7 +300,7 @@ export default function HomeClient() {
                 Subscribe
               </Button>
               <div className={styles.billingStatus} role="alert">
-                {billingError?.control === "subscribe" ? billingError.text : null}
+                {failedControl === "subscribe" ? BILLING_FAILED : null}
               </div>
             </div>
           )}
@@ -494,7 +497,7 @@ export default function HomeClient() {
                 </Notice>
                 {accountBanner.action && (
                   <div className={styles.billingStatus} role="alert">
-                    {billingError?.control === "banner" ? billingError.text : null}
+                    {failedControl === "banner" ? BILLING_FAILED : null}
                   </div>
                 )}
               </div>
@@ -552,7 +555,7 @@ export default function HomeClient() {
               }
               onBilling={(kind) => void onBilling(kind, "plan")}
               billingBusy={billingBusy}
-              billingMessage={billingError?.control === "plan" ? billingError.text : null}
+              billingMessage={failedControl === "plan" ? BILLING_FAILED : null}
               onStorage={canAddStorage ? openStorage : undefined}
               tenantLockControl={
                 status?.tenantLock ? (

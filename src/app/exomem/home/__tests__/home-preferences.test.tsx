@@ -226,6 +226,39 @@ it("Not now keeps the invitation dismissed without opting in if the reread fails
   assert.ok(!visibleAlert(/did not save/));
 });
 
+function planBillingButton(label: string) {
+  const section = [...document.querySelectorAll("section")].find(
+    (section) => section.querySelector("h2")?.textContent === "Plan and account"
+  );
+  const button = [...(section?.querySelectorAll("button") ?? [])].find(
+    (button) => button.textContent === label
+  );
+  assert.ok(button);
+  return button;
+}
+
+it("a changed account clears a failed Fix billing attempt in Plan without a retry", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setInterval", "setTimeout"], now: Date.now() });
+  let recovered = false;
+  const page = await home(NONE, undefined, undefined, undefined, {
+    intercept(path) {
+      if (!recovered && path === "/api/evermatter/account")
+        return Promise.resolve(
+          Response.json({ account: { ...OWNER, step: "connect-read-only" }, billing: BILLING })
+        );
+      if (path === "/api/evermatter/billing/portal")
+        return Promise.resolve(Response.json({}, { status: 503 }));
+    },
+  });
+  await act(async () => planBillingButton("Fix billing").click());
+  assert.ok(visibleAlert(/Billing didn’t open/));
+  recovered = true;
+  await act(async () => t.mock.timers.tick(31_000));
+  await act(async () => document.dispatchEvent(new page.dom.window.Event("visibilitychange")));
+  assert.ok(planBillingButton("Manage billing"));
+  assert.ok(!visibleAlert(/Billing didn’t open/), "the account has recovered");
+});
+
 for (const [step, label] of [
   ["connect-read-only", "Fix billing"],
   ["paused", "Resume subscription"],
@@ -233,6 +266,7 @@ for (const [step, label] of [
   it(`${label} shares a busy portal, retries a failure and refreshes on return`, async (t) => {
     t.mock.timers.enable({ apis: ["Date", "setInterval", "setTimeout"], now: Date.now() });
     const pending = Promise.withResolvers<Response>();
+    const opened = Promise.withResolvers<Response>();
     let recovered = false;
     const calls: string[] = [];
     const page = await home(NONE, undefined, undefined, undefined, {
@@ -246,9 +280,7 @@ for (const [step, label] of [
         if (path === "/api/evermatter/billing/portal") {
           calls.push(String(init?.method));
           // A fragment exercises location.assign without leaving the test document.
-          return calls.length === 1
-            ? pending.promise
-            : Promise.resolve(Response.json({ portalUrl: "#portal" }));
+          return calls.length === 1 ? pending.promise : opened.promise;
         }
       },
     });
@@ -256,7 +288,7 @@ for (const [step, label] of [
       [label, "Manage billing"].includes(button.textContent ?? "")
     );
     assert.equal(controls.length, 2);
-    const action = page.button(label);
+    const action = label === "Fix billing" ? planBillingButton(label) : page.button(label);
     assert.ok(action);
     await act(async () => action.click());
     for (const button of controls) {
@@ -270,12 +302,16 @@ for (const [step, label] of [
     assert.ok(retry);
     await act(async () => retry.click());
     assert.deepEqual(calls, ["POST", "POST"]);
+    assert.ok(!visibleAlert(/Billing didn’t open/), "the retry is in progress");
+    await act(async () => opened.resolve(Response.json({ portalUrl: "#portal" })));
     assert.equal(window.location.hash, "#portal");
+    assert.ok(!visibleAlert(/Billing didn’t open/));
     recovered = true;
     await act(async () => t.mock.timers.tick(31_000));
     await act(async () => document.dispatchEvent(new page.dom.window.Event("visibilitychange")));
     assert.match(document.querySelector("h1")!.textContent!, /memory is on/);
     assert.ok(!page.button(label));
     assert.ok(page.button("Manage billing"));
+    assert.ok(!visibleAlert(/Billing didn’t open/));
   });
 }
