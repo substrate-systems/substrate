@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { act } from "react";
-import { FACTORS, LAPTOP, home, type LockedRoutes, NONE, protectedExport } from "./home-fixture";
-import { FACTORS, home, NONE, protectedExport } from "./home-fixture";
+import { FACTORS, LAPTOP, home, NONE, protectedExport } from "./home-fixture";
 import {
   NO_KEYS_SIDE_RECORDS,
   verifyCeremonyProof,
@@ -167,24 +166,6 @@ it("the factors card warns an app-only owner with the lock on that losing the ap
 
 // Home's sign-in factor removals under the tenant lock: the unlock, the proof the server verifies,
 // the root the tab already holds, and the unchanged path with the lock off.
-const LOCK_CELL = "abcdefghijklmn23";
-const LOCK_TENANT = "44444444-4444-4444-8444-444444444444";
-const LOCK_SESSION = "55555555-5555-4555-8555-555555555555";
-const LAPTOP = {
-  id: "11111111-1111-4111-8111-111111111111",
-  credentialId: "AQIDBAUGBwgJCgsMDQ4PEA",
-  name: "Laptop",
-  attachment: "platform",
-  transports: ["internal"],
-  aaguid: "00000000-0000-0000-0000-000000000000",
-  backupEligible: false,
-  backedUp: false,
-  userVerified: true,
-  prfEnabled: false,
-  createdAt: "2026-01-01T00:00:00Z",
-  lastUsedAt: null,
-  status: { state: "active" },
-};
 const ACTIVE_APP = {
   id: "app-1",
   state: "active",
