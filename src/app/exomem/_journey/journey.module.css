@@ -651,6 +651,7 @@
   position: relative;
   display: flex;
   flex-direction: column;
+  align-items: center;
   justify-content: flex-end;
   min-height: var(--foot-height);
   padding-bottom: 14px;
@@ -667,6 +668,15 @@
   overflow-wrap: anywhere;
   text-align: center;
   text-wrap: balance;
+}
+
+.source {
+  color: var(--fg-secondary);
+  font: 13px/21px var(--font-sans-exo);
+  /* Tailwind's reset takes the underline off every link, and a colour alone draws none. */
+  text-decoration: underline;
+  text-decoration-color: var(--exo-border-strong);
+  text-underline-offset: 3px;
 }
 
 /* Text for screen readers only. */

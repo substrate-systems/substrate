@@ -44,7 +44,7 @@ export function PointFieldProvider({
     const start = () => {
       leaveTurn();
       current?.destroy();
-      current = new PointField(canvas.current!, layer.current!, edges, still);
+      current = new PointField(canvas.current!, layer.current!, edges);
       leaveTurn = joinThemeTurn(current);
       setField(current);
     };
@@ -58,7 +58,8 @@ export function PointFieldProvider({
       current?.destroy();
     };
     return () => stop.current();
-  }, [still]);
+  }, []);
+  useEffect(() => field?.setStill(still), [field, still]);
 
   return (
     <Field.Provider value={field}>
@@ -78,15 +79,18 @@ export function usePointField(): PointField | null {
 /**
  * Adds a drawing while the component is mounted. `make` runs once per field, in the browser, so
  * it can read elements from refs. The returned ref holds the drawing while there is one.
+ *
+ * The field outlives the parts of a page, so whatever they give it goes in a layout effect: it
+ * leaves in the same turn as they do, and no later frame looks for elements that are gone.
  */
 export function useDrawing<T extends Drawing>(make: (field: PointField) => T) {
   const field = usePointField();
   const drawing = useRef<T | null>(null);
   const latest = useRef(make);
-  useEffect(() => {
+  useLayoutEffect(() => {
     latest.current = make;
   });
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!field) return;
     const made = latest.current(field);
     const remove = field.add(made);

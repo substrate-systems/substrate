@@ -77,6 +77,8 @@ export class PointField {
 
   private request = 0;
   private held = false;
+  private pinned = false;
+  private still = false;
   private readonly cleanup: (() => void)[] = [];
   private readonly sizes: ResizeObserver;
 
@@ -92,9 +94,7 @@ export class PointField {
     /** The page-high element that holds the canvas. */
     private readonly layer: HTMLElement,
     /** Makes the drawing for the parts of the page that have none of their own. */
-    rest: (field: PointField) => Drawing,
-    /** A page for reading: that drawing is painted once, and neither scrolling nor the pointer moves it. */
-    private readonly still = false
+    rest: (field: PointField) => Drawing
   ) {
     const ctx = canvas.getContext("2d");
     if (!ctx) throw new Error("This browser has no 2D canvas.");
@@ -194,7 +194,11 @@ export class PointField {
       this.drawings.delete(drawing);
       this.scenes.delete(drawing);
       if (drawing.element) this.sizes.unobserve(drawing.element);
-      if (this.current === drawing) this.current = null;
+      if (this.current === drawing) {
+        this.current = null;
+        // They fly to and from its cards.
+        this.flights = [];
+      }
       this.wake();
     };
   }
@@ -214,9 +218,14 @@ export class PointField {
   }
 
   readonly wake = () => {
-    if (this.request || this.held || document.hidden) return;
+    if (this.request || this.held || this.pinned || document.hidden) return;
     this.request = requestAnimationFrame(this.frame);
   };
+
+  /** On a page for reading the margins are painted once; neither scrolling nor the pointer moves them. */
+  setStill(still: boolean) {
+    this.still = still;
+  }
 
   /** The page or the pointer moved; that is nothing to a page that stands still. */
   private readonly stir = () => {
@@ -345,6 +354,19 @@ export class PointField {
     this.wake();
   }
 
+  /** Keeps the picture where it stands in the window, whatever the page does, until `unpin()`. */
+  pin() {
+    this.pinned = true;
+    cancelAnimationFrame(this.request);
+    this.request = 0;
+    this.fix();
+  }
+
+  unpin() {
+    this.pinned = false;
+    this.wake();
+  }
+
   /* ---- drawing helpers ---- */
 
   /** A name beside a point, on a soft edge of the page's own colour so that no line cuts it. */
@@ -470,6 +492,14 @@ export class PointField {
     return best;
   }
 
+  /** The canvas stands in the window and not in the page. */
+  private fix() {
+    this.placedInPage = false;
+    this.canvas.style.position = "fixed";
+    this.canvas.style.top = `${-this.margin}px`;
+    this.canvas.style.transform = "";
+  }
+
   private place(drawing: Drawing) {
     if (!this.inPage) return;
     let inPage = drawing.element !== null;
@@ -477,11 +507,11 @@ export class PointField {
       const box = drawing.sticksIn.getBoundingClientRect();
       inPage = !(box.top <= 0 && box.bottom >= this.height);
     }
-    if (inPage !== this.placedInPage) {
-      this.placedInPage = inPage;
-      this.canvas.style.position = inPage ? "absolute" : "fixed";
-      this.canvas.style.top = inPage ? "0" : `${-this.margin}px`;
-      if (!inPage) this.canvas.style.transform = "";
+    if (!inPage && this.placedInPage !== false) this.fix();
+    if (inPage && this.placedInPage !== true) {
+      this.placedInPage = true;
+      this.canvas.style.position = "absolute";
+      this.canvas.style.top = "0";
     }
     if (inPage) {
       const y = -this.layer.getBoundingClientRect().top - this.margin;

@@ -8,7 +8,7 @@ import { Switch } from "@/components/exomem/Switch";
 import { TextField } from "@/components/exomem/TextField";
 import { ORIGIN_LABEL_MAX } from "@/lib/exomem/cloud-filing-contract";
 import { supportsDirectoryPicker } from "@/lib/exomem-hosted/cloud-import-envelope";
-import { EXPORT_GUIDE_HREF } from "../docs/export-guide";
+import { EXPORT_GUIDE_HREF } from "../(site)/docs/export-guide";
 import {
   dropEntries,
   GITIGNORE_MAX_BYTES,

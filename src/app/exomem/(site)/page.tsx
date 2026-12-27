@@ -2,7 +2,6 @@ import type { CSSProperties } from "react";
 import Link from "next/link";
 import { AppMark } from "@/components/exomem/AppMark";
 import { McpAddressCode } from "@/components/exomem/mcp-address";
-import { PointFieldProvider } from "@/components/exomem/point-field/PointFieldProvider";
 import {
   DEFAULT_CLOUD_CANCELLED_RETENTION_DAYS,
   exomemCloudMcpUrlOrNull,
@@ -13,24 +12,22 @@ import { buildExomemMetadata } from "@/lib/exomem/metadata";
 import { productHref } from "@/lib/exomem/product-href";
 import { productPageUrl } from "@/lib/exomem/product-site";
 import { breadcrumbJsonLd, siteConfig } from "@/lib/seo";
-import { Anything } from "./landing/Anything";
-import base from "./landing/base.module.css";
-import { Chats } from "./landing/Chats";
-import closing from "./landing/closing.module.css";
-import { CopyLine } from "./landing/CopyLine";
-import { Does } from "./landing/Does";
-import { EmailStart } from "./landing/EmailStart";
-import { End } from "./landing/End";
-import { Footer } from "./landing/Footer";
-import { Graph } from "./landing/Graph";
-import { Header } from "./landing/Header";
-import { Hero } from "./landing/Hero";
-import { LandingSession } from "./landing/LandingSession";
-import { proofFigures } from "./landing/proof";
-import recallBenchmarks from "./landing/recall-benchmarks.json";
-import { Reveal } from "./landing/Reveal";
-import { SameQuestion } from "./landing/SameQuestion";
-import { Year } from "./landing/Year";
+import { Anything } from "../landing/Anything";
+import base from "../landing/base.module.css";
+import { Chats } from "../landing/Chats";
+import closing from "../landing/closing.module.css";
+import { CopyLine } from "../landing/CopyLine";
+import { Does } from "../landing/Does";
+import { EmailStart } from "../landing/EmailStart";
+import { End } from "../landing/End";
+import { Footer } from "../landing/Footer";
+import { Graph } from "../landing/Graph";
+import { Hero } from "../landing/Hero";
+import { proofFigures } from "../landing/proof";
+import recallBenchmarks from "../landing/recall-benchmarks.json";
+import { Reveal } from "../landing/Reveal";
+import { SameQuestion } from "../landing/SameQuestion";
+import { Year } from "../landing/Year";
 
 // What a search result says about the page.
 const DESCRIPTION =
@@ -126,7 +123,7 @@ export default function ExomemPage() {
   ];
 
   return (
-    <LandingSession className={`brand-evermatter ${base.page}`}>
+    <>
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(softwareJsonLd) }}
@@ -135,108 +132,102 @@ export default function ExomemPage() {
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumb) }}
       />
-      <PointFieldProvider>
-        <Header />
-        {/* The ids that begin with "lp-", and "how-it-works", are the fragments of the page before
+      {/* The ids that begin with "lp-", and "how-it-works", are the fragments of the page before
             this one; links to them still land on the section that says the same. */}
-        <main className={base.above}>
-          <Hero />
-          <Chats />
-          <SameQuestion />
-          <Year />
-          <Anything />
-          <div id="how-it-works" />
-          <div id="lp-true" />
-          <Does />
-          <Graph />
-          <div id="lp-doors" />
-          <section id="start" className={closing.start}>
-            <div className={base.width}>
-              <h2 className={base.title}>Three steps, then just talk</h2>
-              <Reveal as="ol" className={closing.steps} current="li">
-                {steps.map(({ title, detail, start, apps }, index) => (
-                  <li
-                    key={title}
-                    className={closing.step}
-                    data-number={index < steps.length - 1 ? index + 1 : ""}
-                    style={{ "--i": index } as CSSProperties}
-                  >
-                    <b>{title}</b>
-                    <span>{detail}</span>
-                    {start && (
-                      <div className={closing.stepAction}>
-                        <EmailStart />
-                      </div>
-                    )}
-                    {apps && (
-                      <div className={closing.apps}>
-                        {APPS.map((app) => (
-                          <span key={app}>
-                            <AppMark app={app} />
-                            {CLIENT_FAMILY_NAMES[app]}
-                          </span>
-                        ))}
-                      </div>
-                    )}
-                  </li>
-                ))}
-              </Reveal>
-            </div>
-          </section>
-          <div id="lp-cloud" />
-          <section id="yours" className={base.section}>
-            <div className={base.width}>
-              <h2 className={base.title}>We run it. You own it.</h2>
-              <ul className={closing.owned} style={{ "--count": owned.length } as CSSProperties}>
-                {owned.map(({ title, detail }) => (
-                  <li key={title}>
-                    <b>{title}</b>
-                    {detail}
-                  </li>
-                ))}
-              </ul>
-              <Link
-                href={productHref("/exomem/privacy")}
-                className={`${base.link} ${closing.more}`}
-              >
-                What we can and can’t see
-              </Link>
-            </div>
-          </section>
-          <div id="lp-proof" />
-          <section id="dev" className={base.section}>
-            <div className={base.width}>
-              <div className={closing.own}>
-                <div>
-                  <h3 className={base.headline}>Rather run it yourself?</h3>
-                  <p className={base.mono}>Free, source available, plain Markdown files</p>
-                  <nav aria-label="Run it yourself">
-                    <Link href={productHref("/exomem/docs")} className={base.link}>
-                      Docs
-                    </Link>
-                    <Link href={productHref("/exomem/benchmarks")} className={base.link}>
-                      Benchmarks
-                    </Link>
-                    <a href={GITHUB} {...external} className={base.link}>
-                      GitHub
-                    </a>
-                  </nav>
-                </div>
-                <div>
-                  <CopyLine label="On your own computer" text="pip install evermatter" />
-                  {mcpAddress && (
-                    <CopyLine label="Evermatter Cloud, for any MCP app" text={mcpAddress}>
-                      <McpAddressCode address={mcpAddress} />
-                    </CopyLine>
+      <main className={base.above}>
+        <Hero />
+        <Chats />
+        <SameQuestion />
+        <Year />
+        <Anything />
+        <div id="how-it-works" />
+        <div id="lp-true" />
+        <Does />
+        <Graph />
+        <div id="lp-doors" />
+        <section id="start" className={closing.start}>
+          <div className={base.width}>
+            <h2 className={base.title}>Three steps, then just talk</h2>
+            <Reveal as="ol" className={closing.steps} current="li">
+              {steps.map(({ title, detail, start, apps }, index) => (
+                <li
+                  key={title}
+                  className={closing.step}
+                  data-number={index < steps.length - 1 ? index + 1 : ""}
+                  style={{ "--i": index } as CSSProperties}
+                >
+                  <b>{title}</b>
+                  <span>{detail}</span>
+                  {start && (
+                    <div className={closing.stepAction}>
+                      <EmailStart />
+                    </div>
                   )}
-                </div>
+                  {apps && (
+                    <div className={closing.apps}>
+                      {APPS.map((app) => (
+                        <span key={app}>
+                          <AppMark app={app} />
+                          {CLIENT_FAMILY_NAMES[app]}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </li>
+              ))}
+            </Reveal>
+          </div>
+        </section>
+        <div id="lp-cloud" />
+        <section id="yours" className={base.section}>
+          <div className={base.width}>
+            <h2 className={base.title}>We run it. You own it.</h2>
+            <ul className={closing.owned} style={{ "--count": owned.length } as CSSProperties}>
+              {owned.map(({ title, detail }) => (
+                <li key={title}>
+                  <b>{title}</b>
+                  {detail}
+                </li>
+              ))}
+            </ul>
+            <Link href={productHref("/exomem/privacy")} className={`${base.link} ${closing.more}`}>
+              What we can and can’t see
+            </Link>
+          </div>
+        </section>
+        <div id="lp-proof" />
+        <section id="dev" className={base.section}>
+          <div className={base.width}>
+            <div className={closing.own}>
+              <div>
+                <h3 className={base.headline}>Rather run it yourself?</h3>
+                <p className={base.mono}>Free, source available, plain Markdown files</p>
+                <nav aria-label="Run it yourself">
+                  <Link href={productHref("/exomem/docs")} className={base.link}>
+                    Docs
+                  </Link>
+                  <Link href={productHref("/exomem/benchmarks")} className={base.link}>
+                    Benchmarks
+                  </Link>
+                  <a href={GITHUB} {...external} className={base.link}>
+                    GitHub
+                  </a>
+                </nav>
+              </div>
+              <div>
+                <CopyLine label="On your own computer" text="pip install evermatter" />
+                {mcpAddress && (
+                  <CopyLine label="Evermatter Cloud, for any MCP app" text={mcpAddress}>
+                    <McpAddressCode address={mcpAddress} />
+                  </CopyLine>
+                )}
               </div>
             </div>
-          </section>
-          <End />
-        </main>
-        <Footer />
-      </PointFieldProvider>
-    </LandingSession>
+          </div>
+        </section>
+        <End />
+      </main>
+      <Footer />
+    </>
   );
 }

@@ -1,6 +1,13 @@
 "use client";
 
-import { useEffect, useRef, useState, type FormEvent, type RefObject } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type RefObject,
+} from "react";
 import { AppMark } from "@/components/exomem/AppMark";
 import { DotE } from "@/components/exomem/DotE";
 import { useDrawing, usePointField } from "@/components/exomem/point-field/PointFieldProvider";
@@ -41,7 +48,7 @@ export function Chats() {
     })
   );
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!field) return;
     const cards = [...stack.current!.children] as HTMLElement[];
     const part = (card: HTMLElement, index: number) =>

@@ -20,29 +20,31 @@ export function LandingSession({
     let timer = 0;
     let requestTimeout = 0;
     let controller: AbortController | null = null;
-    const refresh = () => {
-      if (document.visibilityState === "hidden") return;
-      setAuthenticated(null);
+    const stop = () => {
       window.clearTimeout(timer);
       window.clearTimeout(requestTimeout);
+      const last = controller;
+      controller = null;
+      last?.abort();
+    };
+    // The last answer stands until this read has one; a read without an answer makes it unknown.
+    const refresh = () => {
+      if (document.visibilityState === "hidden") return;
       // Coalesce browser return events; a newer read supersedes the previous session snapshot.
-      controller?.abort();
+      stop();
       timer = window.setTimeout(() => {
         const current = new AbortController();
         controller = current;
         const timeout = window.setTimeout(() => current.abort(), 10_000);
         requestTimeout = timeout;
+        const answer = (authenticated: unknown) => {
+          if (controller !== current) return;
+          setAuthenticated(typeof authenticated === "boolean" ? authenticated : null);
+        };
         void getPrivateJson("/api/evermatter/access/session", current.signal)
           .then(
-            (result) => {
-              if (!current.signal.aborted)
-                setAuthenticated(
-                  typeof result.authenticated === "boolean" ? result.authenticated : null
-                );
-            },
-            () => {
-              if (!current.signal.aborted) setAuthenticated(null);
-            }
+            (result) => answer(result.authenticated),
+            () => answer(null)
           )
           .finally(() => window.clearTimeout(timeout));
       }, 0);
@@ -56,9 +58,7 @@ export function LandingSession({
     document.addEventListener("visibilitychange", refresh);
     refresh();
     return () => {
-      window.clearTimeout(timer);
-      window.clearTimeout(requestTimeout);
-      controller?.abort();
+      stop();
       window.removeEventListener("focus", refresh);
       window.removeEventListener("pageshow", refresh);
       window.removeEventListener("storage", signInChanged);

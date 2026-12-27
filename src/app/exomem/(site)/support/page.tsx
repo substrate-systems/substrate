@@ -1,9 +1,9 @@
 import { CONTACT } from "@/lib/exomem/contact";
 import { buildExomemMetadata } from "@/lib/exomem/metadata";
 import { ExomemPublicPage } from "../public-page";
-import { ContactAddress } from "../reading/ContactAddress";
-import type { SummaryPoint } from "../reading/Opening";
-import { Section } from "../reading/Section";
+import { ContactAddress } from "../../reading/ContactAddress";
+import type { SummaryPoint } from "../../reading/Opening";
+import { Section } from "../../reading/Section";
 import { WriteToUs } from "./WriteToUs";
 
 export const metadata = buildExomemMetadata({
@@ -27,8 +27,7 @@ const SUMMARY: readonly SummaryPoint[] = [
 export default function ExomemSupportPage() {
   return (
     <ExomemPublicPage
-      page="/exomem/support"
-      title="Evermatter Cloud support"
+      title="Support"
       note="Subscriber support"
       drawing={{ summary: SUMMARY }}
       start={

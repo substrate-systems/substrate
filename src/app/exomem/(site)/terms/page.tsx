@@ -2,8 +2,10 @@ import { productHref } from "@/lib/exomem/product-href";
 import Link from "next/link";
 import { buildExomemMetadata } from "@/lib/exomem/metadata";
 import { ExomemPublicPage } from "../public-page";
-import { ContactAddress } from "../reading/ContactAddress";
-import { Section } from "../reading/Section";
+import { ContactAddress } from "../../reading/ContactAddress";
+import { Section } from "../../reading/Section";
+import { SHORT_LINES_NOTE } from "../../reading/short-lines";
+import { GIST, TERMS_SUMMARY } from "./summary";
 
 export const metadata = buildExomemMetadata({
   title: "Evermatter Cloud Terms of Service",
@@ -15,22 +17,21 @@ export const metadata = buildExomemMetadata({
 export default function ExomemTermsPage() {
   return (
     <ExomemPublicPage
-      page="/exomem/terms"
-      title="Evermatter Cloud terms"
-      note="Revised 26 December 2026"
-      drawing={{ picture: "calendar" }}
+      title="Terms"
+      note="Revised 27 December 2026"
+      drawing={{ summary: TERMS_SUMMARY }}
       start={
         <div data-prose>
           <p>
             These terms are an agreement between you and Substrate Systems OÜ (Estonian registry
             code 17394552), Siidisaba tn 13/2-14, 11311 Tallinn, Estonia, for Evermatter Cloud. They
             apply when you receive an invitation or use the Cloud service. The Evermatter software
-            remains governed by the licence in its repository.
+            remains governed by the licence in its repository. {SHORT_LINES_NOTE}
           </p>
         </div>
       }
     >
-      <Section id="eligibility" title="Eligibility and availability">
+      <Section id="eligibility" title="Eligibility and availability" gist={GIST.eligibility}>
         <p>
           You can start Evermatter Cloud with your email address. If admission is paused or Cloud is
           full, we add you to a waitlist. We email you when a place opens. Joining the waitlist does
@@ -44,7 +45,7 @@ export default function ExomemTermsPage() {
         </p>
       </Section>
 
-      <Section id="service" title="The service">
+      <Section id="service" title="The service" gist={GIST.service}>
         <p>
           Evermatter Cloud provides an isolated managed knowledge store through approved MCP
           clients. Client availability and model behavior are partly controlled by third-party
@@ -55,7 +56,7 @@ export default function ExomemTermsPage() {
         </p>
       </Section>
 
-      <Section id="your-data" title="Your data">
+      <Section id="your-data" title="Your data" gist={GIST.yourData}>
         <p>
           You retain ownership of the knowledge content you provide. You grant Substrate Systems OÜ
           a limited, non-exclusive permission to host, copy, process, index, transmit to your
@@ -66,7 +67,7 @@ export default function ExomemTermsPage() {
         </p>
       </Section>
 
-      <Section id="saved-content" title="Content you ask Cloud to save">
+      <Section id="saved-content" title="Content you ask Cloud to save" gist={GIST.savedContent}>
         <p>
           When you, or an AI client acting for you, ask Evermatter Cloud to save a link, Cloud
           fetches that one public page, document or audio file and stores it in your account only.
@@ -76,7 +77,11 @@ export default function ExomemTermsPage() {
         </p>
       </Section>
 
-      <Section id="acceptable-use" title="Acceptable use and availability">
+      <Section
+        id="acceptable-use"
+        title="Acceptable use and availability"
+        gist={GIST.acceptableUse}
+      >
         <p>
           Do not use Evermatter Cloud to break the law; infringe privacy, confidentiality, or
           intellectual property rights; distribute malware; harm or deceive others; probe another
@@ -89,7 +94,7 @@ export default function ExomemTermsPage() {
         </p>
       </Section>
 
-      <Section id="notices" title="Notices and removal">
+      <Section id="notices" title="Notices and removal" gist={GIST.notices}>
         <p>
           A person reviews each notice and decides; we use no automated tools to detect or remove
           content. For reports of offences under Articles 3 to 7 of Directive 2011/93/EU, or of a
@@ -107,7 +112,11 @@ export default function ExomemTermsPage() {
         </p>
       </Section>
 
-      <Section id="contact-points" title="Points of contact under the Digital Services Act">
+      <Section
+        id="contact-points"
+        title="Points of contact under the Digital Services Act"
+        gist={GIST.contactPoints}
+      >
         <p>
           Under Article 11 of the Digital Services Act, our single point of contact for authorities
           of the EU Member States, the European Commission and the European Board for Digital
@@ -121,7 +130,11 @@ export default function ExomemTermsPage() {
         </p>
       </Section>
 
-      <Section id="subscription" title="Subscription, export, and deletion">
+      <Section
+        id="subscription"
+        title="Subscription, export, and deletion"
+        gist={GIST.subscription}
+      >
         <p>
           Evermatter Cloud is a monthly subscription. Paddle sells it as our reseller and merchant
           of record, and handles payment, tax and invoices under its own{" "}
@@ -143,7 +156,11 @@ export default function ExomemTermsPage() {
         </p>
       </Section>
 
-      <Section id="intellectual-property" title="Intellectual property and feedback">
+      <Section
+        id="intellectual-property"
+        title="Intellectual property and feedback"
+        gist={GIST.intellectualProperty}
+      >
         <p>
           These terms do not transfer ownership of your content or limit the rights that the
           published repository licences grant: Evermatter&apos;s repository licence for the server,
@@ -154,7 +171,7 @@ export default function ExomemTermsPage() {
         </p>
       </Section>
 
-      <Section id="liability" title="Warranty and liability">
+      <Section id="liability" title="Warranty and liability" gist={GIST.liability}>
         <p>
           The service is provided on an as-available basis. To the extent permitted by law, we
           disclaim implied warranties and are not liable for indirect, incidental, special, or
@@ -165,7 +182,7 @@ export default function ExomemTermsPage() {
         </p>
       </Section>
 
-      <Section id="termination" title="Termination, law, and changes">
+      <Section id="termination" title="Termination, law, and changes" gist={GIST.termination}>
         <p>
           You may terminate by cancelling your subscription or requesting deletion. We may end an
           account for material breach, security risk, legal requirement, or discontinuation of the

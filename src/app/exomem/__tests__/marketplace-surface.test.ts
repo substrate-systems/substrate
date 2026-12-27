@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { after, describe, it, mock } from "node:test";
 import sitemap from "../../sitemap";
-import { renderPrivacyBlocks } from "../privacy/__tests__/render";
+import { renderPrivacyBlocks } from "../(site)/privacy/__tests__/render";
 
 const source = (path: string) => readFileSync(resolve(process.cwd(), path), "utf8");
 
@@ -11,7 +11,7 @@ after(() => mock.reset());
 
 describe("Exomem marketplace public surface", () => {
   it("keeps checkout off the public landing page", () => {
-    assert.doesNotMatch(source("src/app/exomem/page.tsx"), /billing\/checkout/);
+    assert.doesNotMatch(source("src/app/exomem/(site)/page.tsx"), /billing\/checkout/);
   });
 
   it("publishes the stable policy routes in the sitemap", () => {
@@ -20,14 +20,14 @@ describe("Exomem marketplace public surface", () => {
 
     for (const path of ["privacy", "terms", "support"]) {
       assert.ok(urls.has(`https://substratesystems.io/exomem/${path}`));
-      assert.match(source(`src/app/exomem/${path}/page.tsx`), /Exomem/);
+      assert.match(source(`src/app/exomem/(site)/${path}/page.tsx`), /Exomem/);
     }
   });
 
   it("describes the actual Cloud privacy boundary and support route", async () => {
     // The sentences live in privacy/claims.ts, so this reads the rendered page, not its source.
     const privacy = (await renderPrivacyBlocks(true)).join("\n");
-    const support = source("src/app/exomem/support/page.tsx");
+    const support = source("src/app/exomem/(site)/support/page.tsx");
 
     // The privacy requirement of the Exomem change
     // harden-exomem-cloud-operator-access: claim only isolation, a key-blind
@@ -102,7 +102,7 @@ describe("Exomem marketplace public surface", () => {
   // The terms carry the DSA points of contact: the Article 11 contact with its accepted
   // languages, and the human Article 12 contact.
   it("carries the Digital Services Act points of contact", () => {
-    const terms = source("src/app/exomem/terms/page.tsx").replace(/\s+/g, " ");
+    const terms = source("src/app/exomem/(site)/terms/page.tsx").replace(/\s+/g, " ");
 
     assert.match(terms, /Article 11[\s\S]*Estonian and English/);
     assert.match(terms, /not only an automated system/);
@@ -111,7 +111,7 @@ describe("Exomem marketplace public surface", () => {
   // The privacy policy keeps the GDPR Article 14(5)(b) section for people named in saved content
   // and the notice-record retention period.
   it("keeps the Article 14(5)(b) section and the notice-record period", () => {
-    const privacy = source("src/app/exomem/privacy/page.tsx").replace(/\s+/g, " ");
+    const privacy = source("src/app/exomem/(site)/privacy/page.tsx").replace(/\s+/g, " ");
 
     assert.match(privacy, /Article 14\(5\)\(b\)/i);
     assert.match(privacy, /notice record.*for 3 years/);
@@ -120,7 +120,7 @@ describe("Exomem marketplace public surface", () => {
   // The support page publishes the Article 16 notice route: its four fields, the statement of
   // reasons and the urgent police path.
   it("publishes the notice route, its fields and the police path", () => {
-    const support = source("src/app/exomem/support/page.tsx").replace(/\s+/g, " ");
+    const support = source("src/app/exomem/(site)/support/page.tsx").replace(/\s+/g, " ");
 
     assert.match(support, /Article 16/);
     assert.match(support, /why you believe the content is illegal/i);

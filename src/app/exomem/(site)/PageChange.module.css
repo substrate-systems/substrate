@@ -1,0 +1,27 @@
+/* No box of its own: the parts of a page stand on the site's ground. */
+.place {
+  display: contents;
+}
+
+.place[data-waiting] > * {
+  opacity: 0;
+}
+
+/* The page that goes, over the one that comes and under the header (landing/Header.module.css).
+   It scrolls like the window, so that what sticks to the window's top stays there. */
+.going {
+  position: fixed;
+  inset: 0;
+  z-index: 2;
+  overflow: hidden;
+}
+
+.going:empty {
+  display: none;
+}
+
+/* The keyboard goes on from the new page's start; a ring around the whole page would say nothing. */
+.place > main:focus-visible {
+  outline: none;
+  box-shadow: none;
+}

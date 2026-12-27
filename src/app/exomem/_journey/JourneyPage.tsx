@@ -3,11 +3,12 @@
 import { useCallback, useLayoutEffect, useRef, type ReactNode } from "react";
 import { FlowField, type FieldKind } from "@/components/exomem/FlowField";
 import { PairedTiles } from "@/components/exomem/PairedTiles";
-import { SourceOffer } from "@/components/exomem/SourceOffer";
 import { CLIENT_PLATFORM_GLYPHS } from "@/lib/exomem-hosted/client-platforms";
+import { productHref } from "@/lib/exomem/product-href";
 import base from "../landing/base.module.css";
 import { JourneyHeader } from "./JourneyHeader";
 import { RequestLine } from "./RequestLine";
+import { SourceLink } from "./SourceLink";
 import styles from "./journey.module.css";
 
 /** The design's step change: the tile glides to its new place and size. */
@@ -57,6 +58,8 @@ type JourneyPageProps = {
   signedIn?: boolean;
   /** Signed out, where the wordmark leads, for a page that can stand on another site's host. */
   mainPage?: string;
+  /** Where the source link of the foot leads, for a page like that; null on the source page itself. */
+  sourcePage?: string | null;
   /** Changes when the flow shows a new step. */
   stepKey: string;
   /** A person started this transition; initial loading leaves focus alone. */
@@ -74,6 +77,7 @@ export function JourneyPage({
   headerEmail,
   signedIn = !!headerEmail,
   mainPage,
+  sourcePage = productHref("/exomem/source"),
   stepKey,
   focusHeading = false,
   announceKey = 0,
@@ -214,7 +218,7 @@ export function JourneyPage({
       </div>
       <div className={styles.foot} data-field-content>
         {app?.requestFrom ? <RequestLine from={app.requestFrom} /> : null}
-        <SourceOffer pinned />
+        {sourcePage === null ? null : <SourceLink href={sourcePage} />}
       </div>
       <div ref={status} className={styles.status} role="status" aria-live="polite" aria-atomic />
     </main>

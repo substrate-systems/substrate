@@ -98,6 +98,11 @@
   pointer-events: none;
   visibility: hidden;
   transform: scale(0.97);
+  /* Hidden only after it has faded. */
+  transition:
+    opacity 0.18s,
+    visibility 0s 0.18s,
+    transform 0.4s var(--ease-settle);
 }
 
 .open .form {

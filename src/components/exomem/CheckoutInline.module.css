@@ -18,12 +18,8 @@
   gap: 26px;
   width: min(1080px, calc(100vw - 2 * var(--page-margin)));
   margin-inline: auto;
-  padding: 20px 0 40px;
-}
-
-/* The panel gives the line under it some of its room, so that a laptop's window holds both. */
-.content:has(+ .foot) {
-  padding-block: 6px 14px;
+  /* The panel gives the foot under it some of its room, so that a laptop's window holds both. */
+  padding: 6px 0 14px;
 }
 
 /* As at the foot of the steps before and after it. */
@@ -31,6 +27,7 @@
   position: relative;
   display: flex;
   flex-direction: column;
+  align-items: center;
   padding-bottom: 14px;
 }
 
@@ -469,10 +466,6 @@
 
 @media (max-width: 699px) {
   .content {
-    padding: 14px 0 40px;
-  }
-
-  .content:has(+ .foot) {
     padding-top: 14px;
   }
 }

@@ -59,7 +59,8 @@
   height: 46px;
 }
 
-/* The shared theme button, as large and as dark as the signs beside it here. */
+/* The shared theme button, as large and as dark as the signs beside it here. Its drawing fills its
+   box, so the box is smaller than theirs. */
 .theme button[aria-haspopup] {
   width: 46px;
   height: 46px;
@@ -67,8 +68,8 @@
 }
 
 .theme button[aria-haspopup] svg {
-  width: 21px;
-  height: 21px;
+  width: 17px;
+  height: 17px;
 }
 
 .account {

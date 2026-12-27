@@ -12,6 +12,7 @@ import {
 } from "@/lib/exomem-hosted/hosted-browser";
 import { JourneyHeader } from "@/app/exomem/_journey/JourneyHeader";
 import { RequestLine } from "@/app/exomem/_journey/RequestLine";
+import { SourceLink } from "@/app/exomem/_journey/SourceLink";
 import base from "@/app/exomem/landing/base.module.css";
 import { openInlineTransactionCheckout } from "@/lib/paddle";
 import { CHECKOUT_RETURN_PARAM } from "@/lib/paddle-transaction-id";
@@ -643,11 +644,10 @@ export function CheckoutInline({
           </div>
         </div>
       </section>
-      {requestFrom ? (
-        <div className={styles.foot} data-field-content>
-          <RequestLine from={requestFrom} />
-        </div>
-      ) : null}
+      <div className={styles.foot} data-field-content>
+        {requestFrom ? <RequestLine from={requestFrom} /> : null}
+        <SourceLink />
+      </div>
       <p className={styles.announcement} role="status" aria-live="polite">
         {status}
       </p>

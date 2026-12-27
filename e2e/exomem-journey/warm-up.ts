@@ -6,6 +6,7 @@
 import { chromium, type FullConfig } from "@playwright/test";
 
 const PAGES = [
+  "/exomem/docs",
   "/exomem/sign-in",
   "/exomem/invite",
   "/exomem/setup",

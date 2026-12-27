@@ -259,7 +259,33 @@
   overflow-wrap: anywhere;
 }
 
-/* An address that a press copies (../docs/CopyCode.tsx). */
+.content [data-prose] table {
+  width: 100%;
+  margin-bottom: 22px;
+  font-size: 16.5px;
+  line-height: 25px;
+}
+
+.content [data-prose] :is(th, td) {
+  padding: 11px 20px 11px 0;
+  border-top: 1px solid var(--exo-rule);
+  text-align: left;
+  vertical-align: top;
+}
+
+.content [data-prose] th {
+  color: var(--fg-primary);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.content [data-prose] td:last-child {
+  padding-right: 0;
+  color: var(--fg-secondary);
+  white-space: nowrap;
+}
+
+/* An address that a press copies (../(site)/docs/CopyCode.tsx). */
 .content [data-prose] [data-copies] code {
   border: 1px solid var(--exo-border-input);
   background: var(--bg-elevated);
@@ -352,6 +378,14 @@
     order: 1;
     height: 170px;
     margin: 20px 0 8px;
+  }
+
+  .content [data-prose] :is(th, td) {
+    padding-right: 12px;
+  }
+
+  .content [data-prose] td:last-child {
+    white-space: normal;
   }
 
   .summary {

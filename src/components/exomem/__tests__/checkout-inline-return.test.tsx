@@ -31,6 +31,7 @@ before(() => {
     ["../Mark", "Mark"],
     ["../../../app/exomem/_journey/JourneyHeader", "JourneyHeader"],
     ["../../../app/exomem/_journey/RequestLine", "RequestLine"],
+    ["../../../app/exomem/_journey/SourceLink", "SourceLink"],
   ])
     mock.module(path, { namedExports: { [name]: () => null } });
   mock.module("../../PaddleTransactionOpener", {
