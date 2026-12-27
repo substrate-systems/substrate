@@ -25,17 +25,24 @@ repository, because it holds private data.
 
 What this means for the rest of this file:
 
-- **The landing page's source file** is added in a later change. Until then the live landing keeps its
-  present design.
-- **All other screens** (sign-up, errors, settings, tenant lock, sharing) are drawn in
-  `reference/pages/evermatter-other-screens.html`. The names, dates and numbers in the new pages are
-  samples, and so is every price: the site reads prices from Paddle.
+- **The landing page's source file** is added in a later change. It draws the landing, and also the main
+  sign-up steps (email, code, subscribe, paid, choose an app, consent, connected), Docs, Privacy, Terms
+  and Support. Do not build any of these from the older boards: wait for that file.
+- **The other screens** are drawn in `reference/pages/evermatter-other-screens.html`: the remaining
+  sign-in, invitation, subscription and connect states, links from an email, delete, sign-in settings,
+  tenant lock, sharing, access log, benchmarks, page not found and no connection.
+- **Words:** where a new page and the live code say different things about a warning, a limit or what
+  the product does, the code's words win. Some texts are shortened in the drawings.
+- The names, dates and numbers in the new pages are samples, and so is every price: the site reads
+  prices from Paddle.
 - **Checkout** stays as it is: `Checkout-Inline`, with `R42-Checkout-States`.
 - **The wordmark's position and size** follow the new pages on the screens they cover. Everywhere
   else the rule below still holds.
 - **The wordmark's ripple** on real activity goes with the old Home.
 - **Motion** follows the new pages: at rest, nothing moves.
 - **`Viewer`** stays the reference for the live viewer until the new graph replaces it.
+- **Everything below this section is older.** Where it says to build or copy a replaced board, or that a
+  page such as delete or support keeps its board, this section wins.
 - A live page keeps its present design until its new version ships.
 
 ## New in rounds 49 to 57 (build these)
