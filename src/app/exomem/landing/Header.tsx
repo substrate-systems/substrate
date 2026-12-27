@@ -79,7 +79,12 @@ export function Header({
   return (
     <header ref={header} className={`${styles.header} ${bare ? styles.bare : ""}`}>
       <div className={`${base.width} ${styles.row}`}>
-        <Link href={productHref("/exomem")} className={styles.logo} onClick={close}>
+        <Link
+          href={productHref("/exomem")}
+          className={styles.logo}
+          onClick={close}
+          data-field-header
+        >
           <Wordmark />
         </Link>
         <nav
@@ -108,7 +113,7 @@ export function Header({
             Docs
           </Link>
         </nav>
-        <div className={styles.theme}>
+        <div className={styles.theme} data-field-header>
           <ThemeToggle align="end" turn />
         </div>
         <LandingAccountLink className={styles.account} onClick={close} />

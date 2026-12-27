@@ -23,11 +23,16 @@ export function JourneyHeader({
         className={`${landing.logo} ${phone.hitArea}`}
         href={signedIn ? productHref("/exomem/home") : mainPage}
         aria-label={signedIn ? wordmarkCopy.home : wordmarkCopy.landing}
+        data-field-header
       >
         <Wordmark />
       </a>
-      {email ? <span className={styles.email}>{email}</span> : null}
-      <span className={landing.theme}>
+      {email ? (
+        <span className={styles.email} data-field-header>
+          {email}
+        </span>
+      ) : null}
+      <span className={landing.theme} data-field-header>
         <ThemeToggle align="end" turn />
       </span>
     </header>

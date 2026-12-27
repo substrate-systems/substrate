@@ -752,6 +752,46 @@ for (const step of STEPS) {
   });
 }
 
+test("a wide window keeps a laptop's sizes, with the web up behind the header", async ({
+  page,
+  context,
+}) => {
+  test.skip(!!test.info().project.use.isMobile, "a phone has no wide window");
+  await page.setViewportSize({ width: 2560, height: 1280 });
+  await signedIn(context, "ready");
+  await page.goto("/exomem/setup");
+  const title = page.locator("main h1");
+  await expect(title).toHaveCSS("font-size", "32px");
+  await expect
+    .poll(async () => {
+      const [logo, theme] = await page
+        .locator("header [data-field-header]")
+        .evaluateAll((parts) =>
+          [parts[0], parts[parts.length - 1]].map((part) => part.getBoundingClientRect().toJSON())
+        );
+      return page.locator("[data-node]").evaluateAll(
+        (notes, { logo, theme }) => {
+          const shown = notes
+            .filter((note) => !note.hasAttribute("data-away"))
+            .map((note) => note.getBoundingClientRect());
+          const near = (box: DOMRect, part: DOMRect) =>
+            box.right > part.left - 20 &&
+            box.left < part.right + 20 &&
+            box.bottom > part.top - 10 &&
+            box.top < part.bottom + 10;
+          return {
+            behindHeader: shown.some((box) => box.bottom < 88),
+            // The largest note of the design is 9 px, and the web is drawn 1.2 times as large.
+            large: shown.filter((box) => box.width > 11.5).length,
+            nearControls: shown.filter((box) => near(box, logo) || near(box, theme)).length,
+          };
+        },
+        { logo, theme }
+      );
+    })
+    .toEqual({ behindHeader: true, large: 0, nearControls: 0 });
+});
+
 test("reduced motion stops the journey's motion", async ({ page, context }) => {
   // The waiting step blinks its live dot; the content fades in on every step.
   await signedIn(context, "ready");

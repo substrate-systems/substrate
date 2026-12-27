@@ -113,12 +113,6 @@
   }
 }
 
-@media (min-width: 1900px) {
-  .tiles {
-    --tile: 84px;
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
   .tile,
   .tile circle {

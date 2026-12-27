@@ -44,13 +44,6 @@
   text-wrap: pretty;
 }
 
-@media (min-width: 1900px) {
-  .flow .text {
-    font-size: 17px;
-    line-height: 26px;
-  }
-}
-
 /* Home's desktop notice: the text left, its one action right. Phones keep the column. */
 @media (min-width: 641px) and (min-height: 481px) {
   .row {
