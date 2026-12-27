@@ -189,6 +189,26 @@ it("replaces a token that is too old only while a field or a step can use it", (
     assert.equal(await check.token(), "provider-token-3", "a press still gets one");
   }));
 
+// Catches a check that Cloudflare's script repeats every few seconds after an error, also with no
+// field open, and a press that then waits for nothing.
+it("starts nothing by itself after an error, and a press starts a new check", () =>
+  withPage({ answers: false }, async ({ check, provider, widget }) => {
+    let started = 0;
+    provider.execute = () => void (started += 1);
+    check.prepare();
+    await settled();
+    assert.equal(widget().options.retry, "never");
+    widget().options["error-callback"]();
+    await pass(60_000);
+    assert.equal(started, 1);
+
+    const token = check.token();
+    await settled();
+    assert.equal(started, 2);
+    widget().options.callback("after the error");
+    assert.equal(await token, "after the error");
+  }));
+
 it("reports a provider that fails to start, instead of an endless wait, and allows a retry", () =>
   withPage({}, async ({ check, provider }) => {
     const { execute } = provider;

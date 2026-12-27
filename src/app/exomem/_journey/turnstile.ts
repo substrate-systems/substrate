@@ -21,6 +21,7 @@ type RenderOptions = {
   execution: "execute";
   theme: "light" | "dark";
   size: "flexible";
+  retry: "never";
   "refresh-expired": "never";
   "refresh-timeout": "never";
   callback: (token: string) => void;
@@ -263,7 +264,9 @@ export class BotCheck {
       execution: "execute",
       theme,
       size: "flexible",
-      // By default Cloudflare's script starts again by itself, on every page and without an end.
+      // By default Cloudflare's script starts again by itself, on every page and without an end:
+      // after an error, an old token, and a click that did not come.
+      retry: "never",
       "refresh-expired": "never",
       "refresh-timeout": "never",
       callback: live((token: string) => {
