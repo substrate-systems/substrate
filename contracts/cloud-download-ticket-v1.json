@@ -1,0 +1,33 @@
+{
+  "description": "Wire contract between the Substrate gateway and an Evermatter Cloud cell for the ticket that fetches one stored original (openspec change fetch-cloud-originals-with-a-ticket; its design.md states the rules). The cell's tests and the gateway's tests both load this file; Substrate keeps a copy under its drift check. Change it only with both sides.",
+  "version": 1,
+  "key_header": "x-evermatter-cloud-download-key",
+  "key_label": "evermatter-cloud-download:v1",
+  "ticket_prefix": "evermatter-cloud-download:v1:",
+  "payload_fields": [
+    "tenant_id",
+    "cell_id",
+    "grant_id",
+    "family_id",
+    "exp"
+  ],
+  "lifetime_seconds": 900,
+  "max_ticket_chars": 2048,
+  "test_key_pair": {
+    "note": "For tests only. The private key's 32 bytes are the SHA-256 of private_key_text, so everyone can make it, and no gateway or cell may ever hold it.",
+    "private_key_text": "evermatter cloud download ticket, test key",
+    "public_key_hex": "d00dbe383d8c804475dade1885a5ead57b375eecc3eb65ef1fa332c0ce2edb84"
+  },
+  "example": {
+    "note": "The gateway signed at signed_at (Unix seconds), so a test sets its clock there. The path is before percent-encoding.",
+    "signed_at": 1767225600,
+    "resource": "https://cloud.example/mcp/v1",
+    "payload": "{\"tenant_id\":\"6f1c1b7e-2a4b-4c55-9d8e-0a1b2c3d4e5f\",\"cell_id\":\"cellabcdefgh2345\",\"grant_id\":\"1d4f6a2e-5b3c-4e7d-8f9a-0b1c2d3e4f5a\",\"family_id\":\"9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d\",\"exp\":1767226500}",
+    "key_hex": "03fe7dcd4958ed3fbc5ab2487b25a7cc9e2a3a19c87bdbf54d3a857f8c0a6037645699c293db10220e4dfb6e2f2f817a3ad844962be16f68ff215d8bc9fc4606",
+    "header_value": "7b2274656e616e745f6964223a2236663163316237652d326134622d346335352d396438652d306131623263336434653566222c2263656c6c5f6964223a2263656c6c616263646566676832333435222c226772616e745f6964223a2231643466366132652d356233632d346537642d386639612d306231633264336534663561222c2266616d696c795f6964223a2239613862376336642d356534662d346133622d386332642d316530663961386237633664222c22657870223a313736373232363530307d:03fe7dcd4958ed3fbc5ab2487b25a7cc9e2a3a19c87bdbf54d3a857f8c0a6037645699c293db10220e4dfb6e2f2f817a3ad844962be16f68ff215d8bc9fc4606",
+    "path": "Knowledge Base/Evidence/Test/samples/Caf\u00e9's menu.txt",
+    "fetch_url": "https://cloud.example/download?path=Knowledge%20Base%2FEvidence%2FTest%2Fsamples%2FCaf%C3%A9%27s%20menu.txt",
+    "mac_hex": "8fbff782bc00a1091c0f38ab7dcb7a83dad754877c24fb09a865462c181e1ed7",
+    "fetch_ticket": "evermatter-cloud-download:v1:7b2274656e616e745f6964223a2236663163316237652d326134622d346335352d396438652d306131623263336434653566222c2263656c6c5f6964223a2263656c6c616263646566676832333435222c226772616e745f6964223a2231643466366132652d356233632d346537642d386639612d306231633264336534663561222c2266616d696c795f6964223a2239613862376336642d356534662d346133622d386332642d316530663961386237633664222c22657870223a313736373232363530307d:8fbff782bc00a1091c0f38ab7dcb7a83dad754877c24fb09a865462c181e1ed7"
+  }
+}

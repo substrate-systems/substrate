@@ -33,7 +33,7 @@ On `GET /download` a ticket and a bearer together answer 400. A ticket must veri
 
 The ticket opens only `GET /download` for its path. `/mcp`, `/upload` and any other path refuse it.
 
-A download holds its slots for the length of the stream, so media downloads have their own per-process pool, `EXOMEM_GATEWAY_MAX_MEDIA_DOWNLOADS` (default 16, from 1 to 128), beside the pool that MCP calls use. The per-tenant cap of 4 stays on both. A full pool answers 429 with `Retry-After`, and a full media pool never refuses an MCP call. The stream also gives back the gateway server's own in-flight slot, which MCP shares.
+A download holds its slots for the length of the stream, so media downloads have their own per-process pool, `EXOMEM_GATEWAY_MAX_MEDIA_DOWNLOADS` (default 16, from 1 to 128), beside the pool that MCP calls use. In this pool a tenant's browser holds at most 4 slots. A full pool answers 429 with `Retry-After`, and a full media pool never refuses an MCP call. The stream also gives back the gateway server's own in-flight slot, which MCP shares.
 
 A ticket response is hardened for a browser that follows a link to it: `x-content-type-options: nosniff`, `referrer-policy: no-referrer` and `content-security-policy: sandbox`. Content that is not audio or video is forced to `content-disposition: attachment`, keeping the cell's filename. Audio and video keep the cell's disposition. The closed set `audio`, `video` is the top-level media types of RFC 6838.
 
