@@ -88,7 +88,7 @@ export class PointField {
   private readonly random = seeded(7);
 
   constructor(
-    private readonly canvas: HTMLCanvasElement,
+    readonly canvas: HTMLCanvasElement,
     /** The page-high element that holds the canvas. */
     private readonly layer: HTMLElement,
     /** Makes the drawing for the parts of the page that have none of their own. */
@@ -300,6 +300,20 @@ export class PointField {
     return this.points
       .filter((point) => point.alpha > 0.12 && point.radius > 1.3)
       .map((point) => [point.x, point.y, point.radius]);
+  }
+
+  /** The lines that show between those points: the x and y of both ends. */
+  visibleLines(): [number, number, number, number][] {
+    const reach = this.current && this.scenes.get(this.current)?.layout.reach;
+    if (!reach) return [];
+    const lines: [number, number, number, number][] = [];
+    for (const link of this.links.values()) {
+      const a = this.points[link.a];
+      const b = this.points[link.b];
+      if (link.value > 0.2 && a.alpha > 0.12 && b.alpha > 0.12 && this.strength(link, reach) > 0.02)
+        lines.push([a.x, a.y, b.x, b.y]);
+    }
+    return lines;
   }
 
   /** Takes the new theme and paints at once, for a picture of the page that needs it now. */
@@ -517,6 +531,14 @@ export class PointField {
     return Math.min(a, b) * this.count + Math.max(a, b);
   }
 
+  /** How dark a line is by itself: it fades out as its points part, and with either of them. */
+  private strength(link: LiveLink, reach: number) {
+    const a = this.points[link.a];
+    const b = this.points[link.b];
+    const length = Math.hypot(a.x - b.x, a.y - b.y);
+    return link.value * clamp01(2 - length / reach) * Math.min(a.alpha * 1.6, b.alpha * 1.6, 1);
+  }
+
   /** Paints one frame. Returns true while anything still moves. */
   private paint(time: number): boolean {
     const { ctx, points, pointer, palette } = this;
@@ -674,12 +696,8 @@ export class PointField {
       if (this.lights.has(key)) continue;
       const a = points[link.a];
       const b = points[link.b];
-      const length = Math.hypot(a.x - b.x, a.y - b.y);
       const alpha =
-        link.value *
-        clamp01(2 - length / layout.reach) *
-        Math.min(a.alpha * 1.6, b.alpha * 1.6, 1) *
-        (1 + 2.4 * near((a.x + b.x) / 2, (a.y + b.y) / 2));
+        this.strength(link, layout.reach) * (1 + 2.4 * near((a.x + b.x) / 2, (a.y + b.y) / 2));
       if (alpha < 0.012) continue;
       // One colour for all lines and their strength as alpha: a colour string per line is slow.
       ctx.globalAlpha = shift.alpha * Math.min(1, alpha);

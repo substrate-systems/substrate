@@ -10,8 +10,11 @@
 
 /** A canvas on the page: it must be in the new theme before the browser takes its picture. */
 export type ThemeTurnParticipant = {
+  readonly canvas: HTMLCanvasElement;
   /** Points that turn on their own: x, y and radius in the window. */
   visiblePoints(): [number, number, number][];
+  /** Lines that run out on their own: the x and y of both ends in the window. */
+  visibleLines(): [number, number, number, number][];
   repaint(): void;
   /** Stands still while the pictures move. */
   hold(): void;
@@ -39,10 +42,23 @@ type Part = {
   corner: number;
   delay: number;
 };
+/** A line of a drawing: it starts at `x`, `y`, runs `dx`, `dy`, and `nx`, `ny` points across it. */
+type Stroke = {
+  x: number;
+  y: number;
+  dx: number;
+  dy: number;
+  nx: number;
+  ny: number;
+  delay: number;
+};
+type Covers = (x: number, y: number) => boolean;
 
 const PHONE_WIDTH = 700;
-/** More shapes than this and a frame comes late. */
-const MOST_PARTS = 270;
+/** More shapes of the page itself than this, without the drawings, and a frame comes late. */
+const MOST_PARTS = 230;
+/** A ground at least this solid hides what is behind it. */
+const SOLID = 0.6;
 
 const clamp01 = (value: number) => Math.max(0, Math.min(1, value));
 const easeOut = (t: number) => 1 - (1 - t) ** 3;
@@ -76,7 +92,8 @@ function box(
 function alphaOf(colour: string) {
   if (colour === "transparent") return 0;
   if (!/^rgba|\//.test(colour)) return 1;
-  return Number(/([\d.]+)\)$/.exec(colour)?.[1] ?? 1);
+  const [, value = "1", percent] = /([\d.]+)(%?)\)$/.exec(colour) ?? [];
+  return Number(value) / (percent ? 100 : 1);
 }
 
 const visible = (element: Element) =>
@@ -92,6 +109,116 @@ function* textNodes(): Generator<{ node: Text; parent: HTMLElement }> {
   }
 }
 
+/** Tells whether something with a ground of its own lies over a spot of an element. */
+function coverCheck(): (element: Element, x: number, y: number) => boolean {
+  const known = new Map<Element, boolean>();
+  return (element, x, y) => {
+    let over = document.elementFromPoint(x, y);
+    for (; over && !over.contains(element); over = over.parentElement) {
+      let solid = known.get(over);
+      if (solid === undefined) {
+        solid =
+          alphaOf(getComputedStyle(over).backgroundColor) > SOLID ||
+          /^(IMG|VIDEO)$/.test(over.tagName);
+        known.set(over, solid);
+      }
+      if (solid) return true;
+    }
+    return false;
+  };
+}
+
+/** The points and lines of the drawings that can be seen, at most so many of each. */
+function drawn(from: Point, mostPoints: number, mostLines: number, samples: number) {
+  const [width, height] = [innerWidth, innerHeight];
+  const covered = coverCheck();
+  const points: [number, number, number][] = [];
+  const strokes: Omit<Stroke, "delay">[] = [];
+  for (const participant of participants) {
+    // Asked for squares of 8 px, because a drawing asks for hundreds of spots.
+    const known = new Map<number, boolean>();
+    const covers: Covers = (x, y) => {
+      if (x < 1 || y < 1 || x > width - 1 || y > height - 1) return true;
+      const square = (x >> 3) * 4096 + (y >> 3);
+      let cover = known.get(square);
+      if (cover === undefined) known.set(square, (cover = covered(participant.canvas, x, y)));
+      return cover;
+    };
+    const inWindow = participant
+      .visiblePoints()
+      .filter(([x, y]) => x > 0 && x < width && y > 0 && y < height);
+    points.push(...spread(inWindow, mostPoints).filter(([x, y]) => !covers(x, y)));
+    const crossing = participant
+      .visibleLines()
+      .filter(
+        ([x1, y1, x2, y2]) =>
+          Math.max(x1, x2) > 0 &&
+          Math.min(x1, x2) < width &&
+          Math.max(y1, y2) > 0 &&
+          Math.min(y1, y2) < height
+      );
+    for (const line of spread(crossing, mostLines)) {
+      const stroke = seenPart(strokeOf(line, from), covers, samples);
+      if (stroke) strokes.push(stroke);
+    }
+  }
+  return { points, strokes };
+}
+
+/** At most `most` of the items, evenly spread over all of them. */
+function spread<T>(items: T[], most: number): T[] {
+  const step = Math.max(1, Math.ceil(items.length / most));
+  return items.filter((_, i) => i % step === 0);
+}
+
+/** The line runs out from the end that is nearer to the control that was pressed. */
+function strokeOf([x1, y1, x2, y2]: number[], from: Point): Omit<Stroke, "delay"> {
+  const near = Math.hypot(x1 - from.x, y1 - from.y) <= Math.hypot(x2 - from.x, y2 - from.y);
+  const [x, y, endX, endY] = near ? [x1, y1, x2, y2] : [x2, y2, x1, y1];
+  const [dx, dy] = [endX - x, endY - y];
+  const length = Math.hypot(dx, dy) || 1;
+  return { x, y, dx, dy, nx: -dy / length, ny: dx / length };
+}
+
+/** The longest part of a line that nothing covers, or null when hardly any of it can be seen. */
+function seenPart<T extends Omit<Stroke, "delay">>(
+  line: T,
+  covers: Covers,
+  samples: number
+): T | null {
+  let [first, last, start] = [-1, -1, -1];
+  for (let i = 0; i <= samples + 1; i++) {
+    const seen =
+      i <= samples && !covers(line.x + (line.dx * i) / samples, line.y + (line.dy * i) / samples);
+    if (seen && start < 0) start = i;
+    if (!seen && start >= 0) {
+      if (first < 0 || i - 1 - start > last - first) [first, last] = [start, i - 1];
+      start = -1;
+    }
+  }
+  if (last - first < 2) return null;
+  const share = (last - first) / samples;
+  return {
+    ...line,
+    x: line.x + (line.dx * first) / samples,
+    y: line.y + (line.dy * first) / samples,
+    dx: line.dx * share,
+    dy: line.dy * share,
+  };
+}
+
+/** A line as far as it has run. It turns the same way round as `box`, so that they add up. */
+function strokePath(line: Stroke, run: number, thickness: number): string {
+  const half = run <= 0 ? 0.01 : thickness / 2;
+  const { x, y } = line;
+  const [endX, endY] = [x + line.dx * run, y + line.dy * run];
+  const [u, v] = [line.nx * half, line.ny * half];
+  return (
+    `M${fixed(x - u)} ${fixed(y - v)}L${fixed(endX - u)} ${fixed(endY - v)}` +
+    `L${fixed(endX + u)} ${fixed(endY + v)}L${fixed(x + u)} ${fixed(y + v)}z`
+  );
+}
+
 /** Whole lines, buttons and cards: few shapes, so that a phone keeps every frame on time. */
 function phoneFilm(from: Point): (t: number) => string {
   const [width, height] = [innerWidth, innerHeight];
@@ -104,6 +231,7 @@ function phoneFilm(from: Point): (t: number) => string {
     r.right > 4 &&
     r.left < width - 4;
   const parts: Part[] = [];
+  const delayAt = (x: number, y: number) => (Math.hypot(x - from.x, y - from.y) / far) * 0.22;
   const add = (r: Edges, corner: number, kind: Kind) => {
     const left = Math.max(r.left, -8);
     const top = Math.max(r.top, -8);
@@ -112,17 +240,18 @@ function phoneFilm(from: Point): (t: number) => string {
     if (right - left <= 4 || bottom - top <= 4) return;
     const x = (left + right) / 2;
     const y = (top + bottom) / 2;
-    const delay = (Math.hypot(x - from.x, y - from.y) / far) * 0.22;
+    const delay = delayAt(x, y);
     parts.push({ kind, x, y, width: right - left, height: bottom - top, corner, delay });
   };
 
+  const covered = coverCheck();
   const lines: Edges[] = [];
   const range = document.createRange();
   for (const { node, parent } of textNodes()) {
     if (!inside(parent.getBoundingClientRect()) || !visible(parent)) continue;
     range.selectNodeContents(node);
     for (const r of range.getClientRects()) {
-      if (!inside(r)) continue;
+      if (!inside(r) || covered(parent, r.left + r.width / 2, r.top + r.height / 2)) continue;
       const line = lines.find(
         (other) =>
           Math.abs(other.top - r.top) < 7 && r.left - other.right < 26 && other.left - r.right < 26
@@ -136,9 +265,9 @@ function phoneFilm(from: Point): (t: number) => string {
     }
   }
   // A drawing this wide and low is lettering, as the wordmark is.
-  for (const drawn of document.querySelectorAll("svg")) {
-    const r = drawn.getBoundingClientRect();
-    if (inside(r) && r.width > 60 && r.width > 3 * r.height && visible(drawn)) lines.unshift(r);
+  for (const lettering of document.querySelectorAll("svg")) {
+    const r = lettering.getBoundingClientRect();
+    if (inside(r) && r.width > 60 && r.width > 3 * r.height && visible(lettering)) lines.unshift(r);
   }
   for (const r of lines.slice(0, 34))
     add(
@@ -166,6 +295,23 @@ function phoneFilm(from: Point): (t: number) => string {
     .slice(0, 14)
     .forEach(({ box: r, corner }) => add(r, Math.min(corner, r.height / 2), "ground"));
 
+  const { points, strokes } = drawn(from, 64, 64, 4);
+  for (const [x, y, radius] of points.slice(0, 40)) {
+    const side = radius * 2 + 1.5;
+    parts.push({
+      kind: "point",
+      x,
+      y,
+      width: side,
+      height: side,
+      corner: radius + 1,
+      delay: delayAt(x, y),
+    });
+  }
+  const lineParts = strokes
+    .slice(0, 44)
+    .map((stroke) => ({ ...stroke, delay: delayAt(stroke.x, stroke.y) }));
+
   return (t) => {
     const page = smooth(clamp01((t - 0.42) / 0.58));
     let path = box(
@@ -180,12 +326,19 @@ function phoneFilm(from: Point): (t: number) => string {
       const open = smooth(clamp01((t - late) / 0.4));
       const side = Math.min(part.width, part.height);
       const start = side * easeOut(clamp01((t - late) / 0.1));
-      const grow = (part.kind === "word" ? 46 : 64) * clamp01((t - part.delay - 0.34) / 0.5) ** 2;
+      const most = part.kind === "point" ? 8 : part.kind === "word" ? 16 : 26;
+      const grow = most * clamp01((t - part.delay - 0.34) / 0.5) ** 2;
       const w = start + (part.width - start) * open + grow * 2;
       const h = start + (part.height - start) * open + grow * 2;
       const corner = (Math.min(w, h) / 2) * (1 - open) + (part.corner + grow * 0.8) * open;
       path += box(part.x, part.y, w, h, corner);
     }
+    for (const line of lineParts)
+      path += strokePath(
+        line,
+        smooth(clamp01((t - 0.08 - line.delay) / 0.32)),
+        1.3 + 5 * clamp01((t - 0.4 - line.delay) / 0.5) ** 2
+      );
     return path;
   };
 }
@@ -202,14 +355,16 @@ function wideFilm(from: Point): (t: number) => string {
     r.right > 2 &&
     r.left < width - 2;
   const parts: Part[] = [];
+  const delayAt = (x: number, y: number) => (Math.hypot(x - from.x, y - from.y) / far) * 0.2;
   const add = (kind: Kind, r: Box, corner: number, more = 2) => {
     if (!inside(r)) return;
     const x = r.left + r.width / 2;
     const y = r.top + r.height / 2;
-    const delay = (Math.hypot(x - from.x, y - from.y) / far) * 0.2;
+    const delay = delayAt(x, y);
     parts.push({ kind, x, y, width: r.width + more, height: r.height + more, corner, delay });
   };
 
+  const covered = coverCheck();
   const texts: { node: Text; size: number; lines: Box[]; clip: Edges | null }[] = [];
   const range = document.createRange();
   let words = 0;
@@ -217,7 +372,9 @@ function wideFilm(from: Point): (t: number) => string {
     if (!inside(parent.getBoundingClientRect()) || !visible(parent)) continue;
     range.selectNodeContents(node);
     const clip = clipOf(parent);
-    const lines = [...range.getClientRects()].map((r) => cut(r, clip)).filter(inside);
+    const lines = [...range.getClientRects()]
+      .map((r) => cut(r, clip))
+      .filter((r) => inside(r) && !covered(parent, r.left + r.width / 2, r.top + r.height / 2));
     if (!lines.length) continue;
     texts.push({ node, size: parseFloat(getComputedStyle(parent).fontSize), lines, clip });
     words += node.data.trim().split(/\s+/).length;
@@ -267,17 +424,18 @@ function wideFilm(from: Point): (t: number) => string {
     );
   for (const r of thin.slice(0, 26)) add("line", r, 1, 0);
 
-  const points = [...participants]
-    .flatMap((participant) => participant.visiblePoints())
-    .filter(([x, y]) => x > 0 && x < width && y > 0 && y < height);
-  const step = Math.max(1, Math.ceil(points.length / 44));
-  points.forEach(([x, y, radius], i) => {
-    if (i % step) return;
-    const side = radius * 2 + 4;
-    const delay = (Math.hypot(x - from.x, y - from.y) / far) * 0.2;
-    parts.push({ kind: "point", x, y, width: side, height: side, corner: 99, delay });
-  });
   parts.splice(MOST_PARTS);
+
+  const { points, strokes } = drawn(from, 140, 240, 5);
+  for (const [x, y, radius] of points) {
+    const side = radius * 2 + 1.5;
+    const delay = delayAt(x, y);
+    parts.push({ kind: "point", x, y, width: side, height: side, corner: 99, delay });
+  }
+  const lineParts = spread(strokes, 220).map((stroke) => ({
+    ...stroke,
+    delay: delayAt(stroke.x, stroke.y),
+  }));
 
   return (t) => {
     const page = 1 - easeInOut(clamp01((t - 0.36) / 0.64));
@@ -310,8 +468,8 @@ function wideFilm(from: Point): (t: number) => string {
         const start = side * (point ? 1 : 0.86) * easeOut(clamp01((t - delay) / 0.17));
         const swell = clamp01((t - 0.2 - delay) / 0.6);
         const grow =
-          (point ? 30 : letter ? 26 : 13) * smooth(swell) +
-          (point ? 0 : letter ? 4 : 2.5) * clamp01((t - delay - 0.08) / 0.2);
+          (point ? 7 : letter ? 11 : 6) * smooth(swell) +
+          (point ? 0 : letter ? 2.5 : 1.5) * clamp01((t - delay - 0.08) / 0.2);
         const open = easeInOut(clamp01((t - delay - 0.04) / 0.27));
         const w = start + (part.width - start) * open + grow * 2;
         const h = start + (part.height - start) * open + grow * 2;
@@ -319,6 +477,14 @@ function wideFilm(from: Point): (t: number) => string {
         path += box(x, y, w, h, (Math.min(w, h) / 2) * (1 - open) + corner * open);
       }
     }
+    for (const line of lineParts)
+      path += strokePath(
+        line,
+        easeInOut(clamp01((t - 0.09 - line.delay) / 0.3)),
+        1.3 +
+          0.8 * clamp01((t - line.delay - 0.2) / 0.3) +
+          3 * clamp01((t - 0.44 - line.delay) / 0.45) ** 2
+      );
     return path;
   };
 }
@@ -359,7 +525,7 @@ function filmStyle(toDark: boolean, from: Point): string {
     frames += `${((i * 100) / steps).toFixed(2)}%{clip-path:path("${film(t)}")}`;
   }
   const [dark, light] = toDark ? ["new", "old"] : ["old", "new"];
-  const seconds = phone ? 0.56 : 0.7;
+  const seconds = phone ? 0.56 : 0.8;
   return (
     `::view-transition-group(root){animation:none!important}` +
     `::view-transition-${light}(root){animation:none!important;mix-blend-mode:normal;opacity:1}` +
