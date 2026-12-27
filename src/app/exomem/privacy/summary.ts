@@ -11,37 +11,49 @@ type Short<T> = { says: T; restsOn?: readonly MechanismId[] };
 
 const inForce = ({ restsOn = [] }: Short<unknown>) => restsOn.every(isMechanismInForce);
 
-const POINTS: readonly Short<SummaryPoint>[] = [
-  {
-    says: { picture: "house", title: "Your own space", detail: "No other account can reach it" },
-    restsOn: ["cell-isolation"],
-  },
-  {
-    says: {
-      picture: "lock",
-      title: "Encrypted at rest",
-      detail: "but not end-to-end: we hold the keys",
+/**
+ * The summary beside the title. `exportOffered` is the page's own reading of the export switch,
+ * so the summary and the section on retention offer an export together or not at all.
+ */
+export function privacySummary(exportOffered: boolean): SummaryPoint[] {
+  const points: readonly Short<SummaryPoint>[] = [
+    {
+      says: { picture: "house", title: "Your own space", detail: "No other account can reach it" },
+      restsOn: ["cell-isolation"],
     },
-    restsOn: ["encryption-at-rest", "plaintext-serving", "operator-key-custody"],
-  },
-  {
-    says: {
-      picture: "cap",
-      title: "Never used for training",
-      detail: "We do not train AI models on it",
+    {
+      says: {
+        picture: "lock",
+        title: "Encrypted at rest",
+        detail: "but not end-to-end: we hold the keys",
+      },
+      restsOn: ["encryption-at-rest", "plaintext-serving", "operator-key-custody"],
     },
-  },
-  {
-    says: { picture: "out", title: "Yours to take", detail: "Export it, or delete your account" },
-    restsOn: ["verified-deletion"],
-  },
-];
-
-export const PRIVACY_SUMMARY = POINTS.filter(inForce).map(({ says }) => says);
+    {
+      says: {
+        picture: "cap",
+        title: "We never train AI on it",
+        detail: "Your AI app has its own terms",
+      },
+    },
+    {
+      says: {
+        picture: "out",
+        title: "Yours to take",
+        detail:
+          exportOffered && isMechanismInForce("owner-export")
+            ? "Export it, or delete your account"
+            : "Delete your account any time",
+      },
+      restsOn: ["verified-deletion"],
+    },
+  ];
+  return points.filter(inForce).map(({ says }) => says);
+}
 
 const GISTS = {
   data: {
-    says: "Your email, what you save, what you write to support, and the technical and billing records that we need.",
+    says: "Your email, what you save and search for, what you write to support, and the technical and billing records that we need.",
   },
   peopleNamed: {
     says: "If something you save names another person, we keep it in your private account and do not publish it. They can ask us to erase it.",
@@ -57,8 +69,8 @@ const GISTS = {
     says: "Each AI app you connect follows its own terms. These companies help us run Evermatter.",
   },
   retention: {
-    says: "We keep your content while your account is active. When you delete the account, the content goes, and the backup copies expire later. We may keep a few records, such as billing.",
-    restsOn: ["verified-deletion", "backup-copy-expiry"],
+    says: "We keep your content while your account is active. When you delete the account, the content goes; stored originals and backup copies expire later. We may keep a few records, such as billing.",
+    restsOn: ["verified-deletion", "backup-copy-expiry", "media-store-deletion"],
   },
   monthlyEmail: {
     says: "At most one email a month, about what is new. You can turn it off.",

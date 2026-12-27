@@ -4,6 +4,7 @@ import { buildExomemMetadata } from "@/lib/exomem/metadata";
 import { ExomemPublicPage } from "../public-page";
 import { ContactAddress } from "../reading/ContactAddress";
 import { Section } from "../reading/Section";
+import { SHORT_LINES_NOTE } from "../reading/short-lines";
 import { GIST, TERMS_SUMMARY } from "./summary";
 
 export const metadata = buildExomemMetadata({
@@ -26,7 +27,7 @@ export default function ExomemTermsPage() {
             These terms are an agreement between you and Substrate Systems OÜ (Estonian registry
             code 17394552), Siidisaba tn 13/2-14, 11311 Tallinn, Estonia, for Evermatter Cloud. They
             apply when you receive an invitation or use the Cloud service. The Evermatter software
-            remains governed by the licence in its repository.
+            remains governed by the licence in its repository. {SHORT_LINES_NOTE}
           </p>
         </div>
       }

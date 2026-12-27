@@ -6,8 +6,9 @@ import { buildExomemMetadata } from "@/lib/exomem/metadata";
 import { ExomemPublicPage } from "../public-page";
 import { ContactAddress } from "../reading/ContactAddress";
 import { Section } from "../reading/Section";
+import { SHORT_LINES_NOTE } from "../reading/short-lines";
 import { slotText, type ClaimFacts, type ClaimSlot } from "./claims";
-import { gist, PRIVACY_SUMMARY, PROVIDERS } from "./summary";
+import { gist, privacySummary, PROVIDERS } from "./summary";
 
 export const metadata = buildExomemMetadata({
   title: "Evermatter Cloud Privacy Policy",
@@ -34,14 +35,14 @@ export default function ExomemPrivacyPage() {
       page="/exomem/privacy"
       title="Privacy"
       note="Revised 27 December 2026"
-      drawing={{ summary: PRIVACY_SUMMARY }}
+      drawing={{ summary: privacySummary(exportOffered) }}
       start={
         <div data-prose>
           <p>
             This policy covers the Evermatter Cloud service and its public product, account, OAuth,
             and support pages. The data controller is Substrate Systems OÜ (Estonian registry code
             17394552), Siidisaba tn 13/2-14, 11311 Tallinn, Estonia. Privacy questions and rights
-            requests can be sent to <ContactAddress />.
+            requests can be sent to <ContactAddress />. {SHORT_LINES_NOTE}
           </p>
         </div>
       }
