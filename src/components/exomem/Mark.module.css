@@ -49,6 +49,10 @@
         (1 - var(--exo-rest))
     )
   );
+  fill-opacity: 0.28;
+}
+/* Only while the stroke is written: at all other times these dots cannot be seen. */
+.mark.writing .pen circle {
   animation: exoWePen 1.2s ease-in-out calc(var(--exo-k) * 0.14s - 12s) infinite;
 }
 @keyframes exoWePen {

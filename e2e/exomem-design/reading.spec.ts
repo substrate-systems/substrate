@@ -3,7 +3,7 @@
 
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { CONTACT } from "../../src/lib/exomem/contact";
-import { blockingViolations, storeTheme } from "./accessibility";
+import { blockingViolations, runningAnimations, storeTheme } from "./accessibility";
 
 const PAGES = ["docs", "privacy", "terms", "support", "benchmarks"];
 const ADDRESS = `${CONTACT.name}@${CONTACT.host}`;
@@ -182,6 +182,13 @@ test("a link in the list of contents glides to its section, and Back does not", 
 
   await page.emulateMedia({ reducedMotion: "reduce" });
   expect(await places(() => link.click())).toBe(1);
+});
+
+// An endless movement that nobody sees still costs a phone its battery.
+test("nothing moves on a page that is being read", async ({ page }) => {
+  await page.goto("/exomem/terms");
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  await expect.poll(() => runningAnimations(page)).toBe(0);
 });
 
 test("docs shows every section without scripts", async ({ browser }) => {

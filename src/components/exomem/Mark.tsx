@@ -90,6 +90,7 @@ export function Mark({
       className={cx(
         styles.mark,
         cls && styles[cls],
+        n.b > n.w && styles.writing,
         tile === "idle" && styles.tileIdle,
         tile === "stopped" && styles.tileStopped,
         className
