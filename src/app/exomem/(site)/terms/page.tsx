@@ -60,11 +60,11 @@ export default function ExomemTermsPage() {
         <p>
           You retain ownership of the knowledge content you provide. You grant Substrate Systems OÜ
           a limited, non-exclusive permission to host, copy, process, index, transmit to your
-          authorized clients and to a service that you, or an AI client acting for you, ask us to
-          send it to, secure, export, and delete that content only as needed to provide and
-          protect Evermatter Cloud. You are responsible for having the right to store and process
-          the content you submit. The privacy policy explains the plaintext-in-cell boundary and how
-          service providers handle data.
+          authorized clients and to a service that you turned on or connected in Home, secure,
+          export, and delete that content only as needed to provide and protect Evermatter Cloud.
+          You are responsible for having the right to store and process the content you submit. The
+          privacy policy explains the plaintext-in-cell boundary and how service providers handle
+          data.
         </p>
       </Section>
 

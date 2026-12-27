@@ -120,17 +120,21 @@ describe("Exomem marketplace public surface", () => {
   it("names Soundiiz where content can go, with what it gets and when", async () => {
     const blocks = await renderPrivacyBlocks(true);
 
-    assert.ok(blocks.some((text) => /other people.*Soundiiz when the account holder, or an AI client acting for them, asks to send it/.test(text)));
+    assert.ok(blocks.some((text) => /other people.*Soundiiz when the account holder has turned it on and they, or an AI client acting for them, ask to send it/.test(text)));
     const recipient = blocks.find((text) => text.startsWith("Soundiiz is"));
     assert.ok(recipient);
     assert.match(recipient, /BRICKOFT/);
-    assert.match(recipient, /nothing until .* turned on for your account/);
-    assert.match(recipient, /only when you, or an AI client acting for you, ask/);
+    assert.match(recipient, /nothing until you turn this on in Home\. It is off at first/);
+    assert.match(recipient, /you can turn it off there at any time/);
+    assert.match(recipient, /While it is on, .* when you, or an AI client acting for you, ask to send it/);
     assert.match(recipient, /title.*description.*music service.*tracks: their titles, artists, albums and recording codes/);
     assert.match(recipient, /its own terms and privacy policy/);
 
     const terms = source("src/app/exomem/(site)/terms/page.tsx").replace(/\s+/g, " ");
-    assert.match(terms, /to a service that you, or an AI client acting for you, ask us to send it to/);
+    assert.match(terms, /to a service that you turned on or connected in Home/);
+    assert.ok(
+      blocks.some((text) => /whether you turned on sending playlists to Soundiiz, and when/.test(text))
+    );
   });
 
   it("names ListenBrainz with what it gets, from whom, when it starts and what ends it", async () => {
@@ -139,10 +143,7 @@ describe("Exomem marketplace public surface", () => {
     const recipient = blocks.find((text) => text.startsWith("ListenBrainz is"));
     assert.ok(recipient);
     assert.match(recipient, /MetaBrainz Foundation/);
-    assert.match(
-      recipient,
-      /nothing about you until .* turned on for your account and you connect it in Home/
-    );
+    assert.match(recipient, /nothing about you until you connect it in Home/);
     assert.match(
       recipient,
       /Our servers then send it the token that you enter, to check whose account/
