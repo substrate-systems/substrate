@@ -488,9 +488,14 @@ describe("a wrong address", () => {
     assert.deepEqual(notFoundLinks(SWITCHED), {
       home: "https://evermatter.ai/home",
       main: "https://evermatter.ai/",
+      source: "https://evermatter.ai/source",
     });
     for (const env of [{}, ON])
-      assert.deepEqual(notFoundLinks(env), { home: "/exomem/home", main: "/exomem" });
+      assert.deepEqual(notFoundLinks(env), {
+        home: "/exomem/home",
+        main: "/exomem",
+        source: "/exomem/source",
+      });
     assert.equal(follow(ON, asked.host, "/exomem").host, "evermatter.ai");
     assert.equal(follow(ON, "evermatter.ai", "/exomem/home").host, "substratesystems.io");
   });
