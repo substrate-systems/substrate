@@ -711,8 +711,9 @@ for (const step of STEPS) {
     // are whole on the screen: the page hides what overflows its column, so the document's size
     // alone would not show it.
     const main = page.getByRole("main");
+    const header = page.locator("header");
     const width = page.viewportSize()!.width;
-    const wordmark = (await main.getByRole("img", { name: "Evermatter" }).first().boundingBox())!;
+    const wordmark = (await header.getByRole("img", { name: "Evermatter" }).first().boundingBox())!;
     const title = (await main.getByRole("heading", { level: 1 }).boundingBox())!;
     expect(title.y).toBeGreaterThanOrEqual(wordmark.y + wordmark.height);
     expect(title.x).toBeGreaterThanOrEqual(0);
