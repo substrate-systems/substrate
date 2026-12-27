@@ -9,6 +9,7 @@ import { z } from "zod";
 import { CONTACT } from "../exomem/contact";
 import {
   SOURCE_TOKEN_MAX_LENGTH,
+  type SourceConnectionBlocked,
   type SourceConnectionOutcome,
   type SourceConnectionView,
 } from "../exomem/cloud-source-connection-contract";
@@ -45,18 +46,36 @@ const USER_AGENT = `Evermatter-Home/1 (${CONTACT.name}@${CONTACT.host})`;
 const PROVIDER_TIMEOUT_MS = 8_000;
 const MAX_PROVIDER_ANSWER_BYTES = 16 * 1024;
 const EXPIRES_SOON_MS = 30 * 24 * 60 * 60 * 1000;
-/** The refusals that a person must know before a fetch can ever start. The cell stored nothing. */
+/** The refusals that a person can read a reason for. The cell stored nothing. */
 const CANNOT_START = {
   /** The vault still keeps its collections as files. */
   CONNECTED_SOURCE_NEEDS_STORE: "after_move",
   /** A collection of the person's own, kept as files, has the title that the plays need. */
   CONNECTED_SOURCE_TITLE_TAKEN: "title_taken",
-} as const;
+  /** More than one collection has that title. */
+  COLLECTION_AMBIGUOUS: "title_twice",
+  /** The vault's plays belong to another account. */
+  CONNECTED_SOURCE_ACCOUNT_CHANGED: "other_account",
+  /** The platform has not turned the source on for this cell. */
+  CONNECTED_SOURCE_OFF: "not_available",
+} as const satisfies Record<string, SourceConnectionBlocked>;
 
-function cannotStart(start: Awaited<ReturnType<typeof startSourceRefresh>>) {
-  return start.kind === "refused" && Object.hasOwn(CANNOT_START, start.code)
-    ? { state: CANNOT_START[start.code as keyof typeof CANNOT_START] }
-    : null;
+type SourceStart = Awaited<ReturnType<typeof startSourceRefresh>>;
+
+/** What a refusal comes to. No refusal clears by itself, so each one ends the connection. */
+function blockedBy(code: string): { state: SourceConnectionBlocked } {
+  return {
+    state: Object.hasOwn(CANNOT_START, code)
+      ? CANNOT_START[code as keyof typeof CANNOT_START]
+      : "refused",
+  };
+}
+
+function connectedOutcome(
+  connection: SourceConnectionView,
+  start: Exclude<SourceStart, { kind: "refused" }>
+): SourceConnectionOutcome {
+  return { state: "connected", connection, fetch: start.kind };
 }
 
 /** A header value that a token can be: visible ASCII without a space. */
@@ -204,16 +223,12 @@ async function connect(
     };
   }
   const start = await startSourceRefresh(session, dependencies);
-  const blocked = cannotStart(start);
-  if (blocked) {
-    await discardSourceConnection(session.tenantId, made.id);
-    return blocked;
+  if (start.kind === "refused") {
+    if (made.renewed) await endSourceConnection(session.tenantId);
+    else await discardSourceConnection(session.tenantId, made.id);
+    return blockedBy(start.code);
   }
-  return {
-    state: "connected",
-    connection: connectedView(check.account, made.expiresAt, true),
-    fetchStarted: start.kind === "started",
-  };
+  return connectedOutcome(connectedView(check.account, made.expiresAt, true), start);
 }
 
 async function startAgain(
@@ -226,12 +241,11 @@ async function startAgain(
   const connection = await readView(session.tenantId, true);
   if (connection.state !== "connected") return { state: "not_connected" };
   const start = await startSourceRefresh(session, dependencies);
-  const blocked = cannotStart(start);
-  if (blocked) {
+  if (start.kind === "refused") {
     await endSourceConnection(session.tenantId);
-    return blocked;
+    return blockedBy(start.code);
   }
-  return { state: "connected", connection, fetchStarted: start.kind === "started" };
+  return connectedOutcome(connection, start);
 }
 
 /** `GET` and `POST /api/exomem/cloud/home/source-connection`. */

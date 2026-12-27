@@ -675,8 +675,15 @@ async function callHomeTool(
   return { kind: "result", value };
 }
 
-// A cell that could not look the connection up, or was busy, answers with this outcome and keeps nothing.
-const RefreshRetryLater = z.object({ outcome: z.literal("retry_later") });
+// The connection and its schedule are stored. Every other outcome, such as `retry_later` from a cell
+// that was busy or could not look the connection up, stored nothing.
+const RefreshScheduled = z.object({ outcome: z.literal("scheduled") });
+/** A cell answers these while it takes no writes, as in a move. They pass, unlike a refusal of the source. */
+const CELL_TAKES_NO_WRITES = new Set([
+  "CLOUD_CELL_READ_ONLY",
+  "CLOUD_CELL_REKEYING",
+  "VAULT_READ_ONLY",
+]);
 
 /**
  * Asks the person's cell to keep their source connection with a schedule that is due now. The cell
@@ -685,11 +692,14 @@ const RefreshRetryLater = z.object({ outcome: z.literal("retry_later") });
 export async function startSourceRefresh(
   principal: CloudHomePrincipal,
   dependencies: CloudHomeDependencies = {}
-): Promise<{ kind: "started" } | { kind: "refused"; code: string } | { kind: "not_started" }> {
+): Promise<{ kind: "started" | "waits" | "not_started" } | { kind: "refused"; code: string }> {
   let answer: CellAnswer;
   try {
     const cell = await servingCell(principal);
-    if (cell.state !== "serving" || cell.desiredState !== "running") return { kind: "not_started" };
+    if (cell.state !== "serving") {
+      return { kind: cell.reason === "CELL_STOPPED" ? "waits" : "not_started" };
+    }
+    if (cell.desiredState !== "running") return { kind: "waits" };
     answer = await callHomeTool(
       principal,
       {
@@ -714,11 +724,11 @@ export async function startSourceRefresh(
       "SOURCE_REFRESH_REFUSED",
       ERROR_CODE_FORMAT.test(answer.code) ? answer.code : "refused"
     );
-    return { kind: "refused", code: answer.code };
+    return CELL_TAKES_NO_WRITES.has(answer.code)
+      ? { kind: "waits" }
+      : { kind: "refused", code: answer.code };
   }
-  return RefreshRetryLater.safeParse(answer.value).success
-    ? { kind: "not_started" }
-    : { kind: "started" };
+  return { kind: RefreshScheduled.safeParse(answer.value).success ? "started" : "not_started" };
 }
 
 /** Fixed viewer reads share Home's owner checks, token mint and gateway boundary. */

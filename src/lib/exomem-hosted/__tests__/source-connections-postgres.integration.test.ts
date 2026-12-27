@@ -12,7 +12,7 @@ import {
 import { findCloudOAuthAccessToken } from "../cloud-oauth";
 import { __setExomemSqlForTests, __setExomemTransactionForTests, type ExomemSql } from "../db";
 import { digestSecret, generateExternalToken } from "../security";
-import { findSourceConnectionIdentifier } from "../source-connections";
+import { connectSource, findSourceConnectionIdentifier } from "../source-connections";
 import { ensureExomemPostgresTestExtensions } from "./postgres-test-extensions";
 
 // Home's ListenBrainz connection and the broker's lookup against real PostgreSQL. ListenBrainz and
@@ -46,6 +46,7 @@ type Row = {
   identifier: string;
   account: string;
   earlier_account: string | null;
+  expires_at: Date;
   ended_at: Date | null;
 };
 
@@ -104,7 +105,11 @@ const named = (account: string) =>
   );
 
 /** The gateway and the cell for a test: `answer` is the tool's structured content. */
-function cell(answer: () => unknown = () => ({ outcome: "queued" })) {
+function cell(
+  answer: () => unknown = () => ({
+    outcome: CONTRACT.home_call.answers["schedule saved"].outcome,
+  })
+) {
   const calls: { name: string; arguments: unknown; tenantId: string; body: string }[] = [];
   const fetchCell = (async (_url: string, init: RequestInit) => {
     const bearer = new Headers(init.headers).get("authorization")!.slice("Bearer ".length);
@@ -123,8 +128,14 @@ function cell(answer: () => unknown = () => ({ outcome: "queued" })) {
   }) as unknown as typeof fetch;
   return { fetchCell, calls };
 }
-const needsStore = () =>
-  cell(() => ({ success: false, error: { code: "CONNECTED_SOURCE_NEEDS_STORE" } }));
+const refusing = (code: string) => cell(() => ({ success: false, error: { code } }));
+
+/** Moves the end of a person's connections, as time does. */
+const expire = (who: Owner, interval: string) =>
+  pool.query(
+    "UPDATE exomem_source_connections SET created_at = now() - interval '1 year', expires_at = now() + $2::interval WHERE tenant_id = $1",
+    [who.tenantId, interval]
+  );
 
 type Doubles = {
   fetchProvider?: typeof fetch;
@@ -239,7 +250,7 @@ describe("Source connections PostgreSQL boundary", { skip: !databaseUrl }, () =>
       );
       assert.equal(answer.status, 200, answer.text);
       assert.equal(answer.body.state, "connected");
-      assert.equal(answer.body.fetchStarted, true);
+      assert.equal(answer.body.fetch, "started");
       assert.equal(
         (answer.body.connection as Record<string, unknown>).account,
         "invented-listener"
@@ -404,8 +415,131 @@ describe("Source connections PostgreSQL boundary", { skip: !databaseUrl }, () =>
       ]);
       for (const answer of answers) assert.equal(answer.body.state, "connected", answer.text);
       const made = await rows(who);
-      assert.equal(made.length, 2);
-      assert.equal(made.filter((row) => row.ended_at === null).length, 1);
+      assert.equal(made.length, 1);
+      assert.equal(made[0].ended_at, null);
+    });
+
+    it("refuses an account that is being deleted, or that another person owns", async () => {
+      const who = await owner();
+      const stranger = await owner();
+      assert.deepEqual(
+        await connectSource({ tenantId: who.tenantId, userId: stranger.userId }, "invented-name"),
+        { kind: "account_closed" }
+      );
+      await pool.query("UPDATE exomem_tenants SET status = 'deletion_pending' WHERE id = $1", [
+        who.tenantId,
+      ]);
+      assert.deepEqual(await connectSource(who, "invented-name"), { kind: "account_closed" });
+      assert.deepEqual(await rows(who), []);
+    });
+
+    it("offers nothing to a reviewer account, and refuses its changes", async () => {
+      const who = await owner();
+      const credential = await pool.query(
+        `INSERT INTO exomem_marketplace_reviewer_credentials
+           (provider, username_digest, password_hash, owner_user_id, tenant_id, fixture_version,
+            fixture_payload_digest, created_by_principal_digest, expires_at)
+         VALUES ('openai', $1, '$argon2id$fixture', $2, $3, 'v1', $4, $5, now() + interval '1 day')
+         RETURNING id`,
+        [
+          digestSecret(randomUUID()),
+          who.userId,
+          who.tenantId,
+          "c".repeat(64),
+          digestSecret("principal"),
+        ]
+      );
+      await pool.query(
+        "UPDATE exomem_sessions SET reviewer_credential_id = $1 WHERE tenant_id = $2",
+        [credential.rows[0].id, who.tenantId]
+      );
+      assert.equal((await home(who, undefined)).status, 404);
+      for (const change of [
+        { action: "connect", token: TOKEN },
+        { action: "start" },
+        { action: "disconnect" },
+      ]) {
+        assert.equal((await home(who, change)).status, 403, change.action);
+      }
+      assert.deepEqual(await rows(who), []);
+    });
+  });
+
+  describe("connecting the same account again", () => {
+    it("keeps the identifier, so a cell that does not answer still has a working schedule", async () => {
+      const who = await owner();
+      await connect(who, "invented-listener");
+      await expire(who, "1 day");
+      const [before] = await rows(who);
+      const again = await home(
+        who,
+        { action: "connect", token: TOKEN },
+        {
+          fetchProvider: named("invented-listener").fetchProvider,
+          fetchCell: cell(() => Response.json({ error: "CELL_NOT_READY" }, { status: 503 }))
+            .fetchCell,
+        }
+      );
+      assert.equal(again.body.state, "connected", again.text);
+      const after = await rows(who);
+      assert.equal(after.length, 1);
+      assert.equal(after[0].identifier, before.identifier);
+      assert.equal(after[0].ended_at, null);
+      const days = (after[0].expires_at.getTime() - Date.now()) / 86_400_000;
+      assert.ok(days > 364, `runs ${days} days longer`);
+      assert.equal((await lookup({ connection: before.identifier })).body.live, true);
+    });
+
+    it("takes another letter case as the same account, and keeps the provider's spelling", async () => {
+      const who = await owner();
+      await connect(who, "invented-listener");
+      const [before] = await rows(who);
+      const again = await connect(who, "Invented-Listener");
+      assert.equal(again.body.state, "connected", again.text);
+      const after = await rows(who);
+      assert.equal(after.length, 1);
+      assert.equal(after[0].identifier, before.identifier);
+      assert.equal(after[0].account, "Invented-Listener");
+      assert.equal(after[0].earlier_account, null);
+    });
+
+    it("asks nothing about another letter case after the connection ended", async () => {
+      const who = await owner();
+      await connect(who, "invented-listener");
+      await home(who, { action: "disconnect" });
+      const again = await connect(who, "INVENTED-listener");
+      assert.equal(again.body.state, "connected", again.text);
+      const [, made] = await rows(who);
+      assert.equal(made.account, "INVENTED-listener");
+      assert.equal(made.earlier_account, null);
+    });
+
+    it("makes a new identifier when the broker may keep an answer that says it has run out", async () => {
+      for (const left of ["5 minutes", "-1 minute"]) {
+        const who = await owner();
+        await connect(who, "invented-listener");
+        await expire(who, left);
+        await connect(who, "invented-listener");
+        const made = await rows(who);
+        assert.equal(made.length, 2, left);
+        assert.notEqual(made[0].ended_at, null);
+        assert.notEqual(made[1].identifier, made[0].identifier);
+      }
+    });
+
+    it("ends the connection when the cell refuses it", async () => {
+      const who = await owner();
+      await connect(who, "invented-listener");
+      const answer = await home(
+        who,
+        { action: "connect", token: TOKEN },
+        {
+          fetchProvider: named("invented-listener").fetchProvider,
+          fetchCell: refusing("CONNECTED_SOURCE_NEEDS_STORE").fetchCell,
+        }
+      );
+      assert.deepEqual(answer.body, { state: "after_move" });
+      assert.notEqual((await rows(who))[0].ended_at, null);
     });
   });
 
@@ -438,7 +572,9 @@ describe("Source connections PostgreSQL boundary", { skip: !databaseUrl }, () =>
         // The same account again asks nothing and still carries the earlier name.
         const again = await connect(who, "second-name");
         assert.equal(again.body.state, "connected");
-        assert.equal((await rows(who))[2].earlier_account, "first-name");
+        const kept = await rows(who);
+        assert.equal(kept.length, 2);
+        assert.equal(kept[1].earlier_account, "first-name");
       });
     }
 
@@ -451,6 +587,18 @@ describe("Source connections PostgreSQL boundary", { skip: !databaseUrl }, () =>
       assert.equal(other.body.account, "third-name");
       assert.equal((await rows(who)).length, 1);
     });
+
+    it("counts a yes only for the connection that the question was about", async () => {
+      const who = await owner();
+      await connect(who, "first-name");
+      const asked = await connect(who, "second-name");
+      await home(who, { action: "disconnect" });
+      await connect(who, "first-name");
+      const late = await connect(who, "second-name", { confirm: asked.body.question });
+      assert.equal(late.body.state, "question", late.text);
+      assert.notEqual(late.body.question, asked.body.question);
+      assert.equal((await rows(who)).length, 2);
+    });
   });
 
   describe("the first fetch", () => {
@@ -458,7 +606,8 @@ describe("Source connections PostgreSQL boundary", { skip: !databaseUrl }, () =>
       const failures = [
         () => Response.json({ error: "CELL_NOT_READY" }, { status: 503 }),
         () => ({ outcome: "retry_later" }),
-        () => ({ success: false, error: { code: "CONNECTED_SOURCE_OFF" } }),
+        // Only the contract's own answer says that the schedule is stored.
+        () => ({ outcome: "another-answer" }),
       ];
       for (const failure of failures) {
         const who = await owner();
@@ -471,9 +620,40 @@ describe("Source connections PostgreSQL boundary", { skip: !databaseUrl }, () =>
           }
         );
         assert.equal(answer.body.state, "connected", answer.text);
-        assert.equal(answer.body.fetchStarted, false);
+        assert.equal(answer.body.fetch, "not_started");
         assert.equal((await rows(who))[0].ended_at, null);
       }
+    });
+
+    it("keeps the connection, and says that the fetch waits, while the cell takes no writes", async () => {
+      const who = await owner({ desired: "read_only" });
+      const asked = cell();
+      const connecting = { action: "connect", token: TOKEN };
+      const { fetchProvider } = named("invented-listener");
+      const answer = await home(who, connecting, { fetchProvider, fetchCell: asked.fetchCell });
+      assert.equal(answer.body.fetch, "waits", answer.text);
+      assert.equal(asked.calls.length, 0);
+      // A cell can also turn read-only after the database was read.
+      for (const code of ["CLOUD_CELL_READ_ONLY", "CLOUD_CELL_REKEYING", "VAULT_READ_ONLY"]) {
+        const other = await owner();
+        const { fetchCell } = refusing(code);
+        const refused = await home(other, connecting, { fetchProvider, fetchCell });
+        assert.equal(refused.body.fetch, "waits", `${code}: ${refused.text}`);
+        assert.equal((await rows(other))[0].ended_at, null);
+      }
+    });
+
+    it("limits how often one person can start the fetch again", async () => {
+      const who = await owner();
+      await connect(who, "invented-listener");
+      const served = cell();
+      const statuses: number[] = [];
+      for (let attempt = 0; attempt < 11; attempt += 1) {
+        const answer = await home(who, { action: "start" }, { fetchCell: served.fetchCell });
+        statuses.push(answer.status);
+      }
+      assert.deepEqual(statuses, [...Array(10).fill(200), 429]);
+      assert.equal(served.calls.length, 10);
     });
 
     it("does not call a stopped cell, and starts again when the person asks", async () => {
@@ -489,7 +669,7 @@ describe("Source connections PostgreSQL boundary", { skip: !databaseUrl }, () =>
       );
       assert.equal(stopped.calls.length, 0);
       assert.equal(answer.body.state, "connected", answer.text);
-      assert.equal(answer.body.fetchStarted, false);
+      assert.equal(answer.body.fetch, "waits");
       await pool.query(
         "UPDATE exomem_cloud_cells SET desired_state = 'running', observed_state = 'running', ready = true WHERE cell_id = $1",
         [who.cellId]
@@ -497,7 +677,7 @@ describe("Source connections PostgreSQL boundary", { skip: !databaseUrl }, () =>
       const served = cell();
       const started = await home(who, { action: "start" }, { fetchCell: served.fetchCell });
       assert.equal(started.body.state, "connected", started.text);
-      assert.equal(started.body.fetchStarted, true);
+      assert.equal(started.body.fetch, "started");
       assert.equal(served.calls.length, 1);
       assert.equal((await rows(who)).length, 1, "starting again makes no new connection");
     });
@@ -509,7 +689,7 @@ describe("Source connections PostgreSQL boundary", { skip: !databaseUrl }, () =>
         { action: "connect", token: TOKEN },
         {
           fetchProvider: named("first-name").fetchProvider,
-          fetchCell: needsStore().fetchCell,
+          fetchCell: refusing("CONNECTED_SOURCE_NEEDS_STORE").fetchCell,
         }
       );
       assert.equal(answer.status, 200);
@@ -521,26 +701,31 @@ describe("Source connections PostgreSQL boundary", { skip: !databaseUrl }, () =>
       assert.equal((await connect(who, "second-name")).body.state, "connected");
     });
 
-    it("leaves no connection behind when the person's own list has the title", async () => {
-      const who = await owner();
-      const { fetchCell } = cell(() => ({
-        success: false,
-        error: { code: "CONNECTED_SOURCE_TITLE_TAKEN" },
-      }));
-      const { fetchProvider } = named("first-name");
-      const connected = { action: "connect", token: TOKEN };
-      const answer = await home(who, connected, { fetchProvider, fetchCell });
-      assert.deepEqual(answer.body, { state: "title_taken" });
-      assert.deepEqual(await rows(who), []);
-    });
+    for (const [code, state] of [
+      ["CONNECTED_SOURCE_NEEDS_STORE", "after_move"],
+      ["CONNECTED_SOURCE_TITLE_TAKEN", "title_taken"],
+      ["COLLECTION_AMBIGUOUS", "title_twice"],
+      ["CONNECTED_SOURCE_ACCOUNT_CHANGED", "other_account"],
+      ["CONNECTED_SOURCE_OFF", "not_available"],
+      ["CONNECTED_SOURCE_NOT_CONNECTED", "refused"],
+      ["A_CODE_OF_A_LATER_CELL", "refused"],
+      ["constructor", "refused"],
+    ]) {
+      it(`leaves no live connection after ${code}, on connect and on a later start`, async () => {
+        const who = await owner();
+        const { fetchCell } = refusing(code);
+        const { fetchProvider } = named("first-name");
+        const connecting = { action: "connect", token: TOKEN };
+        const answer = await home(who, connecting, { fetchProvider, fetchCell });
+        assert.deepEqual(answer.body, { state });
+        assert.deepEqual(await rows(who), []);
 
-    it("ends the connection when the vault keeps files at a later start", async () => {
-      const who = await owner();
-      await connect(who, "invented-listener");
-      const answer = await home(who, { action: "start" }, { fetchCell: needsStore().fetchCell });
-      assert.deepEqual(answer.body, { state: "after_move" });
-      assert.equal(await findSourceConnectionIdentifier(who.tenantId), null);
-    });
+        await connect(who, "first-name");
+        const started = await home(who, { action: "start" }, { fetchCell });
+        assert.deepEqual(started.body, { state });
+        assert.equal(await findSourceConnectionIdentifier(who.tenantId), null);
+      });
+    }
   });
 
   describe("reading and disconnecting", () => {
@@ -579,15 +764,10 @@ describe("Source connections PostgreSQL boundary", { skip: !databaseUrl }, () =>
     it("says when a connection ran out or runs out within 30 days", async () => {
       const who = await owner();
       await connect(who, "invented-listener");
-      const expire = (interval: string) =>
-        pool.query(
-          "UPDATE exomem_source_connections SET created_at = now() - interval '1 year', expires_at = now() + $2::interval WHERE tenant_id = $1",
-          [who.tenantId, interval]
-        );
       assert.equal((await home(who, undefined)).body.expiresSoon, false);
-      await expire("29 days");
+      await expire(who, "29 days");
       assert.equal((await home(who, undefined)).body.expiresSoon, true);
-      await expire("-1 minute");
+      await expire(who, "-1 minute");
       assert.deepEqual((await home(who, undefined)).body, {
         state: "expired",
         account: "invented-listener",
@@ -666,8 +846,9 @@ describe("Source connections PostgreSQL boundary", { skip: !databaseUrl }, () =>
 
     it("answers not live for an unknown, replaced, expired or leaving connection", async () => {
       const who = await owner();
-      await connect(who, "invented-listener");
-      await connect(who, "invented-listener");
+      await connect(who, "first-name");
+      const asked = await connect(who, "second-name");
+      await connect(who, "second-name", { confirm: asked.body.question });
       const [replaced, current] = await rows(who);
       assert.deepEqual((await lookup({ connection: "z".repeat(43) })).body, { live: false });
       assert.deepEqual((await lookup({ connection: "short" })).body, { live: false });
@@ -699,6 +880,19 @@ describe("Source connections PostgreSQL boundary", { skip: !databaseUrl }, () =>
       for (const body of [{}, { connection: 7 }, { connection: identifier, account: "x" }]) {
         assert.equal((await lookup(body)).status, 400);
       }
+    });
+
+    it("answers 503, never not live, while no cell serves the person", async () => {
+      const who = await owner();
+      await connect(who, "invented-listener");
+      const [{ identifier }] = await rows(who);
+      await pool.query(
+        "UPDATE exomem_cloud_cells SET desired_state = 'deleted' WHERE cell_id = $1",
+        [who.cellId]
+      );
+      const answer = await lookup({ connection: identifier });
+      assert.equal(answer.status, 503);
+      assert.equal("live" in answer.body, false);
     });
 
     it("limits misses for one address and never a live connection", async () => {

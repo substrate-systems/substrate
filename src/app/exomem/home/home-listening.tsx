@@ -7,8 +7,10 @@ import { TextField } from "@/components/exomem/TextField";
 import { Collapse } from "@/components/exomem/Transitions";
 import {
   SOURCE_TOKEN_MAX_LENGTH,
+  type SourceConnectionBlocked,
   type SourceConnectionOutcome,
 } from "@/lib/exomem/cloud-source-connection-contract";
+import { productHref } from "@/lib/exomem/product-href";
 import {
   changeSourceConnection,
   NOT_RELEASED,
@@ -24,18 +26,58 @@ const TOKEN_REFUSED = "ListenBrainz did not accept this token. Copy it again and
 const NO_ANSWER = "ListenBrainz did not answer, so nothing was connected. Try again in a minute.";
 const TOO_MANY = "Too many tries. Wait ten minutes, then try again.";
 const UNCONFIRMED = "We could not confirm that. Try again.";
-const AFTER_MOVE =
-  "Listening history starts after your vault’s move. Your token is fine, and nothing is " +
-  "connected yet. Connect ListenBrainz here once the move is done.";
-const TITLE_TAKEN =
-  "You already have a list named Music Plays, and your plays need that name. Rename your list, " +
-  "then connect ListenBrainz again. Your token is fine, and nothing is connected yet.";
 const OLDER_PLAYS = "For older plays, add your ListenBrainz export to Evermatter as a file.";
 
 type Question = Extract<SourceConnectionOutcome, { state: "question" }>;
 type Read = Awaited<ReturnType<typeof readSourceConnection>>;
 type Step = "form" | "question" | "disconnect" | null;
-type Message = { text: string; error?: boolean } | null;
+/** `support` begins a last sentence that ends with a link to write to support. */
+type Message = { text: string; error?: boolean; support?: string } | null;
+
+/** What is in the way, and what helps. Nothing is connected after any of these. */
+const BLOCKED: Record<SourceConnectionBlocked, NonNullable<Message>> = {
+  after_move: {
+    text: "Listening history is not ready for your memory yet. Your token is fine, and nothing is connected.",
+  },
+  title_taken: {
+    text: "You already have a list named Music Plays, and your plays need that name. Rename your list, then connect ListenBrainz again. Your token is fine, and nothing is connected yet.",
+  },
+  title_twice: {
+    text: "More than one of your lists is named Music Plays. Keep that name for one list and rename the others, then connect ListenBrainz again. Nothing is connected yet.",
+  },
+  other_account: {
+    text: "This vault already follows another ListenBrainz account, so nothing is connected.",
+    support: "To change the account,",
+  },
+  not_available: {
+    text: "ListenBrainz is not available for your account yet, so nothing is connected.",
+  },
+  refused: {
+    text: "Evermatter could not set up your listening history, so nothing is connected.",
+    support: "To get it working,",
+  },
+};
+function blockedBy(state: string): NonNullable<Message> | null {
+  return Object.hasOwn(BLOCKED, state) ? BLOCKED[state as SourceConnectionBlocked] : null;
+}
+
+const CONNECTED = {
+  started: { text: `Connected. Your newest plays are on their way. ${OLDER_PLAYS}` },
+  waits: {
+    text: "Connected. Your memory is stopped or read-only right now, so the first fetch waits. When it runs again, choose Start again.",
+  },
+  not_started: {
+    text: "Connected, but the first fetch has not started. Choose Start again.",
+    error: true,
+  },
+};
+const STARTED = {
+  started: { text: "Started. New plays are on their way." },
+  waits: {
+    text: "Your memory is stopped or read-only right now, so the fetch waits. When it runs again, choose Start again.",
+  },
+  not_started: { text: "The fetch has not started. Try again in a minute.", error: true },
+};
 
 /**
  * The "Listening history" row: connect ListenBrainz with its user token, start the fetch again and
@@ -62,7 +104,12 @@ export function HomeListening({
   const refresh = useCallback(async () => {
     try {
       const next = await readSourceConnection();
-      setView(next);
+      // Someone who never saw the row may never have been offered it, so a failed read shows nothing.
+      setView((shown) =>
+        next !== NOT_RELEASED && next.state === "unavailable" && (!shown || shown === NOT_RELEASED)
+          ? shown
+          : next
+      );
       return next;
     } catch (error) {
       if (error instanceof SignedOutError) onSignedOut();
@@ -116,6 +163,13 @@ export function HomeListening({
       ...(confirm === undefined ? {} : { confirm }),
     });
     if (!result) return;
+    const blocked = blockedBy(result.state);
+    if (blocked) {
+      close();
+      setView({ state: "not_connected" });
+      setMessage(blocked);
+      return;
+    }
     switch (result.state) {
       case "question":
         setQuestion(result);
@@ -124,20 +178,7 @@ export function HomeListening({
       case "connected":
         close();
         setView(result.connection);
-        setMessage(
-          result.fetchStarted
-            ? { text: `Connected. Your newest plays are on their way. ${OLDER_PLAYS}` }
-            : {
-                text: "Connected, but the first fetch has not started. Choose Start again.",
-                error: true,
-              }
-        );
-        return;
-      case "after_move":
-      case "title_taken":
-        close();
-        setView({ state: "not_connected" });
-        setMessage({ text: result.state === "after_move" ? AFTER_MOVE : TITLE_TAKEN });
+        setMessage(CONNECTED[result.fetch]);
         return;
       case "token_refused":
         setStep("form");
@@ -166,16 +207,13 @@ export function HomeListening({
   async function startAgain() {
     const result = await change({ action: "start" });
     if (!result) return;
-    if (result.state === "connected") {
-      setView(result.connection);
-      setMessage(
-        result.fetchStarted
-          ? { text: "Started. New plays are on their way." }
-          : { text: "The fetch has not started. Try again in a minute.", error: true }
-      );
-    } else if (result.state === "after_move" || result.state === "title_taken") {
+    const blocked = blockedBy(result.state);
+    if (blocked) {
       setView({ state: "not_connected" });
-      setMessage({ text: result.state === "after_move" ? AFTER_MOVE : TITLE_TAKEN });
+      setMessage(blocked);
+    } else if (result.state === "connected") {
+      setView(result.connection);
+      setMessage(STARTED[result.fetch]);
     } else if (result.state === "not_connected") {
       setMessage({ text: "This connection has ended. Connect again to go on.", error: true });
       await refresh();
@@ -198,13 +236,19 @@ export function HomeListening({
     }
   }
 
+  const connected = view.state === "connected" ? view : null;
+  // After a disconnect, or once the connection ran out, the vault follows nobody.
+  const follows = connected ? "follows" : "followed";
+
   function decline() {
     const previous = question?.previousAccount;
     close();
-    setMessage({ text: `Nothing changed. This vault follows ${previous} on ListenBrainz.` });
+    setMessage({
+      text: `Nothing changed. This vault ${follows} ${previous} on ListenBrainz.`,
+      support: "To use a second account,",
+    });
   }
 
-  const connected = view.state === "connected" ? view : null;
   return (
     <div className={styles.rowGroup}>
       <div className={styles.row}>
@@ -274,6 +318,15 @@ export function HomeListening({
       <Collapse open={message !== null}>
         <div className={styles.inlineStatus} role={message?.error ? "alert" : "status"}>
           {message?.text}
+          {message?.support && (
+            <>
+              {` ${message.support} `}
+              <a className={styles.inlineButton} href={productHref("/exomem/support")}>
+                write to support
+              </a>
+              .
+            </>
+          )}
         </div>
       </Collapse>
 
@@ -305,7 +358,7 @@ export function HomeListening({
             value={token}
             readOnly={busy !== null}
             error={tokenError}
-            hint="We check it once with ListenBrainz and do not keep it."
+            hint="We only check it with ListenBrainz and do not keep it."
             onChange={(event) => {
               setToken(event.currentTarget.value);
               setTokenError(null);
@@ -350,7 +403,7 @@ export function HomeListening({
         {question && (
           <>
             <p className={styles.dialogText}>
-              {`This vault follows ${question.previousAccount} on ListenBrainz. Your token belongs to ${question.account}. Is that the same listener under a new name?`}
+              {`This vault ${follows} ${question.previousAccount} on ListenBrainz. Your token belongs to ${question.account}. Is that the same listener under a new name?`}
             </p>
             <p className={styles.dialogText}>
               {`If you say yes, plays from ${question.account} join the same history.`}

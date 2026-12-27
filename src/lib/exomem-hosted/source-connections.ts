@@ -31,7 +31,8 @@ export async function openSourceConnection(tenantId: string): Promise<SourceConn
 }
 
 export type SourceConnectionOutcome =
-  | { kind: "connected"; id: string; expiresAt: Date }
+  /** `renewed` is true when the row was there before, with its identifier, and only runs longer now. */
+  | { kind: "connected"; id: string; expiresAt: Date; renewed: boolean }
   /** Nothing was made: the last connection names another account. */
   | { kind: "question"; previousAccount: string; question: string }
   | { kind: "account_closed" };
@@ -44,10 +45,17 @@ function questionAbout(lastId: string, account: string): string {
   return createHash("sha256").update(`${lastId}\0${account}`, "utf8").digest("base64url");
 }
 
+/** ListenBrainz ignores letter case in account names, so another case is the same account. */
+function sameAccount(one: string, other: string): boolean {
+  return one.toLowerCase() === other.toLowerCase();
+}
+
 /**
- * Ends the connection that is open and makes a new one for `account`, the name that the provider
- * answered with. When the last connection, live or ended, names another account, it makes nothing
- * and returns the question until `confirmed` is that question.
+ * Connects `account`, the name that the provider answered with. An open connection of the same
+ * account runs a year longer and keeps its identifier, so the cell's schedule goes on whatever
+ * becomes of the call that follows; the row takes the provider's present spelling. Any other open
+ * one ends, and a new one is made. When the last connection, live or ended, names another account,
+ * it makes nothing and returns the question until `confirmed` is that question.
  */
 export async function connectSource(
   principal: { tenantId: string; userId: string },
@@ -74,12 +82,31 @@ export async function connectSource(
       | { id: string; account: string; earlier_account: string | null }
       | undefined;
     let earlier = last?.earlier_account ?? null;
-    if (last && last.account !== account) {
+    if (last && !sameAccount(last.account, account)) {
       const question = questionAbout(last.id, account);
       if (confirmed !== question) {
         return { kind: "question", previousAccount: last.account, question };
       }
       earlier = last.account;
+    }
+    // The broker keeps an answer, with its end date, for five minutes. So a connection that ran out
+    // or is about to gets a new identifier, which no kept answer calls ended.
+    const renewed = await tx`
+      /* exomem-cloud:renew-source-connection */
+      UPDATE exomem_source_connections
+      SET expires_at = now() + interval '1 year', account = ${account}
+      WHERE id = ${last && sameAccount(last.account, account) ? last.id : null}::uuid
+        AND ended_at IS NULL AND expires_at > now() + interval '10 minutes'
+      RETURNING id, expires_at
+    `;
+    const kept = renewed.rows[0] as { id: string; expires_at: Date } | undefined;
+    if (kept) {
+      return {
+        kind: "connected",
+        id: kept.id,
+        expiresAt: new Date(kept.expires_at),
+        renewed: true,
+      };
     }
     await tx`
       UPDATE exomem_source_connections SET ended_at = clock_timestamp()
@@ -95,7 +122,12 @@ export async function connectSource(
       RETURNING id, expires_at
     `;
     const row = made.rows[0] as { id: string; expires_at: Date };
-    return { kind: "connected", id: row.id, expiresAt: new Date(row.expires_at) };
+    return {
+      kind: "connected",
+      id: row.id,
+      expiresAt: new Date(row.expires_at),
+      renewed: false,
+    };
   });
 }
 

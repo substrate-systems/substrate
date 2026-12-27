@@ -19,13 +19,29 @@ export const SourceConnectionView = z.discriminatedUnion("state", [
 ]);
 export type SourceConnectionView = z.infer<typeof SourceConnectionView>;
 
+/**
+ * Why the person's cell stored nothing, so that no connection is left: the vault still keeps its
+ * collections as files, a list of the person's own has the title that the plays need, more than
+ * one list has it, the vault follows another account, the source is not on for this cell, or a
+ * refusal that the person cannot clear alone.
+ */
+export const SourceConnectionBlocked = z.enum([
+  "after_move",
+  "title_taken",
+  "title_twice",
+  "other_account",
+  "not_available",
+  "refused",
+]);
+export type SourceConnectionBlocked = z.infer<typeof SourceConnectionBlocked>;
+
 /** What one change came to. A failure to tell is an HTTP error and never one of these. */
 export const SourceConnectionOutcome = z.discriminatedUnion("state", [
   z.object({
     state: z.literal("connected"),
     connection: SourceConnectionView,
-    /** Whether the cell took the request for the first fetch. */
-    fetchStarted: z.boolean(),
+    /** `waits` while the cell is stopped or read-only; `not_started` when another try can help. */
+    fetch: z.enum(["started", "waits", "not_started"]),
   }),
   /** The last connection names another account, and nothing was made. */
   z.object({
@@ -36,10 +52,7 @@ export const SourceConnectionOutcome = z.discriminatedUnion("state", [
   }),
   z.object({ state: z.literal("token_refused") }),
   z.object({ state: z.literal("no_answer") }),
-  /** The vault still keeps its collections as files; no connection is left. */
-  z.object({ state: z.literal("after_move") }),
-  /** A collection of the person's own, kept as files, has the title; no connection is left. */
-  z.object({ state: z.literal("title_taken") }),
+  z.object({ state: SourceConnectionBlocked }),
   z.object({ state: z.literal("not_connected") }),
 ]);
 export type SourceConnectionOutcome = z.infer<typeof SourceConnectionOutcome>;

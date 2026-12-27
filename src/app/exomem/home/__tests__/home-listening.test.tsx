@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { act } from "react";
 import { home, NONE } from "./home-fixture";
 
 const PATH = "/api/evermatter/cloud/home/source-connection";
@@ -16,10 +17,10 @@ function connected(account = "invented-listener", more: Record<string, unknown> 
     ...more,
   };
 }
-const made = (fetchStarted: boolean) => ({
+const made = (fetch: "started" | "waits" | "not_started") => ({
   state: "connected",
   connection: connected(),
-  fetchStarted,
+  fetch,
 });
 
 type Answer = { status?: number; body: unknown } | "lost";
@@ -64,7 +65,7 @@ describe("Home's listening history", () => {
   });
 
   it("connects with the token alone, and says how far back the first fetch goes", async () => {
-    const page = await listening([{ body: DISCONNECTED }], [{ body: made(true) }]);
+    const page = await listening([{ body: DISCONNECTED }], [{ body: made("started") }]);
     await page.shows("Listening history");
     await page.click("Connect…");
     assert.equal(page.openDialog(), "Connect ListenBrainz");
@@ -107,26 +108,36 @@ describe("Home's listening history", () => {
     assert.equal(page.openDialog(), "Connect ListenBrainz");
   });
 
-  it("says that listening history starts after the vault's move, with no fault of the token", async () => {
-    const page = await listening([{ body: DISCONNECTED }], [{ body: { state: "after_move" } }]);
-    await page.shows("Listening history");
-    await page.enter();
-    await page.shows("Listening history starts after your vault’s move");
-    await page.shows("Your token is fine");
-    assert.ok(!page.text().includes("did not accept this token"));
-    assert.ok(!page.text().includes("connected as"));
-    assert.ok(page.button("Connect…"));
-  });
-
-  it("names the list that has the title, and what to do about it", async () => {
-    const page = await listening([{ body: DISCONNECTED }], [{ body: { state: "title_taken" } }]);
-    await page.shows("Listening history");
-    await page.enter();
-    await page.shows("You already have a list named Music Plays");
-    await page.shows("Rename your list");
-    assert.ok(!page.text().includes("connected as"));
-    assert.ok(page.button("Connect…"));
-  });
+  const BLOCKED: [state: string, says: string[], support: boolean][] = [
+    ["after_move", ["is not ready for your memory yet", "Your token is fine"], false],
+    ["title_taken", ["You already have a list named Music Plays", "Rename your list"], false],
+    ["title_twice", ["More than one of your lists", "rename the others"], false],
+    ["other_account", ["already follows another ListenBrainz account"], true],
+    ["not_available", ["is not available for your account yet"], false],
+    ["refused", ["could not set up your listening history"], true],
+  ];
+  for (const [state, says, support] of BLOCKED) {
+    for (const from of ["connect", "start"]) {
+      it(`says what is in the way, and promises no retry, after ${state} on ${from}`, async () => {
+        const page = await listening(
+          [{ body: from === "connect" ? DISCONNECTED : connected() }],
+          [{ body: { state } }]
+        );
+        await page.shows("Listening history");
+        if (from === "connect") await page.enter();
+        else await page.click("Start again");
+        for (const text of says) await page.shows(text);
+        assert.match(page.text(), /nothing is connected/i);
+        assert.doesNotMatch(page.text(), /in a minute|Start again|connected as|did not accept/);
+        assert.ok(page.button("Connect…"));
+        const link = [...page.dom.window.document.querySelectorAll("a")].find(
+          (element) => element.textContent === "write to support"
+        );
+        assert.equal(Boolean(link), support);
+        if (support) assert.match(link!.getAttribute("href")!, /\/support$/);
+      });
+    }
+  }
 
   it("asks about a new account name, and sends the question back only on a yes", async () => {
     const question = {
@@ -137,14 +148,15 @@ describe("Home's listening history", () => {
     };
     const page = await listening(
       [{ body: DISCONNECTED }],
-      [{ body: question }, { body: question }, { body: made(true) }]
+      [{ body: question }, { body: question }, { body: made("started") }]
     );
     await page.shows("Listening history");
     await page.enter();
-    await page.shows("This vault follows first-name on ListenBrainz");
+    await page.shows("This vault followed first-name on ListenBrainz");
     assert.equal(page.openDialog(), "Is this a new name?");
     await page.click("No, keep it as it is");
-    await page.shows("Nothing changed. This vault follows first-name");
+    await page.shows("Nothing changed. This vault followed first-name");
+    await page.shows("To use a second account, write to support.");
     assert.equal(page.posts.length, 1, "a no sends nothing");
 
     await page.enter();
@@ -157,7 +169,7 @@ describe("Home's listening history", () => {
   it("says that the fetch has not started, and starts it again", async () => {
     const page = await listening(
       [{ body: DISCONNECTED }],
-      [{ body: made(false) }, { body: made(true) }]
+      [{ body: made("not_started") }, { body: made("started") }]
     );
     await page.shows("Listening history");
     await page.enter();
@@ -167,8 +179,73 @@ describe("Home's listening history", () => {
     assert.deepEqual(page.posts.at(-1), { action: "start" });
   });
 
+  it("keeps the connection, and says that the fetch waits, while the memory does not run", async () => {
+    const page = await listening(
+      [{ body: DISCONNECTED }],
+      [{ body: made("waits") }, { body: made("waits") }]
+    );
+    await page.shows("Listening history");
+    await page.enter();
+    await page.shows("so the first fetch waits");
+    await page.shows("connected as invented-listener");
+    await page.click("Start again");
+    await page.shows("so the fetch waits");
+    assert.doesNotMatch(page.text(), /in a minute/);
+  });
+
+  it("says follows, not followed, while the earlier account is still connected", async () => {
+    const page = await listening(
+      [{ body: connected("first-name", { expiresSoon: true }) }],
+      [
+        {
+          body: {
+            state: "question",
+            account: "second-name",
+            previousAccount: "first-name",
+            question: "q1",
+          },
+        },
+      ]
+    );
+    await page.click("Connect again…");
+    await page.type("User token", TOKEN);
+    await page.submit("Connect");
+    await page.click("No, keep it as it is");
+    await page.shows("Nothing changed. This vault follows first-name");
+  });
+
+  it("sends one request when the form is sent twice before the page has drawn again", async () => {
+    const page = await listening([{ body: DISCONNECTED }], [{ body: made("started") }]);
+    await page.shows("Listening history");
+    await page.click("Connect…");
+    await page.type("User token", TOKEN);
+    const form = page.button("Connect")!.closest("form")!;
+    await act(async () => {
+      for (let sent = 0; sent < 2; sent += 1) {
+        form.dispatchEvent(
+          new page.dom.window.Event("submit", { bubbles: true, cancelable: true })
+        );
+      }
+    });
+    await page.shows("connected as invented-listener");
+    assert.equal(page.posts.length, 1);
+  });
+
+  it("shows nothing after a failed read to a person who had no row before it", async () => {
+    const page = await listening([{ status: 500, body: {} }]);
+    await page.until(() => page.requests.includes(PATH), "the read");
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    assert.ok(!page.text().includes("Listening history"));
+    assert.ok(!page.text().includes("ListenBrainz"));
+  });
+
   it("never shows a failed read as not connected", async () => {
-    const page = await listening([{ status: 500, body: {} }, { body: connected() }]);
+    const page = await listening(
+      [{ body: DISCONNECTED }, { status: 500, body: {} }, { body: connected() }],
+      ["lost"]
+    );
+    await page.shows("Listening history");
+    await page.enter();
     await page.shows("We can’t check your ListenBrainz connection right now");
     assert.equal(page.button("Connect…"), undefined);
     await page.click("Try again");
