@@ -200,7 +200,7 @@ export async function applyPaddleEvent(
 }
 
 /** What an event says about its subscription; null when it maps to no state of ours. */
-export function subscriptionUpdate(event: PaddleSubscriptionEvent): SubscriptionUpdate | null {
+function subscriptionUpdate(event: PaddleSubscriptionEvent): SubscriptionUpdate | null {
   const subscriptionId = event.data?.id;
   const customerId = event.data?.customer_id;
   const transition = mapEventToStatus(event);
