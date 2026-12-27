@@ -5,6 +5,7 @@
 // desktop project only. The device is dark (playwright.config.ts) unless a test says so.
 
 import { expect, test, type Page } from "@playwright/test";
+import { notFoundCopy } from "../../src/app/exomem/_journey/copy";
 import { storeTheme } from "./accessibility";
 
 const root = (page: Page) => page.locator("html");
@@ -108,12 +109,16 @@ test("keeps a menu preference across navigation and reload", async ({ page }) =>
 
 test("clears the product theme on client-side navigation from an Exomem 404", async ({ page }) => {
   await storeTheme(page, "light");
-  // The site-wide 404 renders here, outside the Exomem pages' own layout.
   await page.goto("/exomem/does-not-exist");
-  await expect(root(page)).toHaveAttribute("data-evermatter", "");
+  await expect(page.getByRole("heading", { name: notFoundCopy.title })).toBeVisible();
+  await expect(root(page)).toHaveAttribute("data-theme", "light");
   const documentStart = await page.evaluate(() => performance.timeOrigin);
 
-  await page.getByRole("main").getByRole("link", { name: "Home", exact: true }).click();
+  // The page links only to the product, so the router itself goes to a company page.
+  await page.evaluate(() => {
+    const { next } = window as unknown as { next: { router: { push(path: string): void } } };
+    next.router.push("/");
+  });
   await page.waitForURL("/");
 
   expect(await page.evaluate(() => performance.timeOrigin)).toBe(documentStart);

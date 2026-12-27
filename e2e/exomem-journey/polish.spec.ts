@@ -88,16 +88,20 @@ test("copying the setup address keeps the control width and surrounding content 
   const copy = page.getByRole("button", { name: /^Copy https:/ });
   await page.evaluate(() => document.fonts.ready);
   const before = await copy.boundingBox();
+  // The icon makes room for the longer word; nothing outside the control may move.
   await page.evaluate(() => {
-    const shifts: number[] = [];
+    type Shift = PerformanceEntry & { sources: { node: Node | null }[] };
+    const shifts: string[] = [];
     Object.assign(window, { journeyShifts: shifts });
     new PerformanceObserver((entries) => {
-      for (const entry of entries.getEntries())
-        shifts.push((entry as PerformanceEntry & { value: number }).value);
+      for (const { sources } of entries.getEntries() as Shift[])
+        for (const { node } of sources)
+          if (!node?.parentElement?.closest('button[aria-label^="Copy "]'))
+            shifts.push(node?.textContent ?? "a removed part");
     }).observe({ type: "layout-shift" });
   });
   await copy.click();
-  await expect(copy).toHaveText("Copied");
+  await expect(copy).toContainText("Copied");
   await expect(copy).toBeFocused();
   expect(await copy.boundingBox()).toEqual(before);
   await page.evaluate(
