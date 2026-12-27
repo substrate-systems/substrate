@@ -135,7 +135,12 @@ test("no chat is cut off, and the year shows, in a small window", async ({ page 
     expect(cut, `${width} × ${height}`).toEqual(cut.map(() => 0));
     if (height < 500) {
       await expect(page.locator("#talk").getByText("9 June").last()).toBeVisible();
-      await expect(page.locator("#year").getByText("I locked myself out!")).toBeVisible();
+      // Reached from below, as after a link to a later part of the page.
+      await page.goto(`/exomem?height=${height}#start`);
+      const example = page.locator("#year [data-example]");
+      await expect(example).toHaveCSS("opacity", "1");
+      await expect(example).toContainText("I locked myself out!");
+      await page.goto("/exomem");
     }
   }
 });

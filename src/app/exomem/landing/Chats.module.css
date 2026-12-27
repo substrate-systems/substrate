@@ -302,7 +302,7 @@
   }
 }
 
-@media (max-width: 699px) and (max-height: 700px) {
+@media (max-width: 699px) and (max-height: 760px) {
   .stack {
     top: 32svh;
     height: 65svh;
@@ -335,7 +335,7 @@
 
 /* A window with less height, such as a phone's with its browser bars: the cards take more of it
    and set their parts closer, so that the longest chat still fits. */
-@media (max-height: 700px), (max-width: 699px) and (max-height: 740px) {
+@media (max-height: 700px), (max-width: 699px) and (max-height: 760px) {
   .head {
     height: 48px;
   }
@@ -388,7 +388,8 @@
   }
 
   .when {
-    translate: 0 -7svh;
+    translate: 0 -5.6svh;
+    line-height: 16px;
   }
 
   .said {

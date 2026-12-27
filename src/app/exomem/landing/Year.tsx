@@ -4,6 +4,7 @@ import { useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { AppMark } from "@/components/exomem/AppMark";
 import { useDrawing, usePointField } from "@/components/exomem/point-field/PointFieldProvider";
 import { timeline } from "@/components/exomem/point-field/drawings/timeline";
+import { sticks } from "@/components/exomem/point-field/sticks";
 import { CLIENT_FAMILY_NAMES } from "@/lib/exomem-hosted/client-platforms";
 import base from "./base.module.css";
 import { Person } from "./said";
@@ -78,7 +79,13 @@ export function Year() {
   }
 
   function comeToEnd() {
-    if (ended || !run.current || !line.current!.matches(":focus-visible")) return;
+    if (
+      ended ||
+      !run.current ||
+      !sticks(stage.current!) ||
+      !line.current!.matches(":focus-visible")
+    )
+      return;
     const { top, height } = run.current.getBoundingClientRect();
     scrollTo({ top: scrollY + top + height - innerHeight, behavior: "instant" });
   }
@@ -151,6 +158,7 @@ export function Year() {
             <div
               ref={talk}
               className={styles.talk}
+              data-example
               data-phase={ended ? "ended" : passed >= 0 ? "running" : undefined}
             >
               <div

@@ -183,6 +183,11 @@
   .line {
     height: 240px;
   }
+
+  .talk {
+    opacity: 1;
+    transform: none;
+  }
 }
 
 @media (scripting: none) {
@@ -192,7 +197,5 @@
 
   .talk {
     margin-top: 40px;
-    opacity: 1;
-    transform: none;
   }
 }

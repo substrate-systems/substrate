@@ -203,7 +203,7 @@ test("a returning landing tab rechecks an expired session and a later sign-in", 
   await expect(page.getByRole("link", { name: "Go to Home", exact: true }).first()).toBeVisible();
 });
 
-test("an address typed on the landing gets one code, and a corrected one replaces it", async ({
+test("an address typed on the landing gets one code, and a corrected one waits its minute", async ({
   page,
   context,
 }) => {
