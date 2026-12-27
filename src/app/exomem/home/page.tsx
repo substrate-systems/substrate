@@ -1,17 +1,10 @@
 import type { Metadata } from "next";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
-import { cloudExportsEnabled } from "@/lib/exomem-hosted/cloud-exports";
-import { cloudHomeChannelEnabled } from "@/lib/exomem-hosted/cloud-home-mcp";
-import { cloudViewerEnabled } from "@/lib/exomem-hosted/cloud-viewer";
-import { exomemCheckoutPriceId } from "@/lib/exomem-hosted/paddle-config";
 import { appPagePathOn } from "@/lib/exomem-hosted/public-origin";
-import { statusPageUrl } from "@/lib/exomem-hosted/status-page-url";
-import { homeSession } from "../_factors/home-session";
 import { RecoveryHome } from "../_factors/recovery-home";
-import { HomeProvider } from "./home-provider";
 import HomeClient from "./home-client";
-import styles from "./home.module.css";
+import { homeEntry } from "./home-entry";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -32,28 +25,6 @@ export default async function ExomemHomePage({
     const setup = `/exomem/setup?_ptxn=${encodeURIComponent(returned)}`;
     redirect(appPagePathOn((await headers()).get("host"), setup));
   }
-  const session = await homeSession();
-  if (session.kind === "recovery") {
-    // A recovery session sees only its way back in: a new factor, or sign-out (decision 7).
-    return (
-      <main className={`${styles.page} brand-evermatter`} data-alive-surface>
-        <RecoveryHome />
-      </main>
-    );
-  }
-  return (
-    <main className={`${styles.page} brand-evermatter`} data-alive-surface>
-      <HomeProvider
-        priceId={exomemCheckoutPriceId()}
-        exportOffered={cloudExportsEnabled()}
-        accessLogOffered={process.env.EXOMEM_CLOUD_ACCESS_LOG_ENABLED === "true"}
-        channelOn={cloudHomeChannelEnabled()}
-        storageOffered={process.env.EXOMEM_CLOUD_STORAGE_ENABLED === "true"}
-        statusPageUrl={statusPageUrl()}
-        viewerOffered={cloudViewerEnabled()}
-      >
-        <HomeClient />
-      </HomeProvider>
-    </main>
-  );
+  const session = await homeEntry();
+  return session.kind === "recovery" ? <RecoveryHome /> : <HomeClient />;
 }
