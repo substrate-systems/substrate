@@ -145,20 +145,25 @@ for (const [name, status, step, heading, controls, detail, notes] of screens) {
   });
 }
 
-it("Try now recovers from an unread status without waiting for the retry", async () => {
-  let offline = true;
-  const page = await home(NONE, undefined, undefined, undefined, {
-    intercept(path) {
-      if (offline && path === "/api/evermatter/status") return Promise.reject(new Error("offline"));
-    },
+for (const retry of ["Try now", "Check again"]) {
+  it(`${retry} reaches the ready account without waiting for the next poll`, async () => {
+    let waiting = true;
+    const page = await home(NONE, undefined, undefined, undefined, {
+      intercept(path) {
+        if (waiting && path === "/api/evermatter/status")
+          return retry === "Try now"
+            ? Promise.reject(new Error("offline"))
+            : Promise.resolve(Response.json({ status: preparing }));
+      },
+    });
+    waiting = false;
+    assert.ok(page.button(retry));
+    await page.click(retry);
+    assert.match(document.querySelector("h1")!.textContent!, on);
+    assert.ok(!page.button(retry));
+    assert.ok(page.button("Export"));
   });
-  offline = false;
-  assert.ok(page.button("Try now"));
-  await page.click("Try now");
-  assert.match(document.querySelector("h1")!.textContent!, on);
-  assert.equal(page.button("Try now"), undefined);
-  assert.ok(page.button("Export"));
-});
+}
 
 it("the trouble notice links to service status and copies the account reference", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
@@ -170,7 +175,7 @@ it("the trouble notice links to service status and copies the account reference"
   });
   const status = [...document.links].find((link) => link.textContent?.includes("Status page"));
   assert.equal(status?.getAttribute("href"), "https://status.example.test");
-  const writeText = t.mock.fn(async (_text: string) => {});
+  const writeText = t.mock.fn(async () => {});
   Object.assign(navigator, { clipboard: { writeText } });
   const copy = [...document.querySelectorAll("button")].find((button) =>
     button.textContent?.includes("Copy reference")
@@ -202,8 +207,8 @@ for (const step of ["ended", "suspended"]) {
           );
       },
     });
-    assert.equal(page.button("Export"), undefined);
-    assert.equal(page.button("Resubscribe"), undefined);
+    assert.ok(!page.button("Export"));
+    assert.ok(!page.button("Resubscribe"));
     const support = [...document.links].find((link) => link.textContent === "Contact support");
     assert.match(support?.pathname ?? "", /^\/(exomem\/)?support$/);
     assert.ok(page.text().includes(OWNER.supportReference));
@@ -246,6 +251,11 @@ it("the storage warning and plan both open a usable choice of extra space", asyn
     await act(async () => button.click());
     assert.ok(document.querySelector('dialog[open] input[type="radio"]'));
     assert.ok(page.button("Check the price"));
-    await page.click("Cancel");
+    const cancel = [...document.querySelectorAll("dialog[open] button")].find(
+      (button) => button.textContent === "Cancel"
+    );
+    assert.ok(cancel);
+    await act(async () => cancel.click());
+    assert.ok(!document.querySelector("dialog[open]"));
   }
 });
