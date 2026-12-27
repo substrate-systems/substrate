@@ -146,13 +146,6 @@
   gap: 18px;
 }
 
-/* A field and what sits right under it (Cloudflare's check), with no gap between. */
-.group {
-  display: flex;
-  flex-direction: column;
-  width: 100%;
-}
-
 /* Cloudflare's one-click check takes room only while it asks for a click. */
 .challenge {
   position: absolute;
