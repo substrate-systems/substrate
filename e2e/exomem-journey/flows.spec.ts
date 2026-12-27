@@ -55,9 +55,12 @@ async function startWithEmail(page: Page, email: string) {
   await emailSent(page);
 }
 
-/** Types the emailed code into the slots' one field; the step signs in on the sixth digit. */
+/**
+ * Types the emailed code into the slots' one field; the step signs in on the sixth digit. The role
+ * leaves out the field of an earlier code step that still fades.
+ */
 async function typeCode(page: Page, code: string) {
-  await page.getByLabel(codeCopy.label).fill(code);
+  await page.getByRole("textbox", { name: codeCopy.label }).fill(code);
 }
 
 /** Stands in for an app's callback page and records each request that reaches it. */
@@ -239,7 +242,7 @@ test("an address typed on the landing gets one code, and a corrected one waits i
   await context.clearCookies();
   await typeOnLanding(corrected);
   await expect(page.getByRole("heading", { name: sentCopy.title })).toBeVisible();
-  await expect(page.getByText(corrected)).toBeVisible();
+  await expect(page.getByText(corrected, { exact: true })).toBeVisible();
   await emailSent(page);
   await page.reload();
   await expect(page.getByRole("heading", { name: sentCopy.title })).toBeVisible();
