@@ -250,6 +250,7 @@ test("Home shows the account's own values and calls only routes a Cloud account 
     "/api/evermatter/apps",
     "/api/evermatter/cloud/home/levels",
     "/api/evermatter/cloud/home/live",
+    "/api/evermatter/cloud/home/soundiiz",
     "/api/evermatter/cloud/home/source-connection",
     "/api/evermatter/cloud/home/whats-new",
     "/api/evermatter/cloud/imports",

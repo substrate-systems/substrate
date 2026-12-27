@@ -167,10 +167,11 @@ async function checkToken(
     : { kind: "refused" };
 }
 
-/** Whether Home offers the connection to this person: the setting names their cell or all cells. */
-async function offered(
+/** Whether Home offers a service to this person: its setting, `names`, says so for their cell. */
+export async function offered(
   session: ExomemSessionContext,
-  dependencies: SourceConnectionDependencies
+  dependencies: CloudHomeDependencies,
+  names: typeof sourceConnectionsOffered = sourceConnectionsOffered
 ): Promise<boolean> {
   if (session.reviewerCredentialId || !cloudHomeChannelEnabled(dependencies.env)) return false;
   const { rows } = await executeExomemSql`
@@ -178,10 +179,10 @@ async function offered(
     SELECT exomem_cloud_active_cell_id(${session.tenantId}::uuid) AS cell_id
   `;
   const cellId = (rows[0] as { cell_id: string | null } | undefined)?.cell_id;
-  return Boolean(cellId) && sourceConnectionsOffered(cellId!, dependencies.env);
+  return Boolean(cellId) && names(cellId!, dependencies.env);
 }
 
-const notOffered = () =>
+export const notOffered = () =>
   new ExomemHostedError({ code: "NOT_FOUND", status: 404, message: "not found" });
 
 function connectedView(account: string, expiresAt: Date, isOffered: boolean): SourceConnectionView {

@@ -148,18 +148,23 @@ export async function discardSourceConnection(tenantId: string, id: string): Pro
   `;
 }
 
-/**
- * The identifier of the tenant's live connection for the gateway, or null when there is none.
- * Any failure or a slow database throws, and the gateway then says that it could not tell.
- */
-export async function findSourceConnectionIdentifier(tenantId: string): Promise<string | null> {
+/** Runs one read that the gateway waits for. Any failure or a slow database throws. */
+export function gatewayLookup<T>(read: () => Promise<T>): Promise<T> {
   const budget = createExomemWaitBudget({
     lockTimeoutMs: 200,
     statementTimeoutMs: 500,
     signal: AbortSignal.timeout(GATEWAY_LOOKUP_MS),
     deadline: performance.now() + GATEWAY_LOOKUP_MS,
   });
-  const { rows } = await budget.run(
+  return budget.run(read);
+}
+
+/**
+ * The identifier of the tenant's live connection for the gateway, or null when there is none.
+ * When this throws, the gateway says that it could not tell.
+ */
+export async function findSourceConnectionIdentifier(tenantId: string): Promise<string | null> {
+  const { rows } = await gatewayLookup(
     () => executeExomemSql`
       /* exomem-cloud:gateway-source-connection */
       SELECT identifier FROM exomem_source_connections

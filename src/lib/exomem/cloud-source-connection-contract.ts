@@ -3,6 +3,10 @@ import { z } from "zod";
 /** The longest token that Home sends on; a ListenBrainz token is much shorter. */
 export const SOURCE_TOKEN_MAX_LENGTH = 256;
 
+/** Whether the person turned on sending playlists to Soundiiz: what Home reads, and what a change answers. */
+export const SoundiizSwitch = z.object({ state: z.enum(["on", "off"]) });
+export type SoundiizSwitch = z.infer<typeof SoundiizSwitch>;
+
 /** What Home reads about the person's ListenBrainz connection. */
 export const SourceConnectionView = z.discriminatedUnion("state", [
   z.object({ state: z.literal("not_connected") }),

@@ -414,29 +414,37 @@ function cellIdList(env: EnvironmentSource, name: string): ReadonlySet<string> {
   return new Set(cells as string[]);
 }
 
-const SOURCE_CONNECTION_CELLS_ENV = "EXOMEM_CLOUD_SOURCE_CONNECTION_CELL_IDS";
-
 /**
- * Whether Home offers to connect a source account to the person on this cell: exactly `true` in
- * `EXOMEM_CLOUD_SOURCE_CONNECTION_ALL_CELLS`, or the cell in the JSON array
- * `EXOMEM_CLOUD_SOURCE_CONNECTION_CELL_IDS`. Unset is off. A list that cannot be read is off too
- * and logged by name only, because Home must not fail on it.
+ * Whether a connected service is offered on this cell: exactly `true` in the service's `_ALL_CELLS`
+ * variable, or the cell in the JSON array of its `_CELL_IDS` variable. Unset is off. A list that
+ * cannot be read is off too and logged by name only, because neither Home nor a call may fail on it.
  */
+function offeredOnCell(service: string, cellId: string, env: EnvironmentSource): boolean {
+  if (env[`${service}_ALL_CELLS`] === "true") return true;
+  const variable = `${service}_CELL_IDS`;
+  if (!env[variable]?.trim()) return false;
+  try {
+    return cellIdList(env, variable).has(cellId);
+  } catch {
+    console.warn({ event: "exomem_source_connection_cells_invalid", variable });
+    return false;
+  }
+}
+
+/** Whether Home offers to connect a ListenBrainz account to the person on this cell. */
 export function sourceConnectionsOffered(
   cellId: string,
   env: EnvironmentSource = process.env
 ): boolean {
-  if (env.EXOMEM_CLOUD_SOURCE_CONNECTION_ALL_CELLS === "true") return true;
-  if (!env[SOURCE_CONNECTION_CELLS_ENV]?.trim()) return false;
-  try {
-    return cellIdList(env, SOURCE_CONNECTION_CELLS_ENV).has(cellId);
-  } catch {
-    console.warn({
-      event: "exomem_source_connection_cells_invalid",
-      variable: SOURCE_CONNECTION_CELLS_ENV,
-    });
-    return false;
-  }
+  return offeredOnCell("EXOMEM_CLOUD_SOURCE_CONNECTION", cellId, env);
+}
+
+/**
+ * Whether playlists can go to Soundiiz from this cell. Home then offers the switch, and the gateway
+ * signs when the person has it on. The web app and the gateway each read their own environment.
+ */
+export function soundiizOffered(cellId: string, env: EnvironmentSource = process.env): boolean {
+  return offeredOnCell("EXOMEM_CLOUD_SOUNDIIZ", cellId, env);
 }
 
 /** A lowercase registry path with an optional `:port` on the host; no tag and no `@digest`. */
