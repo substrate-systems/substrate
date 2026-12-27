@@ -121,10 +121,9 @@ export class BotCheck {
   /** From the load of the script to the answer. */
   private running = false;
   private wantsPerson = false;
-  /** Counts the checks that were started. */
-  private started = 0;
   /** The seconds for which the running check has been silent, with the page in view. */
   private silent = 0;
+  private clock: ReturnType<typeof setInterval> | undefined;
   private waiting: { resolve: (token: string) => void; reject: (e: Error) => void } | null = null;
   /** The open step's place for a check that wants a click. */
   private place: HTMLElement | null = null;
@@ -214,17 +213,21 @@ export class BotCheck {
   }
 
   private start(api: TurnstileApi) {
-    const started = ++this.started;
+    this.countSilence();
+    api.execute(this.widget!.id);
+  }
+
+  /** From here on: a check that stays silent is given up, unless it waits for a person's click. */
+  private countSilence() {
+    clearInterval(this.clock);
     this.silent = 0;
-    const clock = setInterval(() => {
-      if (!this.running || this.wantsPerson || this.started !== started)
-        return clearInterval(clock);
+    this.clock = setInterval(() => {
+      if (!this.running || this.wantsPerson) return clearInterval(this.clock);
       // A browser holds up a page that nobody sees, and Cloudflare's script with it.
       if (document.visibilityState !== "visible") return;
       this.silent += 1;
       if (this.silent >= ANSWER_WITHIN_S) this.fail("challenge took too long");
     }, 1_000);
-    api.execute(this.widget!.id);
   }
 
   private fail(why: string) {
@@ -297,7 +300,10 @@ export class BotCheck {
         if (host === this.place) this.ask(true);
         else if (this.waiting) this.show();
       }),
-      "after-interactive-callback": live(() => {}),
+      "after-interactive-callback": live(() => {
+        this.wantsPerson = false;
+        this.countSilence();
+      }),
     });
     this.widget = { api, id, host };
   }

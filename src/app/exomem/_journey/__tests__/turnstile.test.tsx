@@ -241,6 +241,25 @@ it("gives up a check that hangs, starts a new one for the next press, and waits 
     assert.equal(await token, "clicked", "a person may take their time");
   }));
 
+// Catches a check that hangs once the person has clicked, and a count from before a quick click that
+// runs on beside the new one.
+it("gives up a check that hangs after the person's click, and counts from the click", () =>
+  withPage({ answers: false }, async ({ check, place, widget }) => {
+    check.offer(place);
+    const refused = assert.rejects(check.token(), ChallengeError);
+    await settled();
+    widget().options["before-interactive-callback"]();
+    assert.equal(widget().host, place);
+    await pass(500);
+    widget().options["before-interactive-callback"]();
+    widget().options["after-interactive-callback"]();
+    await pass(29_900);
+    assert.equal(check.asking(), true, "it may answer yet");
+    await pass(100);
+    await refused;
+    assert.equal(check.asking(), false);
+  }));
+
 // Catches a press that waits out a check that hung before it, and then is refused.
 it("starts a new check for a press when the running one has been silent for long", () =>
   withPage({ answers: false }, async ({ check, provider, rendered, widget }) => {
