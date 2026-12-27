@@ -247,7 +247,8 @@ describe("Cloud gateway hold and upstream timeouts (D5)", () => {
       },
     });
     let reads = 0;
-    const response = await handleCloudMcpRequest(mcpRequest(body), {
+    let on = true;
+    const held = handleCloudMcpRequest(mcpRequest(body), {
       ...deps(TENANT_A, cell.port, settings),
       config: {
         ...CONFIG,
@@ -255,11 +256,18 @@ describe("Cloud gateway hold and upstream timeouts (D5)", () => {
         artifactCells: new Set(["aaaaaaaaaaaaaaaa"]),
       },
       soundiizOffered: () => true,
-      soundiizIsOn: async () => ++reads < 3,
+      soundiizIsOn: async () => {
+        reads += 1;
+        return on;
+      },
     });
-    const answer = await response.text();
+    await pause(500);
+    assert.equal(reads, 1, "the call waits for the cell");
+    on = false;
+    await cell.start(answerOk);
+    const answer = await (await held).text();
     assert.match(answer, /CONNECTED_SOURCE_NOT_TURNED_ON/);
-    assert.equal(reads, 3, "the switch is read again before each try");
+    assert.equal(reads, 2, "the switch is read again before the list is sent");
     assert.deepEqual(cell.received, []);
   });
 
