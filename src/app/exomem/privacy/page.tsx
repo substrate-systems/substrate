@@ -32,7 +32,7 @@ export default function ExomemPrivacyPage() {
   return (
     <ExomemPublicPage
       page="/exomem/privacy"
-      title="Evermatter Cloud privacy"
+      title="Privacy"
       note="Revised 26 December 2026"
       drawing={{ summary: PRIVACY_SUMMARY }}
       start={

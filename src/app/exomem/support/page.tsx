@@ -28,7 +28,7 @@ export default function ExomemSupportPage() {
   return (
     <ExomemPublicPage
       page="/exomem/support"
-      title="Evermatter Cloud support"
+      title="Support"
       note="Subscriber support"
       drawing={{ summary: SUMMARY }}
       start={

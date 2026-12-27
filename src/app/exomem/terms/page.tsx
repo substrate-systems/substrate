@@ -17,7 +17,7 @@ export default function ExomemTermsPage() {
   return (
     <ExomemPublicPage
       page="/exomem/terms"
-      title="Evermatter Cloud terms"
+      title="Terms"
       note="Revised 26 December 2026"
       drawing={{ summary: TERMS_SUMMARY }}
       start={
