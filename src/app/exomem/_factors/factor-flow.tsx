@@ -406,7 +406,9 @@ export function FactorFlow({
           const response = await register(options);
           const save = (key: CodeKeyInput | null) =>
             savePasskey({ response, kind: task.kind, recoveryCodeKey: key });
+          // Read before the card is: the new card already holds this passkey.
           const firstFactor = !hasFactor(latest.current.card);
+          const recovering = latest.current.card.session === "recovery";
           let passkeyId: string;
           try {
             const done = await (now.codeKey ? withFreeVersion(save, now.codeKey) : save(null));
@@ -423,6 +425,10 @@ export function FactorFlow({
                 signalUnknownCredential(options.rp.id, response.id);
               }
               throw error;
+            }
+            // The save that lost its reply also ended the recovery.
+            if (recovering && fresh?.session === "owner") {
+              return onRecovered();
             }
             passkeyId = saved.id;
           }

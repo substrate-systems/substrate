@@ -202,8 +202,6 @@ const RELAYED_DOWNLOAD_HEADERS: ReadonlyArray<string | RenamedHeader> = [
 const MAX_CLOUD_CONCURRENCY = 16;
 const MAX_CLOUD_IDENTITY_CONCURRENCY = 4;
 const MAX_CLOUD_TENANT_CONCURRENCY = 8;
-// Ordinary MCP calls are well below the 1 MiB inspection limit. The gateway streams
-// larger bodies, and files use the upload route. At about 70 kbit/s, 1 MiB takes 120 seconds.
 const DEFAULT_MAX_MEDIA_DOWNLOADS = 16;
 const DEFAULT_MAX_UPLOAD_SESSIONS = 16;
 const MEDIA_POOL_RETRY_AFTER_SECONDS = 30;
@@ -1104,8 +1102,11 @@ export async function handleCloudUploadRequest(
   if (!(await takeRateLimit(EXOMEM_RATE_LIMITS.mcpIdentity, identityKey))) {
     return errorResponse(429, "RATE_LIMITED");
   }
+  if (request.signal.aborted) return callerLeft();
   const release = acquireCloudConcurrency(identityKey, login.tenantId);
   if (!release) return errorResponse(429, "RATE_LIMITED");
+  // The login check after the bytes can outlast the caller.
+  request.signal.addEventListener("abort", release, { once: true });
   try {
     return releaseConcurrencyWhenBodyEnds(
       await relayUploadToCell(request, login, ticket, key, config, dependencies, () =>

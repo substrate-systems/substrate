@@ -484,6 +484,40 @@ describe("Cloud upload handoff at the gateway", () => {
     assert.equal(JSON.stringify(await response.json()).includes("exomem-held"), false);
   });
 
+  it("frees the slot of a caller who left during the login check after the bytes", async () => {
+    const check = Promise.withResolvers<null>();
+    const pending: Promise<Response>[] = [];
+    let checks = 0;
+    const upload = async (signal: AbortSignal | undefined, last: boolean) => {
+      let lookups = 0;
+      const { request } = uploadRequest(await handoffToken());
+      return handleCloudUploadRequest(
+        signal ? new Request(request, { signal }) : request,
+        deps({
+          findLogin: async () => {
+            if (lookups++ === 0 || last) return LOGIN;
+            checks += 1;
+            return check.promise;
+          },
+          fetchCell: async (_input, init) => {
+            await new Response(init?.body).arrayBuffer();
+            return Response.json({ state: "saved" }, { status: 201 });
+          },
+        })
+      );
+    };
+    // One app holds at most four calls at once.
+    for (let left = 1; left <= 4; left += 1) {
+      const caller = new AbortController();
+      pending.push(upload(caller.signal, false));
+      while (checks < left) await new Promise((resolve) => setTimeout(resolve, 5));
+      caller.abort();
+    }
+    assert.notEqual((await upload(undefined, true)).status, 429);
+    check.resolve(null);
+    await Promise.all(pending);
+  });
+
   it("relays the cell's ticket refusal but reports its bearer refusal as a gateway fault", async () => {
     const answers: Array<[object, number]> = [
       [{ code: "UPLOAD_HANDOFF_UNAVAILABLE", reason: "no usable upload handoff" }, 401],

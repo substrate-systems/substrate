@@ -164,6 +164,8 @@ async function writeResponse(
 }
 
 const UPLOAD_REQUEST_TIMEOUT_MS = 900_000;
+// Ordinary MCP calls are well below the 1 MiB inspection limit. The gateway streams
+// larger bodies, and files use the upload route. At about 70 kbit/s, 1 MiB takes 120 seconds.
 const MCP_BODY_TIMEOUT_MS = 120_000;
 // A caller who leaves frees the server slot at once, while the lookup it started may still run or wait
 // for a database connection. New requests stop at this many such leftovers per server slot.

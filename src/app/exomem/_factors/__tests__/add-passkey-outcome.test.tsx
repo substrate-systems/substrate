@@ -75,7 +75,11 @@ afterEach(async () => {
   mock.restoreAll();
 });
 
-async function addPasskey(save: () => Promise<Response>, fresh: SecurityCard) {
+async function addPasskey(
+  save: () => Promise<Response>,
+  fresh: SecurityCard,
+  shown: SecurityCard = card
+) {
   const dom = new JSDOM('<!doctype html><div id="mount"></div>', { url: "http://localhost/" });
   Object.assign(dom.window.HTMLDialogElement.prototype, {
     showModal(this: HTMLDialogElement) {
@@ -102,6 +106,7 @@ async function addPasskey(save: () => Promise<Response>, fresh: SecurityCard) {
       : save()
   );
   const outcomes: string[] = [];
+  let recovered = false;
   const { createRoot } = await import("react-dom/client");
   const { FactorFlow } = await import("../factor-flow");
   const root = createRoot(dom.window.document.getElementById("mount")!);
@@ -117,7 +122,7 @@ async function addPasskey(save: () => Promise<Response>, fresh: SecurityCard) {
     root.render(
       createElement(FactorFlow, {
         task: { op: "add_passkey", kind: "passkey" },
-        card,
+        card: shown,
         tenantId: "44444444-4444-4444-8444-444444444444",
         email: "owner@example.com",
         passkeysOffered: true,
@@ -126,7 +131,7 @@ async function addPasskey(save: () => Promise<Response>, fresh: SecurityCard) {
           outcomes.push(outcome);
           return fresh;
         },
-        onRecovered: () => assert.fail("no recovery here"),
+        onRecovered: () => void (recovered = true),
         onClose: () => undefined,
         onSignedOut: () => assert.fail("the session stays valid"),
       })
@@ -135,7 +140,11 @@ async function addPasskey(save: () => Promise<Response>, fresh: SecurityCard) {
   for (let waited = 0; waited < 5_000 && outcomes.length === 0; waited += 20)
     await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
   await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
-  return { outcomes, failed: dom.window.document.body.textContent!.includes("That didn’t finish") };
+  return {
+    outcomes,
+    recovered,
+    failed: dom.window.document.body.textContent!.includes("That didn’t finish"),
+  };
 }
 
 const lost = async () => new Response('{"success":true,"passk');
@@ -166,4 +175,10 @@ it("keeps a passkey whose finished save the browser sent again", async () => {
   const { failed } = await addPasskey(refused, withNew);
   assert.equal(failed, false);
   assert.deepEqual(dropped, []);
+});
+
+it("leaves the recovery page when the save that lost its reply ended the recovery", async () => {
+  const recovery: SecurityCard = { ...card, session: "recovery", methods: ["code_key"] };
+  const { recovered } = await addPasskey(lost, withNew, recovery);
+  assert.equal(recovered, true);
 });

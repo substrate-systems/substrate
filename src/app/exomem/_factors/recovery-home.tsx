@@ -34,12 +34,14 @@ export function RecoveryHome() {
       setRead({ state: "ready", factors });
       return factors.card;
     } catch (error) {
-      setRead(
+      const expired =
         refusalCode(error) === "RECOVERY_SESSION_INVALID" ||
-          refusalCode(error) === "EXOMEM_SESSION_INVALID"
-          ? { state: "expired" }
-          : { state: "failed" }
-      );
+        refusalCode(error) === "EXOMEM_SESSION_INVALID";
+      // A failed read keeps the card it had: an open dialog holds what the person just settled.
+      setRead((current) => {
+        if (expired) return { state: "expired" };
+        return current.state === "ready" ? current : { state: "failed" };
+      });
       return null;
     }
   }, []);
