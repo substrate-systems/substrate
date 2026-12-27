@@ -36,8 +36,10 @@ test("only the sign-in page stays in a document that had analytics", () => {
   const atRoot = privateExomemPaths.map((path) => path.slice("/exomem".length));
   for (const path of [...privateExomemPaths, ...atRoot.filter(isPrivateExomemPath)]) {
     const stays = path === "/exomem/sign-in" || path === "/sign-in";
-    assert.equal(isSignInPath(path), stays, path);
-    assert.equal(shouldReloadAnalyticsDocument(true, path), !stays, path);
+    for (const address of [path, `${path}/`]) {
+      assert.equal(isSignInPath(address), stays, address);
+      assert.equal(shouldReloadAnalyticsDocument(true, address), !stays, address);
+    }
     assert.equal(shouldReloadAnalyticsDocument(true, `${path}/deeper`), true, path);
   }
 });

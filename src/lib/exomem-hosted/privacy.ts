@@ -142,7 +142,8 @@ export function shouldMountAnalytics(value: string | null): boolean {
  * document lives (`switchAnalyticsOff` in src/lib/analytics.ts), also after a way back.
  */
 export function isSignInPath(value: string | null): boolean {
-  const path = value === null ? null : pathname(value);
+  // The server answers the address with a slash at its end too.
+  const path = value === null ? null : pathname(value)?.replace(/\/$/, "");
   return path === "/exomem/sign-in" || path === "/sign-in";
 }
 
