@@ -120,14 +120,17 @@ describe("Exomem marketplace public surface", () => {
   it("names Soundiiz where content can go, with what it gets and when", async () => {
     const blocks = await renderPrivacyBlocks(true);
 
-    assert.ok(blocks.some((text) => /other people.*Soundiiz when .* asks to send it/.test(text)));
+    assert.ok(blocks.some((text) => /other people.*Soundiiz when the account holder, or an AI client acting for them, asks to send it/.test(text)));
     const recipient = blocks.find((text) => text.startsWith("Soundiiz is"));
     assert.ok(recipient);
     assert.match(recipient, /BRICKOFT/);
     assert.match(recipient, /nothing until .* turned on for your account/);
-    assert.match(recipient, /only when you ask/);
-    assert.match(recipient, /title and description.*music service.*tracks/);
+    assert.match(recipient, /only when you, or an AI client acting for you, ask/);
+    assert.match(recipient, /title.*description.*music service.*tracks: their titles, artists, albums and recording codes/);
     assert.match(recipient, /its own terms and privacy policy/);
+
+    const terms = source("src/app/exomem/(site)/terms/page.tsx").replace(/\s+/g, " ");
+    assert.match(terms, /to a service that you, or an AI client acting for you, ask us to send it to/);
   });
 
   // The support page publishes the Article 16 notice route: its four fields, the statement of

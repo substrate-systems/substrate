@@ -33,7 +33,7 @@ export default function ExomemPrivacyPage() {
   return (
     <ExomemPublicPage
       title="Privacy"
-      note="Revised 27 December 2026"
+      note="Revised 28 December 2026"
       drawing={{ summary: privacySummary(exportOffered) }}
       start={
         <div data-prose>
@@ -100,8 +100,8 @@ export default function ExomemPrivacyPage() {
           Pages and documents that a person saves can contain information about other people. We
           store that information only in the saving person&apos;s private account and do not publish
           it. It reaches only the service providers listed on this page, the clients the account
-          holder connects, and Soundiiz when the account holder asks to send it a playlist, as
-          described below. We keep it while the account holder keeps the saved item, including in
+          holder connects, and Soundiiz when the account holder, or an AI client acting for them,
+          asks to send it a playlist, as described below. We keep it while the account holder keeps the saved item, including in
           their Trash; after the account is deleted, copies expire on the schedule under
           &ldquo;Retention, export, and deletion&rdquo; below. Our lawful basis is legitimate
           interest (GDPR Article 6(1)(f)): the account holder&apos;s interest in keeping a private
@@ -154,10 +154,11 @@ export default function ExomemPrivacyPage() {
         <p>
           Soundiiz is a French service, run by BRICKOFT, that copies playlists to music services.
           Evermatter sends it nothing until sending playlists is turned on for your account, and
-          then only when you ask to send one. Soundiiz then receives the title and description of
-          that playlist, the music service it should go to, and its tracks: their titles, artists,
-          albums and recording codes. From then on, Soundiiz handles the playlist under its own
-          terms and privacy policy.
+          then only when you, or an AI client acting for you, ask to send one. Soundiiz then
+          receives the title of that playlist, its description and the music service it should go
+          to if they are given, and its tracks: their titles, artists, albums and recording codes
+          (ISRC). We add nothing that names you or your account. From then on, Soundiiz handles the
+          playlist under its own <a href="https://soundiiz.com/terms">terms and privacy policy</a>.
         </p>
         <p>
           We use service providers only as needed to operate Evermatter: Vercel for the public web,

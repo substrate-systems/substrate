@@ -66,7 +66,7 @@ const GISTS = {
     restsOn: ["cell-isolation", "encryption-at-rest", "plaintext-serving", "operator-key-custody"],
   },
   providers: {
-    says: "Each AI app you connect follows its own terms, and so does Soundiiz when you send it a playlist. These companies help us run Evermatter.",
+    says: "Each AI app you connect follows its own terms, and so does Soundiiz when you send it a playlist. The companies below help us run Evermatter.",
   },
   retention: {
     says: "We keep your content while your account is active. When you delete the account, the content goes; stored originals and backup copies expire later. We may keep a few records, such as billing.",
