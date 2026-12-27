@@ -164,7 +164,11 @@ When an account holds a passkey or an authenticator app, a correct emailed code 
 - **WHEN** the passkey ceremony at the second step ends with `NotAllowedError`
 - **THEN** the step offers a passkey on another device first, then another browser, then the authenticator app when the account has one
 - **AND** it offers recovery last, marked as removing every passkey, the authenticator app and every app connection
-- **AND** in a window that cannot use passkeys, the step names another browser instead
+
+#### Scenario: The window cannot use passkeys
+
+- **WHEN** an owner with a passkey reaches the second step in a window that cannot use passkeys
+- **THEN** the step says so and names another browser, and offers no passkey on another device
 
 #### Scenario: The second step from another browser
 

@@ -567,7 +567,7 @@ While the consent page can name the app, every step of its request SHALL show wh
 
 #### Scenario: Checkout inside an app's request
 
-- **WHEN** the person subscribes, or waits for the payment, inside an app's request
+- **WHEN** the person subscribes, or waits for the payment, on the consent page
 - **THEN** the checkout shows where the request comes from, in the words of the other steps
 
 #### Scenario: Private-use scheme
@@ -783,7 +783,7 @@ The server SHALL supply visible retry timing only from the common browser or net
 
 ### Requirement: Web flows follow the approved design states with real facts
 
-The web experience SHALL use the approved round 58 drawings, with the departures that `design.md` lists. Prices, dates, counts and lifecycle sentences MUST follow their runtime sources. Hidden transition panes SHALL be inert, and each page SHALL have one polite status region. Phone placement, navigation and recovery SHALL match the latest reference.
+Each web page SHALL use the approved drawing that the `design.md` of the change `launch-exomem-cloud-web` names for it, with the departures that it lists. Prices, dates, counts and lifecycle sentences MUST follow their runtime sources. Hidden transition panes SHALL be inert, and each page SHALL have one polite status region. Phone placement, navigation and recovery SHALL match the latest reference.
 
 #### Scenario: A connection succeeds before its animation ends
 

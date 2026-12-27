@@ -111,11 +111,11 @@ What remains:
 The step had a lede that hedged ("It says what happens next"), a card with two notes, a free-text field and a Continue button. It now leads with the field:
 
 1. The heading: "Check your email", or "Check your email to connect {app}" for an assistant's sign-in. The paired tiles above it already draw the assistant's glyph.
-2. The sender, in a line under the code: "The email is from {address}.", with the address from `EXOMEM_SENDER`. The subject differs by outcome (a code, or a waitlist place), so the line names only what every email shares.
+2. "Sent to {address}" with Change, above the code.
 3. Six slots in two groups of three, over one native input. The input carries the accessible name "Sign-in code", `autocomplete="one-time-code"`, `inputmode="numeric"` and takes the focus when the step opens. It keeps digits only, so a pasted "418 290" fills all six. The step sends the code when the sixth digit lands.
-4. One line under the slots, which is also the field's description: "If your email has a code, type its six digits. The page goes on by itself." while the field waits; then "Checking…", or the error from decision 6. It is announced through the page's live region.
-5. "Sent to {address}" with Change.
-6. A minute after the send, "Nothing after a minute? Look in spam."
+4. One line under the slots, which is also the field's description: "If your email has a code, type its six digits. The page goes on by itself." while the field waits; then "Checking…", or the error from decision 6. When the field goes away, its sentence stands in the field's place. Each is announced through the page's live region.
+5. The sender, in a line under that: "The email is from {address}.", with the address from `EXOMEM_SENDER`. The subject differs by outcome (a code, or a waitlist place), so the line names only what every email shares. It goes away with the field.
+6. A minute after the send, "Nothing after a minute? Look in spam." in the same line as the sender.
 7. The inbox shortcut ("Open Gmail ↗", "Open your email app ↗") as the main action when the page knows the inbox, and "Send again" with its countdown.
 
 Every address gets the same step, so the page reveals nothing about accounts, and no line claims a code that a waitlist email does not carry.
@@ -127,7 +127,7 @@ Two other directions were drawn and rejected:
 - **A receipt panel** under the slots, with rows for Sent to, From, For and Works until. It answered the same questions as a table, and read as administration. The time limit is in the email and in the expired state.
 - **Progressive help only**: the slots and the address line, with help added as time passes. It was the cleanest, and it still left the step empty until the minute passed.
 
-The shared component is `CodeSlots` in `src/components/exomem/`, added to the design-system showcase. The closest maintained option is the `input-otp` package, which draws slots over one input in the same way. The component here is about 300 lines with its styles, and an auth page avoids a new dependency for it.
+The shared component is `CodeSlots` in `src/components/exomem/`, added to the design-system showcase. The closest maintained option is the `input-otp` package, which draws slots over one input in the same way. The component here is a few hundred lines with its styles, and an auth page avoids a new dependency for it.
 
 Under reduced motion the caret does not blink, the slots do not pulse while checking, and a refused code does not shake.
 

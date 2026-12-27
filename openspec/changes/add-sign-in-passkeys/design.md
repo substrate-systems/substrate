@@ -226,14 +226,14 @@ An app opens the authorization page in one of these windows:
 - **A system web view** on a phone (`ASWebAuthenticationSession`, Android Custom Tabs or AuthTab). passkeys.dev lists WebAuthn as available.
 - **An embedded web view** (`WKWebView`, Android `WebView`, Windows). WebAuthn is missing or limited to the app's own domains.
 
-The page detects WebAuthn with `getClientCapabilities`. When a ceremony fails with `NotAllowedError`, the second step offers, in this order:
+The page detects WebAuthn with `getClientCapabilities`. When a ceremony fails, with `NotAllowedError` or another error, the second step offers, in this order:
 
 1. "Use a passkey on another device", which runs the ceremony with the `hybrid` hint (a QR code);
 2. a line suggesting another browser on this device;
 3. the authenticator app, when the account has one;
 4. last, "Recover with a recovery code", marked as removing every passkey, the authenticator app and every app connection.
 
-In a window that cannot use passkeys, the first offer falls away: the step says so and names another browser instead, because a passkey on another device also needs a window that can use passkeys.
+In a window whose browser has no WebAuthn, an owner with a passkey does not get the first offer: the step says that this window can't use passkeys and names another browser, because a passkey on another device also needs WebAuthn here. A web view that has WebAuthn but limits it to the app's own domains cannot be told apart before the ceremony, so it fails there and gets the list above.
 
 Verified so far: nothing on a real host. Task 9.8 records each named app's window.
 
@@ -305,7 +305,7 @@ At the 10,000-tenant target the factor tables hold at most about 100,000 passkey
 - **An owner without a factor who lost the mailbox** cannot change the address: the change needs a fresh code from that mailbox (decision 8).
 - **Losing every factor and every code loses the sign-in account.** This change offers no reset (decision 9). Home says so before the first factor is saved.
 - **A sign-in assertion captured on an expected origin** can be redeemed from another browser within its challenge's hour, because a sign-in challenge binds no browser (decision 4). The used-challenge table stops a second redemption.
-- **A passkey-only account in a window that cannot run WebAuthn** finishes there only with another device's passkey or an authenticator app. Decision 11 states the hosts, and task 9.8 proves them.
+- **A passkey-only account in a window that cannot run WebAuthn** cannot use its passkey there. The step names another browser, and only recovery works in that window. Decision 11 states the hosts, and task 9.8 proves them.
 - **One notice address.** Notices go to the mailbox that the emailed code proves. SP 800-63B-4 §4.6 wants a second notice address; deferred below.
 - **A locked authenticator app** after 100 misses by someone who holds the mailbox forces the owner onto a passkey or recovery, and blocks the keys side's TOTP-gated ceremonies meanwhile (decision 5).
 - **Recovery disconnects every assistant app.** The owner connects each again after adding a factor. Service credentials stay and resume after the new factor.
