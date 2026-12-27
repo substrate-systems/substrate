@@ -15,16 +15,31 @@ const SECTIONS = [
   { id: "yours", label: "Your data" },
 ];
 
+/** The fade of the menu as it closes (Header.module.css). */
+const CLOSING_MS = 170;
+
 export function Header() {
   const header = useRef<HTMLElement>(null);
-  const [open, setOpen] = useState(false);
+  const [menu, setMenu] = useState<"closed" | "open" | "closing">("closed");
+  const open = menu === "open";
+
+  function close() {
+    const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    setMenu((now) => (now === "open" && !still ? "closing" : "closed"));
+  }
+
+  useEffect(() => {
+    if (menu !== "closing") return;
+    const gone = window.setTimeout(() => setMenu("closed"), CLOSING_MS);
+    return () => window.clearTimeout(gone);
+  }, [menu]);
 
   useEffect(() => {
     if (!open) return;
     const away = (event: Event) => {
-      if (!header.current!.contains(event.target as Node)) setOpen(false);
+      if (!header.current!.contains(event.target as Node)) close();
     };
-    const escape = (event: KeyboardEvent) => event.key === "Escape" && setOpen(false);
+    const escape = (event: KeyboardEvent) => event.key === "Escape" && close();
     document.addEventListener("click", away);
     document.addEventListener("keydown", escape);
     return () => {
@@ -36,7 +51,7 @@ export function Header() {
   function go(event: MouseEvent, id: string) {
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
-    setOpen(false);
+    close();
     void jumpTo(document.getElementById(id)!);
   }
 
@@ -50,7 +65,8 @@ export function Header() {
           id="landing-nav"
           className={styles.nav}
           aria-label="Evermatter"
-          data-open={open ? "" : undefined}
+          data-menu={menu}
+          inert={menu === "closing"}
         >
           {SECTIONS.map(({ id, label }) => (
             <a key={id} href={`#${id}`} onClick={(event) => go(event, id)}>
@@ -69,7 +85,7 @@ export function Header() {
           aria-label="Menu"
           aria-expanded={open}
           aria-controls="landing-nav"
-          onClick={() => setOpen(!open)}
+          onClick={() => (open ? close() : setMenu("open"))}
         >
           <svg viewBox="0 0 20 20" aria-hidden="true">
             <path d="M3.5 7h13M3.5 13h13" />

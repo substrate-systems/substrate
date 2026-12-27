@@ -145,8 +145,13 @@
     animation: open 0.24s var(--ease-settle) both;
   }
 
-  .nav[data-open] {
+  .nav:not([data-menu="closed"]) {
     display: grid;
+  }
+
+  .nav[data-menu="closing"] {
+    pointer-events: none;
+    animation: close 0.17s ease-in both;
   }
 
   .nav a {
@@ -168,6 +173,13 @@
   from {
     opacity: 0;
     transform: translateY(-8px) scale(0.98);
+  }
+}
+
+@keyframes close {
+  to {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.985);
   }
 }
 
@@ -196,8 +208,7 @@
     display: none;
   }
 
-  .nav,
-  .nav[data-open] {
+  .nav {
     position: static;
     display: flex;
     padding: 0;
