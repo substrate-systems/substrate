@@ -7,7 +7,7 @@ import { Button, ButtonLink } from "@/components/exomem/Button";
 import { Notice } from "@/components/exomem/Notice";
 import { StorageDialog } from "./home-storage";
 import { ImportDocuments } from "./home-import";
-import { HomePasteForm, useHomePaste } from "./home-paste";
+import { HomePasteForm } from "./home-paste";
 import { AccountEmailChange } from "./account-email-change";
 import { appPagePathHere } from "@/lib/exomem-hosted/hosted-browser";
 import { HOME_YOUR_DATA_ANCHOR } from "@/lib/exomem/home-anchors";
@@ -43,7 +43,7 @@ import { PriceCard } from "../_journey/parts";
 import { ConnectedApps } from "./home-apps";
 import { PlanAndAccount, YourData } from "./home-account";
 import { MonthlyUpdateEmail } from "./home-monthly-update";
-import { HomeHeader, HomeWeb, StatusBlock } from "./home-chrome";
+import { StatusBlock } from "./home-chrome";
 import { DeleteDialog, type DeleteStep, ReplaceExportDialog } from "./home-dialogs";
 import { InvolvementLevels } from "./home-levels";
 import { Instructions } from "./home-instructions";
@@ -74,7 +74,6 @@ import {
   subscribeView,
 } from "./home-view";
 import styles from "./home.module.css";
-import { activityEventKey } from "./home-activity";
 import { SourceOffer } from "@/components/exomem/SourceOffer";
 import { useHomeFactors } from "../_factors/home-factors";
 import { lockCopy } from "../_lock/copy";
@@ -102,7 +101,6 @@ export default function HomeClient() {
   const {
     priceId,
     exportOffered,
-    channelOn,
     statusPageUrl,
     storageOffered = false,
     accessLogOffered = false,
@@ -121,7 +119,10 @@ export default function HomeClient() {
     setLevels,
     activity,
     activityAt,
-    activityPulse,
+    live,
+    pulseApp,
+    shownEmail,
+    reviewer,
     whatsNew,
     setWhatsNew,
     now,
@@ -138,11 +139,11 @@ export default function HomeClient() {
     refreshStatus,
     refreshEmailAccount,
     lockNoticeDismissed,
-    browserSession,
+    paste,
+    pasteSession,
     signingOut,
     signedOut,
     goToSignIn,
-    onSignOut,
     pageMessage,
   } = useHome();
   const exportAccount = account?.kind === "owner" ? account.supportReference : null;
@@ -184,21 +185,6 @@ export default function HomeClient() {
     control: BillingControl;
     text: string;
   } | null>(null);
-  const pasteSession =
-    channelOn &&
-    !signedOut &&
-    account?.kind === "owner" &&
-    browserSession &&
-    browserSession === accountSnapshot?.csrfToken
-      ? browserSession
-      : null;
-  const paste = useHomePaste(
-    pasteSession,
-    pasteSession !== null &&
-      !signingOut &&
-      status?.importAvailable === true &&
-      status.lifecycle.state === "ready"
-  );
   const [deleteStep, setDeleteStep] = useState<DeleteStep | null>(null);
   const [storageOpen, setStorageOpen] = useState(false);
   const [deleteMinutes, setDeleteMinutes] = useState<number | null>(null);
@@ -520,21 +506,6 @@ export default function HomeClient() {
 
   // --- Render ---
 
-  const reviewer = account?.kind === "reviewer";
-  const shownEmail = account ? (reviewer ? "reviewer (sample account)" : account.email) : null;
-  const header = (
-    <HomeHeader
-      email={shownEmail}
-      onSignOut={() => void onSignOut()}
-      signingOut={signingOut}
-      live={lostAt === null && mode.kind === "home" && isLive(mode.variant)}
-      activityKey={
-        lostAt === null && !activityReadFailed && activityPulse
-          ? activityEventKey(activityPulse)
-          : undefined
-      }
-    />
-  );
   const dialogs = (
     <>
       <DeleteDialog
@@ -582,8 +553,6 @@ export default function HomeClient() {
     const reference = account?.supportReference ?? lifecycle.requestId ?? null;
     return (
       <>
-        <HomeWeb live={false} />
-        {header}
         <div className={styles.column} aria-busy={mode.kind === "loading" || undefined}>
           <StatusBlock
             live={false}
@@ -626,20 +595,8 @@ export default function HomeClient() {
   }
 
   const variant = mode.variant;
-  const live = isLive(variant) && lostAt === null;
   const lost = lostAt !== null ? lostRead(lastLive, lostAt, clock) : null;
   const facts = lost ? lost.facts : activityReadFailed ? null : activityFacts(activity, activityAt);
-  const pulseAppIndex = activityPulse?.app_id
-    ? (apps?.findIndex((app) => app.id === activityPulse.app_id) ?? -1)
-    : -1;
-  const pulseApp =
-    live &&
-    !activityReadFailed &&
-    pulseAppIndex >= 0 &&
-    apps &&
-    !disconnected.has(apps[pulseAppIndex].id)
-      ? apps[pulseAppIndex]
-      : null;
   const shownLiveLine =
     variant === "ended" || (activityReadFailed && lostAt === null)
       ? null
@@ -947,25 +904,7 @@ export default function HomeClient() {
       )}
     </HeldRootProvider>
   );
-  return (
-    <>
-      <HomeWeb
-        live={live}
-        lost={lostAt !== null}
-        activity={
-          !activityReadFailed && activityPulse
-            ? {
-                kind: activityPulse.action === "saved" ? "save" : "recall",
-                key: activityEventKey(activityPulse),
-                ...(pulseApp ? { from: pulseAppIndex, of: apps!.length } : {}),
-              }
-            : undefined
-        }
-      />
-      {header}
-      {home}
-    </>
-  );
+  return home;
 }
 
 // The states before and after a working Home. The board draws none of them: the

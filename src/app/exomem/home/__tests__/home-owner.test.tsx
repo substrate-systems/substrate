@@ -44,11 +44,13 @@ it("sign-out stops reads and keeps its confirmation through a poll and a tab ret
   assert.match(document.querySelector("dialog[open] h2")?.textContent ?? "", /Signed out/);
 });
 
-it("closing the import keeps the pasted draft", async () => {
+it("the pasted draft survives closing the import and leaving the page", async () => {
   const page = await home(NONE, undefined, undefined, undefined, { channelOn: true });
   await page.click("Add…");
   await page.type("Paste text", "An unfinished note");
   await page.click("Close");
+  await page.show(false);
+  await page.show(true);
   await page.click("Add…");
   assert.equal(document.querySelector("textarea")?.value, "An unfinished note");
 });

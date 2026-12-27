@@ -18,6 +18,10 @@ import {
 import { PENDING_TRANSACTION_KEY } from "@/components/PaddleTransactionOpener";
 import { signOut } from "./home-api";
 import { SignedOutDialog } from "./home-dialogs";
+import { HomeHeader, HomeWeb } from "./home-chrome";
+import { useHomePaste } from "./home-paste";
+import { activityEventKey } from "./home-activity";
+import { isLive } from "./home-view";
 import { useHomeReads } from "./home-reads";
 
 function subscribeToBrowserSession(notify: () => void) {
@@ -143,10 +147,56 @@ function useHomeWork({ options, browserSession, detectReplacementSession }: Sess
   }
 
   const reads = useHomeReads(options.channelOn, signedOut, goToSignIn, detectReplacementSession);
+  const {
+    account,
+    accountSnapshot,
+    status,
+    mode,
+    lostAt,
+    apps,
+    disconnected,
+    activityPulse,
+    activityReadFailed,
+  } = reads;
+  const pasteSession =
+    options.channelOn &&
+    !signedOut &&
+    account?.kind === "owner" &&
+    browserSession &&
+    browserSession === accountSnapshot?.csrfToken
+      ? browserSession
+      : null;
+  const paste = useHomePaste(
+    pasteSession,
+    pasteSession !== null &&
+      !signingOut &&
+      status?.importAvailable === true &&
+      status.lifecycle.state === "ready"
+  );
+  const reviewer = account?.kind === "reviewer";
+  const shownEmail = account ? (reviewer ? "reviewer (sample account)" : account.email) : null;
+  const live = lostAt === null && mode.kind === "home" && isLive(mode.variant);
+  const pulseAppIndex = activityPulse?.app_id
+    ? (apps?.findIndex((app) => app.id === activityPulse.app_id) ?? -1)
+    : -1;
+  const pulseApp =
+    live &&
+    !activityReadFailed &&
+    pulseAppIndex >= 0 &&
+    apps &&
+    !disconnected.has(apps[pulseAppIndex].id)
+      ? apps[pulseAppIndex]
+      : null;
   return {
     ...options,
+    paste,
+    pasteSession,
+    shownEmail,
+    reviewer,
+    live,
+    pulseApp,
+    pulseAppIndex,
     ...reads,
-    browserSession,
     goToSignIn,
     signingOut,
     signedOut,
@@ -157,8 +207,46 @@ function useHomeWork({ options, browserSession, detectReplacementSession }: Sess
 
 function HomeSession({ children, ...session }: Session & { children: ReactNode }) {
   const home = useHomeWork(session);
+  const {
+    live,
+    inHome,
+    lostAt,
+    activityReadFailed,
+    activityPulse,
+    pulseAppIndex,
+    pulseApp,
+    apps,
+    shownEmail,
+    onSignOut,
+    signingOut,
+  } = home;
   return (
     <HomeContext.Provider value={home}>
+      <HomeWeb
+        live={live}
+        lost={inHome && lostAt !== null}
+        activity={
+          inHome && !activityReadFailed && activityPulse
+            ? {
+                kind: activityPulse.action === "saved" ? "save" : "recall",
+                key: activityEventKey(activityPulse),
+                ...(pulseApp ? { from: pulseAppIndex, of: apps!.length } : {}),
+              }
+            : undefined
+        }
+      />
+      <HomeHeader
+        email={shownEmail}
+        onSignOut={() => void onSignOut()}
+        signingOut={signingOut}
+        live={live}
+        activityKey={
+          lostAt === null && !activityReadFailed && activityPulse
+            ? activityEventKey(activityPulse)
+            : undefined
+        }
+      />
+
       {children}
       <SignedOutDialog
         open={home.signedOut}
