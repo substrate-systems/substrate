@@ -8,6 +8,7 @@ import { Notice } from "@/components/exomem/Notice";
 import { ImportDocuments } from "./home-import";
 import { HomePasteForm } from "./home-paste";
 import { appPagePathHere } from "@/lib/exomem-hosted/hosted-browser";
+import type { BillingControl } from "./home-reads";
 import { useHome } from "./home-provider";
 import {
   billingDestination,
@@ -59,7 +60,6 @@ const TenantLockHome = dynamic(() =>
   import("../_lock/lock-flow").then((module) => module.TenantLockHome)
 );
 const BILLING_FAILED = "Billing didn’t open. Try again in a minute.";
-type BillingControl = "subscribe" | "banner" | "plan";
 
 export default function HomeClient() {
   const {
@@ -78,6 +78,8 @@ export default function HomeClient() {
     lifecycle,
     mode,
     billing,
+    failedBillingControl: failedControl,
+    setFailedBillingControl,
     apps,
     setApps,
     appsFailed,
@@ -119,19 +121,13 @@ export default function HomeClient() {
   const [levelPending, setLevelPending] = useState<LevelContext | null>(null);
   const [levelMessage, setLevelMessage] = useState<string | null>(null);
   const [billingBusy, setBillingBusy] = useState(false);
-  const [billingError, setBillingError] = useState<{
-    control: BillingControl;
-    billing: typeof billing;
-  } | null>(null);
-  // A fresh account read replaces the billing view, even if a previous request fails late.
-  const failedControl = billingError?.billing === billing ? billingError.control : null;
   const [deleteStep, setDeleteStep] = useState<DeleteStep | null>(null);
   const [deleteMinutes, setDeleteMinutes] = useState<number | null>(null);
   const [referenceCopied, setReferenceCopied] = useState(false);
   useEffect(scrollToData, [scrollToData]);
 
   async function onBilling(kind: "portal" | "checkout", control: BillingControl) {
-    setBillingError(null);
+    setFailedBillingControl(null);
     if (kind === "checkout") {
       window.location.assign(appPagePathHere("/exomem/setup"));
       return;
@@ -144,10 +140,10 @@ export default function HomeClient() {
         window.location.assign(destination);
         return;
       }
-      setBillingError({ control, billing });
+      setFailedBillingControl(control);
     } catch (error) {
       if (error instanceof SignedOutError) goToSignIn();
-      else setBillingError({ control, billing });
+      else setFailedBillingControl(control);
     } finally {
       if (isCurrent()) setBillingBusy(false);
     }
@@ -555,7 +551,11 @@ export default function HomeClient() {
               }
               onBilling={(kind) => void onBilling(kind, "plan")}
               billingBusy={billingBusy}
-              billingMessage={failedControl === "plan" ? BILLING_FAILED : null}
+              billingMessage={
+                failedControl === "plan" || (failedControl === "banner" && !accountBanner?.action)
+                  ? BILLING_FAILED
+                  : null
+              }
               onStorage={canAddStorage ? openStorage : undefined}
               tenantLockControl={
                 status?.tenantLock ? (

@@ -237,6 +237,29 @@ function planBillingButton(label: string) {
   return button;
 }
 
+it("a portal failure after an account refresh stays visible when the banner goes away", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setInterval", "setTimeout"], now: Date.now() });
+  const portal = Promise.withResolvers<Response>();
+  let recovered = false;
+  const page = await home(NONE, undefined, undefined, undefined, {
+    intercept(path) {
+      if (!recovered && path === "/api/evermatter/account")
+        return Promise.resolve(
+          Response.json({ account: { ...OWNER, step: "connect-read-only" }, billing: BILLING })
+        );
+      if (path === "/api/evermatter/billing/portal") return portal.promise;
+    },
+  });
+  await page.click("Fix billing");
+  recovered = true;
+  await act(async () => t.mock.timers.tick(31_000));
+  await act(async () => document.dispatchEvent(new page.dom.window.Event("visibilitychange")));
+  assert.ok(!page.button("Fix billing"));
+  assert.equal(planBillingButton("Manage billing").getAttribute("aria-busy"), "true");
+  await act(async () => portal.resolve(Response.json({}, { status: 503 })));
+  assert.ok(visibleAlert(/Billing didn’t open/));
+});
+
 it("a changed account clears a failed Fix billing attempt in Plan without a retry", async (t) => {
   t.mock.timers.enable({ apis: ["Date", "setInterval", "setTimeout"], now: Date.now() });
   let recovered = false;

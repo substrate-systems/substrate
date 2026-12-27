@@ -34,6 +34,8 @@ function visibleNow(): boolean {
   return typeof document === "undefined" || document.visibilityState === "visible";
 }
 
+export type BillingControl = "subscribe" | "banner" | "plan";
+
 export function useHomeReads(
   channelOn: boolean,
   signedOut: boolean,
@@ -48,6 +50,7 @@ export function useHomeReads(
   const account = accountSnapshot?.view ?? null;
   const [accountRead, setAccountRead] = useState<AccountRead>("loading");
   const [billing, setBilling] = useState<HomeBilling | null>(null);
+  const [failedBillingControl, setFailedBillingControl] = useState<BillingControl | null>(null);
   const [apps, setApps] = useState<HomeApp[] | null>(null);
   const [appsFailed, setAppsFailed] = useState(false);
   const [levels, setLevels] = useState<HomeLevels | typeof NOT_RELEASED | null>(
@@ -150,6 +153,7 @@ export function useHomeReads(
         accountKnown.current = true;
         setAccountSnapshot({ view: next.account, csrfToken: next.csrfToken });
         setBilling(next.billing);
+        setFailedBillingControl(null);
         setAccountRead("known");
       } else if (!accountKnown.current) {
         setAccountRead("failed");
@@ -308,6 +312,8 @@ export function useHomeReads(
     accountSnapshot,
     account,
     billing,
+    failedBillingControl,
+    setFailedBillingControl,
     lifecycle,
     mode,
     inHome,
