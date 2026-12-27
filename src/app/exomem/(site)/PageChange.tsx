@@ -1,6 +1,6 @@
 "use client";
 
-import { Component, createRef, type MouseEvent, type ReactNode, type RefObject } from "react";
+import { Component, createRef, type ReactNode, type RefObject } from "react";
 import type { PointField } from "@/components/exomem/point-field/engine";
 import { continueFrom } from "../landing/continue-from";
 import { finishEntrances } from "../landing/finish-entrances";
@@ -59,6 +59,11 @@ export class PageChange extends Component<Props> {
     window.addEventListener("hashchange", this.jumped);
     // Before the router's own listener, after which the new page is there.
     window.addEventListener("popstate", this.travel, { capture: true });
+    // Not through React: for a moment after a change it still takes the old page's parts for its own,
+    // and a press on them reaches no handler of this component.
+    this.going.current!.addEventListener("click", this.follow);
+    this.going.current!.addEventListener("mousedown", this.hold);
+    this.going.current!.addEventListener("submit", this.hold);
   }
 
   componentWillUnmount() {
@@ -185,20 +190,19 @@ export class PageChange extends Component<Props> {
     this.props.open(link.pathname + link.search + link.hash);
   };
 
+  /**
+   * The rest of a double press on the landing's email field. The browser would send the form itself,
+   * and give the focus of the new page to the button that goes.
+   */
+  private readonly hold = (event: Event) => event.preventDefault();
+
   render() {
     return (
       <>
         <div ref={this.place} className={styles.place}>
           {this.props.children}
         </div>
-        <div
-          ref={this.going}
-          className={styles.going}
-          aria-hidden="true"
-          onClick={this.follow}
-          // The second half of a double press on the landing's email field.
-          onSubmit={(event) => event.preventDefault()}
-        />
+        <div ref={this.going} className={styles.going} aria-hidden="true" />
       </>
     );
   }

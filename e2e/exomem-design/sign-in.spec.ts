@@ -40,3 +40,36 @@ test("the header opens the form from a part of the docs, without a word on old l
   await expect(page.getByLabel(startCopy.emailLabel)).toBeEditable();
   await expect(page.getByText(failureCopy.linkRetired)).toHaveCount(0);
 });
+
+// React lets go of a page that leaves in two steps. Catches a press that falls between them: the
+// browser would send the form itself and load sign-in anew, without the address, or give the focus
+// to the button that goes.
+test("the rest of a double press on the landing does not load sign-in again", async ({ page }) => {
+  await page.goto("/exomem");
+  await page.getByRole("link", { name: "Start with your email" }).first().click();
+  const field = page.getByRole("textbox", { name: "Your email" });
+  await field.fill("somebody@example.test");
+  const input = await field.elementHandle();
+  const second = input!.evaluate(
+    (input: HTMLInputElement, leaving: string) =>
+      new Promise((resolve) =>
+        // Runs in the turn in which the page changes.
+        new MutationObserver((_, watch) => {
+          if (!input.closest(leaving)) return;
+          watch.disconnect();
+          const press = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+          const takesFocus = input.form!.dispatchEvent(press);
+          let loads = true;
+          addEventListener("submit", (event) => (loads = !event.defaultPrevented), { once: true });
+          input.form!.requestSubmit();
+          resolve({ takesFocus, loads });
+        }).observe(document.body, { childList: true, subtree: true })
+      ),
+    "[aria-hidden] > main"
+  );
+  await field.press("Enter");
+  expect(await second).toEqual({ takesFocus: false, loads: false });
+  await expect(page.getByLabel(codeCopy.label)).toBeFocused();
+  await expect.poll(() => asked).toEqual(["somebody@example.test"]);
+  expect(page.url()).toMatch(/\/exomem\/sign-in$/);
+});
