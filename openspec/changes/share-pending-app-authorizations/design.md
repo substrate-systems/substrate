@@ -22,7 +22,7 @@ The gain is worth this. At the bound somebody waits in any case, and this rule p
 
 ### The row holds a keyed digest of the network
 
-The digest uses the control plane's key and the same function as the rate-limit store, with a scope of its own. The row holds no address. It is deleted after it expires, or one day after it is used, as before.
+The digest uses the control plane's key and the same function as the rate-limit store, with a scope of its own. The row holds no address. The digest is cleared when the request is used, because only an unused request holds a place. The row is deleted after it expires, or one day after it is used, as before.
 
 ### A new access-log code ends the earlier ones for the same log
 

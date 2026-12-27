@@ -703,7 +703,7 @@ export async function attachExistingOwnerAuthorizationAtomic(input: {
     ),
     consumed AS (
       UPDATE exomem_oauth_authorization_transactions AS transaction_row
-      SET consumed_at = now(), redeemed_session_id = session.id
+      SET consumed_at = now(), network_digest = NULL, redeemed_session_id = session.id
       FROM transaction CROSS JOIN session CROSS JOIN code
       WHERE transaction_row.id = transaction.id
       RETURNING transaction_row.id
@@ -1310,7 +1310,7 @@ export async function revokeOAuthAccountForOwnerTenantAtomic(input: {
         RETURNING code.id
       ), transactions AS (
         UPDATE exomem_oauth_authorization_transactions AS transaction
-        SET consumed_at = COALESCE(transaction.consumed_at, now())
+        SET consumed_at = COALESCE(transaction.consumed_at, now()), network_digest = NULL
         WHERE transaction.id IN (SELECT authorization_transaction_id FROM grants WHERE authorization_transaction_id IS NOT NULL)
            OR EXISTS (
              SELECT 1 FROM exomem_sessions AS session

@@ -32,7 +32,7 @@ The service SHALL bound the number of pending authorizations. When every place i
 
 ### Requirement: A pending authorization names its network by a digest
 
-A pending authorization SHALL name its network only by a keyed digest, which SHALL be deleted with it.
+A pending authorization SHALL name its network only by a keyed digest. The digest SHALL be cleared when the request is used, and SHALL otherwise be deleted with it.
 
 #### Scenario: A pending authorization ends
 

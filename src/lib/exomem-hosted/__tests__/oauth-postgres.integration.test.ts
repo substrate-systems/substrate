@@ -2254,6 +2254,13 @@ describe("OAuth admission PostgreSQL integration", { skip: !databaseUrl, concurr
           await admitInvitee(await seedComplimentaryInvite(), inviteNow),
           "invite admission must admit"
         );
+        const named = await pool!.query<{ used: number; pending: number }>(
+          `SELECT count(*) FILTER (WHERE transaction_digest IN ($1, $2))::int AS used,
+                  count(*) FILTER (WHERE transaction_digest = $3)::int AS pending
+           FROM exomem_oauth_authorization_transactions WHERE network_digest IS NOT NULL`,
+          [consentNow, inviteNow, consentLater]
+        );
+        assert.deepEqual(named.rows[0], { used: 0, pending: 1 }, "a used request names no network");
         const firstRefresh = randomBytes(32);
         const firstAccess = randomBytes(32);
         assert.ok(await exchange(codeNow, firstRefresh, firstAccess), "token exchange must admit");

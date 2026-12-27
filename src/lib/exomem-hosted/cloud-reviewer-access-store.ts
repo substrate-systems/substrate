@@ -67,7 +67,8 @@ async function revokeProviderLineage(
       UPDATE exomem_sessions SET revoked_at = COALESCE(revoked_at, now())
       WHERE reviewer_credential_id IN (SELECT id FROM revoked) RETURNING id
     ), transactions AS (
-      UPDATE exomem_oauth_authorization_transactions SET consumed_at = COALESCE(consumed_at, now())
+      UPDATE exomem_oauth_authorization_transactions
+      SET consumed_at = COALESCE(consumed_at, now()), network_digest = NULL
       WHERE reviewer_credential_id IN (SELECT id FROM revoked)
         OR redeemed_session_id IN (SELECT id FROM sessions) RETURNING id
     ), grants AS (
