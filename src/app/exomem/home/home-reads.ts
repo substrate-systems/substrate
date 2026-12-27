@@ -142,12 +142,14 @@ export function useHomeReads(
 
   // A failed read keeps an account read before; with none, Home says it is unknown.
   const accountKnown = useRef(false);
+  const monthlyUpdateRevision = useRef(0);
   const refreshAccount = useCallback(async () => {
     const requestCsrf = csrfCookie();
+    const revision = monthlyUpdateRevision.current;
     if (!mounted.current || detectReplacementSession(requestCsrf)) return;
     try {
       const next = await readAccount();
-      if (!current()) return;
+      if (!current() || revision !== monthlyUpdateRevision.current) return;
       if (!next.csrfToken || next.csrfToken !== csrfCookie()) return;
       if (next.account) {
         accountKnown.current = true;
@@ -339,15 +341,16 @@ export function useHomeReads(
     refreshStatus,
     refreshAccount,
     monthlyUpdateSaved(saved?: HomeAccount["monthlyUpdateEmail"]) {
-      // Keep the confirmed setting even if the account reread fails.
+      // A read started before this save can still return the previous setting.
       if (saved) {
+        monthlyUpdateRevision.current += 1;
         setAccountSnapshot((snapshot) =>
           snapshot?.view.monthlyUpdateEmail
             ? { ...snapshot, view: { ...snapshot.view, monthlyUpdateEmail: saved } }
             : snapshot
         );
       }
-      return refreshAccount();
+      void refreshAccount();
     },
     lockNoticeDismissed,
     isCurrent: current,

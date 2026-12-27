@@ -18,7 +18,7 @@ export function MonthlyUpdateEmail({
   onSaved,
 }: {
   view: MonthlyUpdateEmailView;
-  onSaved: (saved?: MonthlyUpdateEmailView) => Promise<void>;
+  onSaved: (saved?: MonthlyUpdateEmailView) => void;
 }) {
   const [busy, setBusy] = useState<"toggle" | "dismiss" | null>(null);
   const [failed, setFailed] = useState(false);
@@ -31,12 +31,12 @@ export function MonthlyUpdateEmail({
     setFailed(false);
     try {
       const saved = await saveMonthlyUpdateEmail(change);
-      if (saved) await onSaved(saved);
+      if (saved) onSaved(saved);
       else setFailed(true);
     } catch (error) {
       // A signed-out session is Home's to handle on its next read.
       if (!(error instanceof SignedOutError)) setFailed(true);
-      else await onSaved();
+      else onSaved();
     } finally {
       setBusy(null);
     }

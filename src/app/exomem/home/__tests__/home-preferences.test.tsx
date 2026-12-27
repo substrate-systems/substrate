@@ -145,7 +145,7 @@ function visibleAlert(pattern: RegExp) {
   );
 }
 
-it("monthly email prevents a second save, rereads the account and keeps the last value on failure", async () => {
+it("monthly email allows another change after saving and ignores an older account read", async () => {
   const setting = { enabled: false, invited: true };
   const reread = Promise.withResolvers<Response>();
   const first = Promise.withResolvers<Response>();
@@ -153,7 +153,8 @@ it("monthly email prevents a second save, rereads the account and keeps the last
   const page = await home(NONE, undefined, undefined, undefined, {
     intercept(path, init) {
       if (path === "/api/evermatter/account") {
-        if (changes.length) return reread.promise;
+        if (changes.length === 1) return reread.promise;
+        if (changes.length === 2) return Promise.reject(new TypeError("offline"));
         return Promise.resolve(
           Response.json({ account: { ...OWNER, monthlyUpdateEmail: setting }, billing: BILLING })
         );
@@ -161,6 +162,10 @@ it("monthly email prevents a second save, rereads the account and keeps the last
       if (path === "/api/evermatter/account/monthly-update-email") {
         changes.push([init?.method, JSON.parse(String(init?.body))]);
         if (changes.length === 1) return first.promise;
+        if (changes.length === 2)
+          return Promise.resolve(
+            Response.json({ success: true, monthlyUpdateEmail: { enabled: false, invited: false } })
+          );
         return Promise.resolve(Response.json({ success: false }, { status: 500 }));
       }
     },
@@ -174,26 +179,27 @@ it("monthly email prevents a second save, rereads the account and keeps the last
   assert.equal(changes.length, 1);
   const saved = { enabled: true, invited: false };
   await act(async () => first.resolve(Response.json({ success: true, monthlyUpdateEmail: saved })));
-  await act(async () => turnOn.click());
-  assert.equal(changes.length, 1, "the account reread is still pending");
   assert.match(page.text(), /Monthly update email\s*On/);
-  assert.ok(page.button("Turn off")?.disabled);
+  assert.equal(page.button("Turn off")?.disabled, false);
   assert.ok(!page.button("Not now"));
+  await page.click("Turn off");
+  assert.match(page.text(), /Monthly update email\s*Off/);
   await act(async () =>
     reread.resolve(
       Response.json({ account: { ...OWNER, monthlyUpdateEmail: saved }, billing: BILLING })
     )
   );
   assert.ok(!page.button("Not now"));
-  assert.equal(page.button("Turn off")?.disabled, false);
-  assert.equal(page.requests.filter((path) => path === "/api/evermatter/account").length, 2);
+  assert.equal(page.button("Turn on")?.disabled, false);
+  assert.equal(page.requests.filter((path) => path === "/api/evermatter/account").length, 3);
   assert.ok(!visibleAlert(/did not save/));
-  await page.click("Turn off");
+  await page.click("Turn on");
   assert.ok(visibleAlert(/did not save/));
-  assert.equal(page.button("Turn off")?.disabled, false);
+  assert.equal(page.button("Turn on")?.disabled, false);
   assert.deepEqual(changes, [
     ["PUT", { enabled: true }],
     ["PUT", { enabled: false }],
+    ["PUT", { enabled: true }],
   ]);
 });
 
