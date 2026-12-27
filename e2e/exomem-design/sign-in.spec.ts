@@ -3,7 +3,13 @@
 // database and are in exomem-journey/flows.spec.ts.
 
 import { expect, test } from "@playwright/test";
-import { codeCopy, failureCopy, startCopy } from "../../src/app/exomem/_journey/copy";
+import {
+  codeCopy,
+  failureCopy,
+  limitedCopy,
+  sentCopy,
+  startCopy,
+} from "../../src/app/exomem/_journey/copy";
 
 /** The addresses that the page asked an email for. */
 let asked: string[];
@@ -127,4 +133,46 @@ test("the code step takes no click before it has come in", async ({ page }) => {
   expect(await second).toEqual({ inbox: false, takesFocus: false });
   // Only looks whether a click would reach it, and waits until one does.
   await page.getByRole("link", { name: inbox }).click({ trial: true });
+});
+
+// The step for a refused request has a field for the code too. Catches the field of the step that goes
+// where the focus, a typed or filled-in code, or a screen reader still finds it.
+test("one field takes the code while a step that has one replaces another", async ({ page }) => {
+  let limitedBy: "browser" | null = null;
+  await page.route("**/api/evermatter/access/start", async (route) => {
+    const json = { retryAfterSeconds: limitedBy ? 60 : 0, limitedBy };
+    await route.fulfill({ status: 202, json });
+    limitedBy = "browser";
+  });
+  await page.goto("/exomem/sign-in");
+  await page.getByLabel(startCopy.emailLabel).fill("somebody@example.test");
+  await page.getByRole("button", { name: startCopy.web.primary }).click();
+  await expect(page.getByText(sentCopy.sentTo, { exact: true })).toBeVisible();
+  const change = page.evaluate(
+    () =>
+      new Promise((resolve) =>
+        new MutationObserver((_, watch) => {
+          const goes = document.querySelector<HTMLInputElement>('[inert] input[name="code"]');
+          if (!goes) return;
+          watch.disconnect();
+          const typesInto = document.activeElement;
+          goes.focus();
+          resolve({
+            newFieldHasFocus: typesInto !== goes && typesInto?.getAttribute("name") === "code",
+            oldTakesFocus: document.activeElement === goes,
+            oldTakesText: !goes.readOnly,
+            oldIsRead: !goes.closest('[aria-hidden="true"]'),
+          });
+        }).observe(document.body, { childList: true, subtree: true })
+      )
+  );
+  await page.getByRole("button", { name: sentCopy.resend, exact: true }).click();
+  expect(await change).toEqual({
+    newFieldHasFocus: true,
+    oldTakesFocus: false,
+    oldTakesText: false,
+    oldIsRead: false,
+  });
+  await expect(page.getByRole("heading", { name: limitedCopy.title.browser })).toBeVisible();
+  await expect(page.locator('input[name="code"]')).toHaveCount(1);
 });

@@ -81,6 +81,9 @@ export class StepChange extends Component<{ stepKey: string; children: ReactNode
 
   private fade({ step, box }: Left) {
     const going = this.going.current!;
+    // The next step can have a field for the same code. `inert` keeps a person out of this one, and a
+    // browser does not fill in a field that takes no typing.
+    for (const field of step.querySelectorAll("input")) field.readOnly = true;
     going.replaceChildren(step);
     const place = going.getBoundingClientRect();
     step.style.cssText = `position:absolute;left:${box.x - place.x}px;top:${box.y - place.y}px;width:${box.width}px`;
