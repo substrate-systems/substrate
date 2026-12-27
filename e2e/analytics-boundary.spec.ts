@@ -79,32 +79,59 @@ test.beforeEach(async ({ page }) => {
   );
 });
 
-test("nothing leaves for analytics once an address is on its way from the landing", async ({
-  page,
-}) => {
+/**
+ * Opens the landing, and waits until both services have sent something, so that there is something
+ * to end. The answer says whether the document is still this one.
+ */
+async function openLanding(page: Page) {
   await page.goto("/exomem");
-  const header = await page.getByRole("banner").elementHandle();
   await expect
     .poll(async () => (await sent(page)).map((path) => path.split("/")[1]), { timeout: 15_000 })
     .toEqual(expect.arrayContaining(["ingest", "_vercel"]));
+  const header = await page.getByRole("banner").elementHandle();
+  return () => header!.evaluate((element) => element.isConnected);
+}
 
+/** From sign-in back to the landing and on to Terms, all in one document, and then out of it. */
+async function goBackAndOn(page: Page, sameDocument: () => Promise<boolean>) {
+  await page.goBack();
+  await expect(page.locator("#start")).toBeAttached();
+  await page.getByRole("contentinfo").getByRole("link", { name: "Terms", exact: true }).click();
+  await expect(page).toHaveURL(/\/terms$/);
+  expect(await sameDocument(), "one document").toBe(true);
+  // Longer than the SDK keeps events before it sends them.
+  await page.waitForTimeout(3_500);
+  await page.goto("/robots.txt");
+}
+
+test("nothing leaves for analytics once an address is on its way from the landing", async ({
+  page,
+}) => {
+  const sameDocument = await openLanding(page);
   await page.getByRole("link", { name: "Start with your email" }).first().click();
   await page.getByRole("textbox", { name: "Your email" }).fill(ADDRESS);
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(/\/sign-in$/);
   await page.getByLabel(codeCopy.label).fill("418290");
   await expect(page.getByText(codeCopy.wrong).first()).toBeVisible();
-  await page.goBack();
-  await expect(page.locator("#start")).toBeAttached();
-  await page.getByRole("contentinfo").getByRole("link", { name: "Terms", exact: true }).click();
-  await expect(page).toHaveURL(/\/terms$/);
-  expect(await header!.evaluate((element) => element.isConnected), "one document").toBe(true);
-  // Longer than the SDK keeps events before it sends them.
-  await page.waitForTimeout(3_500);
 
-  await page.goto("/robots.txt");
+  await goBackAndOn(page, sameDocument);
   const all = await sent(page);
   expect(all.slice(all.indexOf(SUBMITTED) + 1)).toEqual([]);
+});
+
+// Nobody submits anything here, so only the opening of the sign-in page can end analytics. The press
+// on the link is in the SDK's queue by then, and must stay there.
+test("nothing leaves for analytics once the header has opened the sign-in page", async ({
+  page,
+}) => {
+  const sameDocument = await openLanding(page);
+  await page.getByRole("banner").getByRole("link", { name: "Sign in", exact: true }).click();
+  await expect(page).toHaveURL(/\/sign-in$/);
+  const before = await sent(page);
+
+  await goBackAndOn(page, sameDocument);
+  expect(await sent(page)).toEqual(before);
 });
 
 test("a private page has no analytics, and gets a document of its own", async ({ page }) => {
