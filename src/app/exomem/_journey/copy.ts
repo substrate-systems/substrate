@@ -422,9 +422,9 @@ export const breakCopy = {
     contact: "Contact support",
   },
   expired: {
-    title: "This request has expired",
+    title: "This request has ended",
     lede: (requestLife: string, app: string) =>
-      `Connection requests last ${requestLife}. Start again from ${app}, and it will bring you back here.`,
+      `Connection requests last up to ${requestLife}. Start again from ${app}, and it will bring you back here.`,
   },
   export: "Export your memory",
   /** The same button, to Home, while Home offers no export (design.md deviation (s)). */

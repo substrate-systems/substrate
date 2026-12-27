@@ -397,6 +397,7 @@ export async function createAuthorizationTransaction(input: {
   scopes: string[];
   pkceChallenge: string;
   expiresAt: Date;
+  networkDigest: Buffer;
 }): Promise<{ id: string } | null> {
   return withCohortLock(async (tx) => {
     const { rows } = await tx`
@@ -430,16 +431,44 @@ export async function createAuthorizationTransaction(input: {
         LIMIT 50
       )
       RETURNING id
+    ), pending AS MATERIALIZED (
+      SELECT transaction.network_digest, transaction.expires_at
+      FROM exomem_oauth_authorization_transactions AS transaction
+      CROSS JOIN cutoff
+      WHERE transaction.consumed_at IS NULL AND transaction.expires_at > cutoff.at
+    ),
+    -- When every place is taken, one goes: the oldest of the network that holds the most. The order
+    -- covers every row, so that starts at the same moment each find a row of their own.
+    displaced AS (
+      DELETE FROM exomem_oauth_authorization_transactions
+      WHERE id = (
+        SELECT transaction.id
+        FROM exomem_oauth_authorization_transactions AS transaction
+        JOIN (
+          SELECT network_digest, count(*) AS places, min(expires_at) AS oldest
+          FROM pending
+          WHERE network_digest IS NOT NULL
+          GROUP BY network_digest
+        ) AS holder USING (network_digest)
+        CROSS JOIN cutoff
+        WHERE transaction.consumed_at IS NULL AND transaction.expires_at > cutoff.at
+          AND (SELECT count(*) FROM pending) >= ${MAX_PENDING_OAUTH_AUTHORIZATIONS}
+        ORDER BY holder.places DESC, holder.oldest, transaction.expires_at
+        LIMIT 1
+        FOR UPDATE OF transaction SKIP LOCKED
+      )
+      RETURNING id
     )
     INSERT INTO exomem_oauth_authorization_transactions (
       transaction_digest, client_id, redirect_uri, resource, requested_scopes,
        state_digest, state_envelope, form_nonce_digest, continuation_binding, pkce_challenge,
-       expires_at
+       expires_at, network_digest
     )
     SELECT ${input.transactionDigest}, client.id, ${input.redirectUri}, ${input.resource},
             ${input.scopes}, ${input.stateDigest}, ${JSON.stringify(input.stateEnvelope)}::jsonb,
             ${input.formNonceDigest}, ${input.continuationBinding},
-           ${input.pkceChallenge}, ${input.expiresAt.toISOString()}::timestamptz
+           ${input.pkceChallenge}, ${input.expiresAt.toISOString()}::timestamptz,
+           ${input.networkDigest}
     FROM exomem_oauth_clients AS client
     CROSS JOIN cutoff
     WHERE client.client_id = ${input.clientId}
@@ -454,9 +483,9 @@ export async function createAuthorizationTransaction(input: {
         client.cimd_host, client.client_platform, true, cutoff.at
       )
       AND (
-        SELECT count(*) FROM exomem_oauth_authorization_transactions
-        WHERE consumed_at IS NULL AND expires_at > cutoff.at
-      ) < ${MAX_PENDING_OAUTH_AUTHORIZATIONS}
+        (SELECT count(*) FROM pending) < ${MAX_PENDING_OAUTH_AUTHORIZATIONS}
+        OR EXISTS (SELECT 1 FROM displaced)
+      )
     ON CONFLICT DO NOTHING
     RETURNING id
   `;

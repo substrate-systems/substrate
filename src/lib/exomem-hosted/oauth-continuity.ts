@@ -17,6 +17,7 @@ import {
   tokenDigest,
 } from "./security";
 import { redirectUriApproved } from "./oauth-client-admission";
+import { pendingAuthorizationNetworkDigest } from "./rate-limit";
 import { STORED_READ, STORED_WRITE, type StoredScope } from "../exomem/oauth-scopes";
 import {
   clearRenamedCookie,
@@ -76,6 +77,8 @@ export async function createOAuthContinuation(input: {
   state: string;
   codeChallenge: string;
   offlineAccess: boolean;
+  /** The caller's network, from `clientNetworkPrefixKey` or `clientNetworkKey`. */
+  network: string;
 }): Promise<{ transaction: string; formNonce: string } | null> {
   const transaction = generateExternalToken();
   const formNonce = generateExternalToken();
@@ -118,6 +121,7 @@ export async function createOAuthContinuation(input: {
     scopes,
     pkceChallenge: input.codeChallenge,
     expiresAt,
+    networkDigest: pendingAuthorizationNetworkDigest(input.network),
   });
   return created ? { transaction, formNonce } : null;
 }

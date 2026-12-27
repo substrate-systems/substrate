@@ -18,10 +18,7 @@ import { isAcceptedCloudResource, loadExomemCloudResource } from "@/lib/exomem-h
 import { resolveCloudAuthorizationScope } from "@/lib/exomem-hosted/cloud-oauth";
 import { clientNetworkKey, clientNetworkPrefixKey } from "@/lib/exomem-hosted/oauth-http";
 import { registerAdmittedCimdClient } from "@/lib/exomem-hosted/oauth-store";
-import {
-  exomemPublicPageUrl,
-  signInHostMoveTarget,
-} from "@/lib/exomem-hosted/public-origin";
+import { exomemPublicPageUrl, signInHostMoveTarget } from "@/lib/exomem-hosted/public-origin";
 import {
   clientAddressKey,
   EXOMEM_RATE_LIMITS,
@@ -52,7 +49,8 @@ type AuthorizeRefusalReason =
   | "response_type"
   | "scope_required"
   | "unknown_client"
-  | "rate_limited";
+  | "rate_limited"
+  | "no_place";
 
 // How the client was registered, named from the registry's own closed admission modes.
 const CLIENT_KIND: Record<ApprovedOAuthContinuationClient["admissionMode"], string> = {
@@ -370,9 +368,14 @@ export async function GET(request: Request): Promise<NextResponse> {
     // TTL. Nothing is authorized here either way -- the holder still has to
     // submit the fresh consent form, with the matching form nonce, to mint a
     // code, and that nonce cookie is httpOnly.
-    const transaction = await createOAuthContinuation(authorization);
-    if (!transaction)
+    const transaction = await createOAuthContinuation({
+      ...authorization,
+      network: prefixKey ?? network,
+    });
+    if (!transaction) {
+      refuse("no_place");
       return authorizationError(callback.redirectUri, callback.state, "temporarily_unavailable");
+    }
     emitAuthorizeEvent({ reason: null, client, query });
     const response = NextResponse.redirect(
       exomemPublicPageUrl(oauthConsentPath(transaction.transaction)),

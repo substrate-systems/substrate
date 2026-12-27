@@ -316,8 +316,8 @@ describe("retained access log PostgreSQL workflow", { skip: !databaseUrl }, () =
       Number(
         (
           await pool.query(
-            "SELECT count(*) AS n FROM exomem_cloud_access_grants WHERE tenant_id=$1",
-            [who.tenant]
+            "SELECT count(*) AS n FROM exomem_cloud_access_grants WHERE cell_id=$1",
+            [who.cell]
           )
         ).rows[0].n
       );
@@ -336,8 +336,69 @@ describe("retained access log PostgreSQL workflow", { skip: !databaseUrl }, () =
       };
       const issued = await issue(browser);
       assert.equal(issued.status, 200);
-      assert.equal(typeof (await issued.json()).code, "string");
+      const first = (await issued.json()).code;
+      assert.equal(typeof first, "string");
       assert.equal(await codes(), 1);
+
+      // A second code ends the first one and the log session it opened, and no code of another person.
+      const challenge = await handleAccessLogRequest(
+        post("/api/evermatter/cloud/access-log/challenge", {}),
+        "challenge"
+      );
+      const opened = await handleAccessLogRequest(
+        post(
+          "/api/evermatter/cloud/access-log/recover",
+          { code: first, challenge: (await challenge.json()).challenge },
+          challenge.headers.get("set-cookie")!.split(";", 1)[0]
+        ),
+        "recover"
+      );
+      assert.equal(opened.status, 200);
+      const readWithFirst = () =>
+        handleAccessLogRequest(
+          new Request("http://app.example.test/api/evermatter/cloud/access-log", {
+            headers: { cookie: opened.headers.get("set-cookie")!.split(";", 1)[0] },
+          }),
+          "read"
+        );
+      assert.equal((await readWithFirst()).status, 200);
+      const other = await issuingOwner();
+      const kept = await issueLogRecovery(other.principal, other.cell);
+      // The same owner keeps the code for the log of their earlier, deleted server.
+      const earlier = { cell: randomCloudCellId(), code: "earlier-server-code" };
+      await pool.query(
+        "INSERT INTO exomem_cloud_cells(cell_id,tenant_id,desired_state) VALUES($1,$2,'deleted')",
+        [earlier.cell, who.tenant]
+      );
+      await pool.query(
+        `INSERT INTO exomem_cloud_access_grants(owner_user_id,tenant_id,cell_id,code_digest,expires_at)
+         VALUES($1,$2,$3,$4,now()+interval '1 hour')`,
+        [who.user, who.tenant, earlier.cell, digestSecret(earlier.code)]
+      );
+      const second = await (await issue(browser)).json();
+      assert.equal((await readWithFirst()).status, 401);
+      const live = await pool.query(
+        `SELECT code_digest FROM exomem_cloud_access_grants
+         WHERE revoked_at IS NULL AND code_digest = ANY($1)`,
+        [[first, second.code, kept.code, earlier.code].map((code) => digestSecret(code))]
+      );
+      assert.deepEqual(
+        live.rows.map((row) => row.code_digest.toString("hex")).sort(),
+        [second.code, kept.code, earlier.code].map((code) => digestSecret(code).toString("hex")).sort()
+      );
+      const atOnce = await Promise.all(
+        [1, 2, 3].map(() => issueLogRecovery(other.principal, other.cell))
+      );
+      const left = await pool.query(
+        `SELECT code_digest FROM exomem_cloud_access_grants
+         WHERE revoked_at IS NULL AND tenant_id = $1`,
+        [other.tenant]
+      );
+      assert.equal(left.rowCount, 1, "of codes made at once one stays");
+      assert.ok(
+        atOnce.some(({ code }) => digestSecret(code).equals(left.rows[0].code_digest)),
+        "and it is one of them"
+      );
 
       // Adding a first factor holds the tenant row before it ends the session; signing out only
       // changes the session.
