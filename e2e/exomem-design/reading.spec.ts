@@ -1,7 +1,7 @@
 // The public pages for reading: Docs, Privacy, Terms, Support and Benchmarks. What they say is
 // covered by the tests beside them; this spec covers what only a browser can show.
 
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { CONTACT } from "../../src/lib/exomem/contact";
 import { blockingViolations, storeTheme } from "./accessibility";
 
@@ -74,6 +74,52 @@ test("docs shows the steps for the chosen app", async ({ page }) => {
   await expect(section(page, "Connect Claude Code")).toBeInViewport();
 });
 
+test("the keyboard reaches the docs search, app steps and contents", async ({ page, isMobile }) => {
+  await page.goto("/exomem/docs");
+  const stops = await page.locator("a, button, input").count();
+  async function tabTo(target: Locator, key = "Tab") {
+    for (let i = 0; i < stops; i++) {
+      await page.keyboard.press(key);
+      if (await target.evaluate((element) => element.matches(":focus"))) break;
+    }
+    await expect(target).toBeFocused();
+  }
+
+  await tabTo(page.getByRole("searchbox", { name: "Find in docs" }));
+  await tabTo(apps(page).getByRole("link", { name: /ChatGPT/ }));
+  await page.keyboard.press("Enter");
+  await expect(section(page, "Connect ChatGPT")).toBeVisible();
+  await expect(section(page, "Connect Claude")).toBeHidden();
+
+  // The phone layout has no list of contents.
+  if (isMobile) return;
+  await tabTo(contents(page).getByRole("link", { name: "Delete your Evermatter" }), "Shift+Tab");
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/#delete$/);
+  await expect(page.locator("#delete")).toBeInViewport();
+});
+
+test("a link to a search result keeps its app chosen when the search ends", async ({ page }) => {
+  await page.goto("/exomem/docs");
+  await apps(page)
+    .getByRole("link", { name: /ChatGPT/ })
+    .click();
+  await expect(page.locator("#connect-chatgpt")).toBeVisible();
+  const search = page.getByRole("searchbox", { name: "Find in docs" });
+  await search.fill("remote mcp");
+  const another = section(page, "Connect another app");
+  await expect(another).toBeVisible();
+  await page.evaluate(() => (location.hash = "#connect-another-app"));
+  await expect(apps(page).getByRole("link", { name: "Another app" })).toHaveAttribute(
+    "aria-current",
+    "true"
+  );
+  await expect(search).toHaveValue("remote mcp");
+  await search.clear();
+  await expect(another).toBeVisible();
+  await expect(page.locator("#connect-chatgpt")).toBeHidden();
+});
+
 test("the docs search reads the page's own text", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/exomem/docs");
@@ -86,7 +132,7 @@ test("the docs search reads the page's own text", async ({ page }) => {
   await search.fill('"add custom connector"');
   await expect(section(page, "Connect Claude")).toBeVisible();
 
-  // Back, or an address with a section in it, ends the search.
+  // A link to a section outside the results ends the search.
   await search.fill("takeout");
   await page.evaluate(() => (location.hash = "#delete"));
   await expect(search).toHaveValue("");

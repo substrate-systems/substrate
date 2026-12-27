@@ -64,10 +64,11 @@ export function DocsFinder({ children }: { children: ReactNode }) {
   useEffect(() => {
     const follow = () => {
       const id = location.hash.slice(1);
+      // A search can show an unchosen app. Keep it chosen when the search ends.
+      if (isAppSection(id)) setChosen(id);
       if (!document.getElementById(id)?.matches("[data-away]")) return;
       setQuery("");
       setFound(null);
-      if (isAppSection(id)) setChosen(id);
       requestAnimationFrame(() => document.getElementById(id)?.scrollIntoView());
     };
     follow();
