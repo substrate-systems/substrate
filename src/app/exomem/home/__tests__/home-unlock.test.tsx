@@ -10,7 +10,11 @@ let signature: Promise<void> | undefined;
 let signatures: string[];
 let passkey: Promise<void> | undefined;
 before(() => {
-  mock.module("../../delete/delete.module.css", { defaultExport: {} });
+  // The frame of the deletion page.
+  mock.module("../../landing/base.module.css", { defaultExport: {} });
+  mock.module("../../landing/Header.module.css", { defaultExport: {} });
+  for (const name of ["FlowField", "PairedTiles"])
+    mock.module(`../../../../components/exomem/${name}`, { namedExports: { [name]: () => null } });
   mock.module("../../_lock/ceremony.ts", {
     namedExports: {
       signChosenCeremonyProof: async ({ operation }: { operation: string }) => {
