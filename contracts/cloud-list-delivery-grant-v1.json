@@ -1,0 +1,66 @@
+[
+  {
+    "name": "a short list",
+    "arguments": {
+      "connection": {
+        "provider": "soundiiz"
+      },
+      "title": "Evening",
+      "rows": [
+        {
+          "title": "Paper Lanterns",
+          "artists": [
+            "The Invented"
+          ]
+        }
+      ]
+    },
+    "list_sha256": "e3562517e8c0f093e106236ed474f85fd148d1c32599f1ebef0c5bc4be513a84"
+  },
+  {
+    "name": "every field, spaces kept",
+    "arguments": {
+      "connection": {
+        "provider": "soundiiz",
+        "destination": "qobuz",
+        "description": " For the drive "
+      },
+      "title": " Drive ",
+      "rows": [
+        {
+          "title": "One",
+          "artists": [
+            "A",
+            "B"
+          ],
+          "album": "First",
+          "isrc": "ZZABC2600001"
+        },
+        {
+          "title": "Two",
+          "artists": "C",
+          "album": null
+        }
+      ]
+    },
+    "list_sha256": "18a16951add0f44255879fa443c4871b96cf8d4c66d337a4872015aca08884a2"
+  },
+  {
+    "name": "other scripts and signs",
+    "arguments": {
+      "connection": {
+        "provider": "soundiiz"
+      },
+      "title": "Õhtu “квартира” 夜",
+      "rows": [
+        {
+          "title": "Tab\there \"quoted\" \\ /    \u0001 😀",
+          "artists": [
+            "élune"
+          ]
+        }
+      ]
+    },
+    "list_sha256": "b839537ea84769c823970ebe9a47251aa138ce9c7f56b65bf60d9c85a5493e81"
+  }
+]
