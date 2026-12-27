@@ -58,7 +58,7 @@ const softwareJsonLd = {
   "@type": "SoftwareApplication",
   name: "Evermatter",
   applicationCategory: "DeveloperApplication",
-  operatingSystem: "Windows, macOS, Linux",
+  operatingSystem: "Windows, Linux",
   description: `Source-available MCP memory server over a Markdown knowledge base you own — a plain folder or an Obsidian vault. Hybrid keyword and vector retrieval, sub-second at ${proof.scaleNotes} notes, measured, with local OCR, ASR, and image indexing.`,
   url: productPageUrl("/exomem"),
   downloadUrl: PYPI,

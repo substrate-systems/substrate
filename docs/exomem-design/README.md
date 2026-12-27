@@ -1,6 +1,8 @@
 # Exomem — design handoff
 
 > **Start with [`CANON.md`](CANON.md).** It names the one board, props and image that are canonical for every screen and state, and it wins over anything below.
+>
+> **Round 58 (27 December 2026)** replaces the landing, Home and viewer boards below. See the top of `CANON.md`, which says where each new screen is drawn.
 
 **Status:** design locked 12 Oct 2026 after 38 review rounds. This folder is everything needed to build it: the rules, the design system, every surface and state, the copy, and what the backend must provide.
 **Product:** Exomem, an epistemic knowledge base served over MCP, plus Exomem Cloud. By Substrate Systems.

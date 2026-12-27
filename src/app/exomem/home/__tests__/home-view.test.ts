@@ -55,6 +55,7 @@ function account(overrides: Partial<HomeAccount> = {}): HomeAccount {
     nextPaymentAt: { value: "2026-10-31T09:00:00Z", reason: null },
     nextPaymentAmount: { value: null, reason: "not_reported" },
     readOnlyUntil: { value: null, reason: "not_past_due" },
+    endsAt: { value: null, reason: "not_ending" },
     endedAt: { value: null, reason: "not_ended" },
     keptUntil: { value: null, reason: "not_ended" },
     reviewerEndsAt: { value: null, reason: "not_reviewer" },
@@ -671,6 +672,23 @@ describe("plan and storage", () => {
       nextPaymentAmount: { value: { amount: "1000", currencyCode: "EUR" }, reason: null },
     });
     assert.equal(planView("on", undated, portal, clock).meta, "next payment not reported yet");
+  });
+
+  it("says when a cancelled plan ends, with no amount, while it still runs", () => {
+    const cancelled = account({
+      nextPaymentAt: { value: null, reason: "ending" },
+      nextPaymentAmount: { value: null, reason: "ending" },
+      endsAt: { value: "2026-10-31T09:00:00Z", reason: null },
+    });
+    const plan = planView("on", cancelled, portal, clock);
+    assert.equal(plan.name, "Exomem · monthly");
+    assert.equal(plan.meta, "ends 31 October");
+    assert.equal(
+      planView("readonly", cancelled, portal, clock).meta,
+      "payment failed · retrying · ends 31 October"
+    );
+    assert.equal(planView("readonly", account(), portal, clock).meta, "payment failed · retrying");
+    assert.deepEqual(plan.action, { label: "Manage billing", kind: "portal" });
   });
 
   it("names the friend price and its inviter when the discount applies", () => {

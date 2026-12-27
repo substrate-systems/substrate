@@ -77,12 +77,17 @@ Before it attaches the friend discount to a checkout, or applies it to a subscri
 
 ### Requirement: Subscription events store next payment, price name and discount
 
-A verified `subscription.*` event, and reconciliation of a subscription, SHALL store the price identifier, the price name, the next billing time, the discount identifier and the scheduled change time. Other event kinds MUST NOT write these fields. A re-admission SHALL reset them.
+A verified `subscription.*` event, and reconciliation of a subscription, SHALL store the price identifier, the price name, the next billing time, the discount identifier and the date of a scheduled cancellation. A scheduled pause or resumption MUST NOT be stored as that date. Other event kinds MUST NOT write these fields. A re-admission SHALL reset them.
 
 #### Scenario: Subscription event arrives
 
 - **WHEN** a verified subscription event reports a price, a next billing time and a discount
 - **THEN** the entitlement stores them
+
+#### Scenario: Owner keeps a plan after cancelling it
+
+- **WHEN** a later subscription event reports no scheduled change
+- **THEN** the stored date is cleared
 
 #### Scenario: Reconciliation observes the subscription
 

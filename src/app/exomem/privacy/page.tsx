@@ -27,7 +27,7 @@ export default function ExomemPrivacyPage() {
   // page is static, so it reads the flag at build, and a flag change takes a deploy.
   const exportOffered = cloudExportsEnabled();
   return (
-    <ExomemPublicPage title="Evermatter Cloud privacy" eyebrow="Revised 8 December 2026">
+    <ExomemPublicPage title="Evermatter Cloud privacy" eyebrow="Revised 26 December 2026">
       <p>
         This policy covers the Evermatter Cloud service and its public product, account, OAuth, and
         support pages. The data controller is Substrate Systems OÜ (Estonian registry code
@@ -122,15 +122,30 @@ export default function ExomemPrivacyPage() {
         We use service providers only as needed to operate Evermatter: Vercel for the public web,
         sign-in and account service, including the content that Home shows you when you browse or
         ask your memory there; Hetzner for the servers in Germany that run your cell, hold its
-        encrypted storage, and host the account database; Backblaze for encrypted backups, held in
-        its EU region, and separately for stored originals where your cell uses the media store and
-        for imports and exports until they expire; Cloudflare for DNS and Turnstile bot protection;
+        encrypted storage, and host the account database; Backblaze for backups, imports, exports
+        and stored originals, as described below; Cloudflare for DNS and Turnstile bot protection;
         Brevo for transactional email; and Paddle as merchant of record. Until 10 October 2026, Neon
         also held a frozen copy of the account database from before it moved to our own servers;
         that copy is now deleted. The public site may use privacy-filtered Vercel/PostHog analytics;
         Evermatter account identifiers, email, knowledge content, tokens, and private routes are
         filtered from those events. Providers may process data outside the EEA under the safeguards
         required by applicable data-protection law.
+      </p>
+      <p>
+        Backblaze holds the backups of your cell in the United States, or in its EU region if your
+        cell was made before 11 November 2026. They are encrypted on our servers before they are
+        sent, with a password that Backblaze does not have. Files that you import or export through
+        Home are held in the United States for a short time. An import is encrypted in your browser
+        before it is uploaded. An export is encrypted only by Backblaze, on its own disks. It is
+        deleted after {exportTtlHours} hours, or earlier when a newer export replaces it. The
+        backups of the account database are held in Backblaze&apos;s EU region. Stored originals,
+        where your cell uses the media store, are held at Backblaze too. Both are encrypted before
+        they are sent. Backblaze is certified under the EU-U.S. Data Privacy Framework, and its data
+        processing agreement contains the EU standard contractual clauses.
+      </p>
+      <p>
+        Until 26 December 2026 this page said that all encrypted backups were held in the EU. That
+        was wrong for cells made since 11 November 2026.
       </p>
       <p>
         Turnstile checks technical signals such as your IP address, browser information and
