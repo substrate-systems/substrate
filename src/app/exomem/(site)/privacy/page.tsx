@@ -99,8 +99,9 @@ export default function ExomemPrivacyPage() {
         <p>
           Pages and documents that a person saves can contain information about other people. We
           store that information only in the saving person&apos;s private account and do not publish
-          it. It reaches only the service providers listed on this page and the clients the account
-          holder connects. We keep it while the account holder keeps the saved item, including in
+          it. It reaches only the service providers listed on this page, the clients the account
+          holder connects, and Soundiiz when the account holder asks to send it a playlist, as
+          described below. We keep it while the account holder keeps the saved item, including in
           their Trash; after the account is deleted, copies expire on the schedule under
           &ldquo;Retention, export, and deletion&rdquo; below. Our lawful basis is legitimate
           interest (GDPR Article 6(1)(f)): the account holder&apos;s interest in keeping a private
@@ -149,6 +150,14 @@ export default function ExomemPrivacyPage() {
           provider processes those prompts and results under its own terms and privacy policy;
           disconnecting the client revokes its future Evermatter access but does not delete data
           already handled by that provider.
+        </p>
+        <p>
+          Soundiiz is a French service, run by BRICKOFT, that copies playlists to music services.
+          Evermatter sends it nothing until sending playlists is turned on for your account, and
+          then only when you ask to send one. Soundiiz then receives the title and description of
+          that playlist, the music service it should go to, and its tracks: their titles, artists,
+          albums and recording codes. From then on, Soundiiz handles the playlist under its own
+          terms and privacy policy.
         </p>
         <p>
           We use service providers only as needed to operate Evermatter: Vercel for the public web,

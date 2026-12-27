@@ -117,6 +117,19 @@ describe("Exomem marketplace public surface", () => {
     assert.match(privacy, /notice record.*for 3 years/);
   });
 
+  it("names Soundiiz where content can go, with what it gets and when", async () => {
+    const blocks = await renderPrivacyBlocks(true);
+
+    assert.ok(blocks.some((text) => /other people.*Soundiiz when .* asks to send it/.test(text)));
+    const recipient = blocks.find((text) => text.startsWith("Soundiiz is"));
+    assert.ok(recipient);
+    assert.match(recipient, /BRICKOFT/);
+    assert.match(recipient, /nothing until .* turned on for your account/);
+    assert.match(recipient, /only when you ask/);
+    assert.match(recipient, /title and description.*music service.*tracks/);
+    assert.match(recipient, /its own terms and privacy policy/);
+  });
+
   // The support page publishes the Article 16 notice route: its four fields, the statement of
   // reasons and the urgent police path.
   it("publishes the notice route, its fields and the police path", () => {
