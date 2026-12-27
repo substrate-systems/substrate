@@ -1,0 +1,145 @@
+/* The button opens into a field for the email, in the same place. */
+.start {
+  position: relative;
+  display: inline-grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: center;
+  max-width: 100%;
+  text-align: left;
+  transition: width 0.46s cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+.start > :not(.message) {
+  grid-area: 1 / 1;
+}
+
+.message:not(:empty) {
+  padding: 10px 2px 0;
+  color: var(--fg-primary);
+  font-size: 15px;
+  line-height: 22px;
+}
+
+.button {
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 58px;
+  padding: 0 28px;
+  overflow: hidden;
+  border: 1px solid var(--fg-primary);
+  border-radius: 15px;
+  background: var(--fg-primary);
+  color: var(--bg-base);
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    opacity 0.18s,
+    background 0.2s,
+    transform 0.4s var(--ease-settle);
+}
+
+.button:active {
+  transform: scale(0.98);
+}
+
+/* As wide as its longest label, so that nothing moves when the session is known. */
+.labels {
+  display: grid;
+  justify-items: center;
+}
+
+.labels > * {
+  grid-area: 1 / 1;
+}
+
+.waiting {
+  visibility: hidden;
+}
+
+.form {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: 58px;
+  padding: 0 5px 0 20px;
+  border: 1px solid var(--fg-primary);
+  border-radius: 15px;
+  background: var(--bg-elevated);
+  cursor: text;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity 0.2s,
+    visibility 0s 0.3s;
+}
+
+.form:focus-within {
+  border-color: var(--exo-amber);
+}
+
+.form input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0 2px;
+  color: var(--fg-primary);
+  font-size: 18px;
+}
+
+/* The box around the field shows the focus. */
+.form input:focus-visible {
+  box-shadow: none;
+}
+
+.form input::placeholder {
+  color: var(--fg-secondary);
+}
+
+.open .button {
+  opacity: 0;
+  pointer-events: none;
+  visibility: hidden;
+  transform: scale(0.97);
+}
+
+.open .form {
+  opacity: 1;
+  visibility: visible;
+  transition: opacity 0.25s 0.06s;
+}
+
+.refused {
+  animation: nod 0.36s;
+}
+
+@keyframes nod {
+  25% {
+    transform: translateX(-7px);
+  }
+
+  60% {
+    transform: translateX(6px);
+  }
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .button:hover {
+    background: var(--fg-body);
+  }
+}
+
+@media (hover: none), (pointer: coarse) {
+  .button:active {
+    opacity: 0.86;
+  }
+}
+
+@media (max-width: 699px) {
+  .start {
+    width: 100%;
+  }
+}

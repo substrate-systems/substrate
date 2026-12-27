@@ -1,0 +1,361 @@
+/* What it does: one tile for each, whose picture plays once when it is reached. What a tile looks
+   like before that applies only while scripts run, so the page is whole without them. */
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: clamp(12px, 1.3vw, 20px);
+  margin-top: 48px;
+}
+
+.tile {
+  display: flex;
+  grid-column: span 3;
+  flex-direction: column;
+  min-width: 0;
+  padding: 26px 28px 28px;
+  overflow: hidden;
+  border: 1px solid var(--exo-border-input);
+  border-radius: 26px;
+  background: var(--bg-elevated);
+}
+
+.tile h3 {
+  margin-top: auto;
+  padding-top: 24px;
+}
+
+.tile h3 + p {
+  margin-top: 4px;
+}
+
+/* With the voice tile, the small ones are three in a row. */
+.withVoice .small {
+  grid-column: span 2;
+}
+
+.wide {
+  grid-column: 1 / -1;
+}
+
+.picture {
+  position: relative;
+  height: 190px;
+}
+
+/* A plan that changed. */
+.now,
+.before {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  padding: 15px 20px;
+  border: 1px solid var(--exo-border-strong);
+  border-radius: 16px;
+  font: 21px/30px var(--font-mono-exo);
+  letter-spacing: -0.02em;
+}
+
+.now {
+  background: var(--bg-hover);
+  transition:
+    opacity 0.5s 0.9s,
+    transform 0.7s var(--ease-settle) 0.9s;
+}
+
+.before {
+  border: 1px dashed var(--exo-border-input);
+  color: var(--fg-secondary);
+  transform: translateY(100px);
+  transition: transform 0.7s var(--ease-settle) 0.5s;
+}
+
+.now small,
+.before small {
+  display: block;
+  color: var(--fg-secondary);
+  font: 14px/22px var(--font-mono-exo);
+  letter-spacing: 0;
+}
+
+.before s {
+  background: linear-gradient(var(--fg-secondary), var(--fg-secondary)) 0 52% / 100% 1.5px no-repeat;
+  text-decoration: none;
+  transition: background-size 0.5s 0.1s;
+}
+
+/* A line in a paper. The paper is light in both themes. */
+.paper {
+  display: grid;
+  align-content: start;
+  gap: 12px;
+  height: 190px;
+  padding: 26px 34px;
+  overflow: hidden;
+  border-radius: 14px;
+  background: var(--bg-deep);
+}
+
+.paper i {
+  height: 5px;
+  border-radius: 3px;
+  background: var(--fg-tertiary);
+  opacity: 0.72;
+}
+
+.paper i:first-child {
+  width: 38%;
+  height: 12px;
+  background: var(--fg-primary);
+  opacity: 1;
+}
+
+.found {
+  position: relative;
+  z-index: 0;
+  height: 26px;
+  margin: -5px -10px;
+  padding: 0 10px;
+  color: var(--fg-primary);
+  font: 600 14px/26px var(--font-sans-exo);
+  white-space: nowrap;
+}
+
+.found::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--exo-phosphor) 62%, var(--bg-deep));
+  transform-origin: 0;
+  transition: transform 0.6s var(--ease-settle) 1.2s;
+}
+
+.paper::after {
+  content: "";
+  position: absolute;
+  top: -40px;
+  right: 0;
+  left: 0;
+  height: 40px;
+  border-bottom: 2px solid var(--exo-amber);
+  background: linear-gradient(transparent, rgba(var(--amber-rgb), 0.28));
+}
+
+.tile[data-in] .paper::after {
+  animation: scan 1.3s cubic-bezier(0.4, 0, 0.6, 1) both;
+}
+
+@keyframes scan {
+  0% {
+    top: -40px;
+  }
+
+  85% {
+    opacity: 1;
+  }
+
+  100% {
+    top: 105px;
+    opacity: 0;
+  }
+}
+
+/* A voice note. */
+.voice {
+  display: flex;
+  align-items: center;
+  gap: 3.5px;
+}
+
+.voice i {
+  flex: 1;
+  min-width: 0;
+  border-radius: 3px;
+  background: var(--fg-tertiary);
+}
+
+.tile[data-in] .voice i {
+  animation: play 0.3s both;
+  animation-delay: calc(var(--i) * 26ms + 0.2s);
+}
+
+@keyframes play {
+  to {
+    background: var(--exo-amber);
+  }
+}
+
+/* A sum. */
+.sum {
+  display: flex;
+  align-items: end;
+  gap: 7px;
+}
+
+.sum i {
+  flex: 1;
+  height: calc(var(--h) * 1%);
+  border-radius: 5px 5px 0 0;
+  background: var(--fg-tertiary);
+  transition: height 0.8s var(--ease-settle);
+  transition-delay: calc(var(--i) * 55ms);
+}
+
+.sum i:last-child {
+  background: var(--exo-amber);
+}
+
+/* One memory behind every app. */
+.apps {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.apps svg {
+  width: 42px;
+  height: 60px;
+}
+
+.apps .app {
+  z-index: 1;
+  width: 62px;
+  height: 62px;
+  margin: 0;
+  border-radius: 18px;
+  background: var(--bg-base);
+  font-size: 26px;
+}
+
+.apps::before {
+  content: "";
+  position: absolute;
+  top: 50%;
+  right: 20px;
+  left: 20px;
+  border-top: 1.5px solid var(--exo-border-strong);
+}
+
+.apps::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 0;
+  width: 13px;
+  height: 13px;
+  margin-top: -6px;
+  border-radius: 50%;
+  background: var(--exo-amber);
+  opacity: 0;
+}
+
+.tile[data-in] .apps::after {
+  animation: run 2.2s cubic-bezier(0.5, 0, 0.3, 1) 0.3s 2 both;
+}
+
+@keyframes run {
+  0% {
+    left: 20%;
+    opacity: 0;
+  }
+
+  8%,
+  92% {
+    opacity: 1;
+  }
+
+  100% {
+    left: 92%;
+    opacity: 0;
+  }
+}
+
+@media (scripting: enabled) {
+  .tile:not([data-in]) .now {
+    opacity: 0;
+    transform: translateY(-22px);
+    transition: none;
+  }
+
+  .tile:not([data-in]) .before {
+    transform: none;
+    transition: none;
+  }
+
+  .tile:not([data-in]) .before s {
+    background-size: 0 1.5px;
+    transition: none;
+  }
+
+  .tile:not([data-in]) .found::before {
+    transform: scaleX(0);
+    transition: none;
+  }
+
+  .tile:not([data-in]) .sum i {
+    height: 0;
+    transition: none;
+  }
+}
+
+@media (hover: none), (pointer: coarse) {
+  .tile {
+    transition: border-color 0.35s;
+  }
+
+  .tile[data-current] {
+    border-color: var(--exo-border-strong);
+  }
+}
+
+@media (max-width: 1080px) {
+  .tile {
+    grid-column: 1 / -1;
+  }
+
+  .tiles .small {
+    grid-column: span 3;
+  }
+}
+
+@media (max-width: 699px) {
+  .tile,
+  .tiles .small {
+    grid-column: 1 / -1;
+    padding: 20px;
+  }
+
+  .tile h3 {
+    padding-top: 18px;
+  }
+
+  .picture,
+  .paper {
+    height: 150px;
+  }
+
+  .now,
+  .before {
+    padding: 9px 16px;
+    font-size: 19px;
+    line-height: 27px;
+  }
+
+  .before {
+    transform: translateY(80px);
+  }
+
+  /* The wave has fewer bars where there is less room. */
+  .voice i:nth-child(n + 39) {
+    display: none;
+  }
+}
+
+@media (min-width: 1900px) {
+  .picture,
+  .paper {
+    height: 240px;
+  }
+}

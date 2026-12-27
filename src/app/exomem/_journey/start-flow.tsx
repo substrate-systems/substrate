@@ -1,6 +1,14 @@
 "use client";
 
-import { useEffect, useId, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useId,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type FormEvent,
+} from "react";
 import { Button, ButtonLink } from "@/components/exomem/Button";
 import { TextField } from "@/components/exomem/TextField";
 import {
@@ -61,6 +69,8 @@ type StartFlowProps = {
   /** A notice to show over the form when it first appears (signed out, a spent link). */
   notice?: { text: string; attention: boolean } | null;
   focusHeading?: boolean;
+  /** An address the person typed on the page before this one: the flow asks for its code at once. */
+  handedAddress?: string | null;
 };
 
 type StartOutcome =
@@ -142,7 +152,8 @@ export function StartFlow(props: StartFlowProps) {
   const formNonce = props.context.kind === "app" ? props.context.nonce : null;
   const [decision, setDecision] = useState<{ restored: StoredCodeStep | null } | null>(null);
   if (hydrated && decision === null) {
-    const step = parseStoredCodeStep(storedCodeStepSnapshot());
+    // A new address replaces the step this tab kept for an earlier one.
+    const step = props.handedAddress ? null : parseStoredCodeStep(storedCodeStepSnapshot());
     setDecision({ restored: step && step.formNonce === formNonce ? step : null });
   }
   const restored = decision?.restored ?? null;
@@ -157,6 +168,7 @@ function StartSteps({
   passkeys,
   notice,
   focusHeading = false,
+  handedAddress = null,
   restored,
 }: StartFlowProps & { restored: StoredCodeStep | null }) {
   const [step, setStep] = useState<
@@ -166,7 +178,7 @@ function StartSteps({
   const [retryAttempt, setRetryAttempt] = useState(0);
   // A restored code step takes the focus as a fresh one does, so typing goes straight to the field.
   const [focusStep, setFocusStep] = useState(focusHeading || restored !== null);
-  const [email, setEmail] = useState(restored?.email ?? "");
+  const [email, setEmail] = useState(restored?.email ?? handedAddress ?? "");
   const [sentEmail, setSentEmail] = useState(restored?.email ?? "");
   const [discoveredProvider, setDiscoveredProvider] = useState<{
     domain: string;
@@ -439,6 +451,17 @@ function StartSteps({
         form.current?.querySelector<HTMLInputElement>('input[name="email"]')?.focus();
     }
   }
+
+  const sendHanded = useEffectEvent(() => {
+    clearCodeStep();
+    void send();
+  });
+  useEffect(() => {
+    if (!handedAddress) return;
+    // A turn later: an effect that React only rehearses then sends nothing.
+    const timer = window.setTimeout(() => sendHanded(), 0);
+    return () => window.clearTimeout(timer);
+  }, [handedAddress]);
 
   function changeAddress() {
     clearCodeStep();

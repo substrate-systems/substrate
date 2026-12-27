@@ -1,0 +1,355 @@
+/* How much it joins in: a mark on a line, and what each step connects to the memory. */
+div.levels {
+  --step: 25cqw;
+
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr);
+  align-items: center;
+  gap: clamp(26px, 5vw, 90px);
+  padding-block: clamp(26px, 3vw, 48px);
+}
+
+.levels .title {
+  margin: 0;
+  padding: 0;
+}
+
+.levels .does {
+  min-height: 3em;
+  margin: 12px 0 26px;
+  font-size: 19px;
+}
+
+.line {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  padding-top: 6px;
+  cursor: grab;
+  touch-action: pan-y;
+  user-select: none;
+  container-type: inline-size;
+}
+
+.levels[data-dragging] .line,
+.levels[data-dragging] .level {
+  cursor: grabbing;
+}
+
+.track {
+  position: absolute;
+  top: 16.25px;
+  right: calc(25% - 11px);
+  left: 11px;
+  height: 1.5px;
+  background: var(--exo-border-strong);
+}
+
+/* The lit part of the line slides in from the left behind an edge, so nothing is laid out. */
+.lit {
+  position: absolute;
+  top: 16px;
+  right: 0;
+  left: 11px;
+  height: 2px;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.lit i {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: var(--exo-amber);
+  transform: translate3d(calc(var(--at) * var(--step) - 100%), 0, 0);
+  transition: transform 0.3s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.mark {
+  position: absolute;
+  top: 6px;
+  left: 0;
+  z-index: 2;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--exo-amber);
+  pointer-events: none;
+  transform: translate3d(calc(var(--at) * var(--step)), 0, 0);
+  transition: transform 0.3s cubic-bezier(0.2, 0.8, 0.2, 1);
+  will-change: transform;
+}
+
+.mark::after {
+  content: "";
+  position: absolute;
+  inset: -11px;
+  z-index: -1;
+  border-radius: 50%;
+  background: rgba(var(--amber-rgb), 0.26);
+  opacity: 0;
+  scale: 0.6;
+  transition:
+    opacity 0.2s,
+    scale 0.2s;
+}
+
+.levels[data-dragging] .line :is(.mark, .lit i) {
+  transition: none;
+}
+
+.levels[data-dragging] .line .mark::after {
+  opacity: 1;
+  scale: 1;
+}
+
+.level {
+  position: relative;
+  display: grid;
+  gap: 14px;
+  justify-items: start;
+  padding-bottom: 10px;
+  color: var(--fg-secondary);
+  font-weight: 500;
+  text-align: left;
+  cursor: inherit;
+  transition: color 0.3s;
+}
+
+.level[aria-checked="true"] {
+  color: var(--fg-primary);
+}
+
+.level i {
+  position: relative;
+  z-index: 1;
+  width: 14px;
+  height: 14px;
+  margin: 4px;
+  border: 1.5px solid var(--exo-border-strong);
+  border-radius: 50%;
+  background: var(--bg-elevated);
+}
+
+/* What was said, and which of it the level keeps or looks up. */
+.said {
+  position: relative;
+  display: grid;
+  gap: 9px;
+  padding-left: clamp(170px, 14vw, 270px);
+}
+
+.memory {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  display: grid;
+  place-items: center;
+  width: 64px;
+}
+
+.memory svg {
+  width: 50px;
+  height: 71px;
+  opacity: 0.45;
+  transition: opacity 0.4s;
+}
+
+.said[data-joins] .memory svg {
+  opacity: 1;
+}
+
+.wires {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.wires svg {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  fill: none;
+}
+
+.wires path {
+  stroke: var(--exo-amber);
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  transition: stroke-dashoffset 0.36s cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+.wires path[data-on] {
+  stroke-dashoffset: 0;
+  transition: stroke-dashoffset 0.55s cubic-bezier(0.2, 0.7, 0.2, 1) calc(var(--i) * 70ms);
+}
+
+.levels[data-dragging] .wires path {
+  transition: none;
+}
+
+.example {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 13px 20px;
+  border: 1px solid var(--exo-border-input);
+  border-radius: 18px;
+  color: var(--fg-secondary);
+  font-size: 17px;
+  line-height: 26px;
+  transition:
+    color 0.3s,
+    border-color 0.3s;
+}
+
+.example > span {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font: 14px/22px var(--font-mono-exo);
+  white-space: nowrap;
+  opacity: 0;
+  transform: translateX(-8px);
+  visibility: hidden;
+  transition:
+    opacity 0.3s,
+    transform 0.4s var(--ease-settle),
+    visibility 0s 0.3s;
+}
+
+.example > span::before {
+  content: "";
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--exo-amber);
+}
+
+.example[data-on] {
+  border-color: var(--exo-border-strong);
+  color: var(--fg-primary);
+}
+
+.example[data-on] > span {
+  opacity: 1;
+  transform: none;
+  visibility: visible;
+  transition:
+    opacity 0.3s,
+    transform 0.4s var(--ease-settle),
+    visibility 0s;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .level:hover {
+    color: var(--fg-primary);
+  }
+
+  .levels:not([data-dragging]) .line:hover .mark::after {
+    opacity: 0.85;
+    scale: 0.82;
+  }
+}
+
+@media (max-width: 1080px) {
+  div.levels {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .said {
+    padding-top: 66px;
+    padding-left: 44px;
+  }
+
+  .memory {
+    bottom: auto;
+    width: 30px;
+    height: 46px;
+  }
+
+  .memory svg {
+    width: 30px;
+    height: 43px;
+  }
+}
+
+@media (max-width: 699px) {
+  /* The levels stand from edge to edge. */
+  div.levels {
+    --step: calc((100cqw - 22px) / 3);
+  }
+
+  .levels .does {
+    min-height: 3.2em;
+    margin: 6px 0 16px;
+    font-size: 17px;
+  }
+
+  .line {
+    grid-template-columns: 22px 1fr 22px 1fr 22px 1fr 22px;
+  }
+
+  .track {
+    right: 11px;
+  }
+
+  .level {
+    grid-row: 1;
+    justify-content: center;
+    justify-items: center;
+    width: 22px;
+    font-size: 15px;
+    white-space: nowrap;
+  }
+
+  .level:nth-of-type(1) {
+    grid-column: 1;
+    justify-content: start;
+    justify-items: start;
+  }
+
+  .level:nth-of-type(2) {
+    grid-column: 3;
+  }
+
+  .level:nth-of-type(3) {
+    grid-column: 5;
+  }
+
+  .level:nth-of-type(4) {
+    grid-column: 7;
+    justify-content: end;
+    justify-items: end;
+  }
+
+  /* A larger place for the thumb. */
+  .level::after {
+    content: "";
+    position: absolute;
+    inset: -8px -26px -4px;
+  }
+
+  .said {
+    gap: 7px;
+  }
+
+  .example {
+    padding: 9px 14px;
+    font-size: 16px;
+  }
+
+  .example > span {
+    font-size: 13px;
+  }
+}
+
+@media (scripting: none) {
+  .line {
+    display: none;
+  }
+}

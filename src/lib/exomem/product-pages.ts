@@ -22,6 +22,7 @@ export const PRODUCT_APP_PAGES = [
   "email-preview",
   "home",
   "invite",
+  "landing-preview",
   "operator",
   "reset",
   "setup",

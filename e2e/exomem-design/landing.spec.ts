@@ -1,26 +1,54 @@
 // The Exomem landing at each drawn size (desktop 1440, phones 390 and 375). Accessibility in
-// both themes runs for /exomem in foundation.spec.ts; this spec covers what a visitor does
-// on the landing itself.
+// both themes runs for /exomem in foundation.spec.ts, and the address on its way to a real code in
+// exomem-journey/flows.spec.ts; this spec covers what a visitor does on the landing itself.
 
-import { expect, test } from "@playwright/test";
-import recallBenchmarks from "../../src/app/exomem/landing/recall-benchmarks.json";
-import { proofFigures } from "../../src/app/exomem/landing/proof";
+import { expect, test, type Page } from "@playwright/test";
+import { failureCopy } from "../../src/app/exomem/_journey/copy";
+import { runningAnimations } from "./accessibility";
 
-test("every way in leads to the start page", async ({ page }) => {
+const HEADINGS = [
+  "Tell your AI once. It remembers for good.",
+  "The same question, with and without",
+  "A year of small things, there when you ask",
+  "Keep anything. Name it yourself.",
+  "What it does for you",
+  "It sees what belongs together",
+  "Three steps, then just talk",
+  "We run it. You own it.",
+  "Grows with you. Stays true.",
+];
+
+const starts = (page: Page) => page.getByRole("link", { name: "Start with your email" });
+
+test("every way in leads to the sign-in page, and keeps the address out of its URL", async ({
+  page,
+}) => {
   await page.goto("/exomem");
-
-  const starts = page.getByRole("link", { name: "Start with your email →" });
-  await expect(starts.first()).toBeVisible();
-  for (const link of await starts.all()) {
+  await expect(starts(page).first()).toBeVisible();
+  expect(await starts(page).count()).toBe(3);
+  for (const link of await starts(page).all())
     await expect(link).toHaveAttribute("href", "/exomem/sign-in");
-  }
-  await expect(page.getByRole("link", { name: "Sign in" })).toHaveAttribute(
+  await expect(page.getByRole("link", { name: "Sign in", exact: true })).toHaveAttribute(
     "href",
     "/exomem/sign-in"
   );
 
-  await starts.first().click();
+  await starts(page).first().click();
+  const field = page.getByRole("textbox", { name: "Your email" });
+  await expect(field).toBeFocused();
+  await field.fill("somebody@example");
+  await field.press("Enter");
+  await expect(page.getByText(failureCopy.invalidEmail)).toBeVisible();
+  await expect(field).toBeFocused();
+  expect(new URL(page.url()).pathname).toBe("/exomem");
+
+  const requested: string[] = [];
+  page.on("request", (request) => requested.push(decodeURIComponent(request.url())));
+  await field.fill("somebody@example.test");
+  await field.press("Enter");
   await expect(page).toHaveURL(/\/exomem\/sign-in$/);
+  await expect(page.getByLabel("Email", { exact: true })).toHaveValue("somebody@example.test");
+  expect(requested.filter((url) => url.includes("somebody"))).toEqual([]);
 });
 
 test("an unavailable session read keeps a neutral entry link usable", async ({ page }) => {
@@ -28,74 +56,122 @@ test("an unavailable session read keeps a neutral entry link usable", async ({ p
     route.fulfill({ status: 503, contentType: "application/json", body: "{}" })
   );
   await page.goto("/exomem");
-  const entry = page.getByRole("link", { name: "Open Evermatter", exact: true });
-  await expect(entry).toHaveAttribute("href", "/exomem/sign-in");
-  await expect(page.getByRole("link", { name: "Open Evermatter →" }).first()).toBeVisible();
+  const entries = page.getByRole("link", { name: "Open Evermatter", exact: true });
+  await expect(entries).toHaveCount(4);
+  for (const entry of await entries.all())
+    await expect(entry).toHaveAttribute("href", "/exomem/sign-in");
   await expect(page.getByRole("link", { name: "Sign in", exact: true })).toHaveCount(0);
-  await entry.click();
+  await entries.nth(1).click();
   await expect(page).toHaveURL(/\/exomem\/sign-in$/);
 });
 
-test("in-page links reach their sections", async ({ page }) => {
+test("every link goes to a real place", async ({ page, request }) => {
   await page.goto("/exomem");
-
-  const targets = await page
-    .locator('a[href^="#"]')
-    .evaluateAll((links) => links.map((link) => link.getAttribute("href")!.slice(1)));
-  expect(targets.length).toBeGreaterThan(0);
-  for (const id of new Set(targets)) {
-    await expect(page.locator(`[id="${id}"]`)).toHaveCount(1);
+  const hrefs = new Set(
+    await page
+      .locator("a[href]")
+      .evaluateAll((links) => links.map((link) => link.getAttribute("href")!))
+  );
+  expect(hrefs.size).toBeGreaterThan(8);
+  for (const href of hrefs) {
+    if (href.startsWith("#")) await expect(page.locator(`[id="${href.slice(1)}"]`)).toHaveCount(1);
+    else if (href.startsWith("/")) expect((await request.get(href)).status(), href).toBe(200);
+    else expect(href).toBe("https://github.com/substrate-systems/evermatter");
   }
 });
 
-test("How it works and its old deep link reach the same section", async ({ page }) => {
-  await page.goto("/exomem");
-  const section = page.getByRole("heading", { name: "Built to change without forgetting." });
-  const links = page.getByRole("link", { name: "How it works", exact: true });
-  for (const link of await links.all()) {
-    await expect(link).toHaveAttribute("href", "#how-it-works");
+test("links to the parts of the page before this one land on the part that says the same", async ({
+  page,
+}) => {
+  for (const [id, heading] of [
+    ["how-it-works", "What it does for you"],
+    ["lp-true", "What it does for you"],
+    ["lp-viewer", "It sees what belongs together"],
+    ["lp-doors", "Three steps, then just talk"],
+    ["lp-cloud", "We run it. You own it."],
+    ["lp-proof", "Rather run it yourself?"],
+  ]) {
+    await page.goto(`/exomem?from=${id}#${id}`);
+    await expect(page.getByRole("heading", { name: heading })).toBeInViewport();
   }
-  await links.first().click();
-  await expect(page).toHaveURL(/#how-it-works$/);
-  await expect(section).toBeInViewport();
-
-  await page.goto("/exomem?from=old-link#lp-true");
-  await expect(section).toBeInViewport();
-});
-
-test("the company byline leads to the company site", async ({ page }) => {
-  await page.goto("/exomem");
-  await expect(
-    page.getByRole("link", { name: "by Substrate Systems", includeHidden: true })
-  ).toHaveAttribute("href", "https://substratesystems.io/");
-});
-
-test("the proof shows the measured recall", async ({ page }) => {
-  const figures = proofFigures(recallBenchmarks);
-  await page.goto("/exomem");
-
-  await expect(page.getByText(figures.recall, { exact: true })).toBeVisible();
-  await expect(page.getByText(figures.scaleNotes, { exact: true })).toBeVisible();
 });
 
 test("fits the screen without sideways scrolling", async ({ page }) => {
   await page.goto("/exomem");
-
-  const overflow = await page.evaluate(
-    () => document.documentElement.scrollWidth - document.documentElement.clientWidth
-  );
-  expect(overflow).toBe(0);
+  for (const width of [390, 820, 1440, 2560]) {
+    await page.setViewportSize({ width, height: 900 });
+    const overflow = await page.evaluate(
+      () => document.documentElement.scrollWidth - document.documentElement.clientWidth
+    );
+    expect(overflow, `${width} px`).toBe(0);
+  }
 });
 
 test("holds still under reduced motion and still reads", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/exomem");
+  for (const name of HEADINGS) {
+    const heading = page.getByRole("heading", { name });
+    await heading.scrollIntoViewIfNeeded();
+    await expect(heading).toBeInViewport();
+    expect(await runningAnimations(page), name).toBe(0);
+  }
+});
 
-  const running = await page.evaluate(
-    () => document.getAnimations().filter((animation) => animation.playState === "running").length
-  );
-  expect(running).toBe(0);
-  // The current-status suffix is fixed; the demo's example wording can change.
-  await expect(page.getByText(/· current$/)).toBeVisible();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Grows with you.Stays true.");
+test("the drawings answer the keyboard", async ({ page }) => {
+  // Without motion, so that a state is there as soon as its key is pressed.
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/exomem");
+
+  const own = page.getByRole("textbox", { name: /^Try it/ });
+  await own.focus();
+  await page.keyboard.type("The hall lamp is from Ljus and Form");
+  await page.keyboard.press("Enter");
+  const chat = page.locator("#talk");
+  await expect(chat.getByText("“The hall lamp is from Ljus and Form”")).toBeVisible();
+
+  await page.getByRole("button", { name: "Paint" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#twice").getByText("Tikkurila F497.").first()).toBeVisible();
+
+  const year = page.getByRole("slider");
+  await year.focus();
+  await page.keyboard.press("End");
+  await expect(year).toHaveAttribute("aria-valuetext", /^25 November/);
+
+  const levels = page.getByRole("radiogroup", { name: "You decide how much" });
+  await levels.getByRole("radio", { name: "Balanced" }).focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(levels.getByRole("radio", { name: "Maximal" })).toBeChecked();
+  await expect(levels.getByRole("radio", { name: "Maximal" })).toBeFocused();
+  await expect(page.getByText(/^Checks before every real question/).first()).toBeVisible();
+});
+
+test("without JavaScript every word is there and the ways in still work", async ({
+  browser,
+  baseURL,
+}) => {
+  const context = await browser.newContext({ javaScriptEnabled: false, baseURL });
+  const page = await context.newPage();
+  await page.goto("/exomem");
+  expect(await page.getByRole("heading", { level: 1 }).count()).toBe(1);
+  const headings = await page.getByRole("heading").allInnerTexts();
+  const found = headings.map((text) => text.replace(/\s+/g, " ").trim());
+  expect(found.filter((text) => HEADINGS.includes(text))).toEqual(HEADINGS);
+  // Words that the page otherwise shows one at a time, or only in a drawing.
+  for (const text of [
+    "Which beans do I order again?",
+    "Tikkurila F497. You still have two litres on the cellar shelf.",
+    "The quiet beach is behind the mill.",
+    "Checks before every real question. Saves every step, and tells you.",
+    "They fitted the boiler. Call them first.",
+  ])
+    await expect(page.getByText(text).first()).toBeVisible();
+  await page.getByRole("link", { name: "Open Evermatter" }).first().click();
+  await expect(page).toHaveURL(/\/exomem\/sign-in$/);
+  await context.close();
+});
+
+test("the preview of what the product does not do yet is not served", async ({ request }) => {
+  expect((await request.get("/exomem/landing-preview")).status()).toBe(404);
 });

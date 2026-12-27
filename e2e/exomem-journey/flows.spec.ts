@@ -164,13 +164,15 @@ test("a signed-in landing sends every account entry straight to Home", async ({
 
   const home = page.getByRole("link", { name: "Home", exact: true });
   await expect(home).toHaveAttribute("href", "/exomem/home");
-  const actions = page.getByRole("link", { name: "Go to Home →" });
+  const actions = page.getByRole("link", { name: "Go to Home", exact: true });
   await expect(actions.first()).toBeVisible();
   for (const link of await actions.all()) {
     await expect(link).toHaveAttribute("href", "/exomem/home");
   }
   await expect(page.getByRole("link", { name: "Sign in", exact: true })).toHaveCount(0);
-  await expect(page.getByRole("link", { name: "Start with your email →" })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Start with your email", exact: true })).toHaveCount(
+    0
+  );
   await actions.first().click();
   await expect(page).toHaveURL(/\/exomem\/home$/);
   expect((await page.request.get("/api/evermatter/account")).status()).toBe(200);
@@ -188,7 +190,9 @@ test("a returning landing tab rechecks an expired session and a later sign-in", 
   await expireOwnerSession(owner);
   await page.evaluate(() => window.dispatchEvent(new Event("pageshow")));
   await expect(page.getByRole("link", { name: "Sign in", exact: true })).toBeVisible();
-  await expect(page.getByRole("link", { name: "Start with your email →" }).first()).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: "Start with your email", exact: true }).first()
+  ).toBeVisible();
 
   const signedIn = await seedOwner("ready");
   await context.addCookies(signedIn.cookies);
@@ -196,7 +200,38 @@ test("a returning landing tab rechecks an expired session and a later sign-in", 
     window.dispatchEvent(new StorageEvent("storage", { key: "evermatter-access-session" }))
   );
   await expect(page.getByRole("link", { name: "Home", exact: true })).toBeVisible();
-  await expect(page.getByRole("link", { name: "Go to Home →" }).first()).toBeVisible();
+  await expect(page.getByRole("link", { name: "Go to Home", exact: true }).first()).toBeVisible();
+});
+
+test("an address typed on the landing gets one code, and a corrected one gets its own", async ({
+  page,
+}) => {
+  const starts: string[] = [];
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname === "/api/evermatter/access/start")
+      starts.push(request.postDataJSON().email);
+  });
+  const typeOnLanding = async (email: string) => {
+    await page.goto("/exomem");
+    await page.getByRole("link", { name: "Start with your email", exact: true }).first().click();
+    await page.getByRole("textbox", { name: "Your email" }).fill(email);
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("heading", { name: sentCopy.title })).toBeVisible();
+    await expect(page.getByText(email)).toBeVisible();
+  };
+
+  const mistyped = uniqueEmail("landing-mistyped");
+  await typeOnLanding(mistyped);
+  await expect(page).toHaveURL(/\/exomem\/sign-in$/);
+  await page.reload();
+  await expect(page.getByRole("heading", { name: sentCopy.title })).toBeVisible();
+  expect(starts).toEqual([mistyped]);
+
+  const email = uniqueEmail("landing-corrected");
+  await typeOnLanding(email);
+  expect(starts).toEqual([mistyped, email]);
+  await typeCode(page, await startCodeFor(email));
+  await expect(page).not.toHaveURL(/\/exomem\/sign-in$/);
 });
 
 test("an expired server session keeps the email sign-in form usable", async ({ page, context }) => {

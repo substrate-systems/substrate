@@ -6,6 +6,8 @@ declare module "react-dom" {
     container: Element | DocumentFragment,
     key?: string | null
   ): ReactPortal;
+
+  export function flushSync<T>(run: () => T): T;
 }
 
 declare module "react-dom/client" {
