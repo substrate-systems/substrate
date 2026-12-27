@@ -1992,6 +1992,108 @@ describe("Cloud artifact fetch authority", () => {
   });
 });
 
+describe("Cloud source connection header", () => {
+  beforeEach(() => resetCloudGatewayConcurrencyForTests());
+  const IDENTIFIER = "c".repeat(43);
+  const REFRESH = {
+    operation: "records.refresh_source",
+    arguments: { connection: { provider: "listenbrainz" }, schedule: {} },
+  };
+
+  /** Sends one body through the gateway; returns the header the cell receives and the lookups. */
+  async function forwarded(
+    body: string,
+    find: (tenantId: string) => Promise<string | null> = async () => IDENTIFIER
+  ): Promise<{ header: string | null; renamed: string | null; lookups: string[] }> {
+    const lookups: string[] = [];
+    let headers = new Headers();
+    let received = "";
+    const response = await handleCloudMcpRequest(
+      postRequest({ bearer: CLIENT_BEARER, body }),
+      baseDeps({
+        findSourceConnection: async (tenantId) => {
+          lookups.push(tenantId);
+          return find(tenantId);
+        },
+        fetchCell: async (_url, init) => {
+          headers = new Headers(init!.headers);
+          received = await new Response(init!.body).text();
+          return new Response("ok");
+        },
+      })
+    );
+    assert.equal(await response.text(), "ok");
+    assert.equal(received, body, "the cell gets the caller's bytes");
+    return {
+      header: headers.get("x-exomem-source-connection"),
+      renamed: headers.get("x-evermatter-source-connection"),
+      lookups,
+    };
+  }
+  const call = (name: string, args: unknown) =>
+    JSON.stringify({ method: "tools/call", params: { name, arguments: args } });
+
+  it("names the signed-in tenant's live connection on a source refresh", async () => {
+    assert.deepEqual(await forwarded(call("manage_memory", REFRESH)), {
+      header: `v1.${IDENTIFIER}`,
+      renamed: `v1.${IDENTIFIER}`,
+      lookups: [VALID_ACCESS.tenantId],
+    });
+  });
+
+  it("reads the operation when its own arguments are JSON text", async () => {
+    const text = { ...REFRESH, arguments: JSON.stringify(REFRESH.arguments) };
+    assert.equal((await forwarded(call("manage_memory", text))).header, `v1.${IDENTIFIER}`);
+  });
+
+  it("makes no lookup and sends no header for any other call", async () => {
+    const others = [
+      call("manage_memory", { ...REFRESH, operation: "records.deliver_list" }),
+      call("save_source", REFRESH),
+      call("manage_memory", "records.refresh_source"),
+      JSON.stringify({ method: "tools/list", params: { name: "manage_memory" } }),
+      "not json, but it says records.refresh_source",
+    ];
+    for (const body of others) {
+      assert.deepEqual(await forwarded(body), { header: null, renamed: null, lookups: [] }, body);
+    }
+  });
+
+  it("says none for a person without a live connection", async () => {
+    const { header } = await forwarded(call("manage_memory", REFRESH), async () => null);
+    assert.equal(header, "none");
+  });
+
+  it("says unknown, never none, when the lookup fails, and logs nothing about it", async (t) => {
+    const warn = t.mock.method(console, "warn", () => undefined);
+    const { header } = await forwarded(call("manage_memory", REFRESH), async () => {
+      throw new Error("private detail of the row");
+    });
+    assert.equal(header, "unknown");
+    const logged = JSON.stringify(warn.mock.calls.map((entry) => entry.arguments));
+    assert.match(logged, /exomem_cloud_gateway_source_connection_unknown/);
+    assert.doesNotMatch(logged, /private detail/);
+  });
+
+  it("refuses a caller that sends the header itself, before any lookup or cell", async () => {
+    for (const name of ["x-exomem-source-connection", "x-evermatter-source-connection"]) {
+      const response = await handleCloudMcpRequest(
+        postRequest({
+          bearer: CLIENT_BEARER,
+          headers: { [name]: `v1.${IDENTIFIER}` },
+          body: call("manage_memory", REFRESH),
+        }),
+        baseDeps({
+          findSourceConnection: async () => assert.fail("the lookup was reached"),
+          fetchCell: async () => assert.fail("a cell was reached"),
+        })
+      );
+      assert.equal(response.status, 400);
+      assert.deepEqual(await response.json(), { error: "HOSTED_SELECTOR_REJECTED" });
+    }
+  });
+});
+
 describe("Cloud acquire grant", () => {
   beforeEach(() => resetCloudGatewayConcurrencyForTests());
   const { privateKey, publicKey } = generateKeyPairSync("ed25519");

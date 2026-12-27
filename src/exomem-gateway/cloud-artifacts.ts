@@ -194,6 +194,28 @@ function asksToFetchLink(args: Record<string, unknown>): boolean {
   return !absent(args.url) && blankContent && noFiles && emptyOptions;
 }
 
+/** The tool name and arguments of a `tools/call`; null for any other message. */
+function toolCall(body: Uint8Array): { tool: string; args: Record<string, unknown> } | null {
+  let call: unknown;
+  try {
+    call = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(body));
+  } catch {
+    return null;
+  }
+  if (!object(call) || call.method !== "tools/call" || !object(call.params)) return null;
+  const { name, arguments: args } = call.params;
+  return typeof name === "string" && object(args) ? { tool: name, args } : null;
+}
+
+/**
+ * Whether the call asks the cell to refresh a connected source. The operation alone decides: its
+ * own arguments, an object or JSON text, choose nothing here, and the cell explains a bad one.
+ */
+export function asksForSourceRefresh(body: Uint8Array): boolean {
+  const call = toolCall(body);
+  return call?.tool === "manage_memory" && call.args.operation === "records.refresh_source";
+}
+
 /** The arguments of a list delivery; null for any other call. The cell also reads them as JSON text. */
 function listDeliveryArguments(
   tool: unknown,
@@ -254,16 +276,9 @@ function listDigest(args: Record<string, unknown>): string | null {
 
 /** OAuth cell identity, not MCP headers or caller-selected routing, owns this grant. */
 export function cloudArtifactGrant(body: Uint8Array, cell: string, key: KeyObject): string | null {
-  let call: unknown;
-  try {
-    call = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(body));
-  } catch {
-    return null;
-  }
-  if (!object(call) || call.method !== "tools/call" || !object(call.params)) return null;
-  const operation = call.params.name;
-  const args = call.params.arguments;
-  if (typeof operation !== "string" || !object(args)) return null;
+  const call = toolCall(body);
+  if (!call) return null;
+  const { tool: operation, args } = call;
   const delivery = listDeliveryArguments(operation, args);
   if (delivery) {
     const digest = listDigest(delivery);

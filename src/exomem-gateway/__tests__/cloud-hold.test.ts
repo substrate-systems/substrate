@@ -185,6 +185,44 @@ describe("Cloud gateway hold and upstream timeouts (D5)", () => {
     }
   );
 
+  it("looks a source connection up once, however often a held refresh is tried", async () => {
+    const cell = await stoppedCell();
+    const settings = upstream({
+      EXOMEM_CLOUD_HOLD_BUDGET_SECONDS: "10",
+      EXOMEM_CLOUD_HOLD_INTERVAL_MS: "50",
+    });
+    let header: string | string[] | undefined;
+    const restarted = pause(500).then(() =>
+      cell.start((request, response) => {
+        header = request.headers["x-exomem-source-connection"];
+        answerOk(request, response);
+      })
+    );
+    let lookups = 0;
+    const response = await handleCloudMcpRequest(
+      mcpRequest(
+        JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: "manage_memory", arguments: { operation: "records.refresh_source" } },
+        })
+      ),
+      {
+        ...deps(TENANT_A, cell.port, settings),
+        findSourceConnection: async () => {
+          lookups += 1;
+          return "d".repeat(43);
+        },
+      }
+    );
+    assert.equal(response.status, 200);
+    await response.text();
+    assert.equal(header, `v1.${"d".repeat(43)}`);
+    assert.equal(lookups, 1);
+    await restarted;
+  });
+
   it("never retries a request after the cell read its first byte", async () => {
     let connections = 0;
     const closing = createTcpServer((socket) => {
