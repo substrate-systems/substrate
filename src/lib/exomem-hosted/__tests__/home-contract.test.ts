@@ -40,7 +40,7 @@ describe("private Exomem Home contract", () => {
     const postHog = source("src/app/providers.tsx");
     assert.match(postHog, /usePathname/);
     assert.match(postHog, /shouldMountAnalytics/);
-    assert.match(postHog, /if \(!analyticsEnabled\)/);
+    assert.match(postHog, /\{analyticsEnabled && \(/);
     // Automatic pageviews stay off so an SDK initialised on a public page cannot
     // observe a later private navigation; ours are emitted explicitly instead.
     assert.match(postHog, /capture_pageview: false/);

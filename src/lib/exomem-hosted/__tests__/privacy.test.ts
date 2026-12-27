@@ -4,6 +4,8 @@ import {
   filterPostHogCapture,
   filterVercelAnalyticsEvent,
   isPrivateExomemPath,
+  isSignInPath,
+  privateExomemPaths,
   shouldReloadAnalyticsDocument,
   shouldMountAnalytics,
 } from "../privacy";
@@ -27,6 +29,17 @@ test("private hosted pages are excluded without hiding the public Exomem page", 
   assert.equal(shouldReloadAnalyticsDocument(false, "/exomem/home"), false);
   assert.equal(shouldReloadAnalyticsDocument(true, "/exomem/home"), true);
   assert.equal(shouldReloadAnalyticsDocument(true, "/exomem"), false);
+});
+
+// Catches a rule for the sign-in page that lets another private page keep the document too.
+test("only the sign-in page stays in a document that had analytics", () => {
+  const atRoot = privateExomemPaths.map((path) => path.slice("/exomem".length));
+  for (const path of [...privateExomemPaths, ...atRoot.filter(isPrivateExomemPath)]) {
+    const stays = path === "/exomem/sign-in" || path === "/sign-in";
+    assert.equal(isSignInPath(path), stays, path);
+    assert.equal(shouldReloadAnalyticsDocument(true, path), !stays, path);
+    assert.equal(shouldReloadAnalyticsDocument(true, `${path}/deeper`), true, path);
+  }
 });
 
 test("Vercel and PostHog filters drop private events", () => {

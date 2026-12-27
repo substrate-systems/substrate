@@ -124,15 +124,37 @@ export function isPrivateExomemPath(value: string): boolean {
   );
 }
 
-export function shouldMountAnalytics(value: string | null): boolean {
-  return value !== null && !isPrivateExomemPath(value);
+/** Set once analytics has stopped in this document. Only the browser ever sets it. */
+let analyticsStopped = false;
+
+/** One way: nothing starts analytics again before the next document. */
+export function stopAnalyticsInThisDocument(): void {
+  analyticsStopped = true;
 }
 
+export function shouldMountAnalytics(value: string | null): boolean {
+  return !analyticsStopped && value !== null && !isPrivateExomemPath(value);
+}
+
+/**
+ * The sign-in page with its steps: the one private page that the public pages change into without
+ * a new document, because the change is one movement. Analytics stops there for as long as the
+ * document lives (`switchAnalyticsOff` in src/lib/analytics.ts), also after a way back.
+ */
+export function isSignInPath(value: string | null): boolean {
+  const path = value === null ? null : pathname(value);
+  return path === "/exomem/sign-in" || path === "/sign-in";
+}
+
+/**
+ * Every other private page gets a document of its own, in which analytics never ran; also when a
+ * person comes to it from the sign-in page of a document that had analytics.
+ */
 export function shouldReloadAnalyticsDocument(
   analyticsMounted: boolean,
   value: string | null
 ): boolean {
-  return analyticsMounted && value !== null && isPrivateExomemPath(value);
+  return analyticsMounted && value !== null && isPrivateExomemPath(value) && !isSignInPath(value);
 }
 
 /** The segment that differs per visit. The SDK copies the page's address into many properties. */
@@ -157,14 +179,14 @@ function withClaimRoute<T>(value: T): T {
 }
 
 export function filterVercelAnalyticsEvent<T extends VercelAnalyticsEvent>(event: T): T | null {
-  return isPrivateExomemPath(event.url) ? null : withClaimRoute(event);
+  return analyticsStopped || isPrivateExomemPath(event.url) ? null : withClaimRoute(event);
 }
 
 export function filterPostHogCapture<T extends PostHogCapture>(
   capture: T | null,
   currentUrl: string
 ): T | null {
-  if (!capture || isPrivateExomemPath(currentUrl)) return null;
+  if (!capture || analyticsStopped || isPrivateExomemPath(currentUrl)) return null;
   const eventUrl = capture.properties?.$current_url;
   return typeof eventUrl === "string" && isPrivateExomemPath(eventUrl)
     ? null

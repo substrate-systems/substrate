@@ -10,6 +10,7 @@ import {
   type MouseEvent,
 } from "react";
 import { flushSync } from "react-dom";
+import { switchAnalyticsOff } from "@/lib/analytics";
 import { productHref } from "@/lib/exomem/product-href";
 import { handOverAddress } from "../_journey/start-handover";
 import { EmailCheckWords, nod, useEmailCheck } from "../_journey/use-email-check";
@@ -104,6 +105,8 @@ export function EmailStart() {
       field.focus();
     }
     if (answer !== "send") return;
+    // No analytics from here on: before the address goes anywhere.
+    switchAnalyticsOff();
     handOverAddress(field.value);
     // A whole page load: the sign-in page would reload itself to leave the analytics of this page
     // behind (privacy-safe-analytics.tsx), and could then ask for a second email.

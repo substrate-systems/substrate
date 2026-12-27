@@ -1,5 +1,6 @@
 import posthog from "posthog-js";
 import { AnalyticsEvent, type AnalyticsEventName } from "./analytics-events";
+import { stopAnalyticsInThisDocument } from "./exomem-hosted/privacy";
 
 /**
  * Client-side product analytics.
@@ -19,6 +20,24 @@ let initialised = false;
 
 export function markAnalyticsReady(): void {
   initialised = true;
+}
+
+/**
+ * Ends analytics in this document for good. Nothing is captured and nothing leaves any more: also
+ * not the events that wait in the SDK's queue, nor its event for the end of the page. Called before
+ * the sign-in page shows (src/app/privacy-safe-analytics.tsx), and before the landing passes an
+ * address on to it.
+ *
+ * `opt_out_capturing()` would not do: the browser remembers it for later visits, and the queue
+ * still goes out. The SDK captures and sends only while `__loaded` is set. Vercel's script asks our
+ * filter before each event, and the filters in privacy.ts now drop every one.
+ */
+export function switchAnalyticsOff(): void {
+  stopAnalyticsInThisDocument();
+  if (!initialised) return;
+  initialised = false;
+  posthog.set_config({ autocapture: false, disable_external_dependency_loading: true });
+  posthog.__loaded = false;
 }
 
 export function capture(event: AnalyticsEventName, properties?: Record<string, unknown>): void {
