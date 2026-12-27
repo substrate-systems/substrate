@@ -277,6 +277,8 @@ export async function home(
 ) {
   const dom = new JSDOM('<!doctype html><div id="mount"></div>', {
     url: options.standalone?.url ?? "http://localhost/exomem/home",
+  const dom = new JSDOM('<!doctype html><main id="mount"></main>', {
+    url: "http://localhost/exomem/home",
   });
   Object.assign(dom.window.HTMLDialogElement.prototype, {
     showModal(this: HTMLDialogElement) {
