@@ -3,8 +3,8 @@
 import { useEffect, useRef, useState, type PointerEvent } from "react";
 import { useDrawing, usePointField } from "@/components/exomem/point-field/PointFieldProvider";
 import { shape } from "@/components/exomem/point-field/drawings/shape";
-import styles from "./Anything.module.css";
 import base from "./base.module.css";
+import styles from "./Anything.module.css";
 import { centreInRow } from "./centre-in-row";
 import { Person } from "./said";
 import { KINDS, ownKind } from "./story";

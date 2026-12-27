@@ -166,7 +166,9 @@ export function Year() {
                 <div className={styles.who}>
                   <Person />
                   <b>You</b>
-                  <span className={base.mono}>31 December, a new chat</span>
+                  <span className={`${base.mono} ${styles.asked}`}>
+                    <span>31 December,</span> <span>a new chat</span>
+                  </span>
                 </div>
                 <p>{question.asked}</p>
               </div>

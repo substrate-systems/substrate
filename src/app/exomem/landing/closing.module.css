@@ -66,7 +66,7 @@
 .apps {
   display: flex;
   flex-wrap: wrap;
-  gap: 9px 16px;
+  gap: 9px 12px;
   /* Over the space between two steps, so that three names fit one line. */
   margin: 12px -24px 0 0;
   color: var(--fg-secondary);
@@ -76,7 +76,7 @@
 .apps > span {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
 }
 
 @media (scripting: enabled) {
@@ -148,7 +148,7 @@
   font-size: clamp(35px, 5.6vw, 88px);
 }
 
-.endActions {
+div.endActions {
   justify-content: center;
   margin-top: 38px;
 }
@@ -251,7 +251,7 @@
     padding: 22px 18px;
   }
 
-  .endActions {
+  div.endActions {
     display: grid;
     justify-content: stretch;
   }

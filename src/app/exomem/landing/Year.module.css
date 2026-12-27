@@ -109,12 +109,22 @@
   }
 }
 
-/* Three narrow columns: the date beside a name takes two lines instead of running out of its own. */
+/* Three narrow columns: the long date takes two lines instead of running out of its own. */
 @media (min-width: 700px) and (max-width: 1080px) {
-  .who > :last-child:not(b) {
+  .talk {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr) minmax(0, 1fr);
+  }
+
+  .part {
+    padding-inline: 24px;
+  }
+
+  .who > .asked {
+    display: grid;
+    /* As high as one line, so that the three columns keep one height. */
+    margin-block: -3px;
     line-height: 17px;
     text-align: right;
-    white-space: normal;
   }
 }
 

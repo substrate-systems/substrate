@@ -17,7 +17,7 @@
   justify-items: center;
 }
 
-.bubble p {
+.question .bubble p {
   padding: 17px 26px;
   font-size: clamp(19px, 1.8vw, 26px);
   line-height: 1.4;
@@ -200,7 +200,7 @@
     width: 100%;
   }
 
-  .bubble p {
+  .question .bubble p {
     padding: 11px 17px;
     font-size: 17px;
   }

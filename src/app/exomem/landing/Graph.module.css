@@ -3,7 +3,7 @@
   text-align: center;
 }
 
-.questions {
+div.questions {
   position: relative;
   z-index: 2;
   justify-content: center;
@@ -96,12 +96,12 @@
 }
 
 @media (max-width: 699px) {
-  .questions {
+  div.questions {
     justify-content: start;
     margin-top: 20px;
   }
 
-  .questions button {
+  div.questions button {
     padding: 0 17px;
     font-size: 16px;
   }
@@ -130,7 +130,7 @@
 }
 
 @media (scripting: none) {
-  .questions,
+  div.questions,
   .ball {
     display: none;
   }

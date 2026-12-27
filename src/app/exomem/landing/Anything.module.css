@@ -24,7 +24,7 @@
 }
 
 .choose,
-.names {
+div.names {
   display: grid;
   justify-items: start;
 }
@@ -42,6 +42,11 @@
     color 0.25s,
     opacity 0.25s,
     transform 0.4s var(--ease-settle);
+}
+
+/* The design's 0.62 falls under 3:1 on the light ground. */
+:global([data-theme="light"]) .name:not([aria-pressed="true"], :hover) {
+  opacity: 0.74;
 }
 
 .name::before {
@@ -242,7 +247,7 @@
     margin-top: 16px;
   }
 
-  .names {
+  div.names {
     display: flex;
     gap: 26px;
     justify-self: stretch;

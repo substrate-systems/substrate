@@ -1,9 +1,12 @@
 /* The landing's ground, type and controls (docs/exomem-design/reference/pages/evermatter-landing.html).
    Widths: under 700 px is a phone, under 821 px the menu folds, under 1081 px the columns stack,
-   and from 1900 px everything grows. */
+   and from 1900 px everything grows.
+   Which file's styles come last is up to the bundler: a part that changes a shared class names its
+   element too (div.names). */
 .page {
   --page-margin: max(clamp(20px, 5.5vw, 120px), calc((100vw - 1960px) / 2));
-  --card-shadow: 0 40px 90px -50px var(--shadow-color);
+  /* The product's shadow colour, as strong as the design has it under these large cards. */
+  --card-shadow: 0 40px 90px -40px rgb(from var(--shadow-color) r g b / 1);
   --selection-bg: var(--exo-amber);
   --selection-fg: var(--bg-base);
 
@@ -13,6 +16,10 @@
   line-height: 29px;
   -webkit-font-smoothing: antialiased;
   -webkit-tap-highlight-color: transparent;
+}
+
+:global([data-theme="light"]) .page {
+  --card-shadow: 0 40px 90px -50px rgb(from var(--shadow-color) r g b / 0.5);
 }
 
 .width {
