@@ -1,0 +1,42 @@
+{
+  "version": 1,
+  "provider": "listenbrainz",
+  "identifier": "43 characters of base64url: 256 random bits without padding",
+  "gateway_header": {
+    "name": "x-exomem-source-connection",
+    "sent_for": "manage_memory with operation records.refresh_source",
+    "values": {
+      "live connection": "v1.<identifier>",
+      "no live connection": "none",
+      "the lookup failed": "unknown"
+    },
+    "header_missing": "the cell reads it as unknown"
+  },
+  "lookup": {
+    "method": "POST",
+    "path": "/api/exomem/cloud/source-connections/lookup",
+    "authentication": "the identifier in the body is the only credential",
+    "request": { "connection": "<identifier>" },
+    "live": {
+      "status": 200,
+      "body": {
+        "live": true,
+        "provider": "listenbrainz",
+        "account": "invented-listener",
+        "earlier_account": null,
+        "cell": "<the cell that serves the person now>",
+        "expires_at": "2028-01-05T10:00:00Z"
+      }
+    },
+    "not_live": { "status": 200, "body": { "live": false } },
+    "could_not_tell": "any other status, a timeout or a body of another shape"
+  },
+  "home_call": {
+    "tool": "manage_memory",
+    "arguments": {
+      "operation": "records.refresh_source",
+      "arguments": { "connection": { "provider": "listenbrainz" }, "schedule": {} }
+    },
+    "meaning": "store the connection and a schedule that is due now, and answer before any fetch"
+  }
+}

@@ -872,6 +872,12 @@ BEGIN
       GRANT SELECT (tenant_id, change, operation, occurred_at)
         ON exomem_tenant_lock_home_notices TO exomem_gateway;
     END IF;
+    -- Migration 0127: for `records.refresh_source` the gateway reads the identifier of the
+    -- tenant's live connection. The account names stay unreadable to it.
+    IF to_regclass('exomem_source_connections') IS NOT NULL THEN
+      GRANT SELECT (tenant_id, provider, identifier, expires_at, ended_at)
+        ON exomem_source_connections TO exomem_gateway;
+    END IF;
   END IF;
 END
 $$;

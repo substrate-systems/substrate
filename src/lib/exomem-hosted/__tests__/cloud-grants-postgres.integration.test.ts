@@ -1984,6 +1984,31 @@ describe("Exomem Cloud grants PostgreSQL integration", { skip: !databaseUrl }, (
     );
   });
 
+  it("lets the gateway read the identifier of a source connection and never the account names", async () => {
+    await gatewayPool!.query(
+      `SELECT identifier FROM exomem_source_connections
+       WHERE tenant_id = gen_random_uuid() AND provider = 'listenbrainz'
+         AND ended_at IS NULL AND expires_at > now()`
+    );
+    for (const statement of [
+      "SELECT account FROM exomem_source_connections LIMIT 0",
+      "SELECT earlier_account FROM exomem_source_connections LIMIT 0",
+      "UPDATE exomem_source_connections SET ended_at = now()",
+      "DELETE FROM exomem_source_connections",
+    ]) {
+      await assert.rejects(gatewayPool!.query(statement), { code: "42501" }, statement);
+    }
+    await assert.rejects(
+      cellctlPool!.query("SELECT identifier FROM exomem_source_connections LIMIT 0"),
+      { code: "42501" }
+    );
+    assert.deepEqual(
+      (await tablePrivileges("substrate_app", ["exomem_source_connections"]))
+        .exomem_source_connections,
+      { select: true, insert: true, update: true, delete: true }
+    );
+  });
+
   it("lets exomem_gateway read only C1 routing columns, read/write rate-limit buckets, and nothing schema-wide", async () => {
     const tenantId = await newTenant();
     const id = cellId("k");

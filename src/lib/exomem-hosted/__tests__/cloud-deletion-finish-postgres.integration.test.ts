@@ -1595,6 +1595,30 @@ describe("Exomem Cloud deletion finish PostgreSQL integration", { skip: !databas
     });
   });
 
+  it("deletes the account's source connections, live and ended", async () => {
+    await resetFleet();
+    const tenant = await admitCloudTenant({ source: "complimentary" });
+    await pool!.query(
+      `INSERT INTO exomem_source_connections
+         (identifier, tenant_id, provider, account, earlier_account, expires_at, ended_at)
+       VALUES ($2, $1, 'listenbrainz', 'invented-listener', NULL, now() + interval '1 year', now() + interval '1 day'),
+              ($3, $1, 'listenbrainz', 'renamed-listener', 'invented-listener', now() + interval '1 year', NULL)`,
+      [
+        tenant.tenantId,
+        randomBytes(32).toString("base64url"),
+        randomBytes(32).toString("base64url"),
+      ]
+    );
+    await confirmCloudDeletion(tenant, (tenantId) =>
+      finishCloudAccountDeletion(tenantId, withPaddle(fakePaddle()))
+    );
+    const left = await pool!.query("SELECT 1 FROM exomem_source_connections WHERE tenant_id = $1", [
+      tenant.tenantId,
+    ]);
+    assert.equal(left.rowCount, 0);
+    await assertFinishedReceipt(tenant, { sourceState: "complimentary_active" });
+  });
+
   it("finishes a never-paid awaiting_checkout tenant, with no references, without any Paddle call", async () => {
     await resetFleet();
     const tenant = await admitCloudTenant({ source: "paddle" });
