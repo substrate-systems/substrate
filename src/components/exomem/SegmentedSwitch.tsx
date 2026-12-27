@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import phone from "./phone.module.css";
 import styles from "./SegmentedSwitch.module.css";
 
@@ -29,7 +29,18 @@ export function SegmentedSwitch<T extends string>({
 }: SegmentedSwitchProps<T>) {
   return (
     <div className={size === "row" ? `${styles.wrap} ${styles.row}` : styles.wrap}>
-      <div role="group" aria-label={label} className={styles.track}>
+      <div
+        role="group"
+        aria-label={label}
+        className={styles.track}
+        style={
+          {
+            "--segments": options.length,
+            "--picked": options.findIndex((option) => option.value === value),
+          } as CSSProperties
+        }
+        data-picked={value === null ? undefined : ""}
+      >
         {options.map((option) => (
           <button
             key={option.value}

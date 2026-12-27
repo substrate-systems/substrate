@@ -10,6 +10,7 @@ let answerCheck: (result: Record<string, unknown>) => void = () => {};
 before(() => {
   mock.module("../CheckoutInline.module.css", { defaultExport: {} });
   mock.module("../Transitions.module.css", { defaultExport: {} });
+  mock.module("../../../app/exomem/landing/base.module.css", { defaultExport: {} });
   mock.module("../Button", {
     namedExports: {
       Button: ({
@@ -28,8 +29,7 @@ before(() => {
   for (const [path, name] of [
     ["../FlowField", "FlowField"],
     ["../Mark", "Mark"],
-    ["../Wordmark", "Wordmark"],
-    ["../ThemeToggle", "ThemeToggle"],
+    ["../../../app/exomem/_journey/JourneyHeader", "JourneyHeader"],
   ])
     mock.module(path, { namedExports: { [name]: () => null } });
   mock.module("../../PaddleTransactionOpener", {

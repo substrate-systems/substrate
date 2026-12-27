@@ -26,8 +26,8 @@ type TextFieldProps = Omit<InputHTMLAttributes<HTMLInputElement>, "className" | 
   code?: boolean;
   hint?: string;
   /**
-   * Where the field sits. "page": straight on a flow page, drawn in the flow's panel
-   * colour with its stronger line. "panel" (the default): inside a card or a form panel.
+   * Where the field sits. "page": straight on a flow page, as large as the button under it.
+   * "panel" (the default): inside a card or a form panel.
    */
   surface?: "panel" | "page";
 };
@@ -61,19 +61,14 @@ export function TextField({
     );
   };
   return (
-    <div className={styles.field}>
+    <div className={surface === "page" ? `${styles.field} ${styles.onPage}` : styles.field}>
       <label className={styles.label} htmlFor={id}>
         {label}
       </label>
       <input
         {...input}
         id={id}
-        className={[
-          styles.input,
-          surface === "page" && styles.onPage,
-          invalid && !hasError && styles.flagged,
-          code && styles.code,
-        ]
+        className={[styles.input, invalid && !hasError && styles.flagged, code && styles.code]
           .filter(Boolean)
           .join(" ")}
         aria-invalid={hasError || invalid || undefined}

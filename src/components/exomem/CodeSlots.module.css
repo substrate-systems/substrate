@@ -161,6 +161,44 @@
   }
 }
 
+/* On a flow page (evermatter-landing.html, .cd): six equal boxes across the column. */
+.wide .row {
+  gap: 10px;
+  max-width: none;
+}
+
+.wide .slot {
+  flex: 1 1 0;
+  height: clamp(58px, 5vw, 78px);
+  margin: 0;
+  border-color: var(--exo-border-strong);
+  border-radius: 16px;
+  background: var(--bg-elevated);
+  font-size: clamp(26px, 2.4vw, 36px);
+  font-weight: 400;
+}
+
+.wide .active,
+.wide:hover .active {
+  border-color: var(--exo-amber);
+  box-shadow: inset 0 0 0 1px var(--exo-amber);
+}
+
+.wide[data-state="refused"] .slot:not(.active) {
+  border-color: var(--fg-primary);
+  box-shadow: inset 0 0 0 0.5px var(--fg-primary);
+}
+
+@media (max-width: 699px) {
+  .wide .row {
+    gap: 7px;
+  }
+
+  .wide .slot {
+    border-radius: 13px;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .caret,
   .slots[data-state="checking"] .filled,

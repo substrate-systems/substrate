@@ -1,11 +1,18 @@
 "use client";
 
-import { useEffect, useId, useRef, useState, type FormEvent, type MouseEvent } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useId,
+  useRef,
+  useState,
+  type FormEvent,
+  type MouseEvent,
+} from "react";
 import { flushSync } from "react-dom";
 import { productHref } from "@/lib/exomem/product-href";
-import { emailCheckCopy } from "../_journey/copy";
-import { checkEmail, submitEmail } from "../_journey/email-check";
 import { handOverAddress } from "../_journey/start-handover";
+import { EmailCheckWords, nod, useEmailCheck } from "../_journey/use-email-check";
 import base from "./base.module.css";
 import styles from "./EmailStart.module.css";
 import { OneLabel, useLandingAccount } from "./LandingSession";
@@ -17,15 +24,6 @@ const OPEN = "Open Evermatter";
 const FIELD_WIDTH = 400;
 /** The width animation, after which the button is free to size itself again. */
 const SETTLED_MS = 480;
-/** How long the typing rests before the line under the field speaks up. */
-const PAUSE_MS = 450;
-/** A second press this soon after a suggestion comes before anyone could read it. */
-const READ_MS = 500;
-
-/** The line under the field. It keeps its words while it fades, so `on` says whether it counts. */
-type Line = { on: boolean; wrong?: string; suggestion?: string };
-const NO_LINE: Line = { on: false };
-
 /**
  * "Start with your email": the button opens into the field. The address goes to the sign-in page
  * through this tab's storage, and that page sends the code (_journey/start-handover.ts). For a
@@ -35,18 +33,17 @@ const NO_LINE: Line = { on: false };
 export function EmailStart() {
   const { authenticated, href } = useLandingAccount();
   const [open, setOpen] = useState(false);
-  const [line, setLine] = useState(NO_LINE);
   const box = useRef<HTMLSpanElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const closedWidth = useRef(0);
   const settle = useRef(0);
-  const pause = useRef(0);
-  const held = useRef<string>(undefined);
-  const heldAt = useRef(0);
+  const email = useEmailCheck((address) => (input.current!.value = address));
+  const { line, wrong } = email;
   const lineId = useId();
   // A session read that is under way must not close the field under the person's hands.
   const shown = open && authenticated !== true;
 
+  const forgetLine = useEffectEvent(() => email.forget());
   useEffect(() => {
     // Some browsers fill a field again after Back or a reload.
     if (input.current) input.current.value = "";
@@ -62,34 +59,12 @@ export function EmailStart() {
     return () => {
       window.removeEventListener("pageshow", cameBack);
       window.clearTimeout(settle.current);
-      window.clearTimeout(pause.current);
     };
   }, []);
 
-  function forgetLine() {
-    window.clearTimeout(pause.current);
-    held.current = undefined;
-    setLine(NO_LINE);
-  }
-
-  /** Good news and a change of what is wrong show at once; what is new waits for a pause. */
-  function check(now: boolean) {
-    window.clearTimeout(pause.current);
-    const typed = input.current!.value;
-    const result = checkEmail(typed);
-    const wrong = !result.ok && (now || typed.trim()) ? result.message : undefined;
-    const suggestion = result.ok ? result.suggestion : undefined;
-    const show = () => setLine({ on: true, wrong, suggestion });
-    if (!wrong && !suggestion) return setLine((before) => ({ ...before, on: false }));
-    if (now || (wrong && line.on && line.wrong)) return show();
-    if (suggestion !== line.suggestion) setLine((before) => ({ ...before, on: false }));
-    pause.current = window.setTimeout(show, PAUSE_MS);
-  }
-
   function takeSuggestion() {
-    input.current!.value = line.suggestion!;
+    email.take();
     input.current!.focus();
-    check(true);
   }
 
   function openField(event: MouseEvent) {
@@ -111,7 +86,7 @@ export function EmailStart() {
 
   function close() {
     setOpen(false);
-    forgetLine();
+    email.forget();
     const element = box.current;
     if (!element) return;
     element.style.width = `${closedWidth.current}px`;
@@ -123,26 +98,18 @@ export function EmailStart() {
     event.preventDefault();
     const field = input.current!;
     field.value = field.value.trim();
-    check(true);
-    const tooSoon = event.timeStamp - heldAt.current < READ_MS;
-    const answer = submitEmail(field.value, tooSoon ? undefined : held.current);
+    const answer = email.submit(field.value, event.timeStamp);
     if (answer === "refuse") {
-      nod(event.currentTarget);
+      nod(event.currentTarget, styles.refused);
       field.focus();
-      return;
     }
-    if (answer === "hold") {
-      held.current = field.value;
-      heldAt.current = event.timeStamp;
-      return;
-    }
+    if (answer !== "send") return;
     handOverAddress(field.value);
     // A whole page load: the sign-in page would reload itself to leave the analytics of this page
     // behind (privacy-safe-analytics.tsx), and could then ask for a second email.
     window.location.assign(productHref("/exomem/sign-in"));
   }
 
-  const wrong = line.on && line.wrong !== undefined;
   const label = authenticated === true ? HOME : authenticated === false ? START : OPEN;
   return (
     <span
@@ -173,7 +140,7 @@ export function EmailStart() {
         {/* Without a name, so that a browser that submits the form itself puts no address in the URL. */}
         <input
           ref={input}
-          onChange={() => check(false)}
+          onChange={(event) => email.check(event.target.value)}
           type="email"
           required
           autoComplete="email"
@@ -190,30 +157,10 @@ export function EmailStart() {
         {/* Inside the form: it can show the address, which no analytics may capture. */}
         <p id={lineId} role="status" className={styles.line}>
           <span className={line.on ? styles.on : undefined} inert={!line.on}>
-            {line.wrong}
-            {line.suggestion && (
-              <>
-                {emailCheckCopy.didYouMean}{" "}
-                <button
-                  type="button"
-                  // The field keeps the focus, and a phone its keyboard.
-                  onMouseDown={(event) => event.preventDefault()}
-                  onClick={takeSuggestion}
-                >
-                  {line.suggestion}
-                </button>
-              </>
-            )}
+            <EmailCheckWords line={line} onTake={takeSuggestion} />
           </span>
         </p>
       </form>
     </span>
   );
-}
-
-/** Shakes the field once more each time it refuses; a class alone would play only the first time. */
-function nod(form: HTMLFormElement) {
-  form.classList.remove(styles.refused);
-  void form.offsetWidth;
-  form.classList.add(styles.refused);
 }

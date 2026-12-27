@@ -5,7 +5,8 @@ import { CodeSlots } from "@/components/exomem/CodeSlots";
 import { TextField } from "@/components/exomem/TextField";
 import { appPagePathHere } from "@/lib/exomem-hosted/hosted-browser";
 import { JourneyPage } from "../_journey/JourneyPage";
-import { StepActions, StepHeading } from "../_journey/parts";
+import { startCopy } from "../_journey/copy";
+import { StepActions, StepHeading, StepNotice } from "../_journey/parts";
 import journey from "../_journey/journey.module.css";
 import { codeShapeValid, signSessionChallenge } from "../_factors/codes";
 import { resetCancelCopy } from "../_factors/copy";
@@ -29,7 +30,11 @@ export default function ResetClient() {
   const [screen, setScreen] = useState<Screen>({ kind: "email" });
 
   return (
-    <JourneyPage kind="quiet" stepKey={`reset-${screen.kind}`} focusHeading>
+    <JourneyPage
+      kind={screen.kind === "cancelled" ? "done" : "live"}
+      stepKey={`reset-${screen.kind}`}
+      focusHeading
+    >
       {screen.kind === "email" ? (
         <EmailScreen onEmail={(email) => setScreen({ kind: "proofs", email })} />
       ) : screen.kind === "proofs" ? (
@@ -73,20 +78,17 @@ function EmailScreen({ onEmail }: { onEmail: (email: string) => void }) {
           value={email}
           onChange={(event) => setEmail(event.target.value)}
         />
-        <StepActions primaryType="submit" primary={{ label: resetCancelCopy.emailNext, onClick: () => {} }} />
+        <StepActions
+          primaryType="submit"
+          primary={{ label: resetCancelCopy.emailNext, onClick: () => {} }}
+        />
       </form>
     </>
   );
 }
 
 /** The proofs, keyed by the typed email. */
-function ProofsView({
-  email,
-  onOutcome,
-}: {
-  email: string;
-  onOutcome: () => void;
-}) {
+function ProofsView({ email, onOutcome }: { email: string; onOutcome: () => void }) {
   const [working, setWorking] = useState<string | null>(null);
   const [line, setLine] = useState<string | null>(null);
   const [appCode, setAppCode] = useState("");
@@ -128,7 +130,12 @@ function ProofsView({
       if (!challenge.tenantId) throw new Error("no tenant");
       const signatures: CancelCodeKeySignature[] = [];
       for (const key of challenge.codeKeys) {
-        const signature = await signSessionChallenge(typedCode, challenge.tenantId, key.version, challenge.challenge);
+        const signature = await signSessionChallenge(
+          typedCode,
+          challenge.tenantId,
+          key.version,
+          challenge.challenge
+        );
         if (!signature) {
           setLine(resetCancelCopy.wrong);
           setWorking(null);
@@ -147,8 +154,17 @@ function ProofsView({
   return (
     <>
       <StepHeading title={resetCancelCopy.title} />
+      {line ? (
+        <StepNotice attention announce>
+          {line}
+        </StepNotice>
+      ) : null}
       <div className={journey.code}>
+        <span className={journey.codeLabel} aria-hidden="true">
+          {resetCancelCopy.appLabel}
+        </span>
         <CodeSlots
+          size="step"
           label={resetCancelCopy.appLabel}
           value={appCode}
           onChange={(digits) => {
@@ -164,10 +180,16 @@ function ProofsView({
           describedBy={appLineId}
           name="authenticator-code"
         />
-        <p id={appLineId} className={journey.codeLine}>{resetCancelCopy.appHint}</p>
+        <p id={appLineId} className={journey.codeLine}>
+          {resetCancelCopy.appHint}
+        </p>
         {appCode.length === 6 ? (
           <>
+            <span className={journey.codeLabel} aria-hidden="true">
+              {resetCancelCopy.appNextLabel}
+            </span>
             <CodeSlots
+              size="step"
               label={resetCancelCopy.appNextLabel}
               value={appNextCode}
               onChange={setAppNextCode}
@@ -179,6 +201,7 @@ function ProofsView({
           </>
         ) : null}
       </div>
+      <span className={journey.or}>{startCopy.or}</span>
       <form className={journey.form} onSubmit={(event) => void code(event)} noValidate>
         <TextField
           surface="page"
@@ -197,14 +220,13 @@ function ProofsView({
         />
         <StepActions
           primaryType="submit"
-          primary={{ label: working === "code" ? resetCancelCopy.appWorking : resetCancelCopy.codePrimary, working: working === "code", onClick: () => {} }}
+          primary={{
+            label: working === "code" ? resetCancelCopy.appWorking : resetCancelCopy.codePrimary,
+            working: working === "code",
+            onClick: () => {},
+          }}
         />
       </form>
-      {line ? (
-        <p className={`${journey.codeLine} ${journey.codeLineAlert}`} data-step-status>
-          {line}
-        </p>
-      ) : null}
     </>
   );
 }

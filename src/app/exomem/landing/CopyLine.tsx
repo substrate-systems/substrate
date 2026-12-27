@@ -6,7 +6,7 @@ import styles from "./CopyLine.module.css";
 
 const SAYS_MS = 1600;
 
-/** One line to copy, under a label that says whose it is. */
+/** One line to copy, under a label when the page has more than one. */
 export function CopyLine({
   label,
   text,

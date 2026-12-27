@@ -12,6 +12,9 @@ import { codeCopy, failureCopy, limitedCopy, sentCopy } from "../copy";
 before(() => {
   for (const path of [
     "../journey.module.css",
+    "../EmailField.module.css",
+    "../../landing/base.module.css",
+    "../../landing/Header.module.css",
     "../../_factors/factors.module.css",
     "../../../../components/exomem/phone.module.css",
     "../../../../components/exomem/Button.module.css",
@@ -278,7 +281,7 @@ it("sends the code on the sixth digit, clears a refused one, and stops after the
       await start.typeCode("418290");
     assert.equal(start.codesTried().length, SIGN_IN_CODE_MAX_ATTEMPTS);
     assert.ok(start.page().includes(codeCopy.spent.tries), start.page());
-    assert.equal(start.codeInput()?.disabled, true);
+    assert.equal(start.codeInput(), null, "no field takes another code");
     assert.equal(start.focused()?.textContent, sentCopy.resend, "the focus moves to the way on");
   } finally {
     await start.close();
@@ -375,7 +378,7 @@ it("says the code has expired once its time from the send has passed, and sends 
     await start.typeCode("418290");
     assert.deepEqual(start.codesTried(), []);
     assert.ok(start.page().includes(codeCopy.spent.expired), start.page());
-    assert.equal(start.codeInput()?.disabled, true);
+    assert.equal(start.codeInput(), null, "no field takes another code");
   } finally {
     Date.now = realNow;
     await start.close();

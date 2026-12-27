@@ -26,8 +26,3 @@
   padding: 0 16px 6px;
   text-align: center;
 }
-
-/* On the journey field the text clears the field's ink, as the request's origin does. */
-.pinned .text {
-  background: var(--bg-base);
-}

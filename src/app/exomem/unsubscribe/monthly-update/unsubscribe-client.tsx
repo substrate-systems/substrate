@@ -5,7 +5,8 @@ import { useEffect, useRef, useState } from "react";
 import { appPagePathHere, takeFragmentToken } from "@/lib/exomem-hosted/hosted-browser";
 import { UNSUBSCRIBE_POST_PATH } from "@/lib/exomem-hosted/whats-new-digest/unsubscribe-paths";
 import { JourneyPage } from "../../_journey/JourneyPage";
-import { StepActions, StepHeading, StepNotice } from "../../_journey/parts";
+import { ONE_MOMENT } from "../../_journey/copy";
+import { StepActions, StepHeading, StepNotice, WaitNote } from "../../_journey/parts";
 
 // These states describe this page's fixed protocol, not account data.
 type State = "checking" | "ready" | "submitting" | "done" | "invalid";
@@ -71,13 +72,15 @@ export default function UnsubscribeClient() {
 
   return (
     <JourneyPage
-      kind={state === "done" ? "done" : state === "invalid" ? "stop" : "hold"}
-      tilesIdle
+      kind={
+        state === "done" || state === "invalid" ? "stop" : state === "checking" ? "hold" : "live"
+      }
       stepKey={state}
       focusHeading={state !== "checking"}
     >
       <StepHeading title={title} />
-      <StepNotice visible={failed} alert>
+      {state === "checking" ? <WaitNote>{ONE_MOMENT}</WaitNote> : null}
+      <StepNotice visible={failed} attention announce>
         That did not go through. Try again in a moment.
       </StepNotice>
       {state === "ready" || state === "submitting" ? (

@@ -39,7 +39,7 @@ export function SourceOffer({
   ];
   return (
     <p className={classes.filter(Boolean).join(" ")}>
-      <span className={styles.text}>
+      <span data-field-clear>
         Source code:{" "}
         {sourceOfferLinks(release).map((link, index) => (
           <span key={link.href}>

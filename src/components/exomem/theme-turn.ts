@@ -8,9 +8,9 @@
  * in every key frame, so the browser moves all boxes at once.
  */
 
-/** A canvas on the page: it must be in the new theme before the browser takes its picture. */
+/** A drawing on the page: it must be in the new theme before the browser takes its picture. */
 export type ThemeTurnParticipant = {
-  readonly canvas: HTMLCanvasElement;
+  readonly canvas: Element;
   /** Points that turn on their own: x, y and radius in the window. */
   visiblePoints(): [number, number, number][];
   /** Lines that run out on their own: the x and y of both ends in the window. */

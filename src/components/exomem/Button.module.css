@@ -157,3 +157,110 @@
 .button[aria-busy="true"] {
   cursor: default;
 }
+
+/* A flow page's actions (evermatter-landing.html, .btn and .jx): as large as the field over them,
+   and in the page's own letters. */
+.step {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  box-sizing: border-box;
+  height: auto;
+  min-height: 58px;
+  padding: 10px 24px;
+  border-color: var(--exo-border-strong);
+  border-radius: 15px;
+  background: var(--bg-base);
+  font: 500 18px/24px var(--font-sans-exo);
+  text-align: center;
+  white-space: normal;
+  transition:
+    background 0.2s,
+    transform 0.2s;
+}
+
+.step.primary {
+  border-color: var(--fg-primary);
+  background: var(--fg-primary);
+}
+
+.ghostStep {
+  padding: 4px 8px;
+  border-radius: 8px;
+  color: var(--fg-secondary);
+  font: 400 16px/24px var(--font-sans-exo);
+  white-space: normal;
+  transition: color 0.2s;
+}
+
+.copy {
+  min-width: 96px;
+  height: 42px;
+  padding: 0 18px;
+  border-color: var(--exo-border-strong);
+  border-radius: 12px;
+  font: 500 15px/1 var(--font-sans-exo);
+}
+
+.step:active {
+  transform: scale(0.98);
+}
+
+.button.step:disabled,
+.button.step[aria-disabled="true"]:not([aria-busy="true"]) {
+  opacity: 0.55;
+  transform: none;
+}
+
+.step[aria-busy="true"]::before {
+  flex: none;
+  box-sizing: border-box;
+  width: 18px;
+  height: 18px;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  content: "";
+  animation: turn 0.8s linear infinite;
+}
+
+@keyframes turn {
+  to {
+    transform: rotate(1turn);
+  }
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .step:not(:disabled, [aria-disabled="true"]):hover {
+    background: var(--bg-hover);
+  }
+
+  .step.primary:not(:disabled, [aria-disabled="true"]):hover {
+    background: var(--fg-body);
+  }
+}
+
+@media (max-width: 699px) {
+  .step {
+    font-size: 17px;
+  }
+}
+
+@media (min-width: 1900px) {
+  .step {
+    font-size: 20px;
+    line-height: 28px;
+  }
+
+  .ghostStep {
+    font-size: 19px;
+    line-height: 28px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .step[aria-busy="true"]::before {
+    animation: none;
+  }
+}

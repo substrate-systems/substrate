@@ -9,6 +9,9 @@ import type { StartLimit } from "@/lib/exomem/access-limits";
 /** The board's retry label, on "That didn’t finish" and wherever a step can be tried again. */
 export const TRY_AGAIN = "Try again";
 
+/** Beside the waiting dot, while a page checks something that takes no more than a moment. */
+export const ONE_MOMENT = "One moment";
+
 /** The Journey board's own name for an app it cannot name ("other" in its APPS). */
 export const UNNAMED_APP = "your app";
 
@@ -30,6 +33,8 @@ export const startCopy = {
     primary: "Email me a sign-in code",
   }),
   emailLabel: "Email",
+  /** Between the email and a passkey, which are two ways to the same place. */
+  or: "or",
   reviewerLink: "App reviewer? Sign in here",
   switched: (email: string) => `Signed out of ${email}. Enter the email you want to use.`,
 };
@@ -57,8 +62,6 @@ export const sentCopy = {
   title: "Check your email",
   /** An app's sign-in names the app that waits for it. */
   titleForApp: (app: string) => `Check your email to connect ${app}`,
-  /** Read before the drawn email's sender, which is a picture for everyone else. */
-  from: "Email from",
   sentTo: "Sent to",
   change: "Change",
   /** Shown once a minute has passed since the send, when the email may have gone to spam. */
@@ -283,7 +286,6 @@ export const waitingCopy = {
 export const otherAppCopy = {
   title: "Add Evermatter to your app",
   lede: "Paste this address into the app’s connector or MCP settings. The app then opens a page here to confirm.",
-  addressLabel: "Evermatter address",
 };
 
 export const joinedCopy = {
@@ -339,8 +341,8 @@ export const consentCopy = {
         : "Your last payment failed. Evermatter is read-only while Paddle retries. We don’t know when retries will end; the subscription ends after that.",
     fixBilling: "Fix billing",
   },
-  footer: (from: string) => `evermatter · request from ${from}`,
-  onThisComputer: (app: string) => `${app} on this computer`,
+  /** On a step whose own words do not name the app. */
+  requestFrom: (app: string) => `Request from ${app}`,
 };
 
 export const handbackCopy = {
@@ -481,6 +483,13 @@ export const failureCopy = {
 export const claimCopy = (name: string) => `App-supplied name: “${name}”`;
 
 /**
+ * Beside the name claim: where the answer goes, which the app cannot make up. Null is an app on
+ * this computer.
+ */
+export const returnsToCopy = (host: string | null) =>
+  `Sends you back to: ${host === null ? "this computer" : `“${host}”`}`;
+
+/**
  * Beside the name claim, for a CIMD app: the host its client document was
  * fetched from. That host is what Exomem verified; the app's own name is not.
  */
@@ -488,3 +497,17 @@ export const vouchedCopy = (host: string) => `Verified host: “${host}”`;
 
 /** A date the account does not know yet (Known with a reason), in a sentence that needs one. */
 export const unknownDate = "a date not known yet";
+
+export const notFoundCopy = {
+  tab: "Page not found",
+  title: "This page isn’t here",
+  home: "Go to Home",
+  main: "Evermatter main page",
+} as const;
+
+/** While the browser itself reports no connection. */
+export const offlineCopy = {
+  title: "You’re offline",
+  lede: "This page comes back by itself when you’re online. Nothing you did is lost.",
+  waiting: "Waiting for a connection",
+} as const;

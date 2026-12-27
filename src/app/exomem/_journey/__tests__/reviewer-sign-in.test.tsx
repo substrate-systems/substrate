@@ -9,6 +9,9 @@ import { reviewerCopy, startCopy } from "../copy";
 before(() => {
   for (const path of [
     "../journey.module.css",
+    "../EmailField.module.css",
+    "../../landing/base.module.css",
+    "../../landing/Header.module.css",
     "../../_factors/factors.module.css",
     "../../../../components/exomem/phone.module.css",
     "../../../../components/exomem/Button.module.css",

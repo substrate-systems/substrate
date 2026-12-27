@@ -2,11 +2,9 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "@/components/exomem/Button";
-import { Mark } from "@/components/exomem/Mark";
-import { EXOMEM_SENDER } from "@/lib/exomem-hosted/mail-sender";
 import { STORED_READ, STORED_WRITE, storedScope } from "@/lib/exomem/oauth-scopes";
 import { Notice } from "@/components/exomem/Notice";
-import { FadeIn, Swap } from "@/components/exomem/Transitions";
+import { Swap } from "@/components/exomem/Transitions";
 import { SegmentedSwitch } from "@/components/exomem/SegmentedSwitch";
 import {
   INVOLVEMENT_LEVELS,
@@ -18,6 +16,7 @@ import {
   claimCopy,
   consentCopy,
   joinedCopy,
+  returnsToCopy,
   sentCopy,
   signedInCopy,
   vouchedCopy,
@@ -25,9 +24,18 @@ import {
 import phone from "@/components/exomem/phone.module.css";
 import styles from "./journey.module.css";
 
-export function StepHeading({ title, lede }: { title: string; lede?: ReactNode }) {
+export function StepHeading({
+  title,
+  lede,
+  wide = false,
+}: {
+  title: string;
+  lede?: ReactNode;
+  /** The title may go past the column, so that an app's name stays on one line with it. */
+  wide?: boolean;
+}) {
   return (
-    <div className={styles.heading}>
+    <div className={wide ? `${styles.heading} ${styles.headingWide}` : styles.heading}>
       <h1 className={styles.title} tabIndex={-1}>
         <Swap k={title}>{title}</Swap>
       </h1>
@@ -60,10 +68,25 @@ export function StepLink({
   );
 }
 
+/** A line of small text under a step's controls. */
+export function StepNote({
+  children,
+  announce = false,
+}: {
+  children: ReactNode;
+  announce?: boolean;
+}) {
+  return (
+    <p className={styles.note} data-step-status={announce || undefined}>
+      {children}
+    </p>
+  );
+}
+
 /**
- * The step's notice: a muted edge, or amber (`attention`) for a live state that needs
- * the person now. A failed attempt is also an alert, so it is announced; `announce`
- * announces a notice card the same way.
+ * The step's notice: a quiet line around it, or a stronger one (`attention`) for a live state that
+ * needs the person now. A failed attempt is one line of text, an alert, so it is announced;
+ * `announce` announces a notice card the same way.
  */
 export function StepNotice({
   children,
@@ -83,21 +106,19 @@ export function StepNotice({
 }) {
   if (!visible) return null;
   return (
-    <FadeIn className={alert ? `${styles.notice} ${styles.errorNotice}` : styles.notice}>
-      <div
-        className={alert ? `${styles.notice} ${styles.errorNotice}` : styles.notice}
-        id={id}
-        data-step-status={alert || announce || undefined}
-      >
-        {alert ? (
-          children
-        ) : (
-          <Notice attention={attention} size="flow">
-            {children}
-          </Notice>
-        )}
-      </div>
-    </FadeIn>
+    <div
+      className={alert ? `${styles.notice} ${styles.errorNotice}` : styles.notice}
+      id={id}
+      data-step-status={alert || announce || undefined}
+    >
+      {alert ? (
+        children
+      ) : (
+        <Notice attention={attention} size="flow">
+          {children}
+        </Notice>
+      )}
+    </div>
   );
 }
 
@@ -108,9 +129,11 @@ type Action = {
   working?: boolean;
   /** Disabled while the label counts down a wait. */
   countdown?: boolean;
+  /** Large, with a line around it: a second way on, or a main action that waits. */
+  bordered?: boolean;
 };
 
-/** The step's main action, full width, and its quiet second action under it. */
+/** The step's main action, full width, and its second action under it, quiet unless `bordered`. */
 export function StepActions({
   primary,
   secondary,
@@ -126,8 +149,8 @@ export function StepActions({
       {primary ? (
         <div className={styles.primary}>
           <Button
-            variant="primary"
-            size="page"
+            variant={primary.bordered ? "secondary" : "primary"}
+            size="step"
             type={primaryType}
             onClick={primaryType === "submit" ? undefined : primary.onClick}
             disabled={primary.disabled}
@@ -139,15 +162,17 @@ export function StepActions({
         </div>
       ) : null}
       {secondary ? (
-        <Button
-          variant="ghost"
-          size="page"
-          onClick={secondary.onClick}
-          disabled={secondary.disabled}
-          working={secondary.working}
-        >
-          {secondary.label}
-        </Button>
+        <div className={secondary.bordered ? styles.primary : undefined}>
+          <Button
+            variant={secondary.bordered ? "secondary" : "ghost"}
+            size="step"
+            onClick={secondary.onClick}
+            disabled={secondary.disabled}
+            working={secondary.working}
+          >
+            {secondary.label}
+          </Button>
+        </div>
       ) : null}
     </div>
   );
@@ -199,10 +224,24 @@ export function EndedActions({
         working: resubscribe.opening,
         onClick: () => void resubscribe.subscribe(),
       }}
-      secondary={exportMemory}
+      secondary={{ ...exportMemory, bordered: true }}
     />
   ) : (
     <StepActions primary={exportMemory} />
+  );
+}
+
+/** What a step changes and what it leaves, each under its label. */
+export function FactsCard({ facts }: { facts: readonly (readonly [string, string])[] }) {
+  return (
+    <dl className={styles.facts}>
+      {facts.map(([label, value]) => (
+        <div key={label}>
+          <dt>{label}</dt>
+          <dd>{value}</dd>
+        </div>
+      ))}
+    </dl>
   );
 }
 
@@ -230,7 +269,7 @@ export function PriceCard({
 }) {
   return (
     <div className={`${styles.panel} ${styles.price}`}>
-      <span className={`${styles.panelLabel} ${styles.priceLabel}`}>{label}</span>
+      <span className={styles.priceLabel}>{label}</span>
       <div className={styles.priceRow}>
         <span className={styles.priceMain}>{main}</span>
         {was ? <s className={styles.priceWas}>{was}</s> : null}
@@ -249,8 +288,8 @@ export function openElsewhere(url: string): void {
 const KEPT_LOCAL_CHARACTERS = 6;
 
 /**
- * "Signed in as … · Switch account". A desktop repeats the header's email here only
- * on some steps (`onDesktop`); a phone has no header email, so it always shows.
+ * "Signed in as … · Switch account". The header names the account too, so a desktop repeats it
+ * only on some steps (`onDesktop`); on a phone it is the way to switch.
  */
 export function SignedInLine({
   email,
@@ -317,51 +356,21 @@ export function WaitNote({ children }: { children: ReactNode }) {
 /** A settled, current state: a still amber dot. */
 export function DoneLine({ children }: { children: ReactNode }) {
   return (
-    <div className={`${styles.statusLine} ${styles.done}`}>
+    <div className={styles.statusLine}>
       <span className={styles.dot} aria-hidden="true" />
       {children}
     </div>
   );
 }
 
-/** The board's working bar, for a step with nothing to press while the server works. */
-export function WorkingBar({ label }: { label: string }) {
-  return (
-    <div className={styles.working} data-step-status>
-      <div className={styles.workingBar} />
-      <span className={styles.status}>{label}</span>
-    </div>
-  );
-}
-
-/**
- * The email to look for, drawn as an inbox lists its sender: the Evermatter mark, the sender's
- * name and address. No subject, as it differs by outcome. Screen readers hear it as "Email from"
- * the sender; the code field carries the step.
- */
-export function CodeEmail() {
-  // The sender as an inbox lists it, from the sender the mail goes out as. The subject differs by
-  // outcome (a code, or a waitlist place), so the drawing shows only what every email shares.
-  return (
-    <div className={`${styles.panel} ${styles.mailRow}`}>
-      <span className={styles.mailMark} aria-hidden="true">
-        <Mark size={18} />
-      </span>
-      <span className={styles.mailText}>
-        <span className={styles.srOnly}>{sentCopy.from} </span>
-        <span className={styles.mailSender}>{EXOMEM_SENDER.senderName}</span>
-        <span className={styles.mailAddress}>{EXOMEM_SENDER.senderEmail}</span>
-      </span>
-    </div>
-  );
-}
-
-/** Where the email went, with Change beside it. */
+/** Where the email went, with the way back to another address. */
 export function SentLine({ email, onChange }: { email: string; onChange: () => void }) {
   return (
-    <div className={styles.sentLine}>
+    <div className={`${styles.panel} ${styles.sent}`}>
       <span className={styles.sentLabel}>{sentCopy.sentTo}</span>
-      <span className={styles.sentAddress}>{email}</span>
+      <span className={styles.sentAddress} title={email}>
+        {email}
+      </span>
       <button type="button" className={styles.sentChange} onClick={onChange}>
         {sentCopy.change}
       </button>
@@ -377,12 +386,13 @@ export function SentLine({ email, onChange }: { email: string; onChange: () => v
 export function ScopesCard({
   scopes,
   readOnly,
-  claimedName,
+  claim,
   vouchedHost,
 }: {
   scopes: string[];
   readOnly: boolean;
-  claimedName?: string | null;
+  /** A name that the app gave itself, and the host that gets the answer; null is this computer. */
+  claim?: { name: string; returnsTo: string | null } | null;
   /** A CIMD client's verified host: what Exomem actually vouched for. */
   vouchedHost?: string | null;
 }) {
@@ -398,10 +408,12 @@ export function ScopesCard({
       {read ? <ScopeLine text={copy.why} /> : null}
       <li className={styles.scopeFootnote}>
         {copy.footnote}
-        {claimedName ? (
+        {claim ? (
           <>
             <br />
-            <span>{claimCopy(claimedName)}</span>
+            <span>{claimCopy(claim.name)}</span>
+            <br />
+            <span>{returnsToCopy(claim.returnsTo)}</span>
           </>
         ) : null}
         {vouchedHost ? (
@@ -418,9 +430,6 @@ export function ScopesCard({
 function ScopeLine({ text, paused = false }: { text: string; paused?: boolean }) {
   return (
     <li className={paused ? `${styles.scope} ${styles.scopePaused}` : styles.scope}>
-      <span className={styles.scopeMark} aria-hidden="true">
-        {paused ? "–" : "✓"}
-      </span>
       <span className={styles.scopeText}>{text}</span>
       {paused ? <span className={styles.scopeNote}>{consentCopy.scopes.paused}</span> : null}
     </li>
@@ -508,22 +517,24 @@ export function LevelTune({
         }}
         description={current.description}
       />
+      {/* Whether the pick was saved. Its line stays, so that the step holds still. */}
       <p className={styles.saveNote} data-step-status>
         {saveNote ?? "\u00a0"}
       </p>
-      <div className={styles.blockHead}>
-        <span>{joinedCopy.instructions(current.label)}</span>
-        <span className={styles.blockCount}>
-          {joinedCopy.characters(COUNT.format(current.block.length))}
-        </span>
-      </div>
-      <div className={styles.block}>{current.block}</div>
-      <div className={styles.pasteRow}>
-        <span className={styles.pasteHint}>{joinedCopy.paste}</span>
-        {/* The board's block copy button: min-width 112, the shared detail size. */}
-        <Button size="detail" onClick={copy} aria-live="polite">
-          {copied ? joinedCopy.copied : joinedCopy.copy}
-        </Button>
+      <div className={styles.block}>
+        <div className={styles.blockHead}>
+          <span>{joinedCopy.instructions(current.label)}</span>
+          <span className={styles.blockCount}>
+            {joinedCopy.characters(COUNT.format(current.block.length))}
+          </span>
+        </div>
+        <div className={styles.blockText}>{current.block}</div>
+        <p className={styles.pasteHint}>{joinedCopy.paste}</p>
+        <div>
+          <Button size="copy" onClick={copy} aria-live="polite">
+            {copied ? joinedCopy.copied : joinedCopy.copy}
+          </Button>
+        </div>
       </div>
     </div>
   );

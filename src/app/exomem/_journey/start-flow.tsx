@@ -23,6 +23,7 @@ import {
   breakCopy,
   failureCopy,
   limitedCopy,
+  offlineCopy,
   reviewerCopy,
   sentCopy,
   startCopy,
@@ -31,7 +32,16 @@ import {
 } from "./copy";
 import { signInFollowTarget } from "../_factors/follow";
 import { JourneyPage, type AppTile } from "./JourneyPage";
-import { CodeEmail, openElsewhere, SentLine, StepActions, StepHeading, StepNotice } from "./parts";
+import { EmailField } from "./EmailField";
+import {
+  openElsewhere,
+  SentLine,
+  StepActions,
+  StepHeading,
+  StepNote,
+  StepNotice,
+  WaitNote,
+} from "./parts";
 import {
   clearCodeStep,
   parseStoredCodeStep,
@@ -41,6 +51,7 @@ import {
 } from "./code-step-store";
 import { SignInCode, type SpentCode } from "./sign-in-code-form";
 import { ChallengeError, useTurnstile } from "./turnstile";
+import { useOnline } from "./use-online";
 import type { PasskeyAvailability } from "../_factors/availability";
 import { passkeySignInCopy } from "../_factors/copy";
 import { followSignIn } from "../_factors/follow";
@@ -63,7 +74,7 @@ type StartFlowProps = {
   /** The maintained HTTPS status page (`statusPageUrl()`); the screen always offers it. */
   statusPageUrl: string;
   /** The frame the page draws around the steps. */
-  frame: { app?: AppTile; footer?: string | null };
+  frame: { app?: AppTile };
   /** What passkeys this page may offer (`passkeyAvailability()` on the server). */
   passkeys: PasskeyAvailability;
   /** A notice to show over the form when it first appears (signed out, a spent link). */
@@ -174,6 +185,7 @@ function StartSteps({
   const [step, setStep] = useState<
     "form" | "sent" | "limited" | "reviewer" | "unreachable" | "second"
   >(restored ? "sent" : "form");
+  const online = useOnline();
   const [retryIn, setRetryIn] = useState(8);
   const [retryAttempt, setRetryAttempt] = useState(0);
   // A restored code step takes the focus as a fresh one does, so typing goes straight to the field.
@@ -190,7 +202,7 @@ function StartSteps({
   const form = useRef<HTMLFormElement>(null);
   const focusEmail = useRef(false);
   const [sending, setSending] = useState(false);
-  const [failure, setFailure] = useState<string | null>(null);
+  const [failure, setFailure] = useState<"challenge" | "invalidEmail" | null>(null);
   const [shownNotice, setShownNotice] = useState(notice ?? null);
   const [retryAt, setRetryAt] = useState(restored?.retryAt ?? 0);
   // When this window's latest email was asked for: the code it carries works for a fixed time from then.
@@ -372,9 +384,15 @@ function StartSteps({
       }
     };
     timer = window.setTimeout(tick, 1000);
+    // A connection that comes back is worth a read at once, not at the end of a long wait.
+    const back = () => {
+      remaining = 1;
+    };
+    window.addEventListener("online", back);
     return () => {
       active = false;
       window.clearTimeout(timer);
+      window.removeEventListener("online", back);
     };
   }, [step, retryAttempt]);
   useEffect(() => {
@@ -443,9 +461,7 @@ function StartSteps({
       setStep("unreachable");
     } else {
       setSentVersion(version);
-      setFailure(
-        outcome.kind === "invalid_email" ? failureCopy.invalidEmail : failureCopy.challenge
-      );
+      setFailure(outcome.kind === "invalid_email" ? "invalidEmail" : "challenge");
       // The address is what to fix, so the cursor goes back to it (the form step only; a resend has no field).
       if (outcome.kind === "invalid_email")
         form.current?.querySelector<HTMLInputElement>('input[name="email"]')?.focus();
@@ -471,30 +487,17 @@ function StartSteps({
     setStep("form");
   }
 
-  function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!event.currentTarget.checkValidity()) {
-      event.currentTarget.querySelector<HTMLInputElement>("input:invalid")?.focus();
-      return;
-    }
-    void send();
-  }
-
   const heading = context.kind === "web" ? startCopy.web : startCopy.app(context.app);
   const passkey = usePasskeySignIn({
     enabled: passkeys.signIn && step === "form",
     formNonce: formNonce ?? null,
   });
 
+  /** What stopped the last attempt to sign in, for the notice over the field. */
+  const trouble = failure === "challenge" ? failureCopy.challenge : passkey.message;
+
   if (step === "second") {
-    return (
-      <SecondStep
-        passkeysHere={passkeys.here}
-        app={frame.app}
-        footer={frame.footer}
-        onRestart={changeAddress}
-      />
-    );
+    return <SecondStep passkeysHere={passkeys.here} app={frame.app} onRestart={changeAddress} />;
   }
 
   if (step === "reviewer") {
@@ -513,26 +516,33 @@ function StartSteps({
 
   return (
     <JourneyPage
-      kind={step === "unreachable" ? "stop" : "quiet"}
+      kind={step === "unreachable" ? "stop" : "live"}
       app={frame.app}
-      footer={frame.footer}
       stepKey={step}
+      // The other steps name the app in their title.
+      nameApp={step === "limited" || step === "unreachable"}
       focusHeading={focusStep}
     >
       {step === "unreachable" ? (
         <>
           <StepHeading
-            title="We can’t reach Evermatter"
-            lede="Your connection or our server stopped answering. Nothing you did is lost."
+            title={online ? "We can’t reach Evermatter" : offlineCopy.title}
+            lede={
+              online
+                ? "Your connection or our server stopped answering. Nothing you did is lost."
+                : offlineCopy.lede
+            }
           />
-          <div className={styles.group}>
-            {challenge}
-            <StepNotice>
+          {challenge}
+          {online ? (
+            <StepNote>
               Trying again in {retryIn}
               {"\u00a0"}s.
               {" If it keeps happening, our status page says why."}
-            </StepNotice>
-          </div>
+            </StepNote>
+          ) : (
+            <WaitNote>{offlineCopy.waiting}</WaitNote>
+          )}
           <StepActions
             primary={{
               label: sending ? "Trying…" : "Try now",
@@ -548,27 +558,31 @@ function StartSteps({
       ) : step === "limited" ? (
         <>
           <StepHeading title={limitedCopy.title[limitedBy]} lede={limitedCopy.lede[limitedBy]} />
-          <div className={styles.group}>
-            {challenge}
-            <StepNotice alert={!!failure}>
-              {failure ??
-                (waitLeft > 0
-                  ? limitedCopy.wait(waitInWords(Math.ceil(waitLeft / 1000)))
-                  : limitedCopy.nowAllowed)}
+          {failure ? (
+            <StepNotice attention announce>
+              {failureCopy[failure]}
             </StepNotice>
-          </div>
+          ) : (
+            <StepNote>
+              {waitLeft > 0
+                ? limitedCopy.wait(waitInWords(Math.ceil(waitLeft / 1000)))
+                : limitedCopy.nowAllowed}
+            </StepNote>
+          )}
           <SignInCode
             key={sentVersion}
             formNonce={formNonce}
             sentAt={null}
             onSecondStep={() => setStep("second")}
           />
+          {challenge}
           <StepActions
             primary={{
               label: resendLabel,
               working: sending,
               disabled: waitLeft > 0,
               countdown: true,
+              bordered: true,
               onClick: () => void send(),
             }}
             secondary={{ label: sentCopy.differentEmail, onClick: changeAddress }}
@@ -579,7 +593,7 @@ function StartSteps({
           <StepHeading
             title={context.kind === "app" ? sentCopy.titleForApp(context.app) : sentCopy.title}
           />
-          <CodeEmail />
+          <SentLine email={sentEmail} onChange={changeAddress} />
           <SignInCode
             key={sentVersion}
             formNonce={formNonce}
@@ -587,14 +601,13 @@ function StartSteps({
             onSpent={setSpent}
             onSecondStep={() => setStep("second")}
           />
-          <div className={styles.group}>
-            <SentLine email={sentEmail} onChange={changeAddress} />
-            {challenge}
-          </div>
-          <StepNotice visible={late && spent === null}>{sentCopy.spam}</StepNotice>
-          <StepNotice alert visible={!!failure}>
-            {failure ?? failureCopy.generic}
-          </StepNotice>
+          {challenge}
+          {late && spent === null ? <StepNote>{sentCopy.spam}</StepNote> : null}
+          {failure ? (
+            <StepNotice attention announce>
+              {failureCopy[failure]}
+            </StepNotice>
+          ) : null}
           <div className={styles.actions}>
             {inboxAction && spent === null ? (
               <div className={styles.primary}>
@@ -602,7 +615,7 @@ function StartSteps({
                     which keeps the code step open behind it. */}
                 <ButtonLink
                   variant="primary"
-                  size="page"
+                  size="step"
                   href={inboxAction.href}
                   {...(inboxAction.newTab ? { target: "_blank", rel: "noopener noreferrer" } : {})}
                 >
@@ -610,14 +623,14 @@ function StartSteps({
                 </ButtonLink>
               </div>
             ) : null}
-            {/* Once no code can work here, a new email is the step's main action. */}
-            <div className={inboxAction && spent === null ? undefined : styles.primary}>
+            <div className={styles.primary}>
               {/* After the field locks, the button takes the focus, so it stays focusable while
                   its countdown runs and does nothing until it ends. */}
               <Button
                 ref={resendButton}
-                variant={inboxAction && spent === null ? "ghost" : "primary"}
-                size="page"
+                // Once no code can work here, a new email is the step's main action.
+                variant={spent === null ? "secondary" : "primary"}
+                size="step"
                 disabled={spent === null && waitLeft > 0}
                 aria-disabled={spent !== null && waitLeft > 0 ? true : undefined}
                 countdown
@@ -629,60 +642,59 @@ function StartSteps({
                 {resendLabel}
               </Button>
             </div>
+            {spent !== null ? (
+              <Button variant="ghost" size="step" onClick={changeAddress}>
+                {sentCopy.differentEmail}
+              </Button>
+            ) : null}
           </div>
         </>
       ) : (
         <>
-          <StepHeading title={heading.title} lede={heading.lede} />
-          {shownNotice ? (
+          <StepHeading title={heading.title} lede={trouble === null ? heading.lede : undefined} />
+          {trouble !== null ? (
+            <StepNotice attention announce>
+              {trouble}
+            </StepNotice>
+          ) : shownNotice ? (
             <StepNotice attention={shownNotice.attention}>{shownNotice.text}</StepNotice>
           ) : null}
-          <form ref={form} className={styles.form} onSubmit={submit} noValidate>
-            <div className={styles.group}>
-              <TextField
-                surface="page"
-                label={startCopy.emailLabel}
-                type="email"
-                name="email"
-                // With passkeys on, the field's autofill also lists saved passkeys (decision 2).
-                autoComplete={passkey.offered ? "username webauthn" : "email"}
-                inputMode="email"
-                required
-                value={email}
-                onChange={(event) => {
-                  setEmail(event.target.value);
-                  setFailure(null);
-                  void startChallenge();
-                }}
-                error={failure ?? undefined}
-              />
-              {challenge}
-            </div>
-            <StepActions
-              primaryType="submit"
-              primary={{
-                label: sending ? "Sending…" : heading.primary,
-                working: sending,
-                onClick: () => {},
-              }}
-              secondary={
-                passkey.offered
-                  ? {
-                      label: passkey.working ? passkeySignInCopy.working : passkeySignInCopy.button,
-                      working: passkey.working,
-                      onClick: () => void passkey.signInWithButton(),
-                    }
-                  : null
-              }
-            />
-            <StepNotice alert visible={passkey.message !== null}>
-              {passkey.message}
-            </StepNotice>
-          </form>
+          <EmailField
+            form={form}
+            value={email}
+            onChange={(value) => {
+              setEmail(value);
+              setFailure(null);
+              void startChallenge();
+            }}
+            onSubmit={() => void send()}
+            refused={failure === "invalidEmail"}
+            // With passkeys on, the field's autofill also lists saved passkeys (decision 2).
+            autoComplete={passkey.offered ? "username webauthn" : "email"}
+            challenge={challenge}
+          >
+            <Button variant="primary" size="step" type="submit" working={sending}>
+              {sending ? "Sending…" : heading.primary}
+            </Button>
+          </EmailField>
+          {passkey.offered ? (
+            <>
+              <span className={styles.or}>{startCopy.or}</span>
+              <div className={styles.primary}>
+                <Button
+                  size="step"
+                  working={passkey.working}
+                  onClick={() => void passkey.signInWithButton()}
+                >
+                  {passkey.working ? passkeySignInCopy.working : passkeySignInCopy.button}
+                </Button>
+              </div>
+            </>
+          ) : null}
           {reviewerEnabled ? (
             <button
               type="button"
-              className={`${styles.reviewerLink} ${phone.hitArea}`}
+              className={`${styles.stepLink} ${phone.hitArea}`}
               onClick={() => {
                 setFailure(null);
                 setStep("reviewer");
@@ -761,24 +773,15 @@ function ReviewerSignIn({
       : reviewerCopy.failedOnWeb;
   return (
     <JourneyPage
-      kind="quiet"
+      kind="live"
       app={frame.app}
-      footer={frame.footer}
       stepKey="reviewer"
+      nameApp
       focusHeading
       announceKey={failures}
     >
-      <StepHeading
-        title={reviewerCopy.title}
-        lede={
-          <>
-            {reviewerCopy.lede}
-            <span className={styles.reviewerNoteInLede}> {reviewerCopy.note}</span>
-          </>
-        }
-      />
-      {/* The Journey board's failure: a notice above the fields, with an amber edge and an
-          amber password border. It stays until the next answer, so the fields hold still. */}
+      <StepHeading title={reviewerCopy.title} lede={reviewerCopy.lede} />
+      {/* The notice stays until the next answer, so the fields hold still. */}
       <StepNotice attention announce visible={failed} id={failureId}>
         {failure}
       </StepNotice>
@@ -809,12 +812,10 @@ function ReviewerSignIn({
         <StepActions
           primaryType="submit"
           primary={{ label: reviewerCopy.primary, working: submitting, onClick: () => {} }}
-          secondary={{ label: reviewerCopy.back, onClick: onBack }}
         />
       </form>
-      <div className={`${styles.reviewerNote} ${styles.reviewerNoteApart}`}>
-        {reviewerCopy.note}
-      </div>
+      <StepNote>{reviewerCopy.note}</StepNote>
+      <StepActions secondary={{ label: reviewerCopy.back, onClick: onBack }} />
     </JourneyPage>
   );
 }

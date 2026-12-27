@@ -6,16 +6,18 @@ type SwitchProps = {
   description?: ReactNode;
   checked: boolean;
   onChange: (checked: boolean) => void;
+  /** On a flow page, among its large fields and buttons. */
+  surface?: "page";
 };
 
 /** An on/off setting. The whole row is the control, not just the track. */
-export function Switch({ label, description, checked, onChange }: SwitchProps) {
+export function Switch({ label, description, checked, onChange, surface }: SwitchProps) {
   return (
     <button
       type="button"
       role="switch"
       aria-checked={checked}
-      className={styles.row}
+      className={surface ? `${styles.row} ${styles.onPage}` : styles.row}
       onClick={() => onChange(!checked)}
     >
       <span className={styles.text}>

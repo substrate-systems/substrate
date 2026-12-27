@@ -1,5 +1,4 @@
 import type { Metadata } from "next";
-import home from "../home/home.module.css";
 import DeleteClient from "./delete-client";
 
 export const dynamic = "force-dynamic";
@@ -12,9 +11,5 @@ export const metadata: Metadata = {
 };
 
 export default function DeleteExomemPage() {
-  return (
-    <main className={`${home.page} brand-evermatter`}>
-      <DeleteClient />
-    </main>
-  );
+  return <DeleteClient />;
 }

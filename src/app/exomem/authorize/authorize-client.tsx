@@ -26,6 +26,7 @@ import {
   SignedInLine,
   StepActions,
   StepHeading,
+  StepNote,
   StepNotice,
 } from "../_journey/parts";
 import { useReaderDate } from "../_journey/reader-date";
@@ -56,12 +57,6 @@ export type RequestApp = {
   /** A CIMD client's verified host, shown beside its name claim; null otherwise. */
   vouchedHost: string | null;
 };
-
-/** The footer names the code destination; app-name claims appear beside consent. */
-function requestFooter(app: RequestApp): string {
-  const from = app.loopback ? consentCopy.onThisComputer(app.displayName) : app.redirectHost;
-  return consentCopy.footer(from);
-}
 
 type ConsentRequest = {
   app: RequestApp;
@@ -100,20 +95,20 @@ const KIND: Record<Phase, FieldKind> = {
   paused: "stop",
   suspended: "stop",
   connecterror: "stop",
-  unconfirmed: "hold",
-  signedout: "quiet",
-  switched: "quiet",
-  subscribe: "quiet",
-  declined: "quiet",
+  unconfirmed: "stop",
+  signedout: "live",
+  switched: "live",
+  subscribe: "live",
+  declined: "stop",
   confirming: "hold",
   connect: "live",
-  again: "live",
+  again: "done",
   preparing: "live",
   readonly: "live",
   connecting: "go",
   sealing: "done",
   handback: "done",
-  // The app keeps the connection it has: the board draws kept as connected.
+  // The app keeps the connection it has.
   kept: "done",
 };
 
@@ -186,12 +181,7 @@ export default function AuthorizeClient({
 }) {
   if (!request) {
     return (
-      <JourneyPage
-        kind="stop"
-        app={expiredApp ? appTile(expiredApp) : undefined}
-        footer={expiredApp ? requestFooter(expiredApp) : null}
-        stepKey="expired"
-      >
+      <JourneyPage kind="stop" app={expiredApp ? appTile(expiredApp) : undefined} stepKey="expired">
         <StepHeading
           title={breakCopy.expired.title}
           lede={breakCopy.expired.lede(requestLife, expiredApp?.displayName ?? UNNAMED_APP)}
@@ -328,8 +318,10 @@ function Consent({
   }
 
   const tile = appTile(app);
-  const footer = requestFooter(app);
-  const claimedName = app.nameClaimedByApp ? app.displayName : null;
+  // A name that the app gave itself stands beside the place that gets the answer.
+  const claim = app.nameClaimedByApp
+    ? { name: app.displayName, returnsTo: app.loopback ? null : app.redirectHost }
+    : null;
 
   if (current === "signedout" || current === "switched") {
     return (
@@ -338,7 +330,7 @@ function Consent({
         context={{ kind: "app", app: name, nonce, requestLife }}
         reviewerEnabled={request.reviewerEnabled}
         statusPageUrl={statusPageUrl}
-        frame={{ app: tile, footer }}
+        frame={{ app: tile }}
         passkeys={request.passkeys}
         notice={
           current === "switched" && request.email
@@ -393,23 +385,28 @@ function Consent({
     case "connecting": {
       const again = current === "again";
       const readOnly = current === "readonly";
+      const notNow = {
+        label: again ? consentCopy.again.keep : consentCopy.notNow,
+        working: busy === "kept" || busy === "declined",
+        onClick: () => void decline(again ? "kept" : "declined"),
+      };
       body = (
         <>
           <StepHeading
+            wide
             title={again ? consentCopy.again.title(name) : consentCopy.title(name)}
             lede={
               again
                 ? consentCopy.again.lede
                 : readOnly
                   ? consentCopy.readOnly.lede
-                  : consentCopy.lede
+                  : current === "preparing"
+                    ? consentCopy.preparing
+                    : consentCopy.lede
             }
           />
-          {current === "preparing" ? (
-            <StepNotice attention>{consentCopy.preparing}</StepNotice>
-          ) : null}
           {readOnly ? (
-            <StepNotice>
+            <StepNotice attention>
               {consentCopy.readOnly.notice(
                 account.readOnlyUntil.value === null ? null : readOnlyUntil
               )}
@@ -418,10 +415,10 @@ function Consent({
           <ScopesCard
             scopes={request.scopes}
             readOnly={readOnly}
-            claimedName={claimedName}
+            claim={claim}
             vouchedHost={app.vouchedHost}
           />
-          <StepNotice alert visible={!!failure}>
+          <StepNotice attention announce visible={!!failure}>
             {failure ?? failureCopy.generic}
           </StepNotice>
           <form
@@ -451,17 +448,15 @@ function Consent({
                   : readOnly
                     ? {
                         label: consentCopy.readOnly.fixBilling,
+                        bordered: true,
                         working: busy === "billing",
                         onClick: () => void fixBilling(),
                       }
-                    : {
-                        label: again ? consentCopy.again.keep : consentCopy.notNow,
-                        working: busy === "kept" || busy === "declined",
-                        onClick: () => void decline(again ? "kept" : "declined"),
-                      }
+                    : notNow
               }
             />
           </form>
+          {readOnly ? <StepActions secondary={notNow} /> : null}
         </>
       );
       break;
@@ -473,11 +468,11 @@ function Consent({
             title={breakCopy.connectError.title}
             lede={breakCopy.connectError.lede(name)}
           />
-          <StepNotice>{breakCopy.connectError.notice}</StepNotice>
+          <StepNote>{breakCopy.connectError.notice}</StepNote>
           <ScopesCard
             scopes={request.scopes}
             readOnly={false}
-            claimedName={claimedName}
+            claim={claim}
             vouchedHost={app.vouchedHost}
           />
           <StepActions
@@ -533,6 +528,7 @@ function Consent({
               settings
                 ? {
                     label: handbackCopy.declined.connectAfterAll,
+                    bordered: true,
                     onClick: () => window.location.assign(settings),
                   }
                 : null
@@ -584,7 +580,7 @@ function Consent({
       body = (
         <>
           <StepHeading title={breakCopy.paused.title} lede={breakCopy.paused.lede(name)} />
-          <StepNotice alert visible={!!failure}>
+          <StepNotice attention announce visible={!!failure}>
             {failure ?? failureCopy.generic}
           </StepNotice>
           <StepActions
@@ -593,7 +589,7 @@ function Consent({
               working: busy === "billing",
               onClick: () => void fixBilling(),
             }}
-            secondary={exportMemory}
+            secondary={{ ...exportMemory, bordered: true }}
           />
         </>
       );
@@ -617,7 +613,7 @@ function Consent({
               label: breakCopy.suspended.contact,
               onClick: () => window.location.assign(appPagePathHere("/exomem/support")),
             }}
-            secondary={exportMemory}
+            secondary={{ ...exportMemory, bordered: true }}
           />
         </>
       );
@@ -631,7 +627,8 @@ function Consent({
       app={tile}
       headerEmail={shownAccount}
       signedIn={!!signedIn}
-      footer={footer}
+      // Every other step names the app itself.
+      nameApp={current === "ended" && !account.checkoutAvailable}
       onPairMotionComplete={onPairMotionComplete}
       // Connect, its variants and Connecting… are one step whose button changes.
       stepKey={

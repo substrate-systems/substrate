@@ -1,0 +1,27 @@
+import phone from "@/components/exomem/phone.module.css";
+import { ThemeToggle } from "@/components/exomem/ThemeToggle";
+import { Wordmark } from "@/components/exomem/Wordmark";
+import { productHref } from "@/lib/exomem/product-href";
+import landing from "../landing/Header.module.css";
+import { wordmarkCopy } from "./copy";
+import styles from "./journey.module.css";
+
+/** The landing's header without its menu: the wordmark, the account, and the theme control. */
+export function JourneyHeader({ signedIn, email }: { signedIn: boolean; email?: string | null }) {
+  return (
+    <header className={`${landing.header} ${landing.row} ${styles.header}`}>
+      {/* Signed in, the wordmark goes to Home; signed out, to the landing. */}
+      <a
+        className={`${landing.logo} ${phone.hitArea}`}
+        href={productHref(signedIn ? "/exomem/home" : "/exomem")}
+        aria-label={signedIn ? wordmarkCopy.home : wordmarkCopy.landing}
+      >
+        <Wordmark />
+      </a>
+      {email ? <span className={styles.email}>{email}</span> : null}
+      <span className={landing.theme}>
+        <ThemeToggle align="end" turn />
+      </span>
+    </header>
+  );
+}

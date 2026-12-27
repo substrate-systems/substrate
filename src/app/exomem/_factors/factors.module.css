@@ -4,30 +4,6 @@
 
 /* --- Journey: the second step --- */
 
-/* "Lost your passkey or authenticator app?": the step's quiet link, as a button. */
-.stepLinkButton {
-  min-height: 32px;
-  border: 0;
-  background: transparent;
-  padding: 0;
-  font-family: var(--font-sans-exo);
-  font-size: 13.5px;
-  line-height: 1.5;
-  color: var(--fg-secondary);
-  text-decoration: underline;
-  text-underline-offset: 3px;
-  cursor: pointer;
-}
-
-.stepLinkButton:hover {
-  color: var(--fg-primary);
-}
-
-.stepLinkButton:focus-visible {
-  outline: 2px solid var(--fg-primary);
-  outline-offset: 2px;
-}
-
 /* The other ways in, one under another; recovery last, set apart by a rule. */
 .ways {
   width: 100%;
