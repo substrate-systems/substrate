@@ -13,6 +13,7 @@ import type { SubscriptionStatus } from "./types";
 type PaddleSubscriptionEventData = {
   id?: string; // paddle_subscription_id
   customer_id?: string;
+  created_at?: string;
   status?: string;
   next_billed_at?: string | null;
   current_billing_period?: {
@@ -173,7 +174,7 @@ export async function applyPaddleEvent(
     };
   }
 
-  await upsertSubscription({
+  const outcome = await upsertSubscription({
     userId,
     paddleSubscriptionId: subscriptionId,
     paddleCustomerId: customerId,
@@ -183,9 +184,13 @@ export async function applyPaddleEvent(
     cancelStartedAt: transition.cancelStartedAt,
     currentPeriodEnd: transition.currentPeriodEnd,
     scheduledCancelAt: transition.scheduledCancelAt,
+    subscriptionCreatedAt: event.data?.created_at ? new Date(event.data.created_at) : null,
     providerEventOccurredAt: event.occurred_at ? new Date(event.occurred_at) : new Date(),
     providerEventId: event.event_id,
   });
+  if (outcome === "held_by_other") {
+    return { kind: "ignored", reason: "another subscription holds this account" };
+  }
 
   const result: ApplyResult = preAccountFlow
     ? { kind: "applied", userId, status: transition.status, preAccountFlow }

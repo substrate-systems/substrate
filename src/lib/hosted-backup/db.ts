@@ -285,6 +285,37 @@ export async function getChainRoot(chainId: string): Promise<RefreshTokenRow | n
   return (rows[0] as RefreshTokenRow | undefined) ?? null;
 }
 
+/**
+ * Spends a refresh token and issues its child in one statement. Returns null,
+ * and issues nothing, when the token was already revoked. Of two overlapping
+ * uses the second waits for the first, so it finds the token revoked and the
+ * child already in the chain it then has to revoke.
+ */
+export async function rotateRefreshTokenRow(params: {
+  presentedId: string;
+  tokenHash: Uint8Array;
+  expiresAt: Date;
+}): Promise<RefreshTokenRow | null> {
+  const { rows } = await sql`
+    WITH spent AS (
+      UPDATE refresh_tokens
+      SET revoked_at = now()
+      WHERE id = ${params.presentedId} AND revoked_at IS NULL
+      RETURNING id, user_id, chain_id
+    )
+    INSERT INTO refresh_tokens (
+      user_id, chain_id, parent_id, token_hash, expires_at
+    )
+    SELECT user_id, chain_id, id,
+           ${Buffer.from(params.tokenHash)}::bytea,
+           ${params.expiresAt.toISOString()}::timestamptz
+    FROM spent
+    RETURNING id, user_id, chain_id, parent_id, token_hash,
+              issued_at, expires_at, revoked_at
+  `;
+  return (rows[0] as RefreshTokenRow | undefined) ?? null;
+}
+
 export async function revokeRefreshToken(id: string): Promise<void> {
   await sql`
     UPDATE refresh_tokens
@@ -490,6 +521,30 @@ export async function findUserIdByPaddleCustomerId(
   return (rows[0] as { user_id: string } | undefined)?.user_id ?? null;
 }
 
+/**
+ * Applies one provider event to the person's single `subscriptions` row.
+ *
+ * A person can have more than one subscription at the provider while the row
+ * holds one, so the statement decides which subscription holds it. It decides
+ * on the locked row, so two overlapping deliveries cannot come between a read
+ * and a write:
+ *
+ * - The stored subscription's own events apply newest first, by
+ *   `(provider_event_occurred_at, provider_event_id)`. So do another one's
+ *   once the stored one is over.
+ * - An event that gives access to another subscription takes the row when the
+ *   stored one gives none, whatever their order: event times order the events
+ *   of one subscription, they do not rank two.
+ * - When both give access, the one that runs on beats the one set to end, then
+ *   the later end wins, then the one created after the stored one's last event.
+ * - Nothing else about another subscription touches the row.
+ *
+ * `grace_started_at` keeps the first date of an unbroken unpaid period: every
+ * event but past_due clears it, so a stored date means that no payment came in
+ * between, also after `expireCancelledSubscriptions` closed the period.
+ *
+ * Returns whether another subscription holds the row after the event.
+ */
 export async function upsertSubscription(params: {
   userId: string;
   paddleSubscriptionId: string;
@@ -500,10 +555,13 @@ export async function upsertSubscription(params: {
   cancelStartedAt?: Date | null;
   currentPeriodEnd?: Date | null;
   scheduledCancelAt?: Date | null;
+  /** When the provider created the subscription; the event's time when unknown. */
+  subscriptionCreatedAt?: Date | null;
   providerEventOccurredAt: Date;
   providerEventId: string;
-}): Promise<void> {
-  await sql`
+}): Promise<"held_by_this" | "held_by_other"> {
+  const subscriptionCreatedAt = params.subscriptionCreatedAt ?? params.providerEventOccurredAt;
+  const { rowCount } = await sql`
     INSERT INTO subscriptions (
       user_id, paddle_subscription_id, paddle_customer_id, status, plan,
       grace_started_at, cancel_started_at, current_period_end,
@@ -527,20 +585,66 @@ export async function upsertSubscription(params: {
       paddle_customer_id = EXCLUDED.paddle_customer_id,
       status = EXCLUDED.status,
       plan = EXCLUDED.plan,
-      grace_started_at = EXCLUDED.grace_started_at,
+      grace_started_at = CASE
+        WHEN EXCLUDED.status = 'grace'
+          AND subscriptions.status NOT IN ('active', 'paused')
+          AND COALESCE(subscriptions.paddle_subscription_id, EXCLUDED.paddle_subscription_id)
+            = EXCLUDED.paddle_subscription_id
+        THEN COALESCE(subscriptions.grace_started_at, EXCLUDED.grace_started_at)
+        ELSE EXCLUDED.grace_started_at
+      END,
       cancel_started_at = EXCLUDED.cancel_started_at,
       current_period_end = EXCLUDED.current_period_end,
       scheduled_cancel_at = EXCLUDED.scheduled_cancel_at,
       provider_event_occurred_at = EXCLUDED.provider_event_occurred_at,
       provider_event_id = EXCLUDED.provider_event_id,
       updated_at = now()
-    WHERE subscriptions.provider_event_occurred_at IS NULL
-      OR EXCLUDED.provider_event_occurred_at > subscriptions.provider_event_occurred_at
+    WHERE (
+        (
+          COALESCE(subscriptions.paddle_subscription_id, EXCLUDED.paddle_subscription_id)
+            = EXCLUDED.paddle_subscription_id
+          OR subscriptions.status IN ('cancelled', 'none')
+          OR (
+            subscriptions.status = 'grace'
+            AND subscriptions.grace_started_at
+              < now() - (${GRACE_WINDOW_DAYS} || ' days')::interval
+          )
+        )
+        AND (
+          subscriptions.provider_event_occurred_at IS NULL
+          OR EXCLUDED.provider_event_occurred_at > subscriptions.provider_event_occurred_at
+          OR (
+            EXCLUDED.provider_event_occurred_at = subscriptions.provider_event_occurred_at
+            AND EXCLUDED.provider_event_id > subscriptions.provider_event_id
+          )
+        )
+      )
       OR (
-        EXCLUDED.provider_event_occurred_at = subscriptions.provider_event_occurred_at
-        AND EXCLUDED.provider_event_id > subscriptions.provider_event_id
+        subscriptions.paddle_subscription_id <> EXCLUDED.paddle_subscription_id
+        AND EXCLUDED.status = 'active'
+        AND (
+          subscriptions.status <> 'active'
+          OR COALESCE(EXCLUDED.scheduled_cancel_at, 'infinity')
+            > COALESCE(subscriptions.scheduled_cancel_at, 'infinity')
+          OR (
+            COALESCE(EXCLUDED.scheduled_cancel_at, 'infinity')
+              = COALESCE(subscriptions.scheduled_cancel_at, 'infinity')
+            AND (
+              subscriptions.provider_event_occurred_at IS NULL
+              OR (${subscriptionCreatedAt.toISOString()}::timestamptz, EXCLUDED.provider_event_id)
+                > (subscriptions.provider_event_occurred_at, subscriptions.provider_event_id)
+            )
+          )
+        )
       )
   `;
+  if ((rowCount ?? 0) > 0) return "held_by_this";
+  // Unchanged: a retry or an older event of the stored subscription, or an
+  // event of another one. The caller has nothing to follow up on for the latter.
+  const row = await getSubscriptionByUserId(params.userId);
+  return row?.paddle_subscription_id === params.paddleSubscriptionId
+    ? "held_by_this"
+    : "held_by_other";
 }
 
 // --- Paddle webhook events (idempotency + processing lease) ---
