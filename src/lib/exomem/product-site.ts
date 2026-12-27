@@ -101,6 +101,18 @@ export function productPageUrl(path: string, env: Env = process.env): string {
   return exomemPageUrl(home, path, env).toString();
 }
 
+// The icon addresses at the site root that apps and search engines ask for without reading a page.
+// The files in public/ hold the company's mark, so the product host answers them with its own.
+const PRODUCT_ICONS: Record<string, string> = {
+  "/favicon.ico": "favicon.ico",
+  "/favicon-16x16.png": "favicon-16.png",
+  "/favicon-32x32.png": "favicon-32.png",
+  "/apple-touch-icon.png": "apple-touch-icon.png",
+  "/android-chrome-192x192.png": "icon-192.png",
+  "/android-chrome-512x512.png": "icon-512.png",
+  "/site.webmanifest": "site.webmanifest",
+};
+
 function hostPattern(hostname: string): string {
   return hostname.replace(/\./g, "\\.");
 }
@@ -176,6 +188,11 @@ export function productSiteRoutes(env: Env = process.env): {
     ],
     rewrites: [
       { source: "/", destination: "/exomem", has: product },
+      ...Object.entries(PRODUCT_ICONS).map(([source, file]) => ({
+        source,
+        destination: `/evermatter/icons/${file}`,
+        has: product,
+      })),
       { source: `/:page(${pages})`, destination: "/exomem/:page", has: product },
       ...(appsAtRoot
         ? [{ source: appPage, destination: "/exomem/:page/:path*", has: product }]

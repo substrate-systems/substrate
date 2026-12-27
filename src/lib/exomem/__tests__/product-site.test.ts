@@ -201,6 +201,23 @@ describe("product site routing", () => {
     assert.equal(resolve(redirects, "substratesystems.io", "/exomem/mark/dot-e.svg"), null);
   });
 
+  it("answers every root icon address with the product's icon, on the product host only", () => {
+    const publicDir = new URL("../../../../public/", import.meta.url);
+    // Every icon file at the root of public/ holds the company's mark.
+    const icons = readdirSync(publicDir).filter((name) => /\.(ico|png|webmanifest)$/.test(name));
+    assert.ok(icons.includes("favicon.ico"));
+    for (const env of [ON, SWITCHED]) {
+      const { redirects, rewrites } = productSiteRoutes(env);
+      for (const name of icons) {
+        const served = resolve(rewrites, "evermatter.ai", `/${name}`);
+        assert.match(served ?? "", /^\/evermatter\/icons\//, name);
+        assert.ok(existsSync(new URL(`.${served}`, publicDir)), `${name} -> ${served}`);
+        assert.equal(resolve(redirects, "evermatter.ai", `/${name}`), null, name);
+        assert.equal(resolve(rewrites, "substratesystems.io", `/${name}`), null, name);
+      }
+    }
+  });
+
   it("never rewrites or redirects an API or well-known route", () => {
     for (const env of [ON, SWITCHED]) {
       const { redirects, rewrites } = productSiteRoutes(env);
