@@ -29,7 +29,7 @@ const LockedCellGate = dynamic(() =>
   import("../_lock/locked-cell").then((module) => module.LockedCellGate)
 );
 
-type State = "checking" | "ready" | "deleting" | "pending" | "signed-out" | "error";
+type State = "checking" | "ready" | "deleting" | "pending" | "signed-out" | "unread" | "error";
 
 const TITLE = "Delete your Evermatter?";
 const LINK_SPENT = "This deletion link is incomplete or has expired.";
@@ -43,7 +43,9 @@ export default function DeleteClient() {
   const [message, setMessage] = useState("");
   // A locked cell's deletion waits on the unlock gate, which signs for this account's cell.
   const [gate, setGate] = useState<LockStatus | null>(null);
-  const replyLost = useRef(false);
+  // The CSRF token of the sign-in that sent a deletion without an answer; null when there is none.
+  const lostSession = useRef<string | null>(null);
+  const [rereading, setRereading] = useState(false);
 
   useEffect(() => {
     if (startedRef.current) return;
@@ -64,13 +66,41 @@ export default function DeleteClient() {
   function signInEnded() {
     setGate(null);
     // After a lost reply, the deletion itself may have ended the sign-in.
-    if (replyLost.current) {
+    if (lostSession.current !== null) {
       tokenRef.current = null;
       setState("signed-out");
     } else {
       setMessage(SIGN_IN_FIRST);
       setState("error");
     }
+  }
+
+  /** Whether the sign-in that sent a deletion without an answer still works. */
+  async function readAfterLostReply(): Promise<boolean> {
+    const read = await readStatus().then(
+      () => "live",
+      (reason) => (reason instanceof SignedOutError ? "ended" : "unread")
+    );
+    // A retry can have succeeded, and so spent the token, while this read was away.
+    if (!tokenRef.current) return false;
+    if (read === "unread") {
+      setGate(null);
+      setState("unread");
+      return false;
+    }
+    // Another account's sign-in says nothing about this deletion.
+    if (read === "live" && csrfCookie() === lostSession.current) return true;
+    signInEnded();
+    return false;
+  }
+
+  async function readAgain() {
+    setRereading(true);
+    if (await readAfterLostReply()) {
+      setMessage(lockCopy.failed);
+      setState("ready");
+    }
+    setRereading(false);
   }
 
   async function sendDeletion(lock: LockedCellProof) {
@@ -84,12 +114,9 @@ export default function DeleteClient() {
       );
     } catch (error) {
       if (lostReply(error)) {
-        replyLost.current = true;
+        lostSession.current = csrf;
         // Deletion revokes the session, but a sign-in can also end for other reasons.
-        if (csrfCookie() === csrf)
-          void readStatus().catch((reason) => {
-            if (reason instanceof SignedOutError && csrfCookie() === csrf) signInEnded();
-          });
+        void readAfterLostReply();
       }
       throw error;
     }
@@ -132,7 +159,7 @@ export default function DeleteClient() {
       return null;
     } catch (error) {
       if (error instanceof HostedBrowserError && error.status === 401) {
-        if (replyLost.current) signInEnded();
+        if (lostSession.current !== null) signInEnded();
         return { code: null, text: SIGN_IN_FIRST };
       }
       return {
@@ -148,12 +175,14 @@ export default function DeleteClient() {
       <JourneyPage
         kind="stop"
         stepKey={
-          state === "pending" || state === "signed-out" || state === "error" ? state : "confirm"
+          state === "checking" || state === "ready" || state === "deleting" ? "confirm" : state
         }
         // An answer to the person's press takes the focus that the pressed button had.
         focusHeading={
           state === "pending" ||
           state === "signed-out" ||
+          state === "unread" ||
+          (state === "ready" && message !== "") ||
           (state === "error" && message !== LINK_SPENT)
         }
       >
@@ -177,6 +206,21 @@ export default function DeleteClient() {
             <StepNotice attention announce>
               Deletion may have started. If it has, we email you when it is finished.
             </StepNotice>
+          </>
+        ) : state === "unread" ? (
+          <>
+            <StepHeading title="Check whether deletion started" />
+            <StepNotice attention announce>
+              Can’t reach Evermatter. Deletion may have started. If it has, we email you when it is
+              finished.
+            </StepNotice>
+            <StepActions
+              primary={{
+                label: rereading ? "Checking…" : "Check again",
+                working: rereading,
+                onClick: () => void readAgain(),
+              }}
+            />
           </>
         ) : state === "error" ? (
           <>
