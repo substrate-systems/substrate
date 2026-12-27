@@ -16,6 +16,7 @@ import { Modal } from "@/components/exomem/Modal";
 import { TextField } from "@/components/exomem/TextField";
 import type { PasskeyView } from "@/lib/exomem-hosted/passkeys";
 import type { CeremonyProof } from "@/lib/exomem/ceremony-protocol";
+import { lockCopy } from "../_lock/copy";
 import { useLockGate } from "../_lock/use-lock-gate";
 import { useHeldRoot } from "../_lock/held-root";
 import type { FactorCeremony, LockedFactorProof } from "../_lock/locked-removal";
@@ -269,6 +270,7 @@ export function FactorFlow({
   const [held] = useHeldRoot();
   const gate = useLockGate(onClose);
   const ran = useRef(false);
+  const removalSent = useRef(false);
   // What the person settled lives in a ref: each change of it also sets the step, which renders.
   const latest = useRef({ settled: NOTHING_SETTLED, card });
   useEffect(() => {
@@ -387,8 +389,17 @@ export function FactorFlow({
 
   /** Removes the task's passkey or app, with the cell's proof and app codes under the lock. */
   async function removeWith(lock: LockedFactorProof | null) {
-    if (task.op === "remove_passkey") await removePasskey(task.passkey.id, lock);
-    else await removeApp(lock);
+    removalSent.current = true;
+    if (task.op === "remove_passkey") {
+      try {
+        await removePasskey(task.passkey.id, lock);
+      } catch (error) {
+        if (serverRefused(error)) throw error;
+        const fresh = await onChanged("open");
+        if (fresh && !fresh.passkeys.some((key) => key.id === task.passkey.id)) return onClose();
+        return setStep({ kind: "failed", message: lockCopy.lostReply, retry: !!fresh });
+      }
+    } else await removeApp(lock);
     await finish(false);
     onClose();
   }
@@ -552,7 +563,7 @@ export function FactorFlow({
         onHeld={() => settle({ unlocked: true })}
         onStopped={(cause, error, text) => {
           if (cause === "cancelled") {
-            if (!removal) return onClose();
+            if (!removal || removalSent.current) return onClose();
             return setStep({ kind: "failed", message: flowCopy.notRemoved, retry: true });
           }
           if (askForMissingProof(error)) return;

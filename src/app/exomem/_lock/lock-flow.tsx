@@ -554,24 +554,32 @@ export function SetupDialog({
     await run(
       lockCopy.emailChecking,
       async () => {
+        const signal = gate.signal();
         await passEmailCheck(emailCode);
+        signal.throwIfAborted();
         const args = {
           recipient: await escrowRecipient(current.root, status.cellId, current.version),
           codeKeys: current.codeKeys,
         };
+        signal.throwIfAborted();
         const proof = await proofFor({
           cellId: status.cellId,
           operation: "firstTenantLockedStatement",
           arguments: args,
           seed: current.seed,
           clock: status,
+          signal,
         });
-        await enableTenantLock({
-          cellId: status.cellId,
-          ...args,
-          proof,
-          ...appCodes.sent(),
-        });
+        signal.throwIfAborted();
+        await gate.send(() =>
+          enableTenantLock({
+            cellId: status.cellId,
+            ...args,
+            proof,
+            ...appCodes.sent(),
+          })
+        );
+        if (signal.aborted) return;
         await onDone();
         setStep("done");
       },
@@ -843,12 +851,16 @@ export function SetupDialog({
               <Button
                 variant="ghost"
                 size="dialog"
+                disabled={busy !== null}
                 onClick={() => {
                   setMessage(null);
                   sendEmail();
                 }}
               >
                 {lockCopy.resend}
+              </Button>
+              <Button variant="ghost" size="dialog" onClick={gate.close} disabled={gate.sent}>
+                {lockCopy.cancel}
               </Button>
             </div>
           </form>
@@ -1169,7 +1181,7 @@ function ManagePassword({
   version: number;
   email: string | null;
   gate: LockGate;
-  onDone: () => Promise<void>;
+  onDone: (outcome: "saved" | "unknown") => Promise<void>;
   onCancel: () => void;
 }) {
   const [password, setPassword] = useState("");
@@ -1220,9 +1232,10 @@ function ManagePassword({
       });
       if (signal.aborted) return;
       appCodes.passed();
-      await onDone();
+      await onDone("saved");
     } catch (error) {
       if (signal.aborted) return;
+      if (lostReply(error)) return onDone("unknown");
       appCodes.refused(errorCode(error));
       setMessage(errorText(error, lockCopy.addMethodFailed));
     } finally {
@@ -1274,7 +1287,7 @@ function ManagePasskey({
   root: Uint8Array;
   version: number;
   gate: LockGate;
-  onDone: () => Promise<void>;
+  onDone: (outcome: "saved" | "unknown") => Promise<void>;
   onCancel: () => void;
 }) {
   const [passkeys, setPasskeys] = useState<PasskeyView[] | null>(null);
@@ -1340,9 +1353,10 @@ function ManagePasskey({
       });
       if (signal.aborted) return;
       appCodes.passed();
-      await onDone();
+      await onDone("saved");
     } catch (error) {
       if (signal.aborted) return;
+      if (lostReply(error)) return onDone("unknown");
       appCodes.refused(errorCode(error));
       setMessage(errorText(error, lockCopy.addMethodFailed));
     } finally {
@@ -1393,6 +1407,7 @@ function ManageCode({
   email,
   gate,
   onDone,
+  onLostReply,
   onCancel,
 }: {
   kind: "recovery" | "contact";
@@ -1402,6 +1417,7 @@ function ManageCode({
   email: string | null;
   gate: LockGate;
   onDone: (codeKey: CodeKeyInput) => Promise<void>;
+  onLostReply?: (codeKey: CodeKeyInput) => Promise<void>;
   onCancel?: () => void;
 }) {
   const [minted, setMinted] = useState<MintedRecovery | null>(null);
@@ -1477,6 +1493,7 @@ function ManageCode({
       await onDone(minted.codeKey);
     } catch (error) {
       if (signal.aborted) return;
+      if (lostReply(error) && onLostReply) return onLostReply(minted.codeKey);
       appCodes.refused(errorCode(error));
       setMessage(errorText(error));
     } finally {
@@ -1584,16 +1601,16 @@ function ManageDialog({
   root: Uint8Array;
   version: number;
   email: string | null;
-  onChanged: () => Promise<void>;
+  onChanged: () => Promise<LockStatus | null>;
   onClose: () => void;
 }) {
   const gate = useLockGate(onClose);
   const [busyWrap, setBusyWrap] = useState<string | null>(null);
   const appCodes = useAppCodes(status);
   const [message, setMessage] = useState<string | null>(null);
-  const [mode, setMode] = useState<"list" | "password" | "passkey" | "recovery" | "contact">(
-    "list"
-  );
+  const [mode, setMode] = useState<
+    "list" | "checking" | "password" | "passkey" | "recovery" | "contact"
+  >("list");
   const seed = ceremonySeed(root, status.cellId, version);
 
   async function remove(wrapId: string) {
@@ -1625,6 +1642,7 @@ function ManageDialog({
       await onChanged();
     } catch (error) {
       if (signal.aborted) return;
+      if (lostReply(error)) return done("unknown");
       appCodes.refused(errorCode(error));
       setMessage(errorText(error));
     } finally {
@@ -1638,16 +1656,34 @@ function ManageDialog({
     setMessage(null);
     setMode(next);
   }
-  async function done() {
+
+  async function done(outcome: "saved" | "unknown", minted?: CodeKeyInput) {
+    // A new version would mint another code while the saved one was still on screen.
+    choose("checking");
     const signal = gate.signal();
-    await onChanged();
-    if (!signal.aborted) choose("list");
+    const fresh = await onChanged();
+    if (signal.aborted) return;
+    setMode("list");
+    if (outcome === "saved") return;
+    const active =
+      minted &&
+      fresh?.activeCodeKeys.some(
+        (key) =>
+          key.kind === minted.kind &&
+          key.version === minted.version &&
+          key.publicKey === minted.publicKey
+      );
+    if (!active) setMessage(lockCopy.lostReply);
   }
 
   return (
     <Modal open title={lockCopy.manageTitle} onClose={gate.close} width={420} placement="top">
       <div className={styles.dialogBody}>
-        {mode === "password" ? (
+        {mode === "checking" ? (
+          <p className={styles.status} role="status">
+            {lockCopy.working}
+          </p>
+        ) : mode === "password" ? (
           <ManagePassword
             status={status}
             root={root}
@@ -1674,7 +1710,8 @@ function ManageDialog({
             version={version}
             email={email}
             gate={gate}
-            onDone={done}
+            onDone={() => done("saved")}
+            onLostReply={(key) => done("unknown", key)}
             onCancel={() => choose("list")}
           />
         ) : (
@@ -2161,9 +2198,7 @@ export function TenantLockHome({
           root={unlocked.root}
           version={unlocked.version}
           email={email}
-          onChanged={async () => {
-            await refresh();
-          }}
+          onChanged={refresh}
           onClose={() => setDialog(null)}
         />
       ) : null}

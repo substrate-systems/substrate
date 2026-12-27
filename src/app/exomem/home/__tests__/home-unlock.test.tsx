@@ -314,9 +314,7 @@ it("Escape before a password answer keeps the vault locked", async () => {
   assert.ok(page.button("Unlock…"));
 });
 
-it("Cancel after sending the app code waits for the removal answer", async () => {
-  const page = await openGate("remove", true);
-  const answer = page.pause(REMOVE);
+async function sendRemoval(page: Awaited<ReturnType<typeof openGate>>) {
   await page.unlock();
   await page.type("Authenticator app code", "222222");
   const form = document.querySelector("dialog[open] form")!;
@@ -324,12 +322,55 @@ it("Cancel after sending the app code waits for the removal answer", async () =>
     form.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
   });
   await page.until(() => page.requests.includes(REMOVE), "the removal request");
+}
+
+it("Cancel after sending the app code waits for the removal answer", async () => {
+  const page = await openGate("remove", true);
+  const answer = page.pause(REMOVE);
+  await sendRemoval(page);
   await page.cancel();
   assert.doesNotMatch(page.text(), /Nothing was removed/);
   await answer(Response.json({ success: true }));
   assert.ok(!document.querySelector("dialog[open]"));
   assert.equal(page.requests.filter((path) => path === REMOVE).length, 1);
 });
+
+for (const outcome of ["still present", "removed", "unreadable"]) {
+  it(`a lost passkey removal reply checks the card before retry: ${outcome}`, async () => {
+    const page = await openGate("remove", true);
+    page.api.answerFactorDelete(() => {
+      throw new TypeError("lost reply");
+    });
+    const factors = "/api/evermatter/access/factors";
+    const reread = page.pause(factors);
+    await sendRemoval(page);
+    assert.ok(page.requests.slice(page.requests.indexOf(REMOVE)).includes(factors));
+    assert.ok(!page.button("Try again"));
+    await reread(
+      outcome === "unreadable"
+        ? new Response(null, { status: 503 })
+        : Response.json({
+            ...FACTORS,
+            factorsOn: true,
+            lockOn: true,
+            card: { ...FACTORS.card, passkeys: outcome === "removed" ? [] : [LAPTOP] },
+          })
+    );
+    if (outcome === "still present") {
+      await page.click("Try again");
+      await page.until(() => document.querySelector("dialog[open] form"), "the app code");
+      await page.cancel();
+    } else if (outcome === "removed") {
+      assert.ok(!document.querySelector("dialog[open]"));
+      assert.ok(!page.text().includes(LAPTOP.name));
+    } else {
+      assert.ok(page.text().includes(lockCopy.lostReply));
+      assert.ok(!page.button("Try again"));
+    }
+    assert.doesNotMatch(page.text(), /Nothing was removed/);
+    assert.equal(page.api.factorDeletes.length, 1);
+  });
+}
 
 it("closing while a wait is being cancelled stops the subsequent removal", async () => {
   const page = await openGate("remove", false, true);
@@ -401,6 +442,24 @@ it("a passkey prompt leaves the running wait's details in view", async () => {
   assert.ok(!page.requests.includes(EXPORT));
 });
 
+it("limits the lock read to 20 seconds and the deletion request to 60 seconds", async (t) => {
+  const limits = new Map<AbortSignal, number>();
+  t.mock.method(AbortSignal, "timeout", (ms: number) => {
+    const { signal } = new AbortController();
+    limits.set(signal, ms);
+    return signal;
+  });
+  const sent = new Map<string, number | undefined>();
+  const page = await openGate("delete", false, false, (path, init) => {
+    if (init?.signal) sent.set(path, limits.get(init.signal));
+    if (path === DELETE) return Promise.resolve(Response.json({ success: true }));
+  });
+  await page.unlock();
+  await page.until(() => page.requests.includes(DELETE), "the deletion request");
+  assert.equal(sent.get(LOCK), 20_000);
+  assert.equal(sent.get(DELETE), 60_000);
+});
+
 for (const [action, request] of [
   ["export", EXPORT],
   ["delete", DELETE],
@@ -463,12 +522,14 @@ for (const [action, request] of [
     } else {
       await page.escape();
       if (action === "delete") {
-        await reread(
-          Response.json({
-            status: { state: "deletion_pending", code: "CLOSING", retryable: false },
-          })
+        await reread(Response.json({ error: { code: "EXOMEM_SESSION_INVALID" } }, { status: 401 }));
+        assert.match(page.text(), /sign-in has ended/i);
+        assert.match(page.text(), /deletion may have started/i);
+        assert.match(
+          document.querySelector('a[href$="/sign-in"]')?.textContent ?? "",
+          /sign in again to check/i
         );
-        assert.match(page.text(), /Deletion is in progress/);
+        assert.doesNotMatch(page.text(), /Deletion is in progress|Keep my Evermatter/);
       } else if (action === "wait") {
         await reread(Response.json({ ...page.status, wait: null }));
         assert.ok(!page.button(lockCopy.cancelWait));

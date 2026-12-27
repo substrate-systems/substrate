@@ -11,7 +11,7 @@ import {
   takeFragmentToken,
 } from "@/lib/exomem-hosted/hosted-browser";
 import { lostReply, postLockChange } from "../_lock/lock-request";
-import { readStatus } from "../home/home-api";
+import { readStatus, SignedOutError } from "../home/home-api";
 import { lockCopy } from "../_lock/copy";
 import { readLockedCell, type LockStatus } from "../_lock/lock-api";
 import type { LockedCellProof, LockedCellRefusal } from "../_lock/locked-cell";
@@ -29,7 +29,7 @@ const LockedCellGate = dynamic(() =>
   import("../_lock/locked-cell").then((module) => module.LockedCellGate)
 );
 
-type State = "checking" | "ready" | "deleting" | "pending" | "error";
+type State = "checking" | "ready" | "deleting" | "pending" | "signed-out" | "error";
 
 const TITLE = "Delete your Evermatter?";
 const LINK_SPENT = "This deletion link is incomplete or has expired.";
@@ -71,16 +71,13 @@ export default function DeleteClient() {
       );
     } catch (error) {
       if (lostReply(error) && csrfCookie() === csrf) {
-        // A lost response can also mean the session ended. Only a status read can confirm deletion.
-        void readStatus().then(
-          ({ lifecycle }) => {
-            if (csrfCookie() !== csrf || lifecycle.state !== "deletion_pending") return;
-            tokenRef.current = null;
-            setGate(null);
-            setState("pending");
-          },
-          () => {}
-        );
+        // Deletion revokes the session, but a sign-in can also end for other reasons.
+        void readStatus().catch((reason) => {
+          if (!(reason instanceof SignedOutError) || csrfCookie() !== csrf) return;
+          tokenRef.current = null;
+          setGate(null);
+          setState("signed-out");
+        });
       }
       throw error;
     }
@@ -141,9 +138,15 @@ export default function DeleteClient() {
     <>
       <JourneyPage
         kind="stop"
-        stepKey={state === "pending" || state === "error" ? state : "confirm"}
+        stepKey={
+          state === "pending" || state === "signed-out" || state === "error" ? state : "confirm"
+        }
         // An answer to the person's press takes the focus that the pressed button had.
-        focusHeading={state === "pending" || (state === "error" && message !== LINK_SPENT)}
+        focusHeading={
+          state === "pending" ||
+          state === "signed-out" ||
+          (state === "error" && message !== LINK_SPENT)
+        }
       >
         {state === "pending" ? (
           <>
@@ -157,6 +160,14 @@ export default function DeleteClient() {
                 ["Kept", "Your shared Substrate identity and any other product"],
               ]}
             />
+          </>
+        ) : state === "signed-out" ? (
+          <>
+            <StepHeading title="Check whether deletion started" />
+            <StepNotice attention announce>
+              Your sign-in has ended. Deletion may have started.
+            </StepNotice>
+            <StepLink href={productHref("/exomem/sign-in")}>Sign in again to check</StepLink>
           </>
         ) : state === "error" ? (
           <>

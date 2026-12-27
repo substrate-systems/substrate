@@ -17,8 +17,11 @@ const status = {
   enabled: true,
   cellId: "abcdefghijklmn23",
   rootKeyVersion: 1,
+  activeCodeKeys: [],
+  nextCodeKeyVersion: 2,
   wraps: [{ method: "recovery_code", wrapId: "wrap" }],
 };
+const replacement = { kind: "recovery", version: 2, publicKey: "ab".repeat(32) };
 const success = (data = {}) => Response.json({ success: true, ...data });
 
 // Pause the local work independently of the server replies.
@@ -32,6 +35,8 @@ async function signed() {
   return { signature: "signed" };
 }
 before(() => {
+  // Keep the recipient derivation in the same turn as the email reply.
+  mock.module("age-encryption", { namedExports: { identityToRecipient: async () => "recipient" } });
   mock.module("../../_lock/ceremony.ts", {
     namedExports: {
       serverSeconds: Date.now,
@@ -42,7 +47,7 @@ before(() => {
   mock.module("../../_lock/codes.ts", {
     namedExports: {
       openCodeWrap: async () => new Uint8Array(32),
-      mintCodeWrap: async () => ({ code: "code", wrap: "wrap", codeKey: {} }),
+      mintCodeWrap: async () => ({ code: "code", wrap: "wrap", codeKey: replacement }),
       codeFileText: () => "code",
       savedCodeMatches: async () => {
         preparing = true;
@@ -77,12 +82,12 @@ beforeEach(() => {
   preparing = signing = false;
 });
 
-async function open() {
-  const pending = new Map<string, Promise<Response>>();
+async function open(initialStatus: Record<string, unknown> = status) {
+  const pending = new Map<string, PromiseWithResolvers<Response>>();
   const posts: string[] = [];
   const page = await home(
     NONE,
-    { status, codeWrap: { rootKeyVersion: 1 } },
+    { status: initialStatus, codeWrap: { rootKeyVersion: 1 } },
     {
       ...FACTORS,
       factorsOn: true,
@@ -98,7 +103,11 @@ async function open() {
     {
       intercept(path, init) {
         if (init?.method === "POST") posts.push(path);
-        if (pending.has(path)) return pending.get(path);
+        const reply = pending.get(path);
+        if (reply) {
+          init?.signal?.addEventListener("abort", () => reply.reject(init.signal?.reason));
+          return reply.promise;
+        }
         if (path === lock + "/unlock/passkey/options")
           return Promise.resolve(success({ candidates: [] }));
         if (path === factors + "/app")
@@ -110,6 +119,10 @@ async function open() {
             })
           );
         if (
+          path === lock + "/ceremony-key" ||
+          path === factors + "/email-check" ||
+          path === factors + "/email-check/pass" ||
+          path === lock + "/enable" ||
           path === lock + "/challenge" ||
           path.startsWith(lock + "/wraps") ||
           path === factors + "/app/confirm"
@@ -125,10 +138,13 @@ async function open() {
   }
   function pause(path: string) {
     const reply = Promise.withResolvers<Response>();
-    pending.set(path, reply.promise);
-    return async () => {
+    pending.set(path, reply);
+    return async (result: Response | Error = success(status)) => {
       pending.delete(path);
-      await act(async () => reply.resolve(success(status)));
+      await act(async () => {
+        if (result instanceof Error) reply.reject(result);
+        else reply.resolve(result);
+      });
     };
   }
   return { ...page, unlock, pause, posts };
@@ -227,6 +243,85 @@ for (const method of ["password", "passkey", "code", "remove"]) {
     });
   }
 }
+
+for (const method of ["password", "passkey", "code", "other code", "remove"]) {
+  it(`a lost Manage ${method} reply checks the lock and returns to the list`, async () => {
+    const request = lock + (method === "remove" ? "/wraps/remove" : "/wraps");
+    const page = await open();
+    const answer = page.pause(request);
+    prepare.resolve();
+    sign.resolve();
+    await manage(page, method);
+    assert.ok(page.posts.includes(request));
+    const reread = page.pause(lock);
+    await answer(new TypeError("lost reply"));
+    assert.ok(page.requests.slice(page.requests.indexOf(request)).includes(lock));
+    assert.ok(!page.button(lockCopy.confirm));
+    const active =
+      method === "other code" ? { ...replacement, publicKey: "cd".repeat(32) } : replacement;
+    await reread(success({ ...status, activeCodeKeys: [active], nextCodeKeyVersion: 3 }));
+    assert.ok(page.button(lockCopy.replaceRecovery));
+    assert.equal(page.text().includes(lockCopy.lostReply), method !== "code");
+    assert.equal(page.posts.filter((path) => path === request).length, 1);
+  });
+}
+
+async function finalStep() {
+  const page = await open({ ...status, enabled: false, wraps: [], passwordFloorGuesses: 100 });
+  prepare.resolve();
+  sign.resolve();
+  await page.click(lockCopy.start);
+  await page.click(lockCopy.acknowledge);
+  await page.click(lockCopy.saved);
+  await page.type(lockCopy.codeLabel, "code");
+  await page.submit(lockCopy.confirm);
+  await page.click(lockCopy.passwordMethod + lockCopy.passwordDetail);
+  await page.type(lockCopy.passwordLabel, "password");
+  await page.type(lockCopy.passwordAgainLabel, "password");
+  await page.submit(lockCopy.passwordSet);
+  await page.type(lockCopy.emailLabel, "123456");
+  return page;
+}
+
+it("Escape during the final email check stops the lock challenge and enable request", async () => {
+  const page = await finalStep();
+  const check = factors + "/email-check/pass";
+  const answer = page.pause(check);
+  await page.submit(lockCopy.emailCheck);
+  assert.ok(page.posts.includes(check));
+  await escape();
+  await answer();
+  assert.deepEqual(page.posts.slice(page.posts.indexOf(check) + 1), []);
+});
+
+it("Cancel during the final signature stops the lock before it turns on", async () => {
+  const page = await finalStep();
+  sign = Promise.withResolvers<void>();
+  signing = false;
+  await page.submit(lockCopy.emailCheck);
+  assert.ok(signing);
+  await page.click(lockCopy.cancel);
+  await act(async () => sign.resolve());
+  assert.ok(!page.posts.includes(lock + "/enable"));
+  assert.ok(!document.querySelector("dialog[open]"));
+});
+
+it("Escape waits for a sent enable request but a timeout releases the dialog", async (t) => {
+  const page = await finalStep();
+  const deadline = new AbortController();
+  t.mock.method(AbortSignal, "timeout", (ms: number) =>
+    ms === 20_000 ? deadline.signal : new AbortController().signal
+  );
+  page.pause(lock + "/enable");
+  await page.submit(lockCopy.emailCheck);
+  assert.ok(page.posts.includes(lock + "/enable"));
+  await escape();
+  assert.ok(document.querySelector("dialog[open]"));
+  await act(async () => deadline.abort(new DOMException("Timed out", "TimeoutError")));
+  assert.ok(page.text().includes(lockCopy.lostReply));
+  await escape();
+  assert.ok(!document.querySelector("dialog[open]"));
+});
 
 for (const stage of ["status", "signature", "sent"]) {
   const outcome = stage === "sent" ? "waits for the reply" : "sends no confirmation";

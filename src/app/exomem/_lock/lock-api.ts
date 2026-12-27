@@ -146,7 +146,7 @@ export async function enableTenantLock(
     proof: CeremonyProof;
   } & LockAppCodes
 ): Promise<{ statement: string; generation: number; expiresAt: string }> {
-  return (await postPrivateJson(`${ROOT}/enable`, input)) as {
+  return (await postLockChange(`${ROOT}/enable`, input)) as {
     statement: string;
     generation: number;
     expiresAt: string;
