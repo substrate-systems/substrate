@@ -65,11 +65,13 @@
   width: 100%;
 }
 
-/* The step that goes, where it stood. */
+/* The step that goes, where it stood. Firefox 111 knows no `inert`, and React no longer answers a
+   press here. */
 .stepGoing {
   position: absolute;
   top: 0;
   left: 0;
+  pointer-events: none;
 }
 
 .step {
