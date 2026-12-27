@@ -110,14 +110,35 @@ The public landing SHALL remain cacheable without account data. Its account link
 #### Scenario: A visitor has no valid session
 
 - **WHEN** the session read confirms an absent or expired session
-- **THEN** the navigation shows "Sign in" and the account buttons show "Start with your email"
-- **AND** each link leads to the existing sign-in route
+- **THEN** the navigation shows "Sign in" and leads to the existing sign-in route
+- **AND** the account buttons show "Start with your email" and open an email field that leads there
 
 #### Scenario: The session state is unknown
 
 - **WHEN** the session read is pending or fails
 - **THEN** the links show "Open Exomem" and lead to the existing sign-in route
 - **AND** the landing makes no claim that the visitor is signed out
+
+### Requirement: The landing hands an email address to sign-in once
+
+The landing SHALL pass a typed address to the sign-in page only through the storage of the same tab. This hand-over MUST NOT put the address in a URL. The sign-in page SHALL remove the address when it reads it, and SHALL by itself request at most one code with it, under the same challenge and limits as an address typed there. It MUST ignore an address that is older than two minutes. An app's consent page MUST NOT read it.
+
+#### Scenario: The sign-in page opens within two minutes
+
+- **WHEN** a signed-out visitor submits an address on the landing and the sign-in page opens in the same tab
+- **THEN** the sign-in page requests one code for that address by itself
+- **AND** the visitor acts only when the challenge asks for it
+- **AND** a reload does not request another code by itself
+
+#### Scenario: The address is old
+
+- **WHEN** the sign-in page opens more than two minutes after the address was submitted
+- **THEN** it removes the address, sends nothing, and opens as it does without an address
+
+#### Scenario: The browser is signed in or opened an old sign-in link
+
+- **WHEN** the sign-in page finds a valid session or an old sign-in link
+- **THEN** it removes the address and sends nothing
 
 ### Requirement: Sign-in inbox actions reveal no account state
 

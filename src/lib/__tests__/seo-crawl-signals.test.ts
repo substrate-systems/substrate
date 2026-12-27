@@ -121,6 +121,11 @@ describe("SEO crawl signals", () => {
     assert.match(endstatePage, /FAQPage/);
     // The Exomem landing shows no FAQ, so it carries no FAQ structured data.
     assert.doesNotMatch(exomemPage, /FAQPage/);
+    // Search results and shared links show this title; it says what the product is.
+    assert.match(
+      exomemPage,
+      /title: "Evermatter — MCP memory server for a Markdown knowledge base"/
+    );
   });
 
   it("makes Endstate Cloud's bounded backup scope explicit", () => {

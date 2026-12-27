@@ -3,8 +3,8 @@
 import { productHref } from "@/lib/exomem/product-href";
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import Link from "next/link";
-import { ButtonLink } from "@/components/exomem/Button";
 import { EXOMEM_SIGN_IN_EVENT_KEY, getPrivateJson } from "@/lib/exomem-hosted/hosted-browser";
+import styles from "./EmailStart.module.css";
 
 const Session = createContext<boolean | null>(null);
 
@@ -72,29 +72,39 @@ export function LandingSession({
   );
 }
 
-export function LandingAccountLink(
-  props: { kind: "navigation"; className: string } | { kind: "action" }
-) {
+/** Where an account link leads, by what this browser's session read said. */
+export function useLandingAccount() {
   const authenticated = useContext(Session);
-  const href = productHref(authenticated === true ? "/exomem/home" : "/exomem/sign-in");
-  if (props.kind === "navigation") {
-    const label =
-      authenticated === true ? "Home" : authenticated === false ? "Sign in" : "Open Evermatter";
-    return (
-      <Link href={href} className={props.className}>
-        {label}
-      </Link>
-    );
-  }
-  const label =
-    authenticated === true
-      ? "Go to Home"
-      : authenticated === false
-        ? "Start with your email"
-        : "Open Evermatter";
+  return {
+    authenticated,
+    href: productHref(authenticated === true ? "/exomem/home" : "/exomem/sign-in"),
+  };
+}
+
+/** The account link in the header. All its labels keep their room, so nothing moves when it changes. */
+export function LandingAccountLink({ className }: { className: string }) {
+  const { authenticated, href } = useLandingAccount();
+  const label = authenticated === true ? "Home" : authenticated === false ? "Sign in" : "Open";
   return (
-    <ButtonLink href={href} variant="primary" size="landing">
-      {label} →
-    </ButtonLink>
+    <Link
+      href={href}
+      className={className}
+      aria-label={authenticated === null ? "Open Evermatter" : undefined}
+    >
+      <OneLabel labels={["Home", "Sign in", "Open"]} label={label} />
+    </Link>
+  );
+}
+
+/** One label of several, in the room of the widest. */
+export function OneLabel({ labels, label }: { labels: readonly string[]; label: string }) {
+  return (
+    <span className={styles.labels}>
+      {labels.map((each) => (
+        <span key={each} className={each === label ? undefined : styles.waiting}>
+          {each}
+        </span>
+      ))}
+    </span>
   );
 }

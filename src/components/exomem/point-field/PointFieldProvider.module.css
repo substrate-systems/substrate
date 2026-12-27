@@ -1,0 +1,16 @@
+/* The page's side margin, as padding, tells the drawings where the text begins. */
+.layer {
+  padding-inline: var(--page-margin, 0);
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: clip;
+  pointer-events: none;
+}
+
+.canvas {
+  position: fixed;
+  top: 0;
+  left: 0;
+  max-width: none;
+}

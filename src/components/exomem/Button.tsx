@@ -5,15 +5,14 @@ import styles from "./Button.module.css";
 
 type Variant = "primary" | "secondary" | "quiet" | "amber" | "ghost";
 /**
- * panel: h 36 inside panels · page: h 48, a page's main action · landing: the landing's
- * calls to action (a full-width 52 px block on a phone) · row: h 44 and at least 112 wide,
+ * panel: h 36 inside panels · page: h 48, a page's main action · row: h 44 and at least 112 wide,
  * a row's action on Home · account: the row size at 12.5 px, Home's billing and export
  * actions (500 when filled) · detail: h 36 and at least 112 wide, the action of a line
  * under a row or of a notice. A ghost button is panel (back links, "Copy path") or page:
  * a flow page's quiet second action under its main one. Dialog actions use the Home
  * boards' 46 px primary, 44 px secondary and 40 px quiet controls.
  */
-type Size = "panel" | "page" | "landing" | "row" | "account" | "detail" | "dialog" | "line";
+type Size = "panel" | "page" | "row" | "account" | "detail" | "dialog" | "line";
 
 type ButtonProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, "className"> & {
   ref?: Ref<HTMLButtonElement>;

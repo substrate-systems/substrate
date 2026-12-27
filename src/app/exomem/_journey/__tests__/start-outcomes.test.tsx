@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { after, before, it, mock } from "node:test";
 import { JSDOM } from "jsdom";
-import { act, createElement, type ReactNode } from "react";
+import { act, createElement, StrictMode, type ReactElement, type ReactNode } from "react";
 import { EXOMEM_SIGN_IN_EVENT_KEY } from "@/lib/exomem-hosted/hosted-browser";
 import { OWNER_SIGN_IN_TTL_MS, SIGN_IN_CODE_MAX_ATTEMPTS } from "@/lib/exomem/access-limits";
 import { codeCopy, failureCopy, limitedCopy, sentCopy } from "../copy";
@@ -50,8 +50,29 @@ before(() => {
 });
 after(() => mock.reset());
 
+type Answer = { status: number; body: Record<string, unknown> };
+
+const FLOW = {
+  reviewerEnabled: false,
+  statusPageUrl: "https://status.example.test/",
+  passkeys: { signIn: false, here: false },
+};
+
+/** The start flow on the web sign-in page. */
+async function webFlow() {
+  const { StartFlow } = await import("../start-flow");
+  return createElement(StartFlow, { ...FLOW, context: { kind: "web" }, frame: {} });
+}
+
 /** Renders the start flow, types an address and submits it; the server answers as `answer`. */
-async function submitAddress(answer: { status: number; body: Record<string, unknown> }) {
+async function submitAddress(answer: Answer) {
+  const start = await open(answer, webFlow);
+  await start.submit("person@example.com");
+  return start;
+}
+
+/** Renders a page of the start flow in a browser tab; the server answers as `answer`. */
+async function open(answer: Answer, makeFlow: () => Promise<ReactElement>) {
   const dom = new JSDOM('<!doctype html><div id="mount"></div>', {
     url: "http://localhost/exomem/start",
     // A visible tab, so a check that only polls while visible cannot hide from the test.
@@ -60,14 +81,17 @@ async function submitAddress(answer: { status: number; body: Record<string, unkn
   const originals = new Map<string, PropertyDescriptor | undefined>();
   let sessionChecks = 0;
   const codesTried: string[] = [];
+  const addressesSent: string[] = [];
   for (const [key, value] of Object.entries({
     window: dom.window,
     document: dom.window.document,
     MutationObserver: dom.window.MutationObserver,
     IS_REACT_ACT_ENVIRONMENT: true,
     fetch: async (url: string, init?: RequestInit) => {
-      if (String(url).endsWith("/api/evermatter/access/start"))
+      if (String(url).endsWith("/api/evermatter/access/start")) {
+        addressesSent.push(JSON.parse(String(init?.body)).email);
         return new Response(JSON.stringify(answer.body), { status: answer.status });
+      }
       if (String(url).endsWith("/api/evermatter/access/session")) sessionChecks += 1;
       if (String(url).endsWith("/api/evermatter/access/magic-link/code")) {
         codesTried.push(JSON.parse(String(init?.body)).code);
@@ -81,35 +105,37 @@ async function submitAddress(answer: { status: number; body: Record<string, unkn
   }
   // React DOM reads the browser it runs in when it loads, so it loads after the globals.
   const { createRoot } = await import("react-dom/client");
-  const { StartFlow } = await import("../start-flow");
-  const flow = createElement(StartFlow, {
-    context: { kind: "web" },
-    reviewerEnabled: false,
-    statusPageUrl: "https://status.example.test/",
-    frame: {},
-    passkeys: { signIn: false, here: false },
-  });
+  const flow = await makeFlow();
   let root = createRoot(document.getElementById("mount")!);
-  await act(async () => root.render(flow));
-  const input = document.querySelector<HTMLInputElement>('input[name="email"]')!;
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!.call(
-      input,
-      "person@example.com"
-    );
-    input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
-  });
-  await act(async () => {
-    document.querySelector("form")!.requestSubmit();
-    await new Promise((resolve) => setTimeout(resolve, 0));
-  });
+  const render = () => act(async () => root.render(flow));
+  await render();
   return {
     page: () => document.body.textContent ?? "",
+    /** Lets the page do what it does by itself after it opens, one step after another. */
+    async settle() {
+      for (let step = 0; step < 5; step += 1)
+        await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+    },
+    async submit(address: string) {
+      const input = document.querySelector<HTMLInputElement>('input[name="email"]')!;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!.call(
+          input,
+          address
+        );
+        input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+      });
+      await act(async () => {
+        document.querySelector("form")!.requestSubmit();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+    },
     input: () => document.querySelector('input[name="email"]'),
     codeInput: () => document.querySelector<HTMLInputElement>('input[name="code"]'),
     focused: () => document.activeElement,
     sessionChecks: () => sessionChecks,
     codesTried: () => codesTried,
+    addressesSent: () => addressesSent,
     /** Types into the code slots' one field, as a keyboard, a paste or autofill does. */
     async typeCode(value: string) {
       const field = document.querySelector<HTMLInputElement>('input[name="code"]')!;
@@ -125,13 +151,13 @@ async function submitAddress(answer: { status: number; body: Record<string, unkn
     },
     /** Renders the flow again with the same props, as a parent's update does. */
     async rerender() {
-      await act(async () => root.render(createElement(StartFlow, flow.props)));
+      await act(async () => root.render(createElement(flow.type, flow.props as object)));
     },
     /** Opens the page again in the same tab, as a reload does: only the tab's storage is kept. */
     async reload() {
       await act(async () => root.unmount());
       root = createRoot(document.getElementById("mount")!);
-      await act(async () => root.render(flow));
+      await render();
     },
     async close() {
       await act(async () => root.unmount());
@@ -352,6 +378,117 @@ it("says the code has expired once its time from the send has passed, and sends 
     assert.equal(start.codeInput()?.disabled, true);
   } finally {
     Date.now = realNow;
+    await start.close();
+  }
+});
+
+const SENT = {
+  status: 202,
+  body: { success: true, status: "if_eligible_email_sent", retryAfterSeconds: 59 },
+};
+
+// An address typed on the landing page reaches this tab's sign-in page through its storage. One
+// email goes out for it: React mounts a page twice in development, and a reload mounts it again.
+it("asks for one code for an address from the landing page, and for none on a reload", async () => {
+  const start = await open(SENT, async () => {
+    const { handOverAddress } = await import("../start-handover");
+    const { saveCodeStep } = await import("../code-step-store");
+    const { default: SignInClient } = await import("../../sign-in/sign-in-client");
+    const now = Date.now();
+    saveCodeStep({
+      email: "earlier@example.com",
+      sentAt: now,
+      retryAt: now,
+      formNonce: null,
+      tries: 0,
+    });
+    handOverAddress("typed@example.com");
+    const page = createElement(SignInClient, { ...FLOW, existingSessionDestination: null });
+    return createElement(StrictMode, null, page);
+  });
+  try {
+    await start.settle();
+    assert.deepEqual(start.addressesSent(), ["typed@example.com"]);
+    assert.ok(start.page().includes("typed@example.com"), start.page());
+    assert.equal(start.codeInput()?.getAttribute("aria-label"), codeCopy.label);
+
+    await start.reload();
+    await start.settle();
+    assert.deepEqual(start.addressesSent(), ["typed@example.com"]);
+    assert.ok(start.page().includes("typed@example.com"), start.page());
+  } finally {
+    await start.close();
+  }
+});
+
+// The server keeps the earlier code good when it refuses a request, so the tab must keep its step.
+it("a refused address from the landing page leaves the earlier code step for a reload", async () => {
+  const refused = { status: 202, body: { ...SENT.body, limitedBy: "browser" } };
+  const start = await open(refused, async () => {
+    const { handOverAddress } = await import("../start-handover");
+    const { saveCodeStep } = await import("../code-step-store");
+    const { default: SignInClient } = await import("../../sign-in/sign-in-client");
+    const now = Date.now();
+    saveCodeStep({
+      email: "earlier@example.com",
+      sentAt: now,
+      retryAt: now,
+      formNonce: null,
+      tries: 0,
+    });
+    handOverAddress("typed@example.com");
+    return createElement(SignInClient, { ...FLOW, existingSessionDestination: null });
+  });
+  try {
+    await start.settle();
+    assert.deepEqual(start.addressesSent(), ["typed@example.com"]);
+    assert.ok(start.page().includes(limitedCopy.title.browser), start.page());
+
+    await start.reload();
+    await start.settle();
+    assert.deepEqual(start.addressesSent(), ["typed@example.com"]);
+    assert.ok(start.page().includes("earlier@example.com"), start.page());
+  } finally {
+    await start.close();
+  }
+});
+
+it("an address from the landing page that is over two minutes old sends nothing and is gone", async () => {
+  const key = "evermatter-start-address";
+  const start = await open(SENT, async () => {
+    const { handOverAddress } = await import("../start-handover");
+    const { default: SignInClient } = await import("../../sign-in/sign-in-client");
+    handOverAddress("typed@example.com");
+    const kept = JSON.parse(window.sessionStorage.getItem(key) ?? "null") as { at: number };
+    window.sessionStorage.setItem(key, JSON.stringify({ ...kept, at: kept.at - 121_000 }));
+    return createElement(SignInClient, { ...FLOW, existingSessionDestination: null });
+  });
+  try {
+    await start.settle();
+    assert.deepEqual(start.addressesSent(), []);
+    assert.equal((start.input() as HTMLInputElement).value, "");
+    assert.equal(window.sessionStorage.getItem(key), null);
+  } finally {
+    await start.close();
+  }
+});
+
+it("an app's consent page sends nothing for an address from the landing page", async () => {
+  const start = await open(SENT, async () => {
+    const { handOverAddress } = await import("../start-handover");
+    const { StartFlow } = await import("../start-flow");
+    handOverAddress("typed@example.com");
+    return createElement(StartFlow, {
+      ...FLOW,
+      context: { kind: "app", app: "An app", nonce: "nonce", requestLife: "10 minutes" },
+      frame: {},
+    });
+  });
+  try {
+    await start.settle();
+    assert.deepEqual(start.addressesSent(), []);
+    assert.equal((start.input() as HTMLInputElement).value, "");
+  } finally {
     await start.close();
   }
 });
