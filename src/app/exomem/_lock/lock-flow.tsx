@@ -310,7 +310,8 @@ export function SetupDialog({
 }: {
   status: LockStatus;
   email: string | null;
-  onDone: () => Promise<void>;
+  /** Reads the lock again; resolves with its status, or null when the read failed. */
+  onDone: () => Promise<LockStatus | null>;
   onClose: () => void;
 }) {
   const gate = useLockGate(onClose);
@@ -571,16 +572,24 @@ export function SetupDialog({
           signal,
         });
         signal.throwIfAborted();
-        await gate.send(() =>
-          enableTenantLock({
-            cellId: status.cellId,
-            ...args,
-            proof,
-            ...appCodes.sent(),
-          })
-        );
-        if (signal.aborted) return;
-        await onDone();
+        try {
+          await gate.send(() =>
+            enableTenantLock({
+              cellId: status.cellId,
+              ...args,
+              proof,
+              ...appCodes.sent(),
+            })
+          );
+          if (signal.aborted) return;
+          await onDone();
+        } catch (error) {
+          if (!lostReply(error)) throw error;
+          // The lock can be on although the reply never arrived.
+          setMessage(lockCopy.lostReply);
+          const fresh = await onDone();
+          if (signal.aborted || !fresh?.enabled) return;
+        }
         setStep("done");
       },
       (error) => (errorCode(error) === "FACTOR_REFUSED" ? lockCopy.emailWrong : null)
@@ -2146,12 +2155,13 @@ export function TenantLockHome({
         <SetupDialog
           status={status}
           email={email}
-          onDone={async () => {
-            await refresh();
-          }}
+          onDone={refresh}
           onClose={() => {
             setDialog(null);
-            if (status.enabled) focusAfterRender(() => unlockButton.current);
+            const toUnlock = () => focusAfterRender(() => unlockButton.current);
+            if (status.enabled) toUnlock();
+            // After a lost reply the lock can be on. Unlock then replaces the focused button.
+            void refresh().then((fresh) => fresh?.enabled && toUnlock());
           }}
         />
       ) : null}

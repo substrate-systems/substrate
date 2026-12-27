@@ -87,7 +87,7 @@ it("warns that an interrupted setup is replaced before starting fresh", async ()
         createElement(SetupDialog, {
           status,
           email: "owner@example.com",
-          onDone: () => Promise.resolve(),
+          onDone: () => Promise.resolve(null),
           onClose: () => undefined,
         })
       )

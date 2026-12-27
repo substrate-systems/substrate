@@ -323,6 +323,32 @@ it("Escape waits for a sent enable request but a timeout releases the dialog", a
   assert.ok(!document.querySelector("dialog[open]"));
 });
 
+for (const read of ["finishes setup", "fails"]) {
+  it(`a lost enable reply rereads the lock, also when the dialog closes: the read ${read}`, async () => {
+    const page = await finalStep();
+    const answer = page.pause(lock + "/enable");
+    await page.submit(lockCopy.emailCheck);
+    assert.ok(page.posts.includes(lock + "/enable"));
+    const reread = page.pause(lock);
+    await answer(new TypeError("lost reply"));
+    assert.ok(page.text().includes(lockCopy.lostReply));
+    if (read === "finishes setup") {
+      await reread(success({ ...status, wait: null }));
+      assert.ok(
+        document.querySelector("dialog[open]")!.textContent!.includes(lockCopy.enabledBody)
+      );
+      return;
+    }
+    await reread(Response.json({}, { status: 503 }));
+    assert.ok(document.querySelector("dialog[open]")!.textContent!.includes(lockCopy.lostReply));
+    const onClose = page.pause(lock);
+    await escape();
+    await onClose(success({ ...status, wait: null }));
+    assert.ok(page.button(lockCopy.unlock));
+    assert.ok(!page.button(lockCopy.start));
+  });
+}
+
 for (const stage of ["status", "signature", "sent"]) {
   const outcome = stage === "sent" ? "waits for the reply" : "sends no confirmation";
   it(`closing app enrolment during ${stage} ${outcome}`, async () => {
