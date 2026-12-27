@@ -52,7 +52,8 @@ export class StepChange extends Component<{ stepKey: string; children: ReactNode
   }
 
   private change() {
-    const old = left;
+    // In development React rehearses a new part's end: what it left is then the step that shows.
+    const old = left?.step === this.step.current ? null : left;
     left = null;
     // The first step of a page is there at once.
     if (!old && !this.waits) return;
