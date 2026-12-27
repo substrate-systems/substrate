@@ -8,7 +8,7 @@ import type { SummaryPoint } from "../../reading/Opening";
 export const TERMS_SUMMARY: readonly SummaryPoint[] = [
   { picture: "calendar", title: "Monthly", detail: "Cancel any time" },
   { picture: "glass", title: "30 days to export", detail: "after you cancel" },
-  { picture: "key", title: "Yours", detail: "What you save belongs to you" },
+  { picture: "key", title: "Yours", detail: "What is yours stays yours" },
   { picture: "adult", title: "18 or older", detail: "An account is personal" },
 ];
 

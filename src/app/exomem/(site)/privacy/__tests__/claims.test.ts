@@ -9,6 +9,7 @@ import {
   renderedClaims,
   type ClaimSlot,
   type Mechanism,
+  type MechanismId,
   type PrivacyClaim,
 } from "../claims";
 import { renderPrivacyBlocks } from "./render";
@@ -33,6 +34,17 @@ const requiredDisclosures = [
   ["deleted-cell-key-residue", "every"],
   ["export-archive-readable", "every"],
 ] as const;
+
+/** Runs `run` while one mechanism is not in force, as after a change that clears it. */
+async function withoutMechanism<T>(id: MechanismId, run: () => Promise<T>): Promise<T> {
+  const mechanism = mechanisms.find((candidate) => candidate.id === id)!;
+  mechanism.inForce = false;
+  try {
+    return await run();
+  } finally {
+    mechanism.inForce = true;
+  }
+}
 
 after(() => mock.reset());
 
@@ -63,6 +75,34 @@ describe("Cloud privacy claims follow the mechanisms in force", () => {
     const withheld = (await renderPrivacyBlocks(false)).join("\n");
     assert.ok(offered.includes(claimText(exportClaim, facts)));
     assert.ok(!withheld.includes(claimText(exportClaim, facts)));
+  });
+
+  it("offers the export in the summary only while Home does and its claim is in force", async () => {
+    const offer = "Yours to take: Export it, or delete your account";
+    const without = "Yours to take: Delete your account any time";
+    const offered = await renderPrivacyBlocks(true);
+    assert.ok(offered.includes(offer) && !offered.includes(without));
+    const withheld = await renderPrivacyBlocks(false);
+    assert.ok(withheld.includes(without) && !withheld.includes(offer));
+    const notInForce = await withoutMechanism("owner-export", () => renderPrivacyBlocks(true));
+    assert.ok(notInForce.includes(without) && !notInForce.includes(offer));
+  });
+
+  it("hides a short line while a mechanism that it rests on is not in force", async () => {
+    const shown = (await renderPrivacyBlocks(true)).join("\n");
+    for (const [id, line] of [
+      ["cell-isolation", "No other account can reach it"],
+      ["cell-isolation", "in a space of its own"],
+      ["encryption-at-rest", "Encrypted at rest: "],
+      ["operator-key-custody", "Not end-to-end encrypted"],
+      ["verified-deletion", "Yours to take"],
+      ["backup-copy-expiry", "backup copies expire later"],
+      ["media-store-deletion", "stored originals and backup copies expire later"],
+    ] as const) {
+      assert.ok(shown.includes(line), `"${line}" is missing from the page`);
+      const page = await withoutMechanism(id, () => renderPrivacyBlocks(true));
+      assert.ok(!page.join("\n").includes(line), `"${line}" shows without ${id}`);
+    }
   });
 
   it("never marks a forbidden property in force", () => {
