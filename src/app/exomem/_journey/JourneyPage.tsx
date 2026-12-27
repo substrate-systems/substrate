@@ -59,6 +59,8 @@ type JourneyPageProps = {
   signedIn?: boolean;
   /** Signed out, where the wordmark leads, for a page that can stand on another site's host. */
   mainPage?: string;
+  /** Where the source link of the foot leads, for a page like that; null on the source page itself. */
+  sourcePage?: string | null;
   /** Changes when the flow shows a new step. */
   stepKey: string;
   /** A person started this transition; initial loading leaves focus alone. */
@@ -76,6 +78,7 @@ export function JourneyPage({
   headerEmail,
   signedIn = !!headerEmail,
   mainPage,
+  sourcePage = productHref("/exomem/source"),
   stepKey,
   focusHeading = false,
   announceKey = 0,
@@ -216,15 +219,17 @@ export function JourneyPage({
       </div>
       <div className={styles.foot} data-field-content>
         {app?.requestFrom ? <RequestLine from={app.requestFrom} /> : null}
-        <a
-          className={`${styles.source} ${phone.hitArea}`}
-          href={productHref("/exomem/source")}
-          target="_blank"
-          rel="noopener noreferrer"
-          data-field-clear
-        >
-          {sourceCopy.title}
-        </a>
+        {sourcePage === null ? null : (
+          <a
+            className={`${styles.source} ${phone.hitArea}`}
+            href={sourcePage}
+            target="_blank"
+            rel="noopener noreferrer"
+            data-field-clear
+          >
+            {sourceCopy.title}
+          </a>
+        )}
       </div>
       <div ref={status} className={styles.status} role="status" aria-live="polite" aria-atomic />
     </main>

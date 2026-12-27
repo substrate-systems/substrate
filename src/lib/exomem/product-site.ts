@@ -205,12 +205,17 @@ export function productSiteRoutes(env: Env = process.env): {
 const NOT_FOUND_PAGE = "/exomem/page-not-found";
 
 /**
- * Where that page leads: Home, and the product's main page. It also stands on the company's host,
- * for a wrong address under /exomem, where a root form ("/home") would name the company's page.
+ * Where that page leads: Home, the product's main page and the source offer. It also stands on the
+ * company's host, for a wrong address under /exomem, where a root form ("/home") would name the
+ * company's page.
  */
-export function notFoundLinks(env: Env = process.env): { home: string; main: string } {
-  if (!productPagesAtRoot(env)) return { home: "/exomem/home", main: "/exomem" };
-  return { home: productPageUrl("/exomem/home", env), main: productPageUrl("/exomem", env) };
+export function notFoundLinks(env: Env = process.env) {
+  const link = (page: string) => (productPagesAtRoot(env) ? productPageUrl(page, env) : page);
+  return {
+    home: link("/exomem/home"),
+    main: link("/exomem"),
+    source: link("/exomem/source"),
+  };
 }
 
 /**

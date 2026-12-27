@@ -8,11 +8,11 @@ import { WearTheme } from "./wear-theme";
 
 /** Evermatter's own "page not found"; every other site here keeps src/app/not-found.tsx. */
 export default function ExomemNotFound() {
-  const { home, main } = notFoundLinks();
+  const { home, main, source } = notFoundLinks();
   return (
     <>
       <WearTheme />
-      <JourneyPage kind="stop" stepKey="not-found" mainPage={main}>
+      <JourneyPage kind="stop" stepKey="not-found" mainPage={main} sourcePage={source}>
         <StepHeading title={notFoundCopy.title} />
         <div className={styles.actions}>
           <div className={styles.primary}>

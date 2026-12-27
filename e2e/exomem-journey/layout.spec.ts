@@ -25,6 +25,7 @@ import {
   otherAppCopy,
   reviewerCopy,
   sentCopy,
+  sourceCopy,
   startCopy,
   signedInCopy,
   subscribeCopy,
@@ -715,15 +716,17 @@ for (const step of STEPS) {
     expect(title.y).toBeGreaterThanOrEqual(wordmark.y + wordmark.height);
     expect(title.x).toBeGreaterThanOrEqual(0);
     expect(title.x + title.width).toBeLessThanOrEqual(width);
-    const footer = main.locator('[class*="foot"]').getByText(/^Source code/);
-    if (await footer.isVisible()) {
-      const foot = (await footer.boundingBox())!;
-      expect(foot.x).toBeGreaterThanOrEqual(0);
-      expect(foot.x + foot.width).toBeLessThanOrEqual(width);
-      for (const control of await main.getByRole("button").all()) {
-        const box = await control.boundingBox();
-        if (box) expect(box.y + box.height).toBeLessThanOrEqual(foot.y);
-      }
+    // Every step has the way to the source offer, and it looks like a link.
+    const source = main.getByRole("link", { name: sourceCopy.title, exact: true });
+    await expect(source).toBeVisible();
+    await expect(source).toHaveAttribute("href", /\/source$/);
+    await expect(source).toHaveCSS("text-decoration-line", "underline");
+    const foot = (await source.boundingBox())!;
+    expect(foot.x).toBeGreaterThanOrEqual(0);
+    expect(foot.x + foot.width).toBeLessThanOrEqual(width);
+    for (const control of await main.getByRole("button").all()) {
+      const box = await control.boundingBox();
+      if (box) expect(box.y + box.height).toBeLessThanOrEqual(foot.y);
     }
     // Small phones check the fit. Theme checks also run on shorter desktops,
     // including the canonical 1280 × 820 viewport, and phones at 390 × 844.
