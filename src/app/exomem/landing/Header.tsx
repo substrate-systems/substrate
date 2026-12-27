@@ -88,6 +88,7 @@ export function Header({ page }: { page?: string }) {
           <Link
             href={productHref("/exomem/docs")}
             aria-current={page === "/exomem/docs" ? "page" : undefined}
+            onClick={close}
           >
             Docs
           </Link>
