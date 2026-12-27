@@ -59,6 +59,8 @@ afterEach(async () => {
   cleanup = null;
 });
 
+export const BILLING = { source: "paddle", checkoutAvailable: true, portalAvailable: true };
+
 export const OWNER = {
   kind: "owner",
   email: "owner@example.test",
@@ -212,7 +214,7 @@ function homeApi(
       await accountRead;
       return Response.json({
         account: OWNER,
-        billing: { source: "paddle", checkoutAvailable: true, portalAvailable: true },
+        billing: BILLING,
       });
     }
     if (path === "/api/evermatter/apps" && method === "GET") return Response.json({ apps: [] });
@@ -269,6 +271,7 @@ export async function home(
     extra?: ReactNode;
     standalone?: { url: string; page: ReactNode };
     storageOffered?: boolean;
+    exportOffered?: boolean;
     intercept?: (input: string, init?: RequestInit) => Promise<Response> | undefined;
   } = {}
 ) {
@@ -373,7 +376,7 @@ export async function home(
       root.render(
         <HomeProvider
           priceId={null}
-          exportOffered
+          exportOffered={options.exportOffered ?? true}
           channelOn={options.channelOn ?? false}
           storageOffered={options.storageOffered}
           statusPageUrl="https://status.example.test"
