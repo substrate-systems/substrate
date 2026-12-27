@@ -33,7 +33,8 @@
   flex: 1 0 auto;
   align-items: center;
   justify-content: center;
-  padding: 20px var(--page-margin);
+  /* Only the tallest steps meet this edge: at 1440 × 900 their last action stays in the window. */
+  padding: 12px var(--page-margin);
 }
 
 .column {
