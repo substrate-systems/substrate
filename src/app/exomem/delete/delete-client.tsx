@@ -43,6 +43,7 @@ export default function DeleteClient() {
   const [message, setMessage] = useState("");
   // A locked cell's deletion waits on the unlock gate, which signs for this account's cell.
   const [gate, setGate] = useState<LockStatus | null>(null);
+  const replyLost = useRef(false);
 
   useEffect(() => {
     if (startedRef.current) return;
@@ -60,6 +61,18 @@ export default function DeleteClient() {
     });
   }, []);
 
+  function signInEnded() {
+    setGate(null);
+    // After a lost reply, the deletion itself may have ended the sign-in.
+    if (replyLost.current) {
+      tokenRef.current = null;
+      setState("signed-out");
+    } else {
+      setMessage(SIGN_IN_FIRST);
+      setState("error");
+    }
+  }
+
   async function sendDeletion(lock: LockedCellProof) {
     const csrf = csrfCookie();
     try {
@@ -70,14 +83,13 @@ export default function DeleteClient() {
         60_000
       );
     } catch (error) {
-      if (lostReply(error) && csrfCookie() === csrf) {
+      if (lostReply(error)) {
+        replyLost.current = true;
         // Deletion revokes the session, but a sign-in can also end for other reasons.
-        void readStatus().catch((reason) => {
-          if (!(reason instanceof SignedOutError) || csrfCookie() !== csrf) return;
-          tokenRef.current = null;
-          setGate(null);
-          setState("signed-out");
-        });
+        if (csrfCookie() === csrf)
+          void readStatus().catch((reason) => {
+            if (reason instanceof SignedOutError && csrfCookie() === csrf) signInEnded();
+          });
       }
       throw error;
     }
@@ -89,8 +101,9 @@ export default function DeleteClient() {
     setMessage("");
     const lock = await readLockedCell();
     if (lock.kind === "unknown") {
-      setMessage(lock.signedOut ? SIGN_IN_FIRST : lockCopy.lockUnreadable);
-      setState(lock.signedOut ? "error" : "ready");
+      if (lock.signedOut) return signInEnded();
+      setMessage(lockCopy.lockUnreadable);
+      setState("ready");
       return;
     }
     if (lock.kind === "locked") {
@@ -103,13 +116,8 @@ export default function DeleteClient() {
       tokenRef.current = null;
       setState("pending");
     } catch (error) {
-      setMessage(
-        error instanceof HostedBrowserError && error.status === 401
-          ? SIGN_IN_FIRST
-          : lostReply(error)
-            ? lockCopy.lostReply
-            : friendlyHostedError(error)
-      );
+      if (error instanceof HostedBrowserError && error.status === 401) return signInEnded();
+      setMessage(lostReply(error) ? lockCopy.lostReply : friendlyHostedError(error));
       setState("error");
     }
   }
@@ -124,6 +132,7 @@ export default function DeleteClient() {
       return null;
     } catch (error) {
       if (error instanceof HostedBrowserError && error.status === 401) {
+        if (replyLost.current) signInEnded();
         return { code: null, text: SIGN_IN_FIRST };
       }
       return {
@@ -223,11 +232,7 @@ export default function DeleteClient() {
             email={null}
             run={runLockedDelete}
             onClose={() => setGate(null)}
-            onSignedOut={() => {
-              setGate(null);
-              setMessage(SIGN_IN_FIRST);
-              setState("error");
-            }}
+            onSignedOut={signInEnded}
           />
         </div>
       ) : null}

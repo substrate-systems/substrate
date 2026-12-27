@@ -595,3 +595,27 @@ for (const place of ["dialog", "card"]) {
     assert.ok(!page.text().includes(lockCopy.lostReply));
   });
 }
+
+it("a retry after a lost deletion reply says that deletion may have started when the sign-in has ended", async () => {
+  let sent = 0;
+  const page = await openGate("delete", false, false, (path) => {
+    if (path !== DELETE) return;
+    sent += 1;
+    return sent === 1
+      ? Promise.reject(new TypeError("lost reply"))
+      : Promise.resolve(
+          Response.json({ error: { code: "EXOMEM_SESSION_INVALID" } }, { status: 401 })
+        );
+  });
+  await page.unlock();
+  await page.until(() => page.text().includes(lockCopy.lostReply), "the lost reply");
+  assert.ok(page.requests.includes("/api/evermatter/status"), "the read finds a live sign-in");
+  const form = document.querySelector("dialog[open] form")!;
+  await act(async () => {
+    form.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+  });
+  await page.until(() => !document.querySelector("dialog[open]"), "the answer to the retry");
+  assert.equal(sent, 2);
+  assert.match(page.text(), /sign-in has ended/i);
+  assert.match(page.text(), /deletion may have started/i);
+});
