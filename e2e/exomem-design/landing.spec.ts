@@ -248,7 +248,7 @@ test("one page goes before the next one comes, under the same header and points"
   expect(await change(page, footer.getByRole("link", { name: "Terms", exact: true }))).toEqual({
     goes: [{ ...goes, title: HEADINGS[0] }],
     waits: "0",
-    comes: [{ ...comes, title: "Evermatter Cloud terms" }],
+    comes: [{ ...comes, title: "Terms" }],
   });
   await expect(page.locator("main")).toHaveCount(1);
   await expect(page.locator("main")).toBeFocused();
@@ -275,7 +275,7 @@ test("under reduced motion one page takes the place of the other at once", async
   );
   await page.getByRole("contentinfo").getByRole("link", { name: "Terms", exact: true }).click();
   expect(await swapped).toEqual([1, 0]);
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Evermatter Cloud terms");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Terms");
 });
 
 test("a second click counts while the first page still goes, and so does Back", async ({
@@ -310,9 +310,9 @@ test("a second click counts while the first page still goes, and so does Back", 
   await page.goto("/exomem");
   await leaveAnd("Privacy");
   await expect(page).toHaveURL(/\/privacy$/);
-  await expect(title).toHaveText("Evermatter Cloud privacy");
+  await expect(title).toHaveText("Privacy");
   await page.goBack();
-  await expect(title).toHaveText("Evermatter Cloud terms");
+  await expect(title).toHaveText("Terms");
   await page.goBack();
   await expect(title).toHaveText(HEADINGS[0]);
 
