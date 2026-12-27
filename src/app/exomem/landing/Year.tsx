@@ -184,7 +184,7 @@ export function Year() {
               </div>
               <div className={`${styles.part} ${styles.answer}`}>
                 <div className={styles.who}>
-                  <AppMark app="claude-ai" />
+                  <AppMark app="claude-ai" inChat />
                   <b>{CLIENT_FAMILY_NAMES["claude-ai"]}</b>
                 </div>
                 <p>{question.answer}</p>

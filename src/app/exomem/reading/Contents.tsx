@@ -6,6 +6,14 @@ import base from "../landing/base.module.css";
 import styles from "./reading.module.css";
 import type { Chapter } from "./Section";
 
+/** The browser's own jump glides this once. It keeps the address, Back and the focus right. */
+function glideOnce() {
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const root = document.documentElement;
+  root.style.scrollBehavior = "smooth";
+  requestAnimationFrame(() => root.style.removeProperty("scroll-behavior"));
+}
+
 /** The list of contents beside the text; it marks the section that is being read. */
 export function Contents({ chapters }: { chapters: Chapter[] }) {
   const finder = useContext(FinderContext);
@@ -39,7 +47,10 @@ export function Contents({ chapters }: { chapters: Chapter[] }) {
                 <a
                   href={`#${id}`}
                   aria-current={id === reading ? "location" : undefined}
-                  onClick={() => finder?.reveal(id)}
+                  onClick={() => {
+                    finder?.reveal(id);
+                    glideOnce();
+                  }}
                 >
                   {title}
                 </a>

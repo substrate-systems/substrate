@@ -163,6 +163,39 @@ test("every link goes to a real place", async ({ page, request }) => {
   }
 });
 
+test("another page opens at its top and Back returns to the place, without a glide", async ({
+  page,
+}) => {
+  /** Where the page stands in each of the first frames after the address changes. */
+  const positions = () =>
+    page.evaluate(
+      () =>
+        new Promise<number[]>((resolve) => {
+          const from = location.pathname;
+          const seen: number[] = [];
+          const look = () => {
+            if (location.pathname !== from) seen.push(Math.round(scrollY));
+            if (seen.length < 20) requestAnimationFrame(look);
+            else resolve([...new Set(seen.slice(5))]);
+          };
+          look();
+        })
+    );
+  await page.goto("/exomem");
+  const terms = page.locator("footer").getByRole("link", { name: "Terms", exact: true });
+  await terms.scrollIntoViewIfNeeded();
+  const left = await page.evaluate(() => Math.round(scrollY));
+  expect(left).toBeGreaterThan(1_000);
+
+  const opened = positions();
+  await terms.click();
+  expect(await opened).toEqual([0]);
+
+  const returned = positions();
+  await page.goBack();
+  expect(await returned).toEqual([left]);
+});
+
 test("links to the parts of the page before this one land on the part that says the same", async ({
   page,
 }) => {
