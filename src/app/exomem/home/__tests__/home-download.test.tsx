@@ -46,24 +46,29 @@ it("Download asks for a folder before a link, reports an interrupted save and re
       return destination.storage.getDirectory();
     },
   });
+  async function download() {
+    await page.click("Download");
+    // The browser can still be writing the ZIP when the click handler returns.
+    await page.until(() => page.button("Download"), "the download to finish");
+  }
   const failed = () =>
     [...document.querySelectorAll('[role="alert"]')].some(
       (node) =>
         !node.closest("[aria-hidden=true], [inert]") &&
         node.textContent?.includes("ZIP wasn’t saved")
     );
-  await page.click("Download");
+  await download();
   assert.deepEqual(picks, [{ mode: "readwrite" }]);
   assert.deepEqual(links, []);
   assert.ok(!failed());
-  await page.click("Download");
+  await download();
   assert.ok(failed());
   assert.deepEqual(links, []);
-  await page.click("Download");
+  await download();
   assert.ok(failed());
   assert.equal(destination.files().size, 0);
   interrupted = false;
-  await page.click("Download");
+  await download();
   assert.ok(!failed());
   assert.deepEqual(links, [
     ["POST", { format: "age-v1" }],
