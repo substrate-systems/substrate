@@ -239,7 +239,7 @@ When an export will stop a cell that serves assistants, which is a running or re
 
 ### Requirement: Levels on Home read and write the same store the assistant uses
 
-Home SHALL show the level for each context (chat apps and coding agents) and SHALL let the owner change it. Home SHALL read and write the same preference as the assistant's `memory_settings` tool, for the owner audience. A write SHALL name the levels that the owner saw. The system SHALL read the levels again before it writes, and SHALL refuse the write with the current state when they differ. Home SHALL NOT overwrite an operator override. When the cell is unavailable, Home SHALL say so and SHALL offer no switch.
+Home SHALL show the level for each context (chat apps and coding agents) and SHALL let the owner change it. Home SHALL use the same preference as the assistant's `memory_settings` tool, for the owner audience. A write SHALL name the levels that the owner saw, and SHALL be refused with the current state when Home reads other levels before it writes. Home SHALL NOT overwrite an operator override. When the cell is unavailable, Home SHALL say so and SHALL offer no switch.
 
 #### Scenario: Owner sets a level on Home
 
