@@ -117,13 +117,19 @@ export const EXOMEM_RATE_LIMITS = {
     limit: 20,
     windowSeconds: 60,
   },
-  // Authorize runs in a person's own browser, so one network address (IPv6 by its /64) carries a
-  // household or an office, not an assistant: 60 in 10 minutes is far above a person's pace.
-  // No ceiling per client ID: the ID is public, so such a ceiling would let anyone lock every user
-  // of an assistant out.
+  // The route counts starts by network because all users of an app share its client ID.
+  // An office behind one IPv4 address or IPv6 /64 shares 60 starts per 10-minute window.
+  // Retries count. Anyone the route refuses can try again after the window ends.
   oauthAuthorizeIp: {
     scope: "exomem:oauth-authorize:ip",
     limit: 60,
+    windowSeconds: 10 * 60,
+  },
+  // Networks in one IPv6 /48 share 500 starts per window. Only requests that pass the /64
+  // check count here.
+  oauthAuthorizeIpv6Prefix: {
+    scope: "exomem:oauth-authorize:ipv6-48",
+    limit: 500,
     windowSeconds: 10 * 60,
   },
   // First-authorization CIMD registration is an unauthenticated write that also

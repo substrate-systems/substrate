@@ -57,7 +57,20 @@ const nextConfig: NextConfig = {
       { key: "X-Robots-Tag", value: "noindex, nofollow, noarchive" },
       { key: "Referrer-Policy", value: "no-referrer" },
     ];
+    // Every page shows only as a page of its own, never inside another page. In-page navigation goes
+    // from a public page to an app page without a new document, so the rule covers both.
+    // X-Frame-Options says the same to a browser without frame-ancestors.
+    const ownPageHeaders = [
+      { key: "Content-Security-Policy", value: "frame-ancestors 'none'" },
+      { key: "X-Frame-Options", value: "DENY" },
+    ];
     return [
+      { source: "/(.*)", headers: ownPageHeaders },
+      // The claim page's address is for its reader only, so no request names it as the referrer.
+      {
+        source: "/endstate/claim/:path+",
+        headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
+      },
       // The operator page in its route form and in the root form the product site serves it at.
       { source: "/exomem/operator", headers: privateHeaders },
       { source: "/operator", headers: privateHeaders },

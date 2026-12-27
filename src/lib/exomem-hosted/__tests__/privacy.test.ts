@@ -75,7 +75,9 @@ test("events from the claim page carry its route", () => {
       $current_url: `${page}?utm_source=mail#top`,
       $pathname: "/endstate/claim/made-up-token_1",
       $session_entry_url: page,
-      $exception_list: [{ value: `failed at ${page}, retry`, frames: [{ filename: page }] }],
+      $exception_list: [
+        { value: `failed at ${page}, retry ${page}`, frames: [{ filename: page }] },
+      ],
       $heatmap_data: { [page]: [{ x: 1 }] },
       count: 3,
     },
@@ -91,7 +93,9 @@ test("events from the claim page carry its route", () => {
       $current_url: `${shown}?utm_source=mail#top`,
       $pathname: "/endstate/claim/[token]",
       $session_entry_url: shown,
-      $exception_list: [{ value: `failed at ${shown}, retry`, frames: [{ filename: shown }] }],
+      $exception_list: [
+        { value: `failed at ${shown}, retry ${shown}`, frames: [{ filename: shown }] },
+      ],
       $heatmap_data: { [shown]: [{ x: 1 }] },
       count: 3,
     },

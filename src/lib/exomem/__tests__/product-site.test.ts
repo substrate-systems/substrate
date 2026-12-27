@@ -303,12 +303,19 @@ describe("product site routing", () => {
         "/evermatter/directory-review-0.106.0.mp4"
       );
     }
-    assert.ok(existsSync(path.join(process.cwd(), "public/evermatter/directory-review-0.106.0.mp4")));
+    assert.ok(
+      existsSync(path.join(process.cwd(), "public/evermatter/directory-review-0.106.0.mp4"))
+    );
   });
 
   it("keeps the operator pages out of caches and search in both their forms", async () => {
     const rules = await nextConfig.headers!();
-    for (const path of ["/exomem/operator", "/operator", "/exomem/operator/whats-new", "/operator/whats-new"]) {
+    for (const path of [
+      "/exomem/operator",
+      "/operator",
+      "/exomem/operator/whats-new",
+      "/operator/whats-new",
+    ]) {
       const sent = rules
         .filter((rule) => getPathMatch(rule.source, { strict: true })(path))
         .flatMap((rule) => rule.headers);
@@ -317,6 +324,46 @@ describe("product site routing", () => {
         path
       );
     }
+  });
+
+  it("tells browsers to show every page only as a page of its own", async () => {
+    const rules = await nextConfig.headers!();
+    const framing = (path: string) =>
+      rules
+        .filter((rule) => getPathMatch(rule.source, { strict: true })(path))
+        .flatMap((rule) => rule.headers)
+        .filter(
+          (header) => header.key === "Content-Security-Policy" || header.key === "X-Frame-Options"
+        )
+        .map((header) => `${header.key}: ${header.value}`)
+        .sort();
+    const own = ["Content-Security-Policy: frame-ancestors 'none'", "X-Frame-Options: DENY"];
+    for (const page of PRODUCT_APP_PAGES) {
+      for (const path of [`/exomem/${page}`, `/${page}`, `/exomem/${page}/deeper/still`]) {
+        assert.deepEqual(framing(path), own, path);
+      }
+    }
+    for (const path of [
+      "/",
+      "/exomem",
+      "/exomem/docs",
+      "/blog/a-post",
+      "/account",
+      "/exomem/%68ome",
+    ]) {
+      assert.deepEqual(framing(path), own, path);
+    }
+  });
+
+  it("sends the claim page without a referrer", async () => {
+    const rules = await nextConfig.headers!();
+    const sent = rules
+      .filter((rule) =>
+        getPathMatch(rule.source, { strict: true })("/endstate/claim/made-up-token")
+      )
+      .flatMap((rule) => rule.headers)
+      .filter((header) => header.key === "Referrer-Policy");
+    assert.deepEqual(sent, [{ key: "Referrer-Policy", value: "no-referrer" }]);
   });
 
   it("refuses a public base URL that is not a bare HTTPS origin", () => {
