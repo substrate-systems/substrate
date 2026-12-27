@@ -2079,7 +2079,10 @@ describe("Cloud acquire grant", () => {
           operation: "records.deliver_list",
           arguments: list,
         }),
-        await forwardedGrant("record_memory", { action: "deliver_list", ...list }),
+        await forwardedGrant("manage_memory", {
+          operation: "records.deliver_list",
+          arguments: JSON.stringify(list),
+        }),
       ]) {
         const { jti, issued_ms, exp, ...rest } = claimsOf(grant!);
         assert.deepEqual(rest, {
@@ -2096,6 +2099,16 @@ describe("Cloud acquire grant", () => {
     });
   }
 
+  it("binds the last of two equal keys, as the cell reads them", async () => {
+    const [{ arguments: list, list_sha256 }] = LISTS;
+    const twice = JSON.stringify(list).replace("{", '{"title":"Another list",');
+    const grant = await forwardedGrant("manage_memory", {
+      operation: "records.deliver_list",
+      arguments: twice,
+    });
+    assert.equal(claimsOf(grant!).list_sha256, list_sha256);
+  });
+
   it("signs no list grant for another operation or a list it cannot read", async () => {
     const connection = { provider: "soundiiz" };
     const rows = [{ title: "Paper Lanterns" }];
@@ -2105,7 +2118,21 @@ describe("Cloud acquire grant", () => {
       ["deliver_list", list],
       ["manage_memory", { operation: "records.refresh_source", arguments: list }],
       ["manage_memory", { operation: deliver, ...list }],
-      ["record_memory", { action: "append", ...list }],
+      ["record_memory", { action: "deliver_list", ...list }],
+      ["manage_memory", { operation: deliver, arguments: "{" }],
+      ["manage_memory", { operation: deliver, arguments: { ...list, note: "more" } }],
+      [
+        "manage_memory",
+        { operation: deliver, arguments: { ...list, connection: { ...connection, note: "more" } } },
+      ],
+      [
+        "manage_memory",
+        { operation: deliver, arguments: { ...list, rows: [{ title: "One", note: "more" }] } },
+      ],
+      [
+        "manage_memory",
+        { operation: deliver, arguments: JSON.parse('{"__proto__":{"title":"x"},"rows":[]}') },
+      ],
       ["manage_memory", { operation: deliver, arguments: { ...list, connection: {} } }],
       ["manage_memory", { operation: deliver, arguments: { ...list, title: 7 } }],
       ["manage_memory", { operation: deliver, arguments: { ...list, rows: [] } }],

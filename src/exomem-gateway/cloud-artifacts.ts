@@ -194,41 +194,59 @@ function asksToFetchLink(args: Record<string, unknown>): boolean {
   return !absent(args.url) && blankContent && noFiles && emptyOptions;
 }
 
-/** The arguments of a list delivery, from either tool that offers it; null for any other call. */
+/** The arguments of a list delivery; null for any other call. The cell also reads them as JSON text. */
 function listDeliveryArguments(
   tool: unknown,
   args: Record<string, unknown>
 ): Record<string, unknown> | null {
-  if (tool === "record_memory") return args.action === CLOUD_LIST_OPERATION ? args : null;
   if (tool !== "manage_memory" || args.operation !== `records.${CLOUD_LIST_OPERATION}`) return null;
-  return object(args.arguments) ? args.arguments : null;
+  let given = args.arguments;
+  if (typeof given === "string") {
+    try {
+      given = JSON.parse(given);
+    } catch {
+      return null;
+    }
+  }
+  return object(given) ? given : null;
 }
+
+const LIST_KEYS: ReadonlySet<string> = new Set(["connection", "title", "rows"]);
+const LIST_CONNECTION_KEYS: ReadonlySet<string> = new Set([
+  "provider",
+  "destination",
+  "description",
+]);
+const LIST_TRACK_KEYS: ReadonlySet<string> = new Set(["title", "artists", "album", "isrc"]);
 
 /**
  * The digest of the texts that a delivery sends, exactly as the client wrote them: the broker
- * computes it again and refuses any other list. A value of another shape gives no digest, and the
- * cell explains to the caller what is wrong with it.
+ * computes it again and refuses any other list. A key that the digest does not cover, or a value
+ * of another shape, gives no digest, and the cell explains to the caller what is wrong with it.
  */
 function listDigest(args: Record<string, unknown>): string | null {
-  if (!object(args.connection) || !Array.isArray(args.rows) || args.rows.length < 1) return null;
-  const text = (value: unknown) =>
-    typeof value === "string" && !/[\uD800-\uDFFF]/u.test(value) ? value : undefined;
-  const optional = (value: unknown) => (value === undefined || value === null ? null : text(value));
+  const only = (value: Record<string, unknown>, keys: ReadonlySet<string>) =>
+    Object.keys(value).every((key) => keys.has(key));
+  const text = (value: unknown): value is string =>
+    typeof value === "string" && !/[\uD800-\uDFFF]/u.test(value);
+  const optional = (value: unknown) => value === undefined || value === null || text(value);
   // An artist is one text or a list of them, and the cell reads the album and the ISRC the same way.
-  const names = (value: unknown) => (Array.isArray(value) ? value.map(text) : optional(value));
-  const { provider, destination, description } = args.connection;
-  const list = [
-    text(provider),
-    text(args.title),
-    optional(destination),
-    optional(description),
-    args.rows.map((row) =>
-      object(row)
-        ? [text(row.title), names(row.artists), names(row.album), names(row.isrc)]
-        : undefined
-    ),
-  ];
-  if (list.flat(3).includes(undefined)) return null;
+  const names = (value: unknown) =>
+    optional(value) || (Array.isArray(value) && value.every((name) => text(name)));
+  const { connection, title, rows } = args;
+  if (!only(args, LIST_KEYS) || !object(connection) || !only(connection, LIST_CONNECTION_KEYS))
+    return null;
+  const { provider, destination, description } = connection;
+  if (!text(provider) || !text(title) || !optional(destination) || !optional(description))
+    return null;
+  if (!Array.isArray(rows) || rows.length < 1) return null;
+  const tracks: unknown[] = [];
+  for (const row of rows) {
+    if (!object(row) || !only(row, LIST_TRACK_KEYS) || !text(row.title)) return null;
+    if (!names(row.artists) || !names(row.album) || !names(row.isrc)) return null;
+    tracks.push([row.title, row.artists ?? null, row.album ?? null, row.isrc ?? null]);
+  }
+  const list = [provider, title, destination ?? null, description ?? null, tracks];
   return createHash("sha256").update(JSON.stringify(list), "utf8").digest("hex");
 }
 
