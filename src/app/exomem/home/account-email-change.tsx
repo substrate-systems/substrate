@@ -155,7 +155,7 @@ export function useAccountEmailChange(
       accountChanged();
       return;
     }
-    // Freeze both values once. An accepted new session remounts this component and discards the draft.
+    // Bind the draft to the address and session that opened it.
     setBinding({ email: account.email, csrfToken });
   }
 

@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import { it } from "node:test";
+import { it, mock } from "node:test";
 import { act } from "react";
 import { generateIdentity, identityToRecipient } from "age-encryption";
 import { importApiDouble } from "../../../../lib/exomem-hosted/__tests__/browser-import-doubles";
-import { home, NONE } from "./home-fixture";
+import { useHeldRoot } from "../../_lock/held-root";
+import { home, NONE, OWNER } from "./home-fixture";
 
 const STATUS = "/api/evermatter/status";
 const LIVE = "/api/evermatter/cloud/home/live";
@@ -33,6 +34,7 @@ it("sign-out stops reads and keeps its confirmation through a poll and a tab ret
   t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now: Date.now() });
   const page = await home(NONE, undefined, undefined, undefined, { channelOn: true });
   await page.click("Sign out");
+  document.cookie = "exomem_csrf=; Max-Age=0";
   const calls = page.requests.length;
   await page.show(false);
   assert.match(document.querySelector("dialog[open] h2")?.textContent ?? "", /Signed out/);
@@ -42,6 +44,12 @@ it("sign-out stops reads and keeps its confirmation through a poll and a tab ret
     document.dispatchEvent(new page.dom.window.Event("visibilitychange"));
     window.dispatchEvent(new page.dom.window.Event("focus"));
   });
+  document.cookie = "exomem_csrf=replacement";
+  await act(async () =>
+    window.dispatchEvent(
+      new page.dom.window.StorageEvent("storage", { key: "evermatter-access-session" })
+    )
+  );
   assert.deepEqual(page.requests.slice(calls), []);
   assert.match(document.querySelector("dialog[open] h2")?.textContent ?? "", /Signed out/);
 });
@@ -167,7 +175,7 @@ it("a sign-in in another tab discards the email draft and its pending reply", as
       })
     )
   );
-  assert.equal(document.querySelector("dialog"), null);
+  assert.ok(document.querySelector("dialog") === null);
   const calls = page.requests.length;
   await act(async () =>
     reply.resolve(
@@ -188,7 +196,7 @@ it("a replacement session discards the quote before confirmation", async () => {
   const { page, requests } = await quotedStorage();
   document.cookie = "exomem_csrf=replacement";
   await act(async () => document.dispatchEvent(new page.dom.window.Event("visibilitychange")));
-  assert.equal(document.querySelector("dialog"), null);
+  assert.ok(document.querySelector("dialog") === null);
   assert.ok(!requests.some(({ action }) => action === "confirm"));
 });
 
@@ -296,4 +304,147 @@ it("a link to Your data scrolls once, even when the page comes back", async () =
   await page.show(false);
   await page.show(true);
   assert.deepEqual(targets, ["your-data"]);
+});
+
+it("a failed sign-out keeps the same page and the open setup panel", async () => {
+  const reply = Promise.withResolvers<Response>();
+  const page = await home(NONE, undefined, undefined, undefined, {
+    intercept: (path) => (path.endsWith("/logout") ? reply.promise : undefined),
+  });
+  const heading = document.querySelector("h1");
+  assert.ok(heading);
+  const setup = page.button("Set up")!;
+  await act(async () => setup.click());
+  await page.click("Sign out");
+  assert.ok(heading.isConnected);
+  await act(async () => reply.resolve(Response.json({ success: false }, { status: 503 })));
+  assert.match(page.text(), /We could not sign you out/);
+  assert.ok(heading.isConnected);
+  assert.equal(setup.getAttribute("aria-expanded"), "true");
+});
+
+it("a late account read keeps focus on the open setup panel", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now: Date.now() });
+  let offline = true;
+  const page = await home(NONE, undefined, undefined, undefined, {
+    intercept: (path) =>
+      offline && path.endsWith("/account") ? Promise.reject(new Error("offline")) : undefined,
+  });
+  const setup = page.button("Set up")!;
+  await act(async () => {
+    setup.focus();
+    setup.click();
+  });
+  offline = false;
+  await act(async () => t.mock.timers.tick(30_000));
+  assert.ok(page.text().includes(OWNER.email));
+  assert.ok(document.activeElement === setup);
+  assert.equal(setup.getAttribute("aria-expanded"), "true");
+});
+
+function KeyIndicator() {
+  const [key, hold] = useHeldRoot();
+  return (
+    <button onClick={() => hold({ root: new Uint8Array(32), version: 1, cellId: "cell" })}>
+      {key ? "Key held" : "No key"}
+    </button>
+  );
+}
+
+for (const reason of ["sign-out", "account change", "leaving Home"]) {
+  it(`Home drops its shared key on ${reason}`, async (t) => {
+    t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now: Date.now() });
+    let away = false;
+    const page = await home(NONE, undefined, undefined, undefined, {
+      channelOn: true,
+      extra: <KeyIndicator />,
+      intercept: (path) =>
+        away && path === STATUS
+          ? Promise.resolve(
+              Response.json({
+                status: { state: "deletion_pending", code: "CLOSING", retryable: false },
+              })
+            )
+          : undefined,
+    });
+    await page.click("No key");
+    assert.ok(page.button("Key held"));
+    if (reason === "sign-out") {
+      await page.click("Sign out");
+      assert.ok(page.button("No key"));
+    } else if (reason === "account change") {
+      document.cookie = "exomem_csrf=replacement";
+      await act(async () => window.dispatchEvent(new page.dom.window.Event("focus")));
+      assert.equal(page.text(), "");
+    } else {
+      away = true;
+      await act(async () => t.mock.timers.tick(30_000));
+      away = false;
+      await act(async () => t.mock.timers.tick(30_000));
+      assert.ok(page.button("No key"));
+    }
+  });
+}
+
+it("an email status read for the old address cannot settle the new one", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now: Date.now() });
+  const old = Promise.withResolvers<Response>();
+  let changed = false;
+  const page = await home(NONE, undefined, undefined, undefined, {
+    intercept(path) {
+      if (!changed && path.endsWith("/email-change")) return old.promise;
+      if (changed && path.endsWith("/account"))
+        return Promise.resolve(
+          Response.json({
+            account: { ...OWNER, email: "changed@example.test" },
+            billing: { source: "paddle", checkoutAvailable: true, portalAvailable: true },
+          })
+        );
+    },
+  });
+  changed = true;
+  await act(async () => t.mock.timers.tick(30_000));
+  await act(async () => document.dispatchEvent(new page.dom.window.Event("visibilitychange")));
+  assert.match(page.text(), /changed@example.test/);
+  assert.ok(!page.text().includes("Checking email status"));
+  await act(async () => old.reject(new Error("offline")));
+  assert.ok(!page.text().includes("Email status couldn’t be refreshed"));
+});
+
+it("a changed cookie stops storage confirmation before a tab event", async () => {
+  const { page, requests } = await quotedStorage();
+  document.cookie = "exomem_csrf=replacement";
+  await page.click("Add 10 GB · €1.98 now");
+  assert.ok(!requests.some(({ action }) => action === "confirm"));
+  assert.equal(page.text(), "");
+});
+
+it("a storage answer detects a changed cookie before a tab event", async () => {
+  const answer = Promise.withResolvers<Response>();
+  const page = await home(NONE, undefined, undefined, undefined, {
+    storageOffered: true,
+    intercept: (path) => (path.endsWith("/storage") ? answer.promise : undefined),
+  });
+  await page.click("Add storage");
+  document.cookie = "exomem_csrf=replacement";
+  await act(async () =>
+    answer.resolve(
+      Response.json({
+        success: true,
+        tenantBinding: crypto.randomUUID(),
+        packs: [],
+        operation: null,
+      })
+    )
+  );
+  assert.equal(page.text(), "");
+});
+
+it("recovery renders the page without starting the owner session", async () => {
+  mock.module("../home-entry", { namedExports: { homeEntry: async () => ({ kind: "recovery" }) } });
+  const { default: HomeLayout } = await import("../layout");
+  const { renderToString } = await import("react-dom/server");
+  const html = renderToString(await HomeLayout({ children: <p>Recovery only</p> }));
+  assert.match(html, /Recovery only/);
+  assert.ok(!html.includes("Sign out"));
 });

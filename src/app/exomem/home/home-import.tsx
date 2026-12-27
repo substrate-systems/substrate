@@ -5,6 +5,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -185,16 +186,7 @@ export function ImportDocuments() {
   return useContext(ImportRow);
 }
 
-export function ImportProvider({
-  children,
-  csrfToken,
-  account,
-  canStart,
-  paste,
-  storage,
-  onAccountLost,
-}: {
-  children: ReactNode;
+type ImportOptions = {
   csrfToken: string;
   /** The account's stable key; its kept copies live in a folder of their own. */
   account: string;
@@ -203,7 +195,34 @@ export function ImportProvider({
   /** The vault's last disk reading from the status poll; advisory, because it can be stale. */
   storage: HomeStorage | null;
   onAccountLost: () => void;
+};
+
+export function ImportProvider({
+  children,
+  owner,
+}: {
+  children: ReactNode;
+  owner: ImportOptions | null;
 }) {
+  const [row, publish] = useState<ReactNode>(null);
+  // Only the upload belongs to this account. Replacing it must keep the page and its focus.
+  return (
+    <>
+      <ImportRow.Provider value={owner && row}>{children}</ImportRow.Provider>
+      {owner && <ImportWork key={owner.csrfToken} {...owner} publish={publish} />}
+    </>
+  );
+}
+
+function ImportWork({
+  publish,
+  csrfToken,
+  account,
+  canStart,
+  paste,
+  storage,
+  onAccountLost,
+}: ImportOptions & { publish: (row: ReactNode) => void }) {
   const [open, setOpen] = useState(false);
   const [checked, setChecked] = useState(false);
   const [operation, setOperation] = useState<CloudImport | null>(null);
@@ -802,27 +821,32 @@ export function ImportProvider({
                 : null;
   const showPaste = paste?.available || paste?.hasDraft;
   const addTitle = showPaste ? "Add to Evermatter" : "Add files";
-  const row = (canStart || paste?.hasDraft || operation !== null || readMessage !== null) && (
-    <div className={styles.row}>
-      <div className={styles.rowText}>
-        <span className={styles.rowTitle}>{addTitle}</span>
-        <span className={styles.rowBody}>
-          {rowStatus ??
-            (canStart
-              ? paste?.available
-                ? "Text, photos, files, folders or zips"
-                : "Photos, files, folders or zips"
-              : "Check status or finish cleanup.")}
-        </span>
+  const showRow = canStart || paste?.hasDraft || operation !== null || readMessage !== null;
+  const pasteAvailable = paste?.available;
+  useLayoutEffect(() => {
+    const row = showRow && (
+      <div className={styles.row}>
+        <div className={styles.rowText}>
+          <span className={styles.rowTitle}>{addTitle}</span>
+          <span className={styles.rowBody}>
+            {rowStatus ??
+              (canStart
+                ? pasteAvailable
+                  ? "Text, photos, files, folders or zips"
+                  : "Photos, files, folders or zips"
+                : "Check status or finish cleanup.")}
+          </span>
+        </div>
+        <Button size="account" onClick={() => setOpen(true)}>
+          {canStart ? (showPaste ? "Add…" : "Add files…") : "Status…"}
+        </Button>
       </div>
-      <Button size="account" onClick={() => setOpen(true)}>
-        {canStart ? (showPaste ? "Add…" : "Add files…") : "Status…"}
-      </Button>
-    </div>
-  );
+    );
+    publish(row);
+    return () => publish(null);
+  }, [publish, showRow, addTitle, rowStatus, canStart, pasteAvailable, showPaste]);
   return (
     <>
-      <ImportRow.Provider value={row}>{children}</ImportRow.Provider>
       {open && (
         <Modal
           open

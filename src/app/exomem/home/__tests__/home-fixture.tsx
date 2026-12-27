@@ -59,7 +59,7 @@ afterEach(async () => {
   cleanup = null;
 });
 
-const OWNER = {
+export const OWNER = {
   kind: "owner",
   email: "owner@example.test",
   timeZone: { value: null, reason: "not_recorded" },
@@ -250,6 +250,7 @@ export async function home(
   accountRead?: Promise<void>,
   options: {
     channelOn?: boolean;
+    extra?: ReactNode;
     storageOffered?: boolean;
     intercept?: (input: string, init?: RequestInit) => Promise<Response> | undefined;
   } = {}
@@ -356,6 +357,7 @@ export async function home(
           statusPageUrl="https://status.example.test"
         >
           {visible ? <HomeClient /> : null}
+          {options.extra}
         </HomeProvider>
       )
     );

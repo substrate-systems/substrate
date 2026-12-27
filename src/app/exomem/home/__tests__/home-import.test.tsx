@@ -140,11 +140,13 @@ async function home(options: {
   await act(async () =>
     root.render(
       <ImportProvider
-        csrfToken="synthetic"
-        account="SYNTH1"
-        canStart
-        storage={null}
-        onAccountLost={() => assert.fail("the account stays signed in")}
+        owner={{
+          csrfToken: "synthetic",
+          account: "SYNTH1",
+          canStart: true,
+          storage: null,
+          onAccountLost: () => assert.fail("the account stays signed in"),
+        }}
       >
         <ImportDocuments />
       </ImportProvider>

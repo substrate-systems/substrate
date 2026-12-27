@@ -566,7 +566,7 @@ it("a replacement session cannot finish an export waiting for unlock", async () 
   await page.type("Recovery or contact code", cell.recoveryCode);
   document.cookie = "exomem_csrf=replacement";
   await act(async () => window.dispatchEvent(new page.dom.window.Event("focus")));
-  assert.equal(document.querySelector("dialog"), null);
+  assert.ok(document.querySelector("dialog") === null);
   assert.deepEqual(page.api.exportPosts, []);
   assert.equal(page.api.codeUnlocks(), 0);
 });

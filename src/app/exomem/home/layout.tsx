@@ -9,6 +9,7 @@ import { HomeProvider } from "./home-provider";
 import styles from "./home.module.css";
 
 export default async function HomeLayout({ children }: { children: ReactNode }) {
+  // Each page calls homeEntry() itself because client navigation does not run the layout again.
   const session = await homeEntry();
   return (
     <main className={`${styles.page} brand-evermatter`} data-alive-surface>

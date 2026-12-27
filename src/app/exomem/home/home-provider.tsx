@@ -84,8 +84,10 @@ export function HomeProvider({ children, ...options }: HomeOptions & { children:
     typeof document === "undefined" ? "" : csrfCookie()
   );
   const [accountReloading, setAccountReloading] = useState(false);
+  const [signedOut, setSignedOut] = useState(false);
   const accountChanged =
-    accountReloading || Boolean(browserSession && browserSession !== initialBrowserSession);
+    !signedOut &&
+    (accountReloading || Boolean(browserSession && browserSession !== initialBrowserSession));
   const detectReplacementSession = useCallback(
     (installed: string) => {
       if (!installed || installed === initialBrowserSession) return false;
@@ -98,22 +100,12 @@ export function HomeProvider({ children, ...options }: HomeOptions & { children:
     // A new sign-in needs a fresh server gate and a fresh copy of every owner-scoped view.
     if (accountChanged) window.location.reload();
   }, [accountChanged]);
-  useEffect(() => {
-    try {
-      const returned = window.sessionStorage.getItem(PENDING_TRANSACTION_KEY);
-      if (returned)
-        window.location.replace(
-          appPagePathHere(`/exomem/setup?_ptxn=${encodeURIComponent(returned)}`)
-        );
-    } catch {
-      /* The URL return works when browser storage is unavailable. */
-    }
-  }, []);
-
   if (accountChanged) return null;
   return (
     <HomeSession
       options={options}
+      signedOut={signedOut}
+      setSignedOut={setSignedOut}
       browserSession={browserSession}
       detectReplacementSession={detectReplacementSession}
     >
@@ -124,14 +116,21 @@ export function HomeProvider({ children, ...options }: HomeOptions & { children:
 
 type Session = {
   options: HomeOptions;
+  signedOut: boolean;
+  setSignedOut: (value: boolean) => void;
   browserSession: string;
   detectReplacementSession: (installed: string) => boolean;
 };
 
-function useHomeWork({ options, browserSession, detectReplacementSession }: Session) {
+function useHomeWork({
+  options,
+  browserSession,
+  detectReplacementSession,
+  signedOut,
+  setSignedOut,
+}: Session) {
   const [pageMessage, setPageMessage] = useState<string | null>(null);
   const [signingOut, setSigningOut] = useState(false);
-  const [signedOut, setSignedOut] = useState(false);
   const signOutResult = useRef<Promise<boolean> | null>(null);
   const goToSignIn = useCallback(async () => {
     // Wait for logout: late unauthorized reads redirect only when that logout failed.
@@ -153,6 +152,18 @@ function useHomeWork({ options, browserSession, detectReplacementSession }: Sess
       setPageMessage("We could not sign you out. Your session is still active. Try again.");
     }
   }
+
+  useEffect(() => {
+    try {
+      const returned = window.sessionStorage.getItem(PENDING_TRANSACTION_KEY);
+      if (returned)
+        window.location.replace(
+          appPagePathHere(`/exomem/setup?_ptxn=${encodeURIComponent(returned)}`)
+        );
+    } catch {
+      /* The URL return works when browser storage is unavailable. */
+    }
+  }, []);
 
   const reads = useHomeReads(options.channelOn, signedOut, goToSignIn, detectReplacementSession);
   const {
@@ -280,21 +291,20 @@ function HomeSession({ children, ...session }: Session & { children: ReactNode }
   } = home;
   const body = (
     <>
-      {home.owner ? (
-        <ImportProvider
-          key={home.owner.csrfToken}
-          csrfToken={home.owner.csrfToken}
-          account={home.owner.view.supportReference}
-          canStart={home.status?.importAvailable === true}
-          paste={home.paste}
-          storage={home.status?.storage ?? null}
-          onAccountLost={home.goToSignIn}
-        >
-          {children}
-        </ImportProvider>
-      ) : (
-        children
-      )}
+      <ImportProvider
+        owner={
+          home.owner && {
+            csrfToken: home.owner.csrfToken,
+            account: home.owner.view.supportReference,
+            canStart: home.status?.importAvailable === true,
+            paste: home.paste,
+            storage: home.status?.storage ?? null,
+            onAccountLost: home.goToSignIn,
+          }
+        }
+      >
+        {children}
+      </ImportProvider>
       {home.emailChange?.dialog}
       <SignedOutDialog
         open={home.signedOut}
@@ -340,7 +350,8 @@ function HomeSession({ children, ...session }: Session & { children: ReactNode }
         }
       />
 
-      {inHome && !home.signedOut ? <HeldRootProvider>{body}</HeldRootProvider> : body}
+      {/* Keep the pages mounted, but drop the held key when the owner leaves Home. */}
+      <HeldRootProvider active={inHome && !home.signedOut}>{body}</HeldRootProvider>
     </HomeContext.Provider>
   );
 }
