@@ -63,7 +63,11 @@ export async function pruneAccessLogAuth() {
 /**
  * Mint while ordinary owner authority exists; deletion never depends on saving this code. The locked
  * session row makes the code precede the session's end, or refuses it. The tenant row comes first, as
- * in a change of the sign-in factors, so the two cannot deadlock.
+ * in a change of the sign-in factors, so the two cannot deadlock. Its lock also puts two codes made
+ * at once one after the other.
+ *
+ * A new code ends the earlier codes for the same log, and the log sessions they opened. That is how an owner
+ * takes back a code that someone else may have seen.
  */
 export async function issueLogRecovery(
   owner: { userId: string; tenantId: string; sessionId: string },
@@ -74,9 +78,9 @@ export async function issueLogRecovery(
   const { rows } = await withExomemTransaction(async (tx) => {
     await tx`
       /* exomem:issue-access-log-code-lock */
-      SELECT id FROM exomem_tenants WHERE id=${owner.tenantId}::uuid FOR KEY SHARE
+      SELECT id FROM exomem_tenants WHERE id=${owner.tenantId}::uuid FOR NO KEY UPDATE
     `;
-    return tx`
+    const issued = await tx`
       /* exomem:issue-access-log-code */
       INSERT INTO exomem_cloud_access_grants(owner_user_id,tenant_id,cell_id,code_digest,expires_at)
       SELECT tenant.owner_user_id,tenant.id,cell.cell_id,${tokenDigest(code)},${expiresAt.toISOString()}::timestamptz
@@ -88,8 +92,16 @@ export async function issueLogRecovery(
         AND session.id=${owner.sessionId}::uuid AND session.revoked_at IS NULL
         AND session.expires_at>clock_timestamp()
       FOR SHARE OF session
-      RETURNING cell_id
+      RETURNING id
     `;
+    if (issued.rows.length)
+      await tx`
+        /* exomem:end-earlier-access-log-codes */
+        UPDATE exomem_cloud_access_grants SET revoked_at=now()
+        WHERE tenant_id=${owner.tenantId}::uuid AND cell_id=${cellId}
+          AND id<>${String(issued.rows[0].id)}::uuid AND revoked_at IS NULL
+      `;
+    return issued;
   });
   if (!rows.length) throw exomemErrors.sessionInvalid();
   return { code, expiresAt: expiresAt.toISOString() };
@@ -121,22 +133,24 @@ async function logScope(
   const restricted = renamedValue(ACCESS_LOG_SESSION_COOKIE, (name) => cookieValue(request, name));
   if (restricted && !request.headers.has("authorization")) {
     const digest = tokenDigest(restricted);
-    if (!digest) throw exomemErrors.sessionInvalid();
     const { rows } = await sql`
       SELECT grant_row.cell_id,grant_row.tenant_id FROM exomem_cloud_access_sessions session
       JOIN exomem_cloud_access_grants grant_row ON grant_row.id=session.grant_id
       WHERE session.session_digest=${digest} AND session.revoked_at IS NULL AND session.expires_at>now()
         AND grant_row.revoked_at IS NULL AND grant_row.expires_at>now()
     `;
-    if (!rows.length) throw exomemErrors.sessionInvalid();
-    const requestedCell = new URL(request.url).searchParams.get("cellId");
-    if (requestedCell !== null && requestedCell !== rows[0].cell_id)
-      throw exomemErrors.sessionInvalid();
-    return {
-      cellId: String(rows[0].cell_id),
-      tenantId: String(rows[0].tenant_id),
-      restricted: true,
-    };
+    // A new code ends the log sessions of the earlier ones. A cookie left from such a session must
+    // not keep a signed-in owner out of their own log, so the request goes on to the owner check.
+    if (rows.length) {
+      const requestedCell = new URL(request.url).searchParams.get("cellId");
+      if (requestedCell !== null && requestedCell !== rows[0].cell_id)
+        throw exomemErrors.sessionInvalid();
+      return {
+        cellId: String(rows[0].cell_id),
+        tenantId: String(rows[0].tenant_id),
+        restricted: true,
+      };
+    }
   }
   const principal = await resolveCloudOwnerPrincipal(request);
   const requestedCell = new URL(request.url).searchParams.get("cellId");

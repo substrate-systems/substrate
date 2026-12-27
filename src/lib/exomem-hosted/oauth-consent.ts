@@ -64,7 +64,7 @@ export async function consumeDeclinedOAuthAuthorization(input: {
   const { rows } = await executeExomemSql`
     /* exomem:decline-oauth-authorization */
     UPDATE exomem_oauth_authorization_transactions
-    SET consumed_at = now(),
+    SET consumed_at = now(), network_digest = NULL,
         -- Records the signed-in session that declined. A session that ended
         -- since it was read records no one rather than failing on the foreign
         -- key, and a session a reviewer sign-in already bound is kept.

@@ -17,11 +17,9 @@ import { digestSecret } from "../../src/lib/exomem-hosted/security";
 import { fakePaddle } from "./fake-paddle";
 
 type Level = "off" | "light" | "balanced" | "maximal";
-type ContextLevel = { level: Level; source: string };
 
 export type FakeCellState = {
-  revision: number;
-  levels: { coding: ContextLevel; conversation: ContextLevel };
+  levels: { coding: Level; conversation: Level };
   /** An operator fixed the levels: every write is refused. */
   operator: boolean;
   noteCount: number | null;
@@ -63,11 +61,10 @@ export type FakeCellState = {
 
 function initialState(): FakeCellState {
   return {
-    revision: 1,
     // The cell's defaults: chat apps maximal, coding agents balanced.
     levels: {
-      coding: { level: "balanced", source: "default" },
-      conversation: { level: "maximal", source: "default" },
+      coding: "balanced",
+      conversation: "maximal",
     },
     operator: false,
     noteCount: 0,
@@ -162,7 +159,6 @@ export function startFakeCell(options: {
       const record = state.filing?.[importId];
       return { answer: record ?? { error: { code: "IMPORT_REQUEST_INVALID" } } };
     }
-    const inspect = () => ({ revision: String(state.revision), levels: state.levels });
     if (name === "read_instructions" && args.section === "whats_new") {
       return { answer: { contract_version: "1", section: "whats_new", whats_new: state.whatsNew } };
     }
@@ -176,27 +172,34 @@ export function startFakeCell(options: {
         },
       };
     }
-    if (name === "inspect_memory" && args.operation === "settings.inspect") {
-      return { answer: inspect() };
+    if (name !== "memory_settings") return { refused: `Unknown tool: '${name}'.` };
+    const { change, reset, context } = args as {
+      change?: { involvement: Level };
+      reset?: string[];
+      context?: "coding" | "conversation";
+    };
+    if (change || reset) {
+      if (state.operator) return { answer: { error: { code: "PREFERENCE_OPERATOR_OVERRIDE" } } };
+      state.levels[context!] = change
+        ? change.involvement
+        : context === "coding"
+          ? "balanced"
+          : "maximal";
     }
-    if (
-      name !== "manage_memory" ||
-      (args.operation !== "settings.set" && args.operation !== "settings.clear")
-    ) {
-      return { refused: `Unknown tool: '${name}'.` };
-    }
-    const write = args.arguments as Record<string, unknown>;
-    if (state.operator) return { answer: { error: { code: "PREFERENCE_OPERATOR_OVERRIDE" } } };
-    if (write.expected_revision !== String(state.revision)) {
-      return { answer: { error: { code: "PREFERENCE_CONFLICT" } } };
-    }
-    const context = write.context as "coding" | "conversation";
-    state.levels[context] =
-      args.operation === "settings.clear"
-        ? { level: context === "coding" ? "balanced" : "maximal", source: "default" }
-        : { level: write.prominence as Level, source: "preference:context" };
-    state.revision += 1;
-    return { answer: inspect() };
+    // Home is no known coding client, so the cell answers it in the conversation context.
+    return {
+      answer: {
+        settings: [
+          {
+            name: "involvement",
+            value: state.levels.conversation,
+            applies: "conversation",
+            other_context: { coding: state.levels.coding },
+          },
+          { name: "notices", value: {}, applies: "every context" },
+        ],
+      },
+    };
   }
 
   // Test control: GET or POST /__control/<tenant id> reads or patches that tenant's cell.

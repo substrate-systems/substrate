@@ -834,8 +834,8 @@ test("a level the cell cannot take yet stays picked and is not called saved", as
 // level or before it did. The page reads the levels again and says what the cell holds.
 test("a level save whose answer is lost reports what the cell holds", async ({ page, context }) => {
   const held: CloudHomeLiveLevels["levels"] = {
-    coding: { level: "balanced", source: "default" },
-    conversation: { level: "balanced", source: "default" },
+    coding: { level: "balanced" },
+    conversation: { level: "balanced" },
   };
   let revision = 1;
   let writeLands = true;
@@ -843,7 +843,7 @@ test("a level save whose answer is lost reports what the cell holds", async ({ p
     if (route.request().method() === "PUT") {
       const { context: levelContext, level } = route.request().postDataJSON();
       if (writeLands) {
-        held[levelContext as keyof typeof held] = { level, source: "preference:context" };
+        held[levelContext as keyof typeof held] = { level };
         revision += 1;
       }
       return route.abort("connectionreset");

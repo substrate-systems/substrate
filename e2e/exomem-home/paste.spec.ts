@@ -205,7 +205,7 @@ test("Home reloads for a different account and drops the previous owner's draft 
   await request.post(cellControl(owner.tenantId), { data: { dropPasteReceipt: true } });
   await signIn(context, owner);
   await page.goto("/exomem/home");
-  await expect(page.getByText("First owner notes", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Disconnect First owner notes" })).toBeVisible();
   await page.getByRole("button", { name: "Add…", exact: true }).click();
   const text = "A draft from the previous browser account.";
   await page.getByRole("textbox", { name: "Paste text" }).fill(text);
@@ -221,7 +221,7 @@ test("Home reloads for a different account and drops the previous owner's draft 
     (key) => localStorage.setItem(key, String(Date.now())),
     EXOMEM_SIGN_IN_EVENT_KEY
   );
-  await expect(page.getByText("Second owner notes", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Disconnect Second owner notes" })).toBeVisible();
   await expect(page.getByText("First owner notes", { exact: true })).toHaveCount(0);
   await page.getByRole("button", { name: "Add…", exact: true }).click();
   await expect(page.getByRole("textbox", { name: "Paste text" })).toHaveValue("");

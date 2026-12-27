@@ -395,6 +395,20 @@ export function hashRateLimitKey(
     .digest("hex");
 }
 
+/**
+ * The network that holds a pending app authorization, as a keyed digest: enough to count one
+ * network's rows, and no address in the row.
+ */
+export function pendingAuthorizationNetworkDigest(network: string): Buffer {
+  return Buffer.from(
+    hashRateLimitKey(
+      { ...EXOMEM_RATE_LIMITS.oauthAuthorizeIp, scope: "exomem:oauth-pending:network" },
+      network
+    ),
+    "hex"
+  );
+}
+
 export async function takeExomemRateLimit(
   rule: ExomemRateLimitRule,
   value: string,
