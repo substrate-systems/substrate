@@ -65,6 +65,14 @@ export const recoveryCopy = {
 export const resetStepCopy = {
   lost: "Lost everything?",
   title: "Reset how you sign in",
+  facts: [
+    ["Wait", "Seven days"],
+    [
+      "Clears",
+      "Every passkey, the authenticator app, every code, every other sign-in and every app connection",
+    ],
+    ["Your notes", "Stay as they are"],
+  ] as const,
   start: "Start the reset",
   starting: "Starting…",
   waiting: (due: string) => `A reset is already waiting. It can finish after ${due}.`,
@@ -131,7 +139,8 @@ export const resetCardCopy = {
     `A new reset can’t start before ${until} unless the account email changes or you allow it here; securing your mailbox alone doesn’t lift this.`,
   allow: "Allow a reset again",
   allowing: "Allowing…",
-  lossWarningReset: "If you lose every passkey, the app and every code, a reset can clear them after seven days.",
+  lossWarningReset:
+    "If you lose every passkey, the app and every code, a reset can clear them after seven days.",
 };
 
 /** Home's recommendation (decision 12). */

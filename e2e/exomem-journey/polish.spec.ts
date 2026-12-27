@@ -9,18 +9,17 @@ import {
 } from "../../src/app/exomem/_journey/copy";
 import { seedOwner, uniqueEmail } from "./seed";
 
+/** However tall a step is, it stands midway between the header and the foot. */
 async function expectJourneyCentered(page: Page) {
   const offset = await page
     .getByRole("main")
     .locator('[class*="column"]')
     .evaluate((column) => {
+      const main = column.closest("main")!;
       const bounds = column.getBoundingClientRect();
-      const headerClearance = 84;
-      const phone = matchMedia("(max-width: 640px), (max-height: 480px)").matches;
-      const bottomBand = phone ? 150 : headerClearance;
-      const bandCenter = (window.innerHeight + headerClearance - bottomBand) / 2;
-      const expectedCenter = Math.max(headerClearance + bounds.height / 2, bandCenter);
-      return bounds.top + bounds.height / 2 - expectedCenter;
+      const top = main.querySelector("header")!.getBoundingClientRect().bottom;
+      const bottom = main.querySelector('[class*="foot"]')!.getBoundingClientRect().top;
+      return (bounds.top + bounds.bottom - top - bottom) / 2;
     });
   expect(Math.abs(offset)).toBeLessThanOrEqual(1);
 }
@@ -40,10 +39,8 @@ test("email sign-in stays centered through an unreachable service and recovery",
   const beforeHeading = (await heading.boundingBox())!;
   const beforeButton = (await send.boundingBox())!;
   const inputBounds = (await page.getByLabel(startCopy.emailLabel).boundingBox())!;
-  const formGap = await page
-    .locator("form")
-    .evaluate((form) => parseFloat(getComputedStyle(form).rowGap));
-  expect(beforeButton.y - inputBounds.y - inputBounds.height).toBe(formGap);
+  // The line for a doubtful address and the bot check take no room until they say something.
+  expect(beforeButton.y - inputBounds.y - inputBounds.height).toBe(18);
   // A lost network connection is the failure this case exercises.
   await page.route("**/api/evermatter/access/start", (route) => route.abort("failed"));
   await send.click();
@@ -88,21 +85,25 @@ test("copying the setup address keeps the control width and surrounding content 
   const other = page.getByRole("heading", { name: otherAppCopy.title });
   await expect(other).toBeFocused();
   await expectJourneyCentered(page);
-  const copy = page.getByRole("button", { name: "Copy", exact: true });
+  const copy = page.getByRole("button", { name: /^Copy https:/ });
   await page.evaluate(() => document.fonts.ready);
   const before = await copy.boundingBox();
+  // The icon makes room for the longer word; nothing outside the control may move.
   await page.evaluate(() => {
-    const shifts: number[] = [];
+    type Shift = PerformanceEntry & { sources: { node: Node | null }[] };
+    const shifts: string[] = [];
     Object.assign(window, { journeyShifts: shifts });
     new PerformanceObserver((entries) => {
-      for (const entry of entries.getEntries())
-        shifts.push((entry as PerformanceEntry & { value: number }).value);
+      for (const { sources } of entries.getEntries() as Shift[])
+        for (const { node } of sources)
+          if (!node?.parentElement?.closest('button[aria-label^="Copy "]'))
+            shifts.push(node?.textContent ?? "a removed part");
     }).observe({ type: "layout-shift" });
   });
   await copy.click();
-  const copied = page.getByRole("button", { name: "Copied ✓", exact: true });
-  await expect(copied).toBeFocused();
-  expect(await copied.boundingBox()).toEqual(before);
+  await expect(copy).toContainText("Copied");
+  await expect(copy).toBeFocused();
+  expect(await copy.boundingBox()).toEqual(before);
   await page.evaluate(
     () =>
       new Promise<void>((resolve) =>

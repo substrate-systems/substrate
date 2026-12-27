@@ -18,8 +18,8 @@ function Words({ text }: { text: string }) {
 
 /**
  * The "Source code" offer, which names the licence of each repository. Give `release` only where the page has read the cell's own
- * release. `pinned` drops the offer's own spacing for the journey pages, whose foot pins it out of
- * the page's flow under the request's origin; `align="center"` is for pages without a padded column.
+ * release. `pinned` drops the offer's own spacing for the journey pages, whose foot holds it at
+ * the bottom of the page; `align="center"` is for pages without a padded column.
  */
 export function SourceOffer({
   release,
@@ -39,7 +39,7 @@ export function SourceOffer({
   ];
   return (
     <p className={classes.filter(Boolean).join(" ")}>
-      <span className={styles.text}>
+      <span data-field-clear>
         Source code:{" "}
         {sourceOfferLinks(release).map((link, index) => (
           <span key={link.href}>

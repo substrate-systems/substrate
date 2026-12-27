@@ -3,10 +3,8 @@
 import { productHref } from "@/lib/exomem/product-href";
 import dynamic from "next/dynamic";
 import { useEffect, useRef, useState } from "react";
-import { Button } from "@/components/exomem/Button";
-import { ThemeToggle } from "@/components/exomem/ThemeToggle";
-import { Wordmark } from "@/components/exomem/Wordmark";
 import {
+  appPagePathHere,
   friendlyHostedError,
   HostedBrowserError,
   postPrivateJson,
@@ -15,9 +13,15 @@ import {
 import { lockCopy } from "../_lock/copy";
 import { readLockedCell, type LockStatus } from "../_lock/lock-api";
 import type { LockedCellProof, LockedCellRefusal } from "../_lock/locked-cell";
-import home from "../home/home.module.css";
-import styles from "./delete.module.css";
-import { SourceOffer } from "@/components/exomem/SourceOffer";
+import { JourneyPage } from "../_journey/JourneyPage";
+import {
+  FactsCard,
+  StepActions,
+  StepHeading,
+  StepLink,
+  StepNote,
+  StepNotice,
+} from "../_journey/parts";
 
 const LockedCellGate = dynamic(() =>
   import("../_lock/locked-cell").then((module) => module.LockedCellGate)
@@ -25,11 +29,11 @@ const LockedCellGate = dynamic(() =>
 
 type State = "checking" | "ready" | "deleting" | "pending" | "error";
 
+const TITLE = "Delete your Evermatter?";
+const LINK_SPENT = "This deletion link is incomplete or has expired.";
 const SIGN_IN_FIRST = "Sign in to Evermatter on this device, then request a fresh deletion email.";
 
-// The page the deletion email opens (Home fixes board, row 3): Home's frame under the
-// deletion email's "gone" band, so the page and the email look alike, what is removed and what is kept as two labelled rows, and the same
-// one-time confirmation.
+// The page the deletion email opens: what is removed and what is kept, and one confirmation.
 export default function DeleteClient() {
   const startedRef = useRef(false);
   const tokenRef = useRef<string | null>(null);
@@ -48,7 +52,7 @@ export default function DeleteClient() {
       if (token) {
         setState("ready");
       } else {
-        setMessage("This deletion link is incomplete or has expired.");
+        setMessage(LINK_SPENT);
         setState("error");
       }
     });
@@ -105,72 +109,74 @@ export default function DeleteClient() {
     }
   }
 
+  const deleting = state === "deleting";
   return (
     <>
-      <div className={styles.band} aria-hidden="true" />
-      <header className={`${home.header} ${home.homeHeader}`}>
-        <span className={home.wordmark}>
-          <Wordmark />
-        </span>
-        <span className={home.headerEnd}>
-          <ThemeToggle align="end" />
-        </span>
-      </header>
-      <section className={`${home.column} ${styles.column}`} aria-labelledby="delete-title">
-        <span className={styles.label}>Permanent action</span>
-        <h1 className={home.headline} id="delete-title">
-          Delete your Evermatter?
-        </h1>
+      <JourneyPage
+        kind="stop"
+        stepKey={state === "pending" || state === "error" ? state : "confirm"}
+        // An answer to the person's press takes the focus that the pressed button had.
+        focusHeading={state === "pending" || (state === "error" && message !== LINK_SPENT)}
+      >
         {state === "pending" ? (
-          <div role="status">
-            <dl className={`${home.panel} ${styles.facts}`}>
-              <div className={styles.fact}>
-                <dt>Now</dt>
-                <dd>
-                  Deletion is in progress. Access is closed while the vault, its backups and
-                  exports, storage, and encryption keys are verified as removed.
-                </dd>
-              </div>
-              <div className={styles.fact}>
-                <dt>Kept</dt>
-                <dd>Your shared Substrate identity and any other product remain untouched.</dd>
-              </div>
-            </dl>
-          </div>
+          <>
+            <StepHeading title="Deletion is in progress" />
+            <FactsCard
+              facts={[
+                [
+                  "Closed",
+                  "Access, while the vault, its backups and exports, storage, and encryption keys are verified as removed",
+                ],
+                ["Kept", "Your shared Substrate identity and any other product"],
+              ]}
+            />
+          </>
+        ) : state === "error" ? (
+          <>
+            <StepHeading title={TITLE} />
+            <StepNotice attention announce>
+              {message}
+            </StepNotice>
+            {message === LINK_SPENT ? <StepNote>{SIGN_IN_FIRST}</StepNote> : null}
+            <StepActions
+              primary={{
+                label: "Go to Home",
+                onClick: () => window.location.assign(appPagePathHere("/exomem/home")),
+              }}
+            />
+          </>
         ) : (
           <>
-            <dl className={`${home.panel} ${styles.facts}`}>
-              <div className={styles.fact}>
-                <dt>Removed</dt>
-                <dd>Your Cloud memory vault, its files, exports, and encryption keys</dd>
-              </div>
-              <div className={styles.fact}>
-                <dt>Kept</dt>
-                <dd>Your shared Substrate identity and unrelated products</dd>
-              </div>
-            </dl>
-            <div className={styles.actions}>
-              <Button
-                variant="primary"
-                size="page"
-                working={state === "deleting"}
-                disabled={state !== "ready" && state !== "deleting"}
-                onClick={() => void confirm()}
-              >
-                {state === "deleting" ? "Starting deletion…" : "Permanently delete my Evermatter"}
-              </Button>
-              <a className={styles.keep} href={productHref("/exomem/home")}>
-                Keep my Evermatter
-              </a>
-            </div>
-            <p className={styles.status} role={message ? "alert" : undefined} aria-live="polite">
+            <StepHeading title={TITLE} />
+            <FactsCard
+              facts={[
+                ["Removed", "Your Cloud memory vault, its files, exports, and encryption keys"],
+                ["Kept", "Your shared Substrate identity and unrelated products"],
+              ]}
+            />
+            <StepNotice attention announce visible={message !== ""}>
+              {message}
+            </StepNotice>
+            <StepActions
+              primary={{
+                label: deleting ? "Starting deletion…" : "Permanently delete my Evermatter",
+                working: deleting,
+                disabled: state === "checking",
+                onClick: () => void confirm(),
+              }}
+            />
+            <StepLink href={productHref("/exomem/home")}>Keep my Evermatter</StepLink>
+            <StepNote announce={state === "checking"}>
               {state === "checking"
                 ? "Checking this one-time confirmation…"
-                : message || "There is no undo after you confirm."}
-            </p>
+                : "There is no undo after you confirm."}
+            </StepNote>
           </>
         )}
-        {gate ? (
+      </JourneyPage>
+      {gate ? (
+        // The dialog takes Evermatter's colours and focus ring from this class.
+        <div className="brand-evermatter">
           <LockedCellGate
             status={gate}
             operation="deleteLockedCell"
@@ -184,9 +190,8 @@ export default function DeleteClient() {
               setState("error");
             }}
           />
-        ) : null}
-      </section>
-      <SourceOffer align="center" />
+        </div>
+      ) : null}
     </>
   );
 }

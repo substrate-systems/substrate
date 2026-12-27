@@ -46,6 +46,25 @@ type Step = {
   name: string;
   /** Brings the page to the step; it ends once the step shows. */
   open: (page: Page, context: BrowserContext) => Promise<void>;
+  /** One of the longest steps: its foot may lie below a laptop's window, its actions never. */
+  tall?: boolean;
+};
+
+/**
+ * Steps that a phone of 390 × 844 scrolls to the foot of, and why. Every other step fits it;
+ * "invite-covered" fits it with about 1 px to spare, so one more line there needs a place here.
+ */
+const TALL_ON_PHONE: Record<string, string> = {
+  "reviewer-failed": "two fields, a sentence under them and a way back",
+  "consent-reviewer": "two fields, a sentence under them and a way back",
+  "invite-friend": "the inviter's note, the price and the choice of a monthly email",
+  "setup-choose": "three apps, the way to Home and the signed-in line",
+  "setup-joined-without-plugin": "the levels and the instructions to paste",
+  "consent-connect": "the permissions with the app's origin, two actions and the signed-in line",
+  "consent-preparing": "the permissions with the app's origin, two actions and the signed-in line",
+  "consent-read-only": "the permissions, what read-only means, and three actions",
+  "consent-read-only-longest-email": "the permissions, what read-only means, and three actions",
+  "consent-long-name": "the longest name an app may have stands in the title and in the card",
 };
 
 const heading = (page: Page, name: string) =>
@@ -166,7 +185,9 @@ const STEPS: Step[] = [
     },
   },
   {
+    // Two fields, the failure over them, and a sentence and a way back under them.
     name: "reviewer-failed",
+    tall: true,
     open: async (page) => {
       await page.goto("/exomem/sign-in");
       await page.getByRole("button", { name: startCopy.reviewerLink }).click();
@@ -194,8 +215,10 @@ const STEPS: Step[] = [
   },
   {
     // A friend's invitation with their note. Paddle has no credentials here, so the
-    // amount says it shows at checkout.
+    // amount says it shows at checkout. The note, the price and the choice of a monthly
+    // email together are taller than a laptop's window.
     name: "invite-friend",
+    tall: true,
     open: async (page) => {
       const { link } = await seedInvitation({
         email: uniqueEmail("friend"),
@@ -339,6 +362,16 @@ const STEPS: Step[] = [
       await signedIn(context, "ready");
       await page.goto("/exomem/setup");
       await heading(page, chooseCopy.title);
+      // A phone draws a sign for what each choice does; its words stay in the button's name.
+      for (const name of ["Claude", "ChatGPT"])
+        await expect(
+          page.getByRole("button", { name: new RegExp(`^${name}.*${chooseCopy.open(name)}`) })
+        ).toBeVisible();
+      await expect(
+        page.getByRole("button", {
+          name: new RegExp(`^${chooseCopy.other.name}.*${chooseCopy.other.cta}`),
+        })
+      ).toBeVisible();
     },
   },
   {
@@ -371,6 +404,7 @@ const STEPS: Step[] = [
     // The tallest step: an app without the plugin gets the instructions to paste, and a
     // picked level that this server cannot save says so.
     name: "setup-joined-without-plugin",
+    tall: true,
     open: async (page, context) => {
       await signedIn(context, "ready");
       await answerApps(context);
@@ -441,6 +475,9 @@ const STEPS: Step[] = [
     open: async (page, context) => {
       await consentFor(page, context, "unpaid");
       await heading(page, subscribeCopy.title);
+      await expect(
+        page.getByText(consentCopy.requestFrom("claude-app.example.test"), { exact: true })
+      ).toBeVisible();
     },
   },
   {
@@ -477,6 +514,7 @@ const STEPS: Step[] = [
   },
   {
     name: "consent-read-only",
+    tall: true,
     open: async (page, context) => {
       await consentFor(page, context, "readonly");
       await expect(page.getByText(consentCopy.readOnly.lede)).toBeVisible();
@@ -486,6 +524,7 @@ const STEPS: Step[] = [
     // The tallest step with the longest address an email can have (254 characters): the
     // signed-in line takes at most two lines, so the step still fits.
     name: "consent-read-only-longest-email",
+    tall: true,
     open: async (page, context) => {
       const local = uniqueEmail("readonly").split("@")[0]!.padEnd(64, "x");
       const domain = `${"d".repeat(63)}.${"e".repeat(63)}.${"f".repeat(56)}.test`;
@@ -526,8 +565,10 @@ const STEPS: Step[] = [
     },
   },
   {
-    // The longest name an app may give itself, as one word: it wraps, whole, on a phone.
+    // The longest name an app may give itself, as one word: it wraps, whole, on a phone. It
+    // takes several lines in the title and in the card on every size.
     name: "consent-long-name",
+    tall: true,
     open: async (page, context) => {
       await signedIn(context, "ready");
       const client = await seedClient({
@@ -649,15 +690,24 @@ for (const step of STEPS) {
     expect(overflow.across).toBe(0);
     const viewport = page.viewportSize()!;
     const checkout = (await page.locator("[data-checkout-panel]").count()) > 0;
-    if (viewport.height >= 844 && !checkout) expect(overflow.down).toBe(0);
-    else {
+    // A desktop shows every step whole, or at least its actions; a phone shows all but the
+    // steps in the list above whole.
+    const phone = viewport.width < 700;
+    if (viewport.height >= 844 && !checkout && !(phone ? TALL_ON_PHONE[step.name] : step.tall))
+      expect(overflow.down).toBe(0);
+    if (viewport.height >= 844 && !phone && !checkout) {
+      for (const action of await page.locator('[class*="actions"]').getByRole("button").all()) {
+        const box = (await action.boundingBox())!;
+        expect(box.y + box.height).toBeLessThanOrEqual(viewport.height);
+      }
+    } else {
       const lastControl = page.getByRole("main").getByRole("button").last();
       // Informational states, such as an expired request, have no action to scroll to.
       if (await lastControl.count()) await lastControl.scrollIntoViewIfNeeded();
     }
-    // Nothing of the step runs under the wordmark or over the request's origin at the foot,
-    // and the title and the origin, which name the app, are whole on the screen: the page
-    // hides what overflows its column, so the document's size alone would not show it.
+    // Nothing of the step runs under the wordmark or over the foot, and the title and the foot
+    // are whole on the screen: the page hides what overflows its column, so the document's size
+    // alone would not show it.
     const main = page.getByRole("main");
     const width = page.viewportSize()!.width;
     const wordmark = (await main.getByRole("img", { name: "Evermatter" }).first().boundingBox())!;
@@ -665,7 +715,7 @@ for (const step of STEPS) {
     expect(title.y).toBeGreaterThanOrEqual(wordmark.y + wordmark.height);
     expect(title.x).toBeGreaterThanOrEqual(0);
     expect(title.x + title.width).toBeLessThanOrEqual(width);
-    const footer = main.getByText(/^evermatter · request from /);
+    const footer = main.locator('[class*="foot"]').getByText(/^Source code/);
     if (await footer.isVisible()) {
       const foot = (await footer.boundingBox())!;
       expect(foot.x).toBeGreaterThanOrEqual(0);

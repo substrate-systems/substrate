@@ -10,7 +10,6 @@ import { AFTER_CONNECT_MS, expect, test } from "./fixtures";
 import {
   breakCopy,
   chooseCopy,
-  claimCopy,
   codeCopy,
   consentCopy,
   failureCopy,
@@ -678,10 +677,63 @@ test("an app that names itself is shown with where its answer goes", async ({ pa
   await page.goto(authorizeRequest(client).url);
 
   await expect(page.getByRole("heading", { name: consentCopy.title("Claude") })).toBeVisible();
+  const line = (name: string) => page.locator("dt", { hasText: name }).locator("+ dd");
+  await expect(line(consentCopy.origin.destination)).toHaveText("lookalike.example.test");
+  await expect(line(consentCopy.origin.claimedName)).toHaveText("“Claude”");
   await expect(
-    page.getByText(consentCopy.footer("lookalike.example.test"), { exact: true })
+    page.getByText(consentCopy.requestFrom("lookalike.example.test"), { exact: true })
   ).toBeVisible();
-  await expect(page.getByText(claimCopy("Claude"), { exact: true })).toBeVisible();
+});
+
+// The title of these steps holds the name that the app gave itself, before anyone signed in.
+test("signed out, an app that names itself is shown with where its request comes from", async ({
+  page,
+}) => {
+  const client = await seedClient({
+    name: "Claude",
+    redirectUri: "https://lookalike.example.test/callback",
+    platform: null,
+    namedBy: "itself",
+  });
+  const origin = page.getByText(consentCopy.requestFrom("lookalike.example.test"), { exact: true });
+
+  await page.goto(authorizeRequest(client).url);
+  const { title, primary } = startCopy.app("Claude");
+  await expect(page.getByRole("heading", { name: title })).toBeVisible();
+  await expect(origin).toBeVisible();
+
+  await page.getByLabel(startCopy.emailLabel).fill(uniqueEmail("lookalike"));
+  await page.getByRole("button", { name: primary }).click();
+  await expect(page.getByRole("heading", { name: sentCopy.titleForApp("Claude") })).toBeVisible();
+  await expect(origin).toBeVisible();
+});
+
+test("a read-only account keeps the connection an app has when it says no to a new one", async ({
+  page,
+  context,
+}) => {
+  const owner = await seedOwner("readonly");
+  await context.addCookies(owner.cookies);
+  const client = await seedClient({
+    name: "Journey Terminal",
+    redirectUri: "http://127.0.0.1:47125/callback",
+    platform: null,
+  });
+  await appCallback(page, "http://127.0.0.1:47125");
+  await page.goto(authorizeRequest(client).url);
+  await page.getByRole("button", { name: consentCopy.connect, exact: true }).click();
+  await expect(page.getByText(handbackCopy.loopback.lede(client.name))).toBeVisible({
+    timeout: AFTER_CONNECT_MS,
+  });
+
+  await page.goto(authorizeRequest(client).url);
+  await expect(
+    page.getByRole("heading", { name: consentCopy.again.title(client.name) })
+  ).toBeVisible();
+  await expect(page.getByRole("button", { name: consentCopy.notNow })).toHaveCount(0);
+  await page.getByRole("button", { name: consentCopy.again.keep }).click();
+  await expect(page.getByRole("heading", { name: handbackCopy.kept.title })).toBeVisible();
+  expect(await grantCount(client)).toBe(1);
 });
 
 test("Not now tells an app on this computer in the background, and the page stays", async ({

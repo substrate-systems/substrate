@@ -552,7 +552,7 @@ When an app opened the consent page, "Not now" and "Keep it as it is" SHALL end 
 
 ### Requirement: The consent page shows where the code goes
 
-The consent page SHALL always show where the authorization code goes: the host of the redirect address, or "this computer" when the redirect is a loopback address. A web request footer SHALL show only the redirect host. A loopback footer SHALL show the app name and "this computer". Before requesting consent, the page SHALL label a name that the client declares as app-supplied beside the requested permissions, for a web app and for a local app. A name that Exomem supplies, or a host shown in place of a name, SHALL carry no label. The system MUST store a client name only when the client declares one.
+While the consent page can name the app, every step of its request SHALL show where the authorization code goes: the host of the redirect address, or "this computer" when the redirect is a loopback address. A web request footer SHALL show only the redirect host. A loopback footer SHALL show the app name and "this computer". A private-use scheme names no host, so for such a redirect the page SHALL say that the code goes to an app on the device, and SHALL name the scheme as a scheme. Before requesting consent, the page SHALL label a name that the client declares as app-supplied beside the requested permissions, for a web app and for a local app. A name that Exomem supplies, or a host shown in place of a name, SHALL carry no label. The system MUST store a client name only when the client declares one.
 
 #### Scenario: Web client declares a name
 
@@ -565,6 +565,16 @@ The consent page SHALL always show where the authorization code goes: the host o
 - **THEN** the footer shows the declared app name and "this computer"
 - **AND** the permissions show the declared name labelled as app-supplied
 
+#### Scenario: Checkout inside an app's request
+
+- **WHEN** the person subscribes, or waits for the payment, on the consent page
+- **THEN** the checkout shows where the request comes from, in the words of the other steps
+
+#### Scenario: Private-use scheme
+
+- **WHEN** a client whose redirect is a private-use scheme, such as `com.example.app:/callback`, opens the consent page
+- **THEN** the footer and the permissions show "an app on this device" with the scheme named as a scheme, and never the scheme alone as if it were a host
+
 #### Scenario: Expired request navigation
 
 - **WHEN** a connection request expires
@@ -574,7 +584,7 @@ The consent page SHALL always show where the authorization code goes: the host o
 #### Scenario: Recognizable platform tile
 
 - **WHEN** a known web platform opens a journey
-- **THEN** its tile shows a generic icon with the platform name instead of an unexplained initial
+- **THEN** its tile shows the platform's letter until the vendor allows its logo, and the tile's title and the step's heading name the platform
 
 #### Scenario: Client declares no name
 
@@ -773,7 +783,7 @@ The server SHALL supply visible retry timing only from the common browser or net
 
 ### Requirement: Web flows follow the approved design states with real facts
 
-The web experience SHALL use the approved rounds 41–47 components and states. Prices, dates, counts and lifecycle sentences MUST follow their runtime sources. Hidden transition panes SHALL be inert, and each page SHALL have one polite status region. Phone placement, navigation and recovery SHALL match the latest reference.
+Each web page SHALL use the approved drawing that the `design.md` of the change `launch-exomem-cloud-web` names for it, with the departures that it lists. Prices, dates, counts and lifecycle sentences MUST follow their runtime sources. Hidden transition panes SHALL be inert, and each page SHALL have one polite status region. Phone placement, navigation and recovery SHALL match the latest reference.
 
 #### Scenario: A connection succeeds before its animation ends
 
@@ -784,7 +794,7 @@ The web experience SHALL use the approved rounds 41–47 components and states. 
 #### Scenario: The email form has no guidance to show
 
 - **WHEN** the email field has no hint or error
-- **THEN** the field-to-button gap is 20 px and no empty guidance row occupies space
+- **THEN** the field-to-button gap is 18 px and no empty guidance row occupies space
 
 #### Scenario: Subscription checkout completes before the service is ready
 

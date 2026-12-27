@@ -1,19 +1,25 @@
 "use client";
 
-import { useEffect, useRef, type ReactNode } from "react";
-import { Mark } from "./Mark";
-import phone from "./phone.module.css";
+import { useEffect, useRef, type CSSProperties, type ReactNode } from "react";
+import { FULL, FULL_ROW } from "./dot-e";
 import styles from "./PairedTiles.module.css";
 
 type PairedTilesProps = {
-  /** idle: asking · connecting: the dot travels · connected: the Exomem tile blooms · stopped: the light is out. */
+  /**
+   * idle: asking · connecting: the line runs to the Evermatter tile and lights it · connected: it
+   * stays lit · stopped: the line is cut.
+   */
   state: "idle" | "connecting" | "connected" | "stopped";
-  /** The app asking to connect. Omit when the person started on our site: only the Exomem tile shows. */
+  /** The app asking to connect. Omit when the person started on our site: only the Evermatter tile shows. */
   app?: { name: string; glyph: ReactNode; glyphSize: number };
   onMotionComplete?: (state: "connecting" | "connected") => void;
 };
 
-/** The consent page's pairing: the app's tile, a line, and the Exomem tile. */
+const [, TOP] = FULL[0];
+/** From one row of the letter's dots to the next. */
+const ROW = 5.2;
+
+/** The app's tile, a line, and the Evermatter tile. */
 export function PairedTiles({ state, app, onMotionComplete }: PairedTilesProps) {
   const tiles = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -29,7 +35,9 @@ export function PairedTiles({ state, app, onMotionComplete }: PairedTilesProps) 
           ? 140
           : Math.max(
               140,
-              ...animations.map((animation) => Number(animation.effect?.getTiming().duration) || 0)
+              ...animations.map(
+                (animation) => Number(animation.effect?.getComputedTiming().endTime) || 0
+              )
             );
         timer = window.setTimeout(() => active && onMotionComplete(state), duration);
       } else {
@@ -48,29 +56,35 @@ export function PairedTiles({ state, app, onMotionComplete }: PairedTilesProps) 
     };
   }, [state, onMotionComplete]);
   return (
-    <div
-      ref={tiles}
-      className={`${styles.tiles} ${phone.pairLine} ${state === "idle" ? "" : styles[state]}`}
-    >
+    <div ref={tiles} className={`${styles.tiles} ${state === "idle" ? "" : styles[state]}`}>
       {app && (
         <>
           <div className={styles.tile} title={app.name} style={{ fontSize: app.glyphSize }}>
             <span aria-hidden="true">{app.glyph}</span>
             <span className="sr-only">{app.name}</span>
           </div>
-          <svg className={styles.pair} height="10" aria-hidden="true">
-            <line className={styles.pl} x1="4" y1="5" x2="100%" y2="5" strokeWidth="1.5" />
-            <circle className={styles.pd} cx="4" cy="5" r="2.6" />
-          </svg>
+          <div className={styles.pair} />
         </>
       )}
-      <div className={`${styles.tile} ${styles.xt}`}>
-        <Mark
-          size={42}
-          state={state === "connecting" ? "working" : state === "connected" ? "done" : "off"}
-          tile={state === "idle" ? "idle" : state === "stopped" ? "stopped" : undefined}
-          label="Evermatter"
-        />
+      <div className={`${styles.tile} ${styles.own}`} data-own-tile>
+        <svg
+          className={styles.letters}
+          viewBox="11.4 6.2 25.2 35.6"
+          role="img"
+          aria-label="Evermatter"
+        >
+          {FULL.map(([x, y], index) => (
+            <circle
+              key={index}
+              cx={x}
+              cy={y}
+              r="2.2"
+              className={FULL_ROW.includes(index) ? styles.middle : undefined}
+              // The dots take the light from the top row down.
+              style={{ "--row": Math.round((y - TOP) / ROW) } as CSSProperties}
+            />
+          ))}
+        </svg>
       </div>
     </div>
   );

@@ -1,6 +1,5 @@
 "use client";
 
-import { productHref } from "@/lib/exomem/product-href";
 import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { formatMoney, isExomemMoney, type ExomemMoney } from "@/lib/exomem/money";
 import { PENDING_TRANSACTION_KEY } from "@/components/PaddleTransactionOpener";
@@ -11,14 +10,15 @@ import {
   HostedBrowserError,
   settledCheckoutDestination,
 } from "@/lib/exomem-hosted/hosted-browser";
+import { JourneyHeader } from "@/app/exomem/_journey/JourneyHeader";
+import { RequestLine } from "@/app/exomem/_journey/RequestLine";
+import base from "@/app/exomem/landing/base.module.css";
 import { openInlineTransactionCheckout } from "@/lib/paddle";
 import { CHECKOUT_RETURN_PARAM } from "@/lib/paddle-transaction-id";
 import { CheckoutEventNames } from "@paddle/paddle-js";
 import { Button } from "./Button";
 import { FlowField } from "./FlowField";
 import { Mark } from "./Mark";
-import { Wordmark } from "./Wordmark";
-import { ThemeToggle } from "./ThemeToggle";
 import { assistantConnectionStep } from "./subscribe-line";
 import { Collapse, Crossfade, Skeleton, Swap } from "./Transitions";
 import {
@@ -31,7 +31,7 @@ import styles from "./CheckoutInline.module.css";
 const LOAD_DEADLINE_MS = 15_000;
 const BANK_WAIT_MS = 8_000;
 const SETUP_WAIT_MS = 30_000;
-const COMPACT_QUERY = "(max-width: 640px), (max-height: 480px)";
+const COMPACT_QUERY = "(max-width: 820px), (max-height: 480px)";
 
 function forgetReturnedTransaction(transactionId: string | undefined) {
   try {
@@ -75,6 +75,7 @@ export function CheckoutInline({
   returnedTransactionId,
   exportOffered,
   app,
+  requestFrom,
 }: {
   email: string;
   tenantId: string | null;
@@ -87,6 +88,8 @@ export function CheckoutInline({
   returnedTransactionId?: string;
   /** The assistant whose live consent flow resumes after payment. */
   app?: string;
+  /** Where that assistant's request comes from. */
+  requestFrom?: string;
 }) {
   const id = useId();
   const frameTarget = `evermatter-checkout-${id.replaceAll(":", "")}`;
@@ -363,11 +366,11 @@ export function CheckoutInline({
             kind: "work" as const,
             on: true,
             amber: true,
-            clear: `[data-checkout-panel="${frameTarget}"]`,
+            clear: "[data-field-content]",
             toward: `[data-checkout-panel="${frameTarget}"]`,
           }
         : phase === "ready_to_connect"
-          ? { kind: "connect" as const }
+          ? { kind: "connect" as const, clear: "[data-field-content]" }
           : undefined,
     [paying, phase, frameTarget]
   );
@@ -382,26 +385,13 @@ export function CheckoutInline({
           : "rest";
 
   return (
-    <main className={`brand-evermatter ${styles.page}`} data-alive-surface>
-      <FlowField kind={paying || paid ? "hold" : "quiet"} activity={activity} checkout />
-      <header className={styles.header}>
-        <a
-          href={productHref("/exomem/home")}
-          className={styles.wordmark}
-          aria-label="Evermatter home"
-          data-graph-clear
-        >
-          <Wordmark />
-        </a>
-        <span className={styles.email} data-graph-clear>
-          {email}
-        </span>
-      </header>
-      {/* As on every flow page, the theme control sits at the page gutter (Journey board). */}
-      <span className={styles.theme} data-graph-header>
-        <ThemeToggle align="end" />
-      </span>
-      <section className={styles.content}>
+    <main className={`${base.page} ${styles.page} brand-evermatter`} data-alive-surface>
+      <FlowField
+        kind={paying ? "hold" : paid && !paidOnArrival ? "wave" : "live"}
+        activity={activity}
+      />
+      <JourneyHeader signedIn email={email} />
+      <section className={styles.content} data-field-content data-field-lines>
         <div className={styles.heading}>
           <h1>
             <Swap k={paid ? "subscribed" : "subscribe"}>
@@ -419,11 +409,15 @@ export function CheckoutInline({
           className={styles.panel}
           data-checkout-panel={frameTarget}
           data-paid={paid || undefined}
+          data-lit={paying || paid ? "" : undefined}
         >
           <div className={styles.summary}>
             <div className={styles.product}>
-              <span className={styles.tile}>
-                <Mark size={27} state={markState} steps={5} step={progressStep} />
+              <span
+                className={styles.tile}
+                data-lit={phase === "ready_to_connect" ? "" : undefined}
+              >
+                <Mark size={35} state={markState} steps={5} step={progressStep} />
               </span>
               <span>
                 Evermatter
@@ -480,28 +474,17 @@ export function CheckoutInline({
             </dl>
             <div className={styles.statusLine}>
               {paying || paid ? (
-                <Mark size={22} state={markState} steps={5} step={progressStep} />
+                <span
+                  className={styles.dot}
+                  data-busy={phase === "ready_to_connect" ? undefined : ""}
+                  aria-hidden="true"
+                />
               ) : null}
               <span>
                 <Swap k={phase + String(accountRejected) + String(setupSlow) + String(renewal)}>
                   {status}
                 </Swap>
               </span>
-            </div>
-            <div className={styles.gets}>
-              <ul>
-                <li>One knowledge base for every assistant you connect</li>
-                <li>Keeps what changed, why, and what replaced it</li>
-                {/* No export promise while Home offers none (design.md (s)). */}
-                <li>
-                  {exportOffered
-                    ? "Plain Markdown you own. Export it any time."
-                    : "Plain Markdown you own."}
-                </li>
-              </ul>
-              {phase === "ready_to_connect" ? null : (
-                <p className={styles.next}>Next: add Evermatter to your assistant</p>
-              )}
             </div>
           </div>
           <div className={styles.paymentArea}>
@@ -556,21 +539,23 @@ export function CheckoutInline({
                             ? "A content blocker or a weak connection can stop it."
                             : "A content blocker or a weak connection can stop it. Nothing was charged."}
                     </p>
-                    <Button
-                      ref={retryButton}
-                      size="page"
-                      onClick={() =>
-                        accountRejected
-                          ? window.location.assign(appPagePathHere("/exomem/sign-in"))
-                          : window.location.reload()
-                      }
-                    >
-                      {accountRejected ? "Sign in again" : "Try again"}
-                    </Button>
+                    <div className={styles.wide}>
+                      <Button
+                        ref={retryButton}
+                        size="step"
+                        onClick={() =>
+                          accountRejected
+                            ? window.location.assign(appPagePathHere("/exomem/sign-in"))
+                            : window.location.reload()
+                        }
+                      >
+                        {accountRejected ? "Sign in again" : "Try again"}
+                      </Button>
+                    </div>
                     {returnFailed || accountRejected ? (
                       <Button
                         variant="ghost"
-                        size="page"
+                        size="step"
                         onClick={() => {
                           forgetReturnedTransaction(returnedTransactionId);
                           window.location.replace(appPagePathHere("/exomem/home"));
@@ -583,7 +568,7 @@ export function CheckoutInline({
                 ),
                 paid: (
                   <div className={styles.paid} ref={paidPanel}>
-                    <Mark size={60} state={markState} steps={5} step={progressStep} />
+                    <Mark size={140} state={markState} steps={5} step={progressStep} />
                     <h2>
                       <Swap k={phase}>
                         {phase === "ready_to_connect"
@@ -615,14 +600,14 @@ export function CheckoutInline({
                     <div
                       className={
                         phase === "ready_to_connect"
-                          ? styles.readySlot
-                          : `${styles.readySlot} ${styles.notYet}`
+                          ? styles.wide
+                          : `${styles.wide} ${styles.notYet}`
                       }
                     >
                       <Button
                         ref={readyButton}
                         variant="primary"
-                        size="page"
+                        size="step"
                         disabled={phase !== "ready_to_connect"}
                         onClick={() => {
                           if (checkout.consentPath)
@@ -641,8 +626,28 @@ export function CheckoutInline({
               }}
             />
           </div>
+          <div className={styles.gets}>
+            <ul>
+              <li>One knowledge base for every assistant you connect</li>
+              <li>Keeps what changed, why, and what replaced it</li>
+              {/* No export promise while Home offers none (design.md (s)). */}
+              <li>
+                {exportOffered
+                  ? "Plain Markdown you own. Export it any time."
+                  : "Plain Markdown you own."}
+              </li>
+            </ul>
+            {phase === "ready_to_connect" ? null : (
+              <p className={styles.next}>Next: add Evermatter to your assistant</p>
+            )}
+          </div>
         </div>
       </section>
+      {requestFrom ? (
+        <div className={styles.foot} data-field-content>
+          <RequestLine from={requestFrom} />
+        </div>
+      ) : null}
       <p className={styles.announcement} role="status" aria-live="polite">
         {status}
       </p>

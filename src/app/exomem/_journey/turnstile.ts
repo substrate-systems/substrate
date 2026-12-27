@@ -42,24 +42,51 @@ declare global {
   }
 }
 
-let scriptPromise: Promise<TurnstileApi> | null = null;
+/** A dropped connection is often back at once, so a failed load is tried again after these pauses. */
+const RETRY_AFTER_MS = [500, 2_000];
+/** All tries together. A person who has pressed the button waits no longer than this for the script. */
+const LOAD_WITHIN_MS = 15_000;
+
+let loading: Promise<TurnstileApi> | null = null;
 
 function loadTurnstile(): Promise<TurnstileApi> {
   if (window.turnstile) return Promise.resolve(window.turnstile);
-  if (scriptPromise) return scriptPromise;
-  scriptPromise = new Promise((resolve, reject) => {
+  loading ??= loadWithRetries().finally(() => {
+    loading = null;
+  });
+  return loading;
+}
+
+async function loadWithRetries(): Promise<TurnstileApi> {
+  const until = Date.now() + LOAD_WITHIN_MS;
+  for (const pause of RETRY_AFTER_MS) {
+    try {
+      return await requestScript(until - Date.now());
+    } catch (error) {
+      if (Date.now() + pause >= until) throw error;
+    }
+    await new Promise((resolve) => setTimeout(resolve, pause));
+  }
+  return requestScript(until - Date.now());
+}
+
+function requestScript(withinMs: number): Promise<TurnstileApi> {
+  return new Promise((resolve, reject) => {
     const script = document.createElement("script");
+    const timer = setTimeout(() => settle("took too long"), withinMs);
+    function settle(failure: string) {
+      clearTimeout(timer);
+      // A script that was given up can still arrive; the page then has what it needs.
+      if (window.turnstile) return resolve(window.turnstile);
+      script.remove();
+      reject(new Error(`turnstile script: ${failure}`));
+    }
     script.src = SCRIPT_URL;
     script.async = true;
-    script.onload = () =>
-      window.turnstile ? resolve(window.turnstile) : reject(new Error("no api"));
-    script.onerror = () => {
-      scriptPromise = null;
-      reject(new Error("turnstile script failed to load"));
-    };
+    script.onload = () => settle("no api");
+    script.onerror = () => settle("failed to load");
     document.head.appendChild(script);
   });
-  return scriptPromise;
 }
 
 export class ChallengeError extends Error {}
@@ -76,6 +103,8 @@ export function useTurnstile(siteKey: string | null) {
   // Only the latest element gets the widget: React may attach, detach and attach again.
   const attached = useRef(0);
   const ready = useRef<Promise<void> | null>(null);
+  /** Set while the last load has failed: loads the script again, for the same element. */
+  const loadAgain = useRef<(() => void) | null>(null);
   const cached = useRef<string | null>(null);
   const started = useRef(false);
   const running = useRef(false);
@@ -107,6 +136,10 @@ export function useTurnstile(siteKey: string | null) {
       const attachment = attached.current;
       cached.current = null;
       running.current = false;
+      loadAgain.current = null;
+      // The check of the element that goes away can no longer answer.
+      waiting.current?.reject(new ChallengeError("challenge removed"));
+      waiting.current = null;
       if (widget.current) {
         widget.current.api.remove(widget.current.id);
         widget.current = null;
@@ -119,7 +152,7 @@ export function useTurnstile(siteKey: string | null) {
         if (typeof outcome === "string") pending.resolve(outcome);
         else pending.reject(outcome);
       };
-      ready.current = loadTurnstile().then((api) => {
+      const renderWidget = (api: TurnstileApi) => {
         if (attachment !== attached.current || !element.isConnected) return;
         const theme =
           document.documentElement.getAttribute("data-theme") === "light" ? "light" : "dark";
@@ -153,9 +186,16 @@ export function useTurnstile(siteKey: string | null) {
           "after-interactive-callback": () => setAsking(false),
         });
         widget.current = { api, id };
-      });
-      // A failed background load is surfaced by token() when the person submits.
-      void ready.current.catch(() => {});
+      };
+      const load = () => {
+        loadAgain.current = null;
+        ready.current = loadTurnstile().then(renderWidget);
+        // A failed background load is surfaced by token() when the person submits.
+        ready.current.catch(() => {
+          if (attachment === attached.current) loadAgain.current = load;
+        });
+      };
+      load();
     },
     [siteKey, execute]
   );
@@ -177,6 +217,7 @@ export function useTurnstile(siteKey: string | null) {
   /** Takes the prepared token, or waits for the check already running. */
   const token = useCallback(async (): Promise<string> => {
     if (!siteKey) return "";
+    loadAgain.current?.();
     try {
       await ready.current;
     } catch {

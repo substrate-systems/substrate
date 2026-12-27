@@ -23,15 +23,32 @@
   line-height: 1.5;
 }
 
-/* A flow step's notice (Journey board): tighter, on the flow panel, 13.5 px text. */
-.flow {
-  padding: 12px 14px;
-  border-radius: 8px;
-  background: var(--bg-raised);
+/* A flow page's notice: one quiet line around it, and a stronger one where the person must act. */
+.notice.flow {
+  border-color: var(--exo-border-input);
+  border-left-width: 1px;
+  border-radius: 14px;
+  background: var(--bg-elevated);
+  color: var(--fg-body);
+  text-align: left;
+}
+
+.notice.flow.attention {
+  border-color: var(--exo-border-strong);
+  color: var(--fg-primary);
 }
 
 .flow .text {
-  font-size: 13.5px;
+  font-size: 15px;
+  line-height: 23px;
+  text-wrap: pretty;
+}
+
+@media (min-width: 1900px) {
+  .flow .text {
+    font-size: 17px;
+    line-height: 26px;
+  }
 }
 
 /* Home's desktop notice: the text left, its one action right. Phones keep the column. */

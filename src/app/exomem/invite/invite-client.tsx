@@ -52,18 +52,17 @@ type Mode =
   /** An existing owner with a passkey or an authenticator app: the invitation waits, unused, for it. */
   | { kind: "second"; inspection: InvitationInspection };
 
-// kindOf() in the board: nothing is connected yet, so the field is quiet; a friend price
-// added is a settled change.
+// A friend price added is a settled change, and lights the web (below).
 const KIND: Record<Mode["kind"], FieldKind> = {
-  checking: "quiet",
-  invite: "quiet",
+  checking: "hold",
+  invite: "live",
   accepting: "hold",
-  existing: "quiet",
-  deciding: "quiet",
-  decided: "quiet",
-  unusable: "quiet",
-  failed: "quiet",
-  second: "quiet",
+  existing: "live",
+  deciding: "live",
+  decided: "live",
+  unusable: "stop",
+  failed: "stop",
+  second: "live",
 };
 
 // A refused token (expired, used, revoked, malformed) is final: one identical answer
@@ -265,7 +264,9 @@ export default function InviteClient({ passkeysHere }: { passkeysHere: boolean }
     case "failed":
       body = (
         <>
-          <StepNotice alert>{failureCopy.generic}</StepNotice>
+          <StepNotice attention announce>
+            {failureCopy.generic}
+          </StepNotice>
           <StepActions
             primary={{ label: TRY_AGAIN, working: inspecting, onClick: () => void inspect(true) }}
           />
@@ -283,12 +284,13 @@ export default function InviteClient({ passkeysHere }: { passkeysHere: boolean }
             title={by ? inviteCopy.friendTitle(by) : inviteCopy.standardTitle}
             lede={inviteCopy.lede}
           />
-          <StepNotice alert visible={!!mode.failure}>
+          <StepNotice attention announce visible={!!mode.failure}>
             {mode.failure ?? failureCopy.invitationNotReady}
           </StepNotice>
           {by && inspection.note ? <InviteNote note={inspection.note} by={by} /> : null}
           {panel ? <PriceCard {...panel} /> : null}
           <Switch
+            surface="page"
             label="Monthly update email"
             checked={monthlyUpdateEmail}
             onChange={setMonthlyUpdateEmail}
@@ -335,6 +337,7 @@ export default function InviteClient({ passkeysHere }: { passkeysHere: boolean }
       const panel = offered ? pricePanel(inspection) : null;
       const failure = mode.kind === "existing" ? mode.failure : null;
       const keep = {
+        bordered: true,
         label: inviteCopy.existing.keep,
         disabled: deciding !== null && deciding !== "keep_plan",
         working: deciding === "keep_plan",
@@ -354,7 +357,7 @@ export default function InviteClient({ passkeysHere }: { passkeysHere: boolean }
                     : inviteCopy.existing.noOffer(by)
             }
           />
-          <StepNotice alert visible={!!failure}>
+          <StepNotice attention announce visible={!!failure}>
             {failure ?? inviteCopy.existing.notFinished}
           </StepNotice>
           {panel ? <PriceCard {...panel} /> : null}
@@ -424,12 +427,11 @@ export default function InviteClient({ passkeysHere }: { passkeysHere: boolean }
   }
 
   const kind: FieldKind =
-    mode.kind === "decided" && mode.decision !== "kept" ? "done" : KIND[mode.kind];
+    mode.kind === "decided" ? (mode.decision === "kept" ? "stop" : "done") : KIND[mode.kind];
   return (
     <JourneyPage
       kind={kind}
       headerEmail={email}
-      tilesIdle
       stepKey={
         mode.kind === "accepting"
           ? "invite"

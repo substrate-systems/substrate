@@ -1,6 +1,10 @@
 import type { NextConfig } from "next";
 import { assertCloudResourceList } from "./src/lib/exomem-hosted/cloud-resource-list";
-import { productPagesAtRoot, productSiteRoutes } from "./src/lib/exomem/product-site";
+import {
+  productNotFoundRewrites,
+  productPagesAtRoot,
+  productSiteRoutes,
+} from "./src/lib/exomem/product-site";
 
 // A bad accepted-resource list fails the build rather than narrowing what the Cloud accepts.
 assertCloudResourceList(process.env);
@@ -49,6 +53,7 @@ const nextConfig: NextConfig = {
         // rewrite makes the public URL match the issuer claim.
         { source: "/.well-known/:path*", destination: "/api/.well-known/:path*" },
       ],
+      fallback: productNotFoundRewrites(),
     };
   },
   async headers() {

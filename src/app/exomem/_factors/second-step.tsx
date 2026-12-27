@@ -1,12 +1,21 @@
 "use client";
 
-import { useCallback, useEffect, useId, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { Button } from "@/components/exomem/Button";
 import { CodeSlots } from "@/components/exomem/CodeSlots";
 import { TextField } from "@/components/exomem/TextField";
 import { appPagePathHere } from "@/lib/exomem-hosted/hosted-browser";
 import { JourneyPage, type AppTile } from "../_journey/JourneyPage";
-import { StepActions, StepHeading, StepNotice } from "../_journey/parts";
+import { startCopy } from "../_journey/copy";
+import {
+  FactsCard,
+  StepActions,
+  StepHeading,
+  StepLink,
+  StepNote,
+  StepNotice,
+  WaitNote,
+} from "../_journey/parts";
 import journey from "../_journey/journey.module.css";
 import {
   authenticate,
@@ -64,13 +73,11 @@ function secondStepLede(view: SecondStepView, passkeyUsable: boolean): string {
 export function SecondStep({
   passkeysHere,
   app,
-  footer,
   onRestart,
 }: {
   /** The page serves under the passkeys' relying party (`passkeysOffered`). */
   passkeysHere: boolean;
   app?: AppTile;
-  footer?: string | null;
   /** Back to the email step: the step expired or ran out of tries. */
   onRestart: () => void;
 }) {
@@ -118,10 +125,9 @@ export function SecondStep({
 
   return (
     <JourneyPage
-      kind={screen.kind === "reading" ? "hold" : stopped ? "stop" : "quiet"}
+      kind={screen.kind === "reading" ? "hold" : stopped ? "stop" : "live"}
       stepKey={`second-${screen.kind}`}
       app={app}
-      footer={footer}
       focusHeading={screen.kind !== "reading"}
       announceKey={announce}
     >
@@ -291,12 +297,17 @@ function MainStep({
       {view.passkey && capabilities.passkeysHere && !capabilities.runs ? (
         <StepNotice>{`${secondStepCopy.cantRun} ${secondStepCopy.otherBrowserAlone}`}</StepNotice>
       ) : null}
+      {trouble ? (
+        <StepNotice attention announce>
+          {capabilities.hybrid ? trouble : `${trouble} ${secondStepCopy.otherBrowserAlone}`}
+        </StepNotice>
+      ) : null}
       {passkeyUsable ? (
         <div className={journey.actions}>
           <div className={journey.primary}>
             <Button
               variant="primary"
-              size="page"
+              size="step"
               working={passkey.working === "here"}
               onClick={() => void passkey.run(false)}
               data-step-focus
@@ -306,29 +317,34 @@ function MainStep({
           </div>
           {/* After a failed passkey the other ways come first (decision 11): another device,
               then another browser; the app and recovery stay below. */}
-          {trouble ? (
-            <p className={`${journey.codeLine} ${journey.codeLineAlert}`} data-step-status>
-              {capabilities.hybrid ? trouble : `${trouble} ${secondStepCopy.otherBrowserAlone}`}
-            </p>
-          ) : null}
           {trouble && capabilities.hybrid ? (
             <>
-              <Button
-                variant="ghost"
-                size="page"
-                working={passkey.working === "hybrid"}
-                onClick={() => void passkey.run(true)}
-              >
-                {passkey.working === "hybrid" ? secondStepCopy.working : secondStepCopy.otherDevice}
-              </Button>
-              <p className={journey.codeLine}>{secondStepCopy.otherBrowser}</p>
+              <div className={journey.primary}>
+                <Button
+                  size="step"
+                  working={passkey.working === "hybrid"}
+                  onClick={() => void passkey.run(true)}
+                >
+                  {passkey.working === "hybrid"
+                    ? secondStepCopy.working
+                    : secondStepCopy.otherDevice}
+                </Button>
+              </div>
+              <StepNote>{secondStepCopy.otherBrowser}</StepNote>
             </>
           ) : null}
         </div>
       ) : null}
+      {passkeyUsable && view.authenticatorApp !== null ? (
+        <span className={journey.or}>{startCopy.or}</span>
+      ) : null}
       {view.authenticatorApp !== null ? (
         <div className={journey.code}>
+          <span className={journey.codeLabel} aria-hidden="true">
+            {secondStepCopy.appLabel}
+          </span>
           <CodeSlots
+            size="step"
             label={secondStepCopy.appLabel}
             value={code}
             onChange={(digits) => {
@@ -358,22 +374,14 @@ function MainStep({
         </div>
       ) : null}
       {view.reset.kind === "waiting" ? <CancelResetLink /> : null}
-      <button type="button" className={styles.stepLinkButton} onClick={onLost}>
-        {secondStepCopy.lost}
-      </button>
+      <StepActions secondary={{ label: secondStepCopy.lost, onClick: onLost }} />
     </>
   );
 }
 
 /** While a reset waits: the cancel page's link — a locked app's code reaches it there. */
 function CancelResetLink() {
-  return (
-    <p className={journey.codeLine}>
-      <a className={styles.stepLinkButton} href={appPagePathHere("/exomem/reset")}>
-        {resetStepCopy.cancelLink}
-      </a>
-    </p>
-  );
+  return <StepLink href={appPagePathHere("/exomem/reset")}>{resetStepCopy.cancelLink}</StepLink>;
 }
 
 /** "Lost your passkey or authenticator app?": another device, another browser, and recovery last. */
@@ -404,40 +412,36 @@ function OtherWays({
         {otherDevice ? (
           <div className={styles.way}>
             <Button
-              variant="secondary"
-              size="page"
+              size="step"
               working={passkey.working !== null}
               onClick={() => void passkey.run(true)}
             >
               {passkey.working ? secondStepCopy.working : secondStepCopy.otherDevice}
             </Button>
             {trouble ? (
-              <p className={`${journey.codeLine} ${journey.codeLineAlert}`} data-step-status>
+              <StepNotice attention announce>
                 {trouble}
-              </p>
+              </StepNotice>
             ) : null}
           </div>
         ) : null}
-        {view.passkey ? (
-          <p className={journey.codeLine}>{secondStepCopy.otherBrowserAlone}</p>
-        ) : null}
+        {view.passkey ? <StepNote>{secondStepCopy.otherBrowserAlone}</StepNote> : null}
         <div className={`${styles.way} ${view.reset.kind === "none" ? styles.wayLast : ""}`}>
           <Button
-            variant="quiet"
-            size="page"
+            size="step"
             onClick={onRecover}
             disabled={!view.recoveryCode}
             aria-describedby={removesId}
           >
             {recoveryCopy.title}
           </Button>
-          <p id={removesId} className={journey.codeLine}>
+          <p id={removesId} className={journey.note}>
             {view.recoveryCode ? recoveryCopy.removes : recoveryCopy.none}
           </p>
         </div>
         {view.reset.kind !== "none" ? (
           <div className={`${styles.way} ${styles.wayLast}`}>
-            <Button variant="quiet" size="page" onClick={onReset}>
+            <Button size="step" onClick={onReset}>
               {resetStepCopy.lost}
             </Button>
           </div>
@@ -515,7 +519,7 @@ function RecoverWithCode({
   return (
     <>
       <StepHeading title={recoveryCopy.title} />
-      <StepNotice attention>{recoveryCopy.removes}</StepNotice>
+      {view.recoveryCode ? null : <StepNotice>{recoveryCopy.removes}</StepNotice>}
       {view.recoveryCode ? (
         <form className={journey.form} onSubmit={(event) => void submit(event)} noValidate>
           <TextField
@@ -535,6 +539,7 @@ function RecoverWithCode({
             }}
             data-step-focus
           />
+          <StepNotice>{recoveryCopy.removes}</StepNotice>
           <StepActions
             primaryType="submit"
             primary={{
@@ -553,13 +558,14 @@ function RecoverWithCode({
       )}
       {view.reset.kind === "waiting" ? <CancelResetLink /> : null}
       {view.reset.kind !== "none" ? (
-        <button type="button" className={styles.stepLinkButton} onClick={onReset}>
-          {resetStepCopy.lost}
-        </button>
+        <StepActions secondary={{ label: resetStepCopy.lost, onClick: onReset }} />
       ) : null}
     </>
   );
 }
+
+/** A press this soon after the reset step appears comes before anyone could read it. */
+const READ_MS = 500;
 
 /**
  * "Lost everything?": the seven-day reset of add-sign-in-reset. `view.reset` names the state the
@@ -579,6 +585,14 @@ function ResetScreen({
   const [working, setWorking] = useState(false);
   const [line, setLine] = useState<string | null>(null);
   const reset = view.reset;
+  // The second click of a double click on "Lost everything?" can land on a button here.
+  const openedAt = useRef(Infinity);
+  useEffect(() => {
+    openedAt.current = performance.now();
+  }, []);
+  const deliberate = (act: () => void) => () => {
+    if (performance.now() - openedAt.current >= READ_MS) act();
+  };
 
   async function start() {
     if (working) return;
@@ -643,11 +657,19 @@ function ResetScreen({
     return (
       <>
         <StepHeading title={resetStepCopy.dueTitle} />
-        <StepNotice attention>{resetStepCopy.dueWarn}</StepNotice>
-        {line ? <StepNotice attention>{line}</StepNotice> : null}
+        <StepNotice>{resetStepCopy.dueWarn}</StepNotice>
+        {line ? (
+          <StepNotice attention announce>
+            {line}
+          </StepNotice>
+        ) : null}
         <StepActions
-          primary={{ label: working ? resetStepCopy.finishing : resetStepCopy.finish, working, onClick: () => void finish() }}
-          secondary={{ label: resetStepCopy.back, onClick: onBack }}
+          primary={{
+            label: working ? resetStepCopy.finishing : resetStepCopy.finish,
+            working,
+            onClick: deliberate(() => void finish()),
+          }}
+          secondary={{ label: resetStepCopy.back, onClick: deliberate(onBack) }}
         />
       </>
     );
@@ -655,17 +677,28 @@ function ResetScreen({
   return (
     <>
       <StepHeading title={resetStepCopy.title} />
-      {reset.kind === "blocked" ? <StepNotice attention>{resetStepCopy.blocked(reset.until)}</StepNotice> : null}
-      {reset.kind === "waiting" ? <StepNotice>{resetStepCopy.waiting(reset.dueAt)}</StepNotice> : null}
+      {reset.kind === "blocked" ? (
+        <StepNotice attention>{resetStepCopy.blocked(reset.until)}</StepNotice>
+      ) : null}
+      {reset.kind === "startable" ? <FactsCard facts={resetStepCopy.facts} /> : null}
+      {reset.kind === "waiting" ? <WaitNote>{resetStepCopy.waiting(reset.dueAt)}</WaitNote> : null}
       {reset.kind === "waiting" ? <CancelResetLink /> : null}
-      {line ? <StepNotice attention>{line}</StepNotice> : null}
+      {line ? (
+        <StepNotice attention announce>
+          {line}
+        </StepNotice>
+      ) : null}
       <StepActions
         primary={
           reset.kind === "startable"
-            ? { label: working ? resetStepCopy.starting : resetStepCopy.start, working, onClick: () => void start() }
+            ? {
+                label: working ? resetStepCopy.starting : resetStepCopy.start,
+                working,
+                onClick: deliberate(() => void start()),
+              }
             : undefined
         }
-        secondary={{ label: resetStepCopy.back, onClick: onBack }}
+        secondary={{ label: resetStepCopy.back, onClick: deliberate(onBack) }}
       />
     </>
   );

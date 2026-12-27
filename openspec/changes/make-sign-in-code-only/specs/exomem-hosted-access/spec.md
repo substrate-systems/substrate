@@ -346,7 +346,7 @@ The step that waits for the email SHALL draw six slots over one native text inpu
 
 ### Requirement: The code step is true for every outcome
 
-The step SHALL be the same for every address and SHALL claim nothing that only some outcomes make true: its heading asks the person to check their email, the drawn email shows only the sender that every outcome shares, and the field's line says what to do if the email has a code. The field's description SHALL say that it takes six digits and goes on by itself.
+The step SHALL be the same for every address and SHALL claim nothing that only some outcomes make true: its heading asks the person to check their email, the line about the email names only the sender that every outcome shares, and the field's line says what to do if the email has a code. The field's description SHALL say that it takes six digits and goes on by itself.
 
 #### Scenario: An address on the waitlist
 
@@ -355,17 +355,17 @@ The step SHALL be the same for every address and SHALL claim nothing that only s
 
 ### Requirement: The code step names an expired code and too many tries without the server
 
-The server's refusal SHALL stay one answer for every cause. The page SHALL say that a code expired once the browser proof's lifetime has passed since its own request, and that there were too many tries after the server refused five of its own tries for one email. In both cases the field SHALL lock, "Send again" SHALL become the step's main action and SHALL take the focus.
+The server's refusal SHALL stay one answer for every cause. The page SHALL say that a code expired once the browser proof's lifetime has passed since its own request, and that there were too many tries after the server refused five of its own tries for one email. In both cases the step SHALL take the field away, "Send again" SHALL become the step's main action and SHALL take the focus.
 
 #### Scenario: The fifth refusal
 
 - **WHEN** the server refuses the fifth code of one email
-- **THEN** the field locks, one line says there were too many tries, and "Send again" becomes the step's main action and takes the focus
+- **THEN** the field goes away, one line says there were too many tries, and "Send again" becomes the step's main action and takes the focus
 
 #### Scenario: An expired code
 
 - **WHEN** the browser proof's lifetime has passed since the request, including in a tab that slept in the background
-- **THEN** the page sends no code, the field locks, one line says the code expired, and "Send again" becomes the step's main action and takes the focus
+- **THEN** the page sends no code, the field goes away, one line says the code expired, and "Send again" becomes the step's main action and takes the focus
 
 ## MODIFIED Requirements
 

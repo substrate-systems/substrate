@@ -1,4 +1,8 @@
 /* A line to copy: the text, and what the button did. */
+.item {
+  width: 100%;
+}
+
 .item + .item {
   margin-top: 16px;
 }

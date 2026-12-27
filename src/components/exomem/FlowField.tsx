@@ -10,21 +10,38 @@ import {
   useSyncExternalStore,
   type CSSProperties,
 } from "react";
-import { fireAlive, useAliveGraph, type AliveEvent } from "./AliveGraph";
+import { useAliveGraph, type AliveEvent } from "./AliveGraph";
 import { TAP_MOUSE_QUIET_MS, TAP_MS } from "./alive-engine";
 import { buildFieldLayout } from "./flow-field-layout";
-import { graphHeader, type GraphHeader } from "./graph-header";
 import phoneStyles from "./phone.module.css";
+import { joinThemeTurn } from "./theme-turn";
 import styles from "./FlowField.module.css";
 
-export type FieldKind = "quiet" | "live" | "hold" | "go" | "done" | "stop";
+/**
+ * live: a step waits for the person · hold: the page waits, and the web is still · wave: a light
+ * runs through the web once, then it is live · go: connecting · done: connected · stop: nothing
+ * comes of this page, and the web is still.
+ */
+export type FieldKind = "live" | "hold" | "wave" | "go" | "done" | "stop";
 
-// The Journey board's pacing and reach (Journey-Page.dc.html: walk(), webTick(), onTap()).
+/**
+ * While a step waits, a light walks through the web about once a second and new links grow, as
+ * the design has it. Set this to false and nothing in the background moves until something happens.
+ */
+const LIGHT_WALKS_AT_REST = true;
+
+// The design's pacing (evermatter-landing.html: walk()).
+const FIRST_WALK_MS = 700;
 const WALK_MS = 1150;
 const GROWN_MAX = 14;
+const WAVE_MS = 2300;
+/** Notes and links keep this far from the page's text, sideways and up or down (px). */
+const CLEAR = { x: 30, y: 16 };
+// The Journey board's reach (Journey-Page.dc.html: webTick(), onTap()).
+/** How much larger than its note a halo is. */
+const HALO = 2.2;
 const LIT_REACH = 70; // viewBox units: the closest note within reach takes the light
 const WAKE_REACH = 120; // the notes within reach wake
-const CONNECT_EVENT_MS = 500;
 
 const REDUCED = "(prefers-reduced-motion: reduce)";
 const subscribeReduced = (change: () => void) => {
@@ -51,35 +68,39 @@ const seconds = (style: CSSStyleDeclaration, name: string) => {
   return value.endsWith("ms") ? parseFloat(value) / 1000 : parseFloat(value) || 0;
 };
 
+/** What the page shows over the web: a step's own parts, and anything else marked to be clear. */
+const OCCUPIED = "[data-field-clear], [data-field-lines] > *";
+
 /**
- * The board's field: a light walks the notes, the web grows a link now and then, the
- * pointer lights the closest note, and connecting lights the whole web from the centre.
- * The shared engine adds its quiet ink pulses and the page's own events on top.
+ * The web behind a flow page. A light walks the notes and the web grows a link now and then, the
+ * pointer lights the closest note, and connecting lights the whole web from the centre. A note or
+ * a link that would touch the page's text is left out whole. The shared engine plays the events of
+ * a checkout on top.
  */
 export function FlowField({
-  kind,
-  footer = false,
+  kind: asked,
   activity,
-  checkout = false,
   onLit,
 }: {
   kind: FieldKind;
-  footer?: boolean;
   activity?: AliveEvent;
-  /** Behind the checkout the walking light is held dim. */
-  checkout?: boolean;
   /** Connecting: called once the whole web has lit. */
   onLit?: () => void;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const id = `field-${useId()}`;
   const reduced = useReducedMotion();
-  const [size, setSize] = useState<{
-    width: number;
-    height: number;
-    phone: boolean;
-    header: GraphHeader;
-  } | null>(null);
+  const [waved, setWaved] = useState(false);
+  const kind = asked === "wave" && (waved || reduced) ? "live" : asked;
+  useEffect(() => {
+    if (asked !== "wave") return;
+    const timer = window.setTimeout(() => setWaved(true), WAVE_MS);
+    return () => {
+      window.clearTimeout(timer);
+      setWaved(false);
+    };
+  }, [asked]);
+  const [size, setSize] = useState<{ width: number; height: number; phone: boolean } | null>(null);
   useLayoutEffect(() => {
     const element = host.current;
     if (!element) return;
@@ -87,37 +108,22 @@ export function FlowField({
       const { width, height } = element.getBoundingClientRect();
       if (!width || !height) return;
       const phone = getComputedStyle(element).getPropertyValue("--field-phone").trim() === "1";
-      const vw = phone ? 390 : 1280;
-      const header = graphHeader(element, vw, Math.round((height * vw) / width));
       setSize((old) =>
-        old?.width === width &&
-        old.height === height &&
-        old.phone === phone &&
-        JSON.stringify(old.header) === JSON.stringify(header)
+        old?.width === width && old.height === height && old.phone === phone
           ? old
-          : { width, height, phone, header }
+          : { width, height, phone }
       );
     };
     const observer = new ResizeObserver(measure);
     observer.observe(element);
-    element
-      .closest("[data-alive-surface]")
-        ?.querySelectorAll("[data-graph-clear], [data-graph-header]")
-      .forEach((control) => observer.observe(control));
-    document.fonts.ready.then(measure);
     return () => observer.disconnect();
   }, []);
   const layout = useMemo(() => {
     if (!size) return null;
     const width = size.phone ? 390 : 1280;
-    return buildFieldLayout(
-      width,
-      Math.round((size.height * width) / size.width),
-      size.phone,
-      footer,
-      size.header
-    );
-  }, [size, footer]);
+    const scale = size.width / width;
+    return buildFieldLayout(width, Math.round(size.height / scale), size.phone, scale);
+  }, [size]);
   const incident = useMemo(() => {
     const links: number[][] = layout ? layout.nodes.map(() => []) : [];
     layout?.edges.forEach((e, k) => {
@@ -126,37 +132,115 @@ export function FlowField({
     });
     return links;
   }, [layout]);
-  // The engine runs on the resting web only. A page holds still while it waits on a
-  // confirmation; behind the checkout the web keeps working until the payment lands.
-  const engine = kind === "stop" ? "cut" : kind === "hold" && !checkout ? "still" : "live";
-  const event = useMemo<AliveEvent | undefined>(
-    () => activity ?? (kind === "hold" && checkout ? { kind: "work", on: true } : undefined),
-    [activity, kind, checkout]
-  );
+  // Without an event the engine would send its own small pulses, and this web rests.
+  // On a phone the page covers the web, so an event has nowhere to run.
+  const engine = activity && !size?.phone ? "live" : "still";
   const graph = useMemo(
     () =>
       layout
         ? JSON.stringify({
-            n: layout.nodes.map((n) => [n.x + n.s / 2, n.y + n.s / 2, n.s / 2]),
+            n: layout.nodes.map((n) => [n.x, n.y, n.r]),
             e: layout.edges.filter((e) => e.base).map((e) => [e.i, e.j]),
           })
         : "",
     [layout]
   );
-  const svg = useAliveGraph(id, engine, graph, event);
+  const svg = useAliveGraph(id, engine, graph, activity);
   const grown = useRef(new Set<number>());
-  const walk = useRef({ focus: -1, prev: -1, sig: [-1, -1, -1], sigI: 0 });
+  const walk = useRef({ focus: -1, prev: -1 });
   useEffect(() => {
     grown.current = new Set();
-    walk.current = { focus: -1, prev: -1, sig: [-1, -1, -1], sigI: 0 };
+    walk.current = { focus: -1, prev: -1 };
   }, [layout]);
 
-  // Connected: the engine's own connect light follows the field's.
+  // Notes and links under the page's text go, whole. The text moves and changes with every step.
+  const away = useRef(new Set<number>());
+  useLayoutEffect(() => {
+    const element = svg.current;
+    const surface = element?.closest("[data-alive-surface]");
+    if (!element || !surface || !layout) return;
+    const nodes = [...element.querySelectorAll("[data-node]")];
+    const edges = [...element.querySelectorAll("[data-edge]")];
+    let frame = 0;
+    const clear = () => {
+      frame = 0;
+      const area = element.getBoundingClientRect();
+      const scale = area.width / layout.vw;
+      const boxes = [...surface.querySelectorAll(OCCUPIED)]
+        .map((part) => part.getBoundingClientRect())
+        .filter((box) => box.width && box.height)
+        .map((box) => ({
+          left: (box.left - area.left - CLEAR.x) / scale,
+          right: (box.right - area.left + CLEAR.x) / scale,
+          top: (box.top - area.top - CLEAR.y) / scale,
+          bottom: (box.bottom - area.top + CLEAR.y) / scale,
+        }));
+      const under = (x: number, y: number) =>
+        boxes.some((b) => x > b.left && x < b.right && y > b.top && y < b.bottom);
+      away.current = new Set(layout.nodes.flatMap((n, i) => (under(n.x, n.y) ? [i] : [])));
+      nodes.forEach((node, i) => mark(node, "data-away", away.current.has(i) ? "" : null));
+      layout.edges.forEach((e, k) => {
+        const [a, b] = [layout.nodes[e.i], layout.nodes[e.j]];
+        let crossed = away.current.has(e.i) || away.current.has(e.j);
+        for (let step = 1; step < 12 && !crossed; step++)
+          crossed = under(a.x + ((b.x - a.x) * step) / 12, a.y + ((b.y - a.y) * step) / 12);
+        mark(edges[k], "data-away", crossed ? "" : null);
+      });
+    };
+    const soon = () => {
+      if (!frame) frame = requestAnimationFrame(clear);
+    };
+    // A new web starts without them; only a change of the text makes them fade.
+    mark(element, "data-held", "");
+    clear();
+    element.getBoundingClientRect();
+    mark(element, "data-held", null);
+    const changes = new MutationObserver(soon);
+    const resizes = new ResizeObserver(soon);
+    for (const content of surface.querySelectorAll("[data-field-content]")) {
+      changes.observe(content, { childList: true, subtree: true, characterData: true });
+      resizes.observe(content);
+    }
+    void document.fonts.ready.then(soon);
+    return () => {
+      cancelAnimationFrame(frame);
+      changes.disconnect();
+      resizes.disconnect();
+    };
+  }, [layout, svg]);
+
   useEffect(() => {
-    if (kind !== "done") return;
-    const timer = window.setTimeout(() => fireAlive(id, { kind: "connect" }), CONNECT_EVENT_MS);
-    return () => window.clearTimeout(timer);
-  }, [kind, id]);
+    const element = svg.current;
+    if (!element || !layout) return;
+    const place = () => {
+      const area = element.getBoundingClientRect();
+      const scale = area.width / layout.vw;
+      const x = (value: number) => area.left + value * scale;
+      const y = (value: number) => area.top + value * scale;
+      return { x, y, scale };
+    };
+    return joinThemeTurn({
+      canvas: element,
+      visiblePoints: () => {
+        const { x, y, scale } = place();
+        return layout.nodes
+          .filter((_, i) => !away.current.has(i))
+          .map((n) => [x(n.x), y(n.y), n.r * scale]);
+      },
+      visibleLines: () => {
+        const { x, y } = place();
+        const edges = element.querySelectorAll("[data-edge]");
+        return layout.edges
+          .filter((e, k) => (e.base || grown.current.has(k)) && !edges[k].hasAttribute("data-away"))
+          .map((e) => [layout.nodes[e.i], layout.nodes[e.j]])
+          .map(([a, b]) => [x(a.x), y(a.y), x(b.x), y(b.y)]);
+      },
+      // The colours follow the theme at once, for the picture that the browser takes now.
+      repaint: () => element.setAttribute("data-held", ""),
+      hold: () => {},
+      release: () => element.removeAttribute("data-held"),
+    });
+  }, [layout, svg]);
 
   // Connecting lasts until the last note and link have lit, with or without motion.
   useEffect(() => {
@@ -194,32 +278,27 @@ export function FlowField({
     };
   }, [kind, layout, onLit, svg]);
 
-  // The walking light, the links the web grows, and the signals on a connected web.
+  // The walking light, and the links the web grows.
   useEffect(() => {
     const element = svg.current;
     if (!element || !layout) return;
     const nodes = [...element.querySelectorAll("[data-node]")];
     const edges = [...element.querySelectorAll("[data-edge]")];
     const state = walk.current;
-    const show = (on: boolean) => {
-      const focus = on && kind !== "done" ? state.focus : -1;
-      const near = new Set(focus >= 0 ? layout.adjBase[focus] : []);
-      nodes.forEach((node, i) =>
-        mark(node, "data-walker", i === focus ? "on" : near.has(i) ? "near" : null)
-      );
+    const show = (focus: number) => {
+      nodes.forEach((node, i) => mark(node, "data-walker", i === focus ? "" : null));
       layout.edges.forEach((e, k) => {
         const lit = focus >= 0 && e.base && (e.i === focus || e.j === focus);
-        mark(edges[k], "data-walker", lit ? "on" : null);
-        mark(edges[k], "data-sig", on && kind === "done" && state.sig.includes(k) ? "" : null);
+        mark(edges[k], "data-walker", lit ? "" : null);
       });
     };
-    if (reduced || (kind !== "quiet" && kind !== "live" && kind !== "done")) {
-      show(false);
+    if (reduced || kind !== "live" || !LIGHT_WALKS_AT_REST) {
+      show(-1);
       return;
     }
-    show(true);
     const step = () => {
-      if (kind === "live" && grown.current.size < GROWN_MAX && Math.random() < 0.45) {
+      if (document.hidden) return;
+      if (grown.current.size < GROWN_MAX && Math.random() < 0.45) {
         const pool = layout.edges.flatMap((e, k) => (!e.base && !grown.current.has(k) ? [k] : []));
         if (pool.length) {
           const k = pick(pool);
@@ -227,27 +306,28 @@ export function FlowField({
           mark(edges[k], "data-grown", "");
         }
       }
-      if (kind === "done") {
-        state.sig[state.sigI % 3] = Math.floor(Math.random() * layout.edges.length);
-        state.sigI += 1;
-        state.focus = -1;
-        return;
-      }
+      const seen = (i: number) => !away.current.has(i);
       const next =
-        state.focus >= 0 ? layout.adjBase[state.focus].filter((j) => j !== state.prev) : [];
+        state.focus >= 0
+          ? layout.adjBase[state.focus].filter((j) => j !== state.prev && seen(j))
+          : [];
       if (!next.length || Math.random() < 0.12) {
+        const free = layout.walkable.filter(seen);
         state.prev = -1;
-        state.focus = layout.walkable.length ? pick(layout.walkable) : -1;
+        state.focus = free.length ? pick(free) : -1;
       } else {
         state.prev = state.focus;
         state.focus = pick(next);
       }
+      show(state.focus);
     };
-    const timer = window.setInterval(() => {
-      step();
-      show(true);
-    }, WALK_MS);
-    return () => window.clearInterval(timer);
+    show(state.focus);
+    const first = window.setTimeout(step, FIRST_WALK_MS);
+    const timer = window.setInterval(step, WALK_MS);
+    return () => {
+      window.clearTimeout(first);
+      window.clearInterval(timer);
+    };
   }, [kind, layout, reduced, svg]);
 
   // Glow hover (R37 C, shipped on every flow page): nothing moves. The closest note lights,
@@ -271,7 +351,7 @@ export function FlowField({
     if (!surface) return;
     const nodes = [...element.querySelectorAll("[data-node]")];
     const edges = [...element.querySelectorAll("[data-edge]")];
-    const centres = layout.nodes.map((n) => [n.x + n.s / 2, n.y + n.s / 2] as const);
+    const centres = layout.nodes.map((n) => [n.x, n.y] as const);
     const state = pointer.current;
     let eased: [number, number] | null = null;
     let lit = -1;
@@ -309,6 +389,7 @@ export function FlowField({
       let bestDistance = LIT_REACH;
       const wake = new Set<number>();
       centres.forEach(([x, y], i) => {
+        if (away.current.has(i)) return;
         const distance = Math.hypot(x - ex, y - ey);
         if (distance < bestDistance) {
           bestDistance = distance;
@@ -366,9 +447,7 @@ export function FlowField({
         <svg
           key={`${layout.vw}x${layout.vh}`}
           ref={svg}
-          className={[styles.canvas, styles[kind], checkout && styles.checkout]
-            .filter(Boolean)
-            .join(" ")}
+          className={`${styles.canvas} ${styles[kind] ?? ""}`}
           viewBox={`0 0 ${layout.vw} ${layout.vh}`}
           data-alive={engine === "live" ? "loop" : "off"}
           data-graph={graph}
@@ -390,7 +469,6 @@ export function FlowField({
                 data-exo-t=""
                 vectorEffect="non-scaling-stroke"
               />
-              {kind === "done" ? <circle className={styles.signal} r="2" /> : null}
             </g>
           ))}
           {layout.nodes.map((n, i) => (
@@ -399,16 +477,16 @@ export function FlowField({
                 data-node
                 data-hub={n.hub ? "" : undefined}
                 className={styles.node}
-                cx={n.x + n.s / 2}
-                cy={n.y + n.s / 2}
-                r={n.s / 2}
+                cx={n.x}
+                cy={n.y}
+                r={n.r}
                 style={{ "--nd": `${n.nd}s` } as CSSProperties}
               />
               <circle
                 className={styles.halo}
-                cx={n.x + n.s / 2}
-                cy={n.y + n.s / 2}
-                r={n.s / 2 + 5}
+                cx={n.x}
+                cy={n.y}
+                r={n.r * HALO}
                 style={{ "--nd": `${n.nd}s` } as CSSProperties}
               />
             </g>

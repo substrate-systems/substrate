@@ -22,6 +22,8 @@ type CodeSlotsProps = {
   /** The field takes the focus when its flow step opens (JourneyPage's `data-step-focus`). */
   stepFocus?: boolean;
   name?: string;
+  /** step: as wide as a flow page's column · panel (the default): inside a card. */
+  size?: "step" | "panel";
 };
 
 /**
@@ -39,6 +41,7 @@ export function CodeSlots({
   describedBy,
   stepFocus = false,
   name = "code",
+  size = "panel",
 }: CodeSlotsProps) {
   const input = useRef<HTMLInputElement>(null);
   const [focused, setFocused] = useState(false);
@@ -85,7 +88,10 @@ export function CodeSlots({
   });
 
   return (
-    <div className={styles.slots} data-state={state}>
+    <div
+      className={size === "step" ? `${styles.slots} ${styles.wide}` : styles.slots}
+      data-state={state}
+    >
       <input
         ref={input}
         className={styles.input}
