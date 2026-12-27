@@ -115,9 +115,15 @@ The public landing SHALL remain cacheable without account data. Its account link
 
 #### Scenario: The session state is unknown
 
-- **WHEN** the session read is pending or fails
+- **WHEN** no session read has answered yet, or the latest one fails or gets no answer in time
 - **THEN** the links show "Open Exomem" and lead to the existing sign-in route
 - **AND** the landing makes no claim that the visitor is signed out
+
+#### Scenario: A later session read is pending
+
+- **WHEN** the visitor goes to another public page, or returns to the tab, after a session read has answered
+- **THEN** the links keep showing that answer until the next read ends
+- **AND** they then show what that read says, also when the visitor has signed in or out in between
 
 ### Requirement: The landing hands an email address to sign-in once
 
