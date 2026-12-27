@@ -22,8 +22,7 @@ export type SourceConnectionView = z.infer<typeof SourceConnectionView>;
 /**
  * Why the person's cell stored nothing, so that no connection is left: the vault still keeps its
  * collections as files, a list of the person's own has the title that the plays need, more than
- * one list has it, the vault follows another account, the source is not on for this cell, or a
- * refusal that the person cannot clear alone.
+ * one list has it, the vault follows another account, or the source is not on for this cell.
  */
 export const SourceConnectionBlocked = z.enum([
   "after_move",
@@ -31,7 +30,6 @@ export const SourceConnectionBlocked = z.enum([
   "title_twice",
   "other_account",
   "not_available",
-  "refused",
 ]);
 export type SourceConnectionBlocked = z.infer<typeof SourceConnectionBlocked>;
 

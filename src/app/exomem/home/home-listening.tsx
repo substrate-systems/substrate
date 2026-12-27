@@ -52,10 +52,6 @@ const BLOCKED: Record<SourceConnectionBlocked, NonNullable<Message>> = {
   not_available: {
     text: "ListenBrainz is not available for your account yet, so nothing is connected.",
   },
-  refused: {
-    text: "Evermatter could not set up your listening history, so nothing is connected.",
-    support: "To get it working,",
-  },
 };
 function blockedBy(state: string): NonNullable<Message> | null {
   return Object.hasOwn(BLOCKED, state) ? BLOCKED[state as SourceConnectionBlocked] : null;
@@ -73,6 +69,7 @@ const CONNECTED = {
   not_started: {
     text: "Connected, but the first fetch has not started. Choose Start again.",
     error: true,
+    support: "If it still does not start,",
   },
 };
 const STARTED = {
@@ -81,7 +78,11 @@ const STARTED = {
   waits: {
     text: "Your memory is stopped or read-only right now, so the fetch waits. When it runs again, choose Start again.",
   },
-  not_started: { text: "The fetch has not started. Try again in a minute.", error: true },
+  not_started: {
+    text: "The fetch has not started. Try again in a minute.",
+    error: true,
+    support: "If it still does not start,",
+  },
 };
 
 /**

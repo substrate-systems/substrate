@@ -707,9 +707,6 @@ describe("Source connections PostgreSQL boundary", { skip: !databaseUrl }, () =>
       ["COLLECTION_AMBIGUOUS", "title_twice"],
       ["CONNECTED_SOURCE_ACCOUNT_CHANGED", "other_account"],
       ["CONNECTED_SOURCE_OFF", "not_available"],
-      ["CONNECTED_SOURCE_NOT_CONNECTED", "refused"],
-      ["A_CODE_OF_A_LATER_CELL", "refused"],
-      ["constructor", "refused"],
     ]) {
       it(`leaves no live connection after ${code}`, async () => {
         const who = await owner();
@@ -725,6 +722,30 @@ describe("Source connections PostgreSQL boundary", { skip: !databaseUrl }, () =>
         const started = await home(who, { action: "start" }, { fetchCell });
         assert.deepEqual(started.body, { state });
         assert.equal(await findSourceConnectionIdentifier(who.tenantId), null);
+      });
+    }
+
+    for (const code of [
+      "QUERY_BUSY",
+      "COLLECTION_STORE_UNAVAILABLE",
+      "A_LATER_CODE",
+      "constructor",
+    ]) {
+      it(`keeps the connection after ${code}, which can pass`, async () => {
+        const who = await owner();
+        const { fetchCell } = refusing(code);
+        const { fetchProvider } = named("first-name");
+        const connecting = { action: "connect", token: TOKEN };
+        const first = await home(who, connecting, { fetchProvider, fetchCell });
+        assert.equal(first.body.state, "connected", first.text);
+        assert.equal(first.body.fetch, "not_started");
+        const identifier = await findSourceConnectionIdentifier(who.tenantId);
+        assert.ok(identifier);
+        for (const change of [{ action: "start" }, connecting]) {
+          const answer = await home(who, change, { fetchProvider, fetchCell });
+          assert.equal(answer.body.fetch, "not_started", answer.text);
+          assert.equal(await findSourceConnectionIdentifier(who.tenantId), identifier);
+        }
       });
     }
 

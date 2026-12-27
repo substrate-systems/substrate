@@ -114,7 +114,6 @@ describe("Home's listening history", () => {
     ["title_twice", ["More than one of your lists", "rename the others"], false],
     ["other_account", ["already follows another ListenBrainz account"], true],
     ["not_available", ["is not available for your account yet"], false],
-    ["refused", ["could not set up your listening history"], true],
   ];
   for (const [state, says, support] of BLOCKED) {
     for (const from of ["connect", "start"]) {

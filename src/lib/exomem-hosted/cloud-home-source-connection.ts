@@ -46,7 +46,7 @@ const USER_AGENT = `Evermatter-Home/1 (${CONTACT.name}@${CONTACT.host})`;
 const PROVIDER_TIMEOUT_MS = 8_000;
 const MAX_PROVIDER_ANSWER_BYTES = 16 * 1024;
 const EXPIRES_SOON_MS = 30 * 24 * 60 * 60 * 1000;
-/** The refusals that a person can read a reason for. The cell stored nothing. */
+/** The refusals that last until somebody does something. The cell stored nothing. */
 const CANNOT_START = {
   /** The vault still keeps its collections as files. */
   CONNECTED_SOURCE_NEEDS_STORE: "after_move",
@@ -65,13 +65,14 @@ type SourceStart = Awaited<ReturnType<typeof startSourceRefresh>>;
 /** The platform turned the source off, for this cell or for all: the one refusal that clears without the person. */
 const SOURCE_OFF = "CONNECTED_SOURCE_OFF";
 
-/** What a refusal comes to when it leaves no connection. */
-function blockedBy(code: string): { state: SourceConnectionBlocked } {
-  return {
-    state: Object.hasOwn(CANNOT_START, code)
-      ? CANNOT_START[code as keyof typeof CANNOT_START]
-      : "refused",
-  };
+/**
+ * The reason that a refusal gives when it leaves no connection, or null for a code that is not in
+ * the list. Such a refusal can pass, as a busy store does, so it never ends a connection.
+ */
+function blockedBy(code: string): { state: SourceConnectionBlocked } | null {
+  return Object.hasOwn(CANNOT_START, code)
+    ? { state: CANNOT_START[code as keyof typeof CANNOT_START] }
+    : null;
 }
 
 function connectedOutcome(
@@ -231,9 +232,11 @@ async function connect(
     if (made.renewed && start.code === SOURCE_OFF) {
       return connectedOutcome(connection, { kind: "off" });
     }
+    const blocked = blockedBy(start.code);
+    if (!blocked) return connectedOutcome(connection, { kind: "not_started" });
     if (made.renewed) await endSourceConnection(session.tenantId);
     else await discardSourceConnection(session.tenantId, made.id);
-    return blockedBy(start.code);
+    return blocked;
   }
   return connectedOutcome(connection, start);
 }
@@ -250,8 +253,10 @@ async function startAgain(
   const start = await startSourceRefresh(session, dependencies);
   if (start.kind === "refused") {
     if (start.code === SOURCE_OFF) return connectedOutcome(connection, { kind: "off" });
+    const blocked = blockedBy(start.code);
+    if (!blocked) return connectedOutcome(connection, { kind: "not_started" });
     await endSourceConnection(session.tenantId);
-    return blockedBy(start.code);
+    return blocked;
   }
   return connectedOutcome(connection, start);
 }
