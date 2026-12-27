@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import crypto, { createHash, createHmac, generateKeyPairSync, verify } from "node:crypto";
 import { once } from "node:events";
+import { readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { afterEach, beforeEach, describe, it, mock } from "node:test";
+import { resolve } from "node:path";
 import { inspect } from "node:util";
 import { decodeJwt, jwtVerify, SignJWT } from "jose";
 import { deriveCloudCellBearer } from "../../lib/exomem-hosted/cloud-cell-bearer";
@@ -2063,6 +2065,59 @@ describe("Cloud acquire grant", () => {
     assert.match(String(jti), /^[0-9a-f-]{36}$/);
     assert.equal(typeof issued_ms, "number");
     assert.equal(typeof exp, "number");
+  });
+
+  // The digests in the contract come from another implementation, and the broker's tests read the same file.
+  const LISTS = JSON.parse(
+    readFileSync(resolve(process.cwd(), "contracts/cloud-list-delivery-grant-v1.json"), "utf8")
+  ) as { name: string; arguments: Record<string, unknown>; list_sha256: string }[];
+
+  for (const { name, arguments: list, list_sha256 } of LISTS) {
+    it(`signs a one-minute grant for exactly the list that a call delivers: ${name}`, async () => {
+      for (const grant of [
+        await forwardedGrant("manage_memory", {
+          operation: "records.deliver_list",
+          arguments: list,
+        }),
+        await forwardedGrant("record_memory", { action: "deliver_list", ...list }),
+      ]) {
+        const { jti, issued_ms, exp, ...rest } = claimsOf(grant!);
+        assert.deepEqual(rest, {
+          v: 1,
+          aud: "exomem-artifact-broker",
+          sub: TEST_CELL_ID,
+          op: "deliver_list",
+          list_sha256,
+        });
+        assert.match(String(jti), /^[0-9a-f-]{36}$/);
+        const window = Number(exp) * 1000 - Number(issued_ms);
+        assert.ok(window > 59_000 && window <= 60_000, String(window));
+      }
+    });
+  }
+
+  it("signs no list grant for another operation or a list it cannot read", async () => {
+    const connection = { provider: "soundiiz" };
+    const rows = [{ title: "Paper Lanterns" }];
+    const list = { connection, title: "Evening", rows };
+    const deliver = "records.deliver_list";
+    for (const [tool, args] of [
+      ["deliver_list", list],
+      ["manage_memory", { operation: "records.refresh_source", arguments: list }],
+      ["manage_memory", { operation: deliver, ...list }],
+      ["record_memory", { action: "append", ...list }],
+      ["manage_memory", { operation: deliver, arguments: { ...list, connection: {} } }],
+      ["manage_memory", { operation: deliver, arguments: { ...list, title: 7 } }],
+      ["manage_memory", { operation: deliver, arguments: { ...list, rows: [] } }],
+      ["manage_memory", { operation: deliver, arguments: { ...list, rows: ["a title"] } }],
+      ["manage_memory", { operation: deliver, arguments: { ...list, rows: [{ album: "One" }] } }],
+      [
+        "manage_memory",
+        { operation: deliver, arguments: { ...list, rows: [{ title: "One", artists: [7] }] } },
+      ],
+      ["manage_memory", { operation: deliver, arguments: { ...list, title: "\ud800" } }],
+    ] as [string, Record<string, unknown>][])
+      assert.equal(await forwardedGrant(tool, args), null, `${tool} ${JSON.stringify(args)}`);
   });
 
   it("closes the grant window 15 minutes after it opens", async () => {

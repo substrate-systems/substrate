@@ -27,6 +27,9 @@ const CLOUD_ACQUIRE_WINDOW_SECONDS = 15 * 60;
 // url. The acquire grant carries only the url's hash, so this bound is not a header-size limit.
 const URL_MAX_CHARS = 8192;
 const OPERATIONS: ReadonlySet<string> = new Set(CLOUD_ARTIFACT_TOOLS);
+/** `deliver_list` asks the broker to hand one list to a provider. It is no tool name, as `acquire` is none. */
+const CLOUD_LIST_OPERATION = "deliver_list";
+const CLOUD_LIST_WINDOW_SECONDS = 60;
 
 /** Whether the gateway signs artifact grants for this cell. */
 export function cloudArtifactTransportEnabled(config: ExomemCloudConfig, cellId: string): boolean {
@@ -191,6 +194,44 @@ function asksToFetchLink(args: Record<string, unknown>): boolean {
   return !absent(args.url) && blankContent && noFiles && emptyOptions;
 }
 
+/** The arguments of a list delivery, from either tool that offers it; null for any other call. */
+function listDeliveryArguments(
+  tool: unknown,
+  args: Record<string, unknown>
+): Record<string, unknown> | null {
+  if (tool === "record_memory") return args.action === CLOUD_LIST_OPERATION ? args : null;
+  if (tool !== "manage_memory" || args.operation !== `records.${CLOUD_LIST_OPERATION}`) return null;
+  return object(args.arguments) ? args.arguments : null;
+}
+
+/**
+ * The digest of the texts that a delivery sends, exactly as the client wrote them: the broker
+ * computes it again and refuses any other list. A value of another shape gives no digest, and the
+ * cell explains to the caller what is wrong with it.
+ */
+function listDigest(args: Record<string, unknown>): string | null {
+  if (!object(args.connection) || !Array.isArray(args.rows) || args.rows.length < 1) return null;
+  const text = (value: unknown) =>
+    typeof value === "string" && !/[\uD800-\uDFFF]/u.test(value) ? value : undefined;
+  const optional = (value: unknown) => (value === undefined || value === null ? null : text(value));
+  // An artist is one text or a list of them, and the cell reads the album and the ISRC the same way.
+  const names = (value: unknown) => (Array.isArray(value) ? value.map(text) : optional(value));
+  const { provider, destination, description } = args.connection;
+  const list = [
+    text(provider),
+    text(args.title),
+    optional(destination),
+    optional(description),
+    args.rows.map((row) =>
+      object(row)
+        ? [text(row.title), names(row.artists), names(row.album), names(row.isrc)]
+        : undefined
+    ),
+  ];
+  if (list.flat(3).includes(undefined)) return null;
+  return createHash("sha256").update(JSON.stringify(list), "utf8").digest("hex");
+}
+
 /** OAuth cell identity, not MCP headers or caller-selected routing, owns this grant. */
 export function cloudArtifactGrant(body: Uint8Array, cell: string, key: KeyObject): string | null {
   let call: unknown;
@@ -202,7 +243,27 @@ export function cloudArtifactGrant(body: Uint8Array, cell: string, key: KeyObjec
   if (!object(call) || call.method !== "tools/call" || !object(call.params)) return null;
   const operation = call.params.name;
   const args = call.params.arguments;
-  if (typeof operation !== "string" || !OPERATIONS.has(operation) || !object(args)) return null;
+  if (typeof operation !== "string" || !object(args)) return null;
+  const delivery = listDeliveryArguments(operation, args);
+  if (delivery) {
+    const digest = listDigest(delivery);
+    if (digest === null) return null;
+    const issued = Date.now();
+    return signGrant(
+      {
+        v: 1,
+        aud: GRANT_AUDIENCE,
+        sub: cell,
+        op: CLOUD_LIST_OPERATION,
+        jti: randomUUID(),
+        issued_ms: issued,
+        exp: Math.floor(issued / 1000) + CLOUD_LIST_WINDOW_SECONDS,
+        list_sha256: digest,
+      },
+      key
+    );
+  }
+  if (!OPERATIONS.has(operation)) return null;
   if (operation === "save_source" && asksToFetchLink(args)) {
     // The grant binds the exact string, never a trimmed or rewritten one, so a value that is
     // not a plain string within the bound signs nothing.
