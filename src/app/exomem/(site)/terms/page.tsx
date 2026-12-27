@@ -18,7 +18,7 @@ export default function ExomemTermsPage() {
   return (
     <ExomemPublicPage
       title="Terms"
-      note="Revised 26 December 2026"
+      note="Revised 27 December 2026"
       drawing={{ summary: TERMS_SUMMARY }}
       start={
         <div data-prose>
