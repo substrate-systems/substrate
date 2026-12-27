@@ -17,6 +17,7 @@ import {
 } from "@/lib/exomem-hosted/hosted-browser";
 import { PENDING_TRANSACTION_KEY } from "@/components/PaddleTransactionOpener";
 import { signOut } from "./home-api";
+import { StorageDialog } from "./home-storage";
 import { SignedOutDialog } from "./home-dialogs";
 import { HomeHeader, HomeWeb } from "./home-chrome";
 import { useHomePaste } from "./home-paste";
@@ -173,6 +174,7 @@ function useHomeWork({ options, browserSession, detectReplacementSession }: Sess
       status?.importAvailable === true &&
       status.lifecycle.state === "ready"
   );
+  const [storageOpen, setStorageOpen] = useState(false);
   const reviewer = account?.kind === "reviewer";
   const shownEmail = account ? (reviewer ? "reviewer (sample account)" : account.email) : null;
   const live = lostAt === null && mode.kind === "home" && isLive(mode.variant);
@@ -189,6 +191,13 @@ function useHomeWork({ options, browserSession, detectReplacementSession }: Sess
       : null;
   return {
     ...options,
+    storageOpen,
+    openStorage: () => setStorageOpen(true),
+    closeStorage() {
+      setStorageOpen(false);
+      void reads.refreshStatus();
+      void reads.refreshAccount();
+    },
     paste,
     pasteSession,
     shownEmail,
@@ -208,6 +217,7 @@ function useHomeWork({ options, browserSession, detectReplacementSession }: Sess
 function HomeSession({ children, ...session }: Session & { children: ReactNode }) {
   const home = useHomeWork(session);
   const {
+    account,
     live,
     inHome,
     lostAt,
@@ -252,6 +262,15 @@ function HomeSession({ children, ...session }: Session & { children: ReactNode }
         open={home.signedOut}
         onDone={() => window.location.replace(appPagePathHere("/exomem"))}
       />
+      {inHome && !home.signedOut && home.storageOpen && account?.kind === "owner" && (
+        <StorageDialog
+          key={account.email}
+          email={account.email}
+          onClose={home.closeStorage}
+          isCurrent={home.isCurrent}
+          onAccountLost={home.goToSignIn}
+        />
+      )}
     </HomeContext.Provider>
   );
 }

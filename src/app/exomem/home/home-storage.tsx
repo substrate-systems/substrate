@@ -20,10 +20,12 @@ type Catalogue = {
 
 export function StorageDialog({
   email,
+  isCurrent,
   onClose,
   onAccountLost,
 }: {
   email: string;
+  isCurrent: () => boolean;
   onClose: () => void;
   onAccountLost: () => void;
 }) {
@@ -71,8 +73,9 @@ export function StorageDialog({
 
   const request = useCallback(
     async (body: Record<string, unknown>) => {
+      if (!alive.current || !isCurrent()) return null;
       const result = storageReply.parse(await postPrivateJson("/api/evermatter/storage", body));
-      if (!alive.current) return null;
+      if (!alive.current || !isCurrent()) return null;
       if (result.ownerEmail !== undefined && result.ownerEmail !== email) {
         throw new HostedBrowserError(
           { code: "STORAGE_ACCOUNT_CHANGED", message: "The signed-in account changed." },
@@ -81,7 +84,7 @@ export function StorageDialog({
       }
       return result;
     },
-    [email]
+    [email, isCurrent]
   );
 
   useEffect(() => {

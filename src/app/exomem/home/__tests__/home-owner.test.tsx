@@ -65,3 +65,58 @@ it("a late read detects a new session even before a tab event", async () => {
   await act(async () => apps.resolve(Response.json({ apps: [] })));
   assert.equal(page.text(), "");
 });
+
+it("a storage quote survives a page change and confirms the same operation once", async () => {
+  const tenantBinding = crypto.randomUUID();
+  const pack = { quantity: 1, addedBytes: 10_000_000_000, targetBytes: 20_000_000_000 };
+  const money = { amount: "198", currencyCode: "EUR" };
+  const operation = {
+    ...pack,
+    id: crypto.randomUUID(),
+    state: "preview",
+    capacityBytes: null,
+    quote: {
+      due: money,
+      tax: money,
+      recurring: money,
+      nextBilledAt: null,
+      observedAt: new Date().toISOString(),
+    },
+    quoteExpiresAt: new Date(Date.now() + 60_000).toISOString(),
+    recoveryTransactionId: null,
+  };
+  const requests: Record<string, unknown>[] = [];
+  const page = await home(NONE, undefined, undefined, undefined, {
+    storageOffered: true,
+    intercept(path, init) {
+      if (path !== "/api/evermatter/storage") return;
+      const body = JSON.parse(String(init?.body));
+      requests.push(body);
+      return Promise.resolve(
+        Response.json({
+          success: true,
+          tenantBinding,
+          packs: [pack],
+          operation:
+            body.action === "inspect"
+              ? null
+              : body.action === "confirm"
+                ? { ...operation, state: "applied", capacityBytes: pack.targetBytes }
+                : operation,
+        })
+      );
+    },
+  });
+  await page.click("Add storage");
+  await page.click("Check the price");
+  assert.ok(page.text().includes("Due now"));
+  await page.show(false);
+  await page.show(true);
+  await page.click("Add 10 GB · €1.98 now");
+  assert.ok(page.text().includes("More storage added"));
+  assert.deepEqual(requests, [
+    { action: "inspect" },
+    { action: "preview", tenantBinding, quantity: pack.quantity },
+    { action: "confirm", tenantBinding, operationId: operation.id },
+  ]);
+});

@@ -5,7 +5,6 @@ import dynamic from "next/dynamic";
 import { useEffect, useRef, useState } from "react";
 import { Button, ButtonLink } from "@/components/exomem/Button";
 import { Notice } from "@/components/exomem/Notice";
-import { StorageDialog } from "./home-storage";
 import { ImportDocuments } from "./home-import";
 import { HomePasteForm } from "./home-paste";
 import { AccountEmailChange } from "./account-email-change";
@@ -103,6 +102,7 @@ export default function HomeClient() {
     exportOffered,
     statusPageUrl,
     storageOffered = false,
+    openStorage,
     accessLogOffered = false,
     account,
     accountSnapshot,
@@ -186,7 +186,6 @@ export default function HomeClient() {
     text: string;
   } | null>(null);
   const [deleteStep, setDeleteStep] = useState<DeleteStep | null>(null);
-  const [storageOpen, setStorageOpen] = useState(false);
   const [deleteMinutes, setDeleteMinutes] = useState<number | null>(null);
   const [referenceCopied, setReferenceCopied] = useState(false);
   const friendOffer = account?.plan.friendPrice ?? null;
@@ -610,7 +609,6 @@ export default function HomeClient() {
       : storageView(status?.storage ?? null, clock);
   const canAddStorage =
     storageOffered && !reviewer && variant === "on" && billing?.source === "paddle";
-  const openStorage = () => setStorageOpen(true);
   const homeNotices = notices(variant, account, storage, exportOffered, canAddStorage);
   const first = isLive(variant) ? firstNoteLine(facts, clock) : null;
   const accountBanner = banner(variant, account, billing, clock, exportOffered);
@@ -890,18 +888,6 @@ export default function HomeClient() {
       </div>
       {dialogs}
       {factors.dialog}
-      {storageOpen && account?.kind === "owner" && (
-        <StorageDialog
-          key={account.email}
-          email={account.email}
-          onClose={() => {
-            setStorageOpen(false);
-            void refreshStatus();
-            void refreshAccount();
-          }}
-          onAccountLost={goToSignIn}
-        />
-      )}
     </HeldRootProvider>
   );
   return home;
