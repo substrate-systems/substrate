@@ -44,6 +44,7 @@ import {
   sumActiveStorageForUser,
   type HostedBackupSql,
 } from "../db";
+import { __resetPgSqlPoolForTests } from "../../db/pg-sql";
 import { ensureExomemPostgresTestExtensions } from "../../exomem-hosted/__tests__/postgres-test-extensions";
 
 const DATABASE_URL = process.env.EXOMEM_TEST_DATABASE_URL;
@@ -66,6 +67,7 @@ const COMMIT_MIGRATION = "0040_backup_version_commit.sql";
 const LIFECYCLE_COMPLETION_MIGRATION = "0041_endstate_cloud_lifecycle_completion.sql";
 const OUTBOX_RELIABILITY_MIGRATION = "0042_supporter_outbox_reliability.sql";
 const OPERATION_REPLAY_MIGRATION = "0043_backup_version_operation_replay.sql";
+const SUBSCRIPTION_RECORDS_MIGRATION = "0126_paddle_subscriptions.sql";
 
 const USER = "aaaaaaaa-1111-4111-8111-aaaaaaaaaaa1";
 const OTHER_USER = "aaaaaaaa-1111-4111-8111-aaaaaaaaaaa2";
@@ -710,6 +712,8 @@ describe("hosted-backup version commit (Postgres)", { skip: !DATABASE_URL }, () 
 describe("hosted-backup subscription lifecycle (Postgres)", { skip: !DATABASE_URL }, () => {
   const LIFECYCLE_SCHEMA = "hosted_backup_lifecycle";
   let lifecyclePool: Pool | undefined;
+  let originalDatabaseUrl: string | undefined;
+  const nothingRuns = async () => [];
 
   async function apply(file: string): Promise<void> {
     await lifecyclePool!.query(readFileSync(resolve(process.cwd(), "migrations", file), "utf8"));
@@ -741,13 +745,21 @@ describe("hosted-backup subscription lifecycle (Postgres)", { skip: !DATABASE_UR
       LIFECYCLE_COMPLETION_MIGRATION,
       OUTBOX_RELIABILITY_MIGRATION,
       OPERATION_REPLAY_MIGRATION,
+      SUBSCRIPTION_RECORDS_MIGRATION,
     ])
       await apply(file);
+    // Single statements go through the seam, transactions through the shared pool.
     __setHostedBackupSqlForTests(taggedSql(lifecyclePool));
+    originalDatabaseUrl = process.env.DATABASE_URL;
+    process.env.DATABASE_URL = url.toString();
+    await __resetPgSqlPoolForTests();
   });
 
   after(async () => {
     __setHostedBackupSqlForTests(null);
+    await __resetPgSqlPoolForTests();
+    if (originalDatabaseUrl === undefined) delete process.env.DATABASE_URL;
+    else process.env.DATABASE_URL = originalDatabaseUrl;
     await lifecyclePool?.end();
     const admin = new Pool({ connectionString: DATABASE_URL });
     try {
@@ -813,7 +825,7 @@ describe("hosted-backup subscription lifecycle (Postgres)", { skip: !DATABASE_UR
       [userId]
     );
 
-    const result = await expireCancelledSubscriptions({ limit: 25 });
+    const result = await expireCancelledSubscriptions({ limit: 25, findRunning: nothingRuns });
     assert.equal(result.graceExpired, 1);
     const { rows } = await lifecyclePool!.query<{
       status: string;
@@ -839,7 +851,7 @@ describe("hosted-backup subscription lifecycle (Postgres)", { skip: !DATABASE_UR
       [userId]
     );
 
-    const result = await expireCancelledSubscriptions({ limit: 25 });
+    const result = await expireCancelledSubscriptions({ limit: 25, findRunning: nothingRuns });
     assert.equal(result.graceExpired, 0);
     const { rows } = await lifecyclePool!.query<{ status: string }>(
       "SELECT status FROM subscriptions WHERE user_id = $1",
@@ -875,7 +887,7 @@ describe("hosted-backup subscription lifecycle (Postgres)", { skip: !DATABASE_UR
       [expiredBackups[0].id]
     );
 
-    const result = await expireCancelledSubscriptions({ limit: 25 });
+    const result = await expireCancelledSubscriptions({ limit: 25, findRunning: nothingRuns });
     assert.equal(result.downgraded, 1, "only the expired subscriber is downgraded");
     assert.equal(result.prefixesEnqueued, 1);
 
@@ -914,7 +926,7 @@ describe("hosted-backup subscription lifecycle (Postgres)", { skip: !DATABASE_UR
     assert.equal(userRows[0].count, "1");
 
     // Idempotent: the downgrade removes the row from the candidate set.
-    const second = await expireCancelledSubscriptions({ limit: 25 });
+    const second = await expireCancelledSubscriptions({ limit: 25, findRunning: nothingRuns });
     assert.equal(second.downgraded, 0);
     assert.equal(second.prefixesEnqueued, 0);
   });

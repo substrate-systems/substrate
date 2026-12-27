@@ -23,6 +23,7 @@ import {
   deleteRateLimitEventsBefore,
 } from "@/lib/hosted-backup/db";
 import { HostedBackupError, errors } from "@/lib/hosted-backup/errors";
+import { findRunningSubscriptions } from "@/lib/hosted-backup/subscriptions";
 import {
   deleteObjects,
   headObject,
@@ -249,17 +250,24 @@ export async function GET(req: NextRequest) {
   // backups (and their cascaded versions/chunks) are deleted, the R2 prefix is
   // enqueued into the existing purge queue that Pass B drains, and the stored
   // status drops to `none`. The account itself survives — §10 is explicit that
-  // the user can come back and re-subscribe.
+  // the user can come back and re-subscribe. Before anything goes, Paddle is
+  // asked whether a subscription still runs; without an answer nothing goes.
   let cancelledSubscriptionsExpired = 0;
   let graceSubscriptionsCancelled = 0;
   let cancelledPrefixesEnqueued = 0;
+  let cancelledSubscriptionsKept = 0;
   try {
     const expired = await expireCancelledSubscriptions({
       limit: CANCELLED_EXPIRIES_PER_RUN,
+      findRunning: findRunningSubscriptions,
     });
     graceSubscriptionsCancelled = expired.graceExpired;
     cancelledSubscriptionsExpired = expired.downgraded;
     cancelledPrefixesEnqueued = expired.prefixesEnqueued;
+    cancelledSubscriptionsKept = expired.kept;
+    if (expired.unanswered > 0) {
+      fail("pass G", new Error(`no answer from Paddle for ${expired.unanswered}, nothing deleted`));
+    }
   } catch (err) {
     fail("pass G", err);
   }
@@ -302,6 +310,7 @@ export async function GET(req: NextRequest) {
       cancelledSubscriptionsExpired,
       graceSubscriptionsCancelled,
       cancelledPrefixesEnqueued,
+      cancelledSubscriptionsKept,
       rateLimitEventsPruned,
       alertsNotified: alerts.notified,
       alertBacklogPending: alerts.pending,
@@ -325,6 +334,7 @@ export async function GET(req: NextRequest) {
     cancelledSubscriptionsExpired,
     graceSubscriptionsCancelled,
     cancelledPrefixesEnqueued,
+    cancelledSubscriptionsKept,
     rateLimitEventsPruned,
     alertsNotified: alerts.notified,
     alertBacklogPending: alerts.pending,

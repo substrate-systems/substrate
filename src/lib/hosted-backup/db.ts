@@ -4,7 +4,12 @@
  * Mirrors the lazy-singleton, template-literal pattern in `src/lib/license/db.ts`.
  */
 
-import { sql as pgSql, transaction as pgTransaction } from "../db/pg-sql";
+import {
+  sql as pgSql,
+  transaction as pgTransaction,
+  type PgLazyQuery,
+  type PgTransactionTag,
+} from "../db/pg-sql";
 import type { KdfParams, SubscriptionStatus } from "./types";
 
 export type HostedBackupSqlResult = {
@@ -33,6 +38,17 @@ function sql(strings: TemplateStringsArray, ...values: unknown[]): Promise<Hoste
  */
 export function __setHostedBackupSqlForTests(next: HostedBackupSql | null): void {
   _injectedSql = next;
+}
+
+/**
+ * One lock per person, taken before anything that spends or ends their refresh
+ * tokens or changes their subscriptions. As a statement of its own, it lets the
+ * next statement see all that the holder before it committed; a statement that
+ * waits on a token row instead misses the child that token got meanwhile.
+ * Account deletion locks the same row first, so the two cannot deadlock.
+ */
+function lockPerson(tx: PgTransactionTag, userId: string): PgLazyQuery {
+  return tx`SELECT 1 FROM users WHERE id = ${userId} FOR NO KEY UPDATE`;
 }
 
 // --- Row types ---
@@ -202,6 +218,7 @@ export async function recoverFinalizeAtomic(params: {
 }): Promise<{ tokenAlreadyUsed: boolean }> {
   try {
     await pgTransaction((tx) => [
+      lockPerson(tx, params.userId),
       tx`
         INSERT INTO recovery_tokens_used (jti, user_id)
         VALUES (${params.jti}, ${params.userId})
@@ -287,9 +304,8 @@ export async function getChainRoot(chainId: string): Promise<RefreshTokenRow | n
 
 /**
  * Spends a refresh token and issues its child in one statement. Returns null,
- * and issues nothing, when the token was already revoked. Of two overlapping
- * uses the second waits for the first, so it finds the token revoked and the
- * child already in the chain it then has to revoke.
+ * and issues nothing, when the token was already revoked. The person's row is
+ * locked before the token's, see `lockPerson`.
  */
 export async function rotateRefreshTokenRow(params: {
   presentedId: string;
@@ -297,11 +313,18 @@ export async function rotateRefreshTokenRow(params: {
   expiresAt: Date;
 }): Promise<RefreshTokenRow | null> {
   const { rows } = await sql`
-    WITH spent AS (
+    WITH person AS MATERIALIZED (
+      SELECT id FROM users
+      WHERE id = (SELECT user_id FROM refresh_tokens WHERE id = ${params.presentedId})
+      FOR NO KEY UPDATE
+    ), spent AS (
       UPDATE refresh_tokens
       SET revoked_at = now()
-      WHERE id = ${params.presentedId} AND revoked_at IS NULL
-      RETURNING id, user_id, chain_id
+      FROM person
+      WHERE refresh_tokens.user_id = person.id
+        AND refresh_tokens.id = ${params.presentedId}
+        AND refresh_tokens.revoked_at IS NULL
+      RETURNING refresh_tokens.id, refresh_tokens.user_id, refresh_tokens.chain_id
     )
     INSERT INTO refresh_tokens (
       user_id, chain_id, parent_id, token_hash, expires_at
@@ -317,19 +340,33 @@ export async function rotateRefreshTokenRow(params: {
 }
 
 export async function revokeRefreshToken(id: string): Promise<void> {
-  await sql`
-    UPDATE refresh_tokens
-    SET revoked_at = now()
-    WHERE id = ${id} AND revoked_at IS NULL
-  `;
+  await pgTransaction((tx) => [
+    tx`
+      SELECT 1 FROM users
+      WHERE id = (SELECT user_id FROM refresh_tokens WHERE id = ${id})
+      FOR NO KEY UPDATE
+    `,
+    tx`
+      UPDATE refresh_tokens
+      SET revoked_at = now()
+      WHERE id = ${id} AND revoked_at IS NULL
+    `,
+  ]);
 }
 
 export async function revokeRefreshChain(chainId: string): Promise<void> {
-  await sql`
-    UPDATE refresh_tokens
-    SET revoked_at = now()
-    WHERE chain_id = ${chainId} AND revoked_at IS NULL
-  `;
+  await pgTransaction((tx) => [
+    tx`
+      SELECT 1 FROM users
+      WHERE id = (SELECT user_id FROM refresh_tokens WHERE chain_id = ${chainId} LIMIT 1)
+      FOR NO KEY UPDATE
+    `,
+    tx`
+      UPDATE refresh_tokens
+      SET revoked_at = now()
+      WHERE chain_id = ${chainId} AND revoked_at IS NULL
+    `,
+  ]);
 }
 
 // --- Signing keys ---
@@ -516,135 +553,230 @@ export async function findUserIdByPaddleCustomerId(
   paddleCustomerId: string
 ): Promise<string | null> {
   const { rows } = await sql`
-    SELECT user_id FROM subscriptions WHERE paddle_customer_id = ${paddleCustomerId} LIMIT 1
+    SELECT user_id FROM paddle_subscriptions WHERE paddle_customer_id = ${paddleCustomerId}
+    UNION ALL
+    SELECT user_id FROM subscriptions WHERE paddle_customer_id = ${paddleCustomerId}
+    LIMIT 1
   `;
   return (rows[0] as { user_id: string } | undefined)?.user_id ?? null;
 }
 
 /**
- * Applies one provider event to the person's single `subscriptions` row.
- *
- * A person can have more than one subscription at the provider while the row
- * holds one, so the statement decides which subscription holds it. It decides
- * on the locked row, so two overlapping deliveries cannot come between a read
- * and a write:
- *
- * - The stored subscription's own events apply newest first, by
- *   `(provider_event_occurred_at, provider_event_id)`. So do another one's
- *   once the stored one is over.
- * - An event that gives access to another subscription takes the row when the
- *   stored one gives none, whatever their order: event times order the events
- *   of one subscription, they do not rank two.
- * - When both give access, the one that runs on beats the one set to end, then
- *   the later end wins, then the one created after the stored one's last event.
- * - Nothing else about another subscription touches the row.
- *
- * `grace_started_at` keeps the first date of an unbroken unpaid period: every
- * event but past_due clears it, so a stored date means that no payment came in
- * between, also after `expireCancelledSubscriptions` closed the period.
- *
- * Returns whether another subscription holds the row after the event.
+ * Every provider subscription and customer known for a person. `running` leaves
+ * out the subscriptions that have ended at the provider.
  */
-export async function upsertSubscription(params: {
-  userId: string;
+export async function getPaddleIdentities(userId: string): Promise<PaddleIdentities> {
+  const { rows } = await sql`
+    WITH known AS (
+      SELECT paddle_subscription_id AS id, paddle_customer_id AS customer,
+             status <> 'cancelled' AS running
+      FROM paddle_subscriptions WHERE user_id = ${userId}
+      UNION ALL
+      SELECT paddle_subscription_id, paddle_customer_id, status NOT IN ('cancelled', 'none')
+      FROM subscriptions WHERE user_id = ${userId}
+    )
+    SELECT ARRAY(SELECT DISTINCT id FROM known WHERE id IS NOT NULL) AS subscriptions,
+           ARRAY(SELECT DISTINCT id FROM known WHERE id IS NOT NULL AND running) AS running,
+           ARRAY(SELECT DISTINCT customer FROM known WHERE customer IS NOT NULL) AS customers
+  `;
+  return rows[0] as PaddleIdentities;
+}
+
+export type PaddleIdentities = { subscriptions: string[]; running: string[]; customers: string[] };
+
+/** What one provider event, or one read of the provider, says about a subscription. */
+export type SubscriptionUpdate = {
   paddleSubscriptionId: string;
   paddleCustomerId: string;
-  status: SubscriptionStatus;
+  status: Exclude<SubscriptionStatus, "none">;
   plan?: string | null;
-  graceStartedAt?: Date | null;
   cancelStartedAt?: Date | null;
   currentPeriodEnd?: Date | null;
   scheduledCancelAt?: Date | null;
-  /** When the provider created the subscription; the event's time when unknown. */
-  subscriptionCreatedAt?: Date | null;
   providerEventOccurredAt: Date;
   providerEventId: string;
-}): Promise<"held_by_this" | "held_by_other"> {
-  const subscriptionCreatedAt = params.subscriptionCreatedAt ?? params.providerEventOccurredAt;
-  const { rowCount } = await sql`
+};
+
+/** A running subscription read from the provider, with the account it was bought for. */
+export type RunningSubscription = SubscriptionUpdate & { boughtFor: string | null };
+
+/**
+ * Two accounts can share one provider customer. Leaves out what was bought for,
+ * or is recorded for, another account than this one.
+ */
+export async function onlyOwnSubscriptions(
+  userId: string,
+  found: RunningSubscription[]
+): Promise<SubscriptionUpdate[]> {
+  if (found.length === 0) return [];
+  const ids = found.map((subscription) => subscription.paddleSubscriptionId);
+  const { rows } = await sql`
+    SELECT paddle_subscription_id AS id FROM paddle_subscriptions
+    WHERE paddle_subscription_id = ANY(${ids}::text[]) AND user_id <> ${userId}
+    UNION
+    SELECT paddle_subscription_id FROM subscriptions
+    WHERE paddle_subscription_id = ANY(${ids}::text[]) AND user_id <> ${userId}
+  `;
+  const others = new Set((rows as Array<{ id: string }>).map((row) => row.id));
+  return found
+    .filter(({ boughtFor }) => boughtFor === null || boughtFor === userId)
+    .filter(({ paddleSubscriptionId }) => !others.has(paddleSubscriptionId));
+}
+
+/**
+ * Applies one provider event to the record of its own subscription and derives
+ * the person's `subscriptions` row from all their records, in one transaction
+ * per person at a time.
+ *
+ * - A record follows its own events only, newest first by
+ *   `(provider_event_occurred_at, provider_event_id)`: an older event never
+ *   changes its state, however late or often it arrives.
+ * - An event that is not past_due shows that everything missed up to its
+ *   provider time is settled. Grace begins at the earliest past_due after the
+ *   newest such event, so the arrival order does not matter.
+ */
+export async function upsertSubscription(
+  params: SubscriptionUpdate & { userId: string }
+): Promise<void> {
+  const { userId, paddleSubscriptionId } = params;
+  const at = params.providerEventOccurredAt.toISOString();
+  await pgTransaction((tx) => [
+    lockPerson(tx, userId),
+    adoptSubscriptionRow(tx, userId),
+    tx`
+      INSERT INTO paddle_subscriptions AS record (
+        user_id, paddle_subscription_id, paddle_customer_id, status, plan,
+        cancel_started_at, current_period_end, scheduled_cancel_at,
+        provider_event_occurred_at, provider_event_id
+      ) VALUES (
+        ${userId}, ${paddleSubscriptionId}, ${params.paddleCustomerId}, ${params.status},
+        ${params.plan ?? null},
+        ${params.cancelStartedAt?.toISOString() ?? null},
+        ${params.currentPeriodEnd?.toISOString() ?? null},
+        ${params.scheduledCancelAt?.toISOString() ?? null},
+        ${at}, ${params.providerEventId}
+      )
+      ON CONFLICT (user_id, paddle_subscription_id) DO UPDATE SET
+        paddle_customer_id = EXCLUDED.paddle_customer_id,
+        status = EXCLUDED.status,
+        plan = EXCLUDED.plan,
+        cancel_started_at = EXCLUDED.cancel_started_at,
+        current_period_end = EXCLUDED.current_period_end,
+        scheduled_cancel_at = EXCLUDED.scheduled_cancel_at,
+        provider_event_occurred_at = EXCLUDED.provider_event_occurred_at,
+        provider_event_id = EXCLUDED.provider_event_id
+      WHERE record.provider_event_occurred_at IS NULL
+         OR (EXCLUDED.provider_event_occurred_at, EXCLUDED.provider_event_id)
+          > (record.provider_event_occurred_at, COALESCE(record.provider_event_id, ''))
+    `,
+    params.status === "grace"
+      ? tx`
+          UPDATE paddle_subscriptions
+          SET past_due_at = past_due_at || ${at}::timestamptz
+          WHERE user_id = ${userId} AND paddle_subscription_id = ${paddleSubscriptionId}
+            AND (settled_at IS NULL OR settled_at < ${at}::timestamptz)
+            AND ${at}::timestamptz <> ALL (past_due_at)
+        `
+      : tx`
+          UPDATE paddle_subscriptions
+          SET settled_at = GREATEST(settled_at, ${at}::timestamptz),
+              past_due_at = ARRAY(
+                SELECT missed FROM unnest(past_due_at) AS missed
+                WHERE missed > ${at}::timestamptz AND status = 'grace'
+              )
+          WHERE user_id = ${userId} AND paddle_subscription_id = ${paddleSubscriptionId}
+        `,
+    deriveSubscriptionRow(tx, userId),
+  ]);
+}
+
+/**
+ * The row as it stands counts as the newest event of the subscription it holds:
+ * for a person from before the records, and after code that writes only the row.
+ */
+function adoptSubscriptionRow(tx: PgTransactionTag, userId: string): PgLazyQuery {
+  return tx`
+    INSERT INTO paddle_subscriptions AS record (
+      user_id, paddle_subscription_id, paddle_customer_id, status, plan,
+      past_due_at, settled_at, cancel_started_at, current_period_end, scheduled_cancel_at,
+      provider_event_occurred_at, provider_event_id
+    )
+    SELECT user_id, paddle_subscription_id, paddle_customer_id,
+           CASE status WHEN 'none' THEN 'cancelled' ELSE status END, plan,
+           array_remove(ARRAY[grace_started_at], NULL), provider_event_occurred_at,
+           cancel_started_at, current_period_end, scheduled_cancel_at,
+           provider_event_occurred_at, provider_event_id
+    FROM subscriptions
+    WHERE user_id = ${userId} AND paddle_subscription_id IS NOT NULL
+    ON CONFLICT (user_id, paddle_subscription_id) DO UPDATE SET
+      paddle_customer_id = EXCLUDED.paddle_customer_id,
+      status = EXCLUDED.status,
+      plan = EXCLUDED.plan,
+      past_due_at = EXCLUDED.past_due_at,
+      settled_at = EXCLUDED.settled_at,
+      cancel_started_at = EXCLUDED.cancel_started_at,
+      current_period_end = EXCLUDED.current_period_end,
+      scheduled_cancel_at = EXCLUDED.scheduled_cancel_at,
+      provider_event_occurred_at = EXCLUDED.provider_event_occurred_at,
+      provider_event_id = EXCLUDED.provider_event_id
+    WHERE (EXCLUDED.provider_event_occurred_at, EXCLUDED.provider_event_id)
+        > (COALESCE(record.provider_event_occurred_at, '-infinity'),
+           COALESCE(record.provider_event_id, ''))
+  `;
+}
+
+/**
+ * Writes the person's row from their best record: active, then grace that still
+ * runs, then paused, then ended. Between equals the later end wins, then the
+ * later billing period; the identity only makes the choice the same every time.
+ * Grace that ran out counts as ended on the day it ran out.
+ */
+function deriveSubscriptionRow(tx: PgTransactionTag, userId: string): PgLazyQuery {
+  return tx`
     INSERT INTO subscriptions (
       user_id, paddle_subscription_id, paddle_customer_id, status, plan,
       grace_started_at, cancel_started_at, current_period_end,
       scheduled_cancel_at, provider_event_occurred_at, provider_event_id, updated_at
-    ) VALUES (
-      ${params.userId},
-      ${params.paddleSubscriptionId},
-      ${params.paddleCustomerId},
-      ${params.status},
-      ${params.plan ?? null},
-      ${params.graceStartedAt?.toISOString() ?? null},
-      ${params.cancelStartedAt?.toISOString() ?? null},
-      ${params.currentPeriodEnd?.toISOString() ?? null},
-      ${params.scheduledCancelAt?.toISOString() ?? null},
-      ${params.providerEventOccurredAt.toISOString()},
-      ${params.providerEventId},
-      now()
     )
+    SELECT user_id, paddle_subscription_id, paddle_customer_id, effective, plan,
+           grace_started_at, CASE WHEN effective = 'cancelled' THEN ends_at END,
+           current_period_end, scheduled_cancel_at,
+           provider_event_occurred_at, provider_event_id, now()
+    FROM paddle_subscriptions
+    CROSS JOIN LATERAL (
+      SELECT CASE WHEN status = 'grace' THEN COALESCE(
+        (SELECT min(missed) FROM unnest(past_due_at) AS missed), provider_event_occurred_at
+      ) END AS grace_started_at
+    ) AS unpaid
+    CROSS JOIN LATERAL (
+      SELECT
+        CASE
+          WHEN grace_started_at < now() - (${GRACE_WINDOW_DAYS} || ' days')::interval
+          THEN 'cancelled' ELSE status
+        END AS effective,
+        CASE status
+          WHEN 'cancelled' THEN cancel_started_at
+          WHEN 'grace' THEN grace_started_at + (${GRACE_WINDOW_DAYS} || ' days')::interval
+          ELSE COALESCE(scheduled_cancel_at, 'infinity')
+        END AS ends_at
+    ) AS standing
+    WHERE user_id = ${userId}
+    ORDER BY array_position(ARRAY['active', 'grace', 'paused', 'cancelled'], effective),
+             ends_at DESC NULLS LAST, current_period_end DESC NULLS LAST, paddle_subscription_id
+    LIMIT 1
     ON CONFLICT (user_id) DO UPDATE SET
       paddle_subscription_id = EXCLUDED.paddle_subscription_id,
       paddle_customer_id = EXCLUDED.paddle_customer_id,
       status = EXCLUDED.status,
       plan = EXCLUDED.plan,
-      grace_started_at = CASE
-        WHEN EXCLUDED.status = 'grace'
-          AND subscriptions.status NOT IN ('active', 'paused')
-          AND COALESCE(subscriptions.paddle_subscription_id, EXCLUDED.paddle_subscription_id)
-            = EXCLUDED.paddle_subscription_id
-        THEN COALESCE(subscriptions.grace_started_at, EXCLUDED.grace_started_at)
-        ELSE EXCLUDED.grace_started_at
-      END,
+      grace_started_at = EXCLUDED.grace_started_at,
       cancel_started_at = EXCLUDED.cancel_started_at,
       current_period_end = EXCLUDED.current_period_end,
       scheduled_cancel_at = EXCLUDED.scheduled_cancel_at,
       provider_event_occurred_at = EXCLUDED.provider_event_occurred_at,
       provider_event_id = EXCLUDED.provider_event_id,
       updated_at = now()
-    WHERE (
-        (
-          COALESCE(subscriptions.paddle_subscription_id, EXCLUDED.paddle_subscription_id)
-            = EXCLUDED.paddle_subscription_id
-          OR subscriptions.status IN ('cancelled', 'none')
-          OR (
-            subscriptions.status = 'grace'
-            AND subscriptions.grace_started_at
-              < now() - (${GRACE_WINDOW_DAYS} || ' days')::interval
-          )
-        )
-        AND (
-          subscriptions.provider_event_occurred_at IS NULL
-          OR EXCLUDED.provider_event_occurred_at > subscriptions.provider_event_occurred_at
-          OR (
-            EXCLUDED.provider_event_occurred_at = subscriptions.provider_event_occurred_at
-            AND EXCLUDED.provider_event_id > subscriptions.provider_event_id
-          )
-        )
-      )
-      OR (
-        subscriptions.paddle_subscription_id <> EXCLUDED.paddle_subscription_id
-        AND EXCLUDED.status = 'active'
-        AND (
-          subscriptions.status <> 'active'
-          OR COALESCE(EXCLUDED.scheduled_cancel_at, 'infinity')
-            > COALESCE(subscriptions.scheduled_cancel_at, 'infinity')
-          OR (
-            COALESCE(EXCLUDED.scheduled_cancel_at, 'infinity')
-              = COALESCE(subscriptions.scheduled_cancel_at, 'infinity')
-            AND (
-              subscriptions.provider_event_occurred_at IS NULL
-              OR (${subscriptionCreatedAt.toISOString()}::timestamptz, EXCLUDED.provider_event_id)
-                > (subscriptions.provider_event_occurred_at, subscriptions.provider_event_id)
-            )
-          )
-        )
-      )
   `;
-  if ((rowCount ?? 0) > 0) return "held_by_this";
-  // Unchanged: a retry or an older event of the stored subscription, or an
-  // event of another one. The caller has nothing to follow up on for the latter.
-  const row = await getSubscriptionByUserId(params.userId);
-  return row?.paddle_subscription_id === params.paddleSubscriptionId
-    ? "held_by_this"
-    : "held_by_other";
 }
 
 // --- Paddle webhook events (idempotency + processing lease) ---
@@ -783,7 +915,10 @@ export async function claimSubscriptionOnboardingDelivery(params: {
         onboarding_processing_started_at = now(),
         onboarding_email_attempts = onboarding_email_attempts + 1,
         onboarding_last_error_code = NULL
-    WHERE paddle_subscription_id = ${params.paddleSubscriptionId}
+    WHERE user_id = (
+        SELECT user_id FROM paddle_subscriptions
+        WHERE paddle_subscription_id = ${params.paddleSubscriptionId}
+      )
       AND onboarding_email_sent_at IS NULL
       AND (
         onboarding_source_event_id IS NULL
@@ -803,7 +938,10 @@ export async function claimSubscriptionOnboardingDelivery(params: {
   const existing = await sql`
     SELECT onboarding_email_sent_at
     FROM subscriptions
-    WHERE paddle_subscription_id = ${params.paddleSubscriptionId}
+    WHERE user_id = (
+        SELECT user_id FROM paddle_subscriptions
+        WHERE paddle_subscription_id = ${params.paddleSubscriptionId}
+      )
     LIMIT 1
   `;
   const delivery = existing.rows[0] as { onboarding_email_sent_at: string | null } | undefined;
@@ -822,7 +960,10 @@ export async function markSubscriptionOnboardingSent(params: {
         onboarding_processing_started_at = NULL,
         onboarding_email_message_id = ${params.messageId ?? null},
         onboarding_last_error_code = NULL
-    WHERE paddle_subscription_id = ${params.paddleSubscriptionId}
+    WHERE user_id = (
+        SELECT user_id FROM paddle_subscriptions
+        WHERE paddle_subscription_id = ${params.paddleSubscriptionId}
+      )
       AND onboarding_source_event_id = ${params.eventId}
       AND onboarding_email_sent_at IS NULL
   `;
@@ -840,7 +981,10 @@ export async function releaseSubscriptionOnboardingForRetry(params: {
     UPDATE subscriptions
     SET onboarding_processing_started_at = NULL,
         onboarding_last_error_code = ${params.errorCode}
-    WHERE paddle_subscription_id = ${params.paddleSubscriptionId}
+    WHERE user_id = (
+        SELECT user_id FROM paddle_subscriptions
+        WHERE paddle_subscription_id = ${params.paddleSubscriptionId}
+      )
       AND onboarding_source_event_id = ${params.eventId}
       AND onboarding_email_sent_at IS NULL
   `;
@@ -2063,67 +2207,129 @@ export async function quarantineLegacyVersion(versionId: string, error: string):
  * The status downgrade to `none` is what stops the row being reprocessed on
  * the next run, and it makes the read gate agree with reality rather than
  * relying only on the read-time cutoff in `getSubscriptionStatus`.
+ *
+ * The stored state can be wrong, and this deletion has no way back, so
+ * `findRunning` first asks the provider what still runs for the person:
+ *
+ * - nothing runs: the data goes, unless an event changed the state meanwhile;
+ * - something runs: nothing is deleted and its record takes the answer;
+ * - null, no usable answer: nothing is deleted and the next run asks again.
  */
 export async function expireCancelledSubscriptions(params: {
   limit: number;
-}): Promise<{ graceExpired: number; downgraded: number; prefixesEnqueued: number }> {
-  const { rows } = await sql`
-    WITH grace_expired AS MATERIALIZED (
-      SELECT user_id, grace_started_at
-      FROM subscriptions
-      WHERE status = 'grace'
-        AND grace_started_at IS NOT NULL
-        AND grace_started_at < now() - (${GRACE_WINDOW_DAYS} || ' days')::interval
-      ORDER BY grace_started_at ASC
-      LIMIT ${params.limit}
-      FOR UPDATE SKIP LOCKED
-    ), transitioned AS (
-      UPDATE subscriptions s
-      SET status = 'cancelled',
-          cancel_started_at = g.grace_started_at + (${GRACE_WINDOW_DAYS} || ' days')::interval,
-          updated_at = now()
-      FROM grace_expired g
-      WHERE s.user_id = g.user_id AND s.status = 'grace'
-      RETURNING s.user_id
-    ), expired AS MATERIALIZED (
-      SELECT user_id
-      FROM subscriptions
-      WHERE status = 'cancelled'
-        AND cancel_started_at IS NOT NULL
-        AND cancel_started_at < now() - (${CANCELLED_RETENTION_DAYS} || ' days')::interval
-      ORDER BY cancel_started_at ASC
-      LIMIT ${params.limit}
-      FOR UPDATE SKIP LOCKED
-    ),
-    purged_backups AS (
-      DELETE FROM backups
-      WHERE user_id IN (SELECT user_id FROM expired)
-      RETURNING user_id, id
-    ),
-    enqueued AS (
-      INSERT INTO r2_purge_queue (r2_prefix)
-      SELECT DISTINCT 'users/' || user_id || '/backups/' || id || '/'
-      FROM purged_backups
-      RETURNING 1
-    ),
-    downgraded AS (
-      UPDATE subscriptions
-      SET status = 'none', updated_at = now()
-      WHERE user_id IN (SELECT user_id FROM expired)
-        AND status = 'cancelled'
-      RETURNING user_id
-    )
-    SELECT
-      (SELECT COUNT(*)::int FROM transitioned) AS grace_expired,
-      (SELECT COUNT(*)::int FROM downgraded) AS downgraded,
-      (SELECT COUNT(*)::int FROM enqueued)   AS prefixes_enqueued
+  findRunning: (known: PaddleIdentities) => Promise<RunningSubscription[] | null>;
+}): Promise<{
+  graceExpired: number;
+  downgraded: number;
+  prefixesEnqueued: number;
+  kept: number;
+  unanswered: number;
+}> {
+  const { rows: unpaid } = await sql`
+    SELECT user_id
+    FROM subscriptions
+    WHERE status = 'grace'
+      AND grace_started_at < now() - (${GRACE_WINDOW_DAYS} || ' days')::interval
+    ORDER BY grace_started_at ASC
+    LIMIT ${params.limit}
   `;
-  const row = rows[0] as { grace_expired: number; downgraded: number; prefixes_enqueued: number };
-  return {
-    graceExpired: row.grace_expired,
-    downgraded: row.downgraded,
-    prefixesEnqueued: row.prefixes_enqueued,
+  let graceExpired = 0;
+  for (const { user_id } of unpaid as Array<{ user_id: string }>) {
+    // The record keeps that it is unpaid: the provider may still be billing it.
+    // Another subscription of the person can now be their best one.
+    const results = await pgTransaction((tx) => [
+      lockPerson(tx, user_id),
+      adoptSubscriptionRow(tx, user_id),
+      tx`
+        UPDATE subscriptions
+        SET status = 'cancelled',
+            cancel_started_at = grace_started_at + (${GRACE_WINDOW_DAYS} || ' days')::interval,
+            updated_at = now()
+        WHERE user_id = ${user_id} AND status = 'grace'
+          AND grace_started_at < now() - (${GRACE_WINDOW_DAYS} || ' days')::interval
+      `,
+      deriveSubscriptionRow(tx, user_id),
+    ]);
+    graceExpired += results[2].rowCount ?? 0;
+  }
+
+  // In no fixed order, so that people the provider gives no answer for cannot
+  // hold up everyone behind them.
+  const { rows: expired } = await sql`
+    SELECT user_id
+    FROM subscriptions
+    WHERE status = 'cancelled'
+      AND cancel_started_at IS NOT NULL
+      AND cancel_started_at < now() - (${CANCELLED_RETENTION_DAYS} || ' days')::interval
+    ORDER BY random()
+    LIMIT ${params.limit}
+  `;
+  const answers = await Promise.all(
+    (expired as Array<{ user_id: string }>).map(async ({ user_id }) => ({
+      userId: user_id,
+      running: await params.findRunning(await getPaddleIdentities(user_id)),
+    }))
+  );
+
+  const result = {
+    graceExpired,
+    downgraded: 0,
+    prefixesEnqueued: 0,
+    kept: 0,
+    unanswered: 0,
   };
+  for (const { userId, running } of answers) {
+    if (running === null) {
+      result.unanswered += 1;
+    } else if (running.length > 0) {
+      for (const update of await onlyOwnSubscriptions(userId, running)) {
+        await upsertSubscription({ ...update, userId });
+      }
+      result.kept += 1;
+    } else {
+      const purged = await purgeCancelledPerson(userId);
+      result.downgraded += purged.downgraded;
+      result.prefixesEnqueued += purged.prefixesEnqueued;
+    }
+  }
+  return result;
+}
+
+/** Deletes a person's backups if their row, derived again, is still past retention. */
+async function purgeCancelledPerson(
+  userId: string
+): Promise<{ downgraded: number; prefixesEnqueued: number }> {
+  const results = await pgTransaction((tx) => [
+    lockPerson(tx, userId),
+    adoptSubscriptionRow(tx, userId),
+    deriveSubscriptionRow(tx, userId),
+    tx`
+      WITH downgraded AS (
+        UPDATE subscriptions
+        SET status = 'none', updated_at = now()
+        WHERE user_id = ${userId}
+          AND status = 'cancelled'
+          AND cancel_started_at < now() - (${CANCELLED_RETENTION_DAYS} || ' days')::interval
+        RETURNING user_id
+      ),
+      purged_backups AS (
+        DELETE FROM backups
+        WHERE user_id IN (SELECT user_id FROM downgraded)
+        RETURNING user_id, id
+      ),
+      enqueued AS (
+        INSERT INTO r2_purge_queue (r2_prefix)
+        SELECT DISTINCT 'users/' || user_id || '/backups/' || id || '/'
+        FROM purged_backups
+        RETURNING 1
+      )
+      SELECT
+        (SELECT COUNT(*)::int FROM downgraded) AS downgraded,
+        (SELECT COUNT(*)::int FROM enqueued)   AS prefixes_enqueued
+    `,
+  ]);
+  const row = results[3].rows[0] as { downgraded: number; prefixes_enqueued: number };
+  return { downgraded: row.downgraded, prefixesEnqueued: row.prefixes_enqueued };
 }
 
 // --- rate limiting (credential endpoints; pruned by backup-gc Pass D) ---

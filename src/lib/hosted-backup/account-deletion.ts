@@ -12,13 +12,14 @@
 
 import { createHash } from "node:crypto";
 import {
-  getSubscriptionByUserId,
+  getPaddleIdentities,
   insertAccountDeletionAudit,
+  onlyOwnSubscriptions,
   deleteUserCascade,
   enqueuePaddleCancellationTombstone,
   markPaddleCancellationAttempt,
 } from "./db";
-import { cancelPaddleSubscription } from "./subscriptions";
+import { cancelPaddleSubscription, findRunningSubscriptions } from "./subscriptions";
 import { userPrefix } from "./r2";
 
 export type DeleteAccountResult = {
@@ -32,26 +33,34 @@ export async function deleteAccount(userId: string): Promise<DeleteAccountResult
   const userIdHash = new Uint8Array(createHash("sha256").update(userId, "utf8").digest());
   await insertAccountDeletionAudit({ userIdHash, reason: "user_request" });
 
-  // 2. Persist the cancellation obligation before deleting the only billing
-  // mapping. A persistence failure is unsafe: abort rather than leave an
-  // uncancellable provider subscription with no local identity.
-  let paddleCancelled = false;
-  const sub = await getSubscriptionByUserId(userId);
-  if (sub?.paddle_subscription_id && sub.status !== "cancelled" && sub.status !== "none") {
+  // 2. Persist the cancellation obligation of every subscription that still
+  // runs before deleting the only billing mapping. A persistence failure is
+  // unsafe: abort rather than leave an uncancellable provider subscription with
+  // no local identity. Paddle may know one that no event told us about; without
+  // an answer the known ones have to do.
+  const known = await getPaddleIdentities(userId);
+  const found = await onlyOwnSubscriptions(userId, (await findRunningSubscriptions(known)) ?? []);
+  const running = new Set([...known.running, ...found.map((sub) => sub.paddleSubscriptionId)]);
+  const obligations: Array<{ tombstoneId: string; paddleSubscriptionId: string }> = [];
+  for (const paddleSubscriptionId of running) {
     const tombstoneId = await enqueuePaddleCancellationTombstone({
       userIdHash,
-      paddleSubscriptionId: sub.paddle_subscription_id,
+      paddleSubscriptionId,
     });
+    obligations.push({ tombstoneId, paddleSubscriptionId });
+  }
+  let paddleCancelled = true; // also when there is nothing to cancel
+  for (const { tombstoneId, paddleSubscriptionId } of obligations) {
     try {
-      paddleCancelled = await cancelPaddleSubscription(sub.paddle_subscription_id);
-      if (paddleCancelled) {
+      if (await cancelPaddleSubscription(paddleSubscriptionId)) {
         await markPaddleCancellationAttempt(tombstoneId, true);
+      } else {
+        paddleCancelled = false;
       }
     } catch (err) {
+      paddleCancelled = false;
       console.error("[hosted-backup deleteAccount] paddle cancel threw:", err);
     }
-  } else {
-    paddleCancelled = true; // nothing to cancel
   }
 
   // 3. Postgres cascade. FKs handle the rest.
