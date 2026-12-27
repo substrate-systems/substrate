@@ -11,3 +11,4 @@
 ## 3. Bound the work of callers who left
 
 - [x] 3.1 Refuse new requests while too many abandoned lookups still run, and test that the gateway serves again after them.
+- [x] 3.2 Keep a download's slot until its login lookup ends, and give each server slot back once.

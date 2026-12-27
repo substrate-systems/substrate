@@ -426,7 +426,7 @@ function releaseConcurrencyWhenBodyEnds(response: Response, release: () => void)
     },
     cancel(reason) {
       releaseOnce();
-      return reader.cancel(reason);
+      return reader.cancel(reason).catch(() => undefined);
     },
   });
   return new Response(stream, { status: response.status, headers: response.headers });
@@ -1246,8 +1246,9 @@ function idleBounded(
           clearTimeout(timer);
         }
       },
+      // The caller's own body rejects this when they disconnect, and nobody waits for the answer.
       cancel(reason) {
-        return reader.cancel(reason);
+        return reader.cancel(reason).catch(() => undefined);
       },
     },
     { highWaterMark: 0 }
@@ -2149,21 +2150,6 @@ type DownloadCaller = {
   ticket?: boolean;
 };
 
-/** Stops waiting when the caller is gone, so slow work cannot keep the caller's slots or lead to more. */
-async function whileConnected<T>(signal: AbortSignal, start: () => Promise<T>): Promise<T> {
-  signal.throwIfAborted();
-  const gone = Promise.withResolvers<never>();
-  const leave = () => gone.reject(signal.reason);
-  signal.addEventListener("abort", leave, { once: true });
-  try {
-    const result = await Promise.race([start(), gone.promise]);
-    signal.throwIfAborted();
-    return result;
-  } finally {
-    signal.removeEventListener("abort", leave);
-  }
-}
-
 /**
  * What every download credential shares once the caller is identified: a selected
  * cell, the identity's rate limit and slot, the login as it is now, the cell's
@@ -2207,9 +2193,13 @@ async function serveDownloadForLogin(
   // shared with MCP) rather than fill it for as long as a viewer keeps watching.
   if (caller.ticket) dependencies.serverSlot?.release();
   try {
-    const login = await whileConnected(request.signal, () =>
-      findLogin(caller.selector, config.acceptedResources)
-    );
+    // The slot stays held until the lookup ends, also when the caller leaves: a customer's downloads
+    // then never have more lookups running than slots.
+    const login = await findLogin(caller.selector, config.acceptedResources);
+    if (request.signal.aborted) {
+      release();
+      return callerLeft();
+    }
     if (!login || !caller.accepts(login)) {
       release();
       return caller.refuse();

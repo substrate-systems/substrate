@@ -1,9 +1,13 @@
 import assert from "node:assert/strict";
 import { createHash, generateKeyPairSync } from "node:crypto";
+import { once } from "node:events";
 import { readFileSync } from "node:fs";
+import { createServer, type Server } from "node:http";
+import { connect, type AddressInfo } from "node:net";
 import { resolve } from "node:path";
 import { beforeEach, describe, it } from "node:test";
 import { jwtVerify } from "jose";
+import { fetch as undiciFetch } from "undici";
 import { deriveCloudCellBearer } from "../../lib/exomem-hosted/cloud-cell-bearer";
 import type { ExomemCloudConfig } from "../../lib/exomem-hosted/cloud-config";
 import type { ActiveCloudOAuthLogin } from "../../lib/exomem-hosted/cloud-oauth";
@@ -37,6 +41,7 @@ import {
   signCloudUploadRoute,
   signCloudUploadSession,
 } from "../cloud-origin";
+import { createGatewayServer } from "../server";
 import { testUpstream } from "./upstream-fixture";
 
 // add-cloud-upload-sessions: the gateway half of resumable upload sessions.
@@ -785,6 +790,65 @@ describe("Cloud upload sessions at the gateway", () => {
     const response = await pending;
     assert.equal(response.status, 204);
     assert.equal(response.headers.get("upload-offset"), "27");
+  });
+
+  it("keeps serving when a client leaves a part during its login lookup", async (t) => {
+    const listen = async (server: Server) => {
+      server.listen(0, "127.0.0.1");
+      await once(server, "listening");
+      t.after(() => {
+        server.closeAllConnections();
+        server.close();
+      });
+      return (server.address() as AddressInfo).port;
+    };
+    const cellPort = await listen(createServer((_request, response) => void response.end()));
+    const looking = Promise.withResolvers<AbortSignal>();
+    const lookup = Promise.withResolvers<ActiveCloudOAuthLogin>();
+    const answered = Promise.withResolvers<void>();
+    const previous = process.env.EXOMEM_CLOUD_MCP_PATH;
+    process.env.EXOMEM_CLOUD_MCP_PATH = "/mcp";
+    const gateway = createGatewayServer({
+      handleCloudUploadSession: async (request) => {
+        const answer = await handleCloudUploadSessionRequest(
+          request,
+          deps({
+            findLogin: () => {
+              looking.resolve(request.signal);
+              return lookup.promise;
+            },
+            fetchCell: ((_input: unknown, init: Parameters<typeof undiciFetch>[1]) =>
+              undiciFetch(`http://127.0.0.1:${cellPort}/`, init)) as unknown as typeof fetch,
+          })
+        );
+        answered.resolve();
+        return answer;
+      },
+    });
+    if (previous === undefined) delete process.env.EXOMEM_CLOUD_MCP_PATH;
+    else process.env.EXOMEM_CLOUD_MCP_PATH = previous;
+    const socket = connect(await listen(gateway), "127.0.0.1");
+    await once(socket, "connect");
+    socket.write(
+      [
+        `PATCH /upload/sessions/${SESSION_ID} HTTP/1.1`,
+        "Host: gateway",
+        `Exomem-Upload-Secret: ${await compositeSecret()}`,
+        "Content-Type: application/offset+octet-stream",
+        "Upload-Offset: 0",
+        "Tus-Resumable: 1.0.0",
+        "Content-Length: 1000",
+        "",
+        "first bytes",
+      ].join("\r\n")
+    );
+    const signal = await looking.promise;
+    socket.destroy();
+    if (!signal.aborted) await once(signal, "abort");
+    lookup.resolve(LOGIN);
+    await answered.promise;
+    // An unhandled rejection ends the gateway process. Here it fails this test.
+    await new Promise((resolve) => setImmediate(resolve));
   });
 
   it("forwards only the cell's secret half; the capsule never reaches the cell", async () => {

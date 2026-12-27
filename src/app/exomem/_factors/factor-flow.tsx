@@ -273,6 +273,17 @@ export function FactorFlow({
     latest.current.card = card;
   }, [card]);
 
+  // A recovery session's first factor ends it, and a lost reply can hide that. The card tells.
+  const recovering = useRef(card.session === "recovery");
+  const unread = useRef(false);
+
+  /** Reads the card after a save whose outcome is open; until that works, the next try reads first. */
+  async function readOutcome(outcome: "settled" | "open") {
+    const fresh = await onChanged(outcome);
+    unread.current = !fresh;
+    return { fresh, home: recovering.current && fresh?.session === "owner" };
+  }
+
   function settle(change: Partial<Settled>) {
     const next = { ...latest.current.settled, ...change };
     latest.current.settled = next;
@@ -400,6 +411,11 @@ export function FactorFlow({
   async function run() {
     const { settled: now } = latest.current;
     try {
+      if (unread.current) {
+        const { fresh, home } = await readOutcome("open");
+        if (home) return onRecovered();
+        if (!fresh) return setStep({ kind: "failed", message: flowCopy.failed, retry: true });
+      }
       switch (task.op) {
         case "add_passkey": {
           const options = await registrationOptions(task.kind);
@@ -408,7 +424,6 @@ export function FactorFlow({
             savePasskey({ response, kind: task.kind, recoveryCodeKey: key });
           // Read before the card is: the new card already holds this passkey.
           const firstFactor = !hasFactor(latest.current.card);
-          const recovering = latest.current.card.session === "recovery";
           let passkeyId: string;
           try {
             const done = await (now.codeKey ? withFreeVersion(save, now.codeKey) : save(null));
@@ -418,18 +433,16 @@ export function FactorFlow({
             // The reply does not settle whether the server holds the passkey: it can get lost, and a
             // browser can send a finished save again. The card does.
             const refused = serverRefused(error);
-            const fresh = await onChanged(refused ? "settled" : "open");
+            const { fresh, home } = await readOutcome(refused ? "settled" : "open");
             const saved = fresh?.passkeys.find((key) => key.credentialId === response.id);
             if (!saved) {
               if (fresh && refused && options.rp.id) {
                 signalUnknownCredential(options.rp.id, response.id);
               }
-              throw error;
+              if (!home) throw error;
             }
             // The save that lost its reply also ended the recovery.
-            if (recovering && fresh?.session === "owner") {
-              return onRecovered();
-            }
+            if (home || !saved) return onRecovered();
             passkeyId = saved.id;
           }
           await onChanged();
@@ -652,6 +665,13 @@ export function FactorFlow({
               setStep({ kind: "app_added", firstFactor });
               return "done";
             } catch (error) {
+              // The confirmation that lost its reply can have ended the recovery.
+              if (recovering.current && !serverRefused(error)) {
+                if ((await readOutcome("open")).home) {
+                  onRecovered();
+                  return "done";
+                }
+              }
               const refused = refusalCode(error);
               if (refused === "FACTOR_REFUSED") return "wrong";
               if (refused === "CEREMONY_EXPIRED") return "expired";

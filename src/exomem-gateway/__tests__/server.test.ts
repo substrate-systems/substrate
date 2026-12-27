@@ -348,11 +348,17 @@ describe("standalone Exomem gateway adapter", () => {
 
     it("refuses new requests while too many callers left with their lookups still running", async () => {
       const lookup = Promise.withResolvers<void>();
+      const signals: AbortSignal[] = [];
       let calls = 0;
+      let ended = 0;
       await withGateway(
-        async () => {
+        async (request) => {
           calls += 1;
-          if (calls <= 4) await lookup.promise;
+          signals.push(request.signal);
+          if (calls <= 4) {
+            await lookup.promise;
+            ended += 1;
+          }
           return new Response("served");
         },
         async (baseUrl) => {
@@ -361,15 +367,38 @@ describe("standalone Exomem gateway adapter", () => {
             leaving.write("POST /mcp HTTP/1.1\r\nHost: gateway\r\nContent-Length: 0\r\n\r\n");
             await waitFor(() => calls === left, `lookup ${left} to start`);
             leaving.destroy();
-            // The slot is free again once the server has seen the caller leave.
-            await new Promise((resolve) => setTimeout(resolve, 30));
+            await waitFor(() => signals[left - 1].aborted, `caller ${left} to leave`);
           }
           const post = () => fetch(`${baseUrl}/mcp`, { method: "POST", body: "{}" });
           assert.equal((await post()).status, 503);
           assert.equal(calls, 4, "the refused request starts no lookup");
           lookup.resolve();
-          await new Promise((resolve) => setTimeout(resolve, 30));
+          await waitFor(() => ended === 4, "the four lookups to end");
           assert.equal(await (await post()).text(), "served");
+        }
+      );
+    });
+
+    it("gives each slot back once, also after replies without a body", async () => {
+      const lookup = Promise.withResolvers<void>();
+      let waiting = 0;
+      await withGateway(
+        async (request) => {
+          if (request.method === "GET") return new Response(null, { status: 405 });
+          waiting += 1;
+          if (waiting === 1) await lookup.promise;
+          return new Response("served");
+        },
+        async (baseUrl) => {
+          for (let sent = 0; sent < 5; sent += 1)
+            assert.equal((await fetch(`${baseUrl}/mcp`)).status, 405);
+          const post = () => fetch(`${baseUrl}/mcp`, { method: "POST", body: "{}" });
+          const first = post();
+          await waitFor(() => waiting === 1, "the first lookup to start");
+          assert.equal((await post()).status, 503, "the one slot is taken");
+          assert.equal(waiting, 1);
+          lookup.resolve();
+          assert.equal(await (await first).text(), "served");
         }
       );
     });

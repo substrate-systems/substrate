@@ -4,6 +4,7 @@ import { JSDOM } from "jsdom";
 import { act, createElement } from "react";
 import type { PasskeyView } from "@/lib/exomem-hosted/passkeys";
 import type { SecurityCard } from "@/lib/exomem-hosted/security-card";
+import type { FactorTask } from "../factor-flow";
 
 // The reply to a save does not settle whether the server holds the passkey: it can get lost, and a
 // browser can send a finished save again. The flow reads the card and acts on that.
@@ -77,10 +78,15 @@ afterEach(async () => {
 
 async function addPasskey(
   save: () => Promise<Response>,
-  fresh: SecurityCard,
-  shown: SecurityCard = card
+  fresh: SecurityCard | null,
+  shown: SecurityCard = card,
+  task: FactorTask = { op: "add_passkey", kind: "passkey" },
+  person?: (body: HTMLElement) => Promise<void>
 ) {
-  const dom = new JSDOM('<!doctype html><div id="mount"></div>', { url: "http://localhost/" });
+  const dom = new JSDOM('<!doctype html><div id="mount"></div>', {
+    url: "http://localhost/",
+    pretendToBeVisual: true,
+  });
   Object.assign(dom.window.HTMLDialogElement.prototype, {
     showModal(this: HTMLDialogElement) {
       this.setAttribute("open", "");
@@ -100,11 +106,14 @@ async function addPasskey(
     originals.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
     Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
   }
-  mock.method(globalThis, "fetch", async (path: string) =>
-    path.endsWith("/options")
-      ? Response.json({ success: true, options: { rp: { id: "localhost" } } })
-      : save()
-  );
+  let saves = 0;
+  mock.method(globalThis, "fetch", async (path: string) => {
+    if (path.endsWith("/options"))
+      return Response.json({ success: true, options: { rp: { id: "localhost" } } });
+    if (path.endsWith("/factors/app")) return Response.json({ success: true, ...enrolment });
+    saves += 1;
+    return save();
+  });
   const outcomes: string[] = [];
   let recovered = false;
   const { createRoot } = await import("react-dom/client");
@@ -121,7 +130,7 @@ async function addPasskey(
   await act(async () =>
     root.render(
       createElement(FactorFlow, {
-        task: { op: "add_passkey", kind: "passkey" },
+        task,
         card: shown,
         tenantId: "44444444-4444-4444-8444-444444444444",
         email: "owner@example.com",
@@ -129,7 +138,8 @@ async function addPasskey(
         lockOn: false,
         onChanged: async (outcome = "settled") => {
           outcomes.push(outcome);
-          return fresh;
+          // Without a card to give, the first read fails and the next one finds the new passkey.
+          return fresh ?? (outcomes.length === 1 ? null : withNew);
         },
         onRecovered: () => void (recovered = true),
         onClose: () => undefined,
@@ -137,16 +147,38 @@ async function addPasskey(
       })
     )
   );
-  for (let waited = 0; waited < 5_000 && outcomes.length === 0; waited += 20)
-    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
-  await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+  const pause = () => act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+  if (task.op === "add_app") {
+    const field = () => dom.window.document.querySelector("input");
+    for (let waited = 0; waited < 5_000 && !field(); waited += 20) await pause();
+    const input = field()!;
+    const value = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!;
+    await act(async () => {
+      value.set!.call(input, "123456");
+      input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+    });
+  }
+  for (let waited = 0; waited < 5_000 && outcomes.length === 0; waited += 20) await pause();
+  await pause();
+  if (person) {
+    await act(() => person(dom.window.document.body));
+    await pause();
+  }
   return {
     outcomes,
+    saves,
     recovered,
     failed: dom.window.document.body.textContent!.includes("That didn’t finish"),
   };
 }
 
+const enrolment = {
+  authenticatorId: "55555555-5555-4555-8555-555555555555",
+  uri: "otpauth://totp/Evermatter:owner?secret=JBSWY3DPEHPK3PXP&issuer=Evermatter",
+  secretText: "JBSWY3DPEHPK3PXP",
+  expiresAt: new Date(Date.now() + 300_000).toISOString(),
+};
+const recovery: SecurityCard = { ...card, session: "recovery", methods: ["code_key"] };
 const lost = async () => new Response('{"success":true,"passk');
 const refused = async () =>
   Response.json({ success: false, error: { code: "CEREMONY_REFUSED" } }, { status: 409 });
@@ -178,7 +210,23 @@ it("keeps a passkey whose finished save the browser sent again", async () => {
 });
 
 it("leaves the recovery page when the save that lost its reply ended the recovery", async () => {
-  const recovery: SecurityCard = { ...card, session: "recovery", methods: ["code_key"] };
   const { recovered } = await addPasskey(lost, withNew, recovery);
+  assert.equal(recovered, true);
+});
+
+it("reads the card before another try when the first read failed", async () => {
+  const { recovered, saves } = await addPasskey(lost, null, recovery, undefined, async (body) => {
+    const again = [...body.querySelectorAll("button")].find(
+      (button) => button.textContent === "Try again"
+    );
+    assert.ok(again);
+    again.click();
+  });
+  assert.equal(recovered, true);
+  assert.equal(saves, 1, "the second try registers no other passkey");
+});
+
+it("leaves the recovery page when the authenticator app's lost reply ended the recovery", async () => {
+  const { recovered } = await addPasskey(lost, card, recovery, { op: "add_app" });
   assert.equal(recovered, true);
 });

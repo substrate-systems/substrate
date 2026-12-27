@@ -359,7 +359,7 @@ export function createGatewayServer(options: GatewayServerOptions = {}): Server 
         // An admitted request finishes during a drain; only new requests are refused.
         take: () => {
           if (counted) return true;
-          if (controller.signal.aborted || inflight >= maxInflight) return false;
+          if (settled || controller.signal.aborted || inflight >= maxInflight) return false;
           inflight += 1;
           counted = true;
           return true;
@@ -402,7 +402,9 @@ export function createGatewayServer(options: GatewayServerOptions = {}): Server 
       clearTimeout(downloadTotalTimer);
       clearTimeout(bodyTimer);
       if (boundedDownload) response.setTimeout(0);
+      // A stream or an abort that ends after this must not give the same slot back again.
       if (counted) inflight -= 1;
+      counted = false;
       if (abort) state.aborts.delete(abort);
     }
   });

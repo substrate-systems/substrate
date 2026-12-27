@@ -69,5 +69,16 @@ A request SHALL give back its server slot when its caller leaves. The gateway SH
 #### Scenario: Many callers leave during slow lookups
 
 - **WHEN** that many callers have left and their lookups still run
-- **THEN** a new request receives HTTP 503 and starts no lookup
+- **THEN** a new request from any customer receives HTTP 503 and starts no lookup
 - **AND** the gateway serves requests again once those lookups end
+
+#### Scenario: A caller leaves during a download's login lookup
+
+- **WHEN** a caller of a download leaves while the gateway looks up the login
+- **THEN** the download keeps its place among the customer's download slots until that lookup ends
+- **AND** the gateway asks no cell for the file
+
+#### Scenario: A reply has no body
+
+- **WHEN** the gateway answers calls without a body and their connections close
+- **THEN** each call gives back one slot, and the process limit still holds

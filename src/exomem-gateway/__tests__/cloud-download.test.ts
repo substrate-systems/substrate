@@ -1198,7 +1198,10 @@ describe("Agent download ticket at the gateway", () => {
         })
       );
     const held = [await stream(), await stream(), await stream(), await stream()];
-    assert.deepEqual(held.map((response) => response.status), [200, 200, 200, 200]);
+    assert.deepEqual(
+      held.map((response) => response.status),
+      [200, 200, 200, 200]
+    );
     await refuses(await stream(), 429, "RATE_LIMITED", "a fifth agent download");
     const watching = await seek(16);
     assert.equal(watching.status, 206, "agents never take the browser's slots");
@@ -1206,28 +1209,32 @@ describe("Agent download ticket at the gateway", () => {
     await Promise.all(held.map((response) => response.body?.cancel()));
   });
 
-  it("gives the media slot back when the caller leaves during the login lookup", async () => {
+  it("keeps the media slot of a caller who left until the login lookup ends", async () => {
     const caller = new AbortController();
     const looking = Promise.withResolvers<void>();
+    const lookup = Promise.withResolvers<typeof EXAMPLE_LOGIN>();
     const left = handleCloudDownloadRequest(
       new Request(agentRequest(), { signal: caller.signal }),
       agentDeps({
         maxMediaDownloads: 1,
         findLogin: () => {
           looking.resolve();
-          return new Promise(() => undefined);
+          return lookup.promise;
         },
         fetchCell: async () => assert.fail("a caller who left reaches no cell"),
       })
     );
     await looking.promise;
     caller.abort();
-    await assert.rejects(left);
-    const next = await handleCloudDownloadRequest(
-      agentRequest(),
-      agentDeps({ maxMediaDownloads: 1, fetchCell: async () => new Response("menu") })
-    );
-    assert.equal(await next.text(), "menu");
+    const next = () =>
+      handleCloudDownloadRequest(
+        agentRequest(),
+        agentDeps({ maxMediaDownloads: 1, fetchCell: async () => new Response("menu") })
+      );
+    await refuses(await next(), 429, "RATE_LIMITED", "the lookup still runs");
+    lookup.resolve(EXAMPLE_LOGIN);
+    await left;
+    assert.equal(await (await next()).text(), "menu");
   });
 
   it("never writes the ticket or its key to a log", async () => {

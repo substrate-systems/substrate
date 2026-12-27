@@ -97,7 +97,7 @@ export async function readCloudArtifactBody(request: Request): Promise<{
         }
       },
       cancel(reason) {
-        return reader.cancel(reason);
+        return reader.cancel(reason).catch(() => undefined);
       },
     });
   }
