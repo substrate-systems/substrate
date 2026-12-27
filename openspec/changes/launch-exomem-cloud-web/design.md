@@ -13,6 +13,8 @@ Home keeps its existing 15 px account and sign-out text for readability, with th
 The interactive map and Home constellation card are deferred together. The right column starts with plan and account without an empty preview slot.
 Other signed-in pages keep their current boards where the canon leaves a shared frame undecided.
 The landing follows round 58 (`docs/exomem-design/reference/pages/evermatter-landing.html`): the header, sections and footer are that page's own, except for the departures in the table below. One canvas draws the moving pictures; the tiles of “What it does for you” are HTML and CSS.
+
+Docs, Privacy, Terms, Support and Benchmarks follow round 58 too, with the landing's header, footer and ground. Their words are the repository's own: the design decides only how they look. The ground is drawn once and then stands still. No page sends the contact address in one piece: the address reads and copies as it is, and it becomes a link once the scripts run.
 Its people and records are invented. Some examples name a real hotel, street or paint brand, as the design does. Nothing a visitor types into its demo leaves the page.
 The address typed into “Start with your email” goes to the sign-in page through the tab's own `sessionStorage`, so both pages must share an origin. The hand-over puts no part of it in a URL.
 The sign-in page removes the address when it reads it, and asks for a code with it once, by itself. It ignores an address older than two minutes, so that an abandoned one sends no email later. It also sends nothing for a browser that is signed in or that opened an old sign-in link. An app's consent page never reads the address.
@@ -260,6 +262,11 @@ This is the single list of places the build departs from the boards. Each is del
 | (bn) | "Did you mean {address}" waits until the typing has rested for 450 ms, wraps when it is long, and on a phone makes room above the next step. A second press within half a second of it does not send. | Without the wait, a correct address would show a suggestion on the way, such as `gmail.co` before `gmail.com`. A double press would send the address before anyone could read the suggestion. | Recorded 2026-12-27 |
 | (bo) | The two copy lines of the landing have the labels "On your own computer" and "Evermatter Cloud, for any MCP app", where the design draws none. | The lines are for different people, and the address alone does not say so. | Recorded 2026-12-27 |
 | (bp) | On the light theme, the names that are not chosen in the landing's list draw at 74% opacity, where the design has 62%. | At 62% they fall under a contrast of 3:1. | Recorded 2026-12-27 |
+| (bq) | Docs, Privacy, Terms and Support keep the titles "Evermatter Cloud documentation", "… privacy", "… terms" and "… support", where the design has one word. Docs keeps its two opening paragraphs, in "Before you connect". | The repository's words win over the design's on these pages. | Recorded 2026-12-27 |
+| (br) | Privacy and Terms leave out the design's short summaries, the line above each section, and the table of who handles what. | They are new legal words and wait for a legal read. | Recorded 2026-12-27 |
+| (bs) | Support says "Leave out notes, tokens and invite links" and "We confirm that we got it", where the design says "We never ask for a key, a token or a note" and "We write back with what we decided". | The page's own text promises only that. | Recorded 2026-12-27 |
+| (bt) | The margins of these pages show no light at the pointer, and the picture's points fade sooner as the page scrolls. | The ground stands still while someone reads. | Recorded 2026-12-27 |
+| (bu) | The footer of these pages has a link to Benchmarks. Their header has no link to the setup page. | The footer that these pages share with the landing has no way to Benchmarks. The header's "Sign in" and "Open Evermatter" take the place of the setup link. | Recorded 2026-12-27 |
 
 ### Approved new copy
 
