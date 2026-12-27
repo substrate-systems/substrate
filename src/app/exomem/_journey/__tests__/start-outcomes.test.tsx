@@ -453,6 +453,26 @@ it("a refused address from the landing page leaves the earlier code step for a r
   }
 });
 
+it("an address from the landing page that is over two minutes old sends nothing and is gone", async () => {
+  const key = "evermatter-start-address";
+  const start = await open(SENT, async () => {
+    const { handOverAddress } = await import("../start-handover");
+    const { default: SignInClient } = await import("../../sign-in/sign-in-client");
+    handOverAddress("typed@example.com");
+    const kept = JSON.parse(window.sessionStorage.getItem(key) ?? "null") as { at: number };
+    window.sessionStorage.setItem(key, JSON.stringify({ ...kept, at: kept.at - 121_000 }));
+    return createElement(SignInClient, { ...FLOW, existingSessionDestination: null });
+  });
+  try {
+    await start.settle();
+    assert.deepEqual(start.addressesSent(), []);
+    assert.equal((start.input() as HTMLInputElement).value, "");
+    assert.equal(window.sessionStorage.getItem(key), null);
+  } finally {
+    await start.close();
+  }
+});
+
 it("an app's consent page sends nothing for an address from the landing page", async () => {
   const start = await open(SENT, async () => {
     const { handOverAddress } = await import("../start-handover");

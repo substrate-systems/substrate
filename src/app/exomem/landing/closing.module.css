@@ -213,6 +213,18 @@ div.endActions {
 }
 
 @media (max-width: 699px) {
+  /* Rows of 40 px to tap, with the text where the design draws it. */
+  .footer nav {
+    row-gap: 15px;
+    margin-block: -6.5px;
+  }
+
+  .footer nav a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 40px;
+  }
+
   .start {
     padding-top: 92px;
   }

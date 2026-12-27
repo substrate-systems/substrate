@@ -210,6 +210,15 @@ test("without JavaScript every word is there and the ways in still work", async 
   await context.close();
 });
 
+test("a phone gives each footer link a row of 40 px to tap", async ({ page }) => {
+  test.skip((page.viewportSize()?.width ?? 0) >= 700, "phones only");
+  await page.goto("/exomem");
+  const links = page.getByRole("navigation", { name: "Evermatter pages" }).getByRole("link");
+  await expect(links).toHaveCount(5);
+  for (const link of await links.all())
+    expect((await link.boundingBox())?.height).toBeGreaterThanOrEqual(40);
+});
+
 test("the preview of what the product does not do yet is not served", async ({ request }) => {
   expect((await request.get("/exomem/landing-preview")).status()).toBe(404);
 });
