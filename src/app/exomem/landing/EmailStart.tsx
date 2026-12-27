@@ -28,6 +28,8 @@ const SIGN_IN = productHref("/exomem/sign-in");
 const FIELD_WIDTH = 400;
 /** The width animation, after which the button is free to size itself again. */
 const SETTLED_MS = 480;
+/** A press this soon after the last one belongs to it: a double click, or a key that is held down. */
+const ONE_PRESS_MS = 1_000;
 
 /**
  * "Start with your email": the button opens into the field. The address goes to the sign-in page
@@ -38,7 +40,7 @@ const SETTLED_MS = 480;
 export function EmailStart() {
   const authenticated = useLandingAccount();
   const router = useRouter();
-  const going = useRef(false);
+  const pressed = useRef(-Infinity);
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLSpanElement>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -59,7 +61,6 @@ export function EmailStart() {
     // Back from the sign-in page can show this page as it was left, with the address in its field.
     const cameBack = (event: PageTransitionEvent) => {
       if (!event.persisted) return;
-      going.current = false;
       if (input.current) input.current.value = "";
       if (box.current) box.current.style.width = "";
       setOpen(false);
@@ -117,9 +118,11 @@ export function EmailStart() {
     // No analytics from here on: before the address goes anywhere.
     switchAnalyticsOff();
     handOverAddress(field.value);
-    if (going.current) return;
-    going.current = true;
-    router.push(SIGN_IN);
+    // No longer than that: the page can stay after all, when another link is pressed or the person
+    // comes back to it.
+    const again = event.timeStamp - pressed.current < ONE_PRESS_MS;
+    pressed.current = event.timeStamp;
+    if (!again) router.push(SIGN_IN);
   }
 
   const label = authenticated === true ? HOME : authenticated === false ? START : OPEN;

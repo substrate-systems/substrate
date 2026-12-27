@@ -81,11 +81,6 @@ async function openLanding() {
       window.document.querySelector("input")!.value = address;
       await settle(() => window.document.querySelector("form")!.requestSubmit());
     },
-    /** Shows the page as it was left, as Back from another document does. */
-    comeBack: () =>
-      settle(() =>
-        window.dispatchEvent(Object.assign(new window.Event("pageshow"), { persisted: true }))
-      ),
     async close() {
       await act(async () => root.unmount());
       window.close();
@@ -96,9 +91,10 @@ async function openLanding() {
   };
 }
 
-// The router can open the sign-in page as a new document, and Back then shows this one as it was
-// left. Catches a button that is dead from then on, and a double press that goes there twice.
-it("goes to the sign-in page once for a double press, and again after a way back", async () => {
+// The landing can stay after all: another link is pressed before sign-in is there, or Back shows the
+// page as it was left. Catches a button that is dead from then on, and a double press that goes
+// twice.
+it("goes to the sign-in page once for a double press, and again for a later one", async () => {
   const landing = await openLanding();
   try {
     await landing.openField();
@@ -106,9 +102,8 @@ it("goes to the sign-in page once for a double press, and again after a way back
     await landing.send("person@example.com");
     assert.equal(opened.length, 1);
 
-    await landing.comeBack();
-    await landing.openField();
-    await landing.send("other@example.com");
+    await new Promise((resolve) => setTimeout(resolve, 1_050));
+    await landing.send("person@example.com");
     assert.equal(opened.length, 2);
   } finally {
     await landing.close();
