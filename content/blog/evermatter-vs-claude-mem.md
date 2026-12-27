@@ -79,7 +79,7 @@ If you only want one, the honest test is whether you'd be upset to lose it. If l
 
 **claude-mem** is a plugin install inside Claude Code, and its README covers the other clients: [github.com/thedotmack/claude-mem](https://github.com/thedotmack/claude-mem).
 
-**Evermatter** is one line, and it wires up every agent client on the machine:
+**Evermatter** is one line, and it wires up every agent client on the machine. On Linux:
 
 ```
 curl -fsSL https://raw.githubusercontent.com/substrate-systems/evermatter/main/scripts/install.sh | sh

@@ -131,9 +131,9 @@ export function clientNetworkKey(address: string): string {
  * /48, which holds 65,536 /64 keys. A /48 is the largest allocation that is common for one
  * customer; clouds also give separate customers /56 or /64 blocks inside a shared range, so
  * unrelated customers can share a /48 key, and a neighbour that spends it delays that /48's
- * registrations for up to the window. That cost stays inside the /48, and it is the price of
- * bounding a holder of many /64s, so the register route always takes the key. Null for an address
- * that has no such prefix (IPv4, IPv4-mapped, not an address).
+ * requests for up to the window. That cost stays inside the /48, and it is the price of
+ * bounding a holder of many /64s, so the register and authorize routes always take the key. Null
+ * for an address that has no such prefix (IPv4, IPv4-mapped, not an address).
  */
 export function clientNetworkPrefixKey(address: string): string | null {
   const pieces = ipv6Pieces(address);

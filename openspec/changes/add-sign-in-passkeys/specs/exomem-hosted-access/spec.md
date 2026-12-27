@@ -480,6 +480,39 @@ On an account with a passkey or an authenticator app, adding or removing a facto
 - **WHEN** an owner removes the account's only passkey and has no authenticator app
 - **THEN** Home warns that the emailed code alone will sign in, and removes it only after the owner confirms
 
+### Requirement: A first factor keeps only the session that added it
+
+A first factor takes an account from no factor to one, even after removal or reset. The transaction SHALL keep only the owner session that adds it, and SHALL end every approved app authorization that is not yet exchanged. Recovery replaces the recovery session with an owner session. Connected apps, access-log codes and access-log sessions SHALL stay. A further factor SHALL end no session. Unless the factor comes from recovery, Home and the email SHALL say that other browsers were signed out.
+
+#### Scenario: Two browsers and a first passkey
+
+- **WHEN** an owner is signed in on two browsers and adds the account's first factor on one of them
+- **THEN** that browser stays signed in and the other one must sign in again with the factor
+- **AND** Home says "Other browsers are signed out." and the email says so too
+
+#### Scenario: An app waits for consent in the other browser
+
+- **WHEN** the other browser approves an app after the first factor is saved, or approved it before and the app has not exchanged its code
+- **THEN** the app receives no tokens from that approval
+- **AND** apps that were already connected stay connected
+
+#### Scenario: The same browser approved an app just before
+
+- **WHEN** an owner session approves an app and adds the first factor before the app exchanges its code
+- **THEN** the app receives no tokens for that code
+- **AND** the app asks for consent again
+
+#### Scenario: Two sessions add a first factor at the same time
+
+- **WHEN** two sessions of an account without a factor each save one at the same time
+- **THEN** one is saved and its session stays signed in
+- **AND** the other session is ended and its factor is not saved
+
+#### Scenario: A second factor
+
+- **WHEN** an owner whose account holds a passkey adds an authenticator app
+- **THEN** every session of the account stays signed in
+
 ### Requirement: Sign-in serves the tenant lock's ceremonies
 
 Under an owner session, sign-in SHALL offer the tenant lock: finding and listing passkeys with their status, revoking one, completing a re-key by revoking every passkey except the kept ones and replacing every code key, changing code keys, checking an authenticator-app code, the email check and how the session authenticated. A change SHALL need a ceremony proof, and a revoked passkey keeps its key wrap. The lock's turn-on SHALL need a passed email check, never the session's own sign-in.

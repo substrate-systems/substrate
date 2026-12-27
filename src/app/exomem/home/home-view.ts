@@ -829,6 +829,11 @@ export type PlanView = {
   note: string | null;
 };
 
+function planEnds(account: HomeAccount, clock: Clock): string | null {
+  const ends = account.endsAt.value;
+  return ends ? `ends ${dayMonth(ends, clock.timeZone)}` : null;
+}
+
 function nextPayment(account: HomeAccount, clock: Clock): string | null {
   const next = account.nextPaymentAt;
   if (next.value) return `next payment ${dayMonth(next.value, clock.timeZone)}`;
@@ -839,6 +844,8 @@ function nextPayment(account: HomeAccount, clock: Clock): string | null {
       return "paused";
     case "ended":
       return "ended";
+    case "ending":
+      return planEnds(account, clock) ?? "ending";
     case "not_reported":
       return "next payment not reported yet";
     default:
@@ -872,8 +879,10 @@ export function planView(
   else name = "Plan not reported yet";
 
   let meta: string | null;
-  if (variant === "readonly") meta = "payment failed · retrying";
-  else if (variant === "ended") {
+  if (variant === "readonly") {
+    // Cancelling does not stop Paddle's retries before the period ends.
+    meta = joined(["payment failed · retrying", planEnds(account, clock)]);
+  } else if (variant === "ended") {
     // The board's "ended 12 October"; a date the account does not know drops out.
     const ended = account.endedAt.value;
     meta = ended ? `ended ${dayMonth(ended, clock.timeZone)}` : "ended";

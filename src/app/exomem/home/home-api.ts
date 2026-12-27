@@ -292,6 +292,7 @@ export async function readAccount(): Promise<{
       "nextPaymentAmount",
       "readOnlyUntil",
       "keptUntil",
+      "endsAt",
       "endedAt",
       "reviewerEndsAt",
     ].every((key) => isKnown(account[key])) &&

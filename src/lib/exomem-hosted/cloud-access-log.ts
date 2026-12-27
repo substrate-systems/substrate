@@ -60,19 +60,37 @@ export async function pruneAccessLogAuth() {
   };
 }
 
-/** Mint while ordinary owner authority exists; deletion never depends on saving this code. */
-export async function issueLogRecovery(userId: string, tenantId: string, cellId: string) {
+/**
+ * Mint while ordinary owner authority exists; deletion never depends on saving this code. The locked
+ * session row makes the code precede the session's end, or refuses it. The tenant row comes first, as
+ * in a change of the sign-in factors, so the two cannot deadlock.
+ */
+export async function issueLogRecovery(
+  owner: { userId: string; tenantId: string; sessionId: string },
+  cellId: string
+) {
   const code = generateExternalToken();
   const expiresAt = expiry();
-  const { rows } = await sql`
-    INSERT INTO exomem_cloud_access_grants(owner_user_id,tenant_id,cell_id,code_digest,expires_at)
-    SELECT tenant.owner_user_id,tenant.id,cell.cell_id,${tokenDigest(code)},${expiresAt.toISOString()}::timestamptz
-    FROM exomem_tenants tenant JOIN exomem_cloud_cells cell ON cell.tenant_id=tenant.id
-    WHERE tenant.id=${tenantId}::uuid AND tenant.owner_user_id=${userId}::uuid
-      AND tenant.deleted_at IS NULL AND tenant.desired_state<>'deleted'
-      AND cell.cell_id=${cellId} AND cell.desired_state<>'deleted'
-    RETURNING cell_id
-  `;
+  const { rows } = await withExomemTransaction(async (tx) => {
+    await tx`
+      /* exomem:issue-access-log-code-lock */
+      SELECT id FROM exomem_tenants WHERE id=${owner.tenantId}::uuid FOR KEY SHARE
+    `;
+    return tx`
+      /* exomem:issue-access-log-code */
+      INSERT INTO exomem_cloud_access_grants(owner_user_id,tenant_id,cell_id,code_digest,expires_at)
+      SELECT tenant.owner_user_id,tenant.id,cell.cell_id,${tokenDigest(code)},${expiresAt.toISOString()}::timestamptz
+      FROM exomem_tenants tenant JOIN exomem_cloud_cells cell ON cell.tenant_id=tenant.id
+      JOIN exomem_sessions session ON session.tenant_id=tenant.id
+      WHERE tenant.id=${owner.tenantId}::uuid AND tenant.owner_user_id=${owner.userId}::uuid
+        AND tenant.deleted_at IS NULL AND tenant.desired_state<>'deleted'
+        AND cell.cell_id=${cellId} AND cell.desired_state<>'deleted'
+        AND session.id=${owner.sessionId}::uuid AND session.revoked_at IS NULL
+        AND session.expires_at>clock_timestamp()
+      FOR SHARE OF session
+      RETURNING cell_id
+    `;
+  });
   if (!rows.length) throw exomemErrors.sessionInvalid();
   return { code, expiresAt: expiresAt.toISOString() };
 }
@@ -327,12 +345,14 @@ export async function handleAccessLogRequest(
     await pruneAccessLogAuth();
     if (action === "issue") {
       const principal = await resolveCloudOwnerPrincipal(request);
+      // The code opens the log without a sign-in for as long as it lasts, so it is the owner's to
+      // make and save, not an app's.
+      if (principal.via !== "session") throw exomemErrors.accessLogBrowserRequired();
       const body = (await readBoundedJsonRequest(request, 2048)) as { cellId?: unknown };
       if (typeof body?.cellId !== "string") throw exomemErrors.invalidRequest();
-      return NextResponse.json(
-        await issueLogRecovery(principal.userId, principal.tenantId, body.cellId),
-        { headers: { "cache-control": "no-store" } }
-      );
+      return NextResponse.json(await issueLogRecovery(principal, body.cellId), {
+        headers: { "cache-control": "no-store" },
+      });
     }
     if (action === "challenge") {
       validatePublicAccessRequest(request);
