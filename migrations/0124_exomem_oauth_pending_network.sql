@@ -1,5 +1,6 @@
 -- Pending app authorizations share a fixed number of places (share-pending-app-authorizations).
--- The digest names the network that holds a place. It is keyed, and it goes with its row.
+-- The digest names the network that holds a place. It is keyed, and it is cleared
+-- when the request is used.
 
 -- A statement that waits for a lock blocks every request queued behind it, so the migration fails
 -- after five seconds instead.

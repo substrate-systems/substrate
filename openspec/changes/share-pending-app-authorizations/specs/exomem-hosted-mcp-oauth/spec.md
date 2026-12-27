@@ -37,4 +37,4 @@ A pending authorization SHALL name its network only by a keyed digest. The diges
 #### Scenario: A pending authorization ends
 
 - **WHEN** a pending authorization is consumed, expires and is pruned, or loses its place
-- **THEN** no stored row holds an address, and the digest is gone with the row
+- **THEN** no stored row holds an address or the digest
