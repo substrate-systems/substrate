@@ -77,18 +77,18 @@ describe("Home's connected services", () => {
     assert.equal(page.control(), undefined);
   });
 
-  it("starts off, and says what goes where once it is on", async () => {
+  it("starts off, and links to what Soundiiz gets", async () => {
     const page = await services([OFF], [ON]);
     await page.shown();
     assert.equal(page.state(), "false");
-    assert.match(page.control()!.textContent!, /Off\. Soundiiz copies playlists to services/);
     assert.match(
       page.control()!.textContent!,
-      /its title, description and tracks\. We add nothing that names you/
+      /Off\. Playlists go to Soundiiz when you ask your AI app/
     );
+    assert.ok(page.dom.window.document.querySelector('a[href$="/privacy#providers"]'));
     await page.press();
     await page.until(() => page.state() === "true", "the switch on");
-    assert.match(page.control()!.textContent!, /On\. Soundiiz copies playlists/);
+    assert.match(page.control()!.textContent!, /On\. Playlists go to Soundiiz/);
     assert.deepEqual(page.posts, [{ on: true }]);
   });
 

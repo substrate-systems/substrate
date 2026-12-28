@@ -109,7 +109,7 @@ describe("Home's listening history", () => {
   });
 
   const BLOCKED: [state: string, says: string[], support: boolean][] = [
-    ["after_move", ["is not ready for your memory yet", "Your token is fine"], false],
+    ["after_move", ["is not ready for your memory yet", "nothing is connected"], false],
     ["title_taken", ["You already have a list named Music Plays", "Rename your list"], false],
     ["title_twice", ["More than one of your lists", "rename the others"], false],
     ["other_account", ["already follows another ListenBrainz account"], true],

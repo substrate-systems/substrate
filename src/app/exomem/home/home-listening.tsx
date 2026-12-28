@@ -37,10 +37,10 @@ type Message = { text: string; error?: boolean; support?: string } | null;
 /** What is in the way, and what helps. Nothing is connected after any of these. */
 const BLOCKED: Record<SourceConnectionBlocked, NonNullable<Message>> = {
   after_move: {
-    text: "Listening history is not ready for your memory yet. Your token is fine, and nothing is connected.",
+    text: "Listening history is not ready for your memory yet, so nothing is connected.",
   },
   title_taken: {
-    text: "You already have a list named Music Plays, and your plays need that name. Rename your list, then connect ListenBrainz again. Your token is fine, and nothing is connected yet.",
+    text: "You already have a list named Music Plays, and your plays need that name. Rename your list, then connect ListenBrainz again. Nothing is connected yet.",
   },
   title_twice: {
     text: "More than one of your lists is named Music Plays. Keep that name for one list and rename the others, then connect ListenBrainz again. Nothing is connected yet.",

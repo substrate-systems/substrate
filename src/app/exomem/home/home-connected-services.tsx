@@ -4,12 +4,12 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { Switch } from "@/components/exomem/Switch";
 import { Collapse } from "@/components/exomem/Transitions";
 import type { SoundiizSwitch } from "@/lib/exomem/cloud-source-connection-contract";
+import { productHref } from "@/lib/exomem/product-href";
 import { changeSoundiiz, NOT_RELEASED, readSoundiiz, SignedOutError } from "./home-api";
 import { HomeListening } from "./home-listening";
 import styles from "./home.module.css";
 
-const SENDS =
-  "Soundiiz copies playlists to services such as Spotify, TIDAL or Qobuz. While this is on, a playlist goes to Soundiiz when you ask your AI app to send it. Soundiiz gets its title, description and tracks. We add nothing that names you.";
+const SENDS = "Playlists go to Soundiiz when you ask your AI app to send them.";
 const NOT_CHANGED = "That did not work, so nothing changed. Try again.";
 const UNCONFIRMED =
   "We could not confirm that change. The switch shows what we last knew. Try again.";
@@ -97,6 +97,11 @@ function HomeSoundiiz({ csrfToken, onSignedOut, onShown }: RowProps) {
           busy={turning !== null}
           onChange={(on) => void change(on)}
         />
+      </div>
+      <div className={styles.inlineStatus}>
+        <a className={styles.inlineButton} href={productHref("/exomem/privacy#providers")}>
+          What Soundiiz gets
+        </a>
       </div>
       <Collapse open={failure !== null}>
         <div className={styles.inlineStatus} role="alert">

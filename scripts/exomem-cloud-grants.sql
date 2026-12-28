@@ -873,7 +873,8 @@ BEGIN
         ON exomem_tenant_lock_home_notices TO exomem_gateway;
     END IF;
     -- Migration 0127: for `records.refresh_source` the gateway reads the identifier of the
-    -- tenant's live connection. The account names stay unreadable to it.
+    -- tenant's live connection. It gets no account names here, but the public lookup answers an
+    -- identifier with the name, so whoever holds this role can learn them.
     IF to_regclass('exomem_source_connections') IS NOT NULL THEN
       GRANT SELECT (tenant_id, provider, identifier, expires_at, ended_at)
         ON exomem_source_connections TO exomem_gateway;
