@@ -39,6 +39,12 @@ const GROWN_MAX = 14;
 const WAVE_MS = 2300;
 /** Notes and links keep this far from the page's text, sideways and up or down (px). */
 const CLEAR = { x: 30, y: 16 };
+/** Over the web, which goes up behind them, the header's parts get more room. */
+const HEADER = "[data-field-header]";
+const HEADER_CLEAR = { x: 44, y: 26 };
+/** The web is drawn for a window this wide, and no larger than this: a wider one gets more notes. */
+const WEB_WIDTH = { phone: 390, desktop: 1280 };
+const MOST_SCALE = 1.34;
 // The Journey board's reach (Journey-Page.dc.html: webTick(), onTap()).
 /** How much larger than its note a halo is. */
 const HALO = 2.2;
@@ -122,7 +128,9 @@ export function FlowField({
   }, []);
   const layout = useMemo(() => {
     if (!size) return null;
-    const width = size.phone ? 390 : 1280;
+    const width = size.phone
+      ? WEB_WIDTH.phone
+      : Math.max(WEB_WIDTH.desktop, Math.round(size.width / MOST_SCALE));
     const scale = size.width / width;
     return buildFieldLayout(width, Math.round(size.height / scale), size.phone, scale);
   }, [size]);
@@ -196,28 +204,40 @@ export function FlowField({
       const area = element.getBoundingClientRect();
       const scale = area.width / layout.vw;
       const parts = [...surface.querySelectorAll(OCCUPIED)];
-      const boxes = parts
-        .map((part) => part.getBoundingClientRect())
-        .filter((box) => box.width && box.height)
-        .map((box) => ({
-          left: (box.left - area.left - CLEAR.x) / scale,
-          right: (box.right - area.left + CLEAR.x) / scale,
-          top: (box.top - area.top - CLEAR.y) / scale,
-          bottom: (box.bottom - area.top + CLEAR.y) / scale,
-        }));
+      const room = (part: Element, clear: typeof CLEAR) => {
+        const box = part.getBoundingClientRect();
+        if (!box.width || !box.height) return [];
+        return [
+          {
+            left: (box.left - area.left - clear.x) / scale,
+            right: (box.right - area.left + clear.x) / scale,
+            top: (box.top - area.top - clear.y) / scale,
+            bottom: (box.bottom - area.top + clear.y) / scale,
+          },
+        ];
+      };
+      // In the public site the header stands outside the page.
+      const boxes = [
+        ...parts.flatMap((part) => room(part, CLEAR)),
+        ...[...document.querySelectorAll(HEADER)].flatMap((part) => room(part, HEADER_CLEAR)),
+      ];
       const under = (x: number, y: number) =>
         boxes.some((b) => x > b.left && x < b.right && y > b.top && y < b.bottom);
       away.current = new Set(layout.nodes.flatMap((n, i) => (under(n.x, n.y) ? [i] : [])));
-      nodes.forEach((node, i) => mark(node, "data-away", away.current.has(i) ? "" : null));
       awayLinks.current = new Set();
+      const linked = new Set<number>();
       layout.edges.forEach((e, k) => {
         const [a, b] = [layout.nodes[e.i], layout.nodes[e.j]];
         let crossed = away.current.has(e.i) || away.current.has(e.j);
         for (let step = 1; step < 12 && !crossed; step++)
           crossed = under(a.x + ((b.x - a.x) * step) / 12, a.y + ((b.y - a.y) * step) / 12);
         if (crossed) awayLinks.current.add(k);
+        else [e.i, e.j].forEach((i) => linked.add(i));
         mark(edges[k], "data-away", crossed ? "" : null);
       });
+      // A note that lost every link would stand alone beside the text.
+      layout.edges.forEach((e) => [e.i, e.j].forEach((i) => !linked.has(i) && away.current.add(i)));
+      nodes.forEach((node, i) => mark(node, "data-away", away.current.has(i) ? "" : null));
       if (web.current && !web.current.pageDraws) field?.relay(web.current);
       // A part that still comes in is measured again where it stops.
       const coming = parts.flatMap((part) =>

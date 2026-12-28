@@ -1,11 +1,12 @@
 /* The flow pages: the landing's ground, type and header (landing/base.module.css), a web behind,
    and one centred column of steps (docs/exomem-design/reference/pages/evermatter-landing.html,
-   its "start" pages). Under 700 px is a phone, and from 1900 px everything grows. */
+   its "start" pages). Under 700 px is a phone. Its larger sizes from 1900 px are
+   left out, and the web goes up behind the header (row (do) of the design record). */
 .page {
   --header-height: 88px;
   /* The step sits in the middle of the window: this band is as high as the header, less 6 px. */
   --foot-height: 82px;
-  --field-top: var(--header-height);
+  --field-top: 0;
   --column: 500px;
 
   display: flex;
@@ -15,7 +16,7 @@
 
 /* Under the site's own header, which is as high as this page's. */
 .inSite {
-  --field-top: 0;
+  --field-top: calc(-1 * var(--header-height));
 
   position: relative;
   min-height: calc(100svh - var(--header-height));
@@ -108,7 +109,7 @@
 /* An app's name can be one unbroken word of 64 characters: it wraps inside the column. */
 .title {
   max-width: 100%;
-  font: 500 clamp(25px, 2.2vw, 40px) / 1.22 var(--font-mono-exo);
+  font: 500 clamp(25px, 2.2vw, 38px) / 1.22 var(--font-mono-exo);
   letter-spacing: -0.04em;
   overflow-wrap: anywhere;
   text-wrap: balance;
@@ -745,6 +746,11 @@
   .page {
     /* A thumb reaches a step that sits a little above the middle. */
     --foot-height: 124px;
+    --field-top: var(--header-height);
+  }
+
+  .inSite {
+    --field-top: 0;
   }
 
   .email {
@@ -796,54 +802,10 @@
 }
 
 @media (min-width: 1900px) {
-  .page {
-    --column: 600px;
-  }
-
-  .lede,
-  .inviteNoteText {
-    font-size: 20px;
-    line-height: 31px;
-  }
-
-  .stepLink,
-  .scope {
-    font-size: 19px;
-    line-height: 28px;
-  }
-
-  .scope::before {
-    top: 13px;
-  }
-
-  .choiceName {
-    font-size: 21px;
-    line-height: 29px;
-  }
-
-  .choiceAlso {
-    font-size: 17px;
-    line-height: 24px;
-  }
-
-  .email,
-  .note,
-  .request,
-  .signedIn,
-  .statusLine,
-  .codeLine:not(.codeLineAlert),
-  .choiceCta,
-  .inviteNoteBy {
-    font-size: 16px;
-    line-height: 25px;
-  }
-
-  .sent,
-  .errorNotice,
-  .codeLineAlert,
-  .facts dd {
+  /* The landing's text grows here (landing/base.module.css), and a step's does not. */
+  :is(main, div).page {
     font-size: 18px;
-    line-height: 28px;
+    line-height: 29px;
   }
 }
 

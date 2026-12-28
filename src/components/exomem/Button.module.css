@@ -247,18 +247,6 @@
   }
 }
 
-@media (min-width: 1900px) {
-  .step {
-    font-size: 20px;
-    line-height: 28px;
-  }
-
-  .ghostStep {
-    font-size: 19px;
-    line-height: 28px;
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
   .step[aria-busy="true"]::before {
     animation: none;

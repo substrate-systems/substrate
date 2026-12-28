@@ -84,14 +84,3 @@
     transform: translateX(6px);
   }
 }
-
-@media (min-width: 1900px) {
-  .form label {
-    font-size: 17px;
-  }
-
-  .line {
-    font-size: 16px;
-    line-height: 23px;
-  }
-}
