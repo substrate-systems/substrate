@@ -21,7 +21,7 @@ This prevents "unable to acquire lock" errors and port hopping after crashes or 
 
 ## Type check
 
-Run `npm run typecheck:fast` after each edit. It uses TypeScript 7, which reads the whole repository in a second or two. CI decides with the project's own compiler, `npx tsc --noEmit`, so run that once before you push.
+`npm run typecheck:fast` checks the types of the whole repository with TypeScript 7. CI decides with the project's own compiler, `npx tsc --noEmit`.
 
 ## Build
 

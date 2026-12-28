@@ -295,6 +295,7 @@ export const recoveryHomeCopy = {
   addApp: "Add an authenticator app",
   signOut: "Sign out",
   signingOut: "Signing out…",
+  signOutFailed: "We could not sign you out. Your recovery may still be open. Try again.",
   expired: "This recovery expired. Sign in again.",
   signIn: "Sign in",
   codeTitle: "Enter your recovery code",
