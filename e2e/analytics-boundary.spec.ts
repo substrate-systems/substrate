@@ -139,7 +139,9 @@ test("a private page sends nothing when it opens directly", async ({ page }) => 
   await page.goto("/exomem/sign-in");
   await expect(page.getByLabel("Email", { exact: true })).toBeVisible();
   await page.goto("/exomem/home");
-  await expect(page.locator("main")).toBeVisible();
+  // Home sends a signed-out visitor on to sign-in. Leaving before that would race its navigation.
+  await expect(page).toHaveURL(/\/sign-in$/);
+  await expect(page.getByLabel("Email", { exact: true })).toBeVisible();
   await page.goto("/robots.txt");
   expect(await sent(page)).toEqual([]);
 });
