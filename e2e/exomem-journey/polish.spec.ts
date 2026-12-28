@@ -17,7 +17,7 @@ async function expectJourneyCentered(page: Page) {
     .evaluate((column) => {
       const main = column.closest("main")!;
       const bounds = column.getBoundingClientRect();
-      const top = main.querySelector("header")!.getBoundingClientRect().bottom;
+      const top = document.querySelector("header")!.getBoundingClientRect().bottom;
       const bottom = main.querySelector('[class*="foot"]')!.getBoundingClientRect().top;
       return (bounds.top + bounds.bottom - top - bottom) / 2;
     });

@@ -42,16 +42,25 @@ import {
 // Keep failed exchanges and their retries so transport failures remain diagnosable.
 test.use({ trace: "retain-on-failure-and-retries" });
 
+/** The code step opens before the server has answered. Its line changes once the email is sent. */
+async function emailSent(page: Page) {
+  await expect(page.getByText(sentCopy.sentTo, { exact: true })).toBeVisible();
+}
+
 async function startWithEmail(page: Page, email: string) {
   await page.goto("/exomem/sign-in");
   await page.getByLabel(startCopy.emailLabel).fill(email);
   await page.getByRole("button", { name: startCopy.web.primary }).click();
   await expect(page.getByRole("heading", { name: sentCopy.title })).toBeVisible();
+  await emailSent(page);
 }
 
-/** Types the emailed code into the slots' one field; the step signs in on the sixth digit. */
+/**
+ * Types the emailed code into the slots' one field; the step signs in on the sixth digit. The role
+ * leaves out the field of an earlier code step that still fades.
+ */
 async function typeCode(page: Page, code: string) {
-  await page.getByLabel(codeCopy.label).fill(code);
+  await page.getByRole("textbox", { name: codeCopy.label }).fill(code);
 }
 
 /** Stands in for an app's callback page and records each request that reaches it. */
@@ -223,6 +232,7 @@ test("an address typed on the landing gets one code, and a corrected one waits i
   const mistyped = uniqueEmail("landing-mistyped");
   await typeOnLanding(mistyped);
   await expect(page.getByRole("heading", { name: sentCopy.title })).toBeVisible();
+  await emailSent(page);
   const corrected = uniqueEmail("landing-corrected");
   await typeOnLanding(corrected);
   await expect(page.getByRole("heading", { name: limitedCopy.title.browser })).toBeVisible();
@@ -232,7 +242,8 @@ test("an address typed on the landing gets one code, and a corrected one waits i
   await context.clearCookies();
   await typeOnLanding(corrected);
   await expect(page.getByRole("heading", { name: sentCopy.title })).toBeVisible();
-  await expect(page.getByText(corrected)).toBeVisible();
+  await expect(page.getByText(corrected, { exact: true })).toBeVisible();
+  await emailSent(page);
   await page.reload();
   await expect(page.getByRole("heading", { name: sentCopy.title })).toBeVisible();
   expect(starts).toEqual([mistyped, corrected, corrected]);
@@ -301,6 +312,7 @@ test("a replaced app request cannot advance the original waiting tab", async ({
   await page.getByLabel(startCopy.emailLabel).fill(owner.email);
   await page.getByRole("button", { name: startCopy.app(client.name).primary }).click();
   await expect(page.getByRole("heading", { name: sentCopy.title })).toBeVisible();
+  await emailSent(page);
   const replacement = await context.newPage();
   await replacement.goto(authorizeRequest(client).url);
   await context.addCookies(owner.cookies);
@@ -335,6 +347,7 @@ test("the emailed code finishes an app's sign-in in its own window", async ({ pa
   await expect(
     page.getByRole("heading", { name: sentCopy.titleForApp(client.name) })
   ).toBeVisible();
+  await emailSent(page);
   const code = await signInCodeFor(owner.email);
 
   // Pasted with the spacing the email's preview shows, the code continues the app's request.
@@ -364,6 +377,7 @@ test("the code of an invitation's email connects the app that asked, in its own 
   await page.getByLabel(startCopy.emailLabel).fill(email);
   await page.getByRole("button", { name: startCopy.app(client.name).primary }).click();
   await expect(page.getByRole("heading", { name: sentCopy.title })).toBeVisible();
+  await emailSent(page);
   // The request gave the open invitation a new token and queued its email, which carries the code.
   await typeCode(page, await startCodeFor(email, "invitation_waiting"));
 
@@ -410,6 +424,7 @@ test("a self-registered assistant's code sign-in ends in a token that opens its 
   await page.getByLabel(startCopy.emailLabel).fill(owner.email);
   await page.getByRole("button", { name: startCopy.app(client.name).primary }).click();
   await expect(page.getByRole("heading", { name: sentCopy.title })).toBeVisible();
+  await emailSent(page);
   await typeCode(page, await signInCodeFor(owner.email));
   await page.getByRole("button", { name: consentCopy.connect, exact: true }).click();
   await page.waitForURL("https://assistant.example.test/**", { timeout: 2 * AFTER_CONNECT_MS });

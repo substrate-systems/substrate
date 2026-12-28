@@ -1,20 +1,36 @@
 "use client";
 
-import { useCallback, useLayoutEffect, useRef, type ReactNode } from "react";
+import { useCallback, useContext, useLayoutEffect, useRef, type ReactNode } from "react";
 import { FlowField, type FieldKind } from "@/components/exomem/FlowField";
 import { PairedTiles } from "@/components/exomem/PairedTiles";
 import { CLIENT_PLATFORM_GLYPHS } from "@/lib/exomem-hosted/client-platforms";
 import { productHref } from "@/lib/exomem/product-href";
 import base from "../landing/base.module.css";
+import { InSite } from "./in-site";
 import { JourneyHeader } from "./JourneyHeader";
 import { RequestLine } from "./RequestLine";
 import { SourceLink } from "./SourceLink";
+import { STEP_GOES, StepChange } from "./StepChange";
 import styles from "./journey.module.css";
 
-/** The design's step change: the tile glides to its new place and size. */
-const GLIDE = { duration: 480, easing: "cubic-bezier(0.2, 0.7, 0.2, 1)" };
+/** Once the old step's text has gone, the tile glides to its new place and size. */
+const GLIDE = {
+  delay: STEP_GOES.duration,
+  duration: 480,
+  easing: "cubic-bezier(0.2, 0.7, 0.2, 1)",
+  fill: "backwards",
+} as const;
 /** Where the tile was last, on the page: another flow page may take over from this one. */
-let tileWas: { x: number; y: number; width: number; beside: string | null } | null = null;
+let tileWas: {
+  x: number;
+  y: number;
+  width: number;
+  beside: string | null;
+  /** A wait has held it there, so nothing goes before it glides on. */
+  stayed?: boolean;
+} | null = null;
+/** How many flow pages show: with none left, the next one's tile has no place to come from. */
+let showing = 0;
 
 /** The app tile: its glyph is a mark, not a logo, and its name is the tile's title. */
 export type AppTile = {
@@ -153,15 +169,26 @@ export function JourneyPage({
   useLayoutEffect(() => {
     if (focusHeading && previousStep.current !== stepKey) {
       // A step's own field comes first (a selector list would pick the h1, which precedes it).
+      const step = content.current?.querySelector("[data-step]");
       const target =
-        content.current?.querySelector<HTMLElement>("[data-step-focus]") ??
-        content.current?.querySelector<HTMLElement>("h1");
+        step?.querySelector<HTMLElement>("[data-step-focus]") ??
+        step?.querySelector<HTMLElement>("h1");
       target?.focus({ preventScroll: true });
     }
     previousStep.current = stepKey;
   }, [stepKey, focusHeading]);
   const tiles = useRef<HTMLDivElement>(null);
   const beside = app?.name ?? null;
+  const waits = !children;
+  useLayoutEffect(() => {
+    showing += 1;
+    return () => {
+      showing -= 1;
+      queueMicrotask(() => {
+        if (!showing) tileWas = null;
+      });
+    };
+  }, []);
   useLayoutEffect(() => {
     const tile = tiles.current?.querySelector<HTMLElement>("[data-own-tile]");
     const column = tiles.current?.parentElement;
@@ -178,16 +205,21 @@ export function JourneyPage({
     const [was, is] = [tileWas, place()];
     // Beside the same app as before, the two glide together.
     const gliding = beside && was?.beside === beside ? tile.parentElement! : tile;
-    if (was && !matchMedia("(prefers-reduced-motion: reduce)").matches)
-      gliding.animate?.(
-        [
-          {
-            transform: `translate(${was.x - is.x}px, ${was.y - is.y}px) scale(${was.width / is.width})`,
-          },
-          { transform: "none" },
-        ],
-        GLIDE
-      );
+    const from =
+      was && `translate(${was.x - is.x}px, ${was.y - is.y}px) scale(${was.width / is.width})`;
+    if (from && waits) {
+      // It stays where it was until it knows what comes under it.
+      gliding.style.transform = from;
+      tileWas = { ...was, stayed: true };
+      return () => {
+        gliding.style.transform = "";
+      };
+    }
+    if (from && !matchMedia("(prefers-reduced-motion: reduce)").matches)
+      gliding.animate?.([{ transform: from }, { transform: "none" }], {
+        ...GLIDE,
+        delay: was.stayed ? 0 : GLIDE.delay,
+      });
     tileWas = is;
     // The step can grow or shrink before the next one comes.
     const follow = new ResizeObserver(() => {
@@ -195,11 +227,10 @@ export function JourneyPage({
     });
     follow.observe(column);
     return () => follow.disconnect();
-  }, [stepKey, beside]);
-  return (
-    <main className={`${base.page} ${styles.page} brand-evermatter`} data-alive-surface>
-      <FlowField kind={kind} onLit={onPairMotionComplete ? fieldLit : undefined} />
-      <JourneyHeader signedIn={signedIn} email={headerEmail} mainPage={mainPage} />
+  }, [stepKey, beside, waits]);
+  const field = <FlowField kind={kind} onLit={onPairMotionComplete ? fieldLit : undefined} />;
+  const text = (
+    <>
       <div className={styles.center} data-field-content>
         <div className={styles.column}>
           <div ref={tiles} data-field-clear>
@@ -210,9 +241,7 @@ export function JourneyPage({
             />
           </div>
           <div ref={content} className={styles.content}>
-            <div key={stepKey} className={styles.step} data-field-lines>
-              {children}
-            </div>
+            <StepChange stepKey={stepKey}>{children}</StepChange>
           </div>
         </div>
       </div>
@@ -221,6 +250,19 @@ export function JourneyPage({
         {sourcePage === null ? null : <SourceLink href={sourcePage} />}
       </div>
       <div ref={status} className={styles.status} role="status" aria-live="polite" aria-atomic />
+    </>
+  );
+  // In the public site only the text comes and goes with the page.
+  return useContext(InSite) ? (
+    <div className={`${styles.page} ${styles.inSite}`} data-alive-surface>
+      {field}
+      <main className={styles.text}>{text}</main>
+    </div>
+  ) : (
+    <main className={`${base.page} ${styles.page} brand-evermatter`} data-alive-surface>
+      {field}
+      <JourneyHeader signedIn={signedIn} email={headerEmail} mainPage={mainPage} />
+      {text}
     </main>
   );
 }

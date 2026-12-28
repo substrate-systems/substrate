@@ -1,14 +1,6 @@
 "use client";
 
-import {
-  useEffect,
-  useEffectEvent,
-  useId,
-  useRef,
-  useState,
-  useSyncExternalStore,
-  type FormEvent,
-} from "react";
+import { useEffect, useEffectEvent, useId, useRef, useState, type FormEvent } from "react";
 import { Button, ButtonLink } from "@/components/exomem/Button";
 import { TextField } from "@/components/exomem/TextField";
 import {
@@ -16,7 +8,6 @@ import {
   FORMER_COOKIE_PATHS,
   moveFormerCookies,
 } from "@/lib/exomem-hosted/hosted-browser";
-import { EXOMEM_SENDER } from "@/lib/exomem-hosted/mail-sender";
 import { START_LIMITS, type StartLimit } from "@/lib/exomem/access-limits";
 import { inboxProvider, inboxProviderForDomain, inboxUrl, phoneMailApp } from "@/lib/exomem/inbox";
 import { currentExomemTheme, currentExomemThemeChoice } from "@/lib/exomem/theme";
@@ -51,7 +42,9 @@ import {
   type StoredCodeStep,
 } from "./code-step-store";
 import { SignInCode, type SpentCode } from "./sign-in-code-form";
-import { ChallengeError, useTurnstile } from "./turnstile";
+import { endsWithin } from "./ends-within";
+import { botCheck, ChallengeError, useBotCheck } from "./turnstile";
+import { useHydrated } from "./use-hydrated";
 import { useOnline } from "./use-online";
 import type { PasskeyAvailability } from "../_factors/availability";
 import { passkeySignInCopy } from "../_factors/copy";
@@ -69,9 +62,6 @@ type StartContext =
 /** The unreachable step's first wait before it reads the server again, in seconds. */
 const FIRST_WAIT = 8;
 
-/** Configuration: Cloudflare's test site key locally and in tests, the real one in production. */
-const SITE_KEY = process.env.NEXT_PUBLIC_EXOMEM_TURNSTILE_SITE_KEY?.trim() || null;
-
 type StartFlowProps = {
   context: StartContext;
   reviewerEnabled: boolean;
@@ -84,23 +74,38 @@ type StartFlowProps = {
   /** A notice to show over the form when it first appears (signed out, a spent link). */
   notice?: { text: string; attention: boolean } | null;
   focusHeading?: boolean;
-  /** An address the person typed on the page before this one: the flow asks for its code at once. */
+  /**
+   * An address the person typed on the page before this one: the flow opens on its code step and
+   * sends at once.
+   */
   handedAddress?: string | null;
 };
 
 type StartOutcome =
-  | { kind: "sent"; retryAfterSeconds: number; limitedBy: StartLimit | null }
+  | { kind: "sent"; retryAfterSeconds: number; limitedBy: StartLimit | null; codeInDoubt: boolean }
   | { kind: "challenge_failed" | "invalid_email" | "failed" };
+
+/**
+ * The last request got no answer: the person went on without it, or it took too long. The server
+ * may have sent its email all the same, and only the answer brings the cookie that the code needs.
+ */
+let codeInDoubt = false;
 
 /**
  * POST /api/evermatter/access/start. Every request that passes the challenge answers the
  * same 202, so the page never learns, and never says, whether the address has an
  * account. Only the challenge and the address's own shape can fail visibly.
  */
-async function requestStart(email: string, turnstileToken: string): Promise<StartOutcome> {
+async function requestStart(
+  email: string,
+  turnstileToken: string,
+  dropped: AbortSignal
+): Promise<StartOutcome> {
   let response: Response;
+  let body: { error?: unknown; retryAfterSeconds?: unknown; limitedBy?: unknown } | null;
+  await moveFormerCookies(FORMER_COOKIE_PATHS.signIn);
+  const time = endsWithin(15_000, dropped);
   try {
-    await moveFormerCookies(FORMER_COOKIE_PATHS.signIn);
     response = await fetch("/api/evermatter/access/start", {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -114,28 +119,25 @@ async function requestStart(email: string, turnstileToken: string): Promise<Star
       }),
       credentials: "same-origin",
       cache: "no-store",
-      signal: AbortSignal.timeout(15_000),
+      signal: time.signal,
     });
+    body = await response.json().catch(() => null);
   } catch {
+    codeInDoubt = true;
     return { kind: "failed" };
+  } finally {
+    time.done();
   }
-  const body = (await response.json().catch(() => null)) as {
-    error?: unknown;
-    retryAfterSeconds?: unknown;
-    limitedBy?: unknown;
-  } | null;
   if (
     response.status === 202 &&
     typeof body?.retryAfterSeconds === "number" &&
     Number.isInteger(body.retryAfterSeconds) &&
     body.retryAfterSeconds >= 0
   ) {
-    return {
-      kind: "sent",
-      retryAfterSeconds: body.retryAfterSeconds,
-      // The limit that refused the request, or null when an email was queued for it.
-      limitedBy: START_LIMITS.find((limit) => limit === body.limitedBy) ?? null,
-    };
+    // The limit that refused the request, or null when an email was queued for it.
+    const limitedBy = START_LIMITS.find((limit) => limit === body.limitedBy) ?? null;
+    if (!limitedBy) codeInDoubt = false;
+    return { kind: "sent", retryAfterSeconds: body.retryAfterSeconds, limitedBy, codeInDoubt };
   }
   if (response.status === 400 && body?.error === "challenge_failed") {
     return { kind: "challenge_failed" };
@@ -148,10 +150,6 @@ function emailDomain(address: string): string {
   return address.slice(address.lastIndexOf("@") + 1).toLowerCase();
 }
 
-const noStoreEvents = () => () => {};
-const isClient = () => true;
-const isServer = () => false;
-
 /**
  * Start with your email, check your email, and the reviewer sign-in beside them. A tab that
  * already asked for an email whose code can still work opens on the code step again
@@ -163,7 +161,7 @@ export function StartFlow(props: StartFlowProps) {
   // save it, and its expiry depends on the clock, so a fresh read on a later render would remount
   // the steps. A state initialiser alone would read storage in the first client render, which
   // must match the server's.
-  const hydrated = useSyncExternalStore(noStoreEvents, isClient, isServer);
+  const hydrated = useHydrated();
   const formNonce = props.context.kind === "app" ? props.context.nonce : null;
   const [decision, setDecision] = useState<{ restored: StoredCodeStep | null } | null>(null);
   if (hydrated && decision === null) {
@@ -188,52 +186,51 @@ function StartSteps({
 }: StartFlowProps & { restored: StoredCodeStep | null }) {
   const [step, setStep] = useState<
     "form" | "sent" | "limited" | "reviewer" | "unreachable" | "second"
-  >(restored ? "sent" : "form");
+  >(restored || handedAddress ? "sent" : "form");
   const online = useOnline();
   const [retryIn, setRetryIn] = useState(FIRST_WAIT);
   // A restored code step takes the focus as a fresh one does, so typing goes straight to the field.
-  const [focusStep, setFocusStep] = useState(focusHeading || restored !== null);
+  const [focusStep, setFocusStep] = useState(focusHeading || step === "sent");
   const [email, setEmail] = useState(restored?.email ?? handedAddress ?? "");
-  const [sentEmail, setSentEmail] = useState(restored?.email ?? "");
+  // The address of the code step: where the email goes or went.
+  const [sentEmail, setSentEmail] = useState(restored?.email ?? handedAddress ?? "");
   const [discoveredProvider, setDiscoveredProvider] = useState<{
     domain: string;
     id: string | null;
   } | null>(null);
   const requestVersion = useRef(0);
+  /** The request for an email that runs. Nobody waits for a dropped one, so nothing is said of it. */
+  const request = useRef<AbortController | null>(null);
   const discovery = useRef<AbortController | null>(null);
   const [sentVersion, setSentVersion] = useState(0);
   const form = useRef<HTMLFormElement>(null);
   const focusEmail = useRef(false);
-  const [sending, setSending] = useState(false);
+  const [sending, setSending] = useState(handedAddress !== null);
   const [failure, setFailure] = useState<"challenge" | "invalidEmail" | null>(null);
   const [shownNotice, setShownNotice] = useState(notice ?? null);
   const [retryAt, setRetryAt] = useState(restored?.retryAt ?? 0);
   // When this window's latest email was asked for: the code it carries works for a fixed time from then.
   const [sentAt, setSentAt] = useState<number | null>(restored?.sentAt ?? null);
+  // The code step opens with the press, and the server has not said yet that an email goes out.
+  const opening = step === "sent" && sentAt === null;
   const [spent, setSpent] = useState<SpentCode | null>(null);
-  // A minute after the send, the step adds the spam hint: the send whose minute has passed.
-  const [lateFor, setLateFor] = useState<number | null>(null);
-  const late = sentAt !== null && lateFor === sentAt;
-  // The limit that refused the last request; read only on the limited step.
-  const [limitedBy, setLimitedBy] = useState<StartLimit>("address");
+  // Why the last request sent nothing, and what to do; read only on the limited step.
+  const [limited, setLimited] = useState({ title: "", lede: "" });
   // The countdown's clock; the timer below moves it to the present within a second.
   const [now, setNow] = useState(restored?.sentAt ?? 0);
   const resendButton = useRef<HTMLButtonElement>(null);
-  const {
-    mount: challengeHost,
-    token: challengeToken,
-    reset: resetChallenge,
-    start: startChallenge,
-    asking,
-  } = useTurnstile(SITE_KEY);
-  // Under the field, and taking room only while Cloudflare shows its check.
+  // It takes room only while Cloudflare wants a click.
+  const { place, asking } = useBotCheck(step !== "reviewer" && step !== "second");
   const challenge = (
-    <div className={asking ? styles.challengeShown : styles.challenge} ref={challengeHost} />
+    <div className={asking ? styles.challengeShown : styles.challenge}>
+      {asking ? <StepNote announce>{sentCopy.oneClick}</StepNote> : null}
+      <div ref={place} />
+    </div>
   );
 
   const waitLeft = retryAt - now;
   const resendLabel = sending
-    ? "Sending…"
+    ? sentCopy.sending
     : waitLeft > 0
       ? sentCopy.resendIn(resendWait(waitLeft / 1000))
       : sentCopy.resend;
@@ -261,12 +258,13 @@ function StartSteps({
   useEffect(
     () => () => {
       requestVersion.current += 1;
+      request.current?.abort();
       discovery.current?.abort();
     },
     []
   );
 
-  /** Looks up the inbox while the email sends, so the sent step opens with its button. */
+  /** Looks up the inbox while the email sends, for the button of the code step. */
   function discoverInbox(address: string) {
     const domain = emailDomain(address);
     if (inboxProviderForDomain(domain)) return;
@@ -293,7 +291,7 @@ function StartSteps({
       });
   }
   useEffect(() => {
-    if ((step !== "sent" && step !== "limited") || !sentEmail) return;
+    if ((step !== "sent" && step !== "limited") || opening) return;
     const version = requestVersion.current;
     const controller = new AbortController();
     // The session cookie belongs to the browser that redeems the link, so this tab can only
@@ -309,6 +307,7 @@ function StartSteps({
         return;
       }
       checking = true;
+      const time = endsWithin(10_000, controller.signal);
       try {
         const response = await fetch("/api/evermatter/access/session", {
           method: "POST",
@@ -316,7 +315,7 @@ function StartSteps({
           body: JSON.stringify({ expectedEmail: sentEmail, ...(formNonce ? { formNonce } : {}) }),
           credentials: "same-origin",
           cache: "no-store",
-          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]),
+          signal: time.signal,
         });
         const body = response.ok ? await response.json() : null;
         if (
@@ -330,6 +329,7 @@ function StartSteps({
       } catch {
         /* A later authoritative read can recover a missed tab notification. */
       } finally {
+        time.done();
         checking = false;
       }
       if (again) {
@@ -353,7 +353,7 @@ function StartSteps({
       window.removeEventListener("focus", resume);
       document.removeEventListener("visibilitychange", resume);
     };
-  }, [step, sentEmail, formNonce, sentVersion]);
+  }, [step, opening, sentEmail, formNonce, sentVersion]);
   useEffect(() => {
     // While the person's own retry runs, its answer decides the step.
     if (step !== "unreachable" || sending) return;
@@ -400,26 +400,33 @@ function StartSteps({
       window.removeEventListener("online", back);
     };
   }, [step, sending]);
-  useEffect(() => {
-    if (sentAt === null) return;
-    const timer = window.setTimeout(
-      () => setLateFor(sentAt),
-      Math.max(0, sentAt + 60_000 - Date.now())
-    );
-    return () => window.clearTimeout(timer);
-  }, [sentAt]);
   // Once no code can work here, the field goes and the focus moves to the way on: a new email.
   useEffect(() => {
     if (spent !== null) resendButton.current?.focus();
   }, [spent]);
   useEffect(() => {
-    if ((step !== "sent" && step !== "limited") || waitLeft <= 0) return;
+    if ((step !== "sent" && step !== "limited") || opening || sending) return;
+    // The person can ask again now: the check for that begins before the press.
+    if (waitLeft <= 0) return botCheck.prepare();
     const timer = window.setTimeout(() => setNow(Date.now()), Math.min(1000, waitLeft));
     return () => window.clearTimeout(timer);
-  }, [step, waitLeft]);
+  }, [step, waitLeft, opening, sending]);
 
-  async function send() {
+  /** From the form: the code step opens with the press, and the check and the send run behind it. */
+  function open() {
     if (sending) return;
+    setSentEmail(email);
+    setSentAt(null);
+    setRetryAt(0);
+    setFailure(null);
+    setFocusStep(true);
+    setStep("sent");
+    void send(true);
+  }
+
+  /** `opens`: the code step has opened for this request, and closes when nothing was sent. */
+  async function send(opens = false) {
+    if (sending && !opens) return;
     const version = ++requestVersion.current;
     const address = email;
     setSending(true);
@@ -427,19 +434,21 @@ function StartSteps({
     discoverInbox(address);
     let outcome: StartOutcome;
     try {
-      const token = await challengeToken();
+      const token = await botCheck.token();
       if (version !== requestVersion.current) return;
-      outcome = await requestStart(address, token);
+      const controller = new AbortController();
+      request.current = controller;
+      outcome = await requestStart(address, token, controller.signal);
     } catch (error) {
       outcome = { kind: error instanceof ChallengeError ? "challenge_failed" : "failed" };
     }
     if (version !== requestVersion.current) return;
-    resetChallenge();
     setSending(false);
     if (outcome.kind === "sent") {
       setFailure(null);
       setSentEmail(address);
-      setSentVersion(version);
+      // A new email starts the code again. What was typed while the first one went out stays.
+      if (!opens) setSentVersion(version);
       const at = Date.now();
       setRetryAt(at + outcome.retryAfterSeconds * 1000);
       setNow(at);
@@ -455,7 +464,10 @@ function StartSteps({
       }
       setShownNotice(null);
       setFocusStep(true);
-      if (outcome.limitedBy) setLimitedBy(outcome.limitedBy);
+      if (outcome.limitedBy) {
+        const lede = outcome.codeInDoubt ? limitedCopy.ledeCodeInDoubt : limitedCopy.lede;
+        setLimited({ title: limitedCopy.title[outcome.limitedBy], lede: lede[outcome.limitedBy] });
+      }
       setStep(outcome.limitedBy ? "limited" : "sent");
       return;
     }
@@ -465,16 +477,21 @@ function StartSteps({
       setFocusStep(true);
       setStep("unreachable");
     } else {
-      setSentVersion(version);
       setFailure(outcome.kind === "invalid_email" ? "invalidEmail" : "challenge");
-      // The address is what to fix, so the cursor goes back to it (the form step only; a resend has no field).
-      if (outcome.kind === "invalid_email")
-        form.current?.querySelector<HTMLInputElement>('input[name="email"]')?.focus();
+      if (!opens) {
+        setSentVersion(version);
+        return;
+      }
+      // Back to the form with the address in it. A refused address is what to fix, so the cursor
+      // goes there; else the step says what happened.
+      focusEmail.current = outcome.kind === "invalid_email";
+      setFocusStep(outcome.kind !== "invalid_email");
+      setStep("form");
     }
   }
 
   // The stored code step stays until a new code replaces it: a refused request leaves the old code good.
-  const sendHanded = useEffectEvent(() => void send());
+  const sendHanded = useEffectEvent(() => void send(true));
   useEffect(() => {
     if (!handedAddress) return;
     // A turn later: an effect that React only rehearses then sends nothing.
@@ -485,6 +502,8 @@ function StartSteps({
   function changeAddress() {
     clearCodeStep();
     requestVersion.current += 1;
+    // Its late answer would replace the cookie that the code of the next email needs.
+    request.current?.abort();
     focusEmail.current = true;
     setSending(false);
     setFailure(null);
@@ -568,7 +587,7 @@ function StartSteps({
         </>
       ) : step === "limited" ? (
         <>
-          <StepHeading title={limitedCopy.title[limitedBy]} lede={limitedCopy.lede[limitedBy]} />
+          <StepHeading title={limited.title} lede={limited.lede} />
           {failure ? (
             <StepNotice attention announce>
               {failureCopy[failure]}
@@ -604,21 +623,17 @@ function StartSteps({
           <StepHeading
             title={context.kind === "app" ? sentCopy.titleForApp(context.app) : sentCopy.title}
           />
-          <SentLine email={sentEmail} onChange={changeAddress} />
+          <SentLine email={sentEmail} sending={opening} onChange={changeAddress} />
+          {challenge}
           <SignInCode
             key={sentVersion}
             formNonce={formNonce}
+            waiting={opening}
+            hint={sentCopy.spam}
             sentAt={sentAt}
             onSpent={setSpent}
             onSecondStep={() => setStep("second")}
           />
-          {challenge}
-          {spent === null ? (
-            <StepNote>
-              {sentCopy.from(EXOMEM_SENDER.senderEmail)}
-              {late ? ` ${sentCopy.spam}` : null}
-            </StepNote>
-          ) : null}
           {failure ? (
             <StepNotice attention announce>
               {failureCopy[failure]}
@@ -681,19 +696,19 @@ function StartSteps({
             onChange={(value) => {
               setEmail(value);
               setFailure(null);
-              void startChallenge();
+              botCheck.prepare();
             }}
+            onTouch={() => botCheck.prepare()}
             onSubmit={() => {
               passkey.clearMessage();
-              void send();
+              open();
             }}
             refused={failure === "invalidEmail"}
             // With passkeys on, the field's autofill also lists saved passkeys (decision 2).
             autoComplete={passkey.offered ? "username webauthn" : "email"}
-            challenge={challenge}
           >
-            <Button variant="primary" size="step" type="submit" working={sending}>
-              {sending ? "Sending…" : heading.primary}
+            <Button variant="primary" size="step" type="submit">
+              {heading.primary}
             </Button>
           </EmailField>
           {passkey.offered ? (

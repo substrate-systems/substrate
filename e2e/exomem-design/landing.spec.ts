@@ -3,7 +3,7 @@
 // exomem-journey/flows.spec.ts; this spec covers what a visitor does on the landing itself.
 
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { emailCheckCopy } from "../../src/app/exomem/_journey/copy";
+import { codeCopy, emailCheckCopy, sentCopy } from "../../src/app/exomem/_journey/copy";
 import { runningAnimations } from "./accessibility";
 
 const HEADINGS = [
@@ -19,6 +19,17 @@ const HEADINGS = [
 ];
 
 const starts = (page: Page) => page.getByRole("link", { name: "Start with your email" });
+
+/** Answers a request for an email as the server does, once the returned function has run. */
+async function holdSend(page: Page) {
+  let answer = () => {};
+  const answered = new Promise<void>((resolve) => (answer = resolve));
+  await page.route("**/api/evermatter/access/start", async (route) => {
+    await answered;
+    await route.fulfill({ status: 202, json: { retryAfterSeconds: 60, limitedBy: null } });
+  });
+  return () => answer();
+}
 
 test("every way in leads to the sign-in page, and keeps the address out of its URL", async ({
   page,
@@ -45,11 +56,21 @@ test("every way in leads to the sign-in page, and keeps the address out of its U
 
   const requested: string[] = [];
   page.on("request", (request) => requested.push(decodeURIComponent(request.url())));
+  const answer = await holdSend(page);
+  const header = await page.getByRole("banner").elementHandle();
   await field.fill("somebody@example.test");
   await field.press("Enter");
+  // The code step is there before the server has answered, and says no more than is true.
   await expect(page).toHaveURL(/\/exomem\/sign-in$/);
-  await expect(page.getByLabel("Email", { exact: true })).toHaveValue("somebody@example.test");
+  await expect(page.getByLabel(codeCopy.label)).toBeFocused();
+  const said = page.getByRole("status").filter({ hasText: "somebody@example.test" });
+  await expect(said).toContainText(sentCopy.sendingTo);
+  answer();
+  await expect(said).toContainText(sentCopy.sentTo);
+  // One movement: the page was changed, and no new one loaded.
+  expect(await header!.evaluate((element) => element.isConnected)).toBe(true);
   expect(requested.filter((url) => url.includes("somebody"))).toEqual([]);
+  expect(await page.evaluate(() => JSON.stringify(history.state))).not.toContain("somebody");
 });
 
 test("the line under the email field answers a pause, and its suggestion works by keyboard", async ({
@@ -92,9 +113,10 @@ test("the line under the email field answers a pause, and its suggestion works b
   await expect(page.getByRole("button", { name: "else@example.com" })).toBeVisible();
   await page.waitForTimeout(700);
   expect(new URL(page.url()).pathname).toBe("/exomem");
+  await holdSend(page);
   await field.press("Enter");
   await expect(page).toHaveURL(/\/exomem\/sign-in$/);
-  await expect(page.getByLabel("Email", { exact: true })).toHaveValue("else@example.con");
+  await expect(page.getByTitle("else@example.con")).toBeVisible();
 });
 
 test("the phone menu fades as it closes, and is out of reach at once", async ({ page }) => {
@@ -295,7 +317,8 @@ test("a second click counts while the first page still goes, and so does Back", 
             if (!old) return;
             watch.disconnect();
             // Held, so that a slow machine does not end it first.
-            const [fade] = old.getAnimations();
+            // An entrance of the page itself can still be there, before the fade.
+            const fade = old.getAnimations().at(-1)!;
             fade.pause();
             setTimeout(() => {
               if (then === "back") history.back();
@@ -310,19 +333,41 @@ test("a second click counts while the first page still goes, and so does Back", 
     );
   const title = page.locator(`main:not(${LEAVING}) h1`);
   await page.goto("/exomem");
+  const header = await page.getByRole("banner").elementHandle();
   await leaveAnd("Privacy");
   await expect(page).toHaveURL(/\/privacy$/);
   await expect(title).toHaveText("Privacy");
+  // The same document: a link that the browser opened by itself would load a new one.
+  expect(await header!.evaluate((element) => element.isConnected)).toBe(true);
   await page.goBack();
   await expect(title).toHaveText("Terms");
   await page.goBack();
   await expect(title).toHaveText(HEADINGS[0]);
+
+  // The way back has ended, so that the next page to leave is the landing.
+  await expect(page.locator("main")).toHaveCount(1);
 
   await leaveAnd("back");
   await expect(page).toHaveURL(/\/exomem$/);
   await expect(title).toHaveText(HEADINGS[0]);
   await expect(page.locator("main")).toHaveCount(1);
   await expect(page.locator("main")).toHaveCSS("opacity", "1");
+});
+
+test("a link to a part of another page opens there, and the keyboard goes on from there", async ({
+  page,
+}) => {
+  await page.goto("/exomem/docs");
+  const banner = page.getByRole("banner");
+  const menu = banner.getByRole("button", { name: "Menu" });
+  if (await menu.isVisible()) await menu.press("Enter");
+  await banner.getByRole("link", { name: "Your data", exact: true }).press("Enter");
+  const part = page.locator("#yours");
+  await expect(part).toBeFocused();
+  await expect(part.getByRole("heading").first()).toBeInViewport();
+  // The browser would ring the whole part after a key.
+  await expect(part).toHaveCSS("outline-style", "none");
+  await expect(part).toHaveCSS("box-shadow", "none");
 });
 
 test("links to the parts of the page before this one land on the part that says the same", async ({

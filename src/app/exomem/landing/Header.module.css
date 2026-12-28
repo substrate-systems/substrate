@@ -113,6 +113,10 @@
   stroke-linecap: round;
 }
 
+.bare :is(.nav[data-menu], .account, .menu) {
+  display: none;
+}
+
 @media (hover: hover) and (pointer: fine) {
   .nav a:hover::after {
     transform: none;

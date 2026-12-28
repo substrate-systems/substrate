@@ -4,6 +4,8 @@ import {
   filterPostHogCapture,
   filterVercelAnalyticsEvent,
   isPrivateExomemPath,
+  isSignInPath,
+  privateExomemPaths,
   shouldReloadAnalyticsDocument,
   shouldMountAnalytics,
 } from "../privacy";
@@ -27,6 +29,32 @@ test("private hosted pages are excluded without hiding the public Exomem page", 
   assert.equal(shouldReloadAnalyticsDocument(false, "/exomem/home"), false);
   assert.equal(shouldReloadAnalyticsDocument(true, "/exomem/home"), true);
   assert.equal(shouldReloadAnalyticsDocument(true, "/exomem"), false);
+});
+
+// Catches a rule for the sign-in page that lets another private page keep the document too.
+test("only the sign-in page stays in a document that had analytics", () => {
+  const atRoot = privateExomemPaths.map((path) => path.slice("/exomem".length));
+  for (const path of [...privateExomemPaths, ...atRoot.filter(isPrivateExomemPath)]) {
+    const stays = path === "/exomem/sign-in" || path === "/sign-in";
+    for (const address of [path, `${path}/`]) {
+      assert.equal(isSignInPath(address), stays, address);
+      assert.equal(shouldReloadAnalyticsDocument(true, address), !stays, address);
+    }
+    assert.equal(shouldReloadAnalyticsDocument(true, `${path}/deeper`), true, path);
+  }
+});
+
+// Catches a private page that keeps analytics because its address writes a letter as a code, and an
+// address with a broken code that stops the check.
+test("a private page is known by its address in any spelling", () => {
+  for (const address of ["/exomem/sign%2Din", "/sign%2din", "https://evermatter.ai/%73ign-in/"]) {
+    assert.equal(isPrivateExomemPath(address), true, address);
+    assert.equal(isSignInPath(address), true, address);
+    assert.equal(shouldMountAnalytics(address), false, address);
+  }
+  assert.equal(isPrivateExomemPath("/exomem/%68ome/memory"), true);
+  assert.equal(isPrivateExomemPath("/exomem/home/%zz"), true);
+  assert.equal(isPrivateExomemPath("/exomem/%zz"), false);
 });
 
 test("Vercel and PostHog filters drop private events", () => {

@@ -20,8 +20,9 @@
   display: none;
 }
 
-/* The keyboard goes on from the new page's start; a ring around the whole page would say nothing. */
-.place > main:focus-visible {
+/* The keyboard goes on from here (landing/continue-from.ts). A ring around a whole page, or a whole
+   part of one, would say nothing. */
+.place [data-continues]:focus-visible {
   outline: none;
   box-shadow: none;
 }

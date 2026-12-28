@@ -1,8 +1,16 @@
 "use client";
 
 import { productHref } from "@/lib/exomem/product-href";
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+} from "react";
 import Link from "next/link";
+import { useSelectedLayoutSegment } from "next/navigation";
 import { EXOMEM_SIGN_IN_EVENT_KEY, getPrivateJson } from "@/lib/exomem-hosted/hosted-browser";
 import styles from "./EmailStart.module.css";
 
@@ -16,7 +24,10 @@ export function LandingSession({
   className: string;
 }) {
   const [authenticated, setAuthenticated] = useState<boolean | null>(null);
+  // No account link shows over the steps of sign-in, and the steps ask for themselves.
+  const asks = useSelectedLayoutSegment() !== "sign-in";
   useEffect(() => {
+    if (!asks) return;
     let timer = 0;
     let requestTimeout = 0;
     let controller: AbortController | null = null;
@@ -64,7 +75,7 @@ export function LandingSession({
       window.removeEventListener("storage", signInChanged);
       document.removeEventListener("visibilitychange", refresh);
     };
-  }, []);
+  }, [asks]);
   return (
     <Session.Provider value={authenticated}>
       <div className={className}>{children}</div>
@@ -72,27 +83,53 @@ export function LandingSession({
   );
 }
 
-/** Where an account link leads, by what this browser's session read said. */
-export function useLandingAccount() {
-  const authenticated = useContext(Session);
-  return {
-    authenticated,
-    href: productHref(authenticated === true ? "/exomem/home" : "/exomem/sign-in"),
-  };
+/** What this browser's session read said: null until it has answered. */
+export const useLandingAccount = () => useContext(Session);
+
+/** The way in, by what the session read said. The page changes into sign-in; Home is a document of its own. */
+export function EntryLink({
+  soon,
+  ...link
+}: {
+  /** The person is about to follow it, so the page is fetched whole and waits for the press. */
+  soon: boolean;
+} & Omit<ComponentProps<typeof Link>, "href" | "prefetch" | "onNavigate">) {
+  const authenticated = useLandingAccount();
+  const href = productHref(authenticated === true ? "/exomem/home" : "/exomem/sign-in");
+  return (
+    <Link
+      {...link}
+      href={href}
+      prefetch={soon && !authenticated}
+      onNavigate={(event) => {
+        if (!authenticated) return;
+        event.preventDefault();
+        window.location.assign(href);
+      }}
+    />
+  );
 }
 
 /** The account link in the header. All its labels keep their room, so nothing moves when it changes. */
-export function LandingAccountLink({ className }: { className: string }) {
-  const { authenticated, href } = useLandingAccount();
+export function LandingAccountLink({
+  className,
+  onClick,
+}: {
+  className: string;
+  onClick?: () => void;
+}) {
+  const authenticated = useLandingAccount();
   const label = authenticated === true ? "Home" : authenticated === false ? "Sign in" : "Open";
   return (
-    <Link
-      href={href}
+    <EntryLink
+      // A tap on a phone gives no notice, so the page waits from the moment that it can be needed.
+      soon={authenticated === false}
       className={className}
+      onClick={onClick}
       aria-label={authenticated === null ? "Open Evermatter" : undefined}
     >
       <OneLabel labels={["Home", "Sign in", "Open"]} label={label} />
-    </Link>
+    </EntryLink>
   );
 }
 

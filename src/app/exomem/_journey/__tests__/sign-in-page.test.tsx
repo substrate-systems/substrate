@@ -37,7 +37,7 @@ before(() => {
       passkeyAvailability: () => ({ signIn: false, here: false }),
     },
   });
-  mock.module("../../sign-in/sign-in-client", {
+  mock.module("../../(site)/sign-in/sign-in-client", {
     defaultExport: (props: Record<string, unknown>): ReactNode =>
       createElement("main", null, JSON.stringify(props)),
   });
@@ -45,7 +45,7 @@ before(() => {
 after(() => mock.reset());
 
 it("the page document carries no vault path when a download return is pending", async () => {
-  const { default: SignInPage } = await import("../../sign-in/page");
+  const { default: SignInPage } = await import("../../(site)/sign-in/page");
   const html = renderToString(await SignInPage());
   assert.ok(!html.includes(VAULT_PATH), "the raw path is absent");
   assert.ok(!html.includes(encodeURIComponent(VAULT_PATH)), "the encoded path is absent");

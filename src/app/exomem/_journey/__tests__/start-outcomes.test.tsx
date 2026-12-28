@@ -48,13 +48,8 @@ before(() => {
   mock.module("../turnstile", {
     namedExports: {
       ChallengeError: class ChallengeError extends Error {},
-      useTurnstile: () => ({
-        mount: () => {},
-        token: async () => "token",
-        reset: () => {},
-        start: async () => {},
-        asking: false,
-      }),
+      botCheck: { prepare() {}, token: async () => "token" },
+      useBotCheck: () => ({ place: () => {}, asking: false }),
     },
   });
 });
@@ -95,6 +90,7 @@ async function open(answer: Answer, makeFlow: () => Promise<ReactElement>) {
   let held: Promise<void> | undefined;
   const codesTried: string[] = [];
   const addressesSent: string[] = [];
+  const addressesDropped: string[] = [];
   for (const [key, value] of Object.entries({
     window: dom.window,
     document: dom.window.document,
@@ -102,8 +98,16 @@ async function open(answer: Answer, makeFlow: () => Promise<ReactElement>) {
     IS_REACT_ACT_ENVIRONMENT: true,
     fetch: async (url: string, init?: RequestInit) => {
       if (String(url).endsWith("/api/evermatter/access/start")) {
-        addressesSent.push(JSON.parse(String(init?.body)).email);
-        await held;
+        const { email } = JSON.parse(String(init?.body));
+        const signal = init!.signal!;
+        addressesSent.push(email);
+        const dropped = new Promise((_, reject) =>
+          signal.addEventListener("abort", () => reject(signal.reason))
+        );
+        await Promise.race([held, dropped]).catch((reason) => {
+          addressesDropped.push(email);
+          throw reason;
+        });
         return new Response(JSON.stringify(answer.body), { status: answer.status });
       }
       if (String(url).endsWith("/api/evermatter/access/session")) sessionChecks += 1;
@@ -174,6 +178,8 @@ async function open(answer: Answer, makeFlow: () => Promise<ReactElement>) {
     sessionChecks: () => sessionChecks,
     codesTried: () => codesTried,
     addressesSent: () => addressesSent,
+    /** The addresses whose request the page ended before its answer. */
+    addressesDropped: () => addressesDropped,
     /** Types into the code slots' one field, as a keyboard, a paste or autofill does. */
     async typeCode(value: string) {
       const field = document.querySelector<HTMLInputElement>('input[name="code"]')!;
@@ -357,14 +363,117 @@ it("takes the address it suggests, and sends that one", async () => {
   }
 });
 
-// Catches the words about spam with no sender to look for.
-it("names the sender on the code step", async () => {
-  const start = await submitAddress({
-    status: 202,
-    body: { retryAfterSeconds: 59, limitedBy: null },
-  });
+// Catches a step that waits for the server, one that says "Sent" before it is, and a code typed
+// early that is lost or goes out before its email.
+it("opens the code step with the press, and says that it sends until the server has answered", async () => {
+  const start = await open({ status: 202, body: { retryAfterSeconds: 59 } }, webFlow);
   try {
-    assert.ok(start.page().includes(sentCopy.from("hello@evermatter.ai")), start.page());
+    const release = start.hold();
+    await start.submit("person@example.com");
+    assert.equal(start.focused(), start.codeInput());
+    assert.ok(start.page().includes(sentCopy.sendingTo), start.page());
+    assert.ok(start.page().includes(sentCopy.sending), start.page());
+    assert.equal(start.page().includes(sentCopy.sentTo), false, start.page());
+    await start.typeCode("418290");
+    assert.deepEqual(start.codesTried(), []);
+
+    release();
+    await start.settle();
+    assert.ok(start.page().includes(sentCopy.sentTo), start.page());
+    assert.deepEqual(start.codesTried(), ["418290"]);
+    assert.deepEqual(start.addressesSent(), ["person@example.com"]);
+  } finally {
+    await start.close();
+  }
+});
+
+it("goes back to the form, with the address and the reason, when the bot check was refused", async () => {
+  const start = await submitAddress({ status: 400, body: { error: "challenge_failed" } });
+  try {
+    assert.equal(start.input()?.value, "person@example.com");
+    assert.ok(start.page().includes(failureCopy.challenge), start.page());
+    assert.equal(start.focused()?.textContent, startCopy.web.title);
+  } finally {
+    await start.close();
+  }
+});
+
+const press = (label: string) =>
+  act(async () =>
+    [...document.querySelectorAll("button")].find((button) => button.textContent === label)!.click()
+  );
+const change = () => press(sentCopy.change);
+
+it("stays with the address when the person changes it before the server has answered", async () => {
+  const start = await open({ status: 202, body: { retryAfterSeconds: 59 } }, webFlow);
+  try {
+    const release = start.hold();
+    await start.submit("person@example.com");
+    await change();
+    release();
+    await start.settle();
+    assert.equal(start.focused(), start.input());
+    assert.equal(start.input()!.value, "person@example.com");
+  } finally {
+    await start.close();
+  }
+});
+
+// Catches a late answer for the earlier address: its cookie would replace the one that the newer
+// email's code needs. Also a step that then says that nothing was sent, which nobody can know.
+for (const [way, leave] of [
+  ["changes the address", change],
+  ["leaves the page", (start: Awaited<ReturnType<typeof open>>) => start.reload()],
+] as const) {
+  it(`drops the request, and says nothing of it, when the person ${way} during the send`, async () => {
+    const start = await open({ status: 202, body: { retryAfterSeconds: 59 } }, webFlow);
+    try {
+      const release = start.hold();
+      await start.submit("typo@example.com");
+      await leave(start);
+      await start.settle();
+      assert.deepEqual(start.addressesDropped(), ["typo@example.com"]);
+      assert.equal(start.page().includes(failureCopy.challenge), false, start.page());
+      assert.ok(start.page().includes(startCopy.web.lede), start.page());
+
+      release();
+      await start.submit("person@example.com");
+      await start.settle();
+      assert.ok(start.page().includes(sentCopy.sentTo), start.page());
+      assert.deepEqual(start.addressesDropped(), ["typo@example.com"]);
+      assert.deepEqual(start.addressesSent(), ["typo@example.com", "person@example.com"]);
+    } finally {
+      await start.close();
+    }
+  });
+}
+
+// Catches a person who types the code of the email that the dropped request still brought, and only
+// reads that it is wrong.
+it("says what to do if a code fails after a dropped request, until an email goes out", async () => {
+  const answer = { status: 202, body: { retryAfterSeconds: 59, limitedBy: "browser" } };
+  const start = await open(answer, webFlow);
+  try {
+    const release = start.hold();
+    await start.submit("typo@example.com");
+    await change();
+    release();
+    await start.submit("person@example.com");
+    await start.settle();
+    assert.ok(start.page().includes(limitedCopy.ledeCodeInDoubt.browser), start.page());
+
+    await press(sentCopy.differentEmail);
+    start.recover({ status: 202, body: { retryAfterSeconds: 59 } });
+    await start.submit("person@example.com");
+    await start.settle();
+    assert.ok(start.page().includes(sentCopy.sentTo), start.page());
+
+    await change();
+    start.recover({ status: 202, body: { retryAfterSeconds: 59, limitedBy: "browser" } });
+    await start.submit("person@example.com");
+    await start.settle();
+    assert.ok(start.page().includes(limitedCopy.lede.browser), start.page());
+    assert.equal(start.page().includes(limitedCopy.ledeCodeInDoubt.browser), false, start.page());
   } finally {
     await start.close();
   }
@@ -454,7 +563,8 @@ it("leaves the step to the person's own retry while that runs", async () => {
     assert.equal(start.page().includes("Trying again in"), false, "no countdown runs");
     // Words in its place, so that the button under the line holds still.
     assert.ok(start.page().includes("Trying again now."), start.page());
-    await pass(20);
+    // Longer than the first wait of the countdown, and shorter than the 15 s that a request gets.
+    await pass(12);
     assert.equal(start.healthChecks(), 0);
     assert.ok(start.page().includes("We can’t reach Evermatter"), start.page());
     release();
@@ -489,6 +599,26 @@ it("asks whether the person signed in only on those events, never on a timer", a
     assert.equal(start.sessionChecks(), 3, "returning to the tab checks");
   } finally {
     await start.close();
+  }
+});
+
+// Safari 16.4, Chrome 111 and Firefox 111 have no AbortSignal.any. Catches a use of it that ends the
+// request for an email before it leaves, or the check for a sign-in without a word.
+it("sends, and checks for a sign-in, in a browser without AbortSignal.any", async () => {
+  const any = Object.getOwnPropertyDescriptor(AbortSignal, "any")!;
+  Reflect.deleteProperty(AbortSignal, "any");
+  try {
+    const start = await submitAddress({ status: 202, body: { retryAfterSeconds: 59 } });
+    try {
+      await start.settle();
+      assert.deepEqual(start.addressesSent(), ["person@example.com"]);
+      assert.ok(start.page().includes(sentCopy.sentTo), start.page());
+      assert.equal(start.sessionChecks(), 1);
+    } finally {
+      await start.close();
+    }
+  } finally {
+    Object.defineProperty(AbortSignal, "any", any);
   }
 });
 
@@ -629,7 +759,7 @@ it("asks for one code for an address from the landing page, and for none on a re
   const start = await open(SENT, async () => {
     const { handOverAddress } = await import("../start-handover");
     const { saveCodeStep } = await import("../code-step-store");
-    const { default: SignInClient } = await import("../../sign-in/sign-in-client");
+    const { default: SignInClient } = await import("../../(site)/sign-in/sign-in-client");
     const now = Date.now();
     saveCodeStep({
       email: "earlier@example.com",
@@ -663,7 +793,7 @@ it("a refused address from the landing page leaves the earlier code step for a r
   const start = await open(refused, async () => {
     const { handOverAddress } = await import("../start-handover");
     const { saveCodeStep } = await import("../code-step-store");
-    const { default: SignInClient } = await import("../../sign-in/sign-in-client");
+    const { default: SignInClient } = await import("../../(site)/sign-in/sign-in-client");
     const now = Date.now();
     saveCodeStep({
       email: "earlier@example.com",
@@ -693,7 +823,7 @@ it("an address from the landing page that is over two minutes old sends nothing 
   const key = "evermatter-start-address";
   const start = await open(SENT, async () => {
     const { handOverAddress } = await import("../start-handover");
-    const { default: SignInClient } = await import("../../sign-in/sign-in-client");
+    const { default: SignInClient } = await import("../../(site)/sign-in/sign-in-client");
     handOverAddress("typed@example.com");
     const kept = JSON.parse(window.sessionStorage.getItem(key) ?? "null") as { at: number };
     window.sessionStorage.setItem(key, JSON.stringify({ ...kept, at: kept.at - 121_000 }));

@@ -8,16 +8,31 @@ import styles from "./Mark.module.css";
 const { useState, useEffect } = React;
 const cx = (...a: (string | false | null | undefined)[]) => a.filter(Boolean).join(" ");
 
+/** How long the stroke runs to where it belongs (`--exo-w` in Mark.module.css), and a bit. */
+const STROKE_MS = 950;
+
 /** 'failed' un-writes the stroke, then rests. */
 export function useSettled(state: MarkState): MarkState {
   const [current, setCurrent] = useState({ requested: state, settled: state });
   if (current.requested !== state) setCurrent({ requested: state, settled: state });
   useEffect(() => {
     if (state !== "failed") return;
-    const t = setTimeout(() => setCurrent({ requested: state, settled: "rest" }), 950);
+    const t = setTimeout(() => setCurrent({ requested: state, settled: "rest" }), STROKE_MS);
     return () => clearTimeout(t);
   }, [state]);
   return current.requested === state ? current.settled : state;
+}
+
+/** The dots ahead of the stroke move while it is written, and until it stands still. */
+function useWriting(writes: boolean): boolean {
+  const [moves, setMoves] = useState(writes);
+  if (writes && !moves) setMoves(true);
+  useEffect(() => {
+    if (writes) return;
+    const timer = setTimeout(() => setMoves(false), STROKE_MS);
+    return () => clearTimeout(timer);
+  }, [writes]);
+  return writes || moves;
 }
 
 export function Dots({ pts, row, r }: { pts: [number, number][]; row: number[]; r: number }) {
@@ -85,12 +100,13 @@ export function Mark({
   const L = sm ? 10 : 18;
   const n = markNumbers(L, s, { steps, step, value });
   const cls = n.cls === "breathe" && !breathe ? "" : n.cls;
+  const writing = useWriting(n.b > n.w);
   return (
     <svg
       className={cx(
         styles.mark,
         cls && styles[cls],
-        n.b > n.w && styles.writing,
+        writing && styles.writing,
         tile === "idle" && styles.tileIdle,
         tile === "stopped" && styles.tileStopped,
         className

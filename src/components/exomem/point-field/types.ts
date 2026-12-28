@@ -93,6 +93,12 @@ export interface Drawing {
   readonly pointerLights?: boolean;
   /** The points make a little room for the pointer. */
   readonly pointerPushes?: boolean;
+  /**
+   * The page itself shows what the points have become, in their place: the canvas stays empty and
+   * at rest until `giveBack`, when it shows the points again to fly on from there.
+   */
+  readonly pageDraws?: boolean;
+  giveBack?(): void;
   /** Overrides each point's own pull: used by a drawing whose targets move all the time. */
   readonly spring?: { pull: number; damping: number };
   /** Paint the last points first, so that the first ones stay on top. */

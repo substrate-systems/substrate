@@ -6,6 +6,11 @@
   pointer-events: none;
 }
 
+/* The points of the page before still fly to their places, or the page goes and they fly on. */
+.field[data-arriving] {
+  visibility: hidden;
+}
+
 /* The web of a flow page, drawn in SVG. Notes are solid mixed fills (R45), so no link shows
    through a note. In the dark the light of a connection is the Journey board's; on a light
    ground the same light needs stronger lines (evermatter-landing.html). */

@@ -15,7 +15,7 @@ The facts this change rests on, with where each lives in the repository:
 - The outbox expires a row at its own `expires_at`, cancels a row whose `stillHolds` check returns nothing at claim, and retries a refused send until the row expires (`email-outbox.ts`).
 - Operator routes under `/api/exomem/admin/` take `EXOMEM_ADMIN_TOKEN` through `requireRateLimitedExomemOperator` (`operator-admin.ts`).
 - Before this change, the link path had its own route (`magic-link/redeem`) with an email-confirmation branch for another browser, a recovery receipt that could name an expired or used link, and a resend route for that page (`magic-link/recover`).
-- The start page's waiting step checks `/api/exomem/access/session` when it opens, when another tab announces a sign-in (`storage` event) and when the tab regains focus. It never polls on a timer.
+- The start page's waiting step checks `/api/exomem/access/session` once the server has answered, when another tab announces a sign-in (`storage` event) and when the tab regains focus. It never polls on a timer.
 
 ## Decisions
 
@@ -111,12 +111,10 @@ What remains:
 The step had a lede that hedged ("It says what happens next"), a card with two notes, a free-text field and a Continue button. It now leads with the field:
 
 1. The heading: "Check your email", or "Check your email to connect {app}" for an assistant's sign-in. The paired tiles above it already draw the assistant's glyph.
-2. "Sent to {address}" with Change, above the code.
+2. "Sent to {address}" with Change, above the code; "Sending to" until the server has answered.
 3. Six slots in two groups of three, over one native input. The input carries the accessible name "Sign-in code", `autocomplete="one-time-code"`, `inputmode="numeric"` and takes the focus when the step opens. It keeps digits only, so a pasted "418 290" fills all six. The step sends the code when the sixth digit lands.
-4. One line under the slots, which is also the field's description: "If your email has a code, type its six digits. The page goes on by itself." while the field waits; then "Checking…", or the error from decision 6. When the field goes away, its sentence stands in the field's place. Each is announced through the page's live region.
-5. The sender, in a line under that: "The email is from {address}.", with the address from `EXOMEM_SENDER`. The subject differs by outcome (a code, or a waitlist place), so the line names only what every email shares. It goes away with the field.
-6. A minute after the send, "Nothing after a minute? Look in spam." in the same line as the sender.
-7. The inbox shortcut ("Open Gmail ↗", "Open your email app ↗") as the main action when the page knows the inbox, and "Send again" with its countdown.
+4. One line under the slots: "Nothing after a minute? Look in spam." while the field waits; then "Checking…", or the error from decision 6, which are the field's description too. When the field goes away, its sentence stands in the field's place. Each but the first is announced through the page's live region.
+5. The inbox shortcut ("Open Gmail ↗", "Open your email app ↗") as the main action when the page knows the inbox, and "Send again" with its countdown.
 
 Every address gets the same step, so the page reveals nothing about accounts, and no line claims a code that a waitlist email does not carry.
 

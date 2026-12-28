@@ -11,22 +11,22 @@ export function EmailField({
   form,
   value,
   onChange,
+  onTouch,
   onSubmit,
   refused,
   autoComplete,
-  challenge,
   children,
 }: {
   form: RefObject<HTMLFormElement | null>;
   value: string;
   onChange: (value: string) => void;
+  /** The person begins with the field. */
+  onTouch: () => void;
   /** The address is good, or the person sent it a second time as it is. */
   onSubmit: () => void;
   /** The server refused this address. */
   refused: boolean;
   autoComplete: string;
-  /** Cloudflare's check, which takes room only when it asks for a click. */
-  challenge: ReactNode;
   children: ReactNode;
 }) {
   const id = useId();
@@ -62,6 +62,7 @@ export function EmailField({
         placeholder="you@example.com"
         required
         value={value}
+        onFocus={onTouch}
         onChange={(event) => {
           onChange(event.target.value);
           check.check(event.target.value);
@@ -84,7 +85,6 @@ export function EmailField({
           )}
         </p>
       </Collapse>
-      {challenge}
       <div className={styles.submit}>{children}</div>
     </form>
   );

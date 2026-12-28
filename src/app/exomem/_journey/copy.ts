@@ -56,17 +56,19 @@ export const sentCopy = {
   /**
    * The board says "Check your email". The step is the same for every address and claims nothing
    * about it: an owner, an admitted or an invited person gets a code, a person on the waitlist
-   * gets an email that says what happens next (deviation (j)). So the heading and the field's
-   * line stay true for every outcome.
+   * gets an email that says what happens next (deviation (j)). So the heading stays true for every
+   * outcome.
    */
   title: "Check your email",
   /** An app's sign-in names the app that waits for it. */
   titleForApp: (app: string) => `Check your email to connect ${app}`,
   sentTo: "Sent to",
+  /** The step opens at once, and the server has not answered yet. */
+  sendingTo: "Sending to",
+  sending: "Sending…",
+  /** Over Cloudflare's own check, on the rare day that it wants one. */
+  oneClick: "Cloudflare needs one click first. Then we send the email.",
   change: "Change",
-  /** The sender is the one thing that every email shares, so the line is true for each outcome. */
-  from: (sender: string) => `The email is from ${sender}.`,
-  /** Shown once a minute has passed since the send, when the email may have gone to spam. */
   spam: "Nothing after a minute? Look in spam.",
   resend: "Send again",
   resendIn: (wait: string) => `Send again ${wait}`,
@@ -78,9 +80,8 @@ export const sentCopy = {
  * only in the window that asked for it, so an app's own browser window finishes there too.
  */
 export const codeCopy = {
+  /** The field's name for a screen reader. */
   label: "Sign-in code",
-  /** Under the empty field, and its description: true whether or not the email has a code. */
-  hint: "If your email has a code, type its six digits. The page goes on by itself.",
   working: "Checking…",
   /**
    * Every refusal, whatever its cause: the server never says which part was wrong, and its try
@@ -113,6 +114,18 @@ export const limitedCopy = {
       "This address was asked for several times this hour, so we didn’t send another. Use the latest email from us, or check spam.",
     browser: "You asked a moment ago, so we didn’t send this one.",
     ip: "Too many requests from your network, so we didn’t send an email.",
+  } satisfies Record<StartLimit, string>,
+  /**
+   * After a request that got no answer: the page cannot know whether it arrived. If it did, the
+   * code of its email lacks the cookie that the answer brings, and an earlier code is spent. If it
+   * did not, an earlier code still works.
+   */
+  ledeCodeInDoubt: {
+    address:
+      "This address was asked for several times this hour, so we didn’t send another. If the code from your latest email doesn’t work here, send again when you can.",
+    browser:
+      "You asked a moment ago, so we didn’t send this one. If the code from your latest email doesn’t work here, send again when you can.",
+    ip: "Too many requests from your network, so we didn’t send an email. If the code from your latest email doesn’t work here, send again when you can.",
   } satisfies Record<StartLimit, string>,
   /** `when` is a duration in words (`waitInWords`), never a clock reading that could be mistaken for a time of day. */
   wait: (when: string) => `You can ask again ${when}.`,

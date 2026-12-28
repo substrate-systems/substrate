@@ -19,17 +19,26 @@ const SECTIONS = [
 /** The fade of the menu as it closes (Header.module.css). */
 const CLOSING_MS = 170;
 
-/** `page` is the page that it stands over, or null for the landing. */
 export function Header({
   ref: header,
   page,
+  bare,
 }: {
   ref: RefObject<HTMLElement | null>;
+  /** The page that it stands over, or null for the landing. */
   page: string | null;
+  /** Over the steps of sign-in it has the logo and the theme alone. */
+  bare: boolean;
 }) {
   const menuButton = useRef<HTMLButtonElement>(null);
   const [menu, setMenu] = useState<"closed" | "open" | "closing">("closed");
   const open = menu === "open";
+  const [over, setOver] = useState(page);
+  if (over !== page) {
+    // Back and Forward change the page under an open menu.
+    setOver(page);
+    if (open) setMenu("closed");
+  }
 
   function close() {
     const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -68,7 +77,7 @@ export function Header({
   }
 
   return (
-    <header ref={header} className={styles.header}>
+    <header ref={header} className={`${styles.header} ${bare ? styles.bare : ""}`}>
       <div className={`${base.width} ${styles.row}`}>
         <Link href={productHref("/exomem")} className={styles.logo} onClick={close}>
           <Wordmark />
@@ -102,7 +111,7 @@ export function Header({
         <div className={styles.theme}>
           <ThemeToggle align="end" turn />
         </div>
-        <LandingAccountLink className={styles.account} />
+        <LandingAccountLink className={styles.account} onClick={close} />
         <button
           ref={menuButton}
           type="button"
