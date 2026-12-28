@@ -5,15 +5,17 @@ import { JSDOM, VirtualConsole } from "jsdom";
 import { act, createElement } from "react";
 import { recoveryHomeCopy } from "../copy";
 
-// This runner loads no CSS, so stylesheets are stood in for.
+// This runner loads no CSS, so stylesheets are stood in for, and so are the drawings.
 const SRC = new URL("../../../../", import.meta.url);
 before(() => {
   for (const folder of ["app/exomem/", "components/exomem/"])
     for (const file of readdirSync(new URL(folder, SRC), { recursive: true }) as string[])
       if (file.endsWith(".module.css"))
         mock.module(new URL(folder + file, SRC).href, { defaultExport: {} });
-  for (const name of ["Wordmark", "ThemeToggle", "Mark"])
-    mock.module(`../../../../components/exomem/${name}`, { namedExports: { [name]: () => null } });
+  for (const name of ["AliveGraph", "Wordmark", "ThemeToggle", "Mark"])
+    mock.module(`../../../../components/exomem/${name}`, {
+      namedExports: { [name]: () => null, fireAlive: () => {} },
+    });
 });
 after(() => mock.reset());
 
@@ -39,10 +41,6 @@ async function signOut(answer: () => Promise<Response>) {
     self: dom.window,
     document: dom.window.document,
     HTMLElement: dom.window.HTMLElement,
-    ResizeObserver: class {
-      observe() {}
-      disconnect() {}
-    },
     IS_REACT_ACT_ENVIRONMENT: true,
     fetch: async (url: string) =>
       String(url).endsWith("/recovery/sign-out") ? answer() : refusal(503, "UNAVAILABLE")(),
