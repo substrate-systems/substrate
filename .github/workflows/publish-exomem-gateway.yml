@@ -48,7 +48,7 @@ jobs:
                 '
           )"
           test -n "$ci_run_id"
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
       - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
@@ -70,7 +70,7 @@ jobs:
           provenance: mode=max
           sbom: true
       - name: Attest the exact gateway image
-        uses: actions/attest@508db95dd578ae2727ebd6217d5ba78e4fbda05d # v4
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
         with:
           subject-name: ghcr.io/substrate-systems/substrate-gateway
           subject-digest: ${{ steps.build.outputs.digest }}
