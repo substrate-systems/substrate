@@ -98,7 +98,7 @@
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.13.0",
-    "@fission-ai/openspec": "2.1.1",
+    "@fission-ai/openspec": "2.4.1",
     "@opentelemetry/sdk-logs": "^0.220.0",
     "@opentelemetry/sdk-trace-base": "^2.6.0",
     "@playwright/test": "^1.62.1",
@@ -121,10 +121,5 @@
     "tidewave": "^0.6.0",
     "tsx": "^4.21.0",
     "yaml": "^2.8.2"
-  },
-  "overrides": {
-    "@fission-ai/openspec": {
-      "cross-spawn": "^7.1.2"
-    }
   }
 }
