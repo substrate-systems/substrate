@@ -47,6 +47,11 @@ export function dayMonth(iso: string, timeZone?: string): string {
   return format(iso, { day: "numeric", month: "long" }, timeZone);
 }
 
+/** "31 October 2027", for a date that can be a year away. */
+export function dayMonthYear(iso: string, timeZone?: string): string {
+  return format(iso, { day: "numeric", month: "long", year: "numeric" }, timeZone);
+}
+
 /** "today", "yesterday" or "31 October": the reader's calendar day, in their zone. */
 export function dayWord(iso: string, clock: Clock): string {
   const behind =

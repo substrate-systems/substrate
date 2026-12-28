@@ -65,6 +65,16 @@ type CloudTransferContext = Omit<CloudTransferEnvironment, "publicBaseUrl"> & {
   publicBaseUrl: string;
 };
 
+/** Beyond 2^53 a JSON number no longer echoes exactly, so the cell answers that call. */
+export function isEchoableId(id: unknown): id is JsonRpcId {
+  return typeof id === "string" || (typeof id === "number" && Number.isSafeInteger(id));
+}
+
+/** The answer to a call that the gateway refuses, in the shape of the cell's own refusals. */
+export function cloudToolRefusal(id: JsonRpcId, error: ToolError) {
+  return frame(id, failure(error));
+}
+
 /**
  * The call the gateway serves, or null when the cell must see the request
  * (a batch, a notification, another method, another tool, or a header that
@@ -82,9 +92,7 @@ export function parseCloudTransferCall(
   }
   if (!message || typeof message !== "object" || Array.isArray(message)) return null;
   const { jsonrpc, id, method, params } = message as Record<string, unknown>;
-  // Beyond 2^53 a JSON number no longer echoes exactly, so the cell answers that call.
-  const echoable = typeof id === "string" || (typeof id === "number" && Number.isSafeInteger(id));
-  if (jsonrpc !== "2.0" || method !== "tools/call" || !echoable) return null;
+  if (jsonrpc !== "2.0" || method !== "tools/call" || !isEchoableId(id)) return null;
   if (!params || typeof params !== "object" || Array.isArray(params)) return null;
   const { name, arguments: args } = params as Record<string, unknown>;
   if (typeof name !== "string" || !Object.hasOwn(CLOUD_TRANSFER_TOOLS, name)) return null;

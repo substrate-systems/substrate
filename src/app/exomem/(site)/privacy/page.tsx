@@ -33,7 +33,7 @@ export default function ExomemPrivacyPage() {
   return (
     <ExomemPublicPage
       title="Privacy"
-      note="Revised 27 December 2026"
+      note="Revised 28 December 2026"
       drawing={{ summary: privacySummary(exportOffered) }}
       start={
         <div data-prose>
@@ -72,6 +72,16 @@ export default function ExomemPrivacyPage() {
             a transcript provider; it never keeps the video or its audio.
           </li>
           <li>
+            <strong>Listening history:</strong> when you connect ListenBrainz in Home, the name of
+            that ListenBrainz account, the dates of the connection, an earlier account name that you
+            confirm, and the plays that Cloud then saves in your account. We do not keep the
+            ListenBrainz token that you enter.
+          </li>
+          <li>
+            <strong>Sending playlists:</strong> whether you turned on sending playlists to Soundiiz,
+            and when.
+          </li>
+          <li>
             <strong>Operations and security data:</strong> timestamps, coarse counts and sizes, a
             per-tenant quiet hour derived from those counts to schedule maintenance, client/protocol
             version, opaque request and resource identifiers, rate-limit records, service health,
@@ -99,15 +109,16 @@ export default function ExomemPrivacyPage() {
         <p>
           Pages and documents that a person saves can contain information about other people. We
           store that information only in the saving person&apos;s private account and do not publish
-          it. It reaches only the service providers listed on this page and the clients the account
-          holder connects. We keep it while the account holder keeps the saved item, including in
-          their Trash; after the account is deleted, copies expire on the schedule under
-          &ldquo;Retention, export, and deletion&rdquo; below. Our lawful basis is legitimate
-          interest (GDPR Article 6(1)(f)): the account holder&apos;s interest in keeping a private
-          copy of what they read. A person named in saved content can ask for its erasure through
-          the contact address above. They can also object to this processing under GDPR Article 21
-          through the same address. This section is the information we provide under GDPR Article
-          14(5)(b).
+          it. It reaches only the service providers listed on this page, the clients the account
+          holder connects, and Soundiiz when the account holder has turned it on and they, or an AI
+          client acting for them, ask to send it a playlist, as described below. We keep it while
+          the account holder keeps the saved item, including in their Trash; after the account is
+          deleted, copies expire on the schedule under &ldquo;Retention, export, and deletion&rdquo;
+          below. Our lawful basis is legitimate interest (GDPR Article 6(1)(f)): the account
+          holder&apos;s interest in keeping a private copy of what they read. A person named in
+          saved content can ask for its erasure through the contact address above. They can also
+          object to this processing under GDPR Article 21 through the same address. This section is
+          the information we provide under GDPR Article 14(5)(b).
         </p>
       </Section>
 
@@ -149,6 +160,29 @@ export default function ExomemPrivacyPage() {
           provider processes those prompts and results under its own terms and privacy policy;
           disconnecting the client revokes its future Evermatter access but does not delete data
           already handled by that provider.
+        </p>
+        <p>
+          Soundiiz is a French service, run by BRICKOFT, that copies playlists to music services.
+          Evermatter sends it nothing until you turn this on in Home. It is off at first, and you
+          can turn it off there at any time. While it is on, a playlist goes to Soundiiz when you,
+          or an AI client acting for you, ask to send it. Soundiiz then receives the title of that
+          playlist, its description and the music service it should go to if they are given, and its
+          tracks: their titles, artists, albums and recording codes (ISRC). We add nothing that
+          names you or your account. From then on, Soundiiz handles the playlist under its own{" "}
+          <a href="https://soundiiz.com/terms">terms and privacy policy</a>.
+        </p>
+        <p>
+          ListenBrainz is a public listening history, run by the MetaBrainz Foundation. Evermatter
+          sends it nothing about you until you connect it in Home. Our servers then send it the
+          token that you enter, to check whose account it is. After that they send only the name of
+          that account, with how many plays to list and from what time, to read its public plays:
+          when you connect, every few hours on a schedule, and when you, or an AI client acting for
+          you, ask for a refresh. We add nothing that names your Evermatter account. This stops
+          within five minutes when you disconnect ListenBrainz in Home, when the connection runs out
+          after one year, or when your account is deleted. A new token at ListenBrainz does not stop
+          it. We keep the account name and the dates until your Evermatter account is deleted.
+          ListenBrainz handles what it receives under MetaBrainz&apos;s own{" "}
+          <a href="https://metabrainz.org/privacy">privacy policy</a>.
         </p>
         <p>
           We use service providers only as needed to operate Evermatter: Vercel for the public web,

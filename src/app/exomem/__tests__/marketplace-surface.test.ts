@@ -117,6 +117,46 @@ describe("Exomem marketplace public surface", () => {
     assert.match(privacy, /notice record.*for 3 years/);
   });
 
+  it("names Soundiiz where content can go, with what it gets and when", async () => {
+    const blocks = await renderPrivacyBlocks(true);
+
+    assert.ok(blocks.some((text) => /other people.*Soundiiz when the account holder has turned it on and they, or an AI client acting for them, ask to send it/.test(text)));
+    const recipient = blocks.find((text) => text.startsWith("Soundiiz is"));
+    assert.ok(recipient);
+    assert.match(recipient, /BRICKOFT/);
+    assert.match(recipient, /nothing until you turn this on in Home\. It is off at first/);
+    assert.match(recipient, /you can turn it off there at any time/);
+    assert.match(recipient, /While it is on, .* when you, or an AI client acting for you, ask to send it/);
+    assert.match(recipient, /title.*description.*music service.*tracks: their titles, artists, albums and recording codes/);
+    assert.match(recipient, /its own terms and privacy policy/);
+
+    const terms = source("src/app/exomem/(site)/terms/page.tsx").replace(/\s+/g, " ");
+    assert.match(terms, /to a service that you turned on or connected in Home/);
+    assert.ok(
+      blocks.some((text) => /whether you turned on sending playlists to Soundiiz, and when/.test(text))
+    );
+  });
+
+  it("names ListenBrainz with what it gets, from whom, when it starts and what ends it", async () => {
+    const blocks = await renderPrivacyBlocks(true);
+
+    const recipient = blocks.find((text) => text.startsWith("ListenBrainz is"));
+    assert.ok(recipient);
+    assert.match(recipient, /MetaBrainz Foundation/);
+    assert.match(recipient, /nothing about you until you connect it in Home/);
+    assert.match(
+      recipient,
+      /Our servers then send it the token that you enter, to check whose account/
+    );
+    assert.match(recipient, /After that they send only the name of that account/);
+    assert.match(recipient, /when you connect, every few hours on a schedule/);
+    assert.match(recipient, /when you, or an AI client acting for you, ask for a refresh/);
+    assert.match(recipient, /stops within five minutes when you disconnect/);
+    assert.match(recipient, /runs out after one year/);
+    assert.match(recipient, /new token at ListenBrainz does not stop it/);
+    assert.ok(blocks.some((text) => /We do not keep the ListenBrainz token/.test(text)));
+  });
+
   // The support page publishes the Article 16 notice route: its four fields, the statement of
   // reasons and the urgent police path.
   it("publishes the notice route, its fields and the police path", () => {

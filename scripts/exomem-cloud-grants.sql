@@ -872,6 +872,18 @@ BEGIN
       GRANT SELECT (tenant_id, change, operation, occurred_at)
         ON exomem_tenant_lock_home_notices TO exomem_gateway;
     END IF;
+    -- Migration 0127: for `records.refresh_source` the gateway reads the identifier of the
+    -- tenant's live connection. It gets no account names here, but the public lookup answers an
+    -- identifier with the name, so whoever holds this role can learn them.
+    IF to_regclass('exomem_source_connections') IS NOT NULL THEN
+      GRANT SELECT (tenant_id, provider, identifier, expires_at, ended_at)
+        ON exomem_source_connections TO exomem_gateway;
+    END IF;
+    -- Migration 0127 too: before it signs a playlist for Soundiiz, the gateway reads whether the
+    -- person turned that on. Only Home turns it on or off.
+    IF to_regclass('exomem_destination_switches') IS NOT NULL THEN
+      GRANT SELECT (tenant_id, provider) ON exomem_destination_switches TO exomem_gateway;
+    END IF;
   END IF;
 END
 $$;

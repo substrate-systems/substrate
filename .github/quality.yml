@@ -38,6 +38,7 @@ classes:
     - "contracts/cloud-upload-sessions-v1.json" # tests read it, nothing ships it
     - "contracts/cloud-download-ticket-v1.json" # tests read it, nothing ships it
     - "contracts/cloud-list-delivery-grant-v1.json" # tests read it, nothing ships it
+    - "contracts/cloud-source-connection-v1.json" # tests read it, nothing ships it
   specs: ["openspec/*"]
   product:
     - "src/*"

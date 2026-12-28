@@ -311,6 +311,21 @@
   border-bottom: 0;
 }
 
+/* A heading over some of a panel's rows. */
+.rowsTitle {
+  margin: 0;
+  padding: 14px 0 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  font-weight: 500;
+  color: var(--fg-secondary);
+}
+
+/* The Switch brings its own frame, so it needs only the row's outer space. */
+.switchRow {
+  padding: 12px 0;
+}
+
 /* A row with status lines under it: the rule runs under the lines, not between them. */
 .rowGroup {
   border-bottom: 1px solid var(--exo-border-card);

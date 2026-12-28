@@ -16,6 +16,11 @@ import type {
 } from "@/lib/exomem-hosted/cloud-home-mcp";
 import type { CloudExportSummary } from "@/lib/exomem-hosted/cloud-exports";
 import type { CeremonyProof } from "@/lib/exomem/ceremony-protocol";
+import {
+  SoundiizSwitch,
+  SourceConnectionOutcome,
+  SourceConnectionView,
+} from "@/lib/exomem/cloud-source-connection-contract";
 import { isExomemMoney } from "@/lib/exomem/money";
 import {
   isTenantLockNoticeChange,
@@ -483,6 +488,7 @@ export async function setAppContext(
 
 // --- The Home channel: levels and live activity, through the owner's cell ---
 
+const SOURCE_CONNECTION_PATH = "/api/evermatter/cloud/home/source-connection";
 const UNREACHABLE = { state: "unavailable", reason: "CELL_UNREACHABLE" } as const;
 
 function parseLevels(value: unknown): HomeLevels | null {
@@ -610,6 +616,69 @@ export function readWhatsNew(): Promise<HomeWhatsNew | typeof NOT_RELEASED> {
 export async function dismissWhatsNew(version: string): Promise<boolean> {
   const { status } = await send("POST", "/api/evermatter/cloud/home/whats-new", { version });
   return status === 200;
+}
+
+// --- Listening history: the ListenBrainz connection ---
+
+export function readSourceConnection(): Promise<
+  SourceConnectionView | typeof UNREACHABLE | typeof NOT_RELEASED
+> {
+  return readChannel(
+    SOURCE_CONNECTION_PATH,
+    (value) => SourceConnectionView.safeParse(value).data ?? null
+  );
+}
+
+export type SourceConnectionChange =
+  | { action: "connect"; token: string; confirm?: string }
+  | { action: "start" }
+  | { action: "disconnect" };
+
+/** One change of the connection. "failed" is every answer that does not say what happened. */
+export async function changeSourceConnection(
+  change: SourceConnectionChange,
+  ownerCsrf: string
+): Promise<SourceConnectionOutcome | { state: "rate_limited" } | { state: "failed" }> {
+  const { status, body } = await send(
+    "POST",
+    SOURCE_CONNECTION_PATH,
+    change,
+    ownerCsrf,
+    // Outlasts the route's own limit, so its answer arrives first.
+    AbortSignal.timeout(35_000)
+  );
+  if (status === 429) return { state: "rate_limited" };
+  const outcome = SourceConnectionOutcome.safeParse(body);
+  return status === 200 && outcome.success ? outcome.data : { state: "failed" };
+}
+
+// --- Sending playlists to Soundiiz ---
+
+const SOUNDIIZ_PATH = "/api/evermatter/cloud/home/soundiiz";
+
+export function readSoundiiz(): Promise<SoundiizSwitch | typeof UNREACHABLE | typeof NOT_RELEASED> {
+  return readChannel(SOUNDIIZ_PATH, (value) => SoundiizSwitch.safeParse(value).data ?? null);
+}
+
+/** Turns it on or off; null is every answer that does not confirm a state, a lost one too. */
+export async function changeSoundiiz(
+  on: boolean,
+  ownerCsrf: string
+): Promise<SoundiizSwitch | null> {
+  try {
+    const { status, body } = await send(
+      "POST",
+      SOUNDIIZ_PATH,
+      { on },
+      ownerCsrf,
+      // Outlasts the route's own limit, so its answer arrives first.
+      AbortSignal.timeout(20_000)
+    );
+    return status === 200 ? (SoundiizSwitch.safeParse(body).data ?? null) : null;
+  } catch (error) {
+    if (error instanceof SignedOutError) throw error;
+    return null;
+  }
 }
 
 // --- Export ---
