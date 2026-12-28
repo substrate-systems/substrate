@@ -224,16 +224,20 @@ export function FlowField({
       const under = (x: number, y: number) =>
         boxes.some((b) => x > b.left && x < b.right && y > b.top && y < b.bottom);
       away.current = new Set(layout.nodes.flatMap((n, i) => (under(n.x, n.y) ? [i] : [])));
-      nodes.forEach((node, i) => mark(node, "data-away", away.current.has(i) ? "" : null));
       awayLinks.current = new Set();
+      const linked = new Set<number>();
       layout.edges.forEach((e, k) => {
         const [a, b] = [layout.nodes[e.i], layout.nodes[e.j]];
         let crossed = away.current.has(e.i) || away.current.has(e.j);
         for (let step = 1; step < 12 && !crossed; step++)
           crossed = under(a.x + ((b.x - a.x) * step) / 12, a.y + ((b.y - a.y) * step) / 12);
         if (crossed) awayLinks.current.add(k);
+        else [e.i, e.j].forEach((i) => linked.add(i));
         mark(edges[k], "data-away", crossed ? "" : null);
       });
+      // A note that lost every link would stand alone beside the text.
+      layout.edges.forEach((e) => [e.i, e.j].forEach((i) => !linked.has(i) && away.current.add(i)));
+      nodes.forEach((node, i) => mark(node, "data-away", away.current.has(i) ? "" : null));
       if (web.current && !web.current.pageDraws) field?.relay(web.current);
       // A part that still comes in is measured again where it stops.
       const coming = parts.flatMap((part) =>

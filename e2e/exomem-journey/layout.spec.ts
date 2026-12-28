@@ -771,8 +771,11 @@ test("a wide window gets a wider web and no larger page, up behind the header", 
         );
       return page.locator("[data-node]").evaluateAll(
         (notes, { logo, theme }) => {
-          const shown = notes
-            .filter((note) => !note.hasAttribute("data-away"))
+          const seen = notes.filter((note) => !note.hasAttribute("data-away"));
+          const shown = seen.map((note) => note.getBoundingClientRect());
+          // The light that walks through the web makes its note larger for a moment.
+          const still = seen
+            .filter((note) => !note.hasAttribute("data-walker"))
             .map((note) => note.getBoundingClientRect());
           const near = (box: DOMRect, part: DOMRect) =>
             box.right > part.left - 20 &&
@@ -782,7 +785,7 @@ test("a wide window gets a wider web and no larger page, up behind the header", 
           return {
             behindHeader: shown.some((box) => box.bottom < 88),
             // The largest note of the design is 9 px, and it grows to 1.25 times that.
-            large: shown.filter((box) => box.width > 11.5).length,
+            large: still.filter((box) => box.width > 11.5).length,
             nearControls: shown.filter((box) => near(box, logo) || near(box, theme)).length,
           };
         },
