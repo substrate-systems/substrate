@@ -80,11 +80,11 @@ test.beforeEach(async ({ page }) => {
 });
 
 /**
- * Opens the landing, and waits until both services have sent something, so that there is something
+ * Opens a public page, and waits until both services have sent something, so that there is something
  * to end. The answer says whether the document is still this one.
  */
-async function openLanding(page: Page) {
-  await page.goto("/exomem");
+async function openMeasured(page: Page, path: string) {
+  await page.goto(path);
   await expect
     .poll(async () => (await sent(page)).map((path) => path.split("/")[1]), { timeout: 15_000 })
     .toEqual(expect.arrayContaining(["ingest", "_vercel"]));
@@ -108,7 +108,7 @@ async function goBackAndOn(page: Page, sameDocument: () => Promise<boolean>) {
 test("nothing leaves for analytics once an address is on its way from the landing", async ({
   page,
 }) => {
-  const sameDocument = await openLanding(page);
+  const sameDocument = await openMeasured(page, "/exomem");
   await page.getByRole("link", { name: "Start with your email" }).first().click();
   await page.getByRole("textbox", { name: "Your email" }).fill(ADDRESS);
   await page.keyboard.press("Enter");
@@ -126,7 +126,7 @@ test("nothing leaves for analytics once an address is on its way from the landin
 test("nothing leaves for analytics once the header has opened the sign-in page", async ({
   page,
 }) => {
-  const sameDocument = await openLanding(page);
+  const sameDocument = await openMeasured(page, "/exomem");
   await page.getByRole("banner").getByRole("link", { name: "Sign in", exact: true }).click();
   await expect(page).toHaveURL(/\/sign-in$/);
   const before = await sent(page);
@@ -135,11 +135,23 @@ test("nothing leaves for analytics once the header has opened the sign-in page",
   expect(await sent(page)).toEqual(before);
 });
 
-test("a private page has no analytics, and gets a document of its own", async ({ page }) => {
+test("a private page sends nothing when it opens directly", async ({ page }) => {
   await page.goto("/exomem/sign-in");
   await expect(page.getByLabel("Email", { exact: true })).toBeVisible();
-  await page.goto("/exomem/setup");
+  await page.goto("/exomem/home");
   await expect(page.locator("main")).toBeVisible();
   await page.goto("/robots.txt");
   expect(await sent(page)).toEqual([]);
+});
+
+// Analytics that a public page has started would go on in the same document.
+test("a private page other than sign-in opens in a new document", async ({ page }) => {
+  await openMeasured(page, "/exomem/docs");
+  const newDocument = page.waitForRequest(
+    (request) =>
+      request.isNavigationRequest() && new URL(request.url()).pathname === "/exomem/home",
+    { timeout: 10_000 }
+  );
+  await page.getByRole("main").getByRole("link", { name: "Home", exact: true }).first().click();
+  await newDocument;
 });
