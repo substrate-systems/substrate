@@ -498,10 +498,17 @@ function DangerZone() {
     setPending(true);
     setError(null);
     try {
-      await fetch("/api/account/session/logout", { method: "POST" });
+      const res = await fetch("/api/account/session/logout", { method: "POST" });
+      // 401: the session had already ended, which is what the person asked for.
+      if (!res.ok && res.status !== 401) {
+        setError("We couldn't sign you out. You are still signed in. Please try again.");
+        return;
+      }
       window.location.href = "/endstate";
     } catch {
-      setError("We couldn't sign you out cleanly. Close this tab to end the session.");
+      setError(
+        "We couldn't reach the server, so you may still be signed in. Check your connection and try again."
+      );
     } finally {
       setPending(false);
     }
@@ -634,7 +641,11 @@ function DangerZone() {
         </button>
       )}
 
-      {error && <p style={{ fontSize: "0.85rem", color: c.amber, marginTop: 4 }}>{error}</p>}
+      {error && (
+        <p role="alert" style={{ fontSize: "0.85rem", color: c.amber, marginTop: 4 }}>
+          {error}
+        </p>
+      )}
 
       <p style={{ fontSize: "0.8rem", color: c.textMuted, marginTop: 4 }}>
         Trouble?{" "}

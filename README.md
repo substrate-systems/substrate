@@ -19,6 +19,10 @@ On Windows, `npm run dev` automatically handles stale lock files and process cle
 
 This prevents "unable to acquire lock" errors and port hopping after crashes or forced terminal closes.
 
+## Type check
+
+Run `npm run typecheck:fast` after each edit. It uses TypeScript 7, which reads the whole repository in a second or two. CI decides with the project's own compiler, `npx tsc --noEmit`, so run that once before you push.
+
 ## Build
 
 ```bash
