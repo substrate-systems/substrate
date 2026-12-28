@@ -19,6 +19,10 @@ On Windows, `npm run dev` automatically handles stale lock files and process cle
 
 This prevents "unable to acquire lock" errors and port hopping after crashes or forced terminal closes.
 
+## Type check
+
+`npm run typecheck:fast` checks the types of the whole repository with TypeScript 7. CI decides with the project's own compiler, `npx tsc --noEmit`.
+
 ## Build
 
 ```bash

@@ -12,6 +12,12 @@ import { FactorFlow, type FactorTask } from "./factor-flow";
 import { focusWhenFree } from "./focus";
 import styles from "./factors.module.css";
 
+/** Whether the server says that this session has ended. */
+function sessionEnded(error: unknown): boolean {
+  const code = refusalCode(error);
+  return code === "RECOVERY_SESSION_INVALID" || code === "EXOMEM_SESSION_INVALID";
+}
+
 type Read =
   | { state: "loading" }
   | { state: "failed" }
@@ -27,6 +33,7 @@ export function RecoveryHome() {
   const [read, setRead] = useState<Read>({ state: "loading" });
   const [task, setTask] = useState<FactorTask | null>(null);
   const [signingOut, setSigningOut] = useState(false);
+  const [signOutFailed, setSignOutFailed] = useState(false);
 
   const refresh = useCallback(async () => {
     try {
@@ -34,9 +41,7 @@ export function RecoveryHome() {
       setRead({ state: "ready", factors });
       return factors.card;
     } catch (error) {
-      const expired =
-        refusalCode(error) === "RECOVERY_SESSION_INVALID" ||
-        refusalCode(error) === "EXOMEM_SESSION_INVALID";
+      const expired = sessionEnded(error);
       // A failed read keeps the card it had: an open dialog holds what the person just settled.
       setRead((current) => {
         if (expired) return { state: "expired" };
@@ -70,10 +75,16 @@ export function RecoveryHome() {
   const toSignIn = () => window.location.replace(appPagePathHere("/exomem/sign-in"));
   async function signOut() {
     setSigningOut(true);
+    setSignOutFailed(false);
     try {
       await endRecoverySession();
-    } catch {
-      /* An ended session is signed out too; sign-in shows the form either way. */
+    } catch (error) {
+      // An ended session is signed out too.
+      if (!sessionEnded(error)) {
+        setSigningOut(false);
+        setSignOutFailed(true);
+        return;
+      }
     }
     toSignIn();
   }
@@ -111,6 +122,11 @@ export function RecoveryHome() {
           >
             {cardCopy.readFailed}
           </Notice>
+        ) : null}
+        {signOutFailed ? (
+          <div role="alert">
+            <Notice attention>{recoveryHomeCopy.signOutFailed}</Notice>
+          </div>
         ) : null}
         {read.state === "expired" ? (
           <div className={styles.recoveryActions}>
