@@ -35,6 +35,7 @@ async function signOut(answer: () => Promise<Response>) {
   const { window } = dom;
   for (const [key, value] of Object.entries({
     window,
+    self: window, // next/link asks it for an idle moment
     document: window.document,
     navigator: window.navigator,
     HTMLElement: window.HTMLElement,

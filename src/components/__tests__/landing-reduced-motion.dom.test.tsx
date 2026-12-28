@@ -163,6 +163,7 @@ function installDom(serverHtml: string, reduced = false) {
   class TestIntersectionObserver implements IntersectionObserver {
     readonly root = null;
     readonly thresholds = [0.2];
+    readonly scrollMargin = "0px";
     readonly rootMargin: string;
     readonly elements = new Set<Element>();
     constructor(
