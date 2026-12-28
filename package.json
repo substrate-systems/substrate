@@ -121,5 +121,10 @@
     "tidewave": "^0.6.0",
     "tsx": "^4.21.0",
     "yaml": "^2.8.2"
+  },
+  "overrides": {
+    "@fission-ai/openspec": {
+      "cross-spawn": "^7.1.2"
+    }
   }
 }
