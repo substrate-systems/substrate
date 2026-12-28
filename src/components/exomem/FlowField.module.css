@@ -1,4 +1,4 @@
-/* The page says how high its header is; the web begins under it. */
+/* The page says where the web begins: behind its header, or on a phone under it. */
 .field {
   position: absolute;
   inset: var(--field-top, 0) 0 0;
