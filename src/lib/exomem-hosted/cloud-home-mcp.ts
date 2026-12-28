@@ -45,6 +45,7 @@ import {
   CloudPrincipalHasNoCellError,
   REQUIRED_CLOUD_SCOPES,
 } from "./cloud-oauth";
+import { SOURCE_PROVIDER } from "./source-connections";
 import { tenantLockEnabled } from "./tenant-lock-switch";
 import { executeExomemSql, withExomemTransaction, type ExomemSql } from "./db";
 import { ERROR_CODE_FORMAT } from "./error-code-format";
@@ -229,6 +230,13 @@ type HomeToolCall =
         | Record<string, never>
         | { change: { involvement: CloudHomeLevel }; context: CloudHomeContext }
         | { reset: ["involvement"]; context: CloudHomeContext };
+    }
+  | {
+      name: "manage_memory";
+      arguments: {
+        operation: "records.refresh_source";
+        arguments: { connection: { provider: typeof SOURCE_PROVIDER }; schedule: object };
+      };
     }
   | { name: "read_instructions"; arguments: { profile: "compact"; section: BootstrapSection } }
   | ReturnType<typeof filingStatusCall>
@@ -667,6 +675,62 @@ async function callHomeTool(
   return { kind: "result", value };
 }
 
+// The connection and its schedule are stored. Every other outcome, such as `retry_later` from a cell
+// that was busy or could not look the connection up, stored nothing.
+const RefreshScheduled = z.object({ outcome: z.literal("scheduled") });
+/** A cell answers these while it takes no writes, as in a move. They pass, unlike a refusal of the source. */
+const CELL_TAKES_NO_WRITES = new Set([
+  "CLOUD_CELL_READ_ONLY",
+  "CLOUD_CELL_REKEYING",
+  "VAULT_READ_ONLY",
+]);
+
+/**
+ * Asks the person's cell to keep their source connection with a schedule that is due now. The cell
+ * answers before any fetch. The gateway adds the connection's identifier to this call.
+ */
+export async function startSourceRefresh(
+  principal: CloudHomePrincipal,
+  dependencies: CloudHomeDependencies = {}
+): Promise<{ kind: "started" | "waits" | "not_started" } | { kind: "refused"; code: string }> {
+  let answer: CellAnswer;
+  try {
+    const cell = await servingCell(principal);
+    if (cell.state !== "serving") {
+      return { kind: cell.reason === "CELL_STOPPED" ? "waits" : "not_started" };
+    }
+    if (cell.desiredState !== "running") return { kind: "waits" };
+    answer = await callHomeTool(
+      principal,
+      {
+        name: "manage_memory",
+        arguments: {
+          operation: "records.refresh_source",
+          arguments: { connection: { provider: SOURCE_PROVIDER }, schedule: {} },
+        },
+      },
+      dependencies,
+      CELL_SAVE_TIMEOUT_MS
+    );
+  } catch {
+    // The connection is made by now, so a failure here only means that the fetch has not started.
+    logUnavailable("manage_memory", "SOURCE_REFRESH_NOT_SENT");
+    return { kind: "not_started" };
+  }
+  if (answer.kind === "unavailable") return { kind: "not_started" };
+  if (answer.kind === "refused") {
+    logUnavailable(
+      "manage_memory",
+      "SOURCE_REFRESH_REFUSED",
+      ERROR_CODE_FORMAT.test(answer.code) ? answer.code : "refused"
+    );
+    return CELL_TAKES_NO_WRITES.has(answer.code)
+      ? { kind: "waits" }
+      : { kind: "refused", code: answer.code };
+  }
+  return { kind: RefreshScheduled.safeParse(answer.value).success ? "started" : "not_started" };
+}
+
 /** Fixed viewer reads share Home's owner checks, token mint and gateway boundary. */
 export async function callCloudViewerTool(
   principal: CloudHomePrincipal,
@@ -938,11 +1002,11 @@ const LevelChangeBody = z.strictObject({
   expected_revision: z.string().min(1).max(128),
 });
 
-function respond(body: unknown, status = 200): Response {
+export function respond(body: unknown, status = 200): Response {
   return Response.json(body, { status, headers: HOME_HEADERS });
 }
 
-function errorResponse(error: unknown): Response {
+export function errorResponse(error: unknown): Response {
   const response = safeErrorResponse(error);
   for (const [name, value] of Object.entries(HOME_HEADERS)) response.headers.set(name, value);
   return response;

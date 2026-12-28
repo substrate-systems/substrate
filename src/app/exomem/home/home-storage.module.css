@@ -9,6 +9,10 @@
   font-size: 14px;
   line-height: 1.55;
 }
+/* What went wrong stands out from the help around it, as under a field. */
+.problem {
+  color: var(--fg-primary);
+}
 .packs {
   display: flex;
   flex-direction: column;

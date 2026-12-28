@@ -10,9 +10,12 @@ import { randomUUID, type KeyObject } from "node:crypto";
 import { isIP } from "node:net";
 import { fetch as undiciFetch } from "undici";
 import {
+  asksForSourceRefresh,
   CloudArtifactBodyError,
   cloudArtifactGrant,
   cloudArtifactTransportEnabled,
+  cloudToolCall,
+  deliversToSoundiiz,
   readCloudArtifactBody,
 } from "./cloud-artifacts";
 import {
@@ -65,6 +68,7 @@ import {
   rekeyingEventStream,
   rekeyReplyBody,
 } from "./cloud-rekey-reply";
+import { readSoundiizSwitch } from "./cloud-soundiiz-switch";
 import { answerCloudTransferCall, parseCloudTransferCall } from "./cloud-transfer-tools";
 import {
   gatewayCloudUpstream,
@@ -98,8 +102,10 @@ import {
   CLOUD_CELL_ID_PATTERN,
   cloudResourceForHost,
   loadExomemCloudConfig,
+  soundiizOffered,
   type ExomemCloudConfig,
 } from "../lib/exomem-hosted/cloud-config";
+import { gatewaySoundiizIsOn } from "../lib/exomem-hosted/destination-switches";
 import { loggedOccurrence } from "../lib/exomem-hosted/logged-occurrence";
 import {
   APP_USE_WINDOW_SECONDS,
@@ -136,6 +142,7 @@ import {
 } from "../lib/exomem-hosted/service-notice-header";
 import { EXOMEM_RATE_LIMITS, takeExomemRateLimit } from "../lib/exomem-hosted/rate-limit";
 import { controlPlaneKeyFromEnv, digestSecret } from "../lib/exomem-hosted/security";
+import { findSourceConnectionIdentifier } from "../lib/exomem-hosted/source-connections";
 import { tenantLockEnabled } from "../lib/exomem-hosted/tenant-lock-switch";
 
 const CACHE_HEADERS = { "cache-control": "private, no-store" };
@@ -167,6 +174,9 @@ const CELL_APP_ORIGIN_HEADER = renamedHeader("x-exomem-app-origin");
 // NOTICE_HEADER names the legacy spelling; the pair stamps its Evermatter twin too.
 const CELL_NOTICE_HEADER = renamedHeader(NOTICE_HEADER);
 const CELL_ARTIFACT_GRANT_HEADER = renamedHeader("x-exomem-artifact-grant");
+// The person's live source connection, for `records.refresh_source` only
+// (contracts/cloud-source-connection-v1.json). The cell reads a missing header as `unknown`.
+const CELL_SOURCE_CONNECTION_HEADER = renamedHeader("x-exomem-source-connection");
 // The operator's service notice (add-exomem-service-notices D3) travels the same way:
 // the gateway sets NOTICE_HEADER from its own lookup, and a caller's copy never gets here.
 // RFC 9110 section 5.5: a field value this gateway sends is visible ASCII and spaces.
@@ -572,6 +582,12 @@ export type CloudGatewayDependencies = {
   serverSlot?: GatewayServerSlot;
   /** The service-notice header value for a cell, or null; a test injects its own. */
   serviceNoticeHeader?: (cellId: string) => Promise<string | null>;
+  /** The identifier of a tenant's live source connection, or null; a test injects its own. */
+  findSourceConnection?: (tenantId: string) => Promise<string | null>;
+  /** Whether the setting names this cell for Soundiiz; a test injects its own. */
+  soundiizOffered?: (cellId: string) => boolean;
+  /** Whether the tenant's Soundiiz switch is on; it throws when it cannot tell. */
+  soundiizIsOn?: (tenantId: string) => Promise<boolean>;
   /** The key a download ticket's MAC uses; the gateway reads `EXOMEM_CONTROL_PLANE_KEY`. */
   controlPlaneKey?: Buffer;
   /** The media pool's size; the gateway reads `EXOMEM_GATEWAY_MAX_MEDIA_DOWNLOADS`. */
@@ -749,6 +765,24 @@ async function serveTransferTool(
   return { response: Response.json(answer, { headers: CACHE_HEADERS }) };
 }
 
+/**
+ * What the cell learns about the tenant's source connection. A failed lookup has a value of its
+ * own, so the cell never tells a person that a connected account is not connected.
+ */
+async function sourceConnectionValue(
+  tenantId: string,
+  find: (tenantId: string) => Promise<string | null>
+): Promise<string> {
+  try {
+    const identifier = await find(tenantId);
+    return identifier === null ? "none" : `v1.${identifier}`;
+  } catch {
+    // The error could name the row, so only the event is logged.
+    console.warn({ event: "exomem_cloud_gateway_source_connection_unknown" });
+    return "unknown";
+  }
+}
+
 async function proxyToCell(
   request: Request,
   access: ActiveCloudOAuthAccessToken,
@@ -854,15 +888,15 @@ async function proxyToCell(
   if (request.signal.aborted) return callerLeft();
   if (serviceNotice === null) deleteRenamed(forwardHeaders, CELL_NOTICE_HEADER);
   else setRenamed(forwardHeaders, CELL_NOTICE_HEADER, serviceNotice);
-  // D5: with the hold on, every body is prepared through the one capped
-  // reader, so a held request can be sent again. A body over the cap streams
-  // as before and is never held.
+  // Every body goes through the one capped reader: the gateway must see whether a call refreshes a
+  // connected source, and with the hold on (D5) a held request can be sent again. A body over the
+  // cap streams as before, is never held and has no source connection header.
   const holdOn = upstreamSettings.holdBudgetMs > 0;
   const inspectArtifacts = Boolean(
     config.artifactSigningKey && cloudArtifactTransportEnabled(config, access.cellId)
   );
   let read = prepared;
-  if (request.method === "POST" && !read && (inspectArtifacts || holdOn)) {
+  if (request.method === "POST" && !read) {
     try {
       read = await readCloudArtifactBody(request);
     } catch (error) {
@@ -874,6 +908,32 @@ async function proxyToCell(
   }
   const body: BodyInit | null | undefined =
     request.method === "DELETE" ? undefined : read ? read.body : request.body;
+  // Looked up once, before the first attempt: a held request keeps the value it started with.
+  // Without the header the cell answers that it could not check.
+  if (request.method === "POST" && read?.inspected && asksForSourceRefresh(read.inspected)) {
+    setRenamed(
+      forwardHeaders,
+      CELL_SOURCE_CONNECTION_HEADER,
+      await sourceConnectionValue(
+        access.tenantId,
+        dependencies.findSourceConnection ?? findSourceConnectionIdentifier
+      )
+    );
+    if (request.signal.aborted) return callerLeft();
+  } else {
+    deleteRenamed(forwardHeaders, CELL_SOURCE_CONNECTION_HEADER);
+  }
+  // Parsed once, so the switch below and the signature read the same call. Without a grant the cell
+  // answers that sending is not available, as for a cell that the setting does not name.
+  const call =
+    inspectArtifacts && request.method === "POST" && read?.inspected
+      ? cloudToolCall(read.inspected)
+      : null;
+  const asksForSoundiiz =
+    call !== null &&
+    deliversToSoundiiz(call) &&
+    (dependencies.soundiizOffered ?? soundiizOffered)(access.cellId);
+  let soundiizOn = false;
   // contain-cloud-controller-compromise D1: with the signing key set, every cell learns which
   // login sent this request. Only a cell selected for uploads also gets the route capsule that
   // its upload handoff carries (bridge-cloud-agent-uploads) and the key that makes its download
@@ -920,7 +980,7 @@ async function proxyToCell(
       }
     }
     if (inspectArtifacts && request.method === "POST") {
-      const grant = read?.inspected ? cloudArtifactGrant(read.inspected, access.cellId, key) : null;
+      const grant = call ? cloudArtifactGrant(call, access.cellId, key, soundiizOn) : null;
       if (grant) setRenamed(forwardHeaders, CELL_ARTIFACT_GRANT_HEADER, grant);
       else deleteRenamed(forwardHeaders, CELL_ARTIFACT_GRANT_HEADER);
     }
@@ -932,6 +992,17 @@ async function proxyToCell(
   let deadline: number | undefined;
   let upstream: Response;
   while (true) {
+    // Read before each attempt, so that turning it off also stops a call that is held.
+    if (asksForSoundiiz) {
+      const held = await readSoundiizSwitch(
+        call,
+        access.tenantId,
+        dependencies.soundiizIsOn ?? gatewaySoundiizIsOn
+      );
+      if (request.signal.aborted) return callerLeft();
+      if (!held.on && held.answer) return Response.json(held.answer, { headers: CACHE_HEADERS });
+      soundiizOn = held.on;
+    }
     await signProofs();
     if (request.signal.aborted) return callerLeft();
     try {

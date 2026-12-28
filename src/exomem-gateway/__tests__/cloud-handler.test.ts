@@ -1992,6 +1992,117 @@ describe("Cloud artifact fetch authority", () => {
   });
 });
 
+describe("Cloud source connection header", () => {
+  beforeEach(() => resetCloudGatewayConcurrencyForTests());
+  const IDENTIFIER = "c".repeat(43);
+  const REFRESH = {
+    operation: "records.refresh_source",
+    arguments: { connection: { provider: "listenbrainz" }, schedule: {} },
+  };
+
+  /** Sends one body through the gateway; returns the header the cell receives and the lookups. */
+  async function forwarded(
+    body: string,
+    find: (tenantId: string) => Promise<string | null> = async () => IDENTIFIER
+  ): Promise<{ header: string | null; renamed: string | null; lookups: string[] }> {
+    const lookups: string[] = [];
+    let headers = new Headers();
+    let received = "";
+    const response = await handleCloudMcpRequest(
+      postRequest({ bearer: CLIENT_BEARER, body }),
+      baseDeps({
+        findSourceConnection: async (tenantId) => {
+          lookups.push(tenantId);
+          return find(tenantId);
+        },
+        fetchCell: async (_url, init) => {
+          headers = new Headers(init!.headers);
+          received = await new Response(init!.body).text();
+          return new Response("ok");
+        },
+      })
+    );
+    assert.equal(await response.text(), "ok");
+    assert.equal(received, body, "the cell gets the caller's bytes");
+    return {
+      header: headers.get("x-exomem-source-connection"),
+      renamed: headers.get("x-evermatter-source-connection"),
+      lookups,
+    };
+  }
+  const call = (name: string, args: unknown) =>
+    JSON.stringify({ method: "tools/call", params: { name, arguments: args } });
+
+  it("names the signed-in tenant's live connection on a source refresh", async () => {
+    assert.deepEqual(await forwarded(call("manage_memory", REFRESH)), {
+      header: `v1.${IDENTIFIER}`,
+      renamed: `v1.${IDENTIFIER}`,
+      lookups: [VALID_ACCESS.tenantId],
+    });
+  });
+
+  it("reads the operation when its own arguments are JSON text", async () => {
+    const text = { ...REFRESH, arguments: JSON.stringify(REFRESH.arguments) };
+    assert.equal((await forwarded(call("manage_memory", text))).header, `v1.${IDENTIFIER}`);
+  });
+
+  it("makes no lookup and sends no header for any other call", async () => {
+    const others = [
+      call("manage_memory", { ...REFRESH, operation: "records.deliver_list" }),
+      call("save_source", REFRESH),
+      call("manage_memory", "records.refresh_source"),
+      JSON.stringify({ method: "tools/list", params: { name: "manage_memory" } }),
+      "not json, but it says records.refresh_source",
+    ];
+    for (const body of others) {
+      assert.deepEqual(await forwarded(body), { header: null, renamed: null, lookups: [] }, body);
+    }
+  });
+
+  it("sends no header when the operation's name is escaped, so the cell says it could not check", async () => {
+    const escaped = call("manage_memory", REFRESH).replace(
+      "refresh_source",
+      "refresh\\u005fsource"
+    );
+    assert.equal(JSON.parse(escaped).params.arguments.operation, REFRESH.operation);
+    assert.deepEqual(await forwarded(escaped), { header: null, renamed: null, lookups: [] });
+  });
+
+  it("says none for a person without a live connection", async () => {
+    const { header } = await forwarded(call("manage_memory", REFRESH), async () => null);
+    assert.equal(header, "none");
+  });
+
+  it("says unknown, never none, when the lookup fails, and logs nothing about it", async (t) => {
+    const warn = t.mock.method(console, "warn", () => undefined);
+    const { header } = await forwarded(call("manage_memory", REFRESH), async () => {
+      throw new Error("private detail of the row");
+    });
+    assert.equal(header, "unknown");
+    const logged = JSON.stringify(warn.mock.calls.map((entry) => entry.arguments));
+    assert.match(logged, /exomem_cloud_gateway_source_connection_unknown/);
+    assert.doesNotMatch(logged, /private detail/);
+  });
+
+  it("refuses a caller that sends the header itself, before any lookup or cell", async () => {
+    for (const name of ["x-exomem-source-connection", "x-evermatter-source-connection"]) {
+      const response = await handleCloudMcpRequest(
+        postRequest({
+          bearer: CLIENT_BEARER,
+          headers: { [name]: `v1.${IDENTIFIER}` },
+          body: call("manage_memory", REFRESH),
+        }),
+        baseDeps({
+          findSourceConnection: async () => assert.fail("the lookup was reached"),
+          fetchCell: async () => assert.fail("a cell was reached"),
+        })
+      );
+      assert.equal(response.status, 400);
+      assert.deepEqual(await response.json(), { error: "HOSTED_SELECTOR_REJECTED" });
+    }
+  });
+});
+
 describe("Cloud acquire grant", () => {
   beforeEach(() => resetCloudGatewayConcurrencyForTests());
   const { privateKey, publicKey } = generateKeyPairSync("ed25519");
@@ -2015,6 +2126,8 @@ describe("Cloud acquire grant", () => {
       }),
       baseDeps({
         config,
+        soundiizOffered: () => true,
+        soundiizIsOn: async () => true,
         fetchCell: async (_url, init) => {
           grant = new Headers(init!.headers).get("x-exomem-artifact-grant");
           return new Response("ok");
@@ -2116,6 +2229,148 @@ describe("Cloud acquire grant", () => {
       arguments: twice,
     });
     assert.equal(claimsOf(grant!).list_sha256, list_sha256);
+  });
+
+  const DELIVERY = { operation: "records.deliver_list", arguments: LISTS[0].arguments };
+
+  /** Sends one body to a cell that the setting names unless `offered` is false. */
+  async function sendList(
+    body: string,
+    isOn: () => Promise<boolean>,
+    offered = true
+  ): Promise<{ answer: unknown; grants: (string | null)[]; reads: string[] }> {
+    const grants: (string | null)[] = [];
+    const reads: string[] = [];
+    const response = await handleCloudMcpRequest(
+      postRequest({ bearer: CLIENT_BEARER, body }),
+      baseDeps({
+        config: SELECTED,
+        soundiizOffered: (cellId) => {
+          assert.equal(cellId, TEST_CELL_ID);
+          return offered;
+        },
+        soundiizIsOn: (tenantId) => {
+          reads.push(tenantId);
+          return isOn();
+        },
+        fetchCell: async (_url, init) => {
+          grants.push(new Headers(init!.headers).get("x-exomem-artifact-grant"));
+          return Response.json("the cell answered");
+        },
+      })
+    );
+    assert.equal(response.status, 200);
+    return { answer: await response.json(), grants, reads };
+  }
+  const listCall = (args: unknown, id: unknown = 7) =>
+    JSON.stringify({
+      jsonrpc: "2.0",
+      id,
+      method: "tools/call",
+      params: { name: "manage_memory", arguments: args },
+    });
+  const refusalOf = (answer: unknown) => {
+    const message = answer as {
+      id: unknown;
+      result: {
+        isError: boolean;
+        content: { type: string; text: string }[];
+        structuredContent: {
+          success: boolean;
+          error: { code: string; message: string; remediation: string };
+        };
+      };
+    };
+    const { isError, content, structuredContent } = message.result;
+    // The shape that the cell's own refusals have.
+    assert.equal(isError, false);
+    assert.equal(structuredContent.success, false);
+    assert.deepEqual(JSON.parse(content[0].text), structuredContent);
+    return { id: message.id, ...structuredContent.error };
+  };
+
+  it("signs a list only while the person's switch is on, and reads it on every call", async () => {
+    let on = true;
+    const read = async () => on;
+    const first = await sendList(listCall(DELIVERY), read);
+    assert.equal(first.answer, "the cell answered");
+    assert.equal(claimsOf(first.grants[0]!).list_sha256, LISTS[0].list_sha256);
+    assert.deepEqual(first.reads, [VALID_ACCESS.tenantId]);
+    on = false;
+    const second = await sendList(listCall(DELIVERY), read);
+    assert.deepEqual(second.grants, []);
+    assert.equal(refusalOf(second.answer).code, "CONNECTED_SOURCE_NOT_TURNED_ON");
+  });
+
+  it("signs nothing for a cell that the setting does not name, and lets the cell answer", async () => {
+    const sent = await sendList(listCall(DELIVERY), async () => true, false);
+    assert.deepEqual(sent, { answer: "the cell answered", grants: [null], reads: [] });
+  });
+
+  // JSON may write any name with escapes, and the cell reads the same call from each of these.
+  const spellings: [name: string, body: string][] = [
+    ["plain", listCall(DELIVERY)],
+    [
+      "arguments as JSON text",
+      listCall({ ...DELIVERY, arguments: JSON.stringify(DELIVERY.arguments) }),
+    ],
+    ["an escaped operation", listCall(DELIVERY).replace("deliver_list", "deliver\\u005flist")],
+    ["an escaped provider", listCall(DELIVERY).replace('"soundiiz"', '"\\u0073oundiiz"')],
+    ["an escaped key", listCall(DELIVERY).replace('"provider"', '"\\u0070rovider"')],
+    ["an escaped tool", listCall(DELIVERY).replace("manage_memory", "manage\\u005fmemory")],
+    [
+      "another provider first",
+      listCall(DELIVERY).replace('"provider"', '"provider":"another","provider"'),
+    ],
+  ];
+  for (const [name, body] of spellings) {
+    it(`sends nothing to the cell while the switch is off, and says where it is: ${name}`, async () => {
+      assert.deepEqual(JSON.parse(body).params.name, "manage_memory");
+      const { answer, grants } = await sendList(body, async () => false);
+      assert.deepEqual(grants, []);
+      const { message, ...rest } = refusalOf(answer);
+      assert.deepEqual(rest, {
+        id: 7,
+        code: "CONNECTED_SOURCE_NOT_TURNED_ON",
+        remediation: "see_message",
+      });
+      assert.match(
+        message,
+        /^Sending playlists to Soundiiz is off for this memory, so nothing was/
+      );
+      assert.match(message, / can turn it on, signed in to Home: https:\/\/\S+\/home#your-data$/);
+    });
+  }
+
+  it("sends nothing to the cell when the switch cannot be read, and logs nothing about it", async (t) => {
+    const warn = t.mock.method(console, "warn", () => undefined);
+    const { answer, grants } = await sendList(listCall(DELIVERY, "a-text-id"), async () => {
+      throw new Error("private detail of the row");
+    });
+    assert.deepEqual(grants, []);
+    const { message, ...rest } = refusalOf(answer);
+    assert.deepEqual(rest, {
+      id: "a-text-id",
+      code: "CONNECTED_SOURCE_SWITCH_UNKNOWN",
+      remediation: "retry",
+    });
+    assert.match(message, /could not check .* nothing was sent\. Try again in a minute\.$/);
+    const logged = JSON.stringify(warn.mock.calls.map((entry) => entry.arguments));
+    assert.match(logged, /exomem_cloud_gateway_soundiiz_switch_unknown/);
+    assert.doesNotMatch(logged, /private detail/);
+  });
+
+  it("leaves a call whose id it cannot echo to the cell, without a grant", async () => {
+    const { grants } = await sendList(listCall(DELIVERY, null), async () => false);
+    assert.deepEqual(grants, [null]);
+  });
+
+  it("signs no list for any provider but Soundiiz, and reads no switch for one", async () => {
+    for (const provider of ["another", "Soundiiz", " soundiiz", 7]) {
+      const list = { ...DELIVERY.arguments, connection: { provider } };
+      const sent = await sendList(listCall({ ...DELIVERY, arguments: list }), async () => true);
+      assert.deepEqual([sent.grants, sent.reads], [[null], []], String(provider));
+    }
   });
 
   it("signs no list grant for another operation or a list it cannot read", async () => {

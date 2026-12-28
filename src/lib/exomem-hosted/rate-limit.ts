@@ -111,6 +111,28 @@ export const EXOMEM_RATE_LIMITS = {
     limit: 120,
     windowSeconds: 60,
   },
+  // Each connect asks ListenBrainz about one token, from an address that all cells' owners share.
+  // A person pastes a token once, and again after a typo or the question about a new name.
+  ownerSourceTokenCheck: {
+    scope: "exomem:owner-source-token-check:tenant",
+    limit: 10,
+    windowSeconds: 10 * 60,
+  },
+  // Starting the refresh again calls the person's cell once.
+  ownerSourceStart: {
+    scope: "exomem:owner-source-start:tenant",
+    limit: 10,
+    windowSeconds: 10 * 60,
+  },
+  // Questions about a source connection that is not live, per network address. A live one never
+  // counts. The broker asks about an ended connection once before the cell's schedule stops, so
+  // 600 a minute leaves room for a whole fleet; past it a miss answers 429, which the broker reads
+  // as "could not tell" and asks again later.
+  sourceConnectionMissNetwork: {
+    scope: "exomem:source-connection-miss:network",
+    limit: 600,
+    windowSeconds: 60,
+  },
   // Lookup reservations already permit one request per import at a time.
   ownerImportRecipient: {
     scope: "exomem:owner-import-recipient:tenant",

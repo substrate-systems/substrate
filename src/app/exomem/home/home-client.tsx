@@ -31,6 +31,7 @@ import { StatusBlock } from "./home-chrome";
 import { DeleteDialog, type DeleteStep } from "./home-dialogs";
 import { InvolvementLevels } from "./home-levels";
 import { Instructions } from "./home-instructions";
+import { HomeConnectedServices } from "./home-connected-services";
 import { WhatsNewDrawer, WhatsNewLine } from "./home-whats-new";
 import {
   activityFacts,
@@ -69,6 +70,8 @@ export default function HomeClient() {
     statusPageUrl,
     storageOffered = false,
     openStorage,
+    channelOn,
+    owner,
     accessLogOffered = false,
     account,
     status,
@@ -523,7 +526,18 @@ export default function HomeClient() {
             />
             <div className={styles.dataSection}>
               <YourData
-                importControl={<ImportDocuments />}
+                importControl={
+                  <>
+                    <ImportDocuments />
+                    {channelOn && owner && (
+                      <HomeConnectedServices
+                        key={owner.csrfToken}
+                        csrfToken={owner.csrfToken}
+                        onSignedOut={goToSignIn}
+                      />
+                    )}
+                  </>
+                }
                 {...exportControls}
                 deletion={account?.kind ?? null}
                 onDelete={() => setDeleteStep("ask")}
