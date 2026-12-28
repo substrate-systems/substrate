@@ -29,7 +29,8 @@
       }
     },
     "not_live": { "status": 200, "body": { "live": false } },
-    "could_not_tell": "any other status, a timeout or a body of another shape"
+    "could_not_tell": "any other status, a timeout or a body of another shape",
+    "a_new_field": "the broker reads exactly these fields, so it learns a new one first and Substrate sends it after that"
   },
   "home_call": {
     "tool": "manage_memory",
@@ -46,7 +47,7 @@
       },
       "nothing stored, call again": {
         "outcome": "retry_later",
-        "meaning": "the header said unknown, or the cell was busy"
+        "meaning": "nobody could check the connection, or the cell was busy"
       },
       "the vault still keeps files": {
         "error": { "code": "CONNECTED_SOURCE_NEEDS_STORE" },
@@ -54,6 +55,16 @@
       },
       "a file collection has the title": {
         "error": { "code": "CONNECTED_SOURCE_TITLE_TAKEN" },
+        "meaning": "nothing is stored; the person renames their collection named as the source's, then starts again"
+      },
+      "the collection cannot take the items": {
+        "error": {
+          "codes": [
+            "CONNECTED_SOURCE_FIELDS_MISSING",
+            "CONNECTED_SOURCE_FIELDS_MISMATCH",
+            "CONNECTED_SOURCE_IMPORT_TAKEN"
+          ]
+        },
         "meaning": "nothing is stored; the person renames their collection named as the source's, then starts again"
       },
       "every other refusal": {

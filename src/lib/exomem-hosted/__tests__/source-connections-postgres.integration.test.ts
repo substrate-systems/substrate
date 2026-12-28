@@ -704,6 +704,9 @@ describe("Source connections PostgreSQL boundary", { skip: !databaseUrl }, () =>
     for (const [code, state] of [
       ["CONNECTED_SOURCE_NEEDS_STORE", "after_move"],
       ["CONNECTED_SOURCE_TITLE_TAKEN", "title_taken"],
+      ["CONNECTED_SOURCE_FIELDS_MISSING", "title_taken"],
+      ["CONNECTED_SOURCE_FIELDS_MISMATCH", "title_taken"],
+      ["CONNECTED_SOURCE_IMPORT_TAKEN", "title_taken"],
       ["COLLECTION_AMBIGUOUS", "title_twice"],
       ["CONNECTED_SOURCE_ACCOUNT_CHANGED", "other_account"],
       ["CONNECTED_SOURCE_OFF", "not_available"],

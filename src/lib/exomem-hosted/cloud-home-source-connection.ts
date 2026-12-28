@@ -52,6 +52,10 @@ const CANNOT_START = {
   CONNECTED_SOURCE_NEEDS_STORE: "after_move",
   /** A collection of the person's own, kept as files, has the title that the plays need. */
   CONNECTED_SOURCE_TITLE_TAKEN: "title_taken",
+  /** The collection with that title has other fields, another key or an import of its own: a new name helps, too. */
+  CONNECTED_SOURCE_FIELDS_MISSING: "title_taken",
+  CONNECTED_SOURCE_FIELDS_MISMATCH: "title_taken",
+  CONNECTED_SOURCE_IMPORT_TAKEN: "title_taken",
   /** More than one collection has that title. */
   COLLECTION_AMBIGUOUS: "title_twice",
   /** The vault's plays belong to another account. */
