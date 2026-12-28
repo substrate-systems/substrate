@@ -764,35 +764,32 @@ test("a wide window gets a wider web and no larger page, up behind the header", 
   await expect(title).toHaveCSS("font-size", "38px");
   await expect
     .poll(async () => {
-      const [logo, theme] = await page
+      const parts = await page
         .locator("header [data-field-header]")
-        .evaluateAll((parts) =>
-          [parts[0], parts[parts.length - 1]].map((part) => part.getBoundingClientRect().toJSON())
-        );
-      return page.locator("[data-node]").evaluateAll(
-        (notes, { logo, theme }) => {
-          const seen = notes.filter((note) => !note.hasAttribute("data-away"));
-          const shown = seen.map((note) => note.getBoundingClientRect());
-          // The light that walks through the web makes its note larger for a moment.
-          const still = seen
-            .filter((note) => !note.hasAttribute("data-walker"))
-            .map((note) => note.getBoundingClientRect());
-          const near = (box: DOMRect, part: DOMRect) =>
-            box.right > part.left - 20 &&
-            box.left < part.right + 20 &&
-            box.bottom > part.top - 10 &&
-            box.top < part.bottom + 10;
-          return {
-            behindHeader: shown.some((box) => box.bottom < 88),
-            // The largest note of the design is 9 px, and it grows to 1.25 times that.
-            large: still.filter((box) => box.width > 11.5).length,
-            nearControls: shown.filter((box) => near(box, logo) || near(box, theme)).length,
-          };
-        },
-        { logo, theme }
-      );
+        .evaluateAll((all) => all.map((part) => part.getBoundingClientRect().toJSON()));
+      return page.locator("[data-node]").evaluateAll((notes, parts) => {
+        const seen = notes.filter((note) => !note.hasAttribute("data-away"));
+        const shown = seen.map((note) => note.getBoundingClientRect());
+        // The light that walks through the web makes its note larger for a moment.
+        const still = seen
+          .filter((note) => !note.hasAttribute("data-walker"))
+          .map((note) => note.getBoundingClientRect());
+        const near = (box: DOMRect, part: DOMRect) =>
+          box.right > part.left - 20 &&
+          box.left < part.right + 20 &&
+          box.bottom > part.top - 10 &&
+          box.top < part.bottom + 10;
+        return {
+          // The design's web has 96, for every width.
+          more: notes.length > 96,
+          behindHeader: shown.some((box) => box.bottom < 88),
+          // The largest note of the design is 9 px, and it grows to 1.25 times that.
+          large: still.filter((box) => box.width > 11.5).length,
+          nearControls: shown.filter((box) => parts.some((part) => near(box, part))).length,
+        };
+      }, parts);
     })
-    .toEqual({ behindHeader: true, large: 0, nearControls: 0 });
+    .toEqual({ more: true, behindHeader: true, large: 0, nearControls: 0 });
 });
 
 test("reduced motion stops the journey's motion", async ({ page, context }) => {

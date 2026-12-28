@@ -33,6 +33,8 @@ const LOAD_DEADLINE_MS = 15_000;
 const BANK_WAIT_MS = 8_000;
 const SETUP_WAIT_MS = 30_000;
 const COMPACT_QUERY = "(max-width: 820px), (max-height: 480px)";
+/** The web's lights pass beside the page's content and the header's parts. The engine adds " *". */
+const LIGHTS_CLEAR = ":is([data-field-content], header)";
 
 function forgetReturnedTransaction(transactionId: string | undefined) {
   try {
@@ -367,11 +369,11 @@ export function CheckoutInline({
             kind: "work" as const,
             on: true,
             amber: true,
-            clear: "[data-field-content]",
+            clear: LIGHTS_CLEAR,
             toward: `[data-checkout-panel="${frameTarget}"]`,
           }
         : phase === "ready_to_connect"
-          ? { kind: "connect" as const, clear: "[data-field-content]" }
+          ? { kind: "connect" as const, clear: LIGHTS_CLEAR }
           : undefined,
     [paying, phase, frameTarget]
   );

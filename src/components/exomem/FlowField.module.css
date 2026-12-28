@@ -355,7 +355,7 @@
     transform 0.55s cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
-.node[data-walker] + .halo,
+.node[data-walker]:not([data-away]) + .halo,
 .canvas .node[data-hover="lit"] + .halo {
   opacity: 0.17;
   transform: scale(1.7);
