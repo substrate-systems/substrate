@@ -49,7 +49,7 @@ Auto follows device changes and builds email on the last effective scheme, with 
 Explicit Light or Dark sends only that scheme. The existing outbox carries the choice alongside the effective scheme, including pre-sign-in requests.
 Account updates affect future delivery. A failed preference save stays visible without a success toast or a false persistence claim.
 
-The shared graph engine uses the current gold, solid notes, whole-pixel geometry and control-clearance rules. The flow field uses the same gold and solid notes. It scales one drawing to the window, and leaves out the notes and links that would come close to the step (row (cq)).
+The shared graph engine uses the current gold, solid notes, whole-pixel geometry and control-clearance rules. The flow field uses the same gold and solid notes. It scales one drawing to the window, up to a limit above which a wider window gets more notes (row (do)). It leaves out the notes and links that would come close to the step (row (cq)) or to the header's parts (row (do)).
 Home's wordmark responds only to newly observed real recall or save events; initial history and reduced motion do not ripple.
 The existing activity channel remains subject to its operational rollout. A client family never substitutes for an authenticated app identifier.
 
