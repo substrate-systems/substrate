@@ -80,7 +80,7 @@ describe("Home's listening history", () => {
     assert.equal(page.openDialog(), null);
     assert.equal(page.field().value, "", "the page forgets the token");
     assert.ok(!page.requests.some((path) => path.includes(TOKEN)));
-    assert.ok(page.button("Start again"));
+    assert.ok(page.button("Fetch now"));
   });
 
   it("says that the token was refused at the field, which is announced as wrong", async () => {
@@ -124,10 +124,10 @@ describe("Home's listening history", () => {
         );
         await page.shows("Listening history");
         if (from === "connect") await page.enter();
-        else await page.click("Start again");
+        else await page.click("Fetch now");
         for (const text of says) await page.shows(text);
         assert.match(page.text(), /nothing is connected/i);
-        assert.doesNotMatch(page.text(), /in a minute|Start again|connected as|did not accept/);
+        assert.doesNotMatch(page.text(), /in a minute|Fetch now|connected as|did not accept/);
         assert.ok(page.button("Connect…"));
         const link = [...page.dom.window.document.querySelectorAll("a")].find(
           (element) => element.textContent === "write to support"
@@ -141,7 +141,7 @@ describe("Home's listening history", () => {
   it("says that fetching is paused, and that the person is still connected", async () => {
     const page = await listening([{ body: connected() }], [{ body: made("off") }]);
     await page.shows("Listening history");
-    await page.click("Start again");
+    await page.click("Fetch now");
     await page.shows("has paused fetching from ListenBrainz");
     await page.shows("connected as invented-listener");
     assert.doesNotMatch(page.text(), /nothing is connected|in a minute/i);
@@ -182,7 +182,7 @@ describe("Home's listening history", () => {
     await page.shows("Listening history");
     await page.enter();
     await page.shows("the first fetch has not started");
-    await page.click("Start again");
+    await page.click("Fetch now");
     await page.shows("Started. New plays are on their way.");
     assert.deepEqual(page.posts.at(-1), { action: "start" });
   });
@@ -196,7 +196,7 @@ describe("Home's listening history", () => {
     await page.enter();
     await page.shows("so the first fetch waits");
     await page.shows("connected as invented-listener");
-    await page.click("Start again");
+    await page.click("Fetch now");
     await page.shows("so the fetch waits");
     assert.doesNotMatch(page.text(), /in a minute/);
   });
@@ -301,7 +301,7 @@ describe("Home's listening history", () => {
   it("leaves only Disconnect when the account is no longer offered a connection", async () => {
     const page = await listening([{ body: connected("invented-listener", { offered: false }) }]);
     await page.shows("connected as invented-listener");
-    assert.equal(page.button("Start again"), undefined);
+    assert.equal(page.button("Fetch now"), undefined);
     assert.ok(page.button("Disconnect…"));
   });
 });

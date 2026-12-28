@@ -58,16 +58,16 @@ function blockedBy(state: string): NonNullable<Message> | null {
 }
 
 const OFF = {
-  text: "Evermatter has paused fetching from ListenBrainz for now. You are still connected. When it is back, choose Start again.",
+  text: "Evermatter has paused fetching from ListenBrainz for now. You are still connected. When it is back, choose Fetch now.",
 };
 const CONNECTED = {
   off: OFF,
   started: { text: `Connected. Your newest plays are on their way. ${OLDER_PLAYS}` },
   waits: {
-    text: "Connected. Your memory is stopped or read-only right now, so the first fetch waits. When it runs again, choose Start again.",
+    text: "Connected. Your memory is stopped or read-only right now, so the first fetch waits. When it runs again, choose Fetch now.",
   },
   not_started: {
-    text: "Connected, but the first fetch has not started. Choose Start again.",
+    text: "Connected, but the first fetch has not started. Choose Fetch now.",
     error: true,
     support: "If it still does not start,",
   },
@@ -76,7 +76,7 @@ const STARTED = {
   off: OFF,
   started: { text: "Started. New plays are on their way." },
   waits: {
-    text: "Your memory is stopped or read-only right now, so the fetch waits. When it runs again, choose Start again.",
+    text: "Your memory is stopped or read-only right now, so the fetch waits. When it runs again, choose Fetch now.",
   },
   not_started: {
     text: "The fetch has not started. Try again in a minute.",
@@ -209,7 +209,7 @@ export function HomeListening({
         const now = await refresh();
         if (typeof now === "object" && now?.state === "connected" && !now.expiresSoon) {
           close();
-          setMessage({ text: "Connected. If no new plays arrive, choose Start again." });
+          setMessage({ text: "Connected. If no new plays arrive, choose Fetch now." });
         }
       }
     }
@@ -295,7 +295,7 @@ export function HomeListening({
             disabled={busy !== null}
             onClick={() => void startAgain()}
           >
-            {busy === "start" ? "Starting…" : "Start again"}
+            {busy === "start" ? "Starting…" : "Fetch now"}
           </Button>
         )}
         {(view.state === "not_connected" || view.state === "expired") && (
@@ -305,25 +305,27 @@ export function HomeListening({
         )}
       </div>
       {connected && (
-        <div className={styles.row}>
+        <div className={`${styles.row} ${styles.appRow}`}>
           <div className={styles.rowText}>
             <span className={styles.rowMeta}>
               {`${connected.expiresSoon ? "Runs out" : "Connected until"} ${dayMonthYear(connected.expiresAt)}`}
             </span>
           </div>
-          {connected.offered && connected.expiresSoon && (
-            <Button size="account" disabled={busy !== null} onClick={() => open("form")}>
-              Connect again…
-            </Button>
-          )}
-          <button
-            type="button"
-            className={styles.linkButton}
-            disabled={busy !== null}
-            onClick={() => open("disconnect")}
-          >
-            Disconnect…
-          </button>
+          <div className={styles.rowActions}>
+            {connected.offered && connected.expiresSoon && (
+              <Button size="account" disabled={busy !== null} onClick={() => open("form")}>
+                Connect again…
+              </Button>
+            )}
+            <button
+              type="button"
+              className={styles.linkButton}
+              disabled={busy !== null}
+              onClick={() => open("disconnect")}
+            >
+              Disconnect…
+            </button>
+          </div>
         </div>
       )}
       <Collapse open={message !== null}>
@@ -377,14 +379,19 @@ export function HomeListening({
           />
           <p className={dialog.text}>
             Copy the token from your{" "}
-            <a href="https://listenbrainz.org/settings/" target="_blank" rel="noopener noreferrer">
+            <a
+              className={styles.inlineButton}
+              href="https://listenbrainz.org/settings/"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
               ListenBrainz settings
             </a>
-            . A new token there does not end this connection. You end it here, and your plays stay
-            public on ListenBrainz.
+            . Your plays on ListenBrainz are public. You can disconnect here at any time. A new
+            token on ListenBrainz does not do that.
           </p>
           {dialogError && (
-            <p className={dialog.text} role="alert">
+            <p className={`${dialog.text} ${dialog.problem}`} role="alert">
               {dialogError}
             </p>
           )}

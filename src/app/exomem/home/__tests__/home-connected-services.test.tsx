@@ -92,14 +92,19 @@ describe("Home's connected services", () => {
     assert.deepEqual(page.posts, [{ on: true }]);
   });
 
-  it("sends one change for a double click", async () => {
+  it("says that it works on a press, sends one change for two, and moves on the answer", async () => {
     const page = await services([OFF], [ON]);
     await page.shown();
-    await act(async () => {
+    act(() => {
       page.control()!.click();
       page.control()!.click();
     });
+    assert.match(page.control()!.textContent!, /Turning on…/);
+    assert.equal(page.control()!.getAttribute("aria-busy"), "true");
+    assert.equal(page.state(), "false");
     await page.until(() => page.state() === "true", "the switch on");
+    assert.doesNotMatch(page.control()!.textContent!, /Turning/);
+    assert.equal(page.control()!.getAttribute("aria-busy"), null);
     assert.deepEqual(page.posts, [{ on: true }]);
   });
 

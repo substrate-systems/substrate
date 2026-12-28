@@ -39,6 +39,7 @@ export function HomeConnectedServices({ csrfToken, onSignedOut }: Omit<RowProps,
 function HomeSoundiiz({ csrfToken, onSignedOut, onShown }: RowProps) {
   const [state, setState] = useState<SoundiizSwitch["state"] | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
+  const [turning, setTurning] = useState<"on" | "off" | null>(null);
   const working = useRef(false);
 
   /** Reads the switch and shows it. A failed read is null and leaves what is shown. */
@@ -66,6 +67,7 @@ function HomeSoundiiz({ csrfToken, onSignedOut, onShown }: RowProps) {
   async function change(on: boolean) {
     if (working.current) return;
     working.current = true;
+    setTurning(on ? "on" : "off");
     setFailure(null);
     try {
       const changed = await changeSoundiiz(on, csrfToken);
@@ -81,6 +83,7 @@ function HomeSoundiiz({ csrfToken, onSignedOut, onShown }: RowProps) {
       if (error instanceof SignedOutError) onSignedOut();
     } finally {
       working.current = false;
+      setTurning(null);
     }
   }
 
@@ -89,8 +92,9 @@ function HomeSoundiiz({ csrfToken, onSignedOut, onShown }: RowProps) {
       <div className={styles.switchRow}>
         <Switch
           label="Send playlists to Soundiiz"
-          description={`${state === "on" ? "On." : "Off."} ${SENDS}`}
+          description={`${turning ? `Turning ${turning}…` : state === "on" ? "On." : "Off."} ${SENDS}`}
           checked={state === "on"}
+          busy={turning !== null}
           onChange={(on) => void change(on)}
         />
       </div>
