@@ -56,6 +56,7 @@ const MIGRATIONS = [
   "0012_subscriptions_plan.sql",
   "0013_subscriptions_status_paused.sql",
   "0014_claim_tokens.sql",
+  "0015_account_sessions.sql",
   "0016_gc_and_rate_limits.sql",
   "0023_hosted_backup_onboarding_delivery.sql",
   "0024_subscription_scheduled_cancellation.sql",
