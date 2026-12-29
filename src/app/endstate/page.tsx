@@ -834,13 +834,13 @@ const features: {
     Icon: SlidersHorizontal,
     iconColor: c.green,
     title: "Bring your settings",
-    body: "Captures and restores settings for 300+ apps — editors, terminals, creative tools, emulators, and more. Opt-in per app.",
+    body: "Knows 300+ apps and saves the settings of more than 200 of them — editors, terminals, creative tools, emulators, and more. You choose what to restore, app by app.",
   },
   {
     Icon: Package,
     iconColor: c.blue,
     title: "Portable setup files",
-    body: "Your saved setup lives as plain files in your Documents folder. Copy them, back them up, share them. No cloud account required.",
+    body: "Your saved setup lives as plain files in your Documents folder. Copy them, back them up, keep them private. No cloud account required.",
   },
   {
     Icon: ShieldCheck,
@@ -952,7 +952,7 @@ function Features() {
             href="/endstate/apps"
             style={{ fontSize: "0.95rem", color: c.teal, textDecoration: "none" }}
           >
-            See the 300+ apps with settings support →
+            See the 300+ apps Endstate knows →
           </a>
         </div>
       </div>
@@ -1423,8 +1423,8 @@ function Pricing() {
       cadence: hostedBackupCadenceLabel,
       blurb: "Your encrypted setup history, ready on another Windows PC.",
       features: [
-        "Endstate application lists and supported non-secret settings, encrypted before upload",
-        "Endstate Cloud protects the application list and supported non-secret settings captured by Endstate; it is not personal-file backup.",
+        "Endstate application lists and supported settings, encrypted before upload",
+        "Endstate Cloud protects the application list and supported settings captured by Endstate; it is not personal-file backup.",
         "Client-side keys — Endstate cannot read your data",
         "Keep protected versions without managing storage yourself",
         "Restore your Endstate setup on another Windows PC",

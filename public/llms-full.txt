@@ -37,8 +37,8 @@ Endstate is a free, open-source desktop app for Windows that captures your insta
 ### Features
 
 - **Automatic app detection:** Scans and finds every installed app — EXE/MSI and Microsoft Store. No manual lists.
-- **Settings backup for 300+ apps:** Editors and IDEs (VS Code, JetBrains, Neovim), terminals, creative tools (Blender, DaVinci Resolve, Ableton Live), media players, emulators, note-taking apps (Obsidian, Logseq), and many more. The list is open source and growing. Always opt-in, never automatic.
-- **Portable setup files:** Stored as plain files in Documents. Copy, back up, share. No cloud account required.
+- **Settings backup:** Knows 300+ apps and saves the settings of more than 200 of them. Editors and IDEs (VS Code, JetBrains, Neovim), terminals, creative tools (Blender, DaVinci Resolve, Ableton Live), media players, emulators, note-taking apps (Obsidian, Logseq), and many more. The list is open source and growing. In the app, restoring settings is opt-in.
+- **Portable setup files:** Stored as plain files in Documents. Copy, back up, keep private. No cloud account required.
 - **User control:** Apps install one at a time with UAC prompts. Nothing installs silently. Stop at any point.
 - **Preview mode:** Check machine state against a saved setup without changing anything.
 - **Reversible:** Every settings restore creates a backup first. One-click revert.
@@ -174,7 +174,7 @@ Full article: https://substratesystems.io/endstate/why
 - [A free, open-source alternative to EaseUS Todo PCTrans, Zinstall, and Laplink PCmover](https://substratesystems.io/blog/free-open-source-pc-migration-alternative): Endstate compared to paid PC migration tools on price, method, and trust.
 - [How to reinstall all your apps with winget (and what it misses)](https://substratesystems.io/blog/reinstall-all-apps-with-winget): Exactly how winget export/import works, plus the apps and settings it quietly leaves behind.
 - [Why winget export skips your Microsoft Store apps](https://substratesystems.io/blog/winget-export-microsoft-store-apps): Why it happens, how to see what's missing, and how to capture everything.
-- [Share your whole app setup as one file](https://substratesystems.io/blog/share-your-app-setup): Hand someone your exact app config — OBS scenes, MSI Afterburner profiles, your dev setup.
+- [Share your app setup as one file](https://substratesystems.io/blog/share-your-app-setup): Hand someone your app config — VS Code keybindings, MSI Afterburner settings, Neovim config — and what to check before you send it.
 - [Governance as compression: contracts and skills for AI-augmented codebases](https://substratesystems.io/blog/governance-as-compression): The pattern that fixes AI-augmented development correction loops, with a controlled three-condition benchmark.
 
 ---
@@ -183,7 +183,7 @@ Full article: https://substratesystems.io/endstate/why
 
 **Tagline:** Local by default. Cloud only by choice.
 
-Endstate Cloud is the optional managed service: your encrypted setup history, ready on another Windows PC. It covers Endstate application lists and supported non-secret settings, encrypted on your machine before they leave, with keys you control — Endstate stores ciphertext and operational metadata only and cannot read or decrypt your data. Endstate Cloud protects the application list and supported non-secret settings captured by Endstate; it is not personal-file backup.
+Endstate Cloud is the optional managed service: your encrypted setup history, ready on another Windows PC. It covers Endstate application lists and supported settings, encrypted on your machine before they leave, with keys you control — Endstate stores ciphertext and operational metadata only and cannot read or decrypt your data. Endstate Cloud protects the application list and supported settings captured by Endstate; it is not personal-file backup.
 
 - €4/month or €40/year. Cancel any time.
 - Keep protected versions without managing storage yourself.

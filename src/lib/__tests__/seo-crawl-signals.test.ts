@@ -130,7 +130,7 @@ describe("SEO crawl signals", () => {
 
   it("makes Endstate Cloud's bounded backup scope explicit", () => {
     const scopeDisclaimer =
-      "Endstate Cloud protects the application list and supported non-secret settings captured by Endstate; it is not personal-file backup.";
+      "Endstate Cloud protects the application list and supported settings captured by Endstate; it is not personal-file backup.";
 
     for (const path of ["src/app/endstate/page.tsx", "public/llms.txt", "public/llms-full.txt"]) {
       assert.ok(

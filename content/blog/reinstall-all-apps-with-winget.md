@@ -51,12 +51,12 @@ Three things, and each one bites.
 
 **Anything outside a winget source.** Portable apps, tools you installed by hand, anything not registered where winget can see it — none of it is captured.
 
-**Your settings.** This is the one that matters most. winget reinstalls the application; it does not bring your configuration. Your VS Code setup, your Git config, your terminal profile, your keybindings all start from scratch. You get a fresh copy of the app, not your app.
+**Your settings.** This is the one that matters most. winget reinstalls the application; it does not bring your configuration. Your VS Code setup, your Neovim config, your terminal profile, your keybindings all start from scratch. You get a fresh copy of the app, not your app.
 
 There is also no safety net. `winget import` installs; it doesn't take a restore point first. If something goes sideways there's nothing to roll back to.
 
 ## Where Endstate fits
 
-I hit all three of these often enough that I built Endstate around them. It uses winget as the install engine, so you get the same reliable reinstall. On top of that it detects Microsoft Store apps, backs up settings for 300+ apps (editors and IDEs, terminals, creative apps like Blender and DaVinci Resolve, media players, emulators, note apps like Obsidian, and more), and writes the whole thing to one portable file. Before it changes any settings it takes a backup, so a bad restore is one click to undo. It's free, open source, and needs no account: [substratesystems.io/endstate](/endstate).
+I hit all three of these often enough that I built Endstate around them. It uses winget as the install engine, so you get the same reliable reinstall. On top of that it detects Microsoft Store apps, knows 300+ apps and saves the settings of more than 200 of them (editors and IDEs, terminals, creative apps like Blender and DaVinci Resolve, media players, emulators, note apps like Obsidian, and more), and writes the whole thing to one portable file. Before it changes any settings it takes a backup, so a bad restore is one click to undo. It's free, open source, and needs no account: [substratesystems.io/endstate](/endstate).
 
 winget is a good building block. For "reinstall my apps," it gets you most of the way. For "make this new machine mine again," it's the first step, not the whole job.

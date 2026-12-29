@@ -122,7 +122,7 @@ Windows is supported today. It SHALL NOT change any configured price.
 #### Scenario: Cloud backup claims stay within the proven boundary
 
 - **WHEN** the Endstate Cloud tier is rendered
-- **THEN** it is limited to Endstate application lists and supported non-secret
+- **THEN** it is limited to Endstate application lists and supported
   settings, ready on another Windows PC
 - **AND** it does not promise generic personal-file backup or automatic capture
 
