@@ -16,9 +16,9 @@
       and whose subject is the code subject.
 - [x] 2.3 Add a case that loads the real Turnstile script and renders the
       widget without submitting.
-- [x] 2.4 Give each secret only to the workflow steps that read it; skip with a
-      notice while `SIGN_IN_PROOF_ENABLED` is not `true`, and fail on a missing
-      secret once it is.
+- [x] 2.4 Give each secret only to the workflow steps that read it; show the run
+      as skipped while `SIGN_IN_PROOF_ENABLED` is not `true`, and fail on a
+      missing secret once it is.
 - [x] 2.5 Add a case that posts a start request without a Turnstile token or
       the proof secret and expects `challenge_failed`.
 - [x] 2.6 Sign out at the end of the run; close the failure issue when a later

@@ -1567,7 +1567,8 @@ Roll out the proof:
 7. Set the repository variable `SIGN_IN_PROOF_ENABLED` to `true`.
 8. Run the workflow from "Run workflow". Every case passes.
 
-While `SIGN_IN_PROOF_ENABLED` is not `true`, the workflow skips with a notice and opens no issue.
+While `SIGN_IN_PROOF_ENABLED` is not `true`, GitHub shows each run as skipped, not as passed, and
+the workflow opens no issue.
 Once it is, a missing secret fails the run. A failed run opens the issue "Production sign-in proof
 is failing", or comments on it; a later passing run closes it.
 

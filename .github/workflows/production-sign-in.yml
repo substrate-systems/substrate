@@ -7,9 +7,9 @@ name: production sign-in
 # (src/lib/exomem-hosted/sign-in-proof.ts). Other cases load the real bot check and show that the
 # server refuses a request without it.
 #
-# The run skips with a notice while the repository variable SIGN_IN_PROOF_ENABLED is not "true".
-# Once it is, a missing secret fails the run. A failure opens one issue, or comments on the open
-# one; a later passing run closes it. It pages nobody.
+# While the repository variable SIGN_IN_PROOF_ENABLED is not "true", both jobs are skipped and GitHub
+# shows the run as skipped, never as passed. Once it is, a missing secret fails the run. A failure
+# opens one issue, or comments on the open one; a later passing run closes it. It pages nobody.
 
 on:
   schedule:
@@ -25,44 +25,31 @@ concurrency:
 
 jobs:
   proof:
+    # On the job, not on its steps: a job whose steps are all skipped still counts as passed.
+    if: ${{ vars.SIGN_IN_PROOF_ENABLED == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    outputs:
-      ran: ${{ steps.enabled.outputs.ran }}
     # The secrets go only to the steps that read them. Dependency code still runs with them in the
     # proof step, so the lockfile, not this scoping, decides which code can read them.
     steps:
-      - name: Check that the proof is enabled
-        id: enabled
+      - name: Check that both secrets are set
         env:
-          ENABLED: ${{ vars.SIGN_IN_PROOF_ENABLED }}
           TEST_INBOX_TOKEN: ${{ secrets.TEST_INBOX_TOKEN }}
           SIGN_IN_PROOF_SECRET: ${{ secrets.SIGN_IN_PROOF_SECRET }}
         run: |
-          if [ "$ENABLED" != "true" ]; then
-            echo "::notice::Skipped: the repository variable SIGN_IN_PROOF_ENABLED is not \"true\"."
-            echo "ran=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          echo "ran=true" >> "$GITHUB_OUTPUT"
           if [ -z "$TEST_INBOX_TOKEN" ] || [ -z "$SIGN_IN_PROOF_SECRET" ]; then
             echo "::error::Set TEST_INBOX_TOKEN and SIGN_IN_PROOF_SECRET in the repository's Actions secrets."
             exit 1
           fi
-      - if: steps.enabled.outputs.ran == 'true'
-        uses: actions/checkout@v6
-      - if: steps.enabled.outputs.ran == 'true'
-        uses: actions/setup-node@v6
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
         with:
           node-version: 24
           cache: npm
-      - if: steps.enabled.outputs.ran == 'true'
-        run: npm ci
+      - run: npm ci
       # Bounded as in test.yml: a stalled apt archive falls back to the browser alone.
-      - if: steps.enabled.outputs.ran == 'true'
-        run: timeout 300 npx playwright install --with-deps chromium || npx playwright install chromium
+      - run: timeout 300 npx playwright install --with-deps chromium || npx playwright install chromium
       - name: Sign in at the live site
-        if: steps.enabled.outputs.ran == 'true'
         env:
           TEST_INBOX_TOKEN: ${{ secrets.TEST_INBOX_TOKEN }}
           SIGN_IN_PROOF_SECRET: ${{ secrets.SIGN_IN_PROOF_SECRET }}
@@ -70,8 +57,8 @@ jobs:
 
   report:
     needs: proof
-    # A failed run opens or updates the issue; a passing run that ran closes it. A skip does neither.
-    if: ${{ !cancelled() && (needs.proof.result == 'failure' || needs.proof.outputs.ran == 'true') }}
+    # A failed run opens or updates the issue; a passing run closes it. A skip does neither.
+    if: ${{ !cancelled() && (needs.proof.result == 'failure' || needs.proof.result == 'success') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
