@@ -199,9 +199,10 @@ export async function getAuthCredentials(userId: string): Promise<AuthCredential
   return (rows[0] as AuthCredentialsRow | undefined) ?? null;
 }
 
-// Atomically apply the three writes that finalize a recovery: burn the
-// recovery token (jti → recovery_tokens_used), update credentials, and
-// revoke all live refresh chains. All three roll back together if any
+// Atomically apply the writes that finalize a recovery: burn the
+// recovery token (jti → recovery_tokens_used), update credentials,
+// revoke all live refresh chains and end every open account page, which
+// could otherwise still delete the account. All roll back together if any
 // fails — closing the crash-window between burn and update that would
 // otherwise leave a token consumed but credentials unchanged. Contract §6.
 //
@@ -238,6 +239,7 @@ export async function recoverFinalizeAtomic(params: {
         WHERE user_id = ${params.userId}
           AND revoked_at IS NULL
       `,
+      tx`DELETE FROM account_sessions WHERE user_id = ${params.userId}`,
     ]);
     return { tokenAlreadyUsed: false };
   } catch (err: unknown) {
