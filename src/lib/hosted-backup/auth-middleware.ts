@@ -1,13 +1,14 @@
 import type { NextRequest } from "next/server";
 import { verifyAccessToken } from "./jwt";
 import { errors } from "./errors";
-import { findUserById, getSubscriptionStatus } from "./db";
+import { findUserById, getSubscriptionStatus, recoveredSince } from "./db";
 import type { SubscriptionStatus } from "./types";
 
 export type AuthContext = {
   userId: string;
   subscriptionStatus: SubscriptionStatus;
   jti: string;
+  issuedAtSeconds: number;
 };
 
 export async function requireAuth(req: NextRequest): Promise<AuthContext> {
@@ -24,7 +25,19 @@ export async function requireAuth(req: NextRequest): Promise<AuthContext> {
     userId: claims.userId,
     subscriptionStatus: claims.subscriptionStatus,
     jti: claims.jti,
+    issuedAtSeconds: claims.iat,
   };
+}
+
+/**
+ * For the routes that can end the account or open its web page. An access token lives for its 15
+ * minutes wherever it is, so a recovery alone does not stop the one on a lost device. The answer is
+ * the ordinary expiry: a client refreshes, and the recovery has ended that sign-in too.
+ */
+export async function requireAuthSinceRecovery(req: NextRequest): Promise<AuthContext> {
+  const ctx = await requireAuth(req);
+  if (await recoveredSince(ctx.userId, ctx.issuedAtSeconds)) throw errors.tokenExpired();
+  return ctx;
 }
 
 // Test-only bypass shared by `requireWriteAccess` and `requireReadAccess`.

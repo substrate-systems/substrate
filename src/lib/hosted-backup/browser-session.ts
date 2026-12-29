@@ -69,24 +69,27 @@ export type RedeemedBrowserSession = {
 /**
  * Validate a handoff token and mint the cookie-session it bootstraps.
  * Throws `errors.invalidToken` / `errors.tokenExpired` /
- * `errors.browserSessionConsumed` on failure. On success, the JWT's `jti`
+ * `errors.browserSessionConsumed` on failure; a token from before the person's
+ * last recovery counts as expired. On success, the JWT's `jti`
  * is burned (single-use); a fresh opaque session id is stored in
  * `account_sessions` with a 1-hour TTL.
  */
 export async function redeemBrowserSession(
   token: string,
 ): Promise<RedeemedBrowserSession> {
-  const { userId, jti } = await verifyBrowserSessionToken(token);
+  const { userId, jti, iat } = await verifyBrowserSessionToken(token);
   const firstUse = await burnBrowserSessionJti(jti);
   if (!firstUse) throw errors.browserSessionConsumed();
 
   const cookieSessionId = randomBytes(SESSION_ID_BYTES).toString('base64url');
   const cookieExpiresAt = new Date(Date.now() + COOKIE_TTL_MS);
-  await insertAccountSession({
+  const opened = await insertAccountSession({
     sessionId: cookieSessionId,
     userId,
     expiresAt: cookieExpiresAt,
+    handoffIssuedAtSeconds: iat,
   });
+  if (!opened) throw errors.tokenExpired();
   return { userId, cookieSessionId, cookieExpiresAt };
 }
 

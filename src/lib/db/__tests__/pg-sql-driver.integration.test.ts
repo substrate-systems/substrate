@@ -226,6 +226,7 @@ describe("standard PostgreSQL driver (design D6)", { skip: !DATABASE_URL }, () =
       insertRefreshToken,
       insertAccountSession,
       findAccountSession,
+      recoveredSince,
       recoverFinalizeAtomic,
     } = await import("../../hosted-backup/db");
     const user = await insertUser(`recovery-${randomUUID()}@example.test`);
@@ -254,6 +255,7 @@ describe("standard PostgreSQL driver (design D6)", { skip: !DATABASE_URL }, () =
         sessionId: `page-${userId}`,
         userId,
         expiresAt: new Date(Date.now() + 60_000),
+        handoffIssuedAtSeconds: Math.floor(Date.now() / 1000),
       });
     }
 
@@ -280,6 +282,22 @@ describe("standard PostgreSQL driver (design D6)", { skip: !DATABASE_URL }, () =
     assert.deepEqual(live.rows, [{ user_id: bystander.id }]);
     assert.equal(await findAccountSession(`page-${user.id}`), null);
     assert.ok(await findAccountSession(`page-${bystander.id}`));
+
+    // A token from before the recovery opens nothing any more; the one it issued works at once.
+    const now = Math.floor(Date.now() / 1000);
+    const open = (userId: string, handoffIssuedAtSeconds: number) =>
+      insertAccountSession({
+        sessionId: randomUUID(),
+        userId,
+        expiresAt: new Date(Date.now() + 60_000),
+        handoffIssuedAtSeconds,
+      });
+    assert.equal(await recoveredSince(user.id, now - 60), true);
+    assert.equal(await open(user.id, now - 60), false);
+    assert.equal(await recoveredSince(user.id, now), false);
+    assert.equal(await open(user.id, now), true);
+    assert.equal(await recoveredSince(bystander.id, now - 60), false);
+    assert.equal(await open(bystander.id, now - 60), true);
 
     // Replaying the same jti must hit the recovery_tokens_used primary key
     // and be reported as already-used, not thrown as a bare unhandled error —

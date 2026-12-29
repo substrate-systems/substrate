@@ -106,6 +106,10 @@ The `recoveryToken` is a short-lived JWT with `aud = "endstate-recover"` and `ex
 - **WHEN** a recover-finalize request with a valid recovery token completes
 - **THEN** the response is HTTP 200 with keys `accessToken`, `refreshToken`, AND `auth_credentials` reflects the new password hash, salt, kdf params, and wrapped DEK, AND every prior refresh chain for the user is revoked, AND no account page session opened before the recovery is accepted
 
+#### Scenario: A token from before the recovery cannot end the account
+- **WHEN** an access token or a browser-session token issued before a finalized recovery is presented to delete the account or to open its web page
+- **THEN** the response is HTTP 401 and `error.code` is `TOKEN_EXPIRED`
+
 #### Scenario: Finalize rejects expired recovery token
 - **WHEN** a recover-finalize request supplies a recovery token whose `exp` has passed
 - **THEN** the response is HTTP 401 and `error.code` is `RECOVERY_TOKEN_EXPIRED`

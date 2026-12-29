@@ -255,6 +255,26 @@ export async function recoverFinalizeAtomic(params: {
   }
 }
 
+/**
+ * Seconds that a web server's clock may run behind the database's. A recovery's own fresh token
+ * must never look older than the recovery that issued it.
+ */
+const RECOVERY_CLOCK_SKEW_SECONDS = 5;
+
+/**
+ * Whether the person finished a recovery after a token was issued. Access and handoff tokens carry
+ * no server state, so this is what stops one that a lost device still holds.
+ */
+export async function recoveredSince(userId: string, issuedAtSeconds: number): Promise<boolean> {
+  const { rows } = await sql`
+    SELECT 1 FROM recovery_tokens_used
+    WHERE user_id = ${userId}
+      AND used_at > to_timestamp(${issuedAtSeconds + RECOVERY_CLOCK_SKEW_SECONDS}::bigint)
+    LIMIT 1
+  `;
+  return rows.length > 0;
+}
+
 // --- Refresh tokens ---
 
 export async function insertRefreshToken(params: {
@@ -1884,15 +1904,33 @@ export async function deleteUserCascade(userId: string): Promise<number> {
 
 // --- Account portal: cookie sessions + redeemed-jti ledger ---
 
+/**
+ * Open an account page, unless the person finished a recovery after its handoff token was issued.
+ * Returns whether it opened. The person's lock makes a recovery under way finish first: it either
+ * ends this page or is seen here.
+ */
 export async function insertAccountSession(params: {
   sessionId: string;
   userId: string;
   expiresAt: Date;
-}): Promise<void> {
-  await sql`
-    INSERT INTO account_sessions (session_id, user_id, expires_at)
-    VALUES (${params.sessionId}, ${params.userId}, ${params.expiresAt.toISOString()})
-  `;
+  handoffIssuedAtSeconds: number;
+}): Promise<boolean> {
+  const [, inserted] = await pgTransaction((tx) => [
+    lockPerson(tx, params.userId),
+    tx`
+      INSERT INTO account_sessions (session_id, user_id, expires_at)
+      SELECT ${params.sessionId}, ${params.userId}::uuid, ${params.expiresAt.toISOString()}::timestamptz
+      WHERE NOT EXISTS (
+        SELECT 1 FROM recovery_tokens_used
+        WHERE user_id = ${params.userId}
+          AND used_at > to_timestamp(
+            ${params.handoffIssuedAtSeconds + RECOVERY_CLOCK_SKEW_SECONDS}::bigint
+          )
+      )
+      RETURNING 1
+    `,
+  ]);
+  return inserted.rows.length > 0;
 }
 
 export async function findAccountSession(
