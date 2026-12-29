@@ -45,6 +45,7 @@ async function setupMocks() {
   fetchCalls = [];
   mock.module('@/lib/hosted-backup/db', {
     namedExports: {
+      getRecoveryGeneration: async () => 0,
       getActiveAndRecentlyRetiredSigningKeys: async () => {
         const { publicKey } = await ed.keygenAsync(bytesFromHex(FIXED_SEED_HEX));
         return [
@@ -128,6 +129,7 @@ describe('POST /api/billing/checkout', () => {
     const { POST } = await import('../route');
     const { token } = await mintAccessToken({
       userId: 'u-cfg',
+      recoveryGeneration: 0,
       subscriptionStatus: 'none',
     });
     const res = await POST(makeReqWithBearer(token));
@@ -143,6 +145,7 @@ describe('POST /api/billing/checkout', () => {
     const { POST } = await import('../route');
     const { token } = await mintAccessToken({
       userId: 'u-checkout-1',
+      recoveryGeneration: 0,
       subscriptionStatus: 'none',
     });
     const res = await POST(makeReqWithBearer(token));
@@ -176,6 +179,7 @@ describe('POST /api/billing/checkout', () => {
     const { POST } = await import('../route');
     const { token } = await mintAccessToken({
       userId: 'u-err',
+      recoveryGeneration: 0,
       subscriptionStatus: 'none',
     });
     const res = await POST(makeReqWithBearer(token));

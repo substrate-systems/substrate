@@ -41,6 +41,7 @@ beforeEach(async () => {
         },
       ],
       getSubscriptionStatus: async () => "grace",
+      getRecoveryGeneration: async () => 0,
       findUserById: async () => null,
     },
   });
@@ -70,7 +71,7 @@ afterEach(() => mock.reset());
 async function signedPost(body: object): Promise<NextRequest> {
   const { mintAccessToken } = await import("../jwt");
   // The token still says `active`, as one minted before the payment failed does.
-  const { token } = await mintAccessToken({ userId: OWNER, subscriptionStatus: "active" });
+  const { token } = await mintAccessToken({ userId: OWNER, recoveryGeneration: 0, subscriptionStatus: "active" });
   return new Request("https://test.local/api/backups", {
     method: "POST",
     headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },

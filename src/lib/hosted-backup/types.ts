@@ -35,6 +35,8 @@ export type JwtClaims = {
   nbf: number;
   jti: string;
   subscription_status: SubscriptionStatus;
+  /** The person's `auth_credentials.recovery_generation` at issue; absent counts as 0. */
+  recovery_generation?: number;
 };
 
 // --- Auth request/response shapes ---

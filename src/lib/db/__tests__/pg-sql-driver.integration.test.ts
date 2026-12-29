@@ -226,26 +226,25 @@ describe("standard PostgreSQL driver (design D6)", { skip: !DATABASE_URL }, () =
       insertRefreshToken,
       insertAccountSession,
       findAccountSession,
-      recoveredSince,
       recoverFinalizeAtomic,
     } = await import("../../hosted-backup/db");
     const user = await insertUser(`recovery-${randomUUID()}@example.test`);
-    await insertAuthCredentials({
-      userId: user.id,
-      serverPasswordHash: "original-hash",
-      clientSalt: new Uint8Array(16).fill(1),
-      kdfParams: { algorithm: "argon2id", memory: 65536, iterations: 3, parallelism: 4 },
-      wrappedDek: new Uint8Array(16).fill(2),
-      recoveryKeyVerifier: "verifier",
-      recoveryKeyWrappedDek: new Uint8Array(16).fill(3),
-    });
-
     // Recovery is how a person shuts out whoever holds a stolen device: every refresh token and
     // every open account page ends.
     const bystander = await insertUser(`bystander-${randomUUID()}@example.test`);
     for (const userId of [user.id, bystander.id]) {
+      await insertAuthCredentials({
+        userId,
+        serverPasswordHash: "original-hash",
+        clientSalt: new Uint8Array(16).fill(1),
+        kdfParams: { algorithm: "argon2id", memory: 65536, iterations: 3, parallelism: 4 },
+        wrappedDek: new Uint8Array(16).fill(2),
+        recoveryKeyVerifier: "verifier",
+        recoveryKeyWrappedDek: new Uint8Array(16).fill(3),
+      });
       await insertRefreshToken({
         userId,
+        recoveryGeneration: 0,
         chainId: randomUUID(),
         parentId: null,
         tokenHash: randomBytes(32),
@@ -255,7 +254,7 @@ describe("standard PostgreSQL driver (design D6)", { skip: !DATABASE_URL }, () =
         sessionId: `page-${userId}`,
         userId,
         expiresAt: new Date(Date.now() + 60_000),
-        handoffIssuedAtSeconds: Math.floor(Date.now() / 1000),
+        recoveryGeneration: 0,
       });
     }
 
@@ -268,7 +267,7 @@ describe("standard PostgreSQL driver (design D6)", { skip: !DATABASE_URL }, () =
       kdfParams: { algorithm: "argon2id", memory: 65536, iterations: 3, parallelism: 4 },
       wrappedDek: new Uint8Array(16).fill(5),
     });
-    assert.deepEqual(first, { tokenAlreadyUsed: false });
+    assert.deepEqual(first, { tokenAlreadyUsed: false, recoveryGeneration: 1 });
 
     const { rows } = await pool.query<{ server_password_hash: string }>(
       "SELECT server_password_hash FROM auth_credentials WHERE user_id = $1",
@@ -282,22 +281,6 @@ describe("standard PostgreSQL driver (design D6)", { skip: !DATABASE_URL }, () =
     assert.deepEqual(live.rows, [{ user_id: bystander.id }]);
     assert.equal(await findAccountSession(`page-${user.id}`), null);
     assert.ok(await findAccountSession(`page-${bystander.id}`));
-
-    // A token from before the recovery opens nothing any more; the one it issued works at once.
-    const now = Math.floor(Date.now() / 1000);
-    const open = (userId: string, handoffIssuedAtSeconds: number) =>
-      insertAccountSession({
-        sessionId: randomUUID(),
-        userId,
-        expiresAt: new Date(Date.now() + 60_000),
-        handoffIssuedAtSeconds,
-      });
-    assert.equal(await recoveredSince(user.id, now - 60), true);
-    assert.equal(await open(user.id, now - 60), false);
-    assert.equal(await recoveredSince(user.id, now), false);
-    assert.equal(await open(user.id, now), true);
-    assert.equal(await recoveredSince(bystander.id, now - 60), false);
-    assert.equal(await open(bystander.id, now - 60), true);
 
     // Replaying the same jti must hit the recovery_tokens_used primary key
     // and be reported as already-used, not thrown as a bare unhandled error —

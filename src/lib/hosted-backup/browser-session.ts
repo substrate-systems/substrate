@@ -52,11 +52,12 @@ export type MintedBrowserSession = {
   accountUrl: string;
 };
 
-/** Mint a 60s handoff token for `userId`. Engine-side endpoint calls this. */
+/** Mint a 60s handoff token under the generation of the access token that asks for it. */
 export async function mintBrowserSession(
   userId: string,
+  recoveryGeneration: number,
 ): Promise<MintedBrowserSession> {
-  const { token } = await mintBrowserSessionJwt({ userId });
+  const { token } = await mintBrowserSessionJwt({ userId, recoveryGeneration });
   return { sessionToken: token, accountUrl: getAccountPortalUrl() };
 }
 
@@ -77,7 +78,7 @@ export type RedeemedBrowserSession = {
 export async function redeemBrowserSession(
   token: string,
 ): Promise<RedeemedBrowserSession> {
-  const { userId, jti, iat } = await verifyBrowserSessionToken(token);
+  const { userId, jti, recoveryGeneration } = await verifyBrowserSessionToken(token);
   const firstUse = await burnBrowserSessionJti(jti);
   if (!firstUse) throw errors.browserSessionConsumed();
 
@@ -87,7 +88,7 @@ export async function redeemBrowserSession(
     sessionId: cookieSessionId,
     userId,
     expiresAt: cookieExpiresAt,
-    handoffIssuedAtSeconds: iat,
+    recoveryGeneration,
   });
   if (!opened) throw errors.tokenExpired();
   return { userId, cookieSessionId, cookieExpiresAt };

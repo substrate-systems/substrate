@@ -1,16 +1,23 @@
 import type { NextRequest } from "next/server";
 import { verifyAccessToken } from "./jwt";
 import { errors } from "./errors";
-import { findUserById, getSubscriptionStatus, recoveredSince } from "./db";
+import { findUserById, getRecoveryGeneration, getSubscriptionStatus } from "./db";
 import type { SubscriptionStatus } from "./types";
 
 export type AuthContext = {
   userId: string;
   subscriptionStatus: SubscriptionStatus;
   jti: string;
-  issuedAtSeconds: number;
+  recoveryGeneration: number;
 };
 
+/**
+ * Every bearer route enters here. A token lives for its 15 minutes wherever it
+ * is, so one from before the person's last recovery is refused by its number.
+ * The answer is the ordinary expiry: a client refreshes, and the recovery has
+ * ended that sign-in too. With no account left there is nothing to protect, and
+ * a repeated account deletion still succeeds.
+ */
 export async function requireAuth(req: NextRequest): Promise<AuthContext> {
   const header = req.headers.get("authorization") ?? req.headers.get("Authorization");
   if (!header) throw errors.unauthenticated();
@@ -21,23 +28,14 @@ export async function requireAuth(req: NextRequest): Promise<AuthContext> {
   const token = header.slice("bearer ".length).trim();
   if (!token) throw errors.unauthenticated("empty Bearer token");
   const claims = await verifyAccessToken(token);
+  const current = await getRecoveryGeneration(claims.userId);
+  if (current !== null && current !== claims.recoveryGeneration) throw errors.tokenExpired();
   return {
     userId: claims.userId,
     subscriptionStatus: claims.subscriptionStatus,
     jti: claims.jti,
-    issuedAtSeconds: claims.iat,
+    recoveryGeneration: claims.recoveryGeneration,
   };
-}
-
-/**
- * For the routes that can end the account or open its web page. An access token lives for its 15
- * minutes wherever it is, so a recovery alone does not stop the one on a lost device. The answer is
- * the ordinary expiry: a client refreshes, and the recovery has ended that sign-in too.
- */
-export async function requireAuthSinceRecovery(req: NextRequest): Promise<AuthContext> {
-  const ctx = await requireAuth(req);
-  if (await recoveredSince(ctx.userId, ctx.issuedAtSeconds)) throw errors.tokenExpired();
-  return ctx;
 }
 
 // Test-only bypass shared by `requireWriteAccess` and `requireReadAccess`.

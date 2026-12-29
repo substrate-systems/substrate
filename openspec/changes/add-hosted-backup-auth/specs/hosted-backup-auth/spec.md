@@ -106,9 +106,13 @@ The `recoveryToken` is a short-lived JWT with `aud = "endstate-recover"` and `ex
 - **WHEN** a recover-finalize request with a valid recovery token completes
 - **THEN** the response is HTTP 200 with keys `accessToken`, `refreshToken`, AND `auth_credentials` reflects the new password hash, salt, kdf params, and wrapped DEK, AND every prior refresh chain for the user is revoked, AND no account page session opened before the recovery is accepted
 
-#### Scenario: A token from before the recovery cannot end the account
-- **WHEN** an access token or a browser-session token issued before a finalized recovery is presented to delete the account or to open its web page
+#### Scenario: A token from before the recovery is refused everywhere
+- **WHEN** an access token issued before a finalized recovery is presented to any bearer endpoint, or a browser-session token issued before it is presented to open the account page
 - **THEN** the response is HTTP 401 and `error.code` is `TOKEN_EXPIRED`
+
+#### Scenario: A sign-in that a recovery overtakes fails
+- **WHEN** a recovery is finalized after a login has checked the old server password and before it issues its refresh token
+- **THEN** the login response is HTTP 401 with `error.code` = `INVALID_CREDENTIALS`, AND no refresh token is issued
 
 #### Scenario: Finalize rejects expired recovery token
 - **WHEN** a recover-finalize request supplies a recovery token whose `exp` has passed
@@ -116,7 +120,7 @@ The `recoveryToken` is a short-lived JWT with `aud = "endstate-recover"` and `ex
 
 ### Requirement: JWT issuance shape
 
-Every access token issued by the system SHALL be a JWT with header `{ "alg": "EdDSA", "typ": "JWT", "kid": <env active kid> }` and claims `{ iss, sub, aud, iat, exp, nbf, jti, subscription_status }` where `aud = "endstate-backup"`, `iss = process.env.ENDSTATE_OIDC_ISSUER_URL || "https://substratesystems.io"`, `exp = iat + 900`, `nbf = iat`, `jti` is a fresh UUID.
+Every access token issued by the system SHALL be a JWT with header `{ "alg": "EdDSA", "typ": "JWT", "kid": <env active kid> }` and claims `{ iss, sub, aud, iat, exp, nbf, jti, subscription_status, recovery_generation }` where `aud = "endstate-backup"`, `iss = process.env.ENDSTATE_OIDC_ISSUER_URL || "https://substratesystems.io"`, `exp = iat + 900`, `nbf = iat`, `jti` is a fresh UUID.
 
 #### Scenario: Issued JWT has the locked claims
 - **WHEN** an access token is issued

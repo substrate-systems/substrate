@@ -2,7 +2,7 @@
 
 **Status:** Locked
 **Schema Version:** 2.1
-**Last Updated:** 2026-12-27
+**Last Updated:** 2026-12-29
 
 > **This file is a mirror. Do not edit it directly.**
 > The canonical copy is `docs/contracts/hosted-backup-contract.md` in the
@@ -153,6 +153,7 @@ Authentication tokens are JWTs signed with EdDSA (Ed25519) per RFC 8032 and RFC 
 | `nbf`                 | int    | Not-before, equal to `iat`                                                                                    |
 | `jti`                 | string | JWT ID (UUID) for revocation lookup                                                                           |
 | `subscription_status` | string | One of `none`, `active`, `grace`, `cancelled` — UI hint only, server is authoritative for write authorisation |
+| `recovery_generation` | int    | Recoveries the person had finished at issue; absent counts as `0`. Read by the issuing server only (§6)       |
 
 ### Browser-session token (audience `endstate-account`)
 
@@ -169,6 +170,7 @@ The token uses the same EdDSA infrastructure as access tokens (`kid` rotation aw
 | `exp` | int    | `iat + 60`                                                               |
 | `nbf` | int    | Equal to `iat`                                                           |
 | `jti` | string | Single-use; burned at redeem (replays return `BROWSER_SESSION_CONSUMED`) |
+| `recovery_generation` | int | As in the access token that asked for it |
 
 ### JWKS endpoint
 
@@ -176,7 +178,7 @@ The token uses the same EdDSA infrastructure as access tokens (`kid` rotation aw
 
 ### JWT lifecycle
 
-Access tokens expire after 15 minutes. Clients use the refresh token to obtain a new access token. JWT is never used for encryption-key derivation — encryption keys are derived solely from the user's passphrase.
+Access tokens expire after 15 minutes, or at once when the person finishes a recovery (§6): from then on the server answers a token from before it with `401` and `TOKEN_EXPIRED`, on every endpoint. Clients use the refresh token to obtain a new access token. JWT is never used for encryption-key derivation — encryption keys are derived solely from the user's passphrase.
 
 ---
 
@@ -236,7 +238,7 @@ The server verifies `serverPassword` against the stored hash and returns the wra
 
 Sliding window: each refresh issues a new refresh token; the old one is invalidated. Maximum lifetime of a single refresh chain is 30 days.
 
-Presenting a token that was already used revokes its whole chain. Everything that replaces or revokes a person's refresh tokens takes effect one step at a time per person: after a refused reuse no token of that chain is valid, and after a recovery none that was issued before it, also when a refresh was under way at that moment.
+Presenting a token that was already used revokes its whole chain. Everything that replaces or revokes a person's refresh tokens takes effect one step at a time per person: after a refused reuse no token of that chain is valid, and after a recovery none that was issued before it, also when a refresh was under way at that moment. A login whose `serverPassword` was checked before a recovery replaced it fails with `INVALID_CREDENTIALS`.
 
 ### POST /api/auth/logout
 
@@ -244,7 +246,7 @@ Presenting a token that was already used revokes its whole chain. Everything tha
 
 **Response:** `{ "ok": true }`
 
-Ends the sign-in of the refresh token: its whole chain is revoked, also when the token was already replaced by a refresh. Other sign-ins stay. Access tokens expire on their own; the server does not maintain an access-token blocklist.
+Ends the sign-in of the refresh token: its whole chain is revoked, also when the token was already replaced by a refresh. Other sign-ins stay. Access tokens expire on their own; the server does not maintain an access-token blocklist. Only a recovery ends them early (§4).
 
 ### POST /api/auth/recover
 
@@ -301,9 +303,11 @@ See Section 5. Recovery key is not involved.
 7. Client derives new `serverPassword` and `masterKey` from the new passphrase and the account's existing salt and kdfParams (from pre-handshake), re-wraps the DEK as `newWrappedDEK`, and posts to `POST /api/auth/recover/finalize` with:
    - Header: `Authorization: Bearer <recoveryToken>`
    - Body: `{ newServerPassword, newSalt, newKdfParams, newWrappedDEK }`. `newSalt` and `newKdfParams` repeat the account's present values: `recoveryKeyVerifier` and `recoveryKeyWrappedDEK` depend on them and are not renewed here, so the recovery key keeps working after a recovery. Older clients sent a fresh salt. For an account that such a client recovered, the recovery key has no effect until new recovery material is stored.
-8. Server verifies the bearer token, atomically updates password hash and wrappedDEK, **invalidates the recoveryToken** (replays return `RECOVERY_TOKEN_EXPIRED`), and returns `{ userId, accessToken, refreshToken, subscriptionStatus }`.
+8. Server verifies the bearer token, atomically updates password hash and wrappedDEK, **invalidates the recoveryToken** (replays return `RECOVERY_TOKEN_EXPIRED`), ends every other sign-in of the person, and returns `{ userId, accessToken, refreshToken, subscriptionStatus }`.
 
 **Recovery token semantics.** The token is single-use: a successful finalize burns it. Replays return `RECOVERY_TOKEN_EXPIRED`. The `ttlSeconds` field is advisory — the server is authoritative for expiry — but lets clients show the user a sensible "you have N minutes" hint without parsing the JWT. The token's audience claim is distinct from the access-token audience, preventing cross-use.
+
+**What a recovery ends.** Recovery is how a person shuts out whoever holds a lost device. In the same step as the new password hash, the server revokes every refresh token of the person, ends every open account page, and raises the person's `recovery_generation`. An access token or browser-session token that carries an older generation is refused with `401` and `TOKEN_EXPIRED`. The tokens that finalize returns carry the new one and work at once.
 
 ### What the recovery key does not do
 
@@ -898,6 +902,7 @@ A schema bump triggers the breaking-change protocol from Section 11.
 
 ## Changelog
 
+- **2026-12-29 — what a recovery ends** (no wire change; Schema Version stays `2.1`). §6: a finished recovery ends every earlier sign-in at once, access tokens and open account pages included. §4: the additive claim `recovery_generation`, which clients ignore. §5: a login that a recovery overtakes fails.
 - **2026-12-28 — refusal of a sign-up** (no wire change; Schema Version stays `2.1`). §5: `EMAIL_TAKEN`, and what a refusal at sign-up and claim means for the recovery file of the client.
 - **2026-12-27 — subscription records** (no wire change; Schema Version stays `2.1`). §10: one record per Paddle subscription, how the person's state is derived from them, when grace and retention start, and the question to Paddle before backups are purged. How an event finds its account when several share a Paddle customer. §12: account deletion cancels every subscription of the person that still runs. §5: refresh, reuse, logout and recovery take effect one at a time per person; logout ends the whole sign-in.
 - **2026-12-27 — recovery keeps the salt** (no wire change; Schema Version stays `2.1`). §6: a client sends the account's present salt and KDF parameters when it finishes a recovery, so that the same recovery key works again. §8: a client leaves out files whose names its system does not have, and names them.

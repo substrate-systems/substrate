@@ -1,7 +1,8 @@
 /**
  * Real-Postgres coverage for the subscription records, the one row a person's
  * records are derived into, the deletion that hangs off that row (contract
- * §10), and the lock that refresh-token changes share with them (§5).
+ * §10), the lock that refresh-token changes share with them (§5), and what a
+ * recovery leaves to whoever signed in before it (§6).
  *
  * All of it is decided inside SQL and by its locks, so it runs against SQL: the
  * migrations are applied into an isolated schema and `db.ts` is pointed at it,
@@ -18,6 +19,8 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { after, afterEach, before, describe, it } from "node:test";
+import * as ed from "@noble/ed25519";
+import type { NextRequest } from "next/server";
 import { Pool } from "pg";
 import { __resetPgSqlPoolForTests } from "../../db/pg-sql";
 import {
@@ -27,10 +30,15 @@ import {
   expireCancelledSubscriptions,
   getPaddleIdentities,
   getSubscriptionStatus,
+  insertAuthCredentials,
   recoverFinalizeAtomic,
   type HostedBackupSql,
 } from "../db";
 import { deleteAccount } from "../account-deletion";
+import { requireAuth } from "../auth-middleware";
+import { mintBrowserSession, redeemBrowserSession } from "../browser-session";
+import { __setKeysProvider, mintRecoveryToken } from "../jwt";
+import { hashServerSecret } from "../kdf";
 import { issueFreshChain, revokeRefreshTokenByValue, rotateRefreshToken } from "../refresh";
 import {
   applyPaddleEvent,
@@ -38,6 +46,12 @@ import {
   type EmailResolver,
   type PaddleSubscriptionEvent,
 } from "../subscriptions";
+import { DELETE as accountDelete } from "../../../app/api/account/route";
+import { POST as accountPageOpen } from "../../../app/api/auth/browser-session/route";
+import { POST as login } from "../../../app/api/auth/login/route";
+import { POST as recoverFinalize } from "../../../app/api/auth/recover/finalize/route";
+import { POST as refresh } from "../../../app/api/auth/refresh/route";
+import { DELETE as backupDelete } from "../../../app/api/backups/[backupId]/route";
 import { ensureExomemPostgresTestExtensions } from "../../exomem-hosted/__tests__/postgres-test-extensions";
 
 const DATABASE_URL = process.env.EXOMEM_TEST_DATABASE_URL;
@@ -61,6 +75,7 @@ const MIGRATIONS = [
   "0023_hosted_backup_onboarding_delivery.sql",
   "0024_subscription_scheduled_cancellation.sql",
   "0040_backup_version_commit.sql",
+  "0128_auth_credentials_recovery_generation.sql",
 ];
 const RECORDS_MIGRATION = "0126_paddle_subscriptions.sql";
 
@@ -1104,13 +1119,39 @@ describe("hosted-backup refresh tokens (Postgres)", { skip: !DATABASE_URL }, () 
   after(closeSchema);
   afterEach(() => __setHostedBackupSqlForTests(taggedSql(pool!)));
 
+  const KDF = { algorithm: "argon2id", memory: 65536, iterations: 3, parallelism: 4 } as const;
+
+  async function personWithPassphrase(serverPasswordHash = "hash"): Promise<Person> {
+    const p = await person();
+    await insertAuthCredentials({
+      userId: p.userId,
+      serverPasswordHash,
+      clientSalt: new Uint8Array(16),
+      kdfParams: KDF,
+      wrappedDek: new Uint8Array(60),
+      recoveryKeyVerifier: "verifier",
+      recoveryKeyWrappedDek: new Uint8Array(60),
+    });
+    return p;
+  }
+
+  const recover = (p: Person) =>
+    recoverFinalizeAtomic({
+      jti: randomUUID(),
+      userId: p.userId,
+      serverPasswordHash: "new hash",
+      clientSalt: new Uint8Array(16),
+      kdfParams: KDF,
+      wrappedDek: new Uint8Array(60),
+    });
+
   const liveTokens = (p: Person) =>
     count("FROM refresh_tokens WHERE user_id = $1 AND revoked_at IS NULL", p.userId);
 
   it("treats the second of two overlapping uses of one token as reuse", async () => {
-    const p = await person();
-    const issued = await issueFreshChain(p.userId);
-    const otherDevice = await issueFreshChain(p.userId);
+    const p = await personWithPassphrase();
+    const issued = await issueFreshChain(p.userId, 0);
+    const otherDevice = await issueFreshChain(p.userId, 0);
 
     // Both requests read the token as unused before either one spends it.
     const real = taggedSql(pool!);
@@ -1139,8 +1180,8 @@ describe("hosted-backup refresh tokens (Postgres)", { skip: !DATABASE_URL }, () 
   });
 
   it("leaves no live token when a reuse is refused during a rotation", async () => {
-    const p = await person();
-    const spent = await issueFreshChain(p.userId);
+    const p = await personWithPassphrase();
+    const spent = await issueFreshChain(p.userId, 0);
     const current = await rotateRefreshToken(spent.token);
     const outcome = await overlapping(
       () => rotateRefreshToken(current.token),
@@ -1151,9 +1192,9 @@ describe("hosted-backup refresh tokens (Postgres)", { skip: !DATABASE_URL }, () 
   });
 
   it("ends the whole sign-in on logout, also during or just after a rotation", async () => {
-    const p = await person();
-    const otherDevice = await issueFreshChain(p.userId);
-    const during = await issueFreshChain(p.userId);
+    const p = await personWithPassphrase();
+    const otherDevice = await issueFreshChain(p.userId, 0);
+    const during = await issueFreshChain(p.userId, 0);
     const outcome = await overlapping(
       () => rotateRefreshToken(during.token),
       () => revokeRefreshTokenByValue(during.token)
@@ -1161,35 +1202,119 @@ describe("hosted-backup refresh tokens (Postgres)", { skip: !DATABASE_URL }, () 
     assert.deepEqual(outcome, ["ok", "ok"]);
     assert.equal(await liveTokens(p), 1, "during");
 
-    const justBefore = await issueFreshChain(p.userId);
+    const justBefore = await issueFreshChain(p.userId, 0);
     await rotateRefreshToken(justBefore.token);
     await revokeRefreshTokenByValue(justBefore.token);
     assert.equal(await liveTokens(p), 1, "just after");
     await rotateRefreshToken(otherDevice.token);
   });
 
-  it("leaves no live token when an account is recovered during a rotation", async () => {
-    const p = await person();
-    const issued = await issueFreshChain(p.userId);
+  it("leaves nothing to a rotation or a sign-in that a recovery overtakes", async () => {
+    const p = await personWithPassphrase();
+    const issued = await issueFreshChain(p.userId, 0);
+    let rotated: Awaited<ReturnType<typeof rotateRefreshToken>> | undefined;
     const outcome = await overlapping(
-      () => rotateRefreshToken(issued.token),
-      () =>
-        recoverFinalizeAtomic({
-          jti: randomUUID(),
-          userId: p.userId,
-          serverPasswordHash: "hash",
-          clientSalt: new Uint8Array(16),
-          kdfParams: { algorithm: "argon2id", memory: 65536, iterations: 3, parallelism: 4 },
-          wrappedDek: new Uint8Array(60),
-        })
+      async () => (rotated = await rotateRefreshToken(issued.token)),
+      () => recover(p),
+      // Its passphrase was checked before the recovery replaced it.
+      () => issueFreshChain(p.userId, 0)
     );
-    assert.deepEqual(outcome, ["ok", "ok"]);
+    assert.deepEqual(outcome, ["ok", "ok", "INVALID_CREDENTIALS"]);
     assert.equal(await liveTokens(p), 0);
+    assert.equal(rotated?.row.recovery_generation, 0, "its access token counts as an old one");
+  });
+
+  it("refuses every sign-in from before a recovery and accepts every one from after it", async () => {
+    const seed = "6d".repeat(32);
+    process.env.ENDSTATE_JWT_PRIVATE_KEY_HEX = seed;
+    process.env.ENDSTATE_JWT_ACTIVE_KID = "after-recovery";
+    const { publicKey } = await ed.keygenAsync(new Uint8Array(Buffer.from(seed, "hex")));
+    __setKeysProvider(async () => [
+      {
+        kid: "after-recovery",
+        public_key: publicKey,
+        algorithm: "EdDSA",
+        created_at: new Date().toISOString(),
+        retired_at: null,
+      },
+    ]);
+    const request = (body: object | null, token?: string) =>
+      new Request("https://test.local/api", {
+        method: "POST",
+        headers: token ? { authorization: `Bearer ${token}` } : {},
+        body: body && JSON.stringify(body),
+      }) as unknown as NextRequest;
+    type Tokens = { accessToken: string; refreshToken: string };
+    const tokens = async (response: Response) => {
+      assert.equal(response.status, 200);
+      return (await response.json()) as Tokens;
+    };
+
+    const oldSecret = Buffer.alloc(32, 1);
+    const newSecret = Buffer.alloc(32, 2);
+    const p = await personWithPassphrase(await hashServerSecret(oldSecret));
+    await rowWithoutRecord(p, "active", 1);
+    const backupId = await addBackup(p);
+    const signIn = async (secret: Buffer) =>
+      tokens(
+        await login(
+          request({ email: `${p.tag}@example.com`, serverPassword: secret.toString("base64") })
+        )
+      );
+    const deleteBackup = (token: string) =>
+      backupDelete(request(null, token), { params: Promise.resolve({ backupId }) });
+
+    const lost = await signIn(oldSecret);
+    const page = await mintBrowserSession(p.userId, 0);
+    const { token: recoveryToken } = await mintRecoveryToken({ userId: p.userId });
+    const recovered = await tokens(
+      await recoverFinalize(
+        request(
+          {
+            newServerPassword: newSecret.toString("base64"),
+            newSalt: Buffer.alloc(16).toString("base64"),
+            newKdfParams: KDF,
+            newWrappedDEK: Buffer.alloc(60).toString("base64"),
+          },
+          recoveryToken
+        )
+      )
+    );
+
+    for (const response of [
+      await deleteBackup(lost.accessToken),
+      await accountDelete(request(null, lost.accessToken)),
+      await accountPageOpen(request(null, lost.accessToken)),
+    ]) {
+      assert.equal(response.status, 401);
+      const body = (await response.json()) as { error: { code: string } };
+      assert.equal(body.error.code, "TOKEN_EXPIRED");
+    }
+    await assert.rejects(redeemBrowserSession(page.sessionToken), { code: "TOKEN_EXPIRED" });
+    assert.equal((await refresh(request({ refreshToken: lost.refreshToken }))).status, 401);
+    assert.equal(await backupsOf(p), 1);
+
+    const refreshed = await tokens(
+      await refresh(request({ refreshToken: recovered.refreshToken }))
+    );
+    const signedIn = await signIn(newSecret);
+    for (const { accessToken } of [recovered, refreshed, signedIn]) {
+      const opened = await accountPageOpen(request(null, accessToken));
+      assert.equal(opened.status, 200);
+      const { sessionToken } = (await opened.json()) as { sessionToken: string };
+      assert.equal((await redeemBrowserSession(sessionToken)).userId, p.userId);
+    }
+    assert.equal((await deleteBackup(recovered.accessToken)).status, 200);
+    assert.equal(await backupsOf(p), 0);
+
+    // An account that is gone has nothing to protect: repeating its deletion still succeeds.
+    await deleteUserCascade(p.userId);
+    assert.equal((await requireAuth(request(null, recovered.accessToken))).userId, p.userId);
   });
 
   it("deletes an account during a rotation", async () => {
-    const p = await person();
-    const issued = await issueFreshChain(p.userId);
+    const p = await personWithPassphrase();
+    const issued = await issueFreshChain(p.userId, 0);
     const outcome = await overlapping(
       () => rotateRefreshToken(issued.token),
       () => deleteUserCascade(p.userId)

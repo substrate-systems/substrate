@@ -24,6 +24,7 @@ export async function POST(req: NextRequest) {
     const subscriptionStatus = await getSubscriptionStatus(issued.row.user_id);
     const access = await mintAccessToken({
       userId: issued.row.user_id,
+      recoveryGeneration: issued.row.recovery_generation,
       subscriptionStatus,
     });
 
