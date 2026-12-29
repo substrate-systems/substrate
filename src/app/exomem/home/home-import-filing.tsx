@@ -312,9 +312,9 @@ function ImportReviewHandoff({ importId }: { importId: string }) {
   return (
     <div className={dialog.content}>
       <p className={dialog.text}>
-        Next, paste these instructions into a ChatGPT or Claude conversation connected to
-        Evermatter. Your assistant reviews the files, imports your selection and checks recall.
-        Adoption Studio keeps the run’s progress so you can continue later.
+        Next, paste these instructions into a Claude conversation connected to Evermatter. Your
+        assistant reviews the files, imports your selection and checks recall. Adoption Studio keeps
+        the run’s progress so you can continue later.
       </p>
       <Button size="dialog" onClick={() => void copyInstructions()}>
         Copy review instructions

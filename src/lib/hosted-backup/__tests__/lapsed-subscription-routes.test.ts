@@ -1,7 +1,7 @@
 /**
  * What a person whose subscription has lapsed can still do, through the real routes and the real
- * gate. `subscription-gating.test.ts` proves the two gates; only this file proves which gate each
- * route uses. Storage is replaced, because the question is whether a request reaches it at all.
+ * gate. `subscription-gating.test.ts` proves the two gates; this file proves which gate these three
+ * routes use. Storage is replaced, because the question is whether a request reaches it at all.
  */
 
 import assert from "node:assert/strict";

@@ -220,8 +220,14 @@ describe("standard PostgreSQL driver (design D6)", { skip: !DATABASE_URL }, () =
   });
 
   it("hosted-backup/db.ts's recoverFinalizeAtomic() transaction reaches standard Postgres", async () => {
-    const { insertUser, insertAuthCredentials, insertRefreshToken, recoverFinalizeAtomic } =
-      await import("../../hosted-backup/db");
+    const {
+      insertUser,
+      insertAuthCredentials,
+      insertRefreshToken,
+      insertAccountSession,
+      findAccountSession,
+      recoverFinalizeAtomic,
+    } = await import("../../hosted-backup/db");
     const user = await insertUser(`recovery-${randomUUID()}@example.test`);
     await insertAuthCredentials({
       userId: user.id,
@@ -233,7 +239,8 @@ describe("standard PostgreSQL driver (design D6)", { skip: !DATABASE_URL }, () =
       recoveryKeyWrappedDek: new Uint8Array(16).fill(3),
     });
 
-    // Recovery is how a person shuts out whoever holds a stolen device: every session ends.
+    // Recovery is how a person shuts out whoever holds a stolen device: every refresh token and
+    // every open account page ends.
     const bystander = await insertUser(`bystander-${randomUUID()}@example.test`);
     for (const userId of [user.id, bystander.id]) {
       await insertRefreshToken({
@@ -241,6 +248,11 @@ describe("standard PostgreSQL driver (design D6)", { skip: !DATABASE_URL }, () =
         chainId: randomUUID(),
         parentId: null,
         tokenHash: randomBytes(32),
+        expiresAt: new Date(Date.now() + 60_000),
+      });
+      await insertAccountSession({
+        sessionId: `page-${userId}`,
+        userId,
         expiresAt: new Date(Date.now() + 60_000),
       });
     }
@@ -266,6 +278,8 @@ describe("standard PostgreSQL driver (design D6)", { skip: !DATABASE_URL }, () =
       [[user.id, bystander.id]]
     );
     assert.deepEqual(live.rows, [{ user_id: bystander.id }]);
+    assert.equal(await findAccountSession(`page-${user.id}`), null);
+    assert.ok(await findAccountSession(`page-${bystander.id}`));
 
     // Replaying the same jti must hit the recovery_tokens_used primary key
     // and be reported as already-used, not thrown as a bare unhandled error —

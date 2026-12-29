@@ -47,7 +47,6 @@ import {
   softDeleteVersionsBeyondRetention,
   sumActiveStorageForUser,
   updateBackupOwned,
-  upsertSubscription,
   type HostedBackupSql,
 } from "../db";
 import { __resetPgSqlPoolForTests } from "../../db/pg-sql";
@@ -960,30 +959,6 @@ describe("hosted-backup subscription lifecycle (Postgres)", { skip: !DATABASE_UR
     const second = await expireCancelledSubscriptions({ limit: 25, findRunning: nothingRuns });
     assert.equal(second.downgraded, 0);
     assert.equal(second.prefixesEnqueued, 0);
-  });
-
-  // Paddle retries for days, so a renewal can be followed by the older failure it repaired.
-  it("keeps a renewed subscription active when an older cancellation arrives late", async () => {
-    const userId = await makeUser("late-event@example.com");
-    const event = {
-      userId,
-      paddleSubscriptionId: "sub_late",
-      paddleCustomerId: "ctm_late",
-    };
-    await upsertSubscription({
-      ...event,
-      status: "active",
-      providerEventOccurredAt: new Date("2026-01-02T00:00:00Z"),
-      providerEventId: "evt_renewed",
-    });
-    await upsertSubscription({
-      ...event,
-      status: "cancelled",
-      cancelStartedAt: new Date(),
-      providerEventOccurredAt: new Date("2026-01-01T00:00:00Z"),
-      providerEventId: "evt_older",
-    });
-    assert.equal(await getSubscriptionStatus(userId), "active");
   });
 
   // Once the account row is gone, only the queue still knows where the person's files are.

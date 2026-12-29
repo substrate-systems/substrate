@@ -1,6 +1,6 @@
 /**
  * Another site cannot use a signed-in person's cookies to disconnect an app, answer an invitation,
- * ask for the account's deletion or change paid storage. `sessions.test.ts` proves the check
+ * delete the account, start a payment or change paid storage. `sessions.test.ts` proves the check
  * itself; its result is unused in a route, so only a call through each route shows it is still made.
  */
 
@@ -36,6 +36,21 @@ const ROUTES: Array<{ name: string; load: () => Promise<{ POST: unknown }>; body
   {
     name: "ask for deletion",
     load: () => import("../../../app/api/exomem/deletion/request/route"),
+    body: {},
+  },
+  {
+    name: "confirm deletion",
+    load: () => import("../../../app/api/exomem/deletion/confirm/route"),
+    body: { token: generateExternalToken() },
+  },
+  {
+    name: "start a payment",
+    load: () => import("../../../app/api/exomem/billing/checkout/route"),
+    body: {},
+  },
+  {
+    name: "open the billing portal",
+    load: () => import("../../../app/api/exomem/billing/portal/route"),
     body: {},
   },
   {

@@ -57,8 +57,10 @@ jobs:
 
   report:
     needs: proof
-    # A failed run opens or updates the issue; a passing run closes it. A skip does neither.
-    if: ${{ !cancelled() && (needs.proof.result == 'failure' || needs.proof.result == 'success') }}
+    # A failed run opens or updates the issue; a passing run closes it. A skip does neither. A job
+    # that runs out of time ends as cancelled, so that result counts as a failure too; cancelled()
+    # is true only when a person stops the whole run.
+    if: ${{ !cancelled() && needs.proof.result != 'skipped' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
