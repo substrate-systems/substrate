@@ -1,5 +1,5 @@
 import { NextRequest } from 'next/server';
-import { requireAuth } from '@/lib/hosted-backup/auth-middleware';
+import { requireAuthSinceRecovery } from '@/lib/hosted-backup/auth-middleware';
 import { mintBrowserSession } from '@/lib/hosted-backup/browser-session';
 import { jsonWithApiVersion } from '@/lib/hosted-backup/api-version';
 import {
@@ -17,7 +17,7 @@ export const dynamic = 'force-dynamic';
 // in the system browser. See hosted-backup-contract.md §5.
 export async function POST(req: NextRequest) {
   try {
-    const { userId } = await requireAuth(req);
+    const { userId } = await requireAuthSinceRecovery(req);
     const { sessionToken, accountUrl } = await mintBrowserSession(userId);
     const body: BrowserSessionResponse = { sessionToken, accountUrl };
     return jsonWithApiVersion(body, 200);

@@ -165,6 +165,7 @@ type VerifiedClaims = {
   subscriptionStatus: SubscriptionStatus;
   jti: string;
   aud: string;
+  iat: number;
   exp: number;
 };
 
@@ -215,7 +216,7 @@ export async function verifyAccessToken(
   if (typeof claims.nbf === "number" && claims.nbf > now) {
     throw errors.invalidToken("token not yet valid");
   }
-  if (!claims.sub || !claims.jti) {
+  if (!claims.sub || !claims.jti || !Number.isSafeInteger(claims.iat)) {
     throw errors.invalidToken("missing required claims");
   }
 
@@ -224,6 +225,7 @@ export async function verifyAccessToken(
     subscriptionStatus: (claims.subscription_status as SubscriptionStatus | undefined) ?? "none",
     jti: claims.jti,
     aud: claims.aud,
+    iat: claims.iat,
     exp: claims.exp,
   };
 }
@@ -235,11 +237,11 @@ export async function verifyRecoveryToken(token: string): Promise<{ userId: stri
 
 export async function verifyBrowserSessionToken(
   token: string
-): Promise<{ userId: string; jti: string; exp: number }> {
+): Promise<{ userId: string; jti: string; iat: number; exp: number }> {
   const claims = await verifyAccessToken(token, {
     audience: BROWSER_SESSION_AUDIENCE,
   });
-  return { userId: claims.userId, jti: claims.jti, exp: claims.exp };
+  return { userId: claims.userId, jti: claims.jti, iat: claims.iat, exp: claims.exp };
 }
 
 export const _internal = {

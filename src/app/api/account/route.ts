@@ -1,6 +1,6 @@
 import { NextRequest } from 'next/server';
 import { errorResponse, HostedBackupError } from '@/lib/hosted-backup/errors';
-import { requireAuth } from '@/lib/hosted-backup/auth-middleware';
+import { requireAuthSinceRecovery } from '@/lib/hosted-backup/auth-middleware';
 import { deleteAccount } from '@/lib/hosted-backup/account-deletion';
 import { jsonWithApiVersion } from '@/lib/hosted-backup/api-version';
 
@@ -8,7 +8,7 @@ export const runtime = 'nodejs';
 
 export async function DELETE(req: NextRequest) {
   try {
-    const { userId } = await requireAuth(req);
+    const { userId } = await requireAuthSinceRecovery(req);
     const result = await deleteAccount(userId);
     if (!result.deleted) {
       // The user row was already gone (concurrent delete). Treat as success.

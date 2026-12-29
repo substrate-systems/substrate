@@ -71,6 +71,7 @@ before(async () => {
           userId: params.userId,
           expiresAt: params.expiresAt,
         });
+        return true;
       },
       findAccountSession: async (sessionId: string) => {
         const row = accountSessions.get(sessionId);
