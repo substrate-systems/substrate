@@ -45,19 +45,20 @@ function makeInMemoryStore() {
         presentedId: string;
         tokenHash: Uint8Array;
         expiresAt: Date;
-      }): Promise<Row | null> => {
+      }) => {
         const spent = [...rows.values()].find(
           (row) => row.id === params.presentedId && row.revoked_at === null,
         );
         if (!spent) return null;
         spent.revoked_at = new Date().toISOString();
-        return insert({
+        const child = insert({
           userId: spent.user_id,
           chainId: spent.chain_id,
           parentId: spent.id,
           tokenHash: params.tokenHash,
           expiresAt: params.expiresAt,
         });
+        return { ...child, recovery_generation: 0 };
       },
       findRefreshTokenByHash: async (
         tokenHash: Uint8Array,
@@ -89,7 +90,7 @@ describe('refresh-token rotation', () => {
   it('issues a fresh chain root and rotates successfully', async () => {
     const { store, rows } = makeInMemoryStore();
     __setStore(store);
-    const initial = await issueFreshChain('user-1');
+    const initial = await issueFreshChain('user-1', 0);
     assert.equal(typeof initial.token, 'string');
     assert.ok(initial.token.length > 30);
     assert.equal(initial.row.parent_id, null);
@@ -112,7 +113,7 @@ describe('refresh-token rotation', () => {
   it('revokes the entire chain on token reuse', async () => {
     const { store, rows } = makeInMemoryStore();
     __setStore(store);
-    const initial = await issueFreshChain('user-2');
+    const initial = await issueFreshChain('user-2', 0);
     const child1 = await rotateRefreshToken(initial.token);
     // Pretend an attacker presents the already-revoked initial token
     await assert.rejects(
@@ -151,7 +152,7 @@ describe('refresh-token rotation', () => {
   it('refuses chains older than 30 days', async () => {
     const { store, rows } = makeInMemoryStore();
     __setStore(store);
-    const issued = await issueFreshChain('user-3');
+    const issued = await issueFreshChain('user-3', 0);
     // Backdate the chain root so its issued_at is 31 days ago
     for (const row of rows.values()) {
       if (row.id === issued.row.id) {
@@ -168,7 +169,7 @@ describe('refresh-token rotation', () => {
   it('logout revokes a token idempotently', async () => {
     const { store, rows } = makeInMemoryStore();
     __setStore(store);
-    const issued = await issueFreshChain('user-4');
+    const issued = await issueFreshChain('user-4', 0);
     await revokeRefreshTokenByValue(issued.token);
     let rev1: Row | undefined;
     for (const row of rows.values()) {

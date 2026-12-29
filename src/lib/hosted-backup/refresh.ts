@@ -46,18 +46,27 @@ export type IssuedRefresh = {
   row: RefreshTokenRow;
 };
 
-/** Issues a fresh chain-root refresh token (e.g. after signup or login step 2). */
-export async function issueFreshChain(userId: string): Promise<IssuedRefresh> {
+/**
+ * Issues a fresh chain-root refresh token (e.g. after signup or login step 2).
+ * `recoveryGeneration` is the one under which the person's secret was checked: a
+ * recovery that finished since has replaced that secret, and the sign-in fails.
+ */
+export async function issueFreshChain(
+  userId: string,
+  recoveryGeneration: number,
+): Promise<IssuedRefresh> {
   const token = generateOpaqueToken();
   const tokenHash = hashToken(token);
   const expiresAt = new Date(Date.now() + CHAIN_LIFETIME_MS);
   const row = await store.insertRefreshToken({
     userId,
+    recoveryGeneration,
     chainId: randomUUID(),
     parentId: null,
     tokenHash,
     expiresAt,
   });
+  if (!row) throw errors.invalidCredentials();
   return { token, expiresAt, row };
 }
 
@@ -71,7 +80,7 @@ export async function issueFreshChain(userId: string): Promise<IssuedRefresh> {
  */
 export async function rotateRefreshToken(
   presentedToken: string,
-): Promise<IssuedRefresh> {
+): Promise<IssuedRefresh & { row: { recovery_generation: number } }> {
   const presentedHash = hashToken(presentedToken);
   const presented = await store.findRefreshTokenByHash(presentedHash);
   if (!presented) {

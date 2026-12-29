@@ -57,6 +57,7 @@ describe('mintAccessToken', () => {
     const { mintAccessToken } = await import('../jwt');
     const { token, exp, iat } = await mintAccessToken({
       userId: '00000000-0000-0000-0000-000000000001',
+      recoveryGeneration: 0,
       subscriptionStatus: 'none',
     });
     const claims = decodeJwtPayload<{
@@ -84,6 +85,7 @@ describe('mintAccessToken', () => {
     const { mintAccessToken } = await import('../jwt');
     const { token } = await mintAccessToken({
       userId: '00000000-0000-0000-0000-000000000002',
+      recoveryGeneration: 0,
       subscriptionStatus: 'active',
     });
     const header = decodeJwtHeader<{ alg: string; typ: string; kid: string }>(token);
@@ -99,6 +101,7 @@ describe('verifyAccessToken', () => {
     const { mintAccessToken, verifyAccessToken } = await import('../jwt');
     const { token } = await mintAccessToken({
       userId: 'user-123',
+      recoveryGeneration: 0,
       subscriptionStatus: 'active',
     });
     const claims = await verifyAccessToken(token);
@@ -114,6 +117,7 @@ describe('verifyAccessToken', () => {
     __setKeysProvider(async () => []);
     const { token } = await mintAccessToken({
       userId: 'user-123',
+      recoveryGeneration: 0,
       subscriptionStatus: 'none',
     });
     await assert.rejects(verifyAccessToken(token), (err: Error) =>
@@ -127,6 +131,7 @@ describe('verifyAccessToken', () => {
     const { mintAccessToken, verifyAccessToken } = await import('../jwt');
     const { token } = await mintAccessToken({
       userId: 'user-123',
+      recoveryGeneration: 0,
       subscriptionStatus: 'none',
     });
     const parts = token.split('.');

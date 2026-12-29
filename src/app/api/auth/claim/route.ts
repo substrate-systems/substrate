@@ -144,9 +144,10 @@ export async function POST(req: NextRequest) {
     const subscriptionStatus = await getSubscriptionStatus(consume.userId);
     const access = await mintAccessToken({
       userId: consume.userId,
+      recoveryGeneration: 0,
       subscriptionStatus,
     });
-    const refresh = await issueFreshChain(consume.userId);
+    const refresh = await issueFreshChain(consume.userId, 0);
 
     const responseBody: ClaimResponse = {
       userId: consume.userId,

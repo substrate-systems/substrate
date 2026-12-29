@@ -65,7 +65,7 @@ async function setupMocks() {
         if (usedJtis.has(params.jti)) return { tokenAlreadyUsed: true };
         usedJtis.add(params.jti);
         lastCapturedFinalize = params;
-        return { tokenAlreadyUsed: false };
+        return { tokenAlreadyUsed: false, recoveryGeneration: 1 };
       },
       getSubscriptionStatus: async () => 'active' as const,
       insertRefreshToken: async () => ({

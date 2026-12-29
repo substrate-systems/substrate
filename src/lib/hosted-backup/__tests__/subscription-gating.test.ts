@@ -48,6 +48,7 @@ async function setupMocks() {
         ];
       },
       getSubscriptionStatus: async () => mockedDbStatus,
+      getRecoveryGeneration: async () => 0,
       findUserById: async (userId: string) =>
         mockedUserEmail === null
           ? null
@@ -82,6 +83,7 @@ describe('requireWriteAccess', () => {
     const { requireWriteAccess } = await import('../auth-middleware');
     const { token } = await mintAccessToken({
       userId: 'u-1',
+      recoveryGeneration: 0,
       subscriptionStatus: 'active',
     });
     const ctx = await requireWriteAccess(makeReqWithBearer(token));
@@ -96,6 +98,7 @@ describe('requireWriteAccess', () => {
       const { requireWriteAccess } = await import('../auth-middleware');
       const { token } = await mintAccessToken({
         userId: 'u-2',
+        recoveryGeneration: 0,
         subscriptionStatus: 'active', // JWT claim says active — DB says otherwise
       });
       await assert.rejects(
@@ -116,6 +119,7 @@ describe('requireReadAccess', () => {
       const { requireReadAccess } = await import('../auth-middleware');
       const { token } = await mintAccessToken({
         userId: 'u-3',
+        recoveryGeneration: 0,
         subscriptionStatus: status,
       });
       const ctx = await requireReadAccess(makeReqWithBearer(token));
@@ -130,6 +134,7 @@ describe('requireReadAccess', () => {
     const { requireReadAccess } = await import('../auth-middleware');
     const { token } = await mintAccessToken({
       userId: 'u-4',
+      recoveryGeneration: 0,
       subscriptionStatus: 'active',
     });
     await assert.rejects(
@@ -151,6 +156,7 @@ describe('requireWriteAccess test-email bypass', () => {
     const { requireWriteAccess } = await import('../auth-middleware');
     const { token } = await mintAccessToken({
       userId: 'u-bypass-1',
+      recoveryGeneration: 0,
       subscriptionStatus: 'none',
     });
     await assert.rejects(
@@ -169,6 +175,7 @@ describe('requireWriteAccess test-email bypass', () => {
     const { requireWriteAccess } = await import('../auth-middleware');
     const { token } = await mintAccessToken({
       userId: 'u-bypass-2',
+      recoveryGeneration: 0,
       subscriptionStatus: 'none',
     });
     const ctx = await requireWriteAccess(makeReqWithBearer(token));
@@ -184,6 +191,7 @@ describe('requireWriteAccess test-email bypass', () => {
     const { requireWriteAccess } = await import('../auth-middleware');
     const { token } = await mintAccessToken({
       userId: 'u-bypass-3',
+      recoveryGeneration: 0,
       subscriptionStatus: 'none',
     });
     await assert.rejects(
@@ -202,6 +210,7 @@ describe('requireWriteAccess test-email bypass', () => {
     const { requireWriteAccess } = await import('../auth-middleware');
     const { token } = await mintAccessToken({
       userId: 'u-bypass-4',
+      recoveryGeneration: 0,
       subscriptionStatus: 'none',
     });
     await assert.rejects(
@@ -225,6 +234,7 @@ describe('requireReadAccess test-email bypass', () => {
     const { requireReadAccess } = await import('../auth-middleware');
     const { token } = await mintAccessToken({
       userId: 'u-rbypass-1',
+      recoveryGeneration: 0,
       subscriptionStatus: 'none',
     });
     const ctx = await requireReadAccess(makeReqWithBearer(token));
@@ -240,6 +250,7 @@ describe('requireReadAccess test-email bypass', () => {
     const { requireReadAccess } = await import('../auth-middleware');
     const { token } = await mintAccessToken({
       userId: 'u-rbypass-2',
+      recoveryGeneration: 0,
       subscriptionStatus: 'none',
     });
     await assert.rejects(
@@ -258,6 +269,7 @@ describe('requireReadAccess test-email bypass', () => {
     const { requireReadAccess } = await import('../auth-middleware');
     const { token } = await mintAccessToken({
       userId: 'u-rbypass-3',
+      recoveryGeneration: 0,
       subscriptionStatus: 'none',
     });
     await assert.rejects(

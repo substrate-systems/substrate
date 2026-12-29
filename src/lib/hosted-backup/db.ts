@@ -69,6 +69,7 @@ export type AuthCredentialsRow = {
   wrapped_dek: Uint8Array;
   recovery_key_verifier: string;
   recovery_key_wrapped_dek: Uint8Array;
+  recovery_generation: number;
   updated_at: string;
 };
 
@@ -191,7 +192,8 @@ export async function insertAuthCredentials(params: {
 export async function getAuthCredentials(userId: string): Promise<AuthCredentialsRow | null> {
   const { rows } = await sql`
     SELECT user_id, server_password_hash, client_salt, kdf_params,
-           wrapped_dek, recovery_key_verifier, recovery_key_wrapped_dek, updated_at
+           wrapped_dek, recovery_key_verifier, recovery_key_wrapped_dek,
+           recovery_generation, updated_at
     FROM auth_credentials
     WHERE user_id = ${userId}
     LIMIT 1
@@ -199,12 +201,21 @@ export async function getAuthCredentials(userId: string): Promise<AuthCredential
   return (rows[0] as AuthCredentialsRow | undefined) ?? null;
 }
 
+/** How many recoveries the person has finished, or null when there is no such account. */
+export async function getRecoveryGeneration(userId: string): Promise<number | null> {
+  const { rows } = await sql`
+    SELECT recovery_generation FROM auth_credentials WHERE user_id = ${userId}
+  `;
+  return (rows[0] as { recovery_generation: number } | undefined)?.recovery_generation ?? null;
+}
+
 // Atomically apply the writes that finalize a recovery: burn the
 // recovery token (jti → recovery_tokens_used), update credentials,
-// revoke all live refresh chains and end every open account page, which
-// could otherwise still delete the account. All roll back together if any
-// fails — closing the crash-window between burn and update that would
-// otherwise leave a token consumed but credentials unchanged. Contract §6.
+// revoke all live refresh chains, end every open account page, and move the
+// person's recovery generation on, which ends every access and handoff token
+// issued before. All roll back together if any fails — closing the
+// crash-window between burn and update that would otherwise leave a token
+// consumed but credentials unchanged. Contract §6.
 //
 // Returns `tokenAlreadyUsed: true` on primary-key collision in
 // recovery_tokens_used (i.e. a replay or concurrent finalize). The caller
@@ -216,9 +227,11 @@ export async function recoverFinalizeAtomic(params: {
   clientSalt: Uint8Array;
   kdfParams: KdfParams;
   wrappedDek: Uint8Array;
-}): Promise<{ tokenAlreadyUsed: boolean }> {
+}): Promise<
+  { tokenAlreadyUsed: true } | { tokenAlreadyUsed: false; recoveryGeneration: number }
+> {
   try {
-    await pgTransaction((tx) => [
+    const [, , updated] = await pgTransaction((tx) => [
       lockPerson(tx, params.userId),
       tx`
         INSERT INTO recovery_tokens_used (jti, user_id)
@@ -230,8 +243,10 @@ export async function recoverFinalizeAtomic(params: {
             client_salt = ${Buffer.from(params.clientSalt)},
             kdf_params = ${JSON.stringify(params.kdfParams)}::jsonb,
             wrapped_dek = ${Buffer.from(params.wrappedDek)},
+            recovery_generation = recovery_generation + 1,
             updated_at = now()
         WHERE user_id = ${params.userId}
+        RETURNING recovery_generation
       `,
       tx`
         UPDATE refresh_tokens
@@ -241,7 +256,10 @@ export async function recoverFinalizeAtomic(params: {
       `,
       tx`DELETE FROM account_sessions WHERE user_id = ${params.userId}`,
     ]);
-    return { tokenAlreadyUsed: false };
+    const { recovery_generation: recoveryGeneration } = updated.rows[0] as {
+      recovery_generation: number;
+    };
+    return { tokenAlreadyUsed: false, recoveryGeneration };
   } catch (err: unknown) {
     if (
       err &&
@@ -255,49 +273,40 @@ export async function recoverFinalizeAtomic(params: {
   }
 }
 
-/**
- * Seconds that a web server's clock may run behind the database's. A recovery's own fresh token
- * must never look older than the recovery that issued it.
- */
-const RECOVERY_CLOCK_SKEW_SECONDS = 5;
-
-/**
- * Whether the person finished a recovery after a token was issued. Access and handoff tokens carry
- * no server state, so this is what stops one that a lost device still holds.
- */
-export async function recoveredSince(userId: string, issuedAtSeconds: number): Promise<boolean> {
-  const { rows } = await sql`
-    SELECT 1 FROM recovery_tokens_used
-    WHERE user_id = ${userId}
-      AND used_at > to_timestamp(${issuedAtSeconds + RECOVERY_CLOCK_SKEW_SECONDS}::bigint)
-    LIMIT 1
-  `;
-  return rows.length > 0;
-}
-
 // --- Refresh tokens ---
 
+/**
+ * Start a sign-in on the strength of a secret that was checked under
+ * `recoveryGeneration`. Returns null when a recovery has replaced that secret
+ * since; the person's lock makes one under way finish first.
+ */
 export async function insertRefreshToken(params: {
   userId: string;
+  recoveryGeneration: number;
   chainId: string;
   parentId: string | null;
   tokenHash: Uint8Array;
   expiresAt: Date;
-}): Promise<RefreshTokenRow> {
-  const { rows } = await sql`
-    INSERT INTO refresh_tokens (
-      user_id, chain_id, parent_id, token_hash, expires_at
-    ) VALUES (
-      ${params.userId},
-      ${params.chainId},
-      ${params.parentId},
-      ${Buffer.from(params.tokenHash)},
-      ${params.expiresAt.toISOString()}
-    )
-    RETURNING id, user_id, chain_id, parent_id, token_hash,
-              issued_at, expires_at, revoked_at
-  `;
-  return rows[0] as RefreshTokenRow;
+}): Promise<RefreshTokenRow | null> {
+  const [, inserted] = await pgTransaction((tx) => [
+    lockPerson(tx, params.userId),
+    tx`
+      INSERT INTO refresh_tokens (
+        user_id, chain_id, parent_id, token_hash, expires_at
+      )
+      SELECT user_id,
+             ${params.chainId}::uuid,
+             ${params.parentId}::uuid,
+             ${Buffer.from(params.tokenHash)}::bytea,
+             ${params.expiresAt.toISOString()}::timestamptz
+      FROM auth_credentials
+      WHERE user_id = ${params.userId}
+        AND recovery_generation = ${params.recoveryGeneration}
+      RETURNING id, user_id, chain_id, parent_id, token_hash,
+                issued_at, expires_at, revoked_at
+    `,
+  ]);
+  return (inserted.rows[0] as RefreshTokenRow | undefined) ?? null;
 }
 
 export async function findRefreshTokenByHash(
@@ -327,13 +336,14 @@ export async function getChainRoot(chainId: string): Promise<RefreshTokenRow | n
 /**
  * Spends a refresh token and issues its child in one statement. Returns null,
  * and issues nothing, when the token was already revoked. The person's row is
- * locked before the token's, see `lockPerson`.
+ * locked before the token's, see `lockPerson`. A recovery revokes the token, so
+ * the generation read beside a token that could be spent is the current one.
  */
 export async function rotateRefreshTokenRow(params: {
   presentedId: string;
   tokenHash: Uint8Array;
   expiresAt: Date;
-}): Promise<RefreshTokenRow | null> {
+}): Promise<(RefreshTokenRow & { recovery_generation: number }) | null> {
   const { rows } = await sql`
     WITH person AS MATERIALIZED (
       SELECT id FROM users
@@ -356,9 +366,11 @@ export async function rotateRefreshTokenRow(params: {
            ${params.expiresAt.toISOString()}::timestamptz
     FROM spent
     RETURNING id, user_id, chain_id, parent_id, token_hash,
-              issued_at, expires_at, revoked_at
+              issued_at, expires_at, revoked_at,
+              (SELECT recovery_generation FROM auth_credentials
+               WHERE auth_credentials.user_id = refresh_tokens.user_id) AS recovery_generation
   `;
-  return (rows[0] as RefreshTokenRow | undefined) ?? null;
+  return (rows[0] as (RefreshTokenRow & { recovery_generation: number }) | undefined) ?? null;
 }
 
 export async function revokeRefreshChain(chainId: string): Promise<void> {
@@ -1905,7 +1917,7 @@ export async function deleteUserCascade(userId: string): Promise<number> {
 // --- Account portal: cookie sessions + redeemed-jti ledger ---
 
 /**
- * Open an account page, unless the person finished a recovery after its handoff token was issued.
+ * Open an account page, unless the person finished a recovery since its handoff token's sign-in.
  * Returns whether it opened. The person's lock makes a recovery under way finish first: it either
  * ends this page or is seen here.
  */
@@ -1913,20 +1925,16 @@ export async function insertAccountSession(params: {
   sessionId: string;
   userId: string;
   expiresAt: Date;
-  handoffIssuedAtSeconds: number;
+  recoveryGeneration: number;
 }): Promise<boolean> {
   const [, inserted] = await pgTransaction((tx) => [
     lockPerson(tx, params.userId),
     tx`
       INSERT INTO account_sessions (session_id, user_id, expires_at)
-      SELECT ${params.sessionId}, ${params.userId}::uuid, ${params.expiresAt.toISOString()}::timestamptz
-      WHERE NOT EXISTS (
-        SELECT 1 FROM recovery_tokens_used
-        WHERE user_id = ${params.userId}
-          AND used_at > to_timestamp(
-            ${params.handoffIssuedAtSeconds + RECOVERY_CLOCK_SKEW_SECONDS}::bigint
-          )
-      )
+      SELECT ${params.sessionId}, user_id, ${params.expiresAt.toISOString()}::timestamptz
+      FROM auth_credentials
+      WHERE user_id = ${params.userId}
+        AND recovery_generation = ${params.recoveryGeneration}
       RETURNING 1
     `,
   ]);
