@@ -58,7 +58,7 @@ That reinstalls the apps in the manifest without walking through installers one 
 
 It also does not faithfully include every app. Microsoft Store apps and apps installed outside a winget source can be absent, so check your list and reinstall them separately. The dedicated [Store-app guide](/blog/winget-export-microsoft-store-apps) shows how to spot that gap before it surprises you.
 
-If you want one tool to capture apps, settings, and Store-app coverage into a portable setup file, [Endstate](/endstate) is the local-first route I built for that job. It still helps to understand the pieces: the file is yours, settings are opt-in, and no app list replaces your own data backup.
+If you want one tool to capture apps, settings, and Store-app coverage into a portable setup file, [Endstate](/endstate) is the local-first route I built for that job. It still helps to understand the pieces: the file is yours, restoring settings is opt-in, and no app list replaces your own data backup.
 
 Already reinstalled Windows and want to rebuild the setup you had? [Restore Windows apps and supported settings after a reinstall](/blog/restore-windows-apps-and-settings-after-reinstall) is the focused guide. This page remains the broader plan for a complete new-PC setup.
 

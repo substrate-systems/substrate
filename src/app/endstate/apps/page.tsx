@@ -9,9 +9,9 @@ import AppsList from "./AppsList";
 export const revalidate = 86400;
 
 export const metadata = buildMetadata({
-  title: "Supported apps — Endstate backs up 300+ Windows apps",
+  title: "Supported apps — the 300+ Windows apps Endstate knows",
   description:
-    "The Windows apps Endstate backs up settings for and reinstalls on a new PC — 300+ and growing, from editors and creative tools to emulators. Free and open source.",
+    "Endstate knows 300+ Windows apps and saves the settings of more than 200 of them for a new PC, from editors and creative tools to emulators. Free and open source.",
   path: "/endstate/apps",
 });
 
@@ -32,7 +32,7 @@ export default async function AppsPage() {
   const itemList = {
     "@context": "https://schema.org",
     "@type": "ItemList",
-    name: "Windows apps Endstate backs up settings for",
+    name: "Windows apps Endstate knows",
     numberOfItems: apps.length,
     // Each ListItem needs `item` or `url`; carrying only `name` made the list invalid.
     // The entries genuinely are applications, so `item` is the accurate shape.
@@ -65,13 +65,15 @@ export default async function AppsPage() {
           Endstate
         </span>
         <h1 className="mt-6 text-display-sm font-light tracking-tight text-fg-primary sm:text-display">
-          Settings backup for {appCount} Windows apps
+          {appCount} Windows apps Endstate knows
         </h1>
         <p className="mt-6 max-w-2xl text-body font-light text-fg-secondary">
           Endstate reinstalls your apps on a new Windows PC and restores their
           settings. Most migration tools reinstall the app and lose your
-          configuration; Endstate brings both. Here is what it has settings
-          modules for today. The list is open source and grows with every release.
+          configuration. Here is every app Endstate knows today. It saves the
+          settings of more than 200 of them. The others, such as Git and OBS Studio,
+          come back without their settings. The list is open source and grows with
+          every release.
         </p>
         <p className="mt-4 max-w-2xl text-body-sm text-fg-tertiary">
           Don&rsquo;t see yours? Modules are community-driven and easy to add.{" "}

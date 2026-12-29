@@ -24,22 +24,22 @@ export const faqs: Faq[] = [
     q: "Which app settings does it back up?",
     a: (
       <>
-        Endstate has settings modules for 300+ apps — editors and IDEs (VS Code,
-        the JetBrains suite, Neovim), terminals, creative tools (Blender, DaVinci
-        Resolve, Ableton Live), media players, emulators, note-taking apps, and
-        many more.{" "}
+        Endstate knows 300+ apps and saves the settings of more than 200 of them —
+        editors and IDEs (VS Code, the JetBrains suite, Neovim), terminals, creative
+        tools (Blender, DaVinci Resolve, Ableton Live), media players, emulators,
+        note-taking apps, and many more.{" "}
         <a
           href="/endstate/apps"
           style={{ color: "#2dd4bf", textDecoration: "none" }}
         >
           See the full list of supported apps
         </a>
-        . The list is open source and growing, and settings backup is always
-        opt-in — never automatic.
+        . The list is open source and growing. In the app, restoring settings
+        is opt-in.
       </>
     ),
     aText:
-      "Endstate has settings modules for 300+ apps — editors and IDEs (VS Code, the JetBrains suite, Neovim), terminals, creative tools (Blender, DaVinci Resolve, Ableton Live), media players, emulators, note-taking apps, and many more. The list is open source and growing, and settings backup is always opt-in — never automatic.",
+      "Endstate knows 300+ apps and saves the settings of more than 200 of them — editors and IDEs (VS Code, the JetBrains suite, Neovim), terminals, creative tools (Blender, DaVinci Resolve, Ableton Live), media players, emulators, note-taking apps, and many more. The list is open source and growing. In the app, restoring settings is opt-in.",
   },
   {
     q: "Can I use it across multiple machines?",

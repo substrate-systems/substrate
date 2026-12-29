@@ -30,7 +30,7 @@ winget export -o apps.json
 
 Two things to know before you trust that file. It captures your winget-source apps but skips Microsoft Store apps, and it records the apps but none of their settings. Both gaps are worth understanding: [what winget export misses](/blog/reinstall-all-apps-with-winget).
 
-The settings are the half that actually saves you. Your VS Code config, your Git identity, your terminal profile, your keybindings. These are what take the longest to rebuild by hand, and they're the ones no app list captures.
+The settings are the half that actually saves you. Your VS Code config, your Neovim config, your terminal profile, your keybindings. These are what take the longest to rebuild by hand, and they're the ones no app list captures.
 
 ## Step 2: save it somewhere you own
 
@@ -48,7 +48,7 @@ For the winget-source apps, that's minutes instead of an evening. Then restore y
 
 ## The version I actually use
 
-I got tired of stitching this together every time, so I built Endstate to do all three steps as one. It scans your current machine for installed apps, including Microsoft Store apps, and the settings for 300+ apps (editors and IDEs, terminals, creative apps like Blender and DaVinci Resolve, media players, emulators, note apps like Obsidian, and more). It writes everything to a single portable file. On a fresh install you point it at that file and it reinstalls the apps and, if you opt in, restores your settings. It takes a backup before it changes anything, so nothing is one-way.
+I got tired of stitching this together every time, so I built Endstate to do all three steps as one. It scans your current machine for installed apps, including Microsoft Store apps. It knows 300+ apps and saves the settings of more than 200 of them (editors and IDEs, terminals, creative apps like Blender and DaVinci Resolve, media players, emulators, note apps like Obsidian, and more). It writes everything to a single portable file. On a fresh install you point it at that file and it reinstalls the apps and, if you opt in, restores your settings. It takes a backup before it changes anything, so nothing is one-way.
 
 It runs locally, uses winget under the hood, keeps no account, and sends no telemetry. The file stays on your disk. Free and open source: [substratesystems.io/endstate](/endstate).
 

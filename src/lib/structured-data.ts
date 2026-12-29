@@ -57,7 +57,7 @@ const HOWTO_BY_SLUG: Record<
     steps: [
       {
         name: "Capture what is installed",
-        text: "Scan the old machine for its installed applications and their settings. `winget export -o apps.json` covers apps winget can identify; Endstate additionally detects Microsoft Store apps and backs up settings for 300+ applications.",
+        text: "Scan the old machine for its installed applications and their settings. `winget export -o apps.json` covers apps winget can identify; Endstate additionally detects Microsoft Store apps, knows 300+ applications and saves the settings of more than 200 of them.",
       },
       {
         name: "Save it to a file you control",
@@ -113,19 +113,19 @@ const HOWTO_BY_SLUG: Record<
   },
   "share-your-app-setup": {
     name: "How to share your app setup with someone else",
-    description: "Hand someone your exact app configuration as one portable file with Endstate.",
+    description: "Hand someone your app configuration as one portable file with Endstate.",
     steps: [
       {
         name: "Capture your setup",
-        text: "Use Endstate to capture your apps and the settings you want to share into one portable file.",
+        text: "Run `endstate capture --share --only` with the apps you want to share. Those apps and their settings go into one portable file.",
       },
       {
         name: "Send the file",
-        text: "Share the setup file however you share files — a message, a shared drive, or a repo. No account required.",
+        text: "Look through the setup file for logins, then share it however you share files — a message, a shared drive, or a repo. No account required.",
       },
       {
         name: "They restore what they want",
-        text: "The recipient opens the file in Endstate; restore is opt-in per app, so they pull in only the configs they want, like your OBS or MSI Afterburner profile.",
+        text: "The recipient opens the file in Endstate; restoring settings is opt-in, so they pull in only the configs they want, like your Neovim or MSI Afterburner settings.",
       },
     ],
   },

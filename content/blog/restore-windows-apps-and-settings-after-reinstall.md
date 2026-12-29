@@ -51,7 +51,7 @@ For the package-manager part alone, see [how to reinstall all your apps with Win
 Endstate keeps the two jobs separate, because they are different jobs.
 
 - **Applications:** supported applications can be reinstalled through WinGet or Chocolatey, using the package-manager driver and package reference recorded in the profile.
-- **Supported settings:** Endstate has settings modules for 300+ apps. Those modules restore the configuration data the module is designed to handle; the [supported-app list](/endstate/apps) stays current as modules are added.
+- **Supported settings:** Endstate knows 300+ apps and saves the settings of more than 200 of them. A module restores the configuration data it is designed to handle; the [supported-app list](/endstate/apps) stays current as modules are added.
 - **Portable profile contents:** the saved profile carries its application declarations and any settings payloads captured into it. You control where that file lives and can use it locally.
 - **Selective restoration:** you review and select what to apply, instead of copying the old Windows installation wholesale.
 
@@ -66,7 +66,7 @@ Endstate deliberately has limits. It does not restore:
 - personal files, unless you backed them up separately;
 - application settings with no supported module;
 - applications whose package managers or package sources are unavailable on the target machine;
-- credentials, secrets, or other sensitive state that is deliberately excluded; or
+- credentials, secrets, or other sensitive state that is deliberately excluded (a login typed into an ordinary settings file does travel); or
 - anything that was never captured into the profile.
 
 That is not a defect in the restore step. A reinstall discards the old disk state, and a profile can only apply the state it contains. Treat it as a declared, selective rebuild, then keep your ordinary backups for everything outside that scope.
