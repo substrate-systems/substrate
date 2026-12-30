@@ -64,3 +64,16 @@ test("a refusal without a transaction ends only a checkout that is still opening
   const paying: InlineCheckoutState = { ...loading, phase: "paying" };
   assert.equal(reduceCheckoutEvent(paying, refusal), paying);
 });
+
+test("a form that opens after an error is shown", () => {
+  const failed: InlineCheckoutState = {
+    transactionId: "txn_new",
+    phase: "unavailable",
+    data: null,
+  };
+  const late = { transaction_id: "txn_new" } as never;
+  assert.equal(
+    reduceCheckoutEvent(failed, { name: CheckoutEventNames.CHECKOUT_LOADED, data: late }).phase,
+    "ready"
+  );
+});

@@ -1,6 +1,14 @@
 "use client";
 
-import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { formatMoney, isExomemMoney, type ExomemMoney } from "@/lib/exomem/money";
 import { PENDING_TRANSACTION_KEY } from "@/components/PaddleTransactionOpener";
 import {
@@ -35,6 +43,8 @@ const SERVER_DEADLINE_MS = 15_000;
 const PADDLE_DEADLINE_MS = 60_000;
 /** After this long the page says that Paddle is still loading, and offers the payment on its own page. */
 const PADDLE_SLOW_MS = 10_000;
+/** How long "Try again" waits to hear whether the payment was made on its own page. */
+const PAID_CHECK_MS = 5_000;
 const BANK_WAIT_MS = 8_000;
 const SETUP_WAIT_MS = 30_000;
 const COMPACT_QUERY = "(max-width: 820px), (max-height: 480px)";
@@ -47,7 +57,7 @@ type LoadStep = "server" | "script" | "form" | "refused";
 const LOAD_FAILURE: Record<LoadStep, { title: string; text: string }> = {
   server: {
     title: "We couldn’t open the payment",
-    text: "Evermatter didn’t answer. Try again in a minute.",
+    text: "Try again in a minute.",
   },
   script: {
     title: "This browser couldn’t reach Paddle",
@@ -131,7 +141,7 @@ export function CheckoutInline({
   const [loadStep, setLoadStep] = useState<LoadStep>("server");
   const [paddleSlow, setPaddleSlow] = useState(false);
   const [paddleError, setPaddleError] = useState<string | null>(null);
-  const [openedOwnPage, setOpenedOwnPage] = useState(false);
+  const [formOpened, setFormOpened] = useState(false);
   const [setupSlow, setSetupSlow] = useState(false);
   const [returnFailed, setReturnFailed] = useState(false);
   const [sessionRejected, setSessionRejected] = useState(false);
@@ -195,7 +205,7 @@ export function CheckoutInline({
         expired = true;
         close?.();
         // A returned payment may already be with Paddle, so a check that runs out of time
-        // says so instead of "Nothing was charged."
+        // says so.
         if (returnedTransactionId && !validated) setReturnFailed(true);
         setCheckout((state) =>
           state.phase === "loading" ? { ...state, phase: "unavailable", data: null } : state
@@ -249,16 +259,14 @@ export function CheckoutInline({
           frameTarget,
           isCurrent: () => current && !expired,
           onEvent: (event) => {
-            if (
-              event.name === CheckoutEventNames.CHECKOUT_LOADED ||
-              event.name === CheckoutEventNames.CHECKOUT_COMPLETED ||
-              event.name === CheckoutEventNames.CHECKOUT_ERROR
-            )
-              clearTimers();
+            // Any event of this payment is Paddle's answer: the limit must not close its form.
+            clearTimers();
             if (event.name === CheckoutEventNames.CHECKOUT_ERROR) {
               setLoadStep("refused");
-              setPaddleError(event.detail?.slice(0, 160) || event.code || null);
-            }
+              setPaddleError(
+                typeof event.detail === "string" ? event.detail.slice(0, 160) : (event.code ?? null)
+              );
+            } else setFormOpened(true);
             setCheckout((state) => reduceCheckoutEvent(state, event));
           },
         });
@@ -285,6 +293,42 @@ export function CheckoutInline({
       close?.();
     };
   }, [email, tenantId, frameTarget, paidOnArrival, returnedTransactionId, accountRejected]);
+
+  // The payment can also be made on its own page, in another tab. Once that link is offered, this
+  // page asks the server when the reader comes back, and before it starts over.
+  const openTransaction =
+    checkout.transactionId && (paddleSlow || phase === "unavailable") && !paid && !paying
+      ? checkout.transactionId
+      : null;
+  const showIfPaid = useCallback(async (): Promise<boolean> => {
+    if (!openTransaction || !tenantId || accountRejected) return false;
+    try {
+      const result = await postPrivateJson("/api/evermatter/billing/checkout", {
+        tenantId,
+        transactionId: openTransaction,
+      });
+      if (result.state !== "settled") return false;
+      setCheckout({ transactionId: openTransaction, phase: "confirming", data: null });
+      return true;
+    } catch {
+      // Unknown is not unpaid: the page keeps what it shows.
+      return false;
+    }
+  }, [openTransaction, tenantId, accountRejected]);
+  const startOver = async () => {
+    // A server that does not answer must not hold the button.
+    const reload = window.setTimeout(() => window.location.reload(), PAID_CHECK_MS);
+    if (await showIfPaid()) window.clearTimeout(reload);
+    else window.location.reload();
+  };
+  useEffect(() => {
+    if (!openTransaction) return;
+    const onReturn = () => {
+      if (document.visibilityState === "visible") void showIfPaid();
+    };
+    document.addEventListener("visibilitychange", onReturn);
+    return () => document.removeEventListener("visibilitychange", onReturn);
+  }, [openTransaction, showIfPaid]);
 
   useEffect(() => {
     if (phase !== "paying") return;
@@ -379,7 +423,6 @@ export function CheckoutInline({
       prefetch={false}
       variant="ghost"
       size="step"
-      onClick={() => setOpenedOwnPage(true)}
     >
       Open the payment on its own page
     </ButtonLink>
@@ -623,11 +666,9 @@ export function CheckoutInline({
                         ? "This does not change any payment Paddle received. Sign in to the account that opened this checkout."
                         : returnFailed
                           ? "Your payment may have reached Paddle. Try again, or check your account."
-                          : openedOwnPage
-                            ? `${failureText} If you paid on the other page, choose Try again.`
-                            : returnedTransactionId
-                              ? failureText
-                              : `${failureText} Nothing was charged.`}
+                          : loadStep === "server" || formOpened || returnedTransactionId
+                            ? failureText
+                            : `${failureText} You haven’t paid on this page.`}
                     </p>
                     <div className={styles.wide}>
                       <Button
@@ -636,7 +677,7 @@ export function CheckoutInline({
                         onClick={() =>
                           accountRejected
                             ? window.location.assign(appPagePathHere("/exomem/sign-in"))
-                            : window.location.reload()
+                            : void startOver()
                         }
                       >
                         {accountRejected ? "Sign in again" : "Try again"}

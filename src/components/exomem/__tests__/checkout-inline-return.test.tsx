@@ -54,6 +54,7 @@ before(() => {
         CHECKOUT_LOADED: "checkout.loaded",
         CHECKOUT_COMPLETED: "checkout.completed",
         CHECKOUT_ERROR: "checkout.error",
+        CHECKOUT_PAYMENT_INITIATED: "checkout.payment.initiated",
       },
     },
   });
@@ -99,6 +100,7 @@ async function withCheckout(
 ) {
   const dom = new JSDOM('<!doctype html><div id="mount"></div>', {
     url: `http://localhost/exomem/setup${returnedTransactionId ? `?_ptxn=${returnedTransactionId}` : ""}`,
+    pretendToBeVisual: true,
   });
   const timers: Timer[] = [];
   Object.assign(dom.window, {
@@ -144,6 +146,16 @@ async function withCheckout(
 
 const running = (timers: Timer[], ms = 15_000) =>
   timers.filter((timer) => timer.ms === ms && !timer.cleared);
+const bound = (name: string) => ({
+  name,
+  data: {
+    transaction_id: "txn_new",
+    currency_code: "EUR",
+    items: [],
+    totals: { total: 12, tax: 2, discount: 0, balance: 12 },
+    recurring_totals: { total: 12 },
+  },
+});
 const opened = { checkoutUrl: "https://evermatter.test/checkout?_ptxn=txn_new" };
 const ownPage = () => shownLink()?.getAttribute("href");
 
@@ -153,7 +165,7 @@ it("keeps a returned payment possible when its check outlasts the deadline", () 
     await act(async () => running(timers)[0].run());
     assert.match(text(), /We couldn’t check this checkout/);
     assert.match(text(), /Your payment may have reached Paddle/);
-    assert.doesNotMatch(text(), /Nothing was charged/);
+    assert.doesNotMatch(text(), /haven’t paid on this page/);
 
     // The late answer says the payment settled: the checkout shows it as paid.
     await act(async () => answerCheck({ state: "settled" }));
@@ -164,7 +176,7 @@ it("says that our server did not answer, with no payment to open", () =>
   withCheckout(undefined, async ({ timers, text }) => {
     await act(async () => running(timers)[0].run());
     assert.match(text(), /We couldn’t open the payment/);
-    assert.match(text(), /Nothing was charged/);
+    assert.doesNotMatch(text(), /haven’t paid/);
     assert.equal(ownPage(), undefined);
   }));
 
@@ -198,17 +210,45 @@ it("gives Paddle a minute after our server's answer, and offers its own page aft
     await act(async () => paddle.run());
     assert.match(text(), /Paddle’s form didn’t load/);
     assert.match(text(), /buy\.paddle\.com/);
-    assert.match(text(), /Nothing was charged/);
+    assert.match(text(), /haven’t paid on this page/);
   }));
 
-it("does not say that nothing was charged after the payment was opened on its own page", () =>
+it("shows a payment made on its own page as paid, when the reader comes back or tries again", async () => {
+  const comeBack = () => document.dispatchEvent(new window.Event("visibilitychange"));
+  const tryAgain = () =>
+    [...document.querySelectorAll("button")]
+      .find((button) => button.textContent === "Try again")!
+      .click();
+  for (const ask of [comeBack, tryAgain])
+    await withCheckout(undefined, async ({ timers, text }) => {
+      await act(async () => answerCheck(opened));
+      await act(async () => running(timers, 10_000)[0].run());
+      await act(async () => running(timers, 60_000)[0].run());
+      await act(async () => ask());
+      await act(async () => answerCheck({ state: "settled" }));
+      assert.match(text(), /You’re subscribed/);
+      assert.doesNotMatch(text(), /haven’t paid/);
+    });
+});
+
+it("notices a payment made elsewhere also when its own form has loaded late", () =>
   withCheckout(undefined, async ({ timers, text }) => {
     await act(async () => answerCheck(opened));
     await act(async () => running(timers, 10_000)[0].run());
-    await act(async () => shownLink()!.click());
-    await act(async () => running(timers, 60_000)[0].run());
-    assert.match(text(), /If you paid on the other page/);
-    assert.doesNotMatch(text(), /Nothing was charged/);
+    await act(async () => tellPaddleEvent(bound("checkout.loaded")));
+    await act(async () => void document.dispatchEvent(new window.Event("visibilitychange")));
+    await act(async () => answerCheck({ state: "settled" }));
+    assert.match(text(), /You’re subscribed/);
+  }));
+
+it("makes no claim about the payment once Paddle's form was open", () =>
+  withCheckout(undefined, async ({ timers, text }) => {
+    await act(async () => answerCheck(opened));
+    await act(async () => tellPaddleEvent(bound("checkout.payment.initiated")));
+    assert.equal(running(timers, 60_000).length, 0);
+    await act(async () => tellPaddleEvent({ ...bound("checkout.error"), detail: { odd: true } }));
+    assert.match(text(), /Paddle couldn’t open this payment/);
+    assert.doesNotMatch(text(), /haven’t paid/);
   }));
 
 it("shows at once that Paddle refused the payment, in Paddle's words", () =>

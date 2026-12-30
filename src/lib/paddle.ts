@@ -93,7 +93,10 @@ function loadPaddle(): Promise<Paddle | null> {
         // Paddle's own callback is the only completion signal the browser gets;
         // the authoritative record is the webhook, captured server-side.
         capture(AnalyticsEvent.CheckoutCompleted, {
-          transaction_id: event.data?.transaction_id ?? null,
+          // A checkout opened by its transaction can belong to a signed-in account, so its id
+          // stays out of the browsing analytics.
+          transaction_id:
+            activeCheckoutProduct === "transaction" ? null : (event.data?.transaction_id ?? null),
           product: activeCheckoutProduct,
         });
         const completedProduct = activeCheckoutProduct;

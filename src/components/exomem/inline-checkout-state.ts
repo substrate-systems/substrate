@@ -44,6 +44,12 @@ export function reduceCheckoutEvent(
   const data = event.data;
   switch (event.name) {
     case CheckoutEventNames.CHECKOUT_LOADED:
+      // A form that opens after all counts, also after an earlier error.
+      return {
+        ...state,
+        data,
+        phase: state.phase === "loading" || state.phase === "unavailable" ? "ready" : state.phase,
+      };
     case CheckoutEventNames.CHECKOUT_UPDATED:
     case CheckoutEventNames.CHECKOUT_ITEMS_UPDATED:
     case CheckoutEventNames.CHECKOUT_CUSTOMER_UPDATED:
