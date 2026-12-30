@@ -190,7 +190,7 @@ it("gives Paddle a minute after our server's answer, and offers its own page aft
     assert.equal(server.cleared, true);
     assert.equal(ownPage(), undefined);
     await act(async () => running(timers, 10_000)[0].run());
-    assert.match(text(), /still loading/);
+    assert.match(text(), /Still loading Paddle’s form/);
     assert.equal(ownPage(), "/checkout?_ptxn=txn_new");
 
     const [paddle, ...others] = running(timers, 60_000);

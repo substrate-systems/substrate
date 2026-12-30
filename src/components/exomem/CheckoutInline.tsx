@@ -47,19 +47,19 @@ type LoadStep = "server" | "script" | "form" | "refused";
 const LOAD_FAILURE: Record<LoadStep, { title: string; text: string }> = {
   server: {
     title: "We couldn’t open the payment",
-    text: "Evermatter didn’t answer as it should. Try again in a minute.",
+    text: "Evermatter didn’t answer. Try again in a minute.",
   },
   script: {
     title: "This browser couldn’t reach Paddle",
-    text: "Paddle takes the payment, and something stopped cdn.paddle.com. An ad blocker, a VPN or a network filter can do that. Turn it off for this page, or open the payment on another device.",
+    text: "cdn.paddle.com was blocked. Turn off your blocker or VPN here, or use another device.",
   },
   form: {
     title: "Paddle’s form didn’t load",
-    text: "Something stopped buy.paddle.com, or the connection is weak. Turn off any content blocker for this page, or open the payment on its own page.",
+    text: "buy.paddle.com didn’t answer. Turn off any blocker, or open the payment on its own page.",
   },
   refused: {
     title: "Paddle couldn’t open this payment",
-    text: "Paddle answered with an error. Try again, or write to hello@evermatter.ai.",
+    text: "Paddle answered with an error.",
   },
 };
 
@@ -367,6 +367,10 @@ export function CheckoutInline({
       });
   }, [phase, paid, compact, accountRejected]);
 
+  const failureText =
+    loadStep === "refused" && paddleError
+      ? `Paddle says: “${paddleError}”.`
+      : LOAD_FAILURE[loadStep].text;
   const ownPageLink = checkout.transactionId ? (
     <ButtonLink
       href={`/checkout?_ptxn=${encodeURIComponent(checkout.transactionId)}`}
@@ -411,7 +415,7 @@ export function CheckoutInline({
     ? "We couldn’t check this checkout with your current sign-in. Sign in again to continue."
     : phase === "loading"
       ? paddleSlow
-        ? "Paddle’s form is still loading. This can take a minute."
+        ? "Still loading Paddle’s form. This can take a minute."
         : "Getting the price from Paddle."
       : phase === "unavailable"
         ? returnFailed
@@ -620,14 +624,11 @@ export function CheckoutInline({
                         : returnFailed
                           ? "Your payment may have reached Paddle. Try again, or check your account."
                           : openedOwnPage
-                            ? `${LOAD_FAILURE[loadStep].text} If you paid on the other page, choose Try again.`
+                            ? `${failureText} If you paid on the other page, choose Try again.`
                             : returnedTransactionId
-                              ? LOAD_FAILURE[loadStep].text
-                              : `${LOAD_FAILURE[loadStep].text} Nothing was charged.`}
+                              ? failureText
+                              : `${failureText} Nothing was charged.`}
                     </p>
-                    {loadStep === "refused" && paddleError && !accountRejected && !returnFailed ? (
-                      <p>Paddle’s message: {paddleError}</p>
-                    ) : null}
                     <div className={styles.wide}>
                       <Button
                         ref={retryButton}
