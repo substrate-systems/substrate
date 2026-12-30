@@ -51,11 +51,19 @@ const COMPACT_QUERY = "(max-width: 820px), (max-height: 480px)";
 /** The web's lights pass beside the page's content and the header's parts. The engine adds " *". */
 const LIGHTS_CLEAR = ":is([data-field-content], header)";
 
+/** A failure to open ends only the opening: a payment made on its own page stays shown as paid. */
+const failedToOpen = (state: InlineCheckoutState): InlineCheckoutState =>
+  state.phase === "loading" ? { ...state, phase: "unavailable", data: null } : state;
+
 /** Paddle's own message as one sentence: cut between words, with one full stop. */
 function paddleSentence(detail: string): string | null {
   const text = detail.trim().replace(/[.\s]+$/, "");
   if (!text) return null;
-  return text.length > 160 ? `${text.slice(0, 160).replace(/\s+\S*$/, "")}…` : `${text}.`;
+  return text.length > 160
+    ? `${text.slice(0, 160).replace(/\s+\S*$/, "")}…`
+    : /[?!]$/.test(text)
+      ? text
+      : `${text}.`;
 }
 
 type LoadStep = "server" | "script" | "form" | "refused";
@@ -149,6 +157,7 @@ export function CheckoutInline({
   const [paddleSlow, setPaddleSlow] = useState(false);
   const [paddleError, setPaddleError] = useState<string | null>(null);
   const [formOpened, setFormOpened] = useState(false);
+  const [startingOver, setStartingOver] = useState(false);
   const [setupSlow, setSetupSlow] = useState(false);
   const [returnFailed, setReturnFailed] = useState(false);
   const [sessionRejected, setSessionRejected] = useState(false);
@@ -214,9 +223,7 @@ export function CheckoutInline({
         // A returned payment may already be with Paddle, so a check that runs out of time
         // says so.
         if (returnedTransactionId && !validated) setReturnFailed(true);
-        setCheckout((state) =>
-          state.phase === "loading" ? { ...state, phase: "unavailable", data: null } : state
-        );
+        setCheckout(failedToOpen);
       }, ms);
     };
     startDeadline(SERVER_DEADLINE_MS);
@@ -256,7 +263,7 @@ export function CheckoutInline({
         if (!current || expired) return;
         if (!scriptLoaded) {
           clearTimers();
-          setCheckout((state) => ({ ...state, phase: "unavailable", data: null }));
+          setCheckout(failedToOpen);
           return;
         }
         setLoadStep("form");
@@ -280,8 +287,7 @@ export function CheckoutInline({
           },
         });
         if (!current) close?.();
-        else if (!close && !expired)
-          setCheckout((state) => ({ ...state, phase: "unavailable", data: null }));
+        else if (!close && !expired) setCheckout(failedToOpen);
       } catch (error) {
         if (current && !expired) {
           if (
@@ -292,7 +298,7 @@ export function CheckoutInline({
             return;
           }
           setReturnFailed(!!returnedTransactionId && !validated);
-          setCheckout((state) => ({ ...state, phase: "unavailable", data: null }));
+          setCheckout(failedToOpen);
         }
       }
     })();
@@ -329,6 +335,7 @@ export function CheckoutInline({
     }
   }, [openTransaction, tenantId, accountRejected]);
   const startOver = async () => {
+    setStartingOver(true);
     // A server that does not answer must not hold the button.
     const reload = window.setTimeout(() => window.location.reload(), PAID_CHECK_MS);
     if (await showIfPaid()) window.clearTimeout(reload);
@@ -692,13 +699,18 @@ export function CheckoutInline({
                       <Button
                         ref={retryButton}
                         size="step"
+                        working={startingOver}
                         onClick={() =>
                           accountRejected
                             ? window.location.assign(appPagePathHere("/exomem/sign-in"))
                             : void startOver()
                         }
                       >
-                        {accountRejected ? "Sign in again" : "Try again"}
+                        {accountRejected
+                          ? "Sign in again"
+                          : startingOver
+                            ? "Checking the payment…"
+                            : "Try again"}
                       </Button>
                     </div>
                     {!accountRejected && !returnFailed ? ownPageLink : null}

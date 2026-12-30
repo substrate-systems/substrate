@@ -8,6 +8,7 @@ import { createRoot } from "react-dom/client";
 // browser's network and Paddle are stood in for, since this runner loads no CSS.
 let answerCheck: (result: Record<string, unknown>) => void = () => {};
 let scriptLoads = true;
+let scriptAnswer: Promise<boolean> | null = null;
 let tellPaddleEvent: (event: Record<string, unknown>) => void = () => {};
 before(() => {
   mock.module("../CheckoutInline.module.css", { defaultExport: {} });
@@ -64,7 +65,7 @@ before(() => {
         tellPaddleEvent = onEvent;
         return () => {};
       },
-      paddleScriptLoads: async () => scriptLoads,
+      paddleScriptLoads: async () => scriptAnswer ?? scriptLoads,
     },
   });
   mock.module("../../../lib/exomem-hosted/hosted-browser", {
@@ -230,6 +231,23 @@ it("shows a payment made on its own page as paid, when the reader comes back or 
       assert.match(text(), /You’re subscribed/);
       assert.doesNotMatch(text(), /haven’t paid/);
     });
+});
+
+it("keeps a payment shown as paid when this page's own script fails afterwards", async () => {
+  let endScript: (loads: boolean) => void = () => {};
+  scriptAnswer = new Promise((resolve) => (endScript = resolve));
+  try {
+    await withCheckout(undefined, async ({ timers, text }) => {
+      await act(async () => answerCheck(opened));
+      await act(async () => running(timers, 10_000)[0].run());
+      await act(async () => void document.dispatchEvent(new window.Event("visibilitychange")));
+      await act(async () => answerCheck({ state: "settled" }));
+      await act(async () => endScript(false));
+      assert.match(text(), /You’re subscribed/);
+    });
+  } finally {
+    scriptAnswer = null;
+  }
 });
 
 it("notices a payment made elsewhere also when its own form has loaded late", () =>
