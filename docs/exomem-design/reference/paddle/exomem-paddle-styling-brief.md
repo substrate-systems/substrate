@@ -65,7 +65,7 @@ Why these: they are the same values our own fields use, so the fields inside Pad
 | `checkout.payment.initiated` | Paying; after 8 s with no answer, Slow bank |
 | `checkout.payment.failed` | Payment failed (Paddle explains inside its frame) |
 | `checkout.completed` | Paid, setting up, until our server says the subscription is active; then Paid. After 30 s, the "still setting up, we'll email you" version |
-| `checkout.error`, or no `checkout.loaded` after 15 s | Paddle didn't load, with Try again |
+| `checkout.error`, or no `checkout.loaded` 60 s after Paddle is asked | Paddle didn't load, with Try again |
 
 ## Report back
 

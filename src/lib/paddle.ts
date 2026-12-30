@@ -93,7 +93,10 @@ function loadPaddle(): Promise<Paddle | null> {
         // Paddle's own callback is the only completion signal the browser gets;
         // the authoritative record is the webhook, captured server-side.
         capture(AnalyticsEvent.CheckoutCompleted, {
-          transaction_id: event.data?.transaction_id ?? null,
+          // A checkout opened by its transaction can belong to a signed-in account, so its id
+          // stays out of the browsing analytics.
+          transaction_id:
+            activeCheckoutProduct === "hosted_backup" ? (event.data?.transaction_id ?? null) : null,
           product: activeCheckoutProduct,
         });
         const completedProduct = activeCheckoutProduct;
@@ -117,7 +120,15 @@ function loadPaddle(): Promise<Paddle | null> {
   return paddlePromise;
 }
 
-/** Subscribe only to the owner-bound transaction; unbound SDK errors fall back to the load deadline. */
+/** Whether Paddle's script is here: false when a blocker, a filter or the network stopped it. */
+export async function paddleScriptLoads(): Promise<boolean> {
+  return (await loadPaddle()) !== null;
+}
+
+/**
+ * Subscribe only to the owner-bound transaction. Paddle's refusal to open a checkout names no
+ * transaction, so an unnamed error counts until this transaction's first own event, never later.
+ */
 export async function openInlineTransactionCheckout(input: {
   transactionId: string;
   customerEmail: string;
@@ -128,12 +139,13 @@ export async function openInlineTransactionCheckout(input: {
   const paddle = await loadPaddle();
   if (!paddle || !input.isCurrent()) return null;
   const owner = Symbol("inline checkout");
+  let answered = false;
   const listener = (event: PaddleEventData) => {
-    if (
-      inlineOwner === owner &&
-      input.isCurrent() &&
-      event.data?.transaction_id === input.transactionId
-    ) {
+    const own = event.data?.transaction_id === input.transactionId;
+    const refused =
+      !answered && event.name === CheckoutEventNames.CHECKOUT_ERROR && !event.data?.transaction_id;
+    if (inlineOwner === owner && input.isCurrent() && (own || refused)) {
+      if (own) answered = true;
       input.onEvent(event);
     }
   };
