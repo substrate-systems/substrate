@@ -195,7 +195,7 @@ it("validates and opens a returned checkout when the optional account email neve
   }
 });
 
-it("passes on Paddle's refusal, which names no transaction, and drops other unnamed events", async () => {
+it("passes on Paddle's unnamed refusal only while the form is opening", async () => {
   const cleanUp = await render(() => null);
   try {
     const { openInlineTransactionCheckout } = await import("./paddle");
@@ -211,6 +211,10 @@ it("passes on Paddle's refusal, which names no transaction, and drops other unna
     paddleSays({ name: "checkout.error", data: { transaction_id: "txn_other" } });
     paddleSays({ name: "checkout.error", code: "validation" });
     assert.deepEqual(heard, ["checkout.error"]);
+    // Once this payment's form is up, an unnamed error says nothing about it.
+    paddleSays({ name: "checkout.loaded", data: { transaction_id: transactionId } });
+    paddleSays({ name: "checkout.error", code: "validation" });
+    assert.deepEqual(heard, ["checkout.error", "checkout.loaded"]);
     close?.();
   } finally {
     await cleanUp();

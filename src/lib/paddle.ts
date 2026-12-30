@@ -125,7 +125,10 @@ export async function paddleScriptLoads(): Promise<boolean> {
   return (await loadPaddle()) !== null;
 }
 
-/** Subscribe only to the owner-bound transaction; unbound SDK errors fall back to the load deadline. */
+/**
+ * Subscribe only to the owner-bound transaction. Paddle's refusal to open a checkout names no
+ * transaction, so an unnamed error counts until this transaction's first own event, never later.
+ */
 export async function openInlineTransactionCheckout(input: {
   transactionId: string;
   customerEmail: string;
@@ -136,14 +139,13 @@ export async function openInlineTransactionCheckout(input: {
   const paddle = await loadPaddle();
   if (!paddle || !input.isCurrent()) return null;
   const owner = Symbol("inline checkout");
+  let answered = false;
   const listener = (event: PaddleEventData) => {
-    // Paddle's refusal to open a checkout names no transaction; only the open one can cause it.
-    const refused = event.name === CheckoutEventNames.CHECKOUT_ERROR && !event.data?.transaction_id;
-    if (
-      inlineOwner === owner &&
-      input.isCurrent() &&
-      (refused || event.data?.transaction_id === input.transactionId)
-    ) {
+    const own = event.data?.transaction_id === input.transactionId;
+    const refused =
+      !answered && event.name === CheckoutEventNames.CHECKOUT_ERROR && !event.data?.transaction_id;
+    if (inlineOwner === owner && input.isCurrent() && (own || refused)) {
+      if (own) answered = true;
       input.onEvent(event);
     }
   };

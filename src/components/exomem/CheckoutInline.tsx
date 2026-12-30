@@ -51,6 +51,13 @@ const COMPACT_QUERY = "(max-width: 820px), (max-height: 480px)";
 /** The web's lights pass beside the page's content and the header's parts. The engine adds " *". */
 const LIGHTS_CLEAR = ":is([data-field-content], header)";
 
+/** Paddle's own message as one sentence: cut between words, with one full stop. */
+function paddleSentence(detail: string): string | null {
+  const text = detail.trim().replace(/[.\s]+$/, "");
+  if (!text) return null;
+  return text.length > 160 ? `${text.slice(0, 160).replace(/\s+\S*$/, "")}…` : `${text}.`;
+}
+
 type LoadStep = "server" | "script" | "form" | "refused";
 
 /** What kept the form away, in the reader's words, by the step that did not finish. */
@@ -61,11 +68,11 @@ const LOAD_FAILURE: Record<LoadStep, { title: string; text: string }> = {
   },
   script: {
     title: "This browser couldn’t reach Paddle",
-    text: "cdn.paddle.com was blocked. Turn off your blocker or VPN here, or use another device.",
+    text: "cdn.paddle.com didn’t load. Turn off any blocker or VPN here, or use another device.",
   },
   form: {
     title: "Paddle’s form didn’t load",
-    text: "buy.paddle.com didn’t answer. Turn off any blocker, or open the payment on its own page.",
+    text: "buy.paddle.com didn’t load. Turn off any blocker, or open the payment on its own page.",
   },
   refused: {
     title: "Paddle couldn’t open this payment",
@@ -264,7 +271,7 @@ export function CheckoutInline({
             if (event.name === CheckoutEventNames.CHECKOUT_ERROR) {
               setLoadStep("refused");
               setPaddleError(
-                typeof event.detail === "string" ? event.detail.slice(0, 160) : (event.code ?? null)
+                typeof event.detail === "string" ? paddleSentence(event.detail) : null
               );
             } else setFormOpened(true);
             setCheckout((state) => reduceCheckoutEvent(state, event));
@@ -413,7 +420,7 @@ export function CheckoutInline({
 
   const failureText =
     loadStep === "refused" && paddleError
-      ? `Paddle says: “${paddleError}”.`
+      ? `Paddle says: ${paddleError}`
       : LOAD_FAILURE[loadStep].text;
   const ownPageLink = checkout.transactionId ? (
     <ButtonLink
