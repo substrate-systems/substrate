@@ -117,6 +117,11 @@ function loadPaddle(): Promise<Paddle | null> {
   return paddlePromise;
 }
 
+/** Whether Paddle's script is here: false when a blocker, a filter or the network stopped it. */
+export async function paddleScriptLoads(): Promise<boolean> {
+  return (await loadPaddle()) !== null;
+}
+
 /** Subscribe only to the owner-bound transaction; unbound SDK errors fall back to the load deadline. */
 export async function openInlineTransactionCheckout(input: {
   transactionId: string;
@@ -129,10 +134,12 @@ export async function openInlineTransactionCheckout(input: {
   if (!paddle || !input.isCurrent()) return null;
   const owner = Symbol("inline checkout");
   const listener = (event: PaddleEventData) => {
+    // Paddle's refusal to open a checkout names no transaction; only the open one can cause it.
+    const refused = event.name === CheckoutEventNames.CHECKOUT_ERROR && !event.data?.transaction_id;
     if (
       inlineOwner === owner &&
       input.isCurrent() &&
-      event.data?.transaction_id === input.transactionId
+      (refused || event.data?.transaction_id === input.transactionId)
     ) {
       input.onEvent(event);
     }

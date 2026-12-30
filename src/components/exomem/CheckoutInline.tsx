@@ -14,10 +14,10 @@ import { JourneyHeader } from "@/app/exomem/_journey/JourneyHeader";
 import { RequestLine } from "@/app/exomem/_journey/RequestLine";
 import { SourceLink } from "@/app/exomem/_journey/SourceLink";
 import base from "@/app/exomem/landing/base.module.css";
-import { openInlineTransactionCheckout } from "@/lib/paddle";
+import { openInlineTransactionCheckout, paddleScriptLoads } from "@/lib/paddle";
 import { CHECKOUT_RETURN_PARAM } from "@/lib/paddle-transaction-id";
 import { CheckoutEventNames } from "@paddle/paddle-js";
-import { Button } from "./Button";
+import { Button, ButtonLink } from "./Button";
 import { FlowField } from "./FlowField";
 import { Mark } from "./Mark";
 import { assistantConnectionStep } from "./subscribe-line";
@@ -29,12 +29,39 @@ import {
 } from "./inline-checkout-state";
 import styles from "./CheckoutInline.module.css";
 
-const LOAD_DEADLINE_MS = 15_000;
+/** How long Evermatter's own answer may take. */
+const SERVER_DEADLINE_MS = 15_000;
+/** How long Paddle's script and form may take together, from the moment Paddle is asked. */
+const PADDLE_DEADLINE_MS = 60_000;
+/** After this long the page says that Paddle is still loading, and offers the payment on its own page. */
+const PADDLE_SLOW_MS = 10_000;
 const BANK_WAIT_MS = 8_000;
 const SETUP_WAIT_MS = 30_000;
 const COMPACT_QUERY = "(max-width: 820px), (max-height: 480px)";
 /** The web's lights pass beside the page's content and the header's parts. The engine adds " *". */
 const LIGHTS_CLEAR = ":is([data-field-content], header)";
+
+type LoadStep = "server" | "script" | "form" | "refused";
+
+/** What kept the form away, in the reader's words, by the step that did not finish. */
+const LOAD_FAILURE: Record<LoadStep, { title: string; text: string }> = {
+  server: {
+    title: "We couldn’t open the payment",
+    text: "Evermatter didn’t answer as it should. Try again in a minute.",
+  },
+  script: {
+    title: "This browser couldn’t reach Paddle",
+    text: "Paddle takes the payment, and something stopped cdn.paddle.com. An ad blocker, a VPN or a network filter can do that. Turn it off for this page, or open the payment on another device.",
+  },
+  form: {
+    title: "Paddle’s form didn’t load",
+    text: "Something stopped buy.paddle.com, or the connection is weak. Turn off any content blocker for this page, or open the payment on its own page.",
+  },
+  refused: {
+    title: "Paddle couldn’t open this payment",
+    text: "Paddle answered with an error. Try again, or write to hello@evermatter.ai.",
+  },
+};
 
 function forgetReturnedTransaction(transactionId: string | undefined) {
   try {
@@ -101,6 +128,10 @@ export function CheckoutInline({
     phase: paidOnArrival ? "confirming" : "loading",
     data: null,
   });
+  const [loadStep, setLoadStep] = useState<LoadStep>("server");
+  const [paddleSlow, setPaddleSlow] = useState(false);
+  const [paddleError, setPaddleError] = useState<string | null>(null);
+  const [openedOwnPage, setOpenedOwnPage] = useState(false);
   const [setupSlow, setSetupSlow] = useState(false);
   const [returnFailed, setReturnFailed] = useState(false);
   const [sessionRejected, setSessionRejected] = useState(false);
@@ -152,16 +183,26 @@ export function CheckoutInline({
     let expired = false;
     let validated = false;
     let close: (() => void) | null = null;
-    const deadline = window.setTimeout(() => {
-      expired = true;
-      close?.();
-      // A returned payment may already be with Paddle, so a check that runs out of time
-      // says so instead of "Nothing was charged."
-      if (returnedTransactionId && !validated) setReturnFailed(true);
-      setCheckout((state) =>
-        state.phase === "loading" ? { ...state, phase: "unavailable", data: null } : state
-      );
-    }, LOAD_DEADLINE_MS);
+    let deadline = 0;
+    let slowNotice = 0;
+    const clearTimers = () => {
+      window.clearTimeout(deadline);
+      window.clearTimeout(slowNotice);
+    };
+    const startDeadline = (ms: number) => {
+      window.clearTimeout(deadline);
+      deadline = window.setTimeout(() => {
+        expired = true;
+        close?.();
+        // A returned payment may already be with Paddle, so a check that runs out of time
+        // says so instead of "Nothing was charged."
+        if (returnedTransactionId && !validated) setReturnFailed(true);
+        setCheckout((state) =>
+          state.phase === "loading" ? { ...state, phase: "unavailable", data: null } : state
+        );
+      }, ms);
+    };
+    startDeadline(SERVER_DEADLINE_MS);
     void (async () => {
       try {
         const result = await postPrivateJson(
@@ -191,6 +232,17 @@ export function CheckoutInline({
         if (!transactionId) throw new Error("Checkout transaction unavailable");
         if (!current || expired) return;
         setCheckout({ transactionId, phase: "loading", data: null });
+        setLoadStep("script");
+        startDeadline(PADDLE_DEADLINE_MS);
+        slowNotice = window.setTimeout(() => setPaddleSlow(true), PADDLE_SLOW_MS);
+        const scriptLoaded = await paddleScriptLoads();
+        if (!current || expired) return;
+        if (!scriptLoaded) {
+          clearTimers();
+          setCheckout((state) => ({ ...state, phase: "unavailable", data: null }));
+          return;
+        }
+        setLoadStep("form");
         close = await openInlineTransactionCheckout({
           transactionId,
           customerEmail: email,
@@ -199,9 +251,14 @@ export function CheckoutInline({
           onEvent: (event) => {
             if (
               event.name === CheckoutEventNames.CHECKOUT_LOADED ||
-              event.name === CheckoutEventNames.CHECKOUT_COMPLETED
+              event.name === CheckoutEventNames.CHECKOUT_COMPLETED ||
+              event.name === CheckoutEventNames.CHECKOUT_ERROR
             )
-              window.clearTimeout(deadline);
+              clearTimers();
+            if (event.name === CheckoutEventNames.CHECKOUT_ERROR) {
+              setLoadStep("refused");
+              setPaddleError(event.detail?.slice(0, 160) || event.code || null);
+            }
             setCheckout((state) => reduceCheckoutEvent(state, event));
           },
         });
@@ -224,7 +281,7 @@ export function CheckoutInline({
     })();
     return () => {
       current = false;
-      window.clearTimeout(deadline);
+      clearTimers();
       close?.();
     };
   }, [email, tenantId, frameTarget, paidOnArrival, returnedTransactionId, accountRejected]);
@@ -310,6 +367,19 @@ export function CheckoutInline({
       });
   }, [phase, paid, compact, accountRejected]);
 
+  const ownPageLink = checkout.transactionId ? (
+    <ButtonLink
+      href={`/checkout?_ptxn=${encodeURIComponent(checkout.transactionId)}`}
+      target="_blank"
+      rel="noopener noreferrer"
+      prefetch={false}
+      variant="ghost"
+      size="step"
+      onClick={() => setOpenedOwnPage(true)}
+    >
+      Open the payment on its own page
+    </ButtonLink>
+  ) : null;
   const data = checkout.data;
   const money = (amount: number | undefined, ledger = false) =>
     data && amount !== undefined ? formatCheckoutMoney(amount, data.currency_code, ledger) : null;
@@ -340,7 +410,9 @@ export function CheckoutInline({
   const status = accountRejected
     ? "We couldn’t check this checkout with your current sign-in. Sign in again to continue."
     : phase === "loading"
-      ? "Getting the price from Paddle."
+      ? paddleSlow
+        ? "Paddle’s form is still loading. This can take a minute."
+        : "Getting the price from Paddle."
       : phase === "unavailable"
         ? returnFailed
           ? "We couldn’t check this checkout. Your payment may have reached Paddle."
@@ -484,7 +556,15 @@ export function CheckoutInline({
                 />
               ) : null}
               <span>
-                <Swap k={phase + String(accountRejected) + String(setupSlow) + String(renewal)}>
+                <Swap
+                  k={
+                    phase +
+                    String(accountRejected) +
+                    String(setupSlow) +
+                    String(renewal) +
+                    String(paddleSlow)
+                  }
+                >
                   {status}
                 </Swap>
               </span>
@@ -518,10 +598,11 @@ export function CheckoutInline({
                   </Collapse>
                 ),
                 loading: (
-                  <div className={styles.loading} aria-hidden>
+                  <div className={styles.loading}>
                     <Skeleton height={64} />
                     <Skeleton height={64} />
                     <Skeleton height={120} />
+                    {paddleSlow ? ownPageLink : null}
                   </div>
                 ),
                 unavailable: (
@@ -531,17 +612,22 @@ export function CheckoutInline({
                         ? "Sign in again to continue"
                         : returnFailed
                           ? "We couldn’t check this checkout"
-                          : "Paddle’s form didn’t load"}
+                          : LOAD_FAILURE[loadStep].title}
                     </h2>
                     <p>
                       {accountRejected
                         ? "This does not change any payment Paddle received. Sign in to the account that opened this checkout."
                         : returnFailed
                           ? "Your payment may have reached Paddle. Try again, or check your account."
-                          : returnedTransactionId
-                            ? "A content blocker or a weak connection can stop it."
-                            : "A content blocker or a weak connection can stop it. Nothing was charged."}
+                          : openedOwnPage
+                            ? `${LOAD_FAILURE[loadStep].text} If you paid on the other page, choose Try again.`
+                            : returnedTransactionId
+                              ? LOAD_FAILURE[loadStep].text
+                              : `${LOAD_FAILURE[loadStep].text} Nothing was charged.`}
                     </p>
+                    {loadStep === "refused" && paddleError && !accountRejected && !returnFailed ? (
+                      <p>Paddle’s message: {paddleError}</p>
+                    ) : null}
                     <div className={styles.wide}>
                       <Button
                         ref={retryButton}
@@ -555,6 +641,7 @@ export function CheckoutInline({
                         {accountRejected ? "Sign in again" : "Try again"}
                       </Button>
                     </div>
+                    {!accountRejected && !returnFailed ? ownPageLink : null}
                     {returnFailed || accountRejected ? (
                       <Button
                         variant="ghost"

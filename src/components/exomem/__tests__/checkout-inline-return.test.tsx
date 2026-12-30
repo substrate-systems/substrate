@@ -7,6 +7,8 @@ import { createRoot } from "react-dom/client";
 // The checkout's own logic runs for real. Its stylesheets, its drawn children and the
 // browser's network and Paddle are stood in for, since this runner loads no CSS.
 let answerCheck: (result: Record<string, unknown>) => void = () => {};
+let scriptLoads = true;
+let tellPaddleEvent: (event: Record<string, unknown>) => void = () => {};
 before(() => {
   mock.module("../CheckoutInline.module.css", { defaultExport: {} });
   mock.module("../Transitions.module.css", { defaultExport: {} });
@@ -24,6 +26,15 @@ before(() => {
         disabled?: boolean;
         ref?: Ref<HTMLButtonElement>;
       }) => createElement("button", { ref, onClick, disabled }, children),
+      ButtonLink: ({
+        children,
+        href,
+        onClick,
+      }: {
+        children: ReactNode;
+        href: string;
+        onClick?: () => void;
+      }) => createElement("a", { href, onClick }, children),
     },
   });
   for (const [path, name] of [
@@ -42,11 +53,18 @@ before(() => {
       CheckoutEventNames: {
         CHECKOUT_LOADED: "checkout.loaded",
         CHECKOUT_COMPLETED: "checkout.completed",
+        CHECKOUT_ERROR: "checkout.error",
       },
     },
   });
   mock.module("../../../lib/paddle", {
-    namedExports: { openInlineTransactionCheckout: async () => null },
+    namedExports: {
+      openInlineTransactionCheckout: async ({ onEvent }: { onEvent: typeof tellPaddleEvent }) => {
+        tellPaddleEvent = onEvent;
+        return () => {};
+      },
+      paddleScriptLoads: async () => scriptLoads,
+    },
   });
   mock.module("../../../lib/exomem-hosted/hosted-browser", {
     namedExports: {
@@ -64,15 +82,31 @@ before(() => {
 });
 after(() => mock.reset());
 
-it("keeps a returned payment possible when its check outlasts the deadline", async () => {
+/** Every pane stays in the document; the ones that are not shown are inert. */
+function shownText(): string {
+  const shown = document.body.cloneNode(true) as HTMLElement;
+  shown.querySelectorAll("[inert]").forEach((pane) => pane.remove());
+  return shown.textContent ?? "";
+}
+const shownLink = () =>
+  [...document.querySelectorAll("a")].find((link) => !link.closest("[inert]"));
+
+type Timer = { run: () => void; ms: number; cleared: boolean };
+
+async function withCheckout(
+  returnedTransactionId: string | undefined,
+  check: (page: { timers: Timer[]; text: () => string }) => Promise<void>
+) {
   const dom = new JSDOM('<!doctype html><div id="mount"></div>', {
-    url: "http://localhost/exomem/setup?_ptxn=txn_returned",
+    url: `http://localhost/exomem/setup${returnedTransactionId ? `?_ptxn=${returnedTransactionId}` : ""}`,
   });
-  const timers: { run: () => void; ms: number }[] = [];
+  const timers: Timer[] = [];
   Object.assign(dom.window, {
     matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
-    setTimeout: (run: () => void, ms: number) => timers.push({ run, ms }),
-    clearTimeout: () => {},
+    setTimeout: (run: () => void, ms: number) => timers.push({ run, ms, cleared: false }),
+    clearTimeout: (id: number) => {
+      if (timers[id - 1]) timers[id - 1].cleared = true;
+    },
   });
   const originals = new Map<string, PropertyDescriptor | undefined>();
   for (const [key, value] of Object.entries({
@@ -93,20 +127,11 @@ it("keeps a returned payment possible when its check outlasts the deadline", asy
           tenantId: "tenant-1",
           onReady: () => {},
           exportOffered: true,
-          returnedTransactionId: "txn_returned",
+          returnedTransactionId,
         })
       )
     );
-    // The server check has not answered when the 15 s deadline passes.
-    await act(async () => timers.find((timer) => timer.ms === 15_000)!.run());
-    const text = document.body.textContent ?? "";
-    assert.match(text, /We couldn’t check this checkout/);
-    assert.match(text, /Your payment may have reached Paddle/);
-    assert.doesNotMatch(text, /Nothing was charged/);
-
-    // The late answer says the payment settled: the checkout shows it as paid.
-    await act(async () => answerCheck({ state: "settled" }));
-    assert.match(document.body.textContent ?? "", /You’re subscribed/);
+    await check({ timers, text: shownText });
   } finally {
     await act(async () => root.unmount());
     dom.window.close();
@@ -115,4 +140,84 @@ it("keeps a returned payment possible when its check outlasts the deadline", asy
       else Reflect.deleteProperty(globalThis, key);
     }
   }
+}
+
+const running = (timers: Timer[], ms = 15_000) =>
+  timers.filter((timer) => timer.ms === ms && !timer.cleared);
+const opened = { checkoutUrl: "https://evermatter.test/checkout?_ptxn=txn_new" };
+const ownPage = () => shownLink()?.getAttribute("href");
+
+it("keeps a returned payment possible when its check outlasts the deadline", () =>
+  withCheckout("txn_returned", async ({ timers, text }) => {
+    // The server check has not answered when the 15 s deadline passes.
+    await act(async () => running(timers)[0].run());
+    assert.match(text(), /We couldn’t check this checkout/);
+    assert.match(text(), /Your payment may have reached Paddle/);
+    assert.doesNotMatch(text(), /Nothing was charged/);
+
+    // The late answer says the payment settled: the checkout shows it as paid.
+    await act(async () => answerCheck({ state: "settled" }));
+    assert.match(text(), /You’re subscribed/);
+  }));
+
+it("says that our server did not answer, with no payment to open", () =>
+  withCheckout(undefined, async ({ timers, text }) => {
+    await act(async () => running(timers)[0].run());
+    assert.match(text(), /We couldn’t open the payment/);
+    assert.match(text(), /Nothing was charged/);
+    assert.equal(ownPage(), undefined);
+  }));
+
+it("says that Paddle's script was stopped, and offers the payment on its own page", async () => {
+  scriptLoads = false;
+  try {
+    await withCheckout(undefined, async ({ timers, text }) => {
+      await act(async () => answerCheck(opened));
+      assert.match(text(), /This browser couldn’t reach Paddle/);
+      assert.match(text(), /cdn\.paddle\.com/);
+      assert.equal(ownPage(), "/checkout?_ptxn=txn_new");
+      assert.equal(running(timers).length + running(timers, 60_000).length, 0);
+    });
+  } finally {
+    scriptLoads = true;
+  }
 });
+
+it("gives Paddle a minute after our server's answer, and offers its own page after 10 seconds", () =>
+  withCheckout(undefined, async ({ timers, text }) => {
+    const [server] = running(timers);
+    await act(async () => answerCheck(opened));
+    assert.equal(server.cleared, true);
+    assert.equal(ownPage(), undefined);
+    await act(async () => running(timers, 10_000)[0].run());
+    assert.match(text(), /still loading/);
+    assert.equal(ownPage(), "/checkout?_ptxn=txn_new");
+
+    const [paddle, ...others] = running(timers, 60_000);
+    assert.equal(others.length, 0);
+    await act(async () => paddle.run());
+    assert.match(text(), /Paddle’s form didn’t load/);
+    assert.match(text(), /buy\.paddle\.com/);
+    assert.match(text(), /Nothing was charged/);
+  }));
+
+it("does not say that nothing was charged after the payment was opened on its own page", () =>
+  withCheckout(undefined, async ({ timers, text }) => {
+    await act(async () => answerCheck(opened));
+    await act(async () => running(timers, 10_000)[0].run());
+    await act(async () => shownLink()!.click());
+    await act(async () => running(timers, 60_000)[0].run());
+    assert.match(text(), /If you paid on the other page/);
+    assert.doesNotMatch(text(), /Nothing was charged/);
+  }));
+
+it("shows at once that Paddle refused the payment, in Paddle's words", () =>
+  withCheckout(undefined, async ({ timers, text }) => {
+    await act(async () => answerCheck(opened));
+    await act(async () =>
+      tellPaddleEvent({ name: "checkout.error", code: "validation", detail: "Invalid request." })
+    );
+    assert.match(text(), /Paddle couldn’t open this payment/);
+    assert.match(text(), /Invalid request\./);
+    assert.equal(running(timers, 60_000).length, 0);
+  }));

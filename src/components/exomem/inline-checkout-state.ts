@@ -25,6 +25,15 @@ export function reduceCheckoutEvent(
   state: InlineCheckoutState,
   event: PaddleEventData
 ): InlineCheckoutState {
+  // Paddle refuses to open a checkout without naming its transaction. Once the form is up, an
+  // error without a transaction says nothing about this payment.
+  if (
+    event.name === CheckoutEventNames.CHECKOUT_ERROR &&
+    !event.data?.transaction_id &&
+    state.transactionId &&
+    state.phase === "loading"
+  )
+    return { ...state, phase: "unavailable", data: null };
   if (
     !state.transactionId ||
     event.data?.transaction_id !== state.transactionId ||

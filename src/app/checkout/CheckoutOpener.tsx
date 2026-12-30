@@ -3,9 +3,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { PaddleTransactionOpener } from "@/components/PaddleTransactionOpener";
 
-// Paddle.js loads in a few seconds even on a slow phone connection; past this the
-// buyer is better served by a retry than by a line that says "opening".
-const OPEN_DEADLINE_MS = 15_000;
+// The setup page gives Paddle the same minute: on a slow line a retry only starts over.
+const OPEN_DEADLINE_MS = 60_000;
 
 type Stage = "opening" | "opened" | "failed";
 

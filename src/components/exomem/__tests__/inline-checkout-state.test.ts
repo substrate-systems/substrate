@@ -56,3 +56,11 @@ test("checkout totals use Paddle's major units and each currency's decimals", ()
   assert.equal(formatCheckoutMoney(1500, "JPY", true), "JP¥1,500");
   assert.equal(formatCheckoutMoney(Number.NaN, "EUR"), null);
 });
+
+test("a refusal without a transaction ends only a checkout that is still opening", () => {
+  const refusal = { name: CheckoutEventNames.CHECKOUT_ERROR };
+  const loading: InlineCheckoutState = { transactionId: "txn_new", phase: "loading", data: null };
+  assert.equal(reduceCheckoutEvent(loading, refusal).phase, "unavailable");
+  const paying: InlineCheckoutState = { ...loading, phase: "paying" };
+  assert.equal(reduceCheckoutEvent(paying, refusal), paying);
+});
