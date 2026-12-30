@@ -219,7 +219,8 @@ it("shows a payment made on its own page as paid, when the reader comes back or 
     [...document.querySelectorAll("button")]
       .find((button) => button.textContent === "Try again")!
       .click();
-  for (const ask of [comeBack, tryAgain])
+  const focusAgain = () => window.dispatchEvent(new window.Event("focus"));
+  for (const ask of [comeBack, focusAgain, tryAgain])
     await withCheckout(undefined, async ({ timers, text }) => {
       await act(async () => answerCheck(opened));
       await act(async () => running(timers, 10_000)[0].run());
@@ -239,6 +240,16 @@ it("notices a payment made elsewhere also when its own form has loaded late", ()
     await act(async () => void document.dispatchEvent(new window.Event("visibilitychange")));
     await act(async () => answerCheck({ state: "settled" }));
     assert.match(text(), /You’re subscribed/);
+  }));
+
+it("keeps the limit while Paddle's events say nothing about the form", () =>
+  withCheckout(undefined, async ({ timers, text }) => {
+    await act(async () => answerCheck(opened));
+    await act(async () => tellPaddleEvent(bound("checkout.customer.created")));
+    await act(async () => running(timers, 10_000)[0].run());
+    assert.match(text(), /Still loading Paddle’s form/);
+    await act(async () => running(timers, 60_000)[0].run());
+    assert.match(text(), /Paddle’s form didn’t load/);
   }));
 
 it("makes no claim about the payment once Paddle's form was open", () =>

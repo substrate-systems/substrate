@@ -266,14 +266,16 @@ export function CheckoutInline({
           frameTarget,
           isCurrent: () => current && !expired,
           onEvent: (event) => {
-            // Any event of this payment is Paddle's answer: the limit must not close its form.
-            clearTimers();
+            // The limit ends only with an event that ends the loading; others can come before the form.
+            const opening: InlineCheckoutState = { transactionId, phase: "loading", data: null };
+            const answered = reduceCheckoutEvent(opening, event).phase !== "loading";
+            if (answered) clearTimers();
             if (event.name === CheckoutEventNames.CHECKOUT_ERROR) {
               setLoadStep("refused");
               setPaddleError(
                 typeof event.detail === "string" ? paddleSentence(event.detail) : null
               );
-            } else setFormOpened(true);
+            } else if (answered) setFormOpened(true);
             setCheckout((state) => reduceCheckoutEvent(state, event));
           },
         });
@@ -315,7 +317,11 @@ export function CheckoutInline({
         transactionId: openTransaction,
       });
       if (result.state !== "settled") return false;
-      setCheckout({ transactionId: openTransaction, phase: "confirming", data: null });
+      setCheckout((state) =>
+        state.phase === "confirming" || state.phase === "ready_to_connect"
+          ? state
+          : { ...state, phase: "confirming" }
+      );
       return true;
     } catch {
       // Unknown is not unpaid: the page keeps what it shows.
@@ -334,7 +340,12 @@ export function CheckoutInline({
       if (document.visibilityState === "visible") void showIfPaid();
     };
     document.addEventListener("visibilitychange", onReturn);
-    return () => document.removeEventListener("visibilitychange", onReturn);
+    // Another window beside this one leaves the page visible; only the focus moves.
+    window.addEventListener("focus", onReturn);
+    return () => {
+      document.removeEventListener("visibilitychange", onReturn);
+      window.removeEventListener("focus", onReturn);
+    };
   }, [openTransaction, showIfPaid]);
 
   useEffect(() => {

@@ -96,7 +96,7 @@ function loadPaddle(): Promise<Paddle | null> {
           // A checkout opened by its transaction can belong to a signed-in account, so its id
           // stays out of the browsing analytics.
           transaction_id:
-            activeCheckoutProduct === "transaction" ? null : (event.data?.transaction_id ?? null),
+            activeCheckoutProduct === "hosted_backup" ? (event.data?.transaction_id ?? null) : null,
           product: activeCheckoutProduct,
         });
         const completedProduct = activeCheckoutProduct;
