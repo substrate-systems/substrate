@@ -181,6 +181,7 @@ function useArrival(waits: boolean, way: WayIn): Pick<Arrival, "app" | "other"> 
     let open = true;
     let timer: number | undefined;
     let baseline: string | null = null;
+    let named: string | null = null;
     const opened = Date.now();
     async function poll() {
       // The owner is mostly in the other app now; the first read after the return finds it.
@@ -188,15 +189,21 @@ function useArrival(waits: boolean, way: WayIn): Pick<Arrival, "app" | "other"> 
       if (!open) return;
       if (apps && baseline === null) baseline = lastAuthorization(apps);
       else if (apps && baseline !== null) {
-        const app = joinedSince(baseline, apps);
+        // The expected one first: another app may have connected after it, before this read.
+        const app = joinedSince(
+          baseline,
+          verified ? apps.filter((one) => connectedAssistant(one) !== null) : apps
+        );
         if (app) {
+          setArrived(app);
           showApp(app.id);
-          if (!verified || connectedAssistant(app)) {
-            setArrived(app);
-            return;
-          }
-          setOther(app);
-          baseline = lastAuthorization(apps);
+          return;
+        }
+        const stranger = joinedSince(baseline, apps);
+        if (stranger && stranger.id !== named) {
+          named = stranger.id;
+          setOther(stranger);
+          showApp(stranger.id);
         }
       }
       timer = window.setTimeout(() => void poll(), pollDelay(Date.now() - opened));

@@ -325,7 +325,11 @@ it("a pane that waits for Claude does not take an app that calls itself Claude f
     "An app that calls itself “Claude” is connected · name from the app · sends access to app.example.test",
   ]);
   assert.ok(page.button("Connect without the plugin"), "the step is not done");
-  apps = [stranger, { ...CLAUDE, ...at(3) }];
+  // The real one came first, and one read brings both.
+  apps = [
+    { ...stranger, ...at(4) },
+    { ...CLAUDE, ...at(3) },
+  ];
   await wait();
   assert.deepEqual(said(), ["Claude is connected"]);
 });
