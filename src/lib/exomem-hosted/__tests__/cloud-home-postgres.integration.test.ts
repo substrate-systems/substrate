@@ -20,6 +20,7 @@ import {
   handleCloudHomeLiveRequest,
   handleCloudHomeWhatsNewRequest,
 } from "../cloud-home-mcp";
+import { handleCloudLibraryRequest } from "../cloud-library";
 import { handleCloudViewerRequest } from "../cloud-viewer";
 import { findCloudOAuthAccessToken, resolveApprovedCloudOAuthClient } from "../cloud-oauth";
 import { getOwnerCloudHomeStatus } from "../cloud-status";
@@ -2113,6 +2114,254 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
       assert.equal(response.status, 503);
       assert.equal(cancelled, true);
       assert.deepEqual(await json(response), { tenantId: alice.tenantId, state: "unavailable" });
+    });
+  });
+
+  describe("library", () => {
+    const libraryEnv = { ...ENV, EXOMEM_CLOUD_LIBRARY_ENABLED: "true" };
+    const read = async (
+      reader: Owner,
+      operation: "counts" | "topics" | "pages",
+      body: Record<string, unknown>,
+      reply: unknown,
+      env: Record<string, string> = libraryEnv
+    ) => {
+      const cell = fakeCell(() => reply);
+      const response = await handleCloudLibraryRequest(
+        browserRequest(reader, "POST", `/api/exomem/cloud/library/${operation}`, body),
+        operation,
+        { fetchCell: cell.fetchCell, env }
+      );
+      return { status: response.status, body: await json(response), calls: cell.calls, response };
+    };
+    const noPages = { result: { hits: [] } };
+
+    it("reads the counts of the session's own memory, and no number the memory does not give", async () => {
+      const alice = await owner();
+      const reply = {
+        subject: "note-types",
+        counts: "available",
+        entries: [
+          { key: "insight", label: "Insight", count: 4, attributes: { role: "note", path: "x" } },
+          { key: "recipe", label: null, attributes: null },
+        ],
+        continuation: null,
+      };
+      const counts = await read(alice, "counts", { of: "note-types" }, reply);
+      assert.equal(counts.status, 200);
+      assert.match(counts.response.headers.get("cache-control")!, /no-store/);
+      assert.deepEqual(counts.body, {
+        tenantId: alice.tenantId,
+        state: "live",
+        value: {
+          counted: true,
+          complete: true,
+          entries: [
+            { key: "insight", label: "Insight", role: "note", count: 4 },
+            { key: "recipe", label: null, role: null, count: null },
+          ],
+        },
+      });
+      assert.equal(counts.calls[0]!.routedTenantId, alice.tenantId);
+      assert.equal(counts.calls[0]!.tool, "inspect_memory");
+      assert.deepEqual(counts.calls[0]!.arguments, {
+        operation: "schema.inspect",
+        arguments: { subject: "note-types", limit: 64 },
+      });
+
+      const uncounted = await read(
+        alice,
+        "counts",
+        { of: "entity-types" },
+        { ...reply, counts: "unavailable", continuation: "more" }
+      );
+      assert.deepEqual(uncounted.body.value, {
+        counted: false,
+        complete: false,
+        entries: [
+          { key: "insight", label: "Insight", role: "note", count: null },
+          { key: "recipe", label: null, role: null, count: null },
+        ],
+      });
+    });
+
+    it("reads topics and projects from the memory's own map", async () => {
+      const alice = await owner();
+      const item = { title: "Example", ref: "evermatter://memory/example", kind: "anchor" };
+      const topics = await read(
+        alice,
+        "topics",
+        {},
+        {
+          ref: "evermatter://map",
+          state: "ready",
+          stale: false,
+          items: [{ ...item, anchor_kind: "project", path: "Private/path.md" }, item],
+          continuation: "more",
+          store: { name: "Example" },
+        }
+      );
+      assert.deepEqual(topics.body.value, {
+        ready: true,
+        complete: false,
+        items: [
+          { ref: item.ref, title: "Example", kind: "project" },
+          { ref: item.ref, title: "Example", kind: null },
+        ],
+      });
+      assert.equal(topics.calls[0]!.tool, "read_page");
+      assert.deepEqual(topics.calls[0]!.arguments, { page: "evermatter://map" });
+    });
+
+    it("turns each view into the server's own filter", async () => {
+      const alice = await owner();
+      const cases = [
+        [{ of: "everything" }, {}],
+        [{ of: "type", type: "research-note" }, { types: ["research-note"] }],
+        [{ of: "sources" }, { types: ["source"] }],
+        [
+          { of: "sources", file: "pdf" },
+          { types: ["source"], file_types: ["pdf"] },
+        ],
+        [
+          { of: "evidence", file: "image" },
+          { tags: ["evidence"], file_types: ["image"] },
+        ],
+      ] as const;
+      for (const [view, filter] of cases) {
+        const pages = await read(alice, "pages", { view }, noPages);
+        assert.equal(pages.status, 200);
+        assert.equal(pages.calls[0]!.tool, "search_memory");
+        assert.deepEqual(pages.calls[0]!.arguments, {
+          query: "",
+          ...filter,
+          limit: 25,
+          detail: "compact",
+          deep: false,
+          options: { graph_enrich: false },
+        });
+      }
+    });
+
+    it("pages through a kind and finds inside it, with only the fields Library shows", async () => {
+      const alice = await owner();
+      const pages = await read(
+        alice,
+        "pages",
+        { view: { of: "type", type: "insight" }, query: "lantern", continuation: "previous-page" },
+        {
+          result: {
+            hits: [
+              {
+                id: "abcdefg.hjkm",
+                type: "insight",
+                title: "Example",
+                updated: "2026-10-15",
+                excerpt: "A line.",
+                path: "Private/path.md",
+                score: 1,
+              },
+            ],
+            continuation: "next-page",
+          },
+        }
+      );
+      assert.deepEqual(pages.body.value, {
+        hits: [
+          {
+            ref: "abcdefg.hjkm",
+            title: "Example",
+            type: "insight",
+            updated: "2026-10-15",
+            excerpt: "A line.",
+          },
+        ],
+        continuation: "next-page",
+        partial: false,
+        cutOff: false,
+      });
+      assert.equal(pages.calls[0]!.arguments.query, "lantern");
+      assert.equal(pages.calls[0]!.arguments.more, "previous-page");
+    });
+
+    it("refuses an undeclared field, another account, a foreign origin and a missing CSRF proof without a call", async () => {
+      const alice = await owner();
+      const bob = await owner();
+      const everything = { view: { of: "everything" } };
+      for (const [operation, body, status] of [
+        ["counts", { of: "vaults" }, 400],
+        ["counts", { of: "relations", limit: 5000 }, 400],
+        ["topics", { page: "evermatter://memory/example" }, 400],
+        ["pages", { ...everything, tool: "create_note" }, 400],
+        ["pages", { view: { of: "type", type: "../secret" } }, 400],
+        ["pages", { view: { of: "type", type: "insight", tags: ["x"] } }, 400],
+        ["pages", { view: { of: "sources", file: "exe" } }, 400],
+        ["pages", { ...everything, tenantId: bob.tenantId }, 403],
+      ] as const) {
+        const refused = await read(alice, operation, body, noPages);
+        assert.equal(refused.status, status, `${operation} ${JSON.stringify(Object.keys(body))}`);
+        assert.equal(refused.calls.length, 0);
+      }
+      for (const kind of ["origin", "csrf"] as const) {
+        const cell = fakeCell(() => noPages);
+        const request = browserRequest(
+          alice,
+          "POST",
+          "/api/exomem/cloud/library/pages",
+          everything
+        );
+        if (kind === "origin") request.headers.set("origin", "https://foreign.example.test");
+        else request.headers.delete("x-exomem-csrf");
+        const response = await handleCloudLibraryRequest(request, "pages", {
+          fetchCell: cell.fetchCell,
+          env: libraryEnv,
+        });
+        assert.equal(response.status, 403);
+        assert.equal(cell.calls.length, 0);
+      }
+    });
+
+    it("stays hidden while its switch is off, also when the viewer is on", async () => {
+      const alice = await owner();
+      const env = { ...ENV, EXOMEM_CLOUD_VIEWER_ENABLED: "true" };
+      const hidden = await read(alice, "topics", {}, {}, env);
+      assert.equal(hidden.status, 404);
+      assert.equal(hidden.calls.length, 0);
+    });
+
+    it("logs the read, its outcome and its duration, never what was asked or found", async () => {
+      const alice = await owner();
+      const lines: unknown[] = [];
+      const info = mock.method(console, "info", (line: unknown) => void lines.push(line));
+      const warn = mock.method(console, "warn", (line: unknown) => void lines.push(line));
+      try {
+        const body = { view: { of: "everything" }, query: "private phrase" };
+        const hit = { id: "abcdefg.hjkm", title: "Private title" };
+        assert.equal((await read(alice, "pages", body, { result: { hits: [hit] } })).status, 200);
+        assert.equal(
+          (await read(alice, "pages", body, { result: { hits: "Private" } })).status,
+          503
+        );
+      } finally {
+        info.mock.restore();
+        warn.mock.restore();
+      }
+      const reads = lines.filter(
+        (line) => (line as { event?: string }).event === "exomem_cloud_read"
+      ) as { ms: number }[];
+      assert.deepEqual(
+        reads.map(({ ms, ...line }) => ({ ...line, timed: Number.isInteger(ms) && ms >= 0 })),
+        ["live", "answer_shape"].map((outcome) => ({
+          event: "exomem_cloud_read",
+          surface: "library",
+          operation: "pages",
+          outcome,
+          timed: true,
+        }))
+      );
+      const logged = JSON.stringify(lines);
+      for (const secret of ["rivate", "abcdefg", alice.tenantId, alice.userId])
+        assert.ok(!logged.includes(secret));
     });
   });
 

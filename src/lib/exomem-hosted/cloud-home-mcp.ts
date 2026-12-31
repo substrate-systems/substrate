@@ -256,13 +256,21 @@ type HomeToolCall =
 export type CloudViewerToolCall =
   | {
       name: "inspect_memory";
-      arguments: { operation: "graph.map"; arguments: { max_nodes: 200; max_edges: 400 } };
+      arguments:
+        | { operation: "graph.map"; arguments: { max_nodes: 200; max_edges: 400 } }
+        | {
+            operation: "schema.inspect";
+            arguments: { subject: "note-types" | "entity-types" | "relations"; limit: 64 };
+          };
     }
   | {
       name: "search_memory";
       arguments: {
         query: string;
-        limit: 20;
+        types?: string[];
+        tags?: ["evidence"];
+        file_types?: string[];
+        limit: 20 | 25;
         detail: "compact";
         deep: false;
         more?: string;
@@ -271,7 +279,9 @@ export type CloudViewerToolCall =
     }
   | {
       name: "read_page";
-      arguments: { page: string; part: "text"; options: { include_raw: false } };
+      arguments:
+        | { page: string; part: "text"; options: { include_raw: false } }
+        | { page: "evermatter://map" };
     };
 
 export type CellAnswer =
