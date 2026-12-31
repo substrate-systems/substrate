@@ -34,6 +34,7 @@ import {
   storageView,
   subscribeView,
   whatsNewView,
+  type HomeVariant,
 } from "../home-view";
 
 // Every case renders in UTC at a fixed moment, so dates read the same on any machine.
@@ -504,6 +505,9 @@ describe("an app under its sign", () => {
     const itself = { platform: null, displayNameSource: "client_metadata" } as const;
     assert.equal(signedOutApp([out, app({ id: "stranger", ...itself })]), out);
     assert.equal(signedOutApp([app({ ...out, ...itself }), app({ id: "new", ...itself })]), null);
+    // Its platform is checked, so it is the known app, also under a name from its own metadata.
+    const known = app({ id: "new", displayNameSource: "client_metadata" });
+    assert.equal(signedOutApp([out, known]), null);
     assert.equal(signedOutApp([app()]), null);
   });
 });
@@ -640,6 +644,18 @@ describe("notices and the account banner", () => {
     );
     const undated = account({ step: "ended", keptUntil: { value: null, reason: "not_reported" } });
     assert.equal(banner("ended", undated, null, clock, true)?.text, "Your memory is read-only.");
+  });
+
+  it("offers the export beside a memory that is ended or suspended, where there is one", () => {
+    const exports = (variant: HomeVariant, offered: boolean) =>
+      banner(variant, account(), null, clock, offered)?.exports;
+    for (const variant of ["ended", "suspended"] as const) {
+      assert.equal(exports(variant, true), true, variant);
+      assert.equal(exports(variant, false), false, variant);
+      assert.doesNotMatch(banner(variant, account(), null, clock, false)!.text, /export/i);
+    }
+    for (const variant of ["paused", "readonly"] as const)
+      assert.equal(exports(variant, true), false, variant);
   });
 
   it("dates an ended plan from the cancellation, in the reader's zone, and drops a date it does not know", () => {

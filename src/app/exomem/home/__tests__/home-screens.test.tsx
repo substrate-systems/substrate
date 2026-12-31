@@ -3,7 +3,7 @@ import { it } from "node:test";
 import { act } from "react";
 import { consentStep } from "../../../../lib/exomem-hosted/consent-state";
 import { CLAUDE_CODE_PLUGIN_LINES } from "../../../../lib/exomem-hosted/client-platforms";
-import { BILLING, CLAUDE, FACTORS, home, NONE, openDialog, OWNER } from "./home-fixture";
+import { BILLING, CLAUDE, FACTORS, home, NONE, openDialog, OWNER, unmount } from "./home-fixture";
 
 const ready = { state: "ready", code: "CELL_READY" };
 const stopped = { state: "suspended", code: "EXOMEM_SUSPENDED" };
@@ -222,6 +222,53 @@ for (const step of ["ended", "suspended"]) {
     const support = [...document.links].find((link) => link.textContent === "Contact support");
     assert.match(support?.pathname ?? "", /^\/(exomem\/)?support$/);
     assert.ok(page.text().includes(OWNER.supportReference));
+  });
+}
+
+for (const step of ["ended", "suspended"]) {
+  it(`the banner of a memory that is ${step} leads to the export in Settings`, async () => {
+    const page = await home(NONE, undefined, undefined, undefined, {
+      page: "overview",
+      intercept(path) {
+        if (path === "/api/evermatter/status")
+          return Promise.resolve(Response.json({ status: stopped, export: NONE }));
+        if (path === "/api/evermatter/account")
+          return Promise.resolve(Response.json({ account: { ...OWNER, step }, billing: BILLING }));
+      },
+    });
+    const link = [...document.links].find((one) => one.textContent === "Export");
+    assert.match(link?.href ?? "", /\/home\/settings#your-data$/);
+    assert.equal(Boolean(page.button("Resubscribe")), step === "ended");
+  });
+}
+
+it("deleting is for good, and says to export first only where there is an export", async () => {
+  for (const exportOffered of [true, false]) {
+    const page = await home(NONE, undefined, undefined, undefined, { exportOffered });
+    await page.click("Delete Evermatter");
+    const asked = openDialog()!.textContent!;
+    assert.match(asked, /for good/);
+    assert.equal(asked.includes("Export first if you want a copy."), exportOffered);
+    assert.equal(asked.includes("Write to support first if you want a copy."), !exportOffered);
+    await unmount();
+  }
+});
+
+for (const [name, status, step] of [
+  ["subscribe", unpaid, "subscribe"],
+  ["preparing", preparing, "connect"],
+  ["deleting", deleting, "connect"],
+] as const) {
+  it(`the page "${name}" says whose account this is`, async () => {
+    const page = await home(NONE, undefined, undefined, undefined, {
+      page: "overview",
+      intercept(path) {
+        if (path === "/api/evermatter/status") return Promise.resolve(Response.json({ status }));
+        if (path === "/api/evermatter/account")
+          return Promise.resolve(Response.json({ account: { ...OWNER, step }, billing: BILLING }));
+      },
+    });
+    await page.until(() => page.text().includes(`Signed in as ${OWNER.email}`), "the email");
   });
 }
 

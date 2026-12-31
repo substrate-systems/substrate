@@ -425,7 +425,14 @@ async function home() {
   };
   const recoveryCode = () =>
     text().match(/[A-Z2-9]{4}(?:-[A-Z2-9]{4}){5}-[A-Z2-9]{2}/)?.[0] ?? null;
-  return { dom, text, button, until, click, type, submit, recoveryCode };
+  const tapOutside = async () => {
+    for (const type of ["pointerdown", "click"])
+      await act(async () => {
+        const event = new dom.window.MouseEvent(type, { bubbles: true, clientX: 5, clientY: 5 });
+        dom.window.document.querySelector("dialog[open]")!.dispatchEvent(event);
+      });
+  };
+  return { dom, text, button, until, click, type, submit, recoveryCode, tapOutside };
 }
 
 it("warns before setup that losing the only passkey or app device and every code loses the vault", async () => {
@@ -466,6 +473,8 @@ it("enrols a password unlock end to end, unlocks with it, and refuses removal of
   await page.click("I understand the vault can be lost");
   await page.until(() => page.recoveryCode(), "the minted recovery code");
   const code = page.recoveryCode()!;
+  await page.tapOutside();
+  assert.equal(page.recoveryCode(), code, "a tap outside does not lose the code");
   assert.equal(api.state.ceremonyPublicKey !== null, true);
 
   await page.click("I saved it");

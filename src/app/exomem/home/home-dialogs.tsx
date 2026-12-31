@@ -73,10 +73,11 @@ export function DeleteDialog({
       ) : (
         <>
           <p className={styles.dialogText}>
-            Removes everything: notes, files, plans and backups. We email you to confirm.
-            {!exportOffered && (
+            Removes everything for good: notes, files, plans and backups. We email you to confirm.{" "}
+            {exportOffered ? (
+              "Export first if you want a copy."
+            ) : (
               <>
-                {" "}
                 <a className={styles.inlineButton} href={productHref("/exomem/support")}>
                   Write to support
                 </a>{" "}

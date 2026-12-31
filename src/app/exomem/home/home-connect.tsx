@@ -170,6 +170,7 @@ export function WaysIn({
  * The app that connected while the pane waited for it, by the rule of setup. Home's list is read
  * for it, so the app stands on its page too, as the chosen one. An app that only calls itself
  * Claude or ChatGPT is not the one that a pane for these waits for: the pane names it, and waits on.
+ * An app that is allowed in but has not signed in yet is not there: the pane waits on for it too.
  */
 function useArrival(waits: boolean, way: WayIn): Pick<Arrival, "app" | "other"> {
   const { refreshApps, showApp } = useHome();
@@ -189,17 +190,18 @@ function useArrival(waits: boolean, way: WayIn): Pick<Arrival, "app" | "other"> 
       if (!open) return;
       if (apps && baseline === null) baseline = lastAuthorization(apps);
       else if (apps && baseline !== null) {
+        const present = apps.filter((one) => one.session.state !== "signed_out");
         // The expected one first: another app may have connected after it, before this read.
         const app = joinedSince(
           baseline,
-          verified ? apps.filter((one) => connectedAssistant(one) !== null) : apps
+          verified ? present.filter((one) => connectedAssistant(one) !== null) : present
         );
         if (app) {
           setArrived(app);
           showApp(app.id);
           return;
         }
-        const stranger = joinedSince(baseline, apps);
+        const stranger = joinedSince(baseline, present);
         if (stranger && stranger.id !== named) {
           named = stranger.id;
           setOther(stranger);

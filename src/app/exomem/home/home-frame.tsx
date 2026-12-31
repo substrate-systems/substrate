@@ -25,7 +25,9 @@ export function homePageOf(folder: string | null): HomePage {
 
 export const homePageTitle = (page: HomePage): string => PAGES[page].title;
 
-export const homePageHref = (page: HomePage): string => productHref(PAGES[page].path);
+/** `at`: the part of the page to show, by its anchor. */
+export const homePageHref = (page: HomePage, at?: string): string =>
+  `${productHref(PAGES[page].path)}${at ? `#${at}` : ""}`;
 
 /** Fetched ahead: a page of Home holds no data of its own, so it can open at once. */
 export function HomeLink({

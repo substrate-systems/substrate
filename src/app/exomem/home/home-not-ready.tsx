@@ -46,6 +46,7 @@ export function HomeNotReady({ kind, page }: { kind: NotHome; page: HomePage }) 
     pasteSession,
     price,
     refreshStatus,
+    shownEmail,
     signingOut,
   } = useHome();
   if (kind === "loading" && page !== "overview") {
@@ -88,6 +89,10 @@ export function HomeNotReady({ kind, page }: { kind: NotHome; page: HomePage }) 
       )}
       {(kind === "preparing" || kind === "deleting") && reference && (
         <span className={styles.rowMeta}>Support reference: {reference}</span>
+      )}
+      {/* The wrong account looks the same from here, and "Sign out" is at the foot. */}
+      {(kind === "subscribe" || kind === "preparing" || kind === "deleting") && shownEmail && (
+        <span className={styles.rowMeta}>Signed in as {shownEmail}</span>
       )}
       {kind === "preparing" && (
         <div>

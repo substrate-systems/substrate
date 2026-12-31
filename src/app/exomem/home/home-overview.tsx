@@ -2,7 +2,12 @@
 
 import { useEffect, useState } from "react";
 import { LiveLine } from "@/components/exomem/LiveLine";
-import { HOME_INSTRUCTIONS_ANCHOR, HOME_YOUR_DATA_ANCHOR } from "@/lib/exomem/home-anchors";
+import {
+  HOME_CONNECTED_SERVICES_ANCHOR,
+  HOME_INSTRUCTIONS_ANCHOR,
+  HOME_TENANT_LOCK_ANCHOR,
+  HOME_YOUR_DATA_ANCHOR,
+} from "@/lib/exomem/home-anchors";
 import { appPagePathHere } from "@/lib/exomem-hosted/hosted-browser";
 import { SIGN_IN_ANCHOR } from "../_factors/home-factors";
 import { AppSign } from "./home-app-sign";
@@ -23,6 +28,8 @@ import styles from "./home-pages.module.css";
 const MOVED: Record<string, string> = {
   [HOME_YOUR_DATA_ANCHOR]: "settings",
   [SIGN_IN_ANCHOR]: "settings",
+  [HOME_TENANT_LOCK_ANCHOR]: "settings",
+  [HOME_CONNECTED_SERVICES_ANCHOR]: "settings",
   [HOME_INSTRUCTIONS_ANCHOR]: "apps",
 };
 

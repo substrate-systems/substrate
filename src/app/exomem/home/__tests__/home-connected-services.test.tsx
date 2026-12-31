@@ -68,6 +68,20 @@ describe("Home's connected services", () => {
     assert.ok(!alone.text().includes("Listening history"));
   });
 
+  it("a link to it scrolls there once it shows", async () => {
+    const page = await services([OFF]);
+    const targets: string[] = [];
+    page.dom.window.HTMLElement.prototype.scrollIntoView = function () {
+      targets.push(this.id);
+    };
+    await page.show(false);
+    window.history.replaceState(null, "", "#connected-services");
+    await page.show(true);
+    await page.shown();
+    assert.deepEqual(targets, ["connected-services"]);
+    assert.ok(!document.getElementById("connected-services")!.hidden);
+  });
+
   it("shows the heading over listening history alone", async () => {
     const page = await services([NOT_OFFERED], [], { body: { state: "not_connected" } });
     await page.until(() => page.text().includes("Listening history"), "the row");

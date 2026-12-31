@@ -208,7 +208,11 @@ function useHomeWork({
     reads.inHome && !signedOut && !signingOut && account?.kind === "owner" ? accountSnapshot : null;
   const emailChange = useAccountEmailChange(owner, reads.refreshAccount);
   const [lockRevision, setLockRevision] = useState(0);
-  const onLockStale = () => setLockRevision((revision) => revision + 1);
+  const onLockStale = () => {
+    setLockRevision((revision) => revision + 1);
+    // Overview shows the request that waits, and it comes with the status.
+    void reads.refreshStatus();
+  };
   const { controls: exportControls, dialogs: exportDialogs } = useHomeExport(
     reads,
     goToSignIn,

@@ -240,8 +240,8 @@ export default function ExomemDocsPage() {
               corrections when you ask.{" "}
               {levelsOnHome ? (
                 <>
-                  Your level on {home}, under “How much Evermatter joins in”, decides how much your
-                  assistant saves without asking: {levels}.
+                  On {home}, under “Apps”, you set how much each app joins in. That decides how much
+                  your assistant saves without asking: {levels}.
                 </>
               ) : (
                 <>
@@ -293,8 +293,8 @@ export default function ExomemDocsPage() {
 
         <Section id="disconnect" chapter="Leave" title="Disconnect an app">
           <ol>
-            <li>On {home}, select “Disconnect” next to the app.</li>
-            <li>Select “Disconnect” again to confirm.</li>
+            <li>On {home}, open “Apps”, select the app, and open its “Connection”.</li>
+            <li>Select “Disconnect”, then “Disconnect” again to confirm.</li>
           </ol>
           <p>
             The app can no longer reach your Evermatter. Removing the connector inside the app may

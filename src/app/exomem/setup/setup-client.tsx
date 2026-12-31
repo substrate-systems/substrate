@@ -6,7 +6,13 @@ import type { FieldKind } from "@/components/exomem/FlowField";
 import { CLIENT_PLATFORM_NAMES } from "@/lib/exomem-hosted/client-platforms";
 import { appPagePathHere, getPrivateJson } from "@/lib/exomem-hosted/hosted-browser";
 import type { Known } from "@/lib/exomem-hosted/known";
-import { openBillingPortal, signOut, useCameBack } from "../_journey/account-actions";
+import {
+  exportMemoryAction,
+  goHome,
+  openBillingPortal,
+  signOut,
+  useCameBack,
+} from "../_journey/account-actions";
 import {
   breakCopy,
   chooseCopy,
@@ -324,11 +330,7 @@ export default function SetupClient({
     );
   }
 
-  const goHome = () => window.location.assign(appPagePathHere("/exomem/home"));
-  const exportMemory = {
-    label: facts.exportOffered ? breakCopy.export : breakCopy.home,
-    onClick: goHome,
-  };
+  const exportMemory = exportMemoryAction(facts.exportOffered);
   const failureNotice = (
     <StepNotice attention announce visible={!!failure}>
       {failure ?? failureCopy.generic}
@@ -402,7 +404,7 @@ export default function SetupClient({
         <>
           <StepHeading title={chooseCopy.title} lede={chooseCopy.lede} />
           <ChoiceList choices={choices} />
-          <StepActions secondary={{ label: joinedCopy.home, onClick: goHome }} />
+          <StepActions secondary={{ label: joinedCopy.home, onClick: () => goHome() }} />
         </>
       );
       break;
@@ -515,7 +517,7 @@ export default function SetupClient({
             <JoinedLevels app={app} />
           )}
           <StepActions
-            primary={{ label: joinedCopy.home, onClick: goHome }}
+            primary={{ label: joinedCopy.home, onClick: () => goHome() }}
             secondary={{
               label: joinedCopy.another,
               onClick: () => {

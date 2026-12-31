@@ -18,6 +18,7 @@
  */
 
 import { CODE_EMAIL_MIN_LIFE_MS, SESSION_EMAIL_CHECK_MAX_TRIES } from "@/lib/exomem/access-limits";
+import { HOME_YOUR_DATA_ANCHOR } from "@/lib/exomem/home-anchors";
 import type { ExomemThemeChoice } from "@/lib/exomem/theme";
 
 import { randomUUID } from "node:crypto";
@@ -489,8 +490,8 @@ function supportUrl(publicBaseUrl: string): string {
 }
 
 /** Home's export, which an ended owner opens for a copy; null while Home offers no export. */
-function exportUrl(publicBaseUrl: string): string | null {
-  return cloudExportsEnabled() ? exomemHomeUrl(publicBaseUrl) : null;
+export function exportUrl(publicBaseUrl: string): string | null {
+  return cloudExportsEnabled() ? exomemHomeUrl(publicBaseUrl, HOME_YOUR_DATA_ANCHOR) : null;
 }
 
 type OwnerRow = {

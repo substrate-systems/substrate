@@ -186,11 +186,9 @@ test("a lost receipt leaves the paste visible without a second write", async ({
   );
   await page.clock.fastForward(31_000);
   await expect(page.locator("main").getByText("Check again", { exact: true })).toBeVisible();
-  // The pane goes with the page that it belonged to, and the new page keeps the draft.
-  await expect(dialog).toHaveCount(0);
-  await expect(page.getByRole("main").getByRole("textbox", { name: "Paste text" })).toHaveValue(
-    text
-  );
+  // A memory that starts again keeps Home, so the pane stays with its text.
+  await expect(dialog.getByRole("textbox", { name: "Paste text" })).toHaveValue(text);
+  await expect(dialog.getByRole("button", { name: "Save text" })).toBeDisabled();
   await expect(page.getByText("Save unconfirmed. Keep a copy of this text.")).toHaveCount(1);
   expect((await (await request.get(cellControl(owner.tenantId))).json()).pasteCalls).toEqual([
     text,

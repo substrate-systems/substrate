@@ -211,7 +211,7 @@ describe("Exomem emails", () => {
     const ended = (reminderScheduled: boolean) =>
       renderExomemSubscriptionEndedEmail({
         scheme: null,
-        exportUrl: "https://substratesystems.io/exomem/home",
+        exportUrl: "https://substratesystems.io/exomem/home#your-data",
         supportUrl: "https://substratesystems.io/exomem/support",
         resubscribeUrl: "https://substratesystems.io/exomem/home",
         keptUntil: new Date(NOW.getTime() + 30 * DAY),
@@ -243,7 +243,7 @@ describe("Exomem emails", () => {
     const reminder = (daysLeft: number) =>
       renderExomemDeletionReminderEmail({
         scheme: null,
-        exportUrl: "https://substratesystems.io/exomem/home",
+        exportUrl: "https://substratesystems.io/exomem/home#your-data",
         supportUrl: "https://substratesystems.io/exomem/support",
         resubscribeUrl: "https://substratesystems.io/exomem/home",
         keptUntil: new Date(NOW.getTime() + daysLeft * DAY),

@@ -423,6 +423,9 @@ export function statusCopy(
 
 export type BannerAction = "fix_billing" | "resubscribe" | "resume";
 
+/** `exports`: the memory cannot be used, and Home offers its copy beside the banner's own action. */
+export type Banner = { text: string; action: BannerAction | null; exports: boolean };
+
 /** What the account alone says, for a cell that is not up yet: its payment state still holds. */
 function stepVariant(account: HomeAccount | null): HomeVariant {
   if (account?.step === "ended") return "ended";
@@ -440,7 +443,7 @@ export function banner(
   billing: HomeBilling | null,
   clock: Clock,
   exportOffered: boolean
-): { text: string; action: BannerAction | null } | null {
+): Banner | null {
   if (account?.kind === "reviewer") {
     const ends = account.reviewerEndsAt.value;
     return {
@@ -448,6 +451,7 @@ export function banner(
         ends ? ` and ends on ${dayMonth(ends, clock.timeZone)}` : ""
       }. Everything here works as it does for a customer.`,
       action: null,
+      exports: false,
     };
   }
   switch (variant === "returning" ? stepVariant(account) : variant) {
@@ -458,6 +462,7 @@ export function banner(
           until ? ` Paddle tries again until ${dayMonth(until, clock.timeZone)}.` : ""
         }`,
         action: billing?.portalAvailable ? "fix_billing" : null,
+        exports: false,
       };
     }
     case "ended": {
@@ -465,13 +470,18 @@ export function banner(
       const until = kept ? dayMonth(kept, clock.timeZone) : null;
       // Without a checkout to start, nothing asks the owner to resubscribe (design.md (af)).
       if (!billing?.checkoutAvailable) {
-        return { text: breakCopy.ended.ledeWithoutCheckout(until, exportOffered), action: null };
+        return {
+          text: breakCopy.ended.ledeWithoutCheckout(until, exportOffered),
+          action: null,
+          exports: exportOffered,
+        };
       }
       return {
         text: `${until ? `Kept until ${until}. ` : ""}${
           exportOffered ? "Export it, or resubscribe" : "Resubscribe"
         } to get it all back.`,
         action: "resubscribe",
+        exports: exportOffered,
       };
     }
     // The Journey board's paused step, for a web start (design.md (ac)).
@@ -479,6 +489,7 @@ export function banner(
       return {
         text: breakCopy.paused.lede(breakCopy.webApp),
         action: billing?.portalAvailable ? "resume" : null,
+        exports: false,
       };
     case "suspended":
       return {
@@ -486,6 +497,7 @@ export function banner(
           ? "It can’t connect to your assistant while it’s suspended. Your memory is safe, and you can still export it."
           : "It can’t connect to your assistant while it’s suspended. Your memory is safe.",
         action: null,
+        exports: exportOffered,
       };
     default:
       return null;
@@ -665,6 +677,9 @@ export function appState(app: HomeApp, clock: Clock): string | null {
   return app.lastUsedAt ? dayWord(app.lastUsedAt, clock) : null;
 }
 
+/** An app of a platform that we checked is that platform's, also when its name is its own. */
+const namesItself = (app: HomeApp) => !app.platform && appClaim(app) !== null;
+
 /**
  * The app to connect again: one that is signed out, and that has not come back as another entry
  * of the same name, as an app does when it registers anew. An app that names itself never stands
@@ -680,7 +695,7 @@ export function signedOutApp(connected: readonly HomeApp[]): HomeApp | null {
             other !== app &&
             other.session.state !== "signed_out" &&
             other.displayName === app.displayName &&
-            (appClaim(other) === null || appClaim(app) !== null)
+            (!namesItself(other) || namesItself(app))
         )
     ) ?? null
   );

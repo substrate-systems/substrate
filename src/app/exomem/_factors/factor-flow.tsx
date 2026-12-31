@@ -855,7 +855,13 @@ export function FactorFlow({
 
   const firstFactorAdded = (step.kind === "named" || step.kind === "app_added") && step.firstFactor;
   return (
-    <Modal open onClose={gate.close} title={title} placement="side">
+    <Modal
+      open
+      onClose={gate.close}
+      title={title}
+      placement="side"
+      holds={step.kind === "show_code" || step.kind === "type_code"}
+    >
       <div ref={body} className={styles.dialogBody}>
         {firstFactorAdded ? (
           <p className={home.dialogText} role="status">

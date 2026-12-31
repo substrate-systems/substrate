@@ -6,7 +6,12 @@ import { CheckoutInline } from "@/components/exomem/CheckoutInline";
 import { appPagePathHere } from "@/lib/exomem-hosted/hosted-browser";
 import type { Known } from "@/lib/exomem-hosted/known";
 import { OAUTH_PATH } from "@/lib/exomem/oauth-paths";
-import { openBillingPortal, signOut, useCameBack } from "../_journey/account-actions";
+import {
+  exportMemoryAction,
+  openBillingPortal,
+  signOut,
+  useCameBack,
+} from "../_journey/account-actions";
 import {
   breakCopy,
   consentCopy,
@@ -375,10 +380,7 @@ function Consent({
       onDesktop={SIGNED_IN_ON_DESKTOP.includes(current)}
     />
   ) : null;
-  const exportMemory = {
-    label: request.exportOffered ? breakCopy.export : breakCopy.home,
-    onClick: () => window.location.assign(appPagePathHere("/exomem/home")),
-  };
+  const exportMemory = exportMemoryAction(request.exportOffered);
 
   const scopesCard = (readOnly: boolean) => (
     <ScopesCard

@@ -15,7 +15,7 @@ import type { PasskeyView } from "@/lib/exomem-hosted/passkeys";
 import { Section } from "../home/home-chrome";
 import { TenantLockNoticeRows } from "../home/home-lock-notices";
 import type { LockNotice } from "../home/home-api";
-import { dayMonthTime } from "../home/home-format";
+import { dayMonthTime, shortDateTime } from "../home/home-format";
 import { passEmailCheck, readFactors, refusalCode, sendEmailCheck } from "../_factors/factor-api";
 import { ProofDialog } from "../_factors/factor-flow";
 import { focusAfterRender } from "../_factors/focus";
@@ -648,7 +648,13 @@ export function SetupDialog({
                       : lockCopy.enabledTitle;
 
   return (
-    <Modal open title={title} onClose={gate.close} placement="side">
+    <Modal
+      open
+      title={title}
+      onClose={gate.close}
+      placement="side"
+      holds={step === "recovery" || step === "confirm" || step === "contact"}
+    >
       <div className={styles.dialogBody}>
         {step === "restart" ? (
           <>
@@ -1735,7 +1741,13 @@ function ManageDialog({
   }
 
   return (
-    <Modal open title={lockCopy.manageTitle} onClose={gate.close} placement="side">
+    <Modal
+      open
+      title={lockCopy.manageTitle}
+      onClose={gate.close}
+      placement="side"
+      holds={mode === "recovery" || mode === "contact"}
+    >
       <div className={styles.dialogBody}>
         {mode === "checking" ? (
           <p className={styles.status} role="status">
@@ -2202,7 +2214,17 @@ export function TenantLockHome({
     </Section>
   );
 
-  const summary = status && (status.enabled ? lockCopy.summaryOn : lockCopy.summaryOff);
+  const summary = !status
+    ? null
+    : !status.enabled
+      ? lockCopy.summaryOff
+      : status.wait
+        ? lockCopy.summaryWait[status.wait.state](
+            shortDateTime(
+              status.wait.state === "waiting" ? status.wait.dueAt : status.wait.closesAt
+            )
+          )
+        : lockCopy.summaryOn;
   return (
     <>
       {present ? present({ summary, section, inDialog: dialog !== null }) : section}
@@ -2252,6 +2274,7 @@ export function TenantLockHome({
           refreshWait={refresh}
           onStarted={() => {
             setWaitNote("none");
+            onNoticesStale();
             void refresh();
           }}
           onClose={() => setDialog(null)}

@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { act } from "react";
-import { CLAUDE, FACTORS, home, NONE, openDialog, OWNER } from "./home-fixture";
+import { dayMonthTime, shortDateTime } from "../home-format";
+import { CLAUDE, FACTORS, home, NONE, openDialog, OWNER, unmount } from "./home-fixture";
+import { lockedCellRoutes } from "./home-lock-fixture";
 
 const STATUS = "/api/evermatter/status";
 const LIVE = "/api/evermatter/cloud/home/live";
@@ -258,6 +260,63 @@ it("a change of the lock shows on Overview and goes when the owner dismisses it"
   assert.doesNotMatch(page.text(), /Someone asked to delete your locked Evermatter/);
 });
 
+it("a request on the lock stays on Overview until it ends, and leads to the lock's pane", async () => {
+  const dueAt = "2026-01-08T09:20:00.000Z";
+  const closesAt = "2026-01-15T09:20:00.000Z";
+  const notice = {
+    noticeId: "018f2d91-7c42-7000-8000-000000000099",
+    change: "wait_started",
+    operation: "delete",
+    occurredAt: "2026-01-01T09:20:00.000Z",
+    retryAt: null,
+  };
+  const wait = {
+    waitId: "66666666-6666-4666-8666-666666666666",
+    operation: "delete",
+    state: "waiting",
+    requestedAt: notice.occurredAt,
+    dueAt,
+    closesAt,
+  };
+  for (const [state, until] of [
+    ["waiting", dueAt],
+    ["matured", closesAt],
+  ] as const) {
+    const { routes } = await lockedCellRoutes();
+    routes.status.wait = { ...wait, state };
+    const page = await home(NONE, routes, undefined, undefined, {
+      page: "overview",
+      intercept(path) {
+        if (path === STATUS)
+          return Promise.resolve(
+            Response.json({
+              status: { state: "ready", code: "CELL_READY", retryable: false },
+              importAvailable: true,
+              storage: null,
+              export: NONE,
+              tenantLock: true,
+              lockNotices: [notice],
+              lockWait: { ...wait, state },
+            })
+          );
+      },
+    });
+    assert.ok(page.text().includes(`until ${dayMonthTime(until)}`), page.text());
+    assert.ok(!page.button("Dismiss"), "the notice stays while the request does");
+    const link = [...document.links].find((one) => one.textContent === "See the request")!;
+    assert.match(link.href, /\/home\/settings#tenant-lock$/);
+    window.history.replaceState(null, "", new URL(link.href).hash);
+    await page.open("settings");
+    await page.until(() => page.button("Cancel the request"), "the lock's pane");
+    const row = [...document.querySelectorAll("main button, #mount button")].find((button) =>
+      button.textContent?.startsWith("Tenant lock")
+    );
+    assert.match(row?.textContent ?? "", /request/);
+    assert.ok(row!.textContent!.includes(shortDateTime(until)), row!.textContent!);
+    await unmount();
+  }
+});
+
 it("a level that is on its way is saved when the owner goes to another page", async () => {
   const reply = Promise.withResolvers<Response>();
   const levels = (conversation: string) => ({
@@ -325,6 +384,14 @@ it("a pane that waits for Claude does not take an app that calls itself Claude f
     "An app that calls itself “Claude” is connected · name from the app · sends access to app.example.test",
   ]);
   assert.ok(page.button("Connect without the plugin"), "the step is not done");
+  // Claude is allowed in, and has not signed in yet.
+  const signedOut = { session: { state: "signed_out", since: null } };
+  apps = [
+    { ...stranger, ...at(4) },
+    { ...CLAUDE, ...at(3), ...signedOut },
+  ];
+  await wait();
+  assert.equal(said()[0], "Waiting for Claude");
   // The real one came first, and one read brings both.
   apps = [
     { ...stranger, ...at(4) },

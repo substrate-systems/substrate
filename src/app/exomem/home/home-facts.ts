@@ -20,7 +20,7 @@ import {
 type Home = ReturnType<typeof useHome>;
 
 /** What Home's pages say about one state of the memory, computed once for all three. */
-export function homeFacts(home: Home, variant: HomeVariant) {
+function homeFacts(home: Home, variant: HomeVariant) {
   const { account, billing, clock, disconnected, exportOffered, lastLive, lostAt, reviewer } = home;
   const lost = lostAt !== null ? lostRead(lastLive, lostAt, clock) : null;
   const facts = lost
@@ -38,7 +38,8 @@ export function homeFacts(home: Home, variant: HomeVariant) {
     reviewer,
     facts,
     clock,
-    line !== null,
+    // While Evermatter cannot be reached, no live line shows, so the time of a save stays here.
+    lostAt === null && line !== null,
     connected?.length === 0
   );
   // The time of the read that the lost state's numbers come from (Home board).

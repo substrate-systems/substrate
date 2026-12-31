@@ -288,6 +288,32 @@ it("a failed refresh while away keeps the last reliable figures on return", asyn
   assert.match(page.text(), /42 notes/);
 });
 
+it("while Evermatter cannot be reached, the time of the last save stays", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now: Date.now() });
+  let offline = false;
+  const page = await home(NONE, undefined, undefined, undefined, {
+    page: "overview",
+    channelOn: true,
+    intercept(path) {
+      if (offline && path === STATUS) return Promise.reject(new Error("offline"));
+      if (path !== LIVE) return;
+      const now = new Date().toISOString();
+      const event = { app_id: null, client: "claude-ai", action: "saved", items: 1, at: now };
+      return Promise.resolve(
+        Response.json(
+          offline
+            ? { state: "unavailable", reason: "CELL_UNREACHABLE" }
+            : { state: "live", events: [event], since: now, as_of: now, note_count: 42 }
+        )
+      );
+    },
+  });
+  assert.doesNotMatch(page.text(), /last saved/i, "the live line says it");
+  offline = true;
+  await act(async () => t.mock.timers.tick(30_000));
+  assert.match(page.text(), /As of .* · 42 notes · last saved/);
+});
+
 it("a link to Your data in Settings scrolls to it", async () => {
   const account = Promise.withResolvers<void>();
   const page = await home(NONE, undefined, undefined, account.promise, { page: "settings" });

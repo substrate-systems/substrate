@@ -28,6 +28,7 @@ import {
 } from "@/lib/exomem/tenant-lock-notice-copy";
 import type { LockAppCodes } from "@/lib/exomem-hosted/tenant-lock-totp";
 import type { TenantLockHomeNotice } from "@/lib/exomem-hosted/tenant-lock-notices";
+import type { TenantLockWait } from "@/lib/exomem-hosted/tenant-lock-waits";
 import type {
   CloudMediaFigure,
   CloudMediaStorage,
@@ -64,6 +65,8 @@ export type HomeWhatsNew = CloudHomeWhatsNewView;
 export type HomeExport = CloudExportSummary;
 export type HomeStorage = CloudStorageObservation;
 export type LockNotice = TenantLockHomeNotice;
+/** The request on the locked memory that waits, or can run, now. */
+export type LockWait = Pick<TenantLockWait, "operation" | "state" | "dueAt" | "closesAt">;
 export type LevelContext = CloudHomeContext;
 export type LevelKey = CloudHomeLevel;
 
@@ -157,6 +160,7 @@ export type StatusRead = {
   connectorUrl: string | null;
   tenantLock: boolean;
   lockNotices: LockNotice[];
+  lockWait: LockWait | null;
   /** The release this account's cell runs; null when none is recorded; absent when not read. */
   runningRelease?: string | null;
 };
@@ -253,6 +257,20 @@ function parseLockNotices(value: unknown): LockNotice[] {
   return notices;
 }
 
+function parseLockWait(value: unknown): LockWait | null {
+  const wait = record(value);
+  if (
+    !wait ||
+    !isTenantLockWaitOperation(wait.operation) ||
+    (wait.state !== "waiting" && wait.state !== "matured") ||
+    !validIso(wait.dueAt) ||
+    !validIso(wait.closesAt)
+  )
+    return null;
+  const { operation, state, dueAt, closesAt } = wait;
+  return { operation, state, dueAt, closesAt };
+}
+
 export async function readStatus(): Promise<StatusRead> {
   const response = await read("/api/evermatter/status", AbortSignal.timeout(LOCK_REQUEST_MS));
   const lifecycle = parseLifecycleResponse(response);
@@ -265,6 +283,7 @@ export async function readStatus(): Promise<StatusRead> {
     connectorUrl: parseCloudConnectorUrl(response),
     tenantLock: response.tenantLock === true,
     lockNotices: parseLockNotices(response.lockNotices),
+    lockWait: parseLockWait(response.lockWait),
     runningRelease:
       typeof response.runningRelease === "string"
         ? response.runningRelease

@@ -139,6 +139,7 @@ export function useHomeReads(
               connectorUrl: null,
               tenantLock: false,
               lockNotices: [],
+              lockWait: null,
             }
         );
         return null;

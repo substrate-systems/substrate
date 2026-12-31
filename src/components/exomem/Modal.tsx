@@ -42,6 +42,11 @@ type ModalProps = {
    * is only one of its ways: on a phone, the keyboard would cover the others.
    */
   atRest?: boolean;
+  /**
+   * The step shows a code that shows only once, or asks for it back: a press outside and a pull
+   * down, which are easily made by mistake, do not close it. Its buttons, the cross and Esc do.
+   */
+  holds?: boolean;
 };
 
 /** Below this the pane is a sheet at the foot, which a finger can pull down. */
@@ -60,6 +65,19 @@ function onScrim(event: MouseEvent<HTMLDialogElement>) {
 }
 
 /**
+ * The browser gives the focus back to the control that opened the pane. When the change made in
+ * the pane has removed that control, the keyboard goes on from the page's title, not from the top
+ * of the window. A frame later: the caller, or a pane that opens now, may place the focus first.
+ */
+function goOnFromTitle() {
+  if (document.activeElement !== document.body || document.querySelector("dialog[open]")) return;
+  const title = document.querySelector<HTMLElement>("main h1");
+  if (!title) return;
+  title.tabIndex = -1;
+  title.focus({ preventScroll: true });
+}
+
+/**
  * A modal dialog over a scrim. The native <dialog> in modal mode makes the page
  * behind it inert, so focus stays inside, and turns Esc into `cancel`.
  */
@@ -75,6 +93,7 @@ export function Modal({
   id,
   keepsPlace = false,
   atRest = false,
+  holds = false,
 }: ModalProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
@@ -97,11 +116,12 @@ export function Modal({
       // Close before removal so the browser restores the invoking element.
       if (dialog.open) dialog.close();
       letGo?.();
+      requestAnimationFrame(goOnFromTitle);
     };
   }, [open, side, keepsPlace, atRest]);
 
   function startPull(event: PointerEvent<HTMLDivElement>) {
-    if (!side || !window.matchMedia(SHEET).matches) return;
+    if (!side || holds || !window.matchMedia(SHEET).matches) return;
     pull.current = { y: event.clientY, at: event.timeStamp, by: 0 };
     event.currentTarget.setPointerCapture(event.pointerId);
   }
@@ -153,7 +173,7 @@ export function Modal({
         onClose();
       }}
       onPointerDown={(event) => {
-        pressedScrim.current = side && onScrim(event);
+        pressedScrim.current = side && !holds && onScrim(event);
       }}
       onClick={(event) => {
         if (pressedScrim.current && onScrim(event)) onClose();

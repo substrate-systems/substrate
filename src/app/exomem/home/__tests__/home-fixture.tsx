@@ -60,10 +60,12 @@ before(() => {
 after(() => mock.reset());
 
 let cleanup: (() => Promise<void>) | null = null;
-afterEach(async () => {
+/** Ends the page of a test that opens more than one. */
+export async function unmount() {
   await cleanup?.();
   cleanup = null;
-});
+}
+afterEach(unmount);
 
 // JSDOM does not run frames. Advance the frame that rescues focus after React removes a control.
 export function nextFrame(t: TestContext) {

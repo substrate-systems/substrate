@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Switch } from "@/components/exomem/Switch";
 import { Collapse } from "@/components/exomem/Transitions";
+import { HOME_CONNECTED_SERVICES_ANCHOR } from "@/lib/exomem/home-anchors";
 import type { SoundiizSwitch } from "@/lib/exomem/cloud-source-connection-contract";
 import { productHref } from "@/lib/exomem/product-href";
 import { changeSoundiiz, NOT_RELEASED, readSoundiiz, SignedOutError } from "./home-api";
@@ -27,8 +28,17 @@ export function HomeConnectedServices({ csrfToken, onSignedOut }: Omit<RowProps,
   const [listening, setListening] = useState(false);
   const [soundiiz, setSoundiiz] = useState(false);
   const owner = { csrfToken, onSignedOut };
+  const shown = listening || soundiiz;
+  const jumped = useRef(false);
+  useEffect(() => {
+    // A link to this section: it has no place on the page until one of its rows shows.
+    if (!shown || jumped.current) return;
+    jumped.current = true;
+    if (window.location.hash === `#${HOME_CONNECTED_SERVICES_ANCHOR}`)
+      document.getElementById(HOME_CONNECTED_SERVICES_ANCHOR)?.scrollIntoView();
+  }, [shown]);
   return (
-    <Section title="Connected services" hidden={!listening && !soundiiz}>
+    <Section id={HOME_CONNECTED_SERVICES_ANCHOR} title="Connected services" hidden={!shown}>
       <HomeListening {...owner} onShown={setListening} />
       <HomeSoundiiz {...owner} onShown={setSoundiiz} />
     </Section>

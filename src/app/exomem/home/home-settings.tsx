@@ -1,10 +1,10 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState, useSyncExternalStore } from "react";
 import { Modal } from "@/components/exomem/Modal";
 import { Switch } from "@/components/exomem/Switch";
-import { HOME_YOUR_DATA_ANCHOR } from "@/lib/exomem/home-anchors";
+import { HOME_TENANT_LOCK_ANCHOR, HOME_YOUR_DATA_ANCHOR } from "@/lib/exomem/home-anchors";
 import { cardCopy } from "../_factors/copy";
 import { SIGN_IN_ANCHOR } from "../_factors/home-factors";
 import { lockCopy } from "../_lock/copy";
@@ -27,6 +27,11 @@ const TenantLockHome = dynamic(
   { loading: () => <Row title={lockCopy.sectionTitle} /> }
 );
 
+function onHashChange(changed: () => void) {
+  window.addEventListener("hashchange", changed);
+  return () => window.removeEventListener("hashchange", changed);
+}
+
 /** A row that opens its section in Home's pane. */
 function PaneRow({
   title,
@@ -46,9 +51,14 @@ function PaneRow({
   givesWay: boolean;
   children: ReactNode;
 }) {
-  const [open, setOpen] = useState(
-    () => id !== undefined && typeof window !== "undefined" && window.location.hash === `#${id}`
+  // A store, not a first value: the router writes the address only after it has drawn the page.
+  const named = useSyncExternalStore(
+    onHashChange,
+    () => id !== undefined && window.location.hash === `#${id}`,
+    () => false
   );
+  const [chosen, setOpen] = useState<boolean | null>(null);
+  const open = chosen ?? named;
   return (
     <>
       <RowButton title={title} value={value} aria-haspopup="dialog" onClick={() => setOpen(true)} />
@@ -114,6 +124,7 @@ function Account() {
               title={lockCopy.sectionTitle}
               value={summary}
               meta={summary}
+              id={HOME_TENANT_LOCK_ANCHOR}
               givesWay={inDialog}
             >
               {section}

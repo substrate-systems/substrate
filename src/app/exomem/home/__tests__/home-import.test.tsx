@@ -126,6 +126,7 @@ async function home(options: {
     window: dom.window,
     document: dom.window.document,
     navigator: { userAgent: "synthetic", storage: browser.storage },
+    requestAnimationFrame: () => 1,
     IS_REACT_ACT_ENVIRONMENT: true,
     fetch: options.api.receive,
   })) {

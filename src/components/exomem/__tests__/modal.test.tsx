@@ -1,0 +1,151 @@
+import assert from "node:assert/strict";
+import { after, afterEach, before, it, mock } from "node:test";
+import { JSDOM } from "jsdom";
+import { act, useState } from "react";
+import type { Root } from "react-dom/client";
+
+before(() => {
+  for (const name of ["Modal", "Transitions"])
+    mock.module(`../${name}.module.css`, { defaultExport: {} });
+});
+after(() => mock.reset());
+
+let cleanup: (() => Promise<void>) | null = null;
+afterEach(async () => {
+  await cleanup?.();
+  cleanup = null;
+});
+
+/** A page of Home with one pane, on a phone, where the pane is a sheet that a finger can pull. */
+async function pane({ holds = false, removes = false } = {}) {
+  const dom = new JSDOM('<!doctype html><div id="mount"></div>', {
+    url: "http://localhost/exomem/home",
+    pretendToBeVisual: true,
+  });
+  const { window } = dom;
+  let invoker: Element | null = null;
+  Object.assign(window.HTMLDialogElement.prototype, {
+    showModal(this: HTMLDialogElement) {
+      invoker = window.document.activeElement;
+      this.setAttribute("open", "");
+      this.querySelector("button")?.focus();
+    },
+    close(this: HTMLDialogElement) {
+      this.removeAttribute("open");
+      (invoker as HTMLElement | null)?.focus();
+    },
+  });
+  window.HTMLElement.prototype.setPointerCapture = () => {};
+  const originals = new Map<string, PropertyDescriptor | undefined>();
+  Object.assign(window, { matchMedia: () => ({ matches: true }) });
+  for (const [key, value] of Object.entries({
+    window,
+    document: window.document,
+    requestAnimationFrame: window.requestAnimationFrame.bind(window),
+    IS_REACT_ACT_ENVIRONMENT: true,
+  })) {
+    originals.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
+    Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
+  }
+  const { createRoot } = await import("react-dom/client");
+  const { Modal } = await import("../Modal");
+  function Page() {
+    const [open, setOpen] = useState(false);
+    const [there, setThere] = useState(true);
+    return (
+      <main>
+        <h1>Settings</h1>
+        {there && <button onClick={() => setOpen(true)}>Open</button>}
+        {open && (
+          <Modal
+            open
+            onClose={() => {
+              setOpen(false);
+              if (removes) setThere(false);
+            }}
+            title="Pane"
+            placement="side"
+            holds={holds}
+          >
+            <button>Inside</button>
+          </Modal>
+        )}
+      </main>
+    );
+  }
+  const root: Root = createRoot(window.document.getElementById("mount")!);
+  await act(async () => root.render(<Page />));
+  cleanup = async () => {
+    await act(async () => root.unmount());
+    window.close();
+    for (const [key, descriptor] of originals) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+  };
+  const opener = window.document.querySelector("button")!;
+  opener.focus();
+  await act(async () => opener.click());
+  const dialog = () => window.document.querySelector("dialog");
+  const send = (target: Element, type: string, clientY: number) =>
+    act(async () => {
+      const event = new window.MouseEvent(type, { bubbles: true, clientX: 5, clientY });
+      target.dispatchEvent(event);
+    });
+  return {
+    dialog,
+    focused: () => window.document.activeElement?.textContent,
+    frame: () =>
+      act(() => new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()))),
+    close: () =>
+      act(async () => dialog()!.querySelector<HTMLButtonElement>('[aria-label="Close"]')!.click()),
+    async tapOutside() {
+      await send(dialog()!, "pointerdown", 900);
+      await send(dialog()!, "click", 900);
+    },
+    async pullDown() {
+      const header = dialog()!.querySelector("h2")!.parentElement!.parentElement!;
+      await send(header, "pointerdown", 10);
+      await send(header, "pointermove", 400);
+      await send(header, "pointerup", 400);
+    },
+    async escape() {
+      await act(async () => dialog()!.dispatchEvent(new window.Event("cancel")));
+    },
+  };
+}
+
+it("the focus goes back to the control that opened the pane", async () => {
+  const page = await pane();
+  await page.close();
+  await page.frame();
+  assert.equal(page.focused(), "Open");
+});
+
+it("the focus goes to the page's title when the control that opened the pane is gone", async () => {
+  const page = await pane({ removes: true });
+  await page.close();
+  await page.frame();
+  assert.equal(page.focused(), "Settings");
+  assert.equal(document.activeElement?.tagName, "H1", "not the body, which holds the same text");
+});
+
+for (const way of ["tapOutside", "pullDown"] as const) {
+  it(`${way} closes a pane, but not one that holds a code`, async () => {
+    const plain = await pane();
+    await plain[way]();
+    assert.equal(plain.dialog(), null);
+    await cleanup!();
+    const held = await pane({ holds: true });
+    await held[way]();
+    assert.ok(held.dialog()?.open);
+  });
+}
+
+for (const way of ["close", "escape"] as const) {
+  it(`${way} closes a pane that holds a code`, async () => {
+    const page = await pane({ holds: true });
+    await page[way]();
+    assert.equal(page.dialog(), null);
+  });
+}

@@ -23,7 +23,8 @@ Home SHALL provide service status, billing source/status, sign-out, self-serve e
 #### Scenario: Owner starts deletion
 
 - **WHEN** an owner initiates deletion
-- **THEN** Home explains that Exomem data will be removed while unrelated products remain, sends a fresh confirmation, and does not delete on the first click
+- **THEN** Home explains that Exomem data will be removed for good while unrelated products remain, sends a fresh confirmation, and does not delete on the first click
+- **AND** it tells the owner to export first only where an export is offered
 
 #### Scenario: Deletion is still destroying storage
 
@@ -55,6 +56,12 @@ The signed-in Home surface SHALL render one of preparing, awaiting-payment, read
 
 - **WHEN** manual or entitlement suspension is active
 - **THEN** Home explains the available recovery and account actions, and never attempts to route around suspension
+- **AND** where an export is offered, the notice about an ended or suspended memory leads to it, and elsewhere it promises none
+
+#### Scenario: Owner is signed in to another account than they expect
+
+- **WHEN** Home shows that the memory awaits payment, is being prepared or is being deleted
+- **THEN** it shows the email of the signed-in account
 
 ### Requirement: Home names a signed-in app that has gone quiet
 
@@ -187,6 +194,21 @@ A link that names a part of the earlier one-page Home SHALL lead to the page tha
 
 - **WHEN** the owner opens the pane that connects an app, and an app is authorized after the pane's first read of the list
 - **THEN** the pane names that app as connected, and the app stands on Overview and Apps without a reload
+
+#### Scenario: An authorized app has no session yet
+
+- **WHEN** the pane waits for an app, and the app is authorized but still signed out
+- **THEN** the pane goes on waiting until the app has signed in or its sign-in is unknown
+
+#### Scenario: Owner presses beside a step that holds a code
+
+- **WHEN** a dialog shows a code or asks for it back, and the owner presses outside it or pulls it down
+- **THEN** the dialog stays open, and its buttons still close it
+
+#### Scenario: A pane closes after its opener is gone
+
+- **WHEN** a pane closes and the control that opened it is no longer on the page
+- **THEN** the focus goes to the page's title
 
 #### Scenario: Owner leaves the setup of the tenant lock
 
@@ -432,6 +454,15 @@ A waiting reset of the sign-in, or its cancellation, SHALL show on Overview, App
 - **WHEN** a reset waits and the owner opens Settings
 - **THEN** Settings shows the notice with the control that checks a factor
 
+### Requirement: Home shows an open request on the tenant lock
+
+While a request to export or delete a locked memory without an unlock secret waits or can run, Overview SHALL say so with the time until which it does. That notice SHALL lead to the tenant lock in Settings, and SHALL NOT be dismissible while the request is open. The tenant lock's row in Settings SHALL say the same.
+
+#### Scenario: A request waits
+
+- **WHEN** a request to delete a locked memory waits and the owner opens Overview
+- **THEN** the notice says until when it waits, and its link opens the pane where the owner can cancel it
+
 ### Requirement: The live activity line is content free
 
 Home SHALL show recent assistant activity as client family, action (recalled or saved), item count and time. The client family MUST be one of the cell's closed set of families, else unknown. The activity data MUST NOT contain note titles, paths, queries or content. Home SHALL read it on load, on tab focus and every 30 seconds while the tab is visible. When the activity is unavailable, Home SHALL show nothing in its place, and MUST NOT show zero.
@@ -463,6 +494,11 @@ Its graph event SHALL use that app's position in the displayed list as its origi
 
 - **WHEN** an assistant recalls five notes
 - **THEN** Home shows the client, "recalled", the count 5 and a time that updates in the browser
+
+#### Scenario: Home loses the connection after a save
+
+- **WHEN** the newest known activity is a save and Evermatter cannot be reached
+- **THEN** Home still gives the time of that save beside the time of its last answer
 
 #### Scenario: Client is not a known family
 

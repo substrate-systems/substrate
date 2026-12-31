@@ -10,7 +10,12 @@ import {
   generateExternalToken,
   signInCodeForTokenDigest,
 } from "../../src/lib/exomem-hosted/security";
-import { HOME_INSTRUCTIONS_ANCHOR, HOME_YOUR_DATA_ANCHOR } from "../../src/lib/exomem/home-anchors";
+import {
+  HOME_CONNECTED_SERVICES_ANCHOR,
+  HOME_INSTRUCTIONS_ANCHOR,
+  HOME_TENANT_LOCK_ANCHOR,
+  HOME_YOUR_DATA_ANCHOR,
+} from "../../src/lib/exomem/home-anchors";
 import { THEME_COOKIE_PREFIX } from "../../src/lib/exomem-hosted/renamed-cookies";
 import {
   connectApp,
@@ -411,6 +416,11 @@ test("a link to a part of the one-page Home leads to where that part is now", as
     ratio: 1,
   });
 
+  for (const anchor of [HOME_TENANT_LOCK_ANCHOR, HOME_CONNECTED_SERVICES_ANCHOR]) {
+    await page.goto(`/exomem/home#${anchor}`);
+    await expect(page).toHaveURL(new RegExp(`/exomem/home/settings#${anchor}$`));
+  }
+
   await page.goto(`/exomem/home#${HOME_INSTRUCTIONS_ANCHOR}`);
   await expect(page).toHaveURL(new RegExp(`/exomem/home/apps#${HOME_INSTRUCTIONS_ANCHOR}$`));
   await expect(page.locator(`#${HOME_INSTRUCTIONS_ANCHOR}`)).toBeInViewport({ ratio: 1 });
@@ -612,6 +622,7 @@ test("a confirmation email that cannot be sent deletes nothing, and Home says so
 
   await panel(page, "Your data").getByRole("button", { name: "Delete Evermatter" }).click();
   const dialog = page.getByRole("dialog", { name: "Delete Evermatter" });
+  await expect(dialog).toContainText("for good");
   await dialog.getByRole("button", { name: "Email me to confirm" }).click();
 
   await expect(dialog.getByRole("alert")).toHaveText("That didn’t finish. Try again in a minute.");

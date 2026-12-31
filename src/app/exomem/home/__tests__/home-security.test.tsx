@@ -115,7 +115,17 @@ for (const saved of [true, false]) {
     await page.click(cardCopy.replace);
     await pressInDialog(openDialog()!, cardCopy.replace);
     const minted = openDialog()!.querySelector('[role="group"] p')!.textContent!;
+    const tapOutside = () =>
+      act(async () => {
+        for (const type of ["pointerdown", "click"])
+          openDialog()?.dispatchEvent(
+            new page.dom.window.MouseEvent(type, { bubbles: true, clientX: 5, clientY: 5 })
+          );
+      });
+    await tapOutside();
+    assert.ok(openDialog(), "a tap outside does not lose the code");
     await page.click(flowCopy.saved);
+    await tapOutside();
     await page.type(flowCopy.typeBackLabel("recovery"), minted);
     await page.submit(flowCopy.continue);
     await page.until(() => !openDialog() || page.button(flowCopy.tryAgain), "the outcome");
