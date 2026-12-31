@@ -17,7 +17,7 @@ afterEach(async () => {
 });
 
 /** A page of Home with one pane, on a phone, where the pane is a sheet that a finger can pull. */
-async function pane({ holds = false, removes = false } = {}) {
+async function pane({ holds = false, removes = false, focuses = true } = {}) {
   const dom = new JSDOM('<!doctype html><div id="mount"></div>', {
     url: "http://localhost/exomem/home",
     pretendToBeVisual: true,
@@ -84,7 +84,7 @@ async function pane({ holds = false, removes = false } = {}) {
     }
   };
   const opener = window.document.querySelector("button")!;
-  opener.focus();
+  if (focuses) opener.focus();
   await act(async () => opener.click());
   const dialog = () => window.document.querySelector("dialog");
   const send = (target: Element, type: string, clientY: number) =>
@@ -122,6 +122,13 @@ it("the focus goes back to the control that opened the pane", async () => {
   assert.equal(page.focused(), "Open");
 });
 
+it("the focus stays where it is in a browser that gives a pressed button none", async () => {
+  const page = await pane({ focuses: false });
+  await page.close();
+  await page.frame();
+  assert.equal(document.activeElement?.tagName, "BODY");
+});
+
 it("the focus goes to the page's title when the control that opened the pane is gone", async () => {
   const page = await pane({ removes: true });
   await page.close();
@@ -134,7 +141,7 @@ for (const way of ["tapOutside", "pullDown"] as const) {
   it(`${way} closes a pane, but not one that holds a code`, async () => {
     const plain = await pane();
     await plain[way]();
-    assert.equal(plain.dialog(), null);
+    assert.ok(!plain.dialog());
     await cleanup!();
     const held = await pane({ holds: true });
     await held[way]();
@@ -146,6 +153,6 @@ for (const way of ["close", "escape"] as const) {
   it(`${way} closes a pane that holds a code`, async () => {
     const page = await pane({ holds: true });
     await page[way]();
-    assert.equal(page.dialog(), null);
+    assert.ok(!page.dialog());
   });
 }

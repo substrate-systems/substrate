@@ -267,6 +267,8 @@ export function FactorFlow({
   onSignedOut: () => void;
 }) {
   const [step, setStep] = useState<Step>(() => nextStep(task, card, NOTHING_SETTLED, lockOn));
+  /** The person saved a new code in this flow, which counts only once the flow is through. */
+  const [codeSaved, setCodeSaved] = useState(false);
   const [held] = useHeldRoot();
   const gate = useLockGate(onClose);
   const ran = useRef(false);
@@ -704,6 +706,7 @@ export function FactorFlow({
           warn={adds(task) || task.op === "replace_recovery"}
           onSaved={() => {
             latest.current.settled = { ...latest.current.settled, minted: step.code };
+            setCodeSaved(true);
             setStep({ kind: "type_code", code: step.code });
           }}
           onCancel={onClose}
@@ -854,13 +857,15 @@ export function FactorFlow({
   }
 
   const firstFactorAdded = (step.kind === "named" || step.kind === "app_added") && step.firstFactor;
+  const ended =
+    step.kind === "named" || step.kind === "app_added" || (step.kind === "failed" && !step.retry);
   return (
     <Modal
       open
       onClose={gate.close}
       title={title}
       placement="side"
-      holds={step.kind === "show_code" || step.kind === "type_code"}
+      holds={step.kind === "show_code" || step.kind === "app" || (codeSaved && !ended)}
     >
       <div ref={body} className={styles.dialogBody}>
         {firstFactorAdded ? (

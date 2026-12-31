@@ -143,10 +143,16 @@ export class HomeMove extends Component<Props> {
     if (left) this.move(before.page, page, left);
   }
 
-  /** The keyboard goes on at the new page's title, and after a return at the tile it left. */
+  /**
+   * The keyboard goes on at the part that the address names, or else at the new page's title, and
+   * after a return at the tile it left. A part in a pane takes the focus as the pane opens.
+   */
   private moveFocus(from: HomePage) {
-    if (window.location.hash) return;
     const place = this.place.current!;
+    const named = document.getElementById(window.location.hash.slice(1));
+    if (named?.closest("dialog")) return;
+    if (named && !named.hidden)
+      return continueFrom(named.querySelector<HTMLElement>("h2") ?? named);
     const tile = place.querySelector<HTMLElement>(`[data-tile="${from}"]`);
     if (tile) return tile.focus({ preventScroll: true });
     const title = place.querySelector<HTMLElement>("h1");

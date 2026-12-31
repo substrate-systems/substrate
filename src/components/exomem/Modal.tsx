@@ -43,8 +43,9 @@ type ModalProps = {
    */
   atRest?: boolean;
   /**
-   * The step shows a code that shows only once, or asks for it back: a press outside and a pull
-   * down, which are easily made by mistake, do not close it. Its buttons, the cross and Esc do.
+   * The step shows a code that shows only once, or a step after it still needs that code: a press
+   * outside and a pull down, which are easily made by mistake, do not close it. Its buttons, the
+   * cross and Esc do.
    */
   holds?: boolean;
 };
@@ -68,8 +69,10 @@ function onScrim(event: MouseEvent<HTMLDialogElement>) {
  * The browser gives the focus back to the control that opened the pane. When the change made in
  * the pane has removed that control, the keyboard goes on from the page's title, not from the top
  * of the window. A frame later: the caller, or a pane that opens now, may place the focus first.
+ * Safari gives a button no focus on a click, so there the opener is unknown, and nothing moves.
  */
-function goOnFromTitle() {
+function goOnFromTitle(opener: Element | null) {
+  if (!opener || opener.isConnected) return;
   if (document.activeElement !== document.body || document.querySelector("dialog[open]")) return;
   const title = document.querySelector<HTMLElement>("main h1");
   if (!title) return;
@@ -105,6 +108,7 @@ export function Modal({
   useLayoutEffect(() => {
     const dialog = ref.current;
     if (!dialog || !open) return;
+    const opener = document.activeElement;
     const letGo = side ? openPane(dialog) : undefined;
     if (!dialog.open) dialog.showModal();
     if (atRest) dialog.focus({ preventScroll: true });
@@ -116,7 +120,7 @@ export function Modal({
       // Close before removal so the browser restores the invoking element.
       if (dialog.open) dialog.close();
       letGo?.();
-      requestAnimationFrame(goOnFromTitle);
+      requestAnimationFrame(() => goOnFromTitle(opener));
     };
   }, [open, side, keepsPlace, atRest]);
 

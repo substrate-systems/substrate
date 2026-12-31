@@ -32,6 +32,12 @@ function onHashChange(changed: () => void) {
   return () => window.removeEventListener("hashchange", changed);
 }
 
+/**
+ * For the row that a link names, as if it was pressed. React attaches refs in the page's order, so
+ * the row has the focus before its pane opens, and the pane gives it back there.
+ */
+const takeFocus = (row: HTMLButtonElement | null) => row?.focus();
+
 /** A row that opens its section in Home's pane. */
 function PaneRow({
   title,
@@ -61,7 +67,13 @@ function PaneRow({
   const open = chosen ?? named;
   return (
     <>
-      <RowButton title={title} value={value} aria-haspopup="dialog" onClick={() => setOpen(true)} />
+      <RowButton
+        ref={named ? takeFocus : undefined}
+        title={title}
+        value={value}
+        aria-haspopup="dialog"
+        onClick={() => setOpen(true)}
+      />
       {open && (
         <Modal
           open={!givesWay}

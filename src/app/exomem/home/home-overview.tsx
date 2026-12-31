@@ -22,6 +22,7 @@ import { OverviewNotices } from "./home-notices";
 import { useHome } from "./home-provider";
 import { Chevron } from "./home-rows";
 import { activityUnavailableText, appGlyph, appState } from "./home-view";
+import home from "./home.module.css";
 import styles from "./home-pages.module.css";
 
 /** Where the parts of the one-page Home went, for a link that names one of them. */
@@ -35,7 +36,7 @@ const MOVED: Record<string, string> = {
 
 /** One line under the title: what the memory does now, or else what it holds. */
 function Status({ facts }: { facts: HomeFacts }) {
-  const { activity, pulse } = useHome();
+  const { activity, lostAt, pulse } = useHome();
   const live = facts.liveLine;
   const held = facts.firstNote ? `Your first note · ${facts.firstNote}` : facts.statusLine;
   const note =
@@ -60,6 +61,11 @@ function Status({ facts }: { facts: HomeFacts }) {
       )}
       {live && held && <span>{held}</span>}
       {held && note && <span>{note}</span>}
+      {facts.variant === "export_pause" && lostAt === null && (
+        <HomeLink to="settings" at={HOME_YOUR_DATA_ANCHOR} className={home.inlineButton}>
+          See the export
+        </HomeLink>
+      )}
     </div>
   );
 }

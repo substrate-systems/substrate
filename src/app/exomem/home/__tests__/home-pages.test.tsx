@@ -312,6 +312,7 @@ it("a request on the lock stays on Overview until it ends, and leads to the lock
       button.textContent?.startsWith("Tenant lock")
     );
     assert.match(row?.textContent ?? "", /request/);
+    assert.ok(document.activeElement === row, "the pane gives the focus back to its row");
     assert.ok(row!.textContent!.includes(shortDateTime(until)), row!.textContent!);
     await unmount();
   }

@@ -490,6 +490,8 @@ it("enrols a password unlock end to end, unlocks with it, and refuses removal of
   await page.type("Type the new contact code", contactCode);
   await page.submit("Check the saved code");
   await page.until(() => page.button("Use an unlock password"), "the method choice");
+  await page.tapOutside();
+  assert.ok(page.button("Use an unlock password"), "nor the setup after it, whose codes are saved");
   assert.equal(
     api.state.wraps.some((wrap) => wrap.method === "contact_code"),
     true
@@ -500,6 +502,7 @@ it("enrols a password unlock end to end, unlocks with it, and refuses removal of
   );
 
   await page.click("Use an unlock password");
+  await page.tapOutside();
   await page.type("Unlock password", PASSWORD);
   await page.type("Type it again", PASSWORD);
   await page.submit("Set the password");
@@ -509,6 +512,7 @@ it("enrols a password unlock end to end, unlocks with it, and refuses removal of
     true
   );
 
+  await page.tapOutside();
   await page.type("Email code", "123456");
   await page.submit("Turn on the lock");
   await page.until(() => page.text().includes("Tenant lock is on"), "the enabled state");

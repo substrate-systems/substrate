@@ -21,6 +21,14 @@ async function pressInDialog(dialog: Element, label: string) {
   await act(async () => button.click());
 }
 
+const tapOutside = () =>
+  act(async () => {
+    for (const type of ["pointerdown", "click"])
+      openDialog()?.dispatchEvent(
+        new window.MouseEvent(type, { bubbles: true, clientX: 5, clientY: 5 })
+      );
+  });
+
 it("removing a passkey returns focus to Sign-in when its Remove button goes away", async (t) => {
   const factors = {
     ...FACTORS,
@@ -115,13 +123,6 @@ for (const saved of [true, false]) {
     await page.click(cardCopy.replace);
     await pressInDialog(openDialog()!, cardCopy.replace);
     const minted = openDialog()!.querySelector('[role="group"] p')!.textContent!;
-    const tapOutside = () =>
-      act(async () => {
-        for (const type of ["pointerdown", "click"])
-          openDialog()?.dispatchEvent(
-            new page.dom.window.MouseEvent(type, { bubbles: true, clientX: 5, clientY: 5 })
-          );
-      });
     await tapOutside();
     assert.ok(openDialog(), "a tap outside does not lose the code");
     await page.click(flowCopy.saved);
@@ -130,6 +131,7 @@ for (const saved of [true, false]) {
     await page.submit(flowCopy.continue);
     await page.until(() => !openDialog() || page.button(flowCopy.tryAgain), "the outcome");
     assert.equal(sent, 1);
+    await tapOutside();
     assert.equal(!!openDialog(), !saved);
     assert.equal(page.text().includes(lockCopy.newCodeNotConfirmed), !saved);
   });
@@ -222,6 +224,8 @@ for (const [outcome, saved, confirmedAt] of [
       () => document.querySelector('input[name="authenticator-code"]'),
       "the app code"
     );
+    await tapOutside();
+    assert.ok(openDialog(), "a tap outside does not lose the app that was just scanned");
     await act(async () => {
       const field = document.querySelector<HTMLInputElement>('input[name="authenticator-code"]')!;
       Object.getOwnPropertyDescriptor(

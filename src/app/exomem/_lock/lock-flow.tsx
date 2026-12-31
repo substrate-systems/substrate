@@ -653,7 +653,8 @@ export function SetupDialog({
       title={title}
       onClose={gate.close}
       placement="side"
-      holds={step === "recovery" || step === "confirm" || step === "contact"}
+      // From the first code to the end: a lost setup would leave its saved codes without a lock.
+      holds={step !== "restart" && step !== "warning" && step !== "done"}
     >
       <div className={styles.dialogBody}>
         {step === "restart" ? (
@@ -1746,7 +1747,7 @@ function ManageDialog({
       title={lockCopy.manageTitle}
       onClose={gate.close}
       placement="side"
-      holds={mode === "recovery" || mode === "contact"}
+      holds={mode === "recovery" || mode === "contact" || mode === "checking"}
     >
       <div className={styles.dialogBody}>
         {mode === "checking" ? (

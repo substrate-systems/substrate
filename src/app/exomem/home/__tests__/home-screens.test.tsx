@@ -242,6 +242,19 @@ for (const step of ["ended", "suspended"]) {
   });
 }
 
+it("a memory that is paused for an export leads to that export in Settings", async () => {
+  const page = await home(NONE, undefined, undefined, undefined, {
+    page: "overview",
+    intercept(path) {
+      if (path === "/api/evermatter/status")
+        return Promise.resolve(Response.json({ status: packing, export: NONE }));
+    },
+  });
+  assert.match(page.text(), /Paused for your export/);
+  const link = [...document.links].find((one) => one.textContent === "See the export");
+  assert.match(link?.href ?? "", /\/home\/settings#your-data$/);
+});
+
 it("deleting is for good, and says to export first only where there is an export", async () => {
   for (const exportOffered of [true, false]) {
     const page = await home(NONE, undefined, undefined, undefined, { exportOffered });

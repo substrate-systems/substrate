@@ -32,9 +32,10 @@ export const homePageHref = (page: HomePage, at?: string): string =>
 /** Fetched ahead: a page of Home holds no data of its own, so it can open at once. */
 export function HomeLink({
   to,
+  at,
   ...rest
-}: { to: HomePage } & Omit<ComponentProps<typeof Link>, "href" | "prefetch">) {
-  return <Link {...rest} href={homePageHref(to)} prefetch />;
+}: { to: HomePage; at?: string } & Omit<ComponentProps<typeof Link>, "href" | "prefetch">) {
+  return <Link {...rest} href={homePageHref(to, at)} prefetch />;
 }
 
 export function PageIcon({ page }: { page: HomePage }) {
