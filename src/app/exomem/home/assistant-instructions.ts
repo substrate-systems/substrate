@@ -35,7 +35,7 @@ const parsed = Data.parse(data);
  * article 8096356, read on 31 December 2026. The copied file still names the field that ChatGPT had
  * before. Remove `where` here when it has the new name.
  */
-export const CHATGPT = {
+const CHATGPT = {
   where: ["Settings", "Personalization", "Custom instructions", "ChatGPT", "ChatGPT instructions"],
   confirm: "Save",
   onPhone: ["Settings", "Customize ChatGPT", "Enable customization", "Custom Instructions"],
