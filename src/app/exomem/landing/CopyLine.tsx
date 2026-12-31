@@ -48,6 +48,7 @@ export function CopyLine({
       <button
         type="button"
         className={styles.copy}
+        data-line=""
         aria-label={`Copy ${what}`}
         data-done={state === "Copied" ? "" : undefined}
         onClick={copy}

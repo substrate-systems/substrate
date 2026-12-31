@@ -2,6 +2,7 @@
 // covered by the tests beside them; this spec covers what only a browser can show.
 
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { COMMANDS } from "../../src/app/exomem/(site)/docs/commands";
 import { CONTACT } from "../../src/lib/exomem/contact";
 import { blockingViolations, runningAnimations, storeTheme } from "./accessibility";
 
@@ -120,6 +121,18 @@ test("a link to a search result keeps its app chosen when the search ends", asyn
   await expect(page.locator("#connect-chatgpt")).toBeHidden();
 });
 
+test("a person who selects a command by hand gets it as one line", async ({ page }) => {
+  await page.goto("/exomem/docs#connect-codex");
+  const command = section(page, "Connect Codex").locator("[data-line] code").first();
+  await expect(command).toBeVisible();
+  const [selected, lines] = await command.evaluate((element) => {
+    getSelection()?.selectAllChildren(element);
+    return [getSelection()?.toString().trim(), element.children.length];
+  });
+  expect(lines).toBe(3);
+  expect(selected).toBe(COMMANDS.codex);
+});
+
 test("the docs search reads the page's own text", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/exomem/docs");
@@ -131,6 +144,10 @@ test("the docs search reads the page's own text", async ({ page }) => {
   // The page writes curly quotes; a keyboard types straight ones.
   await search.fill('"add custom connector"');
   await expect(section(page, "Connect Claude")).toBeVisible();
+
+  // A person in trouble writes fast, and the page writes "does not".
+  await search.fill("it doesnt work");
+  await expect(section(page, "When it does not work")).toBeVisible();
 
   // A link to a section outside the results ends the search.
   await search.fill("takeout");
@@ -208,8 +225,9 @@ test("docs shows every section without scripts", async ({ browser }) => {
   const context = await browser.newContext({ javaScriptEnabled: false });
   const page = await context.newPage();
   await page.goto("/exomem/docs");
-  for (const name of ["Connect Claude", "Connect ChatGPT", "Connect another app"])
-    await expect(section(page, name)).toBeVisible();
+  const names = ["Claude", "Claude Code", "ChatGPT", "Codex", "Antigravity", "Grok Build"];
+  for (const name of [...names, "another app"])
+    await expect(section(page, `Connect ${name}`)).toBeVisible();
   await expect(page.getByRole("searchbox", { name: "Find in docs" })).toBeHidden();
   await context.close();
 });

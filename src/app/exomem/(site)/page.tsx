@@ -203,8 +203,8 @@ export default function ExomemPage() {
                 <h3 className={base.headline}>Rather run it yourself?</h3>
                 <p className={base.mono}>Free, source available, plain Markdown files</p>
                 <nav aria-label="Run it yourself">
-                  <Link href={productHref("/exomem/docs")} className={base.link}>
-                    Docs
+                  <Link href={productHref("/exomem/docs#your-own-computer")} className={base.link}>
+                    How to set it up
                   </Link>
                   <Link href={productHref("/exomem/benchmarks")} className={base.link}>
                     Benchmarks
