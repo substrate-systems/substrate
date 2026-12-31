@@ -5,7 +5,7 @@ import { expect } from "@playwright/test";
 import { createOwner, setCell, signIn, test } from "./seed";
 import { storeTheme, switchTheme } from "../exomem-design/accessibility";
 
-const sourceRef = "exomem://memory/12345678-1234-4234-8234-123456789012";
+const sourceRef = "evermatter://memory/12345678-1234-4234-8234-123456789012";
 const identity = { instance: "test-registry", definition_key: "vault.checks" };
 const graph = {
   state: "complete",
@@ -71,8 +71,10 @@ const graph = {
 };
 const sourceNote = {
   path: "source.md",
+  title: "First observation",
+  id: "abcdefg.hjkm",
   ref: sourceRef,
-  frontmatter: { title: "First observation", type: "insight" },
+  frontmatter: { type: "insight" },
   content_hash: "a".repeat(64),
   mtime: 1_792_022_400,
   body: "# First observation\n\nA **visible finding**.\n\n[Unsafe link](javascript:alert(1))\n\n![Chart](https://image.example.test/tracker)\n\n<script>window.noteScriptRuns = true</script>",
@@ -138,9 +140,18 @@ test("the read-only viewer filters source relations, searches and safely reads a
     expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBe(0);
   }
 
-  await page.getByRole("searchbox", { name: "Search notes" }).fill("observation");
+  const field = page.getByRole("searchbox", { name: "Search notes" });
+  let searches = 0;
+  page.on("request", (request) => {
+    if (request.url().endsWith("/viewer/search")) searches += 1;
+  });
+  await field.pressSequentially("observation");
+  await expect(page.getByText("Press Enter to search.", { exact: true })).toBeVisible();
+  expect(searches).toBe(0);
+  await field.press("Enter");
   await expect(page.getByRole("button", { name: "More results", exact: true })).toBeVisible();
-  await setCell(owner, { viewerSearch: [{ path: "target.md", title: "Lab result" }] });
+  expect(searches).toBe(1);
+  await setCell(owner, { viewerSearch: { hits: [{ id: "bcdefgh.jkmn", title: "Lab result" }] } });
   await page.getByRole("button", { name: "More results", exact: true }).click();
   await expect(page.getByRole("button", { name: "Lab result", exact: true }).first()).toBeVisible();
   await expect(page.getByRole("button", { name: "More results", exact: true })).toHaveCount(0);

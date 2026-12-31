@@ -263,7 +263,6 @@ export default function ViewerClient() {
   const noteRequest = useRef(0);
   const previewRequest = useRef(0);
   const searchRequest = useRef(0);
-  const [retryAttempt, setRetryAttempt] = useState(0);
   const searchField = useRef<HTMLInputElement>(null);
   const readerHeading = useRef<HTMLHeadingElement>(null);
   const binding = useRef<string | null>(null);
@@ -296,7 +295,6 @@ export default function ViewerClient() {
         return;
       }
       binding.current = result.tenantId;
-      setRetryAttempt(0);
       setTenant(result.tenantId);
       setMap(result.value);
       setReach("live");
@@ -308,10 +306,7 @@ export default function ViewerClient() {
     } catch (error) {
       if (request !== mapRequest.current) return;
       if (accountChanged(error)) signedOut();
-      else {
-        setRetryAttempt((attempt) => attempt + 1);
-        setReach("lost");
-      }
+      else setReach("lost");
     }
   }, [signedOut]);
   // This callback publishes only after an awaited server read, never synchronously in this effect.
@@ -329,14 +324,6 @@ export default function ViewerClient() {
     document.addEventListener("visibilitychange", visible);
     return () => document.removeEventListener("visibilitychange", visible);
   }, [refreshMap]);
-  useEffect(() => {
-    if (reach !== "lost") return;
-    const timer = window.setTimeout(
-      () => void refreshMap(),
-      Math.min(60_000, 8000 * 2 ** Math.max(0, retryAttempt - 1))
-    );
-    return () => window.clearTimeout(timer);
-  }, [reach, refreshMap, retryAttempt]);
   useEffect(() => {
     const shortcut = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key === "k") {
@@ -377,8 +364,8 @@ export default function ViewerClient() {
             ...(continuation ? (current?.hits ?? []) : []),
             ...result.value.hits,
           ].filter((hit) => {
-            if (seen.has(hit.path)) return false;
-            seen.add(hit.path);
+            if (seen.has(hit.ref)) return false;
+            seen.add(hit.ref);
             return true;
           });
           return {
@@ -399,14 +386,6 @@ export default function ViewerClient() {
     },
     [signedOut]
   );
-  useEffect(() => {
-    if (!query.trim() || !tenant) return;
-    const timer = window.setTimeout(() => void searchNotes(query.trim()), 250);
-    return () => {
-      searchRequest.current += 1;
-      window.clearTimeout(timer);
-    };
-  }, [query, tenant, searchNotes]);
   const loadPreview = useCallback(
     async (note: MapNote) => {
       const owner = binding.current;
@@ -479,21 +458,16 @@ export default function ViewerClient() {
   );
   const previewSummary = useMemo(
     () =>
-      preview?.note
-        ? typeof preview.note.frontmatter.summary === "string"
-          ? preview.note.frontmatter.summary
-          : describeNote(preview.note.body).summary
-        : null,
+      preview?.note ? (preview.note.summary ?? describeNote(preview.note.body).summary) : null,
     [preview]
   );
   const title =
-    reader?.note && typeof reader.note.frontmatter.title === "string"
-      ? reader.note.frontmatter.title
-      : (description?.heading ??
-        map?.nodes.find((node) => node.path === reader?.note?.path)?.title ??
-        reader?.note?.path ??
-        selected?.title ??
-        "Your knowledge");
+    reader?.note?.title ??
+    description?.heading ??
+    map?.nodes.find((node) => node.path === reader?.note?.path)?.title ??
+    reader?.note?.path ??
+    selected?.title ??
+    "Your knowledge";
   const emptyVault = map?.state === "complete" && map.counts.eligible_nodes === 0;
   const held = reach !== "live";
   const closeReader = () => {
@@ -545,19 +519,29 @@ export default function ViewerClient() {
         >
           <Mark size={26} state={reach === "lost" ? "off" : "rest"} />
         </a>
-        <div className={styles.search}>
+        <form
+          role="search"
+          className={styles.search}
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (query.trim()) void searchNotes(query.trim());
+          }}
+        >
           <span aria-hidden>/</span>
           <input
             ref={searchField}
             type="search"
+            enterKeyHint="search"
             aria-label="Search notes"
             placeholder="Search your notes…"
             disabled={!tenant}
             value={query}
             onChange={(event) => {
+              // A changed phrase drops the answer to the earlier one.
+              searchRequest.current += 1;
               setQuery(event.target.value);
               setSearch(null);
-              setSearchState("loading");
+              setSearchState("idle");
             }}
           />
           <span className={styles.shortcut} aria-hidden>
@@ -566,23 +550,21 @@ export default function ViewerClient() {
           {query.trim() && (
             <div className={styles.results}>
               <p>
-                {searchState === "loading"
-                  ? "Searching your notes…"
-                  : searchState === "lost"
-                    ? "Search is out of reach. Try again."
-                    : `Results for “${query}”`}
+                {searchState === "idle"
+                  ? "Press Enter to search."
+                  : searchState === "loading"
+                    ? "Searching your notes…"
+                    : searchState === "lost"
+                      ? "Search is out of reach. Try again."
+                      : `Results for “${query}”`}
               </p>
               {search?.partial && <p>Some search results are unavailable. Try again later.</p>}
               {searchState === "done" && search?.hits.length === 0 && !search.partial && (
                 <p>No notes found. Try a different word or phrase.</p>
               )}
               {search?.hits.map((hit) => (
-                <button
-                  key={hit.ref ?? hit.path}
-                  type="button"
-                  onClick={() => openNote(hit.ref ?? hit.path)}
-                >
-                  {hit.title || hit.path}
+                <button key={hit.ref} type="button" onClick={() => openNote(hit.ref)}>
+                  {hit.title ?? "Untitled note"}
                   <span>{hit.excerpt}</span>
                 </button>
               ))}
@@ -597,7 +579,7 @@ export default function ViewerClient() {
               )}
             </div>
           )}
-        </div>
+        </form>
         {map && map.vocabulary.length > 0 && !reader && (
           <nav className={styles.filters} aria-label="Relation types">
             {topRelations.map(chip)}
@@ -642,7 +624,7 @@ export default function ViewerClient() {
           <h1>{reach === "loading" ? "Opening your knowledge" : "Can’t reach Evermatter."}</h1>
           {reach === "lost" && (
             <>
-              <p>Your memories are safe. We’ll try again.</p>
+              <p>Your memories are safe.</p>
               <Button onClick={() => void refreshMap()}>Try now</Button>
             </>
           )}
@@ -691,6 +673,9 @@ export default function ViewerClient() {
                           {title}
                         </h1>
                         <NoteMarkdown body={reader.note.body} title={title} onRead={openNote} />
+                        {reader.note.firstPartOnly && (
+                          <p>This is the first part of a longer text.</p>
+                        )}
                       </>
                     ) : reader.lost ? (
                       <>

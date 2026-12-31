@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { generateKeyPairSync } from "node:crypto";
+import { generateKeyPairSync, randomInt } from "node:crypto";
 import { createServer as createTcpServer, type Socket } from "node:net";
 import { after, beforeEach, describe, it, mock } from "node:test";
 import type { ExomemCloudConfig } from "../../lib/exomem-hosted/cloud-config";
@@ -98,16 +98,24 @@ class StandInCell {
 
   private constructor(readonly port: number) {}
 
-  /** A cell that refuses connections until the test starts it. */
+  /**
+   * A cell that refuses connections until the test starts it. Its port lies below the range that
+   * the system hands out for port 0, so no other test's server can answer on it meanwhile.
+   */
   static async stopped(): Promise<StandInCell> {
-    const probe = createTcpServer();
-    probe.listen(0, "127.0.0.1");
-    await once(probe, "listening");
-    const address = probe.address();
-    assert.ok(address && typeof address !== "string");
-    probe.close();
-    await once(probe, "close");
-    return new StandInCell(address.port);
+    for (let attempt = 0; attempt < 50; attempt += 1) {
+      const port = randomInt(20_000, 30_000);
+      const probe = createTcpServer();
+      const free = await new Promise<boolean>((resolve) => {
+        probe.once("error", () => resolve(false));
+        probe.listen(port, "127.0.0.1", () => resolve(true));
+      });
+      if (!free) continue;
+      probe.close();
+      await once(probe, "close");
+      return new StandInCell(port);
+    }
+    throw new Error("no free port for the stand-in cell");
   }
 
   async start(handler: Handler): Promise<void> {

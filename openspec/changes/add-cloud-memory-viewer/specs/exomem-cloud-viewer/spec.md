@@ -20,8 +20,10 @@ Responses SHALL prevent caching and referrer disclosure. Tokens SHALL remain on 
 
 ### Requirement: Viewer calls use three bounded read operations
 
-The map route SHALL call only `viewer_map`. Search SHALL use ordinary `ask_memory` retrieval.
-Note reads SHALL use `read_memory` and the existing disclosure rules.
+The viewer SHALL call only tools that the memory server lists.
+The map route SHALL call only `inspect_memory` with the operation `graph.map`.
+Search SHALL use ordinary `search_memory` retrieval.
+Note reads SHALL use `read_page` and the existing disclosure rules.
 Requests and responses SHALL have byte bounds and the existing five-second transport deadline.
 The bridge SHALL NOT follow redirects or return arbitrary provider response fields.
 
@@ -34,6 +36,21 @@ The bridge SHALL NOT follow redirects or return arbitrary provider response fiel
 
 - **WHEN** the cell returns an unknown-method answer
 - **THEN** the viewer reports unavailable state without a fabricated empty vault
+
+### Requirement: Reads start from the person's action
+
+A search SHALL start only when the person submits it, or asks for more results.
+The viewer SHALL NOT repeat a failed read on a timer. It SHALL offer a retry, and it MAY read the map once when the person returns to the page.
+
+#### Scenario: A person types a phrase
+
+- **WHEN** the person types in the search field without submitting
+- **THEN** the viewer sends no search
+
+#### Scenario: A read fails
+
+- **WHEN** the map cannot be read
+- **THEN** the viewer offers a retry and sends no further read by itself while the page stays in view
 
 ### Requirement: Graph and retrieval values retain their source meaning
 
@@ -56,11 +73,12 @@ Search SHALL use assistant retrieval over titles and text, and note reads SHALL 
 
 - **WHEN** assistant retrieval returns its MCP list or envelope with semantic-unit matches
 - **THEN** the viewer uses each source-provided parent reference and title to open the note
+- **AND** a page match opens by its reference, else by its short id, else by its path
 - **AND** it offers the next opaque continuation without discarding existing results
 
 #### Scenario: Search is still warming
 
-- **WHEN** the source marks the search as warming, degraded or incomplete
+- **WHEN** the source's answer carries a notice that it did not search everything
 - **THEN** the viewer shows that results are incomplete instead of claiming that no notes match
 
 ### Requirement: The supplied viewer remains accessible and read-only
@@ -71,6 +89,11 @@ The reader SHALL render note text without executing HTML, scripts or unsolicited
 The phone panel SHALL use the shared peeking and expanded sheet. Graph gestures SHALL support touch pinch as well as mouse controls.
 An unreachable view SHALL retain same-account content with its observation time and the drawn retry treatment.
 Authorization loss SHALL clear that content instead of retaining it as an unreachable snapshot.
+
+#### Scenario: A note is longer than one answer
+
+- **WHEN** the source returns only the first part of a long text
+- **THEN** the reader shows that part and says that it is the first part
 
 #### Scenario: A note contains executable markup
 

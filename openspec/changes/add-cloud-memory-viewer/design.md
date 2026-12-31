@@ -8,7 +8,8 @@ Do not add the offered but undrawn neighbourhood strip. This delivery is read-on
 ## Cell bridge
 
 Reuse the first-party browser grant and short-lived token mint in `cloud-home-mcp.ts`.
-Keep Home's existing operations unchanged. Add a narrow viewer wrapper for exactly `viewer_map`, `ask_memory` and `read_memory`.
+Keep Home's existing operations unchanged. Add a narrow viewer wrapper for exactly three calls: `inspect_memory` with `graph.map`, `search_memory` and `read_page`.
+The memory server refuses a name that it does not list, and it keeps no earlier names.
 Routes select the operation and all fixed arguments. A browser never selects a tool, gateway, tenant or cell.
 
 All three routes use POST, strict bodies, the existing session resolver, Origin checks and CSRF validation.
@@ -18,9 +19,14 @@ Reject a changed binding before minting a token or calling the cell. Clear cache
 
 The map requests the protocol's 200-node and 400-edge drawing limits.
 Search uses ordinary assistant retrieval with bounded results, without a deep or graph-enriched request.
-FastMCP places the search list or envelope under `result`. Semantic-unit matches open their source-provided parent note.
-The browser follows opaque continuation pages and preserves partial-search markers. It never reports a warming search as a complete empty result.
+The memory server places the map and the search answer under `result`, and a page at the top level.
+A compact search result names its page by a short id, and by a reference when the page has a stored one. It carries no path.
+Semantic-unit matches open their source-provided parent note.
+The browser follows opaque continuation pages. The answer's `notice` marks a search that did not cover everything, so an empty one is never shown as complete.
+Search runs on submit, not on each typed letter, because one search can take seconds and shares the customer's call limit with the assistants.
+A failed read waits for the person's retry instead of a timer, for the same reason.
 Read uses the existing governed note operation. Preserve canonical memory references and source paths without title-based resolution.
+The route returns only the note's path, title, summary, text and whether the text is only its first part.
 Selecting a note reads its actual preview through that same owner-bound route. Opening the reader makes a fresh authorization check.
 Use the existing five-second timeout. Viewer answers have a one-mebibyte transport ceiling; Home keeps its existing ceiling.
 A false size refusal costs an unavailable browser view and prevents an unbounded response from exhausting the web process.

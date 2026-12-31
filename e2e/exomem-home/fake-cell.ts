@@ -144,9 +144,14 @@ export function startFakeCell(options: {
         },
       };
     }
-    if (name === "viewer_map") return { answer: state.viewerMap ?? { available: false } };
-    if (name === "ask_memory") return { answer: { result: state.viewerSearch ?? [] } };
-    if (name === "read_memory") return { answer: state.viewerNotes?.[String(args.path)] ?? {} };
+    // A memory server puts the map and a search under `result`, and a page at the top.
+    if (name === "inspect_memory" && args.operation === "graph.map")
+      return { answer: { result: state.viewerMap ?? { available: false } } };
+    if (name === "search_memory") return { answer: { result: state.viewerSearch ?? { hits: [] } } };
+    if (name === "read_page")
+      return {
+        answer: state.viewerNotes?.[String(args.page)] ?? { error: { code: "NOT_FOUND" } },
+      };
     // The filing view's read and the wake both answer the stage's record, unwrapped as a
     // real cell's door answers; a stage without one is refused as a cell without the filer
     // refuses the view.

@@ -38,7 +38,7 @@ export function NoteMarkdown({
       } catch {
         return <span>{children}</span>;
       }
-      if (address.protocol === "exomem:" && address.hostname === "memory")
+      if (["evermatter:", "exomem:"].includes(address.protocol) && address.hostname === "memory")
         return (
           <button type="button" onClick={() => onRead(href)}>
             {children}

@@ -252,21 +252,27 @@ type HomeToolCall =
       };
     };
 
-// These names and argument shapes are the existing cell protocol, not a browser-selected proxy.
+// The tools that a memory server lists, with fixed arguments. It refuses every other name.
 export type CloudViewerToolCall =
-  | { name: "viewer_map"; arguments: { max_nodes: 200; max_edges: 400 } }
   | {
-      name: "ask_memory";
+      name: "inspect_memory";
+      arguments: { operation: "graph.map"; arguments: { max_nodes: 200; max_edges: 400 } };
+    }
+  | {
+      name: "search_memory";
       arguments: {
         query: string;
         limit: 20;
         detail: "compact";
         deep: false;
-        graph_enrich: false;
-        continuation?: string;
+        more?: string;
+        options: { graph_enrich: false };
       };
     }
-  | { name: "read_memory"; arguments: { path: string; links: true; include_raw: false } };
+  | {
+      name: "read_page";
+      arguments: { page: string; part: "text"; options: { include_raw: false } };
+    };
 
 export type CellAnswer =
   | { kind: "result"; value: unknown }
@@ -635,7 +641,8 @@ async function callHomeTool(
   try {
     // Viewer content needs more room; an oversized answer remains unavailable, never truncated JSON.
     const maxBytes =
-      call.name === "viewer_map" || call.name === "read_memory"
+      call.name === "read_page" ||
+      (call.name === "inspect_memory" && call.arguments.operation === "graph.map")
         ? 1024 * 1024
         : MAX_CELL_ANSWER_BYTES;
     body = await readCellAnswer(response, maxBytes, requestId);

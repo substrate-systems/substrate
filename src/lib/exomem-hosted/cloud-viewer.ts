@@ -16,6 +16,7 @@ const Identity = z
   .object({ instance: z.string(), definition_key: z.string() })
   .catchall(z.unknown());
 
+const MapAnswer = z.object({ result: z.unknown() });
 // The bounded cell map fixes these coverage states and transport ceilings.
 const ViewerMap = z
   .object({
@@ -93,68 +94,68 @@ const ViewerMap = z
   });
 export type ViewerMapView = z.infer<typeof ViewerMap>;
 
-const PageHit = z.object({
-  path: z.string().min(1),
-  title: z.string().nullable().optional(),
-  ref: z.string().nullable().optional(),
-  excerpt: z.string().optional(),
-});
+// A compact hit names its page by a short id. Only a page that the server cannot name keeps its path.
+const PageHit = z
+  .object({
+    ref: z.string().min(1).nullish(),
+    id: z.string().min(1).nullish(),
+    path: z.string().min(1).nullish(),
+    title: z.string().nullish(),
+    excerpt: z.string().nullish(),
+  })
+  .transform((hit, context) => {
+    const ref = hit.ref ?? hit.id ?? hit.path;
+    if (!ref) {
+      context.addIssue({ code: "custom", message: "a result names no page" });
+      return z.NEVER;
+    }
+    return { ref, title: hit.title || null, excerpt: hit.excerpt || null };
+  });
 const UnitHit = z
   .object({
     result_type: z.literal("semantic_unit"),
     parent_path: z.string().min(1),
-    parent_title: z.string().nullable().optional(),
-    parent_ref: z.string().nullable().optional(),
+    parent_title: z.string().nullish(),
+    parent_ref: z.string().min(1).nullish(),
     excerpt: z.string(),
   })
   .transform((hit) => ({
-    path: hit.parent_path,
-    title: hit.parent_title,
-    ref: hit.parent_ref,
-    excerpt: hit.excerpt,
+    ref: hit.parent_ref ?? hit.parent_path,
+    title: hit.parent_title || null,
+    excerpt: hit.excerpt || null,
   }));
-const Hits = z.array(z.union([PageHit, UnitHit])).max(20);
-const SearchEnvelope = z.object({
-  hits: Hits,
-  continuation: z.string().nullable().optional(),
-  warming: z
-    .object({ components: z.array(z.string()) })
-    .nullable()
-    .optional(),
-  degraded: z.array(z.string()).nullable().optional(),
-  budget: z
-    .object({ skipped: z.array(z.string()), truncated: z.array(z.string()) })
-    .nullable()
-    .optional(),
-});
-// FastMCP wraps ask_memory's array-or-envelope return annotation under `result`.
+// A passage also passes as a page, so its own shape comes first.
 const SearchAnswer = z
   .object({
-    result: z.preprocess(
-      (value) => (Array.isArray(value) ? { hits: value } : value),
-      SearchEnvelope
-    ),
+    result: z.object({
+      hits: z.array(z.union([UnitHit, PageHit])).max(20),
+      continuation: z.string().nullish(),
+      // One sentence for an assistant. It is there only when the server could not search everything.
+      notice: z.string().nullish(),
+    }),
   })
-  .transform(({ result: answer }) => ({
-    hits: answer.hits,
-    continuation: answer.continuation ?? null,
-    partial: Boolean(
-      answer.warming?.components.length ||
-      answer.degraded?.length ||
-      answer.budget?.skipped.length ||
-      answer.budget?.truncated.length
-    ),
+  .transform(({ result }) => ({
+    hits: result.hits,
+    continuation: result.continuation ?? null,
+    partial: Boolean(result.notice),
   }));
 export type ViewerSearch = z.infer<typeof SearchAnswer>;
-const NoteAnswer = z.object({
-  path: z.string(),
-  body: z.string(),
-  ref: z.string().nullable().optional(),
-  frontmatter: z.record(z.string(), z.unknown()),
-  content_hash: z.string(),
-  mtime: z.number().optional(),
-  links: z.unknown().optional(),
-});
+const NoteAnswer = z
+  .object({
+    path: z.string(),
+    title: z.string().nullish(),
+    body: z.string(),
+    frontmatter: z.object({ summary: z.unknown().optional() }),
+    body_truncated: z.boolean().nullish(),
+  })
+  .transform((note) => ({
+    path: note.path,
+    title: note.title || null,
+    summary: typeof note.frontmatter.summary === "string" ? note.frontmatter.summary : null,
+    body: note.body,
+    // A long text comes in parts, and this is the first one.
+    firstPartOnly: note.body_truncated === true,
+  }));
 export type ViewerNote = z.infer<typeof NoteAnswer>;
 
 const MapBody = z.strictObject({ tenantId: z.uuid().optional() });
@@ -204,24 +205,31 @@ export async function handleCloudViewerRequest(
 
     let call: CloudViewerToolCall;
     if (operation === "map")
-      call = { name: "viewer_map", arguments: { max_nodes: 200, max_edges: 400 } };
+      call = {
+        name: "inspect_memory",
+        arguments: { operation: "graph.map", arguments: { max_nodes: 200, max_edges: 400 } },
+      };
     else if (operation === "search") {
       const input = SearchBody.parse(parsed.data);
       call = {
-        name: "ask_memory",
+        name: "search_memory",
         arguments: {
           query: input.query,
           limit: 20,
           detail: "compact",
           deep: false,
-          graph_enrich: false,
-          ...(input.continuation ? { continuation: input.continuation } : {}),
+          ...(input.continuation ? { more: input.continuation } : {}),
+          options: { graph_enrich: false },
         },
       };
     } else
       call = {
-        name: "read_memory",
-        arguments: { path: ReadBody.parse(parsed.data).ref, links: true, include_raw: false },
+        name: "read_page",
+        arguments: {
+          page: ReadBody.parse(parsed.data).ref,
+          part: "text",
+          options: { include_raw: false },
+        },
       };
 
     const answer = await callCloudViewerTool(session, call, dependencies);
@@ -229,7 +237,7 @@ export async function handleCloudViewerRequest(
       return respond({ tenantId: session.tenantId, state: "unavailable" }, 503);
     const value =
       operation === "map"
-        ? ViewerMap.safeParse(answer.value)
+        ? ViewerMap.safeParse(MapAnswer.safeParse(answer.value).data?.result)
         : operation === "search"
           ? SearchAnswer.safeParse(answer.value)
           : NoteAnswer.safeParse(answer.value);
