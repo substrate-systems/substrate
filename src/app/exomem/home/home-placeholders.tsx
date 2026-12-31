@@ -126,7 +126,7 @@ function TileHead({ page }: { page: Exclude<HomePage, "overview"> }) {
 }
 
 /** Overview's two tiles, whose titles are known before anything else is. */
-export function TilesPlaceholder() {
+function TilesPlaceholder() {
   return (
     <div className={pages.tiles} aria-hidden="true" data-entering>
       <div className={pages.tile}>
