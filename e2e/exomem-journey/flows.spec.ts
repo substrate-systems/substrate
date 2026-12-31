@@ -426,7 +426,15 @@ test("a self-registered assistant's code sign-in ends in a token that opens its 
   await expect(page.getByRole("heading", { name: sentCopy.title })).toBeVisible();
   await emailSent(page);
   await typeCode(page, await signInCodeFor(owner.email));
-  await page.getByRole("button", { name: consentCopy.connect, exact: true }).click();
+  // The code opens the consent page by a navigation that nothing here waits for. Pressed before
+  // React has the button, Connect posts its form, as it does without scripts, and the server
+  // redirects to the app. Playwright offers no redirected request to a route, so it would miss
+  // the stand-in and go to the DNS.
+  const connect = page.getByRole("button", { name: consentCopy.connect, exact: true });
+  const reactHasIt = (el: Element) =>
+    Object.keys(el).some((key) => key.startsWith("__reactProps$"));
+  await expect(async () => expect(await connect.evaluate(reactHasIt)).toBe(true)).toPass();
+  await connect.click();
   await page.waitForURL("https://assistant.example.test/**", { timeout: 2 * AFTER_CONNECT_MS });
   expect(reached).toHaveLength(1);
   expect(reached[0]!.searchParams.get("state")).toBe(request.state);
