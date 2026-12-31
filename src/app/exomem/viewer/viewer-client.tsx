@@ -429,9 +429,11 @@ export default function ViewerClient() {
           return;
         }
         setSelected(
-          map?.nodes.find(
-            (note) =>
-              note.path === result.value.path || note.path === ref || note.memory_ref === ref
+          // A corrected source answers with its newer page, so the asked name counts only without a path.
+          map?.nodes.find((note) =>
+            result.value.path
+              ? note.path === result.value.path
+              : note.path === ref || note.memory_ref === ref
           ) ?? null
         );
         setPreview({ note: result.value, lost: false });
@@ -688,7 +690,7 @@ export default function ViewerClient() {
                           <p>This is the first part of a longer text.</p>
                         )}
                         {reader.note.leftOut === "readings" && (
-                          <p>What was read from this file is not shown here.</p>
+                          <p>Details of how this picture was read are not shown here.</p>
                         )}
                       </>
                     ) : reader.lost ? (

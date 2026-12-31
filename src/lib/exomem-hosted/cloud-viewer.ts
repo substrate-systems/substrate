@@ -111,10 +111,13 @@ const PageHit = z
     }
     return { ref, title: hit.title || null, excerpt: hit.excerpt || null };
   });
+// A rule can withhold a page from this person. Its entry names no page and is not shown.
+const WithheldHit = z.looseObject({ withheld: z.literal(true) }).transform(() => null);
 const SearchAnswer = z
   .object({
     result: z.object({
-      hits: z.array(PageHit).max(20),
+      // At most 20 pages, and beside them the entries of withheld ones.
+      hits: z.array(z.union([WithheldHit, PageHit])).max(40),
       continuation: z.string().nullish(),
       // One sentence for an assistant. It is there when the server could not search everything.
       notice: z.string().nullish(),
@@ -123,10 +126,10 @@ const SearchAnswer = z
     }),
   })
   .transform(({ result }) => ({
-    hits: result.hits,
+    hits: result.hits.filter((hit) => hit !== null),
     continuation: result.continuation ?? null,
     // A ranking that changed between two pages may repeat a match or miss one.
-    partial: Boolean(result.notice) || result.list_changed === true,
+    partial: Boolean(result.notice) || result.list_changed === true || result.hits.includes(null),
     // The server's ranking ended before the matches did, and no call can show the rest.
     cutOff: result.more_may_match === true && !result.continuation,
   }));

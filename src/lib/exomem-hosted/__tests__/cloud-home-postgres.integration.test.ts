@@ -1891,6 +1891,10 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
     it("tells a complete search from one that changed or was cut off", async () => {
       const alice = await owner();
       const answers = [
+        [
+          { hits: [{ withheld: true, level: 1 }] },
+          { continuation: null, partial: true, cutOff: false },
+        ],
         [{ hits: [] }, { continuation: null, partial: false, cutOff: false }],
         [
           { hits: [], more_may_match: false },
@@ -2003,7 +2007,7 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
         leftOut: "later_parts",
       });
 
-      // A picture's page leaves out what was read from the picture.
+      // A picture's page keeps its recognised text and leaves out the details of the reading.
       answer = { ...part, id: undefined, readings_note: "Left out." };
       assert.deepEqual((await read()).body.value, { ...shown, path: null, leftOut: "readings" });
 

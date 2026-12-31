@@ -80,6 +80,11 @@ Search SHALL use assistant retrieval over titles and text, and note reads SHALL 
 - **WHEN** the source's answer carries a notice that it did not search everything, or says that its ranking changed between pages
 - **THEN** the viewer shows that results are incomplete instead of claiming that no notes match
 
+#### Scenario: A rule withholds a match
+
+- **WHEN** the source's answer holds an entry for a withheld page
+- **THEN** the viewer shows the other matches and says that results are incomplete
+
 #### Scenario: The ranking ends before the matches do
 
 - **WHEN** the source says that more may match and gives no continuation
@@ -100,10 +105,10 @@ Authorization loss SHALL clear that content instead of retaining it as an unreac
 - **THEN** the reader shows that part with the page's own notes, and says that it is the first part
 - **AND** it opens although the source gives no path
 
-#### Scenario: The source leaves out what was read from a picture
+#### Scenario: The source leaves out the details of a picture's reading
 
-- **WHEN** the source returns a page without the readings of its picture
-- **THEN** the reader shows the page and says that the readings are not shown
+- **WHEN** the source returns a picture's page without its readings block
+- **THEN** the reader shows the page with its recognised text, and says that the details of the reading are not shown
 
 #### Scenario: A note contains executable markup
 
