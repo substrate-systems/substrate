@@ -23,7 +23,8 @@ Home SHALL provide service status, billing source/status, sign-out, self-serve e
 #### Scenario: Owner starts deletion
 
 - **WHEN** an owner initiates deletion
-- **THEN** Home explains that Exomem data will be removed for good while unrelated products remain, sends a fresh confirmation, and does not delete on the first click
+- **THEN** Home explains that Exomem data will be removed for good, sends a fresh confirmation, and does not delete on the first click
+- **AND** the page behind that confirmation says that unrelated products remain
 - **AND** it tells the owner to export first only where an export is offered
 
 #### Scenario: Deletion is still destroying storage
@@ -207,8 +208,8 @@ A link that names a part of the earlier one-page Home SHALL lead to the page tha
 
 #### Scenario: A pane closes after its opener is gone
 
-- **WHEN** a pane closes and the control that opened it is no longer on the page
-- **THEN** the focus goes to the page's title
+- **WHEN** a pane closes, the control that opened it is no longer on the page, and nothing has the focus
+- **THEN** the focus goes to the place that the pane's own flow names, such as the title of the row it changed, or else to the page's title
 
 #### Scenario: Owner leaves the setup of the tenant lock
 
@@ -497,7 +498,7 @@ Its graph event SHALL use that app's position in the displayed list as its origi
 
 #### Scenario: Home loses the connection after a save
 
-- **WHEN** the newest known activity is a save and Evermatter cannot be reached
+- **WHEN** the memory is on, the newest known activity is a save, and Home can no longer reach its own server
 - **THEN** Home still gives the time of that save beside the time of its last answer
 
 #### Scenario: Client is not a known family
