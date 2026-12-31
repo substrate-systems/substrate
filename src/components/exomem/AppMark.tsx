@@ -1,7 +1,5 @@
-import { CLIENT_FAMILY_GLYPHS, CLIENT_FAMILY_NAMES } from "@/lib/exomem-hosted/client-platforms";
 import styles from "./AppMark.module.css";
-
-export type AppFamily = "claude-ai" | "chatgpt" | "claude-code";
+import { APP_GLYPHS, APP_NAMES, type AppFamily } from "./app-names";
 
 /**
  * An app's own sign beside its name. It is a letter and not the vendor's logo: the public brand
@@ -23,10 +21,10 @@ export function AppMark({
   return (
     <span
       className={`${styles.mark} ${lettered ? "" : styles.plain} ${className}`}
-      title={named ? CLIENT_FAMILY_NAMES[app] : undefined}
+      title={named ? APP_NAMES[app] : undefined}
       aria-hidden="true"
     >
-      {lettered ? CLIENT_FAMILY_GLYPHS[app] : "AI"}
+      {lettered ? APP_GLYPHS[app] : "AI"}
     </span>
   );
 }

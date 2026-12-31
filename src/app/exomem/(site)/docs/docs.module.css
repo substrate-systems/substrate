@@ -1,4 +1,4 @@
-/* What Docs has of its own: the search, the address and the choice of an app. */
+/* What Docs has of its own: the search, the choice of an app and the texts to copy. */
 .search {
   display: flex;
   align-items: center;
@@ -44,13 +44,22 @@
   display: none;
 }
 
-.address {
-  max-width: 560px;
+.start {
   margin-bottom: 24px;
 }
 
-.address p {
-  margin-bottom: 10px;
+.command {
+  margin-top: 10px;
+}
+
+/* A command that wraps goes on further in, so that the next one shows as a new one. An inline box
+   puts no line break into a selection, so a person who selects the text still gets one line. */
+.command code > span:not(:only-child) {
+  display: inline-block;
+  width: 100%;
+  padding-left: 2ch;
+  text-indent: -2ch;
+  white-space: pre-wrap;
 }
 
 .apps {
@@ -71,6 +80,11 @@
   background: var(--bg-elevated);
   font-weight: 500;
   transition: border-color 0.2s;
+}
+
+/* "Another app" closes the last row, on four columns and on two. */
+.apps li:last-child {
+  grid-column-end: span 2;
 }
 
 .apps a[aria-current] {
@@ -105,6 +119,14 @@
 @media (max-width: 1080px) {
   .apps {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  /* Four rows of tiles: the sign stands beside the name, so that the steps stay near. */
+  .apps a {
+    display: flex;
+    align-items: center;
+    padding: 14px 16px;
+    border-radius: 16px;
   }
 }
 

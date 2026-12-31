@@ -11,8 +11,6 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import { AppMark } from "@/components/exomem/AppMark";
-import { McpAddressCode } from "@/components/exomem/mcp-address";
-import { CopyLine } from "../../landing/CopyLine";
 import { FinderContext } from "../../reading/finder-context";
 import { DOCS_APPS } from "./apps";
 import styles from "./docs.module.css";
@@ -90,7 +88,13 @@ export function DocsFinder({ children }: { children: ReactNode }) {
   );
 }
 
-const plain = (text: string) => text.toLowerCase().replace(/[‘’]/g, "'").replace(/[“”]/g, '"');
+/** One way to write a text and a search, so that "it doesnt work" finds "it does not work". */
+const plain = (text: string) =>
+  text
+    .toLowerCase()
+    .replace(/[‘’]/g, "'")
+    .replace(/[“”]/g, '"')
+    .replace(/\b(do|does|did|is|are|was|has|have)n'?t\b/g, "$1 not");
 
 export function DocsSearch() {
   const { query, matches, search } = useDocs();
@@ -121,8 +125,8 @@ export function DocsSearch() {
   );
 }
 
-/** The address to connect with, when this deployment has one, and the apps to connect. */
-export function DocsStart({ address }: { address: string | null }) {
+/** The one choice of the page: the app to connect. `children` says what comes before it. */
+export function DocsStart({ children }: { children: ReactNode }) {
   const { chosen } = useDocs();
   const { reveal } = useContext(FinderContext)!;
   const tiles = useRef<HTMLUListElement>(null);
@@ -146,13 +150,10 @@ export function DocsStart({ address }: { address: string | null }) {
 
   return (
     <>
-      {address && (
-        <div className={styles.address}>
-          <CopyLine label="The address, the same for everyone" text={address}>
-            <McpAddressCode address={address} />
-          </CopyLine>
-        </div>
-      )}
+      <div className={styles.start}>
+        <h2>Which app do you use?</h2>
+        <div data-prose>{children}</div>
+      </div>
       <ul ref={tiles} className={styles.apps} aria-label="Your app">
         {DOCS_APPS.map(({ section, mark, name }) => (
           <li key={section}>

@@ -1,5 +1,6 @@
 import type { CSSProperties, ReactNode } from "react";
-import { AppMark, type AppFamily } from "@/components/exomem/AppMark";
+import { AppMark } from "@/components/exomem/AppMark";
+import type { AppFamily } from "@/components/exomem/app-names";
 import { DotE } from "@/components/exomem/DotE";
 import base from "./base.module.css";
 import styles from "./Does.module.css";

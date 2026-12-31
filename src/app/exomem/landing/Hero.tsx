@@ -1,9 +1,11 @@
 "use client";
 
+import Link from "next/link";
 import { useRef } from "react";
 import { useDrawing } from "@/components/exomem/point-field/PointFieldProvider";
 import { looseWeb } from "@/components/exomem/point-field/drawings/loose-web";
 import { CLIENT_FAMILY_NAMES } from "@/lib/exomem-hosted/client-platforms";
+import { productHref } from "@/lib/exomem/product-href";
 import base from "./base.module.css";
 import { EmailStart } from "./EmailStart";
 import styles from "./Hero.module.css";
@@ -33,7 +35,12 @@ export function Hero() {
       <div className={`${base.actions} ${styles.actions}`} data-clear>
         <EmailStart />
         <span className={styles.worksWith}>
-          Works with {CLIENT_FAMILY_NAMES["claude-ai"]}, {CLIENT_FAMILY_NAMES.chatgpt} and more
+          <span>
+            Works with {CLIENT_FAMILY_NAMES["claude-ai"]}, {CLIENT_FAMILY_NAMES.chatgpt} and more
+          </span>
+          <Link href={productHref("/exomem/docs")} className={base.link}>
+            See how to connect your app
+          </Link>
         </span>
       </div>
     </section>
