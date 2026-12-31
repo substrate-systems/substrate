@@ -2,7 +2,16 @@ import assert from "node:assert/strict";
 import { it } from "node:test";
 import { act } from "react";
 import { dayMonthTime, shortDateTime } from "../home-format";
-import { CLAUDE, FACTORS, home, NONE, openDialog, OWNER, unmount } from "./home-fixture";
+import {
+  CLAUDE,
+  CLAUDE_CODE,
+  FACTORS,
+  home,
+  NONE,
+  openDialog,
+  OWNER,
+  unmount,
+} from "./home-fixture";
 import { lockedCellRoutes } from "./home-lock-fixture";
 
 const STATUS = "/api/evermatter/status";
@@ -385,18 +394,28 @@ it("a pane that waits for Claude does not take an app that calls itself Claude f
     "An app that calls itself “Claude” is connected · name from the app · sends access to app.example.test",
   ]);
   assert.ok(page.button("Connect without the plugin"), "the step is not done");
+  // Nor is Claude Code the Claude that the pane waits for, nor ChatGPT, which Home verified.
+  for (const [app, line] of [
+    [{ ...CLAUDE_CODE, ...ITSELF, ...at(3) }, "An app that calls itself “Claude Code”"],
+    [{ ...CLAUDE, id: "chatgpt", displayName: "ChatGPT", platform: "openai", ...at(4) }, "ChatGPT"],
+  ] as const) {
+    apps = [...apps, app];
+    await wait();
+    assert.equal(said()[0], "Waiting for Claude");
+    assert.ok(said()[1]?.startsWith(`${line} is connected`), said()[1] ?? "no line");
+  }
   // Claude is allowed in, and has not signed in yet.
   const signedOut = { session: { state: "signed_out", since: null } };
   apps = [
-    { ...stranger, ...at(4) },
-    { ...CLAUDE, ...at(3), ...signedOut },
+    { ...stranger, ...at(6) },
+    { ...CLAUDE, ...at(5), ...signedOut },
   ];
   await wait();
   assert.equal(said()[0], "Waiting for Claude");
   // The real one came first, and one read brings both.
   apps = [
-    { ...stranger, ...at(4) },
-    { ...CLAUDE, ...at(3) },
+    { ...stranger, ...at(6) },
+    { ...CLAUDE, ...at(5) },
   ];
   await wait();
   assert.deepEqual(said(), ["Claude is connected"]);

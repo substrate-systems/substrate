@@ -52,6 +52,7 @@ async function pane({ holds = false, removes = false, focuses = true } = {}) {
   function Page() {
     const [open, setOpen] = useState(false);
     const [there, setThere] = useState(true);
+    const [codeShows, showCode] = useState(holds);
     return (
       <main>
         <h1>Settings</h1>
@@ -65,9 +66,9 @@ async function pane({ holds = false, removes = false, focuses = true } = {}) {
             }}
             title="Pane"
             placement="side"
-            holds={holds}
+            holds={codeShows}
           >
-            <button>Inside</button>
+            <button onClick={() => showCode(true)}>Inside</button>
           </Modal>
         )}
       </main>
@@ -94,19 +95,22 @@ async function pane({ holds = false, removes = false, focuses = true } = {}) {
     });
   return {
     dialog,
+    showCode: () => act(async () => dialog()!.querySelector("button")!.click()),
     focused: () => window.document.activeElement?.textContent,
     frame: () =>
       act(() => new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()))),
     close: () =>
       act(async () => dialog()!.querySelector<HTMLButtonElement>('[aria-label="Close"]')!.click()),
-    async tapOutside() {
+    async tapOutside(meanwhile?: () => Promise<void>) {
       await send(dialog()!, "pointerdown", 900);
+      await meanwhile?.();
       await send(dialog()!, "click", 900);
     },
-    async pullDown() {
+    async pullDown(meanwhile?: () => Promise<void>) {
       const header = dialog()!.querySelector("h2")!.parentElement!.parentElement!;
       await send(header, "pointerdown", 10);
       await send(header, "pointermove", 400);
+      await meanwhile?.();
       await send(header, "pointerup", 400);
     },
     async escape() {
@@ -146,6 +150,12 @@ for (const way of ["tapOutside", "pullDown"] as const) {
     const held = await pane({ holds: true });
     await held[way]();
     assert.ok(held.dialog()?.open);
+  });
+
+  it(`${way} does not close a step with a code that comes before the finger lifts`, async () => {
+    const page = await pane();
+    await page[way](page.showCode);
+    assert.ok(page.dialog()?.open);
   });
 }
 

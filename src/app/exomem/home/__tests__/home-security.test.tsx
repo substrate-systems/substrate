@@ -4,6 +4,7 @@ import { act } from "react";
 import { cardCopy, flowCopy } from "../../_factors/copy";
 import { lockCopy } from "../../_lock/copy";
 import { FACTORS, home, nextFrame, NONE, openDialog } from "./home-fixture";
+import { lockedCellRoutes } from "./home-lock-fixture";
 
 const app = {
   id: "app",
@@ -27,6 +28,16 @@ const tapOutside = () =>
       openDialog()?.dispatchEvent(
         new window.MouseEvent(type, { bubbles: true, clientX: 5, clientY: 5 })
       );
+  });
+
+const typeAppCode = ({ window }: Awaited<ReturnType<typeof home>>["dom"]) =>
+  act(async () => {
+    const field = document.querySelector<HTMLInputElement>('input[name="authenticator-code"]')!;
+    Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")!.set!.call(
+      field,
+      "123456"
+    );
+    field.dispatchEvent(new window.Event("input", { bubbles: true }));
   });
 
 it("removing a passkey returns focus to Sign-in when its Remove button goes away", async (t) => {
@@ -181,6 +192,73 @@ for (const lost of [true, false]) {
   });
 }
 
+it("an unlock that comes after a new recovery code was saved does not close by a tap outside", async () => {
+  const { routes } = await lockedCellRoutes();
+  const factors = {
+    ...FACTORS,
+    factorsOn: true,
+    tenantId: "22222222-2222-4222-8222-222222222222",
+    card: {
+      ...FACTORS.card,
+      authenticatorApp: null,
+      factorCheckedAt: new Date().toISOString(),
+      mailboxProofUntil: new Date(Date.now() + 600_000).toISOString(),
+    },
+  };
+  let readLock = () => {};
+  const page = await home(NONE, undefined, factors, undefined, {
+    intercept(path, init) {
+      if (path === factorsPath + "/app" && init?.method === "POST")
+        return Promise.resolve(
+          Response.json({
+            success: true,
+            authenticatorId: "app",
+            uri: "otpauth://totp/test?secret=ABCDEFGH",
+            secretText: "ABCDEFGH",
+          })
+        );
+      // The lock came on in another tab since this one read the card.
+      if (path === factorsPath + "/app/confirm")
+        return Promise.resolve(
+          Response.json(
+            { success: false, error: { code: "CEREMONY_PROOF_REFUSED", message: "locked" } },
+            { status: 403 }
+          )
+        );
+      if (path === "/api/exomem/cloud/lock")
+        return new Promise((resolve) => {
+          readLock = () => resolve(Response.json({ success: true, ...routes.status }));
+        });
+    },
+  });
+  await page.showSection(cardCopy.title);
+  const add = document.querySelector<HTMLButtonElement>(
+    'button[aria-label="Add an authenticator app"]'
+  );
+  await act(async () => add!.click());
+  await page.until(() => page.button(flowCopy.saved), "the recovery code");
+  const minted = openDialog()!.querySelector('[role="group"] p')!.textContent!;
+  await page.click(flowCopy.saved);
+  await page.type(flowCopy.typeBackLabel("recovery"), minted);
+  await page.submit(flowCopy.continue);
+  await page.until(
+    () => document.querySelector('input[name="authenticator-code"]'),
+    "the app's code"
+  );
+  await typeAppCode(page.dom);
+  await page.until(() => page.text().includes(lockCopy.working), "the read of the lock");
+  await tapOutside();
+  assert.ok(openDialog(), "a tap outside while the lock is read");
+  await act(async () => readLock());
+  await page.until(() => page.button(lockCopy.useRecoveryCode), "the unlock choices");
+  await tapOutside();
+  assert.ok(openDialog(), "a tap outside of the unlock");
+  await act(async () =>
+    openDialog()!.querySelector<HTMLButtonElement>('[aria-label="Close"]')!.click()
+  );
+  assert.ok(!openDialog(), "its cross still closes it");
+});
+
 // Catches a failure shown for an app that the server has saved, whose owner then deletes it.
 for (const [outcome, saved, confirmedAt] of [
   ["confirmed", true, app.confirmedAt],
@@ -226,14 +304,7 @@ for (const [outcome, saved, confirmedAt] of [
     );
     await tapOutside();
     assert.ok(openDialog(), "a tap outside does not lose the app that was just scanned");
-    await act(async () => {
-      const field = document.querySelector<HTMLInputElement>('input[name="authenticator-code"]')!;
-      Object.getOwnPropertyDescriptor(
-        page.dom.window.HTMLInputElement.prototype,
-        "value"
-      )!.set!.call(field, "123456");
-      field.dispatchEvent(new page.dom.window.Event("input", { bubbles: true }));
-    });
+    await typeAppCode(page.dom);
     await page.until(
       () => page.button(flowCopy.done) || page.button(flowCopy.tryAgain),
       "the outcome"

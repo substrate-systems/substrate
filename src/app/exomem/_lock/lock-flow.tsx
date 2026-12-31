@@ -968,6 +968,7 @@ export function UnlockDialog({
   onUnlocked,
   onClose,
   title = lockCopy.unlockTitle,
+  holds,
   onLost,
   refreshWait = readLockStatus,
   onWaitRead,
@@ -977,6 +978,8 @@ export function UnlockDialog({
   onUnlocked: (root: Uint8Array, version: number, waitCancel: WaitCancel) => void;
   onClose: (waitCancel?: WaitCancel) => void;
   title?: string;
+  /** See `holds` of Modal. */
+  holds?: boolean;
   onLost?: () => void;
   refreshWait?: () => Promise<LockStatus | null>;
   onWaitRead?: (current: LockStatus) => void;
@@ -1122,7 +1125,7 @@ export function UnlockDialog({
   }
 
   return (
-    <Modal open title={title} onClose={close} placement="side">
+    <Modal open title={title} onClose={close} placement="side" holds={holds}>
       <div className={styles.dialogBody}>
         {!method ? (
           <>

@@ -308,6 +308,49 @@ test("sign-out keeps its confirmation through the next Home poll and leaves assi
   await expect(page).toHaveURL(/\/exomem$/);
 });
 
+for (const answered of [true, false])
+  test(`after a sign-out in Settings, Back ${answered ? "from the landing" : "past the open confirmation"} does not bring the owner's data back`, async ({
+    page,
+  }) => {
+    const owner = await createOwner();
+    await connectApp(owner, { platform: "claude", name: "Reading companion" });
+    const memory = page.getByRole("heading", { name: "Your memory is on", exact: true });
+    const ownersData = async () =>
+      (await memory.count()) +
+      (await page.getByText("Reading companion").count()) +
+      (await page.getByText(owner.email).count());
+    // A page before Home, so that the second Back has somewhere to go.
+    await page.goto("/exomem");
+    await openHome(page, owner);
+    await expect(memory).toBeVisible();
+    expect(await ownersData()).toBeGreaterThan(1);
+    await page
+      .getByRole("navigation", { name: /^(Menu|Pages)$/ })
+      .getByRole("link", { name: "Settings" })
+      .click();
+    await expect(page.getByRole("heading", { level: 1, name: "Settings" })).toBeVisible();
+    await page.getByRole("button", { name: "Sign out", exact: true }).click();
+    const confirmation = page.getByRole("dialog", { name: "Signed out", exact: true });
+    await expect(confirmation).toBeVisible();
+
+    if (answered) {
+      await confirmation.getByRole("button", { name: "OK", exact: true }).click();
+      await expect(page).toHaveURL(/\/exomem$/);
+      await page.goBack();
+      // Home has no session now. From the page cache it would stand here as it was left.
+      await expect(page).toHaveURL(/\/exomem\/sign-in/);
+      expect(await ownersData()).toBe(0);
+    } else {
+      // Still the same document: the confirmation goes along, in front of the page.
+      await page.goBack();
+      await expect(page).toHaveURL(/\/exomem\/home$/);
+      await expect(confirmation).toBeVisible();
+    }
+    await page.goBack();
+    await expect(page).toHaveURL(/\/exomem$/);
+    expect(await ownersData()).toBe(0);
+  });
+
 test("with Live view on, new activity highlights only its authenticated app for three seconds", async ({
   page,
 }) => {

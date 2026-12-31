@@ -45,7 +45,7 @@ type ModalProps = {
   /**
    * The step shows a code that shows only once, or a step after it still needs that code: a press
    * outside and a pull down, which are easily made by mistake, do not close it. Its buttons, the
-   * cross and Esc do.
+   * cross and Esc do. Nor does a press or a pull that began on the step before.
    */
   holds?: boolean;
 };
@@ -145,6 +145,7 @@ export function Modal({
     const flicked = pulled.by > 24 && pulled.by / (event.timeStamp - pulled.at) > 0.6;
     if (
       event.type === "pointerup" &&
+      !holds &&
       (flicked || pulled.by > dialog.getBoundingClientRect().height / 3)
     )
       onClose();
@@ -180,7 +181,7 @@ export function Modal({
         pressedScrim.current = side && !holds && onScrim(event);
       }}
       onClick={(event) => {
-        if (pressedScrim.current && onScrim(event)) onClose();
+        if (pressedScrim.current && !holds && onScrim(event)) onClose();
       }}
     >
       {side ? (

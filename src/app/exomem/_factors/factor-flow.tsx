@@ -641,6 +641,7 @@ export function FactorFlow({
         title={taskTitle(task)}
         action={flowCopy.removePrimary}
         run={removeWith}
+        holds={codeSaved}
         onHeld={() => settle({ unlocked: true })}
         onStopped={(cause, error, text) => {
           if (cause === "cancelled") {

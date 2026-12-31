@@ -168,8 +168,8 @@ export function WaysIn({
 
 /**
  * The app that connected while the pane waited for it, by the rule of setup. Home's list is read
- * for it, so the app stands on its page too, as the chosen one. An app that only calls itself
- * Claude or ChatGPT is not the one that a pane for these waits for: the pane names it, and waits on.
+ * for it, so the app stands on its page too, as the chosen one. A pane for Claude or ChatGPT waits
+ * for that app alone, as Home verified it: any other app that connects is named, and it waits on.
  * An app that is allowed in but has not signed in yet is not there: the pane waits on for it too.
  */
 function useArrival(waits: boolean, way: WayIn): Pick<Arrival, "app" | "other"> {
@@ -194,7 +194,7 @@ function useArrival(waits: boolean, way: WayIn): Pick<Arrival, "app" | "other"> 
         // The expected one first: another app may have connected after it, before this read.
         const app = joinedSince(
           baseline,
-          verified ? present.filter((one) => connectedAssistant(one) !== null) : present
+          verified ? present.filter((one) => connectedAssistant(one) === way.id) : present
         );
         if (app) {
           setArrived(app);
@@ -215,13 +215,13 @@ function useArrival(waits: boolean, way: WayIn): Pick<Arrival, "app" | "other"> 
       open = false;
       window.clearTimeout(timer);
     };
-  }, [waits, verified, refreshApps, showApp]);
+  }, [waits, verified, way.id, refreshApps, showApp]);
   return { app: arrived, other: arrived ? null : other };
 }
 
 /**
  * What the last step waits for: the app's name, and the app itself once it is connected.
- * `other`: an app that connected meanwhile, and that only its own name or address tells apart.
+ * `other`: another app that connected meanwhile, while the pane waits for Claude or ChatGPT.
  */
 type Arrival = { name: string; app: HomeApp | null; other: HomeApp | null };
 
