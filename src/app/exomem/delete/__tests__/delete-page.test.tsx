@@ -74,24 +74,29 @@ async function confirmDeletion(
 const LOCK = "/api/exomem/cloud/lock";
 const NOT_LOCKED = { status: 404, body: { error: { code: "NOT_FOUND", message: "none" } } };
 
-// Catches a refused confirmation that takes the pressed button away and leaves the focus nowhere.
-it("takes the focus to the title when the confirmation is refused", async () => {
-  const page = await confirmDeletion({
-    [LOCK]: NOT_LOCKED,
-    "/api/evermatter/deletion/confirm": {
-      status: 401,
-      body: { error: { code: "AUTHENTICATION_REQUIRED", message: "Sign in first." } },
-    },
+// Catches a refused confirmation that leaves the focus nowhere, and one that calls an expired link
+// a started deletion.
+for (const [code, title, started] of [
+  ["EXOMEM_SESSION_INVALID", "Your sign-in has ended", true],
+  ["ACCESS_TOKEN_INVALID", "Delete your Evermatter?", false],
+] as const)
+  it(`takes the focus to the title when the confirmation is refused: ${code}`, async () => {
+    const page = await confirmDeletion({
+      [LOCK]: NOT_LOCKED,
+      "/api/evermatter/deletion/confirm": {
+        status: 401,
+        body: { error: { code, message: "Refused." } },
+      },
+    });
+    try {
+      assert.equal(document.querySelector("h1")!.textContent, title);
+      assert.equal(/Deletion may have started/.test(document.body.textContent!), started);
+      assert.ok(document.body.textContent!.includes("request a fresh deletion email"));
+      assert.equal(document.activeElement, document.querySelector("h1"));
+    } finally {
+      await page.close();
+    }
   });
-  try {
-    // The refusal can be the echo of a deletion that has started and ended the sign-in.
-    assert.match(document.body.textContent!, /Deletion may have started/);
-    assert.ok(document.body.textContent!.includes("request a fresh deletion email"));
-    assert.equal(document.activeElement, document.querySelector("h1"));
-  } finally {
-    await page.close();
-  }
-});
 
 // Catches an unlock dialog without Evermatter's focus ring, which its page's class gives.
 it("draws the unlock dialog in Evermatter's own colours", async () => {

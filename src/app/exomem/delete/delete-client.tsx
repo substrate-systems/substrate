@@ -37,6 +37,12 @@ const NOT_STARTED =
   "Deletion hasn’t started yet, but it still may. If it does, we email you when it is finished.";
 const SIGN_IN_FIRST = "Sign in to Evermatter on this device, then request a fresh deletion email.";
 
+// A wrong authenticator code answers 401 too, so the code decides and not the status.
+const sessionEnded = (error: unknown) =>
+  error instanceof HostedBrowserError && error.code === "EXOMEM_SESSION_INVALID";
+const linkSpent = (error: unknown) =>
+  error instanceof HostedBrowserError && error.code === "ACCESS_TOKEN_INVALID";
+
 // The page the deletion email opens: what is removed and what is kept, and one confirmation.
 export default function DeleteClient() {
   const startedRef = useRef(false);
@@ -113,10 +119,9 @@ export default function DeleteClient() {
         60_000
       );
     } catch (error) {
-      const signedOut = error instanceof HostedBrowserError && error.status === 401;
       // Deletion revokes the session, but a sign-in can also end for other reasons. A browser can
-      // send the request again by itself, and the echo of a started deletion is a 401.
-      if (signedOut || lostReply(error)) lostSession.current = csrf;
+      // send the request again by itself, and the echo of a started deletion finds no session.
+      if (sessionEnded(error) || lostReply(error)) lostSession.current = csrf;
       if (lostReply(error)) void readAfterLostReply();
       throw error;
     }
@@ -143,7 +148,7 @@ export default function DeleteClient() {
       tokenRef.current = null;
       setState("pending");
     } catch (error) {
-      if (error instanceof HostedBrowserError && error.status === 401) return signInEnded();
+      if (sessionEnded(error) || linkSpent(error)) return signInEnded();
       setMessage(lostReply(error) ? lockCopy.lostReply : friendlyHostedError(error));
       setState("error");
     }
@@ -158,7 +163,7 @@ export default function DeleteClient() {
       setState("pending");
       return null;
     } catch (error) {
-      if (error instanceof HostedBrowserError && error.status === 401) {
+      if (sessionEnded(error) || linkSpent(error)) {
         signInEnded();
         return { code: null, text: SIGN_IN_FIRST };
       }

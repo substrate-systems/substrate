@@ -620,7 +620,7 @@ export function SetupDialog({
       (error) =>
         errorCode(error) === "FACTOR_REFUSED"
           ? lockCopy.emailWrong
-          : errorCode(error) === "CEREMONY_EXPIRED"
+          : ["CEREMONY_EXPIRED", "EMAIL_CHECK_REQUIRED"].includes(errorCode(error) ?? "")
             ? lockCopy.emailCodeSpent
             : null
     );
@@ -1227,7 +1227,7 @@ function ManagePassword({
   email: string | null;
   gate: LockGate;
   /** With an `error`, the method may be saved although the answer does not say so. */
-  onDone: (error?: unknown) => Promise<void>;
+  onDone: (error?: unknown, credentialId?: string) => Promise<void>;
   onCancel: () => void;
 }) {
   const [password, setPassword] = useState("");
@@ -1334,7 +1334,7 @@ function ManagePasskey({
   version: number;
   gate: LockGate;
   /** With an `error`, the method may be saved although the answer does not say so. */
-  onDone: (error?: unknown) => Promise<void>;
+  onDone: (error?: unknown, credentialId?: string) => Promise<void>;
   onCancel: () => void;
 }) {
   const [passkeys, setPasskeys] = useState<PasskeyView[] | null>(null);
@@ -1404,7 +1404,7 @@ function ManagePasskey({
     } catch (error) {
       if (signal.aborted) return;
       appCodes.refused(errorCode(error));
-      if (mayBeSaved(error)) return onDone(error);
+      if (mayBeSaved(error)) return onDone(error, passkey.credentialId);
       setMessage(errorText(error, lockCopy.addMethodFailed));
     } finally {
       if (!signal.aborted) setBusy(false);
@@ -1708,14 +1708,22 @@ function ManageDialog({
   }
 
   /** Every saved method has a new wrap, also one that replaces another. */
-  function hasNewWrap(fresh: LockStatus) {
-    return fresh.wraps.some(
-      (wrap) => !status.wraps.some((before) => before.wrapId === wrap.wrapId)
-    );
+  function hasNewWrap(method: LockStatus["wraps"][number]["method"], credentialId?: string) {
+    return (fresh: LockStatus) =>
+      fresh.wraps.some(
+        (wrap) =>
+          wrap.method === method &&
+          (!credentialId || wrap.credentialId === credentialId) &&
+          !status.wraps.some((before) => before.wrapId === wrap.wrapId)
+      );
   }
 
   /** Reads the methods after a change. With an `error`, the read tells whether it was saved. */
-  async function done(error?: unknown, saved = hasNewWrap, notYet = lockCopy.notSavedYet) {
+  async function done(
+    error?: unknown,
+    saved: (fresh: LockStatus) => boolean = () => false,
+    notYet: string = lockCopy.notSavedYet
+  ) {
     // A new version would mint another code while the saved one was still on screen.
     choose("checking");
     const signal = gate.signal();
@@ -1740,7 +1748,7 @@ function ManageDialog({
             version={version}
             email={email}
             gate={gate}
-            onDone={done}
+            onDone={(error) => done(error, hasNewWrap("password"))}
             onCancel={() => choose("list")}
           />
         ) : mode === "passkey" ? (
@@ -1749,7 +1757,7 @@ function ManageDialog({
             root={root}
             version={version}
             gate={gate}
-            onDone={done}
+            onDone={(error, credentialId) => done(error, hasNewWrap("prf_passkey", credentialId))}
             onCancel={() => choose("list")}
           />
         ) : mode === "recovery" || mode === "contact" ? (

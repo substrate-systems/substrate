@@ -296,6 +296,12 @@ export function FactorFlow({
     setStep({ kind: "failed", message: fresh ? notYet : lockCopy.lostReply, retry: true });
   }
 
+  /** Closes this dialog, unless the person did that already and has another one open. */
+  function leave() {
+    if (gate.active()) onClose();
+  }
+
+  const codeLost = useRef(false);
   /** The confirmation of an app that got no clear answer. */
   const lostApp = useRef<{ id: string; firstFactor: boolean } | null>(null);
   function showAddedApp(fresh: SecurityCard) {
@@ -319,7 +325,7 @@ export function FactorFlow({
       return onSignedOut();
     if (lockText) return setStep({ kind: "failed", message: lockText, retry: true });
     if (error instanceof CeremonyError) {
-      if (error.failure === "aborted") return onClose();
+      if (error.failure === "aborted") return leave();
       return setStep({
         kind: "failed",
         message:
@@ -334,7 +340,12 @@ export function FactorFlow({
     if (code === "SESSION_CHECKS_SPENT")
       return setStep({ kind: "failed", message: flowCopy.checksSpent, retry: false });
     if (code === "CODE_KEY_CHANGE_REFUSED")
-      return setStep({ kind: "failed", message: flowCopy.codeChangeRefused, retry: false });
+      return setStep({
+        kind: "failed",
+        // The code whose answer was lost can be the one that is in the way.
+        message: codeLost.current ? lockCopy.newCodeNotConfirmed : flowCopy.codeChangeRefused,
+        retry: false,
+      });
     if (
       code === "FACTOR_LIMIT_REACHED" ||
       code === "PASSKEYS_UNAVAILABLE" ||
@@ -424,11 +435,12 @@ export function FactorFlow({
       if (!gate.active()) return;
       if (fresh && made(fresh)) return onClose();
       if (refused) throw error;
+      codeLost.current = latest.current.settled.codeKey !== null;
       const message = fresh ? notYet : lockCopy.lostReply;
       return setStep({ kind: "failed", message, retry: !!fresh });
     }
     await finish(false);
-    if (gate.active()) onClose();
+    leave();
   }
 
   /** Removes the task's passkey or app, with the cell's proof and app codes under the lock. */
@@ -491,7 +503,7 @@ export function FactorFlow({
       if (unread.current) {
         const { fresh, home } = await readOutcome("open");
         if (home) return onRecovered();
-        if (!fresh) return setStep({ kind: "failed", message: flowCopy.failed, retry: true });
+        if (!fresh) return setStep({ kind: "failed", message: lockCopy.lostReply, retry: true });
       }
       switch (task.op) {
         case "add_passkey": {
@@ -533,8 +545,11 @@ export function FactorFlow({
           return;
         }
         case "add_app": {
-          const { fresh } = lostApp.current ? await readOutcome("open") : { fresh: null };
-          if (fresh && showAddedApp(fresh)) return;
+          if (lostApp.current) {
+            const { fresh, home } = await readOutcome("open");
+            if (home) return onRecovered();
+            if (fresh && showAddedApp(fresh)) return;
+          }
           setStep({ kind: "app", enrolment: await startApp() });
           return;
         }
@@ -797,7 +812,7 @@ export function FactorFlow({
           }
           fresh={step.kind === "named"}
           onChanged={onChanged}
-          onDone={onClose}
+          onDone={leave}
           onSignedOut={onSignedOut}
         />
       );

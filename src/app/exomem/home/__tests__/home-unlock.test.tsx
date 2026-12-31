@@ -618,3 +618,18 @@ it("a retry after a lost deletion reply says that deletion may have started when
   assert.match(page.text(), /sign-in has ended/i);
   assert.match(page.text(), /deletion may have started/i);
 });
+
+// Catches a mistyped authenticator code that says that the sign-in has ended and the deletion begun.
+it("a wrong authenticator code for a locked deletion keeps the dialog open to type it again", async () => {
+  const page = await openGate("delete", false, false, (path) =>
+    path === DELETE
+      ? Promise.resolve(
+          Response.json({ error: { code: "FACTOR_REFUSED", message: "wrong" } }, { status: 401 })
+        )
+      : undefined
+  );
+  await page.unlock();
+  await page.until(() => page.text().includes(lockCopy.appCodeRefused), "the refusal");
+  assert.ok(document.querySelector("dialog[open] form"));
+  assert.doesNotMatch(page.text(), /sign-in has ended|deletion may have started/i);
+});
