@@ -29,11 +29,19 @@ const LockedCellGate = dynamic(() =>
   import("../_lock/locked-cell").then((module) => module.LockedCellGate)
 );
 
-type State = "checking" | "ready" | "deleting" | "pending" | "signed-out" | "error";
+type State = "checking" | "ready" | "deleting" | "pending" | "signed-out" | "unread" | "error";
 
 const TITLE = "Delete your Evermatter?";
 const LINK_SPENT = "This deletion link is incomplete or has expired.";
+const NOT_STARTED =
+  "Deletion hasn’t started yet, but it still may. If it does, we email you when it is finished.";
 const SIGN_IN_FIRST = "Sign in to Evermatter on this device, then request a fresh deletion email.";
+
+// A wrong authenticator code answers 401 too, so the code decides and not the status.
+const sessionEnded = (error: unknown) =>
+  error instanceof HostedBrowserError && error.code === "EXOMEM_SESSION_INVALID";
+const linkSpent = (error: unknown) =>
+  error instanceof HostedBrowserError && error.code === "ACCESS_TOKEN_INVALID";
 
 // The page the deletion email opens: what is removed and what is kept, and one confirmation.
 export default function DeleteClient() {
@@ -43,6 +51,10 @@ export default function DeleteClient() {
   const [message, setMessage] = useState("");
   // A locked cell's deletion waits on the unlock gate, which signs for this account's cell.
   const [gate, setGate] = useState<LockStatus | null>(null);
+  // The CSRF token of the sign-in that sent a deletion without an answer; null when there is none.
+  const lostSession = useRef<string | null>(null);
+  const sends = useRef(0);
+  const [rereading, setRereading] = useState(false);
 
   useEffect(() => {
     if (startedRef.current) return;
@@ -60,8 +72,45 @@ export default function DeleteClient() {
     });
   }, []);
 
+  function signInEnded() {
+    setGate(null);
+    // After a lost reply, the deletion itself may have ended the sign-in.
+    if (lostSession.current !== null) {
+      tokenRef.current = null;
+      setState("signed-out");
+    } else {
+      setMessage(SIGN_IN_FIRST);
+      setState("error");
+    }
+  }
+
+  /** Reads whether the sign-in that sent a deletion without an answer still works, and says so. */
+  async function readAfterLostReply() {
+    const sent = sends.current;
+    const read = await readStatus().then(
+      () => "live",
+      (reason) => (reason instanceof SignedOutError ? "ended" : "unread")
+    );
+    // A retry sent while this read was away gives its own answer.
+    if (!tokenRef.current || sends.current !== sent) return;
+    setGate(null);
+    if (read === "unread") return setState("unread");
+    // Another account's sign-in says nothing about this deletion.
+    if (read === "ended" || csrfCookie() !== lostSession.current) return signInEnded();
+    // A deletion ends the sign-in in the same step, but a request can still be on its way.
+    setMessage(NOT_STARTED);
+    setState("ready");
+  }
+
+  async function readAgain() {
+    setRereading(true);
+    await readAfterLostReply();
+    setRereading(false);
+  }
+
   async function sendDeletion(lock: LockedCellProof) {
     const csrf = csrfCookie();
+    sends.current += 1;
     try {
       // Deletion can make several consecutive calls to the billing provider.
       await postLockChange(
@@ -70,15 +119,10 @@ export default function DeleteClient() {
         60_000
       );
     } catch (error) {
-      if (lostReply(error) && csrfCookie() === csrf) {
-        // Deletion revokes the session, but a sign-in can also end for other reasons.
-        void readStatus().catch((reason) => {
-          if (!(reason instanceof SignedOutError) || csrfCookie() !== csrf) return;
-          tokenRef.current = null;
-          setGate(null);
-          setState("signed-out");
-        });
-      }
+      // Deletion revokes the session, but a sign-in can also end for other reasons. A browser can
+      // send the request again by itself, and the echo of a started deletion finds no session.
+      if (sessionEnded(error) || lostReply(error)) lostSession.current = csrf;
+      if (lostReply(error)) void readAfterLostReply();
       throw error;
     }
   }
@@ -89,8 +133,9 @@ export default function DeleteClient() {
     setMessage("");
     const lock = await readLockedCell();
     if (lock.kind === "unknown") {
-      setMessage(lock.signedOut ? SIGN_IN_FIRST : lockCopy.lockUnreadable);
-      setState(lock.signedOut ? "error" : "ready");
+      if (lock.signedOut) return signInEnded();
+      setMessage(lockCopy.lockUnreadable);
+      setState("ready");
       return;
     }
     if (lock.kind === "locked") {
@@ -103,13 +148,8 @@ export default function DeleteClient() {
       tokenRef.current = null;
       setState("pending");
     } catch (error) {
-      setMessage(
-        error instanceof HostedBrowserError && error.status === 401
-          ? SIGN_IN_FIRST
-          : lostReply(error)
-            ? lockCopy.lostReply
-            : friendlyHostedError(error)
-      );
+      if (sessionEnded(error) || linkSpent(error)) return signInEnded();
+      setMessage(lostReply(error) ? lockCopy.lostReply : friendlyHostedError(error));
       setState("error");
     }
   }
@@ -123,7 +163,8 @@ export default function DeleteClient() {
       setState("pending");
       return null;
     } catch (error) {
-      if (error instanceof HostedBrowserError && error.status === 401) {
+      if (sessionEnded(error) || linkSpent(error)) {
+        signInEnded();
         return { code: null, text: SIGN_IN_FIRST };
       }
       return {
@@ -139,12 +180,14 @@ export default function DeleteClient() {
       <JourneyPage
         kind="stop"
         stepKey={
-          state === "pending" || state === "signed-out" || state === "error" ? state : "confirm"
+          state === "checking" || state === "ready" || state === "deleting" ? "confirm" : state
         }
         // An answer to the person's press takes the focus that the pressed button had.
         focusHeading={
           state === "pending" ||
           state === "signed-out" ||
+          state === "unread" ||
+          (state === "ready" && message !== "") ||
           (state === "error" && message !== LINK_SPENT)
         }
       >
@@ -163,12 +206,27 @@ export default function DeleteClient() {
           </>
         ) : state === "signed-out" ? (
           <>
+            {/* No sign-in link: an account in deletion gets no sign-in code. */}
+            <StepHeading title="Your sign-in has ended" />
+            <StepNotice attention announce>
+              Deletion may have started. If it has, we email you when it is finished.
+            </StepNotice>
+            <StepNote>If you can still sign in, request a fresh deletion email from Home.</StepNote>
+          </>
+        ) : state === "unread" ? (
+          <>
             <StepHeading title="Check whether deletion started" />
             <StepNotice attention announce>
-              Your sign-in has ended. Deletion may have started. If it has, we email you when it is
+              Can’t reach Evermatter. Deletion may have started. If it has, we email you when it is
               finished.
             </StepNotice>
-            <StepLink href={productHref("/exomem/sign-in")}>Sign in again to check</StepLink>
+            <StepActions
+              primary={{
+                label: rereading ? "Checking…" : "Check again",
+                working: rereading,
+                onClick: () => void readAgain(),
+              }}
+            />
           </>
         ) : state === "error" ? (
           <>
@@ -223,11 +281,7 @@ export default function DeleteClient() {
             email={null}
             run={runLockedDelete}
             onClose={() => setGate(null)}
-            onSignedOut={() => {
-              setGate(null);
-              setMessage(SIGN_IN_FIRST);
-              setState("error");
-            }}
+            onSignedOut={signInEnded}
           />
         </div>
       ) : null}

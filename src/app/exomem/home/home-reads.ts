@@ -50,7 +50,13 @@ export function useHomeReads(
   const account = accountSnapshot?.view ?? null;
   const [accountRead, setAccountRead] = useState<AccountRead>("loading");
   const [billing, setBilling] = useState<HomeBilling | null>(null);
-  const [failedBillingControl, setFailedBillingControl] = useState<BillingControl | null>(null);
+  const [failedBillingControl, showFailedBilling] = useState<BillingControl | null>(null);
+  // Counts each attempt's start and failure, so an older account read cannot hide a newer error.
+  const billingRevision = useRef(0);
+  const setFailedBillingControl = useCallback((control: BillingControl | null) => {
+    billingRevision.current += 1;
+    showFailedBilling(control);
+  }, []);
   const [apps, setApps] = useState<HomeApp[] | null>(null);
   const [appsFailed, setAppsFailed] = useState(false);
   const [levels, setLevels] = useState<HomeLevels | typeof NOT_RELEASED | null>(
@@ -146,6 +152,7 @@ export function useHomeReads(
   const refreshAccount = useCallback(async () => {
     const requestCsrf = csrfCookie();
     const revision = monthlyUpdateRevision.current;
+    const billingAtStart = billingRevision.current;
     if (!mounted.current || detectReplacementSession(requestCsrf)) return;
     try {
       const next = await readAccount();
@@ -155,7 +162,7 @@ export function useHomeReads(
         accountKnown.current = true;
         setAccountSnapshot({ view: next.account, csrfToken: next.csrfToken });
         setBilling(next.billing);
-        setFailedBillingControl(null);
+        if (billingAtStart === billingRevision.current) showFailedBilling(null);
         setAccountRead("known");
       } else if (!accountKnown.current) {
         setAccountRead("failed");

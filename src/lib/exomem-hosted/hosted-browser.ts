@@ -27,6 +27,12 @@ export class HostedBrowserError extends Error {
   }
 }
 
+/** Whether the server refused the request. A lost or cut-off reply, whatever its status line said, and a
+ * server fault leave the outcome open. */
+export function serverRefused(error: unknown): boolean {
+  return error instanceof HostedBrowserError && error.status >= 400 && error.status < 500;
+}
+
 function errorFrom(value: unknown): HostedErrorBody {
   if (value && typeof value === "object" && !Array.isArray(value)) {
     const body = value as Record<string, unknown>;

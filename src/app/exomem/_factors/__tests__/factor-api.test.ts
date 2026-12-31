@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it, mock } from "node:test";
-import { savePasskey, serverRefused } from "../factor-api";
+import { serverRefused } from "@/lib/exomem-hosted/hosted-browser";
+import { savePasskey } from "../factor-api";
 
 // The flow tells the passkey provider to drop a passkey only when the server refused it. After any
 // other failure the server may hold the passkey, and dropping it would cost the person that key.

@@ -31,6 +31,8 @@ export const lockCopy = {
   working: "Working…",
   failed: "That didn’t finish. Try again.",
   lostReply: "Can’t reach Evermatter. Check the status before trying again.",
+  /** After a lost answer: a read that lacks the change does not prove that it will not come. */
+  notSavedYet: "That isn’t saved yet, but it still may be. Try again.",
   retryAction: "Try again",
 
   warningTitle: "Before you lock your vault",
@@ -146,6 +148,12 @@ export const lockCopy = {
   codeReplaceConfirm: (kind: "recovery" | "contact") =>
     kind === "recovery" ? "Type the new recovery code" : "Type the new contact code",
   codeSavedContinue: "I saved the new code",
+  newCodeNotConfirmed: "The new code isn’t confirmed yet. Keep every code you have and try again.",
+  lockNotOnYet:
+    "The lock isn’t on yet, but it may still turn on. Keep the codes you saved and try again.",
+  lockFromElsewhere:
+    "The lock was turned on in another window. Use the codes you saved there, not the ones from here.",
+  emailCodeSpent: "This code no longer works. Send a new one.",
   addMethodFailed: "The unlock method could not be added. Try again.",
   removeLastUnlock:
     "A locked vault needs at least one working unlock method. Add another before removing this one.",

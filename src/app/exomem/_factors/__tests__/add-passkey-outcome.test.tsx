@@ -4,6 +4,7 @@ import { JSDOM } from "jsdom";
 import { act, createElement } from "react";
 import type { PasskeyView } from "@/lib/exomem-hosted/passkeys";
 import type { SecurityCard } from "@/lib/exomem-hosted/security-card";
+import { lockCopy } from "../../_lock/copy";
 import type { FactorTask } from "../factor-flow";
 
 // The reply to a save does not settle whether the server holds the passkey: it can get lost, and a
@@ -169,6 +170,7 @@ async function addPasskey(
     saves,
     recovered,
     failed: dom.window.document.body.textContent!.includes("That didn’t finish"),
+    notYet: dom.window.document.body.textContent!.includes(lockCopy.notSavedYet),
   };
 }
 
@@ -191,9 +193,9 @@ it("finishes when the reply got lost and the card lists the passkey", async () =
 });
 
 it("asks to try again after a lost reply, and leaves the passkey with its provider", async () => {
-  const { outcomes, failed } = await addPasskey(lost, card);
+  const { outcomes, notYet } = await addPasskey(lost, card);
   assert.deepEqual(outcomes, ["open"]);
-  assert.equal(failed, true);
+  assert.equal(notYet, true);
   assert.deepEqual(dropped, []);
 });
 

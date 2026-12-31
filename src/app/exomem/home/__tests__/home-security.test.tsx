@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { act } from "react";
+import { cardCopy, flowCopy } from "../../_factors/copy";
+import { lockCopy } from "../../_lock/copy";
 import { FACTORS, home, nextFrame, NONE } from "./home-fixture";
 
 const app = {
@@ -58,6 +60,174 @@ it("removing a passkey returns focus to Sign-in when its Remove button goes away
   assert.equal(document.activeElement?.tagName, "H2");
   assert.equal(document.activeElement?.textContent, "Sign-in");
 });
+
+it("a lost reply to removing the app closes the dialog when the reread finds no app", async () => {
+  const factors = {
+    ...FACTORS,
+    factorsOn: true,
+    card: {
+      ...FACTORS.card,
+      authenticatorApp: app as typeof app | null,
+      factorCheckedAt: new Date().toISOString(),
+    },
+  };
+  const page = await home(NONE, undefined, factors);
+  page.api.answerFactorDelete(() => {
+    factors.card.authenticatorApp = null;
+    throw new TypeError("lost reply");
+  });
+  await page.click("Remove");
+  await pressInDialog(document.querySelector("dialog[open]")!, "Remove");
+  assert.deepEqual(
+    page.api.factorDeletes.map((sent) => sent.path),
+    [factorsPath + "/app"]
+  );
+  assert.ok(!document.querySelector("dialog[open]"));
+  assert.ok(document.querySelector('button[aria-label="Add an authenticator app"]'));
+});
+
+for (const saved of [true, false]) {
+  it(`after a server fault, a new recovery code ${saved ? "on the card closes" : "missing from the card keeps"} the dialog`, async () => {
+    const code = { id: "old", kind: "recovery", version: 1, createdAt: app.createdAt };
+    const factors = {
+      ...FACTORS,
+      factorsOn: true,
+      tenantId: "22222222-2222-4222-8222-222222222222",
+      card: {
+        ...FACTORS.card,
+        codeKeys: [code],
+        highestCodeKeyVersion: 1,
+        mailboxProofUntil: new Date(Date.now() + 600_000).toISOString(),
+      },
+    };
+    let sent = 0;
+    const page = await home(NONE, undefined, factors, undefined, {
+      intercept(path, init) {
+        if (path !== factorsPath + "/code-keys" || init?.method !== "PUT") return;
+        sent += 1;
+        if (saved) factors.card.codeKeys = [{ ...code, id: "new", version: 2 }];
+        return Promise.resolve(Response.json({ success: false }, { status: 502 }));
+      },
+    });
+    await page.click(cardCopy.replace);
+    await pressInDialog(document.querySelector("dialog[open]")!, cardCopy.replace);
+    const minted = document.querySelector('dialog[open] [role="group"] p')!.textContent!;
+    await page.click(flowCopy.saved);
+    await page.type(flowCopy.typeBackLabel("recovery"), minted);
+    await page.submit(flowCopy.continue);
+    await page.until(
+      () => !document.querySelector("dialog[open]") || page.button(flowCopy.tryAgain),
+      "the outcome"
+    );
+    assert.equal(sent, 1);
+    assert.equal(!!document.querySelector("dialog[open]"), !saved);
+    assert.equal(page.text().includes(lockCopy.newCodeNotConfirmed), !saved);
+  });
+}
+
+// Catches a late answer that closes the next dialog, which then looks like a saved change.
+for (const lost of [true, false]) {
+  it(`the ${lost ? "lost" : "slow"} answer of a closed removal leaves the next dialog open`, async () => {
+    const factors = {
+      ...FACTORS,
+      factorsOn: true,
+      tenantId: "22222222-2222-4222-8222-222222222222",
+      card: {
+        ...FACTORS.card,
+        authenticatorApp: app as typeof app | null,
+        codeKeys: [{ id: "old", kind: "recovery", version: 1, createdAt: app.createdAt }],
+        highestCodeKeyVersion: 1,
+        factorCheckedAt: new Date().toISOString(),
+        mailboxProofUntil: new Date(Date.now() + 600_000).toISOString(),
+      },
+    };
+    const answer = Promise.withResolvers<Response>();
+    const page = await home(NONE, undefined, factors, undefined, {
+      intercept(path, init) {
+        if (path === factorsPath + "/app" && init?.method === "DELETE") return answer.promise;
+      },
+    });
+    await page.click("Remove");
+    await pressInDialog(document.querySelector("dialog[open]")!, "Remove");
+    await act(async () => {
+      document
+        .querySelector("dialog[open]")!
+        .dispatchEvent(new page.dom.window.Event("cancel", { cancelable: true }));
+    });
+    assert.ok(!document.querySelector("dialog[open]"));
+    await page.click(cardCopy.replace);
+    assert.ok(document.querySelector("dialog[open]"));
+    factors.card.authenticatorApp = null;
+    await act(async () => {
+      if (lost) answer.reject(new TypeError("lost reply"));
+      else answer.resolve(Response.json({ success: true }));
+    });
+    await page.until(
+      () => document.querySelector('button[aria-label="Add an authenticator app"]'),
+      "the card without the app"
+    );
+    assert.ok(document.querySelector("dialog[open]"));
+  });
+}
+
+// Catches a failure shown for an app that the server has saved, whose owner then deletes it.
+for (const [outcome, saved, confirmedAt] of [
+  ["confirmed", true, app.confirmedAt],
+  ["still unconfirmed", false, null],
+] as const) {
+  it(`a lost answer to a new app's first code says that the app is ${outcome}`, async () => {
+    const factors = {
+      ...FACTORS,
+      factorsOn: true,
+      card: {
+        ...FACTORS.card,
+        authenticatorApp: null as unknown,
+        codeKeys: [{ id: "old", kind: "recovery", version: 1, createdAt: app.createdAt }],
+        highestCodeKeyVersion: 1,
+        factorCheckedAt: new Date().toISOString(),
+        mailboxProofUntil: new Date(Date.now() + 600_000).toISOString(),
+      },
+    };
+    const page = await home(NONE, undefined, factors, undefined, {
+      intercept(path, init) {
+        if (path === factorsPath + "/app" && init?.method === "POST")
+          return Promise.resolve(
+            Response.json({
+              success: true,
+              authenticatorId: "app",
+              uri: "otpauth://totp/test?secret=ABCDEFGH",
+              secretText: "ABCDEFGH",
+            })
+          );
+        if (path !== factorsPath + "/app/confirm") return;
+        factors.card.authenticatorApp = { ...app, confirmedAt };
+        return Promise.reject(new TypeError("lost reply"));
+      },
+    });
+    const add = document.querySelector<HTMLButtonElement>(
+      'button[aria-label="Add an authenticator app"]'
+    );
+    await act(async () => add!.click());
+    await page.until(
+      () => document.querySelector('input[name="authenticator-code"]'),
+      "the app code"
+    );
+    await act(async () => {
+      const field = document.querySelector<HTMLInputElement>('input[name="authenticator-code"]')!;
+      Object.getOwnPropertyDescriptor(
+        page.dom.window.HTMLInputElement.prototype,
+        "value"
+      )!.set!.call(field, "123456");
+      field.dispatchEvent(new page.dom.window.Event("input", { bubbles: true }));
+    });
+    await page.until(
+      () => page.button(flowCopy.done) || page.button(flowCopy.tryAgain),
+      "the outcome"
+    );
+    assert.equal(!!page.button(flowCopy.done), saved);
+    assert.equal(page.text().includes(lockCopy.notSavedYet), !saved);
+  });
+}
 
 for (const recovered of [false, true]) {
   const close = recovered ? "Done" : "Not now";

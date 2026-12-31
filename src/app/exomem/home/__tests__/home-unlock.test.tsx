@@ -529,10 +529,8 @@ for (const [action, request] of [
         await reread(Response.json({ error: { code: "EXOMEM_SESSION_INVALID" } }, { status: 401 }));
         assert.match(page.text(), /sign-in has ended/i);
         assert.match(page.text(), /deletion may have started/i);
-        assert.match(
-          document.querySelector('a[href$="/sign-in"]')?.textContent ?? "",
-          /sign in again to check/i
-        );
+        assert.match(page.text(), /we email you when it is finished/i);
+        assert.ok(!document.querySelector('a[href$="/sign-in"]'), "a sign-in shows nothing");
         assert.doesNotMatch(page.text(), /Deletion is in progress|Keep my Evermatter/);
       } else if (action === "wait") {
         await reread(Response.json({ ...page.status, wait: null }));
@@ -575,4 +573,63 @@ it("the locked card clears the lost cancellation warning when the status read su
   await reread(Response.json({ ...page.status, wait: null }));
   assert.ok(!page.button(lockCopy.cancelWait));
   assert.ok(!page.text().includes(lockCopy.lostReply));
+});
+
+for (const place of ["dialog", "card"]) {
+  it(`the ${place} says that the request wasn’t cancelled when it is still live after a lost reply`, async () => {
+    const cancel = Promise.withResolvers<Response>();
+    const page = await openGate("wait", false, true, (path) =>
+      path === CANCEL ? cancel.promise : undefined
+    );
+    await page.unlock();
+    await page.until(() => page.requests.includes(CANCEL), "the cancellation");
+    if (place === "card") await page.escape();
+    const reread = page.pause(LOCK);
+    await act(async () => cancel.reject(new TypeError("offline")));
+    assert.ok(page.text().includes(lockCopy.lostReply));
+    await reread(Response.json(page.status));
+    assert.equal(!!document.querySelector("dialog[open]"), place === "dialog");
+    assert.ok(page.text().includes(lockCopy.cancelFailed));
+    assert.ok(!page.text().includes(lockCopy.lostReply));
+  });
+}
+
+it("a retry after a lost deletion reply says that deletion may have started when the sign-in has ended", async () => {
+  let sent = 0;
+  const page = await openGate("delete", false, false, (path) => {
+    if (path !== DELETE) return;
+    sent += 1;
+    return sent === 1
+      ? Promise.reject(new TypeError("lost reply"))
+      : Promise.resolve(
+          Response.json({ error: { code: "EXOMEM_SESSION_INVALID" } }, { status: 401 })
+        );
+  });
+  // The retry goes out while the reread is still away.
+  page.pause("/api/evermatter/status");
+  await page.unlock();
+  await page.until(() => page.text().includes(lockCopy.lostReply), "the lost reply");
+  const form = document.querySelector("dialog[open] form")!;
+  await act(async () => {
+    form.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+  });
+  await page.until(() => !document.querySelector("dialog[open]"), "the answer to the retry");
+  assert.equal(sent, 2);
+  assert.match(page.text(), /sign-in has ended/i);
+  assert.match(page.text(), /deletion may have started/i);
+});
+
+// Catches a mistyped authenticator code that says that the sign-in has ended and the deletion begun.
+it("a wrong authenticator code for a locked deletion keeps the dialog open to type it again", async () => {
+  const page = await openGate("delete", false, false, (path) =>
+    path === DELETE
+      ? Promise.resolve(
+          Response.json({ error: { code: "FACTOR_REFUSED", message: "wrong" } }, { status: 401 })
+        )
+      : undefined
+  );
+  await page.unlock();
+  await page.until(() => page.text().includes(lockCopy.appCodeRefused), "the refusal");
+  assert.ok(document.querySelector("dialog[open] form"));
+  assert.doesNotMatch(page.text(), /sign-in has ended|deletion may have started/i);
 });

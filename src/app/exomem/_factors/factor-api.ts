@@ -73,12 +73,6 @@ export function refusalCode(error: unknown): string | null {
   return error instanceof HostedBrowserError ? error.code : null;
 }
 
-/** Whether the server refused the request. A lost or cut-off reply, whatever its status line said, and a
- * server fault leave the outcome open. */
-export function serverRefused(error: unknown): boolean {
-  return error instanceof HostedBrowserError && error.status >= 400 && error.status < 500;
-}
-
 // --- Home ---
 
 export type FactorsRead = {
@@ -351,16 +345,19 @@ export async function startSignInReset(): Promise<{ requestedAt: string; dueAt: 
 
 export async function finishSignInReset(): Promise<SignedIn> {
   return {
-    destination: (
-      await factorCall<{ destination: string }>("/api/evermatter/access/reset/finish")
-    ).destination,
+    destination: (await factorCall<{ destination: string }>("/api/evermatter/access/reset/finish"))
+      .destination,
   };
 }
 
 /** The cancel page's outcome: "cancelled" when a waiting reset ended. */
 export type ResetCancelOutcome = "cancelled";
 
-export async function cancelResetWithApp(email: string, code: string, nextCode: string): Promise<ResetCancelOutcome> {
+export async function cancelResetWithApp(
+  email: string,
+  code: string,
+  nextCode: string
+): Promise<ResetCancelOutcome> {
   return (
     await factorCall<{ reset: ResetCancelOutcome }>(
       "/api/evermatter/access/reset/cancel/app",
