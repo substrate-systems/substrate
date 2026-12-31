@@ -94,7 +94,7 @@ const plain = (text: string) =>
     .toLowerCase()
     .replace(/[‘’]/g, "'")
     .replace(/[“”]/g, '"')
-    .replace(/\b(do|does|did|is|are|was|has|have)n'?t\b/g, "$1 not");
+    .replace(/([ds])n'?t\b/g, "$1 not");
 
 export function DocsSearch() {
   const { query, matches, search } = useDocs();
