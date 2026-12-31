@@ -243,9 +243,21 @@ export function StorageDialog({
   }
 
   const title =
-    phase === "applied" ? "More storage added" : phase === "paid" ? "Making room" : "More storage";
+    phase === "applied" ? "More storage added" : phase === "paid" ? "Making room" : "Add storage";
+  const [smallest] = catalogue?.packs ?? [];
   return (
-    <Modal open onClose={onClose} title={title} width={420} phoneFullWidth placement="top">
+    <Modal
+      open
+      onClose={onClose}
+      title={title}
+      // Its line stands from the start, so that the head keeps its height when the size arrives.
+      meta={
+        smallest && operation?.capacityBytes == null
+          ? `${gigabytes(smallest.targetBytes - smallest.addedBytes)} GB now`
+          : "\u00a0"
+      }
+      placement="side"
+    >
       <div ref={content} className={styles.content}>
         <Swap k={phase} block>
           <div className={styles.content}>
@@ -259,16 +271,17 @@ export function StorageDialog({
             )}
             {catalogue && (phase === "pick" || phase === "failed" || phase === "superseded") && (
               <>
-                <p className={styles.text}>
-                  {phase === "failed"
-                    ? "The storage change did not go through. Check the price to try again."
-                    : "Add space for notes and files to your plan. Check the price before you confirm."}
-                </p>
+                {phase === "failed" && (
+                  <p className={styles.text}>
+                    The storage change did not go through. Check the price to try again.
+                  </p>
+                )}
                 <fieldset className={styles.packs} disabled={busy}>
                   <legend className="sr-only">Extra storage</legend>
                   {catalogue.packs.map((pack) => (
                     <RadioCard
                       key={pack.quantity}
+                      stacked
                       name={id}
                       value={String(pack.quantity)}
                       checked={quantity === pack.quantity}
@@ -383,11 +396,6 @@ export function StorageDialog({
           <p className={styles.text} role="status">
             {message}
           </p>
-        )}
-        {phase !== "applied" && (
-          <Button variant="ghost" size="dialog" onClick={onClose}>
-            {pending || phase === "payment_required" ? "Close" : "Cancel"}
-          </Button>
         )}
       </div>
     </Modal>

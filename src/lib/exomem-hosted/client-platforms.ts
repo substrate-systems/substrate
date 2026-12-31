@@ -23,6 +23,13 @@ export const CLIENT_PLATFORM_SETTINGS_URLS = {
   openai: "https://chatgpt.com/plugins",
 } as const satisfies Record<keyof typeof CLIENT_PLATFORM_NAMES, string>;
 
+/** What a person types in Claude Code to add the plugin, and then to sign in. */
+export const CLAUDE_CODE_PLUGIN_LINES = [
+  "/plugin marketplace add substrate-systems/evermatter-plugins",
+  "/plugin install evermatter@evermatter",
+  "/mcp",
+] as const;
+
 // The approved letter glyphs map to the schema's closed client_platform set.
 export const CLIENT_PLATFORM_GLYPHS = { claude: "C", openai: "G" } as const;
 

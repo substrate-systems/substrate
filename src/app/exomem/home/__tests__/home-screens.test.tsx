@@ -2,15 +2,16 @@ import assert from "node:assert/strict";
 import { it } from "node:test";
 import { act } from "react";
 import { consentStep } from "../../../../lib/exomem-hosted/consent-state";
-import { BILLING, FACTORS, home, NONE, OWNER } from "./home-fixture";
+import { CLAUDE_CODE_PLUGIN_LINES } from "../../../../lib/exomem-hosted/client-platforms";
+import { BILLING, CLAUDE, FACTORS, home, NONE, openDialog, OWNER } from "./home-fixture";
 
 const ready = { state: "ready", code: "CELL_READY" };
 const stopped = { state: "suspended", code: "EXOMEM_SUSPENDED" };
 const trouble = { state: "degraded", code: "CELL_NOT_READY" };
-const owner = ["Change…", "Delete…", "Turn on", "Add an authenticator app"];
-const manage = [...owner, "Manage billing", "Set up"];
-const running = [...manage, "Export", "Add files…"];
-const active = [...manage, "Export", "Add…", "Add storage"];
+const owner = ["Email", "Delete Evermatter", "Monthly update email", "Sign-in"];
+const manage = [...owner, "Manage billing", "Add an app"];
+const running = [...manage, "Export", "Add files"];
+const active = [...manage, "Export", "Add text or files", "Add storage"];
 const on = /memory is on/;
 
 const trial = consentStep({ effectiveState: "active", sourceState: "trialing" });
@@ -37,14 +38,14 @@ const screens: Screen[] = [
   ["active", ready, "connect", on, active, /7 notes/, 7],
   ["empty", ready, "connect", on, active, /No notes yet/, 0],
   ["trial", ready, trial, on, active],
-  ["reviewer", ready, "reviewer", on, ["Set up", "Export"], /Sample account/],
+  ["reviewer", ready, "reviewer", on, ["Add an app", "Export"], /Sample account/],
   [
     "failed payment",
     ready,
     "connect-read-only",
     /Read-only/,
-    [...owner, "Fix billing", "Set up", "Export"],
-    /saving is paused/,
+    [...owner, "Fix billing", "Add an app", "Export"],
+    /Nothing new is saved/,
   ],
   [
     "ended",
@@ -52,7 +53,7 @@ const screens: Screen[] = [
     "ended",
     /Subscription ended/,
     [...owner, "Resubscribe", "Export"],
-    /Off for now/,
+    /off for now/,
   ],
   [
     "paused subscription",
@@ -78,7 +79,7 @@ const screens: Screen[] = [
     ready,
     "unknown",
     /^Your Evermatter$/,
-    ["Set up", "Export"],
+    ["Add an app", "Export"],
     /account details can’t be read/,
   ],
   [
@@ -101,6 +102,7 @@ for (const [name, status, step, heading, controls, detail, notes] of screens) {
     const page = await home(NONE, undefined, { ...FACTORS, factorsOn: true }, undefined, {
       storageOffered: true,
       channelOn: true,
+      apps: [CLAUDE],
       intercept(path) {
         if (path === "/api/evermatter/account") {
           if (step === "unknown") return Promise.reject(new Error("offline"));
@@ -141,9 +143,7 @@ for (const [name, status, step, heading, controls, detail, notes] of screens) {
     assert.match(document.querySelector("h1")?.textContent ?? "", heading);
     if (detail) assert.match(page.text(), detail);
     for (const label of actions) {
-      const button =
-        page.button(label) ??
-        document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+      const button = page.button(label);
       assert.equal(Boolean(button), controls.includes(label), label);
       if (button)
         assert.ok(
@@ -158,6 +158,7 @@ for (const retry of ["Try now", "Check again"]) {
   it(`${retry} reaches the ready account without waiting for the next poll`, async () => {
     let waiting = true;
     const page = await home(NONE, undefined, undefined, undefined, {
+      apps: [CLAUDE],
       intercept(path) {
         if (waiting && path === "/api/evermatter/status")
           return retry === "Try now"
@@ -260,11 +261,107 @@ it("the storage warning and plan both open a usable choice of extra space", asyn
     await act(async () => button.click());
     assert.ok(document.querySelector('dialog[open] input[type="radio"]'));
     assert.ok(page.button("Check the price"));
-    const cancel = [...document.querySelectorAll<HTMLButtonElement>("dialog[open] button")].find(
-      (button) => button.textContent === "Cancel"
-    );
-    assert.ok(cancel);
-    await act(async () => cancel.click());
+    const close = document.querySelector<HTMLButtonElement>('dialog[open] [aria-label="Close"]');
+    assert.ok(close);
+    await act(async () => close.click());
     assert.ok(!document.querySelector("dialog[open]"));
   }
+});
+
+it("the first visit offers the ways in, and the pane shows the address to add", async () => {
+  const page = await home(NONE, undefined, undefined, undefined, { page: "overview" });
+  assert.equal(document.querySelector("h1")?.textContent, "Connect your first app");
+  const ways = [...document.querySelectorAll('section[aria-label="Apps"] button')];
+  assert.deepEqual(
+    ways.map((way) => way.querySelector("b")?.textContent),
+    ["Claude", "ChatGPT", "Claude Code", "Codex", "Another app"]
+  );
+  const codex = ways[3] as HTMLButtonElement;
+  await act(async () => codex.click());
+  const pane = document.querySelector("dialog[open]");
+  assert.equal(pane?.querySelector("h2")?.textContent, "Connect Codex");
+  assert.match(pane?.textContent ?? "", /https:\/\/cloud\.example\.test\/mcp\/v1/);
+  await page.click("Close");
+  assert.ok(!document.querySelector("dialog[open]"));
+});
+
+it("Claude Code gets its plugin's lines first, and the address on request", async () => {
+  const page = await home(NONE, undefined, undefined, undefined, { page: "overview" });
+  const way = [...document.querySelectorAll('section[aria-label="Apps"] button')].find(
+    (button) => button.querySelector("b")?.textContent === "Claude Code"
+  ) as HTMLButtonElement;
+  await act(async () => way.click());
+  const pane = openDialog()!;
+  assert.equal(pane.querySelector("h2")?.textContent, "Connect Claude Code");
+  for (const line of CLAUDE_CODE_PLUGIN_LINES) assert.ok(page.button(`Copy ${line}`), line);
+  assert.doesNotMatch(pane.textContent ?? "", /mcp\/v1/);
+  await page.click("Connect without the plugin");
+  assert.match(pane.textContent ?? "", /https:\/\/cloud\.example\.test\/mcp\/v1/);
+  for (const line of CLAUDE_CODE_PLUGIN_LINES) assert.ok(!page.button(`Copy ${line}`), line);
+  assert.deepEqual(
+    [...pane.querySelectorAll("h3")].map((title) => title.textContent),
+    ["Add Evermatter to Claude Code", "Give it its instructions"]
+  );
+  const waiting = [...pane.querySelectorAll('[role="status"]')].filter((line) =>
+    line.textContent?.startsWith("Waiting for")
+  );
+  assert.equal(waiting.length, 1, "one step waits, not two");
+  await page.click("Use the plugin instead");
+  assert.ok(page.button(`Copy ${CLAUDE_CODE_PLUGIN_LINES[0]}`));
+});
+
+it("each page has one title of its own, and only Overview has no way back", async () => {
+  const page = await home(NONE, undefined, undefined, undefined, {
+    page: "overview",
+    apps: [CLAUDE],
+  });
+  const titles = () => [...document.querySelectorAll("h1")].map((title) => title.textContent);
+  const wayBack = () => document.querySelector("[data-way-back]");
+  assert.deepEqual(titles(), ["Your memory is on"]);
+  assert.ok(!wayBack());
+  await page.open("apps");
+  assert.deepEqual(titles(), ["Apps"]);
+  assert.ok(wayBack());
+  await page.open("settings");
+  assert.deepEqual(titles(), ["Settings"]);
+  assert.ok(wayBack());
+  assert.deepEqual(page.api.unexpected, []);
+});
+
+it("a signed-out app says so on Overview and offers the way back in", async () => {
+  const gone = { ...CLAUDE, session: { state: "signed_out", since: "2026-01-02T00:00:00Z" } };
+  const page = await home(NONE, undefined, undefined, undefined, {
+    page: "overview",
+    apps: [gone],
+  });
+  assert.match(page.text(), /Claude is signed out/);
+  const link = [...document.links].find((link) => link.textContent === "Connect again");
+  assert.match(link?.pathname ?? "", /\/home\/apps$/);
+  await page.open("apps");
+  await page.click("Connect again");
+  assert.match(document.querySelector("dialog[open] h2")?.textContent ?? "", /Connect Claude/);
+});
+
+it("Disconnect asks once more in the app's pane and then keeps the app in view", async () => {
+  const page = await home(NONE, undefined, undefined, undefined, {
+    page: "apps",
+    apps: [CLAUDE],
+    intercept: (path) =>
+      path === "/api/evermatter/apps/claude/disconnect"
+        ? Promise.resolve(Response.json({}))
+        : undefined,
+  });
+  await page.click("Connection");
+  assert.equal(openDialog()?.querySelector("h2")?.textContent, "Claude");
+  await page.click("Disconnect Claude");
+  assert.match(page.text(), /It loses access until you connect it again\./);
+  assert.ok(!page.requests.some((path) => path.endsWith("/disconnect")));
+  await page.click("Cancel");
+  assert.doesNotMatch(page.text(), /It loses access/);
+  await page.click("Disconnect Claude");
+  await page.click("Disconnect Claude now");
+  assert.equal(page.requests.filter((path) => path.endsWith("/disconnect")).length, 1);
+  assert.match(page.text(), /disconnected · to use it again, connect from Claude/);
+  assert.equal(openDialog(), undefined);
+  assert.equal(document.activeElement?.textContent, "Connection");
 });

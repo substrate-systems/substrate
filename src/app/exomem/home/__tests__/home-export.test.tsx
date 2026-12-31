@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { it, type TestContext } from "node:test";
 import { act } from "react";
-import { FACTORS, LAPTOP, home, NONE, protectedExport } from "./home-fixture";
+import { FACTORS, LAPTOP, home, NONE, openDialog, protectedExport } from "./home-fixture";
 import {
   NO_KEYS_SIDE_RECORDS,
   verifyCeremonyProof,
@@ -10,6 +10,7 @@ import {
 } from "../../../../lib/exomem-hosted/ceremony-proof";
 import type { ExomemSql } from "../../../../lib/exomem-hosted/db";
 import { LOCK_CELL, LOCK_SESSION, lockedCellRoutes } from "./home-lock-fixture";
+import { cardCopy } from "../../_factors/copy";
 import { lockCopy } from "../../_lock/copy";
 import { ceremonyPublicKey } from "../../_lock/lock-format";
 
@@ -34,7 +35,7 @@ it("a theme menu opened while Home loads stays open when Home finishes loading",
   );
   assert.ok(menu(), "the click opens the menu");
   answerAccount();
-  await page.until(() => page.text().includes("Connected apps"), "the loaded Home");
+  await page.until(() => page.text().includes("Your data"), "the loaded Home");
   assert.ok(menu(), "loading Home keeps the header, so the open menu stays open");
 });
 
@@ -232,7 +233,8 @@ it("under the lock, a passkey's Remove runs the unlock and posts a proof the ser
     passkeysOffered: true,
     lockOn: true,
   });
-  await page.until(() => page.text().includes("Laptop"), "the passkey row");
+  await page.showSection(cardCopy.title);
+  assert.ok(page.text().includes("Laptop"), "the passkey row");
   await page.click("Remove");
   await clickInDialog(page, "Remove");
   await page.click("Use the recovery code");
@@ -259,6 +261,7 @@ it("under the lock, a cancelled unlock removes nothing and says so", async () =>
     factorsOn: true,
     lockOn: true,
   });
+  await page.showSection(cardCopy.title);
   await page.click("Remove");
   await clickInDialog(page, "Remove");
   await page.until(() => page.button("Use the recovery code"), "the unlock");
@@ -275,11 +278,13 @@ it("under the lock, a tab that already unlocked signs the app's removal without 
     factorsOn: true,
     lockOn: true,
   });
+  await page.showSection(lockCopy.sectionTitle);
   await page.click("Unlock…");
   await page.click("Use the recovery code");
   await page.type("Recovery or contact code", cell.recoveryCode);
   await page.submit("Unlock");
   await page.until(() => !page.button("Unlock…"), "the unlocked lock section");
+  await page.showSection(cardCopy.title);
   await page.click("Remove");
   await clickInDialog(page, "Remove");
   await page.until(() => page.api.factorDeletes.length === 1, "the removal");
@@ -310,6 +315,7 @@ it("under the lock, removing the app asks for its code, stays open on a wrong on
         )
       : null
   );
+  await page.showSection(cardCopy.title);
   await page.click("Remove");
   await clickInDialog(page, "Remove");
   await page.click("Use the recovery code");
@@ -351,6 +357,7 @@ it("under the lock, removing the app sends its current and next codes once a ref
         )
       : null
   );
+  await page.showSection(cardCopy.title);
   await page.click("Remove");
   await clickInDialog(page, "Remove");
   await page.click("Use the recovery code");
@@ -395,7 +402,8 @@ it("with the lock off, a passkey's Remove sends no proof and asks for no unlock"
     passkeysOffered: true,
     lockOn: false,
   });
-  await page.until(() => page.text().includes("Laptop"), "the passkey row");
+  await page.showSection(cardCopy.title);
+  assert.ok(page.text().includes("Laptop"), "the passkey row");
   await page.click("Remove");
   await clickInDialog(page, "Remove");
   await page.until(() => page.api.factorDeletes.length === 1, "the removal");
@@ -408,6 +416,7 @@ it("with the lock off, a passkey's Remove sends no proof and asks for no unlock"
 it("the held root and the export's own unlock survive a change of page", async () => {
   const cell = await lockedCellRoutes();
   const page = await home(NONE, cell.routes);
+  await page.showSection(lockCopy.sectionTitle);
   await page.click("Unlock…");
   await page.click("Use the recovery code");
   await page.type("Recovery or contact code", cell.recoveryCode);
@@ -415,6 +424,7 @@ it("the held root and the export's own unlock survive a change of page", async (
   await page.until(() => !page.button("Unlock…"), "the unlocked lock section");
   await page.show(false);
   await page.show(true);
+  await page.showSection(lockCopy.sectionTitle);
   await page.until(() => page.text().includes(lockCopy.unlockedBody), "the held root");
 
   await page.click("Export");
@@ -496,6 +506,7 @@ it("Cancel dismisses the browser passkey prompt and ignores a late credential", 
         : undefined,
   });
   const prompts = passkeyPrompts(t);
+  await page.showSection(lockCopy.sectionTitle);
   await page.click("Unlock…");
   await page.click(lockCopy.usePasskey);
   await page.until(() => prompts.length, "the browser prompt");
@@ -531,6 +542,7 @@ it("closing Manage aborts either browser prompt during passkey enrolment", async
           : undefined,
     }
   );
+  await page.showSection(lockCopy.sectionTitle);
   await page.click(lockCopy.unlock);
   await page.click(lockCopy.useRecoveryCode);
   await page.type(lockCopy.codeUnlockLabel, cell.recoveryCode);
@@ -549,12 +561,12 @@ it("closing Manage aborts either browser prompt during passkey enrolment", async
     }
     const prompt = prompts.shift()!;
     assert.equal(prompt.signal.aborted, false);
-    const dialog = document.querySelector("dialog[open]");
+    const dialog = openDialog();
     assert.ok(dialog);
     await act(async () => {
       dialog.dispatchEvent(new window.Event("cancel", { cancelable: true }));
     });
-    assert.ok(!document.querySelector("dialog[open]"));
+    assert.ok(!openDialog());
     assert.ok(prompt.signal.aborted, `closing Manage must abort prompt ${number}`);
     await act(async () => prompt.resolve(null));
   }

@@ -14,7 +14,7 @@ type SegmentedSwitchProps<T extends string> = {
   onChange: (value: T) => void;
   /** What the selected segment does; its line keeps its height across segments. */
   description?: ReactNode;
-  /** page: a flow page's switch · row: Home's compact rows. */
+  /** page: a flow page's switch · row: Home's. */
   size?: "page" | "row";
 };
 

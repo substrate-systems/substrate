@@ -381,12 +381,15 @@ export type RequestOrigin = {
 };
 
 /**
- * Where the answer goes, which the app cannot make up. A scheme says that it is one: an app may
- * own any, and `claude.ai:` must not read as a web address.
+ * A redirect to an app's own scheme. It says that it is a scheme: an app may own any, and
+ * `claude.ai:` must not read as a web address.
  */
+export const schemeCopy = (scheme: string): string => `an app on this device (scheme “${scheme}:”)`;
+
+/** Where the answer goes, which the app cannot make up. */
 export function destinationCopy(app: RequestOrigin): string {
   if (app.loopback) return "this computer";
-  return app.ownScheme ? `an app on this device (scheme “${app.redirectHost}:”)` : app.redirectHost;
+  return app.ownScheme ? schemeCopy(app.redirectHost) : app.redirectHost;
 }
 
 /** The same for the foot, where an app on this computer goes by its name too. */

@@ -2,7 +2,10 @@ import { productHref } from "@/lib/exomem/product-href";
 import Link from "next/link";
 import { INVOLVEMENT_LEVELS } from "@/components/exomem/involvement-levels";
 import { McpAddressCode } from "@/components/exomem/mcp-address";
-import { CLIENT_PLATFORM_LISTING_URLS } from "@/lib/exomem-hosted/client-platforms";
+import {
+  CLAUDE_CODE_PLUGIN_LINES,
+  CLIENT_PLATFORM_LISTING_URLS,
+} from "@/lib/exomem-hosted/client-platforms";
 import { exomemCloudMcpUrlOrNull } from "@/lib/exomem-hosted/cloud-config";
 import { cloudExportsEnabled } from "@/lib/exomem-hosted/cloud-exports";
 import { cloudHomeChannelEnabled } from "@/lib/exomem-hosted/cloud-home-mcp";
@@ -83,13 +86,14 @@ export default function ExomemDocsPage() {
           </p>
           <ol>
             <li>
-              Run <code>/plugin marketplace add substrate-systems/evermatter-plugins</code>.
+              Run <code>{CLAUDE_CODE_PLUGIN_LINES[0]}</code>.
             </li>
             <li>
-              Run <code>/plugin install evermatter@evermatter</code>.
+              Run <code>{CLAUDE_CODE_PLUGIN_LINES[1]}</code>.
             </li>
             <li>
-              Run <code>/mcp</code>, select <code>evermatter</code>, and sign in.
+              Run <code>{CLAUDE_CODE_PLUGIN_LINES[2]}</code>, select <code>evermatter</code>, and
+              sign in.
             </li>
           </ol>
           <p>
@@ -121,9 +125,9 @@ export default function ExomemDocsPage() {
             <li>Open the connector or MCP server settings of your app.</li>
             <li>Add a remote server with {theAddress}.</li>
             <li>Sign in to Evermatter with your email, and approve the connection.</li>
-            <li>On {home}, find “Instructions”, and select “Copy” in the row of your app.</li>
+            <li>On {home}, open “Apps”, select your app, and copy its “Instructions”.</li>
             <li>
-              Paste the text where the row says: the instructions of your app, or its rules file,
+              Paste the text where the page says: the instructions of your app, or its rules file,
               such as <code>AGENTS.md</code>.
             </li>
           </ol>
@@ -169,8 +173,8 @@ export default function ExomemDocsPage() {
 
         <Section id={EXPORT_GUIDE_ID} chapter="Use" title="Bring your exports">
           <p>
-            On {home}, select “Add files”, then drop or choose the export file. Evermatter turns it
-            into pages in your knowledge base.
+            On {home}, select “Add”, then drop or choose the export file. Evermatter turns it into
+            pages in your knowledge base.
           </p>
           <ul>
             <li>
@@ -251,7 +255,7 @@ export default function ExomemDocsPage() {
               Evermatter keeps the old version and marks it as replaced.
             </li>
             <li>
-              <strong>Imports:</strong> you can also add your own files with “Add files” on {home}.
+              <strong>Imports:</strong> you can also add your own files with “Add” on {home}.
             </li>
           </ul>
           <p>
@@ -302,7 +306,7 @@ export default function ExomemDocsPage() {
           {exportOffered ? (
             <>
               <ol>
-                <li>On {home}, under “Your data”, find “Export everything”.</li>
+                <li>On {home}, open “Settings”, and find “Export everything” under “Your data”.</li>
                 <li>Select “Export”, and wait until the export is ready.</li>
                 <li>Select “Download”. The download link works for 5 minutes.</li>
               </ol>
@@ -322,8 +326,8 @@ export default function ExomemDocsPage() {
         <Section id="delete" chapter="Leave" title="Delete your Evermatter">
           <ol>
             <li>Sign in to Evermatter in your browser.</li>
-            <li>On {home}, under “Your data”, find “Delete Evermatter”, and select “Delete…”.</li>
-            <li>Select “Email me a confirmation link”.</li>
+            <li>On {home}, open “Settings”, and select “Delete Evermatter” under “Your data”.</li>
+            <li>Select “Email me to confirm”.</li>
             <li>Open the link in the email in the same browser.</li>
             <li>Select “Permanently delete my Evermatter”.</li>
           </ol>

@@ -135,7 +135,7 @@ async function home(options: {
   dom.window.document.cookie = "exomem_csrf=synthetic";
   // React DOM reads the browser it runs in when it loads, so it loads after the globals.
   const { createRoot } = await import("react-dom/client");
-  const { ImportDocuments, ImportProvider } = await import("../home-import");
+  const { ImportProvider, ImportRow } = await import("../home-import");
   const root: Root = createRoot(dom.window.document.getElementById("mount")!);
   await act(async () =>
     root.render(
@@ -148,7 +148,7 @@ async function home(options: {
           onAccountLost: () => assert.fail("the account stays signed in"),
         }}
       >
-        <ImportDocuments />
+        <ImportRow />
       </ImportProvider>
     )
   );
@@ -164,7 +164,11 @@ async function home(options: {
   const text = () => dom.window.document.body.textContent ?? "";
   const button = (label: string) =>
     [...dom.window.document.querySelectorAll("button")].find(
-      (element) => element.textContent === label
+      (element) =>
+        element.textContent === label ||
+        element.getAttribute("aria-label") === label ||
+        // The row that opens the upload also says what it does now.
+        element.querySelector("span > span")?.textContent === label
     );
   const until = async (ready: () => unknown, what: string) => {
     for (let waited = 0; waited < 5_000; waited += 20) {
@@ -218,7 +222,7 @@ it("closing the dialog keeps the import running, and a pause shows how to resume
   const api = importApiDouble(await identityToRecipient(await generateIdentity()), 1 << 20);
   const release = api.holdParts();
   const page = await home({ api });
-  await page.click("Add files…");
+  await page.click("Add files");
   await page.choose(folder("research", 12), "Folder to add");
   await page.click("Encrypt and upload");
   await page.until(() => page.text().includes("Uploading the encrypted copy…"), "the upload");
@@ -227,7 +231,7 @@ it("closing the dialog keeps the import running, and a pause shows how to resume
   await page.until(() => page.text().includes("Uploading:"), "the row's upload state");
   assert.equal(page.button("Close"), undefined);
 
-  await page.click("Add files…");
+  await page.click("Add files");
   await page.click("Pause");
   await page.until(
     () => page.text().includes("Paused. Parts already uploaded from this page are kept."),
@@ -247,7 +251,7 @@ it("the drop zone names the apps whose exports work and links to the docs steps,
   const api = importApiDouble(await identityToRecipient(await generateIdentity()));
   const { EXPORT_GUIDE_HREF } = await import("../../(site)/docs/export-guide");
   const page = await home({ api });
-  await page.click("Add files…");
+  await page.click("Add files");
   assert.ok(
     page.text().includes("Exports from ChatGPT, Claude, Evernote, Gmail and Google Photos"),
     "the exports line"
@@ -262,7 +266,7 @@ it("the drop zone names the apps whose exports work and links to the docs steps,
 it("twelve photos from a phone's picker show twelve files and their total, and all twelve are sent", async () => {
   const api = importApiDouble(await identityToRecipient(await generateIdentity()));
   const page = await home({ api });
-  await page.click("Add files…");
+  await page.click("Add files");
   const chosen = photos(12);
   await page.choose(chosen, "Files to add");
   const bytes = chosen.reduce((total, file) => total + file.size, 0);
@@ -281,7 +285,7 @@ it("a labelled folder upload states the label and the device in the series file,
   const identity = await generateIdentity();
   const api = importApiDouble(await identityToRecipient(identity), 1 << 20);
   const page = await home({ api });
-  await page.click("Add files…");
+  await page.click("Add files");
   await page.choose(folder("Workspace", 3), "Folder to add");
   await page.until(() => page.button("Encrypt and upload"), "the preflight");
   await page.type("Where is this from?", "Notion export");
@@ -316,7 +320,7 @@ it("a zip and two PDFs: the preflight counts the zip's entries under its folder 
   const zip = new File([await writer.close()], "notes.zip");
   const api = importApiDouble(await identityToRecipient(await generateIdentity()));
   const page = await home({ api });
-  await page.click("Add files…");
+  await page.click("Add files");
   await page.choose(
     [zip, new File(["%PDF-1"], "contract.pdf"), new File(["%PDF-2"], "invoice.pdf")],
     "Files to add"
@@ -358,7 +362,7 @@ it("after a reload, an import without its report continues only from the same fi
     updated_at: "2026-01-01T00:00:00Z",
   });
   const page = await home({ api, labels: { [importId]: "Notion export" } });
-  await page.click("Add files…");
+  await page.click("Add files");
   await page.until(
     () => page.text().includes("Choose the same files again"),
     "the way to continue"
@@ -383,7 +387,7 @@ it("after a reload, an import without its report continues only from the same fi
 it("a selection whose encrypted copy cannot fit in this browser is refused before an import exists", async () => {
   const api = importApiDouble(await identityToRecipient(await generateIdentity()));
   const page = await home({ api, quota: 2_000 });
-  await page.click("Add files…");
+  await page.click("Add files");
   await page.choose(folder("research", 5), "Folder to add");
   await page.until(() => page.text().includes("The encrypted copy needs"), "the refusal");
   assert.match(page.text(), /this browser can store 2 kB more for this site/);
@@ -422,7 +426,7 @@ it("the Filed progress bar excludes duplicates and files left out", async () => 
   staged(api);
   api.answerFiling(() => ({ state: "live", filing: working }));
   const page = await home({ api });
-  await page.click("Add files…");
+  await page.click("Add files");
   await page.until(() => page.filedProgress() !== undefined, "the Filed progress bar");
   assert.equal(page.filedProgress(), "30");
 });
@@ -525,7 +529,7 @@ for (const { name, answer, shows, hides } of filingCases) {
     staged(api);
     api.answerFiling(() => answer);
     const page = await home({ api });
-    await page.click("Add files…");
+    await page.click("Add files");
     await page.until(() => shows.every((text) => page.text().includes(text)), shows.join(" · "));
     for (const text of hides) assert.ok(!page.text().includes(text), `shows "${text}"`);
   });
@@ -546,7 +550,7 @@ it("a stage the filer has not met is woken once, and the wake's record is shown"
       : { state: "live", filing: { state: "unknown", stop: null, needs: [] } };
   });
   const page = await home({ api });
-  await page.click("Add files…");
+  await page.click("Add files");
   await page.until(() => page.text().includes("Filed12 of 40 files"), "the woken record");
   assert.equal(wakes(api), 1);
 });
@@ -560,7 +564,7 @@ it("a wake that gets no record keeps the read's view: filing not started, with n
       : { state: "live", filing: { state: "unknown", stop: null, needs: [] } }
   );
   const page = await home({ api });
-  await page.click("Add files…");
+  await page.click("Add files");
   await page.until(() => page.text().includes("Filing not started"), "the unknown state");
   assert.equal(wakes(api), 1);
   assert.ok(!page.text().includes("Filed"));
@@ -577,7 +581,7 @@ it("an ended login is registered again by Home, which then shows filing carry on
       : { state: "live", filing: parked("IMPORT_FILING_LOGIN_ENDED", [{ need: "login" }]) };
   });
   const page = await home({ api });
-  await page.click("Add files…");
+  await page.click("Add files");
   await page.until(() => page.text().includes("Filed12 of 40 files"), "filing again");
   assert.equal(wakes(api), 1);
   assert.ok(!page.text().includes("Filing paused"));
@@ -591,7 +595,7 @@ it("a login the wake cannot register again leaves filing paused for the person's
     filing: parked("IMPORT_FILING_LOGIN_ENDED", [{ need: "login" }]),
   }));
   const page = await home({ api });
-  await page.click("Add files…");
+  await page.click("Add files");
   await page.until(() => page.text().includes("Filing waits for your sign-in."), "the next step");
   assert.match(page.text(), /Filing paused: sign-in ended/);
   assert.equal(wakes(api), 1);
@@ -683,7 +687,7 @@ it("filing finishes without an assistant: the row and the dialog show the filed 
   const page = await home({ api });
   // The row says it before the dialog opens.
   await page.until(() => page.text().includes("Filed 30 of 40 files · 8 left out"), "the row");
-  await page.click("Add files…");
+  await page.click("Add files");
   await page.until(() => page.text().includes("Left out: 8"), "the left-out count");
   assert.deepEqual(page.leftOut(), [
     "Takeout/.DS_StoreHidden, or added after the scan",
@@ -723,6 +727,6 @@ it("with Home's owner channel not released, the staged upload keeps the assistan
   const api = importApiDouble(await identityToRecipient(await generateIdentity()));
   staged(api);
   const page = await home({ api });
-  await page.click("Add files…");
+  await page.click("Add files");
   await page.until(() => page.button("Copy review instructions"), "the assistant prompt");
 });

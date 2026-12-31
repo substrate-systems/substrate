@@ -61,7 +61,7 @@ test("storage confirms its provider price once, survives reload and waits for th
   const control = `${homeE2eEnvironment().controlUrl}/__paddle-control/${fixture.subscriptionId}`;
   await request.post(control, { data: { subscription: fixture.subscription } });
   await signIn(page.context(), fixture.owner);
-  await page.goto("/exomem/home");
+  await page.goto("/exomem/home/settings");
   await page.getByRole("button", { name: "Add storage", exact: true }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByRole("radio", { name: /\+10 GB/ })).toBeChecked();
@@ -128,7 +128,7 @@ test("an account change refuses the old storage confirmation before billing", as
   const otherControl = `${homeE2eEnvironment().controlUrl}/__paddle-control/${other.subscriptionId}`;
   await request.post(otherControl, { data: { subscription: other.subscription } });
   await signIn(page.context(), fixture.owner);
-  await page.goto("/exomem/home");
+  await page.goto("/exomem/home/settings");
   await page.getByRole("button", { name: "Add storage", exact: true }).click();
   const preview = page.waitForResponse(
     (response) =>
@@ -148,7 +148,7 @@ test("an account change refuses the old storage confirmation before billing", as
   await signIn(page.context(), other.owner);
   await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
   const account = page.locator("section").filter({
-    has: page.getByRole("heading", { name: "Plan and account", exact: true }),
+    has: page.getByRole("heading", { name: "Account", exact: true }),
   });
   await expect(account.getByText(other.owner.email, { exact: true })).toBeVisible();
   await expect(page.getByRole("dialog")).toHaveCount(0);

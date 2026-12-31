@@ -103,13 +103,7 @@ export function LockedCellGate<O extends GatedOperation>({
 
   if (gate.sent && step === "unlock") {
     return (
-      <Modal
-        open
-        title={lockCopy.gateTitle[request]}
-        onClose={gate.close}
-        width={420}
-        placement="top"
-      >
+      <Modal open title={lockCopy.gateTitle[request]} onClose={gate.close} placement="side">
         <p className={styles.status} role="status">
           {lockCopy.working}
         </p>
@@ -147,13 +141,7 @@ export function LockedCellGate<O extends GatedOperation>({
 
   if (step === "confirm" && opened) {
     return (
-      <Modal
-        open
-        title={lockCopy.gateTitle[request]}
-        onClose={gate.close}
-        width={420}
-        placement="top"
-      >
+      <Modal open title={lockCopy.gateTitle[request]} onClose={gate.close} placement="side">
         <form
           className={styles.dialogBody}
           onSubmit={(event: FormEvent) => {

@@ -13,6 +13,8 @@ describe("private Exomem Home contract", () => {
       "src/app/exomem/invite/page.tsx",
       "src/app/exomem/(site)/sign-in/page.tsx",
       "src/app/exomem/home/page.tsx",
+      "src/app/exomem/home/apps/page.tsx",
+      "src/app/exomem/home/settings/page.tsx",
       "src/app/exomem/delete/page.tsx",
     ]) {
       const page = source(path);

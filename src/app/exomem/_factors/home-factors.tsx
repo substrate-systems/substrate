@@ -23,6 +23,7 @@ import {
 import { FactorFlow, ProofDialog, type FactorTask } from "./factor-flow";
 import { focusAfterRender } from "./focus";
 import {
+  appCounts,
   everyPasskeyOnOneDevice,
   hasFactor,
   MAX_PASSKEYS,
@@ -32,7 +33,8 @@ import styles from "./factors.module.css";
 
 type Read = { state: "loading" } | { state: "failed" } | { state: "ready"; factors: FactorsRead };
 
-const SECTION_ID = "sign-in-protection";
+/** The id of the "Sign-in" section, which a link to Home can name. */
+export const SIGN_IN_ANCHOR = "sign-in-protection";
 
 /**
  * Home's sign-in protection: the recommendation over the page's notices, the "Sign-in" section
@@ -52,7 +54,13 @@ export function useHomeFactors({
   onSignedOut: () => void;
   /** A removal under the lock ran an unlock, which can cancel a live request: reread the lock. */
   onLockStale: () => void;
-}): { recommendation: ReactNode; section: ReactNode; dialog: ReactNode } {
+}): {
+  recommendation: ReactNode;
+  section: ReactNode;
+  /** What signs the owner in, for the row that opens the section; null while it is not known. */
+  summary: string | null;
+  dialog: ReactNode;
+} {
   const [read, setRead] = useState<Read>({ state: "loading" });
   const [task, setTask] = useState<FactorTask | null>(null);
   // Hidden at once on a click; the server's answer, read again after it, keeps it hidden.
@@ -104,7 +112,7 @@ export function useHomeFactors({
     signalUserDetails(webauthn.rpId, webauthn.userHandle, email);
   }, [enabled, email, read]);
 
-  if (!enabled) return { recommendation: null, section: null, dialog: null };
+  if (!enabled) return { recommendation: null, section: null, summary: null, dialog: null };
 
   const factors = read.state === "ready" ? read.factors : null;
   const card = factors?.card ?? null;
@@ -133,7 +141,7 @@ export function useHomeFactors({
       onLockStale();
     }
     setTask(null);
-    keepFocus(() => document.getElementById(SECTION_ID)?.querySelector("h2") ?? null);
+    keepFocus(() => document.getElementById(SIGN_IN_ANCHOR)?.querySelector("h2") ?? null);
   };
 
   // A refused or unanswered close shows the notice again, so its state stays the server's.
@@ -181,7 +189,7 @@ export function useHomeFactors({
         attention
         action={
           <div className={home.noticeActions}>
-            <Button size="detail" variant="primary" onClick={() => setResetCheckOpen("cancel")}>
+            <Button size="row" variant="primary" onClick={() => setResetCheckOpen("cancel")}>
               {resetCardCopy.check}
             </Button>
           </div>
@@ -200,7 +208,7 @@ export function useHomeFactors({
           hasFactor(card) ? (
             <div className={home.noticeActions}>
               <Button
-                size="detail"
+                size="row"
                 variant="primary"
                 working={allowingReset}
                 onClick={() => setResetCheckOpen("allow")}
@@ -224,10 +232,10 @@ export function useHomeFactors({
         attention
         action={
           <div className={home.noticeActions}>
-            <Button size="detail" onClick={() => open({ op: "replace_recovery" })}>
+            <Button size="row" onClick={() => open({ op: "replace_recovery" })}>
               {cardCopy.replaceCode}
             </Button>
-            <Button size="detail" variant="ghost" onClick={() => close("recovery")}>
+            <Button size="row" variant="ghost" onClick={() => close("recovery")}>
               {flowCopy.done}
             </Button>
           </div>
@@ -250,7 +258,7 @@ export function useHomeFactors({
           <div className={home.noticeActions}>
             {kind !== "app" ? (
               <Button
-                size="detail"
+                size="row"
                 variant="primary"
                 onClick={() => open({ op: "add_passkey", kind: "passkey" })}
               >
@@ -259,14 +267,14 @@ export function useHomeFactors({
             ) : null}
             {kind !== "passkey" ? (
               <Button
-                size="detail"
+                size="row"
                 variant={kind === "app" ? "primary" : "secondary"}
                 onClick={() => open({ op: "add_app" })}
               >
                 {recommendationCopy.addApp}
               </Button>
             ) : null}
-            <Button size="detail" variant="ghost" onClick={() => close("recommendation")}>
+            <Button size="row" variant="ghost" onClick={() => close("recommendation")}>
               {recommendationCopy.notNow}
             </Button>
           </div>
@@ -286,17 +294,19 @@ export function useHomeFactors({
 
   const section =
     read.state === "loading" ? null : read.state === "failed" ? (
-      <Section id={SECTION_ID} title={cardCopy.title}>
+      <Section id={SIGN_IN_ANCHOR} title={cardCopy.title}>
         <div className={home.row}>
           <div className={home.rowText}>
             <span className={home.rowMeta}>{cardCopy.readFailed}</span>
           </div>
           <Button
-            size="detail"
+            size="row"
             onClick={() =>
               // A good read replaces this button: the focus goes to the section's title.
               void refresh().then(() =>
-                keepFocus(() => document.getElementById(SECTION_ID)?.querySelector("h2") ?? null)
+                keepFocus(
+                  () => document.getElementById(SIGN_IN_ANCHOR)?.querySelector("h2") ?? null
+                )
               )
             }
           >
@@ -349,7 +359,15 @@ export function useHomeFactors({
       />
     ) : null;
 
-  return { recommendation, section, dialog };
+  return { recommendation, section, summary: card && signInSummary(card), dialog };
+}
+
+/** "Passkey, app", "2 passkeys", "Email code". */
+function signInSummary(card: SecurityCard): string {
+  const passkeys = card.passkeys.length;
+  const app = appCounts(card);
+  if (passkeys === 0) return app ? "App" : "Email code";
+  return `${passkeys === 1 ? "Passkey" : `${passkeys} passkeys`}${app ? ", app" : ""}`;
 }
 
 /** After a render that removed the focused control, focuses `target` instead of <body>. */
@@ -385,7 +403,7 @@ function SignInSection({
   const app = card.authenticatorApp?.state === "unconfirmed" ? null : card.authenticatorApp;
   const roomForPasskey = card.passkeys.length < MAX_PASSKEYS;
   return (
-    <Section id={SECTION_ID} title={cardCopy.title}>
+    <Section id={SIGN_IN_ANCHOR} title={cardCopy.title}>
       {!factor ? (
         <p className={styles.warning}>
           {resetAvailable ? resetCardCopy.lossWarningReset : cardCopy.lossWarning}
@@ -400,6 +418,16 @@ function SignInSection({
               : cardCopy.passkeyCount(card.passkeys.length, MAX_PASSKEYS)}
           </span>
         </div>
+        {passkeysOffered && roomForPasskey ? (
+          <Button
+            size="row"
+            variant={factor ? "secondary" : "primary"}
+            aria-label={cardCopy.addPasskey}
+            onClick={() => onOpen({ op: "add_passkey", kind: "passkey" })}
+          >
+            {cardCopy.add}
+          </Button>
+        ) : null}
       </div>
       {card.passkeys.length > 0 ? (
         <ul className={styles.list} aria-label={cardCopy.passkeys}>
@@ -412,14 +440,14 @@ function SignInSection({
               </div>
               <div className={styles.actions}>
                 <Button
-                  size="detail"
+                  size="row"
                   aria-label={`${cardCopy.rename} ${passkey.name}`}
                   onClick={() => onOpen({ op: "rename_passkey", passkey })}
                 >
                   {cardCopy.rename}
                 </Button>
                 <Button
-                  size="detail"
+                  size="row"
                   variant="quiet"
                   aria-label={`${cardCopy.remove} ${passkey.name}`}
                   onClick={() => onOpen({ op: "remove_passkey", passkey })}
@@ -435,14 +463,8 @@ function SignInSection({
         roomForPasskey ? (
           <div className={styles.adds}>
             <Button
-              size="detail"
-              variant={factor ? "secondary" : "primary"}
-              onClick={() => onOpen({ op: "add_passkey", kind: "passkey" })}
-            >
-              {cardCopy.addPasskey}
-            </Button>
-            <Button
-              size="detail"
+              size="row"
+              variant="ghost"
               onClick={() => onOpen({ op: "add_passkey", kind: "security_key" })}
             >
               {cardCopy.addSecurityKey}
@@ -468,7 +490,7 @@ function SignInSection({
         </div>
         {app === null ? (
           <Button
-            size="detail"
+            size="row"
             aria-label={cardCopy.addAppName}
             onClick={() => onOpen({ op: "add_app" })}
           >
@@ -476,7 +498,7 @@ function SignInSection({
           </Button>
         ) : (
           <Button
-            size="detail"
+            size="row"
             variant="quiet"
             aria-label={cardCopy.removeAppName}
             onClick={() => onOpen({ op: "remove_app" })}
@@ -494,7 +516,7 @@ function SignInSection({
             </span>
           </div>
           <Button
-            size="detail"
+            size="row"
             aria-label={cardCopy.replaceCode}
             onClick={() => onOpen({ op: "replace_recovery" })}
           >
@@ -514,7 +536,7 @@ function SignInSection({
           </div>
           {contactKey ? (
             <Button
-              size="detail"
+              size="row"
               variant="quiet"
               aria-label={cardCopy.removeContactName}
               onClick={() => onOpen({ op: "remove_contact", codeKeyId: contactKey.id })}
@@ -523,7 +545,7 @@ function SignInSection({
             </Button>
           ) : (
             <Button
-              size="detail"
+              size="row"
               aria-label={cardCopy.addContactName}
               onClick={() => onOpen({ op: "add_contact" })}
             >

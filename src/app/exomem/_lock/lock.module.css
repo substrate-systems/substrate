@@ -7,11 +7,24 @@
   align-items: center;
   gap: 6px 14px;
   padding: 12px 0;
-  border-bottom: 1px solid var(--exo-border-card);
+  border-top: 1px solid var(--exo-rule);
 }
 
-.row:last-child {
-  border-bottom: 0;
+/* The lock while it is off: what it means, and the way to it. */
+.offer {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.offer > p {
+  margin: 0;
+  font: 400 16px/24px var(--font-sans-exo);
+}
+
+.offer > p + p {
+  margin-bottom: 10px;
+  font-weight: 500;
 }
 
 .text {
@@ -23,16 +36,14 @@
 }
 
 .title {
-  font-size: 14px;
   color: var(--fg-primary);
+  font: 500 15.5px/22px var(--font-sans-exo);
 }
 
 .body,
 .meta {
-  font-family: var(--font-mono-exo);
-  font-size: 11.5px;
-  line-height: 1.5;
   color: var(--fg-secondary);
+  font: 400 13px/20px var(--font-mono-exo);
 }
 
 .actions {

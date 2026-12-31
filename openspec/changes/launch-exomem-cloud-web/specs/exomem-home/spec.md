@@ -88,15 +88,43 @@ Browser state MUST remain scoped to the account and reset on sign-out or account
 
 ### Requirement: Home follows the current frame without fabricated map data
 
-Home SHALL use the current approved desktop frame, responsive columns and header without tabs.
-It SHALL omit the deferred map preview without reserving empty space or substituting sample graph data.
-The wordmark SHALL respond only to newly observed real activity and SHALL remain still under reduced motion.
+Home SHALL have three pages, Overview, Apps and Settings, each with an address of its own, under one frame that stays while the page changes. The frame SHALL hold the header, the way back and, on a phone, a bar at the foot with the pages.
+A tile, a menu entry or a bar entry SHALL appear only when its page exists and its data is real. Home SHALL NOT substitute sample data for a part that has not shipped.
 
 #### Scenario: Owner opens Home before the map preview ships
 
 - **WHEN** Home renders a known account state
 - **THEN** its existing controls use the current frame and actual account data
 - **AND** the deferred map card creates no blank slot or dead navigation action
+
+### Requirement: The owner's work outlives a page of Home
+
+Work that the owner started, such as an upload, an export request, a level change or an open dialog, SHALL go on when the owner goes to another page of Home.
+A link that names a part of the earlier one-page Home SHALL lead to the page that holds that part.
+
+#### Scenario: Owner changes the page during an upload
+
+- **WHEN** an upload runs and the owner goes from Overview to Settings
+- **THEN** the upload continues and both pages show its measured state
+
+#### Scenario: An app connects while its pane is open
+
+- **WHEN** the owner opens the pane that connects an app, and an app is authorized after the pane's first read of the list
+- **THEN** the pane names that app as connected, and the app stands on Overview and Apps without a reload
+
+#### Scenario: Owner follows an old link
+
+- **WHEN** an owner opens Home with the fragment of "Your data"
+- **THEN** Settings opens at "Your data"
+
+### Requirement: Home moves only for real activity and only with Live view on
+
+The wordmark, the drawing and the app signs SHALL respond only to newly observed real activity, only while the owner has turned Live view on in that browser, and SHALL remain still under reduced motion.
+
+#### Scenario: Live view is off
+
+- **WHEN** new activity arrives and the owner never turned Live view on in this browser
+- **THEN** Home shows the activity as text and nothing lights up or moves
 
 #### Scenario: Initial activity history loads
 
@@ -237,6 +265,15 @@ When an export will stop a cell that serves assistants, which is a running or re
 - **WHEN** the cell is stopped
 - **THEN** the export row does not say that assistants pause
 
+### Requirement: A level stands with its app and names the others it reaches
+
+Home SHALL show the level with each connected app, and with an app that the owner is about to connect. Before the owner changes it, Home SHALL name the other connected apps that follow the same level.
+
+#### Scenario: Two chat apps are connected
+
+- **WHEN** the owner opens the level of one of two connected chat apps
+- **THEN** Home names the other one as an app that changes too
+
 ### Requirement: Levels on Home read and write the same store the assistant uses
 
 Home SHALL show the level for each context (chat apps and coding agents) and SHALL let the owner change it. Home SHALL use the same preference as the assistant's `memory_settings` tool, for the owner audience. A write SHALL name the levels that the owner saw, and SHALL be refused with the current state when Home reads other levels before it writes. Home SHALL NOT overwrite an operator override. When the cell is unavailable, Home SHALL say so and SHALL offer no switch.
@@ -293,7 +330,7 @@ An activity event MAY carry `app_id`, the canonical UUID of its authenticated OA
 The gateway SHALL set that identity from the access token's stored grant and refuse caller copies.
 Home SHALL join it only to the same owner's connected app ID, never to a family or display name.
 Missing or invalid identity SHALL remain unknown without discarding the event.
-Initial history SHALL stay quiet. Newly observed activity SHALL illuminate its matching app for three seconds.
+Initial history SHALL stay quiet. While Live view is on, newly observed activity SHALL illuminate its matching app for three seconds.
 Its graph event SHALL use that app's position in the displayed list as its origin.
 
 #### Scenario: Two connections share a provider

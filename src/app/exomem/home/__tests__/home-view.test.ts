@@ -14,13 +14,13 @@ import type { Lifecycle } from "../home-state";
 import {
   activityFacts,
   appMeta,
+  appState,
   banner,
   deletionLinkMinutes,
   exportPredecessor,
   exportView,
   homeMode,
   keepLiveRead,
-  appContextOptions,
   appsByContext,
   levelsView,
   liveLine,
@@ -28,6 +28,7 @@ import {
   notices,
   planView,
   showsUsualPrice,
+  signedOutApp,
   statusCopy,
   storageView,
   subscribeView,
@@ -85,6 +86,7 @@ function app(overrides: Partial<HomeApp> = {}): HomeApp {
     kind: "web",
     context: "conversation",
     redirectHosts: ["claude.example.test"],
+    redirectSchemes: [],
     connectedAt: "2026-10-05T09:00:00Z",
     lastAuthorizedAt: "2026-10-05T09:00:00Z",
     lastUsedAt: null,
@@ -126,7 +128,7 @@ describe("which Home the owner sees", () => {
     const unread: Lifecycle = { state: "unread", code: "STATUS_UNREAD", retryable: true };
     assert.deepEqual(homeMode(unread, account(), "known"), { kind: "home", variant: "unread" });
     assert.deepEqual(statusCopy("unread", false, null, clock, false), {
-      headline: "Can’t reach Evermatter.",
+      headline: "Can’t reach Evermatter",
       statusLine: null,
     });
   });
@@ -334,6 +336,20 @@ describe("the live line and the note count", () => {
   });
 });
 
+describe("a Home without an app", () => {
+  it("asks for the first app instead of saying that the memory is on", () => {
+    const facts = activityFacts(activity({ note_count: 0 }), NOW);
+    assert.deepEqual(statusCopy("on", false, facts, clock, false, true), {
+      headline: "Connect your first app",
+      statusLine: "Nothing saved yet",
+    });
+    assert.deepEqual(statusCopy("on", false, facts, clock, false), {
+      headline: "Your memory is on",
+      statusLine: "No notes yet · ask your assistant to remember something",
+    });
+  });
+});
+
 describe("a Home that can't reach Exomem", () => {
   const at = (time: string) => Date.parse(`2026-10-24T${time}:00Z`);
 
@@ -466,6 +482,28 @@ describe("the app rows", () => {
   });
 });
 
+describe("an app under its sign", () => {
+  it("says the day of the last use, and nothing when no use is recorded", () => {
+    assert.equal(appState(app({ lastUsedAt: "2026-10-12T09:00:00Z" }), clock), "today");
+    assert.equal(appState(app(), clock), null);
+  });
+
+  it("says signed out before anything about its use", () => {
+    const out = app({
+      session: { state: "signed_out", since: null },
+      lastUsedAt: "2026-10-12T09:00:00Z",
+    });
+    assert.equal(appState(out, clock), "signed out");
+  });
+
+  it("asks to connect a signed-out app again, unless it came back under the same name", () => {
+    const out = app({ id: "old", session: { state: "signed_out", since: null } });
+    assert.equal(signedOutApp([app({ id: "other", displayName: "ChatGPT" }), out]), out);
+    assert.equal(signedOutApp([out, app({ id: "new" })]), null);
+    assert.equal(signedOutApp([app()]), null);
+  });
+});
+
 describe("notices and the account banner", () => {
   const disk = (used: number) =>
     storageView(
@@ -484,29 +522,15 @@ describe("notices and the account banner", () => {
       []
     );
     const filling = notices("on", account(), disk(8_500_000_000), true, false);
-    assert.equal(filling[0]?.text, "Your Evermatter is 85% full. Everything works.");
+    assert.equal(filling[0]?.text, "Storage is 85% full.");
     assert.deepEqual(filling[0]?.actions, []);
     // A disk with room left never reads as 100% full.
     const nearly = notices("on", account(), disk(9_996_000_000), true, false);
-    assert.equal(nearly[0]?.text, "Your Evermatter is 99% full. Everything works.");
+    assert.equal(nearly[0]?.text, "Storage is 99% full.");
     const full = notices("on", account(), disk(10_000_000_000), true, false);
     assert.equal(full[0]?.attention, true);
-    assert.match(full[0]?.text ?? "", /^Your Evermatter is full \(10 GB\)\./);
+    assert.equal(full[0]?.text, "Storage is full. Nothing new is saved.");
     assert.deepEqual(full[0]?.actions, []);
-  });
-
-  it("asks for storage in words only beside the action that adds it", () => {
-    const filling = notices("on", account(), disk(8_500_000_000), true, true);
-    assert.equal(
-      filling[0]?.text,
-      "Your Evermatter is 85% full. Everything works. Add storage now."
-    );
-    assert.deepEqual(filling[0]?.actions, ["storage"]);
-    const full = notices("on", account(), disk(10_000_000_000), true, true);
-    assert.equal(
-      full[0]?.text,
-      "Your Evermatter is full (10 GB). Recall works; new saves wait for room. Add storage and they carry on. Nothing is ever deleted to make space."
-    );
   });
 
   for (const used of [8_500_000_000, 10_000_000_000]) {
@@ -567,7 +591,7 @@ describe("notices and the account banner", () => {
     );
     assert.equal(
       known?.text,
-      "Your last payment failed. Paddle tries again until 25 October. Fix it and saving starts again."
+      "Payment failed. Nothing new is saved. Paddle tries again until 25 October."
     );
     const unknown = banner(
       "readonly",
@@ -576,10 +600,7 @@ describe("notices and the account banner", () => {
       clock,
       true
     );
-    assert.equal(
-      unknown?.text,
-      "Your last payment failed. Paddle tries again. Fix it and saving starts again."
-    );
+    assert.equal(unknown?.text, "Payment failed. Nothing new is saved.");
   });
 
   it("offers Resubscribe only when checkout can take it", () => {
@@ -880,14 +901,8 @@ describe("the export row", () => {
   it("says the assistants pause only when the export stops a cell that serves them", () => {
     const running = exportView({ state: "none", pauses_assistants: true }, clock);
     const stopped = exportView({ state: "none", pauses_assistants: false }, clock);
-    assert.match(
-      running.description,
-      /Your assistants pause for a few minutes while we pack it\.$/
-    );
-    assert.equal(
-      stopped.description,
-      "All your notes and files, as Markdown. Works in every state."
-    );
+    assert.equal(running.description, "Your assistants pause for a few minutes.");
+    assert.equal(stopped.description, null);
     const packing = exportView({ state: "packing", ...base, pauses_assistants: true }, clock);
     // The packing status carries the pause once the export has started.
     assert.equal(packing.description, stopped.description);
@@ -1049,27 +1064,6 @@ describe("involvement levels", () => {
     assert.deepEqual(levelsView("not_released"), { state: "hidden" });
   });
 
-  it("names on each app row the level that each kind of app gets, or only the kind when unknown", () => {
-    const view = levelsView({
-      state: "live",
-      revision: "7",
-      writable: true,
-      locked_by: null,
-      levels: {
-        coding: { level: "light" },
-        conversation: { level: "balanced" },
-      },
-    });
-    assert.deepEqual(appContextOptions(view), [
-      { value: "conversation", level: "Balanced", label: "Balanced, as a chat app" },
-      { value: "coding", level: "Light", label: "Light, as a coding agent" },
-    ]);
-    assert.deepEqual(
-      appContextOptions(levelsView(null)).map((option) => option.label),
-      ["As a chat app", "As a coding agent"]
-    );
-  });
-
   it("lists under each level the connected apps it applies to, not a disconnected one", () => {
     const apps = [
       app({ id: "a", displayName: "Claude", context: "conversation" }),
@@ -1123,6 +1117,35 @@ describe("a connected app's name", () => {
       "signed in · connected 5 October"
     );
   });
+
+  // As the consent page says it (destinationCopy): a scheme must not read as a web address.
+  it("says of a scheme that it is one, beside a host that is none", () => {
+    const claimed = { displayName: "Notes", displayNameSource: "client_metadata" as const };
+    assert.equal(
+      appMeta(
+        app({ ...claimed, redirectHosts: ["claude.ai"], redirectSchemes: ["claude.ai"] }),
+        clock,
+        false,
+        true
+      ),
+      "signed in · connected 5 October · name from the app" +
+        " · sends access to an app on this device (scheme “claude.ai:”)"
+    );
+    assert.equal(
+      appMeta(
+        app({
+          ...claimed,
+          redirectHosts: ["app.example.com", "xnotes"],
+          redirectSchemes: ["xnotes"],
+        }),
+        clock,
+        false,
+        true
+      ),
+      "signed in · connected 5 October · name from the app" +
+        " · sends access to app.example.com, an app on this device (scheme “xnotes:”)"
+    );
+  });
 });
 
 describe("what's new", () => {
@@ -1148,8 +1171,7 @@ describe("what's new", () => {
       ]),
       clock
     );
-    assert.equal(view?.line, "Updated 9 Oct · 4 changes");
-    assert.equal(view?.title, "What’s new · 8 – 9 Oct");
+    assert.equal(view?.days, "8 – 9 Oct");
     assert.deepEqual(
       view?.items.map(({ title, text }) => ({ title, text })),
       [
@@ -1183,7 +1205,6 @@ describe("what's new", () => {
       view?.older?.items.map((item) => item.title),
       ["C", "D", "E"]
     );
-    assert.equal(view?.line, "Updated 9 Oct · 5 changes");
   });
 
   it("orders days by date, so a backported release cannot turn the range around", () => {
@@ -1194,17 +1215,15 @@ describe("what's new", () => {
       ]),
       clock
     );
-    assert.equal(view?.line, "Updated 9 Oct · 2 changes");
-    assert.equal(view?.title, "What’s new · 5 – 9 Oct");
+    assert.equal(view?.days, "5 – 9 Oct");
   });
 
-  it("says one change, and names a single day once", () => {
+  it("names a single day once", () => {
     const view = whatsNewView(
       live([{ version: "1.3.0", released_on: "2026-10-09", notes: [note("Search finds more.")] }]),
       clock
     );
-    assert.equal(view?.line, "Updated 9 Oct · 1 change");
-    assert.equal(view?.title, "What’s new · 9 Oct");
+    assert.equal(view?.days, "9 October");
   });
 
   it("draws no section before the read, while unreleased, when unavailable, or with no release", () => {

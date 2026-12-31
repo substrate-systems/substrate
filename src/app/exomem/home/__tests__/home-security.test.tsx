@@ -3,7 +3,7 @@ import { it } from "node:test";
 import { act } from "react";
 import { cardCopy, flowCopy } from "../../_factors/copy";
 import { lockCopy } from "../../_lock/copy";
-import { FACTORS, home, nextFrame, NONE } from "./home-fixture";
+import { FACTORS, home, nextFrame, NONE, openDialog } from "./home-fixture";
 
 const app = {
   id: "app",
@@ -41,6 +41,7 @@ it("removing a passkey returns focus to Sign-in when its Remove button goes away
     },
   };
   const page = await home(NONE, undefined, factors);
+  await page.showSection(cardCopy.title);
   const frame = nextFrame(t);
   page.api.answerFactorDelete(() => {
     factors.card.passkeys = [];
@@ -50,13 +51,13 @@ it("removing a passkey returns focus to Sign-in when its Remove button goes away
   assert.ok(remove);
   remove.focus();
   await act(async () => remove.click());
-  const dialog = document.querySelector("dialog[open]");
+  const dialog = openDialog();
   assert.ok(dialog);
   assert.equal(document.activeElement?.textContent, "Cancel");
   await pressInDialog(dialog, "Remove");
   await frame();
   assert.ok(!remove.isConnected);
-  assert.ok(!document.querySelector("dialog[open]"));
+  assert.ok(!openDialog());
   assert.equal(document.activeElement?.tagName, "H2");
   assert.equal(document.activeElement?.textContent, "Sign-in");
 });
@@ -76,13 +77,14 @@ it("a lost reply to removing the app closes the dialog when the reread finds no 
     factors.card.authenticatorApp = null;
     throw new TypeError("lost reply");
   });
+  await page.showSection(cardCopy.title);
   await page.click("Remove");
-  await pressInDialog(document.querySelector("dialog[open]")!, "Remove");
+  await pressInDialog(openDialog()!, "Remove");
   assert.deepEqual(
     page.api.factorDeletes.map((sent) => sent.path),
     [factorsPath + "/app"]
   );
-  assert.ok(!document.querySelector("dialog[open]"));
+  assert.ok(!openDialog());
   assert.ok(document.querySelector('button[aria-label="Add an authenticator app"]'));
 });
 
@@ -109,18 +111,16 @@ for (const saved of [true, false]) {
         return Promise.resolve(Response.json({ success: false }, { status: 502 }));
       },
     });
+    await page.showSection(cardCopy.title);
     await page.click(cardCopy.replace);
-    await pressInDialog(document.querySelector("dialog[open]")!, cardCopy.replace);
-    const minted = document.querySelector('dialog[open] [role="group"] p')!.textContent!;
+    await pressInDialog(openDialog()!, cardCopy.replace);
+    const minted = openDialog()!.querySelector('[role="group"] p')!.textContent!;
     await page.click(flowCopy.saved);
     await page.type(flowCopy.typeBackLabel("recovery"), minted);
     await page.submit(flowCopy.continue);
-    await page.until(
-      () => !document.querySelector("dialog[open]") || page.button(flowCopy.tryAgain),
-      "the outcome"
-    );
+    await page.until(() => !openDialog() || page.button(flowCopy.tryAgain), "the outcome");
     assert.equal(sent, 1);
-    assert.equal(!!document.querySelector("dialog[open]"), !saved);
+    assert.equal(!!openDialog(), !saved);
     assert.equal(page.text().includes(lockCopy.newCodeNotConfirmed), !saved);
   });
 }
@@ -147,16 +147,15 @@ for (const lost of [true, false]) {
         if (path === factorsPath + "/app" && init?.method === "DELETE") return answer.promise;
       },
     });
+    await page.showSection(cardCopy.title);
     await page.click("Remove");
-    await pressInDialog(document.querySelector("dialog[open]")!, "Remove");
+    await pressInDialog(openDialog()!, "Remove");
     await act(async () => {
-      document
-        .querySelector("dialog[open]")!
-        .dispatchEvent(new page.dom.window.Event("cancel", { cancelable: true }));
+      openDialog()!.dispatchEvent(new page.dom.window.Event("cancel", { cancelable: true }));
     });
-    assert.ok(!document.querySelector("dialog[open]"));
+    assert.ok(!openDialog());
     await page.click(cardCopy.replace);
-    assert.ok(document.querySelector("dialog[open]"));
+    assert.ok(openDialog());
     factors.card.authenticatorApp = null;
     await act(async () => {
       if (lost) answer.reject(new TypeError("lost reply"));
@@ -166,7 +165,7 @@ for (const lost of [true, false]) {
       () => document.querySelector('button[aria-label="Add an authenticator app"]'),
       "the card without the app"
     );
-    assert.ok(document.querySelector("dialog[open]"));
+    assert.ok(openDialog());
   });
 }
 
@@ -204,6 +203,7 @@ for (const [outcome, saved, confirmedAt] of [
         return Promise.reject(new TypeError("lost reply"));
       },
     });
+    await page.showSection(cardCopy.title);
     const add = document.querySelector<HTMLButtonElement>(
       'button[aria-label="Add an authenticator app"]'
     );
@@ -260,20 +260,15 @@ for (const recovered of [false, true]) {
       ? ["Replace recovery code"]
       : ["Add an authenticator app", "Add a passkey"];
     for (const label of options) {
-      const actions = [...document.querySelectorAll("button")].filter(
-        (button) => button.textContent === label
-      );
-      // The Sign-in section also offers the passkey action.
-      assert.equal(actions.length, label === "Add a passkey" ? 2 : 1);
-      for (const action of actions) {
-        await act(async () => action.click());
-        const dialog = document.querySelector("dialog[open]");
-        assert.ok(dialog);
-        assert.match(dialog.textContent ?? "", recovered ? /Replace/ : /Check your email/);
-        await pressInDialog(dialog, "Cancel");
-        await frame();
-        assert.ok(!document.querySelector("dialog[open]"));
-      }
+      const action = page.button(label);
+      assert.ok(action);
+      await act(async () => action.click());
+      const dialog = openDialog();
+      assert.ok(dialog);
+      assert.match(dialog.textContent ?? "", recovered ? /Replace/ : /Check your email/);
+      await pressInDialog(dialog, "Cancel");
+      await frame();
+      assert.ok(!openDialog());
     }
     const button = page.button(close);
     assert.ok(button);
@@ -341,7 +336,7 @@ for (const [state, label] of [
       setter.call(input, "123456");
       input.dispatchEvent(new page.dom.window.Event("input", { bubbles: true }));
     });
-    assert.ok(!document.querySelector("dialog[open]"));
+    assert.ok(!openDialog());
     assert.ok(!page.button(label));
     assert.deepEqual(
       calls,

@@ -2,12 +2,12 @@
 
 ### Requirement: Home shows what changed since the owner last looked
 
-When the owner's cell serves release notes, Home SHALL show a "What's new" line under its status. The line SHALL open the notes of each release newer than the dismissed version and not newer than the running version, newest release day first. Before the owner's first dismissal, Home SHALL show only releases dated after the day the cell was created. Home SHALL show no line when no release qualifies, when the cell image serves no notes, or when the cell cannot be reached.
+When the owner's cell serves release notes, Home SHALL show a "What's new" entry in its header, marked as not read. The entry SHALL open the notes of each release newer than the dismissed version and not newer than the running version, newest release day first. Before the owner's first dismissal, Home SHALL show only releases dated after the day the cell was created. Home SHALL show no entry when no release qualifies, when the cell image serves no notes, or when the cell cannot be reached.
 
 #### Scenario: A new release carries a note
 
 - **WHEN** the cell moved from 1.2.0 to 1.3.0, 1.3.0 has a note, and the owner dismissed at 1.2.0
-- **THEN** Home shows the What's new line, opening it shows the 1.3.0 note's title, and opening the title shows its sentence
+- **THEN** Home shows the What's new entry, opening it shows the 1.3.0 note's title, and opening the title shows its sentence
 
 #### Scenario: New owner
 
@@ -17,7 +17,7 @@ When the owner's cell serves release notes, Home SHALL show a "What's new" line 
 #### Scenario: Older cell image
 
 - **WHEN** the cell does not serve the `whats_new` section
-- **THEN** Home shows no What's new line and no error
+- **THEN** Home shows no What's new entry and no error
 
 ### Requirement: Each change shows as a short title
 
@@ -25,7 +25,7 @@ Home SHALL show each note as its short title, which opens its sentence. A note s
 
 #### Scenario: Owner opens a title
 
-- **WHEN** the owner opens a change's title in the What's new drawer
+- **WHEN** the owner opens a change's title in the What's new pane
 - **THEN** Home shows that change's sentence under its title
 
 #### Scenario: Older cell image without titles
@@ -35,12 +35,12 @@ Home SHALL show each note as its short title, which opens its sentence. A note s
 
 ### Requirement: The owner dismisses What's new
 
-The line and its opened notes SHALL offer "Got it", which records the version Home rendered for the owner's tenant. The record SHALL keep the higher of the stored and posted versions and SHALL refuse a value that is not a release version. After a dismissal, a reload SHALL show no notes up to that version.
+The opened notes SHALL offer "Got it", which records the version Home rendered for the owner's tenant. The record SHALL keep the higher of the stored and posted versions and SHALL refuse a value that is not a release version. After a dismissal the mark SHALL go and the notes SHALL stay readable until the page goes. A reload SHALL show no notes up to that version.
 
 #### Scenario: Owner presses Got it
 
 - **WHEN** the owner presses "Got it" on notes up to 1.3.0 and reloads Home
-- **THEN** Home shows no What's new line until a newer release with a note arrives
+- **THEN** Home shows no What's new entry until a newer release with a note arrives
 
 #### Scenario: Stale tab
 

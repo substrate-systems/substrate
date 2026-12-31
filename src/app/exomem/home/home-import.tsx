@@ -79,6 +79,7 @@ import {
 } from "./home-import-panels";
 import { carriesFiles, droppedItems, ImportPicker, SelectionSummary } from "./home-import-picker";
 import { HomePasteForm, type HomePaste } from "./home-paste";
+import { RowButton } from "./home-rows";
 import styles from "./home.module.css";
 import dialog from "./home-storage.module.css";
 
@@ -180,10 +181,59 @@ function pausedText(stop: Extract<Stop, { kind: "paused" }>): string {
     : "Paused. Encryption starts again from the beginning when you resume.";
 }
 
-const ImportRow = createContext<ReactNode>(null);
+/** The way to the upload and its state. The pages that show it change; the upload goes on. */
+type ImportEntry = {
+  title: string;
+  /** What the upload does now; null while there is none. */
+  status: string | null;
+  /** False: nothing can be added now, and only an earlier upload can be looked at. */
+  canAdd: boolean;
+  /** Its pane is up, with the draft of a text in it. */
+  isOpen: boolean;
+  open: () => void;
+};
 
-export function ImportDocuments() {
-  return useContext(ImportRow);
+const ImportEntryContext = createContext<ImportEntry | null>(null);
+
+/** The draft of a text where no page has a way to its pane; while the pane is up, it stands there. */
+export function KeptDraft({ paste }: { paste: HomePaste }) {
+  return useContext(ImportEntryContext)?.isOpen ? null : <HomePasteForm paste={paste} />;
+}
+
+/** In a list of things to do with one's data. */
+export function ImportRow() {
+  const entry = useContext(ImportEntryContext);
+  return (
+    entry && (
+      <RowButton
+        title={entry.title}
+        meta={entry.status ?? (entry.canAdd ? null : "Check status or finish cleanup.")}
+        aria-haspopup="dialog"
+        onClick={entry.open}
+      />
+    )
+  );
+}
+
+/** Beside a page's headline. */
+export function ImportButton() {
+  const entry = useContext(ImportEntryContext);
+  return (
+    entry && (
+      <div className={styles.importEntry}>
+        {entry.status && <span className={styles.rowMeta}>{entry.status}</span>}
+        <Button
+          size="row"
+          variant="primary"
+          aria-label={entry.canAdd ? entry.title : "Status of your upload"}
+          aria-haspopup="dialog"
+          onClick={entry.open}
+        >
+          {entry.canAdd ? "Add" : "Status"}
+        </Button>
+      </div>
+    )
+  );
 }
 
 type ImportOptions = {
@@ -204,11 +254,11 @@ export function ImportProvider({
   children: ReactNode;
   owner: ImportOptions | null;
 }) {
-  const [row, publish] = useState<ReactNode>(null);
+  const [entry, publish] = useState<ImportEntry | null>(null);
   // Only the upload belongs to this account. Replacing it must keep the page and its focus.
   return (
     <>
-      <ImportRow.Provider value={owner && row}>{children}</ImportRow.Provider>
+      <ImportEntryContext value={owner && entry}>{children}</ImportEntryContext>
       {owner && <ImportWork key={owner.csrfToken} {...owner} publish={publish} />}
     </>
   );
@@ -222,7 +272,7 @@ function ImportWork({
   paste,
   storage,
   onAccountLost,
-}: ImportOptions & { publish: (row: ReactNode) => void }) {
+}: ImportOptions & { publish: (entry: ImportEntry | null) => void }) {
   const [open, setOpen] = useState(false);
   const [checked, setChecked] = useState(false);
   const [operation, setOperation] = useState<CloudImport | null>(null);
@@ -820,44 +870,36 @@ function ImportWork({
                 ? filingRowText(filingRead)
                 : null;
   const showPaste = paste?.available || paste?.hasDraft;
-  const addTitle = showPaste ? "Add to Evermatter" : "Add files";
-  const showRow = canStart || paste?.hasDraft || operation !== null || readMessage !== null;
-  const pasteAvailable = paste?.available;
+  const addTitle = showPaste ? "Add text or files" : "Add files";
+  const showEntry = canStart || paste?.hasDraft || operation !== null || readMessage !== null;
   useLayoutEffect(() => {
-    const row = showRow && (
-      <div className={styles.row}>
-        <div className={styles.rowText}>
-          <span className={styles.rowTitle}>{addTitle}</span>
-          <span className={styles.rowBody}>
-            {rowStatus ??
-              (canStart
-                ? pasteAvailable
-                  ? "Text, photos, files, folders or zips"
-                  : "Photos, files, folders or zips"
-                : "Check status or finish cleanup.")}
-          </span>
-        </div>
-        <Button size="account" onClick={() => setOpen(true)}>
-          {canStart ? (showPaste ? "Add…" : "Add files…") : "Status…"}
-        </Button>
-      </div>
+    publish(
+      showEntry
+        ? {
+            title: addTitle,
+            status: rowStatus,
+            canAdd: canStart,
+            isOpen: open,
+            open: () => setOpen(true),
+          }
+        : null
     );
-    publish(row);
     return () => publish(null);
-  }, [publish, showRow, addTitle, rowStatus, canStart, pasteAvailable, showPaste]);
+  }, [publish, showEntry, addTitle, rowStatus, canStart, open]);
   return (
     <>
       {open && (
         <Modal
           open
-          title={addTitle}
-          width={420}
-          phoneFullWidth
-          placement="top"
+          title="Add to memory"
+          placement="side"
+          atRest
           // Closing only hides the dialog: the work continues and the row shows it.
           onClose={() => setOpen(false)}
         >
           <div className={dialog.content}>
+            {/* An upload under way comes before the text field. */}
+            {paste && showPaste && operation === null && <HomePasteForm paste={paste} />}
             {!canStart && (
               <p className={dialog.text}>
                 Starting or resuming an upload is unavailable right now.
@@ -1070,10 +1112,7 @@ function ImportWork({
                 {readMessage}
               </p>
             )}
-            {paste && showPaste && <HomePasteForm paste={paste} />}
-            <Button variant="ghost" size="dialog" onClick={() => setOpen(false)}>
-              Close
-            </Button>
+            {paste && showPaste && operation !== null && <HomePasteForm paste={paste} />}
           </div>
         </Modal>
       )}

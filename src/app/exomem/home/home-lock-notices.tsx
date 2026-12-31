@@ -50,7 +50,7 @@ export function TenantLockNoticeRows({
             )}
           </div>
           <Button
-            size="detail"
+            size="row"
             working={busy === notice.noticeId}
             onClick={() => void dismiss(notice.noticeId)}
           >

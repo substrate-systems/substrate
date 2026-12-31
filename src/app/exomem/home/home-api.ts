@@ -456,7 +456,12 @@ export async function readApps(): Promise<HomeApp[] | null> {
     ) {
       continue;
     }
-    apps.push({ ...(candidate as unknown as HomeApp), session: appSessionOf(candidate.session) });
+    apps.push({
+      ...(candidate as unknown as HomeApp),
+      // An older server's answer has no such list.
+      redirectSchemes: Array.isArray(candidate.redirectSchemes) ? candidate.redirectSchemes : [],
+      session: appSessionOf(candidate.session),
+    });
   }
   return apps;
 }

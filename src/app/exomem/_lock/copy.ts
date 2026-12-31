@@ -5,11 +5,12 @@ import type { HomeWaitOperation, TenantLockWait, TenantLockWaitOperation } from 
 
 export const lockCopy = {
   sectionTitle: "Tenant lock",
+  summaryOn: "On",
+  summaryOff: "Off",
   readFailed: "Tenant-lock settings can’t be read right now.",
   retry: "Try again",
-  offTitle: "Lock your vault keys away from the platform",
-  offBody:
-    "Only your unlock methods and recovery code will be able to open this vault. Evermatter keeps no copy of the keys.",
+  offBody: "Only you hold the keys. Evermatter keeps no copy.",
+  offWarning: "Lose every unlock method and the recovery code, and nobody can open your memory.",
   start: "Set up the lock",
   continueSetup: "Continue setup",
   interruptedSetup:

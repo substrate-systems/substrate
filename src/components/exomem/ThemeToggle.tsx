@@ -156,8 +156,6 @@ export function ThemeToggle({
         ref={button}
         type="button"
         className={styles.button}
-        data-graph-clear
-        data-graph-control
         aria-label={`Theme: ${themeLabel(choice)}`}
         aria-haspopup="menu"
         aria-expanded={open}

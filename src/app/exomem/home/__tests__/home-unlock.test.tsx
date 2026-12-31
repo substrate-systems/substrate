@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { before, beforeEach, it, mock } from "node:test";
 import { act } from "react";
+import { cardCopy } from "../../_factors/copy";
 import { lockCopy } from "../../_lock/copy";
-import { FACTORS, LAPTOP, NONE, home, nextFrame } from "./home-fixture";
+import { FACTORS, LAPTOP, NONE, home, nextFrame, openDialog } from "./home-fixture";
 
 // Pause the browser at each boundary. The export and wait suites verify the real signatures.
 const root = new Uint8Array(32);
@@ -114,7 +115,7 @@ async function openGate(
     };
   };
   const escape = async () => {
-    const dialog = document.querySelector("dialog[open]");
+    const dialog = openDialog();
     assert.ok(dialog);
     await act(async () => {
       dialog.dispatchEvent(new window.Event("cancel", { cancelable: true }));
@@ -128,6 +129,7 @@ async function openGate(
     await act(async () => button.click());
   }
   async function remove() {
+    await page.showSection(cardCopy.title);
     await page.click("Remove");
     const confirm = [...document.querySelectorAll<HTMLButtonElement>("dialog[open] button")].find(
       (button) => button.textContent === "Remove"
@@ -141,10 +143,13 @@ async function openGate(
     if (app) await page.type("Authenticator app code", "111111");
     await page.submit(lockCopy.unlockAction);
   }
+  const showLock = () => page.showSection(lockCopy.sectionTitle);
   if (action === "delete") await page.click(lockCopy.gateAction.delete);
   else {
+    await showLock();
     await page.until(() => page.button(waiting ? lockCopy.cancelWait : "Unlock…"), "the lock");
     if (action === "unlock") page.button(lockCopy.unlock)!.focus();
+    if (action === "export") await page.click("Close");
     if (action === "remove") await remove();
     else
       await page.click(
@@ -152,7 +157,12 @@ async function openGate(
       );
   }
   await page.until(() => page.button(lockCopy.useRecoveryCode), "the unlock choices");
-  return { ...page, pause, escape, cancel, unlock, remove, status };
+  /** The lock's own section says whether this tab holds the key. */
+  async function holdsNoKey() {
+    if (action !== "delete") await showLock();
+    assert.ok(!page.text().includes(lockCopy.unlockedBody));
+  }
+  return { ...page, pause, escape, cancel, unlock, remove, showLock, holdsNoKey, status };
 }
 
 const requests = { delete: DELETE, remove: REMOVE, export: EXPORT, wait: CANCEL };
@@ -167,8 +177,8 @@ for (const action of ["remove", "export", "delete", "wait"] as const) {
     await answer(wrap());
     assert.ok(!page.requests.includes(request));
     assert.deepEqual(signatures, []);
-    assert.ok(!page.text().includes(lockCopy.unlockedBody));
     if (action === "remove") assert.match(page.text(), /Nothing was removed/);
+    await page.holdsNoKey();
   });
 
   it(`Escape during signing stops ${action} and keeps no new key`, async () => {
@@ -180,7 +190,7 @@ for (const action of ["remove", "export", "delete", "wait"] as const) {
     await page.escape();
     await act(async () => proof.resolve());
     assert.ok(!page.requests.includes(request));
-    assert.ok(!page.text().includes(lockCopy.unlockedBody));
+    await page.holdsNoKey();
   });
 
   it(`Escape after sending ${action} waits for the result of the single request`, async () => {
@@ -189,7 +199,7 @@ for (const action of ["remove", "export", "delete", "wait"] as const) {
     await page.unlock();
     await page.until(() => page.requests.includes(request), "the request");
     await page.escape();
-    assert.ok(document.querySelector("dialog[open]"));
+    assert.ok(openDialog());
     assert.doesNotMatch(page.text(), /Nothing was removed/);
     if (action === "export") {
       await answer(
@@ -205,7 +215,7 @@ for (const action of ["remove", "export", "delete", "wait"] as const) {
       if (action === "wait") assert.match(page.text(), /Request cancelled/);
       if (action === "delete") assert.match(page.text(), /Deletion is in progress/);
     }
-    assert.ok(!document.querySelector("dialog[open]"));
+    assert.ok(!openDialog());
     assert.equal(page.requests.filter((path) => path === request).length, 1);
   });
 }
@@ -227,6 +237,7 @@ it("leaving the lock page during an unlock cannot fill Home’s shared key", asy
   await page.show(false);
   await answer(wrap());
   await page.show(true);
+  await page.showLock();
   await page.until(
     () => page.button("Unlock…") || page.text().includes(lockCopy.unlockedBody),
     "the lock"
@@ -248,6 +259,7 @@ it("a late status read cannot remove a passkey after cancelling with a held key"
   assert.match(page.text(), /Nothing was removed/);
   assert.deepEqual(signatures, []);
   assert.ok(!page.requests.includes(REMOVE));
+  await page.showLock();
   assert.ok(page.text().includes(lockCopy.unlockedBody));
 });
 
@@ -261,6 +273,7 @@ it("cancelling the app code step discards a key unlocked only for removal", asyn
   await page.cancel();
   assert.match(page.text(), /Nothing was removed/);
   assert.ok(!page.requests.includes(REMOVE));
+  await page.showLock();
   assert.ok(page.button("Unlock…"));
 });
 
@@ -302,8 +315,9 @@ it("Cancel ignores a passkey answer that arrives after the dialog closes", async
   await page.cancel();
   await act(async () => answer.resolve());
   assert.deepEqual(signatures, []);
-  assert.ok(page.button("Unlock…"));
   assert.ok(!page.requests.includes(REMOVE));
+  await page.showLock();
+  assert.ok(page.button("Unlock…"));
 });
 
 it("Escape before a password answer keeps the vault locked", async () => {
@@ -335,7 +349,7 @@ it("Cancel after sending the app code waits for the removal answer", async () =>
   await page.cancel();
   assert.doesNotMatch(page.text(), /Nothing was removed/);
   await answer(Response.json({ success: true }));
-  assert.ok(!document.querySelector("dialog[open]"));
+  assert.ok(!openDialog());
   assert.equal(page.requests.filter((path) => path === REMOVE).length, 1);
 });
 
@@ -365,7 +379,7 @@ for (const outcome of ["still present", "removed", "unreadable"]) {
       await page.until(() => document.querySelector("dialog[open] form"), "the app code");
       await page.cancel();
     } else if (outcome === "removed") {
-      assert.ok(!document.querySelector("dialog[open]"));
+      assert.ok(!openDialog());
       assert.ok(!page.text().includes(LAPTOP.name));
     } else {
       assert.ok(page.text().includes(lockCopy.lostReply));
@@ -382,12 +396,12 @@ it("closing while a wait is being cancelled stops the subsequent removal", async
   await page.unlock();
   await page.until(() => page.requests.includes(CANCEL), "the cancellation of the wait");
   await page.escape();
-  assert.ok(document.querySelector("dialog[open]"));
+  assert.ok(openDialog());
   await answer(Response.json({ success: true, cancelled: true }));
   assert.ok(!page.requests.includes(REMOVE));
   assert.deepEqual(signatures, ["cancelLockWait"]);
   assert.match(page.text(), /Nothing was removed/);
-  assert.ok(!page.text().includes(lockCopy.unlockedBody));
+  await page.holdsNoKey();
 });
 
 it("ending Home discards the export dialog and its unlocked key", async (t) => {
@@ -410,7 +424,7 @@ it("ending Home discards the export dialog and its unlocked key", async (t) => {
     document.dispatchEvent(new window.Event("visibilitychange"));
   });
   await page.until(() => page.text().includes("Closing your"), "deletion");
-  assert.ok(!document.querySelector("dialog[open]"));
+  assert.ok(!openDialog());
   assert.ok(!page.requests.includes(EXPORT));
 });
 
@@ -422,7 +436,7 @@ it("a native close while sending keeps the refusal visible and Cancel working", 
   await page.submit(lockCopy.gateAction.export);
   await page.until(() => page.requests.includes(EXPORT), "the export");
   await page.escape();
-  const dialog = document.querySelector<HTMLDialogElement>("dialog[open]")!;
+  const dialog = openDialog()!;
   await act(async () => {
     dialog.close();
     dialog.dispatchEvent(new window.Event("close"));
@@ -430,9 +444,9 @@ it("a native close while sending keeps the refusal visible and Cancel working", 
   await answer(
     Response.json({ success: false, error: { code: "REQUEST_FAILED" } }, { status: 503 })
   );
-  assert.match(document.querySelector("dialog[open]")?.textContent ?? "", /That didn’t finish/);
+  assert.match(openDialog()?.textContent ?? "", /That didn’t finish/);
   await page.cancel();
-  assert.ok(!document.querySelector("dialog[open]"));
+  assert.ok(!openDialog());
 });
 
 it("a passkey prompt leaves the running wait's details in view", async () => {
@@ -440,7 +454,7 @@ it("a passkey prompt leaves the running wait's details in view", async () => {
   const answer = Promise.withResolvers<void>();
   passkey = answer.promise;
   await page.click(lockCopy.usePasskey);
-  assert.ok(document.querySelector("dialog[open]")?.textContent?.includes(lockCopy.factCloses));
+  assert.ok(openDialog()?.textContent?.includes(lockCopy.factCloses));
   await page.cancel();
   await act(async () => answer.resolve());
   assert.ok(!page.requests.includes(EXPORT));
@@ -553,7 +567,7 @@ for (const [action, request] of [
       }
     }
     if (action === "start") await page.escape();
-    assert.ok(!document.querySelector("dialog[open]"));
+    assert.ok(!openDialog());
     assert.equal(page.requests.filter((path) => path === request).length, 1);
   });
 }
@@ -568,7 +582,7 @@ it("the locked card clears the lost cancellation warning when the status read su
   await page.escape();
   const reread = page.pause(LOCK);
   await act(async () => cancel.reject(new TypeError("offline")));
-  assert.ok(!document.querySelector("dialog[open]"));
+  assert.ok(!openDialog());
   assert.ok(page.text().includes(lockCopy.lostReply));
   await reread(Response.json({ ...page.status, wait: null }));
   assert.ok(!page.button(lockCopy.cancelWait));
@@ -588,7 +602,7 @@ for (const place of ["dialog", "card"]) {
     await act(async () => cancel.reject(new TypeError("offline")));
     assert.ok(page.text().includes(lockCopy.lostReply));
     await reread(Response.json(page.status));
-    assert.equal(!!document.querySelector("dialog[open]"), place === "dialog");
+    assert.equal(!!openDialog(), place === "dialog");
     assert.ok(page.text().includes(lockCopy.cancelFailed));
     assert.ok(!page.text().includes(lockCopy.lostReply));
   });
@@ -613,7 +627,7 @@ it("a retry after a lost deletion reply says that deletion may have started when
   await act(async () => {
     form.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
   });
-  await page.until(() => !document.querySelector("dialog[open]"), "the answer to the retry");
+  await page.until(() => !openDialog(), "the answer to the retry");
   assert.equal(sent, 2);
   assert.match(page.text(), /sign-in has ended/i);
   assert.match(page.text(), /deletion may have started/i);
@@ -630,6 +644,6 @@ it("a wrong authenticator code for a locked deletion keeps the dialog open to ty
   );
   await page.unlock();
   await page.until(() => page.text().includes(lockCopy.appCodeRefused), "the refusal");
-  assert.ok(document.querySelector("dialog[open] form"));
+  assert.ok(openDialog()?.querySelector("form"));
   assert.doesNotMatch(page.text(), /sign-in has ended|deletion may have started/i);
 });

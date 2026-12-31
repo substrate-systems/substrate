@@ -1,14 +1,6 @@
 "use client";
 
-import {
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type CSSProperties,
-  type ReactNode,
-} from "react";
-import { clearGraphHeader, graphHeader } from "./graph-header";
+import { useEffect, useRef, type CSSProperties } from "react";
 import { attachAlive, trimEdge, trimSvg } from "./alive-engine";
 import styles from "./AliveGraph.module.css";
 
@@ -73,69 +65,33 @@ export function useAliveGraph(
 }
 
 export function AliveGraph({
-  nodes: suppliedNodes,
-  edges: suppliedEdges,
+  nodes,
+  edges,
   viewBox,
   state = "live",
   hover = true,
-  walk = false,
+  ambient = true,
   entry,
   id,
   className,
   style,
-  children,
   event,
-  clearHeader = false,
 }: {
   nodes: readonly (readonly [number, number, number?])[];
   edges: readonly (readonly [number, number])[];
   viewBox: string;
   state?: "live" | "still" | "cut";
   hover?: boolean;
-  /** An ink light walks the web while nothing happens (Home's band). */
-  walk?: boolean;
+  /** Ink runs through a live graph while nothing happens. Without it only an event moves. */
+  ambient?: boolean;
   entry?: string;
   id: string;
   className?: string;
   style?: CSSProperties;
-  children?: ReactNode;
   event?: AliveEvent;
-  clearHeader?: boolean;
 }) {
-  const [adjusted, setAdjusted] = useState<{
-    nodes: readonly (readonly [number, number, number?])[];
-    edges: readonly (readonly [number, number])[];
-  } | null>(null);
-  const nodes = clearHeader && adjusted ? adjusted.nodes : suppliedNodes;
-  const edges = clearHeader && adjusted ? adjusted.edges : suppliedEdges;
   const graph = JSON.stringify({ n: nodes, e: edges });
   const svg = useAliveGraph(id, state, graph, event);
-  useLayoutEffect(() => {
-    const element = svg.current;
-    if (!clearHeader || !element) return;
-    const measure = () => {
-      const box = element.viewBox.baseVal;
-      const points = suppliedNodes.map(([x, y, r]) => ({ x, y, r: r ?? 3 }));
-      const links = clearGraphHeader(
-        points,
-        suppliedEdges,
-        graphHeader(element, box.width, box.height)
-      );
-      const next = {
-        nodes: points.map((point) => [point.x, point.y, point.r] as const),
-        edges: links,
-      };
-      setAdjusted((current) => (JSON.stringify(current) === JSON.stringify(next) ? current : next));
-    };
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    element
-      .closest("[data-alive-surface]")
-      ?.querySelectorAll("[data-graph-clear]")
-      .forEach((control) => observer.observe(control));
-    document.fonts.ready.then(measure);
-    return () => observer.disconnect();
-  }, [clearHeader, suppliedNodes, suppliedEdges, svg]);
   return (
     <svg
       ref={svg}
@@ -143,10 +99,9 @@ export function AliveGraph({
       style={style}
       viewBox={viewBox}
       aria-hidden
-      data-alive={state === "live" ? "loop" : "off"}
+      data-alive={state === "live" ? (ambient ? "loop" : "events") : "off"}
       data-graph={graph}
       data-alive-key={id}
-      data-walk={walk ? "ink" : undefined}
       data-hover={hover && state === "live" ? "glow" : undefined}
       data-entry={entry}
     >
@@ -172,7 +127,6 @@ export function AliveGraph({
       {nodes.map(([x, y, r], k) => (
         <circle key={`n${k}`} data-graph-node className={styles.node} cx={x} cy={y} r={r ?? 3} />
       ))}
-      {children}
     </svg>
   );
 }

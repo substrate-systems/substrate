@@ -36,6 +36,10 @@ export function redirectHost(redirectUri: string): string {
   return isPrivateUseSchemeRedirect(url) ? url.protocol.slice(0, -1) : url.hostname;
 }
 
+/** Whether `redirectHost` answers with a scheme of an app on the device, and not with a host. */
+export const isSchemeRedirect = (redirectUri: string): boolean =>
+  isPrivateUseSchemeRedirect(new URL(redirectUri));
+
 /**
  * The name to show for a client: its stored name, else its platform's name,
  * else the host of `fallbackRedirectUri`, or its scheme when that is a private-use scheme
@@ -54,7 +58,7 @@ export function oauthClientDisplayName(
   }
   const platformName = clientPlatformName(client.platform);
   if (platformName) return { displayName: platformName, displayNameSource: "platform" };
-  const fromScheme = isPrivateUseSchemeRedirect(new URL(fallbackRedirectUri));
+  const fromScheme = isSchemeRedirect(fallbackRedirectUri);
   return {
     displayName: redirectHost(fallbackRedirectUri),
     displayNameSource: fromScheme ? "redirect_scheme" : "redirect_host",

@@ -1,0 +1,183 @@
+"use client";
+
+import Link from "next/link";
+import { useEffect, type ComponentProps, type ReactNode } from "react";
+import { ThemeToggle } from "@/components/exomem/ThemeToggle";
+import { Wordmark } from "@/components/exomem/Wordmark";
+import phone from "@/components/exomem/phone.module.css";
+import { productHref } from "@/lib/exomem/product-href";
+import { HomeMove } from "./home-move";
+import styles from "./home-frame.module.css";
+import web from "./home-web.module.css";
+
+const PAGES = {
+  overview: { path: "/exomem/home", title: "Home" },
+  apps: { path: "/exomem/home/apps", title: "Apps" },
+  settings: { path: "/exomem/home/settings", title: "Settings" },
+} as const;
+
+export type HomePage = keyof typeof PAGES;
+
+/** The page of a folder's name. The address does not say it: it has a second form at the root. */
+export function homePageOf(folder: string | null): HomePage {
+  return folder === "apps" || folder === "settings" ? folder : "overview";
+}
+
+export const homePageTitle = (page: HomePage): string => PAGES[page].title;
+
+export const homePageHref = (page: HomePage): string => productHref(PAGES[page].path);
+
+/** Fetched ahead: a page of Home holds no data of its own, so it can open at once. */
+export function HomeLink({
+  to,
+  ...rest
+}: { to: HomePage } & Omit<ComponentProps<typeof Link>, "href" | "prefetch">) {
+  return <Link {...rest} href={homePageHref(to)} prefetch />;
+}
+
+export function PageIcon({ page }: { page: HomePage }) {
+  return (
+    <svg className={styles.icon} viewBox="0 0 24 24" aria-hidden="true">
+      {page === "overview" && <path d="M3 11l9-8 9 8v10H3z" />}
+      {page === "apps" && (
+        <path d="M4 4h6.5v6.5H4zM13.5 4H20v6.5h-6.5zM4 13.5h6.5V20H4zM13.5 13.5H20V20h-6.5z" />
+      )}
+      {page === "settings" && (
+        <>
+          <path d="M4 8h8M17 8h3M4 16h3M12 16h8" />
+          <circle cx="14.5" cy="8" r="2.5" />
+          <circle cx="9.5" cy="16" r="2.5" />
+        </>
+      )}
+    </svg>
+  );
+}
+
+type News = { unread: boolean; onOpen: () => void };
+
+/**
+ * What stays while Home's pages change under it: the header, the foot, and on a phone the bar at
+ * the foot. `page` is null where there is nothing to go to, as before the first subscription.
+ */
+export function HomeFrame({
+  page,
+  live,
+  activityKey,
+  news = null,
+  statusPageUrl,
+  onSignOut,
+  signingOut,
+  children,
+}: {
+  page: HomePage | null;
+  live: boolean;
+  activityKey?: string;
+  news?: News | null;
+  statusPageUrl: string;
+  onSignOut: () => void;
+  signingOut: boolean;
+  children: ReactNode;
+}) {
+  const inside = page === "apps" || page === "settings";
+  useEffect(() => {
+    if (!inside) return;
+    // Esc goes one step back, as in a pane. What is open over the page takes it first.
+    const back = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (document.querySelector("dialog[open], [role='menu']")) return;
+      if ((event.target as Element).closest?.("input, textarea, select")) return;
+      document.querySelector<HTMLElement>("[data-way-back]")?.click();
+    };
+    document.addEventListener("keydown", back);
+    return () => document.removeEventListener("keydown", back);
+  }, [inside]);
+
+  const current = (to: HomePage) => (to === page ? ("page" as const) : undefined);
+  return (
+    <>
+      <div className={styles.frame}>
+        <header className={styles.header}>
+          <HomeLink
+            to="overview"
+            className={`${styles.wordmark} ${web.clear}`}
+            aria-label="Evermatter home"
+          >
+            <Wordmark state={live ? "rest" : "off"} activityKey={activityKey} />
+          </HomeLink>
+          <div className={`${styles.menu} ${web.clear}`}>
+            {news && (
+              <button
+                type="button"
+                className={styles.menuItem}
+                aria-label={news.unread ? "What’s new, not read yet" : undefined}
+                aria-haspopup="dialog"
+                onClick={news.onOpen}
+              >
+                {news.unread && <span className={styles.unread} aria-hidden="true" />}
+                What’s new
+              </button>
+            )}
+            {page && (
+              <nav className={styles.pages} aria-label="Menu">
+                {(["apps", "settings"] as const).map((to) => (
+                  <HomeLink key={to} to={to} className={styles.menuItem} aria-current={current(to)}>
+                    {PAGES[to].title}
+                  </HomeLink>
+                ))}
+              </nav>
+            )}
+            <span className={styles.theme}>
+              <ThemeToggle align="end" />
+            </span>
+          </div>
+        </header>
+        <HomeMove page={page}>{children}</HomeMove>
+        <footer className={styles.foot}>
+          {/* Plain links: a page change that leaves Home must warn first while files upload. */}
+          <a href={productHref("/exomem/support")}>Support</a>
+          <a href={statusPageUrl} target="_blank" rel="noopener noreferrer">
+            Service status
+          </a>
+          <a href={productHref("/exomem/source")} target="_blank" rel="noopener noreferrer">
+            Source code
+          </a>
+          <button type="button" onClick={onSignOut} aria-busy={signingOut || undefined}>
+            Sign out
+          </button>
+        </footer>
+      </div>
+      {page && (
+        // Equal columns, so that Library, Collections, Plans and Graph find room when they come.
+        <nav className={styles.bar} aria-label="Pages" data-home-bar>
+          {(["overview", "apps", "settings"] as const).map((to) => (
+            <HomeLink key={to} to={to} aria-current={current(to)}>
+              <PageIcon page={to} />
+              {PAGES[to].title}
+            </HomeLink>
+          ))}
+        </nav>
+      )}
+    </>
+  );
+}
+
+/** The way back and the title, at the same place on every page behind the first one. */
+export function PageHead({ page }: { page: Exclude<HomePage, "overview"> }) {
+  return (
+    <>
+      <nav className={styles.way} aria-label="The way here">
+        <HomeLink to="overview" className={phone.hitArea} data-way-back>
+          <span className={styles.back} aria-hidden="true">
+            <svg width="9" height="14" viewBox="0 0 8 12">
+              <path d="M6.5 1l-5 5 5 5" fill="none" stroke="currentColor" strokeWidth="1.5" />
+            </svg>
+          </span>
+          <b>{PAGES.overview.title}</b>
+        </HomeLink>
+        <span aria-hidden="true">›</span>
+        <span aria-current="page">{PAGES[page].title}</span>
+      </nav>
+      <h1 className={styles.title}>{PAGES[page].title}</h1>
+    </>
+  );
+}

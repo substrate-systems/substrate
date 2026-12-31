@@ -10,7 +10,7 @@ import {
   generateExternalToken,
   signInCodeForTokenDigest,
 } from "../../src/lib/exomem-hosted/security";
-import { HOME_YOUR_DATA_ANCHOR } from "../../src/lib/exomem/home-anchors";
+import { HOME_INSTRUCTIONS_ANCHOR, HOME_YOUR_DATA_ANCHOR } from "../../src/lib/exomem/home-anchors";
 import { THEME_COOKIE_PREFIX } from "../../src/lib/exomem-hosted/renamed-cookies";
 import {
   connectApp,
@@ -36,9 +36,9 @@ import { PENDING_TRANSACTION_KEY } from "@/components/PaddleTransactionOpener";
 
 const DAY = 86_400_000;
 
-async function openHome(page: Page, owner: Owner) {
+async function openHome(page: Page, owner: Owner, folder: "" | "/apps" | "/settings" = "") {
   await signIn(page.context(), owner);
-  await page.goto("/exomem/home");
+  await page.goto(`/exomem/home${folder}`);
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
 }
 
@@ -237,6 +237,7 @@ test("Home shows the account's own values and calls only routes a Cloud account 
   const nextPayment = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "long" }).format(
     new Date(Date.now() + 19 * DAY)
   );
+  await page.goto("/exomem/home/settings");
   // The test server has no Paddle to preview the amount: the row shows the date alone,
   // with no number and no zero.
   await expect(page.getByText(`next payment ${nextPayment}`, { exact: true })).toBeVisible();
@@ -258,16 +259,23 @@ test("Home shows the account's own values and calls only routes a Cloud account 
   ]);
 
   // Connecting both providers must not hide the packages needed on another device.
-  await panel(page, "Connected apps").getByRole("button", { name: "Set up" }).click();
-  await expect(page.getByRole("link", { name: "Download Claude ZIP" })).toHaveAttribute(
+  await page.goto("/exomem/home/apps");
+  const pane = page.getByRole("dialog");
+  const apps = page.getByRole("group", { name: "Your apps" });
+  await apps.getByRole("button", { name: /^Claude/ }).click();
+  await page.getByRole("button", { name: "Details of the Claude plugin" }).click();
+  await expect(pane.getByRole("link", { name: "Download the plugin" })).toHaveAttribute(
     "href",
     "https://github.com/substrate-systems/evermatter/releases/latest/download/evermatter-claude.zip"
   );
-  await expect(page.getByRole("link", { name: "Download ChatGPT ZIP" })).toHaveAttribute(
+  await page.keyboard.press("Escape");
+  await apps.getByRole("button", { name: /^ChatGPT/ }).click();
+  await page.getByRole("button", { name: "Details of the ChatGPT plugin" }).click();
+  await expect(pane.getByRole("link", { name: /^Download the plugin/ })).toHaveAttribute(
     "href",
     "https://github.com/substrate-systems/evermatter/releases/latest/download/evermatter-openai.zip"
   );
-  await expect(page.getByRole("link", { name: "Open ChatGPT listing" })).toHaveAttribute(
+  await expect(pane.getByRole("link", { name: "Open the listing" })).toHaveAttribute(
     "href",
     "https://chatgpt.com/plugins/plugin_asdk_app_6abe2a682100819192eac21debffc1d4"
   );
@@ -295,7 +303,9 @@ test("sign-out keeps its confirmation through the next Home poll and leaves assi
   await expect(page).toHaveURL(/\/exomem$/);
 });
 
-test("new activity highlights only its authenticated app for three seconds", async ({ page }) => {
+test("with Live view on, new activity highlights only its authenticated app for three seconds", async ({
+  page,
+}) => {
   const owner = await createOwner();
   const first = await connectApp(owner, { platform: "claude", name: "First connection" });
   const second = await connectApp(owner, { platform: "claude", name: "Second connection" });
@@ -311,13 +321,17 @@ test("new activity highlights only its authenticated app for three seconds", asy
       },
     ],
   });
+  await page.addInitScript(() => window.localStorage.setItem("evermatter-live-view", "on"));
   await page.clock.install();
   await openHome(page, owner);
   await expect(page.getByText(/First connection recalled 2 notes/)).toBeVisible();
-  const firstRow = page.locator(`[data-app-id="${first}"]`);
-  const secondRow = page.locator(`[data-app-id="${second}"]`);
-  const firstGlyph = firstRow.locator('[aria-hidden="true"]');
-  const secondGlyph = secondRow.locator('[aria-hidden="true"]');
+  const signOf = (name: RegExp) =>
+    page
+      .getByRole("region", { name: "Apps" })
+      .getByRole("link", { name })
+      .locator('[aria-hidden="true"]');
+  const firstGlyph = signOf(/^First connection/);
+  const secondGlyph = signOf(/^Second connection/);
   const restingBorder = await secondGlyph.evaluate(
     (element) => getComputedStyle(element).borderBottomColor
   );
@@ -363,67 +377,75 @@ test("disconnecting an app revokes its grant, and the app stays gone after a rel
   const owner = await createOwner();
   const claude = await connectApp(owner, { platform: "claude" });
   const other = await connectApp(owner, { platform: "openai" });
-  await openHome(page, owner);
-  const apps = panel(page, "Connected apps");
+  await openHome(page, owner, "/apps");
+  const apps = page.getByRole("group", { name: "Your apps" });
+  await apps.getByRole("button", { name: /^Claude/ }).click();
+  const shown = page.getByRole("region", { name: "Claude" });
 
-  await apps.getByRole("button", { name: "Disconnect Claude", exact: true }).click();
+  await shown.getByRole("button", { name: /^Connection/ }).click();
+  const pane = page.getByRole("dialog", { name: "Claude" });
+  await pane.getByRole("button", { name: "Disconnect Claude", exact: true }).click();
+  await expect(pane.getByText("It loses access until you connect it again.")).toBeVisible();
+  await pane.getByRole("button", { name: "Disconnect Claude now" }).click();
+
   await expect(
-    apps.getByText("It loses access until you connect it again.").filter({ visible: true })
+    shown.getByText("disconnected · to use it again, connect from Claude")
   ).toBeVisible();
-  await apps.getByRole("button", { name: "Disconnect Claude now" }).click();
-
-  await expect(apps.getByText("disconnected · to use it again, connect from Claude")).toBeVisible();
   expect(await grantRevoked(claude)).toBe(true);
   expect(await grantRevoked(other)).toBe(false);
   await page.reload();
-  await expect(apps.getByText("ChatGPT", { exact: true })).toBeVisible();
-  await expect(apps.getByText("Claude", { exact: true })).toHaveCount(0);
+  await expect(apps.getByRole("button", { name: /^ChatGPT/ })).toBeVisible();
+  await expect(apps.getByRole("button", { name: /^Claude/ })).toHaveCount(0);
 });
 
-test("a link to the Your data section scrolls there once Home has loaded, and only once", async ({
+test("a link to a part of the one-page Home leads to where that part is now", async ({ page }) => {
+  const owner = await createOwner();
+  await connectApp(owner, { platform: "claude" });
+  await signIn(page.context(), owner);
+
+  await page.goto(`/exomem/home#${HOME_YOUR_DATA_ANCHOR}`);
+  await expect(page).toHaveURL(new RegExp(`/exomem/home/settings#${HOME_YOUR_DATA_ANCHOR}$`));
+  // The section is drawn after Home reads its data, so the browser has no target at load.
+  await expect(page.getByRole("heading", { name: "Your data", exact: true })).toBeInViewport({
+    ratio: 1,
+  });
+
+  await page.goto(`/exomem/home#${HOME_INSTRUCTIONS_ANCHOR}`);
+  await expect(page).toHaveURL(new RegExp(`/exomem/home/apps#${HOME_INSTRUCTIONS_ANCHOR}$`));
+  await expect(page.locator(`#${HOME_INSTRUCTIONS_ANCHOR}`)).toBeInViewport({ ratio: 1 });
+});
+
+test("a level set for an app reaches the cell and is still set after a reload", async ({
   page,
 }) => {
   const owner = await createOwner();
-  await signIn(page.context(), owner);
-  await page.goto(`/exomem/home#${HOME_YOUR_DATA_ANCHOR}`);
+  await connectApp(owner, { platform: "claude" });
+  await connectApp(owner, { platform: "openai" });
+  await openHome(page, owner, "/apps");
+  await page
+    .getByRole("group", { name: "Your apps" })
+    .getByRole("button", { name: /^Claude/ })
+    .click();
+  const level = page.getByRole("group", { name: "How much Evermatter joins in for Claude" });
+  // One level holds for every chat app, which the panel says before the change.
+  await expect(page.getByText("Also changes ChatGPT.", { exact: true })).toBeVisible();
 
-  // The section is drawn, and pushed down by the apps above it, after Home reads its data.
-  // The browser has no target at load, so Home scrolls there itself.
-  const heading = page.locator(`#${HOME_YOUR_DATA_ANCHOR}`).getByRole("heading", {
-    name: "Your data",
-  });
-  const scrollY = () => page.evaluate(() => window.scrollY);
-  let previous = -1;
-  await expect
-    .poll(
-      async () => {
-        const current = await scrollY();
-        const settled = current > 0 && current === previous;
-        previous = current;
-        return settled;
-      },
-      { intervals: [200] }
-    )
-    .toBe(true);
-  await expect(heading).toBeInViewport({ ratio: 1 });
+  await level.getByRole("button", { name: "Light" }).click();
 
-  // Home re-renders every second; a later scroll by the person stays where they put it.
-  await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
-  await page.waitForTimeout(2_500);
-  expect(await scrollY()).toBe(0);
-});
-
-test("a level set on Home reaches the cell and is still set after a reload", async ({ page }) => {
-  const owner = await createOwner();
-  await openHome(page, owner);
-  const chat = page.getByRole("group", { name: "How much Evermatter joins in for chat apps" });
-
-  await chat.getByRole("button", { name: "Light" }).click();
-
-  await expect(chat.getByRole("button", { name: "Light" })).toHaveAttribute("aria-pressed", "true");
+  await expect(level.getByRole("button", { name: "Light" })).toHaveAttribute(
+    "aria-pressed",
+    "true"
+  );
   expect((await cellState(owner)).levels.conversation).toBe("light");
   await page.reload();
-  await expect(chat.getByRole("button", { name: "Light" })).toHaveAttribute("aria-pressed", "true");
+  await page
+    .getByRole("group", { name: "Your apps" })
+    .getByRole("button", { name: /^Claude/ })
+    .click();
+  await expect(level.getByRole("button", { name: "Light" })).toHaveAttribute(
+    "aria-pressed",
+    "true"
+  );
 });
 
 test("What’s new shows the cell's notes until the owner presses Got it, and stays gone after a reload", async ({
@@ -449,36 +471,35 @@ test("What’s new shows the cell's notes until the owner presses Got it, and st
     },
   });
   await openHome(page, owner);
-  const update = page.getByRole("button", { name: /^Updated .* · 1 change/ });
-  await expect(update).toHaveAttribute("aria-expanded", "false");
-  await update.click();
-  const drawer = page.locator("#home-whats-new");
-  const change = drawer.getByRole("button", { name: "Better search" });
+  const unread = page.getByRole("button", { name: "What’s new, not read yet", exact: true });
+  await unread.click();
+  const pane = page.getByRole("dialog", { name: /^What’s new/ });
+  const change = pane.getByRole("button", { name: "Better search" });
   await expect(change).toHaveAttribute("aria-expanded", "false");
   await change.click();
   await expect(change).toHaveAttribute("aria-expanded", "true");
-  await expect(drawer.getByText("Search finds more of what you saved.")).toBeVisible();
+  await expect(pane.getByText("Search finds more of what you saved.")).toBeVisible();
 
-  await drawer.getByRole("button", { name: "Got it" }).click();
+  await pane.getByRole("button", { name: "Got it" }).click();
 
-  await expect(update).toHaveCount(0);
+  await expect(pane).toHaveCount(0);
+  await expect(unread).toHaveCount(0);
   await page.reload();
-  await expect(panel(page, "How much Evermatter joins in")).toBeVisible();
-  await expect(update).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Apps" })).toBeVisible();
+  await expect(page.getByRole("button", { name: /^What’s new/ })).toHaveCount(0);
 });
 
 test("in forced colours the level in use still stands out from its track", async ({ page }) => {
   const owner = await createOwner();
+  await connectApp(owner, { platform: "claude" });
   await page.emulateMedia({ forcedColors: "active" });
-  await openHome(page, owner);
+  await openHome(page, owner, "/apps");
   // The group is the track: an unmarked segment shows its colour through a transparent fill.
-  const coding = page.getByRole("group", {
-    name: "How much Evermatter joins in for coding agents",
-  });
-  const selected = coding.getByRole("button", { name: "Balanced" });
+  const level = page.getByRole("group", { name: "How much Evermatter joins in for Claude" });
+  const selected = level.getByRole("button", { name: "Maximal" });
 
   await expect(selected).toHaveAttribute("aria-pressed", "true");
-  const track = await coding.evaluate((group) => getComputedStyle(group).backgroundColor);
+  const track = await level.evaluate((group) => getComputedStyle(group).backgroundColor);
   expect(await selected.evaluate((button) => getComputedStyle(button).backgroundColor)).not.toBe(
     track
   );
@@ -488,31 +509,30 @@ test("a level changed elsewhere meets a conflict, and Home shows the level in us
   page,
 }) => {
   const owner = await createOwner();
-  await openHome(page, owner);
-  const coding = page.getByRole("group", {
-    name: "How much Evermatter joins in for coding agents",
-  });
-  await expect(coding.getByRole("button", { name: "Balanced" })).toHaveAttribute(
+  await connectApp(owner, { platform: "claude" });
+  await openHome(page, owner, "/apps");
+  const level = page.getByRole("group", { name: "How much Evermatter joins in for Claude" });
+  await expect(level.getByRole("button", { name: "Maximal" })).toHaveAttribute(
     "aria-pressed",
     "true"
   );
-  // The assistant sets coding agents to Off while this page still shows the old level.
-  await setCell(owner, { levels: { coding: "off", conversation: "maximal" } });
+  // The assistant sets chat apps to Off while this page still shows the old level.
+  await setCell(owner, { levels: { coding: "balanced", conversation: "off" } });
 
-  await coding.getByRole("button", { name: "Maximal" }).click();
+  await level.getByRole("button", { name: "Balanced" }).click();
 
-  await expect(coding.getByRole("button", { name: "Off" })).toHaveAttribute("aria-pressed", "true");
+  await expect(level.getByRole("button", { name: "Off" })).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByText("This changed elsewhere a moment ago.")).toBeVisible();
-  expect((await cellState(owner)).levels.coding).toBe("off");
+  expect((await cellState(owner)).levels.conversation).toBe("off");
 });
 
 test("an export packs, becomes ready, and Download follows a fresh link", async ({ page }) => {
   const owner = await createOwner();
-  await openHome(page, owner);
+  await openHome(page, owner, "/settings");
   const data = panel(page, "Your data");
   // A running account is told before it starts that its assistants pause.
   await expect(
-    data.getByText("Your assistants pause for a few minutes while we pack it.", { exact: false })
+    data.getByText("Your assistants pause for a few minutes.", { exact: true })
   ).toBeVisible();
 
   await data.getByRole("button", { name: "Export", exact: true }).click();
@@ -549,9 +569,8 @@ test("an export packs, becomes ready, and Download follows a fresh link", async 
 test("an unowned checkout return offers sign-in recovery and dismissal", async ({ page }) => {
   // An owner who already pays returns from an old checkout link; the server refuses it.
   const owner = await createOwner();
-  await signIn(page.context(), owner);
-  await page.goto("/exomem/home");
-  await expect(page.getByRole("heading", { name: "Your memory is on" })).toBeVisible();
+  await openHome(page, owner);
+  await expect(page.getByRole("heading", { name: "Connect your first app" })).toBeVisible();
   const transactionId = `txn_${"a".repeat(26)}`;
   await page.evaluate(
     ({ key, transactionId }) => {
@@ -573,7 +592,7 @@ test("an unowned checkout return offers sign-in recovery and dismissal", async (
   await expect(failure).toBeHidden();
   expect(new URL(page.url()).searchParams.has("_ptxn")).toBe(false);
   await page.reload();
-  await expect(page.getByRole("heading", { name: "Your memory is on" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Connect your first app" })).toBeVisible();
   await expect(failure).toBeHidden();
   expect(
     await page.evaluate((key) => window.sessionStorage.getItem(key), PENDING_TRANSACTION_KEY)
@@ -588,16 +607,16 @@ test("a confirmation email that cannot be sent deletes nothing, and Home says so
 }) => {
   const owner = await createOwner();
   await refuseEmailTo(owner);
-  await openHome(page, owner);
+  await openHome(page, owner, "/settings");
 
-  await panel(page, "Your data").getByRole("button", { name: "Delete…" }).click();
-  const dialog = page.getByRole("dialog", { name: "Delete your Evermatter?" });
-  await dialog.getByRole("button", { name: "Email me a confirmation link" }).click();
+  await panel(page, "Your data").getByRole("button", { name: "Delete Evermatter" }).click();
+  const dialog = page.getByRole("dialog", { name: "Delete Evermatter" });
+  await dialog.getByRole("button", { name: "Email me to confirm" }).click();
 
   await expect(dialog.getByRole("alert")).toHaveText("That didn’t finish. Try again in a minute.");
   expect(await tenantStatus(owner)).toBe("active");
   expect(await emailsTo(owner)).toEqual([]);
-  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await dialog.getByRole("button", { name: "Keep it" }).click();
   await expect(dialog).toBeHidden();
 });
 
@@ -605,12 +624,12 @@ test("Delete emails a link, and the link deletes only after the owner confirms",
   page,
 }) => {
   const owner = await createOwner({ plan: "complimentary" });
-  await openHome(page, owner);
+  await openHome(page, owner, "/settings");
 
-  await panel(page, "Your data").getByRole("button", { name: "Delete…" }).click();
+  await panel(page, "Your data").getByRole("button", { name: "Delete Evermatter" }).click();
   await page
-    .getByRole("dialog", { name: "Delete your Evermatter?" })
-    .getByRole("button", { name: "Email me a confirmation link" })
+    .getByRole("dialog", { name: "Delete Evermatter" })
+    .getByRole("button", { name: "Email me to confirm" })
     .click();
 
   // The minutes come from the link's expiry that the server returns.
@@ -661,14 +680,13 @@ test("a seeded reviewer signs in on the web and sees the sample account without 
   await expect(
     page.getByText(`It holds sample notes only and ends on ${ends}.`, { exact: false })
   ).toBeVisible();
+  await page.goto("/exomem/home/apps");
+  await page.getByRole("button", { name: /^Connection/ }).click();
+  await expect(page.getByText(/^signed in · connected \d{1,2} \w+ · during review$/)).toBeVisible();
+  await page.goto("/exomem/home/settings");
   await expect(page.getByText(`complimentary · ends ${ends}`)).toBeVisible();
-  await expect(
-    panel(page, "Connected apps").getByText(
-      /^signed in · connected \d{1,2} \w+ · during review · joins\sin:\s\w+$/
-    )
-  ).toBeVisible();
   await expect(page.getByRole("button", { name: /billing/i })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Delete…" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /Delete/ })).toHaveCount(0);
   await expect(
     page.getByText("Not on a reviewer account. We delete it when the review ends.")
   ).toBeVisible();
@@ -697,27 +715,39 @@ for (const theme of ["dark", "light"] as const) {
     await page.emulateMedia({ reducedMotion: "reduce" });
     await openHome(page, owner);
     await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
-    // A disconnected app's row is drawn dimmed; it must still read at AA.
-    const apps = panel(page, "Connected apps");
-    await apps.getByRole("button", { name: "Disconnect Claude", exact: true }).click();
-    await apps.getByRole("button", { name: "Disconnect Claude now" }).click();
-    await expect(apps.getByText(/^disconnected · /)).toBeVisible();
-    await apps.getByRole("button", { name: "Set up" }).click();
-    await expect(page.getByText("Add this address")).toBeVisible();
+    // Reduced motion means no motion: the lit web, the mark and the live dot stand still.
+    const moving = () =>
+      page.evaluate(() =>
+        [...document.querySelectorAll("*")]
+          .filter((element) => getComputedStyle(element).animationName !== "none")
+          .map((element) => element.getAttribute("class") ?? element.tagName)
+      );
+    async function holdsUp(where: string) {
+      expect(await seriousViolations(page), where).toEqual([]);
+      expect(await moving(), where).toEqual([]);
+    }
+    await holdsUp("Overview");
+    await page.goto("/exomem/home/settings");
+    await expect(page.getByText("8.6 of 10 GB")).toBeVisible();
+    await holdsUp("Settings");
+    await page.goto("/exomem/home/apps");
+    await holdsUp("Apps");
+    await page.getByRole("button", { name: /^Connection/ }).click();
+    await page.getByRole("button", { name: "Disconnect Claude", exact: true }).click();
+    await holdsUp("the pane of an app");
+    // A disconnected app's sign is drawn dimmed; its words must still read at AA.
+    await page.getByRole("button", { name: "Disconnect Claude now" }).click();
+    await expect(page.getByText(/^disconnected · /)).toBeVisible();
+    await holdsUp("Apps with a disconnected app");
+    await page.getByRole("button", { name: "Add an app" }).click();
+    const pane = page.getByRole("dialog");
+    await pane.getByRole("button", { name: /^Another app/ }).click();
+    await expect(pane.getByText("Add Evermatter to it")).toBeVisible();
     // The address is the one the server configures, never one Home builds.
-    await expect(apps.getByRole("group", { name: /connector or MCP settings/ })).toContainText(
+    await expect(pane.getByRole("group", { name: /connector or MCP settings/ })).toContainText(
       homeE2eEnvironment().mcpUrl
     );
-
-    expect(await seriousViolations(page)).toEqual([]);
-
-    // Reduced motion means no motion: the lit web, the mark and the live dot stand still.
-    const moving = await page.evaluate(() =>
-      [...document.querySelectorAll("*")]
-        .filter((element) => getComputedStyle(element).animationName !== "none")
-        .map((element) => element.getAttribute("class") ?? element.tagName)
-    );
-    expect(moving).toEqual([]);
+    await holdsUp("the pane");
 
     await page.goto(`/exomem/delete#${await createDeletionLink(owner)}`);
     await expect(

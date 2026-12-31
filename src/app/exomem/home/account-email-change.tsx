@@ -19,6 +19,7 @@ import {
 } from "./home-api";
 import { ProofDialog } from "../_factors/factor-flow";
 import { dayMonthTime } from "./home-format";
+import { RowButton } from "./home-rows";
 import home from "./home.module.css";
 import styles from "./account-email-change.module.css";
 
@@ -149,6 +150,7 @@ export function useAccountEmailChange(
   const pending = view?.pending;
   const receipts = view?.receipts;
   const receiptTrouble = receipts?.state === "conflict" || receipts?.state === "failed";
+  const checking = view === null && !readFailed;
 
   function open() {
     if (!account || !csrfToken || csrfToken !== csrfCookie()) {
@@ -160,19 +162,16 @@ export function useAccountEmailChange(
   }
 
   const row = (
-    <div className={home.rowGroup}>
-      <div className={home.row}>
-        <div className={home.rowText}>
-          <span className={home.rowTitle}>Email</span>
-          <span className={home.rowMeta}>{account.email}</span>
-        </div>
-        <Button size="detail" onClick={open}>
-          Change…
-        </Button>
-      </div>
-      {(view === null || readFailed || pending || receipts?.state || receipts?.available) && (
+    <>
+      <RowButton
+        title="Email"
+        value={account.email}
+        aria-haspopup="dialog"
+        aria-busy={checking || undefined}
+        onClick={open}
+      />
+      {(readFailed || pending || receipts?.state === "pending" || receiptTrouble) && (
         <div className={home.inlineStatus} role="status">
-          {view === null && !readFailed && <p className={styles.status}>Checking email status…</p>}
           {readFailed && (
             <p className={styles.status}>
               Email status couldn’t be refreshed.
@@ -209,22 +208,6 @@ export function useAccountEmailChange(
               Paddle couldn’t update the receipt address. Your Evermatter email change still stands.
             </p>
           )}
-          {receipts && (receipts.state !== null || receipts.available) && (
-            <p className={styles.status}>
-              {receipts.knownEmail &&
-              receipts.observedAt &&
-              receipts.observationSource === "paddle_customer" ? (
-                <>
-                  {receipts.state === "synchronized"
-                    ? "Receipt address verified"
-                    : "Last known receipt address"}
-                  : {receipts.knownEmail}. Checked with Paddle {dayMonthTime(receipts.observedAt)}.
-                </>
-              ) : (
-                "Receipt address not yet verified with Paddle."
-              )}
-            </p>
-          )}
           {receiptTrouble && (
             <p className={styles.status}>
               Choose another address, or{" "}
@@ -236,7 +219,7 @@ export function useAccountEmailChange(
           )}
         </div>
       )}
-    </div>
+    </>
   );
   const dialog = binding && (
     <EmailChangeDialog
@@ -257,6 +240,32 @@ export function useAccountEmailChange(
     />
   );
   return { row, dialog };
+}
+
+/**
+ * Where Paddle sends receipts, as far as Home knows. Its line is there from the start: on a phone
+ * the pane stands on the foot of the screen, so a line that came later would move the button.
+ */
+function ReceiptAddress({ view }: { view: HomeEmailChange | null }) {
+  if (!view) return <p className={styles.help}>Checking the receipt address…</p>;
+  const receipts = view.receipts;
+  if (!receipts || (receipts.state === null && !receipts.available)) return null;
+  return (
+    <p className={styles.help}>
+      {receipts.knownEmail &&
+      receipts.observedAt &&
+      receipts.observationSource === "paddle_customer" ? (
+        <>
+          {receipts.state === "synchronized"
+            ? "Receipt address verified"
+            : "Last known receipt address"}
+          : {receipts.knownEmail}. Checked with Paddle {dayMonthTime(receipts.observedAt)}.
+        </>
+      ) : (
+        "Receipt address not yet verified with Paddle."
+      )}
+    </p>
+  );
 }
 
 function EmailChangeDialog({
@@ -365,10 +374,9 @@ function EmailChangeDialog({
       <Modal
         open={proof === null}
         onClose={onClose}
-        title={queued ? "Check both inboxes" : "Change your email"}
-        width={420}
-        placement="top"
-        phoneFullWidth
+        title={queued ? "Check both inboxes" : "Change email"}
+        meta={queued ? undefined : binding.email}
+        placement="side"
       >
         {queued ? (
           <>
@@ -405,18 +413,6 @@ function EmailChangeDialog({
           </>
         ) : (
           <form className={styles.form} onSubmit={(event) => void submit(event)}>
-            <p className={home.dialogText}>
-              This is where sign-in codes and receipts go. It doesn’t change your notes or your
-              connected apps.
-            </p>
-            <p className={styles.help}>
-              Can’t open that inbox any more?{" "}
-              <a className={home.inlineButton} href={productHref("/exomem/support")}>
-                Write to support
-              </a>{" "}
-              and quote <span className={styles.identifier}>{supportReference}</span>. We check it’s
-              you another way.
-            </p>
             <TextField
               label="New email"
               type="email"
@@ -436,10 +432,15 @@ function EmailChangeDialog({
               <Button type="submit" variant="primary" size="dialog" working={busy}>
                 {busy ? "Queuing the links…" : "Send the links"}
               </Button>
-              <Button variant="ghost" size="dialog" onClick={onClose}>
-                Cancel
-              </Button>
             </div>
+            <ReceiptAddress view={view} />
+            <p className={styles.help}>
+              Can’t open {binding.email} any more?{" "}
+              <a className={home.inlineButton} href={productHref("/exomem/support")}>
+                Write to support
+              </a>{" "}
+              and quote <span className={styles.identifier}>{supportReference}</span>.
+            </p>
           </form>
         )}
       </Modal>

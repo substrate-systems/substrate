@@ -81,7 +81,8 @@ export function TextField({
           onChange?.(event);
         }}
         onBlur={(event) => {
-          judge(event.currentTarget);
+          // Nothing was typed yet, so there is nothing to correct.
+          if (event.currentTarget.value !== "") judge(event.currentTarget);
           onBlur?.(event);
         }}
         onInvalid={(event) => {

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { it } from "node:test";
 import { act } from "react";
 import { ASSISTANTS, fieldsFor } from "../assistant-instructions";
-import { BILLING, home, NONE, OWNER } from "./home-fixture";
+import { BILLING, CLAUDE, CLAUDE_CODE, home, NONE, OWNER } from "./home-fixture";
 
 function levels(revision: string, conversation: string) {
   return {
@@ -16,21 +16,36 @@ function levels(revision: string, conversation: string) {
   };
 }
 
-function choice(label: string, group = "chat apps") {
+/** One choice of a switch in the panel of the app that shows. */
+function choice(label: string, name = "How much Evermatter joins in for Claude") {
   const options = document.querySelectorAll<HTMLButtonElement>(
-    `[role="group"][aria-label$="${group}"] button`
+    `[role="group"][aria-label="${name}"] button`
   );
   const button = [...options].find((option) => option.textContent === label);
-  assert.ok(button, `${label} for ${group}`);
+  assert.ok(button, `${label} for ${name}`);
   return button;
+}
+
+const pressed = (button: Element) => button.getAttribute("aria-pressed") === "true";
+
+/** Shows an app's panel, by its place in the row of apps. */
+async function showApp(id: string) {
+  const app = document.querySelector<HTMLButtonElement>(`[data-app-id="${id}"]`);
+  assert.ok(app);
+  await act(async () => app.click());
 }
 
 it("a save, a conflict and a failed retry keep copied instructions on the confirmed level", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const first = Promise.withResolvers<Response>();
   const writes: unknown[] = [];
-  await home(NONE, undefined, undefined, undefined, {
+  const page = await home(NONE, undefined, undefined, undefined, {
     channelOn: true,
+    apps: [
+      CLAUDE,
+      CLAUDE_CODE,
+      { ...CLAUDE, id: "chatgpt", displayName: "ChatGPT", platform: "openai" },
+    ],
     intercept(path, init) {
       if (path !== "/api/evermatter/cloud/home/levels") return;
       if (init?.method === "GET") return Promise.resolve(Response.json(levels("old", "maximal")));
@@ -56,8 +71,7 @@ it("a save, a conflict and a failed retry keep copied instructions on the confir
     },
   });
   async function checkInstructions(label: "Light" | "Off") {
-    assert.equal(choice(label).getAttribute("aria-pressed"), "true");
-    assert.equal(choice("Balanced", "coding agents").getAttribute("aria-pressed"), "true");
+    assert.ok(pressed(choice(label)));
     const copy = document.querySelector<HTMLButtonElement>(
       `button[aria-label="Copy the ${assistant.name} instructions"]`
     );
@@ -67,16 +81,22 @@ it("a save, a conflict and a failed retry keep copied instructions on the confir
     assert.equal(clipboard, fieldsFor(assistant, label === "Light" ? "light" : "off")[0]);
     await act(async () => t.mock.timers.tick(3000));
   }
+  assert.match(page.text(), /Also changes ChatGPT\./, "said before the change");
   await act(async () => choice("Light").click());
-  await act(async () => choice("Off", "coding agents").click());
+  await showApp(CLAUDE_CODE.id);
+  const coding = "How much Evermatter joins in for Claude Code";
+  assert.ok(pressed(choice("Balanced", coding)));
+  assert.doesNotMatch(page.text(), /Also changes/);
+  await act(async () => choice("Off", coding).click());
   assert.equal(writes.length, 1);
+  await showApp(CLAUDE.id);
   await act(async () => first.resolve(Response.json(levels("saved", "light"))));
   await checkInstructions("Light");
   await act(async () => choice("Balanced").click());
   await checkInstructions("Off");
   await act(async () => choice("Maximal").click());
   assert.ok(
-    [...document.querySelectorAll('[aria-live="polite"]')].some((node) =>
+    [...document.querySelectorAll('[role="status"]')].some((node) =>
       node.textContent?.includes("didn’t finish")
     )
   );
@@ -89,50 +109,30 @@ it("a save, a conflict and a failed retry keep copied instructions on the confir
 });
 
 it("changing one app to coding applies its level only after the app change saves", async () => {
-  const app = {
-    id: "editor",
-    displayName: "Editor",
-    kind: "local",
-    context: "conversation",
-    redirectHosts: [],
-    connectedAt: new Date().toISOString(),
-    lastUsedAt: null,
-  };
   const changes: unknown[] = [];
   const page = await home(NONE, undefined, undefined, undefined, {
     channelOn: true,
+    apps: [CLAUDE],
     intercept(path, init) {
-      if (path === "/api/evermatter/apps") return Promise.resolve(Response.json({ apps: [app] }));
       if (path === "/api/evermatter/cloud/home/levels")
         return Promise.resolve(Response.json(levels("initial", "light")));
-      if (path === "/api/evermatter/apps/editor/context") {
+      if (path === "/api/evermatter/apps/claude/context") {
         changes.push([init?.method, JSON.parse(String(init?.body))]);
         return Promise.resolve(Response.json({}, { status: changes.length === 1 ? 500 : 200 }));
       }
     },
   });
-  const change = document.querySelector<HTMLButtonElement>(
-    'button[aria-label="Change how much Evermatter joins in for Editor"]'
-  );
-  assert.ok(change);
-  await act(async () => change.click());
-  const select = document.querySelector<HTMLSelectElement>(
-    'select[aria-label="How much Evermatter joins in for Editor"]'
-  );
-  assert.ok(select);
-  assert.ok(document.activeElement === select);
-  assert.match(select.selectedOptions[0].text, /Light/);
-  const pick = async () =>
-    act(async () => {
-      select.value = "coding";
-      select.dispatchEvent(new page.dom.window.Event("change", { bubbles: true }));
-    });
-  await pick();
-  assert.match(page.text(), /didn’t save/);
-  assert.equal(select.value, "conversation");
-  await pick();
-  assert.equal(select.isConnected, false);
-  assert.match(page.text(), /joins\s+in:\s+Balanced/);
+  const kind = "Claude joins in as";
+  assert.ok(pressed(choice("Light")));
+  await page.click("Connection");
+  await act(async () => choice("Coding agent", kind).click());
+  assert.ok(visibleAlert(/didn’t save/));
+  assert.ok(pressed(choice("Chat app", kind)));
+  assert.ok(pressed(choice("Light")));
+  await act(async () => choice("Coding agent", kind).click());
+  assert.ok(!visibleAlert(/didn’t save/));
+  assert.ok(pressed(choice("Coding agent", kind)));
+  assert.ok(pressed(choice("Balanced")));
   assert.deepEqual(changes, [
     ["POST", { context: "coding" }],
     ["POST", { context: "coding" }],
@@ -144,6 +144,13 @@ function visibleAlert(pattern: RegExp) {
     (node) => !node.closest("[aria-hidden=true], [inert]") && pattern.test(node.textContent ?? "")
   );
 }
+
+const monthly = () =>
+  [...document.querySelectorAll<HTMLButtonElement>('[role="switch"]')].find((control) =>
+    control.textContent?.includes("Monthly update email")
+  );
+
+const isOn = (control: Element | undefined) => control?.getAttribute("aria-checked") === "true";
 
 it("monthly email allows another change after saving and ignores an older account read", async () => {
   const setting = { enabled: false, invited: true };
@@ -170,34 +177,36 @@ it("monthly email allows another change after saving and ignores an older accoun
       }
     },
   });
-  const turnOn = page.button("Turn on");
-  assert.ok(turnOn);
-  await act(async () => turnOn.click());
-  assert.ok(turnOn.disabled);
+  const control = monthly();
+  assert.ok(control);
+  assert.ok(!isOn(control));
+  await act(async () => control.click());
+  assert.equal(control.getAttribute("aria-busy"), "true");
   assert.ok(page.button("Not now")?.disabled);
   // A tool that reads the page's text also reads a collapsed line: no failure, no words.
   assert.doesNotMatch(document.body.textContent!, /did not save/);
-  await act(async () => turnOn.click());
+  await act(async () => control.click());
   assert.equal(changes.length, 1);
   const saved = { enabled: true, invited: false };
   await act(async () => first.resolve(Response.json({ success: true, monthlyUpdateEmail: saved })));
-  assert.match(page.text(), /Monthly update email\s*On/);
-  assert.equal(page.button("Turn off")?.disabled, false);
+  assert.ok(isOn(control));
+  assert.equal(control.getAttribute("aria-busy"), null);
   assert.ok(!page.button("Not now"));
-  await page.click("Turn off");
-  assert.match(page.text(), /Monthly update email\s*Off/);
+  await act(async () => control.click());
+  assert.ok(!isOn(control));
   await act(async () =>
     reread.resolve(
       Response.json({ account: { ...OWNER, monthlyUpdateEmail: saved }, billing: BILLING })
     )
   );
   assert.ok(!page.button("Not now"));
-  assert.equal(page.button("Turn on")?.disabled, false);
+  assert.ok(!isOn(control), "an older read does not turn it on again");
   assert.equal(page.requests.filter((path) => path === "/api/evermatter/account").length, 3);
   assert.ok(!visibleAlert(/did not save/));
-  await page.click("Turn on");
+  await act(async () => control.click());
   assert.ok(visibleAlert(/did not save/));
-  assert.equal(page.button("Turn on")?.disabled, false);
+  assert.ok(!isOn(control));
+  assert.equal(control.getAttribute("aria-busy"), null);
   assert.deepEqual(changes, [
     ["PUT", { enabled: true }],
     ["PUT", { enabled: false }],
@@ -230,17 +239,25 @@ it("Not now keeps the invitation dismissed without opting in if the reread fails
   await page.click("Not now");
   assert.deepEqual(changes, [["PUT", { dismissInvitation: true }]]);
   assert.ok(!page.button("Not now"));
-  assert.equal(page.button("Turn on")?.disabled, false);
+  assert.ok(!isOn(monthly()));
   assert.ok(!visibleAlert(/did not save/));
 });
 
+/** The controls whose text, or one text in whose row, is one of these. */
+function controlsWith(labels: string[], within: ParentNode = document) {
+  return [...within.querySelectorAll("button")].filter(
+    (button) =>
+      labels.includes(button.textContent ?? "") ||
+      [...button.querySelectorAll("span")].some((part) => labels.includes(part.textContent ?? ""))
+  );
+}
+
 function planBillingButton(label: string) {
   const section = [...document.querySelectorAll("section")].find(
-    (section) => section.querySelector("h2")?.textContent === "Plan and account"
+    (section) => section.querySelector("h2")?.textContent === "Plan and storage"
   );
-  const button = [...(section?.querySelectorAll("button") ?? [])].find(
-    (button) => button.textContent === label
-  );
+  assert.ok(section);
+  const [button] = controlsWith([label], section);
   assert.ok(button);
   return button;
 }
@@ -327,6 +344,7 @@ for (const [step, label] of [
     let recovered = false;
     const calls: string[] = [];
     const page = await home(NONE, undefined, undefined, undefined, {
+      apps: [CLAUDE],
       intercept(path, init) {
         if (!recovered && path === "/api/evermatter/account")
           return Promise.resolve(Response.json({ account: { ...OWNER, step }, billing: BILLING }));
@@ -341,9 +359,7 @@ for (const [step, label] of [
         }
       },
     });
-    const controls = [...document.querySelectorAll("button")].filter((button) =>
-      [label, "Manage billing"].includes(button.textContent ?? "")
-    );
+    const controls = controlsWith([label, "Manage billing"]);
     assert.equal(controls.length, 2);
     const action = label === "Fix billing" ? planBillingButton(label) : page.button(label);
     assert.ok(action);

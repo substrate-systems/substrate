@@ -648,7 +648,7 @@ export function SetupDialog({
                       : lockCopy.enabledTitle;
 
   return (
-    <Modal open title={title} onClose={gate.close} width={420} placement="top">
+    <Modal open title={title} onClose={gate.close} placement="side">
       <div className={styles.dialogBody}>
         {step === "restart" ? (
           <>
@@ -692,11 +692,11 @@ export function SetupDialog({
             <div className={styles.codeBox}>
               <p className={styles.code}>{setup.recovery.code}</p>
               <div className={styles.codeTools}>
-                <Button size="detail" onClick={() => copyText(setup.recovery.code, setCopied)}>
+                <Button size="row" onClick={() => copyText(setup.recovery.code, setCopied)}>
                   {copied ? lockCopy.copied : lockCopy.copy}
                 </Button>
                 <Button
-                  size="detail"
+                  size="row"
                   onClick={() =>
                     downloadText(
                       codeFileName("recovery"),
@@ -1115,7 +1115,7 @@ export function UnlockDialog({
   }
 
   return (
-    <Modal open title={title} onClose={close} width={420} placement="top">
+    <Modal open title={title} onClose={close} placement="side">
       <div className={styles.dialogBody}>
         {!method ? (
           <>
@@ -1564,10 +1564,10 @@ function ManageCode({
         <div className={styles.codeBox}>
           <p className={styles.code}>{minted.code}</p>
           <div className={styles.codeTools}>
-            <Button size="detail" onClick={() => copyText(minted.code, setCopied)}>
+            <Button size="row" onClick={() => copyText(minted.code, setCopied)}>
               {copied ? lockCopy.copied : lockCopy.copy}
             </Button>
-            <Button size="detail" onClick={() => downloadText(codeFileName(kind), fileText)}>
+            <Button size="row" onClick={() => downloadText(codeFileName(kind), fileText)}>
               {lockCopy.download}
             </Button>
           </div>
@@ -1735,7 +1735,7 @@ function ManageDialog({
   }
 
   return (
-    <Modal open title={lockCopy.manageTitle} onClose={gate.close} width={420} placement="top">
+    <Modal open title={lockCopy.manageTitle} onClose={gate.close} placement="side">
       <div className={styles.dialogBody}>
         {mode === "checking" ? (
           <p className={styles.status} role="status">
@@ -1795,7 +1795,7 @@ function ManageDialog({
                     ) : null}
                   </div>
                   <Button
-                    size="detail"
+                    size="row"
                     working={busyWrap === wrap.wrapId}
                     onClick={() => void remove(wrap.wrapId)}
                   >
@@ -1806,16 +1806,16 @@ function ManageDialog({
             </div>
             <TotpGate status={status} codes={appCodes} />
             <div className={styles.methodList}>
-              <Button size="detail" disabled={gate.sent} onClick={() => choose("password")}>
+              <Button size="row" disabled={gate.sent} onClick={() => choose("password")}>
                 {lockCopy.addPassword}
               </Button>
-              <Button size="detail" disabled={gate.sent} onClick={() => choose("passkey")}>
+              <Button size="row" disabled={gate.sent} onClick={() => choose("passkey")}>
                 {lockCopy.addPasskey}
               </Button>
-              <Button size="detail" disabled={gate.sent} onClick={() => choose("recovery")}>
+              <Button size="row" disabled={gate.sent} onClick={() => choose("recovery")}>
                 {lockCopy.replaceRecovery}
               </Button>
-              <Button size="detail" disabled={gate.sent} onClick={() => choose("contact")}>
+              <Button size="row" disabled={gate.sent} onClick={() => choose("contact")}>
                 {lockCopy.replaceContact}
               </Button>
             </div>
@@ -1939,7 +1939,7 @@ export function LostDialog({
   }
 
   return (
-    <Modal open title={lockCopy.waitTitle} onClose={gate.close} width={420} placement="top">
+    <Modal open title={lockCopy.waitTitle} onClose={gate.close} placement="side">
       <div className={styles.dialogBody}>
         {started ? (
           <>
@@ -2019,6 +2019,7 @@ export function TenantLockHome({
   onNoticeDismissed = () => {},
   onNoticesStale = () => {},
   revision = 0,
+  present,
 }: {
   enabled: boolean;
   email: string | null;
@@ -2029,6 +2030,8 @@ export function TenantLockHome({
   onNoticesStale?: () => void;
   /** A change asks for a fresh read: Home bumps it when an export's unlock gate closes. */
   revision?: number;
+  /** Where the section shows: Settings opens it in a pane, which gives way to its dialogs. */
+  present?: (lock: { summary: string | null; section: ReactNode; inDialog: boolean }) => ReactNode;
 }) {
   const [read, setRead] = useState<Read>({ state: "loading" });
   const [dialog, setDialog] = useState<"setup" | "unlock" | "manage" | "lost" | null>(null);
@@ -2122,7 +2125,7 @@ export function TenantLockHome({
               {lockCopy.notCurrent}
             </span>
           </div>
-          <Button size="detail" onClick={() => void refresh()}>
+          <Button size="row" onClick={() => void refresh()}>
             {lockCopy.retry}
           </Button>
         </div>
@@ -2132,7 +2135,7 @@ export function TenantLockHome({
           <div className={styles.text}>
             <span className={styles.body}>{lockCopy.readFailed}</span>
           </div>
-          <Button size="detail" onClick={() => void refresh()}>
+          <Button size="row" onClick={() => void refresh()}>
             {lockCopy.retry}
           </Button>
         </div>
@@ -2149,14 +2152,14 @@ export function TenantLockHome({
               {!unlocked ? (
                 <Button
                   ref={unlockButton}
-                  size="detail"
+                  size="row"
                   variant="primary"
                   onClick={() => setDialog("unlock")}
                 >
                   {lockCopy.unlock}
                 </Button>
               ) : null}
-              <Button ref={manageButton} size="detail" onClick={openManage}>
+              <Button ref={manageButton} size="row" onClick={openManage}>
                 {lockCopy.manage}
               </Button>
             </div>
@@ -2167,7 +2170,7 @@ export function TenantLockHome({
                 <span className={styles.title}>{lockCopy.waitTitle}</span>
                 <WaitFacts wait={status.wait} />
               </div>
-              <Button size="detail" working={cancelling} onClick={() => void cancelRequest()}>
+              <Button size="row" working={cancelling} onClick={() => void cancelRequest()}>
                 {cancelling ? lockCopy.cancellingWait : lockCopy.cancelWait}
               </Button>
             </div>
@@ -2188,12 +2191,10 @@ export function TenantLockHome({
           )}
         </>
       ) : (
-        <div className={styles.row}>
-          <div className={styles.text}>
-            <span className={styles.title}>{lockCopy.offTitle}</span>
-            <span className={styles.body}>{lockCopy.offBody}</span>
-          </div>
-          <Button size="detail" variant="primary" onClick={() => setDialog("setup")}>
+        <div className={styles.offer}>
+          <p>{lockCopy.offBody}</p>
+          <p>{lockCopy.offWarning}</p>
+          <Button size="dialog" variant="primary" onClick={() => setDialog("setup")}>
             {status.ceremonyKeyRegistered ? lockCopy.continueSetup : lockCopy.start}
           </Button>
         </div>
@@ -2201,9 +2202,10 @@ export function TenantLockHome({
     </Section>
   );
 
+  const summary = status && (status.enabled ? lockCopy.summaryOn : lockCopy.summaryOff);
   return (
     <>
-      {section}
+      {present ? present({ summary, section, inDialog: dialog !== null }) : section}
       {dialog === "setup" && status ? (
         <SetupDialog
           status={status}

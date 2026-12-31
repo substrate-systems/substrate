@@ -152,7 +152,7 @@ export default function RestoreClient() {
               <p role="status">Confirmed · storage check pending</p>
             ) : (
               <div>
-                <p className={home.rowBody}>
+                <p className={home.rowMeta}>
                   Confirm by {new Date(intent.preview_expires_at).toLocaleTimeString()}
                 </p>
                 <Button

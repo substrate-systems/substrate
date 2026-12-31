@@ -156,7 +156,7 @@ export function LockedFactorGate({
   }
   if (!status || opened) {
     return (
-      <Modal open title={title} onClose={gate.close} width={420} placement="top">
+      <Modal open title={title} onClose={gate.close} placement="side">
         <div className={styles.dialogBody}>
           <p className={styles.status} role="status">
             {lockCopy.working}
@@ -216,7 +216,7 @@ function AppCodeStep({
   }
 
   return (
-    <Modal open title={title} onClose={onClose} width={420} placement="top">
+    <Modal open title={title} onClose={onClose} placement="side">
       <form className={styles.dialogBody} onSubmit={(event) => void submit(event)}>
         <TotpGate status={status} codes={appCodes} required />
         <StatusMessage message={message} />

@@ -1,32 +1,30 @@
-/* Notice (components.md: Containers). A card with one action; from Home's notices
-   (trouble, storage 80%, storage full). The left edge is muted, or amber when the
-   notice is about a live state that needs the person now (storage full). */
+/* Notice (components.md: Containers). One line and one action, from the approved Home (#nt).
+   Where the person must act now, the line around it is ink and the words are heavier. */
 .notice {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   gap: 12px;
-  padding: 14px 16px;
-  border-radius: var(--r-card);
-  border: 1px solid var(--exo-border-card);
-  /* The boards' muted edge (#A39E93 / #6B665C) is --fg-secondary. */
-  border-left: 2px solid var(--fg-secondary);
+  padding: 13px 14px 13px 18px;
+  border: 1px solid var(--exo-border-input);
+  border-radius: 12px;
   background: var(--bg-panel);
 }
 
 .attention {
-  border-left-color: var(--exo-amber);
+  border-color: var(--fg-primary);
+  font-weight: 500;
 }
 
 .text {
-  font-size: 14px;
-  line-height: 1.5;
+  font-size: 15px;
+  line-height: 24px;
+  text-wrap: pretty;
 }
 
 /* A flow page's notice: one quiet line around it, and a stronger one where the person must act. */
 .notice.flow {
-  border-color: var(--exo-border-input);
-  border-left-width: 1px;
+  padding: 14px 16px;
   border-radius: 14px;
   background: var(--bg-elevated);
   color: var(--fg-body);
@@ -36,22 +34,24 @@
 .notice.flow.attention {
   border-color: var(--exo-border-strong);
   color: var(--fg-primary);
+  font-weight: inherit;
 }
 
 .flow .text {
-  font-size: 15px;
   line-height: 23px;
-  text-wrap: pretty;
 }
 
-/* Home's desktop notice: the text left, its one action right. Phones keep the column. */
-@media (min-width: 641px) and (min-height: 481px) {
-  .row {
-    flex-direction: row;
-    align-items: center;
-  }
+/* Home's notice: the text left, its one action right. What does not fit goes under the text. */
+.row {
+  flex-flow: row wrap;
+  align-items: center;
+  gap: 8px 14px;
+  min-height: 66px;
+  box-sizing: border-box;
+  padding: 12px 14px 12px 18px;
+}
 
-  .row .text {
-    flex: 1;
-  }
+.row .text {
+  flex: 1 1 130px;
+  font-size: 16px;
 }

@@ -12,7 +12,7 @@ export default async function HomeLayout({ children }: { children: ReactNode }) 
   // Each page calls homeEntry() itself because client navigation does not run the layout again.
   const session = await homeEntry();
   return (
-    <main className={`${styles.page} brand-evermatter`} data-alive-surface>
+    <div className={`${styles.page} brand-evermatter`} data-alive-surface>
       {session.kind === "recovery" ? (
         children
       ) : (
@@ -28,6 +28,6 @@ export default async function HomeLayout({ children }: { children: ReactNode }) 
           {children}
         </HomeProvider>
       )}
-    </main>
+    </div>
   );
 }

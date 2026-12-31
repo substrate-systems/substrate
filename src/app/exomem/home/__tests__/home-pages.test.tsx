@@ -1,0 +1,198 @@
+import assert from "node:assert/strict";
+import { it } from "node:test";
+import { act } from "react";
+import { CLAUDE, home, NONE, openDialog } from "./home-fixture";
+
+const STATUS = "/api/evermatter/status";
+const LIVE = "/api/evermatter/cloud/home/live";
+const RELEASES = "/api/evermatter/cloud/home/whats-new";
+const LEVELS = "/api/evermatter/cloud/home/levels";
+
+function event(seconds: number) {
+  const at = new Date(Date.parse("2026-01-01T10:00:00Z") + seconds * 1000).toISOString();
+  return { app_id: CLAUDE.id, client: "claude-ai", action: "saved", items: 1, at };
+}
+
+it("an app lights up only while Live view is on, and the choice stays in this browser", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now: Date.now() });
+  let events = [event(0)];
+  const page = await home(NONE, undefined, undefined, undefined, {
+    channelOn: true,
+    apps: [CLAUDE],
+    intercept(path) {
+      if (path !== LIVE) return;
+      const now = new Date().toISOString();
+      return Promise.resolve(
+        Response.json({ state: "live", events, since: now, as_of: now, note_count: 3 })
+      );
+    },
+  });
+  const next = async (seconds: number) => {
+    events = [event(seconds), ...events];
+    await act(async () => t.mock.timers.tick(30_000));
+  };
+  const lit = () => document.querySelectorAll("[data-active]").length;
+  const live = [...document.querySelectorAll<HTMLButtonElement>('[role="switch"]')].find(
+    (control) => control.textContent?.startsWith("Live view")
+  );
+  assert.equal(live?.getAttribute("aria-checked"), "false");
+  await next(1);
+  assert.equal(lit(), 0);
+  await act(async () => live!.click());
+  assert.equal(live!.getAttribute("aria-checked"), "true");
+  assert.equal(window.localStorage.getItem("evermatter-live-view"), "on");
+  await next(2);
+  assert.ok(lit() > 0);
+  await act(async () => live!.click());
+  assert.equal(lit(), 0);
+  assert.equal(page.requests.filter((path) => path === LIVE).length, 3);
+});
+
+it("What’s new opens from any page, and Got it takes only the mark away", async () => {
+  const release = {
+    version: "1.2.0",
+    released_on: "2026-01-01",
+    notes: [{ text: "Search finds more.", title: "Better search" }],
+  };
+  const read: unknown[] = [];
+  let saved = false;
+  const page = await home(NONE, undefined, undefined, undefined, {
+    page: "settings",
+    channelOn: true,
+    intercept(path, init) {
+      if (path !== RELEASES) return;
+      if (init?.method === "GET")
+        return Promise.resolve(
+          Response.json({ state: "live", version: "1.2.0", releases: [release] })
+        );
+      read.push(JSON.parse(String(init?.body)));
+      return Promise.resolve(Response.json({}, { status: saved ? 200 : 503 }));
+    },
+  });
+  await page.click("What’s new, not read yet");
+  assert.match(openDialog()?.querySelector("h2")?.textContent ?? "", /^What’s new/);
+  assert.ok(page.button("Better search"));
+  await page.click("Got it");
+  assert.match(openDialog()?.textContent ?? "", /Couldn’t save\. Try again\./);
+  saved = true;
+  await page.click("Got it");
+  assert.ok(!openDialog());
+  assert.deepEqual(read, [{ version: "1.2.0" }, { version: "1.2.0" }]);
+  assert.ok(!page.button("What’s new, not read yet"));
+  await page.click("What’s new");
+  assert.ok(page.button("Better search"), "it can still be read");
+  assert.ok(!page.button("Got it"));
+});
+
+it("a change of the lock shows on Overview and goes when the owner dismisses it", async () => {
+  const notice = {
+    noticeId: "018f2d91-7c42-7000-8000-000000000099",
+    change: "wait_started",
+    operation: "delete",
+    occurredAt: "2026-01-01T09:20:00.000Z",
+    retryAt: null,
+  };
+  const page = await home(NONE, undefined, undefined, undefined, {
+    page: "overview",
+    intercept(path) {
+      if (path === STATUS)
+        return Promise.resolve(
+          Response.json({
+            status: { state: "ready", code: "CELL_READY", retryable: false },
+            importAvailable: true,
+            storage: null,
+            export: NONE,
+            tenantLock: true,
+            lockNotices: [notice],
+          })
+        );
+      if (path === "/api/exomem/cloud/lock/notices/dismiss")
+        return Promise.resolve(Response.json({ success: true }));
+    },
+  });
+  assert.match(page.text(), /Someone asked to delete your locked Evermatter/);
+  await page.click("Dismiss");
+  assert.doesNotMatch(page.text(), /Someone asked to delete your locked Evermatter/);
+});
+
+it("a level that is on its way is saved when the owner goes to another page", async () => {
+  const reply = Promise.withResolvers<Response>();
+  const levels = (conversation: string) => ({
+    state: "live",
+    writable: true,
+    revision: conversation,
+    levels: {
+      conversation: { level: conversation, source: "preference:context" },
+      coding: { level: "balanced", source: "default" },
+    },
+  });
+  const page = await home(NONE, undefined, undefined, undefined, {
+    page: "apps",
+    channelOn: true,
+    apps: [CLAUDE],
+    intercept(path, init) {
+      if (path !== LEVELS) return;
+      return init?.method === "GET"
+        ? Promise.resolve(Response.json(levels("light")))
+        : reply.promise;
+    },
+  });
+  const chosen = () =>
+    document.querySelector(
+      '[aria-label="How much Evermatter joins in for Claude"] [aria-pressed=true]'
+    )?.textContent;
+  assert.equal(chosen(), "Light");
+  await page.click("Maximal");
+  await page.open("settings");
+  await act(async () => reply.resolve(Response.json(levels("maximal"))));
+  await page.open("apps");
+  assert.equal(chosen(), "Maximal");
+});
+
+it("the pane waits for the app, says when it is connected and shows it among the others", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now: Date.now() });
+  const claude = { ...CLAUDE, lastAuthorizedAt: "2026-01-01T00:00:00.000Z" };
+  const chatgpt = {
+    ...CLAUDE,
+    id: "chatgpt",
+    displayName: "ChatGPT",
+    platform: "openai",
+    redirectHosts: ["chatgpt.com"],
+    lastAuthorizedAt: "2026-01-02T00:00:00.000Z",
+  };
+  let apps = [claude];
+  const page = await home(NONE, undefined, undefined, undefined, {
+    page: "overview",
+    intercept(path) {
+      if (path === "/api/evermatter/apps") return Promise.resolve(Response.json({ apps }));
+    },
+  });
+  const wait = () => act(async () => t.mock.timers.tick(3_000));
+  const reads = () => page.requests.filter((path) => path === "/api/evermatter/apps").length;
+  const said = () => openDialog()?.querySelector('[role="status"]')?.textContent;
+  await act(async () => page.button("Add an app")!.click());
+  const before = reads();
+  await wait();
+  assert.equal(reads(), before, "the list of apps to add waits for nothing");
+  const way = [...openDialog()!.querySelectorAll("button")].find((button) =>
+    button.textContent?.includes("ChatGPT")
+  );
+  await act(async () => way!.click());
+  assert.equal(said(), "Waiting for ChatGPT");
+  await wait();
+  assert.equal(said(), "Waiting for ChatGPT", "an app from before is not the one that arrives");
+  apps = [chatgpt, claude];
+  await wait();
+  assert.equal(said(), "ChatGPT is connected");
+  assert.ok(openDialog()?.textContent?.includes("Connected"));
+  assert.ok(!page.button("Connect without the plugin"));
+  const after = reads();
+  await wait();
+  assert.equal(reads(), after, "nothing is asked for any more");
+  await act(async () =>
+    openDialog()!.querySelector<HTMLButtonElement>('[aria-label="Close"]')!.click()
+  );
+  await page.open("apps");
+  const chosen = document.querySelector('[aria-label="Your apps"] [aria-pressed="true"]');
+  assert.match(chosen?.textContent ?? "", /ChatGPT/);
+});

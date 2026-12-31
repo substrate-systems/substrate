@@ -855,7 +855,7 @@ export function FactorFlow({
 
   const firstFactorAdded = (step.kind === "named" || step.kind === "app_added") && step.firstFactor;
   return (
-    <Modal open onClose={gate.close} title={title} width={420} placement="top" phoneFullWidth>
+    <Modal open onClose={gate.close} title={title} placement="side">
       <div ref={body} className={styles.dialogBody}>
         {firstFactorAdded ? (
           <p className={home.dialogText} role="status">
@@ -1310,7 +1310,7 @@ function ShowCodeStep({
         <p className={styles.code}>{code}</p>
         <div className={styles.codeTools}>
           <Button
-            size="detail"
+            size="row"
             onClick={() =>
               void navigator.clipboard.writeText(code).then(
                 () => setCopied(true),
@@ -1321,7 +1321,7 @@ function ShowCodeStep({
           >
             {copied ? flowCopy.copied : flowCopy.copy}
           </Button>
-          <Button size="detail" onClick={download}>
+          <Button size="row" onClick={download}>
             {flowCopy.download}
           </Button>
         </div>
@@ -1433,7 +1433,7 @@ function AppStep({
         <div className={styles.secretRow}>
           <span className={styles.secret}>{inGroups(enrolment.secretText)}</span>
           <Button
-            size="detail"
+            size="row"
             onClick={() =>
               void navigator.clipboard.writeText(enrolment.secretText.replaceAll(" ", "")).then(
                 () => setCopied(true),
@@ -1600,9 +1600,7 @@ export function ProofDialog({
       open
       onClose={gate.close}
       title={need === "factor_check" ? flowCopy.checkTitle : flowCopy.emailTitle}
-      width={420}
-      placement="top"
-      phoneFullWidth
+      placement="side"
     >
       <div ref={body} className={styles.dialogBody}>
         {need === "mailbox" ? (

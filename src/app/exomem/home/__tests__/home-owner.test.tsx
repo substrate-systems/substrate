@@ -4,7 +4,7 @@ import { act } from "react";
 import { generateIdentity, identityToRecipient } from "age-encryption";
 import { importApiDouble } from "../../../../lib/exomem-hosted/__tests__/browser-import-doubles";
 import { useHeldRoot } from "../../_lock/held-root";
-import { home, NONE, OWNER } from "./home-fixture";
+import { CLAUDE, home, NONE, OWNER } from "./home-fixture";
 
 const STATUS = "/api/evermatter/status";
 const LIVE = "/api/evermatter/cloud/home/live";
@@ -14,9 +14,9 @@ it("Home reads activity on the visible interval and leaves release notes alone",
   t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now: Date.now() });
   const page = await home(NONE, undefined, undefined, undefined, { channelOn: true });
   await page.show(false);
-  assert.ok(!page.text().includes("Connected apps"));
+  assert.ok(!page.text().includes("Your data"));
   await page.show(true);
-  assert.ok(page.text().includes("Connected apps"));
+  assert.ok(page.text().includes("Your data"));
   const count = (path: string) => page.requests.filter((entry) => entry === path).length;
   assert.equal(count(STATUS), 1);
   assert.equal(count(LIVE), 1);
@@ -56,12 +56,12 @@ it("sign-out stops reads and keeps its confirmation through a poll and a tab ret
 
 it("the pasted draft survives closing the import and leaving the page", async () => {
   const page = await home(NONE, undefined, undefined, undefined, { channelOn: true });
-  await page.click("Add…");
+  await page.click("Add text or files");
   await page.type("Paste text", "An unfinished note");
   await page.click("Close");
   await page.show(false);
   await page.show(true);
-  await page.click("Add…");
+  await page.click("Add text or files");
   assert.equal(document.querySelector("textarea")?.value, "An unfinished note");
 });
 
@@ -70,7 +70,7 @@ it("a late read detects a new session even before a tab event", async () => {
   const page = await home(NONE, undefined, undefined, undefined, {
     intercept: (path) => (path === "/api/evermatter/apps" ? apps.promise : undefined),
   });
-  assert.ok(page.text().includes("Connected apps"));
+  assert.ok(page.text().includes("Your data"));
   document.cookie = "exomem_csrf=replacement";
   await act(async () => apps.resolve(Response.json({ apps: [] })));
   assert.equal(page.text(), "");
@@ -141,7 +141,7 @@ it("the email draft and its status poll continue while the page is away", async 
   const page = await home(NONE);
   const reads = () =>
     page.requests.filter((path) => path === "/api/evermatter/account/email-change");
-  await page.click("Change…");
+  await page.click("Email");
   await page.type("New email", "new@example.test");
   assert.equal(reads().length, 1);
   await page.show(false);
@@ -163,7 +163,7 @@ it("a sign-in in another tab discards the email draft and its pending reply", as
         return reply.promise;
     },
   });
-  await page.click("Change…");
+  await page.click("Email");
   await page.type("New email", "draft@example.test");
   await page.submit("Send the links");
   assert.ok(page.text().includes("Queuing the links…"));
@@ -213,7 +213,7 @@ async function heldUpload() {
         return api.receive(path, init);
     },
   });
-  await page.click("Add…");
+  await page.click("Add text or files");
   await page.type("Paste text", "An unsaved draft");
   const input = document.querySelector<HTMLInputElement>('input[aria-label="Files to add"]')!;
   Object.defineProperty(input, "files", { value: [new File(["A synthetic note."], "note.md")] });
@@ -230,14 +230,14 @@ async function heldUpload() {
 it("the same upload finishes with the page unmounted and returns with the draft", async () => {
   const { page, api, id, release } = await heldUpload();
   await page.show(false);
-  assert.equal(page.button("Add…"), undefined);
+  assert.equal(page.button("Add text or files"), undefined);
   const leaving = new page.dom.window.Event("beforeunload", { cancelable: true });
   window.dispatchEvent(leaving);
   assert.ok(leaving.defaultPrevented);
   release();
   await page.until(() => api.rows.get(id)?.requested_state === "uploaded", "upload completion");
   await page.show(true);
-  await page.click("Add…");
+  await page.click("Add text or files");
   await page.until(
     () => page.text().includes("Checking and staging your files."),
     "the same upload"
@@ -284,62 +284,64 @@ it("a failed refresh while away keeps the last reliable figures on return", asyn
   offline = true;
   await act(async () => t.mock.timers.tick(30_000));
   await page.show(true);
-  assert.match(page.text(), /Showing what you saw at/);
+  assert.match(page.text(), /As of /);
   assert.match(page.text(), /42 notes/);
 });
 
-it("a link to Your data scrolls once, even when the page comes back", async () => {
-  const apps = Promise.withResolvers<Response>();
-  const page = await home(NONE, undefined, undefined, undefined, {
-    intercept: (path) => (path === "/api/evermatter/apps" ? apps.promise : undefined),
-  });
+it("a link to Your data in Settings scrolls to it", async () => {
+  const account = Promise.withResolvers<void>();
+  const page = await home(NONE, undefined, undefined, account.promise, { page: "settings" });
   const targets: string[] = [];
   page.dom.window.HTMLElement.prototype.scrollIntoView = function () {
     targets.push(this.id);
   };
   window.history.replaceState(null, "", "#your-data");
-  await page.show(false);
-  await act(async () => apps.resolve(Response.json({ apps: [] })));
-  await page.show(true);
-  await page.show(false);
-  await page.show(true);
+  assert.deepEqual(targets, [], "the page still loads");
+  await act(async () => account.resolve());
+  await page.until(() => page.text().includes("Your data"), "Settings");
   assert.deepEqual(targets, ["your-data"]);
 });
 
-it("a failed sign-out keeps the same page and the open setup panel", async () => {
+/** The row of an app that asks once more before it disconnects: a state of the page alone. */
+const asksOnceMore = () => document.body.textContent?.includes("It loses access until");
+
+it("a failed sign-out keeps the same page and what is open on it", async () => {
   const reply = Promise.withResolvers<Response>();
   const page = await home(NONE, undefined, undefined, undefined, {
+    apps: [CLAUDE],
     intercept: (path) => (path.endsWith("/logout") ? reply.promise : undefined),
   });
   const heading = document.querySelector("h1");
   assert.ok(heading);
-  const setup = page.button("Set up")!;
-  await act(async () => setup.click());
+  await page.click("Connection");
+  await page.click("Disconnect Claude");
   await page.click("Sign out");
   assert.ok(heading.isConnected);
   await act(async () => reply.resolve(Response.json({ success: false }, { status: 503 })));
   assert.match(page.text(), /We could not sign you out/);
   assert.ok(heading.isConnected);
-  assert.equal(setup.getAttribute("aria-expanded"), "true");
+  assert.ok(asksOnceMore());
 });
 
-it("a late account read keeps focus on the open setup panel", async (t) => {
+it("a late account read keeps the focus and what is open on the page", async (t) => {
   t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now: Date.now() });
   let offline = true;
   const page = await home(NONE, undefined, undefined, undefined, {
+    apps: [CLAUDE],
     intercept: (path) =>
       offline && path.endsWith("/account") ? Promise.reject(new Error("offline")) : undefined,
   });
-  const setup = page.button("Set up")!;
+  await page.click("Connection");
+  const disconnect = page.button("Disconnect Claude")!;
   await act(async () => {
-    setup.focus();
-    setup.click();
+    disconnect.focus();
+    disconnect.click();
   });
   offline = false;
   await act(async () => t.mock.timers.tick(30_000));
   assert.ok(page.text().includes(OWNER.email));
-  assert.ok(document.activeElement === setup);
-  assert.equal(setup.getAttribute("aria-expanded"), "true");
+  assert.ok(document.activeElement === disconnect);
+  assert.ok(asksOnceMore());
 });
 
 function KeyIndicator() {
@@ -406,7 +408,6 @@ it("an email status read for the old address cannot settle the new one", async (
   await act(async () => t.mock.timers.tick(30_000));
   await act(async () => document.dispatchEvent(new page.dom.window.Event("visibilitychange")));
   assert.match(page.text(), /changed@example.test/);
-  assert.ok(!page.text().includes("Checking email status"));
   await act(async () => old.reject(new Error("offline")));
   assert.ok(!page.text().includes("Email status couldn’t be refreshed"));
 });

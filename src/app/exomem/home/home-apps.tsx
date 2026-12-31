@@ -1,410 +1,375 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { AddressField } from "@/components/exomem/AddressField";
-import { Button, ButtonLink } from "@/components/exomem/Button";
-import phone from "@/components/exomem/phone.module.css";
-import {
-  CLIENT_PLATFORM_LISTING_URLS,
-  CLIENT_PLATFORM_NAMES,
-} from "@/lib/exomem-hosted/client-platforms";
-import type { HomeApp } from "./home-api";
-import { type Clock } from "./home-format";
-import { appGlyph, appMeta, type AppContextOption } from "./home-view";
-import { Section } from "./home-chrome";
+import { useEffect, useRef, useState } from "react";
+import { Button } from "@/components/exomem/Button";
+import { Modal } from "@/components/exomem/Modal";
+import { SegmentedSwitch } from "@/components/exomem/SegmentedSwitch";
 import { HOME_INSTRUCTIONS_ANCHOR } from "@/lib/exomem/home-anchors";
+import type { HomeApp, LevelContext } from "./home-api";
+import { AppSign } from "./home-app-sign";
+import { hasPlugin, type WayIn, WaysIn, waysIn, wayInOf } from "./home-connect";
+import { type HomeFacts, useHomeFacts } from "./home-facts";
+import { PageHead } from "./home-frame";
+import { assistantOf, InstructionsRow } from "./home-instructions";
+import { LevelSwitch } from "./home-levels";
+import { PageNotices } from "./home-notices";
+import { useHome } from "./home-provider";
+import { Row, RowButton } from "./home-rows";
+import { appGlyph, appMeta, appsByContext, appSilence, appState } from "./home-view";
+import pages from "./home-pages.module.css";
 import styles from "./home.module.css";
 
-const COPIED_MS = 1800;
 const DISCONNECT_CONFIRM = "It loses access until you connect it again.";
 const DISCONNECT_FAILED = "That didn’t finish. Try again in a minute.";
 const CONTEXT_FAILED = "That didn’t save. Try again in a minute.";
+const PANEL_ID = "home-app";
 
-// Provider downloads are separate from the public directory install path.
-type CloudPlugin = {
-  name: string;
-  download: string;
-  guide: string;
-  instructions: string;
-  listing?: string;
-};
-
-const CLOUD_PLUGINS: CloudPlugin[] = [
-  {
-    name: CLIENT_PLATFORM_NAMES.claude,
-    download:
-      "https://github.com/substrate-systems/evermatter/releases/latest/download/evermatter-claude.zip",
-    guide: "https://support.claude.com/en/articles/13837440-use-plugins-in-claude",
-    instructions:
-      "Custom plugin uploads are available in “Customize” → “Plugins” on supported plans. The plugin asks you to connect your account.",
-  },
-  {
-    name: CLIENT_PLATFORM_NAMES.openai,
-    listing: CLIENT_PLATFORM_LISTING_URLS.openai,
-    download:
-      "https://github.com/substrate-systems/evermatter/releases/latest/download/evermatter-openai.zip",
-    guide: "https://help.openai.com/en/articles/20001256-plugins-in-chatgpt",
-    instructions:
-      "Open the public listing to connect ChatGPT. To review a newer package, a workspace administrator can create a draft from the ZIP.",
-  },
+const KINDS: { value: LevelContext; label: string }[] = [
+  { value: "conversation", label: "Chat app" },
+  { value: "coding", label: "Coding agent" },
 ];
 
-type AppsProps = {
-  /** Null until the list arrives: nothing about the apps is said before then. */
-  apps: readonly HomeApp[] | null;
-  /** The list could not be read: say so instead of showing no apps. */
-  failed: boolean;
-  /** Ended: the apps are off until a new subscription, and nothing can be added. */
-  ended: boolean;
-  /** The cell serves the apps' calls, so a long silence means something. */
-  served: boolean;
-  /**
-   * Whether a checkout can start, the banner's own condition: only then do the ended
-   * lines name resubscribing (design.md (af)).
-   */
-  checkoutAvailable: boolean;
-  disconnected: ReadonlySet<string>;
-  onDisconnect: (app: HomeApp) => Promise<boolean>;
-  /** The stored context the app's calls run in; true when the change saved. */
-  onContext: (app: HomeApp, context: HomeApp["context"]) => Promise<boolean>;
-  /** What each app row's "Joins in" offers: the level each kind of app gets. */
-  contextOptions: AppContextOption[];
-  connectorUrl: string | null;
-  /** A reviewer account: its apps joined during the review. */
-  reviewer: boolean;
-  clock: Clock;
-  activeAppId: string | null;
-};
-
-function AppRow({
-  app,
-  ended,
-  served,
-  checkoutAvailable,
-  off,
-  onDisconnect,
-  onContext,
-  contextOptions,
-  reviewer,
-  clock,
-  active,
+/** Every app in one row. The one that is pressed opens the panel under it. */
+function Dock({
+  apps,
+  chosen,
+  facts,
 }: {
-  app: HomeApp;
-  ended: boolean;
-  served: boolean;
-  checkoutAvailable: boolean;
-  off: boolean;
-  onDisconnect: (app: HomeApp) => Promise<boolean>;
-  onContext: (app: HomeApp, context: HomeApp["context"]) => Promise<boolean>;
-  contextOptions: AppContextOption[];
-  reviewer: boolean;
-  clock: Clock;
-  active: boolean;
+  apps: readonly HomeApp[];
+  chosen: string;
+  facts: HomeFacts;
 }) {
-  const [confirming, setConfirming] = useState(false);
-  const [working, setWorking] = useState(false);
-  const [failed, setFailed] = useState(false);
-  const [contextFailed, setContextFailed] = useState(false);
-  // The kind is detected when the app connects; "Change" opens the override.
-  const [changing, setChanging] = useState(false);
-  const level = contextOptions.find((option) => option.value === app.context)?.level ?? null;
-  const action = useRef<HTMLButtonElement | null>(null);
-  const title = useRef<HTMLSpanElement>(null);
-  const focusTitle = useRef(false);
+  const { clock, connect, disconnected, pulseApp, showApp } = useHome();
+  const ended = facts.variant === "ended";
+  return (
+    <div className={pages.dock} role="group" aria-label="Your apps">
+      {apps.map((app) => {
+        const off = disconnected.has(app.id);
+        return (
+          <button
+            key={app.id}
+            type="button"
+            className={pages.docked}
+            data-app-id={app.id}
+            data-off={ended || off || app.session.state === "signed_out" || undefined}
+            aria-pressed={app.id === chosen}
+            aria-controls={PANEL_ID}
+            onClick={() => showApp(app.id)}
+          >
+            <AppSign size="dock" sign={appGlyph(app)} active={pulseApp?.id === app.id} />
+            <b>{app.displayName}</b>
+            <span>{ended ? "off for now" : off ? "disconnected" : appState(app, clock)}</span>
+          </button>
+        );
+      })}
+      {!ended && (
+        <button
+          type="button"
+          className={pages.docked}
+          aria-label="Add an app"
+          aria-haspopup="dialog"
+          onClick={() => connect("add")}
+        >
+          <AppSign size="dock" sign={null} />
+          <b>Add</b>
+          <span />
+        </button>
+      )}
+    </div>
+  );
+}
 
-  useLayoutEffect(() => {
-    if (off && focusTitle.current) {
-      title.current?.focus({ preventScroll: true });
-      focusTitle.current = false;
-    }
-  }, [off, confirming]);
+/** What Home knows of an app's connection, when it is anything but connected. */
+function notConnected(app: HomeApp, facts: HomeFacts, off: boolean, resubscribes: boolean) {
+  if (facts.variant === "ended")
+    return resubscribes ? "off for now · reconnects when you resubscribe" : "off for now";
+  return off ? `disconnected · to use it again, connect from ${app.displayName}` : null;
+}
 
-  let meta = appMeta(app, clock, reviewer, served);
-  // Non-breaking spaces keep "joins in: Balanced" on one line when the meta wraps.
-  if (level) meta = `${meta} · joins\u00a0in:\u00a0${level}`;
-  if (ended)
-    meta = checkoutAvailable ? "off for now · reconnects when you resubscribe" : "off for now";
-  else if (off) meta = `disconnected · to use it again, connect from ${app.displayName}`;
-  else if (failed) meta = DISCONNECT_FAILED;
-  else if (contextFailed) meta = CONTEXT_FAILED;
-  else if (confirming) meta = DISCONNECT_CONFIRM;
-
-  async function changeContext(value: HomeApp["context"]) {
-    if (value === app.context) return;
-    setContextFailed(false);
-    if (await onContext(app, value)) setChanging(false);
-    else setContextFailed(true);
-  }
+/** Since when an app is connected, and the way to end it: the second press does it. */
+function Connected({ app, facts, onGone }: { app: HomeApp; facts: HomeFacts; onGone: () => void }) {
+  const { clock, onDisconnect, reviewer, showApp } = useHome();
+  const [step, setStep] = useState<"rest" | "confirm" | "working" | "failed">("rest");
+  const press = useRef<HTMLButtonElement>(null);
+  const asking = step !== "rest";
 
   async function disconnect() {
-    setWorking(true);
-    const ok = await onDisconnect(app);
-    setWorking(false);
-    setFailed(!ok);
-    if (ok) {
-      focusTitle.current = true;
-      setConfirming(false);
-    }
+    // It stays the shown one, also when it was only the first of the list.
+    showApp(app.id);
+    setStep("working");
+    if (await onDisconnect(app)) onGone();
+    else setStep("failed");
   }
 
   return (
-    <div
-      className={`${styles.row} ${styles.appRow} ${ended || off ? styles.dimmed : ""} ${active && !ended && !off ? styles.appActive : ""}`}
-      data-app-id={app.id}
-    >
-      <div className={styles.glyph} aria-hidden="true">
-        {appGlyph(app)}
-      </div>
-      <div className={styles.rowText}>
-        <span ref={title} tabIndex={-1} className={`${styles.rowTitle} ${styles.focusAnchor}`}>
-          {app.displayName}
+    <div className={`${styles.row} ${styles.rowWraps}`}>
+      <span className={styles.rowText}>
+        <span className={styles.rowTitle}>{asking ? "Disconnect?" : "Connected"}</span>
+        <span className={styles.rowMeta} role={step === "failed" ? "alert" : undefined}>
+          {step === "failed"
+            ? DISCONNECT_FAILED
+            : asking
+              ? DISCONNECT_CONFIRM
+              : appMeta(app, clock, reviewer, facts.served)}
         </span>
-        <span className={`${styles.rowMeta} ${styles.appMeta}`}>
-          {confirming && (
-            <>
-              <span className={styles.metaReserve} aria-hidden="true">
-                {DISCONNECT_CONFIRM}
-              </span>
-              <span className={styles.metaReserve} aria-hidden="true">
-                {DISCONNECT_FAILED}
-              </span>
-            </>
-          )}
-          <span role={failed ? "alert" : undefined}>{meta}</span>
-        </span>
-      </div>
-      {!ended && !off && (
-        <span className={styles.rowActions}>
-          {!changing && (
-            <Button
-              variant="quiet"
-              size="row"
-              aria-label={`Change how much Evermatter joins in for ${app.displayName}`}
-              onClick={() => setChanging(true)}
-            >
-              Change
-            </Button>
-          )}
-          {changing && (
-            <label className={styles.joinsIn}>
-              <span className={styles.joinsInLabel}>Joins in</span>
-              <select
-                className={styles.joinsInSelect}
-                // "Change" leaves the row as it opens the choice, so focus moves to the choice.
-                autoFocus
-                aria-label={`How much Evermatter joins in for ${app.displayName}`}
-                value={app.context}
-                // Leaving the choice without a new pick closes it again.
-                onBlur={() => setChanging(false)}
-                onChange={(event) => {
-                  const value = event.currentTarget.value;
-                  const next = contextOptions.find((option) => option.value === value);
-                  if (next) void changeContext(next.value);
-                }}
-              >
-                {contextOptions.map((option) => (
-                  <option key={option.value} value={option.value}>
-                    {option.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-          <Button
-            variant={confirming ? "primary" : "quiet"}
-            size="row"
-            working={working}
-            onClick={(event) => {
-              action.current = event.currentTarget;
-              if (confirming) void disconnect();
-              else {
-                setFailed(false);
-                setConfirming(true);
-              }
-            }}
-            aria-label={`Disconnect ${app.displayName}${confirming ? " now" : ""}`}
-          >
-            Disconnect
-          </Button>
-          {confirming && (
-            <button
-              type="button"
-              className={styles.rowCancel}
-              onClick={() => {
-                setFailed(false);
-                setConfirming(false);
-                action.current?.focus({ preventScroll: true });
-              }}
-            >
-              Cancel
-            </button>
-          )}
-        </span>
-      )}
-    </div>
-  );
-}
-
-export function CopyLine({ text, value, label }: { text: string; value: string; label: string }) {
-  const [copied, setCopied] = useState(false);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(
-    () => () => {
-      if (timer.current) clearTimeout(timer.current);
-    },
-    []
-  );
-  // "Copied" only once the clipboard took the text; a refusal keeps "Copy".
-  const copy = () => {
-    navigator.clipboard?.writeText(value).then(
-      () => {
-        setCopied(true);
-        if (timer.current) clearTimeout(timer.current);
-        timer.current = setTimeout(() => setCopied(false), COPIED_MS);
-      },
-      () => undefined
-    );
-  };
-  return (
-    <div className={styles.copyLine}>
-      <span className={styles.copyText}>{text}</span>
-      <button
-        type="button"
-        className={`${styles.copyButton} ${phone.hitArea}`}
-        onClick={copy}
-        aria-label={copied ? `Copied: ${label}` : `Copy ${label}`}
-        aria-live="polite"
-      >
-        <span className={styles.copyLabel}>
-          <span aria-hidden="true" className={styles.copyReserve}>
-            Copied
-          </span>
-          <span>{copied ? "Copied" : "Copy"}</span>
-        </span>
-      </button>
-    </div>
-  );
-}
-
-function AddAnotherApp({ connectorUrl }: Pick<AppsProps, "connectorUrl">) {
-  return (
-    <div className={styles.addPanel} id="home-add-app">
-      {CLOUD_PLUGINS.map((plugin) => (
-        <div className={styles.hint} key={plugin.name}>
-          <span>{plugin.name}</span>
-          <span className={styles.hintText}>{plugin.instructions}</span>
-          <div className={styles.pluginActions}>
-            {plugin.listing ? (
-              <ButtonLink href={plugin.listing} size="row">
-                Open {plugin.name} listing
-              </ButtonLink>
-            ) : null}
-            <ButtonLink href={plugin.download} size="row">
-              Download {plugin.name} ZIP
-            </ButtonLink>
-            <a href={plugin.guide} className={`${styles.textToggle} ${phone.hitArea}`}>
-              {plugin.name} installation guide
-            </a>
-          </div>
-        </div>
-      ))}
-      <span className={styles.addLabel}>Manual connection · any app that supports MCP</span>
-      <span className={styles.hintText}>
-        If plugin uploads are unavailable, the app’s custom connector or MCP settings can use the
-        address below. Availability depends on your plan and workspace.
       </span>
-      <div className={styles.step}>
-        <span className={styles.stepNumber}>1</span>
-        <span className={styles.stepTitle}>Add this address</span>
-        <div className={styles.stepBody}>
-          {connectorUrl ? (
-            <AddressField
-              size="row"
-              label="In the app’s connector or MCP settings. It asks you to sign in here."
-              address={connectorUrl}
-            />
-          ) : (
-            <span className={styles.hintText}>
-              Your address is not available right now. Reload this page in a moment.
-            </span>
-          )}
-        </div>
-      </div>
-      <div className={styles.step}>
-        <span className={styles.stepNumber}>2</span>
-        <span className={styles.stepTitle}>Paste its instructions</span>
-        <div className={styles.stepBody}>
-          <a
-            href={`#${HOME_INSTRUCTIONS_ANCHOR}`}
-            className={`${styles.textToggle} ${phone.hitArea}`}
+      <span className={styles.rowActions}>
+        {asking && (
+          <Button
+            size="row"
+            onClick={() => {
+              setStep("rest");
+              press.current?.focus({ preventScroll: true });
+            }}
           >
-            Instructions for each app
-          </a>
-        </div>
-      </div>
+            Cancel
+          </Button>
+        )}
+        <Button
+          ref={press}
+          size="row"
+          variant={asking ? "primary" : "secondary"}
+          working={step === "working"}
+          aria-label={`Disconnect ${app.displayName}${asking ? " now" : ""}`}
+          onClick={() => (asking ? void disconnect() : setStep("confirm"))}
+        >
+          Disconnect
+        </Button>
+      </span>
     </div>
   );
 }
 
-export function ConnectedApps(props: AppsProps) {
-  const [open, setOpen] = useState(false);
-  // Ended, before the list arrives: nothing is known to show, so no panel yet.
-  if (props.ended && props.apps === null && !props.failed)
-    return <Section title="Connected apps" />;
+/** Which of the two levels an app follows. The kind is detected when the app connects. */
+function JoinsInAs({ app }: { app: HomeApp }) {
+  const { onContext } = useHome();
+  const [state, setState] = useState<"rest" | "working" | "failed">("rest");
+  async function change(kind: LevelContext) {
+    if (state === "working" || kind === app.context) return;
+    setState("working");
+    setState((await onContext(app, kind)) ? "rest" : "failed");
+  }
   return (
-    <Section title="Connected apps">
-      {props.failed && (
-        <div className={`${styles.row} ${styles.panelNote}`} role="status">
-          Your apps can’t be listed right now. Try again in a minute.
+    <div className={pages.paneGroup} aria-busy={state === "working" || undefined}>
+      <h3>Joins in as</h3>
+      <SegmentedSwitch
+        size="row"
+        label={`${app.displayName} joins in as`}
+        options={KINDS}
+        value={app.context}
+        onChange={(kind) => void change(kind)}
+      />
+      <p className={styles.levelNote} role="alert">
+        {state === "failed" ? CONTEXT_FAILED : null}
+      </p>
+    </div>
+  );
+}
+
+/** How much one app joins in, by the level of its kind. */
+function AppLevel({ app, facts }: { app: HomeApp; facts: HomeFacts }) {
+  const { apps, disconnected, levelMessage, levelPending, onLevel } = useHome();
+  const others = appsByContext(
+    (apps ?? []).filter((other) => other.id !== app.id),
+    disconnected
+  )[app.context];
+  return (
+    <LevelSwitch
+      view={facts.levels}
+      context={app.context}
+      appName={app.displayName}
+      others={others}
+      pending={levelPending}
+      message={levelMessage}
+      onChange={(context, level, revision) => void onLevel(context, level, revision)}
+    />
+  );
+}
+
+/** What an app takes from Evermatter: its plugin, when it has one, and its instructions. */
+function AppParts({ app, facts, way }: { app: HomeApp; facts: HomeFacts; way: WayIn }) {
+  const { connect } = useHome();
+  return (
+    <>
+      {hasPlugin(way) && (
+        <Row title="Plugin">
+          <Button
+            size="row"
+            variant="ghost"
+            aria-label={`Details of the ${app.displayName} plugin`}
+            aria-haspopup="dialog"
+            onClick={() => connect({ ...way, plugin: true })}
+          >
+            Details
+          </Button>
+        </Row>
+      )}
+      <InstructionsRow app={app} levels={facts.levels} />
+    </>
+  );
+}
+
+/** An app's connection: the row says that it stands, and opens what can be changed about it. */
+function Connection({ app, facts }: { app: HomeApp; facts: HomeFacts }) {
+  const { billing, clock, disconnected } = useHome();
+  const [open, setOpen] = useState(false);
+  const title = useRef<HTMLSpanElement>(null);
+  const off = disconnected.has(app.id);
+  // The row that opened the pane goes with the connection, so the focus moves to the one that stays.
+  const gone = useRef(false);
+  useEffect(() => {
+    if (!off || open || !gone.current) return;
+    gone.current = false;
+    title.current?.focus({ preventScroll: true });
+  }, [off, open]);
+  const state = notConnected(app, facts, off, Boolean(billing?.checkoutAvailable));
+  if (state)
+    return (
+      <div className={styles.row}>
+        <span className={styles.rowText}>
+          <span ref={title} tabIndex={-1} className={`${styles.rowTitle} ${styles.focusAnchor}`}>
+            Connection
+          </span>
+          <span className={styles.rowMeta}>{state}</span>
+        </span>
+      </div>
+    );
+  const signedOut = app.session.state === "signed_out";
+  return (
+    <>
+      <RowButton
+        title="Connection"
+        meta={appSilence(app, clock, facts.served)}
+        value={signedOut ? "Signed out" : "Connected"}
+        aria-haspopup="dialog"
+        onClick={() => setOpen(true)}
+      />
+      {open && (
+        <Modal
+          open
+          onClose={() => setOpen(false)}
+          title={app.displayName}
+          lead={<AppSign sign={appGlyph(app)} />}
+          meta={appState(app, clock)}
+          placement="side"
+        >
+          {!signedOut && facts.levels.state !== "hidden" && (
+            <div className={pages.paneGroup}>
+              <h3>How much it joins in</h3>
+              <AppLevel app={app} facts={facts} />
+            </div>
+          )}
+          {!signedOut && <JoinsInAs app={app} />}
+          <div className={pages.paneRows}>
+            <Connected
+              app={app}
+              facts={facts}
+              onGone={() => {
+                gone.current = true;
+                setOpen(false);
+              }}
+            />
+          </div>
+        </Modal>
+      )}
+    </>
+  );
+}
+
+/** Everything about one app. */
+function AppPanel({ app, facts }: { app: HomeApp; facts: HomeFacts }) {
+  const { connect, disconnected } = useHome();
+  const off = disconnected.has(app.id) || facts.variant === "ended";
+  const signedOut = !off && app.session.state === "signed_out";
+  const way = wayInOf(app, appGlyph(app));
+  return (
+    <section
+      id={PANEL_ID}
+      className={`${styles.panel} ${pages.appPanel}`}
+      aria-label={app.displayName}
+    >
+      {signedOut && (
+        <div className={pages.signedOut}>
+          <h2>{app.displayName} is signed out</h2>
+          <Button variant="primary" size="row" onClick={() => connect(way)}>
+            Connect again
+          </Button>
         </div>
       )}
-      {props.ended && !props.failed && props.apps?.length === 0 && (
-        // Ended with no app to list: the board's "off for now" in place of an empty panel
-        // (design.md (ag)).
-        <div className={`${styles.row} ${styles.panelNote}`}>
-          {props.checkoutAvailable
+      <div className={pages.two}>
+        {!off && !signedOut && facts.levels.state !== "hidden" && (
+          <div>
+            <h2 className={styles.sectionTitle}>How much {app.displayName} joins in</h2>
+            <AppLevel app={app} facts={facts} />
+          </div>
+        )}
+        <div>
+          {!off && <AppParts app={app} facts={facts} way={way} />}
+          <Connection app={app} facts={facts} />
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function AppsBody({ facts }: { facts: HomeFacts }) {
+  const { apps, appsFailed, billing, connect, disconnected, shownApp } = useHome();
+  const ended = facts.variant === "ended";
+  const shown =
+    apps?.find((app) => app.id === shownApp) ??
+    apps?.find((app) => !disconnected.has(app.id)) ??
+    apps?.[0] ??
+    null;
+
+  // A link to "Instructions" from before Home had pages: its row arrives with the apps.
+  const jumped = useRef(false);
+  useEffect(() => {
+    if (jumped.current || !apps) return;
+    jumped.current = true;
+    if (window.location.hash === `#${HOME_INSTRUCTIONS_ANCHOR}`)
+      document.getElementById(HOME_INSTRUCTIONS_ANCHOR)?.scrollIntoView();
+  }, [apps]);
+
+  // The apps that are connected have their guide in the panel.
+  const known = new Set((facts.connected ?? []).map((app) => assistantOf(app).id));
+  return (
+    <>
+      {appsFailed && (
+        <p className={pages.pageNote} role="status">
+          Your apps can’t be listed right now. Try again in a minute.
+        </p>
+      )}
+      {ended && !appsFailed && apps?.length === 0 && (
+        <p className={pages.pageNote}>
+          {billing?.checkoutAvailable
             ? "Off for now. Connect an app when you resubscribe."
             : "Off for now."}
-        </div>
+        </p>
       )}
-      {props.apps?.map((app) => (
-        <AppRow
-          key={app.id}
-          app={app}
-          ended={props.ended}
-          served={props.served}
-          checkoutAvailable={props.checkoutAvailable}
-          off={props.disconnected.has(app.id)}
-          onDisconnect={props.onDisconnect}
-          onContext={props.onContext}
-          contextOptions={props.contextOptions}
-          reviewer={props.reviewer}
-          clock={props.clock}
-          active={props.activeAppId === app.id}
-        />
-      ))}
-      {!props.ended && (
+      {shown && apps && (
         <>
-          <div className={`${styles.row} ${styles.appRow} ${styles.addRow}`}>
-            <div className={`${styles.glyph} ${styles.glyphAdd}`} aria-hidden="true">
-              +
-            </div>
-            <div className={styles.rowText}>
-              <span className={styles.rowTitle}>Add another app</span>
-              <span className={styles.rowMeta}>Claude, ChatGPT, or any app that supports MCP</span>
-            </div>
-            <Button
-              size="row"
-              onClick={() => setOpen(!open)}
-              aria-expanded={open}
-              aria-controls="home-add-app"
-            >
-              {open ? "Close" : "Set up"}
-            </Button>
-          </div>
-          {open && <AddAnotherApp connectorUrl={props.connectorUrl} />}
+          <Dock apps={apps} chosen={shown.id} facts={facts} />
+          <AppPanel key={shown.id} app={shown} facts={facts} />
         </>
       )}
-    </Section>
+      {!ended && (apps !== null || appsFailed) && (
+        <WaysIn
+          ways={waysIn().filter((way) => way.id === "other" || !known.has(way.id))}
+          onPick={connect}
+        />
+      )}
+    </>
+  );
+}
+
+/** Home's "Apps": one app at a time, and the way to connect the next. */
+export default function AppsPage() {
+  const facts = useHomeFacts();
+  return (
+    <>
+      <PageHead page="apps" />
+      <PageNotices facts={facts} />
+      <AppsBody facts={facts} />
+    </>
   );
 }

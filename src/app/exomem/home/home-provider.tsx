@@ -1,5 +1,6 @@
 "use client";
 
+import { useSelectedLayoutSegment } from "next/navigation";
 import {
   createContext,
   useCallback,
@@ -19,13 +20,18 @@ import { PENDING_TRANSACTION_KEY } from "@/components/PaddleTransactionOpener";
 import { signOut } from "./home-api";
 import { useAccountEmailChange } from "./account-email-change";
 import { StorageDialog } from "./home-storage";
-import { SignedOutDialog } from "./home-dialogs";
-import { HomeHeader, HomeWeb } from "./home-chrome";
 import { ImportProvider } from "./home-import";
+import { useHomeActions } from "./home-actions";
+import { ConnectPane, type Connectable } from "./home-connect";
+import { DeleteDialog, SignedOutDialog } from "./home-dialogs";
+import { HomeFrame, homePageOf, type HomePage } from "./home-frame";
+import { useLiveView } from "./home-live-view";
+import { HomeNotReady } from "./home-not-ready";
+import { HomeWeb } from "./home-web";
+import { WhatsNewPane } from "./home-whats-new";
 import { useHomePaste } from "./home-paste";
 import { activityEventKey } from "./home-activity";
 import { usePaddlePricePreview } from "@/lib/paddle";
-import { HOME_YOUR_DATA_ANCHOR } from "@/lib/exomem/home-anchors";
 import { isLive, showsUsualPrice } from "./home-view";
 import { useHomeExport } from "./home-export";
 import { useHomeFactors } from "../_factors/home-factors";
@@ -59,7 +65,7 @@ type HomeOptions = {
    * Home asks neither and leaves both out (design.md deviation (u)).
    */
   channelOn: boolean;
-  /** "Status page ↗" on the trouble notice: always offered, `statusPageUrl()` supplies the address. */
+  /** "Service status" in the foot and on the trouble notice; `statusPageUrl()` supplies it. */
   statusPageUrl: string;
   storageOffered?: boolean;
   accessLogOffered?: boolean;
@@ -183,16 +189,6 @@ function useHomeWork({
   const price = usePaddlePricePreview(
     !signedOut && mode.kind === "subscribe" && showsUsualPrice(friendOffer) ? options.priceId : null
   );
-  // The target may mount after the first read. Returning to it must not replay the jump.
-  const anchorHandled = useRef(false);
-  const scrollToData = useCallback(() => {
-    if (!reads.inHome || !reads.firstFullRead || anchorHandled.current) return;
-    anchorHandled.current = true;
-    if (window.location.hash === `#${HOME_YOUR_DATA_ANCHOR}`) {
-      document.getElementById(HOME_YOUR_DATA_ANCHOR)?.scrollIntoView();
-    }
-  }, [reads.inHome, reads.firstFullRead]);
-
   const pasteSession =
     options.channelOn &&
     !signedOut &&
@@ -225,25 +221,29 @@ function useHomeWork({
     onLockStale,
   });
   const [storageOpen, setStorageOpen] = useState(false);
+  const actions = useHomeActions(reads, goToSignIn);
+  /** The app that Apps shows. It stays the same one when the owner comes back to the page. */
+  const [shownApp, showApp] = useState<string | null>(null);
+  /** The app whose way in is open, over whichever page asked for it. */
+  const [connecting, connect] = useState<Connectable | null>(null);
+  const liveView = useLiveView();
+  // The drawing, the logo and the app light up only for someone who asked for it.
+  const pulse =
+    liveView && reads.inHome && lostAt === null && !activityReadFailed ? activityPulse : null;
   const reviewer = account?.kind === "reviewer";
   const shownEmail = account ? (reviewer ? "reviewer (sample account)" : account.email) : null;
   const live = lostAt === null && mode.kind === "home" && isLive(mode.variant);
-  const pulseAppIndex = activityPulse?.app_id
-    ? (apps?.findIndex((app) => app.id === activityPulse.app_id) ?? -1)
+  const pulseAppIndex = pulse?.app_id
+    ? (apps?.findIndex((app) => app.id === pulse.app_id) ?? -1)
     : -1;
   const pulseApp =
-    live &&
-    !activityReadFailed &&
-    pulseAppIndex >= 0 &&
-    apps &&
-    !disconnected.has(apps[pulseAppIndex].id)
+    live && pulseAppIndex >= 0 && apps && !disconnected.has(apps[pulseAppIndex].id)
       ? apps[pulseAppIndex]
       : null;
   return {
     ...options,
     price,
     friendOffer,
-    scrollToData,
     factors,
     lockRevision,
     exportControls,
@@ -262,8 +262,15 @@ function useHomeWork({
     shownEmail,
     reviewer,
     live,
+    pulse,
     pulseApp,
     pulseAppIndex,
+    liveView,
+    shownApp,
+    showApp,
+    connecting,
+    connect,
+    ...actions,
     ...reads,
     goToSignIn,
     signingOut,
@@ -275,83 +282,80 @@ function useHomeWork({
 
 function HomeSession({ children, ...session }: Session & { children: ReactNode }) {
   const home = useHomeWork(session);
-  const {
-    account,
-    live,
-    inHome,
-    lostAt,
-    activityReadFailed,
-    activityPulse,
-    pulseAppIndex,
-    pulseApp,
-    apps,
-    shownEmail,
-    onSignOut,
-    signingOut,
-  } = home;
-  const body = (
-    <>
-      <ImportProvider
-        owner={
-          home.owner && {
-            csrfToken: home.owner.csrfToken,
-            account: home.owner.view.supportReference,
-            canStart: home.status?.importAvailable === true,
-            paste: home.paste,
-            storage: home.status?.storage ?? null,
-            onAccountLost: home.goToSignIn,
-          }
-        }
-      >
-        {children}
-      </ImportProvider>
-      {home.emailChange?.dialog}
-      <SignedOutDialog
-        open={home.signedOut}
-        onDone={() => window.location.replace(appPagePathHere("/exomem"))}
-      />
-      {inHome && !home.signedOut && home.exportDialogs}
-      {inHome && home.factors.dialog}
-      {inHome && !home.signedOut && home.storageOpen && account?.kind === "owner" && (
-        <StorageDialog
-          key={account.email}
-          email={account.email}
-          onClose={home.closeStorage}
-          isCurrent={home.isCurrent}
-          onAccountLost={home.goToSignIn}
-        />
-      )}
-    </>
-  );
+  const page = homePageOf(useSelectedLayoutSegment());
+  const { account, apps, deletion, inHome, live, lostAt, mode, news, pulse, pulseApp } = home;
+  // Before the first subscription, and after the last day, there is no page to go to.
+  const reachable: HomePage | null = inHome || mode.kind === "loading" ? page : null;
   return (
     <HomeContext.Provider value={home}>
-      <HomeWeb
-        live={live}
-        lost={inHome && lostAt !== null}
-        activity={
-          inHome && !activityReadFailed && activityPulse
-            ? {
-                kind: activityPulse.action === "saved" ? "save" : "recall",
-                key: activityEventKey(activityPulse),
-                ...(pulseApp ? { from: pulseAppIndex, of: apps!.length } : {}),
-              }
-            : undefined
-        }
-      />
-      <HomeHeader
-        email={shownEmail}
-        onSignOut={() => void onSignOut()}
-        signingOut={signingOut}
-        live={live}
-        activityKey={
-          lostAt === null && !activityReadFailed && activityPulse
-            ? activityEventKey(activityPulse)
-            : undefined
-        }
-      />
-
-      {/* Keep the pages mounted, but drop the held key when the owner leaves Home. */}
-      <HeldRootProvider active={inHome && !home.signedOut}>{body}</HeldRootProvider>
+      {/* The pages change under the owner's work; the held key goes when the owner leaves Home. */}
+      <HeldRootProvider active={inHome && !home.signedOut}>
+        <ImportProvider
+          owner={
+            home.owner && {
+              csrfToken: home.owner.csrfToken,
+              account: home.owner.view.supportReference,
+              canStart: home.status?.importAvailable === true,
+              paste: home.paste,
+              storage: home.status?.storage ?? null,
+              onAccountLost: home.goToSignIn,
+            }
+          }
+        >
+          <HomeWeb
+            live={live && home.liveView}
+            lost={inHome && lostAt !== null}
+            activity={
+              pulse
+                ? {
+                    kind: pulse.action === "saved" ? "save" : "recall",
+                    key: activityEventKey(pulse),
+                    ...(pulseApp ? { from: home.pulseAppIndex, of: apps!.length } : {}),
+                  }
+                : undefined
+            }
+          />
+          <HomeFrame
+            page={reachable}
+            live={live}
+            activityKey={pulse ? activityEventKey(pulse) : undefined}
+            news={news && { unread: news.unread, onOpen: news.onOpen }}
+            statusPageUrl={home.statusPageUrl}
+            onSignOut={() => void home.onSignOut()}
+            signingOut={home.signingOut}
+          >
+            {mode.kind === "home" ? children : <HomeNotReady kind={mode.kind} page={page} />}
+          </HomeFrame>
+        </ImportProvider>
+        {home.emailChange?.dialog}
+        <SignedOutDialog
+          open={home.signedOut}
+          onDone={() => window.location.replace(appPagePathHere("/exomem"))}
+        />
+        {inHome && !home.signedOut && home.exportDialogs}
+        {inHome && home.factors.dialog}
+        {inHome && !home.signedOut && home.storageOpen && account?.kind === "owner" && (
+          <StorageDialog
+            key={account.email}
+            email={account.email}
+            onClose={home.closeStorage}
+            isCurrent={home.isCurrent}
+            onAccountLost={home.goToSignIn}
+          />
+        )}
+        <DeleteDialog
+          step={deletion.step}
+          linkMinutes={deletion.linkMinutes}
+          exportOffered={home.exportOffered}
+          accessLogOffered={home.accessLogOffered}
+          onSend={deletion.onSend}
+          onClose={deletion.onClose}
+        />
+        {news?.open && <WhatsNewPane {...news} />}
+        {inHome && home.connecting && (
+          <ConnectPane app={home.connecting} onClose={() => home.connect(null)} />
+        )}
+      </HeldRootProvider>
     </HomeContext.Provider>
   );
 }

@@ -6,11 +6,13 @@ type SwitchProps = {
   description?: ReactNode;
   checked: boolean;
   onChange: (checked: boolean) => void;
-  /** A change is on its way. The switch keeps its last known state until the answer. */
+  /** page: on a flow page, among its large fields and buttons · panel: a row of Home's panels. */
+  surface?: "page" | "panel";
+  /** A change is on its way: the switch keeps its last known state and the focus, and takes no other. */
   busy?: boolean;
-  /** On a flow page, among its large fields and buttons. */
-  surface?: "page";
 };
+
+const SURFACE = { page: styles.onPage, panel: styles.inPanel };
 
 /** An on/off setting. The whole row is the control, not just the track. */
 export function Switch({ label, description, checked, onChange, busy, surface }: SwitchProps) {
@@ -20,8 +22,11 @@ export function Switch({ label, description, checked, onChange, busy, surface }:
       role="switch"
       aria-checked={checked}
       aria-busy={busy || undefined}
-      className={surface ? `${styles.row} ${styles.onPage}` : styles.row}
-      onClick={() => onChange(!checked)}
+      aria-disabled={busy || undefined}
+      className={surface ? `${styles.row} ${SURFACE[surface]}` : styles.row}
+      onClick={() => {
+        if (!busy) onChange(!checked);
+      }}
     >
       <span className={styles.text}>
         <span className={styles.label}>{label}</span>

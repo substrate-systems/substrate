@@ -1,7 +1,7 @@
-/* Exomem Home (Home board, Home-Page.dc.html): a 1056 px frame on desktop, the page
-   width less a 16 px gutter on phones (the one Exomem breakpoint, 640 px). Colours,
-   radii and motion come from the tokens; sizes are the board's. The board's muted ink
-   (#A39E93 / #6B665C) is --fg-secondary. */
+/* Home's shared parts: the ground, panels and their rows, and what a pane holds.
+   The measures are the approved Home's; colours and motion come from the tokens. The frame is
+   home-frame.module.css, and what only one page has is home-pages.module.css. The operator pages
+   and the access log use the ground, the column, panels and rows too. */
 
 .page {
   position: relative;
@@ -10,74 +10,6 @@
   background: var(--bg-base);
   color: var(--fg-primary);
   font-family: var(--font-sans-exo);
-}
-
-/* --- The web behind the header --- */
-
-.web {
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 100%;
-  pointer-events: none;
-}
-
-.web svg {
-  display: block;
-  width: 100%;
-  height: auto;
-}
-
-.webPhone {
-  display: none;
-}
-
-/* Lost (Home board .hp.lost): the band greys, at half strength. */
-.webLost svg {
-  opacity: 0.5;
-  filter: grayscale(1);
-}
-
-.link {
-  stroke: var(--fg-primary);
-  stroke-opacity: 0.07;
-  stroke-width: 1;
-}
-
-.webLive .link {
-  stroke: var(--exo-amber);
-  stroke-opacity: 0.16;
-}
-
-.webNote {
-  fill: var(--fg-primary);
-  fill-opacity: 0.2;
-}
-
-.litNote {
-  fill: var(--exo-amber);
-  animation: hpBreath 3.4s ease-in-out var(--hd) infinite;
-}
-
-.fadeStart {
-  stop-color: var(--bg-base);
-  stop-opacity: 0;
-}
-
-.fadeEnd {
-  stop-color: var(--bg-base);
-  stop-opacity: 1;
-}
-
-/* Home-Page · hpBreath 3.4s ease-in-out var(--hd) infinite — the web's lit notes */
-@keyframes hpBreath {
-  0%,
-  100% {
-    opacity: 0.55;
-  }
-  50% {
-    opacity: 1;
-  }
 }
 
 /* --- Header --- */
@@ -128,29 +60,6 @@
   color: var(--fg-secondary);
 }
 
-/* The email and Sign out sit one step below the header's 15 px, at the secondary mono size,
-   so they read as account details rather than at the wordmark's weight. */
-.account {
-  min-width: 0;
-  display: flex;
-  align-items: baseline;
-  font-size: 13.5px;
-}
-
-/* The signed-in email and its "·", one space either side; a long address ends in an ellipsis. */
-.email {
-  min-width: 0;
-  display: flex;
-  gap: 1ch;
-  margin-right: 1ch;
-}
-
-.emailAddress {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
 .inlineButton {
   border: 0;
   background: transparent;
@@ -180,24 +89,6 @@
   gap: 30px;
 }
 
-.status {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-}
-
-.tile {
-  width: 58px;
-  height: 58px;
-  border-radius: 14px;
-  background: var(--bg-raised);
-  border: 1px solid var(--exo-border-card);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex: none;
-}
-
 .statusText {
   display: flex;
   flex-direction: column;
@@ -221,58 +112,185 @@
   color: var(--fg-secondary);
 }
 
-.liveLine {
-  display: flex;
-  margin-top: 4px;
+/* --- Dialogs --- */
+
+.dialogText {
+  margin: 0;
+  font: 400 16px/24px var(--font-sans-exo);
 }
 
-/* The first note: a card with a lit dot. */
-.firstNote {
-  display: flex;
+/* --- The top of a page without a way back --- */
+
+.hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 18px 40px;
   align-items: center;
-  gap: 14px;
-  padding: 14px 16px;
-  border-radius: var(--r-pop);
-  border: 1px solid var(--exo-border-card);
-  background: var(--bg-panel);
+  padding-top: 28px;
 }
 
-.firstDot,
-.firstDotQuiet {
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-  flex: none;
-}
-
-.firstDot {
-  background: var(--exo-amber);
-  box-shadow: 0 0 10px var(--exo-amber);
-}
-
-.firstDotQuiet {
-  background: var(--fg-muted);
-}
-
-.firstText {
-  flex: 1;
-  min-width: 0;
+.heroText {
   display: flex;
   flex-direction: column;
-  gap: 3px;
-  font-size: 14.5px;
+  justify-self: start;
+  min-width: 0;
 }
 
-.firstMeta {
-  font-family: var(--font-mono-exo);
-  font-size: 12px;
+.heroText h1 {
+  margin: 0;
+  font: 400 28px/36px var(--font-mono-exo);
+  letter-spacing: -0.015em;
+}
+
+.heroText h1:focus {
+  outline: none;
+  box-shadow: none;
+}
+
+.heroText p {
+  margin: 0;
+  color: var(--fg-body);
+  font: 400 15px/24px var(--font-sans-exo);
+}
+
+/* The states before and after a working Home. */
+.notReady {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  max-width: 640px;
+}
+
+.checking {
+  margin: 0;
   color: var(--fg-secondary);
-  overflow: hidden;
-  text-overflow: ellipsis;
+  font: 400 15px/24px var(--font-sans-exo);
+}
+
+/* "Add" beside the headline, and what the upload does. */
+.importEntry {
+  display: flex;
+  /* At the right also while the line beside it has nothing to say yet. */
+  grid-column: 2;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 14px;
+  max-width: 440px;
+}
+
+/* The page's main action is a size up from the buttons in its rows. */
+.importEntry > button {
+  min-height: 50px;
+  padding: 0 18px;
+  border-radius: 10px;
+}
+
+/* --- Notices --- */
+
+.notices {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 24px;
+}
+
+.notices:empty {
+  display: none;
+}
+
+/* Under a title, which keeps its own distance. */
+.pageNotices {
+  margin: 0 0 24px;
+}
+
+.noticeLink {
+  flex: none;
+  align-self: center;
+  padding: 9px 15px;
+  border: 1px solid var(--fg-primary);
+  border-radius: var(--r-card);
+  background: var(--fg-primary);
+  color: var(--bg-base);
+  font: 500 14px/20px var(--font-sans-exo);
+  text-decoration: none;
   white-space: nowrap;
 }
 
-/* --- Sections and their panels --- */
+.lockNotices {
+  padding: 4px 20px;
+  border: 1px solid var(--fg-primary);
+  border-radius: 12px;
+  background: var(--bg-panel);
+}
+
+/* --- An app's sign --- */
+
+.sign {
+  display: grid;
+  flex: none;
+  box-sizing: border-box;
+  width: 36px;
+  height: 36px;
+  place-items: center;
+  border: 1px solid var(--exo-border-card);
+  border-radius: 9px;
+  background: var(--bg-base);
+  color: var(--fg-primary);
+  font: 400 14.5px/1 var(--font-mono-exo);
+  transition:
+    border-color var(--dur-swap) ease,
+    color var(--dur-swap) ease;
+}
+
+.sign_line {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  font-size: 10.5px;
+}
+
+.sign_card {
+  width: 46px;
+  height: 46px;
+  border-radius: 12px;
+  font-size: 17px;
+}
+
+.sign_tile {
+  width: 60px;
+  height: 60px;
+  border-radius: 16px;
+  font-size: 21px;
+}
+
+.sign_dock {
+  width: 64px;
+  height: 64px;
+  border-radius: 16px;
+  background: var(--bg-panel);
+  font-size: 22px;
+}
+
+.sign_first {
+  width: 84px;
+  height: 84px;
+  border-radius: 22px;
+  font-size: 28px;
+}
+
+.signAdd {
+  border-color: var(--exo-border-strong);
+  border-style: dashed;
+  background: none;
+  color: var(--fg-secondary);
+}
+
+.sign[data-active] {
+  border-color: color-mix(in srgb, var(--exo-amber) 50%, transparent);
+  color: var(--exo-amber-text);
+}
+
+/* --- Panels and their rows --- */
 
 .section {
   display: flex;
@@ -280,654 +298,201 @@
   gap: 4px;
 }
 
-.sectionTitle {
-  margin: 0 0 4px;
-  font-family: var(--font-mono-exo);
-  font-size: 12px;
-  line-height: 1.25;
-  font-weight: 500;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: var(--fg-secondary);
-}
-
-/* The board's Home panel: radius 12 like the modal, rows divided by the card line. */
 .panel {
-  background: var(--bg-panel);
+  box-sizing: border-box;
+  min-width: 0;
+  padding: 16px 20px 4px;
   border: 1px solid var(--exo-border-card);
-  border-radius: 12px;
-  padding: 4px 20px;
+  border-radius: 14px;
+  background: var(--bg-panel);
 }
 
-.row {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  padding: 14px 0;
-  border-bottom: 1px solid var(--exo-border-card);
-}
-
-.row:last-child {
-  border-bottom: 0;
-}
-
-/* A heading over some of a panel's rows. */
-.rowsTitle {
+.sectionTitle {
   margin: 0;
-  padding: 14px 0 0;
-  font-size: 12.5px;
-  line-height: 1.5;
-  font-weight: 500;
-  color: var(--fg-secondary);
+  padding-bottom: 10px;
+  color: var(--fg-primary);
+  font: 600 15.5px/24px var(--font-sans-exo);
 }
 
-/* The Switch brings its own frame, so it needs only the row's outer space. */
-.switchRow {
-  padding: 12px 0;
-}
-
-/* A row with status lines under it: the rule runs under the lines, not between them. */
-.rowGroup {
-  border-bottom: 1px solid var(--exo-border-card);
-}
-
-.rowGroup > .row {
-  border-bottom: 0;
-}
-
-.rowGroup:last-child {
-  border-bottom: 0;
-}
-
-/* An app row carries a segmented switch and a Disconnect. When they would leave the name less
-   than 140 px, as on a phone or in the narrow column between the breakpoints, they move to
-   their own line under the row, and wrap there if a very narrow row still cannot hold them. */
-.appRow {
-  flex-wrap: wrap;
-  padding: 14px 0;
-}
-
-/* The add row holds only Set up, which stays beside its text. */
-.appRow:not(.addRow) .rowText {
-  flex-basis: 140px;
-}
-
-.appRow .rowActions {
-  flex-shrink: 1;
-  flex-wrap: wrap;
-}
-
-/* "Joins in": which level the app gets, by the kind of app it counts as (Home fixes board). */
-.joinsIn {
+/* The rule stands in from the row's ground, which shows under the pointer. */
+.row {
+  position: relative;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 13px;
+  box-sizing: border-box;
+  width: calc(100% + 20px);
+  min-height: 59px;
+  margin: 0 -10px;
+  padding: 8px 10px;
+  color: inherit;
+  text-align: left;
 }
 
-.joinsInLabel {
-  font-family: var(--font-mono-exo);
-  font-size: 11.5px;
-  color: var(--fg-muted);
+.row::before {
+  position: absolute;
+  top: 0;
+  right: 10px;
+  left: 10px;
+  height: 1px;
+  background: var(--exo-rule);
+  content: "";
 }
 
-.joinsInSelect {
-  height: 32px;
-  padding: 0 28px 0 10px;
-  border: 1px solid var(--exo-border-input);
-  border-radius: var(--r-ctl);
-  background-color: var(--bg-panel);
-  background-image:
-    linear-gradient(45deg, transparent 50%, var(--fg-muted) 50%),
-    linear-gradient(135deg, var(--fg-muted) 50%, transparent 50%);
-  background-position:
-    calc(100% - 14px) 14px,
-    calc(100% - 10px) 14px;
-  background-size: 4px 4px;
-  background-repeat: no-repeat;
-  color: var(--fg-primary);
-  font-family: var(--font-mono-exo);
-  font-size: 12px;
-  appearance: none;
+.row:first-child::before {
+  display: none;
+}
+
+.rowOpens {
+  border: 0;
+  background: none;
+  font: inherit;
+  text-decoration: none;
   cursor: pointer;
 }
 
-/* The add row runs straight into its panel, without a rule. */
-.addRow {
-  border-bottom: 0;
+.rowOpens[aria-disabled="true"] {
+  cursor: default;
 }
 
-/* An app that is off. The board dims the whole row, which takes its text below AA, so only
-   the glyph dims and the name drops to the muted text colour. */
-.dimmed .glyph {
-  opacity: 0.5;
+@media (hover: hover) and (pointer: fine) {
+  .rowOpens:hover {
+    border-radius: 9px;
+    background: var(--bg-hover);
+  }
 }
 
-.dimmed .rowTitle {
-  color: var(--fg-muted);
+.chevron {
+  flex: none;
+  color: var(--fg-secondary);
+}
+
+/* What it opens is under it, so its arrow turns down. */
+.rowUnfolds {
+  min-height: 44px;
+}
+
+.rowUnfolds svg {
+  transition: transform var(--dur-state) var(--ease-settle);
+}
+
+.rowUnfolds[aria-expanded="true"] svg {
+  transform: rotate(90deg);
 }
 
 .rowText {
-  flex: 1;
-  min-width: 0;
   display: flex;
+  flex: 1;
   flex-direction: column;
-  gap: 2px;
+  min-width: 0;
 }
 
 .rowTitle {
-  font-size: 14.5px;
+  font: 500 15.5px/22px var(--font-sans-exo);
 }
 
 .rowMeta {
-  font-family: var(--font-mono-exo);
-  font-size: 11.5px;
   color: var(--fg-secondary);
+  font: 400 13px/20px var(--font-mono-exo);
   overflow-wrap: anywhere;
 }
 
-.appMeta {
-  display: grid;
-}
-
-.appMeta > span {
-  grid-area: 1 / 1;
-}
-
-.metaReserve {
-  visibility: hidden;
-}
-
-.focusAnchor:focus {
-  outline: none;
-}
-
-.rowBody {
-  font-size: 12.5px;
-  line-height: 1.45;
-  color: var(--fg-secondary);
-}
-
-/* An assistant's instructions: the place reads in full across the row, its copies under it. */
-.instructionRow {
-  flex-direction: column;
-  align-items: stretch;
-  gap: 8px;
-}
-.instructionCopies {
+.rowValue {
   display: flex;
-  flex-direction: column;
-  gap: 8px;
+  flex: none;
+  align-items: center;
+  gap: 13px;
   min-width: 0;
-}
-/* The count is the point of the line, so on a phone it wraps instead of being cut. */
-.instructionCopies .copyText {
-  padding: 6px 0;
-  white-space: normal;
+  max-width: 70%;
+  color: var(--fg-body);
+  font: 400 14px/20px var(--font-sans-exo);
+  text-align: right;
+  overflow-wrap: anywhere;
 }
 
 .rowActions {
   display: flex;
-  gap: 6px;
   flex: none;
-}
-
-.glyph {
-  width: 34px;
-  height: 34px;
-  border-radius: var(--r-card);
-  background: var(--bg-panel-secondary);
-  border: 1px solid var(--exo-border-card);
-  display: flex;
   align-items: center;
-  justify-content: center;
-  font-family: var(--font-mono-exo);
-  font-size: 12px;
-  flex: none;
-  transition:
-    border-color var(--dur-swap) ease,
-    color var(--dur-swap) ease;
+  gap: 14px;
 }
 
-.glyphAdd {
-  background: transparent;
-  border-style: dashed;
-  font-size: 15px;
-  color: var(--fg-secondary);
+/* Its controls go under its text where they would leave the text too little room. */
+.rowWraps {
+  flex-wrap: wrap;
 }
 
-.appActive .glyph {
-  color: var(--exo-amber);
-  border-color: color-mix(in srgb, var(--exo-amber) 50%, transparent);
+.rowWraps .rowText {
+  flex-basis: 150px;
+}
+
+:is(h3, span).focusAnchor:focus {
+  outline: none;
+  box-shadow: none;
 }
 
 .panelNote {
   padding: 12px 0;
-  font-size: 12.5px;
-  line-height: 1.5;
   color: var(--fg-secondary);
+  font: 400 14px/21px var(--font-sans-exo);
 }
 
-/* --- What's new: a line under the status, and the drawer it opens (board B) --- */
-
-.whatsNewLine {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  margin-top: 6px;
+.row ~ .panelNote {
+  border-top: 1px solid var(--exo-rule);
 }
 
-.whatsNewActions {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-/* The line sits over the graph band: a solid ground keeps the band's lines and its
-   amber walker from crossing the labels. */
-.whatsNewActions > button {
-  background: var(--bg-base);
-}
-
-.whatsNewError {
-  font-family: var(--font-mono-exo);
-  font-size: 11.5px;
-  color: var(--fg-primary);
-}
-
-/* The closed line's error sits in the column's 30 px gap under the status block, so it
-   takes no row and nothing below moves (board B). */
-.whatsNewLine > .whatsNewError {
-  position: absolute;
-  top: 100%;
-  left: 0;
-  margin-top: 4px;
-}
-
-.chevron,
-.chevronOpen {
-  display: inline-block;
-  margin-left: 6px;
-  transition: transform var(--dur-state) var(--ease-settle);
-}
-
-.chevronOpen {
-  transform: rotate(90deg);
-}
-
-/* Closed, the drawer takes no space: it cancels the column's 30 px gap. Open, it sits
-   20 px under the status block (board B). */
-.whatsNewDrawer {
-  margin-top: -30px;
-}
-
-.whatsNewPanel {
-  margin-top: 20px;
-  padding: 4px 20px 10px;
-}
-
-.whatsNewHead {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 12px 0 10px;
-  border-bottom: 1px solid var(--exo-border-card);
-}
-
-.whatsNewHead .sectionTitle {
+p.panelNote {
   margin: 0;
-}
-
-.whatsNewHeadEnd {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-/* One title per change, in two columns on desktop (board B2). */
-.whatsNewList {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  column-gap: 32px;
-  /* An opened change grows only its own row, not its neighbour's. */
-  align-items: start;
-}
-
-.whatsNewItem {
-  min-width: 0;
-  border-bottom: 1px solid var(--exo-rule);
-}
-
-.whatsNewTitle {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  width: 100%;
-  min-height: 44px;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--fg-primary);
-  font-family: var(--font-sans-exo);
-  font-size: 14.5px;
-  text-align: left;
-  cursor: pointer;
-}
-
-.whatsNewTitle .chevron,
-.whatsNewTitle .chevronOpen {
-  color: var(--fg-muted);
-  font-family: var(--font-mono-exo);
-}
-
-.whatsNewText,
-.whatsNewUntitled {
-  margin: 0;
-  max-width: 56ch;
-  font-size: 13px;
-  line-height: 1.55;
-  color: var(--fg-secondary);
-  overflow-wrap: anywhere;
-}
-
-.whatsNewText {
-  padding: 0 0 12px;
-}
-
-/* A note from before titles existed: its sentence stands in the row. */
-.whatsNewUntitled {
-  padding: 12px 0;
-}
-
-.whatsNewFold {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 12px 0 2px;
-}
-
-@media (max-width: 640px), (max-height: 480px) {
-  .whatsNewHead {
-    flex-wrap: wrap;
-  }
-
-  .whatsNewList {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-
-/* --- Add another app --- */
-
-.addPanel {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-  padding: 2px 0 16px;
-}
-
-.hint {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 12px 14px;
-  border-radius: var(--r-ctl);
-  background: var(--bg-base);
-  border: 1px solid var(--exo-border-card);
-  font-size: 13.5px;
-}
-
-.hintText {
-  font-size: 12.5px;
-  line-height: 1.5;
-  color: var(--fg-secondary);
-}
-
-.pluginActions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
-
-.addLabel {
-  font-family: var(--font-mono-exo);
-  font-size: 11.5px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--fg-secondary);
-}
-
-.step {
-  display: grid;
-  grid-template-columns: 22px minmax(0, 1fr);
-  gap: 6px 10px;
-  align-items: baseline;
-}
-
-.stepNumber {
-  font-family: var(--font-mono-exo);
-  font-size: 12px;
-  color: var(--exo-amber-text);
-}
-
-.stepTitle {
-  font-size: 13.5px;
-}
-
-.stepBody {
-  grid-column: 2;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  min-width: 0;
-}
-
-.copyLine {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 44px;
-  box-sizing: border-box;
-  padding: 0 6px 0 12px;
-  border-radius: var(--r-ctl);
-  border: 1px solid var(--exo-border-card);
-  background: var(--bg-base);
-}
-
-.copyText {
-  flex: 1;
-  min-width: 0;
-  font-family: var(--font-mono-exo);
-  font-size: 12.5px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-/* The same Copy as the compact address field beside it. */
-.copyButton {
-  height: 32px;
-  min-width: 76px;
-  padding: 0 12px;
-  border: 0;
-  border-radius: var(--r-ctl);
-  background: var(--bg-hover);
-  color: var(--fg-primary);
-  font-family: var(--font-mono-exo);
-  font-size: 12px;
-  cursor: pointer;
-  flex: none;
-}
-
-.copyLabel {
-  display: grid;
-}
-
-.copyLabel > span {
-  grid-area: 1 / 1;
-}
-
-.copyReserve {
-  visibility: hidden;
-}
-
-.textToggle {
-  align-self: flex-start;
-  min-height: 28px;
-  border: 0;
-  background: transparent;
-  padding: 0;
-  color: var(--fg-secondary);
-  font-family: var(--font-mono-exo);
-  font-size: 11.5px;
-  text-decoration: underline;
-  cursor: pointer;
-}
-
-.fullText {
-  margin: 0;
-  max-height: 220px;
-  overflow: auto;
-  padding: 12px 14px;
-  border-radius: var(--r-ctl);
-  border: 1px solid var(--exo-border-card);
-  background: var(--bg-base);
-  font-family: var(--font-mono-exo);
-  font-size: 11.5px;
-  line-height: 1.55;
-  color: var(--fg-secondary);
-  white-space: pre-wrap;
-}
-
-/* --- Involvement levels --- */
-
-.levelRow {
-  display: flex;
-  align-items: center;
-  gap: 24px;
-  padding: 14px 0;
-  border-bottom: 1px solid var(--exo-border-card);
-}
-
-.levelTitle {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-.levelMeta {
-  font-family: var(--font-mono-exo);
-  font-size: 11px;
-  color: var(--fg-secondary);
-}
-
-.levelDescription {
-  font-size: 12.5px;
-  line-height: 1.45;
-  color: var(--fg-secondary);
-  min-height: 18px;
-}
-
-.levelSwitch {
-  width: 330px;
-  flex: none;
-}
-
-/* A switch that cannot change: 40%, with the reason in text beside it. */
-.locked {
-  opacity: 0.4;
-}
-
-.locked button {
-  cursor: default;
-}
-
-.fieldset {
-  margin: 0;
-  padding: 0;
-  border: 0;
-  min-width: 0;
 }
 
 .billingStatus {
   padding-top: 8px;
-  font-size: 12.5px;
-  line-height: 1.5;
   color: var(--fg-secondary);
+  font: 400 14px/21px var(--font-sans-exo);
 }
 
-/* --- Plan, storage --- */
-
-.storage {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 14px 0;
-  border-bottom: 1px solid var(--exo-border-card);
+.billingStatus:empty {
+  padding: 0;
 }
 
-.storageLine {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 12px;
-  font-family: var(--font-mono-exo);
-  font-size: 12px;
-}
-
-.storageActions {
-  display: inline-flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 12px;
-}
-
-.muted {
+.inlineStatus {
+  padding: 0 0 12px;
   color: var(--fg-secondary);
+  font: 400 13px/20px var(--font-mono-exo);
 }
 
 .bar {
-  height: 3px;
-  border-radius: 2px;
-  background: var(--exo-border-card);
+  display: block;
+  flex: none;
+  width: 92px;
+  height: 5px;
   overflow: hidden;
+  border-radius: 3px;
+  background: var(--bg-track);
 }
 
-.barFill {
+/* A measure that is a line of its own, as in the upload pane. */
+.bar.barWide {
+  width: 100%;
+}
+
+.bar > * {
+  display: block;
   height: 100%;
   background: var(--fg-primary);
 }
 
-.barFull {
-  background: var(--exo-amber);
-}
-
-.measured {
-  font-family: var(--font-mono-exo);
-  font-size: 11.5px;
-  color: var(--fg-secondary);
-}
-
-/* --- Your data --- */
+/* --- The state of an export --- */
 
 .detail {
   display: flex;
   align-items: center;
   gap: 14px;
-  padding: 12px 0;
-  border-bottom: 1px solid var(--exo-border-card);
+  padding: 0 0 12px;
 }
 
 .exportDetail {
-  font-size: 12px;
-  line-height: 1.5;
+  font: 400 13px/20px var(--font-mono-exo);
 }
 
 .detailColumn {
@@ -939,8 +504,6 @@
 .detailText {
   flex: 1;
   min-width: 0;
-  font-family: var(--font-mono-exo);
-  font-size: 12px;
   color: var(--fg-secondary);
   overflow-wrap: anywhere;
 }
@@ -949,41 +512,34 @@
   color: var(--fg-primary);
 }
 
+/* A dot and its text: 1lh is the text's line, so the dot stays with the first one. */
+.detailLead {
+  display: flex;
+  flex: 1;
+  align-items: flex-start;
+  gap: 12px;
+  min-width: 0;
+}
+
 .dot {
+  flex: none;
   width: 7px;
   height: 7px;
-  border-radius: 50%;
-  background: var(--exo-amber);
-  flex: none;
-}
-
-/* A dot and its text. The dot takes the text's font, so 1lh is the text's line, and it
-   stays centred on the first line when the text wraps on a phone. */
-.detailLead {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  align-items: flex-start;
-  gap: 14px;
-  font-family: var(--font-mono-exo);
-  font-size: 12px;
-}
-
-.detailLead .dot {
   margin-top: calc((1lh - 7px) / 2);
+  border-radius: 50%;
+  background: var(--fg-primary);
 }
 
 .dotQuiet {
-  background: var(--fg-primary);
   opacity: 0.3;
 }
 
 .pack {
   position: relative;
-  height: 2px;
-  border-radius: 2px;
-  background: var(--exo-border-card);
+  height: 5px;
   overflow: hidden;
+  border-radius: 3px;
+  background: var(--bg-track);
 }
 
 .packRun {
@@ -991,8 +547,8 @@
   top: 0;
   bottom: 0;
   width: 30%;
+  border-radius: 3px;
   background: var(--fg-primary);
-  opacity: 0.6;
   animation: hpPack 1.2s ease-in-out infinite;
 }
 
@@ -1006,78 +562,379 @@
   }
 }
 
-.linkButton {
-  min-height: 44px;
-  min-width: 112px;
+/* --- How much Evermatter joins in --- */
+
+.level {
+  padding: 2px 0 14px;
+}
+
+.levelDescription {
+  margin: 9px 0 0;
+  color: var(--fg-secondary);
+  font: 400 14px/20px var(--font-sans-exo);
+}
+
+.levelNote {
+  margin: 6px 0 0;
+  color: var(--fg-secondary);
+  font: 400 13px/20px var(--font-mono-exo);
+}
+
+.levelNote:empty {
+  margin: 0;
+}
+
+/* A switch that cannot change: 40%, with the reason in text beside it. */
+.locked {
+  opacity: 0.4;
+}
+
+.locked button {
+  cursor: default;
+}
+
+.fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+/* --- An assistant's instructions --- */
+
+.instructionCopies {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.copyLine {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  min-height: 48px;
+  padding: 0 7px 0 14px;
+  border: 1px solid var(--exo-border-card);
+  border-radius: 10px;
+  background: var(--bg-base);
+}
+
+/* The count is the point of the line, so on a phone it wraps instead of being cut. */
+.copyText {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 0;
+  font: 400 13px/20px var(--font-mono-exo);
+  overflow-wrap: anywhere;
+}
+
+/* The same Copy as the compact address field beside it. */
+.copyButton {
+  flex: none;
+  min-width: 76px;
+  height: 34px;
   padding: 0 12px;
   border: 0;
-  background: transparent;
-  color: var(--fg-secondary);
-  font-family: var(--font-mono-exo);
-  font-size: 12.5px;
-  text-decoration: underline;
-  cursor: pointer;
-  flex: none;
-}
-
-.linkButton:hover {
+  border-radius: var(--r-ctl);
+  background: var(--bg-hover);
   color: var(--fg-primary);
+  font: 500 14px/20px var(--font-sans-exo);
+  cursor: pointer;
 }
 
-.inlineStatus {
-  font-family: var(--font-mono-exo);
-  font-size: 12px;
-  color: var(--fg-secondary);
-  padding: 0 0 12px;
+/* Two labels of one button in one place, so that it keeps its width. */
+.copyLabel {
+  display: grid;
 }
 
-/* The board draws this line in its muted ink at 80%; at full strength it keeps AA on
-   the light ground. */
-.footer {
-  padding: 6px 0 40px;
-  font-family: var(--font-mono-exo);
-  font-size: 11.5px;
-  color: var(--fg-secondary);
+.copyLabel > span {
+  grid-area: 1 / 1;
 }
 
-/* --- Dialogs --- */
-
-.dialogText {
-  margin: 0;
-  font-size: 14px;
-  line-height: 1.55;
-  color: var(--fg-secondary);
+.copyReserve {
+  visibility: hidden;
 }
 
-/* Cancel beside a row's confirm button (Home board): as tall as the row's actions. */
-.rowCancel {
-  min-height: 44px;
-  padding: 0 10px;
+.textToggle,
+.textLink {
+  align-self: flex-start;
+  padding: 6px 0;
   border: 0;
-  background: transparent;
-  color: var(--fg-secondary);
-  font-family: var(--font-mono-exo);
-  font-size: 12px;
+  background: none;
+  color: var(--fg-body);
+  font: 400 14px/20px var(--font-sans-exo);
+  text-decoration: underline;
+  text-decoration-color: var(--exo-border-strong);
+  text-underline-offset: 4px;
   cursor: pointer;
 }
 
-.rowCancel:hover {
+.textToggle:hover,
+.textLink:hover {
+  color: var(--fg-primary);
+  text-decoration-color: var(--fg-primary);
+}
+
+.fullText {
+  margin: 0;
+  padding: 14px 16px;
+  border: 1px solid var(--exo-border-card);
+  border-radius: 11px;
+  background: var(--bg-base);
+  color: var(--fg-body);
+  font: 400 13px/21px var(--font-mono-exo);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+/* --- Connecting an app --- */
+
+.ways h3 {
+  margin: 26px 0 8px;
+  font: 600 15px/24px var(--font-sans-exo);
+}
+
+.ways > div {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(216px, 1fr));
+  gap: 10px;
+}
+
+.way {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  padding: 10px 14px 10px 10px;
+  border: 1px solid var(--exo-border-card);
+  border-radius: 13px;
+  background: var(--bg-base);
+  color: var(--fg-primary);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color var(--dur-hover) ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .way:hover {
+    border-color: var(--fg-primary);
+  }
+
+  .way:hover > span:last-child {
+    color: var(--fg-primary);
+  }
+}
+
+/* In the pane. */
+[data-pane-body] > .ways h3 {
+  margin: 10px 0 8px;
+  line-height: 22px;
+}
+
+[data-pane-body] > .ways:first-child h3 {
+  margin-top: 4px;
+}
+
+[data-pane-body] > .ways > div {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 9px;
+}
+
+[data-pane-body] > .ways .way {
+  background: none;
+}
+
+.way[data-connected] {
+  border-color: var(--fg-primary);
+}
+
+.way small {
+  display: block;
+  color: var(--fg-secondary);
+  font: 400 13px/20px var(--font-mono-exo);
+}
+
+.way b {
+  flex: 1 0 auto;
+  min-width: 0;
+  font: 500 15px/20px var(--font-sans-exo);
+}
+
+[data-pane-body] .way b {
+  flex: 1 1 0;
+}
+
+.way > span:last-child {
+  color: var(--fg-secondary);
+  font: 400 13.5px/20px var(--font-sans-exo);
+  white-space: nowrap;
+}
+
+.steps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.step {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  padding: 0 0 18px 46px;
+}
+
+/* The line from one number to the next. */
+.step:not(:last-child)::before {
+  position: absolute;
+  top: 34px;
+  bottom: 0;
+  left: 14.5px;
+  width: 1px;
+  background: var(--exo-border-card);
+  content: "";
+}
+
+.step > i {
+  position: absolute;
+  top: 1px;
+  left: 0;
+  display: grid;
+  box-sizing: border-box;
+  width: 30px;
+  height: 30px;
+  place-items: center;
+  border: 1px solid var(--exo-border-strong);
+  border-radius: 50%;
+  color: var(--fg-secondary);
+  font: normal 400 14px/1 var(--font-mono-exo);
+}
+
+/* The step that waits for the app now. */
+.step[data-current] > i {
+  border: 2px solid var(--exo-amber);
   color: var(--fg-primary);
 }
 
-/* --- Phone --- */
+.step[data-done] > i {
+  border-color: var(--fg-primary);
+  background: var(--fg-primary);
+  color: var(--bg-base);
+}
 
-@media (max-width: 640px), (max-height: 480px) {
-  .webDesktop {
-    display: none;
+.step > h3 {
+  margin: 0 0 -8px;
+  font: 500 16px/32px var(--font-sans-exo);
+}
+
+.step .dialogText {
+  color: var(--fg-secondary);
+  font-size: 14px;
+  line-height: 21px;
+}
+
+/* A place in the other app, and what one presses or pastes there. */
+.place {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 14px;
+  border-radius: 11px;
+  background: var(--bg-hover);
+}
+
+.pass,
+.press {
+  margin: 0;
+  padding: 9px 11px;
+  border: 1px solid var(--exo-border-card);
+  border-radius: 8px;
+  background: var(--bg-panel);
+  font: 400 13.5px/20px var(--font-mono-exo);
+  overflow-wrap: anywhere;
+}
+
+.press,
+.place .copyLine {
+  border: 2px solid var(--exo-amber);
+}
+
+.place .copyLine {
+  min-height: 42px;
+  padding: 2px 4px 2px 11px;
+  border-radius: 8px;
+  background: var(--bg-panel);
+}
+
+.waits {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+/* Under the steps, where their text begins. */
+.besideSteps {
+  padding-left: 46px;
+}
+
+.pluginActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+}
+
+/* The buttons of a pane that asks for one short answer. */
+.paneActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  margin-top: 8px;
+}
+
+/* --- What's new --- */
+
+.whatsNewList {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.whatsNewList li + li,
+.whatsNewOlder {
+  border-top: 1px solid var(--exo-rule);
+}
+
+.whatsNewText,
+.whatsNewUntitled {
+  margin: 0;
+  color: var(--fg-body);
+  font: 400 15px/23px var(--font-sans-exo);
+  overflow-wrap: anywhere;
+}
+
+.whatsNewText {
+  padding: 0 0 14px;
+}
+
+/* A note from before titles existed: its sentence stands in the row. */
+.whatsNewUntitled {
+  padding: 12px 0;
+}
+
+/* --- Smaller windows --- */
+
+@media (max-width: 960px) {
+  .hero {
+    gap: 22px 28px;
   }
+}
 
-  .webPhone {
-    display: block;
-  }
-
-  /* 15 px on a 390 px phone, and smaller in step on a narrower one, so the header keeps
-     one line. A phone hides the email, so nothing gives way and no minimum gap is needed. */
+@media (max-width: 699px) {
+  /* 15 px on a 390 px phone, and smaller in step on a narrower one, so the operator pages'
+     header keeps one line. */
   .header {
     --header-text: clamp(13px, 100vw * 15 / 390, 15px);
     gap: 0;
@@ -1092,16 +949,6 @@
     gap: 12px;
   }
 
-  /* The theme switch's own padding spaces it from Sign out, so the account side stays
-     apart from the nav at 15 px. */
-  .headerEnd {
-    gap: 10px;
-  }
-
-  .email {
-    display: none;
-  }
-
   .column {
     width: 358px;
     margin-top: 64px;
@@ -1111,99 +958,87 @@
     font-size: 22px;
   }
 
+  .hero {
+    gap: 16px;
+    padding-top: 14px;
+  }
+
+  /* The title has the whole line, and the page's action stands beside the line under it. */
+  .hero:has(.importEntry) {
+    position: relative;
+    isolation: isolate;
+    gap: 0 10px;
+  }
+
+  .hero:has(.importEntry) .heroText {
+    display: contents;
+  }
+
+  .hero:has(.importEntry) h1,
+  .importEntry:has(> span) {
+    grid-column: 1 / -1;
+  }
+
+  .importEntry:has(> span) {
+    margin-top: 8px;
+  }
+
+  .heroText h1 {
+    font-size: 22px;
+    line-height: 30px;
+  }
+
+  .heroText p {
+    font-size: 14px;
+    line-height: 21px;
+  }
+
+  .importEntry {
+    flex-direction: row-reverse;
+  }
+
+  .notices {
+    margin-top: 16px;
+  }
+
+  .pageNotices {
+    margin: 0 0 16px;
+  }
+
   .panel {
-    padding: 4px 16px;
+    padding: 14px 18px 4px;
   }
 
-  .levelRow {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 10px;
+  .rowWraps .rowText {
+    flex-basis: 130px;
   }
 
-  .levelDescription {
-    min-height: 36px;
+  .bar {
+    width: 60px;
   }
 
-  .levelSwitch {
-    width: auto;
+  .sign_dock {
+    width: 52px;
+    height: 52px;
+    border-radius: 13px;
+    font-size: 18px;
+  }
+
+  .sign_first {
+    width: 70px;
+    height: 70px;
+    border-radius: 19px;
+    font-size: 24px;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .litNote,
   .packRun {
+    left: 0;
     animation: none;
   }
-}
 
-/* The deferred map leaves no card or reserved space above Plan and account. */
-.columns {
-  display: grid;
-  grid-template-columns: minmax(0, 656px) minmax(0, 368px);
-  gap: 32px;
-  align-items: start;
-}
-.primaryColumn,
-.secondaryColumn {
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 30px;
-}
-@media (min-width: 641px) and (min-height: 481px) and (max-width: 1136px) {
-  .homeHeader {
-    margin: 0 40px;
-  }
-  .homeColumn {
-    max-width: calc(100% - 80px);
-  }
-  .columns {
-    grid-template-columns: minmax(0, 1.78fr) minmax(0, 1fr);
-  }
-}
-@media (max-width: 640px), (max-height: 480px) {
-  /* Every panel spans the phone column. */
-  .columns {
-    display: flex;
-    flex-direction: column;
-    align-items: stretch;
-    gap: 30px;
-  }
-  .primaryColumn {
-    display: contents;
-  }
-  .secondaryColumn {
-    width: 100%;
-    order: 1;
-  }
-  .dataSection {
-    width: 100%;
-    order: 2;
-  }
-}
-
-.homeHeader {
-  --header-text: 15px;
-  height: 51.5px;
-  max-width: 1056px;
-  margin: 0 auto;
-  padding: 23.5px 0 0;
-}
-.homeColumn {
-  width: 1056px;
-}
-@media (min-width: 641px) and (min-height: 481px) and (max-width: 1136px) {
-  .homeHeader {
-    margin: 0 40px;
-  }
-}
-@media (max-width: 640px), (max-height: 480px) {
-  .homeHeader {
-    --header-text: 15px;
-    padding: 23.5px 16px 0;
-  }
-  .homeColumn {
-    width: 358px;
+  .rowUnfolds svg {
+    transition: none;
   }
 }

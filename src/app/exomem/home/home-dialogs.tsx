@@ -17,14 +17,7 @@ export function ReplaceExportDialog({
   onClose: () => void;
 }) {
   return (
-    <Modal
-      open={open}
-      onClose={onClose}
-      title="Replace your current export?"
-      width={400}
-      placement="top"
-      phoneFullWidth
-    >
+    <Modal open={open} onClose={onClose} title="Replace your current export?" placement="side">
       <p className={styles.dialogText}>Counts toward your export limit.</p>
       <Button variant="primary" size="dialog" onClick={onReplace}>
         Replace export
@@ -54,6 +47,8 @@ export function DeleteDialog({
   onSend: () => void;
   onClose: () => void;
 }) {
+  // Gone with its step, so that what slides out is the step the person was at.
+  if (step === null) return null;
   const sent = step === "sent";
   const lasts =
     linkMinutes === null
@@ -61,12 +56,10 @@ export function DeleteDialog({
       : ` It works for ${linkMinutes} minute${linkMinutes === 1 ? "" : "s"}.`;
   return (
     <Modal
-      open={step !== null}
+      open
       onClose={onClose}
-      title={sent ? "Check your email" : "Delete your Evermatter?"}
-      width={400}
-      placement="top"
-      phoneFullWidth
+      title={sent ? "Check your email" : "Delete Evermatter"}
+      placement="side"
     >
       {sent ? (
         <>
@@ -80,11 +73,10 @@ export function DeleteDialog({
       ) : (
         <>
           <p className={styles.dialogText}>
-            This removes your notes, files, backups and keys for good.{" "}
-            {exportOffered ? (
-              "Export first if you want a copy."
-            ) : (
+            Removes everything: notes, files, plans and backups. We email you to confirm.
+            {!exportOffered && (
               <>
+                {" "}
                 <a className={styles.inlineButton} href={productHref("/exomem/support")}>
                   Write to support
                 </a>{" "}
@@ -106,12 +98,14 @@ export function DeleteDialog({
               That didn’t finish. Try again in a minute.
             </p>
           )}
-          <Button variant="primary" size="dialog" working={step === "sending"} onClick={onSend}>
-            {step === "sending" ? "Sending…" : "Email me a confirmation link"}
-          </Button>
-          <Button variant="ghost" size="dialog" onClick={onClose}>
-            Cancel
-          </Button>
+          <div className={styles.paneActions}>
+            <Button variant="primary" size="row" working={step === "sending"} onClick={onSend}>
+              {step === "sending" ? "Sending…" : "Email me to confirm"}
+            </Button>
+            <Button size="row" onClick={onClose}>
+              Keep it
+            </Button>
+          </div>
         </>
       )}
     </Modal>
@@ -121,14 +115,7 @@ export function DeleteDialog({
 /** After sign-out: the assistants keep their connections. */
 export function SignedOutDialog({ open, onDone }: { open: boolean; onDone: () => void }) {
   return (
-    <Modal
-      open={open}
-      onClose={onDone}
-      title="Signed out"
-      width={360}
-      placement="top"
-      phoneFullWidth
-    >
+    <Modal open={open} onClose={onDone} title="Signed out" placement="side">
       <p className={styles.dialogText}>
         Your assistants stay connected. Signing out only ends this browser’s session.
       </p>

@@ -117,7 +117,7 @@ test("an export recorded in the control database shows on its own cell's log onl
   const owner = await createOwner();
   const other = await createOwner();
   await signIn(page.context(), owner);
-  await page.goto("/exomem/home");
+  await page.goto("/exomem/home/settings");
   const data = page
     .locator("section")
     .filter({ has: page.getByRole("heading", { name: "Your data" }) });
@@ -144,9 +144,7 @@ test("an export recorded in the control database shows on its own cell's log onl
     )
   ).toBeVisible();
   await expect(
-    issued.getByText(
-      "Imports that ran without a signed grant are not listed."
-    )
+    issued.getByText("Imports that ran without a signed grant are not listed.")
   ).toBeVisible();
   const rows = issued.locator("article");
   await expect(rows).toHaveCount(2);
