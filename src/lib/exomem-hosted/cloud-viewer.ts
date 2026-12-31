@@ -116,8 +116,8 @@ const WithheldHit = z.looseObject({ withheld: z.literal(true) }).transform(() =>
 const SearchAnswer = z
   .object({
     result: z.object({
-      // At most 20 pages, and beside them the entries of withheld ones.
-      hits: z.array(z.union([WithheldHit, PageHit])).max(40),
+      // The server fills free places with the entries of withheld pages.
+      hits: z.array(z.union([WithheldHit, PageHit])).max(20),
       continuation: z.string().nullish(),
       // One sentence for an assistant. It is there when the server could not search everything.
       notice: z.string().nullish(),

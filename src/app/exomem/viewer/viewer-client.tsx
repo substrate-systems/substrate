@@ -565,7 +565,7 @@ export default function ViewerClient() {
                       ? "Search is out of reach. Try again."
                       : `Results for “${query}”`}
               </p>
-              {search?.partial && <p>Some search results are unavailable. Try again later.</p>}
+              {search?.partial && <p>Some search results are unavailable.</p>}
               {search?.cutOff && <p>More notes may match. Try a narrower phrase.</p>}
               {searchState === "done" &&
                 search?.hits.length === 0 &&
