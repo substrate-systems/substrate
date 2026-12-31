@@ -13,6 +13,7 @@ import { PageHead } from "./home-frame";
 import { connectedAssistant, InstructionsRow } from "./home-instructions";
 import { LevelSwitch } from "./home-levels";
 import { PageNotices } from "./home-notices";
+import { AppsPlaceholder } from "./home-placeholders";
 import { useHome } from "./home-provider";
 import { Row, RowButton } from "./home-rows";
 import { appClaim, appGlyph, appMeta, appsByContext, appSilence, appState } from "./home-view";
@@ -356,6 +357,12 @@ function AppsBody({ facts }: { facts: HomeFacts }) {
             ? "Off for now. Connect an app when you resubscribe."
             : "Off for now."}
         </p>
+      )}
+      {apps === null && !appsFailed && (
+        <>
+          <p className="sr-only">Reading your apps…</p>
+          <AppsPlaceholder levels={facts.levels.state !== "hidden"} />
+        </>
       )}
       {shown && apps && (
         <>

@@ -7,19 +7,21 @@ import { Hero } from "./home-chrome";
 import { type HomePage, PageHead } from "./home-frame";
 import { KeptDraft } from "./home-import";
 import { BILLING_FAILED, PageMessage } from "./home-notices";
+import { AddPlaceholder, PagePlaceholder } from "./home-placeholders";
 import { useHome } from "./home-provider";
 import { type HomeMode, subscribeView } from "./home-view";
+import pages from "./home-pages.module.css";
 import styles from "./home.module.css";
 
 type NotHome = Exclude<HomeMode["kind"], "home">;
+type Said = Exclude<NotHome, "loading">;
 
 const CHECKING = "Checking your Evermatter…";
 
 // The states before and after a working Home. The board draws none of them: the
 // subscribe and preparing copy is the journey's (Appendix A; design.md (ad), (aa)), the
 // rest is the current Home's.
-const COPY: Record<NotHome, { headline: string; line: string | null }> = {
-  loading: { headline: "One moment.", line: CHECKING },
+const COPY: Record<Said, { headline: string; line: string | null }> = {
   // The line carries the price when Paddle previews it: subscribeView writes it.
   subscribe: { headline: "Subscribe to finish setting up", line: null },
   preparing: { headline: inviteCopy.accepting.title, line: inviteCopy.accepting.lede },
@@ -38,6 +40,7 @@ export function HomeNotReady({ kind, page }: { kind: NotHome; page: HomePage }) 
   const {
     account,
     billingBusy,
+    channelOn,
     failedBillingControl,
     friendOffer,
     lifecycle,
@@ -49,15 +52,25 @@ export function HomeNotReady({ kind, page }: { kind: NotHome; page: HomePage }) 
     shownEmail,
     signingOut,
   } = useHome();
-  if (kind === "loading" && page !== "overview") {
-    // The title is there from the first moment, so nothing jumps when the page arrives.
+  if (kind === "loading") {
+    // The title and the room of the page are there from the first moment, so nothing jumps when it
+    // arrives.
     return (
       <>
-        <PageHead page={page} />
-        <PageMessage />
-        <p className={styles.checking} aria-busy="true">
-          {CHECKING}
-        </p>
+        {page === "overview" ? (
+          <Hero headline="One moment." action={<AddPlaceholder />}>
+            <div className={pages.status}>{CHECKING}</div>
+          </Hero>
+        ) : (
+          <>
+            <PageHead page={page} />
+            <p className="sr-only">{CHECKING}</p>
+          </>
+        )}
+        <div className={page === "overview" ? styles.notices : undefined}>
+          <PageMessage />
+        </div>
+        <PagePlaceholder page={page} levels={channelOn} />
       </>
     );
   }
@@ -65,7 +78,7 @@ export function HomeNotReady({ kind, page }: { kind: NotHome; page: HomePage }) 
   const subscribe = kind === "subscribe" ? subscribeView(friendOffer, price) : null;
   const reference = account?.supportReference ?? lifecycle.requestId ?? null;
   return (
-    <div className={styles.notReady} aria-busy={kind === "loading" || undefined}>
+    <div className={styles.notReady}>
       <Hero headline={copy.headline} line={subscribe ? subscribe.line : copy.line} />
       {subscribe?.friendCard ? <PriceCard {...subscribe.friendCard} /> : null}
       <PageMessage />

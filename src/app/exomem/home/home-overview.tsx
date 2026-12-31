@@ -19,6 +19,7 @@ import { HomeLink, type HomePage, homePageTitle, PageIcon } from "./home-frame";
 import { count } from "./home-format";
 import { ImportButton } from "./home-import";
 import { OverviewNotices } from "./home-notices";
+import { comeSoFar, goesOnFrom, StatusPlaceholder, TileAppsPlaceholder } from "./home-placeholders";
 import { useHome } from "./home-provider";
 import { Chevron } from "./home-rows";
 import { activityUnavailableText, appGlyph, appState } from "./home-view";
@@ -36,12 +37,21 @@ const MOVED: Record<string, string> = {
 
 /** One line under the title: what the memory does now, or else what it holds. */
 function Status({ facts }: { facts: HomeFacts }) {
-  const { activity, lostAt, pulse } = useHome();
+  const { activity, activityReadFailed, lostAt, pulse } = useHome();
   const live = facts.liveLine;
   const held = facts.firstNote ? `Your first note · ${facts.firstNote}` : facts.statusLine;
   const note =
     live || facts.variant === "ended" ? null : (activityUnavailableText(activity) ?? null);
-  if (!live && !held && !note) return null;
+  if (!live && !held && !note) {
+    // The line's room is kept while its read is on the way, so that the tiles stay where they are.
+    if (activity !== null || activityReadFailed || facts.variant === "ended") return null;
+    return (
+      <>
+        <p className="sr-only">Reading what your memory did last…</p>
+        <StatusPlaceholder />
+      </>
+    );
+  }
   return (
     <div className={styles.status}>
       {live ? (
@@ -92,7 +102,8 @@ function AppsTile({ facts }: { facts: HomeFacts }) {
   return (
     <section className={styles.tile} aria-label={homePageTitle("apps")}>
       <TileHead to="apps" count={connected?.length || undefined} />
-      <div className={styles.tileBody} aria-busy={(connected === null && !appsFailed) || undefined}>
+      {connected === null && !appsFailed && <p className="sr-only">Reading your apps…</p>}
+      <div className={styles.tileBody}>
         {appsFailed && (
           <p className={styles.tileNote} role="status">
             Your apps can’t be listed right now. Try again in a minute.
@@ -105,7 +116,9 @@ function AppsTile({ facts }: { facts: HomeFacts }) {
               : "Off for now."}
           </p>
         )}
-        {first ? (
+        {connected === null ? (
+          !appsFailed && <TileAppsPlaceholder />
+        ) : first ? (
           <div className={`${styles.apps} ${styles.appsFirst}`}>
             {waysIn().map((way) => (
               <button
@@ -123,7 +136,7 @@ function AppsTile({ facts }: { facts: HomeFacts }) {
           </div>
         ) : (
           <div className={styles.apps}>
-            {connected?.map((app) => (
+            {connected.map((app) => (
               <HomeLink
                 key={app.id}
                 to="apps"
@@ -136,7 +149,7 @@ function AppsTile({ facts }: { facts: HomeFacts }) {
                 <span>{ended ? "off for now" : appState(app, clock)}</span>
               </HomeLink>
             ))}
-            {connected && !ended && (
+            {!ended && (
               <button
                 type="button"
                 className={styles.app}
@@ -198,7 +211,7 @@ let entered = false;
 /** Home's first page: what is true now, what needs the owner, and the way to everything else. */
 export default function Overview() {
   const facts = useHomeFacts();
-  const [entering] = useState(() => !entered);
+  const [since] = useState(() => (entered ? null : comeSoFar("[data-entering] > *")));
   useEffect(() => {
     entered = true;
     const anchor = window.location.hash.slice(1);
@@ -211,7 +224,11 @@ export default function Overview() {
         <Status facts={facts} />
       </Hero>
       <OverviewNotices facts={facts} />
-      <div className={styles.tiles} data-entering={entering || undefined}>
+      <div
+        className={styles.tiles}
+        data-entering={since !== null || undefined}
+        style={goesOnFrom(since)}
+      >
         <AppsTile facts={facts} />
         <SettingsTile facts={facts} />
       </div>

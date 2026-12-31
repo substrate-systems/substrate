@@ -29,11 +29,11 @@
 
 /* Not when the page itself comes in from another one (home-move.tsx). */
 :global(main:not([data-moved])) .tiles[data-entering] > * {
-  animation: tileComes 0.7s var(--ease-spring) backwards;
+  animation: tileComes 0.7s var(--ease-spring) var(--since, 0s) backwards;
 }
 
 :global(main:not([data-moved])) .tiles[data-entering] > :nth-child(2) {
-  animation-delay: 0.05s;
+  animation-delay: calc(var(--since, 0s) + 0.05s);
 }
 
 /* Home · the tiles come in once, 50 ms apart */

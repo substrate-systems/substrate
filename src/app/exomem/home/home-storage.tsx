@@ -11,6 +11,7 @@ import { formatMoney } from "@/lib/exomem/money";
 import { storageReply, type CloudStorageOperation } from "@/lib/exomem/storage-contract";
 import { openInlineTransactionCheckout } from "@/lib/paddle";
 import { gigabytes } from "./home-format";
+import { PacksPlaceholder } from "./home-placeholders";
 import styles from "./home-storage.module.css";
 
 type Catalogue = {
@@ -263,9 +264,11 @@ export function StorageDialog({
           <div className={styles.content}>
             {phase === "loading" && (
               <>
-                <p className={styles.text}>Checking your plan and storage…</p>
-                {message && (
+                <p className={message ? styles.text : "sr-only"}>Checking your plan and storage…</p>
+                {message ? (
                   <Button onClick={() => setInspectAttempt((value) => value + 1)}>Try again</Button>
+                ) : (
+                  <PacksPlaceholder />
                 )}
               </>
             )}

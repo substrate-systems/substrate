@@ -166,3 +166,41 @@ for (const width of [360, 375]) {
     }
   });
 }
+
+test("a page keeps its places when what it was loading arrives", async ({ page }) => {
+  const owner = await createOwner();
+  await connectApp(owner, { platform: "claude" });
+  await signIn(page.context(), owner);
+  let answer = () => {};
+  const held = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  await page.route("**/api/evermatter/**", async (route) => {
+    await held;
+    await route.continue();
+  });
+  // Where the first panel under the title begins, once the way in is over.
+  const panel = async () => {
+    const first = page
+      .locator("main")
+      .getByText(/^Apps$/)
+      .last();
+    await first.evaluate((node) =>
+      Promise.all(
+        document
+          .getAnimations()
+          .filter((way) => way.effect?.getComputedTiming().iterations === 1)
+          .map((way) => way.finished.catch(() => {}))
+      ).then(() => node.isConnected)
+    );
+    return Math.round((await first.boundingBox())!.y);
+  };
+  await page.goto("/exomem/home");
+  await expect(title(page, "One moment.")).toBeVisible();
+  await expect(page.locator("main").getByRole("link")).toHaveCount(0);
+  const waiting = await panel();
+  answer();
+  await expect(title(page, "Your memory is on")).toBeVisible();
+  await expect(page.locator('[data-tile="apps"]')).toBeVisible();
+  expect(Math.abs((await panel()) - waiting)).toBeLessThanOrEqual(1);
+});

@@ -3,6 +3,7 @@
 import { SegmentedSwitch } from "@/components/exomem/SegmentedSwitch";
 import { INVOLVEMENT_LEVELS, involvementLevel } from "@/components/exomem/involvement-levels";
 import type { LevelContext, LevelKey } from "./home-api";
+import { LevelPlaceholder } from "./home-placeholders";
 import type { LevelsView } from "./home-view";
 import styles from "./home.module.css";
 
@@ -40,13 +41,15 @@ export function LevelSwitch({
   onChange: (context: LevelContext, level: LevelKey, revision: string) => void;
 }) {
   if (view.state === "hidden") return null;
-  if (view.state !== "live") {
+  if (view.state === "loading") {
     return (
-      <p className={styles.levelNote} aria-busy={view.state === "loading" || undefined}>
-        {view.state === "loading" ? "Reading your levels…" : view.text}
-      </p>
+      <>
+        <p className="sr-only">Reading your levels…</p>
+        <LevelPlaceholder />
+      </>
     );
   }
+  if (view.state !== "live") return <p className={styles.levelNote}>{view.text}</p>;
   const level = view.rows.find((row) => row.context === context)!.level;
   const locked = view.lockedText !== null;
   return (
