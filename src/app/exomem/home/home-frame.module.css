@@ -12,7 +12,10 @@
   transition: transform 0.58s var(--ease-spring);
 }
 
+/* Over the page and one that goes: the theme's menu opens down over them. */
 .header {
+  position: relative;
+  z-index: 2;
   display: flex;
   flex: none;
   align-items: center;
