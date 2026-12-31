@@ -1713,7 +1713,6 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
       state: "complete",
       available: true,
       reason: null,
-      snapshot: null,
       observed_at: "2026-10-15T00:00:00Z",
       nodes: [],
       edges: [],
@@ -2121,7 +2120,7 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
     const libraryEnv = { ...ENV, EXOMEM_CLOUD_LIBRARY_ENABLED: "true" };
     const read = async (
       reader: Owner,
-      operation: "counts" | "topics" | "pages",
+      operation: "counts" | "topics" | "pages" | "page",
       body: Record<string, unknown>,
       reply: unknown,
       env: Record<string, string> = libraryEnv
@@ -2142,7 +2141,12 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
         subject: "note-types",
         counts: "available",
         entries: [
-          { key: "insight", label: "Insight", count: 4, attributes: { role: "note", path: "x" } },
+          {
+            key: "insight",
+            label: "Insight",
+            count: 4,
+            attributes: { role: "note", folder: "Insights", cue_nouns: ["x"] },
+          },
           { key: "recipe", label: null, attributes: null },
         ],
         continuation: null,
@@ -2157,8 +2161,8 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
           counted: true,
           complete: true,
           entries: [
-            { key: "insight", label: "Insight", role: "note", count: 4 },
-            { key: "recipe", label: null, role: null, count: null },
+            { key: "insight", label: "Insight", role: "note", folder: "Insights", count: 4 },
+            { key: "recipe", label: null, role: null, folder: null, count: null },
           ],
         },
       });
@@ -2179,56 +2183,81 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
         counted: false,
         complete: false,
         entries: [
-          { key: "insight", label: "Insight", role: "note", count: null },
-          { key: "recipe", label: null, role: null, count: null },
+          { key: "insight", label: "Insight", role: "note", folder: "Insights", count: null },
+          { key: "recipe", label: null, role: null, folder: null, count: null },
         ],
       });
     });
 
     it("reads topics and projects from the memory's own map", async () => {
       const alice = await owner();
-      const item = { title: "Example", ref: "evermatter://memory/example", kind: "anchor" };
+      const anchor = { kind: "anchor", title: "Example", path: "Private/path.md" };
       const topics = await read(
         alice,
         "topics",
-        {},
+        { continuation: "previous" },
         {
           ref: "evermatter://map",
           state: "ready",
-          stale: false,
-          items: [{ ...item, anchor_kind: "project", path: "Private/path.md" }, item],
+          items: [
+            { ...anchor, ref: "project:example-one", anchor_kind: "project", description: "Why." },
+            { ...anchor, ref: "evermatter://memory/example", anchor_kind: "entity" },
+            { kind: "topic", title: "Gardening", ref: "evermatter://map/topic/gardening" },
+            { kind: "topic", title: "Unusable", ref: "evermatter://map/topic/a b" },
+          ],
           continuation: "more",
           store: { name: "Example" },
         }
       );
       assert.deepEqual(topics.body.value, {
         ready: true,
-        complete: false,
-        items: [
-          { ref: item.ref, title: "Example", kind: "project" },
-          { ref: item.ref, title: "Example", kind: null },
-        ],
+        continuation: "more",
+        topics: [{ key: "gardening", title: "Gardening", description: null }],
+        projects: [{ key: "example-one", title: "Example", description: "Why." }],
       });
       assert.equal(topics.calls[0]!.tool, "read_page");
-      assert.deepEqual(topics.calls[0]!.arguments, { page: "evermatter://map" });
+      assert.deepEqual(topics.calls[0]!.arguments, { page: "evermatter://map", more: "previous" });
     });
 
     it("turns each view into the server's own filter", async () => {
       const alice = await owner();
+      const tag = "page.tags";
       const cases = [
-        [{ of: "everything" }, {}],
-        [{ of: "type", type: "research-note" }, { types: ["research-note"] }],
-        [{ of: "sources" }, { types: ["source"] }],
+        [{ of: "everything" }, {}, "compact"],
         [
-          { of: "sources", file: "pdf" },
-          { types: ["source"], file_types: ["pdf"] },
+          { of: "newest" },
+          { types: ["insight", "pattern", "research-note", "failure", "entity", "experiment"] },
+          "full",
+        ],
+        [{ of: "type", type: "research-note" }, { types: ["research-note"] }, "compact"],
+        [{ of: "entities" }, { types: ["entity"] }, "full"],
+        [
+          { of: "entities", kind: "person" },
+          {
+            types: ["entity"],
+            filters: { "page.frontmatter:/entity_type": { $eq: "person" } },
+          },
+          "full",
+        ],
+        [{ of: "files", file: "pdf" }, { types: ["source"], file_types: ["pdf"] }, "full"],
+        [
+          { of: "sources" },
+          { types: ["source"], filters: { $not: { [tag]: { $contains: "evidence" } } } },
+          "full",
         ],
         [
           { of: "evidence", file: "image" },
-          { tags: ["evidence"], file_types: ["image"] },
+          { types: ["source"], tags: ["evidence"], file_types: ["image"] },
+          "full",
+        ],
+        [{ of: "project", key: "example" }, { projects: ["example"] }, "compact"],
+        [
+          { of: "topic", key: "gardening" },
+          { filters: { "page.frontmatter:/topics": { $contains: "gardening" } } },
+          "compact",
         ],
       ] as const;
-      for (const [view, filter] of cases) {
+      for (const [view, filter, detail] of cases) {
         const pages = await read(alice, "pages", { view }, noPages);
         assert.equal(pages.status, 200);
         assert.equal(pages.calls[0]!.tool, "search_memory");
@@ -2236,11 +2265,39 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
           query: "",
           ...filter,
           limit: 25,
-          detail: "compact",
+          detail,
           deep: false,
           options: { graph_enrich: false },
         });
       }
+    });
+
+    it("opens one page with what it is, and no vault path", async () => {
+      const alice = await owner();
+      const body = { ref: "abcdefg.hjkm" };
+      const page = await read(alice, "page", body, {
+        path: "Private/path.md",
+        title: "Ada Example",
+        body: "# Ada Example",
+        frontmatter: { type: "entity", entity_type: "person", updated: "2026-10-15", tags: ["x"] },
+      });
+      assert.deepEqual(page.body.value, {
+        title: "Ada Example",
+        summary: null,
+        notes: null,
+        notesCut: false,
+        body: "# Ada Example",
+        leftOut: null,
+        type: "entity",
+        kind: "person",
+        updated: "2026-10-15",
+      });
+      assert.equal(page.calls[0]!.tool, "read_page");
+      assert.deepEqual(page.calls[0]!.arguments, {
+        page: "abcdefg.hjkm",
+        part: "text",
+        options: { include_raw: false },
+      });
     });
 
     it("pages through a kind and finds inside it, with only the fields Library shows", async () => {
@@ -2258,7 +2315,8 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
                 title: "Example",
                 updated: "2026-10-15",
                 excerpt: "A line.",
-                path: "Private/path.md",
+                media_type: "pdf",
+                path: "Private/Entities/People/ada.md",
                 score: 1,
               },
             ],
@@ -2273,6 +2331,8 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
             title: "Example",
             type: "insight",
             updated: "2026-10-15",
+            media: "pdf",
+            folder: "People",
             excerpt: "A line.",
           },
         ],
@@ -2292,6 +2352,9 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
         ["counts", { of: "vaults" }, 400],
         ["counts", { of: "relations", limit: 5000 }, 400],
         ["topics", { page: "evermatter://memory/example" }, 400],
+        // A brief is no page, and a read of one can write.
+        ["page", { ref: "evermatter://brief/example" }, 400],
+        ["page", { ref: "skill://example" }, 400],
         ["pages", { ...everything, tool: "create_note" }, 400],
         ["pages", { view: { of: "type", type: "../secret" } }, 400],
         ["pages", { view: { of: "type", type: "insight", tags: ["x"] } }, 400],
@@ -2339,7 +2402,7 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
         const hit = { id: "abcdefg.hjkm", title: "Private title" };
         assert.equal((await read(alice, "pages", body, { result: { hits: [hit] } })).status, 200);
         assert.equal(
-          (await read(alice, "pages", body, { result: { hits: "Private" } })).status,
+          (await read(alice, "pages", body, { result: { hits: ["Private", 1, 2] } })).status,
           503
         );
       } finally {
@@ -2358,6 +2421,10 @@ describe("Cloud Home channel and exports PostgreSQL boundary", { skip: !database
           outcome,
           timed: true,
         }))
+      );
+      assert.deepEqual(
+        lines.filter((line) => !reads.includes(line as (typeof reads)[number])),
+        [{ event: "exomem_cloud_viewer_answer_shape", operation: "pages", fields: ["result.hits"] }]
       );
       const logged = JSON.stringify(lines);
       for (const secret of ["rivate", "abcdefg", alice.tenantId, alice.userId])

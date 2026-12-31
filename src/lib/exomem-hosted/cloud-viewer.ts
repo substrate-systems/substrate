@@ -12,9 +12,7 @@ import type { EnvironmentSource } from "./cloud-config";
 const HEADERS = { ...PRIVATE_NO_STORE_HEADERS, "referrer-policy": "no-referrer" };
 const Timestamp = z.iso.datetime({ offset: true });
 const Count = z.number().int().nonnegative();
-const Identity = z
-  .object({ instance: z.string(), definition_key: z.string() })
-  .catchall(z.unknown());
+const Identity = z.object({ instance: z.string(), definition_key: z.string() });
 
 // The bounded cell map fixes these coverage states and transport ceilings.
 const ViewerMap = z
@@ -22,7 +20,6 @@ const ViewerMap = z
     state: z.enum(["complete", "partial", "unavailable"]),
     available: z.boolean(),
     reason: z.string().nullable(),
-    snapshot: z.record(z.string(), z.string()).nullable(),
     observed_at: Timestamp,
     nodes: z
       .array(
@@ -107,6 +104,7 @@ const PageHit = z
     title: z.string().nullish(),
     type: z.string().nullish(),
     updated: z.string().nullish(),
+    media_type: z.string().nullish(),
     excerpt: z.string().nullish(),
   })
   .transform((hit, context) => {
@@ -120,6 +118,9 @@ const PageHit = z
       title: hit.title || null,
       type: hit.type || null,
       updated: hit.updated || null,
+      media: hit.media_type || null,
+      // An entity's folder names its kind. The path itself stays here.
+      folder: /(?:^|\/)Entities\/([^/]+)\/[^/]+$/.exec(hit.path ?? "")?.[1] ?? null,
       excerpt: hit.excerpt || null,
     };
   });
@@ -147,24 +148,33 @@ export const SearchAnswer = z
   }));
 export type ViewerSearch = z.infer<typeof SearchAnswer>;
 // A read of part of a page names it by title and id, without its path.
-const NoteAnswer = z
-  .object({
-    path: z.string().nullish(),
-    title: z.string().nullish(),
-    body: z.string(),
-    // A rule can release only an excerpt of a page, and that reply has no frontmatter.
-    frontmatter: z.object({ summary: z.unknown().optional() }).nullish(),
-    body_truncated: z.boolean().nullish(),
-    // Only a page that a rule does not release in full carries its level.
-    release_level: z.number().nullish(),
-    notes: z.string().nullish(),
-    notes_cut: z.string().nullish(),
-    readings_note: z.string().nullish(),
-  })
-  .transform((note) => ({
-    path: note.path || null,
+const NoteReply = z.object({
+  path: z.string().nullish(),
+  title: z.string().nullish(),
+  body: z.string(),
+  // A rule can release only an excerpt of a page, and that reply has no frontmatter.
+  frontmatter: z
+    .object({
+      summary: z.unknown().optional(),
+      type: z.unknown().optional(),
+      entity_type: z.unknown().optional(),
+      updated: z.unknown().optional(),
+      captured: z.unknown().optional(),
+    })
+    .nullish(),
+  body_truncated: z.boolean().nullish(),
+  // Only a page that a rule does not release in full carries its level.
+  release_level: z.number().nullish(),
+  notes: z.string().nullish(),
+  notes_cut: z.string().nullish(),
+  readings_note: z.string().nullish(),
+});
+const words = (value: unknown) => (typeof value === "string" && value ? value : null);
+
+function shownNote(note: z.infer<typeof NoteReply>) {
+  return {
     title: note.title || null,
-    summary: typeof note.frontmatter?.summary === "string" ? note.frontmatter.summary : null,
+    summary: words(note.frontmatter?.summary),
     // The page's own notes, such as a description, come beside the first part of a long text.
     notes: note.notes || null,
     notesCut: Boolean(note.notes_cut),
@@ -177,8 +187,22 @@ const NoteAnswer = z
           : note.readings_note
             ? ("readings" as const)
             : null,
-  }));
-export type ViewerNote = z.infer<typeof NoteAnswer>;
+  };
+}
+const ViewerNoteAnswer = NoteReply.transform((note) => ({
+  path: note.path || null,
+  ...shownNote(note),
+}));
+export type ViewerNote = z.infer<typeof ViewerNoteAnswer>;
+
+/** Library's page of one note: also what it is and when it last changed, and no vault path. */
+export const LibraryPageAnswer = NoteReply.transform((note) => ({
+  ...shownNote(note),
+  type: words(note.frontmatter?.type),
+  kind: words(note.frontmatter?.entity_type),
+  updated: words(note.frontmatter?.updated) ?? words(note.frontmatter?.captured),
+}));
+export type LibraryPage = z.infer<typeof LibraryPageAnswer>;
 
 const MapBody = z.strictObject({ tenantId: z.uuid().optional() });
 const SearchBody = z.strictObject({
@@ -186,7 +210,18 @@ const SearchBody = z.strictObject({
   query: z.string().trim().min(1).max(2048),
   continuation: z.string().max(16_384).optional(),
 });
-const ReadBody = z.strictObject({ tenantId: z.uuid(), ref: z.string().min(1).max(4096) });
+/**
+ * A page: its memory address, its short id or its path. The memory server gives other addresses,
+ * such as a brief's, to views that are no page, and a read of one can write.
+ */
+export const PageRef = z
+  .string()
+  .min(1)
+  .max(4096)
+  .refine(
+    (ref) => /^(evermatter|exomem):\/\/memory\//.test(ref) || !/^[a-z][a-z0-9+.-]*:/i.test(ref)
+  );
+const ReadBody = z.strictObject({ tenantId: z.uuid(), ref: PageRef });
 type ViewerOperation = "map" | "search" | "read";
 
 /** This flag hides the new viewer until its cell command is available. */
@@ -257,8 +292,12 @@ export async function handleOwnedRead<Body extends OwnedBody>(
     if (answer.kind !== "result") return unavailable(answer.kind);
     const value = read.answer.safeParse(answer.value);
     if (!value.success) {
-      // Field names only: an issue's message can quote what the memory server sent.
-      const fields = value.error.issues.map((issue) => issue.path.join(".") || "whole answer");
+      // Each field once and without its position in a list: an issue's message can quote what
+      // the memory server sent, and a list can hold hundreds of entries.
+      const named = value.error.issues.map(
+        (issue) => issue.path.filter((part) => typeof part === "string").join(".") || "whole answer"
+      );
+      const fields = [...new Set(named)];
       console.warn({
         event: "exomem_cloud_viewer_answer_shape",
         operation: read.operation,
@@ -330,7 +369,7 @@ export function handleCloudViewerRequest(
         name: "read_page",
         arguments: { page: body.ref, part: "text", options: { include_raw: false } },
       }),
-      answer: NoteAnswer,
+      answer: ViewerNoteAnswer,
     },
     dependencies
   );

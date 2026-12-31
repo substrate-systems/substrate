@@ -252,6 +252,15 @@ type HomeToolCall =
       };
     };
 
+/** The filters that Library's views stand for (cloud-library.ts). */
+export type LibraryFilters = {
+  types?: string[];
+  tags?: string[];
+  file_types?: string[];
+  projects?: string[];
+  filters?: Record<string, Record<string, unknown>>;
+};
+
 // The tools that a memory server lists, with fixed arguments. It refuses every other name.
 export type CloudViewerToolCall =
   | {
@@ -260,18 +269,15 @@ export type CloudViewerToolCall =
         | { operation: "graph.map"; arguments: { max_nodes: 200; max_edges: 400 } }
         | {
             operation: "schema.inspect";
-            arguments: { subject: "note-types" | "entity-types" | "relations"; limit: 64 };
+            arguments: { subject: "note-types" | "entity-types"; limit: 64 };
           };
     }
   | {
       name: "search_memory";
-      arguments: {
+      arguments: LibraryFilters & {
         query: string;
-        types?: string[];
-        tags?: ["evidence"];
-        file_types?: string[];
         limit: 20 | 25;
-        detail: "compact";
+        detail: "compact" | "full";
         deep: false;
         more?: string;
         options: { graph_enrich: false };
@@ -281,7 +287,7 @@ export type CloudViewerToolCall =
       name: "read_page";
       arguments:
         | { page: string; part: "text"; options: { include_raw: false } }
-        | { page: "evermatter://map" };
+        | { page: "evermatter://map"; more?: string };
     };
 
 export type CellAnswer =
