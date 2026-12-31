@@ -259,7 +259,9 @@ export const subscribeCopy = {
 export type PluginApp = "claude" | "openai";
 
 export const chooseCopy = {
-  title: "Add Evermatter to your assistant",
+  // The hard space puts the break after "to", as in the design. Both breaks are equally even, so
+  // without it the rounding of a window's width would choose.
+  title: "Add Evermatter\u00a0to your assistant",
   lede: "Your Evermatter is ready. Pick where you’ll use it first; you can add more any time.",
   rows: {
     claude: { also: "also Claude Code, Desktop and Cowork", glyph: "C" },

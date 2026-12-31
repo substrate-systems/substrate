@@ -792,6 +792,34 @@ test("a wide window gets a wider web and no larger page, up behind the header", 
     .toEqual({ more: true, behindHeader: true, large: 0, nearControls: 0 });
 });
 
+test("the connect steps break their titles where the design does", async ({ page, context }) => {
+  test.skip(!!test.info().project.use.isMobile, "the phone's titles take two lines by design");
+  const lines = () =>
+    page.locator("main h1").evaluate((title) => {
+      const found = new Map<number, string>();
+      const text = document.createTreeWalker(title, NodeFilter.SHOW_TEXT);
+      const range = document.createRange();
+      for (let node = text.nextNode() as Text | null; node; node = text.nextNode() as Text | null)
+        for (let at = 0; at < node.length; at += 1) {
+          range.setStart(node, at);
+          range.setEnd(node, at + 1);
+          const top = Math.round(range.getBoundingClientRect().top);
+          found.set(top, (found.get(top) ?? "") + node.data[at]);
+        }
+      return [...found.values()].map((line) => line.replace(/\s+/g, " ").trim());
+    });
+
+  // The title is largest from about 1720 px.
+  await page.setViewportSize({ width: 1720, height: 1280 });
+  await signedIn(context, "ready");
+  await page.goto(authorizeRequest(await app("computer")).url);
+  await expect.poll(lines).toEqual([consentCopy.title("Claude Code")]);
+
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/exomem/setup");
+  await expect.poll(lines).toEqual(["Add Evermatter to", "your assistant"]);
+});
+
 test("reduced motion stops the journey's motion", async ({ page, context }) => {
   // The waiting step blinks its live dot; the content fades in on every step.
   await signedIn(context, "ready");

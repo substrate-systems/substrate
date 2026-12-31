@@ -101,9 +101,10 @@
   gap: 12px;
 }
 
+/* Room for "Connect Claude Code to your memory" in one line at the largest title. */
 .headingWide {
   width: max-content;
-  max-width: min(640px, calc(100vw - 2 * var(--page-margin)));
+  max-width: min(760px, calc(100vw - 2 * var(--page-margin)));
 }
 
 /* An app's name can be one unbroken word of 64 characters: it wraps inside the column. */
