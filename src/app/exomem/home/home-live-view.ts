@@ -4,7 +4,7 @@ import { useSyncExternalStore } from "react";
 
 // "Live view": saves and reads light up in the drawing behind Home. A choice about this screen,
 // so it stays in this browser, and off until someone turns it on. The browser keeps the account
-// that did, as it does for the theme: another account that signs in here starts with it off.
+// that did, so another account that signs in here starts with it off, and takes it over with "on".
 const KEY = "evermatter-live-view";
 const listeners = new Set<() => void>();
 /** The account, where the browser keeps none for us. */

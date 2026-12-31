@@ -501,6 +501,9 @@ describe("an app under its sign", () => {
     const out = app({ id: "old", session: { state: "signed_out", since: null } });
     assert.equal(signedOutApp([app({ id: "other", displayName: "ChatGPT" }), out]), out);
     assert.equal(signedOutApp([out, app({ id: "new" })]), null);
+    const itself = { platform: null, displayNameSource: "client_metadata" } as const;
+    assert.equal(signedOutApp([out, app({ id: "stranger", ...itself })]), out);
+    assert.equal(signedOutApp([app({ ...out, ...itself }), app({ id: "new", ...itself })]), null);
     assert.equal(signedOutApp([app()]), null);
   });
 });

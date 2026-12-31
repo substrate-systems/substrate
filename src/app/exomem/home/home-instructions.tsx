@@ -11,6 +11,7 @@ import {
   type InvolvementLevelKey,
 } from "@/components/exomem/involvement-levels";
 import { HOME_INSTRUCTIONS_ANCHOR } from "@/lib/exomem/home-anchors";
+import { displayNameClaimedByApp } from "@/lib/exomem-hosted/client-platforms";
 import { ASSISTANTS, fieldsFor, type Assistant } from "./assistant-instructions";
 import type { HomeApp, LevelContext } from "./home-api";
 import { count } from "./home-format";
@@ -40,6 +41,18 @@ export function assistantOf(app: HomeApp): Assistant {
   return known
     ? { ...known, name: app.displayName, context: app.context }
     : anyAssistant(app.displayName, app.context);
+}
+
+/**
+ * The assistant that a connected app is, for a claim that Home itself makes ("Connected"): null
+ * for a web app that names itself, and Claude or ChatGPT only for the platform we verified.
+ */
+export function connectedAssistant(app: HomeApp): string | null {
+  const { id } = assistantOf(app);
+  const verified = PLATFORM_ASSISTANT[app.platform ?? ""] === id;
+  if (verified) return id;
+  const named = app.kind === "local" || !displayNameClaimedByApp(app.displayNameSource);
+  return named && !Object.values(PLATFORM_ASSISTANT).includes(id) ? id : null;
 }
 
 function savedLevel(levels: LevelsView, context: LevelContext): InvolvementLevelKey | null {

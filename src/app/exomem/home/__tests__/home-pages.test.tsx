@@ -98,6 +98,29 @@ it("a stranger's app has the neutral sign and says where its access goes, before
   assert.ok(document.getElementById("home-app")?.textContent?.includes(claim));
 });
 
+const ITSELF = { platform: null, displayNameSource: "client_metadata" };
+for (const [who, app, connected] of [
+  ["Claude", {}, true],
+  ["a web app that calls itself Claude", ITSELF, false],
+  ["an app on this computer that calls itself Claude", { ...ITSELF, kind: "local" }, false],
+] as const) {
+  it(`${who}: Home ${connected ? "calls Claude connected" : "still offers to connect Claude"}`, async () => {
+    await home(NONE, undefined, undefined, undefined, {
+      page: "apps",
+      apps: [{ ...CLAUDE, ...app }],
+    });
+    const offered = [...document.querySelectorAll("button:not([aria-pressed])")].some((entry) =>
+      /^C?Claude(?! Code)/.test(entry.textContent ?? "")
+    );
+    assert.equal(offered, !connected);
+    await act(async () =>
+      document.querySelector<HTMLElement>('[aria-label="Add an app"]')!.click()
+    );
+    const ways = [...openDialog()!.querySelectorAll('[data-connected="true"] b')];
+    assert.equal(ways.length, connected ? 1 : 0);
+  });
+}
+
 it("an app whose sign-in cannot be read is not called connected", async () => {
   const page = await home(NONE, undefined, undefined, undefined, {
     page: "apps",

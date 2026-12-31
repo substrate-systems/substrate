@@ -667,7 +667,8 @@ export function appState(app: HomeApp, clock: Clock): string | null {
 
 /**
  * The app to connect again: one that is signed out, and that has not come back as another entry
- * of the same name, as an app does when it registers anew.
+ * of the same name, as an app does when it registers anew. An app that names itself never stands
+ * for one whose name we vouch for.
  */
 export function signedOutApp(connected: readonly HomeApp[]): HomeApp | null {
   return (
@@ -678,7 +679,8 @@ export function signedOutApp(connected: readonly HomeApp[]): HomeApp | null {
           (other) =>
             other !== app &&
             other.session.state !== "signed_out" &&
-            other.displayName === app.displayName
+            other.displayName === app.displayName &&
+            (appClaim(other) === null || appClaim(app) !== null)
         )
     ) ?? null
   );

@@ -10,7 +10,7 @@ import { AppSign } from "./home-app-sign";
 import { hasPlugin, type WayIn, WaysIn, waysIn, wayInOf } from "./home-connect";
 import { type HomeFacts, useHomeFacts } from "./home-facts";
 import { PageHead } from "./home-frame";
-import { assistantOf, InstructionsRow } from "./home-instructions";
+import { connectedAssistant, InstructionsRow } from "./home-instructions";
 import { LevelSwitch } from "./home-levels";
 import { PageNotices } from "./home-notices";
 import { useHome } from "./home-provider";
@@ -342,7 +342,7 @@ function AppsBody({ facts }: { facts: HomeFacts }) {
   }, [apps]);
 
   // The apps that are connected have their guide in the panel.
-  const known = new Set((facts.connected ?? []).map((app) => assistantOf(app).id));
+  const known = new Set((facts.connected ?? []).map(connectedAssistant));
   return (
     <>
       {appsFailed && (

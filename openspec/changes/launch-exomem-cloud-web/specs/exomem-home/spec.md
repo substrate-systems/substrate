@@ -48,7 +48,7 @@ The signed-in Home surface SHALL render one of preparing, awaiting-payment, read
 #### Scenario: Tenant is ready
 
 - **WHEN** the entitlement and the cell's readiness both permit service
-- **THEN** on the first visit, the apps to connect stand first on Overview, before the way to Settings
+- **THEN** while no app is connected, the apps to connect stand first on Overview, before the way to Settings
 - **AND** each of them opens the steps that connect it, where the way without a plugin gives the tenant's Cloud connector address
 
 #### Scenario: Tenant is suspended
@@ -175,7 +175,7 @@ Home SHALL omit the deferred map preview without reserving empty space or substi
 
 ### Requirement: The owner's work outlives a page of Home
 
-When the owner changes the page, these SHALL go on with their dialogs: an upload, a pasted draft, an export, an email change, a sign-in change, a storage purchase, a level change, a disconnect, a deletion request, "What's new" and the pane that connects an app. Every other pane SHALL close with its page. What it had sent SHALL still count, and Home SHALL show it at the next read.
+When the owner changes the page, these SHALL go on with their dialogs: an upload, a pasted draft, an export, an email change, a sign-in change, a storage purchase, a level change, a deletion request, "What's new" and the pane that connects an app. Every other pane SHALL close with its page. What it had sent SHALL still count, and Home SHALL show it at the next read.
 A link that names a part of the earlier one-page Home SHALL lead to the page that holds that part.
 
 #### Scenario: Owner changes the page during an upload
@@ -201,7 +201,7 @@ A link that names a part of the earlier one-page Home SHALL lead to the page tha
 
 ### Requirement: Home moves only for real activity and only with Live view on
 
-The wordmark, the drawing and the app signs SHALL show activity only when it is real and newly observed, and only while Live view is on. Live view SHALL be off until the owner turns it on, and the choice SHALL hold for that account in that browser. Two movements show no activity and need no Live view: the drawing leans to the mouse pointer, and a change of pages moves. Under reduced motion all of these SHALL remain still.
+The wordmark, the drawing and the app signs SHALL show activity only when it is real and newly observed, and only while Live view is on. Live view SHALL be off until the owner turns it on, and the choice SHALL hold for that account in that browser until another account turns it on there. Two movements show no activity and need no Live view: the drawing leans to the mouse pointer, and a change of pages moves. Under reduced motion all of these SHALL remain still.
 
 #### Scenario: Live view is off
 
@@ -421,6 +421,7 @@ While an app's name comes from the app itself, the row "Connection" on its panel
 - **WHEN** an unverified web app that declares the name "Claude" is connected
 - **THEN** Overview and the tabs of Apps show it with the neutral sign
 - **AND** its panel says that the name is from the app and where its access goes, before any pane opens
+- **AND** Home does not call Claude connected, and still offers to connect it
 
 ### Requirement: Every page of Home shows a reset of the sign-in
 

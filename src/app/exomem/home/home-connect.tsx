@@ -16,6 +16,7 @@ import { AppSign } from "./home-app-sign";
 import {
   anyAssistant,
   assistantOf,
+  connectedAssistant,
   CopyButton,
   CopyLine,
   InstructionTexts,
@@ -132,7 +133,7 @@ export function WaysIn({
   onPick,
 }: {
   ways: readonly WayIn[];
-  connected?: ReadonlySet<string>;
+  connected?: ReadonlySet<string | null>;
   onPick: (way: WayIn) => void;
 }) {
   return GROUPS.map(({ title, holds }) => {
@@ -428,7 +429,7 @@ function AddPane({ onClose }: { onClose: () => void }) {
     <Modal open onClose={onClose} title="Add an app" placement="side">
       <WaysIn
         ways={waysIn()}
-        connected={new Set(connected.map((app) => assistantOf(app).id))}
+        connected={new Set(connected.map(connectedAssistant))}
         onPick={connect}
       />
     </Modal>
