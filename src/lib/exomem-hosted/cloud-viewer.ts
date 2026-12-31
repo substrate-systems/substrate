@@ -143,7 +143,8 @@ const NoteAnswer = z
     // A rule can release only an excerpt of a page, and that reply has no frontmatter.
     frontmatter: z.object({ summary: z.unknown().optional() }).nullish(),
     body_truncated: z.boolean().nullish(),
-    window: z.object({}).nullish(),
+    // Only a page that a rule does not release in full carries its level.
+    release_level: z.number().nullish(),
     notes: z.string().nullish(),
     notes_cut: z.string().nullish(),
     readings_note: z.string().nullish(),
@@ -156,13 +157,14 @@ const NoteAnswer = z
     notes: note.notes || null,
     notesCut: Boolean(note.notes_cut),
     body: note.body,
-    leftOut: note.body_truncated
-      ? note.window
-        ? ("later_parts" as const)
-        : ("all_but_excerpt" as const)
-      : note.readings_note
-        ? ("readings" as const)
-        : null,
+    leftOut:
+      typeof note.release_level === "number"
+        ? ("all_but_excerpt" as const)
+        : note.body_truncated
+          ? ("later_parts" as const)
+          : note.readings_note
+            ? ("readings" as const)
+            : null,
   }));
 export type ViewerNote = z.infer<typeof NoteAnswer>;
 
@@ -251,7 +253,7 @@ export async function handleCloudViewerRequest(
           : NoteAnswer.safeParse(answer.value);
     if (!value.success) {
       // Field names only: an issue's message can quote what the memory server sent.
-      const fields = value.error.issues.map((issue) => issue.path.join("."));
+      const fields = value.error.issues.map((issue) => issue.path.join(".") || "whole answer");
       console.warn({ event: "exomem_cloud_viewer_answer_shape", operation, fields });
       return respond({ tenantId: session.tenantId, state: "unavailable" }, 503);
     }
