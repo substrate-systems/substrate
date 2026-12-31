@@ -20,6 +20,7 @@ const status = {
   activeCodeKeys: [],
   nextCodeKeyVersion: 2,
   wraps: [{ method: "recovery_code", wrapId: "wrap" }],
+  passwordFloorGuesses: 100,
 };
 const replacement = { kind: "recovery", version: 2, publicKey: "ab".repeat(32) };
 const success = (data = {}) => Response.json({ success: true, ...data });
@@ -279,7 +280,7 @@ for (const [method, outcome, change, message] of [
 }
 
 async function finalStep() {
-  const page = await open({ ...status, enabled: false, wraps: [], passwordFloorGuesses: 100 });
+  const page = await open({ ...status, enabled: false, wraps: [] });
   prepare.resolve();
   sign.resolve();
   await page.click(lockCopy.start);

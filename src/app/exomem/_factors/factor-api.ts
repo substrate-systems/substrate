@@ -345,16 +345,19 @@ export async function startSignInReset(): Promise<{ requestedAt: string; dueAt: 
 
 export async function finishSignInReset(): Promise<SignedIn> {
   return {
-    destination: (
-      await factorCall<{ destination: string }>("/api/evermatter/access/reset/finish")
-    ).destination,
+    destination: (await factorCall<{ destination: string }>("/api/evermatter/access/reset/finish"))
+      .destination,
   };
 }
 
 /** The cancel page's outcome: "cancelled" when a waiting reset ended. */
 export type ResetCancelOutcome = "cancelled";
 
-export async function cancelResetWithApp(email: string, code: string, nextCode: string): Promise<ResetCancelOutcome> {
+export async function cancelResetWithApp(
+  email: string,
+  code: string,
+  nextCode: string
+): Promise<ResetCancelOutcome> {
   return (
     await factorCall<{ reset: ResetCancelOutcome }>(
       "/api/evermatter/access/reset/cancel/app",
